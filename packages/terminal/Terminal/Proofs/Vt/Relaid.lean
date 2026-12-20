@@ -3,6 +3,7 @@ module
 import all Terminal.CoreSpec
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Vt.State
+public import Terminal.CoreSpec
 
 /-! # What the fit makes of a record is laid out
 
@@ -28,12 +29,60 @@ theorem width_le_two (c : Char) : Ref.width c ≤ 2 := by
     · omega
     · split <;> omega
 
+/-- A mark is no regional indicator. -/
+theorem regional_of_isMark {m : Char} (h : Ref.isMark m = true) : Ref.regional m = false := by
+  cases hr : Ref.regional m
+  · rfl
+  · unfold Ref.isMark at h
+    rw [width_regional hr, Bool.and_eq_true] at h
+    exact absurd h.2 (by decide)
+
+/-- Marks, eight at most, are what any glyph keeps of them. -/
+theorem keptMarks_of_marks (b : Char) {ms : List Char} (hm : ∀ m ∈ ms, Ref.isMark m = true)
+    (hn : ms.length ≤ 8) : Ref.keptMarks b ms = ms := by
+  cases ms with
+  | nil => rfl
+  | cons m
+    rest =>
+    have hr : ¬(Ref.regional b && Ref.regional m) = true := by
+      rw [regional_of_isMark (hm m List.mem_cons_self), Bool.and_false]
+      exact Bool.false_ne_true
+    rw [Ref.keptMarks, ite_eq_right hr, List.filter_eq_self.mpr hm, List.take_of_length_le hn]
+
+/-- What a glyph whose base is no regional indicator keeps are marks. -/
+theorem isMark_of_mem_keptMarks {b m : Char} {ms : List Char} (hb : Ref.regional b = false)
+    (hm : m ∈ Ref.keptMarks b ms) : Ref.isMark m = true := by
+  cases ms with
+  | nil => exact absurd hm List.not_mem_nil
+  | cons m'
+    rest =>
+    have hr : ¬(Ref.regional b && Ref.regional m') = true := by
+      rw [hb, Bool.false_and]
+      exact Bool.false_ne_true
+    rw [Ref.keptMarks, ite_eq_right hr] at hm
+    exact (List.mem_filter.1 (List.mem_of_mem_take hm)).2
+
 /-- The marks a glyph keeps keep themselves. -/
-theorem keptMarks_keptMarks (b b' : Char) (ms : List Char) :
-    Ref.keptMarks b (Ref.keptMarks b' ms) = Ref.keptMarks b' ms := by
-  unfold Ref.keptMarks
-  rw [List.filter_eq_self.mpr fun m hm => (List.mem_filter.1 (List.mem_of_mem_take hm)).2,
-    List.take_take, Nat.min_self]
+theorem keptMarks_keptMarks (b : Char) (ms : List Char) :
+    Ref.keptMarks b (Ref.keptMarks b ms) = Ref.keptMarks b ms := by
+  cases ms with
+  | nil => rfl
+  | cons m rest =>
+    by_cases hr : (Ref.regional b && Ref.regional m) = true
+    · have hall : ∀ x ∈ (rest.filter Ref.isMark).take 7, Ref.isMark x = true := fun x hx =>
+        (List.mem_filter.1 (List.mem_of_mem_take hx)).2
+      have hn : (m :: (rest.filter Ref.isMark).take 7).length ≤ 8 := by
+        have := List.length_take_le 7 (rest.filter Ref.isMark)
+        simp only [List.length_cons]
+        omega
+      have e : Ref.keptMarks b (m :: rest) = m :: (rest.filter Ref.isMark).take 7 := by
+        rw [Ref.keptMarks, ite_eq_left hr]
+        rfl
+      rw [e, Ref.keptMarks, ite_eq_left hr, List.filter_eq_self.mpr hall, List.take_of_length_le hn]
+    · rw [Ref.keptMarks, ite_eq_right hr]
+      exact
+        keptMarks_of_marks b (fun x hx => (List.mem_filter.1 (List.mem_of_mem_take hx)).2)
+          (List.length_take_le _ _)
 
 /-- **A glyph is its own glyph** (`Ref.glyphOf`). -/
 theorem glyphOf_glyphOf (c : Cell) : Ref.glyphOf (Ref.glyphOf c) = Ref.glyphOf c := by
@@ -56,26 +105,180 @@ theorem glyphOf_width (c : Cell) : (Ref.glyphOf c).width = 1 ∨ (Ref.glyphOf c)
   · rename_i h
     have h2 := width_le_two c.base
     have h0 := h.2
-    show Ref.width c.base = 1 ∨ Ref.width c.base = 2
-    omega
+    show
+      Ref.glyphWidth c.base (Ref.keptMarks c.base c.marks) = 1 ∨
+        Ref.glyphWidth c.base (Ref.keptMarks c.base c.marks) = 2
+    unfold Ref.glyphWidth
+    split
+    · exact .inr rfl
+    · omega
   · exact .inl rfl
 
 /-- A cell that is its own glyph takes one column or two. -/
 theorem glyph_width {c : Cell} (h : Ref.glyphOf c = c) : c.width = 1 ∨ c.width = 2 :=
   h ▸ glyphOf_width c
 
-/-- What a glyph keeps of its marks is its marks. -/
-theorem glyph_marks {c : Cell} (h : Ref.glyphOf c = c) (b : Char) :
-    Ref.keptMarks b c.marks = c.marks := by
-  rw [← h]
+/-- A glyph's base that is a regional indicator is printable and takes columns. -/
+theorem glyph_regional {c : Cell} (h : Ref.glyphOf c = c) (hr : Ref.regional c.base = true) :
+    Render.Printable c.base ∧ Ref.width c.base ≠ 0 := by
+  by_cases hc : Render.Printable c.base ∧ Ref.width c.base ≠ 0
+  · exact hc
+  · have e : (Ref.glyphOf c).base = c.base := by rw [h]
+    unfold Ref.glyphOf at e
+    rw [ite_eq_right hc] at e
+    rw [← e] at hr
+    exact absurd hr (show ¬Ref.regional ' ' = true by decide)
+
+/-- A regional indicator with no marks joined by a regional indicator after it (`Ref.paired`), as
+a flag, is a glyph. -/
+theorem glyph_flag {a b : Cell} (ha : Ref.glyphOf a = a)
+    (hab : (Ref.regional a.base && a.marks.isEmpty && Ref.regional b.base) = true) :
+    Ref.glyphOf { a with marks := Ref.keptMarks a.base (b.base :: b.marks) } =
+      { a with marks := Ref.keptMarks a.base (b.base :: b.marks) } := by
+  simp only [Bool.and_eq_true] at hab
+  have hra := hab.1.1
+  have hc := glyph_regional ha hra
+  have hgw : ∀ ms, Ref.glyphWidth a.base ms = 2 := fun ms => by
+    unfold Ref.glyphWidth
+    rw [ite_eq_right fun h => absurd (h.1.symm.trans (width_regional hra)) (by decide)]
+    exact width_regional hra
+  have hw : a.width = 2 := by
+    have e : (Ref.glyphOf a).width = a.width := by rw [ha]
+    unfold Ref.glyphOf at e
+    rw [ite_eq_left hc] at e
+    rw [← e]
+    exact hgw _
   unfold Ref.glyphOf
-  split
-  · exact keptMarks_keptMarks b c.base c.marks
-  · rfl
+  dsimp only
+  rw [ite_eq_left hc, keptMarks_keptMarks, hgw, ← hw]
+
+/-- Glyphs with their flags paired (`Ref.paired`) are glyphs. -/
+theorem paired_glyph :
+    ∀ l : List Cell, (∀ c ∈ l, Ref.glyphOf c = c) → ∀ c ∈ Ref.paired l, Ref.glyphOf c = c
+  | [], _ => fun c hc => absurd hc List.not_mem_nil
+  | [a], h => fun c hc => h c hc
+  | a :: b :: rest, h => by
+    intro c hc
+    rw [Ref.paired] at hc
+    split at hc
+    · rename_i hab
+      rcases List.mem_cons.1 hc with rfl | hc
+      · exact glyph_flag (h a List.mem_cons_self) hab
+      · exact
+          paired_glyph rest (fun c hc => h c (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hc))) c
+            hc
+    · rcases List.mem_cons.1 hc with rfl | hc
+      · exact h _ List.mem_cons_self
+      · exact paired_glyph (b :: rest) (fun c hc => h c (List.mem_cons_of_mem _ hc)) c hc
+
+/-- A flag's marks after its first regional indicator: the second, then the marks of the second
+it keeps, seven at most. -/
+theorem keptMarks_flag {a b : Char} (ha : Ref.regional a = true) (hb : Ref.regional b = true)
+    (ms : List Char) : Ref.keptMarks a (b :: ms) = b :: (ms.filter Ref.isMark).take 7 := by
+  rw [Ref.keptMarks, ite_eq_left (by simp [ha, hb])]
+  rfl
+
+/-- Pairing cells (`Ref.paired`) starts with a cell of the first's base and width. -/
+theorem paired_head (a : Cell) (rest : List Cell) :
+    ∃ h t, Ref.paired (a :: rest) = h :: t ∧ h.base = a.base ∧ h.width = a.width := by
+  cases rest with
+  | nil => exact ⟨a, [], rfl, rfl, rfl⟩
+  | cons b rest =>
+    rw [Ref.paired.eq_1]
+    split
+    · exact ⟨_, _, rfl, rfl, rfl⟩
+    · exact ⟨_, _, rfl, rfl, rfl⟩
+
+/-- A cell with marks pairs with none after it. -/
+theorem paired_cons_marks {a : Cell} (ha : a.marks.isEmpty = false) (l : List Cell) :
+    Ref.paired (a :: l) = a :: Ref.paired l := by
+  cases l with
+  | nil => rfl
+  | cons b rest => rw [Ref.paired.eq_1, ite_eq_right (by simp [ha])]
+
+/-- Cells of which none is a regional indicator pair as they are. -/
+theorem paired_of_not_regional :
+    ∀ l : List Cell, (∀ c ∈ l, Ref.regional c.base = false) → Ref.paired l = l
+  | [], _ => rfl
+  | [_], _ => rfl
+  | a :: b :: rest, h => by
+    rw [Ref.paired.eq_1, ite_eq_right (by simp [h a List.mem_cons_self])]
+    exact
+      congrArg (a :: ·)
+        (paired_of_not_regional (b :: rest) fun c hc => h c (List.mem_cons_of_mem _ hc))
+
+/-- Pairing cells side by side, the second part's first no regional indicator, pairs each part. -/
+theorem paired_append (b : List Cell) (hb : ∀ c, b.head? = some c → Ref.regional c.base = false) :
+    ∀ a : List Cell, Ref.paired (a ++ b) = Ref.paired a ++ Ref.paired b
+  | [] => rfl
+  | [x] => by
+    cases b with
+    | nil => rfl
+    | cons y rest =>
+      have e := Ref.paired.eq_1 x y rest
+      rw [ite_eq_right (by simp [hb y rfl])] at e
+      exact e
+  | x :: y :: rest => by
+    have ih1 := paired_append b hb rest
+    have ih2 : Ref.paired (y :: (rest ++ b)) = Ref.paired (y :: rest) ++ Ref.paired b :=
+      paired_append b hb (y :: rest)
+    show Ref.paired (x :: y :: (rest ++ b)) = Ref.paired (x :: y :: rest) ++ Ref.paired b
+    rw [Ref.paired.eq_1, Ref.paired.eq_1]
+    split
+    · rw [ih1, List.cons_append]
+    · rw [ih2, List.cons_append]
+
+/-- Pairing what pairing made pairs nothing more. -/
+theorem paired_paired : ∀ l : List Cell, Ref.paired (Ref.paired l) = Ref.paired l
+  | [] => rfl
+  | [_] => rfl
+  | a :: b :: rest => by
+    rw [Ref.paired.eq_1]
+    split
+    · rename_i hab
+      simp only [Bool.and_eq_true] at hab
+      rw [paired_cons_marks (by simp [keptMarks_flag hab.1.1 hab.2]), paired_paired rest]
+    · rename_i hab
+      obtain ⟨h, t, e, hbase, -⟩ := paired_head b rest
+      have ih := paired_paired (b :: rest)
+      rw [e] at ih ⊢
+      rw [Ref.paired.eq_1, ite_eq_right (by rwa [hbase]), ih]
+
+/-- What pairing makes of a first part of cells takes the columns that some first part of what it
+makes of them all takes. -/
+theorem paired_prefix :
+    ∀ a b : List Cell,
+      ∃ g₁ g₂, Ref.paired (a ++ b) = g₁ ++ g₂ ∧ g₁.map (·.width) = (Ref.paired a).map (·.width)
+  | [], b => ⟨[], Ref.paired b, rfl, rfl⟩
+  | [x], b => by
+    cases b with
+    | nil => exact ⟨[x], [], rfl, rfl⟩
+    | cons y
+      rest =>
+      show ∃ g₁ g₂, Ref.paired (x :: y :: rest) = g₁ ++ g₂ ∧ g₁.map (·.width) = [x.width]
+      rw [Ref.paired.eq_1]
+      split
+      · exact ⟨[{ x with marks := Ref.keptMarks x.base (y.base :: y.marks) }], _, rfl, rfl⟩
+      · exact ⟨[x], _, rfl, rfl⟩
+  | x :: y :: rest, b => by
+    show
+      ∃ g₁ g₂,
+        Ref.paired (x :: y :: (rest ++ b)) = g₁ ++ g₂ ∧
+          g₁.map (·.width) = (Ref.paired (x :: y :: rest)).map (·.width)
+    rw [Ref.paired.eq_1, Ref.paired.eq_1]
+    split
+    · obtain ⟨g₁, g₂, e, hw⟩ := paired_prefix rest b
+      exact
+        ⟨{ x with marks := Ref.keptMarks x.base (y.base :: y.marks) } :: g₁, g₂, by
+          rw [e, List.cons_append], by rw [List.map_cons, List.map_cons, hw]⟩
+    · obtain ⟨g₁, g₂, e, hw⟩ := paired_prefix (y :: rest) b
+      have e' : Ref.paired (y :: (rest ++ b)) = g₁ ++ g₂ := e
+      exact ⟨x :: g₁, g₂, by rw [e', List.cons_append], by rw [List.map_cons, List.map_cons, hw]⟩
 
 /-- The glyphs of cells are glyphs (`Ref.glyphsOf`). -/
 theorem glyphsOf_glyph (cells : List Cell) : ∀ c ∈ Ref.glyphsOf cells, Ref.glyphOf c = c := by
-  intro c hc
+  unfold Ref.glyphsOf
+  refine paired_glyph _ fun c hc => ?_
   obtain ⟨d, -, rfl⟩ := List.mem_map.1 hc
   exact glyphOf_glyphOf d
 
@@ -97,18 +300,26 @@ theorem glyph_default : Ref.glyphOf (default : Cell) = default := by
   rw [ite_eq_left hs]
   rfl
 
-/-- What a print leaves of a glyph of two columns on a terminal one column wide, a blank of one
-column with the glyph's marks and pen, is a glyph. -/
-theorem glyph_narrow {c : Cell} (h : Ref.glyphOf c = c) :
-    Ref.glyphOf
-        { c with
-          base := ' ', width := 1 } =
-      { c with
-        base := ' ', width := 1 } := by
+/-- What a print leaves of a cell of two columns on a terminal one column wide: a blank with the
+marks a blank keeps but VS16 (U+FE0F). -/
+def narrowed (c : Cell) : Cell :=
+  { c with
+    base := ' ', marks := (Ref.keptMarks ' ' c.marks).filter (· != '\uFE0F'), width := 1 }
+
+/-- What a print leaves of any cell of two columns on a terminal one column wide is a glyph. -/
+theorem glyph_narrow (c : Cell) : Ref.glyphOf (narrowed c) = narrowed c := by
   have hs : Render.Printable ' ' ∧ Ref.width ' ' ≠ 0 := by decide
-  unfold Ref.glyphOf
+  have hm : ∀ m ∈ (Ref.keptMarks ' ' c.marks).filter (· != '\uFE0F'), Ref.isMark m = true :=
+    fun m hm => isMark_of_mem_keptMarks (by decide) (List.mem_filter.1 hm).1
+  have hn : ((Ref.keptMarks ' ' c.marks).filter (· != '\uFE0F')).length ≤ 8 :=
+    Nat.le_trans (List.length_filter_le _ _) (length_keptMarks _ _)
+  have hv : '\uFE0F' ∉ (Ref.keptMarks ' ' c.marks).filter (· != '\uFE0F') := fun h =>
+    absurd (List.mem_filter.1 h).2 (by decide)
+  unfold Ref.glyphOf narrowed
   dsimp only
-  rw [ite_eq_left hs, glyph_marks h]
+  rw [ite_eq_left hs, keptMarks_of_marks ' ' hm hn]
+  unfold Ref.glyphWidth
+  rw [ite_eq_right fun h => hv h.2]
   rfl
 
 /-! ## Rows laid out, as lists of cells -/
@@ -605,10 +816,7 @@ def padFirst (cols : Nat) (s : LinePrint) (c : Cell) : LinePrint :=
 
 /-- The row a print writes its glyph into. -/
 def putRow (cols : Nat) (s : LinePrint) (c : Cell) : Row :=
-  if c.width = 2 ∧ cols ≤ s.x + 1 then
-    s.row.setIfInBounds s.x
-      { c with
-        base := ' ', width := 1 }
+  if c.width = 2 ∧ cols ≤ s.x + 1 then s.row.setIfInBounds s.x (narrowed c)
   else
     if c.width = 2 then
       (s.row.setIfInBounds s.x c).setIfInBounds (s.x + 1) { width := 0, pen := c.pen }
@@ -670,12 +878,8 @@ theorem putRow_inv {cols : Nat} {s : LinePrint} (h : RowInv cols s) (hp : s.pend
     obtain ⟨h2a, h2b⟩ := h2
     rcases Nat.eq_zero_or_pos (cols - pre.length) with h0 | h0
     · exact ⟨pre, hl, hlen, by rw [h0, set_full], fun hn => by omega⟩
-    · refine
-        ⟨pre ++
-            [{ c with
-                base := ' ', width := 1 }],
-          ?_, ?_, set_next (by omega) _, fun hn => by omega⟩
-      · exact laid_append hl (laid_single (glyph_narrow hc) (by simp))
+    · refine ⟨pre ++ [narrowed c], ?_, ?_, set_next (by omega) _, fun hn => by omega⟩
+      · exact laid_append hl (laid_single (glyph_narrow c) (by simp [narrowed]))
       · simp only [List.length_append, List.length_singleton]
         omega
   · split

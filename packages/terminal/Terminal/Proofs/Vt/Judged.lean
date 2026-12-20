@@ -342,11 +342,14 @@ theorem fitHead_of_laid {row : Row} (h : Ref.laid row = true) : FitHead row := b
     have hw : (Ref.glyphOf (row.getD 0 default)).width = 2 := by
       rw [← hl.1]; exact h2'
     unfold Ref.glyphOf at hw
-    show charWidth (printableChar (row.getD 0 default).base) = 2
+    show
+      Ref.glyphWidth (printableChar (row.getD 0 default).base)
+          (Ref.keptMarks (printableChar (row.getD 0 default).base) (row.getD 0 default).marks) =
+        2
     by_cases hp :
       Render.Printable (row.getD 0 default).base ∧ Ref.width (row.getD 0 default).base ≠ 0
     · rw [ite_eq_left hp] at hw
-      unfold charWidth printableChar Render.scrub
+      unfold printableChar Render.scrub
       rw [ite_eq_left hp.1]
       exact hw
     · rw [ite_eq_right hp] at hw
@@ -661,15 +664,71 @@ theorem printEnd {u : Vt} {l : Option Char} (h : WidthsOk u) :
     WidthsOk { u.unpadAbove u.cursor.y with last := l } :=
   (h.unpadAbove u.cursor.y true).of_sb rfl rfl
 
+/-- An early wrap keeps the history's widths. -/
+theorem wrapEarly {v : Vt} (hr : Renderable v) (h : WidthsOk v) (p : Pen) :
+    WidthsOk (v.wrapEarly p) := by
+  have hm :
+    Renderable ((v.putCell v.cursor.x v.cursor.y (Cell.erased p)).mendRow v.cursor.x v.cursor.y) :=
+    renderable_write_mend hr v.cursor.x v.cursor.y
+      (fun u => u.putCell v.cursor.x v.cursor.y (Cell.erased p))
+      (gridOkExcept_putCell (gridOkExcept_of_gridOk _ hr.main) _ _ (cellOk_erased p))
+      (fun j hj _ => at_write_ne _ _ _ _ _ hj _) rfl rfl rfl rfl
+  have hw :
+    WidthsOk ((v.putCell v.cursor.x v.cursor.y (Cell.erased p)).mendRow v.cursor.x v.cursor.y) :=
+    h.of_sb (by rw [frame_mendRow, frame_putCell]) (by rw [frame_mendRow, frame_putCell])
+  exact wrapEnding (renderable_unpadAbove hm _ _) (hw.unpadAbove _ _) _
+
+/-- Laying a glyph two columns wide keeps the history's widths. -/
+theorem layWide {v : Vt} (h : WidthsOk v) (g : Cell) : WidthsOk (v.layWide g) := by
+  unfold Vt.layWide
+  dsimp only
+  split
+  · refine WidthsOk.unpadAbove ?_ _ _
+    exact h.of_sb rfl rfl
+  · refine WidthsOk.unpadAbove ?_ _ _
+    exact h.of_sb rfl rfl
+
+/-- A mark that widens its glyph keeps the history's widths. -/
+theorem printWiden {v : Vt} (hr : Renderable v) (h : WidthsOk v) (c : Char) :
+    WidthsOk (v.printWiden c) := by
+  have hc :
+    Renderable
+      { v with
+        cursor :=
+          { v.cursor with
+            x := v.markCol, pending := false } } :=
+    renderable_congr hr rfl rfl rfl rfl rfl
+  have hw :
+    WidthsOk
+      { v with
+        cursor :=
+          { v.cursor with
+            x := v.markCol, pending := false } } :=
+    h.of_sb rfl rfl
+  unfold Vt.printWiden
+  dsimp only
+  split
+  · exact hw.layWide _
+  · split
+    · exact (wrapEarly hc hw _).layWide _
+    · exact h
+
 /-- Printing keeps the history's widths. -/
 theorem print {v : Vt} (hr : Renderable v) (h : WidthsOk v) (ch : Char) :
     WidthsOk (v.print ch) := by
+  have hj :
+    WidthsOk
+      (if v.widens (v.printChar ch) then v.printWiden (v.printChar ch)
+      else v.printMark (v.printChar ch)) := by
+    split
+    · exact printWiden hr h _
+    · exact h.of_sb (Pushes.sb_printMark v _) (by rw [frame_printMark])
   unfold Vt.print
   dsimp only
   split
   · split
-    · exact h.of_sb (Pushes.sb_printMark v _) (by rw [frame_printMark])
-    · exact h.of_sb (Pushes.sb_printMark v _) (by rw [frame_printMark])
+    · exact hj.of_sb rfl rfl
+    · exact hj
   · have hw := printWideWrap (renderable_printWrap hr) (printWrap hr h) (charWidth (v.printChar ch))
     exact
       printEnd

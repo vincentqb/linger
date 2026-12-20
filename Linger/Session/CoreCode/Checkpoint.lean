@@ -47,7 +47,7 @@ part 4):
   screen is wider, and not to the current screen's width: a resize legitimately
   preserves rows wider than it.
 
-Format: `magic "LNGR" ++ version 9 ++ payload`. Bump the version on
+Format: `magic "LNGR" ++ version 10 ++ payload`. Bump the version on
 any layout change, and on any change in what a record's fields mean; old daemons refuse newer
 files (load = none), and a command then starts nothing over the file and keeps it
 (`Linger.App.Recovery.decide`), so a session is never lost to a format. A checkpoint is the
@@ -114,6 +114,10 @@ when it holds an end (`endsOf`): a record without them loads with none, every ro
 (`Vt.rowEnd`, `Ring.endsArr`). The ends are taken as written, in arrays of any length. A record
 of a terminal that holds none of them is version 8's byte for byte but the tag, and every version 8
 record reads as version 9 reads it, every row ending hard (`formats_round_trip`).
+
+Version 10 keeps version 9's layout and lays cells out at this version's widths (`Ref.glyphWidth`,
+`Ref.keptMarks`): a record of version 9 loads as version 10's of its terminal, laid out anew by the
+door (`Vt.fit`, `formats_round_trip`).
 -/
 
 namespace Linger.Session.Checkpoint
@@ -804,7 +808,10 @@ def rVt (version : Nat) : R Vt := fun l => do
 /-! ## The checkpoint record -/
 
 /-- On-disk magic: `"LNGR"` and the format version. What `save` writes. -/
-public def magic : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 9] -- "LNGR" v9
+public def magic : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 10] -- "LNGR" v10
+
+/-- Format version 9's tag, which `load` still reads and `save` never writes. -/
+def magicV9 : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 9] -- "LNGR" v9
 
 /-- Format version 8's tag, which `load` still reads and `save` never writes. -/
 def magicV8 : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 8] -- "LNGR" v8
@@ -834,6 +841,12 @@ def legacyMagic : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 1] -- "LNGR" v1
 Loading the record of a live state returns it with its parser quiesced (`load_save_live`). -/
 def save (c : Ckpt Vt.Vt) : List UInt8 :=
   magic ++ wVt c.vt ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
+
+/-- The record format version 9 wrote: version 10's layout under its own tag, of cells laid out at
+version 9's widths, which the door lays out anew. Never written; it states what an old checkpoint
+is (`load_saveV9_live`). -/
+def saveV9 (c : Ckpt Vt.Vt) : List UInt8 :=
+  magicV9 ++ wVt c.vt ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
 
 /-- The record format version 8 wrote: version 9's layout under its own tag, which a terminal
 that holds none of version 9's additions writes as version 8 did. Never written; it states what
@@ -879,7 +892,7 @@ the stashed screen. Never written; it states what an old checkpoint is (`load_sa
 def saveV1 (c : Ckpt Vt.Vt) : List UInt8 :=
   legacyMagic ++ wVt c.vt 1 ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
 
-/-- Strip the format tag, and say which format version it is: 9, 8, 7, 6, 5, 4, 3, 2 or 1. A
+/-- Strip the format tag, and say which format version it is: 10, 9, 8, 7, 6, 5, 4, 3, 2 or 1. A
 **named stage** rather than the check inlined in `load`: with the decision inline, `load_save`'s
 round-trip proof carries it through the whole parser chain and times out at two million
 heartbeats, where naming it gives the round trip one rewrite (`stripMagic_magic`) and needs no
@@ -887,32 +900,35 @@ raise at all. Measured both ways — the AGENTS.md rule to design code for prova
 smallest possible thing. -/
 def stripMagic (l : List UInt8) : Option (Nat × List UInt8) :=
   match magic.isPrefixOf? l with
-  | some rest => some (9, rest)
+  | some rest => some (10, rest)
   | none =>
-    match magicV8.isPrefixOf? l with
-    | some rest => some (8, rest)
+    match magicV9.isPrefixOf? l with
+    | some rest => some (9, rest)
     | none =>
-      match magicV7.isPrefixOf? l with
-      | some rest => some (7, rest)
+      match magicV8.isPrefixOf? l with
+      | some rest => some (8, rest)
       | none =>
-        match magicV6.isPrefixOf? l with
-        | some rest => some (6, rest)
+        match magicV7.isPrefixOf? l with
+        | some rest => some (7, rest)
         | none =>
-          match magicV5.isPrefixOf? l with
-          | some rest => some (5, rest)
+          match magicV6.isPrefixOf? l with
+          | some rest => some (6, rest)
           | none =>
-            match magicV4.isPrefixOf? l with
-            | some rest => some (4, rest)
+            match magicV5.isPrefixOf? l with
+            | some rest => some (5, rest)
             | none =>
-              match magicV3.isPrefixOf? l with
-              | some rest => some (3, rest)
+              match magicV4.isPrefixOf? l with
+              | some rest => some (4, rest)
               | none =>
-                match magicV2.isPrefixOf? l with
-                | some rest => some (2, rest)
-                | none => (legacyMagic.isPrefixOf? l).map (1, ·)
+                match magicV3.isPrefixOf? l with
+                | some rest => some (3, rest)
+                | none =>
+                  match magicV2.isPrefixOf? l with
+                  | some rest => some (2, rest)
+                  | none => (legacyMagic.isPrefixOf? l).map (1, ·)
 
 /-- The fields a record of format `version` holds, as they meant when it was written. Versions 5
-to 9 record them as the session last had them, its starter among them. A record before version 5
+to 10 record them as the session last had them, its starter among them. A record before version 5
 holds no starter: a label `started_by` there is one a person set while labels were generic, and it
 reads as no field. A record before version 4 that has no description reads with the description that
 the tmux import gives its labels, none for a session no import made: an import before a row had
@@ -1386,29 +1402,32 @@ def prefixB : List UInt8 → ByteArray → Nat → Option Nat
 /-- `stripMagic` on a byte array: the position after the tag, and which format version it is. -/
 def stripMagicB (b : ByteArray) : Option (Nat × Nat) :=
   match prefixB magic b 0 with
-  | some i => some (9, i)
+  | some i => some (10, i)
   | none =>
-    match prefixB magicV8 b 0 with
-    | some i => some (8, i)
+    match prefixB magicV9 b 0 with
+    | some i => some (9, i)
     | none =>
-      match prefixB magicV7 b 0 with
-      | some i => some (7, i)
+      match prefixB magicV8 b 0 with
+      | some i => some (8, i)
       | none =>
-        match prefixB magicV6 b 0 with
-        | some i => some (6, i)
+        match prefixB magicV7 b 0 with
+        | some i => some (7, i)
         | none =>
-          match prefixB magicV5 b 0 with
-          | some i => some (5, i)
+          match prefixB magicV6 b 0 with
+          | some i => some (6, i)
           | none =>
-            match prefixB magicV4 b 0 with
-            | some i => some (4, i)
+            match prefixB magicV5 b 0 with
+            | some i => some (5, i)
             | none =>
-              match prefixB magicV3 b 0 with
-              | some i => some (3, i)
+              match prefixB magicV4 b 0 with
+              | some i => some (4, i)
               | none =>
-                match prefixB magicV2 b 0 with
-                | some i => some (2, i)
-                | none => (prefixB legacyMagic b 0).map (1, ·)
+                match prefixB magicV3 b 0 with
+                | some i => some (3, i)
+                | none =>
+                  match prefixB magicV2 b 0 with
+                  | some i => some (2, i)
+                  | none => (prefixB legacyMagic b 0).map (1, ·)
 
 /-- `load` on a byte array (`loadBytes_eq`): the same tag check, the same reader chain, and
 the same refusal of unread trailing bytes. -/

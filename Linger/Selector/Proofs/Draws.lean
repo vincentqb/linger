@@ -39,7 +39,8 @@ open Terminal.Render (csiNum csiNum2 csiPlain csiB crlfB)
 /-- A token of bytes that only draw: as `Drawing` asks of each. -/
 private def DrawTok (t : Token) : Prop :=
   t.Ok ∧
-    ((∃ ss, t.reads = some ss ∧ ∀ s ∈ ss, Draws s) ∨ ∃ c, t = .char c ∧ t.verdict = .departs .text)
+    ((∃ ss, t.reads = some ss ∧ ∀ s ∈ ss, Draws s) ∨
+      ∃ c, t = .char c ∧ (t.verdict = .departs .text ∨ t.verdict = .widens))
 
 /-! ## Marks with room -/
 
@@ -88,19 +89,21 @@ private theorem marked_append {ts us : List Token} (hu : Marked 0 us) :
     case text c => exact ih (r := 8) h
     all_goals exact ih (r := 0) h
 
-/-- Marks, no more than there is room for. -/
+/-- Characters, no more than there is room for marks: each takes a column, or is a mark with
+room. -/
 private theorem marked_marks :
-    ∀ (ms : List Char) {r : Nat},
-      (∀ m ∈ ms, Terminal.Vt.Ref.width m = 0) → ms.length ≤ r → Marked r (ms.map Token.char) := by
+    ∀ (ms : List Char) {r : Nat}, ms.length ≤ r → r ≤ 8 → Marked r (ms.map Token.char) := by
   intro ms
   induction ms with
   | nil =>
     intros; trivial
   | cons m ms ih =>
-    intro r hw hl
-    rw [List.map_cons, marked_char, ite_eq_left (hw m List.mem_cons_self)]
+    intro r hl hr
     simp only [List.length_cons] at hl
-    exact ⟨by omega, ih (fun x hx => hw x (List.mem_cons_of_mem _ hx)) (by omega)⟩
+    rw [List.map_cons, marked_char]
+    split
+    · exact ⟨by omega, ih (by omega) (by omega)⟩
+    · exact ih (by omega) (Nat.le_refl 8)
 
 /-- No more marks come in a row than there is room for. -/
 private theorem marked_run {m : Char} (hw : Terminal.Vt.Ref.width m = 0) (post : List Token) :
@@ -205,11 +208,6 @@ private theorem drawTok_reads {t : Token} (hok : t.Ok) {ss : List Terminal.Vt.Re
     (hv : t.verdict = .reads ss) (hd : ∀ s ∈ ss, Draws s) : DrawTok t :=
   ⟨hok, .inl ⟨ss, by simp only [Token.reads, hv], hd⟩⟩
 
-private theorem written_of {t : Token} (h : DrawTok t) : t.verdict.written = true := by
-  obtain ⟨-, ⟨ss, hr, hd⟩ | ⟨c, -, hc⟩⟩ := h
-  · rw [reads_eq hr hd]; rfl
-  · rw [hc]; rfl
-
 private theorem raised_unwritten (u : Token) (i : Nat) :
     (Token.raised u i).verdict.written = false := by
   show (if u.owned then Verdict.owned else u.unowned.lowered u.bytes).written = false
@@ -223,18 +221,22 @@ private theorem raised_unwritten (u : Token) (i : Nat) :
 
 private theorem not_raised {t : Token} (h : DrawTok t) (u : Token) (i : Nat) : t ≠ .raised u i := by
   rintro rfl
-  have hw := written_of h
-  rw [raised_unwritten] at hw
-  cases hw
+  obtain ⟨-, ⟨ss, hr, hd⟩ | ⟨c, hc, -⟩⟩ := h
+  · have hw := raised_unwritten u i
+    rw [reads_eq hr hd] at hw
+    cases hw
+  · cases hc
 
-/-- A token whose verdict reads no sequence that draws and departs from the model for no reason a
-drawing admits does not only draw. -/
+/-- A token whose verdict reads no sequence that draws, departs from the model for no reason a
+drawing admits and does not widen (`Verdict.widens`) does not only draw. -/
 private theorem refute {t : Token} (h : DrawTok t) {v : Verdict} (hv : t.verdict = v)
-    (hr : ∀ ss, v = .reads ss → ∃ s ∈ ss, ¬Draws s) (hc : v ≠ .departs .text) : False := by
-  obtain ⟨-, ⟨ss, hrd, hd⟩ | ⟨c, -, htext⟩⟩ := h
+    (hr : ∀ ss, v = .reads ss → ∃ s ∈ ss, ¬Draws s) (hc : v ≠ .departs .text)
+    (hwide : v ≠ .widens) : False := by
+  obtain ⟨-, ⟨ss, hrd, hd⟩ | ⟨c, -, htext | hwd⟩⟩ := h
   · obtain ⟨s, hs, hn⟩ := hr ss (hv ▸ reads_eq hrd hd)
     exact hn (hd s hs)
   · exact hc (hv ▸ htext)
+  · exact hwide (hv ▸ hwd)
 
 /-! ## The pieces of a frame -/
 
@@ -327,7 +329,7 @@ private theorem drawing_cup (a b : Nat) (ha : a ≤ 65535) (hb : b ≤ 65535) :
   exact drawing_tok (tok_cup a b ha hb) trivial
 
 /-- A character from U+00A0 is a token that only draws: the model reads it as itself or as a
-format character, or does not state how a terminal draws it. -/
+format character, widens the glyph before it (VS16) or does not state how a terminal draws it. -/
 private theorem char_tok (c : Char) (hc : 0xA0 ≤ c.toNat) : DrawTok (.char c) := by
   have hok : (Token.char c).Ok := show 0x80 ≤ c.toNat by omega
   have hv : (Token.char c).verdict = charVerdict c := rfl
@@ -336,8 +338,10 @@ private theorem char_tok (c : Char) (hc : 0xA0 ≤ c.toNat) : DrawTok (.char c) 
   split at hv
   · exact drawTok_reads hok hv (by simp [Draws])
   · split at hv
-    · exact drawTok_reads hok hv (by simp [Draws])
-    · exact ⟨hok, .inr ⟨c, rfl, hv⟩⟩
+    · exact ⟨hok, .inr ⟨c, rfl, .inr hv⟩⟩
+    · split at hv
+      · exact drawTok_reads hok hv (by simp [Draws])
+      · exact ⟨hok, .inr ⟨c, rfl, .inl hv⟩⟩
 
 /-- A printable character's UTF-8 is a token that only draws: printable ASCII reads as itself, and
 a character from U+00A0 is `char_tok`'s. -/
@@ -370,6 +374,15 @@ private theorem mark_high {m : Char} (hw : Terminal.Vt.Ref.width m = 0) : 0x300 
   · exact absurd hw (by decide)
   · omega
 
+/-- A mark, or a regional indicator, is a character from U+00A0. -/
+private theorem mark_bound {m : Char}
+    (h : Terminal.Vt.charWidth m = 0 ∨ Terminal.Vt.Ref.regional m = true) : 0xA0 ≤ m.toNat := by
+  rcases h with h | h
+  · have := mark_high (m := m) h
+    omega
+  · simp only [Terminal.Vt.Ref.regional, Bool.and_eq_true, decide_eq_true_eq] at h
+    omega
+
 /-- U+FFFD takes a column, as the character it stands for does. -/
 private theorem safe_width {c : Char} (hw : Terminal.Vt.Ref.width c ≠ 0) :
     Terminal.Vt.Ref.width (Terminal.Render.safeChar c) ≠ 0 := by
@@ -378,14 +391,14 @@ private theorem safe_width {c : Char} (hw : Terminal.Vt.Ref.width c ≠ 0) :
   · decide +kernel
   · exact hw
 
-/-- Marks' UTF-8 is their tokens. -/
+/-- Marks' UTF-8 is their tokens: each is a character from U+00A0. -/
 private theorem utf8s_marks :
     ∀ ms : List Char,
-      (∀ m ∈ ms, Terminal.Vt.Ref.width m = 0) →
+      (∀ m ∈ ms, 0xA0 ≤ m.toNat) →
         Terminal.Render.utf8s ms = (ms.map Token.char).flatMap Token.bytes
   | [], _ => rfl
   | m :: ms, hw => by
-    have hm := mark_high (hw m List.mem_cons_self)
+    have hm := hw m List.mem_cons_self
     have hs : Terminal.Render.safeChar m = m :=
       Terminal.Render.safeChar_eq_self ⟨by omega, by omega, by omega⟩
     rw [List.map_cons, List.flatMap_cons, ←
@@ -394,22 +407,20 @@ private theorem utf8s_marks :
     rw [hs, Terminal.Render.utf8_eq_utf8EncodeChar]
     rfl
 
-/-- A cell's character, which takes a column, and at most eight marks after it only draw. -/
+/-- A cell's character, which takes a column, and at most eight characters after it from U+00A0,
+marks or a flag's second regional indicator, only draw. -/
 private theorem drawing_cell (c : Char) (marks : List Char) (hw : Terminal.Vt.Ref.width c ≠ 0)
-    (hm : ∀ m ∈ marks, Terminal.Vt.Ref.width m = 0) (hl : marks.length ≤ 8) :
+    (hm : ∀ m ∈ marks, 0xA0 ≤ m.toNat) (hl : marks.length ≤ 8) :
     Drawing (Terminal.Render.utf8 (Terminal.Render.safeChar c) ++ Terminal.Render.utf8s marks) := by
   obtain ⟨t, hb, ht, htc⟩ := utf8_tok _ (Terminal.Render.safeChar_printable c)
   refine
     ⟨t :: marks.map Token.char, ?_, fun u hu => ?_,
-      marked_base htc (safe_width hw) (marked_marks marks hm hl)⟩
+      marked_base htc (safe_width hw) (marked_marks marks hl (Nat.le_refl 8))⟩
   · rw [hb, utf8s_marks marks hm, List.flatMap_cons]
   · rcases List.mem_cons.mp hu with rfl | hu
     · exact ht
     · obtain ⟨m, hmm, rfl⟩ := List.mem_map.mp hu
-      exact
-        char_tok m
-          (by
-            have := mark_high (hm m hmm); omega)
+      exact char_tok m (hm m hmm)
 
 /-! ### SGR -/
 
@@ -568,7 +579,7 @@ private theorem drawing_penSgr (p : Pen) (hp : Plain p) : Drawing (Terminal.Rend
 private theorem drawing_rowSlot (acc : List UInt8 × Pen) (c : Cell) (hacc : Drawing acc.1)
     (hc : Fit c) (hp : Plain c.pen) : Drawing (Terminal.Render.rowSlot acc c).1 := by
   obtain ⟨s, pen⟩ := acc
-  obtain ⟨-, hmarks, hlen, hbase, -⟩ := hc
+  obtain ⟨-, hmarks, hlen, hbase⟩ := hc
   unfold Terminal.Render.rowSlot
   dsimp only
   split
@@ -579,16 +590,13 @@ private theorem drawing_rowSlot (acc : List UInt8 × Pen) (c : Cell) (hacc : Dra
     · split
       · exact hacc
       · exact drawing_append hacc (drawing_penSgr _ hp)
-    · have hb : Terminal.Vt.Ref.width c.base ≠ 0 := by
-        have := hbase h0'
-        show Terminal.Vt.charWidth c.base ≠ 0
-        omega
+    · have hb : Terminal.Vt.Ref.width c.base ≠ 0 := hbase h0'
       show
         Drawing
           (Terminal.Render.utf8 (Terminal.Render.safeChar (Terminal.Render.baseGlyph c.base)) ++
             Terminal.Render.utf8s c.marks)
       rw [Terminal.Render.baseGlyph_of_width hb]
-      exact drawing_cell c.base c.marks hb (fun m hm => (hmarks m hm).2) hlen
+      exact drawing_cell c.base c.marks hb (fun m hm => mark_bound (hmarks m hm).2) hlen
 
 private theorem drawing_rowAnsi (row : Terminal.Vt.Row) (pen : Pen) (h : ∀ c ∈ row.toList, Fit c)
     (hp : ∀ c ∈ row.toList, Plain c.pen) : Drawing (Terminal.Render.rowAnsi row pen).1 := by
@@ -985,6 +993,8 @@ private theorem head_bel {t : Token} (h : DrawTok t) {rest X : List UInt8}
           cases hs; exact ⟨.bel, List.mem_singleton_self _, fun h => h⟩)
         (by
           intro e; cases e)
+        (by
+          intro e; cases e)
   | raised u i => exact not_raised h u i rfl
   | char c =>
     obtain ⟨b0, b1, rs, hc, h0, -⟩ := Terminal.Mediation.char_split c hok
@@ -1022,6 +1032,8 @@ private theorem head_decsc {t : Token} (h : DrawTok t) {rest X : List UInt8}
       refute h (v := .reads [.decsc]) rfl
         (fun _ hs => by
           cases hs; exact ⟨.decsc, List.mem_singleton_self _, fun h => h⟩)
+        (by
+          intro e; cases e)
         (by
           intro e; cases e)
   · simp [Token.bytes] at hb
@@ -1069,6 +1081,8 @@ private theorem head_notice {t : Token} (h : DrawTok t) {rest X : List UInt8}
     | true =>
       exact
         refute h (v := .inert) rfl (fun _ hs => by cases hs)
+          (by
+            intro e; cases e)
           (by
             intro e; cases e)
   · obtain ⟨hi, -⟩ := hok
@@ -1171,6 +1185,8 @@ theorem not_drawing_unblinked (X : List UInt8) :
         cases hs; exact ⟨_, List.mem_singleton_self _, fun h => h⟩)
       (by
         intro e; cases e)
+      (by
+        intro e; cases e)
 
 /-- **Bytes that begin a synchronized update (DECSET 2026) do not only draw**, whatever follows:
 a mode's set draws nothing. -/
@@ -1194,6 +1210,8 @@ theorem not_drawing_synced (X : List UInt8) :
     refute ht (hv.trans rfl : t.verdict = .reads [.set .sync true])
       (fun _ hs => by
         cases hs; exact ⟨_, List.mem_singleton_self _, fun h => h⟩)
+      (by
+        intro e; cases e)
       (by
         intro e; cases e)
 
@@ -1648,6 +1666,8 @@ private theorem not_drawing_sgr58 (X : List UInt8) :
   exact
     refute ht rfl
       (fun _ e => by
+        rw [e] at hw; cases hw)
+      (fun e => by
         rw [e] at hw; cases hw)
       fun e => by
       rw [e] at hw; cases hw

@@ -192,6 +192,18 @@ theorem smap_id_tbc (n : Nat) : SMap id (csiNum n 0x67) := by
     smap_id_csi_seq _ 0x67 (paramBytes_digits n) (by decide) (by decide)
       (fun w t => stick_csiDispatch_tbc w t)
 
+theorem stick_csiDispatch_ech (v : Vt) (s : CsiState) : stick (v.csiDispatch s 0x58) = stick v := by
+  by_cases hi : (s.ignore || !s.takes 0x58) = true
+  · rw [csiDispatch_skipped v hi]
+  · unfold Vt.csiDispatch
+    rw [ite_eq_right hi]
+    show stick (v.eraseChars (s.arg 0 1)).clearPending = stick v
+    rfl
+
+theorem smap_id_ech (n : Nat) : SMap id (csiNum n 0x58) :=
+  smap_id_csi_seq _ 0x58 (paramBytes_digits n) (by decide) (by decide)
+    (fun w t => stick_csiDispatch_ech w t)
+
 /-! ### The one-parameter CSI walk, for the sequences whose dispatch is NOT
 transparent
 
@@ -589,12 +601,18 @@ and writes neither, which is `stick_print`. -/
 theorem smap_id_rowAnsi (row : Row) (p : Pen) : SMap id (rowAnsi row p).1 :=
   SMap.streamPred.rowAnsi smap_id_penSgr smap_utf8_safe smap_utf8s row p
 
+theorem smap_id_heldAnsi (row : Row) (p : Pen) : SMap id (heldAnsi row p).1 :=
+  SMap.streamPred.heldAnsi smap_id_cha smap_id_penSgr smap_cellText row p
+
+theorem smap_id_rowPaint (row : Row) (p : Pen) : SMap id (rowPaint row p).1 :=
+  SMap.streamPred.rowPaint smap_id_penSgr smap_utf8_safe smap_utf8s smap_id_cha row p
+
 theorem smap_id_gridAnsi (grid : Array Row) : SMap id (gridAnsi grid) :=
-  SMap.streamPred.gridAnsi (smap_id_sgrNum 0) smap_id_home smap_crlf smap_id_rowAnsi grid
+  SMap.streamPred.gridAnsi (smap_id_sgrNum 0) smap_id_home smap_crlf smap_id_rowPaint grid
 
 theorem smap_id_historyPaint (ls : List (Row × End)) :
-    SMap id (csiNum 0 0x6D ++ (csiB ++ [0x48] ++ historyLines rowAnsi ls {})) :=
-  SMap.streamPred.historyPaint (smap_id_sgrNum 0) smap_id_home smap_crlf smap_id_rowAnsi ls
+    SMap id (csiNum 0 0x6D ++ (csiB ++ [0x48] ++ historyLines rowPaint ls {})) :=
+  SMap.streamPred.historyPaint (smap_id_sgrNum 0) smap_id_home smap_crlf smap_id_rowPaint ls
 
 /-! ### The remaining constructs -/
 
@@ -718,16 +736,44 @@ theorem smap_charsetsAround (s : Saved) {save : Bytes} {f : Sticky → Sticky} (
         (fun t => by
           simp [stAscii, show (s.g0Line || s.g1Line || s.shiftOut) = false from by simpa using hc])
 
+theorem smap_id_heldEraseAnsi (row : Row) (y : Nat) : SMap id (heldEraseAnsi row y) :=
+  SMap.streamPred.heldEraseAnsi smap_id_cup (smap_id_ech 2) row y
+
+/-- **A cursor slot moves no sticky field but the character sets**, which its save leaves ASCII
+with G0 shifted in when it designated the slot's (`stAscii`). -/
+theorem smap_slotAnsi (cols : Nat) (grid : Array Row) (s : Saved) {save : Bytes}
+    {f : Sticky → Sticky} (h : SMap f save)
+    (hf :
+      ∀ (t : Sticky) (a b c : Bool),
+        f
+            { t with
+              g0 := a, g1 := b, so := c } =
+          { f t with
+            g0 := a, g1 := b, so := c }) :
+    SMap (fun t => stAscii (s.g0Line || s.g1Line || s.shiftOut) (f t))
+      (slotAnsi cols grid s save) := by
+  unfold slotAnsi
+  dsimp only
+  split
+  · exact
+      (((((((smap_id_heldEraseAnsi _ _).comp (smap_id_parkAnsi _ _ _)).comp
+                        (smap_charsetsAround s h hf)).comp
+                    (smap_id_originOffAnsi _)).comp
+                (smap_id_cup _ _)).comp
+            (smap_id_heldAnsi _ _))).congr
+        (fun _ => rfl)
+  · exact
+      (((smap_id_parkAnsi _ _ _).comp (smap_charsetsAround s h hf)).comp
+            (smap_id_originOffAnsi _)).congr
+        (fun _ => rfl)
+
 /-- **The DECSC slot moves no sticky field but the character sets**, which its save leaves
 ASCII with G0 shifted in when it designated the saved cursor's (`stAscii`). -/
 theorem smap_savedAnsi (v : Vt) :
     SMap (stAscii (v.saved.g0Line || v.saved.g1Line || v.saved.shiftOut)) (savedAnsi v) := by
   unfold savedAnsi
   exact
-    (((smap_id_parkAnsi _ _ _).comp
-              (smap_charsetsAround v.saved (smap_id_escSeq 0x37 (by decide))
-                (fun _ _ _ _ => rfl))).comp
-          (smap_id_originOffAnsi _)).congr
+    (smap_slotAnsi _ _ v.saved (smap_id_escSeq 0x37 (by decide)) (fun _ _ _ _ => rfl)).congr
       (fun _ => rfl)
 
 /-- Feeding `ESC` in ground is the same as discarding a half-decoded character first: `step`
@@ -854,7 +900,7 @@ theorem smap_id_sbPush (v : Vt) :
       (if (sbRows v).isEmpty then []
       else
         csiNum 3 0x4A ++
-          (csiNum 0 0x6D ++ (csiB ++ [0x48] ++ historyLines rowAnsi (sbLines v) {})) ++
+          (csiNum 0 0x6D ++ (csiB ++ [0x48] ++ historyLines rowPaint (sbLines v) {})) ++
           (List.replicate (v.rows - 1) crlfB).flatten) :=
   (SMap.ite (c := (sbRows v).isEmpty = true) (fun _ => SMap.nil)
         (fun _ =>
@@ -893,11 +939,9 @@ theorem smap_keptAnsi (v : Vt) :
   rw [show modeSet 47 true = csiPriv 47 0x68 from rfl] at hon
   unfold keptAnsi
   exact
-    (((((((hon.comp (smap_id_sgrNum 0)).comp smap_id_cleanAnsi).comp (smap_id_gridAnsi _)).comp
-                      (smap_id_parkAnsi _ _ _)).comp
-                  (smap_charsetsAround v.altSaved (smap_id_escSeq 0x37 (by decide))
-                    (fun _ _ _ _ => rfl))).comp
-              (smap_id_originOffAnsi _)).comp
+    (((((hon.comp (smap_id_sgrNum 0)).comp smap_id_cleanAnsi).comp (smap_id_gridAnsi _)).comp
+              (smap_slotAnsi _ _ v.altSaved (smap_id_escSeq 0x37 (by decide))
+                (fun _ _ _ _ => rfl))).comp
           (h47 false)).congr
       (fun _ => rfl)
 

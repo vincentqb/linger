@@ -96,35 +96,154 @@ theorem rowAnsi_lead (f : Row) (p : Pen) :
   simp only [← Array.foldl_toList, ← Array.find?_toList]
   exact foldl_rowSlot_lead f.toList p
 
+/-- The first cell of `withHeld f` that paints is in the pen of `f`'s first: a held cell becomes a
+blank of one column in its own pen, and the blank of its shadow follows it. -/
+theorem find?_withHeld (f : Row) :
+    ((Render.withHeld f).find? (fun c => c.width != 0)).map Cell.pen =
+      (f.find? (fun c => c.width != 0)).map Cell.pen := by
+  have hsz := Render.size_withHeld f
+  have hwf :
+    ∀ j (hj : j < (Render.withHeld f).size), (Render.withHeld f)[j] = (Render.withHeld f).at j :=
+    fun j hj => (Render.getD_lt' _ j default hj).symm
+  have hff : ∀ j (hj : j < f.size), f[j] = f.at j := fun j hj =>
+    (Render.getD_lt' _ j default hj).symm
+  have hkept : ∀ j, (∀ k, k ≤ j → (f.at k).width = 0) → (Render.withHeld f).at j = f.at j := by
+    intro j hz
+    apply Render.at_withHeld_of_false
+    rw [Render.heldBack_of_width (row := f) (x := j)
+        (by
+          rw [hz j (Nat.le_refl j)]; decide)]
+    cases j with
+    | zero => rfl
+    | succ
+      k =>
+      rw [Nat.add_sub_cancel,
+        Render.heldBack_of_width (row := f) (x := k)
+          (by
+            rw [hz k (by omega)]; decide)]
+      rfl
+  cases hf : f.find? (fun c => c.width != 0) with
+  | none =>
+    have hz : ∀ k, k < f.size → (f.at k).width = 0 := by
+      intro k hk
+      have := Array.find?_eq_none.mp hf _ (Array.getElem_mem hk)
+      rw [hff k hk] at this
+      simpa using this
+    have hW : (Render.withHeld f).find? (fun c => c.width != 0) = none := by
+      rw [Array.find?_eq_none]
+      intro x hx
+      obtain ⟨j, hj, rfl⟩ := Array.mem_iff_getElem.mp hx
+      have hj' : j < f.size := by
+        rw [← hsz]; exact hj
+      rw [hwf j hj, hkept j fun k hk => hz k (by omega)]
+      simp [hz j hj']
+    rw [hW]
+  | some c =>
+    obtain ⟨hc, i, hi, hfi, hbefore⟩ := Array.find?_eq_some_iff_getElem.mp hf
+    have hi' : i < (Render.withHeld f).size := by
+      rw [hsz]; exact hi
+    have hz : ∀ k, k < i → (f.at k).width = 0 := by
+      intro k hk
+      have := hbefore k hk
+      rw [hff k (by omega)] at this
+      simpa using this
+    have hpen : ((Render.withHeld f).at i).pen = c.pen := by
+      rw [Render.at_withHeld hi, ← hfi, hff i hi]
+      split <;> rfl
+    have hfind :
+      (Render.withHeld f).find? (fun c => c.width != 0) = some ((Render.withHeld f).at i) := by
+      rw [Array.find?_eq_some_iff_getElem]
+      refine ⟨?_, i, hi', hwf i hi', fun j hj => ?_⟩
+      · rw [Render.at_withHeld hi]
+        split
+        · rfl
+        · rw [← hff i hi, hfi]; exact hc
+      · rw [hwf j (by omega), hkept j fun k hk => hz k (by omega)]
+        simp [hz j hj]
+    rw [hfind]
+    simp [hpen]
+
+/-- A row's paint, held cells included, from any pen is the optional SGR of its first cell that
+paints, then the rest of its paint from that cell's pen (`rowAnsi_lead`, `find?_withHeld`). -/
+theorem rowPaint_lead (f : Row) (p : Pen) :
+    Render.rowPaint f p =
+      match f.find? (fun c => c.width != 0) with
+      | none => ([], p)
+      | some c =>
+        ((if c.pen == p then [] else Render.penSgr c.pen) ++ (Render.rowPaint f c.pen).1,
+          (Render.rowPaint f c.pen).2) := by
+  have hw := find?_withHeld f
+  have hl := rowAnsi_lead (Render.withHeld f) p
+  cases hf : f.find? (fun c => c.width != 0) with
+  | none =>
+    rw [hf] at hw
+    have hW : (Render.withHeld f).find? (fun c => c.width != 0) = none := by
+      cases h : (Render.withHeld f).find? (fun c => c.width != 0)
+      · rfl
+      · rw [h] at hw; exact absurd hw (by simp)
+    rw [hW] at hl
+    have hnone : ∀ x, x < f.size → Render.heldBack f x = false := by
+      intro x hx
+      apply Render.heldBack_of_width
+      have := Array.find?_eq_none.mp hf _ (Array.getElem_mem hx)
+      have h0 : f[x].width = 0 := by simpa using this
+      rw [show f.at x = f[x] from Render.getD_lt' f x default hx, h0]; decide
+    show Render.rowPaint f p = ([], p)
+    ext
+    · simp only [Render.rowPaint_fst, hl, Render.heldAnsi_of_none hnone, List.nil_append]
+    · simp only [Render.rowPaint_snd, hl, Render.heldAnsi_of_none hnone]
+  | some c =>
+    rw [hf] at hw
+    cases hW : (Render.withHeld f).find? (fun c => c.width != 0) with
+    | none =>
+      rw [hW] at hw; exact absurd hw (by simp)
+    | some c' =>
+      rw [hW] at hw hl
+      have hpen : c'.pen = c.pen := by simpa using hw
+      have hl' :
+        Render.rowAnsi (Render.withHeld f) p =
+          ((if c.pen == p then [] else Render.penSgr c.pen) ++
+              (Render.rowAnsi (Render.withHeld f) c.pen).1,
+            (Render.rowAnsi (Render.withHeld f) c.pen).2) := by
+        rw [hl, ← hpen]
+      show
+        Render.rowPaint f p =
+          ((if c.pen == p then [] else Render.penSgr c.pen) ++ (Render.rowPaint f c.pen).1,
+            (Render.rowPaint f c.pen).2)
+      ext
+      · rw [Render.rowPaint_fst, Render.rowPaint_fst, hl']
+        simp only [List.append_assoc]
+      · rw [Render.rowPaint_snd, Render.rowPaint_snd, hl']
+
 theorem trimmed_eq (row : Row) (e : End) : trimmed row e = Render.written row e := by
   unfold trimmed Render.written
   rfl
 
 theorem after_ofFitted (f : Row) (e : End) (pen : Pen) :
-    (Paint.ofFitted f e).after pen = (Render.rowAnsi (Render.written f e) pen).2 := by
+    (Paint.ofFitted f e).after pen = (Render.rowPaint (Render.written f e) pen).2 := by
   simp only [Paint.ofFitted, trimmed_eq]
   generalize Render.written f e = w
-  rw [rowAnsi_lead w pen]
+  rw [rowPaint_lead w pen]
   cases w.find? (fun c => c.width != 0) <;> simp [Paint.after]
 
 theorem next_ofFitted (f : Row) (e : End) (pen : Pen) :
     (Paint.ofFitted f e).next pen =
-      if (Render.rowAnsi (Render.written f e) pen).2.bg = .default then
-        (Render.rowAnsi (Render.written f e) pen).2
+      if (Render.rowPaint (Render.written f e) pen).2.bg = .default then
+        (Render.rowPaint (Render.written f e) pen).2
       else {} := by
   unfold Paint.next
   rw [after_ofFitted]
 
 theorem onto_ofFitted (f : Row) (e : End) (pen : Pen) (tail : Render.Bytes) :
     (Paint.ofFitted f e).onto pen tail =
-      (Render.rowAnsi (Render.written f e) pen).1 ++
-        ((if (Render.rowAnsi (Render.written f e) pen).2.bg = .default then []
+      (Render.rowPaint (Render.written f e) pen).1 ++
+        ((if (Render.rowPaint (Render.written f e) pen).2.bg = .default then []
           else [0x1B, 0x5B, 0x30, 0x6D]) ++
           (0x0D :: 0x0A :: tail)) := by
   have hend :
     (if ((Paint.ofFitted f e).after pen).bg = .default then (0x0D :: 0x0A :: tail : Render.Bytes)
       else Render.csiNum 0 0x6D ++ 0x0D :: 0x0A :: tail) =
-      (if (Render.rowAnsi (Render.written f e) pen).2.bg = .default then []
+      (if (Render.rowPaint (Render.written f e) pen).2.bg = .default then []
         else [0x1B, 0x5B, 0x30, 0x6D]) ++
         (0x0D :: 0x0A :: tail) := by
     rw [after_ofFitted, Render.sgr0_eq]
@@ -132,20 +251,20 @@ theorem onto_ofFitted (f : Row) (e : End) (pen : Pen) (tail : Render.Bytes) :
   unfold Paint.onto
   rw [hend]
   generalize
-    (if (Render.rowAnsi (Render.written f e) pen).2.bg = .default then []
+    (if (Render.rowPaint (Render.written f e) pen).2.bg = .default then []
       else [0x1B, 0x5B, 0x30, 0x6D]) ++
       (0x0D :: 0x0A :: tail) =
     T
   simp only [Paint.ofFitted, trimmed_eq]
   generalize Render.written f e = w
-  rw [rowAnsi_lead w pen]
+  rw [rowPaint_lead w pen]
   cases w.find? (fun c => c.width != 0) <;> simp [bytesOnto_toByteArray]
 
 theorem cost_ofFitted (f : Row) (e : End) : (Paint.ofFitted f e).cost = Render.sbRowCost f e := by
   unfold Render.sbRowCost
   simp only [Paint.ofFitted, trimmed_eq]
   generalize Render.written f e = w
-  rw [rowAnsi_lead w {}]
+  rw [rowPaint_lead w {}]
   cases w.find? (fun c => c.width != 0) with
   | none => rfl
   | some c => by_cases hc : c.pen = ({} : Pen) <;> simp [hc]
@@ -169,7 +288,7 @@ theorem select_eq (cols : Nat) :
 theorem paintsOnto_map :
     ∀ (ls : List (Row × End)) (pen : Pen) (tail : Render.Bytes),
       paintsOnto (ls.map fun l => Paint.ofFitted l.1 l.2) pen tail =
-        Render.historyLines Render.rowAnsi ls pen ++ tail
+        Render.historyLines Render.rowPaint ls pen ++ tail
   | [], pen, tail => by simp [paintsOnto, Render.historyLines]
   | (f, e) :: ls, pen, tail => by
     simp only [List.map_cons, paintsOnto]
@@ -196,7 +315,7 @@ theorem walk_bytes (v : Vt) (after : Render.Bytes) :
           Render.csiNum 3 0x4A ++
             (Render.csiNum 0 0x6D ++
               (Render.csiB ++ [0x48] ++
-                Render.historyLines Render.rowAnsi (Render.sbLines v) {})) ++
+                Render.historyLines Render.rowPaint (Render.sbLines v) {})) ++
             (List.replicate (v.rows - 1) Render.crlfB).flatten) ++
         after := by
   rw [select_eq, List.append_nil, ← List.map_reverse]
@@ -235,8 +354,8 @@ theorem text_uncons (text : String.Slice) :
 
 theorem rows_uncons (row : Row) (rows : List Row) (pen : Pen) :
     partBytes (.rows (row :: rows) pen) =
-      (Render.rowAnsi row pen).1 ++ (if rows.isEmpty then [] else [0x0D, 0x0A]) ++
-        partBytes (.rows rows (Render.rowAnsi row pen).2) := by
+      (Render.rowPaint row pen).1 ++ (if rows.isEmpty then [] else [0x0D, 0x0A]) ++
+        partBytes (.rows rows (Render.rowPaint row pen).2) := by
   cases rows <;> simp [partBytes, Render.rowsAnsi, Render.joinCRLF, List.append_assoc]
 
 /-- Every emitted piece is precisely a prefix, and the new cursor is precisely
@@ -257,7 +376,7 @@ theorem next_faithful {budget : Nat} {p q : Plan} {bytes : Render.Bytes}
     simp [List.append_assoc]
   · simp [remaining, partsBytes, partBytes, Render.rowsAnsi, Render.joinCRLF, *]
   · simp only [remaining, partsBytes, List.flatMap_cons, List.nil_append, *]
-    rw [rows_uncons, ‹Render.rowAnsi _ _ = _›]
+    rw [rows_uncons, ‹Render.rowPaint _ _ = _›]
     simp [List.append_assoc]
   · simp [remaining, partsBytes, partBytes, List.append_assoc, *]
 
@@ -365,7 +484,7 @@ theorem next_storage {budget : Nat} {p q : Plan} {bytes : Render.Bytes}
     omega
   · simp_all [storageBudget, literalBytes, largestPaint, largestRow]
   · rename_i row rows pen _ _ _ _ hrow
-    have cost := Render.rowAnsi_len_add_crlf_le_cost row pen
+    have cost := Render.rowPaint_len_add_crlf_le_cost row pen
     rw [hrow] at cost
     have sep : (if rows.isEmpty = true then ([] : Render.Bytes) else [0x0D, 0x0A]).length ≤ 2 := by
       split <;> simp

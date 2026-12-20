@@ -3340,7 +3340,8 @@ theorem lines_bounded_rejects_unlisted :
 theorem formats_round_trip (afterSave : List UInt8 → Option (List UInt8))
     (kept : Record.Kept afterSave) :
     Session.FormatsRoundTrip.of Session.wire Session.impl Session.store Vt.Vt.init Vt.Vt.feed
-      Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+      Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+      Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3349,7 +3350,7 @@ theorem formats_round_trip_rejects_silence :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of (Wire.Codec.silent Session.wire) Session.impl Session.store
             Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
-            afterSave := by
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3358,7 +3359,7 @@ theorem formats_round_trip_rejects_one :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of (Wire.Codec.uncut Session.wire) Session.impl Session.store
             Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
-            afterSave := by
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3367,7 +3368,7 @@ theorem formats_round_trip_rejects_any :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of (Wire.Codec.anyLevel Session.wire) Session.impl Session.store
             Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
-            afterSave := by
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3376,7 +3377,7 @@ theorem formats_round_trip_rejects_unread :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of (Wire.Codec.asSent Session.wire) Session.impl Session.store
             Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
-            afterSave := by
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3385,7 +3386,7 @@ theorem formats_round_trip_rejects_dropped :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of (Wire.Codec.dropsProtocol Session.wire) Session.impl
             Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
-            afterSave := by
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3394,7 +3395,7 @@ theorem formats_round_trip_rejects_broken :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of (Wire.Codec.broken Session.wire) Session.impl Session.store
             Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
-            afterSave := by
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3403,7 +3404,7 @@ theorem formats_round_trip_rejects_empty :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire (Session.Machine.unreported Session.impl)
             Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
-            afterSave := by
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3412,7 +3413,7 @@ theorem formats_round_trip_rejects_unversioned :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire (Session.Machine.unversioned Session.impl)
             Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
-            afterSave := by
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3421,7 +3422,8 @@ theorem formats_round_trip_rejects_refusal :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.refusing Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3430,7 +3432,8 @@ theorem formats_round_trip_rejects_fixed :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.savesOnly Session.store ⟨Vt.Vt.init 1 1, "x", []⟩) Vt.Vt.init
-            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape
+            Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3439,7 +3442,8 @@ theorem formats_round_trip_rejects_stored :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.forgetsDescription Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3448,7 +3452,8 @@ theorem formats_round_trip_rejects_current :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.versionBlind Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3457,7 +3462,8 @@ theorem formats_round_trip_rejects_refuses_five :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.refusesFive Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3466,7 +3472,8 @@ theorem formats_round_trip_rejects_refuses_six :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.refusesSix Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3475,7 +3482,8 @@ theorem formats_round_trip_rejects_refuses_seven :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.refusesSeven Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3484,7 +3492,38 @@ theorem formats_round_trip_rejects_refuses_eight :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.refusesEight Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave := by
+  sorry
+
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_refuses_nine :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.refusesNine Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave := by
+  sorry
+
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_refuses_one :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.refusesOne Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave := by
+  sorry
+
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_refuses_two :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.refusesTwo Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3493,7 +3532,8 @@ theorem formats_round_trip_rejects_forgets_repeat :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.forgetsRepeat Session.store Vt.Vt.feed) Vt.Vt.init Vt.Vt.feed
-            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape
+            Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3502,7 +3542,8 @@ theorem formats_round_trip_rejects_exacting :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.exacting Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3511,7 +3552,8 @@ theorem formats_round_trip_rejects_unbounded :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.unbounded Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3520,7 +3562,8 @@ theorem formats_round_trip_rejects_out_of_bounds :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.outOfBounds Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3529,7 +3572,7 @@ theorem formats_round_trip_rejects_level_only :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of (Wire.Codec.levelOnly Session.wire) Session.impl Session.store
             Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
-            afterSave := by
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3538,7 +3581,7 @@ theorem formats_round_trip_rejects_stale_header :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire (Session.Machine.staleHeader Session.impl)
             Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
-            afterSave := by
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3548,7 +3591,7 @@ theorem formats_round_trip_rejects_falls_back :
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.fallsBack Session.store ⟨Vt.Vt.feed (Vt.Vt.init 1 1) [0x1B], "", []⟩)
             Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
-            afterSave := by
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3557,7 +3600,8 @@ theorem formats_round_trip_rejects_unreaped :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.unreaped Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3566,7 +3610,8 @@ theorem formats_round_trip_rejects_leaves_running :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.leavesRunning Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3575,7 +3620,8 @@ theorem formats_round_trip_rejects_presumes_success :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.presumesSuccess Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3584,7 +3630,8 @@ theorem formats_round_trip_rejects_answers_missing :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.answersMissing Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3593,7 +3640,7 @@ theorem formats_round_trip_rejects_newest_only :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire (Session.Machine.newestOnly Session.impl)
             Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
-            afterSave := by
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3602,7 +3649,7 @@ theorem formats_round_trip_rejects_refuses_three :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire (Session.Machine.refusesThree Session.impl)
             Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
-            afterSave := by
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3611,7 +3658,7 @@ theorem formats_round_trip_rejects_blanks_old :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire (Session.Machine.blanksOld Session.impl)
             Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
-            afterSave := by
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3620,7 +3667,7 @@ theorem formats_round_trip_rejects_renumbers_info :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of (Wire.Codec.renumbersInfo Session.wire) Session.impl
             Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
-            afterSave := by
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3629,7 +3676,8 @@ theorem formats_round_trip_rejects_refuses_first :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.refusesFirst Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3638,7 +3686,8 @@ theorem formats_round_trip_rejects_blanks_old_checkpoint :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.blanksOld Session.store (Vt.Vt.init 80 24)) Vt.Vt.init Vt.Vt.feed
-            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape
+            Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3647,7 +3696,8 @@ theorem formats_round_trip_rejects_misreads_two :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.misreadsTwo Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3656,7 +3706,8 @@ theorem formats_round_trip_rejects_publishes_two :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.publishesTwo Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3665,7 +3716,8 @@ theorem formats_round_trip_rejects_never_publishes :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.neverPublishes Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3674,7 +3726,8 @@ theorem formats_round_trip_rejects_publishes_working :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.publishesWorking Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3683,7 +3736,7 @@ theorem formats_round_trip_rejects_hoarding :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of (Wire.Codec.hoarding Session.wire) Session.impl Session.store
             Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
-            afterSave := by
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3692,7 +3745,8 @@ theorem formats_round_trip_rejects_reads_idle_two :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.readsIdleTwo Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3701,7 +3755,8 @@ theorem formats_round_trip_rejects_pads_saved :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.padsSaved Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -3710,7 +3765,8 @@ theorem formats_round_trip_rejects_asks_idle_two :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.asksIdleTwo Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave := by
   sorry
 
 theorem names_one_to_one

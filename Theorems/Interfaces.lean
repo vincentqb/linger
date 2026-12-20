@@ -4180,7 +4180,8 @@ private theorem live_fit {v : Vt.Vt} (h : Vt.LiveReachableVt v) : Vt.LiveReachab
 theorem formats_round_trip (afterSave : List UInt8 → Option (List UInt8))
     (kept : Record.Kept afterSave) :
     Session.FormatsRoundTrip.of Session.wire Session.impl Session.store Vt.Vt.init Vt.Vt.feed
-      Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+      Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+      Vt.Vt.stashedCursor afterSave :=
   ⟨⟨⟨fun ms fits chunks cut =>
         ⟨(Wire.feedAll_feed _ _).trans
             (Wire.decode_encode_chunked ms (fun m hm => Wire.fits_wf m (fits m hm)) chunks cut),
@@ -4188,26 +4189,20 @@ theorem formats_round_trip (afterSave : List UInt8 → Option (List UInt8))
         Session.wire_held⟩,
       Wire.inputFrames_exact, Wire.admits_iff, Wire.named_reads, fun _ _ s _ =>
       ⟨(Session.infoFields_wire s).1, Handoff.save_headed s⟩, Handoff.load_unknown,
+      fun _ _ _ _ known loaded => Handoff.load_screen known loaded,
       Checkpoint.loadBytes_saveBytes_within, fun _ _ loaded =>
       ⟨Checkpoint.loadBytes_decodable loaded, Checkpoint.loadBytes_resave loaded⟩,
-      fun c live undescribed old format3 => by
-      rw [store_load, Checkpoint.loadBytes_format3 c live old format3,
-        Checkpoint.readFields_three c.fields undescribed],
-      fun c live old format4 => by
-      rw [store_load, Checkpoint.loadBytes_format4 c live old format4, Checkpoint.readFields_four],
-      fun c live old format5 => Checkpoint.loadBytes_format5 c live old format5,
-      fun c live old format6 => Checkpoint.loadBytes_format6 c live old format6,
-      fun c live old format7 => Checkpoint.loadBytes_format7 c live old format7,
-      fun c live old format8 => Checkpoint.loadBytes_format8 c live old format8,
-      Record.reads_back kept⟩,
+      fun _ c old older tagged => Checkpoint.loadBytes_retagged older c old tagged,
+      Checkpoint.format2_common, Checkpoint.format1_common, Record.reads_back kept⟩,
     Session.formats_frozen⟩
 
 private theorem formats_round_trip_rejects_silence_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip (Wire.Codec.silent Session.wire) State.boot Handoff.load
-            Session.step Session.infoFields Handoff.save Session.store Vt.Vt.init Vt.Vt.feed
-            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Session.step Session.infoFields Handoff.save (Session.Machine.screen Session.impl)
+            Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave := by
   intro h
   -- a file system that keeps every record whole, as the claim says, and a message sent as nothing
   have read :=
@@ -4218,15 +4213,17 @@ theorem formats_round_trip_rejects_silence :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of (Wire.Codec.silent Session.wire) Session.impl Session.store
-            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave :=
   fun h => formats_round_trip_rejects_silence_parts fun a k => (h a k).1
 
 private theorem formats_round_trip_rejects_one_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip (Wire.Codec.uncut Session.wire) State.boot Handoff.load
-            Session.step Session.infoFields Handoff.save Session.store Vt.Vt.init Vt.Vt.feed
-            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Session.step Session.infoFields Handoff.save (Session.Machine.screen Session.impl)
+            Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave := by
   intro h
   -- typed bytes one frame over the cap, sent as one frame
   obtain ⟨_, _, _, fits⟩ := (h some (fun _ => rfl)).2.1 (List.replicate (Wire.maxPayload + 1) 0)
@@ -4238,15 +4235,17 @@ theorem formats_round_trip_rejects_one :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of (Wire.Codec.uncut Session.wire) Session.impl Session.store
-            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave :=
   fun h => formats_round_trip_rejects_one_parts fun a k => (h a k).1
 
 private theorem formats_round_trip_rejects_any_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip (Wire.Codec.anyLevel Session.wire) State.boot Handoff.load
-            Session.step Session.infoFields Handoff.save Session.store Vt.Vt.init Vt.Vt.feed
-            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Session.step Session.infoFields Handoff.save (Session.Machine.screen Session.impl)
+            Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave := by
   intro h
   -- an attach that names no protocol level
   cases ((h some (fun _ => rfl)).2.2.1 none).1 rfl
@@ -4255,15 +4254,17 @@ theorem formats_round_trip_rejects_any :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of (Wire.Codec.anyLevel Session.wire) Session.impl Session.store
-            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave :=
   fun h => formats_round_trip_rejects_any_parts fun a k => (h a k).1
 
 private theorem formats_round_trip_rejects_unread_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip (Wire.Codec.asSent Session.wire) State.boot Handoff.load
-            Session.step Session.infoFields Handoff.save Session.store Vt.Vt.init Vt.Vt.feed
-            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Session.step Session.infoFields Handoff.save (Session.Machine.screen Session.impl)
+            Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave := by
   intro h
   -- a reader that leaves an older daemon's field as it was still reads `protocol`
   have k := ((h some (fun _ => rfl)).2.2.2.1 [("protocol", "4")]).1
@@ -4273,30 +4274,37 @@ theorem formats_round_trip_rejects_unread :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of (Wire.Codec.asSent Session.wire) Session.impl Session.store
-            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave :=
   fun h => formats_round_trip_rejects_unread_parts fun a k => (h a k).1
 
 private theorem formats_round_trip_rejects_dropped_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip (Wire.Codec.dropsProtocol Session.wire) State.boot Handoff.load
-            Session.step Session.infoFields Handoff.save Session.store Vt.Vt.init Vt.Vt.feed
-            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Session.step Session.infoFields Handoff.save (Session.Machine.screen Session.impl)
+            Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave := by
   intro h
   -- a reader that drops an older daemon's `protocol` reads no `wire` from it
   have k := ((h some (fun _ => rfl)).2.2.2.1 [("protocol", "4")]).2.1
   simp [Wire.Codec.dropsProtocol] at k
 
 theorem formats_round_trip_rejects_dropped :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → Session.FormatsRoundTrip.of (Wire.Codec.dropsProtocol Session.wire) Session.impl Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of (Wire.Codec.dropsProtocol Session.wire) Session.impl
+            Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave :=
   fun h => formats_round_trip_rejects_dropped_parts fun a k => (h a k).1
 
 private theorem formats_round_trip_rejects_broken_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip (Wire.Codec.broken Session.wire) State.boot Handoff.load
-            Session.step Session.infoFields Handoff.save Session.store Vt.Vt.init Vt.Vt.feed
-            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Session.step Session.infoFields Handoff.save (Session.Machine.screen Session.impl)
+            Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave := by
   intro h
   -- no message, cut into no chunk: the decoder of a connection that brought nothing has failed
   have fresh := ((h some (fun _ => rfl)).1.1 [] (by simp) [] rfl).2
@@ -4306,15 +4314,18 @@ theorem formats_round_trip_rejects_broken :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of (Wire.Codec.broken Session.wire) Session.impl Session.store
-            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave :=
   fun h => formats_round_trip_rejects_broken_parts fun a k => (h a k).1
 
 private theorem formats_round_trip_rejects_empty_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            (fun (_ : State) => ([] : List (String × String))) Handoff.save Session.store Vt.Vt.init
-            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            (fun (_ : State) => ([] : List (String × String))) Handoff.save
+            (Session.Machine.screen (Session.Machine.unreported Session.impl)) Session.store
+            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave := by
   intro h
   -- a daemon just booted, whose `info` answer lists nothing
   exact
@@ -4324,7 +4335,11 @@ private theorem formats_round_trip_rejects_empty_parts :
       (by simp)
 
 theorem formats_round_trip_rejects_empty :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → Session.FormatsRoundTrip.of Session.wire (Session.Machine.unreported Session.impl) Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire (Session.Machine.unreported Session.impl)
+            Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave :=
   fun h => formats_round_trip_rejects_empty_parts fun a k => (h a k).1
 
 private theorem formats_round_trip_rejects_unversioned_parts :
@@ -4335,8 +4350,10 @@ private theorem formats_round_trip_rejects_unversioned_parts :
               Handoff.load
                 (Handoff.header Handoff.version ++
                   bytes.drop (Handoff.header Handoff.version).length))
-            Session.step Session.infoFields Handoff.save Session.store Vt.Vt.init Vt.Vt.feed
-            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Session.step Session.infoFields Handoff.save
+            (Session.Machine.screen (Session.Machine.unversioned Session.impl)) Session.store
+            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave := by
   intro h
   -- a reader that ignores the version a handoff names reads one of format 200
   let s := State.boot (Vt.Vt.init 1 1) [] []
@@ -4356,19 +4373,25 @@ private theorem formats_round_trip_rejects_unversioned_parts :
   cases refused
 
 theorem formats_round_trip_rejects_unversioned :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → Session.FormatsRoundTrip.of Session.wire (Session.Machine.unversioned Session.impl) Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire (Session.Machine.unversioned Session.impl)
+            Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave :=
   fun h => formats_round_trip_rejects_unversioned_parts fun a k => (h a k).1
 
 private theorem formats_round_trip_rejects_refusal_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            Session.infoFields Handoff.save (Checkpoint.Store.refusing Session.store) Vt.Vt.init
-            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Session.infoFields Handoff.save (Session.Machine.screen Session.impl)
+            (Checkpoint.Store.refusing Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave := by
   intro h
   -- a reader that refuses every checkpoint, a fresh screen's among them
   cases
-    ((h some (fun _ => rfl)).2.2.2.2.2.2.1 ⟨Vt.Vt.init 1 1, "", []⟩).1
+    ((h some (fun _ => rfl)).2.2.2.2.2.2.2.1 ⟨Vt.Vt.init 1 1, "", []⟩).1
       (Checkpoint.within_of_liveReachable (.init 1 1)) (live_fit (.init 1 1))
 
 theorem formats_round_trip_rejects_refusal :
@@ -4376,21 +4399,23 @@ theorem formats_round_trip_rejects_refusal :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.refusing Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave :=
   fun h => formats_round_trip_rejects_refusal_parts fun a k => (h a k).1
 
 private theorem formats_round_trip_rejects_fixed_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            Session.infoFields Handoff.save
+            Session.infoFields Handoff.save (Session.Machine.screen Session.impl)
             (Checkpoint.Store.savesOnly Session.store ⟨Vt.Vt.init 1 1, "x", []⟩) Vt.Vt.init
-            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape
+            Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave := by
   intro h
   -- a writer that saves one checkpoint whatever it is given, so another saved one reads as it
   have empty := Checkpoint.loadBytes_saveBytes_live ⟨Vt.Vt.init 1 1, "", []⟩ (.init 1 1)
   have other := Checkpoint.loadBytes_saveBytes_live ⟨Vt.Vt.init 1 1, "x", []⟩ (.init 1 1)
-  have same := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.1 _ _ empty).2.symm.trans other
+  have same := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.1 _ _ empty).2.symm.trans other
   exact absurd (congrArg (Option.map Checkpoint.Ckpt.cwd) same) (by decide)
 
 theorem formats_round_trip_rejects_fixed :
@@ -4398,162 +4423,231 @@ theorem formats_round_trip_rejects_fixed :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.savesOnly Session.store ⟨Vt.Vt.init 1 1, "x", []⟩) Vt.Vt.init
-            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape
+            Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave :=
   fun h => formats_round_trip_rejects_fixed_parts fun a k => (h a k).1
 
 private theorem formats_round_trip_rejects_stored_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            Session.infoFields Handoff.save (Checkpoint.Store.forgetsDescription Session.store)
-            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
-            afterSave := by
+            Session.infoFields Handoff.save (Session.Machine.screen Session.impl)
+            (Checkpoint.Store.forgetsDescription Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave := by
   intro h
   -- a reader that drops the description an older record reads with
   have k :=
-    (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.1 ⟨Vt.Vt.init 1 1, "", [("tmux.window-title", "w")]⟩
-      (.init 1 1) (by simp)
-      ⟨([0x4C, 0x4E, 0x47, 0x52, 3] ++
+    (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.1 3 ⟨Vt.Vt.init 1 1, "", [("tmux.window-title", "w")]⟩
+      ⟨(Checkpoint.header 3 ++
             (Checkpoint.saveBytes
                   ⟨Vt.Vt.init 1 1, "", [("tmux.window-title", "w")]⟩).data.toList.drop
               5).toArray⟩
-      (by simp [Checkpoint.Store.forgetsDescription])
+      (by decide) rfl
+  have real :=
+    (formats_round_trip some (fun _ => rfl)).1.2.2.2.2.2.2.2.2.2.1 3
+      ⟨Vt.Vt.init 1 1, "", [("tmux.window-title", "w")]⟩
+      ⟨(Checkpoint.header 3 ++
+            (Checkpoint.saveBytes
+                  ⟨Vt.Vt.init 1 1, "", [("tmux.window-title", "w")]⟩).data.toList.drop
+              5).toArray⟩
+      (by decide) rfl
   simp only [Checkpoint.Store.forgetsDescription] at k
-  rw [(formats_round_trip some (fun _ => rfl)).1.2.2.2.2.2.2.2.2.1
-      ⟨Vt.Vt.init 1 1, "", [("tmux.window-title", "w")]⟩ (.init 1 1) (by simp) _ (by simp)] at k
-  simp [Checkpoint.importDescription] at k
+  rw [real, store_load, store_save, Checkpoint.loadBytes_saveBytes_live _ (.init 1 1)] at k
+  simp [Checkpoint.labelsOf, Checkpoint.importDescription] at k
 
 theorem formats_round_trip_rejects_stored :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.forgetsDescription Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave :=
   fun h => formats_round_trip_rejects_stored_parts fun a k => (h a k).1
 
 private theorem formats_round_trip_rejects_current_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            Session.infoFields Handoff.save (Checkpoint.Store.versionBlind Session.store) Vt.Vt.init
-            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Session.infoFields Handoff.save (Session.Machine.screen Session.impl)
+            (Checkpoint.Store.versionBlind Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave := by
   intro h
   -- a reader that takes a format 4 record for today's keeps its `started_by` label as a starter
   have k :=
-    (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.1 ⟨Vt.Vt.init 1 1, "", [("started_by", "x")]⟩
-      (.init 1 1) ⟨(Checkpoint.saveV4 ⟨Vt.Vt.init 1 1, "", [("started_by", "x")]⟩).toArray⟩
-      (by simp [Checkpoint.saveV4_bytes, Checkpoint.Store.versionBlind])
-  simp only [Checkpoint.Store.versionBlind, store_load] at k
-  rw [Checkpoint.saveV4_retag, Checkpoint.loadBytes_saveBytes_live _ (.init 1 1)] at k
-  simp at k
+    (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.1 4 ⟨Vt.Vt.init 1 1, "", [("started_by", "x")]⟩
+      ⟨(Checkpoint.header 4 ++
+            (Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "", [("started_by", "x")]⟩).data.toList.drop
+              5).toArray⟩
+      (by decide) rfl
+  simp only [Checkpoint.Store.versionBlind, store_load, store_save] at k
+  rw [Checkpoint.header_retag, Checkpoint.saveBytes_retag,
+    Checkpoint.loadBytes_saveBytes_live _ (.init 1 1)] at k
+  simp [Checkpoint.labelsOf] at k
 
 theorem formats_round_trip_rejects_current :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.versionBlind Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave :=
   fun h => formats_round_trip_rejects_current_parts fun a k => (h a k).1
 
-private theorem formats_round_trip_rejects_refuses_five_parts :
+/-- A store that refuses each record whose tag is `t`, a tag other than today's, and reads the
+others as linger's store does, refuses today's layout under the tag, though it reads today's
+record of a checkpoint a session can hold. -/
+private theorem refuses_tagged {t : List UInt8} (len : t.length = 5) (fresh : Checkpoint.magic ≠ t)
+    (rest : List UInt8) (c : Checkpoint.Ckpt Vt.Vt) (live : Vt.LiveReachableVt c.vt)
+    (g : Checkpoint.Ckpt Vt.Vt → Checkpoint.Ckpt Vt.Vt) :
+    (if (t ++ rest).take 5 = t then none else Checkpoint.loadBytes ⟨(t ++ rest).toArray⟩) ≠
+      (if (Checkpoint.saveBytes c).data.toList.take 5 = t then none
+          else Checkpoint.loadBytes (Checkpoint.saveBytes c)).map
+        g := by
+  simp [List.take_left' len, Checkpoint.saveBytes_tag, fresh,
+    Checkpoint.loadBytes_saveBytes_live c live]
+
+/-- A store that refuses each record of format `n`, one whose layout today's extends, and reads the
+others as linger's store does, breaks the round trip: it refuses today's record of a blank
+terminal under that format's tag. -/
+private theorem refuses_old (n : Nat) (old : n ∈ [3, 4, 5, 6, 7, 8, 9])
+    (fresh : Checkpoint.magic ≠ Checkpoint.header n) :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            Session.infoFields Handoff.save (Checkpoint.Store.refusesFive Session.store) Vt.Vt.init
-            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Session.infoFields Handoff.save (Session.Machine.screen Session.impl)
+            { Session.store with
+              load := fun b =>
+                if b.data.toList.take 5 = Checkpoint.header n then none else Session.store.load b }
+            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave := by
   intro h
-  -- a reader that refuses a record of format 5, whose layout today's extends
-  have k :=
-    (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.1 ⟨Vt.Vt.init 1 1, "", []⟩ (.init 1 1)
-      ⟨(Checkpoint.saveV5 ⟨Vt.Vt.init 1 1, "", []⟩).toArray⟩
-      (by simp [Checkpoint.saveV5_bytes, Checkpoint.Store.refusesFive])
-  simp [Checkpoint.Store.refusesFive, Checkpoint.saveV5_bytes] at k
+  exact
+    refuses_tagged (t := Checkpoint.header n) rfl fresh
+      ((Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "", []⟩).data.toList.drop 5) ⟨Vt.Vt.init 1 1, "", []⟩
+      (.init 1 1) _
+      ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.1 n ⟨Vt.Vt.init 1 1, "", []⟩
+        ⟨(Checkpoint.header n ++
+              (Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "", []⟩).data.toList.drop 5).toArray⟩
+        old rfl)
 
 theorem formats_round_trip_rejects_refuses_five :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.refusesFive Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
-  fun h => formats_round_trip_rejects_refuses_five_parts fun a k => (h a k).1
-
-private theorem formats_round_trip_rejects_refuses_six_parts :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
-        Record.Kept afterSave →
-          Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            Session.infoFields Handoff.save (Checkpoint.Store.refusesSix Session.store) Vt.Vt.init
-            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
-  intro h
-  -- a reader that refuses a record of format 6, whose layout today's extends
-  have k :=
-    (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.1 ⟨Vt.Vt.init 1 1, "", []⟩ (.init 1 1)
-      ⟨(Checkpoint.saveV6 ⟨Vt.Vt.init 1 1, "", []⟩).toArray⟩
-      (by simp [Checkpoint.saveV6_bytes, Checkpoint.Store.refusesSix])
-  simp [Checkpoint.Store.refusesSix, Checkpoint.saveV6_bytes] at k
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave :=
+  fun h => refuses_old 5 (by decide) (by decide) fun a k => (h a k).1
 
 theorem formats_round_trip_rejects_refuses_six :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.refusesSix Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
-  fun h => formats_round_trip_rejects_refuses_six_parts fun a k => (h a k).1
-
-private theorem formats_round_trip_rejects_refuses_seven_parts :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
-        Record.Kept afterSave →
-          Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            Session.infoFields Handoff.save (Checkpoint.Store.refusesSeven Session.store) Vt.Vt.init
-            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
-  intro h
-  -- a reader that refuses a record of format 7, whose layout today's extends
-  have k :=
-    (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.2.1 ⟨Vt.Vt.init 1 1, "", []⟩ (.init 1 1)
-      ⟨(Checkpoint.saveV7 ⟨Vt.Vt.init 1 1, "", []⟩).toArray⟩
-      (by simp [Checkpoint.saveV7_bytes, Checkpoint.Store.refusesSeven])
-  simp [Checkpoint.Store.refusesSeven, Checkpoint.saveV7_bytes] at k
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave :=
+  fun h => refuses_old 6 (by decide) (by decide) fun a k => (h a k).1
 
 theorem formats_round_trip_rejects_refuses_seven :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.refusesSeven Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
-  fun h => formats_round_trip_rejects_refuses_seven_parts fun a k => (h a k).1
-
-private theorem formats_round_trip_rejects_refuses_eight_parts :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
-        Record.Kept afterSave →
-          Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            Session.infoFields Handoff.save (Checkpoint.Store.refusesEight Session.store) Vt.Vt.init
-            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
-  intro h
-  -- a reader that refuses a record of format 8, whose layout today's extends
-  have k :=
-    (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.2.2.1 ⟨Vt.Vt.init 1 1, "", []⟩ (.init 1 1)
-      ⟨(Checkpoint.saveV8 ⟨Vt.Vt.init 1 1, "", []⟩).toArray⟩
-      (by simp [Checkpoint.saveV8_bytes, Checkpoint.Store.refusesEight])
-  simp [Checkpoint.Store.refusesEight, Checkpoint.saveV8_bytes] at k
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave :=
+  fun h => refuses_old 7 (by decide) (by decide) fun a k => (h a k).1
 
 theorem formats_round_trip_rejects_refuses_eight :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.refusesEight Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
-  fun h => formats_round_trip_rejects_refuses_eight_parts fun a k => (h a k).1
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave :=
+  fun h => refuses_old 8 (by decide) (by decide) fun a k => (h a k).1
+
+theorem formats_round_trip_rejects_refuses_nine :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.refusesNine Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave :=
+  fun h => refuses_old 9 (by decide) (by decide) fun a k => (h a k).1
+
+private theorem formats_round_trip_rejects_refuses_one_parts :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
+            Session.infoFields Handoff.save (Session.Machine.screen Session.impl)
+            (Checkpoint.Store.refusesOne Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave := by
+  intro h
+  have k :=
+    ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.1 ⟨Vt.Vt.init 1 1, "", []⟩ _ _ rfl rfl).2.2
+  exact
+    refuses_tagged (t := [0x4C, 0x4E, 0x47, 0x52, 1]) rfl (by decide)
+      (Checkpoint.common
+        ((Checkpoint.saveBytes
+              ⟨Vt.Vt.withSavedOrigin (Vt.Vt.withShape (Vt.Vt.init 1 1) 0) false, "",
+                []⟩).data.toList.drop
+          5)
+        ((Checkpoint.saveBytes
+              ⟨Vt.Vt.withSavedOrigin (Vt.Vt.withShape (Vt.Vt.init 1 1) 1) true, "",
+                []⟩).data.toList.drop
+          5))
+      ⟨Vt.Vt.withSavedOrigin (Vt.Vt.withShape (Vt.Vt.init 1 1) 0) false, "", []⟩ (.init 1 1) _ k
+
+theorem formats_round_trip_rejects_refuses_one :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.refusesOne Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave :=
+  fun h => formats_round_trip_rejects_refuses_one_parts fun a k => (h a k).1
+
+private theorem formats_round_trip_rejects_refuses_two_parts :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
+            Session.infoFields Handoff.save (Session.Machine.screen Session.impl)
+            (Checkpoint.Store.refusesTwo Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave := by
+  intro h
+  have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.1 ⟨Vt.Vt.init 1 1, "", []⟩ _ _ rfl rfl).2.2
+  exact
+    refuses_tagged (t := [0x4C, 0x4E, 0x47, 0x52, 2]) rfl (by decide)
+      (Checkpoint.common
+        ((Checkpoint.saveBytes ⟨Vt.Vt.withShape (Vt.Vt.init 1 1) 0, "", []⟩).data.toList.drop 5)
+        ((Checkpoint.saveBytes ⟨Vt.Vt.withShape (Vt.Vt.init 1 1) 1, "", []⟩).data.toList.drop 5))
+      ⟨Vt.Vt.withShape (Vt.Vt.init 1 1) 0, "", []⟩ (.init 1 1) _ k
+
+theorem formats_round_trip_rejects_refuses_two :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.refusesTwo Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave :=
+  fun h => formats_round_trip_rejects_refuses_two_parts fun a k => (h a k).1
 
 private theorem formats_round_trip_rejects_forgets_repeat_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            Session.infoFields Handoff.save
+            Session.infoFields Handoff.save (Session.Machine.screen Session.impl)
             (Checkpoint.Store.forgetsRepeat Session.store Vt.Vt.feed) Vt.Vt.init Vt.Vt.feed
-            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape
+            Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave := by
   intro h
   -- a writer with no place for the character REP repeats, which a printed character leaves
   have k :=
-    ((h some (fun _ => rfl)).2.2.2.2.2.2.1 ⟨Vt.Vt.feed (Vt.Vt.init 1 1) [0x61], "", []⟩).1
+    ((h some (fun _ => rfl)).2.2.2.2.2.2.2.1 ⟨Vt.Vt.feed (Vt.Vt.init 1 1) [0x61], "", []⟩).1
       (Checkpoint.within_of_liveReachable (.feed (.init 1 1) [0x61]))
       (live_fit (.feed (.init 1 1) [0x61]))
   rw [Vt.fit_of_liveReachable (.feed (.init 1 1) [0x61])] at k
@@ -4566,7 +4660,8 @@ theorem formats_round_trip_rejects_forgets_repeat :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.forgetsRepeat Session.store Vt.Vt.feed) Vt.Vt.init Vt.Vt.feed
-            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape
+            Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave :=
   fun h => formats_round_trip_rejects_forgets_repeat_parts fun a k => (h a k).1
 
 /-- A screen of one cell holding the C1 control NEL, as an emulator that drew it wrote its record,
@@ -4577,8 +4672,10 @@ private theorem formats_round_trip_rejects_exacting_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            Session.infoFields Handoff.save (Checkpoint.Store.exacting Session.store) Vt.Vt.init
-            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Session.infoFields Handoff.save (Session.Machine.screen Session.impl)
+            (Checkpoint.Store.exacting Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave := by
   intro h
   -- a record whose cell this emulator holds otherwise reads as the screen it holds, whose record
   -- is not the bytes read
@@ -4587,7 +4684,7 @@ private theorem formats_round_trip_rejects_exacting_parts :
     Checkpoint.liveReachable_fit_of_ofDecoded (by decide +kernel) rfl rfl rfl rfl
       (by
         unfold Vt.Ref.Titled; decide +kernel)
-  have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.1 ⟨nelScreen, "", []⟩).1 hw live
+  have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.1 ⟨nelScreen, "", []⟩).1 hw live
   simp only [Checkpoint.Store.exacting, store_load, store_save] at k
   rw [Checkpoint.loadBytes_saveBytes_fit _ hw live] at k
   have differ :
@@ -4601,7 +4698,8 @@ theorem formats_round_trip_rejects_exacting :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.exacting Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave :=
   fun h => formats_round_trip_rejects_exacting_parts fun a k => (h a k).1
 
 /-- A screen of two rows whose record holds three, as an emulator that kept a row more wrote it,
@@ -4613,8 +4711,10 @@ private theorem formats_round_trip_rejects_unbounded_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            Session.infoFields Handoff.save (Checkpoint.Store.unbounded Session.store) Vt.Vt.init
-            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Session.infoFields Handoff.save (Session.Machine.screen Session.impl)
+            (Checkpoint.Store.unbounded Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave := by
   intro h
   -- a record of more rows than its screen, whose fit a session can hold, which the store refuses
   have outside : Checkpoint.within tallScreen = false := by decide +kernel
@@ -4622,7 +4722,7 @@ private theorem formats_round_trip_rejects_unbounded_parts :
     Checkpoint.liveReachable_fit_of_ofDecoded (by decide +kernel) rfl rfl rfl rfl
       (by
         unfold Vt.Ref.Titled; decide +kernel)
-  have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.1 ⟨tallScreen, "", []⟩).1 rfl live
+  have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.1 ⟨tallScreen, "", []⟩).1 rfl live
   simp only [Checkpoint.Store.unbounded, store_load, store_save] at k
   rw [Checkpoint.loadBytes_saveBytes_outside _ outside] at k
   cases k
@@ -4632,18 +4732,21 @@ theorem formats_round_trip_rejects_unbounded :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.unbounded Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave :=
   fun h => formats_round_trip_rejects_unbounded_parts fun a k => (h a k).1
 
 private theorem formats_round_trip_rejects_out_of_bounds_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            Session.infoFields Handoff.save (Checkpoint.Store.outOfBounds Session.store) Vt.Vt.init
-            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Session.infoFields Handoff.save (Session.Machine.screen Session.impl)
+            (Checkpoint.Store.outOfBounds Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave := by
   intro h
   -- a fresh screen's record, which the store reads back
-  have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.1 ⟨Vt.Vt.init 1 1, "", []⟩).2 rfl
+  have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.1 ⟨Vt.Vt.init 1 1, "", []⟩).2 rfl
   simp only [Checkpoint.Store.outOfBounds, store_load, store_save] at k
   rw [Checkpoint.loadBytes_saveBytes_live _ (.init 1 1)] at k
   cases k
@@ -4653,15 +4756,17 @@ theorem formats_round_trip_rejects_out_of_bounds :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.outOfBounds Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave :=
   fun h => formats_round_trip_rejects_out_of_bounds_parts fun a k => (h a k).1
 
 private theorem formats_round_trip_rejects_level_only_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip (Wire.Codec.levelOnly Session.wire) State.boot Handoff.load
-            Session.step Session.infoFields Handoff.save Session.store Vt.Vt.init Vt.Vt.feed
-            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Session.step Session.infoFields Handoff.save (Session.Machine.screen Session.impl)
+            Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave := by
   intro h
   -- a reader that keeps only the protocol level would lose a daemon's pid
   have k := ((h some (fun _ => rfl)).2.2.2.1 [("pid", "1")]).2.2 "pid" (by decide) (by decide)
@@ -4673,8 +4778,8 @@ theorem formats_round_trip_rejects_level_only :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of (Wire.Codec.levelOnly Session.wire) Session.impl Session.store
             Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
-            afterSave := fun h =>
-  formats_round_trip_rejects_level_only_parts fun a k => (h a k).1
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave :=
+  fun h => formats_round_trip_rejects_level_only_parts fun a k => (h a k).1
 
 private theorem formats_round_trip_rejects_stale_header_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
@@ -4684,8 +4789,9 @@ private theorem formats_round_trip_rejects_stale_header_parts :
             (fun s w =>
               (Handoff.save s w).map fun bytes =>
                 Handoff.header 3 ++ bytes.drop (Handoff.header 3).length)
-            Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
-            afterSave := by
+            (Session.Machine.screen (Session.Machine.staleHeader Session.impl)) Session.store
+            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave := by
   intro h
   -- a handoff of a daemon just booted, headed as format 3
   have k :=
@@ -4706,17 +4812,17 @@ theorem formats_round_trip_rejects_stale_header :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire (Session.Machine.staleHeader Session.impl)
             Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
-            afterSave := fun h =>
-  formats_round_trip_rejects_stale_header_parts fun a k => (h a k).1
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave :=
+  fun h => formats_round_trip_rejects_stale_header_parts fun a k => (h a k).1
 
 private theorem formats_round_trip_rejects_falls_back_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            Session.infoFields Handoff.save
+            Session.infoFields Handoff.save (Session.Machine.screen Session.impl)
             (Checkpoint.Store.fallsBack Session.store ⟨Vt.Vt.feed (Vt.Vt.init 1 1) [0x1B], "", []⟩)
             Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
-            afterSave := by
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave := by
   intro h
   -- no bytes, which no checkpoint is, would load as a screen caught in an escape
   have refused : Checkpoint.loadBytes ByteArray.empty = none := rfl
@@ -4725,7 +4831,7 @@ private theorem formats_round_trip_rejects_falls_back_parts :
         ByteArray.empty =
       some ⟨Vt.Vt.feed (Vt.Vt.init 1 1) [0x1B], "", []⟩ := by
     simp [Checkpoint.Store.fallsBack, Session.store, refused]
-  have door := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.1 _ _ loaded).1
+  have door := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.1 _ _ loaded).1
   have esc : (Vt.Vt.feed (Vt.Vt.init 1 1) [0x1B]).pstate = .esc := by decide +kernel
   unfold Vt.Vt.Decodable at door
   obtain ⟨-, same, -⟩ := Vt.ofDecoded_eq_some door
@@ -4739,18 +4845,21 @@ theorem formats_round_trip_rejects_falls_back :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.fallsBack Session.store ⟨Vt.Vt.feed (Vt.Vt.init 1 1) [0x1B], "", []⟩)
-            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave :=
   fun h => formats_round_trip_rejects_falls_back_parts fun a k => (h a k).1
 
 private theorem formats_round_trip_rejects_unreaped_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            Session.infoFields Handoff.save (Checkpoint.Store.unreaped Session.store) Vt.Vt.init
-            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Session.infoFields Handoff.save (Session.Machine.screen Session.impl)
+            (Checkpoint.Store.unreaped Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave := by
   intro h
   -- a program that exited 0 would read as an ending linger did not see
-  have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.2.2.2 (.exited 0) 0 none none).1
+  have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.2 (.exited 0) 0 none none).1
   change some (Ending.program .unknown) = _ at k
   simp at k
 
@@ -4759,19 +4868,21 @@ theorem formats_round_trip_rejects_unreaped :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.unreaped Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave :=
   fun h => formats_round_trip_rejects_unreaped_parts fun a k => (h a k).1
 
 private theorem formats_round_trip_rejects_leaves_running_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            Session.infoFields Handoff.save (Checkpoint.Store.leavesRunning Session.store)
-            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
-            afterSave := by
+            Session.infoFields Handoff.save (Session.Machine.screen Session.impl)
+            (Checkpoint.Store.leavesRunning Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave := by
   intro h
   -- a session SIGTERM stopped would read as an ending linger did not see
-  have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.2.2.2 .unknown 15 none none).2.1
+  have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.2 .unknown 15 none none).2.1
   change some (Ending.program .unknown) = _ at k
   simp at k
 
@@ -4780,19 +4891,21 @@ theorem formats_round_trip_rejects_leaves_running :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.leavesRunning Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave :=
   fun h => formats_round_trip_rejects_leaves_running_parts fun a k => (h a k).1
 
 private theorem formats_round_trip_rejects_presumes_success_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            Session.infoFields Handoff.save (Checkpoint.Store.presumesSuccess Session.store)
-            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
-            afterSave := by
+            Session.infoFields Handoff.save (Session.Machine.screen Session.impl)
+            (Checkpoint.Store.presumesSuccess Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave := by
   intro h
   -- a running session's record would read as that of a program that exited 0
-  have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.2.2.2 .unknown 0 none none).2.2.1
+  have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.2 .unknown 0 none none).2.2.1
   change some (Ending.program (.exited 0)) = _ at k
   simp at k
 
@@ -4801,19 +4914,21 @@ theorem formats_round_trip_rejects_presumes_success :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.presumesSuccess Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave :=
   fun h => formats_round_trip_rejects_presumes_success_parts fun a k => (h a k).1
 
 private theorem formats_round_trip_rejects_answers_missing_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip Session.wire State.boot Handoff.load Session.step
-            Session.infoFields Handoff.save (Checkpoint.Store.answersMissing Session.store)
-            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
-            afterSave := by
+            Session.infoFields Handoff.save (Session.Machine.screen Session.impl)
+            (Checkpoint.Store.answersMissing Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave := by
   intro h
   -- a name with no record file would read as an ending linger did not see
-  have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.2.2.2 .unknown 0 none none).2.2.2
+  have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2.2 .unknown 0 none none).2.2.2
   revert k
   decide
 
@@ -4822,7 +4937,8 @@ theorem formats_round_trip_rejects_answers_missing :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.answersMissing Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave :=
   fun h => formats_round_trip_rejects_answers_missing_parts fun a k => (h a k).1
 
 theorem formats_round_trip_rejects_newest_only :
@@ -4830,15 +4946,15 @@ theorem formats_round_trip_rejects_newest_only :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire (Session.Machine.newestOnly Session.impl)
             Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
-            afterSave := fun h =>
-  Session.FormatsFrozen.rejects_newestOnly (h some (fun _ => rfl)).2
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave :=
+  fun h => Session.FormatsFrozen.rejects_newestOnly (h some (fun _ => rfl)).2
 
 theorem formats_round_trip_rejects_refuses_three :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire (Session.Machine.refusesThree Session.impl)
             Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
-            afterSave :=
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave :=
   fun h => Session.FormatsFrozen.rejects_refusesThree (h some (fun _ => rfl)).2
 
 theorem formats_round_trip_rejects_blanks_old :
@@ -4846,15 +4962,15 @@ theorem formats_round_trip_rejects_blanks_old :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire (Session.Machine.blanksOld Session.impl)
             Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
-            afterSave := fun h =>
-  Session.FormatsFrozen.rejects_blanksOld (h some (fun _ => rfl)).2
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave :=
+  fun h => Session.FormatsFrozen.rejects_blanksOld (h some (fun _ => rfl)).2
 
 theorem formats_round_trip_rejects_renumbers_info :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of (Wire.Codec.renumbersInfo Session.wire) Session.impl
             Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
-            afterSave :=
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave :=
   fun h => Session.FormatsFrozen.rejects_renumbersInfo (h some (fun _ => rfl)).2
 
 theorem formats_round_trip_rejects_refuses_first :
@@ -4862,7 +4978,8 @@ theorem formats_round_trip_rejects_refuses_first :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.refusesFirst Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave :=
   fun h => Session.FormatsFrozen.rejects_refusesFirst (h some (fun _ => rfl)).2
 
 theorem formats_round_trip_rejects_blanks_old_checkpoint :
@@ -4870,7 +4987,8 @@ theorem formats_round_trip_rejects_blanks_old_checkpoint :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.blanksOld Session.store (Vt.Vt.init 80 24)) Vt.Vt.init Vt.Vt.feed
-            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape
+            Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave :=
   fun h => Session.FormatsFrozen.rejects_blanksOld_checkpoint (h some (fun _ => rfl)).2
 
 theorem formats_round_trip_rejects_misreads_two :
@@ -4878,7 +4996,8 @@ theorem formats_round_trip_rejects_misreads_two :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.misreadsTwo Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave :=
   fun h => Session.FormatsFrozen.rejects_misreadsTwo (h some (fun _ => rfl)).2
 
 theorem formats_round_trip_rejects_publishes_two :
@@ -4886,7 +5005,8 @@ theorem formats_round_trip_rejects_publishes_two :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.publishesTwo Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave :=
   fun h => Session.FormatsFrozen.rejects_publishesTwo (h some (fun _ => rfl)).2
 
 theorem formats_round_trip_rejects_never_publishes :
@@ -4894,7 +5014,8 @@ theorem formats_round_trip_rejects_never_publishes :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.neverPublishes Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave :=
   fun h => Session.FormatsFrozen.rejects_neverPublishes (h some (fun _ => rfl)).2
 
 theorem formats_round_trip_rejects_publishes_working :
@@ -4902,15 +5023,17 @@ theorem formats_round_trip_rejects_publishes_working :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.publishesWorking Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave :=
   fun h => Session.FormatsFrozen.rejects_publishesWorking (h some (fun _ => rfl)).2
 
 private theorem formats_round_trip_rejects_hoarding_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip (Wire.Codec.hoarding Session.wire) State.boot Handoff.load
-            Session.step Session.infoFields Handoff.save Session.store Vt.Vt.init Vt.Vt.feed
-            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave := by
+            Session.step Session.infoFields Handoff.save (Session.Machine.screen Session.impl)
+            Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave := by
   intro h
   -- one chunk of an `info` frame and the first byte of the next: a decoder holds that byte, and
   -- the hoarding one the whole chunk
@@ -4925,7 +5048,8 @@ theorem formats_round_trip_rejects_hoarding :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of (Wire.Codec.hoarding Session.wire) Session.impl Session.store
-            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor afterSave :=
   fun h => formats_round_trip_rejects_hoarding_parts fun a k => (h a k).1
 
 theorem formats_round_trip_rejects_reads_idle_two :
@@ -4933,7 +5057,8 @@ theorem formats_round_trip_rejects_reads_idle_two :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.readsIdleTwo Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave :=
   fun h => Session.FormatsFrozen.rejects_readsIdleTwo (h some (fun _ => rfl)).2
 
 theorem formats_round_trip_rejects_pads_saved :
@@ -4941,7 +5066,8 @@ theorem formats_round_trip_rejects_pads_saved :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.padsSaved Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave :=
   fun h => Session.FormatsFrozen.rejects_padsSaved (h some (fun _ => rfl)).2
 
 theorem formats_round_trip_rejects_asks_idle_two :
@@ -4949,7 +5075,8 @@ theorem formats_round_trip_rejects_asks_idle_two :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.asksIdleTwo Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable afterSave :=
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave :=
   fun h => Session.FormatsFrozen.rejects_asksIdleTwo (h some (fun _ => rfl)).2
 
 end Linger

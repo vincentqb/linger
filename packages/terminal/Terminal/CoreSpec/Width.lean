@@ -4,16 +4,17 @@ public section
 
 /-! # The characters a terminal shows and the columns they take
 
-The widths are those UAX #11 and UAX #44 give at Unicode 18.0: none for a nonspacing or enclosing
-mark, a format character but U+00AD, or a Hangul medial vowel or final consonant; two columns for
-a character East Asian wide or fullwidth but a nonspacing mark, and for an unassigned one UAX #11
-makes wide by default, as VTE 0.84.3, kitty 0.51.1 and Ghostty 1.4.0 draw them, where xterm 414
-gives it one; and one for every other, U+00AD and every other unassigned character among them.
-The three tables below are generated from xterm 414's `wcwidth.c`, Markus Kuhn's `wcwidth` with
-xterm's tables, which give the assigned characters those widths at 18.0: `combining` and
-`formatting` merged as the characters of no width, and `doublewidth`, with the unassigned
-characters UAX #11 makes wide, as the wide ones. A character of no width attaches to the cell
-before it. Below U+0300 every character takes one column, and no table starts there. -/
+The widths are those UAX #11 and UAX #44 give at Unicode 18.0, but for the regional indicators,
+U+2E3A and U+2E3B, which take two columns: none for a nonspacing or enclosing mark, a format
+character but U+00AD, or a Hangul medial vowel or final consonant; two columns for a character
+East Asian wide or fullwidth but a nonspacing mark, and for an unassigned one UAX #11 makes wide by
+default, as VTE 0.84.3, kitty 0.51.1 and Ghostty 1.4.0 draw them, where xterm 414 gives it one;
+and one for every other, U+00AD and every other unassigned character among them. The three tables
+below are generated from xterm 414's `wcwidth.c`, Markus Kuhn's `wcwidth` with xterm's tables,
+which give the assigned characters those widths at 18.0: `combining` and `formatting` merged as
+the characters of no width, and `doublewidth`, with the unassigned characters UAX #11 makes wide,
+the regional indicators, U+2E3A and U+2E3B, as the wide ones. A character of no width attaches to
+the cell before it. Below U+0300 every character takes one column, and no table starts there. -/
 
 namespace Terminal.Vt.Ref
 
@@ -108,10 +109,11 @@ def zeroWidth : List (Nat × Nat) :=
     (0x1E6EE, 0x1E6EF), (0x1E6F5, 0x1E6F5), (0x1E8D0, 0x1E8D6), (0x1E944, 0x1E94A),
     (0xE0001, 0xE0001), (0xE0020, 0xE007F), (0xE0100, 0xE01EF)]
 
-/-- The wide characters, 127 intervals: xterm 414's `doublewidth` table, which holds at Unicode
+/-- The wide characters, 129 intervals: xterm 414's `doublewidth` table, which holds at Unicode
 18.0 the characters UAX #11 makes wide or fullwidth but the nonspacing marks, with the unassigned
 characters UAX #11 makes wide by default, U+F900 to U+FAFF and planes 2 and 3 but their last two
-characters; U+3400 to U+4DBF and U+4E00 to U+9FFF, also wide by default, hold none at 18.0. -/
+characters, and with the regional indicators, U+1F1E6 to U+1F1FF, and U+2E3A and U+2E3B; U+3400
+to U+4DBF and U+4E00 to U+9FFF, also wide by default, hold none at 18.0. -/
 @[expose]
 def wide : List (Nat × Nat) :=
   [(0x1100, 0x115F), (0x231A, 0x231B), (0x2329, 0x232A), (0x23E9, 0x23EC), (0x23F0, 0x23F0),
@@ -121,28 +123,29 @@ def wide : List (Nat × Nat) :=
     (0x26F2, 0x26F3), (0x26F5, 0x26F5), (0x26FA, 0x26FA), (0x26FD, 0x26FD), (0x2705, 0x2705),
     (0x270A, 0x270B), (0x2728, 0x2728), (0x274C, 0x274C), (0x274E, 0x274E), (0x2753, 0x2755),
     (0x2757, 0x2757), (0x2795, 0x2797), (0x27B0, 0x27B0), (0x27BF, 0x27BF), (0x2B1B, 0x2B1C),
-    (0x2B50, 0x2B50), (0x2B55, 0x2B55), (0x2E80, 0x2E99), (0x2E9B, 0x2EF3), (0x2F00, 0x2FD5),
-    (0x2FF0, 0x3029), (0x302E, 0x303E), (0x3041, 0x3096), (0x309B, 0x30FF), (0x3105, 0x312F),
-    (0x3131, 0x318E), (0x3190, 0x31E5), (0x31EF, 0x321E), (0x3220, 0x3247), (0x3250, 0xA48C),
-    (0xA490, 0xA4C6), (0xA960, 0xA97C), (0xAC00, 0xD7A3), (0xF900, 0xFAFF), (0xFE10, 0xFE19),
-    (0xFE30, 0xFE52), (0xFE54, 0xFE66), (0xFE68, 0xFE6B), (0xFF01, 0xFF60), (0xFFE0, 0xFFE6),
-    (0x16FE0, 0x16FE3), (0x16FF0, 0x16FF6), (0x17000, 0x18CDA), (0x18CFF, 0x18D20),
-    (0x18D80, 0x18DF2), (0x18E00, 0x19191), (0x191A0, 0x191D2), (0x1AFF0, 0x1AFF3),
-    (0x1AFF5, 0x1AFFB), (0x1AFFD, 0x1AFFE), (0x1B000, 0x1B128), (0x1B132, 0x1B132),
-    (0x1B150, 0x1B152), (0x1B155, 0x1B155), (0x1B164, 0x1B168), (0x1B170, 0x1B2FB),
-    (0x1D300, 0x1D356), (0x1D360, 0x1D376), (0x1F004, 0x1F004), (0x1F0CF, 0x1F0CF),
-    (0x1F18E, 0x1F18E), (0x1F191, 0x1F19A), (0x1F1AE, 0x1F1AE), (0x1F200, 0x1F202),
-    (0x1F210, 0x1F23B), (0x1F240, 0x1F248), (0x1F250, 0x1F251), (0x1F260, 0x1F265),
-    (0x1F300, 0x1F320), (0x1F32D, 0x1F335), (0x1F337, 0x1F37C), (0x1F37E, 0x1F393),
-    (0x1F3A0, 0x1F3CA), (0x1F3CF, 0x1F3D3), (0x1F3E0, 0x1F3F0), (0x1F3F4, 0x1F3F4),
-    (0x1F3F8, 0x1F43E), (0x1F440, 0x1F440), (0x1F442, 0x1F4FC), (0x1F4FF, 0x1F53D),
-    (0x1F54B, 0x1F54E), (0x1F550, 0x1F567), (0x1F57A, 0x1F57A), (0x1F595, 0x1F596),
-    (0x1F5A4, 0x1F5A4), (0x1F5FB, 0x1F64F), (0x1F680, 0x1F6C5), (0x1F6CC, 0x1F6CC),
-    (0x1F6D0, 0x1F6D2), (0x1F6D5, 0x1F6D9), (0x1F6DC, 0x1F6DF), (0x1F6EB, 0x1F6EC),
-    (0x1F6F4, 0x1F6FC), (0x1F7DA, 0x1F7DA), (0x1F7E0, 0x1F7EB), (0x1F7F0, 0x1F7F0),
-    (0x1F90C, 0x1F93A), (0x1F93C, 0x1F945), (0x1F947, 0x1F9FF), (0x1FA70, 0x1FA7C),
-    (0x1FA80, 0x1FAC6), (0x1FAC8, 0x1FAC8), (0x1FACC, 0x1FADD), (0x1FADF, 0x1FAEB),
-    (0x1FAEF, 0x1FAFA), (0x20000, 0x2FFFD), (0x30000, 0x3FFFD)]
+    (0x2B50, 0x2B50), (0x2B55, 0x2B55), (0x2E3A, 0x2E3B), (0x2E80, 0x2E99), (0x2E9B, 0x2EF3),
+    (0x2F00, 0x2FD5), (0x2FF0, 0x3029), (0x302E, 0x303E), (0x3041, 0x3096), (0x309B, 0x30FF),
+    (0x3105, 0x312F), (0x3131, 0x318E), (0x3190, 0x31E5), (0x31EF, 0x321E), (0x3220, 0x3247),
+    (0x3250, 0xA48C), (0xA490, 0xA4C6), (0xA960, 0xA97C), (0xAC00, 0xD7A3), (0xF900, 0xFAFF),
+    (0xFE10, 0xFE19), (0xFE30, 0xFE52), (0xFE54, 0xFE66), (0xFE68, 0xFE6B), (0xFF01, 0xFF60),
+    (0xFFE0, 0xFFE6), (0x16FE0, 0x16FE3), (0x16FF0, 0x16FF6), (0x17000, 0x18CDA),
+    (0x18CFF, 0x18D20), (0x18D80, 0x18DF2), (0x18E00, 0x19191), (0x191A0, 0x191D2),
+    (0x1AFF0, 0x1AFF3), (0x1AFF5, 0x1AFFB), (0x1AFFD, 0x1AFFE), (0x1B000, 0x1B128),
+    (0x1B132, 0x1B132), (0x1B150, 0x1B152), (0x1B155, 0x1B155), (0x1B164, 0x1B168),
+    (0x1B170, 0x1B2FB), (0x1D300, 0x1D356), (0x1D360, 0x1D376), (0x1F004, 0x1F004),
+    (0x1F0CF, 0x1F0CF), (0x1F18E, 0x1F18E), (0x1F191, 0x1F19A), (0x1F1AE, 0x1F1AE),
+    (0x1F1E6, 0x1F1FF), (0x1F200, 0x1F202), (0x1F210, 0x1F23B), (0x1F240, 0x1F248),
+    (0x1F250, 0x1F251), (0x1F260, 0x1F265), (0x1F300, 0x1F320), (0x1F32D, 0x1F335),
+    (0x1F337, 0x1F37C), (0x1F37E, 0x1F393), (0x1F3A0, 0x1F3CA), (0x1F3CF, 0x1F3D3),
+    (0x1F3E0, 0x1F3F0), (0x1F3F4, 0x1F3F4), (0x1F3F8, 0x1F43E), (0x1F440, 0x1F440),
+    (0x1F442, 0x1F4FC), (0x1F4FF, 0x1F53D), (0x1F54B, 0x1F54E), (0x1F550, 0x1F567),
+    (0x1F57A, 0x1F57A), (0x1F595, 0x1F596), (0x1F5A4, 0x1F5A4), (0x1F5FB, 0x1F64F),
+    (0x1F680, 0x1F6C5), (0x1F6CC, 0x1F6CC), (0x1F6D0, 0x1F6D2), (0x1F6D5, 0x1F6D9),
+    (0x1F6DC, 0x1F6DF), (0x1F6EB, 0x1F6EC), (0x1F6F4, 0x1F6FC), (0x1F7DA, 0x1F7DA),
+    (0x1F7E0, 0x1F7EB), (0x1F7F0, 0x1F7F0), (0x1F90C, 0x1F93A), (0x1F93C, 0x1F945),
+    (0x1F947, 0x1F9FF), (0x1FA70, 0x1FA7C), (0x1FA80, 0x1FAC6), (0x1FAC8, 0x1FAC8),
+    (0x1FACC, 0x1FADD), (0x1FADF, 0x1FAEB), (0x1FAEF, 0x1FAFA), (0x20000, 0x2FFFD),
+    (0x30000, 0x3FFFD)]
 
 /-- The format characters: xterm 414's `formatting` table, 16 intervals, such as ZWJ, U+200E and
 the BOM, of no width, of which xterm ignores only those its `CNTRL` class holds, U+200B to U+200F,
@@ -161,14 +164,59 @@ def width (c : Char) : Nat :=
   if c.toNat < 0x300 then 1
   else if inRanges zeroWidth c.toNat then 0 else if inRanges wide c.toNat then 2 else 1
 
-/-- The columns a glyph takes, its base `base` with its marks: the base's. -/
+/-- The columns a glyph takes, its base `base` with the marks `marks`: two for a base of one
+column with VS16 (U+FE0F) among its marks, else the base's. -/
 @[expose]
-def glyphWidth (base : Char) (_ : List Char) : Nat := width base
+def glyphWidth (base : Char) (marks : List Char) : Nat :=
+  if width base = 1 ∧ '\uFE0F' ∈ marks then 2 else width base
 
 /-- A format character (`formatting`): it takes no column, and REP has nothing to repeat after
 it, as after a control xterm ignores, where xterm ignores only those its `CNTRL` class holds. -/
 @[expose, reducible]
 def Format (c : Char) : Prop := inRanges formatting c.toNat = true
+
+/-- A regional indicator, U+1F1E6 to U+1F1FF; two in a row make a flag. -/
+@[expose]
+def regional (c : Char) : Bool := 0x1F1E6 ≤ c.toNat && c.toNat ≤ 0x1F1FF
+
+/-- The UTF-8 of the characters with the code points `points`. -/
+@[expose]
+def utf8 (points : List Nat) : List UInt8 := (points.map Char.ofNat).flatMap String.utf8EncodeChar
+
+/-- A text, with the column each member of the family and xterm leave the cursor in once each has
+printed the text from the first column of a fresh screen at its defaults. -/
+structure Split where
+  /-- The text's code points. -/
+  points : List Nat
+  /-- Ghostty 1.4.0's column. -/
+  ghostty : Nat
+  /-- kitty 0.51.1's. -/
+  kitty : Nat
+  /-- VTE 0.84.3's. -/
+  vte : Nat
+  /-- tmux 3.8a's, on glibc 2.44. -/
+  tmux : Nat
+  /-- xterm 414's, which is no member of the family. -/
+  xterm : Nat
+
+/-- The family's columns: Ghostty's, kitty's, VTE's and tmux's. -/
+@[expose]
+def Split.advances (sp : Split) : List Nat := [sp.ghostty, sp.kitty, sp.vte, sp.tmux]
+
+/-- The text's UTF-8. -/
+@[expose]
+def Split.bytes (sp : Split) : List UInt8 := utf8 sp.points
+
+/-- The texts the members' columns were read for. -/
+@[expose]
+def splits : List Split :=
+  [⟨[0x915, 0x93E], 2, 1, 2, 2, 2⟩, ⟨[0x61, 0xAD, 0x62], 3, 2, 3, 3, 3⟩,
+    ⟨[0x1F1EB, 0x1F1F7], 2, 2, 2, 2, 2⟩, ⟨[0x1F468, 0x200D, 0x1F469], 2, 2, 4, 2, 4⟩,
+    ⟨[0x1F469, 0x200D, 0x2764, 0xFE0F, 0x200D, 0x1F468], 2, 2, 5, 2, 5⟩,
+    ⟨[0x2764, 0xFE0F, 0x200D, 0x1F525], 2, 2, 3, 2, 3⟩, ⟨[0x1F1EB, 0x78], 3, 3, 2, 2, 2⟩,
+    ⟨[0x1F1EB, 0x1F1F7, 0x1F1EA], 4, 4, 3, 3, 3⟩, ⟨[0x2E3A], 2, 1, 1, 1, 1⟩,
+    ⟨[0x2E3B], 2, 1, 1, 1, 1⟩, ⟨[0x2764, 0xFE0F], 2, 2, 1, 2, 1⟩, ⟨[0x263A, 0xFE0F], 2, 2, 1, 2, 1⟩,
+    ⟨[0x23, 0xFE0F, 0x20E3], 2, 2, 1, 2, 1⟩, ⟨[0x61, 0xFE0F], 1, 1, 1, 2, 1⟩]
 
 end Terminal.Vt.Ref
 

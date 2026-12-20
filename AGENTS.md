@@ -1,7 +1,7 @@
 # Contributing to linger
 
 Terminal session attachment, recovery and selection in Lean 4. The executable,
-namespaces and source tree use `linger` / `Linger`; checkpoints use `LNGR` v9, and v1 to v8 still load.
+namespaces and source tree use `linger` / `Linger`; checkpoints use `LNGR` v10, and v1 to v9 still load.
 
 ## Build and verify
 
@@ -88,7 +88,9 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   the names directory and the move of an older linger's sessions out of `/tmp`
   (`WorldCode/Migrate.lean`). `CoreSpec/Migrate.lean`, which `CoreSpec.lean` imports, holds what
   a move reads of the old place and the target and the plan it makes, which
-  `state_moves_whole` states. `CoreSpec/Values.lean`, which `CoreSpec.lean` imports, holds the values
+  `state_moves_whole` states. `CoreSpec/Names.lean`, which `CoreSpec.lean` imports, holds how
+  daemons and offline readers claim a session's locks and the names that lead to sessions' IDs,
+  with the names directory. `CoreSpec/Values.lean`, which `CoreSpec.lean` imports, holds the values
   a session exchanges, a start's answer, how its processes end, the wire and the end record's
   bytes. `CoreSpec/Frozen.lean` holds what older lingers wrote, byte for byte, which
   `formats_round_trip` and `names_one_to_one` state read as each meant; a new format adds its

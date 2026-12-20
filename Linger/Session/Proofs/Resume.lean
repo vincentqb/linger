@@ -86,19 +86,22 @@ theorem resume_quiesced_any (c : Ckpt Vt.Vt) (w : Vt.Vt) (hgood : Vt.Good c.vt)
 
 /-- **Resume, the cursor, receiver-quantified.** The end-to-end cursor claim into *any*
 client's emulator of the session's size, not only a fresh one. Of the session's modes,
-`Render.restore_cursor_any` needs only DECOM off; `Good w` is what `dims_feed` needs of the
-receiver, and every client's emulator satisfies it. `hren`, `htabs` and `hh` are the round
-trip's: see `resume_quiesced_any`. -/
+`Render.restore_cursor_any` needs only DECOM off; of the receiver, `Good w`, `Renderable w` and a
+decoder that holds no partial character, under which the repaint lays the grid out
+(`Render.restore_placed_grid_any`). `hren`, `htabs` and `hh` are the round trip's: see
+`resume_quiesced_any`. -/
 theorem resume_cursor_any (c : Ckpt Vt.Vt) (w : Vt.Vt) (h : c.vt.pstate = .ground)
     (h8 : c.vt.u8need = 0) (ha : c.vt.u8acc = 0) (hgood : Vt.Good c.vt) (hren : Vt.Renderable c.vt)
-    (htabs : Vt.TabsOk c.vt) (hh : Vt.HistoryLaid c.vt) (hgw : Vt.Good w)
-    (hcols : w.cols = c.vt.cols) (hrows : w.rows = c.vt.rows) (ho : c.vt.modes.origin = false) :
+    (htabs : Vt.TabsOk c.vt) (hh : Vt.HistoryLaid c.vt) (hgw : Vt.Good w) (hrw : Vt.Renderable w)
+    (hua : w.u8acc = 0) (hun : w.u8need = 0) (hcols : w.cols = c.vt.cols)
+    (hrows : w.rows = c.vt.rows) (ho : c.vt.modes.origin = false) :
     load (save c) = some c ∧
       ((w.feed (Render.restore c.vt)).cursor.x = c.vt.cursor.x) ∧
       ((w.feed (Render.restore c.vt)).cursor.y = c.vt.cursor.y) :=
-  ⟨Checkpoint.load_save_exact c hgood hren htabs hh h h8 ha,
-    (Render.restore_cursor_any c.vt w hgood hgw hcols hrows ho).1,
-    (Render.restore_cursor_any c.vt w hgood hgw hcols hrows ho).2⟩
+  have hc :=
+    Render.restore_cursor_any c.vt w hgood hgw hcols hrows ho hrw hua
+      (Render.restore_placed_grid_any c.vt w hgw hrw hcols hrows hua hun hren)
+  ⟨Checkpoint.load_save_exact c hgood hren htabs hh h h8 ha, hc.1, hc.2⟩
 
 /-- **Resume, the grid, end to end.** A quiescent checkpoint comes
 back as the same record, and replaying it into a fresh emulator of the session's size reproduces

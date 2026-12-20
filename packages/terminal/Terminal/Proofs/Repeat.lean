@@ -31,6 +31,63 @@ namespace Terminal.Vt
 
 open Terminal.Render
 
+/-- DEC Special Graphics draws a regional indicator for itself, and none for any other character. -/
+theorem Ref.regional_decGraphic (c : Char) : Ref.regional (Ref.decGraphic c) = Ref.regional c := by
+  unfold Ref.decGraphic
+  split <;> rfl
+
+/-- DEC Special Graphics draws a regional indicator as itself. -/
+theorem Ref.decGraphic_regional {c : Char} (h : Ref.regional c = true) : Ref.decGraphic c = c := by
+  unfold Ref.decGraphic
+  split
+  all_goals
+    first
+    | rfl
+    | exact absurd h (by decide)
+
+/-- No regional indicator is a format character (`Ref.formatting`). -/
+theorem Ref.formatting_regional {c : Char} (h : Ref.regional c = true) :
+    Ref.inRanges Ref.formatting c.toNat = false := by
+  have hk : ∀ k < 26, Ref.inRanges Ref.formatting (0x1F1E6 + k) = false := by decide
+  unfold Ref.regional at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  have e := hk (c.toNat - 0x1F1E6) (by omega)
+  rwa [show 0x1F1E6 + (c.toNat - 0x1F1E6) = c.toNat by omega] at e
+
+/-- A character REP may repeat (`Vt.repeatable`), typed on a screen of the reference
+(`Ref.Screen.type`), is placed as a glyph of its columns unless it is a regional indicator: it
+takes a column in either character set, so that it joins the glyph before it only by the flag
+rule, and no mark, jamo or modifier REP may repeat joins one. -/
+theorem Ref.Screen.type_repeatable (s : Ref.Screen) (c : Char) (hc : Vt.repeatable c = true)
+    (hr : Ref.regional c = false) :
+    s.type c =
+      {
+        s.place
+          { base := if (s.so && s.g1) || (!s.so && s.g0) then Ref.decGraphic c else c,
+            width := Ref.width (if (s.so && s.g1) || (!s.so && s.g0) then Ref.decGraphic c else c),
+            pen := s.pen } with
+        last := some c } := by
+  have hw : Ref.width c ≠ 0 ∧ Ref.width (Ref.decGraphic c) ≠ 0 := by
+    unfold Vt.repeatable charWidth at hc
+    simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at hc
+    exact ⟨hc.1.2, hc.2⟩
+  have hd : Ref.regional (Ref.decGraphic c) = false := (Ref.regional_decGraphic c).trans hr
+  unfold Ref.Screen.type
+  dsimp only
+  refine ite_eq_right ?_
+  intro h
+  by_cases hs : ((s.so && s.g1) || (!s.so && s.g0)) = true
+  · simp only [hs, ite_true] at h
+    rcases h with h | ⟨h, -⟩
+    · exact hw.2 h
+    · rw [hd] at h
+      exact absurd h (by decide)
+  · simp only [hs, ite_false, Bool.false_eq_true] at h
+    rcases h with h | ⟨h, -⟩
+    · exact hw.1 h
+    · rw [hr] at h
+      exact absurd h (by decide)
+
 /-- A terminal without REP's character. -/
 abbrev unrep (v : Vt) : Vt := { v with last := none }
 
@@ -185,14 +242,55 @@ theorem blind_unpadAboveCursor : Blind (fun v => v.unpadAbove v.cursor.y) := fun
 unfolded so the two sides' tests match. -/
 theorem blind_printMark (ch : Char) : Blind (·.printMark ch) := by
   intro v
-  unfold Vt.printMark Vt.getCell Vt.getRow Vt.rowEnd
+  unfold Vt.printMark
+  dsimp only
+  rw [show (unrep v).markCol = v.markCol from rfl]
+  unfold Vt.getCell Vt.getRow Vt.rowEnd
   dsimp only
   repeat' split
   all_goals rfl
 
+theorem blind_wrapEarly (p : Pen) : Blind (·.wrapEarly p) := fun v =>
+  ((((blind_putCell v.cursor.x v.cursor.y (Cell.erased p)).comp
+              (blind_mendRow v.cursor.x v.cursor.y)).comp
+          (show Blind (·.unpadAbove v.cursor.y) from fun _ => rfl)).comp
+      (blind_wrapEnding .padded))
+    v
+
+theorem blind_layWide (g : Cell) : Blind (·.layWide g) := by
+  intro v
+  unfold Vt.layWide Vt.rowEnd
+  dsimp only
+  repeat' split
+  all_goals rfl
+
+theorem blind_printWiden (c : Char) : Blind (·.printWiden c) := by
+  intro v
+  unfold Vt.printWiden
+  dsimp only
+  rw [show (unrep v).markCol = v.markCol from rfl]
+  split
+  · exact
+      blind_layWide _
+        { v with
+          cursor :=
+            { v.cursor with
+              x := v.markCol, pending := false } }
+  · split
+    · exact
+        ((blind_wrapEarly _).comp (blind_layWide _))
+          { v with
+            cursor :=
+              { v.cursor with
+                x := v.markCol, pending := false } }
+    · rfl
+
 theorem blind_print (ch : Char) : Blind (·.print ch) := by
   intro v
-  unfold Vt.print Vt.printChar
+  unfold Vt.print
+  dsimp only
+  rw [show (unrep v).joinsFlag = v.joinsFlag from rfl, show (unrep v).widens = v.widens from rfl]
+  unfold Vt.printChar
   dsimp only
   repeat' split
   all_goals
@@ -200,6 +298,8 @@ theorem blind_print (ch : Char) : Blind (·.print ch) := by
       first
       | exact blind_printMark _ v
       | exact (blind_printMark _).set_last _ v
+      | exact blind_printWiden _ v
+      | exact (blind_printWiden _).set_last _ v
       |
         exact
           ((((((blind_printWrap.comp (blind_printWideWrap _)).comp (blind_printShift _)).comp

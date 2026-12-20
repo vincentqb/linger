@@ -946,9 +946,10 @@ theorem print_narrow_eq {v : Vt} {ch : Char} (hpc : v.printChar ch = ch) (hw : c
             1)
           v.cursor.y with
         last := some (printableChar ch) } := by
+  have hj : v.joinsFlag ch = false := joinsFlag_of_regional (regional_of_width (by omega))
   unfold Vt.print
   simp only [hpc, hw]
-  rw [ite_eq_right (by decide)]
+  rw [ite_eq_right (by simp [hj])]
   have h1 : v.printWrap = v.clearPending := by
     unfold Vt.printWrap; rw [ite_eq_right (by simp [hpend])]
   have h2 : ∀ (w : Vt), w.printWideWrap 1 = w := by
@@ -979,7 +980,7 @@ theorem print_narrow_eq {v : Vt} {ch : Char} (hpc : v.printChar ch = ch) (hw : c
 
 theorem print_wide_eq {v : Vt} {ch : Char} (hpc : v.printChar ch = ch) (hw : charWidth ch = 2)
     (hins : v.modes.insert = false) (hpend : v.cursor.pending = false)
-    (hfit : v.cursor.x + 1 < v.cols) :
+    (hfit : v.cursor.x + 1 < v.cols) (hj : v.joinsFlag ch = false) :
     v.print ch =
       {
         Vt.unpadAbove
@@ -993,7 +994,7 @@ theorem print_wide_eq {v : Vt} {ch : Char} (hpc : v.printChar ch = ch) (hw : cha
         last := some (printableChar ch) } := by
   unfold Vt.print
   simp only [hpc, hw]
-  rw [ite_eq_right (by decide)]
+  rw [ite_eq_right (by simp [hj])]
   have hcp : v.clearPending = { v with cursor := { v.cursor with pending := false } } := by rfl
   have h1 : v.printWrap = v.clearPending := by
     unfold Vt.printWrap; rw [ite_eq_right (by simp [hpend])]
@@ -1044,7 +1045,8 @@ theorem print_wide_eq {v : Vt} {ch : Char} (hpc : v.printChar ch = ch) (hw : cha
   rw [cursorY_printAdvance]
   rfl
 
-theorem print_mark_eq {v : Vt} {m : Char} (hpc : v.printChar m = m) (hw : charWidth m = 0)
+theorem print_mark_eq {v : Vt} {m : Char} (hpc : v.printChar m = m)
+    (hw : charWidth m = 0 ∨ v.joinsFlag m = true) (hwd : v.widens m = false)
     (hpend : v.cursor.pending = false) (hnw : (v.getCell (v.cursor.x - 1) v.cursor.y).width ≠ 0)
     (hcap : (v.getCell (v.cursor.x - 1) v.cursor.y).marks.length < 8) :
     v.print m =
@@ -1057,9 +1059,10 @@ theorem print_mark_eq {v : Vt} {m : Char} (hpc : v.printChar m = m) (hw : charWi
         last := if isFormatter m.toNat then none else v.last
         ends := v.markEnds (v.cursor.x - 1) } := by
   unfold Vt.print
-  simp only [hpc, hw]
-  rw [ite_eq_left (by decide)]
-  unfold Vt.printMark
+  simp only [hpc]
+  rw [ite_eq_left (by rcases hw with h | h <;> simp [h]),
+    ite_eq_right (show ¬(v.widens m = true) by simp [hwd])]
+  unfold Vt.printMark Vt.markCol
   simp only [hpend, ite_false, Bool.false_eq_true]
   rw [ite_eq_right
       (show ¬(((v.getCell (v.cursor.x - 1) v.cursor.y).width == 0 && v.cursor.x - 1 != 0) = true)
@@ -1075,7 +1078,8 @@ advance clamped the column and armed wrap-pending instead of moving, so the glyp
 mark belongs to sits *at* the cursor rather than one to its left — which is precisely
 the position `printMark`'s `pending` branch exists to name, and the one no absolute
 cursor move can address. -/
-theorem print_mark_pending_eq {v : Vt} {m : Char} (hpc : v.printChar m = m) (hw : charWidth m = 0)
+theorem print_mark_pending_eq {v : Vt} {m : Char} (hpc : v.printChar m = m)
+    (hw : charWidth m = 0 ∨ v.joinsFlag m = true) (hwd : v.widens m = false)
     (hpend : v.cursor.pending = true) (hnw : (v.getCell v.cursor.x v.cursor.y).width ≠ 0)
     (hcap : (v.getCell v.cursor.x v.cursor.y).marks.length < 8) :
     v.print m =
@@ -1087,9 +1091,10 @@ theorem print_mark_pending_eq {v : Vt} {m : Char} (hpc : v.printChar m = m) (hw 
         last := if isFormatter m.toNat then none else v.last
         ends := v.markEnds v.cursor.x } := by
   unfold Vt.print
-  simp only [hpc, hw]
-  rw [ite_eq_left (by decide)]
-  unfold Vt.printMark
+  simp only [hpc]
+  rw [ite_eq_left (by rcases hw with h | h <;> simp [h]),
+    ite_eq_right (show ¬(v.widens m = true) by simp [hwd])]
+  unfold Vt.printMark Vt.markCol
   simp only [hpend, ite_true]
   rw [ite_eq_right
       (show ¬(((v.getCell v.cursor.x v.cursor.y).width == 0 && v.cursor.x != 0) = true) from by
@@ -1102,7 +1107,8 @@ theorem print_mark_pending_eq {v : Vt} {m : Char} (hpc : v.printChar m = m) (hw 
 shadow back and writes the glyph's cell. The row painter reaches this state on every marked wide
 glyph in a row's interior, since it writes the marks right after the glyph, whose advance passed
 the shadow. -/
-theorem print_mark_shadow_eq {v : Vt} {m : Char} (hpc : v.printChar m = m) (hw : charWidth m = 0)
+theorem print_mark_shadow_eq {v : Vt} {m : Char} (hpc : v.printChar m = m)
+    (hw : charWidth m = 0 ∨ v.joinsFlag m = true) (hwd : v.widens m = false)
     (hpend : v.cursor.pending = false) (hsh : (v.getCell (v.cursor.x - 1) v.cursor.y).width = 0)
     (hne : v.cursor.x - 1 ≠ 0)
     (hcap : (v.getCell (v.cursor.x - 1 - 1) v.cursor.y).marks.length < 8) :
@@ -1116,9 +1122,10 @@ theorem print_mark_shadow_eq {v : Vt} {m : Char} (hpc : v.printChar m = m) (hw :
         last := if isFormatter m.toNat then none else v.last
         ends := v.markEnds (v.cursor.x - 1 - 1) } := by
   unfold Vt.print
-  simp only [hpc, hw]
-  rw [ite_eq_left (by decide)]
-  unfold Vt.printMark
+  simp only [hpc]
+  rw [ite_eq_left (by rcases hw with h | h <;> simp [h]),
+    ite_eq_right (show ¬(v.widens m = true) by simp [hwd])]
+  unfold Vt.printMark Vt.markCol
   simp only [hpend, ite_false, Bool.false_eq_true]
   rw [ite_eq_left
       (show ((v.getCell (v.cursor.x - 1) v.cursor.y).width == 0 && v.cursor.x - 1 != 0) = true from
@@ -1133,9 +1140,9 @@ theorem print_mark_shadow_eq {v : Vt} {m : Char} (hpc : v.printChar m = m) (hw :
 /-- The same, **on** the shadow with wrap pending: a wide glyph whose shadow is the final
 column leaves the cursor there, and `printMark` follows the shadow back to the glyph. -/
 theorem print_mark_pending_shadow_eq {v : Vt} {m : Char} (hpc : v.printChar m = m)
-    (hw : charWidth m = 0) (hpend : v.cursor.pending = true)
-    (hsh : (v.getCell v.cursor.x v.cursor.y).width = 0) (hne : v.cursor.x ≠ 0)
-    (hcap : (v.getCell (v.cursor.x - 1) v.cursor.y).marks.length < 8) :
+    (hw : charWidth m = 0 ∨ v.joinsFlag m = true) (hwd : v.widens m = false)
+    (hpend : v.cursor.pending = true) (hsh : (v.getCell v.cursor.x v.cursor.y).width = 0)
+    (hne : v.cursor.x ≠ 0) (hcap : (v.getCell (v.cursor.x - 1) v.cursor.y).marks.length < 8) :
     v.print m =
       {
         (v.putCell (v.cursor.x - 1) v.cursor.y
@@ -1146,9 +1153,10 @@ theorem print_mark_pending_shadow_eq {v : Vt} {m : Char} (hpc : v.printChar m = 
         last := if isFormatter m.toNat then none else v.last
         ends := v.markEnds (v.cursor.x - 1) } := by
   unfold Vt.print
-  simp only [hpc, hw]
-  rw [ite_eq_left (by decide)]
-  unfold Vt.printMark
+  simp only [hpc]
+  rw [ite_eq_left (by rcases hw with h | h <;> simp [h]),
+    ite_eq_right (show ¬(v.widens m = true) by simp [hwd])]
+  unfold Vt.printMark Vt.markCol
   simp only [hpend, ite_true]
   rw [ite_eq_left
       (show ((v.getCell v.cursor.x v.cursor.y).width == 0 && v.cursor.x != 0) = true from by
@@ -1207,21 +1215,117 @@ theorem charWidth_low (c : Char) (h : c.toNat < 0x0300) : charWidth c = 1 := by
   unfold charWidth Ref.width
   simp only [h, ↓reduceIte]
 
+/-- The marks a glyph whose base is `base` keeps (`Ref.keptMarks`): each emittable and of no width,
+but a first regional indicator after a regional indicator. -/
+def MarksOk (base : Char) : List Char → Prop
+  | [] => True
+  | m :: rest =>
+    Emittable m ∧
+      (charWidth m = 0 ∨ Ref.regional base = true ∧ Ref.regional m = true) ∧
+      ∀ m' ∈ rest, charWidth m' = 0 ∧ Emittable m'
+
 /-- A cell a repaint can reproduce. -/
 structure CellOk (c : Cell) : Prop where
   base : Emittable c.base
-  width : c.width ≠ 0 → charWidth c.base = c.width
+  width : c.width ≠ 0 → Ref.glyphWidth c.base c.marks = c.width
   marksLe : c.marks.length ≤ 8
-  marks : ∀ m ∈ c.marks, charWidth m = 0 ∧ Emittable m
+  marks : MarksOk c.base c.marks
+
+theorem marksOk_of_all {b : Char} :
+    ∀ {ms : List Char}, (∀ m ∈ ms, charWidth m = 0 ∧ Emittable m) → MarksOk b ms
+  | [], _ => trivial
+  | m :: _, h =>
+    ⟨(h m List.mem_cons_self).2, .inl (h m List.mem_cons_self).1, fun m' hm' =>
+      h m' (List.mem_cons_of_mem _ hm')⟩
+
+theorem MarksOk.emittable {b : Char} : ∀ {ms : List Char}, MarksOk b ms → ∀ m ∈ ms, Emittable m
+  | [], _, _, hm => nomatch hm
+  | _ :: _, h, m, hm => by
+    rcases List.mem_cons.1 hm with rfl | hm
+    · exact h.1
+    · exact (h.2.2 m hm).2
+
+theorem MarksOk.tail {b m : Char} {rest : List Char} (h : MarksOk b (m :: rest)) :
+    ∀ m' ∈ rest, charWidth m' = 0 ∧ Emittable m' := h.2.2
+
+theorem MarksOk.append {b m : Char} :
+    ∀ {ms : List Char}, MarksOk b ms → charWidth m = 0 → Emittable m → MarksOk b (ms ++ [m])
+  | [], _, hw, he => ⟨he, .inl hw, fun _ hm => nomatch hm⟩
+  | _ :: _, h, hw, he =>
+    ⟨h.1, h.2.1, fun m' hm' => by
+      rcases List.mem_append.1 hm' with hm' | hm'
+      · exact h.2.2 m' hm'
+      · rw [List.mem_singleton.1 hm']; exact ⟨hw, he⟩⟩
+
+theorem marksOk_nil (b : Char) : MarksOk b [] := trivial
 
 theorem cellOk_erased (p : Pen) : CellOk (Cell.erased p) :=
-  ⟨emittable_space, fun _ => rfl, Nat.zero_le _, fun _ hm => nomatch hm⟩
+  ⟨emittable_space, fun _ => rfl, Nat.zero_le _, trivial⟩
 
 theorem cellOk_shadow (c : Cell) : CellOk (Cell.shadow c) :=
-  ⟨emittable_space, fun h => absurd rfl h, Nat.zero_le _, fun _ hm => nomatch hm⟩
+  ⟨emittable_space, fun h => absurd rfl h, Nat.zero_le _, trivial⟩
 
 theorem cellOk_default : CellOk (default : Cell) :=
-  ⟨emittable_space, fun _ => rfl, Nat.zero_le _, fun _ hm => nomatch hm⟩
+  ⟨emittable_space, fun _ => rfl, Nat.zero_le _, trivial⟩
+
+/-- A glyph with no marks is as wide as its base. -/
+theorem glyphWidth_nil (b : Char) : Ref.glyphWidth b [] = Ref.width b := by
+  unfold Ref.glyphWidth
+  exact ite_eq_right (fun h => nomatch h.2)
+
+/-- A mark other than VS16 (U+FE0F) leaves a glyph as wide as it was. -/
+theorem glyphWidth_append_ne {b m : Char} {ms : List Char} (h : m ≠ '\uFE0F') :
+    Ref.glyphWidth b (ms ++ [m]) = Ref.glyphWidth b ms := by
+  have hm : '\uFE0F' ∈ ms ++ [m] ↔ '\uFE0F' ∈ ms := by
+    rw [List.mem_append, List.mem_singleton]
+    exact ⟨fun h' => h'.resolve_right (fun e => h e.symm), Or.inl⟩
+  unfold Ref.glyphWidth
+  by_cases hv : Ref.width b = 1 ∧ '\uFE0F' ∈ ms
+  · rw [ite_eq_left hv, ite_eq_left ⟨hv.1, hm.2 hv.2⟩]
+  · rw [ite_eq_right hv, ite_eq_right (fun h' => hv ⟨h'.1, hm.1 h'.2⟩)]
+
+/-- A glyph takes at most two columns. -/
+theorem glyphWidth_le (b : Char) (ms : List Char) : Ref.glyphWidth b ms ≤ 2 := by
+  unfold Ref.glyphWidth Ref.width
+  repeat' split
+  all_goals omega
+
+/-- A mark a print adds to a glyph that it does not widen (`Vt.widens`), a character of no column
+or the first regional indicator after a regional indicator, keeps the glyph one a repaint
+reproduces. -/
+theorem marked_ok {c : Cell} {ch : Char} (hc : CellOk c) (hpc : Emittable ch)
+    (hw : charWidth ch = 0 ∨ (Ref.regional ch = true ∧ Ref.regional c.base = true ∧ c.marks = []))
+    (hwd : ¬(c.marks.length < 8 ∧ c.width = 1 ∧ Ref.glyphWidth c.base (c.marks ++ [ch]) = 2))
+    (hcap : c.marks.length < 8) :
+    MarksOk c.base (c.marks ++ [ch]) ∧
+      (c.width ≠ 0 → Ref.glyphWidth c.base (c.marks ++ [ch]) = c.width) := by
+  refine ⟨?_, fun h0 => ?_⟩
+  · rcases hw with hw | ⟨hr, hb, hn⟩
+    · exact MarksOk.append hc.marks hw hpc
+    · rw [hn]
+      exact ⟨hpc, .inr ⟨hb, hr⟩, fun _ hm => nomatch hm⟩
+  · have hg := hc.width h0
+    by_cases hv : ch = '\uFE0F'
+    · subst hv
+      have hin : '\uFE0F' ∈ c.marks ++ ['\uFE0F'] := List.mem_append_right _ (List.mem_cons_self)
+      by_cases h1 : Ref.width c.base = 1
+      · by_cases hm : '\uFE0F' ∈ c.marks
+        · unfold Ref.glyphWidth at hg ⊢
+          rw [ite_eq_left ⟨h1, hm⟩] at hg
+          rw [ite_eq_left ⟨h1, hin⟩]
+          exact hg
+        · have h2 : Ref.glyphWidth c.base (c.marks ++ ['\uFE0F']) = 2 := by
+            unfold Ref.glyphWidth
+            exact ite_eq_left ⟨h1, hin⟩
+          unfold Ref.glyphWidth at hg
+          rw [ite_eq_right (fun h => hm h.2), h1] at hg
+          exact absurd ⟨hcap, hg.symm, h2⟩ hwd
+      · unfold Ref.glyphWidth at hg ⊢
+        rw [ite_eq_right (fun h => h1 h.1)] at hg
+        rw [ite_eq_right (fun h => h1 h.1)]
+        exact hg
+    · rw [glyphWidth_append_ne hv]
+      exact hg
 
 /-- A row a repaint can reproduce: exact width, reproducible cells, whole
 pairs. Cells are quantified over *all* indices — an out-of-range read is a
@@ -1303,6 +1407,78 @@ theorem ring_mem_toList {r : Ring} {x : Row} : x ∈ r.toList ↔ x ∈ r.data.t
     · exact List.mem_append_right _ h
     · exact List.mem_append_left _ h
 
+theorem isMark_of {m : Char} (hw : charWidth m = 0) (he : Emittable m) : Ref.isMark m = true := by
+  have hw' : Ref.width m = 0 := hw
+  have he' : Render.Printable m := he
+  simp [Ref.isMark, hw', he']
+
+/-- A mark (`Ref.isMark`) is emittable and of no column. -/
+theorem isMark_spec {m : Char} (h : Ref.isMark m = true) : charWidth m = 0 ∧ Emittable m := by
+  unfold Ref.isMark at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
+  exact ⟨h.2, h.1⟩
+
+/-- A regional indicator is emittable. -/
+theorem emittable_regional {c : Char} (h : Ref.regional c = true) : Emittable c := by
+  have hr : 0x1F1E6 ≤ c.toNat ∧ c.toNat ≤ 0x1F1FF := by
+    unfold Ref.regional at h
+    simpa only [Bool.and_eq_true, decide_eq_true_eq] using h
+  show 0x20 ≤ c.toNat ∧ c.toNat ≠ 0x7F ∧ ¬(0x80 ≤ c.toNat ∧ c.toNat < 0xA0)
+  omega
+
+/-- What a glyph keeps of any marks (`Ref.keptMarks`) are marks a repaint reproduces. -/
+theorem marksOk_keptMarks (b : Char) (ms : List Char) : MarksOk b (Ref.keptMarks b ms) := by
+  cases ms with
+  | nil => trivial
+  | cons m rest =>
+    rw [Ref.keptMarks]
+    split
+    · rename_i hr
+      simp only [Bool.and_eq_true] at hr
+      show MarksOk b (m :: (rest.filter Ref.isMark).take 7)
+      exact
+        ⟨emittable_regional hr.2, .inr hr, fun m' hm' =>
+          isMark_spec (List.mem_filter.1 (List.mem_of_mem_take hm')).2⟩
+    · exact
+        marksOk_of_all fun m' hm' => isMark_spec (List.mem_filter.1 (List.mem_of_mem_take hm')).2
+
+theorem filter_isMark_of {ms : List Char} (h : ∀ m ∈ ms, charWidth m = 0 ∧ Emittable m) :
+    ms.filter Ref.isMark = ms := List.filter_eq_self.2 fun m hm => isMark_of (h m hm).1 (h m hm).2
+
+/-- The marks a cell keeps are all it keeps (`Ref.keptMarks`). -/
+theorem keptMarks_of_marksOk {b : Char} {ms : List Char} (h : MarksOk b ms) (hl : ms.length ≤ 8) :
+    Ref.keptMarks b ms = ms := by
+  cases ms with
+  | nil => rfl
+  | cons m rest =>
+    rw [Ref.keptMarks]
+    by_cases hr : (Ref.regional b && Ref.regional m) = true
+    · rw [ite_eq_left hr, filter_isMark_of h.2.2]
+      exact List.take_of_length_le hl
+    · have hw : charWidth m = 0 := by
+        rcases h.2.1 with hw | ⟨h1, h2⟩
+        · exact hw
+        · exact absurd (by simp [h1, h2]) hr
+      rw [ite_eq_right hr, filter_isMark_of (fun m' hm' => ?_)]
+      · exact List.take_of_length_le hl
+      · rcases List.mem_cons.1 hm' with rfl | hm'
+        · exact ⟨hw, h.1⟩
+        · exact h.2.2 m' hm'
+
+/-- A cell a repaint reproduces, but a shadow, is the glyph it holds (`Ref.glyphOf`). -/
+theorem glyphOf_of_cellOk {c : Cell} (hc : CellOk c) (h0 : c.width ≠ 0) : Ref.glyphOf c = c := by
+  have hw : Ref.glyphWidth c.base c.marks = c.width := hc.width h0
+  have hk : Ref.keptMarks c.base c.marks = c.marks := keptMarks_of_marksOk hc.marks hc.marksLe
+  have hpr : Render.Printable c.base := hc.base
+  have hw' : Ref.width c.base ≠ 0 := by
+    intro hz
+    have h00 : Ref.glyphWidth c.base c.marks = 0 := by
+      unfold Ref.glyphWidth
+      rw [ite_eq_right (fun h => absurd (hz.symm.trans h.1) (by decide)), hz]
+    exact h0 (hw.symm.trans h00)
+  unfold Ref.glyphOf
+  rw [ite_eq_left ⟨hpr, hw'⟩, hk, hw]
+
 /-- **A row a repaint can reproduce is laid out** as the spec's widths lay glyphs out
 (`Ref.laid`): each cell is the glyph it holds, or the shadow of the glyph of two columns on its
 left. -/
@@ -1325,25 +1501,7 @@ theorem laid_of_rowOk {cols : Nat} {row : Row} (h : RowOk cols row) : Ref.laid r
     rw [hs']
     rfl
   · rw [ite_eq_right h0]
-    have hw : charWidth (row.getD x default).base = (row.getD x default).width := hc.width h0
-    have hpr : Render.Printable (row.getD x default).base := hc.base
-    have hmarks : ((row.getD x default).marks.filter Ref.isMark) = (row.getD x default).marks := by
-      rw [List.filter_eq_self]
-      intro m hm
-      have hk := hc.marks m hm
-      have hk1 : Ref.width m = 0 := hk.1
-      have hk2 : Render.Printable m := hk.2
-      simp [Ref.isMark, hk1, hk2]
-    have hg : Ref.glyphOf (row.getD x default) = row.getD x default := by
-      unfold Ref.glyphOf
-      have hw' : Ref.width (row.getD x default).base ≠ 0 := by
-        have : Ref.width (row.getD x default).base = (row.getD x default).width := hw
-        omega
-      rw [ite_eq_left ⟨hpr, hw'⟩]
-      unfold Ref.keptMarks Ref.glyphWidth
-      rw [hmarks, List.take_of_length_le hc.marksLe]
-      have : Ref.width (row.getD x default).base = (row.getD x default).width := hw
-      rw [this]
+    have hg : Ref.glyphOf (row.getD x default) = row.getD x default := glyphOf_of_cellOk hc h0
     simp only [Bool.and_eq_true, Bool.or_eq_true, bne_iff_ne, ne_eq, decide_eq_true_eq, hg,
       true_and, beq_iff_eq]
     by_cases h2 : (row.getD x default).width = 2
@@ -1396,17 +1554,14 @@ theorem laid_at {row : Row} (h : Ref.laid row = true) {x : Nat} (hx : x < row.si
       decide_eq_true_eq] at hc
     exact ⟨hc.1, fun h2 => hc.2.resolve_left (· h2)⟩
 
-/-- A glyph of these widths (`Ref.glyphOf`) is a cell a repaint reproduces: a printable base of the
-width it takes with at most eight printable marks of no width, or a blank. -/
+/-- A glyph of these widths (`Ref.glyphOf`) is a cell a repaint reproduces: a printable base with
+the marks it keeps (`Ref.keptMarks`), as wide as they make it, or a blank. -/
 theorem cellOk_glyphOf (c : Cell) : CellOk (Ref.glyphOf c) := by
   unfold Ref.glyphOf
   split
   · rename_i h
-    refine ⟨h.1, fun _ => rfl, List.length_take_le _ _, fun m hm => ?_⟩
-    have hf := (List.mem_filter.1 (List.mem_of_mem_take hm)).2
-    simp only [Ref.isMark, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hf
-    exact ⟨hf.2, hf.1⟩
-  · exact ⟨emittable_space, fun _ => rfl, Nat.zero_le _, fun _ hm => nomatch hm⟩
+    exact ⟨h.1, fun _ => rfl, length_keptMarks _ _, marksOk_keptMarks _ _⟩
+  · exact ⟨emittable_space, fun _ => rfl, Nat.zero_le _, marksOk_nil _⟩
 
 /-- Every cell of a row laid out is one a repaint reproduces: a glyph or a shadow, or past the
 row's end the default cell. -/
@@ -2008,12 +2163,11 @@ theorem renderable_printPut {v : Vt} (h : Renderable v) (ch : Char) (w : Nat)
     (hpc : Emittable ch) (hw : charWidth ch = w) :
     Renderable (v.printPut ch w) := by
   have hbase : CellOk { base := ch, marks := [], width := w, pen := v.pen } :=
-    ⟨hpc, fun _ => hw, Nat.zero_le _, fun _ hm => nomatch hm⟩
+    ⟨hpc, fun _ => (glyphWidth_nil ch).trans hw, Nat.zero_le _, trivial⟩
   have hblank : CellOk { base := ' ', marks := [], width := 1, pen := v.pen } :=
-    ⟨emittable_space, fun _ => rfl, Nat.zero_le _, fun _ hm => nomatch hm⟩
+    ⟨emittable_space, fun _ => rfl, Nat.zero_le _, trivial⟩
   have hshadow : CellOk { base := ' ', marks := [], width := 0, pen := v.pen } :=
-    ⟨emittable_space, fun hz => absurd rfl hz, Nat.zero_le _,
-      fun _ hm => nomatch hm⟩
+    ⟨emittable_space, fun hz => absurd rfl hz, Nat.zero_le _, trivial⟩
   unfold Vt.printPut
   dsimp only
   split
@@ -2046,7 +2200,11 @@ theorem cellOk_getCell {v : Vt} (h : Renderable v) (x y : Nat) : CellOk (v.getCe
 arbitrary column so `printMark`'s shadow redirect does not have to be unfolded
 inside the proof. -/
 theorem renderable_addMark {v : Vt} (h : Renderable v) (cx y : Nat) (ch : Char)
-    (hpc : Emittable ch) (hw : charWidth ch = 0)
+    (hmk : MarksOk (v.getCell cx y).base ((v.getCell cx y).marks ++ [ch]))
+    (hgw :
+      (v.getCell cx y).width ≠ 0 →
+        Ref.glyphWidth (v.getCell cx y).base ((v.getCell cx y).marks ++ [ch]) =
+          (v.getCell cx y).width)
     (hcap : (v.getCell cx y).marks.length < 8) :
     Renderable ((v.putCell cx y { v.getCell cx y with
       marks := (v.getCell cx y).marks ++ [ch] }).mendRow cx y) := by
@@ -2054,24 +2212,45 @@ theorem renderable_addMark {v : Vt} (h : Renderable v) (cx y : Nat) (ch : Char)
   refine renderable_write_mend h cx y (fun u => u.putCell cx y _)
     (gridOkExcept_putCell (gridOkExcept_of_gridOk y h.main) cx _ ?_)
     (fun j hj _ => at_write_ne _ _ _ _ _ hj _) rfl rfl rfl rfl
-  refine ⟨hold.base, hold.width, ?_, ?_⟩
-  · simp only [List.length_append, List.length_cons, List.length_nil]
-    omega
-  · intro m hm
-    rcases List.mem_append.mp hm with hm' | hm'
-    · exact hold.marks m hm'
-    · rw [show m = ch from by simpa using hm']
-      exact ⟨hw, hpc⟩
+  refine ⟨hold.base, hgw, ?_, hmk⟩
+  simp only [List.length_append, List.length_cons, List.length_nil]
+  omega
+
+/-- What a print joins (`Vt.joinsFlag`) is a regional indicator after the regional indicator with
+no marks it joins. -/
+theorem joined_of_joinsFlag {v : Vt} {ch : Char} (hj : v.joinsFlag ch = true) :
+    Ref.regional ch = true ∧ Ref.regional (v.getCell v.markCol v.cursor.y).base = true ∧
+      (v.getCell v.markCol v.cursor.y).marks = [] := by
+  unfold Vt.joinsFlag at hj
+  simp only [Bool.and_eq_true, List.isEmpty_iff] at hj
+  exact ⟨hj.1.1.1, hj.1.2, hj.2⟩
+
+/-- A glyph a print does not widen (`Vt.widens`) is not one column wide with fewer than eight marks
+and two columns with the mark. -/
+theorem not_widened {v : Vt} {ch : Char} (hwd : v.widens ch = false) :
+    ¬((v.getCell v.markCol v.cursor.y).marks.length < 8 ∧
+        (v.getCell v.markCol v.cursor.y).width = 1 ∧
+          Ref.glyphWidth (v.getCell v.markCol v.cursor.y).base
+              ((v.getCell v.markCol v.cursor.y).marks ++ [ch]) =
+            2) := by
+  intro ⟨h1, h2, h3⟩
+  unfold Vt.widens at hwd
+  simp [h1, h2, h3] at hwd
 
 theorem renderable_printMark {v : Vt} (h : Renderable v) (ch : Char)
-    (hpc : Emittable ch) (hw : charWidth ch = 0) :
+    (hpc : Emittable ch) (hw : charWidth ch = 0 ∨ v.joinsFlag ch = true)
+    (hwd : v.widens ch = false) :
     Renderable (v.printMark ch) := by
+  have hold := cellOk_getCell h v.markCol v.cursor.y
+  have hw' := hw.imp_right joined_of_joinsFlag
   unfold Vt.printMark
   dsimp only
-  repeat' split
-  all_goals first
-    | with_reducible exact h
-    | exact renderable_congr (renderable_addMark h _ _ _ hpc hw (by omega)) rfl rfl rfl rfl rfl
+  split
+  · exact h
+  · rename_i hcap
+    have hok := marked_ok hold hpc hw' (not_widened hwd) (by omega)
+    split <;>
+      exact renderable_congr (renderable_addMark h _ _ _ hok.1 hok.2 (by omega)) rfl rfl rfl rfl rfl
 
 /-! #### Whole-row moves, and the stages around a write -/
 
@@ -2234,6 +2413,91 @@ theorem renderable_printShift {v : Vt} (h : Renderable v) (w : Nat) :
         (rowOk_getRow h v.cursor.y).cells
   · exact h
 
+/-- The glyph a print lays two columns wide (`Vt.layWide`) keeps the emulator one a repaint
+reproduces when the glyph is one a repaint reproduces. -/
+theorem renderable_layWide {v : Vt} (h : Renderable v) (g : Cell) (hg : CellOk g) :
+    Renderable (v.layWide g) := by
+  have hm :
+      Renderable
+        (((v.putCell v.cursor.x v.cursor.y g).putCell (v.cursor.x + 1) v.cursor.y
+              (Cell.shadow g)).mendRow
+          v.cursor.x v.cursor.y) :=
+    renderable_write_mend h _ _
+      (fun u => (u.putCell v.cursor.x v.cursor.y g).putCell (v.cursor.x + 1) v.cursor.y _)
+      (gridOkExcept_putCell
+        (gridOkExcept_putCell (gridOkExcept_of_gridOk _ h.main) _ _ hg) _ _ (cellOk_shadow g))
+      (fun j hj hj1 => (at_write_ne _ _ _ _ _ hj1 _).trans (at_write_ne _ _ _ _ _ hj _))
+      rfl rfl rfl rfl
+  unfold Vt.layWide
+  dsimp only
+  split
+  · refine renderable_unpadAbove ?_ _ _
+    exact renderable_congr hm rfl rfl rfl rfl rfl
+  · refine renderable_unpadAbove ?_ _ _
+    exact renderable_congr hm rfl rfl rfl rfl rfl
+
+/-- An early wrap (`Vt.wrapEarly`) keeps the emulator one a repaint reproduces. -/
+theorem renderable_wrapEarly {v : Vt} (h : Renderable v) (p : Pen) :
+    Renderable (v.wrapEarly p) := by
+  have hm :
+      Renderable
+        ((v.putCell v.cursor.x v.cursor.y (Cell.erased p)).mendRow v.cursor.x v.cursor.y) :=
+    renderable_write_mend h v.cursor.x v.cursor.y
+      (fun u => u.putCell v.cursor.x v.cursor.y (Cell.erased p))
+      (gridOkExcept_putCell (gridOkExcept_of_gridOk _ h.main) _ _ (cellOk_erased p))
+      (fun j hj _ => at_write_ne _ _ _ _ _ hj _) rfl rfl rfl rfl
+  exact renderable_wrapEnding (renderable_unpadAbove hm _ _) _
+
+/-- A mark other than VS16 widens no glyph of a terminal a repaint reproduces (`Vt.widens`): a
+glyph of one column takes one with it. -/
+theorem widens_of_ne {v : Vt} (h : Renderable v) {c : Char} (hc : c ≠ '\uFE0F') :
+    v.widens c = false := by
+  have hold := cellOk_getCell h v.markCol v.cursor.y
+  unfold Vt.widens
+  dsimp only
+  by_cases h1 : (v.getCell v.markCol v.cursor.y).width = 1
+  · have hg := hold.width (by omega)
+    rw [h1] at hg
+    rw [glyphWidth_append_ne hc, hg]
+    simp
+  · have h1' : ((v.getCell v.markCol v.cursor.y).width == 1) = false := by simpa using h1
+    rw [h1']
+    simp
+
+/-- A mark that widens its glyph (`Vt.widens`, `Vt.printWiden`) keeps the emulator one a repaint
+reproduces. -/
+theorem renderable_printWiden {v : Vt} (h : Renderable v) (ch : Char) (hpc : Emittable ch)
+    (hw : charWidth ch = 0 ∨ v.joinsFlag ch = true) (hwd : v.widens ch = true) :
+    Renderable (v.printWiden ch) := by
+  have hold := cellOk_getCell h v.markCol v.cursor.y
+  have hwd' := hwd
+  unfold Vt.widens at hwd'
+  simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hwd'
+  obtain ⟨⟨hcap, h1⟩, h2⟩ := hwd'
+  have hw0 : charWidth ch = 0 := by
+    rcases hw with hw | hj
+    · exact hw
+    · obtain ⟨-, hb, hn⟩ := joined_of_joinsFlag hj
+      have hg := hold.width (by omega)
+      rw [hn, glyphWidth_nil, width_regional hb, h1] at hg
+      exact absurd hg (by decide)
+  have hg :
+      CellOk
+        { v.getCell v.markCol v.cursor.y with
+          marks := (v.getCell v.markCol v.cursor.y).marks ++ [ch], width := 2 } :=
+    ⟨hold.base, fun _ => h2,
+      by simp only [List.length_append, List.length_cons, List.length_nil]; omega,
+      MarksOk.append hold.marks hw0 hpc⟩
+  have hc : Renderable { v with cursor := { v.cursor with x := v.markCol, pending := false } } :=
+    renderable_congr h rfl rfl rfl rfl rfl
+  unfold Vt.printWiden
+  dsimp only
+  split
+  · exact renderable_layWide hc _ hg
+  · split
+    · exact renderable_layWide (renderable_wrapEarly hc _) _ hg
+    · exact h
+
 /-- **Printing preserves `Renderable`.** The stored codepoint is
 `printableChar`-stable by construction, which is what `CellOk.base` needs, and
 its width is `charWidth` of exactly that codepoint. -/
@@ -2247,7 +2511,16 @@ theorem renderable_print {v : Vt} (h : Renderable v) (ch : Char) :
   dsimp only
   split
   · rename_i h0
-    have hm := renderable_printMark h _ (hpc' v ch) (by simpa using h0)
+    have h0' : charWidth (v.printChar ch) = 0 ∨ v.joinsFlag (v.printChar ch) = true := by
+      simpa using h0
+    have hm :
+        Renderable
+          (if v.widens (v.printChar ch) = true then v.printWiden (v.printChar ch)
+          else v.printMark (v.printChar ch)) := by
+      split
+      · exact renderable_printWiden h _ (hpc' v ch) h0' (by assumption)
+      · rename_i hwd
+        exact renderable_printMark h _ (hpc' v ch) h0' (by simpa using hwd)
     split
     · exact renderable_set_last hm _
     · exact hm
@@ -2738,27 +3011,25 @@ theorem rowOk_resizeRow (row : Row) (c : Nat) (p : Pen) (h : ∀ x, CellOk (row.
 cell: the base is `printableChar`'d, a non-shadow's width is `charWidth` of that
 base, the marks are filtered to zero-width printables and capped at eight. -/
 theorem cellOk_cellFit (c : Cell) : CellOk (cellFit c) := by
-  refine ⟨printableChar_emittable _, fun hw => ?_, ?_, fun m hm => ?_⟩
-  · show
-      charWidth (printableChar c.base) =
-        if c.width == 0 then 0 else charWidth (printableChar c.base)
-    by_cases hz : c.width = 0
-    · exact
-        absurd
-          (by
-            show (if c.width == 0 then 0 else charWidth (printableChar c.base)) = 0
-            rw [ite_eq_left (by simp [hz])])
-          hw
-    · rw [ite_eq_right (by simp [hz])]
-  · show ((c.marks.filter _).take 8).length ≤ 8
-    rw [List.length_take]
-    omega
-  · have hm' := List.mem_of_mem_take hm
-    have hp := (List.mem_filter.mp hm').2
-    simp only [Bool.and_eq_true, beq_iff_eq] at hp
-    exact
-      ⟨hp.1, by
-        rw [← hp.2]; exact printableChar_emittable m⟩
+  refine
+    ⟨printableChar_emittable _, fun hw => ?_, length_keptMarks _ _, marksOk_keptMarks _ _⟩
+  show
+    Ref.glyphWidth (printableChar c.base) (Ref.keptMarks (printableChar c.base) c.marks) =
+      if c.width == 0 then 0
+      else Ref.glyphWidth (printableChar c.base) (Ref.keptMarks (printableChar c.base) c.marks)
+  by_cases hz : c.width = 0
+  · exact
+      absurd
+        (by
+          show
+            (if c.width == 0 then 0
+              else
+                Ref.glyphWidth (printableChar c.base)
+                  (Ref.keptMarks (printableChar c.base) c.marks)) =
+              0
+          rw [ite_eq_left (by simp [hz])])
+        hw
+  · rw [ite_eq_right (by simp [hz])]
 
 /-- **Unconditional.** `Row.mend` supplies the pairs, `cells_map_range` the cells,
 and the `Array.range` the exact width. -/

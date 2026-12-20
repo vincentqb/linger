@@ -268,6 +268,23 @@ theorem rowAnsi {P : Bytes → Prop} (hP : StreamPred P)
       · exact hP.append hacc (hpen c.pen)
     · exact hP.append (hbase _) (hmarks c.marks)
 
+/-- The cells a row holds back, each written at its column in its pen. -/
+theorem heldAnsi {P : Bytes → Prop} (hP : StreamPred P) (hcha : ∀ n, P (csiNum n 0x47))
+    (hpen : ∀ p, P (penSgr p)) (hcell : ∀ c, P (cellText c)) (row : Row) (pen : Pen) :
+    P (Terminal.Render.heldAnsi row pen).1 := by
+  unfold Terminal.Render.heldAnsi
+  refine invariant_foldl (fun acc => P acc.1) _ ?_ _ ([], pen) hP.nil
+  rintro ⟨s, q⟩ x hacc
+  exact hP.append3 (hP.append hacc (hcha _)) (hP.ite (fun _ => hP.nil) fun _ => hpen _) (hcell _)
+
+/-- A row's paint: the row with the cells it holds back blank, then those cells. -/
+theorem rowPaint {P : Bytes → Prop} (hP : StreamPred P)
+    (hpen : ∀ p, P (penSgr p)) (hbase : ∀ ch, P (utf8 (safeChar ch)))
+    (hmarks : ∀ cs, P (utf8s cs)) (hcha : ∀ n, P (csiNum n 0x47))
+    (row : Row) (p : Pen) : P (Terminal.Render.rowPaint row p).1 :=
+  hP.append (hP.rowAnsi hpen hbase hmarks _ _)
+    (hP.heldAnsi hcha hpen (fun _ => hP.append (hbase _) (hmarks _)) _ _)
+
 theorem joinCRLF {P : Bytes → Prop} (hP : StreamPred P) (hcrlf : P [0x0D, 0x0A]) :
     ∀ (l : List Bytes), (∀ bs ∈ l, P bs) → P (Terminal.Render.joinCRLF l)
   | [], _ => hP.nil
@@ -283,7 +300,7 @@ theorem joinCRLF {P : Bytes → Prop} (hP : StreamPred P) (hcrlf : P [0x0D, 0x0A
 separators. No receiver invariant or bound on the source grid is introduced. -/
 theorem gridAnsi {P : Bytes → Prop} (hP : StreamPred P)
     (hreset : P (csiNum 0 0x6D)) (hhome : P (csiB ++ [0x48]))
-    (hcrlf : P [0x0D, 0x0A]) (hrow : ∀ row p, P (Terminal.Render.rowAnsi row p).1)
+    (hcrlf : P [0x0D, 0x0A]) (hrow : ∀ row p, P (Terminal.Render.rowPaint row p).1)
     (grid : Array Row) : P (Terminal.Render.gridAnsi grid) := by
   unfold Terminal.Render.gridAnsi
   dsimp only
@@ -304,9 +321,9 @@ theorem gridAnsi {P : Bytes → Prop} (hP : StreamPred P)
 /-- Row predicates lift through the history lines: each line's paint, the SGR 0 a line can end
 in and its CR LF. -/
 theorem historyLines {P : Bytes → Prop} (hP : StreamPred P) (hreset : P (csiNum 0 0x6D))
-    (hcrlf : P [0x0D, 0x0A]) (hrow : ∀ row p, P (Terminal.Render.rowAnsi row p).1) :
+    (hcrlf : P [0x0D, 0x0A]) (hrow : ∀ row p, P (Terminal.Render.rowPaint row p).1) :
     ∀ (ls : List (Row × End)) (pen : Pen),
-      P (Terminal.Render.historyLines Terminal.Render.rowAnsi ls pen)
+      P (Terminal.Render.historyLines Terminal.Render.rowPaint ls pen)
   | [], _ => by
     rw [Terminal.Render.historyLines]
     exact hP.nil
@@ -319,8 +336,9 @@ theorem historyLines {P : Bytes → Prop} (hP : StreamPred P) (hreset : P (csiNu
 /-- Row predicates lift through the paint of the history push: its reset, home and lines. -/
 theorem historyPaint {P : Bytes → Prop} (hP : StreamPred P) (hreset : P (csiNum 0 0x6D))
     (hhome : P (csiB ++ [0x48])) (hcrlf : P [0x0D, 0x0A])
-    (hrow : ∀ row p, P (Terminal.Render.rowAnsi row p).1) (ls : List (Row × End)) :
-    P (csiNum 0 0x6D ++ (csiB ++ [0x48] ++ Terminal.Render.historyLines Terminal.Render.rowAnsi ls {})) :=
+    (hrow : ∀ row p, P (Terminal.Render.rowPaint row p).1) (ls : List (Row × End)) :
+    P (csiNum 0 0x6D ++
+        (csiB ++ [0x48] ++ Terminal.Render.historyLines Terminal.Render.rowPaint ls {})) :=
   hP.append hreset (hP.append hhome (hP.historyLines hreset hcrlf hrow ls {}))
 
 /-! ### The restore stages, once for every stream predicate
@@ -399,27 +417,43 @@ theorem charsetsAround {P : Bytes → Prop} (hP : StreamPred P)
     · exact h _ _ (.inr rfl) (.inr rfl)
   · exact hsave
 
-/-- The DECSC slot: its park, `ESC 7` with the saved character sets around it, and origin mode
-off. -/
-theorem savedAnsi {P : Bytes → Prop} (hP : StreamPred P)
+/-- The cells a row holds back, each erased where it stands. -/
+theorem heldEraseAnsi {P : Bytes → Prop} (hP : StreamPred P) (hcup : ∀ a b, P (csiNum2 a b 0x48))
+    (hech : P (csiNum 2 0x58)) (row : Row) (y : Nat) :
+    P (Terminal.Render.heldEraseAnsi row y) :=
+  hP.flatMap fun _ => hP.append (hcup _ _) hech
+
+/-- A slot's park and save, with origin mode off after it and, on a row that ends joining, the
+held cells erased before it and written after it. -/
+theorem slotAnsi {P : Bytes → Prop} (hP : StreamPred P)
     (hpark : ∀ cols grid s, P (Terminal.Render.parkAnsi cols grid s))
-    (hsc : ∀ s, P (Terminal.Render.charsetsAround s (escSeq 0x37)))
-    (hoff : ∀ s, P (Terminal.Render.originOffAnsi s)) (v : Vt) :
+    (hoff : ∀ s, P (Terminal.Render.originOffAnsi s)) (hcup : ∀ a b, P (csiNum2 a b 0x48))
+    (hech : P (csiNum 2 0x58)) (hheld : ∀ row pen, P (Terminal.Render.heldAnsi row pen).1)
+    (cols : Nat) (grid : Array Row) (s : Saved) {save : Bytes}
+    (hsc : P (Terminal.Render.charsetsAround s save)) :
+    P (Terminal.Render.slotAnsi cols grid s save) := by
+  unfold Terminal.Render.slotAnsi
+  exact hP.ite
+    (fun _ => hP.append (hP.append (hP.append4 (hP.heldEraseAnsi hcup hech _ _) (hpark _ _ _) hsc
+      (hoff _)) (hcup _ _)) (hheld _ _))
+    fun _ => hP.append3 (hpark _ _ _) hsc (hoff _)
+
+/-- The DECSC slot, replayed as `slotAnsi` replays a slot with `ESC 7`. -/
+theorem savedAnsi {P : Bytes → Prop} (_hP : StreamPred P)
+    (hslot : ∀ cols grid s, P (Terminal.Render.slotAnsi cols grid s (escSeq 0x37))) (v : Vt) :
     P (Terminal.Render.savedAnsi v) :=
-  hP.append3 (hpark _ _ _) (hsc _) (hoff _)
+  hslot _ _ _
 
 /-- The kept alternate screen: `?47h`, `SGR 0`, the clean slate, the paint, the kept DECSC slot
 replayed as `savedAnsi` replays the main screen's, and `?47l`. -/
 theorem keptAnsi {P : Bytes → Prop} (hP : StreamPred P)
     (h47 : ∀ f : UInt8, (f = 0x68 ∨ f = 0x6C) → P (csiPriv 47 f)) (hreset : P (csiNum 0 0x6D))
     (hclean : P cleanAnsi) (hgrid : ∀ g, P (Terminal.Render.gridAnsi g))
-    (hpark : ∀ cols grid s, P (Terminal.Render.parkAnsi cols grid s))
-    (hsc : ∀ s, P (Terminal.Render.charsetsAround s (escSeq 0x37)))
-    (hoff : ∀ s, P (Terminal.Render.originOffAnsi s)) (v : Vt) :
+    (hslot : ∀ cols grid s, P (Terminal.Render.slotAnsi cols grid s (escSeq 0x37))) (v : Vt) :
     P (Terminal.Render.keptAnsi v) :=
   hP.append
-    (hP.append3 (hP.append4 (hP.append (h47 _ (.inl rfl)) hreset) hclean (hgrid _) (hpark _ _ _))
-      (hsc _) (hoff _))
+    (hP.append (hP.append3 (hP.append (h47 _ (.inl rfl)) hreset) hclean (hgrid _))
+      (hslot _ _ _))
     (hP.modeSet h47 false)
 
 /-- The mouse protocol's replay: every protocol's reset, then the protocol set, when it is one
@@ -485,6 +519,18 @@ theorem modesAnsi {P : Bytes → Prop} (hP : StreamPred P) (v : Vt)
   exact hP.append (hset 7 _ (by decide)) (hset 1 _ (by decide))
 
 end StreamPred
+
+/-- A cursor without its wait keeps its character sets. -/
+theorem charsetsAround_unjoined (cols : Nat) (grid : Array Row) (s : Saved) (save : Bytes) :
+    charsetsAround (unjoined cols grid s) save = charsetsAround s save := by
+  unfold unjoined
+  split <;> rfl
+
+/-- A cursor without its wait keeps its origin mode. -/
+theorem originOffAnsi_unjoined (cols : Nat) (grid : Array Row) (s : Saved) :
+    originOffAnsi (unjoined cols grid s) = originOffAnsi s := by
+  unfold unjoined
+  split <;> rfl
 
 theorem Ends.streamPred : StreamPred Ends := ⟨Ends.nil, fun ha hb => Ends.append ha hb⟩
 
@@ -990,17 +1036,25 @@ theorem ends_pendingAnsi (cols : Nat) (grid : Array Row) (cur : Cursor)
 theorem ends_rowAnsi (row : Row) (p : Pen) : Ends (rowAnsi row p).1 :=
   Ends.streamPred.rowAnsi ends_penSgr ends_utf8_safe ends_utf8s row p
 
+theorem ends_cha (n : Nat) : Ends (csiNum n 0x47) := ends_csiNum n 0x47 (by decide) (by decide)
+
+theorem ends_heldAnsi (row : Row) (p : Pen) : Ends (heldAnsi row p).1 :=
+  Ends.streamPred.heldAnsi ends_cha ends_penSgr ends_cellText row p
+
+theorem ends_rowPaint (row : Row) (p : Pen) : Ends (rowPaint row p).1 :=
+  Ends.streamPred.rowPaint ends_penSgr ends_utf8_safe ends_utf8s ends_cha row p
+
 theorem ends_crlf : Ends [0x0D, 0x0A] := Ends.text (by decide)
 
 theorem ends_gridAnsi (grid : Array Row) : Ends (gridAnsi grid) := by
   refine Ends.streamPred.gridAnsi (ends_csiNum 0 0x6D (by decide) (by decide))
-    ?_ ends_crlf ends_rowAnsi grid
+    ?_ ends_crlf ends_rowPaint grid
   exact ends_csi_seq [] 0x48 ParamBytes.nil (by decide) (by decide)
 
 theorem ends_historyPaint (ls : List (Row × End)) :
-    Ends (csiNum 0 0x6D ++ (csiB ++ [0x48] ++ historyLines rowAnsi ls {})) :=
+    Ends (csiNum 0 0x6D ++ (csiB ++ [0x48] ++ historyLines rowPaint ls {})) :=
   Ends.streamPred.historyPaint (ends_csiNum 0 0x6D (by decide) (by decide))
-    (ends_csi_seq [] 0x48 ParamBytes.nil (by decide) (by decide)) ends_crlf ends_rowAnsi ls
+    (ends_csi_seq [] 0x48 ParamBytes.nil (by decide) (by decide)) ends_crlf ends_rowPaint ls
 
 /-- One both-ways mode emit. `modeSet` is a definition rather than a local lambda
 precisely so this matches structurally. -/
@@ -1063,10 +1117,17 @@ theorem ends_parkAnsi (cols : Nat) (grid : Array Row) (s : Saved) : Ends (parkAn
 theorem ends_originOffAnsi (s : Saved) : Ends (originOffAnsi s) :=
   Ends.streamPred.originOffAnsi (ends_modeSet 6 false) s
 
+theorem ends_slotAnsi (cols : Nat) (grid : Array Row) (s : Saved) {save : Bytes} (h : Ends save) :
+    Ends (slotAnsi cols grid s save) :=
+  Ends.streamPred.slotAnsi ends_parkAnsi ends_originOffAnsi
+    (fun _ _ => ends_csiNum2 _ _ 0x48 (by decide) (by decide))
+    (ends_csiNum 2 0x58 (by decide) (by decide)) ends_heldAnsi cols grid s
+    (ends_charsetsAround s h)
+
 theorem ends_keptAnsi (v : Vt) : Ends (keptAnsi v) :=
   Ends.streamPred.keptAnsi (fun _ hf => ends_csiPriv 47 _ (by grind) (by grind))
-    (ends_csiNum 0 0x6D (by decide) (by decide)) ends_cleanAnsi ends_gridAnsi ends_parkAnsi
-    (fun s => ends_charsetsAround s (ends_escSeq 0x37 (by decide))) ends_originOffAnsi v
+    (ends_csiNum 0 0x6D (by decide) (by decide)) ends_cleanAnsi ends_gridAnsi
+    (fun _ _ _ => ends_slotAnsi _ _ _ (ends_escSeq 0x37 (by decide))) v
 
 theorem ends_screensAnsi (v : Vt) : Ends (screensAnsi v) := by
   unfold screensAnsi
@@ -1087,8 +1148,7 @@ theorem ends_tabsAnsi (v : Vt) : Ends (tabsAnsi v) :=
     (fun n => ends_csiNum n 0x47 (by decide) (by decide)) (ends_escSeq 0x48 (by decide)) v
 
 theorem ends_savedAnsi (v : Vt) : Ends (savedAnsi v) :=
-  Ends.streamPred.savedAnsi ends_parkAnsi
-    (fun s => ends_charsetsAround s (ends_escSeq 0x37 (by decide))) ends_originOffAnsi v
+  Ends.streamPred.savedAnsi (fun _ _ _ => ends_slotAnsi _ _ _ (ends_escSeq 0x37 (by decide))) v
 
 theorem ends_charsetAnsi (v : Vt) : Ends (charsetAnsi v) :=
   Ends.streamPred.charsetAnsi (fun _ _ hi hx => ends_escCharset _ _ hi (by grind) (by grind))

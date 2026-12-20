@@ -188,14 +188,38 @@ theorem bare_unpadAboveCursor : Bare (fun v => v.unpadAbove v.cursor.y) := fun _
 
 theorem bare_printMark (ch : Char) : Bare (·.printMark ch) := by
   intro v
-  unfold Vt.printMark Vt.getCell Vt.getRow
+  unfold Vt.printMark Vt.markCol Vt.getCell Vt.getRow
   dsimp only
   repeat' split
   all_goals exact ⟨rfl, rfl⟩
 
+theorem bare_wrapEarly (p : Pen) : Bare (·.wrapEarly p) := fun v =>
+  ((((bare_putCell v.cursor.x v.cursor.y (Cell.erased p)).comp
+              (bare_mendRow v.cursor.x v.cursor.y)).comp
+          (show Bare (·.unpadAbove v.cursor.y true) from fun _ => ⟨rfl, rfl⟩)).comp
+      (bare_wrapEnding _))
+    v
+
+theorem bare_layWide (g : Cell) : Bare (·.layWide g) := by
+  intro v
+  unfold Vt.layWide
+  dsimp only
+  split <;> exact ⟨rfl, rfl⟩
+
+theorem bare_printWiden (ch : Char) : Bare (·.printWiden ch) := by
+  intro v
+  unfold Vt.printWiden Vt.markCol Vt.getCell Vt.getRow
+  dsimp only
+  repeat' split
+  all_goals
+    first
+    | exact bare_layWide _ _
+    | exact ((bare_wrapEarly _).comp (bare_layWide _)) _
+    | exact ⟨rfl, rfl⟩
+
 theorem bare_print (ch : Char) : Bare (·.print ch) := by
   intro v
-  unfold Vt.print Vt.printChar
+  unfold Vt.print Vt.printChar Vt.joinsFlag Vt.widens Vt.markCol Vt.getCell Vt.getRow
   dsimp only
   repeat' split
   all_goals
@@ -203,6 +227,8 @@ theorem bare_print (ch : Char) : Bare (·.print ch) := by
       first
       | exact bare_printMark _ v
       | exact (bare_printMark _).set_last _ v
+      | exact bare_printWiden _ v
+      | exact (bare_printWiden _).set_last _ v
       |
         exact
           ((((((bare_printWrap.comp (bare_printWideWrap _)).comp (bare_printShift _)).comp

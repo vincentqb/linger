@@ -16,6 +16,7 @@ import all Linger.Display.CoreCode.View
 import all Linger.Display.CoreCode.Status
 import Linger.Display.Proofs.Listing
 import Terminal.Proofs.Vt
+import all Terminal.CoreCode.Vt
 
 public section
 
@@ -53,41 +54,28 @@ private theorem shownChar_frameChar (c : Char) : frameChar c = shownChar c := by
     simp [h, this]
 
 /-- A frame line's styled cells are the cells of its characters in their styles. -/
-private theorem styledCells_eq (width : Nat) (pairs : List (Char × List Nat)) :
-    ∀ (used : Nat) (cells : List Terminal.Vt.Cell),
-      styledCells width used cells (pairs.map fun p => (p.1, penOf p.2)) =
-        lineCells Terminal.Vt.charWidth width used cells pairs := by
+private theorem styledCells_eq (pairs : List (Char × List Nat)) :
+    ∀ cells : List Terminal.Vt.Cell,
+      styledCells cells (pairs.map fun p => (p.1, penOf p.2)) = textCells cells pairs := by
   induction pairs with
   | nil =>
-    intro used cells; rfl
+    intro cells; rfl
   | cons p rest ih =>
-    intro used cells
+    intro cells
     obtain ⟨raw, xs⟩ := p
-    simp only [styledCells, lineCells, List.map_cons, shownChar_frameChar]
-    by_cases zero : (Terminal.Vt.charWidth (shownChar raw) == 0) = true
+    have hw : Terminal.Vt.charWidth (shownChar raw) = Terminal.Vt.Ref.width (shownChar raw) := rfl
+    simp only [styledCells, textCells, List.map_cons, shownChar_frameChar, hw]
+    by_cases zero : (Terminal.Vt.Ref.width (shownChar raw) == 0) = true
     · simp only [zero, ↓reduceIte]
       cases cells with
-      | nil => exact ih used []
-      | cons last
-        before =>
-        by_cases fits : (last.width == 1 && last.marks.length < 8) = true
-        · simp only [fits, ↓reduceIte]
-          exact ih used _
-        · simp only [fits, Bool.false_eq_true, ↓reduceIte]
-          exact ih used _
+      | nil => exact ih []
+      | cons last before => exact ih _
     · simp only [zero, Bool.false_eq_true, ↓reduceIte]
-      by_cases over : used + Terminal.Vt.charWidth (shownChar raw) > width
-      · simp only [over, ↓reduceIte]
-      · simp only [over, ↓reduceIte]
-        by_cases wide : (Terminal.Vt.charWidth (shownChar raw) == 2) = true
-        · simp only [wide, ↓reduceIte]
-          exact ih _ _
-        · simp only [wide, Bool.false_eq_true, ↓reduceIte]
-          exact ih _ _
+      exact ih _
 
 /-- A frame line's row is the row of its styled characters. -/
 private theorem styledRow_eq (cols : Nat) (line : List (String × List (List Nat))) :
-    styledRow cols line = lineRow Terminal.Vt.charWidth cols (styled line) := by
+    styledRow cols line = lineRow cols (styled line) := by
   have pens :
     (line.flatMap fun run => run.1.toList.map fun char => (char, stylePen run.2)) =
       (styled line).map fun p => (p.1, penOf p.2) := by
@@ -365,7 +353,7 @@ theorem shows_holds :
   rw [frame_eq, hshow y hy', picture_getElem, styledRow_eq]
   show
     _ =
-      lineRow Terminal.Vt.charWidth v.colCount
+      lineRow v.colCount
         ((lines Linger.Display.status Linger.Display.listing rowOf Terminal.Vt.charWidth Fuzzy.align
               s snapshot statusOf loaded paint savedTmux remoteAge v.rowCount).getD
           y [])
@@ -386,7 +374,7 @@ theorem paints_holds (s : State) (snapshot : Snapshot)
       (List.range (max 1 rows)).map fun y =>
         Terminal.Vt.Ref.csi [0] 0x6D ++
           (Terminal.Render.rowAnsi
-              (lineRow Terminal.Vt.charWidth cols
+              (lineRow cols
                 ((lines Linger.Display.status Linger.Display.listing Linger.Selector.impl.row
                       Terminal.Vt.charWidth Fuzzy.align s snapshot statusOf loaded paint savedTmux
                       remoteAge rows).getD
@@ -408,7 +396,7 @@ theorem paints_holds (s : State) (snapshot : Snapshot)
       _ =
         Terminal.Vt.Ref.csi [0] 0x6D ++
           (Terminal.Render.rowAnsi
-              (lineRow Terminal.Vt.charWidth cols
+              (lineRow cols
                 ((lines Linger.Display.status Linger.Display.listing rowOf Terminal.Vt.charWidth
                       Fuzzy.align s snapshot statusOf loaded paint savedTmux remoteAge rows).getD
                   y []))
@@ -440,7 +428,7 @@ theorem frames_holds (s : State) (snapshot : Snapshot)
       Terminal.Vt.Ref.csi [0] 0x6D ++ Terminal.Vt.Ref.csi [] 0x48 ++
         (((List.range (max 1 rows)).map fun y =>
                 (Terminal.Render.rowAnsi
-                    (lineRow Terminal.Vt.charWidth cols
+                    (lineRow cols
                       ((lines Linger.Display.status Linger.Display.listing Linger.Selector.impl.row
                             Terminal.Vt.charWidth Fuzzy.align s snapshot statusOf loaded paint
                             savedTmux remoteAge rows).getD
@@ -455,7 +443,7 @@ theorem frames_holds (s : State) (snapshot : Snapshot)
     paints.map (Terminal.Vt.Ref.csi [0] 0x6D ++ ·) =
       ((List.range (max 1 rows)).map fun y =>
             (Terminal.Render.rowAnsi
-                (lineRow Terminal.Vt.charWidth cols
+                (lineRow cols
                   ((lines Linger.Display.status Linger.Display.listing Linger.Selector.impl.row
                         Terminal.Vt.charWidth Fuzzy.align s snapshot statusOf loaded paint savedTmux
                         remoteAge rows).getD

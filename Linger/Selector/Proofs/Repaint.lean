@@ -19,7 +19,8 @@ public section
 
 A frame paints every cell of the screen, row by row, as a repaint paints a grid
 (`Render.gridAnsi_writes_rows`). Each row the picker builds is one a repaint reproduces
-(`RowOk`): its cells are `Fit` and come in whole pairs (`Linger.Selector.Proofs.Frame`). An update
+(`RowOk`): it is laid out as the emulator's reference lays glyphs out, and it holds no cell back
+(`Joinless`), so its paint is the repaint's (`Linger.Selector.Proofs.Frame`). An update
 moves the cursor to each row that differs and paints it from the default pen, which writes that
 row and leaves every other row as it was (`rowAnsi_writes_row`). So over a terminal that shows a
 frame, the update shows the next one, and it writes nothing to a row the two share. And a frame is
@@ -51,78 +52,6 @@ private structure Canon (cols rows : Nat) (u : Vt) : Prop where
   gsz : u.grid.size = rows
   rlens : ∀ y, (u.getRow y).size = cols
 
-private theorem at_toArray (l : List Cell) (x : Nat) : Row.at l.toArray x = l.getD x default := by
-  unfold Row.at
-  rw [List.getD_eq_getElem?_getD]
-  by_cases h : x < l.length <;> simp [Array.getD, h]
-
-private theorem getD_cons_succ (c : Cell) (l : List Cell) (k : Nat) :
-    (c :: l).getD (k + 1) default = l.getD k default := by simp [List.getD]
-
-private theorem paired_pairs {l : List Cell} (h : Paired l) :
-    ∀ x,
-      ((l.getD x default).width = 2 → l.getD (x + 1) default = Cell.shadow (l.getD x default)) ∧
-        ((l.getD x default).width = 0 → x ≠ 0 ∧ (l.getD (x - 1) default).width = 2) := by
-  induction h with
-  | nil =>
-    intro x
-    have : (default : Cell).width = 1 := rfl
-    simp [this]
-  | @narrow c l hw rest ih =>
-    intro x
-    cases x with
-    | zero => simp [List.getD, hw]
-    | succ k =>
-      rw [getD_cons_succ, getD_cons_succ]
-      refine ⟨(ih k).1, fun h0 => ⟨by omega, ?_⟩⟩
-      obtain ⟨hk, hw2⟩ := (ih k).2 h0
-      obtain ⟨j, rfl⟩ : ∃ j, k = j + 1 := ⟨k - 1, by omega⟩
-      simpa [getD_cons_succ] using hw2
-  | @wide c l hw rest ih =>
-    intro x
-    match x with
-    | 0 => simp [List.getD, hw, Cell.shadow]
-    | 1 => simp [List.getD, hw]
-    |
-    k +
-        2 =>
-      rw [show k + 2 = (k + 1) + 1 from rfl, getD_cons_succ, getD_cons_succ, getD_cons_succ,
-        getD_cons_succ]
-      refine ⟨(ih k).1, fun h0 => ⟨by omega, ?_⟩⟩
-      cases k with
-      | zero =>
-        have := (ih 0).2 h0
-        omega
-      | succ j =>
-        obtain ⟨-, hw2⟩ := (ih (j + 1)).2 h0
-        simpa [getD_cons_succ] using hw2
-
-private theorem cellOk_of_fit {c : Cell} (h : Fit c) : CellOk c := by
-  obtain ⟨hb, hm, hl, hw, -⟩ := h
-  simp only [Linger.Display.Printable] at hb
-  refine ⟨hb, hw, hl, fun m hmem => ?_⟩
-  obtain ⟨hp, h0⟩ := hm m hmem
-  simp only [Linger.Display.Printable] at hp
-  exact ⟨h0, hp⟩
-
-/-- A frame line's row is one a repaint reproduces. -/
-private theorem styledRow_rowOk (cols : Nat) (line : List (String × List (List Nat))) :
-    RowOk cols (styledRow cols line) := by
-  obtain ⟨hsize, hpaired, hfit⟩ := styledRow_ok cols line
-  refine ⟨hsize, fun x => ?_, fun x => ?_⟩
-  · rw [show styledRow cols line = (styledRow cols line).toList.toArray from by simp, at_toArray,
-      List.getD_eq_getElem?_getD]
-    by_cases hx : x < (styledRow cols line).toList.length
-    · rw [List.getElem?_eq_getElem hx, Option.getD_some]
-      exact cellOk_of_fit (hfit _ (List.getElem_mem hx))
-    · rw [List.getElem?_eq_none (by omega), Option.getD_none]
-      exact cellOk_default
-  · have := paired_pairs hpaired x
-    unfold PairOk
-    rw [show styledRow cols line = (styledRow cols line).toList.toArray from by simp, at_toArray,
-      at_toArray, at_toArray]
-    exact this
-
 private theorem picture_rowOk (state : State) (snapshot : Snapshot)
     (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
     (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
@@ -134,10 +63,42 @@ private theorem picture_rowOk (state : State) (snapshot : Snapshot)
   obtain ⟨line, -, rfl⟩ := hrow
   exact styledRow_rowOk cols line
 
+private theorem picture_joinless (state : State) (snapshot : Snapshot)
+    (statusOf : String → Linger.Display.Status.Status) (loaded : Bool)
+    (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
+    (cols rows : Nat) :
+    ∀ row ∈ picture state snapshot statusOf loaded paint savedTmux remoteAge cols rows,
+      Joinless row := by
+  intro row hrow
+  simp only [picture, List.mem_map] at hrow
+  obtain ⟨line, -, rfl⟩ := hrow
+  exact styledRow_joinless cols line
+
+/-- A row that holds no cell back is painted as its cells are. -/
+private theorem rowPaint_joinless {g : Row} (h : Joinless g) (p : Pen) :
+    rowPaint g p = rowAnsi g p := by
+  have hw : withHeld g = g := by
+    apply Array.ext (size_withHeld g)
+    intro x h1 h2
+    have :=
+      at_withHeld_of_false (row := g) (x := x)
+        (by
+          rw [h x, h (x - 1)]; simp)
+    simp only [Row.at, Array.getD, h1, h2, dite_true] at this
+    exact this
+  have hh : heldAnsi g (rowAnsi g p).2 = ([], (rowAnsi g p).2) :=
+    heldAnsi_of_none (fun x _ => h x) _
+  refine Prod.ext ?_ ?_
+  · rw [rowPaint_fst, hw, hh, List.append_nil]
+  · rw [rowPaint_snd, hw, hh]
+
 private theorem threadRows_eq :
-    ∀ (rows : List Row) (pen : Pen), threadRows rows pen = rowsAnsi rows pen
-  | [], _ => rfl
-  | _ :: rest, _ => by simp only [threadRows, rowsAnsi, threadRows_eq rest]
+    ∀ rows : List Row,
+      (∀ r ∈ rows, Joinless r) → ∀ pen : Pen, threadRows rows pen = rowsAnsi rows pen
+  | [], _, _ => rfl
+  | r :: rest, h, _ => by
+    simp only [threadRows, rowsAnsi, rowPaint_joinless (h r List.mem_cons_self),
+      threadRows_eq rest fun r' hr' => h r' (List.mem_cons_of_mem _ hr')]
 
 private theorem joinCRLF_eq :
     ∀ (rows : List (List UInt8)), (rows.intersperse crlfB).flatten = joinCRLF rows
@@ -157,7 +118,10 @@ private theorem frame_eq (state : State) (snapshot : Snapshot)
     frame state snapshot statusOf loaded paint savedTmux remoteAge cols rows =
       gridAnsi
         (picture state snapshot statusOf loaded paint savedTmux remoteAge cols rows).toArray := by
-  rw [gridAnsi_eq, frame, threadRows_eq, joinCRLF_eq]
+  rw [gridAnsi_eq, frame,
+    threadRows_eq _
+      (picture_joinless state snapshot statusOf loaded paint savedTmux remoteAge cols rows),
+    joinCRLF_eq]
   simp [csiPlain]
 
 /-- A live receiver at a control-sequence boundary, in the modes the paint needs, with a scroll
@@ -192,7 +156,8 @@ private theorem getRow_eq_of_cells {u w : Vt} {y : Nat} (hs : (w.getRow y).size 
 pen and painting a reproducible row writes exactly that row and no other, and leaves the
 receiver as the next paint needs it. -/
 private theorem paint_at {cols rows : Nat} {u : Vt} (hu : Canon cols rows u) {g : Row}
-    (hg : RowOk cols g) (hpos : 0 < cols) {y : Nat} (hy : y < rows) (hcap : y + 1 ≤ 65535) :
+    (hg : RowOk cols g) (hjl : Joinless g) (hpos : 0 < cols) {y : Nat} (hy : y < rows)
+    (hcap : y + 1 ≤ 65535) :
     Canon cols rows (u.feed (csiNum2 (y + 1) 1 0x48 ++ (csiNum 0 0x6D ++ (rowAnsi g {}).1))) ∧
       (u.feed (csiNum2 (y + 1) 1 0x48 ++ (csiNum 0 0x6D ++ (rowAnsi g {}).1))).getRow y = g ∧
       ∀ y',
@@ -254,7 +219,7 @@ private theorem paint_at {cols rows : Nat} {u : Vt} (hu : Canon cols rows u) {g 
     exact
       matches_zero rfl rfl rfl rfl hu.ground hu.u8need hu.u8acc hu.ins hu.wrap hu.g0 hu.g1 hrl hin
   obtain ⟨pd, hM, hO⟩ :=
-    rowAnsi_writes_row hrow
+    rowAnsi_writes_row hrow hjl
       (by
         rw [hwc]; exact hpos)
       hm
@@ -300,6 +265,7 @@ private theorem updateFrom_rows {cols rows : Nat} (hpos : 0 < cols) (hcap : rows
       Canon cols rows u →
         y + after.length ≤ rows →
         (∀ g ∈ after, RowOk cols g) →
+        (∀ g ∈ after, Joinless g) →
         Canon cols rows (u.feed (updateFrom y before (after.map seg))) ∧
           (∀ i (hi : i < after.length),
             (u.feed (updateFrom y before (after.map seg))).getRow (y + i) =
@@ -310,20 +276,22 @@ private theorem updateFrom_rows {cols rows : Nat} (hpos : 0 < cols) (hcap : rows
   intro after
   induction after with
   | nil =>
-    intro y before u hu _ _
+    intro y before u hu _ _ _
     exact
       ⟨by simpa [updateFrom, feed_nil] using hu, fun i hi => absurd hi (by simp), fun y' _ _ => by
         simp [updateFrom, feed_nil]⟩
   | cons g rest ih =>
-    intro y before u hu hlen hok
+    intro y before u hu hlen hok hjl
     simp only [List.length_cons] at hlen
     have hg := hok g (by simp)
     have hrest : ∀ r ∈ rest, RowOk cols r := fun r hr => hok r (by simp [hr])
+    have hjg := hjl g (by simp)
+    have hjrest : ∀ r ∈ rest, Joinless r := fun r hr => hjl r (by simp [hr])
     have hhead : before.head? = before[0]? := by cases before <;> rfl
     simp only [List.map_cons, updateFrom]
     by_cases hsame : before.head? = some (seg g)
     · simp only [hsame, ↓reduceIte, List.nil_append]
-      obtain ⟨hc, hin, hout⟩ := ih (y + 1) before.tail u hu (by omega) hrest
+      obtain ⟨hc, hin, hout⟩ := ih (y + 1) before.tail u hu (by omega) hrest hjrest
       refine ⟨hc, fun i hi => ?_, fun y' hy' hside => ?_⟩
       · cases i with
         | zero =>
@@ -338,13 +306,13 @@ private theorem updateFrom_rows {cols rows : Nat} (hpos : 0 < cols) (hcap : rows
         exact hout y' hy' (by omega)
     · simp only [hsame, ↓reduceIte]
       rw [feed_append]
-      obtain ⟨hc1, hrow1, hoff1⟩ := paint_at hu hg hpos (y := y) (by omega) (by omega)
+      obtain ⟨hc1, hrow1, hoff1⟩ := paint_at hu hg hjg hpos (y := y) (by omega) (by omega)
       have hseg :
         csiNum2 (y + 1) 1 0x48 ++ seg g =
           csiNum2 (y + 1) 1 0x48 ++ (csiNum 0 0x6D ++ (rowAnsi g {}).1) :=
         rfl
       rw [hseg] at *
-      obtain ⟨hc, hin, hout⟩ := ih (y + 1) before.tail _ hc1 (by omega) hrest
+      obtain ⟨hc, hin, hout⟩ := ih (y + 1) before.tail _ hc1 (by omega) hrest hjrest
       refine ⟨hc, fun i hi => ?_, fun y' hy' hside => ?_⟩
       · cases i with
         | zero =>
@@ -375,8 +343,11 @@ private theorem paint_full {v : Vt} (good : Good v) (hc : Canon v.cols v.rows v)
     · rw [Array.getD, dite_eq_right hy]
       exact rowOk_blankRow _ _
   obtain ⟨hgrid, hg, hun, hua, hins, hwrap, -⟩ :=
-    gridAnsi_writes_rows (u := v) (tg := p.toArray) rfl rfl hpos hc.top hc.bot hc.ground hc.u8need
-      hc.u8acc hc.ins hc.wrap hc.g0 hc.g1 hc.gsz hc.rlens hvok (by simp [hlen])
+    gridAnsi_writes_rows (u := v) (tg := p.toArray) rfl rfl hpos
+      (by
+        have := good.colsLe; omega)
+      hc.top hc.bot hc.ground hc.u8need hc.u8acc hc.ins hc.wrap hc.g0 hc.g1 hc.gsz hc.rlens hvok
+      (by simp [hlen])
   have hd : dims (v.feed (gridAnsi p.toArray)) = dims v := dims_feed _ good
   have hcols : (v.feed (gridAnsi p.toArray)).cols = v.cols := by rw [← dims_fst, hd, dims_fst]
   have hrows : (v.feed (gridAnsi p.toArray)).rows = v.rows := by rw [← dims_snd, hd, dims_snd]
@@ -518,6 +489,11 @@ theorem repaints_changes (sa sb : State) (na nb : Snapshot)
       (c : Linger.Display.Listing.Paint) (t : Bool) (a : Option Nat),
       ∀ g ∈ picture s n f l c t a v.colCount v.rowCount, RowOk v.cols g :=
     fun s n f l c t a => picture_rowOk s n f l c t a v.colCount v.rowCount
+  have hjoin :
+    ∀ (s : State) (n : Snapshot) (f : String → Linger.Display.Status.Status) (l : Bool)
+      (c : Linger.Display.Listing.Paint) (t : Bool) (a : Option Nat),
+      ∀ g ∈ picture s n f l c t a v.colCount v.rowCount, Joinless g :=
+    fun s n f l c t a => picture_joinless s n f l c t a v.colCount v.rowCount
   have hrowsA :
     frameRows sa na fa la ca ta aa v.colCount v.rowCount =
       (picture sa na fa la ca ta aa v.colCount v.rowCount).map seg :=
@@ -532,6 +508,8 @@ theorem repaints_changes (sa sb : State) (na nb : Snapshot)
   have hlb : pb.length = v.rows := hpb ▸ hlen _ _ _ _ _ _ _
   have hoka : ∀ g ∈ pa, RowOk v.cols g := hpa ▸ hok _ _ _ _ _ _ _
   have hokb : ∀ g ∈ pb, RowOk v.cols g := hpb ▸ hok _ _ _ _ _ _ _
+  have hjla : ∀ g ∈ pa, Joinless g := hpa ▸ hjoin _ _ _ _ _ _ _
+  have hjlb : ∀ g ∈ pb, Joinless g := hpb ▸ hjoin _ _ _ _ _ _ _
   have hframeA : frame sa na fa la ca ta aa v.colCount v.rowCount = gridAnsi pa.toArray := by
     rw [frame_eq, hpa]
   have hframeB : frame sb nb fb lb cb tb ab v.colCount v.rowCount = gridAnsi pb.toArray := by
@@ -541,7 +519,8 @@ theorem repaints_changes (sa sb : State) (na nb : Snapshot)
   obtain ⟨-, hshowB⟩ := paint_full good hc pb hlb hokb
   refine ⟨fun y hy => ?_, fun y hy hshared => ?_, ?_⟩
   · have hy' : y < v.rows := hy
-    obtain ⟨-, hin, -⟩ := updateFrom_rows hpos (by omega) pb 0 (pa.map seg) _ hcu (by omega) hokb
+    obtain ⟨-, hin, -⟩ :=
+      updateFrom_rows hpos (by omega) pb 0 (pa.map seg) _ hcu (by omega) hokb hjlb
     have := hin y (by omega)
     rw [Nat.zero_add] at this
     show
@@ -555,11 +534,11 @@ theorem repaints_changes (sa sb : State) (na nb : Snapshot)
       have hsegs : seg (pa[y]'(by omega)) = seg (pb[y]'(by omega)) := by
         simpa [List.getElem?_map, List.getElem?_eq_getElem (show y < pa.length by omega)] using heq
       have e1 :=
-        (paint_at hcu (hoka _ (List.getElem_mem (show y < pa.length by omega))) hpos hy'
-            (by omega)).2.1
+        (paint_at hcu (hoka _ (List.getElem_mem (show y < pa.length by omega)))
+            (hjla _ (List.getElem_mem (show y < pa.length by omega))) hpos hy' (by omega)).2.1
       have e2 :=
-        (paint_at hcu (hokb _ (List.getElem_mem (show y < pb.length by omega))) hpos hy'
-            (by omega)).2.1
+        (paint_at hcu (hokb _ (List.getElem_mem (show y < pb.length by omega)))
+            (hjlb _ (List.getElem_mem (show y < pb.length by omega))) hpos hy' (by omega)).2.1
       have hseg' :
         csiNum 0 0x6D ++ (rowAnsi (pa[y]'(by omega)) {}).1 =
           csiNum 0 0x6D ++ (rowAnsi (pb[y]'(by omega)) {}).1 :=
@@ -567,7 +546,8 @@ theorem repaints_changes (sa sb : State) (na nb : Snapshot)
       rw [hseg'] at e1
       exact e1.symm.trans e2
     · rfl
-  · obtain ⟨-, hin, -⟩ := updateFrom_rows hpos (by omega) pb 0 (pa.map seg) v hc (by omega) hokb
+  · obtain ⟨-, hin, -⟩ :=
+      updateFrom_rows hpos (by omega) pb 0 (pa.map seg) v hc (by omega) hokb hjlb
     have :=
       hin y
         (by
@@ -598,32 +578,25 @@ private theorem rowAnsi_blank_pen (l : List Cell) (pen : Pen) :
   simp only [List.foldl_toArray, List.foldl_append]
   simp [rowSlot]
 
+/-- Cells one short of the width, then blanks to the width, leave the default pen in effect when
+painted from it: the last column is blank, or there is none. -/
+private theorem blankEnd_pen (cols : Nat) (P : List Cell) (hP : P.length = cols - 1) :
+    (rowAnsi (P ++ List.replicate (cols - P.length) ({} : Cell)).toArray {}).2 = {} := by
+  cases cols with
+  | zero =>
+    have : P = [] := List.length_eq_zero_iff.mp (by omega)
+    subst this
+    simp [rowAnsi]
+  | succ k =>
+    rw [show k + 1 - P.length = 1 by omega]
+    exact rowAnsi_blank_pen P {}
+
 /-- A row the picker builds, painted from the default pen, leaves the default pen in effect: its
 last column is blank, or it has none. -/
 private theorem styledRow_pen (cols : Nat) (line : List (String × List (List Nat))) :
     (rowAnsi (styledRow cols line) {}).2 = {} := by
-  obtain ⟨n, ⟨-, -, length, within⟩⟩ :=
-    styledCells_built (cols - 1)
-      (line.flatMap fun run => run.1.toList.map fun char => (char, stylePen run.2)) 0 []
-      ⟨RPaired.nil, by simp, rfl, Nat.zero_le _⟩
   unfold styledRow
-  simp only
-  generalize
-    styledCells (cols - 1) 0 []
-      (line.flatMap fun run => run.1.toList.map fun char => (char, stylePen run.2)) =
-    cells at length
-  have blank : ∀ k, cells.length ≤ k → k + 1 - cells.reverse.length = k - cells.length + 1 := by
-    intro k hk
-    rw [List.length_reverse]
-    omega
-  cases cols with
-  | zero =>
-    have : cells = [] := List.length_eq_zero_iff.mp (by omega)
-    subst this
-    simp [rowAnsi]
-  | succ k =>
-    rw [blank k (by omega), List.replicate_succ', ← List.append_assoc]
-    exact rowAnsi_blank_pen _ _
+  exact blankEnd_pen cols _ (length_placeGlyphs (cols - 1) _)
 
 /-- The renderer's SGR 0 is the reference's. -/
 private theorem reset_eq : csiNum 0 0x6D = Terminal.Vt.Ref.csi [0] 0x6D := by

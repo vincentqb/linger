@@ -718,6 +718,15 @@ theorem views_stable_rejects_focus_always :
     ¬App.ViewsStable.on Terminal.ops (Selector.Machine.focusAlways Selector.impl) Session.impl
         Display.listing := views_stable_rejects_focus_always_parts
 
+/-- The line of the opening frame of a chooser that offers creation, loaded, on one row: the row
+that creates `main`, reversed. -/
+private theorem opening_created_lines :
+    Selector.Picker.lines Display.status Display.listing Selector.impl.row Vt.charWidth Fuzzy.align
+        (Selector.Picker.opening true) {} (fun _ => default) true .attributes false none
+        (Vt.Vt.init 2 1).rowCount =
+      ["  ▸ + Create main".toList.map fun c => (c, [7])] := by
+  cbv
+
 private theorem views_stable_rejects_self_update_parts :
     ¬App.ViewsStable (Selector.Machine.selfUpdate Selector.impl)
         (fun v : Vt.Vt =>
@@ -744,12 +753,13 @@ private theorem views_stable_rejects_self_update_parts :
     Selector.impl.frame (Selector.Picker.opening true) {} (fun _ => default) false .attributes false
         none (Vt.Vt.init 2 1).colCount (Vt.Vt.init 2 1).rowCount =
       [27, 91, 48, 109, 27, 91, 72, 27, 91, 48, 59, 50, 109, 32, 27, 91, 48, 109, 32] := by
-    cbv
+    decide +kernel
   have loaded :
     Selector.impl.frame (Selector.Picker.opening true) {} (fun _ => default) true .attributes false
         none (Vt.Vt.init 2 1).colCount (Vt.Vt.init 2 1).rowCount =
       [27, 91, 48, 109, 27, 91, 72, 27, 91, 48, 59, 55, 109, 32, 27, 91, 48, 109, 32] := by
-    cbv
+    rw [Selector.Picker.frames_holds, opening_created_lines]
+    decide +kernel
   have same :
     ∀ (y : Nat) (rows : List (List UInt8)), Selector.Picker.updateFrom y rows rows = [] := by
     intro y rows
@@ -793,7 +803,8 @@ private theorem views_stable_rejects_forgets_frame_parts :
           .attributes false none (Vt.Vt.init 2 1).colCount (Vt.Vt.init 2 1).rowCount) =
       [27, 91, 49, 59, 49, 72, 27, 91, 48, 109, 27, 91, 48, 59, 55, 109, 32, 27, 91, 48, 109,
         32] := by
-    cbv
+    rw [Selector.Picker.paints_holds, opening_created_lines]
+    decide +kernel
   simp only [Selector.Machine.forgetsFrame, painted] at kept
   exact absurd kept (by decide +kernel)
 
@@ -1126,12 +1137,12 @@ private theorem views_stable_rejects_framed_twice_parts :
         false none (Vt.Vt.init 2 1).colCount (Vt.Vt.init 2 1).rowCount =
       [[27, 91, 48, 59, 50, 109, 32, 27, 91, 48, 109, 32]].map
         (Terminal.Vt.Ref.csi [0] 0x6D ++ ·) := by
-    cbv
+    decide +kernel
   have loading :
     Selector.impl.frame (Selector.Picker.opening true) {} (fun _ => default) false .attributes false
         none (Vt.Vt.init 2 1).colCount (Vt.Vt.init 2 1).rowCount =
       [27, 91, 48, 109, 27, 91, 72, 27, 91, 48, 59, 50, 109, 32, 27, 91, 48, 109, 32] := by
-    cbv
+    decide +kernel
   have reset : Terminal.Vt.Ref.csi [0] 0x6D = [27, 91, 48, 109] := by cbv
   simp only [Selector.Machine.framedTwice] at rows framed
   have same := reset_injective (rows.symm.trans painted)
@@ -1171,12 +1182,12 @@ private theorem views_stable_rejects_padded_rows_parts :
     Selector.impl.frameRows (Selector.Picker.opening true) {} (fun _ => default) false .attributes
         false none (Vt.Vt.init 2 1).colCount (Vt.Vt.init 2 1).rowCount =
       [[27, 91, 48, 109, 27, 91, 48, 59, 50, 109, 32, 27, 91, 48, 109, 32]] := by
-    cbv
+    decide +kernel
   have loading :
     Selector.impl.frame (Selector.Picker.opening true) {} (fun _ => default) false .attributes false
         none (Vt.Vt.init 2 1).colCount (Vt.Vt.init 2 1).rowCount =
       [27, 91, 48, 109, 27, 91, 72, 27, 91, 48, 59, 50, 109, 32, 27, 91, 48, 109, 32] := by
-    cbv
+    decide +kernel
   have reset : Terminal.Vt.Ref.csi [0] 0x6D = [27, 91, 48, 109] := by cbv
   rw [loading, painted, reset] at framed
   exact absurd framed (by decide)
@@ -1733,7 +1744,7 @@ theorem chooser_shows_rejects_padded_paints :
     Selector.impl.frameRows (Selector.Picker.opening true) {} (fun _ => default) false .attributes
         false none 2 1 =
       [[27, 91, 48, 109, 27, 91, 48, 59, 50, 109, 32, 27, 91, 48, 109, 32]] := by
-    cbv
+    decide +kernel
   have reset : Terminal.Vt.Ref.csi [0] 0x6D = [27, 91, 48, 109] := by cbv
   rw [painted, reset] at padded
   exact absurd padded (by decide)

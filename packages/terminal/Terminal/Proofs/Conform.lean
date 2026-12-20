@@ -787,7 +787,8 @@ theorem conforms {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true) (s
       ite_eq_right
         (by
           have := format_ge hs; omega),
-      print_format hs]
+      print_format (u := { v with u8acc := 0 }) hs
+        (renderable_congr (renderable_of_liveReachable hv) rfl rfl rfl rfl rfl)]
     refine same_last (by not_print) ?_
     have hf' : Facts { v with u8acc := 0 } := { hf with }
     exact printMark_ok hf' c (same_refl (screenOf v))
@@ -829,8 +830,8 @@ theorem conforms_old
       ∃ screen : Vt → Ref.Screen,
         (∀ v,
             Ref.Reads Vt.colCount Vt.rowCount Vt.getRow Vt.rowEnd Vt.cursorPos Vt.getPen Vt.getModes
-              Vt.getSlots stick Vt.windowTitle Vt.repeats Vt.scrollback Vt.historyEnds sbCap v
-              (screen v)) ∧
+              Vt.getSlots stick Vt.windowTitle Vt.repeats Vt.scrollback Vt.historyEnds
+              Vt.savedCursor Vt.stashedCursor sbCap v (screen v)) ∧
           ∀ (v : Vt) (s : Ref.Seq),
             Live Vt.init Vt.feed Vt.resize Vt.quiesce Vt.Decodable v →
               v.atBoundary = true →
@@ -839,8 +840,8 @@ theorem conforms_old
     ∃ screen : Vt → Ref.Screen,
       (∀ v,
           Ref.Reads Vt.colCount Vt.rowCount Vt.getRow Vt.rowEnd Vt.cursorPos Vt.getPen Vt.getModes
-            Vt.getSlots stick Vt.windowTitle Vt.repeats Vt.scrollback Vt.historyEnds sbCap v
-            (screen v)) ∧
+            Vt.getSlots stick Vt.windowTitle Vt.repeats Vt.scrollback Vt.historyEnds Vt.savedCursor
+            Vt.stashedCursor sbCap v (screen v)) ∧
         ∀ (v : Vt) (s : Ref.Seq),
           Live Vt.init Vt.feed Vt.resize Vt.quiesce Vt.Decodable v →
             v.atBoundary = true →
@@ -986,10 +987,12 @@ theorem keeps {v : Vt} (hb : v.atBoundary = true) (k : Ref.Kept) (hk : k.Ok) :
 
 theorem reads_screenOf (v : Vt) :
     Ref.Reads Vt.colCount Vt.rowCount Vt.getRow Vt.rowEnd Vt.cursorPos Vt.getPen Vt.getModes
-      Vt.getSlots stick Vt.windowTitle Vt.repeats Vt.scrollback Vt.historyEnds sbCap v
-      (screenOf v) :=
+      Vt.getSlots stick Vt.windowTitle Vt.repeats Vt.scrollback Vt.historyEnds Vt.savedCursor
+      Vt.stashedCursor sbCap v (screenOf v) :=
   ⟨rfl, rfl, fun _ _ _ _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl, by simp [stick], rfl, rfl, rfl, rfl,
-    rfl, rfl, fun _ _ => rfl, historyOf_fst v.sb, historyOf_snd v.sb, rfl⟩
+    rfl, rfl, fun _ _ => rfl, historyOf_fst v.sb, historyOf_snd v.sb, rfl, rfl, by
+    show Option.map _ (Option.map _ v.altGrid) = Option.map _ v.altGrid
+    cases v.altGrid <;> rfl⟩
 
 theorem keeps_all {v : Vt} (hb : v.atBoundary = true) (k : Ref.Kept) (hk : k.Ok) :
     (∀ y, (v.feed k.bytes).getRow y = v.getRow y) ∧
@@ -1011,11 +1014,12 @@ theorem Same.cell_at {a b : Ref.Screen} (h : Ref.Same a b) {x y : Nat} (hy : y <
 theorem Reads.cell_at {V : Type} {colCount rowCount : V → Nat} {getRow : V → Nat → Row}
     {rowEnd : V → Nat → End} {cursorPos : V → Nat × Nat} {getPen : V → Pen} {getModes : V → Modes}
     {getSlots : V → Slots} {stick : V → Sticky} {windowTitle : V → String}
-    {repeats : V → Option Char} {scrollback : V → List Row} {historyEnds : V → List End} {cap : Nat}
-    {v : V} {s : Ref.Screen}
+    {repeats : V → Option Char} {scrollback : V → List Row} {historyEnds : V → List End}
+    {savedCursor : V → Ref.Saved} {stashedCursor : V → Option Ref.Saved} {cap : Nat} {v : V}
+    {s : Ref.Screen}
     (h :
       Ref.Reads colCount rowCount getRow rowEnd cursorPos getPen getModes getSlots stick windowTitle
-        repeats scrollback historyEnds cap v s)
+        repeats scrollback historyEnds savedCursor stashedCursor cap v s)
     {x y : Nat} (hy : y < rowCount v) (hx : x < colCount v) :
     s.cell x y = (getRow v y).getD x default := h.2.2.1 y (h.2.1 ▸ hy) x (h.1 ▸ hx)
 
@@ -1190,6 +1194,7 @@ theorem lf_history (s : Ref.Screen) (hy : s.y = s.bot) (ht : s.top = 0)
   rw [ite_eq_left hy]
   show s.scrollUp.history = _
   unfold Ref.Screen.scrollUp
+  dsimp only
   rw [ite_eq_left (show s.top = 0 ∧ s.main.isNone = true from ⟨ht, hn⟩)]
 
 /-- IL inside the region moves the cursor to the first column. -/
@@ -1660,13 +1665,13 @@ theorem wide_ww_eq (W : Vt) (y : Nat) (hx : W.cursor.x + 1 = W.cols) (hy : W.cur
     show W.cursor.x = W.cols - 1
     omega
   have e2 : W.clearPending.cursor.y = y := hy
-  unfold Vt.printWideWrap
+  unfold Vt.printWideWrap Vt.wrapEarly
   rw [ite_eq_left (by simp [hcp, wrap, hx, room]), e1, e2]
 
 theorem wide_print_eq (W : Vt) (c : Char) (y : Nat) (hc : Render.Printable c)
     (hhi : 0x300 ≤ c.toNat) (wide : Ref.width c = 2) (hx : W.cursor.x + 1 = W.cols)
     (hy : W.cursor.y = y) (hp : W.cursor.pending = false) (wrap : W.modes.wrap = true)
-    (room : 2 ≤ W.cols) :
+    (room : 2 ≤ W.cols) (hj : W.joinsFlag c = false) :
     W.print c =
       {
         (((((((W.clearPending.putCell (W.cols - 1) y (Cell.erased W.clearPending.pen)).mendRow
@@ -1692,14 +1697,14 @@ theorem wide_print_eq (W : Vt) (c : Char) (y : Nat) (hc : Render.Printable c)
   unfold Vt.print
   dsimp only
   rw [hpc, hw]
-  simp only [show (2 == 0) = false from rfl, Bool.false_eq_true, ↓reduceIte]
+  simp only [show (2 == 0) = false from rfl, hj, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
   rw [h1, wide_ww_eq W y hx hy wrap room]
 
 theorem wide_key (W : Vt) (c : Char) (y : Nat) (hR : Renderable W) (hc : Render.Printable c)
     (hhi : 0x300 ≤ c.toNat) (wide : Ref.width c = 2) (hx : W.cursor.x + 1 = W.cols)
     (hy : W.cursor.y = y) (hp : W.cursor.pending = false) (wrap : W.modes.wrap = true)
     (room : 2 ≤ W.cols) (hbr : W.bot < W.rows)
-    (below : y + 1 < W.rows ∧ y ≠ W.bot ∨ W.top < y ∧ y = W.bot) :
+    (below : y + 1 < W.rows ∧ y ≠ W.bot ∨ W.top < y ∧ y = W.bot) (hj : W.joinsFlag c = false) :
     Ref.WrapsEarly Vt.colCount Vt.getRow Vt.rowEnd stick
       ({ base := c, width := 2, pen := W.pen } : Cell) y W (W.print c) := by
   have hgs : W.grid.size = W.rows := hR.main.1
@@ -1715,7 +1720,7 @@ theorem wide_key (W : Vt) (c : Char) (y : Nat) (hR : Renderable W) (hc : Render.
       (by
         show W.cols - 1 < (W.getRow y).size
         omega)
-  rw [wide_print_eq W c y hc hhi wide hx hy hp wrap room]
+  rw [wide_print_eq W c y hc hhi wide hx hy hp wrap room hj]
   exact
     wide_after W _ c y _ hc wide hRR ha hy
       (by
@@ -1727,21 +1732,55 @@ theorem wide_feed (U : Vt) (c : Char) (y : Nat) (h1 : U.pstate = .ground) (h2 : 
     (hR : Renderable U) (hc : Render.Printable c) (hhi : 0x300 ≤ c.toNat) (wide : Ref.width c = 2)
     (hx : U.cursor.x + 1 = U.cols) (hy : U.cursor.y = y) (hp : U.cursor.pending = false)
     (wrap : U.modes.wrap = true) (room : 2 ≤ U.cols) (hbr : U.bot < U.rows)
-    (below : y + 1 < U.rows ∧ y ≠ U.bot ∨ U.top < y ∧ y = U.bot) :
+    (below : y + 1 < U.rows ∧ y ≠ U.bot ∨ U.top < y ∧ y = U.bot) (hj : U.joinsFlag c = false) :
     Ref.WrapsEarly Vt.colCount Vt.getRow Vt.rowEnd stick
       ({ base := c, width := 2, pen := U.pen } : Cell) y U (U.feed (Ref.Seq.bytes (.print c))) := by
   rw [Ref.Seq.bytes, ← Render.utf8_eq_utf8EncodeChar, Render.utf8_feed_any_acc c hc h1 h2,
     ite_eq_right (show ¬c.toNat < 0x80 by omega)]
   exact
     wide_key { U with u8acc := 0 } c y (renderable_congr hR rfl rfl rfl rfl rfl) hc hhi wide hx hy
-      hp wrap room hbr below
+      hp wrap room hbr below hj
+
+/-- A character joins no flag (`Vt.joinsFlag`) from the last column of row `y` with no wrap pending
+when each regional indicator it could join there holds a mark. -/
+theorem joinsFlag_last (u : Vt) (c : Char) (y : Nat) (hy : u.cursor.y = y)
+    (hp : u.cursor.pending = false) (hx : u.cursor.x + 1 = u.cols) (room : 2 ≤ u.cols)
+    (lone :
+      Ref.regional c = true →
+        ∀ x,
+          u.cols ≤ x + 3 →
+            x + 1 < u.cols →
+            Ref.regional ((u.getRow y).getD x default).base = true →
+            ((u.getRow y).getD x default).marks ≠ []) :
+    u.joinsFlag c = false := by
+  cases hrc : Ref.regional c
+  · exact joinsFlag_of_regional hrc
+  · have hb : u.cols ≤ u.markCol + 3 ∧ u.markCol + 1 < u.cols := by
+      unfold Vt.markCol
+      simp only [hp, Bool.false_eq_true, ↓reduceIte]
+      split <;> omega
+    have hm := lone hrc u.markCol hb.1 hb.2
+    unfold Vt.joinsFlag
+    simp only [hrc, Bool.true_and, Vt.getCell, hy]
+    cases hg : Ref.regional ((u.getRow y).getD u.markCol default).base
+    · simp
+    · cases hmk : ((u.getRow y).getD u.markCol default).marks with
+      | nil => exact absurd hmk (hm hg)
+      | cons _ _ => simp
 
 /-- A wide character printed at the last column of a row under autowrap, with the cursor addressed
-there absolutely, wraps early. -/
+there absolutely, wraps early, unless it is a regional indicator that would join a lone one. -/
 theorem wraps_early (v : Vt) (c : Char) (y : Nat) (hv : LiveReachableVt v)
     (between : v.atBoundary = true) (wide : Ref.width c = 2) (wrap : v.getModes.wrap = true)
     (absolute : v.getModes.origin = false) (room : 2 ≤ v.colCount)
-    (below : y + 1 < v.rowCount ∧ y ≠ (stick v).bot ∨ (stick v).top < y ∧ y = (stick v).bot) :
+    (below : y + 1 < v.rowCount ∧ y ≠ (stick v).bot ∨ (stick v).top < y ∧ y = (stick v).bot)
+    (lone :
+      Ref.regional c = true →
+        ∀ x,
+          v.colCount ≤ x + 3 →
+            x + 1 < v.colCount →
+            Ref.regional ((v.getRow y).getD x default).base = true →
+            ((v.getRow y).getD x default).marks ≠ []) :
     Ref.WrapsEarly Vt.colCount Vt.getRow Vt.rowEnd stick
       ({ base := c, width := 2, pen := v.getPen } : Cell) y v
       (v.feed (Ref.Seq.bytes (.cup (y + 1) v.colCount) ++ Ref.Seq.bytes (.print c))) := by
@@ -1777,5 +1816,454 @@ theorem wraps_early (v : Vt) (c : Char) (y : Nat) (hv : LiveReachableVt v)
         simp only [Vt.moveTo, absolute', Bool.false_eq_true, ↓reduceIte]
         omega)
       rfl wrap room' hbr below'
+      (joinsFlag_last _ c y
+        (by
+          simp only [Vt.moveTo, absolute', Bool.false_eq_true, ↓reduceIte]
+          omega)
+        rfl
+        (by
+          simp only [Vt.moveTo, Vt.colCount]
+          omega)
+        room' lone)
+
+/-- A glyph `g` laid two columns wide (`Vt.layWide`) writes it and its shadow at the cursor and
+repairs the row, before the row above is checked (`unpadAbove`), and keeps how every row but the
+cursor's ends. -/
+theorem layWide_split (S : Vt) (g : Cell) :
+    ∃ u : Vt,
+      S.layWide g = u.unpadAbove S.cursor.y ∧
+        (∀ j,
+          u.getRow j =
+            (((S.putCell S.cursor.x S.cursor.y g).putCell (S.cursor.x + 1) S.cursor.y
+                      (Cell.shadow g)).mendRow
+                  S.cursor.x S.cursor.y).getRow
+              j) ∧
+        ∀ j, j ≠ S.cursor.y → u.rowEnd j = S.rowEnd j := by
+  unfold Vt.layWide
+  dsimp only
+  split
+  · refine ⟨_, rfl, fun _ => rfl, fun j hj => ?_⟩
+    show
+      endOf (if S.rowEnd S.cursor.y == .padded then setEndAt S.ends S.cursor.y .soft else S.ends)
+          S.rows j =
+        endOf S.ends S.rows j
+    split
+    · rw [endOf_setEndAt, ite_eq_right (fun h => hj h.1)]
+    · rfl
+  · exact ⟨_, rfl, fun _ => rfl, fun _ _ => rfl⟩
+
+/-- A glyph `g` of two columns laid at the start of row `n`, below row `l`, which ends padded with
+its last cell blank in `g`'s pen, leaves row `l` so and begins row `n` with `g` and its shadow. -/
+theorem layWide_wraps (S : Vt) (g : Cell) (l n : Nat) (hg : g.width = 2) (hRS : Renderable S)
+    (hRF : Renderable (S.layWide g)) (hS0 : S.cursor.x = 0) (hSn : S.cursor.y = n) (hln : l + 1 = n)
+    (hn : n < S.rows) (room : 2 ≤ S.cols) (hpad : S.rowEnd l = .padded)
+    (hlast : S.getCell (S.cols - 1) l = Ref.blank g.pen) :
+    (S.layWide g).rowEnd l = .padded ∧
+      (S.layWide g).getCell (S.cols - 1) l = Ref.blank g.pen ∧
+      (S.layWide g).getCell 0 n = g ∧ (S.layWide g).getCell 1 n = Ref.shadowOf g := by
+  have hgs : S.grid.size = S.rows := hRS.main.1
+  have hrs : (S.getRow S.cursor.y).size = S.cols := (rowOk_getRow hRS _).size
+  have hFc : (S.layWide g).cols = S.cols := congrArg OffScreen.cols (off_layWide S g)
+  have hw :=
+    getCell_write_mendRow_wide S S.cursor.x S.cursor.y g hg
+      (by
+        rw [hgs, hSn]
+        exact hn)
+      (by
+        rw [hrs, hS0]
+        omega)
+  have ho :=
+    getCell_write2_off S S.cursor.x S.cursor.y g (Cell.shadow g) 1 (S.cols - 1) l (by omega)
+  rw [getCell_printAdvance] at ho
+  obtain ⟨u, hu, hur, hue⟩ := layWide_split S g
+  have hc0 : u.getCell S.cursor.x S.cursor.y = g := by
+    show (u.getRow S.cursor.y).getD S.cursor.x default = g
+    rw [hur]
+    exact hw.1
+  have hc1 : u.getCell (S.cursor.x + 1) S.cursor.y = Cell.shadow g := by
+    show (u.getRow S.cursor.y).getD (S.cursor.x + 1) default = Cell.shadow g
+    rw [hur]
+    exact hw.2
+  have hcl : u.getCell (S.cols - 1) l = Ref.blank g.pen := by
+    show (u.getRow l).getD (S.cols - 1) default = Ref.blank g.pen
+    rw [hur]
+    exact ho.trans hlast
+  have hel : u.rowEnd l = .padded := (hue l (by omega)).trans hpad
+  have hsz : ∀ j, (u.getRow j).size = S.cols := by
+    intro j
+    have h1 : (S.layWide g).getRow j = u.getRow j := by rw [hu, getRow_unpadAbove]
+    rw [← h1, (rowOk_getRow hRF j).size, hFc]
+  rw [hS0, hSn] at hc0 hc1
+  have hp : Ref.padsBefore (u.getRow (n - 1)) (u.getRow n) = true := by
+    rw [show n - 1 = l by omega]
+    exact
+      padsBefore_of_wrap (p := g.pen)
+        (by
+          rw [hsz]
+          exact room)
+        (by
+          rw [hsz]
+          exact hcl)
+        ((congrArg Cell.width hc0).trans hg)
+  rw [hu, hSn, unpadAbove_of_pads u true (by omega) hp]
+  exact ⟨hel, hcl, hc0, hc1⟩
+
+/-- A glyph `g` of two columns laid (`Vt.layWide`) after an early wrap in its pen (`Vt.wrapEarly`)
+from the last column of row `y` wraps early (`Ref.WrapsEarly`). -/
+theorem wrapEarly_layWide (V w : Vt) (g : Cell) (y : Nat) (hg : g.width = 2) (hRw : Renderable w)
+    (hRF : Renderable ((w.wrapEarly g.pen).layWide g)) (hx : w.cursor.x + 1 = w.cols)
+    (hy : w.cursor.y = y) (room : 2 ≤ w.cols) (hbr : w.bot < w.rows)
+    (below : y + 1 < w.rows ∧ y ≠ w.bot ∨ w.top < y ∧ y = w.bot) (hcols : w.cols = V.cols)
+    (hbot : w.bot = V.bot) :
+    Ref.WrapsEarly Vt.colCount Vt.getRow Vt.rowEnd stick g y V ((w.wrapEarly g.pen).layWide g) := by
+  have hgs : w.grid.size = w.rows := hRw.main.1
+  have hrs : (w.getRow w.cursor.y).size = w.cols := (rowOk_getRow hRw _).size
+  have hRR : Renderable (w.wrapEarly g.pen) := renderable_wrapEarly hRw g.pen
+  have ha :
+    ((w.putCell w.cursor.x w.cursor.y (Cell.erased g.pen)).mendRow w.cursor.x w.cursor.y).getCell
+        (w.cols - 1) w.cursor.y =
+      Ref.blank g.pen := by
+    rw [show w.cols - 1 = w.cursor.x by omega]
+    exact
+      getCell_write_mendRow_narrow w _ _ _ rfl
+        (by
+          rw [hgs]
+          omega)
+        (by
+          rw [hrs]
+          omega)
+  have hQ :
+    w.wrapEarly g.pen =
+      (((w.putCell w.cursor.x w.cursor.y (Cell.erased g.pen)).mendRow w.cursor.x
+                w.cursor.y).unpadAbove
+            w.cursor.y).wrapEnding
+        .padded :=
+    rfl
+  generalize hQd :
+    ((w.putCell w.cursor.x w.cursor.y (Cell.erased g.pen)).mendRow w.cursor.x w.cursor.y).unpadAbove
+      w.cursor.y =
+    Q at hQ
+  have hQa : Q.getCell (w.cols - 1) w.cursor.y = Ref.blank g.pen := by
+    rw [← hQd, getCell_unpadAbove]
+    exact ha
+  have hQc : Q.cols = w.cols := by
+    rw [← hQd]; rfl
+  have hQr : Q.rows = w.rows := by
+    rw [← hQd]; rfl
+  have hQt : Q.top = w.top := by
+    rw [← hQd]; rfl
+  have hQb : Q.bot = w.bot := by
+    rw [← hQd]; rfl
+  have hQy : Q.cursor.y = w.cursor.y := by
+    rw [← hQd]; rfl
+  have hQg : Q.grid.size = Q.rows := by
+    rw [← hQd, grid_unpadAbove, grid_size_mendRow, grid_size_putCell]
+    exact hgs
+  rw [hQ] at hRR hRF ⊢
+  have hF := frame_wrapEnding Q .padded
+  have hRrows : (Q.wrapEnding .padded).rows = Q.rows := (congrArg (fun v : Vt => v.rows) hF :)
+  have hRcols : (Q.wrapEnding .padded).cols = Q.cols := (congrArg (fun v : Vt => v.cols) hF :)
+  rw [hy] at hQa hQy
+  rcases below with ⟨h1, hne⟩ | ⟨ht, hyb⟩
+  · have hb : ¬((Q.cursor.y == Q.bot) = true) := fun h =>
+      hne (hQy.symm.trans ((beq_iff_eq.mp h).trans hQb))
+    have m :=
+      wide_wrap_mid Q .padded hb
+        (by
+          rw [hQy, hQr]
+          exact h1)
+    rw [hQy] at m
+    have t :=
+      layWide_wraps (Q.wrapEnding .padded) g y (y + 1) hg hRR hRF m.1 m.2.1 rfl
+        (by
+          rw [hRrows, hQr]
+          exact h1)
+        (by
+          rw [hRcols, hQc]
+          exact room)
+        m.2.2.1
+        (by
+          rw [hRcols, hQc, m.2.2.2]
+          exact hQa)
+    rw [hRcols, hQc, hcols] at t
+    exact wrapsEarly_mid (fun h => hne (h.trans hbot.symm)) t.1 t.2.1 t.2.2.1 t.2.2.2
+  · have hb : (Q.cursor.y == Q.bot) = true := beq_iff_eq.mpr (hQy.trans (hyb.trans hQb.symm))
+    have mb := wide_wrap_bot Q .padded hb (by omega) (by omega) hQg
+    rw [hQb, ← hyb] at mb
+    have t :=
+      layWide_wraps (Q.wrapEnding .padded) g (y - 1) y hg hRR hRF mb.1 mb.2.1 (by omega)
+        (by
+          rw [hRrows, hQr]
+          omega)
+        (by
+          rw [hRcols, hQc]
+          exact room)
+        mb.2.2.1
+        (by
+          rw [hRcols, hQc, mb.2.2.2]
+          exact hQa)
+    rw [hRcols, hQc, hcols] at t
+    exact wrapsEarly_bot (hyb.trans hbot) t.1 t.2.1 t.2.2.1 t.2.2.2
+
+/-- A character of one column printed at the last column with no wrap pending leaves its cell
+there in the pen and the cursor at that column with a wrap pending. -/
+theorem print_last_narrow (W : Vt) (c : Char) (hR : Renderable W) (hpc : W.printChar c = c)
+    (hw : charWidth c = 1) (hx : W.cursor.x + 1 = W.cols) (hp : W.cursor.pending = false)
+    (hyr : W.cursor.y < W.rows) :
+    (W.print c).cursor =
+        { W.cursor with
+          x := W.cols - 1, pending := true } ∧
+      (W.print c).getCell W.cursor.x W.cursor.y =
+        { base := c, marks := [], width := 1, pen := W.pen } := by
+  have hj : W.joinsFlag c = false := joinsFlag_of_regional (regional_of_width (by omega))
+  have h1 : W.printWrap = W.clearPending := by
+    unfold Vt.printWrap
+    rw [ite_eq_right (by simp [hp])]
+  have h2 : W.clearPending.printWideWrap 1 = W.clearPending := by
+    unfold Vt.printWideWrap
+    rw [ite_eq_right (by simp)]
+  have e :
+    W.print c =
+      {
+        (((W.clearPending.printShift 1).printPut c 1).printAdvance 1).unpadAbove
+          (((W.clearPending.printShift 1).printPut c 1).printAdvance 1).cursor.y with
+        last := if Vt.repeatable (printableChar c) then some (printableChar c) else none } := by
+    unfold Vt.print
+    dsimp only
+    rw [hpc, hw]
+    simp only [show (1 == 0) = false from rfl, hj, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+    rw [h1, h2]
+  have hRS := renderable_printShift (renderable_clearPending hR) 1
+  have hF := frame_printShift W.clearPending 1
+  have hcur : (W.clearPending.printShift 1).cursor = { W.cursor with pending := false } := by
+    rw [hF]
+    rfl
+  have hpen : (W.clearPending.printShift 1).pen = W.pen := by
+    rw [hF]
+    rfl
+  have hput :
+    (W.clearPending.printShift 1).printPut c 1 =
+      ((W.clearPending.printShift 1).putCell W.cursor.x W.cursor.y
+            { base := c, marks := [], width := 1, pen := W.pen }).mendRow
+        W.cursor.x W.cursor.y := by
+    have hcx : (W.clearPending.printShift 1).cursor.x = W.cursor.x := by rw [hcur]
+    have hcy : (W.clearPending.printShift 1).cursor.y = W.cursor.y := by rw [hcur]
+    unfold Vt.printPut
+    dsimp only
+    rw [ite_eq_right (by simp), ite_eq_right (by decide), hcx, hcy, hpen]
+  have hgs : (W.clearPending.printShift 1).grid.size = W.rows := by
+    rw [hRS.main.1, hF]
+    rfl
+  have hrs : ((W.clearPending.printShift 1).getRow W.cursor.y).size = W.cols := by
+    rw [(rowOk_getRow hRS W.cursor.y).size, hF]
+    rfl
+  rw [e]
+  refine ⟨?_, ?_⟩
+  · show (((W.clearPending.printShift 1).printPut c 1).printAdvance 1).cursor = _
+    rw [cursor_printAdvance_ge _ 1
+        (by
+          rw [frame_printPut, hcur, hF]
+          show W.cols ≤ W.cursor.x + 1
+          omega),
+      frame_printPut, hcur, hF]
+    rfl
+  · show (((W.clearPending.printShift 1).printPut c 1).printAdvance 1).getCell _ _ = _
+    rw [getCell_printAdvance, hput]
+    exact
+      getCell_write_mendRow_narrow _ _ _ _ rfl
+        (by
+          rw [hgs]
+          exact hyr)
+        (by
+          rw [hrs]
+          omega)
+
+/-- VS16 printed with a wrap pending after a glyph of one column in the last column lays the glyph,
+VS16 among its marks, two columns wide after an early wrap in its pen. -/
+theorem print_vs16_last (X : Vt) (c : Char) (p : Pen) (hx : X.cursor.x + 1 = X.cols)
+    (hp : X.cursor.pending = true)
+    (hcell : X.getCell X.cursor.x X.cursor.y = { base := c, marks := [], width := 1, pen := p })
+    (hw : charWidth c = 1) (wrap : X.modes.wrap = true) (room : 2 ≤ X.cols) :
+    X.print '\uFE0F' =
+      Vt.layWide (Vt.wrapEarly { X with cursor := { X.cursor with pending := false } } p)
+        { base := c, marks := ['\uFE0F'], width := 2, pen := p } := by
+  have hpc : X.printChar '\uFE0F' = '\uFE0F' := printChar_high X _ (by decide) (by decide)
+  have hmw : charWidth '\uFE0F' = 0 := by decide +kernel
+  have hmc : X.markCol = X.cursor.x := by
+    unfold Vt.markCol
+    simp only [hp, ↓reduceIte, hcell]
+    rw [ite_eq_right (by simp)]
+  have hwd : X.widens '\uFE0F' = true := by
+    unfold Vt.widens
+    dsimp only
+    rw [hmc, hcell]
+    have hw' : Ref.width c = 1 := hw
+    simp [Ref.glyphWidth, hw']
+  have hpw :
+    X.printWiden '\uFE0F' =
+      Vt.layWide (Vt.wrapEarly { X with cursor := { X.cursor with pending := false } } p)
+        { base := c, marks := ['\uFE0F'], width := 2, pen := p } := by
+    unfold Vt.printWiden
+    simp only [hmc, hcell, List.nil_append]
+    rw [ite_eq_right (by omega), ite_eq_left (by simp [room, wrap])]
+  unfold Vt.print
+  simp only [hpc]
+  rw [ite_eq_left (show (charWidth '\uFE0F' == 0 || X.joinsFlag '\uFE0F') = true by simp [hmw]),
+    ite_eq_left hwd]
+  split
+  · rename_i hf
+    exact absurd hf (by decide +kernel)
+  · exact hpw
+
+/-- A character of one column printed in the last column of row `y` with no wrap pending, then
+VS16, wraps early: the glyph, VS16 among its marks, begins the next row two columns wide. -/
+theorem vs16_key (V W : Vt) (c : Char) (y : Nat) (hR : Renderable W) (narrow : Ref.width c = 1)
+    (hpc : W.printChar c = c) (hx : W.cursor.x + 1 = W.cols) (hy : W.cursor.y = y)
+    (hp : W.cursor.pending = false) (wrap : W.modes.wrap = true) (room : 2 ≤ W.cols)
+    (hbr : W.bot < W.rows) (below : y + 1 < W.rows ∧ y ≠ W.bot ∨ W.top < y ∧ y = W.bot)
+    (hg : W.pstate = .ground) (hu : W.u8need = 0) (hcols : W.cols = V.cols) (hbot : W.bot = V.bot)
+    (hpen : W.pen = V.pen) :
+    Ref.WrapsEarly Vt.colCount Vt.getRow Vt.rowEnd stick
+      ({ base := c, marks := ['\uFE0F'], width := 2, pen := V.pen } : Cell) y V
+      ((W.print c).feed (Ref.utf8 [0xFE0F])) := by
+  rw [← hpen]
+  have hw : charWidth c = 1 := narrow
+  have hyr : W.cursor.y < W.rows := by omega
+  obtain ⟨hcur, hcell⟩ := print_last_narrow W c hR hpc hw hx hp hyr
+  have hoff := off_print W c
+  have hP1 : (W.print c).pstate = .ground := (congrArg OffScreen.pstate hoff).trans hg
+  have hP2 : (W.print c).u8need = 0 := (congrArg OffScreen.u8need hoff).trans hu
+  have hPc : (W.print c).cols = W.cols := cols_print W c
+  have hPr : (W.print c).rows = W.rows := congrArg OffScreen.rows hoff
+  have hPt : (W.print c).top = W.top := congrArg OffScreen.top hoff
+  have hPb : (W.print c).bot = W.bot := congrArg OffScreen.bot hoff
+  have hvs : Ref.utf8 [0xFE0F] = Render.utf8 '\uFE0F' := by decide +kernel
+  rw [hvs, Render.utf8_feed_any_acc '\uFE0F' (by decide) hP1 hP2, ite_eq_right (by decide)]
+  have hRX : Renderable ({ W.print c with u8acc := 0 } : Vt) :=
+    renderable_congr (renderable_print hR c) rfl rfl rfl rfl rfl
+  have hxX : ({ W.print c with u8acc := 0 } : Vt).cursor.x + 1 = W.cols := by
+    show (W.print c).cursor.x + 1 = W.cols
+    rw [hcur]
+    show W.cols - 1 + 1 = W.cols
+    omega
+  have heq :=
+    print_vs16_last ({ W.print c with u8acc := 0 } : Vt) c W.pen (hxX.trans hPc.symm)
+      (by
+        show (W.print c).cursor.pending = true
+        rw [hcur])
+      (by
+        show (W.print c).getCell (W.print c).cursor.x (W.print c).cursor.y = _
+        rw [hcur]
+        show (W.print c).getCell (W.cols - 1) W.cursor.y = _
+        rw [show W.cols - 1 = W.cursor.x by omega]
+        exact hcell)
+      hw
+      (by
+        show (W.print c).modes.wrap = true
+        rw [wrap_print]
+        exact wrap)
+      (by
+        show 2 ≤ (W.print c).cols
+        rw [hPc]
+        exact room)
+  have hRF := heq ▸ renderable_print hRX '\uFE0F'
+  rw [heq]
+  exact
+    wrapEarly_layWide V _ _ y rfl (renderable_congr hRX rfl rfl rfl rfl rfl) hRF
+      (hxX.trans hPc.symm)
+      (by
+        show (W.print c).cursor.y = y
+        rw [hcur]
+        exact hy)
+      (by
+        show 2 ≤ (W.print c).cols
+        rw [hPc]
+        exact room)
+      (by
+        show (W.print c).bot < (W.print c).rows
+        rw [hPb, hPr]
+        exact hbr)
+      (by
+        show
+          y + 1 < (W.print c).rows ∧ y ≠ (W.print c).bot ∨ (W.print c).top < y ∧ y = (W.print c).bot
+        rw [hPr, hPb, hPt]
+        exact below)
+      (hPc.trans hcols) (hPb.trans hbot)
+
+/-- The same, the character fed as UTF-8 from a terminal between sequences
+(`Render.utf8_feed_any_acc`). -/
+theorem vs16_feed (V W : Vt) (c : Char) (y : Nat) (hR : Renderable W) (narrow : Ref.width c = 1)
+    (hpc : W.printChar c = c) (hx : W.cursor.x + 1 = W.cols) (hy : W.cursor.y = y)
+    (hp : W.cursor.pending = false) (wrap : W.modes.wrap = true) (room : 2 ≤ W.cols)
+    (hbr : W.bot < W.rows) (below : y + 1 < W.rows ∧ y ≠ W.bot ∨ W.top < y ∧ y = W.bot)
+    (hg : W.pstate = .ground) (hu : W.u8need = 0) (hcols : W.cols = V.cols) (hbot : W.bot = V.bot)
+    (hpen : W.pen = V.pen) :
+    Ref.WrapsEarly Vt.colCount Vt.getRow Vt.rowEnd stick
+      ({ base := c, marks := ['\uFE0F'], width := 2, pen := V.pen } : Cell) y V
+      (((if c.toNat < 0x80 then W else { W with u8acc := 0 }).print c).feed
+        (Ref.utf8 [0xFE0F])) := by
+  split
+  · exact vs16_key V W c y hR narrow hpc hx hy hp wrap room hbr below hg hu hcols hbot hpen
+  · exact
+      vs16_key V { W with u8acc := 0 } c y (renderable_congr hR rfl rfl rfl rfl rfl) narrow hpc hx
+        hy hp wrap room hbr below hg hu hcols hbot hpen
+
+/-- A character of one column printed at the last column of a row under autowrap, with the cursor
+addressed there absolutely, then VS16, wraps early, the glyph two columns wide. -/
+theorem vs16_wraps_early (v : Vt) (c : Char) (y : Nat) (hv : LiveReachableVt v)
+    (between : v.atBoundary = true) (printable : Render.Printable c) (narrow : Ref.width c = 1)
+    (drawn :
+      Ref.decGraphic c = c ∨
+        ((stick v).so && (stick v).g1 || !(stick v).so && (stick v).g0) = false)
+    (wrap : v.getModes.wrap = true) (absolute : v.getModes.origin = false) (room : 2 ≤ v.colCount)
+    (below : y + 1 < v.rowCount ∧ y ≠ (stick v).bot ∨ (stick v).top < y ∧ y = (stick v).bot) :
+    Ref.WrapsEarly Vt.colCount Vt.getRow Vt.rowEnd stick
+      ({ base := c, marks := ['\uFE0F'], width := 2, pen := v.getPen } : Cell) y v
+      (v.feed
+        (Ref.Seq.bytes (.cup (y + 1) v.colCount) ++ Ref.Seq.bytes (.print c) ++
+          Ref.utf8 [0xFE0F])) := by
+  have hg := good_of_liveReachable hv
+  have hR := renderable_of_liveReachable hv
+  have hb : v.pstate = .ground ∧ v.u8need = 0 := by
+    unfold Vt.atBoundary at between
+    simpa using between
+  have hc1 := hg.colsPos
+  have hc2 := hg.colsLe
+  have hr2 := hg.rowsLe
+  have hbr := hg.botLt
+  have room' : 2 ≤ v.cols := room
+  have absolute' : v.modes.origin = false := absolute
+  have below' : y + 1 < v.rows ∧ y ≠ v.bot ∨ v.top < y ∧ y = v.bot := below
+  have hyr : y < v.rows := by omega
+  have hpc : v.printChar c = c := by
+    rw [printChar_charset v c printable]
+    rcases drawn with hd | hd
+    · split
+      · exact hd
+      · rfl
+    · have hd' : (v.shiftOut && v.g1Line || !v.shiftOut && v.g0Line) = false := hd
+      simp only [hd', Bool.false_eq_true, ↓reduceIte]
+  have hcup : Ref.Seq.bytes (.cup (y + 1) v.colCount) = Render.csiNum2 (y + 1) v.colCount 0x48 := by
+    simp [Ref.Seq.bytes, Ref.csi, Ref.params, Render.csiNum2, Render.csiB, Conform.dec_eq_digits]
+  rw [feed_append, feed_append, hcup,
+    Render.cup_feed_eq (y + 1) v.colCount (by omega) hc1 (by omega)
+      (by
+        simp only [Vt.colCount]
+        omega)
+      hb.1 hb.2,
+    Ref.Seq.bytes, ← Render.utf8_eq_utf8EncodeChar,
+    Render.utf8_feed_any_acc (v := { v.moveTo (v.colCount - 1) (y + 1 - 1) with last := none }) c
+      printable hb.1 hb.2]
+  have hx :
+    ({ v.moveTo (v.colCount - 1) (y + 1 - 1) with last := none } : Vt).cursor.x + 1 = v.cols := by
+    simp only [Vt.moveTo, Vt.colCount]
+    omega
+  have hy : ({ v.moveTo (v.colCount - 1) (y + 1 - 1) with last := none } : Vt).cursor.y = y := by
+    simp only [Vt.moveTo, absolute', Bool.false_eq_true, ↓reduceIte]
+    omega
+  exact
+    vs16_feed v { v.moveTo (v.colCount - 1) (y + 1 - 1) with last := none } c y
+      (renderable_congr hR rfl rfl rfl rfl rfl) narrow hpc hx hy rfl wrap room' hbr below' hb.1 hb.2
+      rfl rfl rfl
 
 end Terminal.Vt.Conform

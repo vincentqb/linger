@@ -2,7 +2,14 @@ module
 
 import all Linger.Selector.CoreCode.Picker
 meta import Linger.Selector.CoreCode.Picker
-import Linger.Display.CoreCode.Status
+import all Linger.Display.CoreCode.Status
+import all Linger.Display.CoreCode.Listing
+import all Init.Data.Repr
+import all Terminal.CoreSpec
+import all Terminal.CoreCode.Vt
+import all Terminal.CoreCode.Render
+import all Fuzzy.CoreCode
+import all Input.CoreCode
 import ExactJSON.Codec
 meta import ExactJSON.Codec
 
@@ -543,5 +550,33 @@ def lineText (line : List (String × List (List Nat))) : String := String.join (
       (rowOf old "work").lookup "directory" == some "\"/tmp/old\"" &&
       (rowOf fresh "work").lookup "directory" == some "\"/tmp/new\""
   | _, _ => false
+
+/-- The emulator, fed the frame of a query holding `a` then VS16, shows the query's line as the
+chooser's row of it states (`lineRow`): the `a` and its VS16 one glyph of two columns. -/
+example :
+    (Terminal.Vt.Vt.feed (Terminal.Vt.Vt.init 10 2)
+            (Selector.impl.frame { candidates := [], query := "a\uFE0F", allowCreate := false } {}
+              (fun _ => default) true .attributes false none 10 2)).getRow
+        0 =
+      lineRow 10
+        ((lines Display.status Display.listing rowOf Terminal.Vt.charWidth Fuzzy.align
+              { candidates := [], query := "a\uFE0F", allowCreate := false } {} (fun _ => default)
+              true .attributes false none 2).getD
+          0 []) := by
+  decide +kernel
+
+/-- The emulator, fed the frame of a listing of one name, a flag, shows the name's line as the
+chooser's row of it states (`lineRow`): the flag's two regional indicators one glyph of two
+columns. -/
+example :
+    (Terminal.Vt.Vt.feed (Terminal.Vt.Vt.init 14 2)
+            (Selector.impl.frame { candidates := ["🇫🇷"] } {} (fun _ => default) true .attributes
+              false none 14 2)).getRow
+        1 =
+      lineRow 14
+        ((lines Display.status Display.listing rowOf Terminal.Vt.charWidth Fuzzy.align
+              { candidates := ["🇫🇷"] } {} (fun _ => default) true .attributes false none 2).getD
+          1 []) := by
+  decide +kernel
 
 end Linger.Selector.Picker.Tests

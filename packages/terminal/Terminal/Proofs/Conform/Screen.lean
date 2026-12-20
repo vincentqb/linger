@@ -310,6 +310,19 @@ theorem padsBefore_of_head (row : Row) {next : Row} (h : (next.getD 0 default).w
   have h' : (next[0]?.getD default).width = 1 := by simpa using h
   simp [Ref.padsBefore, h']
 
+/-- A row of cells of one column begins with a cell of one column. -/
+theorem width_ofFn_head {n : Nat} (f : Fin n → Cell) (hf : ∀ i, (f i).width = 1) :
+    ((Array.ofFn f).getD 0 default).width = 1 := by
+  cases n with
+  | zero =>
+    have h0 : (Array.ofFn f).getD 0 default = default := by simp [Array.getD]
+    rw [h0]
+    rfl
+  | succ k =>
+    have h0 : (Array.ofFn f).getD 0 default = f 0 := by simp [Array.getD]
+    rw [h0]
+    exact hf 0
+
 /-- A ring whose history's newest row does not end padded has no padded newest row. -/
 theorem newestPadded_false {r : Ring} (h : ∀ p ∈ (historyOf r).getLast?, p.2 ≠ .padded) :
     r.newestPadded = false := by
@@ -1386,6 +1399,46 @@ theorem setEnd_self (s : Ref.Screen) (y : Nat) : s.setEnd y (s.ends y) = s := by
   show { s with ends := fun y' => if y' = y then s.ends y else s.ends y' } = s
   rw [he]
 
+/-- A scroll up of a screen whose cells each take one column ends the row above the region as
+`Ref.unpadded` leaves it. -/
+theorem scrollUp_ends_narrow (s : Ref.Screen) (hn : ∀ x y, (s.cell x y).width = 1) (y : Nat) :
+    s.scrollUp.ends y =
+      if s.top ≤ y ∧ y < s.bot then
+        if y + 1 < s.bot then s.ends (y + 1) else Ref.unpadded (s.ends s.bot)
+      else
+        if y = s.bot then .hard
+        else if y + 1 = s.top then Ref.unpadded (s.ends y) else s.ends y := by
+  have hp :
+    Ref.padsBefore (s.rowOf y)
+        (Array.ofFn (n := s.cols) fun x =>
+          if s.top ≤ s.top ∧ s.top < s.bot then s.cell x (s.top + 1)
+          else if s.top = s.bot then Ref.blank s.pen else s.cell x s.top) =
+      false :=
+    padsBefore_of_head _
+      (width_ofFn_head _ fun i => by
+        split
+        · exact hn _ _
+        · split
+          · rfl
+          · exact hn _ _)
+  show
+    (if s.top ≤ y ∧ y < s.bot then
+        if y + 1 < s.bot then s.ends (y + 1) else Ref.unpadded (s.ends s.bot)
+      else
+        if y = s.bot then .hard
+        else
+          if y + 1 = s.top then
+            if
+                Ref.padsBefore (s.rowOf y)
+                  (Array.ofFn (n := s.cols) fun x =>
+                    if s.top ≤ s.top ∧ s.top < s.bot then s.cell x (s.top + 1)
+                    else if s.top = s.bot then Ref.blank s.pen else s.cell x s.top) then
+              s.ends y
+            else Ref.unpadded (s.ends y)
+          else s.ends y) =
+      _
+  rw [hp, ite_eq_right Bool.false_ne_true]
+
 /-- A scroll up, the evicted row ending `e`, as the reference scrolls once the region's top row
 ends `e`. -/
 theorem scrollUpPush_ok {u : Vt} (hs : Shape u) (htb : u.top ≤ u.bot) (hb : u.bot < u.rows)
@@ -1398,6 +1451,8 @@ theorem scrollUpPush_ok {u : Vt} (hs : Shape u) (htb : u.top ≤ u.bot) (hb : u.
   · rw [cell_scrollUpPush hs _ _ _ _ htb hb x y hx hy]
     rfl
   · rw [rowEnd_scrollUpPush hs _ _ _ e htb hb y, ite_eq_left (show true = true from rfl)]
+    show _ = ((screenOf u).setEnd u.top e).scrollUp.ends y
+    rw [scrollUp_ends_narrow _ (fun x j => hs.narrow j x) y]
     show
       _ =
         if u.top ≤ y ∧ y < u.bot then
@@ -1491,17 +1546,16 @@ theorem same_cr {a b : Ref.Screen} (h : Ref.Same a b) : Ref.Same a.cr b.cr := by
   exact
     ⟨h1, h2, h3, rfl, h5, rfl, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩
 
-theorem same_scrollUp {a b : Ref.Screen} (h : Ref.Same a b) (hb : a.bot < a.rows) :
-    Ref.Same a.scrollUp b.scrollUp := by
+theorem same_scrollUp {a b : Ref.Screen} (h : Ref.Same a b) (htb : a.top ≤ a.bot)
+    (hb : a.bot < a.rows) : Ref.Same a.scrollUp b.scrollUp := by
   obtain ⟨-, -, -, -, -, -, -, hn, -, -⟩ := Same.parts h
   obtain
     ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21,
       h22, h23, h24, h25, h26, h27⟩ :=
     h
-  refine
-    ⟨h1, h2, fun y hy x hx => ?_, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17,
-      h18, h19, h20, h21, h22, h23, fun y hy => ?_, h25, h26, ?_⟩
-  · show
+  have hcell : ∀ y < a.rows, ∀ x < a.cols, a.scrollUp.cell x y = b.scrollUp.cell x y := by
+    intro y hy x hx
+    show
       (if a.top ≤ y ∧ y < a.bot then a.cell x (y + 1)
         else if y = a.bot then Ref.blank a.pen else a.cell x y) =
         if b.top ≤ y ∧ y < b.bot then b.cell x (y + 1)
@@ -1513,17 +1567,28 @@ theorem same_scrollUp {a b : Ref.Screen} (h : Ref.Same a b) (hb : a.bot < a.rows
       by_cases e2 : y = a.bot
       · rw [ite_eq_left e2, ite_eq_left e2]
       · rw [ite_eq_right e2, ite_eq_right e2]; exact h3 y hy x hx
+  refine
+    ⟨h1, h2, hcell, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20,
+      h21, h22, h23, fun y hy => ?_, h25, h26, ?_⟩
   · show
       (if a.top ≤ y ∧ y < a.bot then
           if y + 1 < a.bot then a.ends (y + 1) else Ref.unpadded (a.ends a.bot)
         else
           if y = a.bot then End.hard
-          else if y + 1 = a.top then Ref.unpadded (a.ends y) else a.ends y) =
+          else
+            if y + 1 = a.top then
+              if Ref.padsBefore (a.rowOf y) (a.scrollUp.rowOf a.top) then a.ends y
+              else Ref.unpadded (a.ends y)
+            else a.ends y) =
         if b.top ≤ y ∧ y < b.bot then
           if y + 1 < b.bot then b.ends (y + 1) else Ref.unpadded (b.ends b.bot)
         else
           if y = b.bot then End.hard
-          else if y + 1 = b.top then Ref.unpadded (b.ends y) else b.ends y
+          else
+            if y + 1 = b.top then
+              if Ref.padsBefore (b.rowOf y) (b.scrollUp.rowOf b.top) then b.ends y
+              else Ref.unpadded (b.ends y)
+            else b.ends y
     rw [← h9, ← h10]
     by_cases e1 : a.top ≤ y ∧ y < a.bot
     · rw [ite_eq_left e1, ite_eq_left e1]
@@ -1535,7 +1600,9 @@ theorem same_scrollUp {a b : Ref.Screen} (h : Ref.Same a b) (hb : a.bot < a.rows
       · rw [ite_eq_left e2, ite_eq_left e2]
       · rw [ite_eq_right e2, ite_eq_right e2]
         by_cases e3 : y + 1 = a.top
-        · rw [ite_eq_left e3, ite_eq_left e3, h24 y hy]
+        · rw [ite_eq_left e3, ite_eq_left e3, h24 y hy, rowOf_same h1 fun x hx => h3 y hy x hx,
+            rowOf_same (a := a.scrollUp) (b := b.scrollUp) h1 fun x hx =>
+              hcell a.top (by omega) x hx]
         · rw [ite_eq_right e3, ite_eq_right e3]; exact h24 y hy
   · show
       (if a.top = 0 ∧ a.main.isNone = true then newest a.cap (a.history ++ [(a.rowOf 0, a.ends 0)])
@@ -1545,8 +1612,8 @@ theorem same_scrollUp {a b : Ref.Screen} (h : Ref.Same a b) (hb : a.bot < a.rows
     rw [← h9, ← hn, ← h26, ← h27, ← h24 0 (by omega), ←
       rowOf_same h1 fun x hx => h3 0 (by omega) x hx]
 
-theorem same_lineFeed {a b : Ref.Screen} (h : Ref.Same a b) (hb : a.bot < a.rows) :
-    Ref.Same a.lineFeed b.lineFeed := by
+theorem same_lineFeed {a b : Ref.Screen} (h : Ref.Same a b) (htb : a.top ≤ a.bot)
+    (hb : a.bot < a.rows) : Ref.Same a.lineFeed b.lineFeed := by
   have h' := id h
   obtain
     ⟨h1, h2, h3, h4, h5, -, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩ := h'
@@ -1556,7 +1623,7 @@ theorem same_lineFeed {a b : Ref.Screen} (h : Ref.Same a b) (hb : a.bot < a.rows
       ite_eq_left
         (show b.y = b.bot by
           rw [← h5, ← h10]; exact hy)]
-    exact same_pending (same_scrollUp h hb) false
+    exact same_pending (same_scrollUp h htb hb) false
   · rw [ite_eq_right hy,
       ite_eq_right
         (show ¬b.y = b.bot by
@@ -1910,6 +1977,19 @@ theorem insertLines_ok {w : Vt} (h : Facts w) (n : Nat) :
           else historyOf w.sb
       rw [hH, main_isNone]
 
+/-- On a screen whose cells each take one column, no row keeps a padded end through DL
+(`Ref.Screen.keepsDl`). -/
+theorem keepsDl_narrow (s : Ref.Screen) (hn : ∀ x y, (s.cell x y).width = 1) (row : Row) (n : Nat) :
+    s.keepsDl row n = false := by
+  obtain ⟨k, hk⟩ : ∃ k, Ref.count n = k + 1 :=
+    ⟨Ref.count n - 1, by
+      have := count_pos n; omega⟩
+  have h0 : ∀ i, Ref.padsBefore row (s.rowOf (s.y + i + 1)) = false := fun _ =>
+    padsBefore_of_head _ (width_ofFn_head _ fun _ => hn _ _)
+  unfold Ref.Screen.keepsDl
+  rw [hk, List.range_succ, List.all_append]
+  simp only [h0, List.all_cons, List.all_nil, Bool.and_true, Bool.and_false]
+
 theorem deleteLines_ok {w : Vt} (h : Facts w) (n : Nat) :
     Ref.Same (screenOf (w.deleteLines (Ref.count n))) (Ref.Seq.act (screenOf w) (.dl n)) := by
   unfold Vt.deleteLines Vt.repeatAtMost
@@ -1961,13 +2041,19 @@ theorem deleteLines_ok {w : Vt} (h : Facts w) (n : Nat) :
             show min (Ref.count n) (w.bot - w.cursor.y + 1) = Ref.count n by omega]
           rfl
         · rw [ite_eq_right (by omega), ite_eq_right h2]
-      · rw [ite_eq_right h1, ite_eq_right h1]
+      · rw [ite_eq_right h1, ite_eq_right h1,
+          keepsDl_narrow (screenOf w) (fun x j => h.shape.narrow j x),
+          ite_eq_right Bool.false_ne_true]
         rfl
     · show
         historyOf u.sb =
-          if w.cursor.y = 0 ∧ (screenOf w).main.isNone = true then Ref.unpadNewest (historyOf w.sb)
+          if w.cursor.y = 0 ∧ (screenOf w).main.isNone = true then
+            if (screenOf w).keepsDl (((historyOf w.sb).getLast?.map Prod.fst).getD #[]) n then
+              historyOf w.sb
+            else Ref.unpadNewest (historyOf w.sb)
           else historyOf w.sb
-      rw [hH, main_isNone]
+      rw [keepsDl_narrow (screenOf w) (fun x j => h.shape.narrow j x),
+        ite_eq_right Bool.false_ne_true, hH, main_isNone]
 
 /-! ## Scrolling the region -/
 
@@ -2040,7 +2126,7 @@ theorem repeat_scrollUp_ok {w : Vt} (hs : Shape w) (htb : w.top ≤ w.bot) (hb :
     have hb' : u.bot < u.rows := by
       rw [e]; exact hb
     exact
-      ⟨same_trans (scrollUp_ok hs' htb' hb' hle') (same_scrollUp hS hb'), by
+      ⟨same_trans (scrollUp_ok hs' htb' hb' hle') (same_scrollUp hS htb' hb'), by
         rw [Vt.scrollUp, scrollUpIn_fields, e], shape_scrollUpIn hs' _ _ _,
         sbLe_scrollUpPush _ _ _ _ _ hle'⟩
 
@@ -2536,10 +2622,10 @@ theorem wrapEnding_ok {w : Vt} (h : Facts w) (e : End) :
       exact hl
 
 /-- Two screens that are the same wrap alike. -/
-theorem same_wrapEnding {a b : Ref.Screen} (h : Ref.Same a b) (hb : a.bot < a.rows) (e : End) :
-    Ref.Same (a.wrapEnding e) (b.wrapEnding e) := by
+theorem same_wrapEnding {a b : Ref.Screen} (h : Ref.Same a b) (htb : a.top ≤ a.bot)
+    (hb : a.bot < a.rows) (e : End) : Ref.Same (a.wrapEnding e) (b.wrapEnding e) := by
   obtain ⟨h1, h2, -, -, h5, -, -, -, h9, h10, -⟩ := id h
-  have hl : Ref.Same a.cr.lineFeed b.cr.lineFeed := same_lineFeed (same_cr h) hb
+  have hl : Ref.Same a.cr.lineFeed b.cr.lineFeed := same_lineFeed (same_cr h) htb hb
   unfold Ref.Screen.wrapEnding
   by_cases hy : a.y = a.bot
   · rw [ite_eq_left hy,
@@ -2558,7 +2644,7 @@ theorem same_wrapEnding {a b : Ref.Screen} (h : Ref.Same a b) (hb : a.bot < a.ro
           (show ¬b.top < b.bot by
             rw [← h9, ← h10]; exact ht),
         ← h5]
-      exact same_lineFeed (same_cr (same_setEnd h _ _)) hb
+      exact same_lineFeed (same_cr (same_setEnd h _ _)) htb hb
   · rw [ite_eq_right hy,
       ite_eq_right
         (show ¬b.y = b.bot by
@@ -2866,7 +2952,7 @@ theorem printMark_narrow {w : Vt} (h : Facts w) (c : Char) :
     (w.getCell (if w.cursor.pending then w.cursor.x else w.cursor.x - 1) w.cursor.y).width = 1 :=
     h.narrow _ _
   have hp : (w.rowEnd w.cursor.y == End.padded) = false := beq_eq_false_iff_ne.mpr (h.noPad.1 _)
-  unfold Vt.printMark
+  unfold Vt.printMark Vt.markCol
   simp only [hw, hp, show (1 == 0) = false from rfl, Bool.false_and, Bool.and_false,
     Bool.false_eq_true, ↓reduceIte]
 
@@ -2982,8 +3068,15 @@ theorem printChar_high (w : Vt) (c : Char) (hc : Render.Printable c) (h : 0x7F �
   rw [printChar_charset w c hc, decGraphic_high c h]
   split <;> rfl
 
-/-- A format character marks the cell before the cursor and leaves REP nothing to repeat. -/
-theorem print_format {u : Vt} {c : Char} (h : Ref.Format c) :
+/-- No format character is VS16. -/
+theorem format_ne_vs16 {c : Char} (h : Ref.Format c) : c ≠ '\uFE0F' := by
+  rintro rfl
+  unfold Ref.Format at h
+  exact absurd h (by decide)
+
+/-- A format character marks the cell before the cursor and leaves REP nothing to repeat, on a
+terminal a repaint reproduces, whose glyphs it widens none of. -/
+theorem print_format {u : Vt} {c : Char} (h : Ref.Format c) (hr : Renderable u) :
     u.print c = { u.printMark c with last := none } := by
   have hp := format_printable h
   unfold Vt.print
@@ -2992,7 +3085,16 @@ theorem print_format {u : Vt} {c : Char} (h : Ref.Format c) :
       (by
         have := format_ge h; omega),
     show charWidth c = 0 from format_width h]
-  rw [ite_eq_left (by rfl), ite_eq_left (show isFormatter c.toNat = true from h)]
+  rw [ite_eq_left (by rfl), widens_of_ne hr (format_ne_vs16 h), ite_eq_right Bool.false_ne_true,
+    ite_eq_left (show isFormatter c.toNat = true from h)]
+
+/-- A character one column wide joins no flag. -/
+theorem joinsFlag_one (w : Vt) (c : Char) (hc : Render.Printable c) (hw : Ref.width c = 1) :
+    w.joinsFlag (w.printChar c) = false :=
+  joinsFlag_of_regional
+    (regional_of_width
+      (by
+        rw [printChar_width w c hc hw]; decide))
 
 theorem print_ok {w : Vt} (h : Facts w) (c : Char) (hc : Render.Printable c) (hw : Ref.width c = 1)
     {R : Ref.Screen} (hR : Ref.Same (screenOf w) R) :
@@ -3007,8 +3109,8 @@ theorem print_ok {w : Vt} (h : Facts w) (c : Char) (hc : Render.Printable c) (hw
     rw [printChar_charset w c hc, e18, e19, e20]
   unfold Vt.print
   dsimp only
-  rw [printChar_width w c hc hw]
-  simp only [show (1 == 0) = false from rfl, Bool.false_eq_true, ↓reduceIte]
+  rw [printChar_width w c hc hw, joinsFlag_one w c hc hw]
+  simp only [show (1 == 0) = false from rfl, Bool.false_or, Bool.false_eq_true, ↓reduceIte]
   rw [printableChar_of c hc, ite_eq_left (repeatable_one hc hw), printWideWrap_one,
     printShift_off (v := w.printWrap)
       (by
@@ -3027,7 +3129,7 @@ theorem print_ok {w : Vt} (h : Facts w) (c : Char) (hc : Render.Printable c) (hw
     have hu := h.wrapEnding (e := .soft) (by decide)
     exact
       putAdvance_ok hu.shape hu.curX hu.curY hu.insertOff _ c
-        (same_trans (wrapEnding_ok h .soft) (same_wrapEnding hR h.botLt .soft))
+        (same_trans (wrapEnding_ok h .soft) (same_wrapEnding hR h.topLe h.botLt .soft))
         (wrapEnding_pending R .soft)
   · rw [ite_eq_right (by simpa using hp),
       ite_eq_right
@@ -3042,8 +3144,8 @@ theorem Facts.print {w : Vt} (h : Facts w) (c : Char) (hc : Render.Printable c)
   have hu := h.printWrap
   unfold Vt.print
   dsimp only
-  rw [printChar_width w c hc hw]
-  simp only [show (1 == 0) = false from rfl, Bool.false_eq_true, ↓reduceIte]
+  rw [printChar_width w c hc hw, joinsFlag_one w c hc hw]
+  simp only [show (1 == 0) = false from rfl, Bool.false_or, Bool.false_eq_true, ↓reduceIte]
   rw [printableChar_of c hc, ite_eq_left (repeatable_one hc hw), printWideWrap_one,
     printShift_off (v := w.printWrap)
       (by

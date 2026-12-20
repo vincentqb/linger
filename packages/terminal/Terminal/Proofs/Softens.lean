@@ -8,6 +8,8 @@ import all Terminal.Proofs.Vt.State
 import all Terminal.Proofs.Vt.History
 import all Terminal.Proofs.Vt.Pushes
 import all Terminal.Proofs.Vt.Renderable
+import all Terminal.Proofs.Vt.Pads
+import all Terminal.Proofs.Vt.Judged
 import all Terminal.Proofs.Vt.Rows
 import all Terminal.Proofs.Render.Pen
 import all Terminal.Proofs.Render.Ends
@@ -308,6 +310,54 @@ theorem sOk_unpadAbove_last (T : Vt) (y : Nat) (l : Option Char) (hy : T.cursor.
   rw [hy]
   exact SOk.of (sOk_unpadAbove T y h) ⟨fun _ => rfl, rfl, fun _ => ⟨rfl, rfl⟩⟩
 
+/-! ## A terminal that keeps every pad -/
+
+/-- A pad kept before a grid's row `y`, read as no row where the grid has none, says the row
+begins with a glyph of two columns. -/
+theorem head_of_padsBefore_getD {g : Array Row} {row d : Row} {y : Nat}
+    (h : Ref.padsBefore row (g.getD y #[]) = true) : ((g.getD y d).getD 0 default).width = 2 := by
+  rw [Array.getD_eq_getD_getElem? (xs := g)] at h ⊢
+  by_cases hy : y < g.size
+  · rw [Array.getElem?_eq_getElem hy] at h ⊢
+    exact head_of_padsBefore h
+  · rw [Array.getElem?_eq_none (by omega)] at h
+    exact absurd (head_of_padsBefore h) (by decide)
+
+/-- **`R` runs on into `S` on a terminal that keeps every pad** (`PadsOk`), when `R` does not end
+hard. -/
+theorem sOk_of_padsOk {u : Vt} {s : Nat} (hp : PadsOk u) (h : SPre u s) : SOk u s := by
+  unfold SPre at h
+  unfold SOk
+  by_cases hs : s = 0
+  · subst hs
+    rw [ite_eq_left rfl] at h ⊢
+    obtain ⟨ha, hl⟩ := h
+    refine ⟨ha, ?_⟩
+    rcases hl with hl | hl
+    · exact .inl hl
+    · refine .inr ⟨hl, ?_⟩
+      have hm : (historyOf u.sb).getLast?.map Prod.snd = some .padded := by
+        rw [← List.getLast?_map, historyOf_snd]
+        exact hl
+      cases hq : (historyOf u.sb).getLast? with
+      | none =>
+        rw [hq] at hm
+        cases hm
+      | some q =>
+        rw [hq] at hm
+        exact
+          head_of_padsBefore_getD
+            (hp.joint (Option.isNone_iff_eq_none.mp ha) q hq (Option.some.inj hm))
+  · rw [ite_eq_right hs] at h ⊢
+    cases he : u.rowEnd (s - 1) with
+    | hard => exact absurd he h
+    | soft => exact .inl rfl
+    | padded =>
+      refine .inr ⟨rfl, ?_⟩
+      have hc := hp.shown (s - 1) he
+      rw [Nat.sub_add_cancel (by omega)] at hc
+      exact head_of_padsBefore_getD hc
+
 /-! ## A print -/
 
 /-- No early wrap for a character of one column, or of two with room for it. -/
@@ -328,11 +378,83 @@ theorem keepsEnd_printAdvance (v : Vt) (w s : Nat) (hs : s ≠ 0 → s - 1 ≠ v
     ⟨by
       rw [h]; rfl, by rw [h]⟩
 
+/-- A mark at `S` (`Vt.printMark`) keeps how `R` ends. -/
+theorem keepsEnd_printMark (W : Vt) (c : Char) : KeepsEnd W.cursor.y W (W.printMark c) := by
+  refine ⟨fun hs => ?_, fun _ => ⟨?_, by rw [frame_printMark]⟩⟩
+  · unfold Vt.printMark
+    dsimp only
+    split
+    · rfl
+    · split
+      · exact endOf_setEndAt_ne W.ends W.rows W.cursor.y (W.cursor.y - 1) .soft (by omega)
+      · rfl
+  · show (W.printMark c).sb.endsList = W.sb.endsList
+    rw [Pushes.sb_printMark]
+
+/-- A glyph of two columns laid at `S` (`Vt.layWide`) leaves `R` running on into `S`. -/
+theorem sOk_layWide (S : Vt) (g : Cell) (h : SPre S S.cursor.y) : SOk (S.layWide g) S.cursor.y := by
+  unfold Vt.layWide
+  dsimp only
+  split
+  · refine sOk_unpadAbove _ _ (SPre.of h ⟨fun hs => ?_, fun _ => ⟨rfl, rfl⟩⟩)
+    split
+    · exact endOf_setEndAt_ne S.ends S.rows S.cursor.y (S.cursor.y - 1) .soft (by omega)
+    · rfl
+  · exact sOk_unpadAbove _ _ (SPre.of h ⟨fun _ => rfl, fun _ => ⟨rfl, rfl⟩⟩)
+
+/-- A regional indicator joins a flag (`Vt.joinsFlag`) with no wrap pending only past the first
+column. -/
+theorem x_of_joinsFlag {v : Vt} {c : Char} (hp : v.cursor.pending = false)
+    (hj : v.joinsFlag c = true) : v.cursor.x ≠ 0 := by
+  unfold Vt.joinsFlag at hj
+  simp only [Bool.and_eq_true, hp, Bool.false_or, bne_iff_ne] at hj
+  exact hj.1.1.2
+
+/-- **A regional indicator that joins a flag at `S`** leaves `R` running on into `S`, on a terminal
+that keeps every pad. -/
+theorem sOk_join (W : Vt) (c : Char) (hp : W.cursor.pending = false) (hxc : W.cursor.x < W.cols)
+    (hj : W.joinsFlag (W.printChar c) = true) (h : SPre W W.cursor.y) (hk : PadsOk (W.print c)) :
+    SOk (W.print c) W.cursor.y := by
+  have hm : (charWidth (W.printChar c) == 0 || W.joinsFlag (W.printChar c)) = true := by
+    rw [hj, Bool.or_true]
+  cases hwd : W.widens (W.printChar c) with
+  | true =>
+    have ht : W.markCol + 1 < W.cols := by
+      have := Pushes.markCol_lt hp
+      have := x_of_joinsFlag hp hj
+      omega
+    have hw : SOk (W.printWiden (W.printChar c)) W.cursor.y := by
+      unfold Vt.printWiden
+      dsimp only
+      rw [ite_eq_left ht]
+      exact sOk_layWide _ _ (SPre.of h ⟨fun _ => rfl, fun _ => ⟨rfl, rfl⟩⟩)
+    rw [Pushes.print_widen_eq hm hwd]
+    split
+    · exact SOk.of hw ⟨fun _ => rfl, rfl, fun _ => ⟨rfl, rfl⟩⟩
+    · exact hw
+  | false =>
+    have e :
+      W.print c =
+        if isFormatter (W.printChar c).toNat then { W.printMark (W.printChar c) with last := none }
+        else W.printMark (W.printChar c) := by
+      unfold Vt.print
+      dsimp only
+      rw [ite_eq_left hm, ite_eq_right (show ¬(W.widens (W.printChar c) = true) by simp [hwd])]
+    have k : KeepsEnd W.cursor.y W (W.print c) := by
+      rw [e]
+      split
+      · exact (keepsEnd_printMark W (W.printChar c)).trans ⟨fun _ => rfl, fun _ => ⟨rfl, rfl⟩⟩
+      · exact keepsEnd_printMark W (W.printChar c)
+    exact sOk_of_padsOk hk (SPre.of h k)
+
 /-- **A print at `S`**, of a character of one column, or of two with room for it, leaves `R`
-running on into `S`. -/
+running on into `S`, on a terminal that keeps every pad. -/
 theorem sOk_print (W : Vt) (c : Char) (hc : Render.Printable c)
     (hw : Ref.width c = 1 ∨ Ref.width c = 2 ∧ W.cursor.x + 1 < W.cols)
-    (hp : W.cursor.pending = false) (h : SPre W W.cursor.y) : SOk (W.print c) W.cursor.y := by
+    (hp : W.cursor.pending = false) (hxc : W.cursor.x < W.cols) (h : SPre W W.cursor.y)
+    (hk : PadsOk (W.print c)) : SOk (W.print c) W.cursor.y := by
+  cases hj : W.joinsFlag (W.printChar c)
+  case true => exact sOk_join W c hp hxc hj h hk
   have hcw :
     charWidth (W.printChar c) = 1 ∨ charWidth (W.printChar c) = 2 ∧ W.cursor.x + 1 < W.cols := by
     rcases hw with hw | ⟨hw, hx⟩
@@ -352,7 +474,7 @@ theorem sOk_print (W : Vt) (c : Char) (hc : Render.Printable c)
         rcases hcw with h' | h'
         · exact .inl (by omega)
         · exact .inr h'.2)
-  rw [Pushes.print_eq rfl hw0, h1, h2]
+  rw [Pushes.print_eq rfl hw0 hj, h1, h2]
   refine sOk_unpadAbove_last _ _ _ ?_ ?_
   · rw [cursorY_printAdvance, Pushes.cursor_printPut, Pushes.cursor_printShift]
     rfl
@@ -761,12 +883,14 @@ structure Start (v : Vt) : Prop where
   topLe : v.top ≤ v.bot
   /-- The region's bottom is on the screen. -/
   botLt : v.bot < v.rows
+  /-- The screen has a column. -/
+  colsPos : 1 ≤ v.cols
 
 theorem start_of {v : Vt} (hv : LiveReachableVt v) (between : v.atBoundary = true)
     (ho : v.modes.origin = false) : Start v := by
   have hg := good_of_liveReachable hv
   obtain ⟨h1, h2⟩ := Conform.boundary between
-  exact ⟨h1, h2, ho, hg.rowsPos, hg.rowsLe, hg.topLe, hg.botLt⟩
+  exact ⟨h1, h2, ho, hg.rowsPos, hg.rowsLe, hg.topLe, hg.botLt, hg.colsPos⟩
 
 /-! ## The bytes of a sequence, as the terminal reads them -/
 
@@ -1052,38 +1176,44 @@ theorem lineFeed_cr_below (Y : Vt) (hy : Y.cursor.y = Y.bot) (htb : Y.top < Y.bo
   lineFeed_below Y.carriageReturn hy htb hb h
 
 /-- A print at `S`, the cursor there, of a character of one column, or of two with room for it,
-leaves `R` running on into `S`, and the parser in ground, with no UTF-8 sequence pending. -/
+leaves `R` running on into `S`, on a terminal that keeps every pad, and the parser in ground, with
+no UTF-8 sequence pending. -/
 theorem print_at (W : Vt) (y : Nat) (c : Char) (hg : W.pstate = .ground) (hu : W.u8need = 0)
-    (hy : W.cursor.y = y) (hp : W.cursor.pending = false) (hc : Render.Printable c)
-    (hw : Ref.width c = 1 ∨ Ref.width c = 2 ∧ W.cursor.x + 1 < W.cols) (h : SPre W y) :
+    (hy : W.cursor.y = y) (hp : W.cursor.pending = false) (hxc : W.cursor.x < W.cols)
+    (hc : Render.Printable c)
+    (hw : Ref.width c = 1 ∨ Ref.width c = 2 ∧ W.cursor.x + 1 < W.cols) (h : SPre W y)
+    (hk : PadsOk (W.feed (Ref.Seq.bytes (.print c)))) :
     SOk (W.feed (Ref.Seq.bytes (.print c))) y ∧
       (W.feed (Ref.Seq.bytes (.print c))).pstate = .ground ∧
         (W.feed (Ref.Seq.bytes (.print c))).u8need = 0 := by
   subst hy
   rw [show Ref.Seq.bytes (.print c) = String.utf8EncodeChar c from rfl,
-    ← Render.utf8_eq_utf8EncodeChar, Render.utf8_feed_any_acc c hc hg hu]
+    ← Render.utf8_eq_utf8EncodeChar, Render.utf8_feed_any_acc c hc hg hu] at hk ⊢
   by_cases hlt : c.toNat < 0x80
-  · rw [ite_eq_left hlt]
-    exact ⟨sOk_print W c hc hw hp h, (ps_print W c).trans hg, (un_print W c).trans hu⟩
-  · rw [ite_eq_right hlt]
+  · rw [ite_eq_left hlt] at hk ⊢
+    exact ⟨sOk_print W c hc hw hp hxc h hk, (ps_print W c).trans hg, (un_print W c).trans hu⟩
+  · rw [ite_eq_right hlt] at hk ⊢
     exact
-      ⟨sOk_print { W with u8acc := 0 } c hc hw hp h, (ps_print { W with u8acc := 0 } c).trans hg,
-        (un_print { W with u8acc := 0 } c).trans hu⟩
+      ⟨sOk_print { W with u8acc := 0 } c hc hw hp hxc h hk,
+        (ps_print { W with u8acc := 0 } c).trans hg, (un_print { W with u8acc := 0 } c).trans hu⟩
 
 /-- CUP to `S`, then a print there. -/
 theorem cup_print (U : Vt) (y x : Nat) (c : Char) (hg : U.pstate = .ground) (hu : U.u8need = 0)
     (ho : U.modes.origin = false) (hy : y < U.rows) (hyl : y < 65535) (hx : x ≤ 1)
-    (hc : Render.Printable c) (hw : Ref.width c = 1 ∨ Ref.width c = 2 ∧ x = 1 ∧ 3 ≤ U.cols)
-    (h : SPre U y) :
+    (hc1 : 1 ≤ U.cols) (hc : Render.Printable c)
+    (hw : Ref.width c = 1 ∨ Ref.width c = 2 ∧ x = 1 ∧ 3 ≤ U.cols) (h : SPre U y)
+    (hk :
+      PadsOk ((U.feed (Ref.Seq.bytes (.cup (y + 1) (x + 1)))).feed (Ref.Seq.bytes (.print c)))) :
     SOk ((U.feed (Ref.Seq.bytes (.cup (y + 1) (x + 1)))).feed (Ref.Seq.bytes (.print c))) y ∧
       ((U.feed (Ref.Seq.bytes (.cup (y + 1) (x + 1)))).feed (Ref.Seq.bytes (.print c))).pstate =
           .ground ∧
         ((U.feed (Ref.Seq.bytes (.cup (y + 1) (x + 1)))).feed (Ref.Seq.bytes (.print c))).u8need =
           0 := by
-  rw [cup_feed U y x hg hu hyl (by omega)]
+  rw [cup_feed U y x hg hu hyl (by omega)] at hk ⊢
   refine
-    print_at { U.moveTo x y with last := none } y c hg hu (moveTo_y U x y ho hy) rfl hc ?_
-      (SPre.of h ⟨fun _ => rfl, fun _ => ⟨rfl, rfl⟩⟩)
+    print_at { U.moveTo x y with last := none } y c hg hu (moveTo_y U x y ho hy) rfl
+      (show min x (U.cols - 1) < U.cols by omega) hc ?_
+      (SPre.of h ⟨fun _ => rfl, fun _ => ⟨rfl, rfl⟩⟩) hk
   rcases hw with hw | ⟨hw, hx1, hc3⟩
   · exact .inl hw
   · refine .inr ⟨hw, ?_⟩
@@ -1128,26 +1258,32 @@ theorem dch_pending (X : Vt) (y n : Nat) (hy : X.cursor.y = y) (h : SPre X y) :
 
 theorem seq_print (v : Vt) (st : Start v) (y x : Nat) (c : Char) (hy : y < v.rows) (hx : x ≤ 1)
     (hc : Render.Printable c) (hw : Ref.width c = 1 ∨ Ref.width c = 2 ∧ x = 1 ∧ 3 ≤ v.cols)
-    (h : SPre v y) :
+    (h : SPre v y)
+    (hk : PadsOk (v.feed (Ref.Seq.bytes (.cup (y + 1) (x + 1)) ++ Ref.Seq.bytes (.print c)))) :
     SOk (v.feed (Ref.Seq.bytes (.cup (y + 1) (x + 1)) ++ Ref.Seq.bytes (.print c))) y := by
-  rw [feed_append]
+  rw [feed_append] at hk ⊢
   exact
-    (cup_print v y x c st.ground st.quiet st.absolute hy (by have := st.rowsLe; omega) hx hc hw
-      h).1
+    (cup_print v y x c st.ground st.quiet st.absolute hy (by have := st.rowsLe; omega) hx
+      st.colsPos hc hw h hk).1
 
 theorem seq_insert (v : Vt) (st : Start v) (y x : Nat) (c : Char) (hy : y < v.rows) (hx : x ≤ 1)
     (hc : Render.Printable c) (hw : Ref.width c = 1 ∨ Ref.width c = 2 ∧ x = 1 ∧ 3 ≤ v.cols)
-    (h : SPre v y) :
+    (h : SPre v y)
+    (hk :
+      PadsOk
+        (v.feed
+          (Ref.csi [4] 0x68 ++ Ref.Seq.bytes (.cup (y + 1) (x + 1)) ++ Ref.Seq.bytes (.print c)))) :
     SOk
       (v.feed
         (Ref.csi [4] 0x68 ++ Ref.Seq.bytes (.cup (y + 1) (x + 1)) ++ Ref.Seq.bytes (.print c) ++
           Ref.csi [4] 0x6C))
       y := by
   rw [feed_append, feed_append, feed_append, irm_set_feed v st.ground st.quiet]
+  rw [feed_append, feed_append, irm_set_feed v st.ground st.quiet] at hk
   obtain ⟨hs, hg2, hu2⟩ :=
     cup_print { v with modes := { v.modes with insert := true }, last := none } y x c st.ground
-      st.quiet st.absolute hy (by have := st.rowsLe; omega) hx hc hw
-      (SPre.of h ⟨fun _ => rfl, fun _ => ⟨rfl, rfl⟩⟩)
+      st.quiet st.absolute hy (by have := st.rowsLe; omega) hx st.colsPos hc hw
+      (SPre.of h ⟨fun _ => rfl, fun _ => ⟨rfl, rfl⟩⟩) hk
   rw [irm_reset_feed _ hg2 hu2]
   exact SOk.of hs ⟨fun _ => rfl, rfl, fun _ => ⟨rfl, rfl⟩⟩
 
@@ -1453,26 +1589,31 @@ theorem unpadded_feed (v : Vt) (k : Ref.Unpad) (hv : LiveReachableVt v)
   have hpre := sPre_of_padded k v padded
   obtain ⟨ho, hfits, -⟩ := padded
   have st := start_of hv between ho
+  have pk : ∀ bs, PadsOk (v.feed bs) := fun bs =>
+    padsOk_of_liveReachable padsOk_of_decodable (.feed hv bs)
   cases k with
   | print y x c =>
     obtain ⟨hy, hc, hw⟩ :
         y < v.rows ∧ Render.Printable c ∧
           (Ref.width c = 1 ∧ x ≤ 1 ∨ Ref.width c = 2 ∧ x = 1 ∧ 3 ≤ v.cols) := hfits
     rcases hw with ⟨hw, hx⟩ | ⟨hw, hx, hc3⟩
-    · exact unpadded_of_sOk (.print y x c) v _ rfl (seq_print v st y x c hy hx hc (.inl hw) hpre)
     · exact
         unpadded_of_sOk (.print y x c) v _ rfl
-          (seq_print v st y x c hy (by omega) hc (.inr ⟨hw, hx, hc3⟩) hpre)
+          (seq_print v st y x c hy hx hc (.inl hw) hpre (pk _))
+    · exact
+        unpadded_of_sOk (.print y x c) v _ rfl
+          (seq_print v st y x c hy (by omega) hc (.inr ⟨hw, hx, hc3⟩) hpre (pk _))
   | insert y x c =>
     obtain ⟨hy, hc, hw⟩ :
         y < v.rows ∧ Render.Printable c ∧
           (Ref.width c = 1 ∧ x ≤ 1 ∨ Ref.width c = 2 ∧ x = 1 ∧ 3 ≤ v.cols) := hfits
     rcases hw with ⟨hw, hx⟩ | ⟨hw, hx, hc3⟩
     · exact
-        unpadded_of_sOk (.insert y x c) v _ rfl (seq_insert v st y x c hy hx hc (.inl hw) hpre)
+        unpadded_of_sOk (.insert y x c) v _ rfl
+          (seq_insert v st y x c hy hx hc (.inl hw) hpre (pk _))
     · exact
         unpadded_of_sOk (.insert y x c) v _ rfl
-          (seq_insert v st y x c hy (by omega) hc (.inr ⟨hw, hx, hc3⟩) hpre)
+          (seq_insert v st y x c hy (by omega) hc (.inr ⟨hw, hx, hc3⟩) hpre (pk _))
   | el y x m =>
     obtain ⟨hy, hx⟩ : y < v.rows ∧ x ≤ 1 := hfits
     exact unpadded_of_sOk (.el y x m) v _ rfl (seq_el v st y x m hy hx hpre)

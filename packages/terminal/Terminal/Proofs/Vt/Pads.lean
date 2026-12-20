@@ -24,9 +24,13 @@ def Linked (R : Row → Row → Prop) (L : List (Row × End)) : Prop :=
       (L.getD i default).2 = .padded → R (L.getD i default).1 (L.getD (i + 1) default).1
 
 /-- A row whose first cell is a glyph of two columns keeps it through a fit (`fitRow`): its
-character is two columns wide as the fit draws it, and the cell after it is its shadow's. -/
+glyph is two columns wide as the fit draws it, and the cell after it is its shadow's. -/
 def FitHead (row : Row) : Prop :=
-  (row.at 0).width = 2 → charWidth (printableChar (row.at 0).base) = 2 ∧ (row.at 1).width = 0
+  (row.at 0).width = 2 →
+    Ref.glyphWidth (printableChar (row.at 0).base)
+          (Ref.keptMarks (printableChar (row.at 0).base) (row.at 0).marks) =
+        2 ∧
+      (row.at 1).width = 0
 
 /-- Each row of a history after one that ends padded keeps its head through a fit. -/
 def Heads (H : List (Row × End)) : Prop := Linked (fun _ b => FitHead b) H
@@ -538,7 +542,8 @@ theorem fitHead_of_rowOk {cols : Nat} {row : Row} (h : RowOk cols row) : FitHead
   have hc := h.cells 0
   have hs : row.at 1 = Cell.shadow (row.at 0) := (h.pairs 0).1 h2
   refine ⟨?_, ?_⟩
-  · rw [printable_of_emittable hc.base, hc.width (by omega), h2]
+  · rw [printable_of_emittable hc.base, keptMarks_of_marksOk hc.marks hc.marksLe,
+      hc.width (by omega), h2]
   · rw [hs]; rfl
 
 theorem unpadded_ne (e : End) : Ref.unpadded e ≠ .padded := by cases e <;> simp [Ref.unpadded]
@@ -1483,12 +1488,12 @@ theorem rowOnly_printStages {v : Vt} (hg : Good v) (hr : Renderable v) (c : Char
                   rw [hrow.size]; omega))
               _
 
-/-- The early wide wrap's write changes only the cursor's row, whose last cell it erases into a
-pad. -/
-theorem rowOnly_eraseLast {v : Vt} (hg : Good v) (hr : Renderable v)
-    (hx : v.cursor.x + 1 ≥ v.cols) :
+/-- An early wrap's write changes only the cursor's row, whose last cell it erases into a pad in
+pen `p`. -/
+theorem rowOnly_eraseLast {v : Vt} (hg : Good v) (hr : Renderable v) (hx : v.cursor.x + 1 ≥ v.cols)
+    (p : Pen) :
     RowOnly v.cursor.y v
-      ((v.putCell v.cursor.x v.cursor.y (Cell.erased v.pen)).mendRow v.cursor.x v.cursor.y) := by
+      ((v.putCell v.cursor.x v.cursor.y (Cell.erased p)).mendRow v.cursor.x v.cursor.y) := by
   have hy : v.cursor.y < v.grid.size := by
     rw [hr.main.1]
     exact hg.curY
@@ -1501,7 +1506,26 @@ theorem rowOnly_eraseLast {v : Vt} (hg : Good v) (hr : Renderable v)
   · rw [getD_putMend _ _ _ _ _ hy, ite_eq_right hi]
   · rw [getD_putMend _ _ _ _ _ hy, ite_eq_left rfl]
     have := hg.curX
-    exact padsBefore_eraseLast hrow.size hn (by omega) v.pen
+    exact padsBefore_eraseLast hrow.size hn (by omega) p
+
+/-- An early wrap from the last column (`Vt.wrapEarly`) keeps every padded end but the one above
+the row it moves to, or, at the main screen's top, the history's joint with it. -/
+theorem PadsOk.wrapEarly_but {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderable v) (p : Pen)
+    (hx1 : v.cursor.x + 1 ≥ v.cols) : PadsBut (v.wrapEarly p).cursor.y (v.wrapEarly p) := by
+  have hm :
+    Renderable ((v.putCell v.cursor.x v.cursor.y (Cell.erased p)).mendRow v.cursor.x v.cursor.y) :=
+    renderable_write_mend hr v.cursor.x v.cursor.y
+      (fun u => u.putCell v.cursor.x v.cursor.y (Cell.erased p))
+      (gridOkExcept_putCell (gridOkExcept_of_gridOk _ hr.main) _ _ (cellOk_erased p))
+      (fun j hj _ => at_write_ne _ _ _ _ _ hj _) rfl rfl rfl rfl
+  have hu :=
+    ((h.but v.cursor.y).rowOnly (rowOnly_eraseLast hg hr hx1 p)).unpad
+      (by
+        rw [size_mendRow, size_putCell]; exact hr.main.1)
+      hg.rowsPos
+  exact
+    hu.wrapEnding_but (Good.unpadAbove _ _ (Good.mendRow _ _ (Good.putCell _ _ _ hg)))
+      (renderable_unpadAbove hm _ _) .padded
 
 /-- The early wide wrap keeps every padded end but the one above the row it moves to, or, at the
 main screen's top, the history's joint with it. -/
@@ -1513,21 +1537,7 @@ theorem PadsOk.printWideWrap_but {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Ren
     have hx1 : v.cursor.x + 1 ≥ v.cols := by
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
       exact hc.1.2
-    have hm :
-      Renderable
-        ((v.putCell v.cursor.x v.cursor.y (Cell.erased v.pen)).mendRow v.cursor.x v.cursor.y) :=
-      renderable_write_mend hr v.cursor.x v.cursor.y
-        (fun u => u.putCell v.cursor.x v.cursor.y (Cell.erased v.pen))
-        (gridOkExcept_putCell (gridOkExcept_of_gridOk _ hr.main) _ _ (cellOk_erased v.pen))
-        (fun j hj _ => at_write_ne _ _ _ _ _ hj _) rfl rfl rfl rfl
-    have hu :=
-      ((h.but v.cursor.y).rowOnly (rowOnly_eraseLast hg hr hx1)).unpad
-        (by
-          rw [size_mendRow, size_putCell]; exact hr.main.1)
-        hg.rowsPos
-    exact
-      hu.wrapEnding_but (Good.unpadAbove _ _ (Good.mendRow _ _ (Good.putCell _ _ _ hg)))
-        (renderable_unpadAbove hm _ _) .padded
+    exact h.wrapEarly_but hg hr v.pen hx1
   · exact h.but _
 
 /-- A print's stages after its wraps keep every padded end, once the row above the cursor's, or the
@@ -1546,6 +1556,128 @@ theorem PadsBut.printStages {u : Vt} (h : PadsBut u.cursor.y u) (hg : Good u) (h
     exact hr.main.1
   · rw [m.rows]
     exact hg.rowsPos
+
+/-- A glyph of two columns laid at the cursor (`Vt.layWide`) keeps every padded end, once the row
+above the cursor's, or the history's newest row, ends padded only before a glyph of two columns
+(`unpadAbove`). -/
+theorem PadsBut.layWide {v : Vt} (h : PadsBut v.cursor.y v) (hg : Good v) (hr : Renderable v)
+    (g : Cell) : PadsOk (v.layWide g) := by
+  have hy : v.cursor.y < v.grid.size := by
+    rw [hr.main.1]
+    exact hg.curY
+  have hrow : RowOk v.cols (v.grid.getD v.cursor.y #[]) := by
+    rw [getD_in #[] (blankRow v.cols {}) hy]
+    exact hr.main.2 _
+  have h1 : v.cursor.y < (v.putCell v.cursor.x v.cursor.y g).grid.size := by
+    rw [size_putCell]
+    exact hy
+  have hgr :
+    ∀ i,
+      i ≠ v.cursor.y →
+        (((v.putCell v.cursor.x v.cursor.y g).putCell (v.cursor.x + 1) v.cursor.y
+                    (Cell.shadow g)).mendRow
+                v.cursor.x v.cursor.y).grid.getD
+            i #[] =
+          v.grid.getD i #[] :=
+    fun i hi => by
+    rw [getD_putMend _ _ _ _ _ h1, ite_eq_right hi, getD_putCell _ _ _ _ hy, ite_eq_right hi]
+  have hs :
+    (((v.putCell v.cursor.x v.cursor.y g).putCell (v.cursor.x + 1) v.cursor.y
+              (Cell.shadow g)).mendRow
+          v.cursor.x v.cursor.y).grid.size =
+      v.rows := by
+    rw [size_mendRow, size_putCell, size_putCell]
+    exact hr.main.1
+  unfold Vt.layWide
+  dsimp only
+  split
+  · refine
+      PadsBut.unpad (h.rowOnly (RowOnly.of_rest (by rfl) hgr (fun i hi => ?_) fun hp => ?_)) hs
+        hg.rowsPos
+    · show endOf (if _ then _ else _) v.rows i = _
+      split
+      · rw [endOf_setEndAt, ite_eq_right (fun h => hi h.1)]
+      · rfl
+    · exfalso
+      have hp' :
+        endOf (if v.rowEnd v.cursor.y == .padded then setEndAt v.ends v.cursor.y .soft else v.ends)
+            v.rows v.cursor.y =
+          .padded :=
+        hp
+      split at hp'
+      · rw [endOf_setEndAt] at hp'
+        split at hp'
+        · exact absurd hp' (by decide)
+        · rename_i hc
+          exact absurd ⟨rfl, endOf_lt hp'⟩ hc
+      · rename_i hc
+        exact
+          hc
+            (by
+              rw [show v.rowEnd v.cursor.y = .padded from hp']; rfl)
+  · rename_i hlt
+    refine
+      PadsBut.unpad
+        (h.rowOnly
+          (RowOnly.of_rest (by rfl) hgr (fun _ _ => rfl) fun hp => ⟨hp, fun next hn => ?_⟩))
+        hs hg.rowsPos
+    show
+      Ref.padsBefore
+          ((((v.putCell v.cursor.x v.cursor.y g).putCell (v.cursor.x + 1) v.cursor.y
+                    (Cell.shadow g)).mendRow
+                v.cursor.x v.cursor.y).grid.getD
+            v.cursor.y #[])
+          next =
+        true
+    rw [getD_putMend _ _ _ _ _ h1, ite_eq_left rfl, getD_putCell _ _ _ _ hy, ite_eq_left rfl]
+    exact
+      padsBefore_mend
+        (padsBefore_set
+          (padsBefore_set hn _
+            (by
+              rw [hrow.size]; omega))
+          _
+          (by
+            rw [Array.size_setIfInBounds, hrow.size]; omega))
+        _
+
+/-- A mark that widens its glyph (`Vt.printWiden`) keeps every padded end. -/
+theorem PadsOk.printWiden {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderable v) (c : Char) :
+    PadsOk (v.printWiden c) := by
+  have hw :
+    PadsOk
+      { v with
+        cursor :=
+          { v.cursor with
+            x := v.markCol, pending := false } } :=
+    h.of_view rfl
+  have gw :
+    Good
+      { v with
+        cursor :=
+          { v.cursor with
+            x := v.markCol, pending := false } } :=
+    Good.set_cursor v _ (Good.markCol_lt hg) hg.curY hg.originIn (Good.pend_of_false rfl) hg
+  have rw' :
+    Renderable
+      { v with
+        cursor :=
+          { v.cursor with
+            x := v.markCol, pending := false } } :=
+    renderable_congr hr rfl rfl rfl rfl rfl
+  unfold Vt.printWiden
+  dsimp only
+  split
+  · exact (hw.but _).layWide gw rw' _
+  · split
+    · rename_i h1 _
+      exact
+        (hw.wrapEarly_but gw rw' _
+              (by
+                show v.markCol + 1 ≥ v.cols
+                omega)).layWide
+          (Good.wrapEarly _ gw) (renderable_wrapEarly rw' _) _
+    · exact h
 
 /-- The column a mark attaches to (`Vt.printMark`). -/
 def markColOf (v : Vt) : Nat :=
@@ -1650,11 +1782,17 @@ theorem PadsOk.printMark {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderable 
 /-- **A print keeps every padded end.** -/
 theorem PadsOk.print {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderable v) (ch : Char) :
     PadsOk (v.print ch) := by
+  have hm :
+    PadsOk
+      (if v.widens (v.printChar ch) = true then v.printWiden (v.printChar ch)
+      else v.printMark (v.printChar ch)) := by
+    split
+    · exact h.printWiden hg hr _
+    · exact h.printMark hg hr _
   unfold Vt.print
   dsimp only
   split
-  · have hm := h.printMark hg hr (v.printChar ch)
-    split
+  · split
     · exact hm.of_view rfl
     · exact hm
   · rename_i hw0

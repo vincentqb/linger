@@ -13,6 +13,7 @@ import all Terminal.CoreCode.Render
 import all Terminal.CoreCode.Vt
 -- The proof layer is module-private, so `safeChar_eq_self` arrives through `import all`.
 import all Terminal.Proofs.Render
+import all Terminal.Proofs.Vt
 
 public section
 
@@ -21,10 +22,11 @@ public section
 What the selector writes is made of the pieces `Display.Clean` lists: its frame (an SGR reset,
 the cursor home, then rows of printable characters in SGR pens joined by CR LF), each row's own
 paint, an update (cursor moves and rows' paints) and the sequences that take and give back the
-terminal. A row is the cells `styledCells` builds from a frame line, each `Fit`: a printable base
-and marks, its width the base's, and marks only on a narrow cell, so a row's paint never parks
-the cursor between a wide glyph and its shadow. The cells also come in whole pairs (`Paired`), a
-wide glyph followed by its shadow, which the repaint proofs read (`Linger.Selector.Proofs.Repaint`).
+terminal. A row is the glyphs of the cells `styledCells` builds from a frame line, laid out as the
+emulator's reference lays glyphs out (`Ref.laid`), each `Fit`: a printable base and at most eight
+printable marks, its base taking a column unless the cell is a shadow, so a row's paint never parks
+the cursor between a wide glyph and its shadow. Pairing joins each flag, so a row holds no cell
+back (`Terminal.Render.Joinless`), which the repaint proofs read (`Linger.Selector.Proofs.Repaint`).
 -/
 
 namespace Linger.Selector.Picker
@@ -32,12 +34,12 @@ namespace Linger.Selector.Picker
 open Linger.Display
 open Terminal.Vt (Cell Pen charWidth)
 
-/-- A cell as the picker builds it: a printable base whose width is the cell's unless the cell
-is a shadow, at most eight printable marks of width zero, and marks only on a narrow cell. -/
+/-- A cell as the picker lays one out: a printable base, at most eight printable marks, each of no
+width or a regional indicator, and a base that takes a column unless the cell is a shadow. -/
 def Fit (c : Cell) : Prop :=
   Printable c.base ∧
-    (∀ m ∈ c.marks, Printable m ∧ charWidth m = 0) ∧
-    c.marks.length ≤ 8 ∧ (c.width ≠ 0 → charWidth c.base = c.width) ∧ (c.width ≠ 1 → c.marks = [])
+    (∀ m ∈ c.marks, Printable m ∧ (charWidth m = 0 ∨ Terminal.Vt.Ref.regional m = true)) ∧
+    c.marks.length ≤ 8 ∧ (c.width ≠ 0 → charWidth c.base ≠ 0)
 
 /-- A colour as the picker sets one: the default, or one of the eight (SGR 30 to 37 and 40 to
 47). -/
@@ -47,37 +49,6 @@ def PlainColor (c : Terminal.Vt.Color) : Prop :=
 /-- A pen as the picker builds one (`penOf`): neither blinking nor struck through, and each of its
 colours the default or one of the eight, so that the model states each of its attributes. -/
 def Plain (p : Pen) : Prop := p.blink = false ∧ p.strike = false ∧ PlainColor p.fg ∧ PlainColor p.bg
-
-/-- Cells in whole pairs: each narrow, or wide and followed by its shadow, a blank in its pen. -/
-inductive Paired : List Cell → Prop where
-  /-- No cells. -/
-  | nil : Paired []
-  /-- A narrow cell, then paired cells. -/
-  | narrow {c : Cell} {l : List Cell} (h : c.width = 1) (rest : Paired l) : Paired (c :: l)
-  /-- A wide cell and its shadow, then paired cells. -/
-  |
-  wide {c : Cell} {l : List Cell} (h : c.width = 2) (rest : Paired l) :
-    Paired (c :: { base := ' ', marks := [], width := 0, pen := c.pen } :: l)
-
-/-- Cells in whole pairs, last first, as `styledCells` holds them. -/
-private inductive RPaired : List Cell → Prop where
-  | nil : RPaired []
-  | narrow {c : Cell} {l : List Cell} (h : c.width = 1) (rest : RPaired l) : RPaired (c :: l)
-  |
-  wide {c : Cell} {l : List Cell} (h : c.width = 2) (rest : RPaired l) :
-    RPaired ({ base := ' ', marks := [], width := 0, pen := c.pen } :: c :: l)
-
-private theorem rPaired_reverse {r : List Cell} (h : RPaired r) :
-    ∀ {l : List Cell}, Paired l → Paired (r.reverse ++ l) := by
-  induction h with
-  | nil =>
-    intro l hl; simpa using hl
-  | narrow hw _ ih =>
-    intro l hl
-    simpa using ih (Paired.narrow hw hl)
-  | wide hw _ ih =>
-    intro l hl
-    simpa using ih (Paired.wide hw hl)
 
 private theorem frameChar_printable (raw : Char) : Printable (frameChar raw) := by
   unfold frameChar
@@ -97,190 +68,11 @@ private theorem frameChar_bidi (raw : Char) :
     exact h.2
   · decide
 
-private theorem charWidth_cases (c : Char) :
-    charWidth c = 0 ∨ charWidth c = 1 ∨ charWidth c = 2 := by
-  unfold charWidth Terminal.Vt.Ref.width
-  split
-  · exact .inr (.inl rfl)
-  · split
-    · exact .inl rfl
-    · split
-      · exact .inr (.inr rfl)
-      · exact .inr (.inl rfl)
-
-private theorem fit_blank : Fit ({} : Cell) :=
-  ⟨by
-    simp only [Printable]; decide, by simp, by simp, fun _ => by decide, fun h => absurd rfl h⟩
-
-/-- What `styledCells` keeps: cells last first, in whole pairs, each `Fit`, as many as the
-columns used, which stay within the width. -/
-private structure Built (width used : Nat) (cells : List Cell) : Prop where
-  paired : RPaired cells
-  fit : ∀ c ∈ cells, Fit c
-  length : cells.length = used
-  within : used ≤ width
-
-private theorem styledCells_built (width : Nat) :
-    ∀ (input : List (Char × Pen)) (used : Nat) (cells : List Cell),
-      Built width used cells → ∃ n, Built width n (styledCells width used cells input) := by
-  intro input
-  induction input with
-  | nil =>
-    intro used cells h; exact ⟨used, by simpa [styledCells] using h⟩
-  | cons head rest ih =>
-    obtain ⟨raw, pen⟩ := head
-    intro used cells h
-    unfold styledCells
-    have hp := frameChar_printable raw
-    by_cases h0 : charWidth (frameChar raw) = 0
-    · rw [ite_eq_left (by simpa using h0)]
-      split
-      · rename_i last before
-        split
-        · rename_i hcond
-          simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hcond
-          apply ih used
-          obtain ⟨paired, fit, length, within⟩ := h
-          refine ⟨?_, ?_, by simpa using length, within⟩
-          · cases paired with
-            | narrow hw rest => exact RPaired.narrow hw rest
-            | wide hw rest => simp at hcond
-          · intro c hc
-            simp only [List.mem_cons] at hc
-            rcases hc with rfl | hc
-            · obtain ⟨b, m, l, w, n⟩ := fit last (by simp)
-              refine
-                ⟨b, fun x hx => ?_, by
-                  simp; omega, w, fun hne => absurd hcond.1 hne⟩
-              simp only [List.mem_append, List.mem_singleton] at hx
-              rcases hx with hx | rfl
-              · exact m x hx
-              · exact ⟨hp, h0⟩
-            · exact fit c (by simp [hc])
-        · exact ih used _ h
-      · exact ih used _ h
-    · rw [ite_eq_right (by simpa using h0)]
-      split
-      · exact ⟨used, h⟩
-      · rename_i hfit
-        simp only [gt_iff_lt, Nat.not_lt] at hfit
-        split
-        · rename_i h2
-          have h2 : charWidth (frameChar raw) = 2 := by simpa using h2
-          apply ih (used + 2)
-          obtain ⟨paired, fit, length, within⟩ := h
-          refine
-            ⟨RPaired.wide (c := { base := frameChar raw, width := 2, pen }) rfl paired, ?_, by
-              simp [length], by omega⟩
-          intro c hc
-          simp only [List.mem_cons] at hc
-          rcases hc with rfl | rfl | hc
-          · exact
-              ⟨by
-                simp only [Printable]; decide, by simp, by simp, fun h => absurd rfl h, fun _ =>
-                rfl⟩
-          · exact ⟨hp, by simp, by simp, fun _ => h2, fun _ => rfl⟩
-          · exact fit c hc
-        · rename_i h2
-          have h1 : charWidth (frameChar raw) = 1 := by
-            rcases charWidth_cases (frameChar raw) with h | h | h
-            · exact absurd h h0
-            · exact h
-            · simp [h] at h2
-          apply ih (used + 1)
-          obtain ⟨paired, fit, length, within⟩ := h
-          refine
-            ⟨RPaired.narrow (c := { base := frameChar raw, pen }) rfl paired, ?_, by simp [length],
-              by omega⟩
-          intro c hc
-          simp only [List.mem_cons] at hc
-          rcases hc with rfl | hc
-          · exact ⟨hp, by simp, by simp, fun _ => h1, fun h => absurd rfl h⟩
-          · exact fit c hc
-
-/-- A frame line's row: as wide as the terminal, its cells in whole pairs, each `Fit`. -/
-private theorem styledRow_ok (cols : Nat) (line : List (String × List (List Nat))) :
-    (styledRow cols line).size = cols ∧
-      Paired (styledRow cols line).toList ∧ ∀ c ∈ (styledRow cols line).toList, Fit c := by
-  obtain ⟨n, ⟨paired, fit, length, within⟩⟩ :=
-    styledCells_built (cols - 1)
-      (line.flatMap fun run => run.1.toList.map fun char => (char, stylePen run.2)) 0 []
-      ⟨RPaired.nil, by simp, rfl, Nat.zero_le _⟩
-  have blanks : ∀ k, Paired (List.replicate k ({} : Cell)) := by
-    intro k
-    induction k with
-    | zero => exact Paired.nil
-    | succ k ih => exact Paired.narrow rfl ih
-  simp only [styledRow, List.size_toArray, List.length_append, List.length_reverse,
-    List.length_replicate, List.toList_toArray]
-  refine ⟨by omega, rPaired_reverse paired (blanks _), fun c hc => ?_⟩
-  simp only [List.mem_append, List.mem_reverse, List.mem_replicate] at hc
-  rcases hc with hc | ⟨_, rfl⟩
-  · exact fit c hc
-  · exact fit_blank
-
 /-- A cell as a terminal draws it as written: its base and its marks hold no bidirectional
 control. -/
 def Bidiless (c : Cell) : Prop :=
   Linger.Target.Name.bidiControl c.base = false ∧
     ∀ m ∈ c.marks, Linger.Target.Name.bidiControl m = false
-
-private theorem styledCells_bidiless (width : Nat) :
-    ∀ (input : List (Char × Pen)) (used : Nat) (cells : List Cell),
-      (∀ c ∈ cells, Bidiless c) → ∀ c ∈ styledCells width used cells input, Bidiless c := by
-  intro input
-  induction input with
-  | nil =>
-    intro used cells h
-    simpa [styledCells] using h
-  | cons head rest ih =>
-    obtain ⟨raw, pen⟩ := head
-    intro used cells h
-    unfold styledCells
-    split
-    · split
-      · rename_i last before
-        split
-        · apply ih
-          intro c hc
-          simp only [List.mem_cons] at hc
-          rcases hc with rfl | hc
-          · obtain ⟨hb, hm⟩ := h last (by simp)
-            refine ⟨hb, fun m hm' => ?_⟩
-            simp only [List.mem_append, List.mem_singleton] at hm'
-            rcases hm' with hm' | rfl
-            · exact hm m hm'
-            · exact frameChar_bidi raw
-          · exact h c (by simp [hc])
-        · exact ih used _ h
-      · exact ih used _ h
-    · split
-      · exact h
-      · split
-        · apply ih
-          intro c hc
-          simp only [List.mem_cons] at hc
-          rcases hc with rfl | rfl | hc
-          · exact ⟨(by decide : Linger.Target.Name.bidiControl ' ' = false), by simp⟩
-          · exact ⟨frameChar_bidi raw, by simp⟩
-          · exact h c hc
-        · apply ih
-          intro c hc
-          simp only [List.mem_cons] at hc
-          rcases hc with rfl | hc
-          · exact ⟨frameChar_bidi raw, by simp⟩
-          · exact h c hc
-
-/-- A frame line's row holds no bidirectional control: each character shows as `frameChar` shows
-it, and the blanks are blanks. -/
-private theorem styledRow_bidiless (cols : Nat) (line : List (String × List (List Nat))) :
-    ∀ c ∈ (styledRow cols line).toList, Bidiless c := by
-  intro c hc
-  simp only [styledRow, List.toList_toArray, List.mem_append, List.mem_reverse,
-    List.mem_replicate] at hc
-  rcases hc with hc | ⟨_, rfl⟩
-  · exact styledCells_bidiless (cols - 1) _ 0 [] (by simp) c hc
-  · exact ⟨by decide, by simp⟩
 
 private theorem plain_empty : Plain ({} : Pen) := ⟨rfl, rfl, .inl rfl, .inl rfl⟩
 
@@ -346,47 +138,477 @@ theorem plain_penOf (params : List Nat) : Plain (penOf params) := by
         rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
       rfl
 
-/-- The cells `styledCells` adds are in the pens of the characters it reads, and keeps the pens of
-the cells it is given. -/
-private theorem styledCells_plain (width : Nat) :
-    ∀ (input : List (Char × Pen)) (used : Nat) (cells : List Cell),
-      (∀ x ∈ input, Plain x.2) →
-        (∀ c ∈ cells, Plain c.pen) → ∀ c ∈ styledCells width used cells input, Plain c.pen := by
+/-! ## A frame line's row
+
+A row's cells are the glyphs of the line's characters, their shadows and blanks
+(`mem_placeFrom`), each drawn as written in a plain pen (`Made`) and each `Fit`. Pairing leaves no
+regional indicator with no marks before a regional indicator (`flagsJoined_paired`), so a row
+holds no cell back (`Terminal.Render.Joinless`). -/
+
+/-- A cell the picker's characters make: its base and its marks drawn as written, in a plain
+pen. -/
+private def Made (c : Cell) : Prop := Drawable c.base ∧ (∀ m ∈ c.marks, Drawable m) ∧ Plain c.pen
+
+private theorem space_drawable :
+    Drawable ' ' := ⟨by
+    simp only [Printable]; decide, by decide⟩
+
+private theorem made_empty : Made ({} : Cell) :=
+  ⟨space_drawable, fun _ h => absurd h List.not_mem_nil, plain_empty⟩
+
+private theorem made_blank {p : Pen} (hp : Plain p) : Made (Terminal.Vt.Ref.blank p) :=
+  ⟨space_drawable, fun _ h => absurd h List.not_mem_nil, ⟨rfl, rfl, .inl rfl, hp.2.2.2⟩⟩
+
+private theorem made_shadowOf {g : Cell} (h : Made g) : Made (Terminal.Vt.Ref.shadowOf g) :=
+  ⟨space_drawable, fun _ h => absurd h List.not_mem_nil, h.2.2⟩
+
+/-- The cells `styledCells` adds are drawn as written, in the pens of the characters it reads, and
+it keeps the cells it is given so. -/
+private theorem made_styledCells :
+    ∀ (input : List (Char × Pen)) (cells : List Cell),
+      (∀ x ∈ input, Plain x.2) → (∀ c ∈ cells, Made c) → ∀ c ∈ styledCells cells input, Made c := by
   intro input
   induction input with
   | nil =>
-    intro used cells _ hc; simpa [styledCells] using hc
+    intro cells _ hc; simpa [styledCells] using hc
   | cons head rest ih =>
     obtain ⟨raw, pen⟩ := head
-    intro used cells hin hc
+    intro cells hin hc
     have hp : Plain pen := hin (raw, pen) List.mem_cons_self
     have hin' := fun x (hx : x ∈ rest) => hin x (List.mem_cons_of_mem _ hx)
+    have hd : Drawable (frameChar raw) := ⟨frameChar_printable raw, frameChar_bidi raw⟩
     unfold styledCells
     split
     · split
       · rename_i last before
-        split
-        · refine ih used _ hin' fun c hcm => ?_
-          simp only [List.mem_cons] at hcm
-          rcases hcm with rfl | hcm
-          · exact hc last List.mem_cons_self
-          · exact hc c (List.mem_cons_of_mem _ hcm)
-        · exact ih used _ hin' hc
-      · exact ih used _ hin' hc
+        refine ih _ hin' fun c hcm => ?_
+        simp only [List.mem_cons] at hcm
+        rcases hcm with rfl | hcm
+        · obtain ⟨hb, hm, hpen⟩ := hc last List.mem_cons_self
+          refine ⟨hb, fun m hm' => ?_, hpen⟩
+          simp only [List.mem_append, List.mem_singleton] at hm'
+          rcases hm' with hm' | rfl
+          · exact hm m hm'
+          · exact hd
+        · exact hc c (List.mem_cons_of_mem _ hcm)
+      · exact ih [] hin' fun _ h => absurd h List.not_mem_nil
+    · refine ih _ hin' fun c hcm => ?_
+      simp only [List.mem_cons] at hcm
+      rcases hcm with rfl | hcm
+      · exact ⟨hd, fun _ h => absurd h List.not_mem_nil, hp⟩
+      · exact hc c hcm
+
+private theorem mem_keptMarks {b m : Char} :
+    ∀ {ms : List Char}, m ∈ Terminal.Vt.Ref.keptMarks b ms → m ∈ ms
+  | [], h => absurd h List.not_mem_nil
+  | m0 :: rest, h => by
+    rw [Terminal.Vt.Ref.keptMarks] at h
+    split at h
+    · rcases List.mem_cons.1 (List.mem_of_mem_take h) with rfl | h
+      · exact List.mem_cons_self
+      · exact List.mem_cons_of_mem _ (List.mem_filter.1 h).1
+    · exact (List.mem_filter.1 (List.mem_of_mem_take h)).1
+
+private theorem made_glyphOf {c : Cell} (h : Made c) : Made (Terminal.Vt.Ref.glyphOf c) := by
+  obtain ⟨hb, hm, hp⟩ := h
+  unfold Terminal.Vt.Ref.glyphOf
+  split
+  · exact ⟨hb, fun m hm' => hm m (mem_keptMarks (b := c.base) hm'), hp⟩
+  · exact ⟨space_drawable, fun _ h => absurd h List.not_mem_nil, hp⟩
+
+private theorem made_paired :
+    ∀ l : List Cell, (∀ c ∈ l, Made c) → ∀ c ∈ Terminal.Vt.Ref.paired l, Made c
+  | [], _ => fun c hc => absurd hc List.not_mem_nil
+  | [_], h => fun c hc => h c hc
+  | a :: b :: rest, h => by
+    intro c hc
+    rw [Terminal.Vt.Ref.paired] at hc
+    split at hc
+    · rcases List.mem_cons.1 hc with rfl | hc
+      · obtain ⟨ha, -, hpa⟩ := h a List.mem_cons_self
+        obtain ⟨hb, hmb, -⟩ := h b (List.mem_cons_of_mem _ List.mem_cons_self)
+        refine ⟨ha, fun m hm => ?_, hpa⟩
+        rcases List.mem_cons.1 (mem_keptMarks (b := a.base) hm) with rfl | hm
+        · exact hb
+        · exact hmb m hm
+      · exact
+          made_paired rest (fun c hc => h c (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hc))) c
+            hc
+    · rcases List.mem_cons.1 hc with rfl | hc
+      · exact h _ List.mem_cons_self
+      · exact made_paired (b :: rest) (fun c hc => h c (List.mem_cons_of_mem _ hc)) c hc
+
+private theorem made_glyphsOf (cells : List Cell) (h : ∀ c ∈ cells, Made c) :
+    ∀ c ∈ Terminal.Vt.Ref.glyphsOf cells, Made c := by
+  unfold Terminal.Vt.Ref.glyphsOf
+  refine made_paired _ fun c hc => ?_
+  obtain ⟨d, hd, rfl⟩ := List.mem_map.1 hc
+  exact made_glyphOf (h d (List.mem_filter.1 hd).1)
+
+/-- What glyphs put from a column hold: the glyphs, their shadows, blanks in their pens'
+backgrounds and blanks. -/
+private theorem mem_placeFrom {n : Nat} {c : Cell} :
+    ∀ {gs : List Cell} {x : Nat},
+      c ∈ Terminal.Vt.Ref.placeFrom n x gs →
+        c = {} ∨ ∃ g ∈ gs, c = g ∨ c = Terminal.Vt.Ref.shadowOf g ∨ c = Terminal.Vt.Ref.blank g.pen
+  | [], _, h => by
+    unfold Terminal.Vt.Ref.placeFrom at h
+    exact .inl (List.eq_of_mem_replicate h)
+  | g :: rest, _, h => by
+    unfold Terminal.Vt.Ref.placeFrom at h
+    split at h
+    · rcases List.mem_append.1 h with h | h
+      · split at h
+        · rcases List.mem_cons.1 h with rfl | h
+          · exact .inr ⟨_, List.mem_cons_self, .inl rfl⟩
+          · obtain rfl := List.mem_singleton.1 h
+            exact .inr ⟨g, List.mem_cons_self, .inr (.inl rfl)⟩
+        · obtain rfl := List.mem_singleton.1 h
+          exact .inr ⟨_, List.mem_cons_self, .inl rfl⟩
+      · rcases mem_placeFrom h with h | ⟨g', hg', h⟩
+        · exact .inl h
+        · exact .inr ⟨g', List.mem_cons_of_mem _ hg', h⟩
+    · exact .inr ⟨g, List.mem_cons_self, .inr (.inr (List.eq_of_mem_replicate h))⟩
+
+private theorem made_input (line : List (String × List (List Nat))) :
+    ∀ x ∈ line.flatMap (fun run => run.1.toList.map fun char => (char, stylePen run.2)),
+      Plain x.2 := by
+  intro x hx
+  simp only [List.mem_flatMap, List.mem_map] at hx
+  obtain ⟨run, -, ch, -, rfl⟩ := hx
+  exact plain_penOf _
+
+/-- **Each cell of a frame line's row is made of the line's characters**: drawn as written, in a
+plain pen. -/
+private theorem styledRow_made (cols : Nat) (line : List (String × List (List Nat))) :
+    ∀ c ∈ (styledRow cols line).toList, Made c := by
+  intro c hc
+  simp only [styledRow, List.toList_toArray, List.mem_append, List.mem_replicate] at hc
+  rcases hc with hc | ⟨_, rfl⟩
+  · rcases mem_placeFrom hc with rfl | ⟨g, hg, h⟩
+    · exact made_empty
+    · have hmade :=
+        made_glyphsOf _
+          (fun d hd =>
+            made_styledCells _ [] (made_input line) (fun _ h => absurd h List.not_mem_nil) d
+              (List.mem_reverse.1 hd))
+          g hg
+      rcases h with rfl | rfl | rfl
+      · exact hmade
+      · exact made_shadowOf hmade
+      · exact made_blank hmade.2.2
+  · exact made_empty
+
+private theorem fit_of_cellOk {c : Cell} (h : Terminal.Vt.CellOk c) : Fit c := by
+  obtain ⟨hb, hw, hl, hm⟩ := h
+  refine ⟨hb, fun m hmem => ?_, hl, fun h0 hz => ?_⟩
+  · refine ⟨Terminal.Vt.MarksOk.emittable hm m hmem, ?_⟩
+    cases hms : c.marks with
+    | nil =>
+      rw [hms] at hmem
+      exact absurd hmem List.not_mem_nil
+    | cons m0 rest =>
+      rw [hms] at hm hmem
+      rcases List.mem_cons.1 hmem with rfl | hmem
+      · exact hm.2.1.imp_right fun h => h.2
+      · exact .inl (hm.2.2 m hmem).1
+  · have hz' : Terminal.Vt.Ref.width c.base = 0 := hz
+    have hg := hw h0
+    unfold Terminal.Vt.Ref.glyphWidth at hg
+    rw [ite_eq_right fun h => absurd (h.1.symm.trans hz') (by decide), hz'] at hg
+    exact h0 hg.symm
+
+private theorem fit_space {c : Cell} (hb : c.base = ' ') (hm : c.marks = []) : Fit c := by
+  refine ⟨?_, ?_, ?_, fun _ => ?_⟩
+  · rw [hb]; simp only [Printable]; decide
+  · rw [hm]; exact fun _ h => absurd h List.not_mem_nil
+  · rw [hm]; exact Nat.zero_le _
+  · rw [hb]; decide
+
+/-- Each cell of a frame line's row is `Fit`: a glyph, a glyph's shadow or a blank. -/
+private theorem styledRow_fit (cols : Nat) (line : List (String × List (List Nat))) :
+    ∀ c ∈ (styledRow cols line).toList, Fit c := by
+  intro c hc
+  simp only [styledRow, List.toList_toArray, List.mem_append, List.mem_replicate] at hc
+  rcases hc with hc | ⟨_, rfl⟩
+  · rcases mem_placeFrom hc with rfl | ⟨g, hg, h⟩
+    · exact fit_space rfl rfl
+    · have hgl := Terminal.Vt.glyphsOf_glyph _ g hg
+      rcases h with rfl | rfl | rfl
+      · have hok := Terminal.Vt.cellOk_glyphOf c
+        rw [hgl] at hok
+        exact fit_of_cellOk hok
+      · exact fit_space rfl rfl
+      · exact fit_space rfl rfl
+  · exact fit_space rfl rfl
+
+/-- Glyphs put from column `x` of a row `n` columns wide take its columns from `x` on. -/
+private theorem length_placeFrom (n : Nat) :
+    ∀ (gs : List Cell) (x : Nat),
+      (∀ g ∈ gs, g.width = 1 ∨ g.width = 2) → (Terminal.Vt.Ref.placeFrom n x gs).length = n - x
+  | [], x, _ => by
+    unfold Terminal.Vt.Ref.placeFrom
+    exact List.length_replicate
+  | g :: rest, x, h => by
+    unfold Terminal.Vt.Ref.placeFrom
+    split
+    · rename_i hfit
+      rw [List.length_append,
+        length_placeFrom n rest (x + g.width) fun g' hg' => h g' (List.mem_cons_of_mem _ hg')]
+      rcases h g List.mem_cons_self with h1 | h2
+      · rw [ite_eq_right (by omega), List.length_singleton]
+        omega
+      · rw [ite_eq_left h2]
+        simp only [List.length_cons, List.length_nil]
+        omega
+    · exact List.length_replicate
+
+private theorem length_placeGlyphs (n : Nat) (cells : List Cell) :
+    (Terminal.Vt.Ref.placeFrom n 0 (Terminal.Vt.Ref.glyphsOf cells)).length = n :=
+  length_placeFrom n _ 0 fun g hg => Terminal.Vt.glyph_width (Terminal.Vt.glyphsOf_glyph cells g hg)
+
+/-- A frame line's row is as wide as the terminal. -/
+private theorem styledRow_size (cols : Nat) (line : List (String × List (List Nat))) :
+    (styledRow cols line).size = cols := by
+  simp only [styledRow, List.size_toArray, List.length_append, List.length_replicate,
+    length_placeGlyphs]
+  omega
+
+/-- A frame line's row is laid out as the emulator's reference lays glyphs out. -/
+private theorem styledRow_laid (cols : Nat) (line : List (String × List (List Nat))) :
+    Terminal.Vt.Ref.laid (styledRow cols line) = true := by
+  simp only [styledRow]
+  exact Terminal.Vt.laid_blanks (Terminal.Vt.placeFrom_laid _ _ (Terminal.Vt.glyphsOf_glyph _) 0) _
+
+/-- **A frame line's row is one a repaint reproduces**: as wide as the terminal and laid out. -/
+private theorem styledRow_rowOk (cols : Nat) (line : List (String × List (List Nat))) :
+    Terminal.Vt.RowOk cols (styledRow cols line) :=
+  Terminal.Vt.rowOk_of_laid (styledRow_laid cols line) (styledRow_size cols line)
+
+/-- Glyphs of which none is a regional indicator with no marks before a regional indicator. -/
+private def flagsJoined : List Cell → Bool
+  | a :: b :: rest =>
+    !(Terminal.Vt.Ref.regional a.base && a.marks.isEmpty && Terminal.Vt.Ref.regional b.base) &&
+      flagsJoined (b :: rest)
+  | _ => true
+
+private theorem flagsJoined_cons (a : Cell) (l : List Cell) :
+    flagsJoined (a :: l) =
+      ((l.head?.all fun b =>
+          !(Terminal.Vt.Ref.regional a.base && a.marks.isEmpty &&
+              Terminal.Vt.Ref.regional b.base)) &&
+        flagsJoined l) := by
+  cases l <;> rfl
+
+/-- **Pairing joins each flag**: no regional indicator with no marks is left before a regional
+indicator. -/
+private theorem flagsJoined_paired : ∀ l : List Cell, flagsJoined (Terminal.Vt.Ref.paired l) = true
+  | [] => rfl
+  | [_] => rfl
+  | a :: b :: rest => by
+    rw [Terminal.Vt.Ref.paired.eq_1]
+    split
+    · rename_i hab
+      simp only [Bool.and_eq_true] at hab
+      rw [flagsJoined_cons, flagsJoined_paired rest, Bool.and_true]
+      cases (Terminal.Vt.Ref.paired rest).head? with
+      | none => rfl
+      | some d => simp [Terminal.Vt.keptMarks_flag hab.1.1 hab.2]
+    · rename_i hab
+      obtain ⟨h, t, e, hbase, -⟩ := Terminal.Vt.paired_head b rest
+      have ih := flagsJoined_paired (b :: rest)
+      rw [flagsJoined_cons, ih, Bool.and_true, e, List.head?_cons, Option.all_some, hbase]
+      cases hx :
+        (Terminal.Vt.Ref.regional a.base && a.marks.isEmpty && Terminal.Vt.Ref.regional b.base)
+      · rfl
+      · exact absurd hx hab
+
+/-- Whether a repaint holds a cell back for the cell two columns after it
+(`Terminal.Render.heldBack`). -/
+private def joinsAt (c e : Cell) : Bool :=
+  c.width == 2 && Terminal.Vt.Ref.regional c.base && c.marks.isEmpty && e.width != 0 &&
+    Terminal.Vt.Ref.regional e.base
+
+private theorem heldBack_eq (row : Terminal.Vt.Row) (x : Nat) :
+    Terminal.Render.heldBack row x = joinsAt (row.at x) (row.at (x + 2)) := rfl
+
+private theorem joinsAt_default (c : Cell) : joinsAt c default = false := by
+  unfold joinsAt
+  rw [show Terminal.Vt.Ref.regional (default : Cell).base = false by decide, Bool.and_false]
+
+private theorem any_false {p : Cell → Bool} (hp : ∀ e, p e = false) (o : Option Cell) :
+    o.any p = false := by
+  cases o with
+  | none => rfl
+  | some e => exact hp e
+
+private theorem any_joinsAt (g : Cell) (o : Option Cell)
+    (h :
+      (Terminal.Vt.Ref.regional g.base && g.marks.isEmpty) = true →
+        ∀ e, o = some e → Terminal.Vt.Ref.regional e.base = false) :
+    o.any (joinsAt g) = false := by
+  cases o with
+  | none => rfl
+  | some e =>
+    show joinsAt g e = false
+    unfold joinsAt
+    cases hr : Terminal.Vt.Ref.regional g.base <;> cases hm : g.marks.isEmpty
+    · simp
+    · simp
+    · simp
+    · rw [h
+          (by
+            rw [hr, hm]; rfl)
+          e rfl]
+      simp
+
+/-- Cells of which none is held back: none of two columns, a regional indicator with no marks, two
+cells before a cell of columns whose base is a regional indicator. -/
+private def holdsNone : List Cell → Bool
+  | [] => true
+  | c :: rest => !((rest.drop 1).head?.any (joinsAt c)) && holdsNone rest
+
+private theorem holdsNone_narrow_append :
+    ∀ (a b : List Cell), (∀ c ∈ a, c.width ≠ 2) → holdsNone (a ++ b) = holdsNone b
+  | [], _, _ => rfl
+  | c :: a, b, h => by
+    have hc : (c.width == 2) = false := by simpa using h c List.mem_cons_self
+    have hj : ∀ e, joinsAt c e = false := fun e => by
+      unfold joinsAt
+      rw [hc]
+      rfl
+    rw [List.cons_append, holdsNone.eq_2, any_false hj,
+      holdsNone_narrow_append a b fun d hd => h d (List.mem_cons_of_mem _ hd)]
+    rfl
+
+private theorem holdsNone_replicate (k : Nat) (c : Cell) (hc : c.width ≠ 2) (b : List Cell) :
+    holdsNone (List.replicate k c ++ b) = holdsNone b :=
+  holdsNone_narrow_append _ b fun d hd => by
+    rw [List.eq_of_mem_replicate hd]; exact hc
+
+private theorem holdsNone_blanks (k : Nat) : holdsNone (List.replicate k ({} : Cell)) = true := by
+  have h := holdsNone_replicate k ({} : Cell) (by decide) []
+  rw [List.append_nil] at h
+  rw [h]
+  rfl
+
+private theorem head_blanks (b : List Cell)
+    (hb : ∀ e, b.head? = some e → Terminal.Vt.Ref.regional e.base = false) (k : Nat) (c : Cell)
+    (hc : Terminal.Vt.Ref.regional c.base = false) :
+    ∀ e, (List.replicate k c ++ b).head? = some e → Terminal.Vt.Ref.regional e.base = false := by
+  intro e he
+  cases k with
+  | zero => exact hb e he
+  | succ
+    k =>
+    rw [List.replicate_succ, List.cons_append, List.head?_cons, Option.some.injEq] at he
+    rw [← he]
+    exact hc
+
+/-- What comes first of glyphs put from a column, then cells, is no regional indicator when
+neither the first glyph nor the first of the cells is one. -/
+private theorem head_placeFrom (n x : Nat) (gs b : List Cell)
+    (hg : ∀ g, gs.head? = some g → Terminal.Vt.Ref.regional g.base = false)
+    (hb : ∀ e, b.head? = some e → Terminal.Vt.Ref.regional e.base = false) :
+    ∀ e,
+      (Terminal.Vt.Ref.placeFrom n x gs ++ b).head? = some e →
+        Terminal.Vt.Ref.regional e.base = false := by
+  cases gs with
+  | nil =>
+    unfold Terminal.Vt.Ref.placeFrom
+    exact head_blanks b hb _ _ (by decide)
+  | cons g rest =>
+    unfold Terminal.Vt.Ref.placeFrom
+    split
+    · intro e he
+      rw [List.append_assoc] at he
+      split at he <;>
+        · simp only [List.cons_append, List.head?_cons, Option.some.injEq] at he
+          rw [← he]
+          exact hg g rfl
+    · exact head_blanks b hb _ _ (show Terminal.Vt.Ref.regional ' ' = false by decide)
+
+/-- Glyphs put from a column, none of them a regional indicator with no marks before a regional
+indicator, then cells none of which is held back and the first no regional indicator, hold none
+back. -/
+private theorem holdsNone_placeFrom (n : Nat) (b : List Cell) (hb : holdsNone b = true)
+    (hfirst : ∀ e, b.head? = some e → Terminal.Vt.Ref.regional e.base = false) :
+    ∀ (gs : List Cell) (x : Nat),
+      flagsJoined gs = true → holdsNone (Terminal.Vt.Ref.placeFrom n x gs ++ b) = true
+  | [], x, _ => by
+    unfold Terminal.Vt.Ref.placeFrom
+    rw [holdsNone_replicate (n - x) ({} : Cell) (by decide) b]
+    exact hb
+  | g :: rest, x, hu => by
+    rw [flagsJoined_cons, Bool.and_eq_true] at hu
+    obtain ⟨hnext, hrest⟩ := hu
+    have ih := holdsNone_placeFrom n b hb hfirst rest (x + g.width) hrest
+    unfold Terminal.Vt.Ref.placeFrom
+    split
     · split
-      · exact hc
-      · split
-        · refine ih (used + 2) _ hin' fun c hcm => ?_
-          simp only [List.mem_cons] at hcm
-          rcases hcm with rfl | rfl | hcm
-          · exact hp
-          · exact hp
-          · exact hc c hcm
-        · refine ih (used + 1) _ hin' fun c hcm => ?_
-          simp only [List.mem_cons] at hcm
-          rcases hcm with rfl | hcm
-          · exact hp
-          · exact hc c hcm
+      · have hs : ∀ e, joinsAt (Terminal.Vt.Ref.shadowOf g) e = false := fun _ => rfl
+        rw [List.append_assoc, List.cons_append, List.cons_append, List.nil_append, holdsNone.eq_2,
+          holdsNone.eq_2, ih, any_false hs, any_joinsAt g _ ?_]
+        · rfl
+        · intro hgm e he
+          refine head_placeFrom n (x + g.width) rest b (fun r hr => ?_) hfirst e he
+          rw [hr, Option.all_some, hgm] at hnext
+          simpa using hnext
+      · rename_i h2
+        have hj : ∀ e, joinsAt g e = false := fun e => by
+          unfold joinsAt
+          rw [show (g.width == 2) = false by simpa using h2]
+          rfl
+        rw [List.append_assoc, List.singleton_append, holdsNone.eq_2, ih, any_false hj]
+        rfl
+    · rw [holdsNone_replicate (n - x) (Terminal.Vt.Ref.blank g.pen)
+          (by
+            rw [Terminal.Vt.blank_width]; decide)
+          b]
+      exact hb
+
+private theorem at_list (l : List Cell) (x : Nat) :
+    Terminal.Vt.Row.at l.toArray x = l.getD x default := by
+  unfold Terminal.Vt.Row.at
+  rw [List.getD_eq_getElem?_getD]
+  by_cases h : x < l.length <;> simp [Array.getD, h]
+
+/-- Cells none of which is held back make a row that holds none back. -/
+private theorem joinless_of_holdsNone :
+    ∀ l : List Cell, holdsNone l = true → Terminal.Render.Joinless l.toArray
+  | [], _ => by
+    intro x
+    rw [heldBack_eq, at_list, at_list, List.getD_nil, List.getD_nil]
+    exact joinsAt_default _
+  | c :: rest, h => by
+    intro x
+    rw [holdsNone.eq_2, Bool.and_eq_true] at h
+    obtain ⟨hc, hrest⟩ := h
+    cases x with
+    | zero =>
+      rw [heldBack_eq, at_list, at_list, List.getD_cons_zero, List.getD_cons_succ]
+      match rest, hc with
+      | [], _ => exact joinsAt_default c
+      | [_], _ => exact joinsAt_default c
+      | _ :: e :: _, hc =>
+        rw [List.getD_cons_succ, List.getD_cons_zero]
+        simpa using hc
+    | succ
+      k =>
+      rw [heldBack_eq, at_list, at_list, List.getD_cons_succ, show k + 1 + 2 = k + 2 + 1 from rfl,
+        List.getD_cons_succ, ← at_list, ← at_list, ← heldBack_eq]
+      exact joinless_of_holdsNone rest hrest k
+
+/-- **A frame line's row holds no cell back**: pairing joins each flag, so no regional indicator of
+two columns with no marks stands two columns before a regional indicator. -/
+private theorem styledRow_joinless (cols : Nat) (line : List (String × List (List Nat))) :
+    Terminal.Render.Joinless (styledRow cols line) := by
+  simp only [styledRow]
+  refine joinless_of_holdsNone _ (holdsNone_placeFrom _ _ ?_ ?_ _ 0 ?_)
+  · exact holdsNone_blanks _
+  · intro e he
+    exact head_blanks [] (fun _ h => by simp at h) _ ({} : Cell) (by decide) e (by simpa using he)
+  · exact flagsJoined_paired _
 
 /-- A frame shows one row for each of the terminal's, at least one. -/
 private theorem picture_length (state : State) (snapshot : Snapshot)
@@ -398,8 +620,6 @@ private theorem picture_length (state : State) (snapshot : Snapshot)
   have := frameLines_length state snapshot statusOf loaded paint savedTmux remoteAge rows
   simp only [picture, List.length_map, List.length_append, List.length_replicate]
   omega
-
-private theorem fit_printable {c : Cell} (h : Fit c) : Printable c.base := h.1
 
 private theorem safe_printable {c : Char} (h : Printable c) : Terminal.Render.safeChar c = c := by
   simp only [Printable] at h
@@ -438,7 +658,7 @@ private theorem drawn_penSgr (p : Pen) : Drawn (Terminal.Render.penSgr p) :=
 private theorem drawn_rowSlot (acc : List UInt8 × Pen) (c : Cell) (hacc : Drawn acc.1) (hc : Fit c)
     (hd : Bidiless c) : Drawn (Terminal.Render.rowSlot acc c).1 := by
   obtain ⟨s, pen⟩ := acc
-  obtain ⟨hb, hm, -, hwid, -⟩ := hc
+  obtain ⟨hb, hm, -, hwid⟩ := hc
   obtain ⟨db, dm⟩ := hd
   have marks : Drawn (Terminal.Render.utf8s c.marks) := drawn_utf8s fun m h => ⟨(hm m h).1, dm m h⟩
   unfold Terminal.Render.rowSlot
@@ -452,9 +672,7 @@ private theorem drawn_rowSlot (acc : List UInt8 × Pen) (c : Cell) (hacc : Drawn
         Drawn
           (Terminal.Render.utf8 (Terminal.Render.safeChar (Terminal.Render.baseGlyph c.base)) ++
             Terminal.Render.utf8s c.marks)
-      rw [Terminal.Render.baseGlyph_of_width
-          (by
-            rw [hwid h0']; exact h0')]
+      rw [Terminal.Render.baseGlyph_of_width (hwid h0')]
       exact drawn_append (drawn_utf8 ⟨hb, db⟩) marks
     refine drawn_append ?_ body
     split
@@ -500,7 +718,7 @@ private theorem picture_fit (state : State) (snapshot : Snapshot)
   intro row hrow
   simp only [picture, List.mem_map] at hrow
   obtain ⟨line, -, rfl⟩ := hrow
-  exact (styledRow_ok cols line).2.2
+  exact styledRow_fit cols line
 
 /-- Each cell of a frame is `Fit` and holds no bidirectional control. -/
 private theorem picture_drawn (state : State) (snapshot : Snapshot)
@@ -515,7 +733,8 @@ private theorem picture_drawn (state : State) (snapshot : Snapshot)
       ?_⟩
   simp only [picture, List.mem_map] at hrow
   obtain ⟨line, -, rfl⟩ := hrow
-  exact styledRow_bidiless cols line c hc
+  obtain ⟨hb, hm, -⟩ := styledRow_made cols line c hc
+  exact ⟨hb.2, fun m h => (hm m h).2⟩
 
 /-- **Each cell of a frame is in a plain pen**: a style's, or a blank's. -/
 private theorem picture_plain (state : State) (snapshot : Snapshot)
@@ -527,15 +746,7 @@ private theorem picture_plain (state : State) (snapshot : Snapshot)
   intro row hrow
   simp only [picture, List.mem_map] at hrow
   obtain ⟨line, -, rfl⟩ := hrow
-  intro c hc
-  simp only [styledRow, List.toList_toArray, List.mem_append, List.mem_reverse,
-    List.mem_replicate] at hc
-  rcases hc with hc | ⟨_, rfl⟩
-  · refine styledCells_plain (cols - 1) _ 0 [] (fun x hx => ?_) (by simp) c hc
-    simp only [List.mem_flatMap, List.mem_map] at hx
-    obtain ⟨run, -, ch, -, rfl⟩ := hx
-    exact plain_penOf _
-  · exact plain_empty
+  exact fun c hc => (styledRow_made cols line c hc).2.2
 
 /-- The selector's frame is drawn as written, whatever it shows. -/
 theorem frame_drawn (state : State) (snapshot : Snapshot)

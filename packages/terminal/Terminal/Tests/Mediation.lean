@@ -3,7 +3,9 @@ module
 -- The mediator fixtures read cursor and mode state and run compiled under `native_decide`.
 import all Terminal.CoreCode.Vt
 import all Terminal.CoreCode.Mediation
+import Terminal.CoreCode.Render
 meta import Terminal.CoreCode.Mediation
+meta import Terminal.CoreCode.Render
 
 /-! # Terminal mediator behavior tests
 
@@ -435,9 +437,9 @@ keeps the attributes the model reads or a departure lists and drops the rest, a 
 modes that pass, in order, and either writes nothing when none remain; a designation of a set the
 terminal reads as ASCII designates ASCII; a token written with a raised byte is lowered; a byte
 that begins no character is the U+FFFD the terminal draws for it; REP is, for each row it takes,
-the character it repeats and a REP of one fewer than its prints there; SUB is CAN and `␦`; DECSTBM
-with an explicit bottom of 0 is written with the bottom omitted; and DECSCUSR 7 is the terminal's
-own shape, then steady. -/
+the character it repeats and a REP of one fewer than its prints there, or a regional indicator
+twice and a REP of two fewer; SUB is CAN and `␦`; DECSTBM with an explicit bottom of 0 is written
+with the bottom omitted; and DECSCUSR 7 is the terminal's own shape, then steady. -/
 
 example :
     seenAllSplits profileVt (csiOf "1;10m") (csiOf "1m", [], .ground) = true ∧
@@ -473,6 +475,54 @@ example :
         ([0x65, 0xCC, 0x81, 0x65] ++ csiOf "2b", [], .ground) =
       true := by
   native_decide
+
+/-- A REP after a flag, U+1F1EB then U+1F1F7: the flag, then U+1F1EB, the character the terminal
+holds for REP once the second joins the first, as the mediator shows it at every split and as
+`Stream.visible` states it. -/
+example :
+    seenAllSplits (Vt.init 4 1) ([0xF0, 0x9F, 0x87, 0xAB, 0xF0, 0x9F, 0x87, 0xB7] ++ csiOf "1b")
+          ([0xF0, 0x9F, 0x87, 0xAB, 0xF0, 0x9F, 0x87, 0xB7, 0xF0, 0x9F, 0x87, 0xAB], [], .ground) =
+        true ∧
+      Stream.visible Vt.feed Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos Vt.getModes Vt.getSlots
+          Vt.repeats (Vt.init 4 1)
+          [.char (Char.ofNat 0x1F1EB), .char (Char.ofNat 0x1F1F7), .csi none [1] 0x62] =
+        [0xF0, 0x9F, 0x87, 0xAB, 0xF0, 0x9F, 0x87, 0xB7, 0xF0, 0x9F, 0x87, 0xAB] :=
+  ⟨by native_decide, by decide +kernel⟩
+
+/-- A REP of three after a regional indicator alone, U+1F1E6, whose first print joins it as a flag
+and whose other two make a second: U+1F1E6 twice, then a REP of one, as the mediator shows it at
+every split, from which a client a repaint restored, which holds the terminal's cells and cursor
+and no character for REP, draws the two flags the terminal draws, pens and all. -/
+example :
+    seenAllSplits (Vt.init 4 1) ([0xF0, 0x9F, 0x87, 0xA6] ++ csiOf "3b")
+          ([0xF0, 0x9F, 0x87, 0xA6, 0xF0, 0x9F, 0x87, 0xA6, 0xF0, 0x9F, 0x87, 0xA6] ++ csiOf "1b",
+            [], .ground) =
+        true ∧
+      (((Vt.init 4 1).feed [0xF0, 0x9F, 0x87, 0xA6, 0x1B, 0x5B, 0x33, 0x62]).getRow 0).toList.map
+          (fun c => (c.base, c.marks, c.width)) =
+        [(Char.ofNat 0x1F1E6, [Char.ofNat 0x1F1E6], 2), (' ', [], 0),
+          (Char.ofNat 0x1F1E6, [Char.ofNat 0x1F1E6], 2), (' ', [], 0)] ∧
+      ((Vt.feed { (Vt.init 4 1).feed [0xF0, 0x9F, 0x87, 0xA6] with last := none }
+                  (Stream.visible Vt.feed Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos Vt.getModes
+                    Vt.getSlots Vt.repeats ((Vt.init 4 1).feed [0xF0, 0x9F, 0x87, 0xA6])
+                    [.csi none [3] 0x62])).getRow
+              0).toList.map
+          (fun c => (c.base, c.marks, c.width)) =
+        [(Char.ofNat 0x1F1E6, [Char.ofNat 0x1F1E6], 2), (' ', [], 0),
+          (Char.ofNat 0x1F1E6, [Char.ofNat 0x1F1E6], 2), (' ', [], 0)] ∧
+      (Vt.feed { (Vt.init 4 1).feed [0xF0, 0x9F, 0x87, 0xA6] with last := none }
+              (Stream.visible Vt.feed Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos Vt.getModes
+                Vt.getSlots Vt.repeats ((Vt.init 4 1).feed [0xF0, 0x9F, 0x87, 0xA6])
+                [.csi none [3] 0x62])).getRow
+          0 =
+        ((Vt.init 4 1).feed [0xF0, 0x9F, 0x87, 0xA6, 0x1B, 0x5B, 0x33, 0x62]).getRow 0 ∧
+      ({ (Vt.init 4 1).feed [0xF0, 0x9F, 0x87, 0xA6] with last := none } : Vt).grid =
+        ((Vt.init 4 1).feed (synced ((Vt.init 4 1).feed [0xF0, 0x9F, 0x87, 0xA6]))).grid ∧
+      ({ (Vt.init 4 1).feed [0xF0, 0x9F, 0x87, 0xA6] with last := none } : Vt).cursor =
+        ((Vt.init 4 1).feed (synced ((Vt.init 4 1).feed [0xF0, 0x9F, 0x87, 0xA6]))).cursor ∧
+      ({ (Vt.init 4 1).feed [0xF0, 0x9F, 0x87, 0xA6] with last := none } : Vt).last =
+        ((Vt.init 4 1).feed (synced ((Vt.init 4 1).feed [0xF0, 0x9F, 0x87, 0xA6]))).last :=
+  ⟨by native_decide, by decide +kernel, by decide +kernel, by native_decide, by native_decide⟩
 
 /-- A REP that crosses the line's end, after `12345678x` on a row of ten: `x` alone for the one
 print left in the row, then `x` and a REP of three on the next, so that a client whose REP stops

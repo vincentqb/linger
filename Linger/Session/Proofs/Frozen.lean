@@ -168,11 +168,20 @@ theorem handoff_eleven :
   rw [rTerminal_eq]
   decide +kernel
 
+/-- The handoff of format 12, as the daemon of this version wrote it, loads as its reference
+says. -/
+theorem handoff_twelve :
+    impl.loaded store (Handoff.references[11]).bytes = some (Handoff.references[11]).loaded := by
+  simp only [Machine.loaded, impl, store, Checkpoint.saveBytes_eq]
+  unfold Handoff.load Handoff.decode Handoff.rState
+  rw [rTerminal_eq]
+  decide +kernel
+
 /-- **Every handoff reference loads as it says.** -/
 theorem handoffs_load : ∀ r ∈ Handoff.references, impl.loaded store r.bytes = some r.loaded := by
   intro r mem
   obtain ⟨i, h, rfl⟩ := List.getElem_of_mem mem
-  have length : Handoff.references.length = 11 := rfl
+  have length : Handoff.references.length = 12 := rfl
   match i, h with
   | 0, _ => exact handoff_one
   | 1, _ => exact handoff_two
@@ -185,7 +194,8 @@ theorem handoffs_load : ∀ r ∈ Handoff.references, impl.loaded store r.bytes 
   | 8, _ => exact handoff_nine
   | 9, _ => exact handoff_ten
   | 10, _ => exact handoff_eleven
-  | _ + 11, h => omega
+  | 11, _ => exact handoff_twelve
+  | _ + 12, h => omega
 
 /-- Every format of a checkpoint this version reads has a reference, headed as that format. -/
 theorem checkpoints_covered :
@@ -242,9 +252,26 @@ theorem checkpoint_nine : Resaves Checkpoint.references[8] := by
   simp only [Resaves, store_load, store_save, Checkpoint.loadBytes_eq, Checkpoint.saveBytes_eq]
   decide +kernel
 
+/-- The checkpoint of format 10 loads as its reference says. -/
+theorem checkpoint_ten : Resaves Checkpoint.references[9] := by
+  simp only [Resaves, store_load, store_save, Checkpoint.loadBytes_eq, Checkpoint.saveBytes_eq]
+  decide +kernel
+
 /-- The checkpoint build 535 wrote of characters build 537 widened loads laid out at these widths,
 as its reference says. -/
-theorem checkpoint_ten : Resaves Checkpoint.references[9] := by
+theorem checkpoint_eleven : Resaves Checkpoint.references[10] := by
+  simp only [Resaves, store_load, store_save, Checkpoint.loadBytes_eq, Checkpoint.saveBytes_eq]
+  decide +kernel
+
+/-- The checkpoint build 537 wrote of characters this version widens loads laid out at these
+widths, as its reference says. -/
+theorem checkpoint_twelve : Resaves Checkpoint.references[11] := by
+  simp only [Resaves, store_load, store_save, Checkpoint.loadBytes_eq, Checkpoint.saveBytes_eq]
+  decide +kernel
+
+/-- The checkpoint build 541 wrote of characters this version widens loads laid out at these
+widths, as its reference says. -/
+theorem checkpoint_thirteen : Resaves Checkpoint.references[12] := by
   simp only [Resaves, store_load, store_save, Checkpoint.loadBytes_eq, Checkpoint.saveBytes_eq]
   decide +kernel
 
@@ -252,7 +279,7 @@ theorem checkpoint_ten : Resaves Checkpoint.references[9] := by
 theorem checkpoints_load : ∀ r ∈ Checkpoint.references, Resaves r := by
   intro r mem
   obtain ⟨i, h, rfl⟩ := List.getElem_of_mem mem
-  have length : Checkpoint.references.length = 10 := rfl
+  have length : Checkpoint.references.length = 13 := rfl
   match i, h with
   | 0, _ => exact checkpoint_one
   | 1, _ => exact checkpoint_two
@@ -264,7 +291,163 @@ theorem checkpoints_load : ∀ r ∈ Checkpoint.references, Resaves r := by
   | 7, _ => exact checkpoint_eight
   | 8, _ => exact checkpoint_nine
   | 9, _ => exact checkpoint_ten
-  | _ + 10, h => omega
+  | 10, _ => exact checkpoint_eleven
+  | 11, _ => exact checkpoint_twelve
+  | 12, _ => exact checkpoint_thirteen
+  | _ + 13, h => omega
+
+/-- The checkpoint of format 2 is the record of format 2 of the checkpoint it loads as: its
+records of format 10 with its cursor's shape 0 and 1, less the byte where they differ. -/
+theorem checkpoint_two_common :
+    ∃ c : Checkpoint.Ckpt Vt.Vt,
+      store.load ⟨(Checkpoint.references[1]).bytes.toArray⟩ =
+          some { c with fields := Checkpoint.labelsOf 2 c.fields } ∧
+        (Checkpoint.references[1]).bytes =
+          Checkpoint.header 2 ++
+            Checkpoint.common
+              ((store.save { c with vt := Vt.Vt.withShape c.vt 0 }).data.toList.drop 5)
+              ((store.save { c with vt := Vt.Vt.withShape c.vt 1 }).data.toList.drop 5) := by
+  have h :
+    (Checkpoint.load (Checkpoint.references[1]).bytes).any
+        (fun c =>
+          decide (Checkpoint.labelsOf 2 c.fields = c.fields) &&
+            decide
+              ((Checkpoint.references[1]).bytes =
+                Checkpoint.header 2 ++
+                  Checkpoint.common
+                    ((Checkpoint.save { c with vt := Vt.Vt.withShape c.vt 0 }).drop 5)
+                    ((Checkpoint.save { c with vt := Vt.Vt.withShape c.vt 1 }).drop 5))) =
+      true := by
+    decide +kernel
+  obtain ⟨c, hc, hp⟩ := (Option.any_eq_true _ _).1 h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at hp
+  refine ⟨c, ?_, ?_⟩
+  · rw [store_load, Checkpoint.loadBytes_eq]
+    dsimp only
+    rw [hp.1]
+    exact hc
+  · rw [store_save, Checkpoint.saveBytes_eq, Checkpoint.saveBytes_eq]
+    dsimp only
+    exact hp.2
+
+/-- The checkpoint of format 1 is the record of format 1 of the checkpoint it loads as with the
+starter it holds, whose label format 1 reads without (`Checkpoint.labelsOf`): its records of format
+10 with its cursor's shape 0 and its saved cursors plain with origin mode off, and with its
+cursor's shape 1 and its saved cursors plain with origin mode on, less each byte where they
+differ. -/
+theorem checkpoint_one_common :
+    ∃ c : Checkpoint.Ckpt Vt.Vt,
+      store.load ⟨(Checkpoint.references[0]).bytes.toArray⟩ =
+          some { c with fields := Checkpoint.labelsOf 1 c.fields } ∧
+        (Checkpoint.references[0]).bytes =
+          Checkpoint.header 1 ++
+            Checkpoint.common
+              ((store.save
+                    { c with
+                      vt := Vt.Vt.withSavedOrigin (Vt.Vt.withShape c.vt 0) false }).data.toList.drop
+                5)
+              ((store.save
+                    { c with
+                      vt := Vt.Vt.withSavedOrigin (Vt.Vt.withShape c.vt 1) true }).data.toList.drop
+                5) := by
+  have h :
+    (Checkpoint.load (Checkpoint.references[0]).bytes).any
+        (fun d =>
+          decide (Checkpoint.labelsOf 1 [("started_by", "p147")] = d.fields) &&
+            decide
+              ((Checkpoint.references[0]).bytes =
+                Checkpoint.header 1 ++
+                  Checkpoint.common
+                    ((Checkpoint.save
+                          { d with
+                            vt := Vt.Vt.withSavedOrigin (Vt.Vt.withShape d.vt 0) false,
+                            fields := [("started_by", "p147")] }).drop
+                      5)
+                    ((Checkpoint.save
+                          { d with
+                            vt := Vt.Vt.withSavedOrigin (Vt.Vt.withShape d.vt 1) true,
+                            fields := [("started_by", "p147")] }).drop
+                      5))) =
+      true := by
+    decide +kernel
+  obtain ⟨d, hd, hp⟩ := (Option.any_eq_true _ _).1 h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at hp
+  refine ⟨{ d with fields := [("started_by", "p147")] }, ?_, ?_⟩
+  · rw [store_load, Checkpoint.loadBytes_eq]
+    dsimp only
+    rw [hp.1]
+    exact hd
+  · rw [store_save, Checkpoint.saveBytes_eq, Checkpoint.saveBytes_eq]
+    dsimp only
+    exact hp.2
+
+/-- **Every checkpoint of format 2 is the record of format 2 of the checkpoint it loads as.** -/
+theorem checkpoints_two :
+    ∀ r ∈ Checkpoint.references,
+      r.format = 2 →
+        ∃ c : Checkpoint.Ckpt Vt.Vt,
+          store.load ⟨r.bytes.toArray⟩ = some { c with fields := Checkpoint.labelsOf 2 c.fields } ∧
+            r.bytes =
+              Checkpoint.header 2 ++
+                Checkpoint.common
+                  ((store.save { c with vt := Vt.Vt.withShape c.vt 0 }).data.toList.drop 5)
+                  ((store.save { c with vt := Vt.Vt.withShape c.vt 1 }).data.toList.drop 5) := by
+  intro r mem
+  obtain ⟨i, h, rfl⟩ := List.getElem_of_mem mem
+  have length : Checkpoint.references.length = 13 := rfl
+  match i, h with
+  | 1, _ => exact fun _ => checkpoint_two_common
+  | 0, _ => exact fun two => absurd two (by decide : ¬(1 : Nat) = 2)
+  | 2, _ => exact fun two => absurd two (by decide : ¬(3 : Nat) = 2)
+  | 3, _ => exact fun two => absurd two (by decide : ¬(4 : Nat) = 2)
+  | 4, _ => exact fun two => absurd two (by decide : ¬(5 : Nat) = 2)
+  | 5, _ => exact fun two => absurd two (by decide : ¬(6 : Nat) = 2)
+  | 6, _ => exact fun two => absurd two (by decide : ¬(7 : Nat) = 2)
+  | 7, _ => exact fun two => absurd two (by decide : ¬(8 : Nat) = 2)
+  | 8, _ => exact fun two => absurd two (by decide : ¬(9 : Nat) = 2)
+  | 9, _ => exact fun two => absurd two (by decide : ¬(10 : Nat) = 2)
+  | 10, _ => exact fun two => absurd two (by decide : ¬(8 : Nat) = 2)
+  | 11, _ => exact fun two => absurd two (by decide : ¬(8 : Nat) = 2)
+  | 12, _ => exact fun two => absurd two (by decide : ¬(9 : Nat) = 2)
+  | _ + 13, h => omega
+
+/-- **Every checkpoint of format 1 is the record of format 1 of the checkpoint it loads as.** -/
+theorem checkpoints_one :
+    ∀ r ∈ Checkpoint.references,
+      r.format = 1 →
+        ∃ c : Checkpoint.Ckpt Vt.Vt,
+          store.load ⟨r.bytes.toArray⟩ = some { c with fields := Checkpoint.labelsOf 1 c.fields } ∧
+            r.bytes =
+              Checkpoint.header 1 ++
+                Checkpoint.common
+                  ((store.save
+                        { c with
+                          vt :=
+                            Vt.Vt.withSavedOrigin (Vt.Vt.withShape c.vt 0) false }).data.toList.drop
+                    5)
+                  ((store.save
+                        { c with
+                          vt :=
+                            Vt.Vt.withSavedOrigin (Vt.Vt.withShape c.vt 1) true }).data.toList.drop
+                    5) := by
+  intro r mem
+  obtain ⟨i, h, rfl⟩ := List.getElem_of_mem mem
+  have length : Checkpoint.references.length = 13 := rfl
+  match i, h with
+  | 0, _ => exact fun _ => checkpoint_one_common
+  | 1, _ => exact fun one => absurd one (by decide : ¬(2 : Nat) = 1)
+  | 2, _ => exact fun one => absurd one (by decide : ¬(3 : Nat) = 1)
+  | 3, _ => exact fun one => absurd one (by decide : ¬(4 : Nat) = 1)
+  | 4, _ => exact fun one => absurd one (by decide : ¬(5 : Nat) = 1)
+  | 5, _ => exact fun one => absurd one (by decide : ¬(6 : Nat) = 1)
+  | 6, _ => exact fun one => absurd one (by decide : ¬(7 : Nat) = 1)
+  | 7, _ => exact fun one => absurd one (by decide : ¬(8 : Nat) = 1)
+  | 8, _ => exact fun one => absurd one (by decide : ¬(9 : Nat) = 1)
+  | 9, _ => exact fun one => absurd one (by decide : ¬(10 : Nat) = 1)
+  | 10, _ => exact fun one => absurd one (by decide : ¬(8 : Nat) = 1)
+  | 11, _ => exact fun one => absurd one (by decide : ¬(8 : Nat) = 1)
+  | 12, _ => exact fun one => absurd one (by decide : ¬(9 : Nat) = 1)
+  | _ + 13, h => omega
 
 /-- **Every checkpoint this version saves is headed as the format it writes.** -/
 theorem saves_headed (c : Checkpoint.Ckpt Vt.Vt) :
@@ -342,17 +525,22 @@ theorem record_mem (i : Nat) (h : i < Record.references.length) :
     Record.references[i] ∈ Record.references := List.getElem_mem h
 
 /-- **A reader of the newest handoff format alone** refuses the handoff of format 1. -/
-theorem rejects_newestOnly : ¬FormatsFrozen wire ((Machine.newestOnly impl).loaded store) store :=
+theorem rejects_newestOnly :
+    ¬FormatsFrozen wire ((Machine.newestOnly impl).loaded store) store Vt.Vt.withShape
+        Vt.Vt.withSavedOrigin :=
   fun h => absurd (h.2.2.1 _ (handoff_mem 0 (by decide))) (by decide +kernel)
 
 /-- **A reader that skips handoff format 3** refuses its reference. -/
 theorem rejects_refusesThree :
-    ¬FormatsFrozen wire ((Machine.refusesThree impl).loaded store) store := fun h =>
-  absurd (h.2.2.1 _ (handoff_mem 2 (by decide))) (by decide +kernel)
+    ¬FormatsFrozen wire ((Machine.refusesThree impl).loaded store) store Vt.Vt.withShape
+        Vt.Vt.withSavedOrigin :=
+  fun h => absurd (h.2.2.1 _ (handoff_mem 2 (by decide))) (by decide +kernel)
 
 /-- **A reader that boots an older handoff's session afresh** shows the handoff of format 1 with
 none of the connections it carries. -/
-theorem rejects_blanksOld : ¬FormatsFrozen wire ((Machine.blanksOld impl).loaded store) store := by
+theorem rejects_blanksOld :
+    ¬FormatsFrozen wire ((Machine.blanksOld impl).loaded store) store Vt.Vt.withShape
+        Vt.Vt.withSavedOrigin := by
   intro h
   have k := h.2.2.1 _ (handoff_mem 0 (by decide))
   revert k
@@ -363,20 +551,22 @@ theorem rejects_blanksOld : ¬FormatsFrozen wire ((Machine.blanksOld impl).loade
 
 /-- **A codec that renumbers `info`** frames it with a tag no older daemon reads as one. -/
 theorem rejects_renumbersInfo :
-    ¬FormatsFrozen (Wire.Codec.renumbersInfo wire) (impl.loaded store) store := fun h =>
-  absurd (h.1 .info (Wire.frame 6 []) trivial rfl) (by decide +kernel)
+    ¬FormatsFrozen (Wire.Codec.renumbersInfo wire) (impl.loaded store) store Vt.Vt.withShape
+        Vt.Vt.withSavedOrigin :=
+  fun h => absurd (h.1 .info (Wire.frame 6 []) trivial rfl) (by decide +kernel)
 
 /-- **A store that refuses checkpoint formats 1 and 2** refuses the checkpoint of format 1. -/
 theorem rejects_refusesFirst :
     ¬FormatsFrozen wire (impl.loaded (Checkpoint.Store.refusesFirst store))
-        (Checkpoint.Store.refusesFirst store) :=
+        (Checkpoint.Store.refusesFirst store) Vt.Vt.withShape Vt.Vt.withSavedOrigin :=
   fun h => absurd (h.2.2.2.2.1 _ (checkpoint_mem 0 (by decide))) (by decide +kernel)
 
 /-- **A store that loads an older checkpoint with a blank screen** saves the checkpoint of format
 1 as another terminal's. -/
 theorem rejects_blanksOld_checkpoint :
     ¬FormatsFrozen wire (impl.loaded (Checkpoint.Store.blanksOld store (Vt.Vt.init 80 24)))
-        (Checkpoint.Store.blanksOld store (Vt.Vt.init 80 24)) := by
+        (Checkpoint.Store.blanksOld store (Vt.Vt.init 80 24)) Vt.Vt.withShape
+        Vt.Vt.withSavedOrigin := by
   intro h
   have k := h.2.2.2.2.1 _ (checkpoint_mem 0 (by decide))
   revert k
@@ -388,54 +578,56 @@ theorem rejects_blanksOld_checkpoint :
 pane's. -/
 theorem rejects_misreadsTwo :
     ¬FormatsFrozen wire (impl.loaded (Checkpoint.Store.misreadsTwo store))
-        (Checkpoint.Store.misreadsTwo store) :=
-  fun h => absurd (h.2.2.2.2.2.2.2.1 _ (record_mem 1 (by decide))).1 (by decide +kernel)
+        (Checkpoint.Store.misreadsTwo store) Vt.Vt.withShape Vt.Vt.withSavedOrigin :=
+  fun h => absurd (h.2.2.2.2.2.2.2.2.2.1 _ (record_mem 1 (by decide))).1 (by decide +kernel)
 
 /-- **A store that reads end record format 2's byte by the bits of format 3** publishes the running
 record of format 2, which publishes nothing, as one whose command runs. -/
 theorem rejects_publishesTwo :
     ¬FormatsFrozen wire (impl.loaded (Checkpoint.Store.publishesTwo store))
-        (Checkpoint.Store.publishesTwo store) :=
-  fun h => absurd (h.2.2.2.2.2.2.2.1 _ (record_mem 1 (by decide))).2 (by decide +kernel)
+        (Checkpoint.Store.publishesTwo store) Vt.Vt.withShape Vt.Vt.withSavedOrigin :=
+  fun h => absurd (h.2.2.2.2.2.2.2.2.2.1 _ (record_mem 1 (by decide))).2 (by decide +kernel)
 
 /-- **A store whose end records publish nothing** publishes nothing of the record of format 3,
 whose daemon saw nothing. -/
 theorem rejects_neverPublishes :
     ¬FormatsFrozen wire (impl.loaded (Checkpoint.Store.neverPublishes store))
-        (Checkpoint.Store.neverPublishes store) :=
-  fun h => absurd (h.2.2.2.2.2.2.2.1 _ (record_mem 2 (by decide))).2 (by decide +kernel)
+        (Checkpoint.Store.neverPublishes store) Vt.Vt.withShape Vt.Vt.withSavedOrigin :=
+  fun h => absurd (h.2.2.2.2.2.2.2.2.2.1 _ (record_mem 2 (by decide))).2 (by decide +kernel)
 
 /-- **A store that reads format 3's 1 as build 215 meant it** publishes the record build 215's
 encoder wrote, of a program that declared progress under way, as progress under way and no command
 running. -/
 theorem rejects_publishesWorking :
     ¬FormatsFrozen wire (impl.loaded (Checkpoint.Store.publishesWorking store))
-        (Checkpoint.Store.publishesWorking store) :=
-  fun h => absurd (h.2.2.2.2.2.2.2.1 _ (record_mem 4 (by decide))).2 (by decide +kernel)
+        (Checkpoint.Store.publishesWorking store) Vt.Vt.withShape Vt.Vt.withSavedOrigin :=
+  fun h => absurd (h.2.2.2.2.2.2.2.2.2.1 _ (record_mem 4 (by decide))).2 (by decide +kernel)
 
 /-- **A store that reads format 2's quiet record as a dismissed pane's** answers it so, where
 `Record.answer`, which reads no record of format 2, answers that the ending is unknown. -/
 theorem rejects_readsIdleTwo :
     ¬FormatsFrozen wire (impl.loaded (Checkpoint.Store.readsIdleTwo store))
-        (Checkpoint.Store.readsIdleTwo store) :=
+        (Checkpoint.Store.readsIdleTwo store) Vt.Vt.withShape Vt.Vt.withSavedOrigin :=
   fun h =>
-  absurd (h.2.2.2.2.2.2.2.2.2.2.1 (some [0x4C, 0x4E, 0x47, 0x45, 2, 0, 0])) (by decide +kernel)
+  absurd (h.2.2.2.2.2.2.2.2.2.2.2.2.1 (some [0x4C, 0x4E, 0x47, 0x45, 2, 0, 0])) (by decide +kernel)
 
 /-- **A store that pads a saved session's record by a byte** answers the padded bytes as the
 saved session's, where `Record.answer`, which reads no record in them, answers that the ending is
 unknown. -/
 theorem rejects_padsSaved :
     ¬FormatsFrozen wire (impl.loaded (Checkpoint.Store.padsSaved store))
-        (Checkpoint.Store.padsSaved store) :=
+        (Checkpoint.Store.padsSaved store) Vt.Vt.withShape Vt.Vt.withSavedOrigin :=
   fun h =>
-  absurd (h.2.2.2.2.2.2.2.2.2.2.1 (some [0x4C, 0x4E, 0x47, 0x45, 1, 2, 15, 0])) (by decide +kernel)
+  absurd (h.2.2.2.2.2.2.2.2.2.2.2.2.1 (some [0x4C, 0x4E, 0x47, 0x45, 1, 2, 15, 0]))
+    (by decide +kernel)
 
 /-- **A store that publishes an ask of format 2's quiet record** publishes one where the record
 `Record.decode` reads in its bytes, none, publishes nothing. -/
 theorem rejects_asksIdleTwo :
     ¬FormatsFrozen wire (impl.loaded (Checkpoint.Store.asksIdleTwo store))
-        (Checkpoint.Store.asksIdleTwo store) :=
-  fun h => absurd (h.2.2.2.2.2.2.2.2.2.2.2 [0x4C, 0x4E, 0x47, 0x45, 2, 0, 0]) (by decide +kernel)
+        (Checkpoint.Store.asksIdleTwo store) Vt.Vt.withShape Vt.Vt.withSavedOrigin :=
+  fun h =>
+  absurd (h.2.2.2.2.2.2.2.2.2.2.2.2.2 [0x4C, 0x4E, 0x47, 0x45, 2, 0, 0]) (by decide +kernel)
 
 end Linger.Session.FormatsFrozen
 
@@ -444,9 +636,12 @@ namespace Linger.Session
 /-- **linger reads every format an older linger wrote**, as `formats_round_trip` states: its
 frames, handoffs, checkpoints and end records, and every end record's file and bytes as the spec
 reads them. -/
-theorem formats_frozen : FormatsFrozen wire (impl.loaded store) store :=
+theorem formats_frozen :
+    FormatsFrozen wire (impl.loaded store) store Terminal.Vt.Vt.withShape
+      Terminal.Vt.Vt.withSavedOrigin :=
   ⟨FormatsFrozen.frames, FormatsFrozen.handoffs_covered, FormatsFrozen.handoffs_load,
-    FormatsFrozen.checkpoints_covered, FormatsFrozen.checkpoints_load, FormatsFrozen.saves_headed,
+    FormatsFrozen.checkpoints_covered, FormatsFrozen.checkpoints_load,
+    FormatsFrozen.checkpoints_two, FormatsFrozen.checkpoints_one, FormatsFrozen.saves_headed,
     FormatsFrozen.records_covered, FormatsFrozen.records_read, FormatsFrozen.writes_headed,
     FormatsFrozen.writes_published, FormatsFrozen.reads_answered, FormatsFrozen.publishes_decoded⟩
 

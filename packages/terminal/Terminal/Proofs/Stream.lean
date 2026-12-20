@@ -463,8 +463,9 @@ theorem print_last (w : Vt) (c : Char) (h1 : 0x20 ≤ c.toNat) (h2 : c.toNat < 0
     (w.print c).last = some c := by
   unfold Vt.print
   dsimp only
-  rw [printChar_width w c ⟨h1, by omega, by omega⟩ (charWidth_low c (by omega))]
-  simp only [show (1 == 0) = false from rfl, Bool.false_eq_true, ↓reduceIte]
+  rw [printChar_width w c ⟨h1, by omega, by omega⟩ (charWidth_low c (by omega)),
+    joinsFlag_one w c ⟨h1, by omega, by omega⟩ (charWidth_low c (by omega))]
+  simp only [show (1 == 0) = false from rfl, Bool.false_or, Bool.false_eq_true, ↓reduceIte]
   rw [printableChar_of c ⟨h1, by omega, by omega⟩,
     ite_eq_left (repeatable_one ⟨h1, by omega, by omega⟩ (charWidth_low c (by omega)))]
 

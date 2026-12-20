@@ -57,6 +57,9 @@ private theorem vtRest_sgr (w : Vt) (t : CsiState) : vtRest (w.csiDispatch t 0x6
 private theorem vtRest_cup (w : Vt) (t : CsiState) : vtRest (w.csiDispatch t 0x48) = vtRest w := by
   rw [frame_csiDispatch_cup]; rfl
 
+private theorem vtRest_cha (w : Vt) (t : CsiState) : vtRest (w.csiDispatch t 0x47) = vtRest w := by
+  rw [frame_csiDispatch_cha]; rfl
+
 /-- Bytes that keep the fields of the rest, from a state between control sequences and
 characters to another. -/
 private abbrev KeepsRest (bs : Bytes) : Prop := Fixes vtRest bs
@@ -69,6 +72,9 @@ private theorem keepsRest_sgr0 : KeepsRest (csiNum 0 0x6D) :=
 
 private theorem keepsRest_cup (a b : Nat) : KeepsRest (csiNum2 a b 0x48) :=
   fixes_csiNum2 psBlind_vtRest a b 0x48 (by decide) (by decide) vtRest_cup
+
+private theorem keepsRest_cha (n : Nat) : KeepsRest (csiNum n 0x47) :=
+  fixes_csiNum psBlind_vtRest n 0x47 (by decide) (by decide) vtRest_cha
 
 private theorem keepsRest_utf8_safe (ch : Char) : KeepsRest (utf8 (safeChar ch)) := by
   intro w hg hu
@@ -102,8 +108,12 @@ private theorem keepsRest_home : KeepsRest (csiB ++ [0x48]) := by
 private theorem keepsRest_rowAnsi (row : Row) (p : Pen) : KeepsRest (rowAnsi row p).1 :=
   (Fixes.streamPred vtRest).rowAnsi keepsRest_penSgr keepsRest_utf8_safe keepsRest_utf8s row p
 
+private theorem keepsRest_rowPaint (row : Row) (p : Pen) : KeepsRest (rowPaint row p).1 :=
+  (Fixes.streamPred vtRest).rowPaint keepsRest_penSgr keepsRest_utf8_safe keepsRest_utf8s
+    keepsRest_cha row p
+
 private theorem keepsRest_gridAnsi (g : Array Row) : KeepsRest (gridAnsi g) :=
-  (Fixes.streamPred vtRest).gridAnsi keepsRest_sgr0 keepsRest_home keepsRest_crlf keepsRest_rowAnsi
+  (Fixes.streamPred vtRest).gridAnsi keepsRest_sgr0 keepsRest_home keepsRest_crlf keepsRest_rowPaint
     g
 
 private theorem keepsRest_updateFrom :

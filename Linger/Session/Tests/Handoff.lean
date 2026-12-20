@@ -183,14 +183,14 @@ def build257 : List UInt8 :=
 /-- This build takes the handoff build 257 wrote and writes it back as a build of format 5 did, its
 connections' records ending at offsets 1051 and 1061, with one byte more at its end, 0, for the
 program's pidfd it holds none of, byte for byte but three: the handoff's version byte, at offset 4,
-which it writes 11, that of the checkpoint it holds, at offset 11, which it writes 9, and the flag
+which it writes 12, that of the checkpoint it holds, at offset 11, which it writes 10, and the flag
 that said connection 18's last read had a request answered, at offset 1048, which it writes 0: this
 build answers every request, and reads the flag as nothing. -/
 example :
     ((Handoff.load build257).map fun r =>
         ((asFormat5 build257 [1051, 1061] ++ [0]).length, (Handoff.encode r.1 r.2).length,
           diffs (asFormat5 build257 [1051, 1061] ++ [0]) (Handoff.encode r.1 r.2))) =
-      some (1218, 1218, [(4, 5, 11), (11, 5, 9), (1048, 1, 0)]) := by
+      some (1218, 1218, [(4, 5, 12), (11, 5, 10), (1048, 1, 0)]) := by
   native_decide
 
 /-- It takes the connections build 257 handed over: connection 18 attached and writable at 80 by
@@ -252,13 +252,13 @@ def build321 : List UInt8 :=
 /-- This build takes the handoff build 321 wrote for its own build and writes it back as a build of
 format 5 did, its connections' records ending at offsets 1493 and 1503, with one byte more at its
 end, 0, for the program's pidfd it holds none of, byte for byte but the handoff's version byte, at
-offset 4, which it writes 11, and that of the checkpoint it holds, at offset 11, which it writes
-9. -/
+offset 4, which it writes 12, and that of the checkpoint it holds, at offset 11, which it writes
+10. -/
 example :
     ((Handoff.load build321).map fun r =>
         ((asFormat5 build321 [1493, 1503] ++ [0]).length, (Handoff.encode r.1 r.2).length,
           diffs (asFormat5 build321 [1493, 1503] ++ [0]) (Handoff.encode r.1 r.2))) =
-      some (1660, 1660, [(4, 5, 11), (11, 5, 9)]) := by
+      some (1660, 1660, [(4, 5, 12), (11, 5, 10)]) := by
   native_decide
 
 /-- It takes the connections build 321 handed over: connection 18 attached and writable at 80 by

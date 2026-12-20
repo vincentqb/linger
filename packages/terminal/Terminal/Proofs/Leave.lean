@@ -318,7 +318,7 @@ theorem keepers_vt :
   | [], _, hb, _ => ⟨hb, rfl⟩
   | t :: ts, v, hb, h => by
     obtain ⟨hok, hre, -⟩ := keepsTitle_sound t (h t List.mem_cons_self)
-    obtain ⟨h1, h2, -⟩ := Mediation.token_vt hb t hok
+    obtain ⟨h1, h2⟩ := Mediation.token_vt hb t hok
     obtain ⟨h3, h4⟩ := keepers_vt ts h2 fun u hu => h u (List.mem_cons_of_mem _ hu)
     rw [List.flatMap_cons, feed_append]
     exact ⟨h3, h4.trans (h1.trans (hre _))⟩
@@ -338,7 +338,7 @@ theorem keepers_prefix :
       exact hpk v hb k hk
     · have e : t.bytes.take k = t.bytes := List.take_of_length_le (by omega)
       rw [List.take_append, e, feed_append]
-      obtain ⟨h1, h2, -⟩ := Mediation.token_vt hb t hok
+      obtain ⟨h1, h2⟩ := Mediation.token_vt hb t hok
       rw [keepers_prefix ts h2 (fun u hu => h u (List.mem_cons_of_mem _ hu)), h1, hre]
 
 /-- Tokens that keep the title, then one that keeps it through each strict prefix of its bytes,

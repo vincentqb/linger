@@ -397,39 +397,31 @@ private def frameChar (raw : Char) : Char :=
 `penOf` applies them, as a terminal does. -/
 private def stylePen (style : List (List Nat)) : Terminal.Vt.Pen := penOf style.flatten
 
-/-- The cells of a frame line's characters, each in its pen, that fit `width` columns after
-`used` of them are taken, added to `cells`, which holds the cells so far, last first. Each
-character shows as `frameChar` shows it; a character of width zero joins the cell before it
-when that cell is narrow and holds fewer than eight, and is dropped otherwise; the first
-character that does not fit ends the line. -/
-private def styledCells (width : Nat) :
-    Nat → List Terminal.Vt.Cell → List (Char × Terminal.Vt.Pen) → List Terminal.Vt.Cell
-  | _, cells, [] => cells
-  | used, cells, (raw, pen) :: rest =>
+/-- The cells of a frame line's characters, each in its pen, added to `cells`, which holds the
+cells so far, last first. Each character shows as `frameChar` shows it: a cell of its own when it
+takes a column, and a mark of the cell before it when it takes none, dropped when no cell is
+before it. -/
+private def styledCells :
+    List Terminal.Vt.Cell → List (Char × Terminal.Vt.Pen) → List Terminal.Vt.Cell
+  | cells, [] => cells
+  | cells, (raw, pen) :: rest =>
     if Terminal.Vt.charWidth (frameChar raw) == 0 then
       match cells with
       | last :: before =>
-        if last.width == 1 && last.marks.length < 8 then
-          styledCells width used ({ last with marks := last.marks ++ [frameChar raw] } :: before)
-            rest
-        else styledCells width used cells rest
-      | [] => styledCells width used cells rest
-    else
-      if used + Terminal.Vt.charWidth (frameChar raw) > width then cells
-      else
-        if Terminal.Vt.charWidth (frameChar raw) == 2 then
-          styledCells width (used + 2)
-            ({ base := ' ', marks := [], width := 0, pen } ::
-              { base := frameChar raw, width := 2, pen } :: cells)
-            rest
-        else styledCells width (used + 1) ({ base := frameChar raw, pen } :: cells) rest
+        styledCells ({ last with marks := last.marks ++ [frameChar raw] } :: before) rest
+      | [] => styledCells [] rest
+    else styledCells ({ base := frameChar raw, pen } :: cells) rest
 
-/-- One frame line as the row of cells it shows on a terminal `cols` wide: its characters
-within `cols - 1` columns, so that the final column stays blank, then blanks to the width. -/
+/-- One frame line as the row of cells it shows on a terminal `cols` wide: the glyphs of its
+characters' cells, as many as fit within `cols - 1` columns, laid out as the emulator's reference
+lays glyphs out (`Terminal.Vt.Ref.placeFrom`), so that the final column stays blank, then blanks
+to the width. -/
 private def styledRow (cols : Nat) (line : List (String × List (List Nat))) : Terminal.Vt.Row :=
   let cells :=
-    (styledCells (cols - 1) 0 []
-        (line.flatMap fun run => run.1.toList.map fun char => (char, stylePen run.2))).reverse
+    Terminal.Vt.Ref.placeFrom (cols - 1) 0
+      (Terminal.Vt.Ref.glyphsOf
+        (styledCells []
+            (line.flatMap fun run => run.1.toList.map fun char => (char, stylePen run.2))).reverse)
   (cells ++ List.replicate (cols - cells.length) ({} : Terminal.Vt.Cell)).toArray
 
 /-- What a frame shows on a terminal `cols` wide and `rows` tall: the row of each line of

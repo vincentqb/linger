@@ -959,19 +959,20 @@ theorem print_narrow_frame {v : Vt} (ch : Char) (hpc : v.printChar ch = ch) (hw 
   rw [getCell_write_mendRow_other _ _ _ _ _ _ (show y' ≠ v.cursor.y from hne)]
   rfl
 
-/-- **A wide glyph writes two cells**: the glyph at the cursor with width 2, and
-a width-0 *shadow* to its right, which carries nothing of its own — a repaint of
+/-- **A wide glyph that joins no flag (`Vt.joinsFlag`) writes two cells**: the glyph at the cursor
+with width 2, and a width-0 *shadow* to its right, which carries nothing of its own — a repaint of
 the base re-creates it, which is why marks are stored on the base
 (`Vt.printMark`) and why a half pair is repaired rather than emitted. -/
 theorem print_wide {v : Vt} (ch : Char) (hpc : v.printChar ch = ch) (hw : charWidth ch = 2)
     (hins : v.modes.insert = false) (hpend : v.cursor.pending = false)
-    (hfit : v.cursor.x + 1 < v.cols) (hrow : (v.getRow v.cursor.y).size = v.cols)
-    (hgrid : v.grid.size = v.rows) (hy : v.cursor.y < v.rows) :
+    (hfit : v.cursor.x + 1 < v.cols) (hj : v.joinsFlag ch = false)
+    (hrow : (v.getRow v.cursor.y).size = v.cols) (hgrid : v.grid.size = v.rows)
+    (hy : v.cursor.y < v.rows) :
     (v.print ch).getCell v.cursor.x v.cursor.y =
         { base := ch, marks := [], width := 2, pen := v.pen } ∧
       (v.print ch).getCell (v.cursor.x + 1) v.cursor.y =
         { base := ' ', marks := [], width := 0, pen := v.pen } := by
-  rw [print_wide_eq hpc hw hins hpend hfit]
+  rw [print_wide_eq hpc hw hins hpend hfit hj]
   simp only [getCell_last, getCell_unpadAbove, getCell_printAdvance]
   refine getCell_write_mendRow_wide _ _ _ _ rfl ?_ ?_
   · show v.cursor.y < v.grid.size

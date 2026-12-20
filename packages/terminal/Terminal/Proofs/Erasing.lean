@@ -518,16 +518,29 @@ theorem silent_rowAnsi (row : Row) (p : Pen) : Silent ok (rowAnsi row p).1 :=
   Silent.streamPred.rowAnsi silent_penSgr (fun _ => silent_utf8 (safeChar_printable _)) silent_utf8s
     row p
 
+/-- CHA, the cursor's move to a column. -/
+theorem silent_cha (n : Nat) : Silent ok (csiNum n 0x47) :=
+  silent_csiNum n 0x47 (by decide) (by decide) (by decide)
+
+/-- The cells a row holds back, each written at its column in its pen. -/
+theorem silent_heldAnsi (row : Row) (p : Pen) : Silent ok (heldAnsi row p).1 :=
+  Silent.streamPred.heldAnsi silent_cha silent_penSgr silent_cellText row p
+
+/-- A row's paint: the row with the cells it holds back blank, then those cells. -/
+theorem silent_rowPaint (row : Row) (p : Pen) : Silent ok (rowPaint row p).1 :=
+  Silent.streamPred.rowPaint silent_penSgr (fun _ => silent_utf8 (safeChar_printable _))
+    silent_utf8s silent_cha row p
+
 theorem silent_gridAnsi (grid : Array Row) : Silent ok (gridAnsi grid) :=
   Silent.streamPred.gridAnsi (silent_csiNum 0 0x6D (by decide) (by decide) (by decide))
     (by simpa [csiPlain] using silent_csiPlain (ok := ok) 0x48 (by decide) (by decide) (by decide))
-    silent_crlf silent_rowAnsi grid
+    silent_crlf silent_rowPaint grid
 
 theorem silent_historyPaint (ls : List (Row × End)) :
-    Silent ok (csiNum 0 0x6D ++ (csiB ++ [0x48] ++ historyLines rowAnsi ls {})) :=
+    Silent ok (csiNum 0 0x6D ++ (csiB ++ [0x48] ++ historyLines rowPaint ls {})) :=
   Silent.streamPred.historyPaint (silent_csiNum 0 0x6D (by decide) (by decide) (by decide))
     (by simpa [csiPlain] using silent_csiPlain (ok := ok) 0x48 (by decide) (by decide) (by decide))
-    silent_crlf silent_rowAnsi ls
+    silent_crlf silent_rowPaint ls
 
 /-- ED 3, the erase in display of the history, which `ok` takes when it takes `3`. -/
 theorem silent_ed3 (h : ok [0x33]) : Silent ok (csiNum 3 0x4A) :=
@@ -593,24 +606,23 @@ theorem silent_charsetsAround (s : Saved) {save : Bytes} (h : Silent ok save) :
 theorem silent_originOffAnsi (s : Saved) : Silent ok (originOffAnsi s) :=
   Silent.streamPred.originOffAnsi (silent_modeSet 6 false) s
 
+/-- A slot's park and save, with the cells its row holds back erased before them and written
+after them. -/
+theorem silent_slotAnsi (cols : Nat) (grid : Array Row) (s : Saved) {save : Bytes}
+    (h : Silent ok (charsetsAround s save)) : Silent ok (slotAnsi cols grid s save) :=
+  Silent.streamPred.slotAnsi silent_parkAnsi silent_originOffAnsi silent_cup
+    (silent_csiNum 2 0x58 (by decide) (by decide) (by decide)) silent_heldAnsi cols grid s h
+
 /-- The kept alternate screen's stage: its one erase is its clean slate's ED 1. -/
-theorem silent_keptAnsi (v : Vt) (h : ok [0x31]) : Silent ok (keptAnsi v) := by
-  unfold keptAnsi
-  exact
-    Silent.append
-      (Silent.append
-        (Silent.append
-          (Silent.append
-            (Silent.append
-              (Silent.append
-                (Silent.append (silent_csiPriv 47 0x68 (by decide) (by decide) (by decide))
-                  (silent_csiNum 0 0x6D (by decide) (by decide) (by decide)))
-                (silent_cleanAnsi h))
-              (silent_gridAnsi _))
-            (silent_parkAnsi _ _ _))
-          (silent_charsetsAround _ (silent_escSeq 0x37 (by decide) (by decide) (by decide))))
-        (silent_originOffAnsi _))
-      (silent_modeSet 47 false)
+theorem silent_keptAnsi (v : Vt) (h : ok [0x31]) : Silent ok (keptAnsi v) :=
+  Silent.streamPred.keptAnsi
+    (fun _ hf => by
+      rcases hf with rfl | rfl <;> exact silent_csiPriv 47 _ (by decide) (by decide) (by decide))
+    (silent_csiNum 0 0x6D (by decide) (by decide) (by decide)) (silent_cleanAnsi h) silent_gridAnsi
+    (fun _ _ s =>
+      silent_slotAnsi _ _ _
+        (silent_charsetsAround s (silent_escSeq 0x37 (by decide) (by decide) (by decide))))
+    v
 
 theorem silent_screensAnsi (v : Vt) (h3 : (sbRows v).isEmpty = true ∨ ok [0x33]) (h : ok [0x31]) :
     Silent ok (screensAnsi v) := by
@@ -629,9 +641,8 @@ theorem silent_screensAnsi (v : Vt) (h3 : (sbRows v).isEmpty = true ∨ ok [0x33
         (silent_gridAnsi _)
 
 theorem silent_savedAnsi (v : Vt) : Silent ok (savedAnsi v) :=
-  Silent.streamPred.savedAnsi silent_parkAnsi
-    (fun s => silent_charsetsAround s (silent_escSeq 0x37 (by decide) (by decide) (by decide)))
-    silent_originOffAnsi v
+  silent_slotAnsi _ _ _
+    (silent_charsetsAround _ (silent_escSeq 0x37 (by decide) (by decide) (by decide)))
 
 theorem silent_regionAnsi (v : Vt) : Silent ok (regionAnsi v) :=
   Silent.streamPred.regionAnsi (fun a b => silent_csiNum2 a b _ (by decide) (by decide) (by decide))

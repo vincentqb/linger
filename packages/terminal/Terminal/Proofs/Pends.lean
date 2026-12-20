@@ -154,7 +154,13 @@ theorem print_getRow {u : Vt} {ch : Char} (hpc : u.printChar ch = ch) (hw : char
         j := by
   unfold Vt.print
   simp only [hpc, hw]
-  rw [ite_eq_right (by decide)]
+  rw [ite_eq_right
+      (by
+        rw [joinsFlag_of_regional
+            (regional_of_width
+              (by
+                rw [hw]; decide))];
+        decide)]
   have h4 :
     ∀ (w : Vt) (c : Char),
       w.printPut c 1 =

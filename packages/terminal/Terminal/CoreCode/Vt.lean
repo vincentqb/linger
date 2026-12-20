@@ -571,6 +571,31 @@ def stick (v : Vt) : Sticky :=
   { rows := v.rows, top := v.top, bot := v.bot, g0 := v.g0Line, g1 := v.g1Line, so := v.shiftOut,
     alt := v.altGrid.isSome }
 
+/-- What DECSC saved, as the reference holds it. -/
+private def Saved.ref (s : Saved) : Ref.Saved :=
+  { x := s.cur.x, y := s.cur.y, pending := s.cur.pending, pen := s.pen, origin := s.origin,
+    g0 := s.g0Line, g1 := s.g1Line, so := s.shiftOut }
+
+/-- What DECSC saved for the screen shown, as the reference holds it. -/
+def Vt.savedCursor (v : Vt) : Ref.Saved := v.saved.ref
+
+/-- While the alternate screen is shown, what DECSC saved for the main one, as the reference holds
+it, and `none` while the main screen is shown. -/
+def Vt.stashedCursor (v : Vt) : Option Ref.Saved := v.altGrid.map (·.2.ref)
+
+/-! ## Two field updates -/
+
+/-- The terminal with the cursor's shape `k`. -/
+def Vt.withShape (v : Vt) (k : Fin 7) : Vt := { v with modes := { v.modes with cursorShape := k } }
+
+/-- The terminal with both saved cursors, the DECSC slot's and the stashed main screen's, keeping
+only their position, deferred wrap and pen, with origin mode `origin` and ASCII in G0 and G1, G0
+shifted in. -/
+def Vt.withSavedOrigin (v : Vt) (origin : Bool) : Vt :=
+  { v with
+    saved := { cur := v.saved.cur, pen := v.saved.pen, origin },
+    altGrid := v.altGrid.map fun gs => (gs.1, { cur := gs.2.cur, pen := gs.2.pen, origin }) }
+
 /-! ## The decoder's door
 
 `Vt.init` is the door for a *fresh* session; this is the door for a *restored* one,
@@ -1116,18 +1141,21 @@ printable wraps to the next line first (DECAWM), the row it leaves ending soft. 
 private def Vt.printWrap (v : Vt) : Vt :=
   if v.cursor.pending && v.modes.wrap then v.wrapEnding .soft else v.clearPending
 
+/-- An early wrap from the cursor's cell, which becomes a pad blank in pen `p`'s background: the
+row is repaired, the row above unpadded (`unpadAbove`) and the wrap ends the row padded
+(`Ref.Screen.wrapEarly`). -/
+private def Vt.wrapEarly (v : Vt) (p : Pen) : Vt :=
+  (((v.putCell v.cursor.x v.cursor.y (Cell.erased p)).mendRow v.cursor.x v.cursor.y).unpadAbove
+        v.cursor.y).wrapEnding
+    .padded
+
 /-- A wide character that cannot fit in the last column wraps early under autowrap, as Ghostty
 1.4.0, kitty 0.51.1 and xterm 414 wrap it: the last cell becomes a pad, blank in the pen's
 background, and the row ends padded. On a screen one column wide no row fits it, so it does not
 wrap (`Ref.WrapsEarly`). The row above ends padded only before a glyph of two columns
 (`unpadAbove`). -/
 private def Vt.printWideWrap (v : Vt) (w : Nat) : Vt :=
-  if w == 2 && 2 ≤ v.cols && v.cursor.x + 1 ≥ v.cols && v.modes.wrap then
-    (((v.putCell v.cursor.x v.cursor.y (Cell.erased v.pen)).mendRow v.cursor.x
-              v.cursor.y).unpadAbove
-          v.cursor.y).wrapEnding
-      .padded
-  else v
+  if w == 2 && 2 ≤ v.cols && v.cursor.x + 1 ≥ v.cols && v.modes.wrap then v.wrapEarly v.pen else v
 
 /-- A row ending with a pad ends soft once a print takes the pad's place: one that covers the
 last column, or one in insert mode, which shifts the pad off the row. Only how the rows end. -/
@@ -1206,6 +1234,26 @@ private def Vt.printChar (v : Vt) (ch : Char) : Char :=
   printableChar
     (if (v.shiftOut && v.g1Line) || (!v.shiftOut && v.g0Line) then Ref.decGraphic ch else ch)
 
+/-- The column of the glyph a mark joins (`Ref.Screen.target`): the cursor's with a wrap pending,
+else the one before it, or the glyph of two columns left of that when it holds a shadow past the
+first column. -/
+private def Vt.markCol (v : Vt) : Nat :=
+  let cx0 := if v.cursor.pending then v.cursor.x else v.cursor.x - 1
+  if (v.getCell cx0 v.cursor.y).width == 0 && cx0 != 0 then cx0 - 1 else cx0
+
+/-- Whether the regional indicator `c` joins the glyph a mark joins (`markCol`) as a flag's second
+half: a wrap is pending or the cursor is past the first column, and that glyph is a regional
+indicator with no marks (`Ref.Screen.type`). -/
+private def Vt.joinsFlag (v : Vt) (c : Char) : Bool :=
+  let g := v.getCell v.markCol v.cursor.y
+  Ref.regional c && (v.cursor.pending || v.cursor.x != 0) && Ref.regional g.base && g.marks.isEmpty
+
+/-- Whether the mark `c` makes the glyph it joins (`markCol`) two columns wide: one column wide
+with fewer than eight marks, the glyph takes two with `c` among them (`Ref.glyphWidth`). -/
+private def Vt.widens (v : Vt) (c : Char) : Bool :=
+  let g := v.getCell v.markCol v.cursor.y
+  g.marks.length < 8 && g.width == 1 && Ref.glyphWidth g.base (g.marks ++ [c]) == 2
+
 /-- A combining mark attaches to the cell before the cursor — and to a wide
 glyph's **base**, never to its shadow.
 
@@ -1218,13 +1266,12 @@ outright (so `linger capture --history` would never show them), and at the right
 cursor sits on the shadow with wrap pending — the one position no absolute
 cursor move can address.
 
-Under `Renderable` (preserved by `renderable_step`) a column-0 shadow cannot occur; the
+Under `Renderable` (preserved by `renderable_step`) a column-0 shadow cannot occur; `markCol`'s
 `cx0 != 0` guard keeps the step-left total without that hypothesis.
 
 A mark on the last cell of a row that ends padded, its pad, ends the row soft (`printEnds`). -/
 private def Vt.printMark (v : Vt) (ch : Char) : Vt :=
-  let cx0 := if v.cursor.pending then v.cursor.x else v.cursor.x - 1
-  let cx := if (v.getCell cx0 v.cursor.y).width == 0 && cx0 != 0 then cx0 - 1 else cx0
+  let cx := v.markCol
   let cell := v.getCell cx v.cursor.y
   if cell.marks.length ≥ 8 then v
   else
@@ -1235,9 +1282,50 @@ private def Vt.printMark (v : Vt) (ch : Char) : Vt :=
         if cx + 1 ≥ v.cols && v.rowEnd v.cursor.y == .padded then setEndAt v.ends v.cursor.y .soft
         else v.ends }
 
+/-- The glyph `g` of two columns laid at the cursor with its shadow, the row repaired, a padded end
+it reaches ending soft, the cursor past it or at the last column with a wrap pending, and the row
+above unpadded (`Ref.Screen.lay`). -/
+private def Vt.layWide (v : Vt) (g : Cell) : Vt :=
+  let x := v.cursor.x
+  let y := v.cursor.y
+  let u := ((v.putCell x y g).putCell (x + 1) y (Cell.shadow g)).mendRow x y
+  let u : Vt :=
+    if x + 2 ≥ v.cols then
+      { u with
+        cursor :=
+          { u.cursor with
+            x := v.cols - 1, pending := true },
+        ends := if v.rowEnd y == .padded then setEndAt v.ends y .soft else v.ends }
+    else
+      { u with
+        cursor :=
+          { u.cursor with
+            x := x + 2, pending := false } }
+  u.unpadAbove y
+
+/-- The glyph the mark `c` joins (`markCol`), with `c` among its marks, laid two columns wide in
+its own pen (`layWide`): from its column when a column follows it, after an early wrap from its
+column in its pen (`wrapEarly`) under autowrap on a screen two columns wide or more, and else not
+at all (`Ref.Screen.widen`). -/
+private def Vt.printWiden (v : Vt) (c : Char) : Vt :=
+  let t := v.markCol
+  let cell := v.getCell t v.cursor.y
+  let g : Cell :=
+    { cell with
+      marks := cell.marks ++ [c], width := 2 }
+  let w : Vt :=
+    { v with
+      cursor :=
+        { v.cursor with
+          x := t, pending := false } }
+  if t + 1 < v.cols then w.layWide g
+  else if 2 ≤ v.cols && v.modes.wrap then (w.wrapEarly g.pen).layWide g else v
+
 /-- Place one printable character at the cursor, handling wrap-pending, wide characters, insert
 mode, a row that ends with a pad (`printAdvance`), the row above, which ends padded only before a
-glyph of two columns (`unpadAbove`), and combining marks. A character that takes a cell is then
+glyph of two columns (`unpadAbove`), and combining marks. A regional indicator after a regional
+indicator with no marks joins it as a mark does (`joinsFlag`), and a mark that makes the glyph it
+joins two columns wide widens it (`widens`, `printWiden`). A character that takes a cell is then
 the one REP repeats, as it came, before its character set draws it, as xterm keeps it, when REP
 may repeat it (`Vt.repeatable`), as the door asks of a restored one and as every character that
 takes a cell is (`repeatable_print`); a mark leaves the one before it, and a format character
@@ -1245,8 +1333,8 @@ leaves none (`isFormatter`). -/
 private def Vt.print (v : Vt) (ch : Char) : Vt :=
   let c := v.printChar ch
   let w := charWidth c
-  if w == 0 then
-    let v := v.printMark c
+  if w == 0 || v.joinsFlag c then
+    let v := if v.widens c then v.printWiden c else v.printMark c
     if isFormatter c.toNat then { v with last := none } else v
   else
     let r := printableChar ch
@@ -1549,8 +1637,8 @@ it to `charWidth ' ' = 1` would shift every pair after it one column left. Same
 discipline as `Vt.printableChar` on store, one field further out. -/
 private def cellFit (c : Cell) : Cell :=
   let base := printableChar c.base
-  { base := base, width := if c.width == 0 then 0 else charWidth base,
-    marks := (c.marks.filter (fun m => charWidth m == 0 && printableChar m == m)).take 8,
+  let marks := Ref.keptMarks base c.marks
+  { base := base, width := if c.width == 0 then 0 else Ref.glyphWidth base marks, marks,
     pen := c.pen }
 
 /-- A ring row at the session's width, reproducible unconditionally: the history a repaint

@@ -9,6 +9,7 @@ public import Terminal.Theorems.Stream -- shake: keep
 public import Terminal.Theorems.Mediation -- shake: keep
 public import Terminal.Theorems.Parser -- shake: keep
 public import Terminal.Theorems.Cached -- shake: keep
+public import Terminal.Theorems.Updates -- shake: keep
 public import Terminal.Theorems.Witnesses -- shake: keep
 
 /-! # Proofs of the toolkit's headline theorems and their kills

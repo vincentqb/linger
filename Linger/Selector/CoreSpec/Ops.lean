@@ -83,11 +83,11 @@ def Marked : Nat → List Terminal.Stream.Token → Prop
 
 /-- **Bytes that only draw**: tokens of the terminal's stream (`Terminal.Stream.Token`), each well
 formed (`Token.Ok`), and each one the terminal reads as sequences of the model that draw (`Draws`,
-`Token.reads`) or a character from U+0080 whose drawing the model does not state, one of no column
-or of two (`Departure.text`), each mark with room (`Marked`). So none of them tells, asks or
-answers anything, nor sets or resets a mode, insert mode (IRM) among them, even one the bytes set
-back, nor sets an attribute of the pen the model does not state, and each mark is drawn with the
-character before it. -/
+`Token.reads`) or a character from U+0080 of no column or of two (`Departure.text`) or VS16
+(`Verdict.widens`), each mark with room (`Marked`). So none of them tells, asks or answers
+anything, nor sets or resets a mode, insert mode (IRM) among them, even one the bytes set back, nor
+sets an attribute of the pen the model does not state, and each mark is drawn with the character
+before it. -/
 @[expose, reducible]
 def Drawing (bytes : List UInt8) : Prop :=
   ∃ ts : List Terminal.Stream.Token,
@@ -95,7 +95,7 @@ def Drawing (bytes : List UInt8) : Prop :=
       (∀ t ∈ ts,
         t.Ok ∧
           ((∃ ss, t.reads = some ss ∧ ∀ s ∈ ss, Draws s) ∨
-            ∃ c, t = .char c ∧ t.verdict = .departs .text)) ∧
+            ∃ c, t = .char c ∧ (t.verdict = .departs .text ∨ t.verdict = .widens))) ∧
       Marked 0 ts
 
 /-- **A frame keeps the rest of the terminal it draws on** (`Rest`) **and only draws**
@@ -157,7 +157,7 @@ def Paints {V : Type} (T : Terminal.Ops V) (Sel : Machine) (S : Linger.Display.S
         (List.range (max 1 rows)).map fun y =>
           Terminal.Vt.Ref.csi [0] 0x6D ++
             (rowAnsi
-                (lineRow T.charWidth cols
+                (lineRow cols
                   ((lines S L Sel.row T.charWidth align s snapshot statusOf loaded paint savedTmux
                         remoteAge rows).getD
                     y []))
@@ -169,7 +169,7 @@ def Paints {V : Type} (T : Terminal.Ops V) (Sel : Machine) (S : Linger.Display.S
         Terminal.Vt.Ref.csi [0] 0x6D ++ Terminal.Vt.Ref.csi [] 0x48 ++
           (((List.range (max 1 rows)).map fun y =>
                   (rowAnsi
-                      (lineRow T.charWidth cols
+                      (lineRow cols
                         ((lines S L Sel.row T.charWidth align s snapshot statusOf loaded paint
                               savedTmux remoteAge rows).getD
                           y []))

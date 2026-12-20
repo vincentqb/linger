@@ -55,6 +55,14 @@ def Terminal.Vt.Vt.repeats : Vt.Vt → Option Char := sorry
 
 def Terminal.Vt.Vt.atBoundary : Vt.Vt → Bool := sorry
 
+def Terminal.Vt.Vt.savedCursor : Vt.Vt → Vt.Ref.Saved := sorry
+
+def Terminal.Vt.Vt.stashedCursor : Vt.Vt → Option Vt.Ref.Saved := sorry
+
+def Terminal.Vt.Vt.withShape : Vt.Vt → Fin 7 → Vt.Vt := sorry
+
+def Terminal.Vt.Vt.withSavedOrigin : Vt.Vt → Bool → Vt.Vt := sorry
+
 def Terminal.Vt.sbCap : Nat := sorry
 
 def Terminal.Vt.Vt.repeatAtMost : Vt.Vt → (cap count : Nat) → (Vt.Vt → Vt.Vt) → Vt.Vt := sorry
@@ -62,6 +70,8 @@ def Terminal.Vt.Vt.repeatAtMost : Vt.Vt → (cap count : Nat) → (Vt.Vt → Vt.
 def Terminal.Render.sbRows : Vt.Vt → Array Vt.Row := sorry
 
 def Terminal.Render.rowAnsi : Vt.Row → Vt.Pen → Render.Bytes × Vt.Pen := sorry
+
+def Terminal.Render.rowPaint : Vt.Row → Vt.Pen → Render.Bytes × Vt.Pen := sorry
 
 def Terminal.Render.screenText : Vt.Vt → Render.Bytes := sorry
 
@@ -104,7 +114,10 @@ def Terminal.Replay.nextWith :
 
 namespace Terminal
 
-theorem replay_restores (budget : Nat) (positive : 0 < budget) (v w : Vt.Vt) :
+theorem replay_restores (budget : Nat) (positive : 0 < budget) (v w : Vt.Vt)
+    (rearms :
+      Vt.Rearms Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.cursorWaits
+        Vt.Vt.atBoundary Vt.Vt.stashedCursor v) :
     ∃ bytes,
       Replay.Emits Replay.next budget (Replay.start v) bytes ∧
         Vt.Restores (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable)
@@ -118,14 +131,16 @@ theorem replay_restores_rejects_resaved :
     ¬∀ (budget : Nat),
         0 < budget →
           ∀ (v w : Vt.Vt),
-            ∃ bytes,
-              Replay.Emits Replay.next budget
-                  ((fun (v : Vt.Vt) => Replay.start (v.feed [0x1B, 0x37])) v) bytes ∧
-                Vt.Restores
-                  (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable)
-                  Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
-                  Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.atBoundary Vt.Vt.repeats v w
-                  (w.feed bytes) := by
+            Vt.Rearms Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.cursorWaits
+                Vt.Vt.atBoundary Vt.Vt.stashedCursor v →
+              ∃ bytes,
+                Replay.Emits Replay.next budget
+                    ((fun (v : Vt.Vt) => Replay.start (v.feed [0x1B, 0x37])) v) bytes ∧
+                  Vt.Restores
+                    (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable)
+                    Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                    Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.atBoundary
+                    Vt.Vt.repeats v w (w.feed bytes) := by
   sorry
 
 @[kills replay_restores]
@@ -133,15 +148,17 @@ theorem replay_restores_rejects_unreversed :
     ¬∀ (budget : Nat),
         0 < budget →
           ∀ (v w : Vt.Vt),
-            ∃ bytes,
-              Replay.Emits Replay.next budget
-                  ((fun (v : Vt.Vt) => Replay.start (v.feed [0x1B, 0x5B, 0x3F, 0x35, 0x6C])) v)
-                  bytes ∧
-                Vt.Restores
-                  (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable)
-                  Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
-                  Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.atBoundary Vt.Vt.repeats v w
-                  (w.feed bytes) := by
+            Vt.Rearms Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.cursorWaits
+                Vt.Vt.atBoundary Vt.Vt.stashedCursor v →
+              ∃ bytes,
+                Replay.Emits Replay.next budget
+                    ((fun (v : Vt.Vt) => Replay.start (v.feed [0x1B, 0x5B, 0x3F, 0x35, 0x6C])) v)
+                    bytes ∧
+                  Vt.Restores
+                    (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable)
+                    Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                    Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.atBoundary
+                    Vt.Vt.repeats v w (w.feed bytes) := by
   sorry
 
 @[kills replay_restores]
@@ -149,16 +166,18 @@ theorem replay_restores_rejects_steady :
     ¬∀ (budget : Nat),
         0 < budget →
           ∀ (v w : Vt.Vt),
-            ∃ bytes,
-              Replay.Emits Replay.next budget
-                  ((fun (v : Vt.Vt) => Replay.start (v.feed [0x1B, 0x5B, 0x3F, 0x31, 0x32, 0x6C]))
-                    v)
-                  bytes ∧
-                Vt.Restores
-                  (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable)
-                  Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
-                  Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.atBoundary Vt.Vt.repeats v w
-                  (w.feed bytes) := by
+            Vt.Rearms Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.cursorWaits
+                Vt.Vt.atBoundary Vt.Vt.stashedCursor v →
+              ∃ bytes,
+                Replay.Emits Replay.next budget
+                    ((fun (v : Vt.Vt) => Replay.start (v.feed [0x1B, 0x5B, 0x3F, 0x31, 0x32, 0x6C]))
+                      v)
+                    bytes ∧
+                  Vt.Restores
+                    (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable)
+                    Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                    Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.atBoundary
+                    Vt.Vt.repeats v w (w.feed bytes) := by
   sorry
 
 @[kills replay_restores]
@@ -166,15 +185,17 @@ theorem replay_restores_rejects_x10_dropped :
     ¬∀ (budget : Nat),
         0 < budget →
           ∀ (v w : Vt.Vt),
-            ∃ bytes,
-              Replay.Emits Replay.next budget
-                  ((fun (v : Vt.Vt) => Replay.start (v.feed [0x1B, 0x5B, 0x3F, 0x39, 0x6C])) v)
-                  bytes ∧
-                Vt.Restores
-                  (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable)
-                  Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
-                  Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.atBoundary Vt.Vt.repeats v w
-                  (w.feed bytes) := by
+            Vt.Rearms Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.cursorWaits
+                Vt.Vt.atBoundary Vt.Vt.stashedCursor v →
+              ∃ bytes,
+                Replay.Emits Replay.next budget
+                    ((fun (v : Vt.Vt) => Replay.start (v.feed [0x1B, 0x5B, 0x3F, 0x39, 0x6C])) v)
+                    bytes ∧
+                  Vt.Restores
+                    (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable)
+                    Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                    Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.atBoundary
+                    Vt.Vt.repeats v w (w.feed bytes) := by
   sorry
 
 @[kills replay_restores]
@@ -182,14 +203,16 @@ theorem replay_restores_rejects_saving :
     ¬∀ (budget : Nat),
         0 < budget →
           ∀ (v w : Vt.Vt),
-            ∃ bytes,
-              Replay.Emits (Replay.trailed [0x1B, 0x5B, 0x3F, 0x37, 0x73] Replay.next) budget
-                  (Replay.start v) bytes ∧
-                Vt.Restores
-                  (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable)
-                  Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
-                  Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.atBoundary Vt.Vt.repeats v w
-                  (w.feed bytes) := by
+            Vt.Rearms Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.cursorWaits
+                Vt.Vt.atBoundary Vt.Vt.stashedCursor v →
+              ∃ bytes,
+                Replay.Emits (Replay.trailed [0x1B, 0x5B, 0x3F, 0x37, 0x73] Replay.next) budget
+                    (Replay.start v) bytes ∧
+                  Vt.Restores
+                    (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable)
+                    Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                    Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.atBoundary
+                    Vt.Vt.repeats v w (w.feed bytes) := by
   sorry
 
 @[kills replay_restores]
@@ -197,14 +220,16 @@ theorem replay_restores_rejects_mid_character :
     ¬∀ (budget : Nat),
         0 < budget →
           ∀ (v w : Vt.Vt),
-            ∃ bytes,
-              Replay.Emits Replay.next budget (Replay.start v) bytes ∧
-                Vt.Restores
-                  (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-                    (fun (v : Vt.Vt) => Vt.Vt.Decodable (v.feed [0x7F])))
-                  Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
-                  Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.atBoundary Vt.Vt.repeats v w
-                  (w.feed bytes) := by
+            Vt.Rearms Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.cursorWaits
+                Vt.Vt.atBoundary Vt.Vt.stashedCursor v →
+              ∃ bytes,
+                Replay.Emits Replay.next budget (Replay.start v) bytes ∧
+                  Vt.Restores
+                    (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+                      (fun (v : Vt.Vt) => Vt.Vt.Decodable (v.feed [0x7F])))
+                    Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                    Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.atBoundary
+                    Vt.Vt.repeats v w (w.feed bytes) := by
   sorry
 
 @[kills replay_restores]
@@ -212,20 +237,22 @@ theorem replay_restores_rejects_kept_erased :
     ¬∀ (budget : Nat),
         0 < budget →
           ∀ (v w : Vt.Vt),
-            ∃ bytes,
-              Replay.Emits Replay.next budget
-                  ((fun (v : Vt.Vt) =>
-                      Replay.start
-                        (v.feed
-                          [0x1B, 0x5B, 0x3F, 0x34, 0x37, 0x68, 0x1B, 0x5B, 0x32, 0x4A, 0x1B, 0x5B,
-                            0x3F, 0x34, 0x37, 0x6C]))
-                    v)
-                  bytes ∧
-                Vt.Restores
-                  (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable)
-                  Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
-                  Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.atBoundary Vt.Vt.repeats v w
-                  (w.feed bytes) := by
+            Vt.Rearms Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.cursorWaits
+                Vt.Vt.atBoundary Vt.Vt.stashedCursor v →
+              ∃ bytes,
+                Replay.Emits Replay.next budget
+                    ((fun (v : Vt.Vt) =>
+                        Replay.start
+                          (v.feed
+                            [0x1B, 0x5B, 0x3F, 0x34, 0x37, 0x68, 0x1B, 0x5B, 0x32, 0x4A, 0x1B, 0x5B,
+                              0x3F, 0x34, 0x37, 0x6C]))
+                      v)
+                    bytes ∧
+                  Vt.Restores
+                    (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable)
+                    Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                    Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.atBoundary
+                    Vt.Vt.repeats v w (w.feed bytes) := by
   sorry
 
 @[kills replay_restores]
@@ -233,20 +260,61 @@ theorem replay_restores_rejects_kept_resaved :
     ¬∀ (budget : Nat),
         0 < budget →
           ∀ (v w : Vt.Vt),
-            ∃ bytes,
-              Replay.Emits Replay.next budget
-                  ((fun (v : Vt.Vt) =>
-                      Replay.start
-                        (v.feed
-                          [0x1B, 0x5B, 0x3F, 0x34, 0x37, 0x68, 0x1B, 0x37, 0x1B, 0x5B, 0x3F, 0x34,
-                            0x37, 0x6C]))
-                    v)
-                  bytes ∧
-                Vt.Restores
-                  (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable)
-                  Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen
-                  Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.atBoundary Vt.Vt.repeats v w
-                  (w.feed bytes) := by
+            Vt.Rearms Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.cursorWaits
+                Vt.Vt.atBoundary Vt.Vt.stashedCursor v →
+              ∃ bytes,
+                Replay.Emits Replay.next budget
+                    ((fun (v : Vt.Vt) =>
+                        Replay.start
+                          (v.feed
+                            [0x1B, 0x5B, 0x3F, 0x34, 0x37, 0x68, 0x1B, 0x37, 0x1B, 0x5B, 0x3F, 0x34,
+                              0x37, 0x6C]))
+                      v)
+                    bytes ∧
+                  Vt.Restores
+                    (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable)
+                    Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                    Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.atBoundary
+                    Vt.Vt.repeats v w (w.feed bytes) := by
+  sorry
+
+@[kills replay_restores]
+theorem replay_restores_rejects_neverWaits :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v w : Vt.Vt),
+            Vt.Rearms Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Ref.neverWaits
+                Vt.Vt.atBoundary Vt.Vt.stashedCursor v →
+              ∃ bytes,
+                Replay.Emits Replay.next budget (Replay.start v) bytes ∧
+                  Vt.Restores
+                    (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable)
+                    Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                    Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.atBoundary
+                    Vt.Vt.repeats v w (w.feed bytes) := by
+  sorry
+
+@[kills replay_restores]
+theorem replay_restores_rejects_neverStashed :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v w : Vt.Vt),
+            Vt.Rearms Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.cursorWaits
+                Vt.Vt.atBoundary Vt.Ref.neverStashed v →
+              ∃ bytes,
+                Replay.Emits Replay.next budget (Replay.start v) bytes ∧
+                  Vt.Restores
+                    (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable)
+                    Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                    Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.atBoundary
+                    Vt.Vt.repeats v w (w.feed bytes) := by
+  sorry
+
+@[witness replay_restores]
+theorem replay_restores_applies :
+    ∃ (budget : Nat) (_ : 0 < budget) (v : Vt.Vt) (_ : Vt.Vt),
+      Vt.Rearms Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.cursorWaits
+        Vt.Vt.atBoundary Vt.Vt.stashedCursor v := by
   sorry
 
 theorem replay_history (budget : Nat) (positive : 0 < budget) (v w : Vt.Vt)
@@ -333,7 +401,7 @@ theorem replay_trims (budget : Nat) (positive : 0 < budget) (v : Vt.Vt)
     (emits : Replay.Emits Replay.next budget (Replay.start v) bytes) :
     Render.syncBegin ++ Render.lead.flatMap Render.Write.bytes ++
         (Render.historyHead v.rowCount).flatMap Render.Write.bytes ++
-        Render.historyLines Render.rowAnsi
+        Render.historyLines Render.rowPaint
           ((Render.sbRows v).toList.zip (Vt.newest (Render.sbRows v).size v.historyEnds)) {} <+:
       bytes := by
   sorry
@@ -348,7 +416,7 @@ theorem replay_trims_rejects_whole :
                 Replay.Emits Replay.next budget (Replay.start v) bytes →
                   Render.syncBegin ++ Render.lead.flatMap Render.Write.bytes ++
                       (Render.historyHead v.rowCount).flatMap Render.Write.bytes ++
-                      Render.historyLines Render.rowAnsi
+                      Render.historyLines Render.rowPaint
                         ((Render.sbRows v).toList.zip
                           (Vt.newest (Render.sbRows v).size
                             (Vt.Ref.endsAs .hard .soft Vt.Vt.historyEnds v)))
@@ -366,7 +434,7 @@ theorem replay_trims_rejects_trimmed_wraps :
                 Replay.Emits Replay.next budget (Replay.start v) bytes →
                   Render.syncBegin ++ Render.lead.flatMap Render.Write.bytes ++
                       (Render.historyHead v.rowCount).flatMap Render.Write.bytes ++
-                      Render.historyLines Render.rowAnsi
+                      Render.historyLines Render.rowPaint
                         ((Render.sbRows v).toList.zip
                           (Vt.newest (Render.sbRows v).size
                             (Vt.Ref.endsAs .soft .hard Vt.Vt.historyEnds v)))
@@ -384,7 +452,7 @@ theorem replay_trims_rejects_trimmed_pads :
                 Replay.Emits Replay.next budget (Replay.start v) bytes →
                   Render.syncBegin ++ Render.lead.flatMap Render.Write.bytes ++
                       (Render.historyHead v.rowCount).flatMap Render.Write.bytes ++
-                      Render.historyLines Render.rowAnsi
+                      Render.historyLines Render.rowPaint
                         ((Render.sbRows v).toList.zip
                           (Vt.newest (Render.sbRows v).size
                             (Vt.Ref.endsAs .padded .hard Vt.Vt.historyEnds v)))
@@ -3144,7 +3212,8 @@ theorem vt_conforms :
       (∀ v,
           Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
             Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-            Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+            Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+            (screen v)) ∧
         ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
           Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
             v.atBoundary = true →
@@ -3159,7 +3228,8 @@ theorem vt_conforms_rejects_elWhole :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init (Vt.Ref.elWhole Vt.Vt.feed) Vt.Vt.resize Vt.Vt.quiesce
                 Vt.Vt.Decodable v →
@@ -3177,7 +3247,8 @@ theorem vt_conforms_rejects_cupFromZero :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init (Vt.Ref.cupFromZero Vt.Vt.feed) Vt.Vt.resize Vt.Vt.quiesce
                 Vt.Vt.Decodable v →
@@ -3195,7 +3266,8 @@ theorem vt_conforms_rejects_stbmBeyondIgnored :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init (Vt.Ref.stbmBeyondIgnored Vt.Vt.feed Vt.Vt.rowCount) Vt.Vt.resize
                 Vt.Vt.quiesce Vt.Vt.Decodable v →
@@ -3213,7 +3285,8 @@ theorem vt_conforms_rejects_eagerWrap :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init (Vt.Ref.eagerWrap Vt.Vt.feed Vt.Vt.colCount Vt.Vt.cursorPos)
                 Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
@@ -3232,7 +3305,8 @@ theorem vt_conforms_rejects_bsHolds :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init (Vt.Ref.bsHolds Vt.Vt.feed Vt.Vt.cursorPos) Vt.Vt.resize
                 Vt.Vt.quiesce Vt.Vt.Decodable v →
@@ -3250,7 +3324,8 @@ theorem vt_conforms_rejects_tabUnwraps :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init (Vt.Ref.tabUnwraps Vt.Vt.feed Vt.Vt.cursorPos) Vt.Vt.resize
                 Vt.Vt.quiesce Vt.Vt.Decodable v →
@@ -3268,7 +3343,8 @@ theorem vt_conforms_rejects_erase_keeps_wrap :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init (Vt.Ref.wrapKept (.el 0) Vt.Vt.feed Vt.Vt.cursorPos Vt.Vt.getPen)
                 Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
@@ -3288,7 +3364,8 @@ theorem vt_conforms_rejects_edit_keeps_wrap :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init (Vt.Ref.wrapKept (.dch 1) Vt.Vt.feed Vt.Vt.cursorPos Vt.Vt.getPen)
                 Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
@@ -3308,7 +3385,8 @@ theorem vt_conforms_rejects_unarmed :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init
                 (Vt.Ref.unarmed Vt.Vt.feed Vt.Vt.colCount Vt.Vt.cursorPos Vt.Vt.getModes)
@@ -3330,7 +3408,8 @@ theorem vt_conforms_rejects_unarmedPrint :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init
                 (Vt.Ref.unarmedPrint Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos
@@ -3354,7 +3433,8 @@ theorem vt_conforms_rejects_resetKeepsBold :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init (Vt.Ref.resetKeepsBold Vt.Vt.feed Vt.Vt.getPen) Vt.Vt.resize
                 Vt.Vt.quiesce Vt.Vt.Decodable v →
@@ -3372,7 +3452,8 @@ theorem vt_conforms_rejects_ilKeepsColumn :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init (Vt.Ref.ilKeepsColumn Vt.Vt.feed Vt.Vt.cursorPos) Vt.Vt.resize
                 Vt.Vt.quiesce Vt.Vt.Decodable v →
@@ -3390,7 +3471,8 @@ theorem vt_conforms_rejects_rep_ignored :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.rep 1)) [0x7F] Vt.Vt.feed)
                 Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
@@ -3409,7 +3491,8 @@ theorem vt_conforms_rejects_rep_once :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init
                 (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.rep 2)) (Vt.Ref.Seq.bytes (.rep 1)) Vt.Vt.feed)
@@ -3432,7 +3515,8 @@ theorem vt_conforms_rejects_rep_uncapped :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init
                 (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.rep 3))
@@ -3456,7 +3540,8 @@ theorem vt_conforms_rejects_decstr_ignored :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init (Vt.Ref.readsAs (Vt.Ref.Seq.bytes .decstr) [0x7F] Vt.Vt.feed)
                 Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
@@ -3475,7 +3560,8 @@ theorem vt_conforms_rejects_decstr_keeps_faint :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init (Vt.Ref.decstrKeepsFaint Vt.Vt.feed Vt.Vt.getPen) Vt.Vt.resize
                 Vt.Vt.quiesce Vt.Vt.Decodable v →
@@ -3493,7 +3579,8 @@ theorem vt_conforms_rejects_decstr_unwraps :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init
                 (Vt.Ref.readsAs (Vt.Ref.Seq.bytes .decstr)
@@ -3517,7 +3604,8 @@ theorem vt_conforms_rejects_conceal_ignored :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init
                 (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.sgr [.conceal])) [0x7F] Vt.Vt.feed) Vt.Vt.resize
@@ -3539,7 +3627,8 @@ theorem vt_conforms_rejects_reveal_ignored :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init
                 (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.sgr [.reveal])) [0x7F] Vt.Vt.feed) Vt.Vt.resize
@@ -3561,7 +3650,8 @@ theorem vt_conforms_rejects_double_underline_unbolds :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init
                 (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.sgr [.doubleUnderline])) (Vt.Ref.csi [22] 0x6D)
@@ -3585,7 +3675,8 @@ theorem vt_conforms_rejects_sub_parameters :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init
                 (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.underlineStyle 2)) (Vt.Ref.csi [4, 2] 0x6D)
@@ -3609,7 +3700,8 @@ theorem vt_conforms_rejects_thirty_ignored :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init
                 (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.sgr (List.replicate 29 .reset ++ [.bold]))) []
@@ -3633,7 +3725,8 @@ theorem vt_conforms_rejects_graphics_block :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init
                 (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.print '0')) [0xE2, 0x96, 0x88] Vt.Vt.feed)
@@ -3655,7 +3748,8 @@ theorem vt_conforms_rejects_scosc_parameter :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init
                 (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.scosc [1])) (Vt.Ref.Seq.bytes .decsc)
@@ -3679,7 +3773,8 @@ theorem vt_conforms_rejects_scorc_parameter_ignored :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.scorc [1])) [0x7F] Vt.Vt.feed)
                 Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
@@ -3699,7 +3794,8 @@ theorem vt_conforms_rejects_lock_ignored :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init (Vt.Ref.readsAs (Vt.Ref.Seq.bytes .memLock) [0x7F] Vt.Vt.feed)
                 Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
@@ -3718,7 +3814,8 @@ theorem vt_conforms_rejects_unlock_ignored :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init (Vt.Ref.readsAs (Vt.Ref.Seq.bytes .memUnlock) [0x7F] Vt.Vt.feed)
                 Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
@@ -3738,7 +3835,8 @@ theorem vt_conforms_rejects_restore_keeps_charsets :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init (Vt.Ref.keepsCharsets (Vt.Ref.Seq.bytes .decrc) Vt.Vt.feed Vt.stick)
                 Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
@@ -3758,7 +3856,8 @@ theorem vt_conforms_rejects_leave_keeps_charsets :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init
                 (Vt.Ref.keepsCharsets (Vt.Ref.Seq.bytes (.set .alt false)) Vt.Vt.feed Vt.stick)
@@ -3780,7 +3879,8 @@ theorem vt_conforms_rejects_alt_idle :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init (Vt.Ref.altIdle Vt.Vt.feed Vt.stick) Vt.Vt.resize Vt.Vt.quiesce
                 Vt.Vt.Decodable v →
@@ -3798,7 +3898,8 @@ theorem vt_conforms_rejects_slot_shared :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init (Vt.Ref.slotShared Vt.Vt.feed Vt.stick Vt.Vt.cursorPos) Vt.Vt.resize
                 Vt.Vt.quiesce Vt.Vt.Decodable v →
@@ -3817,7 +3918,8 @@ theorem vt_conforms_rejects_alt47_fresh :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init (Vt.Ref.alt47Fresh Vt.Vt.feed Vt.stick) Vt.Vt.resize Vt.Vt.quiesce
                 Vt.Vt.Decodable v →
@@ -3835,7 +3937,8 @@ theorem vt_conforms_rejects_utf8_replaced :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init
                 (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.print '\u00E9')) [0xEF, 0xBF, 0xBD] Vt.Vt.feed)
@@ -3858,7 +3961,8 @@ theorem vt_conforms_rejects_sub_cancels :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init (Vt.Ref.readsAs (Vt.Ref.Seq.bytes .sub) [0x18] Vt.Vt.feed)
                 Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
@@ -3877,7 +3981,8 @@ theorem vt_conforms_rejects_sub_replaced :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init
                 (Vt.Ref.readsAs (Vt.Ref.Seq.bytes .sub) [0xEF, 0xBF, 0xBD, 0x7F] Vt.Vt.feed)
@@ -3899,7 +4004,8 @@ theorem vt_conforms_rejects_sub_repeated :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init
                 (Vt.Ref.readsAs (Vt.Ref.Seq.bytes .sub) [0xE2, 0x90, 0xA6] Vt.Vt.feed) Vt.Vt.resize
@@ -3921,7 +4027,8 @@ theorem vt_conforms_rejects_format_dropped :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init
                 (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.format '\u200D')) [0x7F] Vt.Vt.feed)
@@ -3943,7 +4050,8 @@ theorem vt_conforms_rejects_format_printed :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init
                 (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.format '\u200E')) [0x20] Vt.Vt.feed)
@@ -3965,7 +4073,8 @@ theorem vt_conforms_rejects_rep_ascii :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init (Vt.Ref.asciiRep Vt.Vt.feed Vt.Vt.repeats) Vt.Vt.resize Vt.Vt.quiesce
                 Vt.Vt.Decodable v →
@@ -3983,7 +4092,8 @@ theorem vt_conforms_rejects_x10_ignored :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init
                 (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.set (.mouse 9) true)) [0x7F] Vt.Vt.feed)
@@ -4005,7 +4115,8 @@ theorem vt_conforms_rejects_reset_keeps_mouse :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init
                 (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.set (.mouse 1000) false)) [0x7F] Vt.Vt.feed)
@@ -4027,7 +4138,8 @@ theorem vt_conforms_rejects_reset_any_encoding :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init
                 (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.set (.encoding .sgr) false))
@@ -4051,7 +4163,8 @@ theorem vt_conforms_rejects_keypad_ignored :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.keypad true)) [0x7F] Vt.Vt.feed)
                 Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
@@ -4071,7 +4184,8 @@ theorem vt_conforms_rejects_shape_keeps_blink :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init
                 (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.shape 1))
@@ -4096,7 +4210,8 @@ theorem vt_conforms_rejects_decstr_keeps_blink :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init
                 (Vt.Ref.readsAs (Vt.Ref.Seq.bytes .decstr)
@@ -4120,7 +4235,8 @@ theorem vt_conforms_rejects_save_ignored :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.save [1])) [0x7F] Vt.Vt.feed)
                 Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
@@ -4140,7 +4256,8 @@ theorem vt_conforms_rejects_x10_saved_as_mouse :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init
                 (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.save [9])) (Vt.Ref.Seq.bytes (.save [1000]))
@@ -4164,7 +4281,8 @@ theorem vt_conforms_rejects_ris_saves :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init
                 (Vt.Ref.readsAs (Vt.Ref.Seq.bytes .ris)
@@ -4188,7 +4306,8 @@ theorem vt_conforms_rejects_reverse_ignored :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init
                 (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.set .reverse true)) [0x7F] Vt.Vt.feed)
@@ -4210,7 +4329,8 @@ theorem vt_conforms_rejects_sync_ignored :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init
                 (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.set .sync true)) [0x7F] Vt.Vt.feed) Vt.Vt.resize
@@ -4232,7 +4352,8 @@ theorem vt_conforms_rejects_shape_dropped :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init (Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.shape 2)) [0x7F] Vt.Vt.feed)
                 Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
@@ -4253,7 +4374,7 @@ theorem vt_conforms_rejects_hard_ends :
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow
               (fun (_ : Vt.Vt) (_ : Nat) => Vt.End.hard) Vt.Vt.cursorPos Vt.Vt.getPen Vt.Vt.getModes
               Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats Vt.Vt.scrollback
-              Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
               v.atBoundary = true →
@@ -4268,7 +4389,8 @@ theorem vt_conforms_rejects_hard_history :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback (Vt.Ref.hardHistory Vt.Vt.scrollback) Vt.sbCap v (screen v)) ∧
+              Vt.Vt.scrollback (Vt.Ref.hardHistory Vt.Vt.scrollback) Vt.Vt.savedCursor
+              Vt.Vt.stashedCursor Vt.sbCap v (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
               v.atBoundary = true →
@@ -4283,7 +4405,8 @@ theorem vt_conforms_rejects_dropped :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              (Vt.Ref.droppedNewest Vt.Vt.scrollback) Vt.Vt.historyEnds Vt.sbCap v (screen v)) ∧
+              (Vt.Ref.droppedNewest Vt.Vt.scrollback) Vt.Vt.historyEnds Vt.Vt.savedCursor
+              Vt.Vt.stashedCursor Vt.sbCap v (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
               v.atBoundary = true →
@@ -4298,14 +4421,183 @@ theorem vt_conforms_rejects_newest_soft :
         (∀ v,
             Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
               Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback (Vt.Ref.newestSoft Vt.Vt.getRow Vt.Vt.historyEnds) Vt.sbCap v
-              (screen v)) ∧
+              Vt.Vt.scrollback (Vt.Ref.newestSoft Vt.Vt.getRow Vt.Vt.historyEnds) Vt.Vt.savedCursor
+              Vt.Vt.stashedCursor Vt.sbCap v (screen v)) ∧
           ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
             Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
               v.atBoundary = true →
               Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
                 s →
               s.Ok → Vt.Ref.Same (screen (v.feed s.bytes)) (Vt.Ref.Seq.apply (screen v) s) := by
+  sorry
+
+theorem vt_types :
+    ∃ screen : Vt.Vt → Vt.Ref.Screen,
+      (∀ v,
+          Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
+            Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
+            Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+            (screen v)) ∧
+        ∀ (v : Vt.Vt) (text : List Char),
+          Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+            v.atBoundary = true →
+            (∀ c ∈ text, Render.Printable c) →
+            Vt.Ref.Same (screen (v.feed (text.flatMap String.utf8EncodeChar)))
+              (text.foldl Vt.Ref.Screen.type (screen v)) := by
+  sorry
+
+@[kills vt_types]
+theorem vt_types_rejects_lone_narrow :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
+              Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
+          ∀ (v : Vt.Vt) (text : List Char),
+            Vt.Live Vt.Vt.init
+                (Vt.Ref.readsAs (Vt.Ref.utf8 [0x1F1EB])
+                  (Vt.Ref.utf8 [0x1F1EB] ++ Vt.Ref.Seq.bytes (.cub 1)) Vt.Vt.feed)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              (∀ c ∈ text, Render.Printable c) →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.readsAs (Vt.Ref.utf8 [0x1F1EB])
+                      (Vt.Ref.utf8 [0x1F1EB] ++ Vt.Ref.Seq.bytes (.cub 1)) Vt.Vt.feed)
+                    v (text.flatMap String.utf8EncodeChar)))
+                (text.foldl Vt.Ref.Screen.type (screen v)) := by
+  sorry
+
+@[kills vt_types]
+theorem vt_types_rejects_flag_apart :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
+              Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
+          ∀ (v : Vt.Vt) (text : List Char),
+            Vt.Live Vt.Vt.init
+                (Vt.Ref.readsAs (Vt.Ref.utf8 [0x1F1EB, 0x1F1F7])
+                  (Vt.Ref.utf8 [0x1F1EB] ++ Vt.Ref.Seq.bytes (.cuf 1) ++ Vt.Ref.utf8 [0x1F1F7])
+                  Vt.Vt.feed)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              (∀ c ∈ text, Render.Printable c) →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.readsAs (Vt.Ref.utf8 [0x1F1EB, 0x1F1F7])
+                      (Vt.Ref.utf8 [0x1F1EB] ++ Vt.Ref.Seq.bytes (.cuf 1) ++ Vt.Ref.utf8 [0x1F1F7])
+                      Vt.Vt.feed)
+                    v (text.flatMap String.utf8EncodeChar)))
+                (text.foldl Vt.Ref.Screen.type (screen v)) := by
+  sorry
+
+@[kills vt_types]
+theorem vt_types_rejects_two_em_narrow :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
+              Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
+          ∀ (v : Vt.Vt) (text : List Char),
+            Vt.Live Vt.Vt.init
+                (Vt.Ref.readsAs (Vt.Ref.utf8 [0x2E3A])
+                  (Vt.Ref.utf8 [0x2E3A] ++ Vt.Ref.Seq.bytes (.cub 1)) Vt.Vt.feed)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              (∀ c ∈ text, Render.Printable c) →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.readsAs (Vt.Ref.utf8 [0x2E3A])
+                      (Vt.Ref.utf8 [0x2E3A] ++ Vt.Ref.Seq.bytes (.cub 1)) Vt.Vt.feed)
+                    v (text.flatMap String.utf8EncodeChar)))
+                (text.foldl Vt.Ref.Screen.type (screen v)) := by
+  sorry
+
+@[kills vt_types]
+theorem vt_types_rejects_three_em_narrow :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
+              Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
+          ∀ (v : Vt.Vt) (text : List Char),
+            Vt.Live Vt.Vt.init
+                (Vt.Ref.readsAs (Vt.Ref.utf8 [0x2E3B])
+                  (Vt.Ref.utf8 [0x2E3B] ++ Vt.Ref.Seq.bytes (.cub 1)) Vt.Vt.feed)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              (∀ c ∈ text, Render.Printable c) →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.readsAs (Vt.Ref.utf8 [0x2E3B])
+                      (Vt.Ref.utf8 [0x2E3B] ++ Vt.Ref.Seq.bytes (.cub 1)) Vt.Vt.feed)
+                    v (text.flatMap String.utf8EncodeChar)))
+                (text.foldl Vt.Ref.Screen.type (screen v)) := by
+  sorry
+
+@[kills vt_types]
+theorem vt_types_rejects_vs16_dropped :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
+              Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
+          ∀ (v : Vt.Vt) (text : List Char),
+            Vt.Live Vt.Vt.init
+                (Vt.Ref.readsAs (Vt.Ref.utf8 [0x2764, 0xFE0F]) (Vt.Ref.utf8 [0x2764]) Vt.Vt.feed)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              (∀ c ∈ text, Render.Printable c) →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.readsAs (Vt.Ref.utf8 [0x2764, 0xFE0F]) (Vt.Ref.utf8 [0x2764]) Vt.Vt.feed)
+                    v (text.flatMap String.utf8EncodeChar)))
+                (text.foldl Vt.Ref.Screen.type (screen v)) := by
+  sorry
+
+theorem vt_never_narrower (sp : Vt.Ref.Split) (listed : sp ∈ Vt.Ref.splits) (a : Nat)
+    (member : a ∈ sp.advances) : a ≤ ((Vt.Vt.init 8 1).feed sp.bytes).cursorPos.1 := by sorry
+
+@[kills vt_never_narrower]
+theorem vt_never_narrower_rejects_lone_narrow :
+    ¬∀ (sp : Vt.Ref.Split),
+        sp ∈ Vt.Ref.splits →
+          ∀ (a : Nat),
+            a ∈ sp.advances →
+              a ≤
+                ((Vt.Ref.readsAs (Vt.Ref.utf8 [0x1F1EB, 0x78])
+                      (Vt.Ref.utf8 [0x1F1EB] ++ Vt.Ref.Seq.bytes (.cub 1) ++ Vt.Ref.utf8 [0x78])
+                      Vt.Vt.feed)
+                    (Vt.Vt.init 8 1) sp.bytes).cursorPos.1 := by
+  sorry
+
+@[kills vt_never_narrower]
+theorem vt_never_narrower_rejects_two_em_narrow :
+    ¬∀ (sp : Vt.Ref.Split),
+        sp ∈ Vt.Ref.splits →
+          ∀ (a : Nat),
+            a ∈ sp.advances →
+              a ≤
+                ((Vt.Ref.readsAs (Vt.Ref.utf8 [0x2E3A])
+                      (Vt.Ref.utf8 [0x2E3A] ++ Vt.Ref.Seq.bytes (.cub 1)) Vt.Vt.feed)
+                    (Vt.Vt.init 8 1) sp.bytes).cursorPos.1 := by
+  sorry
+
+@[kills vt_never_narrower]
+theorem vt_never_narrower_rejects_vs16_dropped :
+    ¬∀ (sp : Vt.Ref.Split),
+        sp ∈ Vt.Ref.splits →
+          ∀ (a : Nat),
+            a ∈ sp.advances →
+              a ≤
+                ((Vt.Ref.readsAs (Vt.Ref.utf8 [0x2764, 0xFE0F]) (Vt.Ref.utf8 [0x2764]) Vt.Vt.feed)
+                    (Vt.Vt.init 8 1) sp.bytes).cursorPos.1 := by
   sorry
 
 theorem vt_keeps (v : Vt.Vt) (k : Vt.Ref.Kept) (between : v.atBoundary = true) (ok : k.Ok) :
@@ -4423,7 +4715,14 @@ theorem wraps_early (v : Vt.Vt) (c : Char) (y : Nat)
     (between : v.atBoundary = true) (wide : Vt.Ref.width c = 2) (wrap : v.getModes.wrap = true)
     (absolute : v.getModes.origin = false) (room : 2 ≤ v.colCount)
     (below :
-      y + 1 < v.rowCount ∧ y ≠ (Vt.stick v).bot ∨ (Vt.stick v).top < y ∧ y = (Vt.stick v).bot) :
+      y + 1 < v.rowCount ∧ y ≠ (Vt.stick v).bot ∨ (Vt.stick v).top < y ∧ y = (Vt.stick v).bot)
+    (lone :
+      Vt.Ref.regional c = true →
+        ∀ x,
+          v.colCount ≤ x + 3 →
+            x + 1 < v.colCount →
+            Vt.Ref.regional ((v.getRow y).getD x default).base = true →
+            ((v.getRow y).getD x default).marks ≠ []) :
     Vt.Ref.WrapsEarly Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.stick
       ({ base := c, width := 2, pen := v.getPen } : Vt.Cell) y v
       (v.feed (Vt.Ref.Seq.bytes (.cup (y + 1) v.colCount) ++ Vt.Ref.Seq.bytes (.print c))) := by
@@ -4440,6 +4739,12 @@ theorem wraps_early_rejects_hard :
           2 ≤ v.colCount →
           (y + 1 < v.rowCount ∧ y ≠ (Vt.stick v).bot ∨
             (Vt.stick v).top < y ∧ y = (Vt.stick v).bot) →
+          (Vt.Ref.regional c = true →
+            ∀ x,
+              v.colCount ≤ x + 3 →
+                x + 1 < v.colCount →
+                Vt.Ref.regional ((v.getRow y).getD x default).base = true →
+                ((v.getRow y).getD x default).marks ≠ []) →
           Vt.Ref.WrapsEarly Vt.Vt.colCount Vt.Vt.getRow (fun (_ : Vt.Vt) (_ : Nat) => Vt.End.hard)
             Vt.stick ({ base := c, width := 2, pen := v.getPen } : Vt.Cell) y v
             (v.feed
@@ -4451,7 +4756,69 @@ theorem wraps_early_applies :
     ∃ (v : Vt.Vt) (c : Char) (y : Nat) (_ :
       Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) (_ :
       v.atBoundary = true) (_ : Vt.Ref.width c = 2) (_ : v.getModes.wrap = true) (_ :
-      v.getModes.origin = false) (_ : 2 ≤ v.colCount),
+      v.getModes.origin = false) (_ : 2 ≤ v.colCount) (_ :
+      y + 1 < v.rowCount ∧ y ≠ (Vt.stick v).bot ∨ (Vt.stick v).top < y ∧ y = (Vt.stick v).bot),
+      Vt.Ref.regional c = true →
+        ∀ x,
+          v.colCount ≤ x + 3 →
+            x + 1 < v.colCount →
+            Vt.Ref.regional ((v.getRow y).getD x default).base = true →
+            ((v.getRow y).getD x default).marks ≠ [] := by
+  sorry
+
+theorem vs16_wraps_early (v : Vt.Vt) (c : Char) (y : Nat)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
+    (between : v.atBoundary = true) (printable : Render.Printable c) (narrow : Vt.Ref.width c = 1)
+    (drawn :
+      Vt.Ref.decGraphic c = c ∨
+        ((Vt.stick v).so && (Vt.stick v).g1 || !(Vt.stick v).so && (Vt.stick v).g0) = false)
+    (wrap : v.getModes.wrap = true) (absolute : v.getModes.origin = false) (room : 2 ≤ v.colCount)
+    (below :
+      y + 1 < v.rowCount ∧ y ≠ (Vt.stick v).bot ∨ (Vt.stick v).top < y ∧ y = (Vt.stick v).bot) :
+    Vt.Ref.WrapsEarly Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.stick
+      ({ base := c, marks := ['\uFE0F'], width := 2, pen := v.getPen } : Vt.Cell) y v
+      (v.feed
+        (Vt.Ref.Seq.bytes (.cup (y + 1) v.colCount) ++ Vt.Ref.Seq.bytes (.print c) ++
+          Vt.Ref.utf8 [0xFE0F])) := by
+  sorry
+
+@[kills vs16_wraps_early]
+theorem vs16_wraps_early_rejects_kept :
+    ¬∀ (v : Vt.Vt) (c : Char) (y : Nat),
+        Vt.Live Vt.Vt.init
+            (Vt.Ref.readsAs
+              (Vt.Ref.Seq.bytes (.cup 1 2) ++ Vt.Ref.Seq.bytes (.print '#') ++ Vt.Ref.utf8 [0xFE0F])
+              (Vt.Ref.Seq.bytes (.cup 1 2) ++ Vt.Ref.Seq.bytes (.print '#')) Vt.Vt.feed)
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          Render.Printable c →
+          Vt.Ref.width c = 1 →
+          (Vt.Ref.decGraphic c = c ∨
+            ((Vt.stick v).so && (Vt.stick v).g1 || !(Vt.stick v).so && (Vt.stick v).g0) = false) →
+          v.getModes.wrap = true →
+          v.getModes.origin = false →
+          2 ≤ v.colCount →
+          (y + 1 < v.rowCount ∧ y ≠ (Vt.stick v).bot ∨
+            (Vt.stick v).top < y ∧ y = (Vt.stick v).bot) →
+          Vt.Ref.WrapsEarly Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.stick
+            ({ base := c, marks := ['\uFE0F'], width := 2, pen := v.getPen } : Vt.Cell) y v
+            ((Vt.Ref.readsAs
+                (Vt.Ref.Seq.bytes (.cup 1 2) ++ Vt.Ref.Seq.bytes (.print '#') ++
+                  Vt.Ref.utf8 [0xFE0F])
+                (Vt.Ref.Seq.bytes (.cup 1 2) ++ Vt.Ref.Seq.bytes (.print '#')) Vt.Vt.feed)
+              v
+              (Vt.Ref.Seq.bytes (.cup (y + 1) v.colCount) ++ Vt.Ref.Seq.bytes (.print c) ++
+                Vt.Ref.utf8 [0xFE0F])) := by
+  sorry
+
+@[witness vs16_wraps_early]
+theorem vs16_wraps_early_applies :
+    ∃ (v : Vt.Vt) (c : Char) (y : Nat) (_ :
+      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) (_ :
+      v.atBoundary = true) (_ : Render.Printable c) (_ : Vt.Ref.width c = 1) (_ :
+      Vt.Ref.decGraphic c = c ∨
+        ((Vt.stick v).so && (Vt.stick v).g1 || !(Vt.stick v).so && (Vt.stick v).g0) = false)
+      (_ : v.getModes.wrap = true) (_ : v.getModes.origin = false) (_ : 2 ≤ v.colCount),
       y + 1 < v.rowCount ∧ y ≠ (Vt.stick v).bot ∨ (Vt.stick v).top < y ∧ y = (Vt.stick v).bot := by
   sorry
 
@@ -4864,8 +5231,8 @@ theorem progress_source_rejects_title :
 theorem stream_exact (v : Vt.Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts, t.Ok) :
     ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
         (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).visible =
-          Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
-            Vt.Vt.getSlots v v.repeats ts) ∧
+          Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+            Vt.Vt.getModes Vt.Vt.getSlots Vt.Vt.repeats v ts) ∧
       (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).replies =
         Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
           Vt.stick Mediation.versionNumber v ts ∧
@@ -4879,8 +5246,8 @@ theorem stream_exact_rejects_silent :
         (∀ t ∈ ts, t.Ok) →
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.silent Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos
-                  Vt.Vt.getModes Vt.Vt.getSlots v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.Vt.repeats v ts) ∧
             ((Stream.silent Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
                 Vt.stick Mediation.versionNumber v ts ∧
@@ -4894,8 +5261,8 @@ theorem stream_exact_rejects_mute :
         (∀ t ∈ ts, t.Ok) →
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.mute Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos
-                  Vt.Vt.getModes Vt.Vt.getSlots v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.Vt.repeats v ts) ∧
             ((Stream.mute Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
                 Vt.stick Mediation.versionNumber v ts ∧
@@ -4909,8 +5276,8 @@ theorem stream_exact_rejects_unmarked :
         (∀ t ∈ ts, t.Ok) →
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.unmarked Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos
-                  Vt.Vt.getModes Vt.Vt.getSlots v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.Vt.repeats v ts) ∧
             ((Stream.unmarked Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
                 Vt.stick Mediation.versionNumber v ts ∧
@@ -4924,8 +5291,8 @@ theorem stream_exact_rejects_unversioned :
         (∀ t ∈ ts, t.Ok) →
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos
-                  Vt.Vt.getModes Vt.Vt.getSlots v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.Vt.repeats v ts) ∧
             (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
                 Vt.stick "" v ts ∧
@@ -4940,8 +5307,8 @@ theorem stream_exact_rejects_unrepeated :
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.unrepeated Mediation.feed) v .ground
                     (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos
-                  Vt.Vt.getModes Vt.Vt.getSlots v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.Vt.repeats v ts) ∧
             ((Stream.unrepeated Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
                 Vt.stick Mediation.versionNumber v ts ∧
@@ -4956,8 +5323,8 @@ theorem stream_exact_rejects_uncut :
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.showsAs (Vt.Ref.csi [5] 0x62) ([0x78] ++ Vt.Ref.csi [4] 0x62) Mediation.feed)
                     v .ground (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos
-                  Vt.Vt.getModes Vt.Vt.getSlots v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.Vt.repeats v ts) ∧
             ((Stream.showsAs (Vt.Ref.csi [5] 0x62) ([0x78] ++ Vt.Ref.csi [4] 0x62) Mediation.feed) v
                   .ground (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
@@ -4974,8 +5341,8 @@ theorem stream_exact_rejects_sub_passed :
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.subPassed Mediation.feed) v .ground
                     (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos
-                  Vt.Vt.getModes Vt.Vt.getSlots v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.Vt.repeats v ts) ∧
             ((Stream.subPassed Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
                 Vt.stick Mediation.versionNumber v ts ∧
@@ -4989,8 +5356,8 @@ theorem stream_exact_rejects_unfolded :
         (∀ t ∈ ts, t.Ok) →
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.unfolded Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos
-                  Vt.Vt.getModes Vt.Vt.getSlots v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.Vt.repeats v ts) ∧
             ((Stream.unfolded Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
                 Vt.stick Mediation.versionNumber v ts ∧
@@ -5004,8 +5371,8 @@ theorem stream_exact_rejects_capped :
         (∀ t ∈ ts, t.Ok) →
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.capped Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos
-                  Vt.Vt.getModes Vt.Vt.getSlots v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.Vt.repeats v ts) ∧
             ((Stream.capped Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
                 Vt.stick Mediation.versionNumber v ts ∧
@@ -5020,8 +5387,8 @@ theorem stream_exact_rejects_respelled :
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.respelled Mediation.feed) v .ground
                     (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos
-                  Vt.Vt.getModes Vt.Vt.getSlots v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.Vt.repeats v ts) ∧
             ((Stream.respelled Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
                 Vt.stick Mediation.versionNumber v ts ∧
@@ -5036,8 +5403,8 @@ theorem stream_exact_rejects_mode_report_passed :
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.asWritten [0x1B, 0x5B, 0x3F] 0x70 Mediation.feed) v .ground
                     (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos
-                  Vt.Vt.getModes Vt.Vt.getSlots v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.Vt.repeats v ts) ∧
             ((Stream.asWritten [0x1B, 0x5B, 0x3F] 0x70 Mediation.feed) v .ground
                   (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
@@ -5054,8 +5421,8 @@ theorem stream_exact_rejects_restore_passed :
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.asWritten [0x1B, 0x5B, 0x3F] 0x72 Mediation.feed) v .ground
                     (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos
-                  Vt.Vt.getModes Vt.Vt.getSlots v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.Vt.repeats v ts) ∧
             ((Stream.asWritten [0x1B, 0x5B, 0x3F] 0x72 Mediation.feed) v .ground
                   (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
@@ -5072,8 +5439,8 @@ theorem stream_exact_rejects_encoding_reset_passed :
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.asWritten [0x1B, 0x5B, 0x3F] 0x6C Mediation.feed) v .ground
                     (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos
-                  Vt.Vt.getModes Vt.Vt.getSlots v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.Vt.repeats v ts) ∧
             ((Stream.asWritten [0x1B, 0x5B, 0x3F] 0x6C Mediation.feed) v .ground
                   (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
@@ -5092,8 +5459,8 @@ theorem stream_exact_rejects_meta_unrecognized :
                       [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x3B, 0x30, 0x24, 0x79]
                       Mediation.feed)
                     v .ground (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos
-                  Vt.Vt.getModes Vt.Vt.getSlots v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.Vt.repeats v ts) ∧
             ((Stream.answersAs [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x24, 0x70]
                     [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x3B, 0x30, 0x24, 0x79]
                     Mediation.feed)
@@ -5114,8 +5481,8 @@ theorem stream_exact_rejects_shape_several_withheld :
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.withholds [0x1B, 0x5B, 0x31, 0x3B, 0x32, 0x20, 0x71] Mediation.feed) v
                     .ground (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos
-                  Vt.Vt.getModes Vt.Vt.getSlots v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.Vt.repeats v ts) ∧
             ((Stream.withholds [0x1B, 0x5B, 0x31, 0x3B, 0x32, 0x20, 0x71] Mediation.feed) v .ground
                   (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
@@ -5132,8 +5499,8 @@ theorem stream_exact_rejects_scorc_parameter_withheld :
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.withholds [0x1B, 0x5B, 0x31, 0x75] Mediation.feed) v .ground
                     (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos
-                  Vt.Vt.getModes Vt.Vt.getSlots v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.Vt.repeats v ts) ∧
             ((Stream.withholds [0x1B, 0x5B, 0x31, 0x75] Mediation.feed) v .ground
                   (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
@@ -5164,7 +5531,12 @@ theorem resize_ends_update_applies :
   sorry
 
 theorem passes_listed (v : Vt.Vt) (between : v.atBoundary = true) (t : Stream.Token) (ok : t.Ok)
-    (shown : (Mediation.feed v .ground t.bytes).visible = t.bytes) : t.passes = true := by sorry
+    (shown : (Mediation.feed v .ground t.bytes).visible = t.bytes) :
+    t.passes = true ∨
+      t.verdict = .widens ∧
+        Stream.dropsVs16 Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes v =
+          false := by
+  sorry
 
 @[kills passes_listed]
 theorem passes_listed_rejects_transparent :
@@ -5173,7 +5545,11 @@ theorem passes_listed_rejects_transparent :
           ∀ (t : Stream.Token),
             t.Ok →
               ((Stream.transparent Mediation.feed) v .ground t.bytes).visible = t.bytes →
-              t.passes = true := by
+              t.passes = true ∨
+                t.verdict = .widens ∧
+                  Stream.dropsVs16 Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos
+                      Vt.Vt.getModes v =
+                    false := by
   sorry
 
 @[kills passes_listed]
@@ -5185,7 +5561,11 @@ theorem passes_listed_rejects_scorc_parameter :
               ((Stream.releases [0x1B, 0x5B, 0x31, 0x75] Mediation.feed) v .ground
                     t.bytes).visible =
                 t.bytes →
-              t.passes = true := by
+              t.passes = true ∨
+                t.verdict = .widens ∧
+                  Stream.dropsVs16 Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos
+                      Vt.Vt.getModes v =
+                    false := by
   sorry
 
 @[kills passes_listed]
@@ -5198,7 +5578,11 @@ theorem passes_listed_rejects_underline_semicolons :
                       Mediation.feed)
                     v .ground t.bytes).visible =
                 t.bytes →
-              t.passes = true := by
+              t.passes = true ∨
+                t.verdict = .widens ∧
+                  Stream.dropsVs16 Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos
+                      Vt.Vt.getModes v =
+                    false := by
   sorry
 
 @[kills passes_listed]
@@ -5213,7 +5597,11 @@ theorem passes_listed_rejects_underline_space :
                       Mediation.feed)
                     v .ground t.bytes).visible =
                 t.bytes →
-              t.passes = true := by
+              t.passes = true ∨
+                t.verdict = .widens ∧
+                  Stream.dropsVs16 Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos
+                      Vt.Vt.getModes v =
+                    false := by
   sorry
 
 @[kills passes_listed]
@@ -5225,7 +5613,11 @@ theorem passes_listed_rejects_meta_shown :
               ((Stream.releases [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x68] Mediation.feed) v
                     .ground t.bytes).visible =
                 t.bytes →
-              t.passes = true := by
+              t.passes = true ∨
+                t.verdict = .widens ∧
+                  Stream.dropsVs16 Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos
+                      Vt.Vt.getModes v =
+                    false := by
   sorry
 
 @[kills passes_listed]
@@ -5237,7 +5629,11 @@ theorem passes_listed_rejects_shape_none :
               ((Stream.releases [0x1B, 0x5B, 0x20, 0x71] Mediation.feed) v .ground
                     t.bytes).visible =
                 t.bytes →
-              t.passes = true := by
+              t.passes = true ∨
+                t.verdict = .widens ∧
+                  Stream.dropsVs16 Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos
+                      Vt.Vt.getModes v =
+                    false := by
   sorry
 
 @[kills passes_listed]
@@ -5249,7 +5645,11 @@ theorem passes_listed_rejects_shape_several :
               ((Stream.releases [0x1B, 0x5B, 0x31, 0x3B, 0x32, 0x20, 0x71] Mediation.feed) v .ground
                     t.bytes).visible =
                 t.bytes →
-              t.passes = true := by
+              t.passes = true ∨
+                t.verdict = .widens ∧
+                  Stream.dropsVs16 Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos
+                      Vt.Vt.getModes v =
+                    false := by
   sorry
 
 @[witness passes_listed]
@@ -5404,7 +5804,7 @@ theorem rep_carries_applies :
 theorem rep_bounded (v : Vt.Vt) (between : v.atBoundary = true) (t : Stream.Token) (ok : t.Ok)
     (repeated : t.verdict = .repeated) :
     (Mediation.feed v .ground t.bytes).visible.length ≤
-      12 *
+      (if v.repeats.any Vt.Ref.regional then 16 else 12) *
         (Stream.repRuns Vt.Vt.feed Vt.Vt.colCount Vt.Vt.cursorPos Vt.Vt.getModes v v.repeats
             (min t.repCount (v.colCount * v.rowCount))).length := by
   sorry
@@ -5418,7 +5818,7 @@ theorem rep_bounded_rejects_expanded :
               t.verdict = .repeated →
               ((Stream.showsAs (Vt.Ref.csi [13] 0x62) (List.replicate 13 0x78) Mediation.feed) v
                     .ground t.bytes).visible.length ≤
-                12 *
+                (if v.repeats.any Vt.Ref.regional then 16 else 12) *
                   (Stream.repRuns Vt.Vt.feed Vt.Vt.colCount Vt.Vt.cursorPos Vt.Vt.getModes v
                       v.repeats (min t.repCount (v.colCount * v.rowCount))).length := by
   sorry
@@ -5705,7 +6105,12 @@ theorem vt_restates_applies : ∃ (v : Vt.Vt), v.atBoundary = true := by sorry
 theorem vt_ignores (v : Vt.Vt)
     (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
     (between : v.atBoundary = true) (t : Stream.Token) (ok : t.Ok)
-    (hidden : t.verdict = .withheld ∨ t.verdict = .owned) :
+    (hidden :
+      t.verdict = .withheld ∨
+        t.verdict = .owned ∨
+        t.verdict = .widens ∧
+          Stream.dropsVs16 Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes v =
+            true) :
     (v.feed t.bytes).feed [0x7F] = v.feed [0x7F] := by sorry
 
 @[kills vt_ignores]
@@ -5717,7 +6122,13 @@ theorem vt_ignores_rejects_erase_past :
           v.atBoundary = true →
           ∀ (t : Stream.Token),
             t.Ok →
-              t.verdict = .withheld ∨ t.verdict = .owned →
+              t.verdict = .withheld ∨
+                t.verdict = .owned ∨
+                t.verdict = .widens ∧
+                  Stream.dropsVs16
+                      (Vt.Ref.readsAs [0x1B, 0x5B, 0x34, 0x4A] [0x1B, 0x5B, 0x32, 0x4A] Vt.Vt.feed)
+                      Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes v =
+                    true →
               (Vt.Ref.readsAs [0x1B, 0x5B, 0x34, 0x4A] [0x1B, 0x5B, 0x32, 0x4A] Vt.Vt.feed)
                   ((Vt.Ref.readsAs [0x1B, 0x5B, 0x34, 0x4A] [0x1B, 0x5B, 0x32, 0x4A] Vt.Vt.feed) v
                     t.bytes)
@@ -5736,7 +6147,14 @@ theorem vt_ignores_rejects_thirty_one_parameters :
           v.atBoundary = true →
           ∀ (t : Stream.Token),
             t.Ok →
-              t.verdict = .withheld ∨ t.verdict = .owned →
+              t.verdict = .withheld ∨
+                t.verdict = .owned ∨
+                t.verdict = .widens ∧
+                  Stream.dropsVs16
+                      (Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 30 0x3B ++ [0x21, 0x70])
+                        [0x1B, 0x5B, 0x21, 0x70] Vt.Vt.feed)
+                      Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes v =
+                    true →
               (Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 30 0x3B ++ [0x21, 0x70])
                     [0x1B, 0x5B, 0x21, 0x70] Vt.Vt.feed)
                   ((Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 30 0x3B ++ [0x21, 0x70])
@@ -5756,10 +6174,38 @@ theorem vt_ignores_rejects_decid_reset :
           v.atBoundary = true →
           ∀ (t : Stream.Token),
             t.Ok →
-              t.verdict = .withheld ∨ t.verdict = .owned →
+              t.verdict = .withheld ∨
+                t.verdict = .owned ∨
+                t.verdict = .widens ∧
+                  Stream.dropsVs16 (Vt.Ref.readsAs [0x1B, 0x5A] [0x1B, 0x63] Vt.Vt.feed)
+                      Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes v =
+                    true →
               (Vt.Ref.readsAs [0x1B, 0x5A] [0x1B, 0x63] Vt.Vt.feed)
                   ((Vt.Ref.readsAs [0x1B, 0x5A] [0x1B, 0x63] Vt.Vt.feed) v t.bytes) [0x7F] =
                 (Vt.Ref.readsAs [0x1B, 0x5A] [0x1B, 0x63] Vt.Vt.feed) v [0x7F] := by
+  sorry
+
+@[kills vt_ignores]
+theorem vt_ignores_rejects_vs16_read :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init (Vt.Ref.readsAs (Vt.Ref.utf8 [0xFE0F]) (Vt.Ref.utf8 [0x78]) Vt.Vt.feed)
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          ∀ (t : Stream.Token),
+            t.Ok →
+              t.verdict = .withheld ∨
+                t.verdict = .owned ∨
+                t.verdict = .widens ∧
+                  Stream.dropsVs16
+                      (Vt.Ref.readsAs (Vt.Ref.utf8 [0xFE0F]) (Vt.Ref.utf8 [0x78]) Vt.Vt.feed)
+                      Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes v =
+                    true →
+              (Vt.Ref.readsAs (Vt.Ref.utf8 [0xFE0F]) (Vt.Ref.utf8 [0x78]) Vt.Vt.feed)
+                  ((Vt.Ref.readsAs (Vt.Ref.utf8 [0xFE0F]) (Vt.Ref.utf8 [0x78]) Vt.Vt.feed) v
+                    t.bytes)
+                  [0x7F] =
+                (Vt.Ref.readsAs (Vt.Ref.utf8 [0xFE0F]) (Vt.Ref.utf8 [0x78]) Vt.Vt.feed) v
+                  [0x7F] := by
   sorry
 
 @[kills vt_ignores]
@@ -5772,7 +6218,14 @@ theorem vt_ignores_rejects_meta_kept :
           v.atBoundary = true →
           ∀ (t : Stream.Token),
             t.Ok →
-              t.verdict = .withheld ∨ t.verdict = .owned →
+              t.verdict = .withheld ∨
+                t.verdict = .owned ∨
+                t.verdict = .widens ∧
+                  Stream.dropsVs16
+                      (Vt.Ref.readsAs [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x68]
+                        [0x1B, 0x5B, 0x3F, 0x31, 0x68] Vt.Vt.feed)
+                      Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes v =
+                    true →
               (Vt.Ref.readsAs [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x68]
                     [0x1B, 0x5B, 0x3F, 0x31, 0x68] Vt.Vt.feed)
                   ((Vt.Ref.readsAs [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x68]
@@ -5786,8 +6239,13 @@ theorem vt_ignores_rejects_meta_kept :
 
 @[witness vt_ignores]
 theorem vt_ignores_applies :
-    ∃ (v : Vt.Vt) (_ : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v),
-      v.atBoundary = true := by
+    ∃ (v : Vt.Vt) (_ : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
+      (_ : v.atBoundary = true) (t : Stream.Token) (_ : t.Ok),
+      t.verdict = .withheld ∨
+        t.verdict = .owned ∨
+        t.verdict = .widens ∧
+          Stream.dropsVs16 Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes v =
+            true := by
   sorry
 
 theorem vt_append (v : Vt.Vt) (a b : List UInt8) : v.feed (a ++ b) = (v.feed a).feed b := by sorry
@@ -6188,6 +6646,79 @@ theorem replay_cached_rejects_stopped :
 theorem replay_cached_rejects_cleared :
     ¬∀ (cache : Replay.Cache) (budget : Nat) (p : Replay.Plan),
         Replay.nextWith cache budget p = Replay.clearingHistory Replay.next budget p := by
+  sorry
+
+theorem shape_sets (v : Vt.Vt) (k : Fin 7) :
+    Vt.Ref.ReadsAlike Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
+        Vt.Vt.cursorWaits Vt.Vt.getPen Vt.Vt.getSlots Vt.Vt.scrollback Vt.Vt.historyEnds Vt.stick
+        Vt.Vt.windowTitle Vt.Vt.repeats Vt.Vt.atBoundary v (v.withShape k) ∧
+      (v.withShape k).getModes = { v.getModes with cursorShape := k } ∧
+      (v.withShape k).savedCursor = v.savedCursor ∧
+      (v.withShape k).stashedCursor = v.stashedCursor := by
+  sorry
+
+@[kills shape_sets]
+theorem shape_sets_rejects_unset :
+    ¬∀ (v : Vt.Vt) (k : Fin 7),
+        Vt.Ref.ReadsAlike Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
+            Vt.Vt.cursorWaits Vt.Vt.getPen Vt.Vt.getSlots Vt.Vt.scrollback Vt.Vt.historyEnds
+            Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats Vt.Vt.atBoundary v (Vt.Ref.unset v k) ∧
+          (Vt.Ref.unset v k).getModes = { v.getModes with cursorShape := k } ∧
+          (Vt.Ref.unset v k).savedCursor = v.savedCursor ∧
+          (Vt.Ref.unset v k).stashedCursor = v.stashedCursor := by
+  sorry
+
+@[kills shape_sets]
+theorem shape_sets_rejects_reset :
+    ¬∀ (v : Vt.Vt) (k : Fin 7),
+        Vt.Ref.ReadsAlike Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
+            Vt.Vt.cursorWaits Vt.Vt.getPen Vt.Vt.getSlots Vt.Vt.scrollback Vt.Vt.historyEnds
+            Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats Vt.Vt.atBoundary v
+            (Vt.Ref.setAfter (Vt.Ref.resets Vt.Vt.feed) Vt.Vt.withShape v k) ∧
+          (Vt.Ref.setAfter (Vt.Ref.resets Vt.Vt.feed) Vt.Vt.withShape v k).getModes =
+            { v.getModes with cursorShape := k } ∧
+          (Vt.Ref.setAfter (Vt.Ref.resets Vt.Vt.feed) Vt.Vt.withShape v k).savedCursor =
+            v.savedCursor ∧
+          (Vt.Ref.setAfter (Vt.Ref.resets Vt.Vt.feed) Vt.Vt.withShape v k).stashedCursor =
+            v.stashedCursor := by
+  sorry
+
+theorem saved_origin_sets (v : Vt.Vt) (origin : Bool) :
+    Vt.Ref.ReadsAlike Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
+        Vt.Vt.cursorWaits Vt.Vt.getPen Vt.Vt.getSlots Vt.Vt.scrollback Vt.Vt.historyEnds Vt.stick
+        Vt.Vt.windowTitle Vt.Vt.repeats Vt.Vt.atBoundary v (v.withSavedOrigin origin) ∧
+      (v.withSavedOrigin origin).getModes = v.getModes ∧
+      (v.withSavedOrigin origin).savedCursor = Vt.Ref.Saved.plain origin v.savedCursor ∧
+      (v.withSavedOrigin origin).stashedCursor =
+        v.stashedCursor.map (Vt.Ref.Saved.plain origin) := by
+  sorry
+
+@[kills saved_origin_sets]
+theorem saved_origin_sets_rejects_unset :
+    ¬∀ (v : Vt.Vt) (origin : Bool),
+        Vt.Ref.ReadsAlike Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
+            Vt.Vt.cursorWaits Vt.Vt.getPen Vt.Vt.getSlots Vt.Vt.scrollback Vt.Vt.historyEnds
+            Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats Vt.Vt.atBoundary v (Vt.Ref.unset v origin) ∧
+          (Vt.Ref.unset v origin).getModes = v.getModes ∧
+          (Vt.Ref.unset v origin).savedCursor = Vt.Ref.Saved.plain origin v.savedCursor ∧
+          (Vt.Ref.unset v origin).stashedCursor =
+            v.stashedCursor.map (Vt.Ref.Saved.plain origin) := by
+  sorry
+
+@[kills saved_origin_sets]
+theorem saved_origin_sets_rejects_reset :
+    ¬∀ (v : Vt.Vt) (origin : Bool),
+        Vt.Ref.ReadsAlike Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
+            Vt.Vt.cursorWaits Vt.Vt.getPen Vt.Vt.getSlots Vt.Vt.scrollback Vt.Vt.historyEnds
+            Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats Vt.Vt.atBoundary v
+            (Vt.Ref.setAfter (Vt.Ref.resets Vt.Vt.feed) Vt.Vt.withSavedOrigin v origin) ∧
+          (Vt.Ref.setAfter (Vt.Ref.resets Vt.Vt.feed) Vt.Vt.withSavedOrigin v origin).getModes =
+            v.getModes ∧
+          (Vt.Ref.setAfter (Vt.Ref.resets Vt.Vt.feed) Vt.Vt.withSavedOrigin v origin).savedCursor =
+            Vt.Ref.Saved.plain origin v.savedCursor ∧
+          (Vt.Ref.setAfter (Vt.Ref.resets Vt.Vt.feed) Vt.Vt.withSavedOrigin v
+                origin).stashedCursor =
+            v.stashedCursor.map (Vt.Ref.Saved.plain origin) := by
   sorry
 
 end Terminal

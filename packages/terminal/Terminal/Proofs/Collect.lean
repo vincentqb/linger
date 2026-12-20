@@ -2082,6 +2082,90 @@ theorem long_restates {c : Stream.Csi} {f : UInt8} {r : Stream.Restate}
   · cases h
   · exact h
 
+theorem modes_ne_widens (priv on : Bool) (ns : List Nat) (final : UInt8) :
+    Stream.modesVerdict priv on ns final ≠ .widens := by
+  unfold Stream.modesVerdict
+  dsimp only
+  repeat' split
+  all_goals intro h; cases h
+
+theorem sgr_ne_widens (body : Bytes) (ps : List (Nat × Bool)) :
+    Stream.sgrVerdict body ps ≠ .widens := by
+  unfold Stream.sgrVerdict
+  dsimp only
+  repeat' split
+  all_goals intro h; cases h
+
+theorem plain_ne_widens (body : Bytes) (ps : List (Nat × Bool)) (f : UInt8) :
+    Stream.plainVerdict body ps f ≠ .widens := by
+  intro h
+  unfold Stream.plainVerdict at h
+  dsimp only at h
+  split at h
+  all_goals
+    first
+    | exact absurd h (modes_ne_widens _ _ _ _)
+    | exact absurd h (sgr_ne_widens _ _)
+    | ((repeat' split at h) <;> cases h)
+
+theorem inter_ne_widens (vs : List Nat) (m : Option UInt8) (i f : UInt8) :
+    Stream.interVerdict vs m i f ≠ .widens := by
+  unfold Stream.interVerdict
+  (repeat' split) <;> intro h <;> cases h
+
+theorem decModes_ne_widens (on : Bool) (ns : List Nat) (final : UInt8) :
+    Stream.decModes on ns final ≠ .widens := by
+  unfold Stream.decModes
+  dsimp only
+  repeat' split
+  all_goals
+    first
+    | exact modes_ne_widens _ _ _ _
+    | (intro h; cases h)
+
+theorem dec_ne_widens (vs : List Nat) (f : UInt8) : Stream.decVerdict vs f ≠ .widens := by
+  unfold Stream.decVerdict
+  dsimp only
+  split
+  all_goals
+    first
+    | exact decModes_ne_widens _ _ _
+    | ((repeat' split) <;> intro h <;> cases h)
+
+theorem ite_widens {p : Bool} {R : Stream.Verdict} {X : Bytes}
+    (h : (if (p && R.written) = true then Stream.Verdict.rewrites X else R) = .widens) :
+    R = .widens := by
+  split at h
+  · cases h
+  · exact h
+
+/-- No control sequence the terminal does not own widens a glyph (`Stream.csiVerdict`). -/
+theorem csi_ne_widens (body : Bytes) (f : UInt8) : Stream.csiVerdict body f ≠ .widens := by
+  intro h
+  unfold Stream.csiVerdict at h
+  dsimp only at h
+  generalize Stream.Csi.read body = c at h
+  split at h
+  · cases h
+  split at h
+  · exact absurd h (sgr_ne_widens _ _)
+  replace h := ite_widens h
+  split at h
+  · exact absurd h (plain_ne_widens _ _ _)
+  · exact absurd h (dec_ne_widens _ _)
+  · exact absurd h (inter_ne_widens _ _ _ _)
+  · cases h
+
+/-- No long control sequence widens a glyph (`Stream.longVerdict`). -/
+theorem long_ne_widens (c : Stream.Csi) (f : UInt8) : Stream.longVerdict c f ≠ .widens := by
+  intro h
+  unfold Stream.longVerdict at h
+  split at h
+  · cases h
+  split at h
+  · cases h
+  · exact csi_ne_widens _ _ h
+
 /-- An encoding's mode is none `Stream.decMode` reads. -/
 theorem ofMode_decMode {n : Nat} {e : Encoding} (h : Encoding.ofMode n = some e) (on : Bool) :
     Stream.decMode on n = none := by

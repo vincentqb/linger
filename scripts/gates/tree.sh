@@ -80,8 +80,8 @@ emitter_claims="$(awk '
         if (name ~ /^[A-Za-z][A-Za-z0-9_.]*$/) sub(/.*[.]/, "", name)
         print "Verify/Coverage.lean:emitters:" name } }
     print "#rows " rows }' Verify/Coverage.lean)"
-[ "$(printf '%s\n' "$emitter_claims" | sed -n 's/^#rows //p')" = 43 ] \
-  || fail "Verify/Coverage.lean's emitter table no longer reads as its 43 rows"
+[ "$(printf '%s\n' "$emitter_claims" | sed -n 's/^#rows //p')" = 46 ] \
+  || fail "Verify/Coverage.lean's emitter table no longer reads as its 46 rows"
 { printf '%s\n' "$thm_decls" '#cites'; cite_scan; printf '%s\n' "$emitter_claims" | grep -v '^#rows '; } \
 | CITE_ABSENT="$cite_absent" CITE_FOREIGN="$cite_foreign" awk -F: '
   BEGIN { n = split(ENVIRON["CITE_ABSENT"], L, " "); for (i = 1; i <= n; i++) absent[L[i]] = 1

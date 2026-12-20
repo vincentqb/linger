@@ -580,44 +580,30 @@ parameter that selects none ignored. -/
 def penOf (params : List Nat) : Terminal.Vt.Pen :=
   (params.filterMap attributeOf).foldl Terminal.Vt.Ref.Sgr.apply {}
 
-/-- **The cells a line's characters take**, each in the pen of its style (`penOf`), within `width`
-columns, after `used` of them, added to `cells`, the cells so far, last first: each character as a
-frame shows it (`shownChar`), as wide as `charWidth` says; a character of no width joins the cell
-before it when that cell is narrow and holds fewer than eight marks, and is dropped otherwise; a
-wide one takes a cell and the blank shadow cell after it, both in its pen; and the first character
-that does not fit ends the line. -/
+/-- **The cells a line's characters make**, each in the pen of its style (`penOf`), added to
+`cells`, the cells so far, last first: each character as a frame shows it (`shownChar`), a cell of
+its own when it takes a column as the emulator's reference measures it (`Terminal.Vt.Ref.width`),
+and a mark of the cell before it when it takes none, dropped when no cell is before it. -/
 @[expose]
-def lineCells (charWidth : Char → Nat) (width : Nat) :
-    Nat → List Terminal.Vt.Cell → List (Char × List Nat) → List Terminal.Vt.Cell
-  | _, cells, [] => cells
-  | used, cells, (raw, params) :: rest =>
-    if charWidth (shownChar raw) == 0 then
+def textCells : List Terminal.Vt.Cell → List (Char × List Nat) → List Terminal.Vt.Cell
+  | cells, [] => cells
+  | cells, (raw, params) :: rest =>
+    if Terminal.Vt.Ref.width (shownChar raw) == 0 then
       match cells with
       | last :: before =>
-        if last.width == 1 && last.marks.length < 8 then
-          lineCells charWidth width used
-            ({ last with marks := last.marks ++ [shownChar raw] } :: before) rest
-        else lineCells charWidth width used cells rest
-      | [] => lineCells charWidth width used cells rest
-    else
-      if used + charWidth (shownChar raw) > width then cells
-      else
-        if charWidth (shownChar raw) == 2 then
-          lineCells charWidth width (used + 2)
-            ({ base := ' ', marks := [], width := 0, pen := penOf params } ::
-              { base := shownChar raw, width := 2, pen := penOf params } :: cells)
-            rest
-        else
-          lineCells charWidth width (used + 1)
-            ({ base := shownChar raw, pen := penOf params } :: cells) rest
+        textCells ({ last with marks := last.marks ++ [shownChar raw] } :: before) rest
+      | [] => textCells [] rest
+    else textCells ({ base := shownChar raw, pen := penOf params } :: cells) rest
 
-/-- **The row a line shows** on a terminal `cols` wide: the cells of its characters within
-`cols - 1` columns (`lineCells`), so that the last column stays blank, then blank cells in the
-default pen to the width. -/
+/-- **The row a line shows** on a terminal `cols` wide: the glyphs of its characters' cells
+(`textCells`, `Terminal.Vt.Ref.glyphsOf`), as many as fit within `cols - 1` columns, laid out as
+the emulator's reference lays glyphs out (`Terminal.Vt.Ref.placeFrom`), the columns after the last
+that fits blank, so that the last column stays blank, then blank cells in the default pen to the
+width. -/
 @[expose]
-def lineRow (charWidth : Char → Nat) (cols : Nat) (line : List (Char × List Nat)) :
-    Terminal.Vt.Row :=
-  let cells := (lineCells charWidth (cols - 1) 0 [] line).reverse
+def lineRow (cols : Nat) (line : List (Char × List Nat)) : Terminal.Vt.Row :=
+  let cells :=
+    Terminal.Vt.Ref.placeFrom (cols - 1) 0 (Terminal.Vt.Ref.glyphsOf (textCells [] line).reverse)
   (cells ++ List.replicate (cols - cells.length) ({} : Terminal.Vt.Cell)).toArray
 
 end Linger.Selector.Picker
@@ -757,7 +743,7 @@ def Shows {T : Type} (Sel : Machine) (ready : T → Prop) (feed : T → List UIn
               (Sel.frame s snapshot statusOf loaded paint savedTmux remoteAge (colCount v)
                 (rowCount v)))
             y =
-          lineRow charWidth (colCount v)
+          lineRow (colCount v)
             ((lines S L Sel.row charWidth align s snapshot statusOf loaded paint savedTmux remoteAge
                   (rowCount v)).getD
               y [])

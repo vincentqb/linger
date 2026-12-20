@@ -3,7 +3,6 @@ module
 import Linger.Os.CoreCode.Env
 import Linger.Session.CoreCode.Checkpoint
 public import Linger.Session.WorldCode.Paths
-public import Linger.Session.CoreSpec
 import Os.WorldCode
 
 public section

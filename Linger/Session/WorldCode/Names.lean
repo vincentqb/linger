@@ -5,7 +5,7 @@ import Linger.Session.CoreCode.Names
 import Linger.Session.WorldCode.Paths
 import Linger.Target.CoreCode.Remote
 import Os.WorldCode
-public import Linger.Session.CoreSpec
+public import Linger.Session.CoreSpec.Names
 
 public section
 

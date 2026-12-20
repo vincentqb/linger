@@ -583,16 +583,27 @@ theorem fine_rowAnsi (row : Row) (p : Pen) : Fine (rowAnsi row p).1 := by
     · exact hacc
     · exact Fine.append hacc (fine_penSgr _)
 
+/-- CHA, the cursor's move to a column. -/
+theorem fine_cha (n : Nat) : Fine (csiNum n 0x47) := fine_csiNum n 0x47 (by decide) (by decide)
+
+/-- The cells a row holds back, each written at its column in its pen. -/
+theorem fine_heldAnsi (row : Row) (p : Pen) : Fine (heldAnsi row p).1 :=
+  Fine.streamPred.heldAnsi fine_cha fine_penSgr fine_cellText row p
+
+/-- A row's paint: the row with the cells it holds back blank, then those cells. -/
+theorem fine_rowPaint (row : Row) (p : Pen) : Fine (rowPaint row p).1 :=
+  Fine.append (fine_rowAnsi _ _) (fine_heldAnsi _ _)
+
 /-! ## The repaint -/
 
 theorem fine_gridAnsi (grid : Array Row) : Fine (gridAnsi grid) :=
   Fine.streamPred.gridAnsi (fine_csiNum 0 0x6D (by decide) (by decide))
-    (fine_csiPlain 0x48 (by decide) (by decide)) fine_crlf fine_rowAnsi grid
+    (fine_csiPlain 0x48 (by decide) (by decide)) fine_crlf fine_rowPaint grid
 
 theorem fine_historyPaint (ls : List (Row × End)) :
-    Fine (csiNum 0 0x6D ++ (csiB ++ [0x48] ++ historyLines rowAnsi ls {})) :=
+    Fine (csiNum 0 0x6D ++ (csiB ++ [0x48] ++ historyLines rowPaint ls {})) :=
   Fine.streamPred.historyPaint (fine_csiNum 0 0x6D (by decide) (by decide))
-    (fine_csiPlain 0x48 (by decide) (by decide)) fine_crlf fine_rowAnsi ls
+    (fine_csiPlain 0x48 (by decide) (by decide)) fine_crlf fine_rowPaint ls
 
 theorem fine_scrollbackAnsi (v : Vt) : Fine (scrollbackAnsi v) := by
   unfold scrollbackAnsi
@@ -681,23 +692,21 @@ theorem fine_charsetsAround (s : Saved) {save : Bytes} (h : Fine save) :
 theorem fine_originOffAnsi (s : Saved) : Fine (originOffAnsi s) :=
   Fine.streamPred.originOffAnsi (fine_modeSet 6 false) s
 
-theorem fine_keptAnsi (v : Vt) : Fine (keptAnsi v) := by
-  unfold keptAnsi
-  exact
-    Fine.append
-      (Fine.append
-        (Fine.append
-          (Fine.append
-            (Fine.append
-              (Fine.append
-                (Fine.append (fine_csiPriv 47 0x68 (by decide) (by decide))
-                  (fine_csiNum 0 0x6D (by decide) (by decide)))
-                fine_cleanAnsi)
-              (fine_gridAnsi _))
-            (fine_parkAnsi _ _ _))
-          (fine_charsetsAround _ (fine_escSeq 0x37 (by decide) (by decide) (by decide))))
-        (fine_originOffAnsi _))
-      (fine_modeSet 47 false)
+/-- A slot's park and save, with the cells its row holds back erased before them and written
+after them. -/
+theorem fine_slotAnsi (cols : Nat) (grid : Array Row) (s : Saved) {save : Bytes}
+    (h : Fine (charsetsAround s save)) : Fine (slotAnsi cols grid s save) :=
+  Fine.streamPred.slotAnsi fine_parkAnsi fine_originOffAnsi fine_cup
+    (fine_csiNum 2 0x58 (by decide) (by decide)) fine_heldAnsi cols grid s h
+
+theorem fine_keptAnsi (v : Vt) : Fine (keptAnsi v) :=
+  Fine.streamPred.keptAnsi
+    (fun _ hf => by rcases hf with rfl | rfl <;> exact fine_csiPriv 47 _ (by decide) (by decide))
+    (fine_csiNum 0 0x6D (by decide) (by decide)) fine_cleanAnsi fine_gridAnsi
+    (fun _ _ s =>
+      fine_slotAnsi _ _ _
+        (fine_charsetsAround s (fine_escSeq 0x37 (by decide) (by decide) (by decide))))
+    v
 
 theorem fine_screensAnsi (v : Vt) : Fine (screensAnsi v) := by
   unfold screensAnsi
@@ -714,9 +723,7 @@ theorem fine_screensAnsi (v : Vt) : Fine (screensAnsi v) := by
         (fine_gridAnsi _)
 
 theorem fine_savedAnsi (v : Vt) : Fine (savedAnsi v) :=
-  Fine.streamPred.savedAnsi fine_parkAnsi
-    (fun s => fine_charsetsAround s (fine_escSeq 0x37 (by decide) (by decide) (by decide)))
-    fine_originOffAnsi v
+  fine_slotAnsi _ _ _ (fine_charsetsAround _ (fine_escSeq 0x37 (by decide) (by decide) (by decide)))
 
 theorem fine_regionAnsi (v : Vt) : Fine (regionAnsi v) :=
   Fine.streamPred.regionAnsi (fun a b => fine_csiNum2 a b _ (by decide) (by decide)) v

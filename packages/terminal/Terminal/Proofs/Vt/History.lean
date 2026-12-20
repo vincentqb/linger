@@ -805,13 +805,62 @@ theorem printMark {v : Vt} (h : Good v) (ch : Char) : Grows v (v.printMark ch) :
 theorem printAdvance {v : Vt} (h : Good v) (w : Nat) : Grows v (v.printAdvance w) :=
   frame h (by rw [frame_printAdvance])
 
+/-- An early wrap from the cursor's cell adds what the wrap scrolls off. -/
+theorem wrapEarly {v : Vt} (h : Good v) (p : Pen) : Grows v (v.wrapEarly p) := by
+  have h1 := Good.putCell v.cursor.x v.cursor.y (Cell.erased p) h
+  have h2 := Good.mendRow v.cursor.x v.cursor.y h1
+  exact
+    (putCell h _ _ _).trans
+      ((mendRow h1 _ _).trans
+        ((unpadAbove _ _ _).trans (wrapEnding (Good.unpadAbove v.cursor.y true h2) _)))
+
+/-- Laying a glyph of two columns adds nothing. -/
+theorem layWide {v : Vt} (h : Good v) (g : Cell) : Grows v (v.layWide g) := by
+  unfold Vt.layWide
+  dsimp only
+  split
+  all_goals
+    refine Grows.trans ?_ (unpadAbove _ _ _)
+    exact frame h rfl
+
+/-- A mark that widens its glyph adds what an early wrap scrolls off. -/
+theorem printWiden {v : Vt} (h : Good v) (c : Char) : Grows v (v.printWiden c) := by
+  have hw :
+    Good
+      { v with
+        cursor :=
+          { v.cursor with
+            x := v.markCol, pending := false } } :=
+    Good.set_cursor v _ (Good.markCol_lt h) h.curY h.originIn (Good.pend_of_false rfl) h
+  have hf :
+    Grows v
+      { v with
+        cursor :=
+          { v.cursor with
+            x := v.markCol, pending := false } } :=
+    frame h rfl
+  unfold Vt.printWiden
+  dsimp only
+  split
+  · exact hf.trans (layWide hw _)
+  · split
+    · exact (hf.trans (wrapEarly hw _)).trans (layWide (Good.wrapEarly _ hw) _)
+    · exact refl
+
 theorem print {v : Vt} (h : Good v) (ch : Char) : Grows v (v.print ch) := by
+  have hm :
+    Grows v
+      (if v.widens (v.printChar ch) = true then v.printWiden (v.printChar ch)
+      else v.printMark (v.printChar ch)) := by
+    split
+    · exact printWiden h _
+    · exact printMark h _
   unfold Vt.print
   dsimp only
   split
   · split
-    · exact (printMark h _).withLast _
-    · exact printMark h _
+    · exact hm.withLast _
+    · exact hm
   · have h1 := Good.printWrap h
     have h2 := Good.printWideWrap (charWidth (v.printChar ch)) h1
     have h3 := Good.printShift (charWidth (v.printChar ch)) h2

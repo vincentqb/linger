@@ -104,6 +104,71 @@ theorem rowAnsi_len_seed (row : Row) (p q : Pen) :
   rw [foldl_rowSlot_range row ([], p), foldl_rowSlot_range row ([], q)]
   exact foldl_rowSlot_seed q _ [] [] p q (Or.inr ⟨rfl, rfl⟩)
 
+/-- A row's paint leaves in effect the same pen from any two seeds, unless no cell of the row
+paints. -/
+theorem foldl_rowSlot_pen :
+    ∀ (cs : List Cell) (B1 B2 : Bytes) (p1 p2 : Pen),
+      (cs.foldl rowSlot (B1, p1)).2 = (cs.foldl rowSlot (B2, p2)).2 ∨ ∀ c ∈ cs, c.width = 0
+  | [], _, _, _, _ => Or.inr fun _ h => absurd h List.not_mem_nil
+  | c :: cs, B1, B2, p1, p2 => by
+    rw [List.foldl_cons, List.foldl_cons]
+    by_cases hw : c.width = 0
+    · rw [rowSlot_eq_shadow c B1 p1 hw, rowSlot_eq_shadow c B2 p2 hw]
+      rcases foldl_rowSlot_pen cs B1 B2 p1 p2 with h | h
+      · exact Or.inl h
+      · refine Or.inr fun d hd => ?_
+        rcases List.mem_cons.mp hd with rfl | hd
+        · exact hw
+        · exact h d hd
+    · rw [rowSlot_eq_nonzero B1 p1 c hw, rowSlot_eq_nonzero B2 p2 c hw]
+      exact Or.inl ((rowSlot_fold_split cs _ c.pen).2.trans (rowSlot_fold_split cs _ c.pen).2.symm)
+
+/-- The array-level form of `foldl_rowSlot_pen`. -/
+theorem rowAnsi_pen_seed (row : Row) (p q : Pen) :
+    (rowAnsi row p).2 = (rowAnsi row q).2 ∨ ∀ c ∈ row.toList, c.width = 0 := by
+  unfold rowAnsi
+  simp only [← Array.foldl_toList]
+  exact foldl_rowSlot_pen row.toList [] [] p q
+
+/-- A row that holds no cell back writes nothing after its paint. -/
+theorem heldAnsi_of_none {row : Row} (h : ∀ x, x < row.size → heldBack row x = false) (p : Pen) :
+    heldAnsi row p = ([], p) := by
+  unfold heldAnsi
+  rw [show (List.range row.size).reverse.filter (heldBack row) = [] from by
+      rw [List.filter_eq_nil_iff]
+      intro x hx
+      rw [List.mem_reverse, List.mem_range] at hx
+      simp [h x hx]]
+  rfl
+
+/-- A row holds no cell back when no cell of it with its held cells blank paints. -/
+theorem heldBack_of_blank {row : Row} (h : ∀ c ∈ (withHeld row).toList, c.width = 0) :
+    ∀ x, x < row.size → heldBack row x = false := by
+  intro x hx
+  cases hb : heldBack row x
+  · rfl
+  · have hx' : x < (withHeld row).size := by
+      rw [size_withHeld]; exact hx
+    have hat := at_withHeld_of_true hx (by rw [hb, Bool.true_or])
+    have hmem := h _ (Array.getElem_mem_toList hx')
+    rw [← getD_lt' (withHeld row) x default hx',
+      show (withHeld row).getD x default = (withHeld row).at x from rfl, hat] at hmem
+    exact absurd hmem Nat.one_ne_zero
+
+/-- **The seed lemma, for a painted row**: from pen `p` instead of pen `q` the paint, its held
+cells included, costs at most one `penSgr q` more. The held cells are written from the pen the row
+leaves, the same from both seeds unless no cell paints, and then none is held. -/
+theorem rowPaint_len_seed (row : Row) (p q : Pen) :
+    (rowPaint row p).1.length ≤ (rowPaint row q).1.length + (penSgr q).length := by
+  have hs := rowAnsi_len_seed (withHeld row) p q
+  rw [rowPaint_fst, rowPaint_fst, List.length_append, List.length_append]
+  rcases rowAnsi_pen_seed (withHeld row) p q with he | hz
+  · rw [he]; omega
+  · have hn := heldBack_of_blank hz
+    rw [heldAnsi_of_none hn, heldAnsi_of_none hn]
+    simp only [List.length_nil]
+    omega
+
 /-- A single decimal digit. `digits` is well-founded recursion, so `decide` and `rfl` get
 stuck on it and unfolding it inside `simp` loops; this is the rewrite to use instead. -/
 theorem digits_of_lt {n : Nat} (h : n < 10) : digits n = [UInt8.ofNat (0x30 + n)] := by
@@ -119,16 +184,16 @@ theorem written_of_ne (row : Row) {e : End} (h : e ≠ .hard) : written row e = 
   rw [ite_eq_right h]
 
 /-- The cost of a row that ends soft pays for its paint from any incoming pen and a CR LF. -/
-theorem rowAnsi_len_add_crlf_le_cost (row : Row) (p : Pen) :
-    (rowAnsi row p).1.length + 2 ≤ sbRowCost row .soft := by
-  have h := rowAnsi_len_seed row p ({} : Pen)
+theorem rowPaint_len_add_crlf_le_cost (row : Row) (p : Pen) :
+    (rowPaint row p).1.length + 2 ≤ sbRowCost row .soft := by
+  have h := rowPaint_len_seed row p ({} : Pen)
   rw [penSgr_default_len] at h
   unfold sbRowCost
   rw [written_of_ne row (e := .soft) (by decide)]
   omega
 
 /-- Two paints of the same cells leave the same pen, or each leaves the pen it started from. -/
-theorem foldl_rowSlot_pen :
+theorem foldl_rowSlot_pen_or_seed :
     ∀ (cs : List Cell) (B1 B2 : Bytes) (p1 p2 : Pen),
       (cs.foldl rowSlot (B1, p1)).2 = (cs.foldl rowSlot (B2, p2)).2 ∨
         ((cs.foldl rowSlot (B1, p1)).2 = p1 ∧ (cs.foldl rowSlot (B2, p2)).2 = p2)
@@ -137,10 +202,11 @@ theorem foldl_rowSlot_pen :
     rw [List.foldl_cons, List.foldl_cons]
     by_cases hw : c.width = 0
     · rw [rowSlot_eq_shadow c B1 p1 hw, rowSlot_eq_shadow c B2 p2 hw]
-      exact foldl_rowSlot_pen cs B1 B2 p1 p2
+      exact foldl_rowSlot_pen_or_seed cs B1 B2 p1 p2
     · rw [rowSlot_eq_nonzero B1 p1 c hw, rowSlot_eq_nonzero B2 p2 c hw]
       rcases
-        foldl_rowSlot_pen cs ((if c.pen == p1 then B1 else B1 ++ penSgr c.pen) ++ cellText c)
+        foldl_rowSlot_pen_or_seed cs
+          ((if c.pen == p1 then B1 else B1 ++ penSgr c.pen) ++ cellText c)
           ((if c.pen == p2 then B2 else B2 ++ penSgr c.pen) ++ cellText c) c.pen c.pen with
         h | h
       · exact Or.inl h
@@ -151,7 +217,42 @@ theorem rowAnsi_pen (row : Row) (p q : Pen) :
     (rowAnsi row p).2 = (rowAnsi row q).2 ∨ ((rowAnsi row p).2 = p ∧ (rowAnsi row q).2 = q) := by
   unfold rowAnsi
   rw [foldl_rowSlot_range row ([], p), foldl_rowSlot_range row ([], q)]
-  exact foldl_rowSlot_pen _ [] [] p q
+  exact foldl_rowSlot_pen_or_seed _ [] [] p q
+
+/-- Two folds of `heldStep` leave the same pen, or each leaves the pen it started from. -/
+theorem foldl_heldStep_pen (g : Row) :
+    ∀ (L : List Nat) (B1 B2 : Bytes) (p1 p2 : Pen),
+      (L.foldl (heldStep g) (B1, p1)).2 = (L.foldl (heldStep g) (B2, p2)).2 ∨
+        ((L.foldl (heldStep g) (B1, p1)).2 = p1 ∧ (L.foldl (heldStep g) (B2, p2)).2 = p2)
+  | [], _, _, _, _ => Or.inr ⟨rfl, rfl⟩
+  | x :: L, B1, B2, p1, p2 => by
+    rw [List.foldl_cons, List.foldl_cons]
+    rcases
+      foldl_heldStep_pen g L (heldStep g (B1, p1) x).1 (heldStep g (B2, p2) x).1 (g.at x).pen
+        (g.at x).pen with
+      h | h
+    · exact Or.inl h
+    · exact Or.inl (h.1.trans h.2.symm)
+
+/-- Two paints of a row's held cells leave the same pen, or each leaves the pen it started
+from. -/
+theorem heldAnsi_pen (row : Row) (p q : Pen) :
+    (heldAnsi row p).2 = (heldAnsi row q).2 ∨
+      ((heldAnsi row p).2 = p ∧ (heldAnsi row q).2 = q) := by
+  rw [heldAnsi_eq, heldAnsi_eq]
+  exact foldl_heldStep_pen row _ [] [] p q
+
+/-- Two paints of a row, its held cells included, leave the same pen, or each leaves the pen it
+started from. -/
+theorem rowPaint_pen (row : Row) (p q : Pen) :
+    (rowPaint row p).2 = (rowPaint row q).2 ∨
+      ((rowPaint row p).2 = p ∧ (rowPaint row q).2 = q) := by
+  rw [rowPaint_snd, rowPaint_snd]
+  rcases rowAnsi_pen (withHeld row) p q with h | ⟨h1, h2⟩
+  · rw [h]
+    exact Or.inl rfl
+  · rw [h1, h2]
+    exact heldAnsi_pen row p q
 
 /-- The length of the SGR 0 a history line may end in. -/
 theorem sgr0_len (c : Prop) [Decidable c] :
@@ -161,19 +262,19 @@ theorem sgr0_len (c : Prop) [Decidable c] :
 /-- A history line painted from a pen with the default background, with the SGR 0 it may end
 in and its CR LF, costs no more than its row. -/
 theorem line_len_le_cost (row : Row) (e : End) (p : Pen) (hp : p.bg = .default) :
-    (rowAnsi (written row e) p).1.length +
-        (if (rowAnsi (written row e) p).2.bg = .default then 0 else 4) +
+    (rowPaint (written row e) p).1.length +
+        (if (rowPaint (written row e) p).2.bg = .default then 0 else 4) +
         2 ≤
       sbRowCost row e := by
-  have hs := rowAnsi_len_seed (written row e) p ({} : Pen)
+  have hs := rowPaint_len_seed (written row e) p ({} : Pen)
   rw [penSgr_default_len] at hs
   have hc :
     sbRowCost row e =
-      (rowAnsi (written row e) {}).1.length + 6 +
-        (if (rowAnsi (written row e) {}).2.bg = .default then 0 else 4) :=
+      (rowPaint (written row e) {}).1.length + 6 +
+        (if (rowPaint (written row e) {}).2.bg = .default then 0 else 4) :=
     rfl
   rw [hc]
-  rcases rowAnsi_pen (written row e) p {} with h | ⟨h1, -⟩
+  rcases rowPaint_pen (written row e) p {} with h | ⟨h1, -⟩
   · rw [h]; omega
   · rw [h1, ite_eq_left hp]; omega
 
@@ -181,12 +282,13 @@ theorem line_len_le_cost (row : Row) (e : End) (p : Pen) (hp : p.bg = .default) 
 rows. -/
 theorem historyLines_len_le :
     ∀ (ls : List (Row × End)) (p : Pen),
-      p.bg = .default → (historyLines rowAnsi ls p).length ≤ (ls.map fun l => sbRowCost l.1 l.2).sum
+      p.bg = .default →
+        (historyLines rowPaint ls p).length ≤ (ls.map fun l => sbRowCost l.1 l.2).sum
   | [], _, _ => by simp [historyLines]
   | (r, e) :: ls, p, hp => by
     have hl := line_len_le_cost r e p hp
     have hn :
-      (if (rowAnsi (written r e) p).2.bg = .default then (rowAnsi (written r e) p).2 else {}).bg =
+      (if (rowPaint (written r e) p).2.bg = .default then (rowPaint (written r e) p).2 else {}).bg =
         .default := by
       split
       · assumption
@@ -199,15 +301,15 @@ theorem historyLines_len_le :
 /-- The history lines written from the default pen leave four bytes of their rows' cost
 unused: the first line's paint starts in the pen the cost counts from. -/
 theorem historyLines_len_le_default (r : Row) (e : End) (ls : List (Row × End)) :
-    (historyLines rowAnsi ((r, e) :: ls) {}).length + 4 ≤
+    (historyLines rowPaint ((r, e) :: ls) {}).length + 4 ≤
       (((r, e) :: ls).map fun l => sbRowCost l.1 l.2).sum := by
   have hc :
     sbRowCost r e =
-      (rowAnsi (written r e) {}).1.length + 6 +
-        (if (rowAnsi (written r e) {}).2.bg = .default then 0 else 4) :=
+      (rowPaint (written r e) {}).1.length + 6 +
+        (if (rowPaint (written r e) {}).2.bg = .default then 0 else 4) :=
     rfl
   have hn :
-    (if (rowAnsi (written r e) {}).2.bg = .default then (rowAnsi (written r e) {}).2 else {}).bg =
+    (if (rowPaint (written r e) {}).2.bg = .default then (rowPaint (written r e) {}).2 else {}).bg =
       .default := by
     split
     · assumption
@@ -781,63 +883,132 @@ theorem written_full (row : Row) (e : End) (h : (written row e).size = row.size)
   rw [ht0, List.append_nil] at ht
   exact Array.ext' ht.symm
 
-/-- The paint of the cells a line writes is the fold over its row's first cells. -/
-theorem rowAnsi_written (row : Row) (e : End) (p : Pen) :
-    rowAnsi (written row e) p =
-      ((List.range (written row e).size).map (fun i => row.at (0 + i))).foldl rowSlot ([], p) := by
+/-- No cell is held back within two columns of the end of the cells a line writes. -/
+theorem heldBack_written_rest (row : Row) (e : End) {x : Nat} (h : (written row e).size ≤ x + 2) :
+    heldBack row x = false := by
+  by_cases hx : x + 2 < row.size
+  · exact
+      heldBack_of_regional (row := row) (x := x)
+        (by
+          rw [written_rest row e h hx]; decide)
+  · exact heldBack_of_size_le (row := row) (x := x) (by omega)
+
+/-- The cells a line writes hold back the cells its row holds back. -/
+theorem heldBack_written (row : Row) (e : End) (x : Nat) :
+    heldBack (written row e) x = heldBack row x := by
+  by_cases hx : x + 2 < (written row e).size
+  · rw [heldBack_eq, heldBack_eq, written_at row e (show x < (written row e).size by omega),
+      written_at row e hx]
+  · rw [heldBack_of_size_le (row := written row e) (x := x) (by omega),
+      heldBack_written_rest row e (x := x) (by omega)]
+
+/-- A cell a line writes, with the cells it holds back blank, is its row's so. -/
+theorem withHeld_written_at (row : Row) (e : End) {i : Nat} (hi : i < (written row e).size) :
+    (withHeld (written row e)).at i = (withHeld row).at i := by
+  rw [at_withHeld hi, at_withHeld (Nat.lt_of_lt_of_le hi (written_size_le row e)), heldBack_written,
+    heldBack_written, written_at row e hi]
+
+/-- The paint of the cells a line writes, with the cells they hold back blank, is the fold over
+its row's first cells with its held cells blank. -/
+theorem rowAnsi_withHeld_written (row : Row) (e : End) (p : Pen) :
+    rowAnsi (withHeld (written row e)) p =
+      ((List.range (written row e).size).map (fun i => (withHeld row).at (0 + i))).foldl rowSlot
+        ([], p) := by
   unfold rowAnsi
-  rw [foldl_rowSlot_range]
+  rw [foldl_rowSlot_range, size_withHeld]
   congr 1
   apply List.map_congr_left
   intro i hi
   rw [Nat.zero_add]
-  exact written_at row e (List.mem_range.mp hi)
+  exact withHeld_written_at row e (List.mem_range.mp hi)
+
+/-- `heldStep`'s fold reads only the cells at the columns it writes. -/
+theorem foldl_heldStep_congr {g g' : Row} :
+    ∀ (L : List Nat) (acc : Bytes × Pen),
+      (∀ x ∈ L, g.at x = g'.at x) → L.foldl (heldStep g) acc = L.foldl (heldStep g') acc
+  | [], _, _ => rfl
+  | x :: L, acc, h => by
+    have hx : heldStep g acc x = heldStep g' acc x := by
+      unfold heldStep
+      rw [h x List.mem_cons_self]
+    rw [List.foldl_cons, List.foldl_cons, hx]
+    exact foldl_heldStep_congr L _ fun y hy => h y (List.mem_cons_of_mem x hy)
 
 /-- **A line written onto a blank row leaves its whole row there.** The paint of the cells the
-line writes ends with the cursor on the row, the decoder idle and every other row as it was,
-and the row then holds the row's every cell: those the line writes from the paint, the blank
-ones past them from the row as it was. -/
+line writes, its held cells included, ends with the cursor on the row, the decoder idle and every
+other row as it was, and the row then holds the row's every cell: those the line writes from the
+paint, the blank ones past them from the row as it was. -/
 theorem written_writes_row {w : Vt} {r : Row} {e : End} {p : Pen} {Y : Nat} (hrow : RowOk w.cols r)
-    (hpos : 0 < w.cols) (hm : Matches w { x := 0, y := Y, pen := p, pending := false } r 0)
-    (hC : Clear Y 0 w) :
-    (w.feed (rowAnsi (written r e) p).1).pstate = .ground ∧
-      (w.feed (rowAnsi (written r e) p).1).u8need = 0 ∧
-      (w.feed (rowAnsi (written r e) p).1).u8acc = 0 ∧
-      (w.feed (rowAnsi (written r e) p).1).modes.insert = false ∧
-      (w.feed (rowAnsi (written r e) p).1).modes.wrap = true ∧
-      (w.feed (rowAnsi (written r e) p).1).cursor.y = Y ∧
-      (w.feed (rowAnsi (written r e) p).1).pen = (rowAnsi (written r e) p).2 ∧
-      OffRow Y w (w.feed (rowAnsi (written r e) p).1) ∧
-      (w.feed (rowAnsi (written r e) p).1).getRow Y = r := by
-  by_cases hfull : (written r e).size = r.size
-  · rw [written_full r e hfull]
-    obtain ⟨pd, hM, hO⟩ := rowAnsi_writes_row hrow hpos hm
+    (hpos : 0 < w.cols) (hcl : w.cols < 65535)
+    (hm : Matches w { x := 0, y := Y, pen := p, pending := false } r 0) (hC : Clear Y 0 w) :
+    (w.feed (rowPaint (written r e) p).1).pstate = .ground ∧
+      (w.feed (rowPaint (written r e) p).1).u8need = 0 ∧
+      (w.feed (rowPaint (written r e) p).1).u8acc = 0 ∧
+      (w.feed (rowPaint (written r e) p).1).modes.insert = false ∧
+      (w.feed (rowPaint (written r e) p).1).modes.wrap = true ∧
+      (w.feed (rowPaint (written r e) p).1).cursor.y = Y ∧
+      (w.feed (rowPaint (written r e) p).1).pen = (rowPaint (written r e) p).2 ∧
+      OffRow Y w (w.feed (rowPaint (written r e) p).1) ∧
+      (w.feed (rowPaint (written r e) p).1).getRow Y = r := by
+  suffices h :
+    ∃ (X : Nat) (pd : Bool),
+      Matches (w.feed (rowPaint (written r e) p).1)
+          { x := X, y := Y, pen := (rowPaint (written r e) p).2, pending := pd } r w.cols ∧
+        OffRow Y w (w.feed (rowPaint (written r e) p).1)
+    by
+    obtain ⟨X, pd, hM, hO⟩ := h
     exact
       ⟨hM.ground, hM.u8need, hM.u8acc, hM.ins, hM.wrap, hM.curY, hM.pen, hO,
         row_eq_of_paint (cols := w.cols) hO.cols hrow hM⟩
+  by_cases hfull : (written r e).size = r.size
+  · rw [written_full r e hfull]
+    exact rowPaint_writes_row hrow hpos hcl hm
   · have hle := written_size_le r e
     have hsz : r.size = w.cols := hrow.size
     have hlt : (written r e).size < w.cols := by omega
-    have hblank : r.at (0 + (written r e).size) = {} := written_rest r e (by omega) (by omega)
+    have hblank : r.at (written r e).size = {} := written_rest r e (Nat.le_refl _) (by omega)
+    have hkeep : (withHeld r).at (0 + (written r e).size) = r.at (written r e).size := by
+      rw [Nat.zero_add]
+      refine at_withHeld_of_false ?_
+      rw [heldBack_written_rest r e (x := (written r e).size) (by omega),
+        heldBack_written_rest r e (x := (written r e).size - 1) (by omega), Bool.and_false,
+        Bool.false_or]
     obtain ⟨hM, hO, hC'⟩ :=
-      paint_upto hrow (written r e).size 0 w p rfl (by omega)
+      paint_upto (rowOk_withHeld hrow) (joinless_withHeld r) (written r e).size 0 w p rfl (by omega)
         (by
-          rw [hblank]; decide)
-        hm (hC.mono (Nat.zero_le _))
-    rw [← rowAnsi_written] at hM hO hC'
-    have hlen :
-      ((w.feed (rowAnsi (written r e) p).1).getRow Y).size =
-        (w.feed (rowAnsi (written r e) p).1).cols :=
-      hM.rowLen
-    refine ⟨hM.ground, hM.u8need, hM.u8acc, hM.ins, hM.wrap, hM.curY, hM.pen, hO, ?_⟩
-    apply Array.ext
-    · rw [hlen, hO.cols, hsz]
-    · intro j hj1 hj2
-      rw [← getD_lt' _ j default hj1, ← getD_lt' r j default hj2]
-      show (w.feed (rowAnsi (written r e) p).1).getCell j Y = r.at j
-      rcases Nat.lt_or_ge j (written r e).size with hj | hj
-      · exact hM.cells j (by omega)
-      · rw [hC' j (by omega), written_rest r e hj hj2]
+          rw [hkeep, hblank]; decide)
+        (matches_below (fun _ hj => absurd hj (Nat.not_lt_zero _)) hm) (hC.mono (Nat.zero_le _))
+    rw [← rowAnsi_withHeld_written] at hM hO hC'
+    have hMh :
+      Matches (w.feed (rowAnsi (withHeld (written r e)) p).1)
+        { x := 0 + (written r e).size, y := Y, pen := (rowAnsi (withHeld (written r e)) p).2,
+          pending := false }
+        (heldFrom r (written r e).size) w.cols := by
+      refine
+        ⟨hM.curX, hM.curY, hM.pend, hM.pen, hM.ground, hM.u8need, hM.u8acc, hM.ins, hM.wrap,
+          hM.ascii0, hM.ascii1, hM.rowLen, hM.inGrid, frontier_cols (rowOk_heldFrom _ hrow),
+          fun j hj => ?_⟩
+      rcases Nat.lt_or_ge j (written r e).size with hjk | hjk
+      · rw [at_heldFrom_withHeld (Or.inl hjk)]
+        exact hM.cells j (by omega)
+      · have hb : blankAt r (written r e).size j = false := by
+          unfold blankAt heldBelow
+          rw [heldBack_written_rest r e (x := j) (by omega),
+            heldBack_written_rest r e (x := j - 1) (by omega), Bool.false_and, Bool.false_and,
+            Bool.and_false, Bool.false_or]
+        rw [at_heldFrom_of_false hb, written_rest r e hjk (by omega)]
+        exact hC' j (by omega)
+    obtain ⟨X', pd', hM2, hO2⟩ := held_fold hrow hcl (written r e).size _ _ false _ hO.cols hMh
+    have hA :
+      heldAnsi (written r e) (rowAnsi (withHeld (written r e)) p).2 =
+        ((List.range (written r e).size).reverse.filter (heldBack r)).foldl (heldStep r)
+          ([], (rowAnsi (withHeld (written r e)) p).2) := by
+      rw [heldAnsi_eq, show heldBack (written r e) = heldBack r from funext (heldBack_written r e)]
+      exact
+        foldl_heldStep_congr _ _ fun x hx =>
+          written_at r e (List.mem_range.mp (List.mem_reverse.mp (List.mem_filter.mp hx).1))
+    rw [rowPaint_fst, rowPaint_snd, feed_append, hA]
+    exact ⟨X', pd', hM2, hO.trans hO2⟩
 
 /-- A cell erased in a pen with the default background is the blank cell. -/
 theorem erased_default {p : Pen} (h : p.bg = .default) : Cell.erased p = {} := by
@@ -908,10 +1079,10 @@ theorem row_eq_of_offRow {y y' : Nat} {u u' : Vt} (hO : OffRow y u u') (hne : y'
 the line writes of `L[off + Y]` on row `Y`, which leaves that row there; the row walk's
 `OffRow`/`SMap` layers carry every other field, the ring included (`OffRow.sb`). -/
 theorem pushing_paint {cols rows : Nat} {L B : List Row} {off Y : Nat} {p : Pen} {u : Vt} {r : Row}
-    {e : End} (hpos : 0 < cols) (hP : Pushing cols rows L B off Y Y p u) (hrok : RowOk cols r)
-    (hval : r = L.getD (off + Y) default) (hsum : off + (Y + 1) ≤ L.length) :
-    Painted cols rows L B off (Y + 1) Y (rowAnsi (written r e) p).2
-      (u.feed (rowAnsi (written r e) p).1) := by
+    {e : End} (hpos : 0 < cols) (hcl : cols < 65535) (hP : Pushing cols rows L B off Y Y p u)
+    (hrok : RowOk cols r) (hval : r = L.getD (off + Y) default) (hsum : off + (Y + 1) ≤ L.length) :
+    Painted cols rows L B off (Y + 1) Y (rowPaint (written r e) p).2
+      (u.feed (rowPaint (written r e) p).1) := by
   have hrow_u : RowOk u.cols r := by
     rw [hP.colsEq]; exact hrok
   have hgsY : Y < u.grid.size := by
@@ -923,9 +1094,11 @@ theorem pushing_paint {cols rows : Nat} {L B : List Row} {off Y : Nat} {p : Pen}
     written_writes_row (e := e) hrow_u
       (by
         rw [hP.colsEq]; exact hpos)
+      (by
+        rw [hP.colsEq]; exact hcl)
       hm0 (hP.fresh Y (Nat.le_refl _) hP.ylt)
-  have hstick : stick (u.feed (rowAnsi (written r e) p).1) = stick u :=
-    (smap_id_rowAnsi (written r e) p u hP.ground).2
+  have hstick : stick (u.feed (rowPaint (written r e) p).1) = stick u :=
+    (smap_id_rowPaint (written r e) p u hP.ground).2
   have hylt := hP.ylt
   refine
     ⟨?_, ?_, ?_, ?_, ?_, hg', hu', hua', hins', hwrap', ?_, ?_, hcy', hpen', ?_, ?_, ?_, by omega,
@@ -937,7 +1110,7 @@ theorem pushing_paint {cols rows : Nat} {L B : List Row} {off Y : Nat} {p : Pen}
     rw [this]; exact hP.top
   · have := congrArg Sticky.bot hstick; rw [stick_bot, stick_bot] at this
     rw [this]; exact hP.bot
-  · have h : (u.feed (rowAnsi (written r e) p).1).altGrid.isSome = false := by
+  · have h : (u.feed (rowPaint (written r e) p).1).altGrid.isSome = false := by
       have := congrArg Sticky.alt hstick; rw [stick_alt, stick_alt] at this
       rw [this, hP.alt]; rfl
     exact
@@ -1161,7 +1334,7 @@ leaves a background, and pushes it down by a `CRLF`; the `CRLF` either descends 
 `off` and `D` unchanged) or scrolls (`Y = bot`, one row evicted). Either way the frontier
 invariant `D = Y` comes back with a pen whose background is the default, so the two phases are
 one induction and no height is special. -/
-theorem push_units {cols rows : Nat} {L B : List Row} (hpos : 0 < cols)
+theorem push_units {cols rows : Nat} {L B : List Row} (hpos : 0 < cols) (hcl : cols < 65535)
     (hroom : B.length + L.length ≤ sbCap) :
     ∀ (ls : List (Row × End)) (off Y : Nat) (p : Pen) (u : Vt),
       Pushing cols rows L B off Y Y p u →
@@ -1170,7 +1343,7 @@ theorem push_units {cols rows : Nat} {L B : List Row} (hpos : 0 < cols)
         (∀ i (hi : i < ls.length), RowOk cols ls[i].1) →
         (∀ i (hi : i < ls.length), ls[i].1 = L.getD (off + Y + i) default) →
         ∃ off' Y' p',
-          Pushing cols rows L B off' Y' Y' p' (u.feed (historyLines rowAnsi ls p)) ∧
+          Pushing cols rows L B off' Y' Y' p' (u.feed (historyLines rowPaint ls p)) ∧
             p'.bg = .default ∧ off' + Y' = L.length
   | [], off, Y, p, u, hP, hbg, hlen, _, _ =>
     ⟨off, Y, p, by
@@ -1187,28 +1360,28 @@ theorem push_units {cols rows : Nat} {L B : List Row} (hpos : 0 < cols)
     have hrok0 : RowOk cols r := by
       have := hrok 0 (by simp)
       simpa using this
-    have hreset := painted_reset (pushing_paint (e := e) hpos hP hrok0 hr0 (by omega))
+    have hreset := painted_reset (pushing_paint (e := e) hpos hcl hP hrok0 hr0 (by omega))
     have hbg' :
-      (if (rowAnsi (written r e) p).2.bg = .default then (rowAnsi (written r e) p).2
+      (if (rowPaint (written r e) p).2.bg = .default then (rowPaint (written r e) p).2
           else ({} : Pen)).bg =
         .default := by
       split
       · assumption
       · rfl
     rw [show
-        historyLines rowAnsi ((r, e) :: ls) p =
-          (rowAnsi (written r e) p).1 ++
-            (if (rowAnsi (written r e) p).2.bg = .default then [] else [0x1B, 0x5B, 0x30, 0x6D]) ++
+        historyLines rowPaint ((r, e) :: ls) p =
+          (rowPaint (written r e) p).1 ++
+            (if (rowPaint (written r e) p).2.bg = .default then [] else [0x1B, 0x5B, 0x30, 0x6D]) ++
             crlfB ++
-            historyLines rowAnsi ls
-              (if (rowAnsi (written r e) p).2.bg = .default then (rowAnsi (written r e) p).2
+            historyLines rowPaint ls
+              (if (rowPaint (written r e) p).2.bg = .default then (rowPaint (written r e) p).2
               else {})
         from rfl,
       feed_append, feed_append, feed_append]
     rcases Nat.lt_or_ge Y (rows - 1) with hlt | hge
     · have hstep := painted_crlf_down hreset hlt
       exact
-        push_units hpos hroom ls off (Y + 1) _ _ hstep hbg' (by omega)
+        push_units hpos hcl hroom ls off (Y + 1) _ _ hstep hbg' (by omega)
           (fun i hi => by
             have :=
               hrok (i + 1)
@@ -1226,7 +1399,7 @@ theorem push_units {cols rows : Nat} {L B : List Row} (hpos : 0 < cols)
       have hstep := painted_crlf_push hroom hreset hYb (by omega) hbg'
       rw [show Y + 1 - 1 = Y from by omega] at hstep
       exact
-        push_units hpos hroom ls (off + 1) Y _ _ hstep hbg' (by omega)
+        push_units hpos hcl hroom ls (off + 1) Y _ _ hstep hbg' (by omega)
           (fun i hi => by
             have :=
               hrok (i + 1)
@@ -1299,17 +1472,18 @@ theorem rowOk_mem_sbRows (v : Vt) : ∀ r ∈ (sbRows v).toList, RowOk v.cols r 
 ring one row at a time and the `rows - 1` flush `CRLF`s drain whatever is still on screen; the
 two together evict exactly those rows, oldest first, and leave the decoder idle. -/
 theorem push_run {cols rows : Nat} {L B : List Row} {u : Vt} {ls : List (Row × End)}
-    (hls : ls.map Prod.fst = L) (hpos : 0 < cols) (hroom : B.length + L.length ≤ sbCap)
-    (hP : Pushing cols rows L B 0 0 0 {} u) (hrok : ∀ i (hi : i < ls.length), RowOk cols ls[i].1) :
-    (u.feed (historyLines rowAnsi ls {} ++ (List.replicate (rows - 1) crlfB).flatten)).sb.toList =
+    (hls : ls.map Prod.fst = L) (hpos : 0 < cols) (hcl : cols < 65535)
+    (hroom : B.length + L.length ≤ sbCap) (hP : Pushing cols rows L B 0 0 0 {} u)
+    (hrok : ∀ i (hi : i < ls.length), RowOk cols ls[i].1) :
+    (u.feed (historyLines rowPaint ls {} ++ (List.replicate (rows - 1) crlfB).flatten)).sb.toList =
         B ++ L ∧
-      (u.feed (historyLines rowAnsi ls {} ++ (List.replicate (rows - 1) crlfB).flatten)).pstate =
+      (u.feed (historyLines rowPaint ls {} ++ (List.replicate (rows - 1) crlfB).flatten)).pstate =
         .ground ∧
-      (u.feed (historyLines rowAnsi ls {} ++ (List.replicate (rows - 1) crlfB).flatten)).u8need =
+      (u.feed (historyLines rowPaint ls {} ++ (List.replicate (rows - 1) crlfB).flatten)).u8need =
         0 := by
   subst hls
   obtain ⟨off', Y', p', hP', hbg', hsum'⟩ :=
-    push_units hpos hroom ls 0 0 {} u hP rfl (by simp) hrok
+    push_units hpos hcl hroom ls 0 0 {} u hP rfl (by simp) hrok
       (fun i hi => by simp [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hi])
   have hylt := hP'.ylt
   have hd := push_descend ((rows - 1) - Y') off' Y' Y' p' _ hP' (by omega)
@@ -1317,8 +1491,8 @@ theorem push_run {cols rows : Nat} {L B : List Row} {u : Vt} {ls : List (Row × 
   have he := push_evict hroom Y' off' Y' p' _ hd hbg' (Nat.le_refl _)
   rw [Nat.sub_self] at he
   have hfeed :
-    u.feed (historyLines rowAnsi ls {} ++ (List.replicate (rows - 1) crlfB).flatten) =
-      ((u.feed (historyLines rowAnsi ls {})).feed
+    u.feed (historyLines rowPaint ls {} ++ (List.replicate (rows - 1) crlfB).flatten) =
+      ((u.feed (historyLines rowPaint ls {})).feed
             (List.replicate ((rows - 1) - Y') crlfB).flatten).feed
         (List.replicate Y' crlfB).flatten := by
     rw [feed_append,
@@ -1354,7 +1528,7 @@ theorem push_walk (v w : Vt) (hw : Good w) (hren : Renderable w) (hcols : w.cols
     (hroom : w.sb.size + (sbRows v).size ≤ sbCap) (hblank : ∀ y', y' < v.rows → Clear y' 0 w) :
     let z :=
       w.feed
-        (csiNum 0 0x6D ++ (csiB ++ [0x48] ++ historyLines rowAnsi (sbLines v) {}) ++
+        (csiNum 0 0x6D ++ (csiB ++ [0x48] ++ historyLines rowPaint (sbLines v) {}) ++
           (List.replicate (v.rows - 1) crlfB).flatten)
     z.sb.toList = w.sb.toList ++ (sbRows v).toList ∧ z.pstate = .ground ∧ z.u8need = 0 := by
   intro z
@@ -1484,8 +1658,10 @@ theorem push_walk (v w : Vt) (hw : Good w) (hren : Renderable w) (hcols : w.cols
       show ((sbRows v).toList).length = (sbRows v).size from by simp]
     exact hroom
   obtain ⟨h1, h2, h3⟩ :=
-    push_run (cols := v.cols) (rows := v.rows) (ls := sbLines v) (sbRows_toList v).symm hposc hroom'
-      hP fun i hi =>
+    push_run (cols := v.cols) (rows := v.rows) (ls := sbLines v) (sbRows_toList v).symm hposc
+      (by
+        have := hw.colsLe; omega)
+      hroom' hP fun i hi =>
       rowOk_mem_sbRows v _
         (by
           rw [sbRows_toList]
@@ -1493,7 +1669,7 @@ theorem push_walk (v w : Vt) (hw : Good w) (hren : Renderable w) (hcols : w.cols
   have hz :
     z =
       (w.feed (csiNum 0 0x6D ++ (csiB ++ [0x48]))).feed
-        (historyLines rowAnsi (sbLines v) {} ++ (List.replicate (v.rows - 1) crlfB).flatten) := by
+        (historyLines rowPaint (sbLines v) {} ++ (List.replicate (v.rows - 1) crlfB).flatten) := by
     show w.feed _ = _
     rw [← feed_append]
     simp only [List.append_assoc]
@@ -1952,7 +2128,7 @@ theorem scrollback_sb {u v : Vt} (hgood : Good u) (hren : Renderable u) (hgv : G
   have hsplit :
     scrollbackAnsi v =
       csiNum 3 0x4A ++
-        ((csiNum 0 0x6D ++ (csiB ++ [0x48] ++ historyLines rowAnsi (sbLines v) {}) ++
+        ((csiNum 0 0x6D ++ (csiB ++ [0x48] ++ historyLines rowPaint (sbLines v) {}) ++
             (List.replicate (v.rows - 1) crlfB).flatten) ++
           (csiNum 4 0x6C ++ modeSet 6 false ++ modeSet 7 true)) := by
     unfold scrollbackAnsi
@@ -1961,7 +2137,7 @@ theorem scrollback_sb {u v : Vt} (hgood : Good u) (hren : Renderable u) (hgv : G
   have hchain :
     u.feed (scrollbackAnsi v) =
       ((u.feed (csiNum 3 0x4A)).feed
-            (csiNum 0 0x6D ++ (csiB ++ [0x48] ++ historyLines rowAnsi (sbLines v) {}) ++
+            (csiNum 0 0x6D ++ (csiB ++ [0x48] ++ historyLines rowPaint (sbLines v) {}) ++
               (List.replicate (v.rows - 1) crlfB).flatten)).feed
         (csiNum 4 0x6C ++ modeSet 6 false ++ modeSet 7 true) := by
     rw [hsplit]

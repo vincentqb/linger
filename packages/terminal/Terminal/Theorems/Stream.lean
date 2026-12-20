@@ -205,8 +205,8 @@ theorem progress_source_rejects_title :
 theorem stream_exact (v : Vt.Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts, t.Ok) :
     ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
         (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).visible =
-          Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
-            Vt.Vt.getSlots v v.repeats ts) ∧
+          Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+            Vt.Vt.getModes Vt.Vt.getSlots Vt.Vt.repeats v ts) ∧
       (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).replies =
         Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
           Vt.stick Mediation.versionNumber v ts ∧
@@ -218,8 +218,8 @@ theorem stream_exact_rejects_silent :
         (∀ t ∈ ts, t.Ok) →
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.silent Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos
-                  Vt.Vt.getModes Vt.Vt.getSlots v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.Vt.repeats v ts) ∧
             ((Stream.silent Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
                 Vt.stick Mediation.versionNumber v ts ∧
@@ -237,8 +237,8 @@ theorem stream_exact_rejects_mute :
         (∀ t ∈ ts, t.Ok) →
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.mute Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos
-                  Vt.Vt.getModes Vt.Vt.getSlots v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.Vt.repeats v ts) ∧
             ((Stream.mute Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
                 Vt.stick Mediation.versionNumber v ts ∧
@@ -256,8 +256,8 @@ theorem stream_exact_rejects_unmarked :
         (∀ t ∈ ts, t.Ok) →
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.unmarked Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos
-                  Vt.Vt.getModes Vt.Vt.getSlots v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.Vt.repeats v ts) ∧
             ((Stream.unmarked Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
                 Vt.stick Mediation.versionNumber v ts ∧
@@ -275,8 +275,8 @@ theorem stream_exact_rejects_unversioned :
         (∀ t ∈ ts, t.Ok) →
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos
-                  Vt.Vt.getModes Vt.Vt.getSlots v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.Vt.repeats v ts) ∧
             (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
                 Vt.stick "" v ts ∧
@@ -295,8 +295,8 @@ theorem stream_exact_rejects_unrepeated :
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.unrepeated Mediation.feed) v .ground
                     (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos
-                  Vt.Vt.getModes Vt.Vt.getSlots v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.Vt.repeats v ts) ∧
             ((Stream.unrepeated Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
                 Vt.stick Mediation.versionNumber v ts ∧
@@ -318,8 +318,8 @@ theorem stream_exact_rejects_uncut :
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.showsAs (Vt.Ref.csi [5] 0x62) ([0x78] ++ Vt.Ref.csi [4] 0x62) Mediation.feed)
                     v .ground (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos
-                  Vt.Vt.getModes Vt.Vt.getSlots v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.Vt.repeats v ts) ∧
             ((Stream.showsAs (Vt.Ref.csi [5] 0x62) ([0x78] ++ Vt.Ref.csi [4] 0x62) Mediation.feed) v
                   .ground (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
@@ -342,8 +342,8 @@ theorem stream_exact_rejects_sub_passed :
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.subPassed Mediation.feed) v .ground
                     (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos
-                  Vt.Vt.getModes Vt.Vt.getSlots v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.Vt.repeats v ts) ∧
             ((Stream.subPassed Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
                 Vt.stick Mediation.versionNumber v ts ∧
@@ -362,8 +362,8 @@ theorem stream_exact_rejects_unfolded :
         (∀ t ∈ ts, t.Ok) →
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.unfolded Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos
-                  Vt.Vt.getModes Vt.Vt.getSlots v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.Vt.repeats v ts) ∧
             ((Stream.unfolded Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
                 Vt.stick Mediation.versionNumber v ts ∧
@@ -384,8 +384,8 @@ theorem stream_exact_rejects_capped :
         (∀ t ∈ ts, t.Ok) →
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.capped Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos
-                  Vt.Vt.getModes Vt.Vt.getSlots v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.Vt.repeats v ts) ∧
             ((Stream.capped Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
                 Vt.stick Mediation.versionNumber v ts ∧
@@ -405,8 +405,8 @@ theorem stream_exact_rejects_respelled :
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.respelled Mediation.feed) v .ground
                     (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos
-                  Vt.Vt.getModes Vt.Vt.getSlots v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.Vt.repeats v ts) ∧
             ((Stream.respelled Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
                 Vt.stick Mediation.versionNumber v ts ∧
@@ -429,8 +429,8 @@ theorem stream_exact_rejects_mode_report_passed :
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.asWritten [0x1B, 0x5B, 0x3F] 0x70 Mediation.feed) v .ground
                     (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos
-                  Vt.Vt.getModes Vt.Vt.getSlots v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.Vt.repeats v ts) ∧
             ((Stream.asWritten [0x1B, 0x5B, 0x3F] 0x70 Mediation.feed) v .ground
                   (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
@@ -452,8 +452,8 @@ theorem stream_exact_rejects_restore_passed :
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.asWritten [0x1B, 0x5B, 0x3F] 0x72 Mediation.feed) v .ground
                     (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos
-                  Vt.Vt.getModes Vt.Vt.getSlots v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.Vt.repeats v ts) ∧
             ((Stream.asWritten [0x1B, 0x5B, 0x3F] 0x72 Mediation.feed) v .ground
                   (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
@@ -475,8 +475,8 @@ theorem stream_exact_rejects_encoding_reset_passed :
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.asWritten [0x1B, 0x5B, 0x3F] 0x6C Mediation.feed) v .ground
                     (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos
-                  Vt.Vt.getModes Vt.Vt.getSlots v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.Vt.repeats v ts) ∧
             ((Stream.asWritten [0x1B, 0x5B, 0x3F] 0x6C Mediation.feed) v .ground
                   (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
@@ -500,8 +500,8 @@ theorem stream_exact_rejects_meta_unrecognized :
                       [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x3B, 0x30, 0x24, 0x79]
                       Mediation.feed)
                     v .ground (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos
-                  Vt.Vt.getModes Vt.Vt.getSlots v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.Vt.repeats v ts) ∧
             ((Stream.answersAs [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x24, 0x70]
                     [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x3B, 0x30, 0x24, 0x79]
                     Mediation.feed)
@@ -524,8 +524,8 @@ theorem stream_exact_rejects_shape_several_withheld :
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.withholds [0x1B, 0x5B, 0x31, 0x3B, 0x32, 0x20, 0x71] Mediation.feed) v
                     .ground (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos
-                  Vt.Vt.getModes Vt.Vt.getSlots v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.Vt.repeats v ts) ∧
             ((Stream.withholds [0x1B, 0x5B, 0x31, 0x3B, 0x32, 0x20, 0x71] Mediation.feed) v .ground
                   (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
@@ -545,8 +545,8 @@ theorem stream_exact_rejects_scorc_parameter_withheld :
           ((v.atBoundary = true ∨ ∀ t ∈ ts, t.Standalone) →
               ((Stream.withholds [0x1B, 0x5B, 0x31, 0x75] Mediation.feed) v .ground
                     (ts.flatMap Stream.Token.bytes)).visible =
-                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos
-                  Vt.Vt.getModes Vt.Vt.getSlots v v.repeats ts) ∧
+                Stream.visible Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.Vt.getSlots Vt.Vt.repeats v ts) ∧
             ((Stream.withholds [0x1B, 0x5B, 0x31, 0x75] Mediation.feed) v .ground
                   (ts.flatMap Stream.Token.bytes)).replies =
               Stream.replies Vt.Vt.feed Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.getModes
@@ -579,8 +579,11 @@ theorem resize_ends_update_rejects_holds :
       (by decide +kernel)
 
 theorem passes_listed (v : Vt.Vt) (between : v.atBoundary = true) (t : Stream.Token) (ok : t.Ok)
-    (shown : (Mediation.feed v .ground t.bytes).visible = t.bytes) : t.passes = true :=
-  Mediation.passes_of_visible v between t ok shown
+    (shown : (Mediation.feed v .ground t.bytes).visible = t.bytes) :
+    t.passes = true ∨
+      t.verdict = .widens ∧
+        Stream.dropsVs16 Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes v =
+          false := Mediation.passes_of_visible v between t ok shown
 
 theorem passes_listed_rejects_transparent :
     ¬∀ (v : Vt.Vt),
@@ -588,16 +591,25 @@ theorem passes_listed_rejects_transparent :
           ∀ (t : Stream.Token),
             t.Ok →
               ((Stream.transparent Mediation.feed) v .ground t.bytes).visible = t.bytes →
-              t.passes = true := by
+              t.passes = true ∨
+                t.verdict = .widens ∧
+                  Stream.dropsVs16 Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos
+                      Vt.Vt.getModes v =
+                    false := by
   intro h
-  -- ENQ, which a client answers with its answerback and the mediator withholds, where one that
-  -- passes every byte on shows it as written
   have :=
     h (Vt.Vt.init 2 1) (by decide +kernel) (.control 0x05)
       (by
         unfold Stream.Token.Ok; decide)
       (by decide +kernel)
-  exact absurd this (by decide +kernel)
+  rcases this with h1 | ⟨h2, -⟩
+  · exact absurd h1 (by decide +kernel)
+  · exact
+      nomatch
+        Mediation.widens_char
+          (by
+            unfold Stream.Token.Ok; decide)
+          h2
 
 theorem passes_listed_rejects_scorc_parameter :
     ¬∀ (v : Vt.Vt),
@@ -607,17 +619,25 @@ theorem passes_listed_rejects_scorc_parameter :
               ((Stream.releases [0x1B, 0x5B, 0x31, 0x75] Mediation.feed) v .ground
                     t.bytes).visible =
                 t.bytes →
-              t.passes = true := by
+              t.passes = true ∨
+                t.verdict = .widens ∧
+                  Stream.dropsVs16 Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos
+                      Vt.Vt.getModes v =
+                    false := by
   intro h
-  -- SCORC with a parameter, which xterm reads on past as the same sequence and the mediator
-  -- rewrites as `CSI u`, where one that showed it as written would have a client's xterm take
-  -- what follows it into the sequence
   have :=
     h (Vt.Vt.init 2 1) (by decide +kernel) (.csi none [1] 0x75)
       (by
         unfold Stream.Token.Ok; decide)
       (by decide +kernel)
-  exact absurd this (by decide +kernel)
+  rcases this with h1 | ⟨h2, -⟩
+  · exact absurd h1 (by decide +kernel)
+  · exact
+      nomatch
+        Mediation.widens_char
+          (by
+            unfold Stream.Token.Ok; decide)
+          h2
 
 theorem passes_listed_rejects_underline_semicolons :
     ¬∀ (v : Vt.Vt),
@@ -628,17 +648,25 @@ theorem passes_listed_rejects_underline_semicolons :
                       Mediation.feed)
                     v .ground t.bytes).visible =
                 t.bytes →
-              t.passes = true := by
+              t.passes = true ∨
+                t.verdict = .widens ∧
+                  Stream.dropsVs16 Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos
+                      Vt.Vt.getModes v =
+                    false := by
   intro h
-  -- `58;5;1`, the underline's palette colour written with semicolons, which xterm reads as
-  -- blinking and bold and the mediator rewrites in its colon form, where one that showed it as
-  -- written would have a client's xterm blink
   have :=
     h (Vt.Vt.init 2 1) (by decide +kernel) (.csi none [58, 5, 1] 0x6D)
       (by
         unfold Stream.Token.Ok; decide)
       (by decide +kernel)
-  exact absurd this (by decide +kernel)
+  rcases this with h1 | ⟨h2, -⟩
+  · exact absurd h1 (by decide +kernel)
+  · exact
+      nomatch
+        Mediation.widens_char
+          (by
+            unfold Stream.Token.Ok; decide)
+          h2
 
 theorem passes_listed_rejects_underline_space :
     ¬∀ (v : Vt.Vt),
@@ -651,18 +679,26 @@ theorem passes_listed_rejects_underline_space :
                       Mediation.feed)
                     v .ground t.bytes).visible =
                 t.bytes →
-              t.passes = true := by
+              t.passes = true ∨
+                t.verdict = .widens ∧
+                  Stream.dropsVs16 Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos
+                      Vt.Vt.getModes v =
+                    false := by
   intro h
-  -- `58:2:0:1:2:3`, the underline's direct colour with a colour space, which VTE ignores, since
-  -- the space is not empty, and the mediator rewrites with an empty one, where one that showed it
-  -- as written would leave a client's VTE without the colour
   have :=
     h (Vt.Vt.init 2 1) (by decide +kernel)
       (.seq [0x35, 0x38, 0x3A, 0x32, 0x3A, 0x30, 0x3A, 0x31, 0x3A, 0x32, 0x3A, 0x33] [] 0x6D)
       (by
         unfold Stream.Token.Ok; decide)
       (by decide +kernel)
-  exact absurd this (by decide +kernel)
+  rcases this with h1 | ⟨h2, -⟩
+  · exact absurd h1 (by decide +kernel)
+  · exact
+      nomatch
+        Mediation.widens_char
+          (by
+            unfold Stream.Token.Ok; decide)
+          h2
 
 theorem passes_listed_rejects_meta_shown :
     ¬∀ (v : Vt.Vt),
@@ -672,14 +708,25 @@ theorem passes_listed_rejects_meta_shown :
               ((Stream.releases [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x68] Mediation.feed) v
                     .ground t.bytes).visible =
                 t.bytes →
-              t.passes = true := by
+              t.passes = true ∨
+                t.verdict = .widens ∧
+                  Stream.dropsVs16 Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos
+                      Vt.Vt.getModes v =
+                    false := by
   intro h
   have :=
     h (Vt.Vt.init 2 1) (by decide +kernel) (.csi (some 0x3F) [1034] 0x68)
       (by
         unfold Stream.Token.Ok; decide)
       (by decide +kernel)
-  exact absurd this (by decide +kernel)
+  rcases this with h1 | ⟨h2, -⟩
+  · exact absurd h1 (by decide +kernel)
+  · exact
+      nomatch
+        Mediation.widens_char
+          (by
+            unfold Stream.Token.Ok; decide)
+          h2
 
 theorem passes_listed_rejects_shape_none :
     ¬∀ (v : Vt.Vt),
@@ -689,14 +736,25 @@ theorem passes_listed_rejects_shape_none :
               ((Stream.releases [0x1B, 0x5B, 0x20, 0x71] Mediation.feed) v .ground
                     t.bytes).visible =
                 t.bytes →
-              t.passes = true := by
+              t.passes = true ∨
+                t.verdict = .widens ∧
+                  Stream.dropsVs16 Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos
+                      Vt.Vt.getModes v =
+                    false := by
   intro h
   have :=
     h (Vt.Vt.init 2 1) (by decide +kernel) (.seq [] [0x20] 0x71)
       (by
         unfold Stream.Token.Ok; decide)
       (by decide +kernel)
-  exact absurd this (by decide +kernel)
+  rcases this with h1 | ⟨h2, -⟩
+  · exact absurd h1 (by decide +kernel)
+  · exact
+      nomatch
+        Mediation.widens_char
+          (by
+            unfold Stream.Token.Ok; decide)
+          h2
 
 theorem passes_listed_rejects_shape_several :
     ¬∀ (v : Vt.Vt),
@@ -706,14 +764,25 @@ theorem passes_listed_rejects_shape_several :
               ((Stream.releases [0x1B, 0x5B, 0x31, 0x3B, 0x32, 0x20, 0x71] Mediation.feed) v .ground
                     t.bytes).visible =
                 t.bytes →
-              t.passes = true := by
+              t.passes = true ∨
+                t.verdict = .widens ∧
+                  Stream.dropsVs16 Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos
+                      Vt.Vt.getModes v =
+                    false := by
   intro h
   have :=
     h (Vt.Vt.init 2 1) (by decide +kernel) (.seq [0x31, 0x3B, 0x32] [0x20] 0x71)
       (by
         unfold Stream.Token.Ok; decide)
       (by decide +kernel)
-  exact absurd this (by decide +kernel)
+  rcases this with h1 | ⟨h2, -⟩
+  · exact absurd h1 (by decide +kernel)
+  · exact
+      nomatch
+        Mediation.widens_char
+          (by
+            unfold Stream.Token.Ok; decide)
+          h2
 
 theorem listed_passes (v : Vt.Vt) (between : v.atBoundary = true) (t : Stream.Token) (ok : t.Ok)
     (listed : t.passes = true) : (Mediation.feed v .ground t.bytes).visible = t.bytes :=
@@ -906,10 +975,10 @@ theorem rep_carries_rejects_written :
 theorem rep_bounded (v : Vt.Vt) (between : v.atBoundary = true) (t : Stream.Token) (ok : t.Ok)
     (repeated : t.verdict = .repeated) :
     (Mediation.feed v .ground t.bytes).visible.length ≤
-      12 *
+      (if v.repeats.any Vt.Ref.regional then 16 else 12) *
         (Stream.repRuns Vt.Vt.feed Vt.Vt.colCount Vt.Vt.cursorPos Vt.Vt.getModes v v.repeats
             (min t.repCount (v.colCount * v.rowCount))).length := by
-  obtain ⟨vis, e1, -, -, -, e3⟩ := Mediation.token_sent v t ok
+  obtain ⟨vis, e1, -, -, -, -, e3⟩ := Mediation.token_sent v t ok
   have hvis : (Mediation.feed v .ground t.bytes).visible = vis := congrArg Mediation.Told.visible e1
   rw [hvis, e3 between repeated]
   exact
@@ -924,7 +993,7 @@ theorem rep_bounded_rejects_expanded :
               t.verdict = .repeated →
               ((Stream.showsAs (Vt.Ref.csi [13] 0x62) (List.replicate 13 0x78) Mediation.feed) v
                     .ground t.bytes).visible.length ≤
-                12 *
+                (if v.repeats.any Vt.Ref.regional then 16 else 12) *
                   (Stream.repRuns Vt.Vt.feed Vt.Vt.colCount Vt.Vt.cursorPos Vt.Vt.getModes v
                       v.repeats (min t.repCount (v.colCount * v.rowCount))).length := by
   intro h
@@ -1362,7 +1431,12 @@ theorem vt_restates_rejects_reset_any_encoding :
 theorem vt_ignores (v : Vt.Vt)
     (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
     (between : v.atBoundary = true) (t : Stream.Token) (ok : t.Ok)
-    (hidden : t.verdict = .withheld ∨ t.verdict = .owned) :
+    (hidden :
+      t.verdict = .withheld ∨
+        t.verdict = .owned ∨
+        t.verdict = .widens ∧
+          Stream.dropsVs16 Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes v =
+            true) :
     (v.feed t.bytes).feed [0x7F] = v.feed [0x7F] := Vt.Hidden.ignores_feed hv between t ok hidden
 
 theorem vt_ignores_rejects_erase_past :
@@ -1373,7 +1447,13 @@ theorem vt_ignores_rejects_erase_past :
           v.atBoundary = true →
           ∀ (t : Stream.Token),
             t.Ok →
-              t.verdict = .withheld ∨ t.verdict = .owned →
+              t.verdict = .withheld ∨
+                t.verdict = .owned ∨
+                t.verdict = .widens ∧
+                  Stream.dropsVs16
+                      (Vt.Ref.readsAs [0x1B, 0x5B, 0x34, 0x4A] [0x1B, 0x5B, 0x32, 0x4A] Vt.Vt.feed)
+                      Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes v =
+                    true →
               (Vt.Ref.readsAs [0x1B, 0x5B, 0x34, 0x4A] [0x1B, 0x5B, 0x32, 0x4A] Vt.Vt.feed)
                   ((Vt.Ref.readsAs [0x1B, 0x5B, 0x34, 0x4A] [0x1B, 0x5B, 0x32, 0x4A] Vt.Vt.feed) v
                     t.bytes)
@@ -1399,7 +1479,14 @@ theorem vt_ignores_rejects_thirty_one_parameters :
           v.atBoundary = true →
           ∀ (t : Stream.Token),
             t.Ok →
-              t.verdict = .withheld ∨ t.verdict = .owned →
+              t.verdict = .withheld ∨
+                t.verdict = .owned ∨
+                t.verdict = .widens ∧
+                  Stream.dropsVs16
+                      (Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 30 0x3B ++ [0x21, 0x70])
+                        [0x1B, 0x5B, 0x21, 0x70] Vt.Vt.feed)
+                      Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes v =
+                    true →
               (Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 30 0x3B ++ [0x21, 0x70])
                     [0x1B, 0x5B, 0x21, 0x70] Vt.Vt.feed)
                   ((Vt.Ref.readsAs ([0x1B, 0x5B] ++ List.replicate 30 0x3B ++ [0x21, 0x70])
@@ -1427,7 +1514,12 @@ theorem vt_ignores_rejects_decid_reset :
           v.atBoundary = true →
           ∀ (t : Stream.Token),
             t.Ok →
-              t.verdict = .withheld ∨ t.verdict = .owned →
+              t.verdict = .withheld ∨
+                t.verdict = .owned ∨
+                t.verdict = .widens ∧
+                  Stream.dropsVs16 (Vt.Ref.readsAs [0x1B, 0x5A] [0x1B, 0x63] Vt.Vt.feed)
+                      Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes v =
+                    true →
               (Vt.Ref.readsAs [0x1B, 0x5A] [0x1B, 0x63] Vt.Vt.feed)
                   ((Vt.Ref.readsAs [0x1B, 0x5A] [0x1B, 0x63] Vt.Vt.feed) v t.bytes) [0x7F] =
                 (Vt.Ref.readsAs [0x1B, 0x5A] [0x1B, 0x63] Vt.Vt.feed) v [0x7F] := by
@@ -1437,7 +1529,36 @@ theorem vt_ignores_rejects_decid_reset :
     unfold Stream.Token.Ok; decide
   have :=
     congrArg (fun w : Vt.Vt => w.getRow 0)
-      (h _ (.feed (.init 2 1) [0x41]) (by decide +kernel) (.esc 0x5A) ok (.inr rfl))
+      (h _ (.feed (.init 2 1) [0x41]) (by decide +kernel) (.esc 0x5A) ok (.inr (.inl rfl)))
+  exact absurd this (by decide +kernel)
+
+theorem vt_ignores_rejects_vs16_read :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init (Vt.Ref.readsAs (Vt.Ref.utf8 [0xFE0F]) (Vt.Ref.utf8 [0x78]) Vt.Vt.feed)
+            Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          ∀ (t : Stream.Token),
+            t.Ok →
+              t.verdict = .withheld ∨
+                t.verdict = .owned ∨
+                t.verdict = .widens ∧
+                  Stream.dropsVs16
+                      (Vt.Ref.readsAs (Vt.Ref.utf8 [0xFE0F]) (Vt.Ref.utf8 [0x78]) Vt.Vt.feed)
+                      Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes v =
+                    true →
+              (Vt.Ref.readsAs (Vt.Ref.utf8 [0xFE0F]) (Vt.Ref.utf8 [0x78]) Vt.Vt.feed)
+                  ((Vt.Ref.readsAs (Vt.Ref.utf8 [0xFE0F]) (Vt.Ref.utf8 [0x78]) Vt.Vt.feed) v
+                    t.bytes)
+                  [0x7F] =
+                (Vt.Ref.readsAs (Vt.Ref.utf8 [0xFE0F]) (Vt.Ref.utf8 [0x78]) Vt.Vt.feed) v
+                  [0x7F] := by
+  intro h
+  have ok : (Stream.Token.char '\uFE0F').Ok := by
+    unfold Stream.Token.Ok; decide
+  have :=
+    congrArg (fun w : Vt.Vt => w.getRow 0)
+      (h _ (.feed (.init 1 1) [0x41]) (by decide +kernel) (.char '\uFE0F') ok
+        (.inr (.inr ⟨rfl, by decide +kernel⟩)))
   exact absurd this (by decide +kernel)
 
 theorem vt_ignores_rejects_meta_kept :
@@ -1449,7 +1570,14 @@ theorem vt_ignores_rejects_meta_kept :
           v.atBoundary = true →
           ∀ (t : Stream.Token),
             t.Ok →
-              t.verdict = .withheld ∨ t.verdict = .owned →
+              t.verdict = .withheld ∨
+                t.verdict = .owned ∨
+                t.verdict = .widens ∧
+                  Stream.dropsVs16
+                      (Vt.Ref.readsAs [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x68]
+                        [0x1B, 0x5B, 0x3F, 0x31, 0x68] Vt.Vt.feed)
+                      Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes v =
+                    true →
               (Vt.Ref.readsAs [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x68]
                     [0x1B, 0x5B, 0x3F, 0x31, 0x68] Vt.Vt.feed)
                   ((Vt.Ref.readsAs [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x68]

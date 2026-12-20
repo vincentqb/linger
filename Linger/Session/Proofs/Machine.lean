@@ -1957,25 +1957,26 @@ variable {V S W Plan : Type} {codec : Wire.Codec}
   {boot : V → List (String × String) → List (String × String) → S}
   {load : List UInt8 → Option (S × W)} {step : S → Event → S × List (Effect Plan)}
   {infoFields : S → List (String × String)} {handoffSave : S → W → Option (List UInt8)}
-  {store : Checkpoint.Store V} {init : Nat → Nat → V} {vtFeed : V → List UInt8 → V}
-  {resize : V → Nat → Nat → V} {quiesce fit : V → V} {decodable : V → Prop}
+  {screen : S → V} {store : Checkpoint.Store V} {init : Nat → Nat → V} {vtFeed : V → List UInt8 → V}
+  {resize : V → Nat → Nat → V} {quiesce fit : V → V} {decodable : V → Prop} {shaped : V → Fin 7 → V}
+  {plain : V → Bool → V} {stashed : V → Option Terminal.Vt.Ref.Saved}
   {afterSave : List UInt8 → Option (List UInt8)}
 
 /-- **Every checkpoint that loads holds a terminal the door admits**, as the formats' round trip
 states it, which `loadBytes_decodable` proves of the checkpoint codec. -/
 theorem decodable_of_loaded
     (h :
-      FormatsRoundTrip codec boot load step infoFields handoffSave store init vtFeed resize quiesce
-        fit decodable afterSave)
+      FormatsRoundTrip codec boot load step infoFields handoffSave screen store init vtFeed resize
+        quiesce fit decodable shaped plain stashed afterSave)
     {b : ByteArray} {c : Checkpoint.Ckpt V} (loaded : store.load b = some c) : decodable c.vt :=
-  (h.2.2.2.2.2.2.2.1 b c loaded).1
+  (h.2.2.2.2.2.2.2.2.1 b c loaded).1
 
 /-- **A terminal a session can hold when the door admits what the store loads is one it can
 hold under the door itself**, of a machine whose formats read back. -/
 theorem live_of_decoded
     (h :
-      FormatsRoundTrip codec boot load step infoFields handoffSave store init vtFeed resize quiesce
-        fit decodable afterSave)
+      FormatsRoundTrip codec boot load step infoFields handoffSave screen store init vtFeed resize
+        quiesce fit decodable shaped plain stashed afterSave)
     {v : V} (live : Terminal.Vt.Live init vtFeed resize quiesce (Checkpoint.Decoded store.load) v) :
     Terminal.Vt.Live init vtFeed resize quiesce decodable v :=
   live_mono (fun _ ⟨_, _, loaded, same⟩ => .ofDecoded (same ▸ h.decodable_of_loaded loaded)) live
@@ -1985,8 +1986,8 @@ read back reaches, which `Session.infoFields_wire` proves of every state of the 
 machine. -/
 theorem infoFields_wire
     (h :
-      FormatsRoundTrip codec boot load step infoFields handoffSave store init vtFeed resize quiesce
-        fit decodable afterSave)
+      FormatsRoundTrip codec boot load step infoFields handoffSave screen store init vtFeed resize
+        quiesce fit decodable shaped plain stashed afterSave)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s) :
     ("wire", toString Wire.protocol) ∈ infoFields s := (h.2.2.2.2.1 o pre s reached).1
 
@@ -1995,8 +1996,8 @@ this version reads the format it writes, a handoff it saves begins with that for
 and one of a format it does not read loads as nothing. -/
 theorem handoff_versioned
     (h :
-      FormatsRoundTrip codec boot load step infoFields handoffSave store init vtFeed resize quiesce
-        fit decodable afterSave)
+      FormatsRoundTrip codec boot load step infoFields handoffSave screen store init vtFeed resize
+        quiesce fit decodable shaped plain stashed afterSave)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
     (w : W) (v : Nat) (rest : List UInt8) :
     Handoff.version ∈ Handoff.formats ∧
@@ -2004,122 +2005,82 @@ theorem handoff_versioned
       (v ∉ Handoff.formats → v < 256 → load (Handoff.header v ++ rest) = none) :=
   ⟨by decide, (h.2.2.2.2.1 o pre s reached).2 w, h.2.2.2.2.2.1 v rest⟩
 
+/-- **A handoff loads the terminal of the checkpoint record it begins with**, of a machine whose
+formats read back: a handoff of a format this version reads, its header then the record's count
+(`Handoff.count`) and the record, loads a state whose screen is the terminal the store reads of
+the record. -/
+theorem handoff_screen
+    (h :
+      FormatsRoundTrip codec boot load step infoFields handoffSave screen store init vtFeed resize
+        quiesce fit decodable shaped plain stashed afterSave)
+    {v : Nat} (read : v ∈ Handoff.formats) {b rest : List UInt8} {r : S × W}
+    (loaded : load (Handoff.header v ++ Handoff.count b.length ++ b ++ rest) = some r) :
+    (store.load ⟨b.toArray⟩).map (·.vt) = some (screen r.1) :=
+  h.2.2.2.2.2.2.1 v b rest r read loaded
+
 /-- **A checkpoint of a terminal the store keeps whose fit is one a session can hold reads back
 as that fit with its parser state forgotten**, where the door admits what the store
 loads, of a machine whose formats read back. -/
 theorem loadBytes_saveBytes_fit
     (h :
-      FormatsRoundTrip codec boot load step infoFields handoffSave store init vtFeed resize quiesce
-        fit decodable afterSave)
+      FormatsRoundTrip codec boot load step infoFields handoffSave screen store init vtFeed resize
+        quiesce fit decodable shaped plain stashed afterSave)
     (c : Checkpoint.Ckpt V) (within : store.within c.vt = true)
     (live :
       Terminal.Vt.Live init vtFeed resize quiesce (Checkpoint.Decoded store.load) (fit c.vt)) :
     store.load (store.save c) = some { c with vt := quiesce (fit c.vt) } :=
-  (h.2.2.2.2.2.2.1 c).1 within (h.live_of_decoded live)
+  (h.2.2.2.2.2.2.2.1 c).1 within (h.live_of_decoded live)
 
 /-- **A checkpoint that loads saves and loads again exactly**, of a machine whose formats read
 back. -/
 theorem loadBytes_resave
     (h :
-      FormatsRoundTrip codec boot load step infoFields handoffSave store init vtFeed resize quiesce
-        fit decodable afterSave)
+      FormatsRoundTrip codec boot load step infoFields handoffSave screen store init vtFeed resize
+        quiesce fit decodable shaped plain stashed afterSave)
     {b : ByteArray} {c : Checkpoint.Ckpt V} (loaded : store.load b = some c) :
-    store.load (store.save c) = some c := (h.2.2.2.2.2.2.2.1 b c loaded).2
+    store.load (store.save c) = some c := (h.2.2.2.2.2.2.2.2.1 b c loaded).2
 
-/-- **A record of format 3 with no description reads as it meant then**, where the door admits
-what the store loads, of a machine whose formats read back: its labels with no starter and
-the description a tmux import gives. -/
-theorem older_record_described
+/-- **A record an older linger wrote reads as it meant then**, of a machine whose formats read
+back: a record of format 3 to 9, its format's header then the layout of today's record of a
+checkpoint, loads as today's record of the checkpoint does, with its labels as they meant then
+(`Checkpoint.labelsOf`). -/
+theorem older_record
     (h :
-      FormatsRoundTrip codec boot load step infoFields handoffSave store init vtFeed resize quiesce
-        fit decodable afterSave)
-    (c : Checkpoint.Ckpt V)
-    (live : Terminal.Vt.Live init vtFeed resize quiesce (Checkpoint.Decoded store.load) c.vt)
-    (undescribed : c.fields.lookup "description" = none) (old : ByteArray)
-    (format3 : old.data.toList = [0x4C, 0x4E, 0x47, 0x52, 3] ++ (store.save c).data.toList.drop 5) :
+      FormatsRoundTrip codec boot load step infoFields handoffSave screen store init vtFeed resize
+        quiesce fit decodable shaped plain stashed afterSave)
+    {v : Nat} (older : v ∈ [3, 4, 5, 6, 7, 8, 9]) (c : Checkpoint.Ckpt V) (old : ByteArray)
+    (format : old.data.toList = Checkpoint.header v ++ (store.save c).data.toList.drop 5) :
+    store.load old =
+      (store.load (store.save c)).map fun d =>
+        { d with fields := Checkpoint.labelsOf v d.fields } :=
+  h.2.2.2.2.2.2.2.2.2.1 v c old older format
+
+/-- **A record an older linger wrote of a checkpoint the store keeps, whose fit is one a session
+can hold, reads as that fit with its parser state forgotten and its labels as they meant then**,
+where the door admits what the store loads, of a machine whose formats read back. -/
+theorem older_record_fit
+    (h :
+      FormatsRoundTrip codec boot load step infoFields handoffSave screen store init vtFeed resize
+        quiesce fit decodable shaped plain stashed afterSave)
+    {v : Nat} (older : v ∈ [3, 4, 5, 6, 7, 8, 9]) (c : Checkpoint.Ckpt V)
+    (within : store.within c.vt = true)
+    (live : Terminal.Vt.Live init vtFeed resize quiesce (Checkpoint.Decoded store.load) (fit c.vt))
+    (old : ByteArray)
+    (format : old.data.toList = Checkpoint.header v ++ (store.save c).data.toList.drop 5) :
     store.load old =
       some
         { c with
-          vt := quiesce c.vt,
-          fields :=
-            c.fields.filter (·.1 != "started_by") ++ Checkpoint.importDescription c.fields } :=
-  h.2.2.2.2.2.2.2.2.1 c (h.live_of_decoded live) undescribed old format3
-
-/-- **A record of format 4 reads as it meant then**, where the door admits what the store loads,
-of a machine whose formats read back: its labels with no starter. -/
-theorem older_record_unstarted
-    (h :
-      FormatsRoundTrip codec boot load step infoFields handoffSave store init vtFeed resize quiesce
-        fit decodable afterSave)
-    (c : Checkpoint.Ckpt V)
-    (live : Terminal.Vt.Live init vtFeed resize quiesce (Checkpoint.Decoded store.load) c.vt)
-    (old : ByteArray)
-    (format4 : old.data.toList = [0x4C, 0x4E, 0x47, 0x52, 4] ++ (store.save c).data.toList.drop 5) :
-    store.load old =
-      some
-        { c with
-          vt := quiesce c.vt, fields := c.fields.filter (·.1 != "started_by") } :=
-  h.2.2.2.2.2.2.2.2.2.1 c (h.live_of_decoded live) old format4
-
-/-- **A record of format 5 reads as today's does**, where the door admits what the store loads,
-of a machine whose formats read back: formats 6 to 9 extend its layout. -/
-theorem older_record_extended
-    (h :
-      FormatsRoundTrip codec boot load step infoFields handoffSave store init vtFeed resize quiesce
-        fit decodable afterSave)
-    (c : Checkpoint.Ckpt V)
-    (live : Terminal.Vt.Live init vtFeed resize quiesce (Checkpoint.Decoded store.load) c.vt)
-    (old : ByteArray)
-    (format5 : old.data.toList = [0x4C, 0x4E, 0x47, 0x52, 5] ++ (store.save c).data.toList.drop 5) :
-    store.load old = some { c with vt := quiesce c.vt } :=
-  h.2.2.2.2.2.2.2.2.2.2.1 c (h.live_of_decoded live) old format5
-
-/-- **A record of format 6 reads as today's does**, where the door admits what the store loads,
-of a machine whose formats read back: formats 7 to 9 extend its layout. -/
-theorem older_record_six
-    (h :
-      FormatsRoundTrip codec boot load step infoFields handoffSave store init vtFeed resize quiesce
-        fit decodable afterSave)
-    (c : Checkpoint.Ckpt V)
-    (live : Terminal.Vt.Live init vtFeed resize quiesce (Checkpoint.Decoded store.load) c.vt)
-    (old : ByteArray)
-    (format6 : old.data.toList = [0x4C, 0x4E, 0x47, 0x52, 6] ++ (store.save c).data.toList.drop 5) :
-    store.load old = some { c with vt := quiesce c.vt } :=
-  h.2.2.2.2.2.2.2.2.2.2.2.1 c (h.live_of_decoded live) old format6
-
-/-- **A record of format 7 reads as today's does**, where the door admits what the store loads,
-of a machine whose formats read back: formats 8 and 9 extend its layout. -/
-theorem older_record_seven
-    (h :
-      FormatsRoundTrip codec boot load step infoFields handoffSave store init vtFeed resize quiesce
-        fit decodable afterSave)
-    (c : Checkpoint.Ckpt V)
-    (live : Terminal.Vt.Live init vtFeed resize quiesce (Checkpoint.Decoded store.load) c.vt)
-    (old : ByteArray)
-    (format7 : old.data.toList = [0x4C, 0x4E, 0x47, 0x52, 7] ++ (store.save c).data.toList.drop 5) :
-    store.load old = some { c with vt := quiesce c.vt } :=
-  h.2.2.2.2.2.2.2.2.2.2.2.2.1 c (h.live_of_decoded live) old format7
-
-/-- **A record of format 8 reads as today's does**, where the door admits what the store loads,
-of a machine whose formats read back: format 9 extends its layout. -/
-theorem older_record_eight
-    (h :
-      FormatsRoundTrip codec boot load step infoFields handoffSave store init vtFeed resize quiesce
-        fit decodable afterSave)
-    (c : Checkpoint.Ckpt V)
-    (live : Terminal.Vt.Live init vtFeed resize quiesce (Checkpoint.Decoded store.load) c.vt)
-    (old : ByteArray)
-    (format8 : old.data.toList = [0x4C, 0x4E, 0x47, 0x52, 8] ++ (store.save c).data.toList.drop 5) :
-    store.load old = some { c with vt := quiesce c.vt } :=
-  h.2.2.2.2.2.2.2.2.2.2.2.2.2.1 c (h.live_of_decoded live) old format8
+          vt := quiesce (fit c.vt), fields := Checkpoint.labelsOf v c.fields } := by
+  rw [h.older_record older c old format, h.loadBytes_saveBytes_fit c within live]
+  rfl
 
 /-- **`record_answer`, which `formats_round_trip` states**: of a machine whose formats read back, a
 name's end record reads back as its answer. -/
 theorem record_answer
     (h :
-      FormatsRoundTrip codec boot load step infoFields handoffSave store init vtFeed resize quiesce
-        fit decodable afterSave) :
-    Record.ReadsBack store.writeRecord store.readRecord afterSave := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+      FormatsRoundTrip codec boot load step infoFields handoffSave screen store init vtFeed resize
+        quiesce fit decodable shaped plain stashed afterSave) :
+    Record.ReadsBack store.writeRecord store.readRecord afterSave := h.2.2.2.2.2.2.2.2.2.2.2.2
 
 end FormatsRoundTrip
 

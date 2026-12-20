@@ -48,6 +48,17 @@ public section
 
 namespace Terminal
 
+theorem replay_restores_applies :
+    ∃ (budget : Nat) (_ : 0 < budget) (v : Vt.Vt) (_ : Vt.Vt),
+      Vt.Rearms Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.cursorWaits
+        Vt.Vt.atBoundary Vt.Vt.stashedCursor v :=
+  ⟨1, Nat.one_pos, Vt.Vt.init 80 24, Vt.Vt.init 80 24, fun _ =>
+    ⟨fun waits => absurd waits (by decide +kernel), fun _ held =>
+      nomatch
+        (Option.isNone_iff_eq_none.mp (by decide +kernel) :
+              Vt.Vt.stashedCursor (Vt.Vt.init 80 24) = none).symm.trans
+          held⟩⟩
+
 theorem replay_history_applies :
     ∃ (budget : Nat) (_ : 0 < budget) (v : Vt.Vt) (w : Vt.Vt) (keeps : Stream.Csi → Bool) (_ :
       Vt.Vt → Vt.Vt) (_ : keeps (Stream.Csi.read [0x31]) = false) (_ :
@@ -241,10 +252,33 @@ theorem wraps_early_applies :
     ∃ (v : Vt.Vt) (c : Char) (y : Nat) (_ :
       Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) (_ :
       v.atBoundary = true) (_ : Vt.Ref.width c = 2) (_ : v.getModes.wrap = true) (_ :
-      v.getModes.origin = false) (_ : 2 ≤ v.colCount),
+      v.getModes.origin = false) (_ : 2 ≤ v.colCount) (_ :
+      y + 1 < v.rowCount ∧ y ≠ (Vt.stick v).bot ∨ (Vt.stick v).top < y ∧ y = (Vt.stick v).bot),
+      Vt.Ref.regional c = true →
+        ∀ x,
+          v.colCount ≤ x + 3 →
+            x + 1 < v.colCount →
+            Vt.Ref.regional ((v.getRow y).getD x default).base = true →
+            ((v.getRow y).getD x default).marks ≠ [] :=
+  ⟨Vt.Vt.init 2 2, Char.ofNat 0x1F1F7, 0, .init 2 2, by decide +kernel, by decide +kernel, by
+    decide +kernel, by decide +kernel, by decide +kernel, by decide +kernel,
+    fun _ x _ room regional => by
+    obtain rfl : x = 0 := by
+      have cols : (Vt.Vt.init 2 2).colCount = 2 := by decide +kernel
+      omega
+    exact absurd regional (by decide +kernel)⟩
+
+theorem vs16_wraps_early_applies :
+    ∃ (v : Vt.Vt) (c : Char) (y : Nat) (_ :
+      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v) (_ :
+      v.atBoundary = true) (_ : Render.Printable c) (_ : Vt.Ref.width c = 1) (_ :
+      Vt.Ref.decGraphic c = c ∨
+        ((Vt.stick v).so && (Vt.stick v).g1 || !(Vt.stick v).so && (Vt.stick v).g0) = false)
+      (_ : v.getModes.wrap = true) (_ : v.getModes.origin = false) (_ : 2 ≤ v.colCount),
       y + 1 < v.rowCount ∧ y ≠ (Vt.stick v).bot ∨ (Vt.stick v).top < y ∧ y = (Vt.stick v).bot :=
-  ⟨Vt.Vt.init 2 2, '\u4E2D', 0, .init 2 2, by decide +kernel, by decide +kernel, by decide +kernel,
-    by decide +kernel, by decide +kernel, by decide +kernel⟩
+  ⟨Vt.Vt.init 2 2, '#', 0, .init 2 2, by decide +kernel, by decide +kernel, by decide +kernel,
+    Or.inl (by decide +kernel), by decide +kernel, by decide +kernel, by decide +kernel, by
+    decide +kernel⟩
 
 theorem pad_softens_applies :
     ∃ (v : Vt.Vt) (k : Vt.Ref.Unpad) (_ :
@@ -308,8 +342,16 @@ theorem vt_restates_applies : ∃ (v : Vt.Vt), v.atBoundary = true :=
   ⟨Vt.Vt.init 1 1, by decide +kernel⟩
 
 theorem vt_ignores_applies :
-    ∃ (v : Vt.Vt) (_ : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v),
-      v.atBoundary = true := ⟨Vt.Vt.init 1 1, .init 1 1, by decide +kernel⟩
+    ∃ (v : Vt.Vt) (_ : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
+      (_ : v.atBoundary = true) (t : Stream.Token) (_ : t.Ok),
+      t.verdict = .withheld ∨
+        t.verdict = .owned ∨
+        t.verdict = .widens ∧
+          Stream.dropsVs16 Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes v =
+            true :=
+  ⟨Vt.Vt.feed (Vt.Vt.init 1 1) [0x41], .feed (.init 1 1) [0x41], by decide +kernel, .char '\uFE0F',
+    by
+    unfold Stream.Token.Ok; decide, .inr (.inr ⟨rfl, by decide +kernel⟩)⟩
 
 theorem lines_exact_applies :
     ∃ (v : Vt.Vt) (bytes : List UInt8) (_ :

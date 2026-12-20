@@ -301,15 +301,71 @@ theorem printWideWrap {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.c
         (colsLe_of_off (off_unpadAbove _ _ _) hc) _
   · exact hh
 
+/-- An early wrap pushes at most the row its wrap evicts. -/
+theorem wrapEarly {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1000) (p : Pen) :
+    HistoryRows (v.wrapEarly p) := by
+  have hm :
+    Renderable ((v.putCell v.cursor.x v.cursor.y (Cell.erased p)).mendRow v.cursor.x v.cursor.y) :=
+    renderable_write_mend h v.cursor.x v.cursor.y
+      (fun u => u.putCell v.cursor.x v.cursor.y (Cell.erased p))
+      (gridOkExcept_putCell (gridOkExcept_of_gridOk _ h.main) _ _ (cellOk_erased p))
+      (fun j hj _ => at_write_ne _ _ _ _ _ hj _) rfl rfl rfl rfl
+  exact
+    wrapEnding (renderable_unpadAbove hm _ _)
+      ((hh.of_sb (by rw [frame_mendRow, frame_putCell])).unpadAbove _ _)
+      (colsLe_of_off (off_unpadAbove _ _ _) hc) _
+
+/-- Laying a glyph two columns wide keeps the history laid out. -/
+theorem layWide {v : Vt} (hh : HistoryRows v) (g : Cell) : HistoryRows (v.layWide g) := by
+  unfold Vt.layWide
+  dsimp only
+  split
+  · refine HistoryRows.unpadAbove ?_ _ _
+    exact hh.of_sb rfl
+  · refine HistoryRows.unpadAbove ?_ _ _
+    exact hh.of_sb rfl
+
+/-- A mark that widens its glyph pushes at most the row an early wrap evicts. -/
+theorem printWiden {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1000)
+    (c : Char) : HistoryRows (v.printWiden c) := by
+  have hr :
+    Renderable
+      { v with
+        cursor :=
+          { v.cursor with
+            x := v.markCol, pending := false } } :=
+    renderable_congr h rfl rfl rfl rfl rfl
+  have hw :
+    HistoryRows
+      { v with
+        cursor :=
+          { v.cursor with
+            x := v.markCol, pending := false } } :=
+    hh.of_sb rfl
+  unfold Vt.printWiden
+  dsimp only
+  split
+  · exact hw.layWide _
+  · split
+    · exact (wrapEarly hr hw hc _).layWide _
+    · exact hh
+
 /-- Printing pushes at most the rows its wraps evict. -/
 theorem print {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1000) (ch : Char) :
     HistoryRows (v.print ch) := by
+  have hj :
+    HistoryRows
+      (if v.widens (v.printChar ch) then v.printWiden (v.printChar ch)
+      else v.printMark (v.printChar ch)) := by
+    split
+    · exact printWiden h hh hc _
+    · exact hh.of_sb (Pushes.sb_printMark v _)
   unfold Vt.print
   dsimp only
   split
   · split
-    · exact hh.of_sb (Pushes.sb_printMark v _)
-    · exact hh.of_sb (Pushes.sb_printMark v _)
+    · exact hj.of_sb rfl
+    · exact hj
   · have hw :=
       printWideWrap (renderable_printWrap h) (printWrap h hh hc)
         (colsLe_of_off (off_printWrap v) hc) (charWidth (v.printChar ch))

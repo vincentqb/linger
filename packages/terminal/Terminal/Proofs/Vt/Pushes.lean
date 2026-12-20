@@ -327,16 +327,65 @@ theorem printWideWrap (v : Vt) (w : Nat) : Pushes (·.printWideWrap w) 1 v := by
         (by omega) r t bl m
   · exact Pushed.none rfl rfl
 
-/-- A print wraps at most twice: a pending wrap, then a wide character at the margin. -/
+/-- An early wrap pushes at most the row a scroll evicts. -/
+theorem wrapEarly (v : Vt) (p : Pen) : Pushes (·.wrapEarly p) 1 v := by
+  intro r t bl m
+  exact
+    ((keepLike (n := 0) (f := fun x =>
+              ((x.putCell v.cursor.x v.cursor.y (Cell.erased p)).mendRow v.cursor.x
+                    v.cursor.y).unpadAbove
+                v.cursor.y)
+              (v := v) fun _ => like_unpadAbove _ _ _).comp
+          (((respects_putCell _ _ _).comp (respects_mendRow _ _)).comp
+            (show Respects (·.unpadAbove v.cursor.y) from fun _ => rfl))
+          (wrapEnding _ _)).mono
+      (by omega) r t bl m
+
+/-- Laying a glyph of two columns keeps the history's rows. -/
+theorem layWide (v : Vt) (g : Cell) : Pushes (·.layWide g) 0 v :=
+  keepLike fun w => by
+    unfold Vt.layWide
+    dsimp only
+    split <;> exact like_unpadAbove _ _ _
+
+/-- A mark that widens its glyph pushes a row only when it wraps early, from the last column under
+autowrap. -/
+theorem printWiden_le (v : Vt) (c : Char) :
+    Pushes (·.printWiden c)
+      (if v.markCol + 1 < v.cols then 0 else if 2 ≤ v.cols && v.modes.wrap then 1 else 0) v := by
+  intro r t bl m
+  have e1 : (alike v r t bl m).markCol = v.markCol := rfl
+  have e2 : (alike v r t bl m).cols = v.cols := rfl
+  have e3 : (alike v r t bl m).modes.wrap = v.modes.wrap := rfl
+  unfold Vt.printWiden
+  dsimp only
+  rw [e1, e2, e3]
+  split
+  · exact Pushed.of_sb (by rfl) ((layWide _ _) r t bl m)
+  · split
+    · exact
+        Pushed.of_sb (by rfl) (((wrapEarly _ _).comp (respects_wrapEarly _) (layWide _ _)) r t bl m)
+    · exact Pushed.none rfl rfl
+
+/-- A mark that widens its glyph wraps at most once, early, from the glyph's column. -/
+theorem printWiden (v : Vt) (c : Char) : Pushes (·.printWiden c) 1 v :=
+  (printWiden_le v c).mono (by split <;> (try split) <;> omega)
+
+/-- A print wraps at most twice: a pending wrap, then a wide character at the margin, or once, a
+mark that widens its glyph at the margin. -/
 theorem print (v : Vt) (ch : Char) : Pushes (·.print ch) 2 v := by
   intro r t bl m
-  unfold Vt.print Vt.printChar
+  unfold Vt.print Vt.printChar Vt.joinsFlag Vt.widens Vt.markCol Vt.getCell Vt.getRow
   dsimp only
   repeat' split
   all_goals
     with_reducible
       first
       | exact Pushed.none (sb_printMark _ _) (sb_printMark _ _)
+      | exact ((printWiden v _).mono (by omega)) r t bl m
+      |
+        exact
+          (((printWiden v _).comp (respects_printWiden _) (setLast _ _)).mono (by omega)) r t bl m
       |
         exact
           ((printWrap v).comp respects_printWrap
@@ -444,26 +493,6 @@ theorem cursor_printPut (u : Vt) (c : Char) (w : Nat) : (u.printPut c w).cursor 
 
 theorem cursor_printMark (u : Vt) (c : Char) : (u.printMark c).cursor = u.cursor := by
   rw [frame_printMark]
-
-/-- A CR and LF leave the cursor at the start of a row with nothing pending. -/
-theorem crlf_cursor (u : Vt) :
-    u.carriageReturn.lineFeed.cursor.x = 0 ∧ u.carriageReturn.lineFeed.cursor.pending = false := by
-  unfold Vt.carriageReturn Vt.lineFeed Vt.clearPending Vt.scrollUp Vt.scrollUpIn
-  dsimp only
-  repeat' split
-  all_goals exact ⟨rfl, rfl⟩
-
-/-- A wrap leaves the cursor at the start of a row with nothing pending. -/
-theorem wrapEnding_cursor (u : Vt) (e : End) :
-    (u.wrapEnding e).cursor.x = 0 ∧ (u.wrapEnding e).cursor.pending = false := by
-  unfold Vt.wrapEnding
-  split
-  · split
-    · exact crlf_cursor u
-    · exact ⟨rfl, rfl⟩
-  · split
-    · exact crlf_cursor u
-    · exact crlf_cursor u
 
 /-- A pending wrap pushes a row only under autowrap, -/
 theorem printWrap_le (v : Vt) :
@@ -575,8 +604,10 @@ theorem printAdvance_reach (u : Vt) (w : Nat) : reach (u.printAdvance w) ≤ u.c
     have h2 : (u.printAdvance w).cursor.x = u.cursor.x + w := congrArg Cursor.x e
     exact Nat.le_of_eq ((reach_settled h1).trans h2)
 
-/-- A print of a character that takes a cell, stage by stage, then rule A at the cursor's row. -/
-theorem print_eq {u : Vt} {ch c : Char} (hc : u.printChar ch = c) (hw : charWidth c ≠ 0) :
+/-- A print of a character that takes a cell and joins no flag (`Vt.joinsFlag`), stage by stage,
+then rule A at the cursor's row. -/
+theorem print_eq {u : Vt} {ch c : Char} (hc : u.printChar ch = c) (hw : charWidth c ≠ 0)
+    (hj : u.joinsFlag c = false) :
     u.print ch =
       {
         Vt.unpadAbove
@@ -590,17 +621,105 @@ theorem print_eq {u : Vt} {ch c : Char} (hc : u.printChar ch = c) (hw : charWidt
   unfold Vt.print
   rw [hc]
   dsimp only
-  exact ite_eq_right (by simpa using hw)
+  exact ite_eq_right (by simp [hw, hj])
 
-/-- A print of a character that takes no cell moves nothing and pushes nothing. -/
-theorem print_zero {u : Vt} {ch : Char} (hw : charWidth (u.printChar ch) = 0) :
+/-- A print of a character that takes no cell, or joins a flag, and widens no glyph
+(`Vt.widens`), moves nothing and pushes nothing. -/
+theorem print_mark {u : Vt} {ch : Char}
+    (hm : (charWidth (u.printChar ch) == 0 || u.joinsFlag (u.printChar ch)) = true)
+    (hwd : u.widens (u.printChar ch) = false) :
     (u.print ch).sb = u.sb ∧ (u.print ch).cursor = u.cursor := by
   unfold Vt.print
   dsimp only
-  rw [ite_eq_left (by simpa using hw)]
+  rw [ite_eq_left hm, ite_eq_right (show ¬(u.widens (u.printChar ch) = true) by simp [hwd])]
   split
   · exact ⟨sb_printMark _ _, cursor_printMark _ _⟩
   · exact ⟨sb_printMark _ _, cursor_printMark _ _⟩
+
+/-- A print of a mark that widens its glyph (`Vt.widens`) is the widening. -/
+theorem print_widen_eq {u : Vt} {ch : Char}
+    (hm : (charWidth (u.printChar ch) == 0 || u.joinsFlag (u.printChar ch)) = true)
+    (hwd : u.widens (u.printChar ch) = true) :
+    u.print ch =
+      if isFormatter (u.printChar ch).toNat then { u.printWiden (u.printChar ch) with last := none }
+      else u.printWiden (u.printChar ch) := by
+  unfold Vt.print
+  dsimp only
+  rw [ite_eq_left hm, ite_eq_left hwd]
+
+/-- The glyph a mark joins is at the cursor's column or left of it. -/
+theorem markCol_le (u : Vt) : u.markCol ≤ u.cursor.x := by
+  unfold Vt.markCol
+  dsimp only
+  repeat' split
+  all_goals omega
+
+/-- …left of it when no wrap is pending. -/
+theorem markCol_lt {u : Vt} (hp : u.cursor.pending = false) : u.markCol ≤ u.cursor.x - 1 := by
+  unfold Vt.markCol
+  simp only [hp, Bool.false_eq_true, ↓reduceIte]
+  split <;> omega
+
+theorem cursor_layWide (v : Vt) (g : Cell) :
+    (v.layWide g).cursor =
+      if v.cursor.x + 2 ≥ v.cols then
+        { v.cursor with
+          x := v.cols - 1, pending := true }
+      else
+        { v.cursor with
+          x := v.cursor.x + 2, pending := false } := by
+  unfold Vt.layWide
+  dsimp only
+  split <;> rfl
+
+/-- A glyph of two columns laid at the cursor leaves it two columns on, or at the last column with
+a wrap pending. -/
+theorem reach_layWide (v : Vt) (g : Cell) :
+    reach (v.layWide g) = if v.cols ≤ v.cursor.x + 2 then v.cols else v.cursor.x + 2 := by
+  have hcl : (v.layWide g).cols = v.cols := congrArg OffScreen.cols (off_layWide v g)
+  unfold reach
+  rw [cursor_layWide, hcl]
+  by_cases hc : v.cols ≤ v.cursor.x + 2
+  · simp [hc]
+  · simp [hc]
+
+/-- A mark that widens its glyph lays it at most two columns past the cursor, or, from the last
+column with a wrap pending, wraps early, pushing at most one row, and lays it at the next row's
+start. -/
+theorem printWiden_reach {u : Vt} (h : Good u) (c : Char) :
+    ∃ p,
+      Pushes (·.printWiden c) p u ∧
+        p ≤ 1 ∧ p * (u.cols - 1) + reach (u.printWiden c) ≤ reach u + 2 := by
+  have hcx := h.curX
+  have hmc := markCol_le u
+  refine ⟨_, printWiden_le u c, by split <;> (try split) <;> omega, ?_⟩
+  unfold Vt.printWiden
+  dsimp only
+  by_cases h1 : u.markCol + 1 < u.cols
+  · rw [ite_eq_left h1, ite_eq_left h1, reach_layWide]
+    show 0 * (u.cols - 1) + (if u.cols ≤ u.markCol + 2 then u.cols else u.markCol + 2) ≤ reach u + 2
+    rcases Bool.eq_false_or_eq_true u.cursor.pending with hp | hp
+    · rw [reach_pending hp]
+      split <;> omega
+    · have hlt := markCol_lt hp
+      rw [reach_settled hp]
+      split <;> omega
+  · rw [ite_eq_right h1, ite_eq_right h1]
+    by_cases h2 : (2 ≤ u.cols && u.modes.wrap) = true
+    · have h2' : 2 ≤ u.cols := by
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at h2
+        exact h2.1
+      rw [ite_eq_left h2, ite_eq_left h2, reach_layWide, (wrapEarly_cursor _ _).1,
+        show ∀ (w : Vt) (p : Pen), (w.wrapEarly p).cols = w.cols from fun w p =>
+          congrArg OffScreen.cols (off_wrapEarly w p)]
+      dsimp only
+      rcases Bool.eq_false_or_eq_true u.cursor.pending with hp | hp
+      · rw [reach_pending hp]
+        split <;> omega
+      · have hlt := markCol_lt hp
+        omega
+    · rw [ite_eq_right h2, ite_eq_right h2]
+      omega
 
 /-- **A print pushes at most two rows, and the cursor crosses its row back for each**: how far
 along its row the cursor has gone rises by at most two, less the row's width less one for each
@@ -608,18 +727,38 @@ row pushed. -/
 theorem print_reach {v : Vt} (h : Good v) (ch : Char) :
     ∃ p, Pushes (·.print ch) p v ∧ p ≤ 2 ∧ p * (v.cols - 1) + reach (v.print ch) ≤ reach v + 2 := by
   have hcol : (v.print ch).cols = v.cols := congrArg OffScreen.cols (off_print v ch)
-  by_cases hw0 : charWidth (v.printChar ch) = 0
-  · refine
-      ⟨0, fun r t bl m => Pushed.none (print_zero hw0).1 (print_zero (u := alike v r t bl m) hw0).1,
-        by omega, ?_⟩
-    have e : reach (v.print ch) = reach v := by
-      unfold reach
-      rw [(print_zero hw0).2, hcol]
-    omega
-  · obtain ⟨c, hc⟩ : ∃ c, v.printChar ch = c := ⟨_, rfl⟩
+  by_cases hm : (charWidth (v.printChar ch) == 0 || v.joinsFlag (v.printChar ch)) = true
+  · by_cases hwd : v.widens (v.printChar ch) = true
+    · obtain ⟨p, P, hp, hr⟩ := printWiden_reach h (v.printChar ch)
+      refine ⟨p, fun r t bl m => ?_, by omega, ?_⟩
+      · show Pushed p v r (v.print ch) ((alike v r t bl m).print ch)
+        rw [print_widen_eq hm hwd, print_widen_eq (u := alike v r t bl m) hm hwd,
+          show (alike v r t bl m).printChar ch = v.printChar ch from rfl]
+        split
+        · exact (P.comp (respects_printWiden _) (setLast _ _)) r t bl m
+        · exact P r t bl m
+      · rw [print_widen_eq hm hwd]
+        split
+        · exact hr
+        · exact hr
+    · have hwd' : v.widens (v.printChar ch) = false := by simpa using hwd
+      refine
+        ⟨0, fun r t bl m =>
+          Pushed.none (print_mark hm hwd').1 (print_mark (u := alike v r t bl m) hm hwd').1, by
+          omega, ?_⟩
+      have e : reach (v.print ch) = reach v := by
+        unfold reach
+        rw [(print_mark hm hwd').2, hcol]
+      omega
+  · simp only [Bool.or_eq_true, beq_iff_eq, not_or, Bool.not_eq_true] at hm
+    obtain ⟨hw0, hj0⟩ := hm
+    obtain ⟨c, hc⟩ : ∃ c, v.printChar ch = c := ⟨_, rfl⟩
     have hw : charWidth c ≠ 0 := by
       rw [← hc]
       exact hw0
+    have hj : v.joinsFlag c = false := by
+      rw [← hc]
+      exact hj0
     have hw2 := charWidth_le c
     obtain ⟨p1, P1, hp1, rr1, pd1⟩ := printWrap_reach h
     obtain ⟨p2, P2, hp2, rr2, pd2⟩ := printWideWrap_reach pd1 (charWidth c)
@@ -637,12 +776,12 @@ theorem print_reach {v : Vt} (h : Good v) (ch : Char) :
           ((((v.printWrap.printWideWrap (charWidth c)).printShift (charWidth c)).printPut c
                 (charWidth c)).printAdvance
             (charWidth c)) := by
-      rw [print_eq hc hw]
+      rw [print_eq hc hw hj]
       rfl
     refine ⟨p1 + p2, ?_, by omega, ?_⟩
     · intro r t bl m
       show Pushed (p1 + p2) v r (v.print ch) ((alike v r t bl m).print ch)
-      rw [print_eq hc hw, print_eq (u := alike v r t bl m) hc hw]
+      rw [print_eq hc hw hj, print_eq (u := alike v r t bl m) hc hw hj]
       exact
         ((P1.comp respects_printWrap
                 (P2.comp (respects_printWideWrap _)

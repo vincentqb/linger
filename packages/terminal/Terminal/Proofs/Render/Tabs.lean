@@ -316,8 +316,8 @@ theorem fixes_tabs_pendingAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (r
     Fixes (fun v : Vt => v.tabs)
       (if
           cur.pending && cur.y < grid.size && cur.x < cells.size && cur.x + 1 == cols &&
-            charWidth cell.base != 0 &&
-            x + charWidth cell.base == cols then
+            cell.width != 0 &&
+            x + cell.width == cols then
         csiNum2 row (x + 1) 0x48 ++ penSgr cell.pen ++ cellText cell ++ penSgr pen
       else [])
   split

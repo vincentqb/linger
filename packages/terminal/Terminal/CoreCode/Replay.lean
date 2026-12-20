@@ -77,7 +77,7 @@ def Paint.ofFitted (f : Row) (e : End) : Paint :=
   match w.find? (fun c => c.width != 0) with
   | none => { lead := none, body := .empty, last := {}, cost := 6 }
   | some c =>
-    let r := Render.rowAnsi w c.pen
+    let r := Render.rowPaint w c.pen
     { lead := some c.pen, body := r.1.toByteArray, last := r.2,
       cost :=
         (if c.pen == {} then 0 else (Render.penSgr c.pen).length) + r.1.length + 6 +
@@ -170,9 +170,7 @@ def start (v : Vt) : Plan :=
           (v.scrollback.reverse.zip v.historyEnds.reverse) v.cols v.rows v.sb.data.size v.sb.start,
         .rows v.altKept.toList {},
         .bytes
-          (Render.parkAnsi v.cols v.altKept v.altSaved ++
-            Render.charsetsAround v.altSaved (Render.escSeq 0x37) ++
-            Render.originOffAnsi v.altSaved ++
+          (Render.slotAnsi v.cols v.altKept v.altSaved (Render.escSeq 0x37) ++
             Render.modeSet 47 false ++
             header),
         .rows v.grid.toList {}]
@@ -181,7 +179,7 @@ def start (v : Vt) : Plan :=
           v.rows v.sb.data.size v.sb.start,
         .rows mainGrid.toList {},
         .bytes
-          (Render.parkAnsi v.cols mainGrid ms ++
+          (Render.parkAnsi v.cols mainGrid (Render.unjoined v.cols mainGrid ms) ++
             Render.charsetsAround ms (Render.csiPriv 1049 0x68 ++ Keys.pop.bytes) ++
             Render.originOffAnsi ms ++
             header),
@@ -210,7 +208,7 @@ def next (budget : Nat) (p : Plan) : Option (Render.Bytes × Plan) :=
               pending := Render.utf8s (text.take 4096).copy.toList })
     | .rows [] _ :: parts => some ([], { parts })
     | .rows (row :: rows) pen :: parts =>
-      let (bytes, pen') := Render.rowAnsi row pen
+      let (bytes, pen') := Render.rowPaint row pen
       some
         ([],
           { parts := .rows rows pen' :: parts

@@ -76,30 +76,38 @@ theorem eq_trimBlanks_append (l : List Vt.Cell) :
 
 /-! ### Glyphs -/
 
-theorem glyphsOf_append (a b : List Vt.Cell) :
-    Vt.Ref.glyphsOf (a ++ b) = Vt.Ref.glyphsOf a ++ Vt.Ref.glyphsOf b := by
-  simp only [Vt.Ref.glyphsOf, List.filter_append, List.map_append]
-
-theorem glyphsOf_replicate (k : Nat) :
-    Vt.Ref.glyphsOf (List.replicate k default) = List.replicate k default := by
-  induction k with
-  | zero => rfl
-  | succ k ih =>
-    have h1 : Vt.Ref.glyphsOf [default] = [default] := by decide +kernel
-    rw [List.replicate_succ, ← List.singleton_append, glyphsOf_append, ih, h1]
+/-- Blanks in the default pen after cells add as many to their glyphs: they are glyphs, and none
+is a regional indicator that a flag pairs (`Ref.paired`). -/
+theorem glyphsOf_append_replicate (a : List Vt.Cell) (k : Nat) :
+    Vt.Ref.glyphsOf (a ++ List.replicate k default) =
+      Vt.Ref.glyphsOf a ++ List.replicate k default := by
+  have hf :
+    (List.replicate k (default : Vt.Cell)).filter (fun c => c.width != 0) =
+      List.replicate k default :=
+    List.filter_eq_self.2 fun c hc => by
+      rw [List.eq_of_mem_replicate hc]; rfl
+  have hm :
+    (List.replicate k (default : Vt.Cell)).map Vt.Ref.glyphOf = List.replicate k default := by
+    rw [List.map_replicate, glyph_default]
+  have hn : ∀ c ∈ List.replicate k (default : Vt.Cell), Vt.Ref.regional c.base = false :=
+    fun c hc => by
+    rw [List.eq_of_mem_replicate hc]; decide
+  unfold Vt.Ref.glyphsOf
+  rw [List.filter_append, List.map_append, hf, hm,
+    paired_append (List.replicate k default) (fun c hc => hn c (List.mem_of_mem_head? hc)),
+    paired_of_not_regional _ hn]
 
 theorem trimBlanks_glyphsOf_trimBlanks (l : List Vt.Cell) :
     Vt.trimBlanks (Vt.Ref.glyphsOf (Vt.trimBlanks l)) = Vt.trimBlanks (Vt.Ref.glyphsOf l) := by
   obtain ⟨k, hk⟩ := eq_trimBlanks_append l
   conv =>
     rhs; rw [hk]
-  rw [glyphsOf_append, glyphsOf_replicate, trimBlanks_append_replicate]
+  rw [glyphsOf_append_replicate, trimBlanks_append_replicate]
 
 theorem glyphsOf_width (X : List Vt.Cell) : ∀ g ∈ Vt.Ref.glyphsOf X, g.width = 1 ∨ g.width = 2 := by
   intro g hg
-  simp only [Vt.Ref.glyphsOf, List.mem_map] at hg
-  obtain ⟨c, _, rfl⟩ := hg
-  exact glyphOf_width c
+  rw [← glyphsOf_glyph X g hg]
+  exact glyphOf_width g
 
 /-- Glyphs as a print lays them: each of two columns followed by its shadow. -/
 def expand : List Vt.Cell → List Vt.Cell
@@ -129,15 +137,13 @@ theorem filter_expand (G : List Vt.Cell) (hG : ∀ g ∈ G, g.width = 1 ∨ g.wi
 theorem glyphsOf_expand (X : List Vt.Cell) :
     Vt.Ref.glyphsOf (expand (Vt.Ref.glyphsOf X)) = Vt.Ref.glyphsOf X := by
   have e1 :
-    Vt.Ref.glyphsOf (expand (Vt.Ref.glyphsOf X)) = (Vt.Ref.glyphsOf X).map Vt.Ref.glyphOf := by
-    show ((expand (Vt.Ref.glyphsOf X)).filter fun c => c.width != 0).map Vt.Ref.glyphOf = _
-    rw [filter_expand _ (glyphsOf_width X)]
-  rw [e1]
-  show
-    ((X.filter fun c => c.width != 0).map Vt.Ref.glyphOf).map Vt.Ref.glyphOf =
-      (X.filter fun c => c.width != 0).map Vt.Ref.glyphOf
-  rw [List.map_map]
-  exact List.map_congr_left (fun c _ => glyphOf_glyphOf c)
+    ((expand (Vt.Ref.glyphsOf X)).filter fun c => c.width != 0).map Vt.Ref.glyphOf =
+      Vt.Ref.glyphsOf X := by
+    rw [filter_expand _ (glyphsOf_width X), List.map_congr_left (glyphsOf_glyph X), List.map_id']
+  have e2 : Vt.Ref.glyphsOf (expand (Vt.Ref.glyphsOf X)) = Vt.Ref.paired (Vt.Ref.glyphsOf X) :=
+    congrArg Vt.Ref.paired e1
+  rw [e2]
+  exact paired_paired _
 
 /-! ### Lines -/
 
@@ -393,10 +399,7 @@ def wide (cols : Nat) (c : Vt.Cell) (s : Vt.LinePrint) : Vt.LinePrint :=
 
 /-- `LinePrint.print`'s row after the character. -/
 def newRow (cols : Nat) (c : Vt.Cell) (s : Vt.LinePrint) : Vt.Row :=
-  if c.width = 2 ∧ cols ≤ s.x + 1 then
-    s.row.setIfInBounds s.x
-      { c with
-        base := ' ', width := 1 }
+  if c.width = 2 ∧ cols ≤ s.x + 1 then s.row.setIfInBounds s.x (Vt.narrowed c)
   else
     if c.width = 2 then
       (s.row.setIfInBounds s.x c).setIfInBounds (s.x + 1) { width := 0, pen := c.pen }
@@ -999,12 +1002,95 @@ theorem wrapLine_length (cols : Nat) (pad : Vt.Pen) (G : List Vt.Cell) :
       (G.foldl (Vt.LinePrint.print cols) (Vt.LinePrint.start cols)).done.length + 1 := by
   rw [wrapLine_hard_eq, List.length_append, List.length_singleton]
 
+/-- What a print's rows done, column and wait come to, whatever its rows hold. -/
+def printShape (s : Vt.LinePrint) : Nat × Nat × Bool := (s.done.length, s.x, s.pending)
+
+theorem printShape_next (cols : Nat) {s t : Vt.LinePrint} (h : printShape s = printShape t)
+    (r r' : Vt.Row) (e : Vt.End) :
+    printShape (s.next cols r e) = printShape (t.next cols r' e) := by
+  have hd : s.done.length = t.done.length := congrArg (·.1) h
+  show ((s.done ++ [(r, e)]).length, 0, false) = ((t.done ++ [(r', e)]).length, 0, false)
+  rw [List.length_append, List.length_append, hd, List.length_singleton, List.length_singleton]
+
+theorem printShape_pend (cols : Nat) {s t : Vt.LinePrint} (h : printShape s = printShape t) :
+    printShape (if s.pending then s.next cols s.row .soft else s) =
+      printShape (if t.pending then t.next cols t.row .soft else t) := by
+  have hp : s.pending = t.pending := congrArg (·.2.2) h
+  rw [hp]
+  split
+  · exact printShape_next cols h _ _ _
+  · exact h
+
+theorem printShape_wide (cols : Nat) {c d : Vt.Cell} (hw : c.width = d.width) {s t : Vt.LinePrint}
+    (h : printShape s = printShape t) :
+    printShape (wide cols c s) = printShape (wide cols d t) := by
+  have hx : s.x = t.x := congrArg (·.2.1) h
+  unfold wide
+  rw [hx, hw]
+  split
+  · exact printShape_next cols h _ _ _
+  · exact h
+
+theorem printShape_finish (cols : Nat) {c d : Vt.Cell} (hw : c.width = d.width) {s t : Vt.LinePrint}
+    (h : printShape s = printShape t) :
+    printShape (finish cols c s) = printShape (finish cols d t) := by
+  have hd : s.done.length = t.done.length := congrArg (·.1) h
+  have hx : s.x = t.x := congrArg (·.2.1) h
+  unfold finish
+  rw [hx, hw]
+  split
+  · show (s.done.length, cols - 1, true) = (t.done.length, cols - 1, true)
+    rw [hd]
+  · show (s.done.length, t.x + d.width, false) = (t.done.length, t.x + d.width, false)
+    rw [hd]
+
+/-- A print's rows done, column and wait follow from those before it and the width of what it
+prints. -/
+theorem printShape_print (cols : Nat) {s t : Vt.LinePrint} (h : printShape s = printShape t)
+    {c d : Vt.Cell} (hw : c.width = d.width) :
+    printShape (Vt.LinePrint.print cols s c) = printShape (Vt.LinePrint.print cols t d) := by
+  rw [print_eq, print_eq]
+  by_cases h0 : d.width = 0
+  · rw [ite_eq_left (hw.trans h0), ite_eq_left h0]
+    exact h
+  · rw [ite_eq_right (fun h' => h0 (hw.symm.trans h')), ite_eq_right h0]
+    exact printShape_finish cols hw (printShape_wide cols hw (printShape_pend cols h))
+
+/-- Cells of the same widths print into as many rows, to the same column and wait. -/
+theorem printShape_fold (cols : Nat) :
+    ∀ (G H : List Vt.Cell),
+      G.map (·.width) = H.map (·.width) →
+        ∀ (s t : Vt.LinePrint),
+          printShape s = printShape t →
+            printShape (G.foldl (Vt.LinePrint.print cols) s) =
+              printShape (H.foldl (Vt.LinePrint.print cols) t)
+  | [], [], _, _, _, h => h
+  | [], _ :: _, hw, _, _, _ => by simp at hw
+  | _ :: _, [], hw, _, _, _ => by simp at hw
+  | _ :: G, _ :: H, hw, _, _, h => by
+    simp only [List.map_cons, List.cons.injEq] at hw
+    exact printShape_fold cols G H hw.2 _ _ (printShape_print cols h hw.1)
+
 theorem printed_le (cols : Nat) (text : List Vt.Cell) (n : Nat) :
     (Vt.Ref.printed cols (text.take n)).done.length ≤ (Vt.Ref.printed cols text).done.length := by
   unfold Vt.Ref.printed
-  conv =>
-    rhs; rw [← List.take_append_drop n text, glyphsOf_append, List.foldl_append]
-  exact done_length_fold cols _ _
+  obtain ⟨g₁, g₂, e, hw⟩ :=
+    paired_prefix (((text.take n).filter fun c => c.width != 0).map Vt.Ref.glyphOf)
+      (((text.drop n).filter fun c => c.width != 0).map Vt.Ref.glyphOf)
+  have ht : Vt.Ref.glyphsOf text = g₁ ++ g₂ := by
+    rw [← e]
+    conv =>
+      lhs; rw [← List.take_append_drop n text]
+    simp only [Vt.Ref.glyphsOf, List.filter_append, List.map_append]
+  have h1 :
+    ((Vt.Ref.glyphsOf (text.take n)).foldl (Vt.LinePrint.print cols)
+          (Vt.LinePrint.start cols)).done.length =
+      (g₁.foldl (Vt.LinePrint.print cols) (Vt.LinePrint.start cols)).done.length :=
+    congrArg (·.1)
+      (printShape_fold cols (Vt.Ref.glyphsOf (text.take n)) g₁ hw.symm (Vt.LinePrint.start cols)
+        (Vt.LinePrint.start cols) rfl)
+  rw [ht, List.foldl_append]
+  exact Nat.le_trans (Nat.le_of_eq h1) (done_length_fold cols _ _)
 
 /-! ### `wrappedAt` -/
 

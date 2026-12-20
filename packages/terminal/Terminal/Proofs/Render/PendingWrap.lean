@@ -19,21 +19,17 @@ theorem printableChar_id_of_emittable {c : Char} (h : Emittable c) : printableCh
 /-- The fit is the **identity** on a cell a repaint could already reproduce. -/
 theorem cellFit_id {c : Cell} (h : CellOk c) : cellFit c = c := by
   have hbase : printableChar c.base = c.base := printableChar_id_of_emittable h.base
-  have hmarks :
-    (c.marks.filter (fun m => charWidth m == 0 && printableChar m == m)).take 8 = c.marks := by
-    rw [List.filter_eq_self.mpr (fun a ha => ?_)]
-    · exact List.take_of_length_le h.marksLe
-    · obtain ⟨hw, hem⟩ := h.marks a ha
-      simp [hw, printableChar_id_of_emittable hem]
-  have hwidth : (if c.width == 0 then 0 else charWidth c.base) = c.width := by
+  have hmarks : Ref.keptMarks c.base c.marks = c.marks := keptMarks_of_marksOk h.marks h.marksLe
+  have hwidth : (if c.width == 0 then 0 else Ref.glyphWidth c.base c.marks) = c.width := by
     by_cases hz : c.width = 0
-    · rw [ite_eq_left (by simp [hz]), hz]
-    · rw [ite_eq_right (by simp [hz])]; exact h.width hz
+    · rw [ite_eq_left (show (c.width == 0) = true by simp [hz]), hz]
+    · rw [ite_eq_right (show ¬(c.width == 0) = true by simp [hz])]; exact h.width hz
   show
     ({ base := printableChar c.base,
-       width := if c.width == 0 then 0 else charWidth (printableChar c.base),
-       marks := (c.marks.filter (fun m => charWidth m == 0 && printableChar m == m)).take 8,
-       pen := c.pen } :
+       width :=
+         if c.width == 0 then 0
+         else Ref.glyphWidth (printableChar c.base) (Ref.keptMarks (printableChar c.base) c.marks),
+       marks := Ref.keptMarks (printableChar c.base) c.marks, pen := c.pen } :
         Cell) =
       c
   rw [hbase, hmarks, hwidth]
@@ -44,8 +40,9 @@ theorem cellText_feed_of_cellOk {w : Vt} {c : Cell} (hc : CellOk c) (hw : c.widt
     (hg : w.pstate = .ground) (hu : w.u8need = 0) (ha : w.u8acc = 0) :
     w.feed (cellText c) = c.marks.foldl (fun v m => v.print m) (w.print c.base) := by
   rw [cellText_feed_of_width c
-      (by
-        rw [hc.width hw]; exact hw)
+      (charWidth_ne_of_glyphWidth (ms := c.marks)
+        (by
+          rw [hc.width hw]; exact hw))
       hg hu ha,
     safeChar_of_emittable hc.base]
   have hfold :
@@ -60,7 +57,7 @@ theorem cellText_feed_of_cellOk {w : Vt} {c : Cell} (hc : CellOk c) (hw : c.widt
       intro v hm
       simp only [List.foldl_cons, safeChar_of_emittable (hm m (by simp))]
       exact ih _ (fun n hn => hm n (by simp [hn]))
-  exact hfold _ _ (fun m hm => (hc.marks m hm).2)
+  exact hfold _ _ (MarksOk.emittable hc.marks)
 
 /-- The byte-level form of the complete-state margin repaint; REP's character is whatever the
 glyph leaves, and only how the rows and the history's rows end may change (`marginEnds`, then
@@ -69,8 +66,9 @@ theorem cellText_reprint_margin (w : Vt) (hg : Good w) (hr : Renderable w) (h0 :
     (h1 : w.g1Line = false) (hins : w.modes.insert = false) (hpend : w.cursor.pending = false)
     (hp : (w.getCell w.cursor.x w.cursor.y).pen = w.pen)
     (hwidth : (w.getCell w.cursor.x w.cursor.y).width ≠ 0)
-    (hmargin : w.cursor.x + charWidth (w.getCell w.cursor.x w.cursor.y).base = w.cols)
-    (hps : w.pstate = .ground) (hun : w.u8need = 0) (hua : w.u8acc = 0) :
+    (hmargin : w.cursor.x + (w.getCell w.cursor.x w.cursor.y).width = w.cols)
+    (hj : w.joinsFlag (w.getCell w.cursor.x w.cursor.y).base = false) (hps : w.pstate = .ground)
+    (hun : w.u8need = 0) (hua : w.u8acc = 0) :
     ∃ (l : Option Char) (es se : Array End),
       w.feed (cellText (w.getCell w.cursor.x w.cursor.y)) =
         { w with
@@ -79,8 +77,7 @@ theorem cellText_reprint_margin (w : Vt) (hg : Good w) (hr : Renderable w) (h0 :
               x := w.cols - 1, pending := true },
           last := l, ends := es, sb := { w.sb with ends := se } } := by
   rw [cellText_feed_of_cellOk (cellOk_getCell hr _ _) hwidth hps hun hua]
-  obtain ⟨l, h⟩ := reprint_margin w hg hr h0 h1 hins hpend hp hwidth hmargin
-  exact ⟨l, _, _, h.trans (frame_unpadAbove _ _ _)⟩
+  exact reprint_margin w hg hr h0 h1 hins hpend hp hwidth hmargin hj
 
 /-- Changing the current pen does not change an existing row's cells. -/
 theorem getCell_set_pen (w : Vt) (p : Pen) (x y : Nat) (hy : y < w.grid.size) :
@@ -88,15 +85,78 @@ theorem getCell_set_pen (w : Vt) (p : Pen) (x y : Nat) (hy : y < w.grid.size) :
   unfold Vt.getCell Vt.getRow
   rw [getD_of_lt w.grid y (blankRow w.cols p) (blankRow w.cols w.pen) hy]
 
+/-- A glyph that ends a canonical row, repainted from its own column, joins no flag unless the row
+ends joining (`endsJoining`). -/
+theorem joinsFlag_margin (u : Vt) (hr : Renderable u) (hp : u.cursor.pending = false)
+    (hwidth : (u.getCell u.cursor.x u.cursor.y).width ≠ 0)
+    (hmargin : u.cursor.x + (u.getCell u.cursor.x u.cursor.y).width = u.cols)
+    (hj : endsJoining (u.getRow u.cursor.y) u.cols = false) :
+    u.joinsFlag (u.getCell u.cursor.x u.cursor.y).base = false := by
+  have hrow := rowOk_getRow hr u.cursor.y
+  have hat : ∀ a, u.getCell a u.cursor.y = (u.getRow u.cursor.y).at a := fun _ => rfl
+  simp only [Vt.joinsFlag]
+  cases hreg : Ref.regional (u.getCell u.cursor.x u.cursor.y).base
+  · rfl
+  have hw2 : charWidth (u.getCell u.cursor.x u.cursor.y).base = 2 := width_regional hreg
+  have hne : charWidth (u.getCell u.cursor.x u.cursor.y).base ≠ 1 := by
+    rw [hw2]; decide
+  have h2 : (u.getCell u.cursor.x u.cursor.y).width = 2 := by
+    rw [← (cellOk_getCell hr _ _).width hwidth, glyphWidth_of_ne_one hne, hw2]
+  by_cases hx0 : u.cursor.x = 0
+  · simp [hp, hx0]
+  obtain ⟨t, ht⟩ : ∃ t, u.cursor.x = t + 1 := ⟨u.cursor.x - 1, by omega⟩
+  by_cases hz : ((u.getRow u.cursor.y).at t).width = 0
+  · have ht0 : t ≠ 0 := ((hrow.pairs t).2 hz).1
+    have hmc : u.markCol = t - 1 := by
+      unfold Vt.markCol
+      simp only [hp, ht, Bool.false_eq_true, ↓reduceIte, Nat.add_sub_cancel]
+      rw [ite_eq_left
+          (show ((u.getCell t u.cursor.y).width == 0 && t != 0) = true by
+            rw [hat]; simp [hz, ht0])]
+    have hreg' : Ref.regional ((u.getRow u.cursor.y).at (t + 1)).base = true := by
+      rw [← ht]; exact hreg
+    have hjA :
+      (Ref.regional (u.getCell (t - 1) u.cursor.y).base &&
+          (u.getCell (t - 1) u.cursor.y).marks.isEmpty) =
+        false := by
+      unfold endsJoining at hj
+      rw [show u.cols - 2 = t + 1 by omega, show u.cols - 3 = t by omega,
+        show u.cols - 4 = t - 1 by omega, hreg', hz] at hj
+      rw [hat]
+      simpa [show 4 ≤ u.cols by omega] using hj
+    rw [hmc, Bool.and_assoc, hjA, Bool.and_false]
+  · have hmc : u.markCol = t :=
+      PendingGlyph.markCol_settled hp ht
+        (by
+          rw [hat]; exact hz)
+    have hrt : Ref.regional (u.getCell t u.cursor.y).base = false := by
+      cases hrt : Ref.regional (u.getCell t u.cursor.y).base
+      · rfl
+      · exfalso
+        have hw2t : charWidth (u.getCell t u.cursor.y).base = 2 := width_regional hrt
+        have hne2 : charWidth (u.getCell t u.cursor.y).base ≠ 1 := by
+          rw [hw2t]; decide
+        have hwt : (u.getCell t u.cursor.y).width = 2 := by
+          rw [←
+            (cellOk_getCell hr t u.cursor.y).width
+              (by
+                rw [hat]; exact hz),
+            glyphWidth_of_ne_one hne2, hw2t]
+        have hsh := (hrow.pairs t).1 hwt
+        apply hwidth
+        rw [ht]
+        exact (congrArg Cell.width hsh).trans rfl
+    rw [hmc, hrt, Bool.and_false, Bool.false_and]
+
 /-- Address, set the cell's pen, repaint it, then restore the requested pen; only how the rows
 and the history's rows end may change besides. The row hypothesis states exactly where
-origin-relative CUP must land. -/
+origin-relative CUP must land, and the row must not end joining (`endsJoining`). -/
 theorem reprintAnsi_feed_eq (w : Vt) (x y row : Nat) (pen : Pen) (hg : Good w) (hr : Renderable w)
     (h0 : w.g0Line = false) (h1 : w.g1Line = false) (hins : w.modes.insert = false)
     (hx : x < w.cols) (hy : y < w.rows) (hr0 : 0 < row) (hrcap : row ≤ 65535)
     (hrow : (w.moveTo x (row - 1)).cursor.y = y) (hwidth : (w.getCell x y).width ≠ 0)
-    (hmargin : x + charWidth (w.getCell x y).base = w.cols) (hps : w.pstate = .ground)
-    (hun : w.u8need = 0) (hua : w.u8acc = 0) :
+    (hmargin : x + (w.getCell x y).width = w.cols) (hj : endsJoining (w.getRow y) w.cols = false)
+    (hps : w.pstate = .ground) (hun : w.u8need = 0) (hua : w.u8acc = 0) :
     ∃ es se : Array End,
       w.feed
           (csiNum2 row (x + 1) 0x48 ++ penSgr (w.getCell x y).pen ++ cellText (w.getCell x y) ++
@@ -115,16 +175,23 @@ theorem reprintAnsi_feed_eq (w : Vt) (x y row : Nat) (pen : Pen) (hg : Good w) (
     rw [hux, huy]
     exact getCell_set_pen (w.moveTo x (row - 1)) _ x y (by simpa [Vt.moveTo, hr.main.1] using hy)
   have hgu : Good u := Good.set_last_none (Good.set_pen (w.getCell x y).pen (Good.moveTo _ _ hg))
+  have hru : Renderable u :=
+    renderable_congr (v := w.moveTo x (row - 1)) (renderable_moveTo hr x (row - 1)) rfl rfl rfl rfl
+      rfl
+  have hwu : (u.getCell u.cursor.x u.cursor.y).width ≠ 0 := by
+    rw [hcell]; exact hwidth
+  have hmu : u.cursor.x + (u.getCell u.cursor.x u.cursor.y).width = u.cols := by
+    rw [hcell, hux]; exact hmargin
+  have hju : endsJoining (u.getRow u.cursor.y) u.cols = false := by
+    have hrw : u.getRow y = w.getRow y :=
+      getD_of_lt w.grid y _ _
+        (by
+          rw [hr.main.1]; exact hy)
+    rw [huy, hrw]
+    exact hj
   obtain ⟨l, es, se, hrep⟩ :=
-    cellText_reprint_margin u hgu
-      (renderable_congr (v := w.moveTo x (row - 1)) (renderable_moveTo hr x (row - 1)) rfl rfl rfl
-        rfl rfl)
-      h0 h1 hins rfl (by rw [hcell])
-      (by
-        rw [hcell]; exact hwidth)
-      (by
-        rw [hcell, hux]; exact hmargin)
-      hps hun hua
+    cellText_reprint_margin u hgu hru h0 h1 hins rfl (by rw [hcell]) hwu hmu
+      (joinsFlag_margin u hru rfl hwu hmu hju) hps hun hua
   rw [hcell] at hrep
   refine ⟨es, se, ?_⟩
   rw [feed_append, feed_append, feed_append,
@@ -153,12 +220,13 @@ theorem reprintAnsi_feed_eq (w : Vt) (x y row : Nat) (pen : Pen) (hg : Good w) (
 
 /-- The guarded margin replay either emits nothing, or restores the supplied
 cursor and pen while preserving every other field but how the rows and the history's rows end.
-The receiver owns the canonical grid; no source cursor bounds are assumed when the guard rejects
-it. -/
+The receiver owns the canonical grid, whose row of a cursor that waits must not end joining
+(`endsJoining`); no source cursor bounds are assumed when the guard rejects it. -/
 theorem pendingAnsi_feed_eq (w : Vt) (cur : Cursor) (row : Nat) (pen : Pen) (hg : Good w)
     (hr : Renderable w) (h0 : w.g0Line = false) (h1 : w.g1Line = false)
     (hins : w.modes.insert = false)
     (hrow : cur.y < w.rows → 0 < row ∧ row ≤ 65535 ∧ (w.moveTo 0 (row - 1)).cursor.y = cur.y)
+    (hj : cur.pending = true → endsJoining (w.grid.getD cur.y #[]) w.cols = false)
     (hps : w.pstate = .ground) (hun : w.u8need = 0) (hua : w.u8acc = 0) :
     ∃ es se : Array End,
       w.feed (Terminal.Render.pendingAnsi w.cols w.grid cur row pen) =
@@ -176,15 +244,15 @@ theorem pendingAnsi_feed_eq (w : Vt) (cur : Cursor) (row : Nat) (pen : Pen) (hg 
       w.feed
           (if
               cur.pending && cur.y < w.grid.size && cur.x < cells.size && cur.x + 1 == w.cols &&
-                charWidth c.base != 0 &&
-                x + charWidth c.base == w.cols then
+                c.width != 0 &&
+                x + c.width == w.cols then
             bs
           else []) =
         if
             (if
                   cur.pending && cur.y < w.grid.size && cur.x < cells.size && cur.x + 1 == w.cols &&
-                    charWidth c.base != 0 &&
-                    x + charWidth c.base == w.cols then
+                    c.width != 0 &&
+                    x + c.width == w.cols then
                 bs
               else []) =
               [] then
@@ -194,8 +262,8 @@ theorem pendingAnsi_feed_eq (w : Vt) (cur : Cursor) (row : Nat) (pen : Pen) (hg 
             cursor := cur, pen := pen, last := none, ends := es, sb := { w.sb with ends := se } }
   by_cases h :
     (cur.pending && cur.y < w.grid.size && cur.x < cells.size && cur.x + 1 == w.cols &&
-        charWidth c.base != 0 &&
-        x + charWidth c.base == w.cols) =
+        c.width != 0 &&
+        x + c.width == w.cols) =
       true
   · rw [ite_eq_left h]
     have hh := h
@@ -216,23 +284,18 @@ theorem pendingAnsi_feed_eq (w : Vt) (cur : Cursor) (row : Nat) (pen : Pen) (hg 
       dsimp [x]
       split <;> omega
     have hwidth : (w.getCell x cur.y).width ≠ 0 := by
-      change ((w.getRow cur.y).at x).width ≠ 0
-      rw [← hcells]
-      dsimp [x]
-      split
-      · rename_i hz
-        have hpair := ((rowOk_getRow hr cur.y).pairs cur.x).2
-        rw [← hcells] at hpair
-        have := hpair (by simpa using hz)
-        omega
-      · simpa using ‹¬(cells.at cur.x).width == 0›
-    have hmargin : x + charWidth (w.getCell x cur.y).base = w.cols := by
+      rw [← hfit]
+      exact hh.1.2
+    have hmargin : x + (w.getCell x cur.y).width = w.cols := by
       rw [← hfit]
       exact hh.2
+    have hj' : endsJoining (w.getRow cur.y) w.cols = false := by
+      rw [← hcells]
+      exact hj hp
     obtain ⟨hr0, hrcap, hry⟩ := hrow hy
     obtain ⟨es, se, he⟩ :=
-      reprintAnsi_feed_eq w x cur.y row pen hg hr h0 h1 hins hx hy hr0 hrcap hry hwidth hmargin hps
-        hun hua
+      reprintAnsi_feed_eq w x cur.y row pen hg hr h0 h1 hins hx hy hr0 hrcap hry hwidth hmargin hj'
+        hps hun hua
     refine ⟨es, se, ?_⟩
     simp only [bs, c, hfit]
     rw [he]
@@ -367,93 +430,28 @@ theorem pending_finish_feed (v w : Vt) (hs : w.shiftOut = false) (hg : w.pstate 
         g0Line := v.g0Line, g1Line := v.g1Line, shiftOut := v.shiftOut, last := none })
       _ hg hu]
 
-/-- CUP and a margin glyph restore the cursor without any grid assumptions. -/
-theorem reprintAnsi_cursor_eq (w : Vt) (c : Cell) (x y row : Nat) (pen : Pen) (hg : Good w)
-    (hc : CellOk c) (h0 : w.g0Line = false) (h1 : w.g1Line = false) (hins : w.modes.insert = false)
-    (hx : x < w.cols) (hr0 : 0 < row) (hrcap : row ≤ 65535)
-    (hrow : (w.moveTo x (row - 1)).cursor.y = y) (hwidth : charWidth c.base ≠ 0)
-    (hmargin : x + charWidth c.base = w.cols) (hps : w.pstate = .ground) (hun : w.u8need = 0) :
-    (w.feed (csiNum2 row (x + 1) 0x48 ++ penSgr c.pen ++ cellText c ++ penSgr pen)).cursor =
-      { x := w.cols - 1, y := y, pending := true } := by
-  let u : Vt :=
-    { w.moveTo x (row - 1) with
-      pen := c.pen, last := none }
-  have hux : u.cursor.x = x := by
-    dsimp [u, Vt.moveTo]; omega
-  have hrep :=
-    cellText_cursor_margin_any_acc u c hc h0 h1 hins rfl
-      (by
-        rw [hux]; exact hx)
-      hwidth
-      (by
-        rw [hux]; exact hmargin)
-      hps hun
-  rw [feed_append, feed_append, feed_append,
-    cup_feed_eq row (x + 1) hr0 (by omega) hrcap
-      (by
-        have := hg.colsLe; omega)
-      hps hun]
-  simp only [Nat.add_sub_cancel]
-  rw [penSgr_feed (v := { w.moveTo x (row - 1) with last := none }) _ hps hun]
-  change ((u.feed (cellText c)).feed (penSgr pen)).cursor = _
-  have hu := (cellText_ground_need_any_acc u c hps hun).2
-  rw [penSgr_feed _ (ends_cellText c u hps) hu]
-  change (u.feed (cellText c)).cursor = _
-  rw [hrep]
-  change ({ x := w.cols - 1, y := (w.moveTo x (row - 1)).cursor.y, pending := true } : Cursor) = _
-  rw [hrow]
-
-/-- Position restoration needs no representability of either grid. The fitted
-source cell and the margin guard supply all facts consumed by the cursor proof. -/
+/-- Position restoration on a receiver that holds the canonical grid, whose row of a cursor that
+waits does not end joining (`endsJoining`): the cursor of `pendingAnsi_feed_eq`. -/
 theorem pendingAnsi_cursor_eq (w : Vt) (grid : Array Row) (cur : Cursor) (row : Nat) (pen : Pen)
     (hg : Good w) (h0 : w.g0Line = false) (h1 : w.g1Line = false) (hins : w.modes.insert = false)
     (hr0 : 0 < row) (hrcap : row ≤ 65535) (hrow : (w.moveTo 0 (row - 1)).cursor.y = cur.y)
-    (hps : w.pstate = .ground) (hun : w.u8need = 0) :
+    (hps : w.pstate = .ground) (hun : w.u8need = 0) (hr : Renderable w) (hgrid : w.grid = grid)
+    (hj : cur.pending = true → endsJoining (grid.getD cur.y #[]) w.cols = false)
+    (hua : w.u8acc = 0) :
     (w.feed (pendingAnsi w.cols grid cur row pen)).cursor =
       if pendingAnsi w.cols grid cur row pen = [] then w.cursor else cur := by
-  let cells := grid.getD cur.y #[]
-  let x := if (cells.at cur.x).width == 0 then cur.x - 1 else cur.x
-  let c := cellFit (cells.at x)
-  let bs := csiNum2 row (x + 1) 0x48 ++ penSgr c.pen ++ cellText c ++ penSgr pen
-  change
-    (w.feed
-          (if
-              cur.pending && cur.y < grid.size && cur.x < cells.size && cur.x + 1 == w.cols &&
-                charWidth c.base != 0 &&
-                x + charWidth c.base == w.cols then
-            bs
-          else [])).cursor =
-      if
-          (if
-                cur.pending && cur.y < grid.size && cur.x < cells.size && cur.x + 1 == w.cols &&
-                  charWidth c.base != 0 &&
-                  x + charWidth c.base == w.cols then
-              bs
-            else []) =
-            [] then
-        w.cursor
-      else cur
-  split
-  · rename_i h
-    simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, bne_iff_ne] at h
-    have hm : cur.x + 1 = w.cols := h.1.1.2
-    have hp : cur.pending = true := h.1.1.1.1.1
-    have hx : x < w.cols := by
-      dsimp [x]; split <;> omega
-    have he :=
-      reprintAnsi_cursor_eq w c x cur.y row pen hg (cellOk_cellFit _) h0 h1 hins hx hr0 hrcap hrow
-        h.1.2 h.2 hps hun
-    rw [show bs = csiNum2 row (x + 1) 0x48 ++ penSgr c.pen ++ cellText c ++ penSgr pen from rfl, he]
-    simp only [csiNum2, csiB, List.cons_append, List.nil_append, List.cons_ne_nil, ↓reduceIte]
-    obtain ⟨cx, cy, cp⟩ := cur
-    simp only at hm hp ⊢
-    rw [hp, show w.cols - 1 = cx from by omega]
-  · rfl
+  subst hgrid
+  obtain ⟨es, se, he⟩ :=
+    pendingAnsi_feed_eq w cur row pen hg hr h0 h1 hins (fun _ => ⟨hr0, hrcap, hrow⟩) hj hps hun hua
+  rw [he]
+  by_cases hb : pendingAnsi w.cols w.grid cur row pen = []
+  · rw [ite_eq_left hb, ite_eq_left hb]
+  · rw [ite_eq_right hb, ite_eq_right hb]
 
 /-- The active wrapper restores its temporary modes and charsets after the exact
 margin repaint. Its only cursor change is the supplied pending cursor when the
-guarded glyph can be emitted; every other field but how the rows and the history's rows end is
-given explicitly. -/
+guarded glyph can be emitted on a row that does not end joining (`endsJoining`); every other field
+but how the rows and the history's rows end is given explicitly. -/
 theorem cursorPendingAnsi_feed_eq (v w : Vt) (hg : Good w) (hr : Renderable w)
     (hcols : w.cols = v.cols) (hgrid : w.grid = v.grid)
     (hrow :
@@ -470,7 +468,7 @@ theorem cursorPendingAnsi_feed_eq (v w : Vt) (hg : Good w) (hr : Renderable w)
     ∃ es se : Array End,
       w.feed (Terminal.Render.cursorPendingAnsi v) =
         if
-            v.cursor.pending &&
+            v.cursor.pending && !endsJoining (v.grid.getD v.cursor.y #[]) v.cols &&
               (!v.modes.origin ||
                 (((v.top == 0 && v.bot == v.rows - 1) || (v.top < v.bot && v.bot < v.rows)) &&
                   v.top ≤ v.cursor.y &&
@@ -492,6 +490,20 @@ theorem cursorPendingAnsi_feed_eq (v w : Vt) (hg : Good w) (hr : Renderable w)
   unfold cursorPendingAnsi
   split
   · rename_i hon
+    have hjv : endsJoining (v.grid.getD v.cursor.y #[]) v.cols = false := by
+      cases hje : endsJoining (v.grid.getD v.cursor.y #[]) v.cols
+      · rfl
+      · rw [hje] at hon
+        simp at hon
+    have hon' :
+      (v.cursor.pending &&
+          (!v.modes.origin ||
+            (((v.top == 0 && v.bot == v.rows - 1) || (v.top < v.bot && v.bot < v.rows)) &&
+              v.top ≤ v.cursor.y &&
+              v.cursor.y ≤ v.bot))) =
+        true := by
+      rw [hjv, Bool.not_false, Bool.and_true] at hon
+      exact hon
     let a : Vt :=
       { w with
         modes :=
@@ -510,7 +522,11 @@ theorem cursorPendingAnsi_feed_eq (v w : Vt) (hg : Good w) (hr : Renderable w)
     obtain ⟨es, se, hp⟩ :=
       pendingAnsi_feed_eq a v.cursor
         (if v.modes.origin then v.cursor.y - v.top + 1 else v.cursor.y + 1) v.pen hga hra rfl rfl
-        rfl (hrow hon) hps hun hua
+        rfl (hrow hon')
+        (fun _ =>
+          show endsJoining (w.grid.getD v.cursor.y #[]) w.cols = false by
+            rw [hgrid, hcols]; exact hjv)
+        hps hun hua
     change
       a.feed
           (pendingAnsi w.cols w.grid v.cursor
@@ -648,19 +664,21 @@ theorem cup_frame (a b : Nat) {w : Vt} (hg : w.pstate = .ground) (hu : w.u8need 
   simp only [VtRec.mk.injEq] at he hp hg ⊢
   simp_all
 
-/-- **A park changes only the cursor, the pen, origin mode and how the rows and the history's rows
-end**: it turns origin mode on with the saved one and clears REP's character, on a receiver whose
-region is the whole screen, with ASCII charsets and replacement mode, and the deferred-wrap
-repaint reprints an existing cell, which may change how rows end (`marginEnds`, rule A). No bound
-on the saved cursor is needed. -/
-theorem parkAnsi_frame (w : Vt) (sv : Saved) (hg : Good w) (hr : Renderable w)
+/-- **A park changes only the cursor, origin mode and how the rows and the history's rows end, and
+leaves the saved pen in effect**: it turns origin mode on with the saved one and clears REP's
+character, on a receiver whose region is the whole screen, with ASCII charsets and replacement
+mode, and the deferred-wrap repaint reprints an existing cell, which may change how rows end
+(`marginEnds`, rule A), on a row that does not end joining (`endsJoining`) when the saved cursor
+waits. No bound on the saved cursor is needed. -/
+theorem parkAnsi_frame_pen (w : Vt) (sv : Saved) (hg : Good w) (hr : Renderable w)
     (h0 : w.g0Line = false) (h1 : w.g1Line = false) (hins : w.modes.insert = false)
-    (htop : w.top = 0) (hbot : w.bot = w.rows - 1) (hps : w.pstate = .ground) (hun : w.u8need = 0)
-    (hua : w.u8acc = 0) :
-    ∃ c p es se,
+    (htop : w.top = 0) (hbot : w.bot = w.rows - 1)
+    (hj : sv.cur.pending = true → endsJoining (w.grid.getD sv.cur.y #[]) w.cols = false)
+    (hps : w.pstate = .ground) (hun : w.u8need = 0) (hua : w.u8acc = 0) :
+    ∃ c es se,
       w.feed (parkAnsi w.cols w.grid sv) =
         { w with
-          cursor := c, pen := p,
+          cursor := c, pen := sv.pen,
           modes := if sv.origin then { w.modes with origin := true } else w.modes, last := none,
           ends := es, sb := { w.sb with ends := se } } := by
   generalize hm : (if sv.origin then { w.modes with origin := true } else w.modes) = M
@@ -724,7 +742,7 @@ theorem parkAnsi_frame (w : Vt) (sv : Saved) (hg : Good w) (hr : Renderable w)
         dsimp only at hy ⊢
         unfold Vt.moveTo
         by_cases hM : M.origin <;> simp [hM, htop, hbot] <;> omega)
-      hps hun hua
+      hj hps hun hua
   rw [show
       parkAnsi w.cols w.grid sv =
         (if sv.origin then modeSet 6 true else []) ++ penSgr sv.pen ++
@@ -734,8 +752,39 @@ theorem parkAnsi_frame (w : Vt) (sv : Saved) (hg : Good w) (hr : Renderable w)
     feed_append, e3]
   rw [he]
   split
-  · exact ⟨c3, sv.pen, _, _, rfl⟩
-  · exact ⟨sv.cur, sv.pen, es, se, rfl⟩
+  · exact ⟨c3, _, _, rfl⟩
+  · exact ⟨sv.cur, es, se, rfl⟩
+
+/-- **A park changes only the cursor, the pen, origin mode and how the rows and the history's rows
+end**: `parkAnsi_frame_pen`, with the pen it leaves in effect left open. -/
+theorem parkAnsi_frame (w : Vt) (sv : Saved) (hg : Good w) (hr : Renderable w)
+    (h0 : w.g0Line = false) (h1 : w.g1Line = false) (hins : w.modes.insert = false)
+    (htop : w.top = 0) (hbot : w.bot = w.rows - 1)
+    (hj : sv.cur.pending = true → endsJoining (w.grid.getD sv.cur.y #[]) w.cols = false)
+    (hps : w.pstate = .ground) (hun : w.u8need = 0) (hua : w.u8acc = 0) :
+    ∃ c p es se,
+      w.feed (parkAnsi w.cols w.grid sv) =
+        { w with
+          cursor := c, pen := p,
+          modes := if sv.origin then { w.modes with origin := true } else w.modes, last := none,
+          ends := es, sb := { w.sb with ends := se } } := by
+  obtain ⟨c, es, se, h⟩ := parkAnsi_frame_pen w sv hg hr h0 h1 hins htop hbot hj hps hun hua
+  exact ⟨c, sv.pen, es, se, h⟩
+
+/-- A cursor without its wait where its row ends joining (`unjoined`) waits only on a row that does
+not end joining. -/
+theorem unjoined_rearms (cols : Nat) (grid : Array Row) (s : Saved) :
+    (unjoined cols grid s).cur.pending = true →
+      endsJoining (grid.getD (unjoined cols grid s).cur.y #[]) cols = false := by
+  unfold unjoined
+  split
+  · intro h
+    simp at h
+  · rename_i h
+    intro hp
+    cases he : endsJoining (grid.getD s.cur.y #[]) cols
+    · rfl
+    · exact absurd (by simp only [hp, he, Bool.and_self]) h
 
 theorem mmap_id_save : MMap id (escSeq 0x37) := by
   intro w hg hu
@@ -821,10 +870,950 @@ theorem csFrame_charsetsAround (s : Saved) : CsFrame (charsetsAround s (escSeq 0
         csFrame_si)
       csFrame_save
 
+/-- **A park and its save change only the cursor, the saved slot, the character sets, how the rows
+and the history's rows end and REP's character, and leave the saved pen in effect**, on a receiver
+in the paint's state whose row of a saved cursor that waits does not end joining: the park turns
+origin mode on with the saved one, and the reset after `ESC 7` turns it off again. -/
+theorem parkSave_frame (w : Vt) (sv : Saved) (hg : Good w) (hr : Renderable w)
+    (h0 : w.g0Line = false) (h1 : w.g1Line = false) (hins : w.modes.insert = false)
+    (ho : w.modes.origin = false) (htop : w.top = 0) (hbot : w.bot = w.rows - 1)
+    (hj : sv.cur.pending = true → endsJoining (w.grid.getD sv.cur.y #[]) w.cols = false)
+    (hps : w.pstate = .ground) (hun : w.u8need = 0) (hua : w.u8acc = 0) :
+    ∃ c s g0 g1 so l es se,
+      w.feed (parkAnsi w.cols w.grid sv ++ charsetsAround sv (escSeq 0x37) ++ originOffAnsi sv) =
+        { w with
+          cursor := c, pen := sv.pen, saved := s, g0Line := g0, g1Line := g1, shiftOut := so,
+          last := l, ends := es, sb := { w.sb with ends := se } } := by
+  obtain ⟨c, es, se, hpk⟩ := parkAnsi_frame_pen w sv hg hr h0 h1 hins htop hbot hj hps hun hua
+  generalize hM : (if sv.origin then { w.modes with origin := true } else w.modes) = M at hpk
+  obtain ⟨g0, g1, so, s, l, hcs⟩ :=
+    csFrame_charsetsAround sv
+      { w with
+        cursor := c, pen := sv.pen, modes := M, last := none, ends := es,
+        sb := { w.sb with ends := se } }
+      hps hun
+  rw [feed_append, feed_append, hpk, hcs]
+  have hmeq : ({ w.modes with origin := false } : Modes) = w.modes := by rw [← ho]
+  unfold originOffAnsi
+  cases hs : sv.origin
+  · rw [hs] at hM
+    simp only [Bool.false_eq_true, ↓reduceIte] at hM ⊢
+    subst hM
+    exact ⟨c, s, g0, g1, so, l, es, se, rfl⟩
+  · rw [hs] at hM
+    simp only [↓reduceIte] at hM ⊢
+    subst hM
+    rw [modeSet_feed_eq 6 false (by decide) (by decide) ?hg ?hu]
+    · simp only [Vt.setMode, Vt.moveTo, Bool.false_eq_true, ↓reduceIte, ← hps]
+      rw [hmeq]
+      exact ⟨_, _, _, _, _, _, _, _, rfl⟩
+    · exact hps
+    · exact hun
+
+/-- Whether the row holds back the cell at column `x`, left of column `t`. -/
+def heldLeft (row : Row) (t x : Nat) : Bool := heldBack row x && decide (x < t)
+
+/-- Whether `erasedTo row b t` erases column `x`: a cell the row holds back left of `t`, or its
+shadow. -/
+def heldErased (row : Row) (t x : Nat) : Bool :=
+  heldLeft row t x || x != 0 && heldLeft row t (x - 1)
+
+/-- The row with each cell it holds back left of column `t`, and that cell's shadow, the cell `b`:
+what the erase before a joining row's park leaves of it while its held cells are written again. -/
+def erasedTo (row : Row) (b : Cell) (t : Nat) : Row :=
+  Array.ofFn (n := row.size) fun x => if heldErased row t x.val then b else row.at x.val
+
+/-- One step of `heldAnsi`: move to the held cell's column, set its pen, and write it. -/
+def restoreStep (row : Row) (acc : Bytes × Pen) (x : Nat) : Bytes × Pen :=
+  (acc.1 ++ csiNum (x + 1) 0x47 ++
+      (if (row.at x).pen == acc.2 then [] else penSgr (row.at x).pen) ++
+      cellText (row.at x),
+    (row.at x).pen)
+
+/-- `heldAnsi` as the fold of `restoreStep`. -/
+theorem heldAnsi_restore (row : Row) (p : Pen) :
+    heldAnsi row p =
+      ((List.range row.size).reverse.filter (heldBack row)).foldl (restoreStep row) ([], p) := rfl
+
+/-- `restoreStep`'s fold appends to the bytes before it, and reads only their pen. -/
+theorem restoreStep_fold (row : Row) :
+    ∀ (L : List Nat) (acc : Bytes × Pen),
+      (L.foldl (restoreStep row) acc).1 = acc.1 ++ (L.foldl (restoreStep row) ([], acc.2)).1
+  | [], acc => by simp
+  | x :: L, acc => by
+    have h0 := restoreStep_fold row L (restoreStep row acc x)
+    have h1 := restoreStep_fold row L (restoreStep row ([], acc.2) x)
+    have hb : (restoreStep row acc x).1 = acc.1 ++ (restoreStep row ([], acc.2) x).1 := by
+      simp only [restoreStep, List.nil_append, List.append_assoc]
+    have hq : (restoreStep row acc x).2 = (restoreStep row ([], acc.2) x).2 := rfl
+    rw [List.foldl_cons, List.foldl_cons, h0, h1, hb, hq, List.append_assoc]
+
+/-- `erasedTo` keeps a row's length. -/
+theorem size_erasedTo (row : Row) (b : Cell) (t : Nat) : (erasedTo row b t).size = row.size := by
+  unfold erasedTo
+  exact Array.size_ofFn
+
+/-- The cell `erasedTo` holds at a column of the row: `b` where `heldErased` says so, else the
+row's. -/
+theorem at_erasedTo {row : Row} {b : Cell} {t x : Nat} (hx : x < row.size) :
+    (erasedTo row b t).at x = if heldErased row t x then b else row.at x := by
+  have hs : x < (erasedTo row b t).size := by
+    rw [size_erasedTo]; exact hx
+  show (erasedTo row b t).getD x default = _
+  rw [Array.getD, dite_eq_left hs]
+  exact Array.getElem_ofFn hs
+
+/-- A cell `erasedTo` keeps. -/
+theorem at_erasedTo_of_false {row : Row} {b : Cell} {t x : Nat} (h : heldErased row t x = false) :
+    (erasedTo row b t).at x = row.at x := by
+  by_cases hx : x < row.size
+  · rw [at_erasedTo hx]
+    exact
+      ite_eq_right
+        (by
+          rw [h]; decide)
+  · rw [at_of_size_le (erasedTo row b t) x
+        (by
+          rw [size_erasedTo]; omega),
+      at_of_size_le row x (by omega)]
+
+/-- A cell `erasedTo` erases. -/
+theorem at_erasedTo_of_true {row : Row} {b : Cell} {t x : Nat} (hx : x < row.size)
+    (h : heldErased row t x = true) : (erasedTo row b t).at x = b := by
+  rw [at_erasedTo hx]
+  exact ite_eq_left h
+
+/-- `erasedTo row b 0` is the row. -/
+theorem erasedTo_zero (row : Row) (b : Cell) : erasedTo row b 0 = row :=
+  PendingGlyph.row_ext (size_erasedTo row b 0) fun _ =>
+    at_erasedTo_of_false
+      (by
+        unfold heldErased heldLeft; simp)
+
+/-- Raising `erasedTo`'s bound past `t` changes only the cell at `t` and its shadow, and those only
+when the row holds `t` back. -/
+theorem at_erasedTo_succ {row : Row} {b : Cell} {t j : Nat}
+    (h : (j ≠ t ∧ j ≠ t + 1) ∨ heldBack row t = false) :
+    (erasedTo row b (t + 1)).at j = (erasedTo row b t).at j := by
+  have hs : ∀ x, (x ≠ t ∨ heldBack row t = false) → heldLeft row (t + 1) x = heldLeft row t x := by
+    intro x hx
+    unfold heldLeft
+    by_cases hxt : x = t
+    · rw [hxt, hx.resolve_left fun h => h hxt, Bool.false_and, Bool.false_and]
+    · by_cases hlt : x < t
+      · rw [decide_eq_true hlt, decide_eq_true (show x < t + 1 by omega)]
+      · rw [decide_eq_false hlt, decide_eq_false (show ¬x < t + 1 by omega)]
+  have hb : heldErased row (t + 1) j = heldErased row t j := by
+    unfold heldErased
+    rcases h with ⟨h0, h1⟩ | h
+    · rw [hs j (Or.inl h0), hs (j - 1) (Or.inl (by omega))]
+    · rw [hs j (Or.inr h), hs (j - 1) (Or.inr h)]
+  by_cases hj : j < row.size
+  · rw [at_erasedTo (t := t + 1) hj, at_erasedTo (t := t) hj, hb]
+  · rw [at_of_size_le (erasedTo row b (t + 1)) j
+        (by
+          rw [size_erasedTo]; omega),
+      at_of_size_le (erasedTo row b t) j
+        (by
+          rw [size_erasedTo]; omega)]
+
+/-- Past a cell the row does not hold back, raising `erasedTo`'s bound changes nothing. -/
+theorem erasedTo_succ_of_false {row : Row} {b : Cell} {t : Nat} (h : heldBack row t = false) :
+    erasedTo row b (t + 1) = erasedTo row b t :=
+  PendingGlyph.row_ext (by rw [size_erasedTo, size_erasedTo]) fun _ => at_erasedTo_succ (Or.inr h)
+
+/-- A cell the row holds back has two columns of the row after it. -/
+theorem heldBack_lt {cols : Nat} {row : Row} {t : Nat} (hrow : RowOk cols row)
+    (ht : heldBack row t = true) : t + 2 < cols := by
+  rcases Nat.lt_or_ge (t + 2) cols with h | h
+  · exact h
+  · rw [heldBack_of_size_le (row := row) (x := t)
+        (by
+          rw [hrow.size]; exact h)] at ht
+    exact absurd ht (by decide)
+
+/-- A cell the row holds back, and its shadow, are as the row has them in `erasedTo row b t`. -/
+theorem erasedTo_self {cols : Nat} {row : Row} (b : Cell) {t : Nat} (hrow : RowOk cols row)
+    (ht : heldBack row t = true) :
+    (erasedTo row b t).at t = row.at t ∧ (erasedTo row b t).at (t + 1) = row.at (t + 1) := by
+  have hlt : decide (t < t) = false := decide_eq_false (Nat.lt_irrefl t)
+  have hlt1 : decide (t + 1 < t) = false := decide_eq_false (by omega)
+  have hb1 : t = 0 ∨ heldBack row (t - 1) = false := by
+    rcases Nat.eq_zero_or_pos t with h0 | hpos
+    · exact Or.inl h0
+    · refine Or.inr (heldBack_of_width fun hw => ?_)
+      have hsh := (hrow.pairs (t - 1)).1 hw
+      rw [show t - 1 + 1 = t by omega] at hsh
+      have hw0 : (row.at t).width = 0 := (congrArg Cell.width hsh).trans rfl
+      rw [width_of_heldBack ht] at hw0
+      exact absurd hw0 (by decide)
+  refine ⟨at_erasedTo_of_false ?_, at_erasedTo_of_false ?_⟩
+  · unfold heldErased heldLeft
+    rw [hlt, Bool.and_false, Bool.false_or]
+    rcases hb1 with h0 | h0
+    · subst h0; rfl
+    · rw [h0, Bool.false_and, Bool.and_false]
+  · unfold heldErased heldLeft
+    rw [hlt1, Bool.and_false, Bool.false_or, Nat.add_sub_cancel, hlt, Bool.and_false,
+      Bool.and_false]
+
+/-- Erasing the cell the row holds back at `t`, and its shadow, raises `erasedTo`'s bound past
+`t`. -/
+theorem erasedTo_succ_erase {row : Row} {b : Cell} {t : Nat} (ht : heldBack row t = true)
+    (hs : t + 1 < row.size) :
+    ((erasedTo row b t).setIfInBounds t b).setIfInBounds (t + 1) b = erasedTo row b (t + 1) := by
+  have hsz : (erasedTo row b t).size = row.size := size_erasedTo row b t
+  have h0 : heldErased row (t + 1) t = true := by
+    unfold heldErased heldLeft
+    rw [ht, decide_eq_true (show t < t + 1 by omega), Bool.true_and, Bool.true_or]
+  have h1 : heldErased row (t + 1) (t + 1) = true := by
+    unfold heldErased heldLeft
+    rw [Nat.add_sub_cancel, ht, decide_eq_true (show t < t + 1 by omega), Bool.true_and,
+      show (t + 1 != 0) = true from bne_iff_ne.mpr (by omega), Bool.true_and, Bool.or_true]
+  refine PendingGlyph.row_ext (by simp only [Array.size_setIfInBounds, size_erasedTo]) fun j => ?_
+  by_cases hj1 : j = t + 1
+  · rw [hj1, at_erasedTo_of_true hs h1]
+    exact
+      getD_set_self _ _ _ _
+        (by
+          rw [Array.size_setIfInBounds, hsz]; exact hs)
+  · refine (getD_set_ne _ _ _ _ _ hj1).trans ?_
+    by_cases hj0 : j = t
+    · rw [hj0, at_erasedTo_of_true (by omega) h0]
+      exact
+        getD_set_self _ _ _ _
+          (by
+            rw [hsz]; omega)
+    · exact (getD_set_ne _ _ _ _ _ hj0).trans (at_erasedTo_succ (Or.inl ⟨hj0, hj1⟩)).symm
+
+/-- Writing the cell the row holds back at `t`, and its shadow, again lowers `erasedTo`'s bound
+to `t`. -/
+theorem erasedTo_restore {cols : Nat} {row : Row} {b : Cell} {t : Nat} (hrow : RowOk cols row)
+    (ht : heldBack row t = true) :
+    ((erasedTo row b (t + 1)).setIfInBounds t (row.at t)).setIfInBounds (t + 1) (row.at (t + 1)) =
+      erasedTo row b t := by
+  have hlt := heldBack_lt hrow ht
+  have hsz : (erasedTo row b (t + 1)).size = cols := by rw [size_erasedTo, hrow.size]
+  obtain ⟨hs0, hs1⟩ := erasedTo_self b hrow ht
+  refine PendingGlyph.row_ext (by simp only [Array.size_setIfInBounds, size_erasedTo]) fun j => ?_
+  by_cases hj1 : j = t + 1
+  · rw [hj1, hs1]
+    exact
+      getD_set_self _ _ _ _
+        (by
+          rw [Array.size_setIfInBounds, hsz]; omega)
+  · refine (getD_set_ne _ _ _ _ _ hj1).trans ?_
+    by_cases hj0 : j = t
+    · rw [hj0, hs0]
+      exact
+        getD_set_self _ _ _ _
+          (by
+            rw [hsz]; omega)
+    · exact (getD_set_ne _ _ _ _ _ hj0).trans (at_erasedTo_succ (Or.inl ⟨hj0, hj1⟩))
+
+/-- A cell of `erasedTo` other than one column wide is one it keeps, when `b` is one column
+wide. -/
+theorem kept_of_erasedTo {row : Row} {b : Cell} {t x : Nat} (hb : b.width = 1)
+    (hw : ((erasedTo row b t).at x).width ≠ 1) : heldErased row t x = false := by
+  cases hc : heldErased row t x
+  · rfl
+  · by_cases hs : x < row.size
+    · rw [at_erasedTo_of_true hs hc, hb] at hw
+      exact (hw rfl).elim
+    · rw [at_of_size_le (erasedTo row b t) x
+          (by
+            rw [size_erasedTo]; omega)] at hw
+      exact (hw rfl).elim
+
+/-- **`erasedTo` keeps a row's pairs whole** when `b` is one column wide: a held cell and its
+shadow become two cells `b`, and every other pair stays. -/
+theorem pairs_erasedTo {row : Row} {b : Cell} (t : Nat) (hpairs : ∀ x, PairOk row x)
+    (hb : b.width = 1) (x : Nat) : PairOk (erasedTo row b t) x := by
+  refine ⟨fun h2 => ?_, fun h0 => ?_⟩
+  · have hx : heldErased row t x = false :=
+      kept_of_erasedTo hb
+        (by
+          rw [h2]; decide)
+    have hx' : (heldLeft row t x || x != 0 && heldLeft row t (x - 1)) = false := hx
+    rw [at_erasedTo_of_false hx] at h2 ⊢
+    have hn : heldLeft row t x = false := (Bool.or_eq_false_iff.mp hx').1
+    have h1 : heldErased row t (x + 1) = false := by
+      unfold heldErased
+      rw [Nat.add_sub_cancel, hn, Bool.and_false, Bool.or_false]
+      unfold heldLeft
+      rw [heldBack_of_width (row := row) (x := x + 1)
+          (by
+            rw [(hpairs x).1 h2]; exact (show (0 : Nat) ≠ 2 by decide)),
+        Bool.false_and]
+    rw [at_erasedTo_of_false h1]
+    exact (hpairs x).1 h2
+  · have hx : heldErased row t x = false :=
+      kept_of_erasedTo hb
+        (by
+          rw [h0]; decide)
+    have hx' : (heldLeft row t x || x != 0 && heldLeft row t (x - 1)) = false := hx
+    rw [at_erasedTo_of_false hx] at h0
+    obtain ⟨hne, h2⟩ := (hpairs x).2 h0
+    refine ⟨hne, ?_⟩
+    have hb1 : heldLeft row t (x - 1) = false := by
+      have h := (Bool.or_eq_false_iff.mp hx').2
+      rw [show (x != 0) = true from bne_iff_ne.mpr hne, Bool.true_and] at h
+      exact h
+    have h1 : heldErased row t (x - 1) = false := by
+      unfold heldErased
+      rw [hb1, Bool.false_or]
+      by_cases hx1 : x - 1 = 0
+      · rw [hx1, show (0 != 0) = false from rfl, Bool.false_and]
+      · have hw2 : (row.at (x - 1 - 1)).width ≠ 2 := by
+          intro h22
+          have hsh := (hpairs (x - 1 - 1)).1 h22
+          rw [show x - 1 - 1 + 1 = x - 1 by omega] at hsh
+          rw [hsh] at h2
+          exact absurd h2 (show (0 : Nat) ≠ 2 by decide)
+        unfold heldLeft
+        rw [heldBack_of_width hw2, Bool.false_and, Bool.and_false]
+    rw [at_erasedTo_of_false h1]
+    exact h2
+
+/-- The last two columns of a row that ends joining are none `erasedTo` erases: the cell before
+them is a shadow, and neither holds a cell the row holds back. -/
+theorem heldErased_tail {cols : Nat} {row : Row} (t : Nat) (hrow : RowOk cols row)
+    (hJ : endsJoining row cols = true) {j : Nat} (hj : cols - 2 ≤ j) :
+    heldErased row t j = false := by
+  unfold endsJoining at hJ
+  simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hJ
+  obtain ⟨⟨⟨⟨h4, -⟩, h3⟩, -⟩, -⟩ := hJ
+  have hsz := hrow.size
+  have hb0 : heldBack row j = false := heldBack_of_size_le (row := row) (x := j) (by omega)
+  have hb1 : heldBack row (j - 1) = false := by
+    by_cases hj2 : j = cols - 2
+    · apply heldBack_of_width
+      rw [show j - 1 = cols - 3 by omega, h3]
+      decide
+    · exact heldBack_of_size_le (row := row) (x := j - 1) (by omega)
+  unfold heldErased heldLeft
+  simp only [hb0, hb1, Bool.false_and, Bool.and_false, Bool.false_or]
+
+/-- A row that ends joining stops doing so once `erasedTo` erases the cells it holds back, with
+an erased cell that is no regional indicator: the flag's first half is one of them. -/
+theorem endsJoining_erasedTo {cols : Nat} {row : Row} (b : Cell) (hrow : RowOk cols row)
+    (hbr : Ref.regional b.base = false) (hJ : endsJoining row cols = true) :
+    endsJoining (erasedTo row b row.size) cols = false := by
+  have hJ' := hJ
+  unfold endsJoining at hJ'
+  simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hJ'
+  obtain ⟨⟨⟨⟨h4, hr2⟩, h3⟩, hr4⟩, hm4⟩ := hJ'
+  have hsz := hrow.size
+  have hw4 : (row.at (cols - 4)).width = 2 := by
+    have h := ((hrow.pairs (cols - 3)).2 h3).2
+    rwa [show cols - 3 - 1 = cols - 4 by omega] at h
+  have hw2 : (row.at (cols - 2)).width ≠ 0 := by
+    intro h0
+    have h := ((hrow.pairs (cols - 2)).2 h0).2
+    rw [show cols - 2 - 1 = cols - 3 by omega, h3] at h
+    exact absurd h (by decide)
+  have hheld : heldBack row (cols - 4) = true := by
+    rw [heldBack_eq, show cols - 4 + 2 = cols - 2 by omega, hw4, hr4, hm4, hr2]
+    simp [hw2]
+  have he : heldErased row row.size (cols - 4) = true := by
+    unfold heldErased heldLeft
+    rw [hheld, Bool.true_and, decide_eq_true (show cols - 4 < row.size by omega), Bool.true_or]
+  unfold endsJoining
+  rw [at_erasedTo_of_true (by omega) he, hbr]
+  simp
+
+/-- No row is ends joining that holds no cell. -/
+theorem endsJoining_empty (cols : Nat) : endsJoining #[] cols = false := by
+  unfold endsJoining
+  rw [at_of_size_le #[] (cols - 2) (Nat.zero_le _)]
+  have h : Ref.regional (default : Cell).base = false := by decide
+  simp only [h, Bool.and_false, Bool.false_and]
+
+/-- `pendingAnsi` reads of the grid its size, and of the cursor's row its size and its last two
+columns. -/
+theorem pendingAnsi_congr (cols : Nat) (G G' : Array Row) (cur : Cursor) (r : Nat) (pen : Pen)
+    (hs : G'.size = G.size) (hz : (G'.getD cur.y #[]).size = (G.getD cur.y #[]).size)
+    (hc : ∀ j, cols - 2 ≤ j → (G'.getD cur.y #[]).at j = (G.getD cur.y #[]).at j) :
+    pendingAnsi cols G' cur r pen = pendingAnsi cols G cur r pen := by
+  unfold pendingAnsi
+  dsimp only
+  by_cases hx : cur.x + 1 = cols
+  · rw [hs, hz, hc cur.x (by omega)]
+    generalize hX : (if ((G.getD cur.y #[]).at cur.x).width == 0 then cur.x - 1 else cur.x) = X
+    have hX2 : cols - 2 ≤ X := by
+      rw [← hX]; split <;> omega
+    rw [hc X hX2]
+  · simp only [beq_false_of_ne hx, Bool.and_false, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+
+/-- `parkAnsi` reads the grid as `pendingAnsi` does (`pendingAnsi_congr`). -/
+theorem parkAnsi_congr (cols : Nat) (G G' : Array Row) (s : Saved) (hs : G'.size = G.size)
+    (hz : (G'.getD s.cur.y #[]).size = (G.getD s.cur.y #[]).size)
+    (hc : ∀ j, cols - 2 ≤ j → (G'.getD s.cur.y #[]).at j = (G.getD s.cur.y #[]).at j) :
+    parkAnsi cols G' s = parkAnsi cols G s := by
+  unfold parkAnsi
+  rw [pendingAnsi_congr cols G G' s.cur (s.cur.y + 1) s.pen hs hz hc]
+
+/-- **`ECH` as a state equation**: feeding it erases from the cursor on (`eraseChars`), clears a
+pending wrap and REP's character, and changes nothing else. -/
+theorem ech_feed_eq {v : Vt} (n : Nat) (hg : v.pstate = .ground) (hu : v.u8need = 0) (hn : 0 < n)
+    (hlt : n < 65535) :
+    v.feed (csiNum n 0x58) =
+      { v with
+        grid := (v.eraseChars n).grid, cursor := { v.cursor with pending := false }, last := none,
+        ends := (v.eraseChars n).ends, sb := { v.sb with ends := (v.eraseChars n).sb.ends } } := by
+  rw [show csiNum n 0x58 = [0x1B, 0x5B] ++ (digits n ++ [(0x58 : UInt8)]) from by
+      simp [csiNum, csiB],
+    feed_append, keeps_csi_open hg hu,
+    csi_digits_tail_eq n 0x58 (by decide) (by decide) (v := { v with pstate := .csi {} }) rfl hu rfl
+      rfl (by decide),
+    show min n 65535 = n from by omega]
+  change
+    {
+        (Vt.eraseChars { v with pstate := .csi { cur := n, haveCur := true } }
+            (({ params := #[(n, false)] } : CsiState).arg 0 1)).clearPending with
+        pstate := .ground, last := none } =
+      _
+  rw [arg_of_one_of 1 rfl, ite_eq_right (by omega), hg]
+  rfl
+
+/-- `ECH 2` at column `x` of row `y`, whose row is `R`, erases `x` and `x + 1` with the erased
+cell `b`, when the row it leaves is paired. -/
+theorem ech_pair_grid (u : Vt) (G : Array Row) (R : Row) (b : Cell) (x y : Nat)
+    (hcx : u.cursor.x = x) (hcy : u.cursor.y = y) (hG : u.grid = G.setIfInBounds y R)
+    (hgs : y < G.size) (hx : x + 2 ≤ u.cols) (hb : Cell.erased u.pen = b)
+    (hpair : ∀ j, PairOk ((R.setIfInBounds x b).setIfInBounds (x + 1) b) j) :
+    (u.eraseChars 2).grid = G.setIfInBounds y ((R.setIfInBounds x b).setIfInBounds (x + 1) b) := by
+  have he : u.eraseChars 2 = u.eraseRowSpan y x (x + 2) := by
+    show u.eraseRowSpan u.cursor.y u.cursor.x (min (u.cursor.x + 2) u.cols) = _
+    rw [hcx, hcy, Nat.min_eq_left hx]
+  rw [he, eraseRowSpan_eq, grid_unpadAbove]
+  show
+    u.grid.setIfInBounds y
+        ((List.range (x + 2 - x)).foldl
+            (fun (r : Row) i => r.setIfInBounds (x + i) (Cell.erased u.pen)) (u.getRow y)).mend =
+      _
+  rw [Nat.add_sub_cancel_left, PendingGlyph.getRow_of_grid hG hgs, hb]
+  show u.grid.setIfInBounds y (Row.mend ((R.setIfInBounds x b).setIfInBounds (x + 1) b)) = _
+  rw [mend_of_pairOk hpair, hG, Array.setIfInBounds_setIfInBounds]
+
+/-- `setCol` to a column of the screen moves the cursor there and drops a pending wrap. -/
+theorem setCol_eq_of_lt (v : Vt) (x : Nat) (h : x < v.cols) :
+    v.setCol x =
+      { v with
+        cursor :=
+          { v.cursor with
+            x := x, pending := false } } := by
+  unfold Vt.setCol
+  rw [Nat.min_eq_left (by omega)]
+
+/-- `CUP` to a cell of the screen, with origin mode off, moves the cursor there and changes
+nothing else but REP's character. -/
+theorem cup_origin_off (u : Vt) (x y : Nat) (ho : u.modes.origin = false) (hps : u.pstate = .ground)
+    (hun : u.u8need = 0) (hx : x < u.cols) (hy : y < u.rows) (hcl : u.cols ≤ 1000)
+    (hrl : u.rows ≤ 1000) :
+    u.feed (csiNum2 (y + 1) (x + 1) 0x48) =
+      { u with
+        cursor := { x := x, y := y, pending := false }, last := none } := by
+  rw [cup_feed_eq (y + 1) (x + 1) (by omega) (by omega) (by omega) (by omega) hps hun]
+  have h1 : min x (u.cols - 1) = x := Nat.min_eq_left (by omega)
+  have h2 : min y (u.rows - 1) = y := Nat.min_eq_left (by omega)
+  simp only [Vt.moveTo, ho, Bool.false_eq_true, ↓reduceIte, Nat.add_sub_cancel, Nat.zero_add, h1,
+    h2]
+
+/-- `CUP` to the first column of a row of the screen, with origin mode off (`cup_origin_off`). -/
+theorem cup_col_one (u : Vt) (y : Nat) (ho : u.modes.origin = false) (hps : u.pstate = .ground)
+    (hun : u.u8need = 0) (hpos : 1 ≤ u.cols) (hy : y < u.rows) (hcl : u.cols ≤ 1000)
+    (hrl : u.rows ≤ 1000) :
+    u.feed (csiNum2 (y + 1) 1 0x48) =
+      { u with
+        cursor := { x := 0, y := y, pending := false }, last := none } :=
+  cup_origin_off u 0 y ho hps hun (by omega) hy hcl hrl
+
+/-- A print's advance that stays inside the row moves the cursor on and drops a pending wrap. -/
+theorem printAdvance_lt (v : Vt) (n : Nat) (h : v.cursor.x + n < v.cols) :
+    v.printAdvance n =
+      { v with
+        cursor :=
+          { v.cursor with
+            x := v.cursor.x + n, pending := false },
+        ends := (v.printEnds n).ends } := by
+  unfold Vt.printAdvance
+  dsimp only
+  rw [ite_eq_right (by omega)]
+
+/-- The list of the first `n + 1` columns, from the right. -/
+theorem range_succ_reverse (n : Nat) :
+    (List.range (n + 1)).reverse = n :: (List.range n).reverse := by
+  rw [List.range_succ, List.reverse_append, List.reverse_singleton, List.singleton_append]
+
+/-- A regional indicator prints as itself under any character sets. -/
+theorem printChar_regional (v : Vt) {ch : Char} (h : Ref.regional ch = true) :
+    v.printChar ch = ch := by
+  have hr : 0x1F1E6 ≤ ch.toNat ∧ ch.toNat ≤ 0x1F1FF := by
+    unfold Ref.regional at h
+    simpa only [Bool.and_eq_true, decide_eq_true_eq] using h
+  unfold Vt.printChar
+  rw [decGraphic_high ch (by omega), ite_self, printableChar_id_of_emittable (emittable_regional h)]
+
+/-- **A held cell written again joins nothing**: on the row with each cell held back up to it
+erased, the cell before the cursor is erased, or a shadow of a cell the row does not hold back,
+or one column wide, so no regional indicator without marks is there for a flag to join. -/
+theorem joinsFlag_held (U : Vt) (G : Array Row) {cols : Nat} (row : Row) (b : Cell) (t y : Nat)
+    (hrow : RowOk cols row) (hbr : Ref.regional b.base = false) (hbw : b.width = 1)
+    (ht : heldBack row t = true) (hG : U.grid = G.setIfInBounds y (erasedTo row b (t + 1)))
+    (hgs : y < G.size) (hx : U.cursor.x = t) (hy : U.cursor.y = y) (hp : U.cursor.pending = false) :
+    U.joinsFlag (row.at t).base = false := by
+  have hlt := heldBack_lt hrow ht
+  have hsz := hrow.size
+  have hcell : ∀ j, U.getCell j U.cursor.y = (erasedTo row b (t + 1)).at j := by
+    intro j
+    show (U.getRow U.cursor.y).getD j default = (erasedTo row b (t + 1)).getD j default
+    rw [hy, PendingGlyph.getRow_of_grid hG hgs]
+  have key : ∀ a e c d : Bool, (c && d) = false → (a && e && c && d) = false := by decide
+  have key2 :
+    ∀ c d : Bool,
+      ((2 : Nat) == 2 && c && d && (2 : Nat) != 0 && true) = false → (c && d) = false := by
+    decide
+  show
+    (Ref.regional (row.at t).base && (U.cursor.pending || U.cursor.x != 0) &&
+        Ref.regional (U.getCell U.markCol U.cursor.y).base &&
+        (U.getCell U.markCol U.cursor.y).marks.isEmpty) =
+      false
+  rcases Nat.eq_zero_or_pos t with h0 | hpos
+  · rw [hp, hx, h0]
+    simp
+  · apply key
+    have hm1 :
+      U.markCol =
+        if ((erasedTo row b (t + 1)).at (t - 1)).width == 0 && t - 1 != 0 then t - 1 - 1
+        else t - 1 := by
+      unfold Vt.markCol
+      simp only [hp, hx, Bool.false_eq_true, ↓reduceIte, hcell]
+    rw [hm1, hcell]
+    split
+    · rename_i hcond
+      simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq] at hcond
+      obtain ⟨hz, hne⟩ := hcond
+      have hk : heldErased row (t + 1) (t - 1) = false := by
+        cases hk : heldErased row (t + 1) (t - 1)
+        · rfl
+        · rw [at_erasedTo_of_true (by omega) hk, hbw] at hz
+          exact absurd hz (by decide)
+      rw [at_erasedTo_of_false hk] at hz
+      have h2 := ((hrow.pairs (t - 1)).2 hz).2
+      cases hk2 : heldErased row (t + 1) (t - 1 - 1)
+      · rw [at_erasedTo_of_false hk2]
+        have hk2' :
+          (heldLeft row (t + 1) (t - 1 - 1) ||
+              t - 1 - 1 != 0 && heldLeft row (t + 1) (t - 1 - 1 - 1)) =
+            false :=
+          hk2
+        have hb2 : heldBack row (t - 1 - 1) = false := by
+          have h := (Bool.or_eq_false_iff.mp hk2').1
+          unfold heldLeft at h
+          rwa [decide_eq_true (show t - 1 - 1 < t + 1 by omega), Bool.and_true] at h
+        rw [heldBack_eq, show t - 1 - 1 + 2 = t by omega, h2, width_of_heldBack ht,
+          regional_of_heldBack ht] at hb2
+        exact key2 _ _ hb2
+      · rw [at_erasedTo_of_true (by omega) hk2, hbr, Bool.false_and]
+    · rename_i hcond
+      cases hk : heldErased row (t + 1) (t - 1)
+      · rw [at_erasedTo_of_false hk]
+        have hw0 : (row.at (t - 1)).width ≠ 0 := by
+          intro hz
+          have hne := ((hrow.pairs (t - 1)).2 hz).1
+          apply hcond
+          simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne, ne_eq]
+          exact
+            ⟨by
+              rw [at_erasedTo_of_false hk]; exact hz, hne⟩
+        have hw2 : (row.at (t - 1)).width ≠ 2 := by
+          intro h2
+          have hsh := (hrow.pairs (t - 1)).1 h2
+          rw [show t - 1 + 1 = t by omega] at hsh
+          have hwt := width_of_heldBack ht
+          rw [hsh] at hwt
+          exact absurd hwt (show (0 : Nat) ≠ 2 by decide)
+        have hreg : Ref.regional (row.at (t - 1)).base = false := by
+          cases hr : Ref.regional (row.at (t - 1)).base
+          · rfl
+          · have hcw : charWidth (row.at (t - 1)).base = 2 := width_regional hr
+            have h := (hrow.cells (t - 1)).width hw0
+            rw [glyphWidth_of_ne_one (b := (row.at (t - 1)).base) (ms := (row.at (t - 1)).marks)
+                (by
+                  rw [hcw]; decide),
+              hcw] at h
+            exact absurd h.symm hw2
+        rw [hreg, Bool.false_and]
+      · rw [at_erasedTo_of_true (by omega) hk, hbr, Bool.false_and]
+
+/-- **A wide glyph printed with room after it**, as a frame: the grid is the print's write and
+repair of the cursor's row, the cursor moves two columns on, and besides only REP's character and
+how the rows and the history's rows end change. -/
+theorem print_wide_frame (W : Vt) (ch : Char) (hpc : W.printChar ch = ch) (hw : charWidth ch = 2)
+    (hins : W.modes.insert = false) (hpend : W.cursor.pending = false)
+    (hfit : W.cursor.x + 2 < W.cols) (hj : W.joinsFlag ch = false) :
+    ∃ es se,
+      W.print ch =
+        { W with
+          grid :=
+            (((W.clearPending.putCell W.cursor.x W.cursor.y
+                        { base := ch, marks := [], width := 2, pen := W.pen }).putCell
+                    (W.cursor.x + 1) W.cursor.y
+                    (Cell.shadow { base := ch, marks := [], width := 2, pen := W.pen })).mendRow
+                W.cursor.x W.cursor.y).grid,
+          cursor :=
+            { W.cursor with
+              x := W.cursor.x + 2, pending := false },
+          last := some (printableChar ch), ends := es, sb := { W.sb with ends := se } } := by
+  rw [print_wide_eq hpc hw hins hpend (by omega) hj, printAdvance_lt _ 2 (by exact hfit)]
+  exact ⟨_, _, rfl⟩
+
+/-- **A held cell lands at its column**: on a receiver at the column with the cell's pen, whose
+row `y` is the row with each cell held back up to the cell erased, the cell's text writes it and
+its shadow, leaving the row with each cell held back left of it erased. -/
+theorem held_cell_feed (W V : Vt) (G : Array Row) (row : Row) (b : Cell) (y t : Nat)
+    (l : Option Char) (es se : Array End) (hrow : RowOk V.cols row)
+    (hbr : Ref.regional b.base = false) (hbw : b.width = 1) (ht : heldBack row t = true)
+    (hgs : y < G.size) (hins : V.modes.insert = false) (hps : V.pstate = .ground)
+    (hun : V.u8need = 0) (hua : V.u8acc = 0)
+    (hW :
+      W =
+        { V with
+          grid := G.setIfInBounds y (erasedTo row b (t + 1)),
+          cursor := { x := t, y := y, pending := false }, pen := (row.at t).pen, last := l,
+          ends := es, sb := { V.sb with ends := se } }) :
+    ∃ l' es' se',
+      W.feed (cellText (row.at t)) =
+        { V with
+          grid := G.setIfInBounds y (erasedTo row b t),
+          cursor := { x := t + 2, y := y, pending := false }, pen := (row.at t).pen, last := l',
+          ends := es', sb := { V.sb with ends := se' } } := by
+  have hlt := heldBack_lt hrow ht
+  have hw2 := width_of_heldBack ht
+  have hreg := regional_of_heldBack ht
+  have hmk := marks_of_heldBack ht
+  have hcw : charWidth (row.at t).base = 2 := width_regional hreg
+  have hWg : W.grid = G.setIfInBounds y (erasedTo row b (t + 1)) := by
+    subst hW; rfl
+  have hWx : W.cursor.x = t := by
+    subst hW; rfl
+  have hWy : W.cursor.y = y := by
+    subst hW; rfl
+  have hWp : W.cursor.pending = false := by
+    subst hW; rfl
+  have hWpen : W.pen = (row.at t).pen := by
+    subst hW; rfl
+  have hWc : W.cols = V.cols := by
+    subst hW; rfl
+  have hWi : W.modes.insert = false := by
+    subst hW; exact hins
+  have hWps : W.pstate = .ground := by
+    subst hW; exact hps
+  have hWun : W.u8need = 0 := by
+    subst hW; exact hun
+  have hWua : W.u8acc = 0 := by
+    subst hW; exact hua
+  have hcell :
+    ({ base := (row.at t).base, marks := [], width := 2, pen := W.pen } : Cell) = row.at t :=
+    Cell.ext rfl hmk.symm hw2.symm hWpen
+  obtain ⟨es', se', hP⟩ :=
+    print_wide_frame W (row.at t).base (printChar_regional W hreg) hcw hWi hWp
+      (by
+        rw [hWx, hWc]; exact hlt)
+      (joinsFlag_held W G row b t y hrow hbr hbw ht hWg hgs hWx hWy hWp)
+  have hgrid :
+    (((W.clearPending.putCell W.cursor.x W.cursor.y
+                  { base := (row.at t).base, marks := [], width := 2, pen := W.pen }).putCell
+              (W.cursor.x + 1) W.cursor.y
+              (Cell.shadow
+                { base := (row.at t).base, marks := [], width := 2, pen := W.pen })).mendRow
+          W.cursor.x W.cursor.y).grid =
+      G.setIfInBounds y (erasedTo row b t) := by
+    rw [hWx, hWy, hcell, PendingGlyph.grid_widen (a := W.clearPending) t (row.at t) hWg hgs, ←
+      (hrow.pairs t).1 hw2, erasedTo_restore hrow ht]
+    have hp := pairs_erasedTo (b := b) t hrow.pairs hbw
+    rw [Row.mendNear, mendAt_of_pairOk hp, mendAt_of_pairOk hp, mendAt_of_pairOk hp,
+      mendAt_of_pairOk hp]
+  rw [cellText_feed_of_cellOk (hrow.cells t)
+      (by
+        rw [hw2]; decide)
+      hWps hWun hWua,
+    hmk, List.foldl_nil, hP, hgrid]
+  subst hW
+  exact ⟨_, _, _, rfl⟩
+
+/-- **One held cell written again**: `restoreStep` moves the cursor to the cell's column, sets
+its pen and writes the cell, on a receiver whose row `y` is the row with each cell held back up to
+the cell erased; the row is then the row with each cell held back left of it erased. -/
+theorem held_restore_step (V : Vt) (G : Array Row) (row : Row) (b : Cell) (y t cx : Nat) (cp : Bool)
+    (q : Pen) (l : Option Char) (es se : Array End) (hcl : V.cols ≤ 1000) (hrow : RowOk V.cols row)
+    (hbr : Ref.regional b.base = false) (hbw : b.width = 1) (ht : heldBack row t = true)
+    (hgs : y < G.size) (hins : V.modes.insert = false) (hps : V.pstate = .ground)
+    (hun : V.u8need = 0) (hua : V.u8acc = 0) :
+    ∃ l' es' se',
+      Vt.feed
+          { V with
+            grid := G.setIfInBounds y (erasedTo row b (t + 1)),
+            cursor := { x := cx, y := y, pending := cp }, pen := q, last := l, ends := es,
+            sb := { V.sb with ends := se } }
+          (restoreStep row ([], q) t).1 =
+        { V with
+          grid := G.setIfInBounds y (erasedTo row b t),
+          cursor := { x := t + 2, y := y, pending := false }, pen := (row.at t).pen, last := l',
+          ends := es', sb := { V.sb with ends := se' } } := by
+  have hlt := heldBack_lt hrow ht
+  have hbytes :
+    (restoreStep row ([], q) t).1 =
+      csiNum (t + 1) 0x47 ++
+        ((if (row.at t).pen == q then [] else penSgr (row.at t).pen) ++ cellText (row.at t)) := by
+    simp only [restoreStep, List.nil_append, List.append_assoc]
+  rw [hbytes, feed_append, cha_feed_eq (t + 1) (by exact hps) (by exact hun) (by omega) (by omega),
+    Nat.add_sub_cancel,
+    setCol_eq_of_lt _ t
+      (by
+        show t < V.cols; omega)]
+  by_cases hpe : (row.at t).pen = q
+  · rw [ite_eq_left (beq_iff_eq.mpr hpe), List.nil_append]
+    subst hpe
+    exact held_cell_feed _ V G row b y t none es se hrow hbr hbw ht hgs hins hps hun hua rfl
+  · rw [ite_eq_right
+        (show ¬((row.at t).pen == q) = true by
+          rw [beq_iff_eq]; exact hpe),
+      feed_append, penSgr_feed (row.at t).pen (by exact hps) (by exact hun)]
+    exact held_cell_feed _ V G row b y t none es se hrow hbr hbw ht hgs hins hps hun hua rfl
+
+/-- **The held cells written again, from the right**: from the row with each cell held back left of
+`n` erased, `restoreStep`'s fold over those cells leaves the row, and changes nothing else but the
+cursor, the pen, REP's character and how the rows and the history's rows end. -/
+theorem held_restore_all (V : Vt) (G : Array Row) (row : Row) (b : Cell) (y : Nat)
+    (hcl : V.cols ≤ 1000) (hrow : RowOk V.cols row) (hbr : Ref.regional b.base = false)
+    (hbw : b.width = 1) (hgs : y < G.size) (hins : V.modes.insert = false)
+    (hps : V.pstate = .ground) (hun : V.u8need = 0) (hua : V.u8acc = 0) :
+    ∀ (n cx : Nat) (cp : Bool) (q : Pen) (l : Option Char) (es se : Array End),
+      ∃ c' p' l' es' se',
+        Vt.feed
+            { V with
+              grid := G.setIfInBounds y (erasedTo row b n),
+              cursor := { x := cx, y := y, pending := cp }, pen := q, last := l, ends := es,
+              sb := { V.sb with ends := se } }
+            (((List.range n).reverse.filter (heldBack row)).foldl (restoreStep row) ([], q)).1 =
+          { V with
+            grid := G.setIfInBounds y row, cursor := c', pen := p', last := l', ends := es',
+            sb := { V.sb with ends := se' } } := by
+  intro n
+  induction n with
+  | zero =>
+    intro cx cp q l es se
+    rw [erasedTo_zero]
+    exact ⟨_, _, _, _, _, rfl⟩
+  | succ n ih =>
+    intro cx cp q l es se
+    rw [range_succ_reverse]
+    by_cases hb : heldBack row n = true
+    · rw [List.filter_cons_of_pos hb, List.foldl_cons, restoreStep_fold, feed_append]
+      obtain ⟨l1, es1, se1, h1⟩ :=
+        held_restore_step V G row b y n cx cp q l es se hcl hrow hbr hbw hb hgs hins hps hun hua
+      rw [h1]
+      exact ih (n + 2) false (row.at n).pen l1 es1 se1
+    · rw [List.filter_cons_of_neg hb, erasedTo_succ_of_false (Bool.eq_false_iff.mpr hb)]
+      exact ih cx cp q l es se
+
+/-- **The cells a joining row holds back, written again**: from the row with each of them erased,
+`CUP` to the row's first column and `heldAnsi` leave the row, and change nothing else but the
+cursor, the pen, REP's character and how the rows and the history's rows end. -/
+theorem heldRestore_feed (V : Vt) (G : Array Row) (row : Row) (b : Cell) (y : Nat) (p : Pen)
+    (c : Cursor) (l : Option Char) (es se : Array End) (hpos : 1 ≤ V.cols) (hcl : V.cols ≤ 1000)
+    (hrl : V.rows ≤ 1000) (hrow : RowOk V.cols row) (hbr : Ref.regional b.base = false)
+    (hbw : b.width = 1) (hyr : y < V.rows) (hgs : y < G.size) (ho : V.modes.origin = false)
+    (hins : V.modes.insert = false) (hps : V.pstate = .ground) (hun : V.u8need = 0)
+    (hua : V.u8acc = 0) :
+    ∃ c' p' l' es' se',
+      Vt.feed
+          { V with
+            grid := G.setIfInBounds y (erasedTo row b row.size), cursor := c, pen := p, last := l,
+            ends := es, sb := { V.sb with ends := se } }
+          (csiNum2 (y + 1) 1 0x48 ++ (heldAnsi row p).1) =
+        { V with
+          grid := G.setIfInBounds y row, cursor := c', pen := p', last := l', ends := es',
+          sb := { V.sb with ends := se' } } := by
+  rw [feed_append,
+    cup_col_one _ y (by exact ho) (by exact hps) (by exact hun) (by exact hpos) (by exact hyr)
+      (by exact hcl) (by exact hrl),
+    heldAnsi_restore]
+  exact
+    held_restore_all V G row b y hcl hrow hbr hbw hgs hins hps hun hua row.size 0 false p none es se
+
+/-- **The cells a joining row holds back are erased**: on a receiver in the ground state with
+origin mode off, whose row `y` is `row`, `heldEraseAnsi row y` erases each cell the row holds back,
+with its shadow, and changes nothing else but the cursor, REP's character and how the rows and the
+history's rows end. -/
+theorem heldErase_feed (w : Vt) (y : Nat) (row : Row) (hR : w.grid.getD y #[] = row)
+    (hrow : RowOk w.cols row) (hg : Good w) (ho : w.modes.origin = false) (hps : w.pstate = .ground)
+    (hun : w.u8need = 0) (hy : y < w.grid.size) (hyr : y < w.rows) :
+    ∃ c l es se,
+      w.feed (heldEraseAnsi row y) =
+        { w with
+          grid := w.grid.setIfInBounds y (erasedTo row (Cell.erased w.pen) row.size), cursor := c,
+          last := l, ends := es, sb := { w.sb with ends := se } } := by
+  have hset : w.grid.setIfInBounds y row = w.grid := by
+    rw [← hR]; exact setIfInBounds_getD_self w.grid y #[]
+  have hsz := hrow.size
+  suffices key :
+    ∀ n,
+      n ≤ row.size →
+        ∃ c l es se,
+          w.feed
+              (((List.range n).filter (heldBack row)).flatMap fun x =>
+                csiNum2 (y + 1) (x + 1) 0x48 ++ csiNum 2 0x58) =
+            { w with
+              grid := w.grid.setIfInBounds y (erasedTo row (Cell.erased w.pen) n), cursor := c,
+              last := l, ends := es, sb := { w.sb with ends := se } }
+    from key row.size (Nat.le_refl _)
+  intro n
+  induction n with
+  | zero =>
+    intro _
+    rw [erasedTo_zero, hset]
+    exact ⟨w.cursor, w.last, w.ends, w.sb.ends, rfl⟩
+  | succ n ih =>
+    intro hn
+    obtain ⟨c, l, es, se, h⟩ := ih (by omega)
+    rw [List.range_succ, List.filter_append, List.flatMap_append, feed_append, h]
+    by_cases hb : heldBack row n = true
+    · have hlt := heldBack_lt hrow hb
+      simp only [List.filter_cons_of_pos hb, List.filter_nil, List.flatMap_cons, List.flatMap_nil,
+        List.append_nil]
+      rw [feed_append,
+        cup_origin_off _ n y (by exact ho) (by exact hps) (by exact hun)
+          (by
+            show n < w.cols; omega)
+          (by exact hyr) (by exact hg.colsLe) (by exact hg.rowsLe),
+        ech_feed_eq 2 (by exact hps) (by exact hun) (by decide) (by decide),
+        ech_pair_grid _ w.grid (erasedTo row (Cell.erased w.pen) n) (Cell.erased w.pen) n y (by rfl)
+          (by rfl) (by rfl) hy
+          (by
+            show n + 2 ≤ w.cols; omega)
+          (by rfl)
+          (by
+            rw [erasedTo_succ_erase hb (by omega)]
+            exact pairs_erasedTo (n + 1) hrow.pairs rfl),
+        erasedTo_succ_erase hb (by omega)]
+      exact ⟨_, _, _, _, rfl⟩
+    · rw [List.filter_cons_of_neg hb, List.filter_nil, List.flatMap_nil, feed_nil,
+        erasedTo_succ_of_false (Bool.eq_false_iff.mpr hb)]
+      exact ⟨c, l, es, se, rfl⟩
+
+/-- The joining case of `slotAnsi_frame`: erasing the cells the row holds back, the park, its save,
+DECOM off and the held cells written again change only what the slot's replay may. -/
+theorem slotAnsi_joining (w : Vt) (sv : Saved) (hg : Good w) (hr : Renderable w)
+    (h0 : w.g0Line = false) (h1 : w.g1Line = false) (hins : w.modes.insert = false)
+    (ho : w.modes.origin = false) (htop : w.top = 0) (hbot : w.bot = w.rows - 1)
+    (hps : w.pstate = .ground) (hun : w.u8need = 0) (hua : w.u8acc = 0)
+    (hJ : (sv.cur.pending && endsJoining (w.grid.getD sv.cur.y #[]) w.cols) = true) :
+    ∃ c p s g0 g1 so l es se,
+      w.feed
+          (heldEraseAnsi (w.grid.getD sv.cur.y #[]) sv.cur.y ++ parkAnsi w.cols w.grid sv ++
+            charsetsAround sv (escSeq 0x37) ++
+            originOffAnsi sv ++
+            csiNum2 (sv.cur.y + 1) 1 0x48 ++
+            (heldAnsi (w.grid.getD sv.cur.y #[]) sv.pen).1) =
+        { w with
+          cursor := c, pen := p, saved := s, g0Line := g0, g1Line := g1, shiftOut := so, last := l,
+          ends := es, sb := { w.sb with ends := se } } := by
+  simp only [Bool.and_eq_true] at hJ
+  obtain ⟨-, hJr⟩ := hJ
+  have hy : sv.cur.y < w.grid.size := by
+    rcases Nat.lt_or_ge sv.cur.y w.grid.size with h | h
+    · exact h
+    · rw [Array.getD, dite_eq_right (by omega), endsJoining_empty] at hJr
+      exact absurd hJr (by decide)
+  have hrow : RowOk w.cols (w.grid.getD sv.cur.y #[]) := by
+    rw [getD_of_lt w.grid sv.cur.y #[] (blankRow w.cols {}) hy]
+    exact hr.main.2 sv.cur.y
+  have hyr : sv.cur.y < w.rows := by
+    have := hr.main.1
+    omega
+  generalize hR : w.grid.getD sv.cur.y #[] = row at hrow hJr ⊢
+  have hset : w.grid.setIfInBounds sv.cur.y row = w.grid := by
+    rw [← hR]
+    exact setIfInBounds_getD_self w.grid sv.cur.y #[]
+  have hE :
+    (w.grid.setIfInBounds sv.cur.y (erasedTo row (Cell.erased w.pen) row.size)).getD sv.cur.y #[] =
+      erasedTo row (Cell.erased w.pen) row.size :=
+    getD_set_self _ _ _ _ hy
+  have hpk :
+    parkAnsi w.cols (w.grid.setIfInBounds sv.cur.y (erasedTo row (Cell.erased w.pen) row.size)) sv =
+      parkAnsi w.cols w.grid sv :=
+    parkAnsi_congr _ _ _ sv Array.size_setIfInBounds (by rw [hE, size_erasedTo, hR]) fun j hj => by
+      rw [hE, hR]
+      exact at_erasedTo_of_false (heldErased_tail row.size hrow hJr hj)
+  obtain ⟨c1, l1, es1, se1, he1⟩ := heldErase_feed w sv.cur.y row hR hrow hg ho hps hun hy hyr
+  have hg1 := Good.feed (heldEraseAnsi row sv.cur.y) hg
+  have hr1 := renderable_feed hr (heldEraseAnsi row sv.cur.y)
+  rw [he1] at hg1 hr1
+  obtain ⟨c2, s2, g0, g1, so, l2, es2, se2, he2⟩ :=
+    parkSave_frame _ sv hg1 hr1 h0 h1 hins ho htop hbot
+      (fun _ => by
+        show
+          endsJoining
+              ((w.grid.setIfInBounds sv.cur.y (erasedTo row (Cell.erased w.pen) row.size)).getD
+                sv.cur.y #[])
+              w.cols =
+            false
+        rw [hE]
+        exact endsJoining_erasedTo _ hrow rfl hJr)
+      hps hun hua
+  have hgrp :
+    heldEraseAnsi row sv.cur.y ++ parkAnsi w.cols w.grid sv ++ charsetsAround sv (escSeq 0x37) ++
+        originOffAnsi sv ++
+        csiNum2 (sv.cur.y + 1) 1 0x48 ++
+        (heldAnsi row sv.pen).1 =
+      heldEraseAnsi row sv.cur.y ++
+        ((parkAnsi w.cols w.grid sv ++ charsetsAround sv (escSeq 0x37) ++ originOffAnsi sv) ++
+          (csiNum2 (sv.cur.y + 1) 1 0x48 ++ (heldAnsi row sv.pen).1)) := by
+    simp only [List.append_assoc]
+  rw [hgrp, feed_append, he1, feed_append, ← hpk, he2]
+  obtain ⟨c3, p3, l3, es3, se3, he3⟩ :=
+    heldRestore_feed
+      { w with
+        saved := s2, g0Line := g0, g1Line := g1, shiftOut := so }
+      w.grid row (Cell.erased w.pen) sv.cur.y sv.pen c2 l2 es2 se2 hg.colsPos hg.colsLe hg.rowsLe
+      hrow rfl rfl hyr hy ho hins hps hun hua
+  rw [hset] at he3
+  exact ⟨c3, p3, s2, g0, g1, so, l3, es3, se3, he3⟩
+
+/-- **A DECSC slot's replay changes only the cursor, the pen, the saved slot, the character sets,
+how the rows and the history's rows end and REP's character** on a receiver that holds the slot's
+grid, in the paint's state: its park turns origin mode on with the saved one, and the reset after
+`ESC 7` turns it off again; when the row of a saved cursor that waits ends joining, the cells it
+holds back are erased first and written again after. -/
+theorem slotAnsi_frame (w : Vt) (sv : Saved) (hg : Good w) (hr : Renderable w)
+    (h0 : w.g0Line = false) (h1 : w.g1Line = false) (hins : w.modes.insert = false)
+    (ho : w.modes.origin = false) (htop : w.top = 0) (hbot : w.bot = w.rows - 1)
+    (hps : w.pstate = .ground) (hun : w.u8need = 0) (hua : w.u8acc = 0) :
+    ∃ c p s g0 g1 so l es se,
+      w.feed (slotAnsi w.cols w.grid sv (escSeq 0x37)) =
+        { w with
+          cursor := c, pen := p, saved := s, g0Line := g0, g1Line := g1, shiftOut := so, last := l,
+          ends := es, sb := { w.sb with ends := se } } := by
+  simp only [slotAnsi]
+  split
+  · rename_i hJ
+    exact slotAnsi_joining w sv hg hr h0 h1 hins ho htop hbot hps hun hua hJ
+  · rename_i hJ
+    have hj : sv.cur.pending = true → endsJoining (w.grid.getD sv.cur.y #[]) w.cols = false := by
+      intro hp
+      cases he : endsJoining (w.grid.getD sv.cur.y #[]) w.cols
+      · rfl
+      · exact absurd (by simp only [hp, he, Bool.and_self]) hJ
+    obtain ⟨c, s, g0, g1, so, l, es, se, h⟩ :=
+      parkSave_frame w sv hg hr h0 h1 hins ho htop hbot hj hps hun hua
+    exact ⟨c, sv.pen, s, g0, g1, so, l, es, se, h⟩
+
 /-- **The DECSC slot's replay changes only the cursor, the pen, the saved slot, the character sets,
-how the rows and the history's rows end and REP's character** on a receiver in the paint's state:
-its park turns origin mode on with the saved one, and the reset after `ESC 7` turns it off
-again. -/
+how the rows and the history's rows end and REP's character** on a receiver in the paint's state
+(`slotAnsi_frame`). -/
 theorem savedAnsi_frame (v w : Vt) (hg : Good w) (hr : Renderable w) (hcols : w.cols = v.cols)
     (hgrid : w.grid = v.grid) (h0 : w.g0Line = false) (h1 : w.g1Line = false)
     (hins : w.modes.insert = false) (ho : w.modes.origin = false) (htop : w.top = 0)
@@ -835,37 +1824,9 @@ theorem savedAnsi_frame (v w : Vt) (hg : Good w) (hr : Renderable w) (hcols : w.
         { w with
           cursor := c, pen := p, saved := sv, g0Line := g0, g1Line := g1, shiftOut := so, last := l,
           ends := es, sb := { w.sb with ends := se } } := by
-  obtain ⟨c, p, es, se, hpk⟩ := parkAnsi_frame w v.saved hg hr h0 h1 hins htop hbot hps hun hua
-  generalize hM : (if v.saved.origin then { w.modes with origin := true } else w.modes) = M at hpk
-  obtain ⟨g0, g1, so, sv, l, hcs⟩ :=
-    csFrame_charsetsAround v.saved
-      { w with
-        cursor := c, pen := p, modes := M, last := none, ends := es,
-        sb := { w.sb with ends := se } }
-      hps hun
-  rw [show
-      savedAnsi v =
-        parkAnsi w.cols w.grid v.saved ++ charsetsAround v.saved (escSeq 0x37) ++
-          originOffAnsi v.saved
-      from by
-      rw [hcols, hgrid]; rfl,
-    feed_append, feed_append, hpk, hcs]
-  have hmeq : ({ w.modes with origin := false } : Modes) = w.modes := by rw [← ho]
-  unfold originOffAnsi
-  cases hs : v.saved.origin
-  · rw [hs] at hM
-    simp only [Bool.false_eq_true, ↓reduceIte] at hM ⊢
-    subst hM
-    exact ⟨c, p, sv, g0, g1, so, l, es, se, rfl⟩
-  · rw [hs] at hM
-    simp only [↓reduceIte] at hM ⊢
-    subst hM
-    rw [modeSet_feed_eq 6 false (by decide) (by decide) ?hg ?hu]
-    · simp only [Vt.setMode, Vt.moveTo, Bool.false_eq_true, ↓reduceIte, ← hps]
-      rw [hmeq]
-      exact ⟨_, _, _, _, _, _, _, _, _, rfl⟩
-    · exact hps
-    · exact hun
+  rw [show savedAnsi v = slotAnsi w.cols w.grid v.saved (escSeq 0x37) from by
+      rw [hcols, hgrid]; rfl]
+  exact slotAnsi_frame w v.saved hg hr h0 h1 hins ho htop hbot hps hun hua
 
 theorem mmap_id_regionAnsi (v : Vt) : MMap id (regionAnsi v) :=
   mmap_id_streamPred.regionAnsi
@@ -909,8 +1870,8 @@ theorem mmap_id_tabsAnsi (v : Vt) : MMap id (tabsAnsi v) := by
 theorem modesAnsi_origin (v w : Vt) (hg : w.pstate = .ground) (hu : w.u8need = 0) :
     (w.feed (modesAnsi v)).modes.origin = v.modes.origin := by rw [(mmap_modesAnsi v w hg hu).2.2]
 
-/-- The active repair's cursor equation is independent of grid canonicality and
-the inactive UTF-8 accumulator. -/
+/-- The active repair's cursor equation on a receiver that holds the source's canonical grid: the
+cursor of `cursorPendingAnsi_feed_eq`. -/
 theorem cursorPendingAnsi_cursor_eq (v w : Vt) (hg : Good w) (hcols : w.cols = v.cols)
     (hrow :
       (v.cursor.pending &&
@@ -921,10 +1882,11 @@ theorem cursorPendingAnsi_cursor_eq (v w : Vt) (hg : Good w) (hcols : w.cols = v
           true →
         let row := if v.modes.origin then v.cursor.y - v.top + 1 else v.cursor.y + 1
         0 < row ∧ row ≤ 65535 ∧ (w.moveTo 0 (row - 1)).cursor.y = v.cursor.y)
-    (hps : w.pstate = .ground) (hun : w.u8need = 0) :
+    (hps : w.pstate = .ground) (hun : w.u8need = 0) (hr : Renderable w) (hgrid : w.grid = v.grid)
+    (hua : w.u8acc = 0) :
     (w.feed (Terminal.Render.cursorPendingAnsi v)).cursor =
       if
-          v.cursor.pending &&
+          v.cursor.pending && !endsJoining (v.grid.getD v.cursor.y #[]) v.cols &&
             (!v.modes.origin ||
               (((v.top == 0 && v.bot == v.rows - 1) || (v.top < v.bot && v.bot < v.rows)) &&
                 v.top ≤ v.cursor.y &&
@@ -936,73 +1898,25 @@ theorem cursorPendingAnsi_cursor_eq (v w : Vt) (hg : Good w) (hcols : w.cols = v
           w.cursor
         else v.cursor
       else w.cursor := by
-  unfold cursorPendingAnsi
-  split
-  · rename_i hon
-    let a : Vt :=
-      { w with
-        modes :=
-          { w.modes with
-            wrap := true, insert := false },
-        g0Line := false, g1Line := false, shiftOut := false, last := none }
-    let bs :=
-      pendingAnsi v.cols v.grid v.cursor
-        (if v.modes.origin then v.cursor.y - v.top + 1 else v.cursor.y + 1) v.pen
-    have hprep :
-      w.feed
-          (modeSet 7 true ++ csiNum 4 0x6C ++ escCharset 0x28 0x42 ++ escCharset 0x29 0x42 ++
-            [0x0F]) =
-        a :=
-      pending_prepare_feed w hps hun
-    have hga : Good a := by
-      rw [← hprep]; exact Good.feed _ hg
-    obtain ⟨hr0, hrle, hry⟩ := hrow hon
-    have hp :=
-      pendingAnsi_cursor_eq a v.grid v.cursor
-        (if v.modes.origin then v.cursor.y - v.top + 1 else v.cursor.y + 1) v.pen hga rfl rfl rfl
-        hr0 hrle hry hps hun
-    have hp' : (a.feed bs).cursor = if bs = [] then w.cursor else v.cursor := by
-      simpa only [show a.cols = v.cols from hcols] using hp
-    obtain ⟨hbps, hbun, -⟩ :=
-      mmap_id_pendingAnsi v.cols v.grid v.cursor
-        (if v.modes.origin then v.cursor.y - v.top + 1 else v.cursor.y + 1) v.pen a hps hun
-    have hbs :=
-      (smap_id_pendingAnsi v.cols v.grid v.cursor
-          (if v.modes.origin then v.cursor.y - v.top + 1 else v.cursor.y + 1) v.pen a hps).2
-    have hbso : (a.feed bs).shiftOut = false := by
-      rw [← stick_so, hbs]; rfl
-    change
-      ((w.feed
-            (modeSet 7 true ++ csiNum 4 0x6C ++ escCharset 0x28 0x42 ++ escCharset 0x29 0x42 ++
-              [0x0F] ++
-              bs ++
-              modeSet 7 v.modes.wrap ++
-              csiNum 4 (if v.modes.insert then 0x68 else 0x6C) ++
-              charsetAnsi v ++
-              penSgr v.pen))).cursor =
-        _
-    have he :
-      w.feed
-          (modeSet 7 true ++ csiNum 4 0x6C ++ escCharset 0x28 0x42 ++ escCharset 0x29 0x42 ++
-            [0x0F] ++
-            bs ++
-            modeSet 7 v.modes.wrap ++
-            csiNum 4 (if v.modes.insert then 0x68 else 0x6C) ++
-            charsetAnsi v ++
-            penSgr v.pen) =
-        (a.feed bs).feed
-          (modeSet 7 v.modes.wrap ++ csiNum 4 (if v.modes.insert then 0x68 else 0x6C) ++
-            charsetAnsi v ++
-            penSgr v.pen) := by
-      rw [← hprep]
-      simp only [feed_append]
-    rw [he, pending_finish_feed v (a.feed bs) hbso hbps hbun]
-    exact hp'
-  · rfl
+  obtain ⟨es, se, he⟩ :=
+    cursorPendingAnsi_feed_eq v w hg hr hcols hgrid (fun hon _ => hrow hon) hps hun hua
+  rw [he]
+  by_cases hG :
+    (v.cursor.pending && !endsJoining (v.grid.getD v.cursor.y #[]) v.cols &&
+        (!v.modes.origin ||
+          (((v.top == 0 && v.bot == v.rows - 1) || (v.top < v.bot && v.bot < v.rows)) &&
+            v.top ≤ v.cursor.y &&
+            v.cursor.y ≤ v.bot))) =
+      true
+  · rw [ite_eq_left hG, ite_eq_left hG]
+  · rw [ite_eq_right hG, ite_eq_right hG]
 
+/-- The active repair leaves the cursor where the session has it, on a receiver at the session's
+cursor that holds the session's canonical grid, with DECOM off on both. -/
 theorem cursorPendingAnsi_position (v w : Vt) (hg : Good w) (hcols : w.cols = v.cols)
     (ho : v.modes.origin = false) (hwo : w.modes.origin = false) (hx : w.cursor.x = v.cursor.x)
-    (hy : w.cursor.y = v.cursor.y) (hps : w.pstate = .ground) (hun : w.u8need = 0) :
+    (hy : w.cursor.y = v.cursor.y) (hps : w.pstate = .ground) (hun : w.u8need = 0)
+    (hr : Renderable w) (hgrid : w.grid = v.grid) (hua : w.u8acc = 0) :
     (w.feed (cursorPendingAnsi v)).cursor.x = v.cursor.x ∧
       (w.feed (cursorPendingAnsi v)).cursor.y = v.cursor.y := by
   have he :=
@@ -1010,7 +1924,7 @@ theorem cursorPendingAnsi_position (v w : Vt) (hg : Good w) (hcols : w.cols = v.
       (fun _ => by
         simpa only [ho, Bool.false_eq_true, ↓reduceIte] using
           pending_row_absolute w v.cursor hg hwo (hy ▸ hg.curY))
-      hps hun
+      hps hun hr hgrid hua
   simp only [ho, Bool.false_eq_true, ↓reduceIte] at he
   rw [he]
   split
@@ -1026,11 +1940,13 @@ theorem restore_placed_ground_need (v w : Vt) :
   obtain ⟨hp, hn, -⟩ := mmap_id_cursorAnsi v _ (restoreBody_grounds v w) hu
   simpa only [feed_append] using And.intro hp hn
 
-/-- Receiver-quantified cursor position. Besides `Good v`, the session needs only DECOM off;
-the replayed mouse mode needs no premise (`restoreBody_origin`). The extra margin bytes may
-restore pending wrap, but cannot move an already placed cursor. -/
+/-- Receiver-quantified cursor position. Besides `Good v`, the session needs only DECOM off; the
+receiver must be canonical and hold the session's grid once the body and the cursor are painted
+(`hpaint`), since the margin repaint of a regional indicator reads the row it lands on. The extra
+margin bytes may restore pending wrap, but cannot move an already placed cursor. -/
 theorem restore_cursor_any (v w : Vt) (hgood : Good v) (hgw : Good w) (hcols : w.cols = v.cols)
-    (hrows : w.rows = v.rows) (ho : v.modes.origin = false) :
+    (hrows : w.rows = v.rows) (ho : v.modes.origin = false) (hrw : Renderable w) (hua : w.u8acc = 0)
+    (hpaint : (w.feed (restoreBody v ++ cursorAnsi v)).grid = v.grid) :
     ((w.feed (restore v)).cursor.x = v.cursor.x) ∧
       ((w.feed (restore v)).cursor.y = v.cursor.y) := by
   let u := w.feed (restoreBody v ++ cursorAnsi v)
@@ -1051,10 +1967,12 @@ theorem restore_cursor_any (v w : Vt) (hgood : Good v) (hgw : Good w) (hcols : w
     dsimp only [u]
     rw [feed_append]
     exact (congrArg Modes.origin hmo).trans (restoreBody_origin v w ho)
+  have hru : Renderable u := renderable_feed hrw _
+  have hau : u.u8acc = 0 := u8Ok_feed _ (fun _ => hua) hn
   rw [show restore v = (restoreBody v ++ cursorAnsi v) ++ cursorPendingAnsi v from by
       simp only [restore, List.append_assoc],
     feed_append]
-  exact cursorPendingAnsi_position v u hgu hc ho horg hx hy hp hn
+  exact cursorPendingAnsi_position v u hgu hc ho horg hx hy hp hn hru hpaint hau
 
 /-- Even an out-of-range decoded scroll region cannot designate a character bank. -/
 theorem regionAnsi_charsets (v w : Vt) (hg : w.pstate = .ground) (hu : w.u8need = 0) :

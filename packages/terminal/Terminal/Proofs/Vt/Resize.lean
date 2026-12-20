@@ -26,12 +26,13 @@ namespace Terminal.Vt
 
 /-! ## Rows -/
 
-/-- The history fit keeps a plain cell as it is. -/
-theorem cellFit_plain {c : Cell} (h : c.Plain) : cellFit c = c := by
-  obtain ⟨hw, hp, hwb, hm8, hm⟩ := h
-  apply Render.cellFit_id
-  refine ⟨hp, fun _ => ?_, hm8, fun m hm' => ⟨(hm m hm').2, (hm m hm').1⟩⟩
-  rw [hw]; exact hwb
+/-- Each row of a laid-out history is laid out, past its end too. -/
+theorem laid_getD {H : List Row} (hl : ∀ r ∈ H, Ref.laid r = true) (j : Nat) :
+    Ref.laid (H.getD j #[]) = true := by
+  rw [List.getD_eq_getElem?_getD]
+  cases h : H[j]? with
+  | none => rfl
+  | some r => exact hl r (List.mem_of_getElem? h)
 
 theorem getD_eq_at (row : Row) (x : Nat) : row.getD x default = row.at x := rfl
 
@@ -66,13 +67,15 @@ theorem rowKept_resizeRow (row : Row) (c : Nat) : RowKept c row (resizeRow row c
       unfold Row.at; rw [getD_map_range, ite_eq_left hx, ite_eq_right (by omega)]; rfl
     rw [mend_keeps_plain _ _ (by rw [hat]), hat]
 
-/-- A row of history fitted to the width keeps it. -/
-theorem rowKept_fitRow (row : Row) (c : Nat) : RowKept c row (fitRow row c) := by
+/-- A laid-out row of history fitted to the width keeps it. -/
+theorem rowKept_fitRow (row : Row) (c : Nat) (hl : Ref.laid row = true) :
+    RowKept c row (fitRow row c) := by
   refine ⟨by simp [fitRow, size_mend], fun x hx => ⟨fun hlt hpl => ?_, fun hge => ?_⟩⟩
   · rw [getD_eq_at, getD_eq_at]
     unfold fitRow
     have hat : Row.at ((Array.range c).map (fun i => cellFit (row.at i))) x = row.at x := by
-      unfold Row.at; rw [getD_map_range, ite_eq_left hx]; exact cellFit_plain hpl
+      unfold Row.at; rw [getD_map_range, ite_eq_left hx]
+      exact Render.cellFit_id (cellOk_of_laid hl x)
     rw [mend_keeps_plain _ _
         (by
           rw [hat]; exact hpl.1),
@@ -179,7 +182,8 @@ theorem rowOk_grid {v : Vt} (hr : Renderable v) {i : Nat} (hi : i < v.rows) :
 /-- Each row of a reshaped screen keeps the history row or the old row it shows. -/
 theorem rowKept_reshape {v : Vt} (hr : Renderable v) (back H : List Row) (p k r c i : Nat) (d : Row)
     (hback : back.length = p)
-    (hbk : ∀ j < p, back.getD j #[] = fitRow (H.getD (H.length - p + j) #[]) c) (hi : i < r) :
+    (hbk : ∀ j < p, back.getD j #[] = fitRow (H.getD (H.length - p + j) #[]) c)
+    (hl : ∀ r ∈ H, Ref.laid r = true) (hi : i < r) :
     RowKept c
       (if i < p then H.getD (H.length - p + i) #[]
       else if i - p + k < v.rows then v.getRow (i - p + k) else #[])
@@ -187,7 +191,7 @@ theorem rowKept_reshape {v : Vt} (hr : Renderable v) (back H : List Row) (p k r 
   rw [getD_reshape, ite_eq_left hi, hback]
   by_cases h1 : i < p
   · rw [ite_eq_left h1, ite_eq_left h1, hbk i h1]
-    exact rowKept_fitRow _ _
+    exact rowKept_fitRow _ _ (laid_getD hl _)
   · rw [ite_eq_right h1, ite_eq_right h1, hr.main.1]
     by_cases h2 : i - p + k < v.rows
     · rw [ite_eq_left h2, ite_eq_left h2, getRow_of_lt hr h2 #[]]
@@ -233,10 +237,12 @@ theorem resize_same {v : Vt} {cols rows : Nat}
   rw [ite_eq_left hsame]
 
 /-- **A resize keeps the history, then the rows through the cursor's row**, of every terminal a
-repaint can reproduce, as xterm 414 and tmux 3.8 keep them of the main screen: a shrink drops the
-rows below the cursor first and moves the rows above it that leave the top into history, a grow
-takes the history's newest rows back onto the top, and the cursor stays on its row. -/
-theorem resized_resize {v : Vt} (hg : Good v) (hr : Renderable v) (cols rows : Nat) :
+repaint can reproduce whose history is laid out, as xterm 414 and tmux 3.8 keep them of the main
+screen: a shrink drops the rows below the cursor first and moves the rows above it that leave the
+top into history, a grow takes the history's newest rows back onto the top, and the cursor stays
+on its row. -/
+theorem resized_resize {v : Vt} (hg : Good v) (hr : Renderable v)
+    (hl : ∀ r ∈ v.sb.toList, Ref.laid r = true) (cols rows : Nat) :
     Resized sbCap Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos Vt.scrollback stick v
       (v.resize cols rows) := by
   have hgs : v.grid.size = v.rows := hr.main.1
@@ -289,7 +295,7 @@ theorem resized_resize {v : Vt} (hg : Good v) (hr : Renderable v) (cols rows : N
           · simp only [refit_y]; omega
           · exact
               rowKept_reshape hr _ _ _ _ _ _ i _ (length_back _ _ _ hpH)
-                (fun j hj => getD_back _ _ j _ hpH hj) hi
+                (fun j hj => getD_back _ _ j _ hpH hj) hl hi
           · exact pairsKept_reshape hr _ _ _ _ _ i _ (length_back _ _ _ hpH) hi hpi hs
           · rw [toList_resized, toList_pushAll_dropNewest hg, topRows_fst, ←
               map_getD_range v.grid (blankRow v.cols v.pen) _ (by omega)]
@@ -303,7 +309,8 @@ theorem resized_resize {v : Vt} (hg : Good v) (hr : Renderable v) (cols rows : N
           refine ⟨?_, fun i hi => ?_, fun i hi hpi hs => ?_, (fun h => nomatch h), fun _ => ?_⟩
           · simp only [refit_y]; omega
           · exact
-              rowKept_reshape hr [] _ 0 _ _ _ i _ rfl (fun j hj => absurd hj (Nat.not_lt_zero j)) hi
+              rowKept_reshape hr [] _ 0 _ _ _ i _ rfl (fun j hj => absurd hj (Nat.not_lt_zero j)) hl
+                hi
           · exact pairsKept_reshape hr [] 0 _ _ _ i _ rfl hi hpi hs
           · exact
               ⟨_, _, Nat.le_refl _,
@@ -585,7 +592,14 @@ theorem print_margin {w : Vt} {ch : Char} (hw : charWidth (w.printChar ch) = 1)
     unfold Vt.printWrap; rw [hpend]; rfl
   unfold Vt.print
   dsimp only
-  rw [hw, margin_wideWrap, hpw, ite_eq_right (by decide)]
+  rw [hw, margin_wideWrap, hpw,
+    ite_eq_right
+      (by
+        rw [joinsFlag_of_regional
+            (regional_of_width
+              (by
+                rw [hw]; decide))];
+        decide)]
   dsimp only
   have ho :
     offScreen ((w.clearPending.printShift 1).printPut (w.printChar ch) 1) =

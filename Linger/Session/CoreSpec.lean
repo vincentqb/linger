@@ -3,6 +3,7 @@ module
 public import Linger.Os.CoreSpec
 public import Linger.Session.CoreSpec.Frozen
 public import Linger.Session.CoreSpec.Migrate
+public import Linger.Session.CoreSpec.Names
 public import Linger.Session.CoreSpec.Values
 public import Linger.Target.CoreSpec
 public import Os.CoreSpec
@@ -19,14 +20,14 @@ what every format linger writes reads back as and what every format an older lin
 as, the events a session handles when every effect succeeds, where the state a daemon runs comes
 from and the states it reaches, what a session does as an event ends it, what a connection may do
 after its messages and the sizes a message owes the pty, what changes the screen and what reaches
-the program, the reachable states and histories of the daemon's byte queues, and a model of how
-daemons and offline readers claim a session's resources, and the names that lead to sessions' IDs.
-Bodies are exposed: each definition here is its own specification. What the headlines assume of
-the world, the effect executor's answers among it, is in `Linger.Session.WorldSpec`, the other
-values a session exchanges, a start's answer, how its processes end, the wire and the end record's
-bytes in `Linger.Session.CoreSpec.Values`, the bytes older lingers wrote in
-`Linger.Session.CoreSpec.Frozen`, and the wrong parts the kills put in place of the program's in
-`Linger.Session.CoreSpec.Wrong`. -/
+the program, and the reachable states and histories of the daemon's byte queues. Bodies are
+exposed: each definition here is its own specification. What the headlines assume of the world,
+the effect executor's answers among it, is in `Linger.Session.WorldSpec`, the other values a
+session exchanges, a start's answer, how its processes end, the wire and the end record's bytes in
+`Linger.Session.CoreSpec.Values`, the bytes older lingers wrote in
+`Linger.Session.CoreSpec.Frozen`, how daemons and offline readers claim a session's resources and
+the names that lead to sessions' IDs in `Linger.Session.CoreSpec.Names`, and the wrong parts the
+kills put in place of the program's in `Linger.Session.CoreSpec.Wrong`. -/
 
 namespace Linger.Session
 
@@ -2217,7 +2218,7 @@ structure Store (V : Type) where
 
 /-- The format of the checkpoints this version writes. -/
 @[expose]
-def version : Nat := 9
+def version : Nat := 10
 
 /-- The formats of the checkpoints this version reads: every format from the first to the one it
 writes. -/
@@ -2232,6 +2233,21 @@ def header (v : Nat) : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, UInt8.ofNat v]
 @[expose]
 def headed (v : Nat) (bytes : List UInt8) : Bool := bytes.take (header v).length == header v
 
+/-- The bytes of `a` that `b` holds at the same place, in order: of two records of one length, what
+is left once each byte where they differ is taken out. -/
+@[expose]
+def common (a b : List UInt8) : List UInt8 :=
+  (a.zip b).filterMap fun p => if p.1 = p.2 then some p.1 else none
+
+/-- The labels `labels` of a record of format `v`, as they meant when it was written: all of them
+from format 5, all but `started_by` before it, and, before format 4, also the description a tmux
+import gives a record that holds none (`importDescription`). -/
+@[expose]
+def labelsOf (v : Nat) (labels : List (String × String)) : List (String × String) :=
+  if v < 4 ∧ labels.lookup "description" = none then
+    labels.filter (·.1 != "started_by") ++ importDescription labels
+  else if v < 5 then labels.filter (·.1 != "started_by") else labels
+
 /-- **A checkpoint an older linger wrote**, frozen: the format its header names, its bytes, and
 the bytes this version's store saves of the checkpoint they load as. -/
 structure Reference where
@@ -2245,11 +2261,13 @@ structure Reference where
 /-- **A checkpoint of each format**, from the first to this version's, as a linger that writes it
 wrote it, and the bytes this version's store saves of the checkpoint each loads as: what the
 linger that wrote it held, as its own decoder reads the bytes, with what a later format added at
-what a checkpoint without it loads as. The checkpoint of format 4, 5, 6, 7, 8 or 9 is of the
-session whose handoff of format 4, 5, 8, 9, 10 or 11 is frozen too, and saves as that handoff's
-snapshot does. A second of format 8, which build 535 wrote of characters build 537 widened
-(`Frozen.checkpoint535`), saves laid out at these widths, each row that holds one printed anew
-(`Frozen.saved535`). -/
+what a checkpoint without it loads as. The checkpoint of format 4, 5, 6, 7, 8, 9 or 10 is of the
+session whose handoff of format 4, 5, 8, 9, 10, 11 or 12 is frozen too, and saves as that
+handoff's snapshot does. A second of format 8, which build 535 wrote of characters build 537
+widened (`Frozen.checkpoint535`), saves laid out at these widths, each row that holds one printed
+anew (`Frozen.saved535`), and so do a third of format 8 and a second of format 9, which builds 537
+and 541 wrote of characters this version widens (`Frozen.checkpoint537`, `Frozen.saved537`,
+`Frozen.checkpoint541`, `Frozen.saved541`). -/
 @[expose]
 def references : List Reference :=
   [{ format := 1, bytes := Frozen.checkpoint1, saved := Frozen.saved1 },
@@ -2261,7 +2279,10 @@ def references : List Reference :=
     { format := 7, bytes := Frozen.checkpoint7, saved := Frozen.snapshot9 },
     { format := 8, bytes := Frozen.checkpoint8, saved := Frozen.snapshot10 },
     { format := 9, bytes := Frozen.checkpoint9, saved := Frozen.snapshot11 },
-    { format := 8, bytes := Frozen.checkpoint535, saved := Frozen.saved535 }]
+    { format := 10, bytes := Frozen.checkpoint10, saved := Frozen.snapshot12 },
+    { format := 8, bytes := Frozen.checkpoint535, saved := Frozen.saved535 },
+    { format := 8, bytes := Frozen.checkpoint537, saved := Frozen.saved537 },
+    { format := 9, bytes := Frozen.checkpoint541, saved := Frozen.saved541 }]
 
 end Linger.Session.Checkpoint
 
@@ -2322,7 +2343,7 @@ def magic : List UInt8 := [0x4C, 0x4E, 0x47, 0x48]
 
 /-- The format of the handoffs this version writes. -/
 @[expose]
-def version : Nat := 11
+def version : Nat := 12
 
 /-- The formats of the handoffs this version reads: every format from the first to the one it
 writes, so that a newer version reads every older format, and a daemon hands its session only to
@@ -2333,6 +2354,13 @@ def formats : List Nat := List.range' 1 version
 /-- The first bytes of a handoff of format `v`. -/
 @[expose]
 def header (v : Nat) : List UInt8 := magic ++ [UInt8.ofNat v]
+
+/-- A count as a handoff writes one before the bytes it counts: seven bits a byte, the lowest
+first, each byte but the last with its high bit set (LEB128). -/
+@[expose]
+def count (n : Nat) : List UInt8 :=
+  if h : n < 128 then [UInt8.ofNat n] else UInt8.ofNat (128 + n % 128) :: count (n / 128)
+decreasing_by exact Nat.div_lt_self (by omega) (by omega)
 
 /-- Whether `bytes` begin with the header of format `v`, as a handoff of that format does. -/
 @[expose]
@@ -2899,7 +2927,57 @@ def references : List Reference :=
               conns :=
                 [{ fd := 20, owed := [], closeBy := none },
                   { fd := 19, owed := [], closeBy := none }],
-              ptyIn := [], login := false, asker := 19 } } }]
+              ptyIn := [], login := false, asker := 19 } } },
+    { format := 12, bytes := Frozen.handoff12,
+      loaded :=
+        {
+          peers :=
+            [{ id := 19, cols := 80, rows := 24, attached := false, mode := .writable, seq := 0,
+               waiting := false, dropped := 0 }],
+          snapshot := Frozen.snapshot12, scan := .ground,
+          status :=
+            { progress := none, running := false, unseen := true, asks := false, askedAt := none },
+          owned :=
+            { title := "t10", asks := false, notice := none,
+              commands := { running := none, finished := none },
+              observed :=
+                some
+                  { nowMs := 2893680622, wallS := 1797751856, login := false,
+                    foreground :=
+                      some { pid := 165905, argv := ["sleep", "7171"], dir := "/var/local" },
+                    echo := some false },
+              ready := false, status := none, progress := none },
+          wake := some 2893737925,
+          record :=
+            [("name", "f10"), ("pid", "165905"), ("created", "1797751853"),
+              ("cmd",
+                "sh -c stty -echo; read x; printf 'ab\\346\\227\\245e\\314\\201cdef\\346\\227\\245g\
+               \\r\\n\\360\\237\\207\\253\\360\\237\\207\\267\\360\\237\\207\\251h\\342\\270\\272\
+               \\342\\235\\244\\357\\270\\217i\\r\\njklmnopqr\\342\\235\\244\\357\\270\\217s\\r\
+               \\n1234567890123\\r\\n\\033]2;t10\\007\\033[1;32m\\360\\237\\207\\256\\360\\237\\207\
+               \\271\\360\\237\\207\\252w\\342\\270\\273\\346\\227\\245\
+               \\033[2;3H'; exec sleep 7171"),
+              ("start_dir", "/var/local"), ("clients", "0"), ("unseen", "true"),
+              ("running", "false"), ("asks", "false"), ("behind", "2"), ("progress", "none"),
+              ("cols", "10"), ("rows", "5"), ("cursorx", "2"), ("cursory", "1"), ("alt", "false"),
+              ("outseq", "2"), ("title", "t10"), ("idle", "1"), ("lastout", "1797751855"),
+              ("fg", "sleep 7171"), ("fgpid", "165905"), ("fgdir", "/var/local"), ("echo", "false"),
+              ("ready", "false"), ("started_by", "cli")],
+          metadata :=
+            [("name", "f10"), ("pid", "165905"), ("created", "1797751853"),
+              ("cmd",
+                "sh -c stty -echo; read x; printf 'ab\\346\\227\\245e\\314\\201cdef\\346\\227\\245g\
+               \\r\\n\\360\\237\\207\\253\\360\\237\\207\\267\\360\\237\\207\\251h\\342\\270\\272\
+               \\342\\235\\244\\357\\270\\217i\\r\\njklmnopqr\\342\\235\\244\\357\\270\\217s\\r\
+               \\n1234567890123\\r\\n\\033]2;t10\\007\\033[1;32m\\360\\237\\207\\256\\360\\237\\207\
+               \\271\\360\\237\\207\\252w\\342\\270\\273\\346\\227\\245\
+               \\033[2;3H'; exec sleep 7171"),
+              ("start_dir", "/var/local")],
+          world :=
+            { listenFd := 13, ptyFd := 18, childPid := 165905, programFd := none,
+              signals := (16, 17), locks := [3, 12, 14],
+              conns := [{ fd := 19, owed := [], closeBy := none }], ptyIn := [], login := false,
+              asker := 19 } } }]
 
 end Linger.Session.Handoff
 
@@ -2993,10 +3071,13 @@ def Record.ReadsBack (encode : Record → List UInt8) (answer : Option (List UIn
 bytes are framed (`inputFrames`), which protocol levels an attach admits (`admits`) and how the
 fields of an older daemon's `info` answer read (`named`); how a session boots, loads a handoff and
 steps, and the fields its `info` answer lists (`infoFields`); how a state's handoff is saved
-(`handoffSave`); what linger keeps on disk (`store`): how a checkpoint is written (`save`) and read
+(`handoffSave`) and the state's terminal (`screen`); what linger keeps on disk (`store`): how a
+checkpoint is written (`save`) and read
 (`load`) and the terminals whose checkpoints it keeps (`within`), given the terminal's operations,
-how a terminal's cells read as the emulator holds them (`fit`), and the states its decoder's door
-admits (`decodable`), and how a name's end record is written and read, where `afterSave` is what a
+how a terminal's cells read as the emulator holds them (`fit`), the states its decoder's door
+admits (`decodable`), the terminal with its cursor's shape set (`shaped`) and with both its saved
+cursors plain, their origin mode set (`plain`), and what DECSC saved for a stashed main screen
+(`stashed`), and how a name's end record is written and read, where `afterSave` is what a
 reader finds once linger saved one. Messages that fit
 their frames read back exactly, however the stream is cut into chunks, from a decoder that read
 nothing (`start`), which has not failed (`failed`), and leave it as it started; a decoder that read
@@ -3005,24 +3086,35 @@ keeps nothing of a frame it read; typed bytes go as
 `input` messages that fit, carrying them exactly and in order; an attach admits exactly this
 version's protocol; an older daemon's fields read under this version's names, its `protocol` as
 `wire` and every other field as it was; at every state a daemon runs, its `info` answer lists the
-wire's protocol and a handoff it saves begins with this version's header, and a handoff of a format
-this version does not read loads as nothing; a checkpoint whose terminal is one the store keeps a
-checkpoint of and, fitted, is one a session can hold reads back as that terminal with its parser
-state forgotten, and one whose terminal the store keeps no checkpoint of loads as nothing; every
-checkpoint that loads
-holds a terminal the door admits, and saves and loads again exactly; a record of format 3 or 4, the
-older layouts, reads as it meant then: its labels with no starter, and, for format 3 with no
-description, the description a tmux import gives; a record of format 5, 6, 7 or 8, whose layout
-format 9 extends, reads as the record of format 9 does; and a name's end record reads back as its
-answer (`Record.ReadsBack`). -/
+wire's protocol and a handoff it saves begins with this version's header; a handoff of a format
+this version does not read loads as nothing, and one of a format it reads loads the terminal the
+store reads of the checkpoint record it begins with, after the record's count (`Handoff.count`);
+a checkpoint whose terminal is one the store keeps a checkpoint of and, fitted, is one a session
+can hold reads back as that terminal with its parser state forgotten, and one whose terminal the
+store keeps no checkpoint of loads as nothing; every checkpoint that loads holds a terminal the
+door admits, and saves and loads again exactly; every record of format 3 to 9, whose layouts
+format 10 keeps or extends, reads as the record of format 10 of its terminal does, with its labels
+as they meant then (`Checkpoint.labelsOf`); a record of format 2, which holds no cursor shape, or
+of format 1, which holds no origin mode with either saved cursor either, is the record of format
+10 of a terminal less each byte where it differs from the record of format 10 of that terminal
+with those fields set otherwise (`Checkpoint.common`): for format 2, its shape 0 against 1, and
+for format 1, also both saved cursors plain, origin mode off against on; the two records are of
+one length and differ at one byte for each such field, the shape and each saved cursor, of which a
+terminal holds two with its main screen stashed and else one, and the record of format 2 or 1
+reads as the record of format 10 of the first terminal does, with its labels as they meant then;
+so that a record of any format loads laid out under this version's widths, as the door lays out a
+terminal, whatever columns its glyphs took when it was written; and a name's end record reads back
+as its answer (`Record.ReadsBack`). -/
 @[expose, reducible]
 def FormatsRoundTrip {V S W Plan : Type} (codec : Wire.Codec)
     (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
     (infoFields : S → List (String × String)) (handoffSave : S → W → Option (List UInt8))
-    (store : Checkpoint.Store V) (init : Nat → Nat → V) (vtFeed : V → List UInt8 → V)
-    (resize : V → Nat → Nat → V) (quiesce fit : V → V) (decodable : V → Prop)
-    (afterSave : List UInt8 → Option (List UInt8)) : Prop :=
+    (screen : S → V) (store : Checkpoint.Store V) (init : Nat → Nat → V)
+    (vtFeed : V → List UInt8 → V) (resize : V → Nat → Nat → V) (quiesce fit : V → V)
+    (decodable : V → Prop) (shaped : V → Fin 7 → V) (plain : V → Bool → V)
+    (stashed : V → Option Terminal.Vt.Ref.Saved) (afterSave : List UInt8 → Option (List UInt8)) :
+    Prop :=
   ((∀ (ms : List Wire.Msg),
         (∀ m ∈ ms, m.Fits) →
           ∀ (chunks : List (List UInt8)),
@@ -3048,6 +3140,10 @@ def FormatsRoundTrip {V S W Plan : Type} (codec : Wire.Codec)
           ∀ (w : W), (handoffSave s w).all (Handoff.headed Handoff.version) = true) ∧
     (∀ (v : Nat) (rest : List UInt8),
       v ∉ Handoff.formats → v < 256 → load (Handoff.header v ++ rest) = none) ∧
+    (∀ (v : Nat) (b rest : List UInt8) (r : S × W),
+      v ∈ Handoff.formats →
+        load (Handoff.header v ++ Handoff.count b.length ++ b ++ rest) = some r →
+        (store.load ⟨b.toArray⟩).map (·.vt) = some (screen r.1)) ∧
     (∀ (c : Checkpoint.Ckpt V),
       (store.within c.vt = true →
           Terminal.Vt.Live init vtFeed resize quiesce decodable (fit c.vt) →
@@ -3055,56 +3151,44 @@ def FormatsRoundTrip {V S W Plan : Type} (codec : Wire.Codec)
         (store.within c.vt = false → store.load (store.save c) = none)) ∧
     (∀ (b : ByteArray) (c : Checkpoint.Ckpt V),
       store.load b = some c → decodable c.vt ∧ store.load (store.save c) = some c) ∧
-    (∀ (c : Checkpoint.Ckpt V),
-      Terminal.Vt.Live init vtFeed resize quiesce decodable c.vt →
-        c.fields.lookup "description" = none →
-        ∀ (old : ByteArray),
-          old.data.toList = [0x4C, 0x4E, 0x47, 0x52, 3] ++ (store.save c).data.toList.drop 5 →
-            store.load old =
-              some
-                { c with
-                  vt := quiesce c.vt,
-                  fields :=
-                    c.fields.filter (·.1 != "started_by") ++
-                      Checkpoint.importDescription c.fields }) ∧
-    (∀ (c : Checkpoint.Ckpt V),
-      Terminal.Vt.Live init vtFeed resize quiesce decodable c.vt →
-        ∀ (old : ByteArray),
-          old.data.toList = [0x4C, 0x4E, 0x47, 0x52, 4] ++ (store.save c).data.toList.drop 5 →
-            store.load old =
-              some
-                { c with
-                  vt := quiesce c.vt, fields := c.fields.filter (·.1 != "started_by") }) ∧
-    (∀ (c : Checkpoint.Ckpt V),
-      Terminal.Vt.Live init vtFeed resize quiesce decodable c.vt →
-        ∀ (old : ByteArray),
-          old.data.toList = [0x4C, 0x4E, 0x47, 0x52, 5] ++ (store.save c).data.toList.drop 5 →
-            store.load old = some { c with vt := quiesce c.vt }) ∧
-    (∀ (c : Checkpoint.Ckpt V),
-      Terminal.Vt.Live init vtFeed resize quiesce decodable c.vt →
-        ∀ (old : ByteArray),
-          old.data.toList = [0x4C, 0x4E, 0x47, 0x52, 6] ++ (store.save c).data.toList.drop 5 →
-            store.load old = some { c with vt := quiesce c.vt }) ∧
-    (∀ (c : Checkpoint.Ckpt V),
-      Terminal.Vt.Live init vtFeed resize quiesce decodable c.vt →
-        ∀ (old : ByteArray),
-          old.data.toList = [0x4C, 0x4E, 0x47, 0x52, 7] ++ (store.save c).data.toList.drop 5 →
-            store.load old = some { c with vt := quiesce c.vt }) ∧
-    (∀ (c : Checkpoint.Ckpt V),
-      Terminal.Vt.Live init vtFeed resize quiesce decodable c.vt →
-        ∀ (old : ByteArray),
-          old.data.toList = [0x4C, 0x4E, 0x47, 0x52, 8] ++ (store.save c).data.toList.drop 5 →
-            store.load old = some { c with vt := quiesce c.vt }) ∧
+    (∀ (v : Nat) (c : Checkpoint.Ckpt V) (old : ByteArray),
+      v ∈ [3, 4, 5, 6, 7, 8, 9] →
+        old.data.toList = Checkpoint.header v ++ (store.save c).data.toList.drop 5 →
+        store.load old =
+          (store.load (store.save c)).map fun d =>
+            { d with fields := Checkpoint.labelsOf v d.fields }) ∧
+    (∀ (c : Checkpoint.Ckpt V) (a b : List UInt8),
+      a = (store.save { c with vt := shaped c.vt 0 }).data.toList.drop 5 →
+        b = (store.save { c with vt := shaped c.vt 1 }).data.toList.drop 5 →
+        a.length = b.length ∧
+          (Checkpoint.common a b).length + 1 = a.length ∧
+          store.load ⟨(Checkpoint.header 2 ++ Checkpoint.common a b).toArray⟩ =
+            (store.load (store.save { c with vt := shaped c.vt 0 })).map fun d =>
+              { d with fields := Checkpoint.labelsOf 2 d.fields }) ∧
+    (∀ (c : Checkpoint.Ckpt V) (a b : List UInt8),
+      a = (store.save { c with vt := plain (shaped c.vt 0) false }).data.toList.drop 5 →
+        b = (store.save { c with vt := plain (shaped c.vt 1) true }).data.toList.drop 5 →
+        a.length = b.length ∧
+          (Checkpoint.common a b).length + (if (stashed c.vt).isSome then 3 else 2) = a.length ∧
+          store.load ⟨(Checkpoint.header 1 ++ Checkpoint.common a b).toArray⟩ =
+            (store.load (store.save { c with vt := plain (shaped c.vt 0) false })).map fun d =>
+              { d with fields := Checkpoint.labelsOf 1 d.fields }) ∧
     Record.ReadsBack store.writeRecord store.readRecord afterSave
 
 /-- **Every format an older linger wrote reads as it meant then**, given a codec (`codec`), what a
-session machine shows of the state a handoff's bytes load (`loaded`, `Machine.loaded`) and what
-linger keeps on disk (`store`): the frames of the requests a linger sends an older daemon are
-those every linger that has them sends (`Wire.frozen`); every format of a handoff, from the first
-to this version's, has a frozen handoff (`Handoff.references`), and each loads as what its
-reference states; every format of a checkpoint, from the first to this version's, has a frozen
-checkpoint (`Checkpoint.references`), each loads as the checkpoint its reference saves as, and
-every checkpoint this version saves names this version's format; every format of an end record,
+session machine shows of the state a handoff's bytes load (`loaded`, `Machine.loaded`), what
+linger keeps on disk (`store`), and the terminal with its cursor's shape set (`shaped`) and with
+both its saved cursors plain, their origin mode set (`plain`): the frames of the requests a linger
+sends an older daemon are those every linger that has them sends (`Wire.frozen`); every format of
+a handoff, from the first to this version's, has a frozen handoff (`Handoff.references`), and each
+loads as what its reference states; every format of a checkpoint, from the first to this version's,
+has a frozen checkpoint (`Checkpoint.references`), each loads as the checkpoint its reference saves
+as, each of format 2 or 1 is the record the round trip builds of that format (`FormatsRoundTrip`)
+of the checkpoint it loads as, with its labels as they were written: the records of format 10 of
+the checkpoint with the fields the format lacks set otherwise, less each byte where they differ
+(`Checkpoint.common`), so that the layout the round trip states of those formats is the one their
+writers wrote, and every checkpoint this version saves names this version's format; every format
+of an end record,
 from the first to the newest this version writes, has a frozen record (`Record.references`), each
 reads as its reference answers and publishes what its reference says its daemon saw, every record
 this version writes names one of them, and each publishes what it says its daemon saw
@@ -3119,7 +3203,7 @@ each other's records while their daemons run. A format added later adds its refe
 its kind's `version`, and changes nothing here. -/
 @[expose, reducible]
 def FormatsFrozen {V : Type} (codec : Wire.Codec) (loaded : List UInt8 → Option Handoff.Loaded)
-    (store : Checkpoint.Store V) : Prop :=
+    (store : Checkpoint.Store V) (shaped : V → Fin 7 → V) (plain : V → Bool → V) : Prop :=
   (∀ (m : Wire.Msg) (bytes : List UInt8),
       m.Fits → Wire.frozen m = some bytes → codec.encode m = bytes) ∧
     (∀ v ∈ Handoff.formats,
@@ -3129,6 +3213,23 @@ def FormatsFrozen {V : Type} (codec : Wire.Codec) (loaded : List UInt8 → Optio
       ∃ r ∈ Checkpoint.references, r.format = v ∧ Checkpoint.headed v r.bytes = true) ∧
     (∀ r ∈ Checkpoint.references,
       (store.load ⟨r.bytes.toArray⟩).map (fun c => (store.save c).data.toList) = some r.saved) ∧
+    (∀ r ∈ Checkpoint.references,
+      r.format = 2 →
+        ∃ c : Checkpoint.Ckpt V,
+          store.load ⟨r.bytes.toArray⟩ = some { c with fields := Checkpoint.labelsOf 2 c.fields } ∧
+            r.bytes =
+              Checkpoint.header 2 ++
+                Checkpoint.common ((store.save { c with vt := shaped c.vt 0 }).data.toList.drop 5)
+                  ((store.save { c with vt := shaped c.vt 1 }).data.toList.drop 5)) ∧
+    (∀ r ∈ Checkpoint.references,
+      r.format = 1 →
+        ∃ c : Checkpoint.Ckpt V,
+          store.load ⟨r.bytes.toArray⟩ = some { c with fields := Checkpoint.labelsOf 1 c.fields } ∧
+            r.bytes =
+              Checkpoint.header 1 ++
+                Checkpoint.common
+                  ((store.save { c with vt := plain (shaped c.vt 0) false }).data.toList.drop 5)
+                  ((store.save { c with vt := plain (shaped c.vt 1) true }).data.toList.drop 5)) ∧
     (∀ (c : Checkpoint.Ckpt V),
       Checkpoint.headed Checkpoint.version (store.save c).data.toList = true) ∧
     (∀ v ∈ Record.formats, ∃ r ∈ Record.references, r.format = v ∧ Record.headed v r.bytes = true) ∧
@@ -3402,432 +3503,6 @@ def QueueExact (Q : Queue) (reads : Pty.Mode → ByteArray → ByteArray) : Prop
             ((Q.enqueue cap b frame).2 = true ↔ cap < Q.owed b + frame.size)
 
 end Linger.Session.Buf
-
-/-! ## Claiming a session's resources
-
-A resource identifies a stable lock inode, not a pathname string. The operating system decides which
-attempts to take a lock succeed (`grant`), and the world claim `Exclusive`
-(`Linger.Session.WorldSpec`) says that it grants only a free lock. A failed attempt leaves the state
-unchanged, so a starting daemon that retries a held lock for a short time takes only `unchanged`
-steps until it acquires. A daemon or offline reader enters when linger's decision `enters`, given
-which of the lease's two locks it holds, lets it, and releases a lock only after leaving and
-completing its cleanup.
-
-The model permits acquisition, release and later reuse by different processes. The runtime
-takes each lock with `flock` and asks the decision before it acts; that correspondence is tested
-and source-gated, not proved. -/
-
-namespace Linger.Session.Claim
-
-/-- The socket and checkpoint resources a daemon or offline reader claims together. -/
-structure Lease where
-  /-- The socket's lock inode. -/
-  socket : Nat
-  /-- The checkpoint's lock inode. -/
-  checkpoint : Nat
-  deriving DecidableEq
-
-/-- `resource` is the lease's socket or checkpoint resource. -/
-@[expose]
-def Lease.Uses (lease : Lease) (resource : Nat) : Prop :=
-  resource = lease.socket ∨ resource = lease.checkpoint
-
-/-- `locks` maps each resource to the actor holding its lock; `active` maps each actor to
-the lease it has entered. -/
-structure State where
-  /-- The actor holding each resource's lock. -/
-  locks : Nat → Option Nat
-  /-- The lease each actor has entered. -/
-  active : Nat → Option Lease
-
-/-- No lock is held and no actor has entered. -/
-@[expose]
-def initial : State := ⟨fun _ => none, fun _ => none⟩
-
-/-- `map` updated at `key` to `value`. -/
-@[expose]
-def put {α : Type} (map : Nat → α) (key : Nat) (value : α) : Nat → α := fun index =>
-  if index = key then value else map index
-
-/-- Whether a process that holds a session's socket lock (`socket`) and its checkpoint lock
-(`checkpoint`) acts as its owner: exactly when it holds both. -/
-@[expose]
-def entersOf (socket checkpoint : Bool) : Bool := socket && checkpoint
-
-/-- One step of any process, given which lock attempts the operating system grants (`grant`) and
-linger's decision to enter a lease from whether the process holds its socket and its checkpoint
-lock (`enters`). `enter` covers both daemon ownership and an offline reader's critical section.
-`leave` means all resource access and cleanup have finished. -/
-inductive Step (grant : State → Nat → Nat → Bool) (enters : Bool → Bool → Bool) :
-    State → State → Prop where
-  /-- The operating system grants an actor a resource's lock. -/
-  |
-  acquire (s : State) (actor resource : Nat) (granted : grant s actor resource = true) :
-    Step grant enters s { s with locks := put s.locks resource (some actor) }
-  /-- An idle actor enters a lease when linger decides it may. -/
-  |
-  enter (s : State) (actor : Nat) (lease : Lease) (idle : s.active actor = none)
-    (decided :
-      enters (s.locks lease.socket == some actor) (s.locks lease.checkpoint == some actor) = true) :
-    Step grant enters s { s with active := put s.active actor (some lease) }
-  /-- An actor leaves its lease after finishing all access and cleanup. -/
-  |
-  leave (s : State) (actor : Nat) : Step grant enters s { s with active := put s.active actor none }
-  /-- An idle actor releases a lock it holds. -/
-  |
-  release (s : State) (actor resource : Nat) (owned : s.locks resource = some actor)
-    (idle : s.active actor = none) :
-    Step grant enters s { s with locks := put s.locks resource none }
-  /-- A failed acquisition, or any step that changes nothing. -/
-  | unchanged (s : State) : Step grant enters s s
-
-/-- The states reached from `initial` by finitely many `Step`s. -/
-inductive Reachable (grant : State → Nat → Nat → Bool) (enters : Bool → Bool → Bool) :
-    State → Prop where
-  /-- The start: nothing held, nobody active. -/
-  | initial : Reachable grant enters initial
-  /-- One more step from a reachable state. -/
-  |
-  next {before after} (reached : Reachable grant enters before)
-    (step : Step grant enters before after) : Reachable grant enters after
-
-/-- Who holds a session's lock that an attempt found held: a daemon that answers for the name, on
-its socket in its runtime directory and to every runtime directory that shares its state
-directory, which holds the name's locks for its life; or any other process, which holds them only
-for a while: an offline reader while it reads, or a daemon before it answers and once it has
-stopped answering. -/
-inductive Holder where
-  /-- A daemon that answers for the name. -/
-  | daemon
-  /-- A process that holds the lock only for a while. -/
-  | transient
-  deriving DecidableEq, Repr
-
-/-- What a process does about a session's lock it tried to take. -/
-inductive Move where
-  /-- It took the lock: act on the name. -/
-  | proceed
-  /-- Try the lock again. -/
-  | wait
-  /-- Give the lock up and answer as for a name a live session holds: a listing lists it live,
-  with its status unknown, and a command says that another process owns it. -/
-  | live
-  deriving DecidableEq, Repr
-
-/-- What a process does about a session's lock, from who holds it, `none` when its attempt took
-it, and whether the deadline of the read that waits for it has passed: it acts on a lock it took;
-it gives a lock a daemon holds up at once, since the daemon holds it for its life and no wait
-would end; and it tries a lock another process holds again until the deadline, since that holder
-lets it go once it has read, and gives it up then. -/
-@[expose]
-def moveOf : Option Holder → Bool → Move
-  | none, _ => .proceed
-  | some .daemon, _ => .live
-  | some .transient, false => .wait
-  | some .transient, true => .live
-
-end Linger.Session.Claim
-
-namespace Linger.Session.Names
-
-/-! ## Names and IDs
-
-A session's ID is fixed when the session is created: it keys the session's socket, checkpoint,
-end record and locks, and it is the `LINGER_SESSION` its program sees. Its name is a handle that
-leads to its ID, which `rename` changes. A session created under a name that is no session's ID
-takes that name for its ID, as every session did before names could change, so the files an
-older linger keyed by name keep the meaning they had; a name whose ID a renamed session holds
-gets a fresh ID, a dot and hexadecimal digits, which no name can be. The names table holds an
-entry for each session whose name is not its ID: the name, and the ID it leads to. Any other
-valid name leads to the ID that is that name, unless an entry leads to that ID, which a rename
-then gave another name. -/
-
-/-- The names table: each entry a name and the ID it leads to. -/
-abbrev Table : Type := List (String × String)
-
-/-- A lowercase hexadecimal digit. -/
-@[expose]
-def hexDigit (c : Char) : Bool := ('0' ≤ c && c ≤ '9') || ('a' ≤ c && c ≤ 'f')
-
-/-- A fresh ID: a dot, then one or more lowercase hexadecimal digits. No name begins with a dot
-(`Target.Name.Valid`), so no fresh ID is a name. -/
-@[expose]
-def Fresh (id : String) : Prop :=
-  ∃ digits : List Char, id.toList = '.' :: digits ∧ digits ≠ [] ∧ ∀ c ∈ digits, hexDigit c = true
-
-/-- Whether `id` is a fresh ID (`Fresh`): a dot, then one or more lowercase hexadecimal digits. -/
-@[expose]
-def isFresh (id : String) : Bool :=
-  match id.toList with
-  | '.' :: digits => !digits.isEmpty && digits.all hexDigit
-  | _ => false
-
-/-- Whether `key` may key a session's files: a valid name (`Target.Name.Valid`), or a fresh ID
-(`isFresh`). -/
-@[expose]
-def validKey (key : String) : Bool := decide (Target.Name.Valid key) || isFresh key
-
-/-- The characters of `cs` without the spaces, tabs, carriage returns and line feeds at either end
-(`Char.isWhitespace`), as `String.trimAscii` leaves a text. -/
-@[expose]
-def trimmed (cs : List Char) : List Char :=
-  ((cs.dropWhile Char.isWhitespace).reverse.dropWhile Char.isWhitespace).reverse
-
-/-- **The ID an entry's bytes hold**: their text when it is UTF-8 and a valid key (`validKey`),
-else that text without the spaces, tabs, carriage returns and line feeds at its ends (`trimmed`)
-when that is one, so that an entry a person wrote with a newline after its ID reads too, and
-`none` for any other bytes. -/
-@[expose]
-def idOf (bytes : List UInt8) : Option String :=
-  (String.fromUTF8? (ByteArray.mk bytes.toArray)).bind fun text =>
-    if validKey text then some text
-    else
-      let bare := String.ofList (trimmed text.toList)
-      if validKey bare then some bare else none
-
-/-- A table the names directory can hold, and linger keeps: each name at most once, as a
-directory holds it, and each ID at most once. -/
-@[expose]
-def Wf (t : Table) : Prop := (t.map (·.1)).Nodup ∧ (t.map (·.2)).Nodup
-
-/-- What places a name in the names directory: a start that must give a session a fresh ID
-creates its entry, as a rename of a session whose name is its ID does (`create`), and a rename of
-a session with an entry moves that entry (`move`). -/
-inductive Op where
-  /-- Create an entry, from a temporary file that holds the ID. -/
-  | create
-  /-- Move an entry to the new name. -/
-  | move
-  deriving DecidableEq, Repr
-
-/-- How a name is placed on disk: a link (`Os.Shell.linkNew`), a rename that may not replace
-(`Os.Shell.renameNew`), or a rename that replaces, as rename(2) does. -/
-inductive Call where
-  /-- link(2), which never replaces a name. -/
-  | link
-  /-- A rename that may not replace a name. -/
-  | renameNew
-  /-- rename(2), which replaces whatever the new name named. -/
-  | replace
-  deriving DecidableEq, Repr
-
-/-- What a call leaves of the names of a directory, which named `names`, when the operating
-system places names as `placed` says (`Os.Place.NoReplace`); `none` when it fails. A rename that
-replaces makes `dst` name `src`'s file whatever `dst` named. -/
-@[expose]
-def Call.run
-    (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)) :
-    Call → (String → Option Nat) → String → String → Option (String → Option Nat)
-  | .link, names, src, dst => placed false names src dst
-  | .renameNew, names, src, dst => placed true names src dst
-  | .replace, names, src, dst =>
-    some fun p => if p = dst then names src else if p = src then none else names p
-
-end Linger.Session.Names
-
-namespace Linger.Session.Names.Rename
-
-/-- Why `rename` refuses. -/
-inductive Refusal where
-  /-- The new name is not a valid name. -/
-  | invalid
-  /-- No live or saved session has the old name. -/
-  | missing
-  /-- A live or saved session has the new name, an ended one still listed included. -/
-  | taken
-  /-- The session's daemon was started by a linger whose wire this one does not speak, which
-  keeps no name but its ID. -/
-  | older
-  deriving DecidableEq, Repr
-
-/-- What `rename` does with a name. -/
-inductive Plan where
-  /-- Refuse, saying why, and change nothing. -/
-  | refuse (why : Refusal)
-  /-- Give the session the new name. -/
-  | move
-  deriving DecidableEq, Repr
-
-/-- What `rename` does, from whether the new name is valid, whether a live or saved session has
-the old name, whether its daemon was started by a linger whose wire this one does not speak, and
-whether a live or saved session has the new name: it refuses an invalid new name, a missing old
-one, a new one taken and a daemon that keeps no name but its ID, in that order, and otherwise
-moves the name. -/
-@[expose]
-def planOf (valid oldHeld older newHeld : Bool) : Plan :=
-  if !valid then .refuse .invalid
-  else
-    if !oldHeld then .refuse .missing
-    else if newHeld then .refuse .taken else if older then .refuse .older else .move
-
-end Linger.Session.Names.Rename
-
-namespace Linger.Session.Names
-
-/-! ## Names that hold a bidirectional control
-
-No new name holds a bidirectional control (`Target.Name.bidiControl`), and every session an older
-linger named with one is renamed as a command loads the names table, each such character replaced
-with `_`. Keys have always been made of `okChar`s, and since linger build 198 every other name has
-led to a fresh ID through an entry, so a session's name holds one only in its entry, which the load
-moves. -/
-
-/-- Whether a name holds a bidirectional control (`Target.Name.bidiControl`). -/
-@[expose]
-def holdsBidi (name : String) : Bool := name.toList.any Target.Name.bidiControl
-
-/-- The longest start of `cs` whose UTF-8 takes at most `room` bytes. -/
-@[expose]
-def fitBytes : Nat → List Char → List Char
-  | _, [] => []
-  | room, c :: rest => if c.utf8Size ≤ room then c :: fitBytes (room - c.utf8Size) rest else []
-
-/-- **The `k`th name a migrated session may take**, of the name it had: for `k` below 2, the name
-as a title shows it (`Target.Name.shown`), each bidirectional control as `_`, which a person can
-type; else that name, cut at a character to leave room within `Target.Name.maxBytes` for `-` and
-the decimal digits of `k`, then `-` and those digits: `"a_b"`, then `"a_b-2"`, `"a_b-3"` and so
-on. -/
-@[expose]
-def candidate (name : String) (k : Nat) : String :=
-  if k < 2 then Target.Name.shown name
-  else
-    String.ofList
-        (fitBytes (Target.Name.maxBytes - 1 - (toString k).length)
-          (Target.Name.shown name).toList) ++
-      "-" ++
-      toString k
-
-/-- **Whether a name is in use** in a table, of the IDs some session's files have (`ids`): an entry
-has it, or it is a key no entry leads to, which leads to the ID it is (`Names.resolve`), and some
-session's files have that ID. -/
-@[expose]
-def inUse (ids : List String) (t : Table) (name : String) : Bool :=
-  (t.lookup name).isSome ||
-    (decide (Target.Name.Valid name) && !t.any (·.2 == name) && ids.contains name)
-
-/-- The migration's walk through the entries `rest`, of the IDs some session's files have and the
-entries it has walked, `done`, as they now are: an entry whose name holds a bidirectional control
-(`holdsBidi`) keeps its place and its ID and takes the first of its candidates (`candidate`) not in
-use in the table as the entries before it left it, itself still under its old name (`inUse`), of as
-many candidates as the table has entries and the files have IDs, and one more; every other entry
-stays as it is. -/
-@[expose]
-def migrateFrom (ids : List String) (done : Table) : Table → Table
-  | [] => done
-  | e :: rest =>
-    if holdsBidi e.1 then
-      migrateFrom ids
-        (done ++
-          [((((List.range ((done ++ e :: rest).length + ids.length + 1)).map fun i =>
-                        candidate e.1 (i + 1)).find?
-                    fun c => !inUse ids (done ++ e :: rest) c).getD
-                (Target.Name.shown e.1),
-              e.2)])
-        rest
-    else migrateFrom ids (done ++ [e]) rest
-
-/-- **The names table a command's load leaves**, of the IDs some session's files have (`ids`) and
-the table the names directory holds (`t`): each entry whose name holds a bidirectional control
-moves to the first of its candidates no entry and no session's files hold, in the table's order,
-keeping its place and its ID, so that the session it leads to keeps everything but its name, and
-every other entry stays as it is (`migrateFrom`). -/
-@[expose]
-def migrate (ids : List String) (t : Table) : Table := migrateFrom ids [] t
-
-/-- How long a rename waits for the names lock another rename holds before it refuses: the hang
-bound, past which it takes the holder as hung. `patient` holds a names directory's `lockWaitMs`
-to it. -/
-@[expose]
-def lockWaitMs : Nat := Os.hangMs
-
-/-- **What a names directory is made of**: which ID a name leads to and which name an ID shows as,
-what a start's claim of a name and a rename leave of the table, what a rename does, how each
-operation places a name on disk, the file a name's entry is in and the name a file holds, whether a
-process that holds a session's locks may act as its owner, what a process leaves of the lock
-files as it lets a name's locks go, what a process does about a session's lock it tried, from
-who holds it, how long a rename waits for the names lock, what a command's load leaves of the
-table, each name that holds a bidirectional control moved, and what a migration moves of an older
-linger's state and removes of it. -/
-structure Directory where
-  /-- The ID a name leads to in a table, if any. -/
-  resolve : Table → String → Option String
-  /-- The name the session with an ID shows in a table, if any. -/
-  nameOf : Table → String → Option String
-  /-- The table once a start gave a name, which leads nowhere, a fresh ID. -/
-  claim : Table → String → String → Table
-  /-- The table once the session with an ID, which the old name leads to, is renamed the new one. -/
-  rename : Table → String → String → String → Table
-  /-- What a rename does, from whether the new name is valid, whether a live or saved session has
-  the old name, whether its daemon was started by a linger whose wire this one does not speak, and
-  whether a live or saved session has the new name. -/
-  renamePlan : Bool → Bool → Bool → Bool → Rename.Plan
-  /-- How each operation places a name on disk. -/
-  call : Op → Call
-  /-- The file a name's entry is in. -/
-  entryFile : String → String
-  /-- The name an entry's file holds, if any. -/
-  entryName : String → Option String
-  /-- The bytes an entry's file holds of the ID it leads to. -/
-  entryBytes : String → List UInt8
-  /-- The ID an entry's bytes hold, if any. -/
-  idOf : List UInt8 → Option String
-  /-- Whether a process that holds a session's socket lock and its checkpoint lock may act as its
-  owner. -/
-  enters : Bool → Bool → Bool
-  /-- What a process that held a name's locks leaves of the lock files as it lets them go. -/
-  release : Records → String → Records
-  /-- What a process does about a session's lock it tried, from who holds it, `none` when its
-  attempt took it, and whether the deadline of the read that waits for it has passed. -/
-  onLock : Option Claim.Holder → Bool → Claim.Move
-  /-- How long, in milliseconds, a rename waits for the names lock another rename holds before
-  it refuses. -/
-  lockWaitMs : Nat
-  /-- The names table a command's load leaves of the one the directory holds, of the IDs some
-  session's files have: each name that holds a bidirectional control moved to one a person can
-  type. -/
-  migrate : List String → Table → Table
-  /-- What a migration does with an older linger's state, of the old place's groups, one for each
-  session ID, and of what the state directory they move to holds: the files that move, each to the
-  same name there, and the files that go, and the names entries that move, each under the name it
-  takes there, and those that go. -/
-  relocate : List Migrate.Group → Migrate.Target → Migrate.Plan
-
-/-- **The names table a names directory reads as**, of a names directory `N`, from each file in
-it, its name and then its bytes, in the directory's order: each file whose name holds a name
-(`entryName`) and whose bytes an ID (`idOf`) leads that name to that ID, and every other file,
-such as the names lock or a temporary file, leads nowhere. -/
-@[expose]
-def readOf (N : Directory) (files : List (String × List UInt8)) : Table :=
-  files.filterMap fun file => (N.entryName file.1).bind fun name => (N.idOf file.2).map (name, ·)
-
-/-- **A names directory an older linger left**, frozen: each file in it, its name and then its
-bytes, as that linger's daemons wrote them, and the names table its sessions had. -/
-structure Reference where
-  /-- Each file in the directory, its name and then its bytes. -/
-  files : List (String × List UInt8)
-  /-- Each name the directory's sessions had and the ID it led to, in the order of their files. -/
-  table : Table
-
-/-- **The names directories older lingers left**, as the daemons of linger builds 189, the first
-that kept one, 198, the first that spelled a name that is no key in hexadecimal, 243 and 439 left
-them (`Frozen.names189` to `Frozen.names439Dash`), each with the table its sessions had: the name
-each session had and its ID, as its program was told it (`LINGER_SESSION`). -/
-@[expose]
-def references : List Reference :=
-  [{ files := Frozen.names189, table := [("p189", ".af4edbb00493577f"), ("q189", "p189")] },
-    { files := Frozen.names198,
-      table :=
-        [("p198", ".27953e0bf13d84cd"), ("q198", "p198"), ("r 198 ✓", ".b57c447749c3c76d")] },
-    { files := Frozen.names243,
-      table :=
-        [("p243", ".50baad41a794e823"), ("q243", "p243"), ("r 243 ✓", ".e77d04b6c97f9f42")] },
-    { files := Frozen.names243Dash, table := [("-s243", ".3ca06a45ec2e10f7"), ("t243", "-s243")] },
-    { files := Frozen.names439,
-      table :=
-        [("p439", ".b6e7f287e8cb47b0"), ("q439", "p439"), ("r 439 ✓", ".1ad258f6a13c0176")] },
-    { files := Frozen.names439Dash, table := [("-s439", ".6e4b85ddb17dbf0c"), ("t439", "-s439")] }]
-
-end Linger.Session.Names
 
 namespace Linger.Session.Takeover
 
@@ -4654,15 +4329,16 @@ def ClientsSeeScreen.of {V Plan : Type} (M : Machine V Plan) (cols rows : V → 
 /-- **Every format linger writes reads back to what it wrote, and names its version, and every
 format an older linger wrote reads as it meant then** (`FormatsRoundTrip`, `FormatsFrozen`), of a
 session machine `M`: its record, which its `info` answer lists, how it saves a state's handoff,
-and what it shows of the state a handoff loads (`Machine.loaded`). -/
+its screen, and what it shows of the state a handoff loads (`Machine.loaded`). -/
 @[expose, reducible]
 def FormatsRoundTrip.of {V Plan : Type} (codec : Wire.Codec) (M : Machine V Plan)
     (store : Checkpoint.Store V) (init : Nat → Nat → V) (vtFeed : V → List UInt8 → V)
     (resize : V → Nat → Nat → V) (quiesce fit : V → V) (decodable : V → Prop)
+    (shaped : V → Fin 7 → V) (plain : V → Bool → V) (stashed : V → Option Terminal.Vt.Ref.Saved)
     (afterSave : List UInt8 → Option (List UInt8)) : Prop :=
-  FormatsRoundTrip codec M.boot M.load M.step M.record M.save store init vtFeed resize quiesce fit
-      decodable afterSave ∧
-    FormatsFrozen codec (M.loaded store) store
+  FormatsRoundTrip codec M.boot M.load M.step M.record M.save M.screen store init vtFeed resize
+      quiesce fit decodable shaped plain stashed afterSave ∧
+    FormatsFrozen codec (M.loaded store) store shaped plain
 
 /-- **What a connection may do** (`WritersOnly`), of a session machine `M` whose terminal has `cols`
 columns and `rows` rows: the record an identifier finds among its connections, its connections, its

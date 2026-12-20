@@ -1,6 +1,5 @@
 module
 
-public import Linger.Session.CoreSpec
 public import Linger.Session.CoreCode.Claim
 public import Linger.Session.CoreCode.Migrate
 import Linger.Target.CoreCode.Remote

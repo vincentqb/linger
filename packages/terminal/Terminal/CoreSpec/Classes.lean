@@ -39,8 +39,8 @@ inductive Departure where
   /-- A scroll, a tab stop or the soft reset: SU, SD, CBT, TBC and HTS, which the model does not
   state, and DECSTR, which also resets in a client what the terminal does not keep. -/
   | unmodelled
-  /-- A character of no column but a format character, one of two columns, or insert mode, whose
-  drawing the model does not state. -/
+  /-- A character of no column but a format character and VS16, one of two columns, or insert
+  mode. -/
   | text
   /-- Left and right margins, DECLRMM (`?69`) and DECSLRM, which the terminal does not keep:
   clients confine their writing to them. Without `?69h` the bytes of DECSLRM, `CSI Pl ; Pr s`, are
@@ -135,6 +135,9 @@ inductive Verdict where
   /-- Clients are shown what the terminal reads it as from what it holds as the token comes
   (`Restate.bytes`, `visible`). -/
   | restates (r : Restate)
+  /-- VS16 (U+FE0F), which widens the glyph before the cursor: clients are shown it as written
+  unless the terminal drops it (`dropsVs16`, `visible`). -/
+  | widens
   /-- XTSAVE (`CSI ? Pm s`), which the terminal reads as it reads the model's sequences `ss`, and
   of which clients are shown nothing: each keeps what it saved itself. -/
   | saves (ss : List Vt.Ref.Seq)
@@ -218,13 +221,16 @@ def escSeqVerdict : List UInt8 → UInt8 → Verdict
 
 /-- A character's verdict, from U+0080: a C1 control, which the terminal ignores and a client may
 execute, is withheld; a format character and a printable character of one column are read as the
-model reads them; and any other, of no column or of two, departs from it. -/
+model reads them; VS16 widens (`Verdict.widens`); and any other, of no column or of two, departs
+from it. -/
 @[expose]
 def charVerdict (c : Char) : Verdict :=
   if c.toNat < 0xA0 then .withheld
   else
     if Vt.Ref.inRanges Vt.Ref.formatting c.toNat then .reads [.format c]
-    else if Vt.Ref.width c = 1 then .reads [.print c] else .departs .text
+    else
+      if c = '\uFE0F' then .widens
+      else if Vt.Ref.width c = 1 then .reads [.print c] else .departs .text
 
 /-! ## Control sequences -/
 
@@ -805,13 +811,13 @@ def Token.reads (t : Token) : Option (List Vt.Ref.Seq) :=
   | .reads ss | .saves ss => some ss
   | _ => none
 
-/-- Whether clients are shown a token as written: the terminal reads it as the model does, it is
-ED 3, no terminal draws anything for it, or it departs from the model for a reason `Departure`
-names. -/
+/-- Whether clients are shown a token as written in every state: the terminal reads it as the model
+does, it is ED 3, no terminal draws anything for it, or it departs from the model for a reason
+`Departure` names. -/
 @[expose]
 def Token.passes (t : Token) : Bool := t.verdict.written
 
-/-- What clients are shown of a token but REP and a token restated (`visible`): the token as
+/-- What clients are shown of a token but REP, VS16 and a token restated (`visible`): the token as
 written when it passes, what the terminal reads it as when it is rewritten, and nothing when it is
 withheld, owned or XTSAVE. -/
 @[expose]
@@ -819,21 +825,6 @@ def Token.shown (t : Token) : List UInt8 :=
   match t.verdict with
   | .rewrites b => b
   | v => if v.written then t.bytes else []
-
-/-- The character REP repeats after a token, from `last`, the one before it: a printable ASCII
-character, and a character from U+0080 that takes a column or two; a character of no column but a
-format character leaves `last`; a byte that begins no character leaves U+FFFD, which the terminal
-draws for it; and any other token, a C1 control and a format character among them, leaves none. -/
-@[expose]
-def Token.leaves (last : Option Char) : Token → Option Char
-  | .text c => some c
-  | .char c =>
-    if c.toNat < 0xA0 then none
-    else
-      if Vt.Ref.width c = 0 then if Vt.Ref.inRanges Vt.Ref.formatting c.toNat then none else last
-      else some c
-  | .stray _ => some '�'
-  | _ => none
 
 /-- A token clients are shown the same of whatever state the terminal is in before it: any but
 REP (`Verdict.repeated`), however it is written, which repeats the terminal's character, a token
@@ -883,37 +874,90 @@ def repRuns {V : Type} (feed : V → List UInt8 → V) (colCount : V → Nat) (c
     repRunsFrom feed colCount cursorPos getModes (String.utf8EncodeChar (Render.scrub c))
       (feed v (String.utf8EncodeChar (Render.scrub c))) 1 [] n
 
-/-- What the clients see of a stream fed from `v`, a terminal that holds `last` for REP: each
-token as `Token.shown` gives it, but REP (`Verdict.repeated`), however it is written, and a token
-restated (`Verdict.restates`). REP they see, for each row the terminal's REP takes (`repRuns`), as
-the character the terminal repeats, then a REP of one fewer than the row's prints, or the
-character alone for one print, at most as many prints as the terminal has cells as the REP comes
-(`Token.repCount`), and as nothing when the terminal holds no character: each client then draws
-what the terminal draws whatever character it holds itself, and no REP it is shown wraps, so that
-it draws the same whether its own REP wraps, as Ghostty 1.4.0's and kitty 0.51.1's do, or stops
-at the line's end, as VTE 0.84.3's and tmux 3.8a's do. A token restated they see as what the
-terminal reads it as from the modes it holds and what XTSAVE saved in it as the token comes
-(`Restate.bytes`). A token leaves the character the next REP repeats as `Token.leaves` says. -/
+/-- Whether `v` drops a VS16 (U+FE0F), through its accessors: a mark, U+0300, leaves the cursor's
+row as it was, or joins its last cell, one column wide, which VS16 would make two, with autowrap
+off or on a screen of one column. -/
+@[expose]
+def dropsVs16 {V : Type} (feed : V → List UInt8 → V) (colCount : V → Nat)
+    (getRow : V → Nat → Vt.Row) (cursorPos : V → Nat × Nat) (getModes : V → Vt.Modes) (v : V) :
+    Bool :=
+  let row := getRow v (cursorPos v).2
+  let probed := getRow (feed v (Vt.Ref.utf8 [0x300])) (cursorPos v).2
+  let last := row.getD (colCount v - 1) default
+  decide (probed = row) ||
+    decide (probed.getD (colCount v - 1) default ≠ last) && last.width == 1 &&
+      Vt.Ref.glyphWidth last.base (last.marks ++ ['\uFE0F']) == 2 &&
+      (!(getModes v).wrap || colCount v == 1)
+
+/-- What the clients see of a row that a REP of `c` takes `m` prints of: `c`, then a REP of one
+fewer, or `c` alone for one print, and for a regional indicator (`Vt.Ref.regional`) `c` twice, then
+a REP of two fewer, or the prints alone for two. A regional indicator's first print may join one
+before it as a flag, which leaves a client's REP its own character, and one of two prints takes a
+cell, which leaves it `c`. -/
+@[expose]
+def repShown (c : Char) (m : Nat) : List UInt8 :=
+  String.utf8EncodeChar (Render.scrub c) ++
+    if Vt.Ref.regional c = true then
+      (if 2 ≤ m then String.utf8EncodeChar (Render.scrub c) else []) ++
+        if 3 ≤ m then Vt.Ref.csi [m - 2] 0x62 else []
+    else if 2 ≤ m then Vt.Ref.csi [m - 1] 0x62 else []
+
+/-- What the clients see of a stream fed from `v`: each token as `Token.shown` gives it, but REP
+(`Verdict.repeated`), however it is written, VS16 (`Verdict.widens`) and a token restated
+(`Verdict.restates`). REP they see, for each row the terminal's REP takes (`repRuns`), as
+`repShown` writes its prints of the character the terminal holds for REP as the REP comes
+(`repeats`), at most as many prints as the terminal has cells as the REP comes (`Token.repCount`),
+and as nothing when the terminal holds no character: each client then draws what the terminal
+draws whatever character it holds itself, and no REP it is shown wraps, so that it draws the same
+whether its own REP wraps, as Ghostty 1.4.0's and kitty 0.51.1's do, or stops at the line's end, as
+VTE 0.84.3's and tmux 3.8a's do. VS16 they see as written unless the terminal drops it
+(`dropsVs16`). A token restated they see as what the terminal reads it as from the modes it holds
+and what XTSAVE saved in it as the token comes (`Restate.bytes`). -/
 @[expose]
 def visible {V : Type} (feed : V → List UInt8 → V) (colCount rowCount : V → Nat)
-    (cursorPos : V → Nat × Nat) (getModes : V → Vt.Modes) (getSlots : V → Vt.Slots) :
-    V → Option Char → List Token → List UInt8
-  | _, _, [] => []
-  | v, last, t :: ts =>
-    (match t.verdict, last with
+    (getRow : V → Nat → Vt.Row) (cursorPos : V → Nat × Nat) (getModes : V → Vt.Modes)
+    (getSlots : V → Vt.Slots) (repeats : V → Option Char) : V → List Token → List UInt8
+  | _, [] => []
+  | v, t :: ts =>
+    (match t.verdict, repeats v with
       | .repeated, some c =>
         (repRuns feed colCount cursorPos getModes v (some c)
               (min t.repCount (colCount v * rowCount v))).flatMap
-          fun m =>
-          String.utf8EncodeChar (Render.scrub c) ++ if 2 ≤ m then Vt.Ref.csi [m - 1] 0x62 else []
+          (repShown c)
       | .repeated, none => []
       | .restates r, _ => r.bytes (getModes v) (getSlots v)
+      | .widens, _ => if dropsVs16 feed colCount getRow cursorPos getModes v then [] else t.bytes
       | _, _ => t.shown) ++
-      visible feed colCount rowCount cursorPos getModes getSlots (feed v t.bytes) (t.leaves last) ts
+      visible feed colCount rowCount getRow cursorPos getModes getSlots repeats (feed v t.bytes) ts
 
 end Terminal.Stream
 
 namespace Terminal.Vt
+
+/-- A row `cols` columns wide that ends in a glyph whose base is a regional indicator, after a
+regional indicator of two columns with no marks, which that base joins as a flag when the two are
+written in turn (`Ref.Screen.type`). -/
+@[expose]
+def EndsJoining (row : Row) (cols : Nat) : Prop :=
+  4 ≤ cols ∧
+    Ref.regional (row.getD (cols - 2) default).base = true ∧
+    (row.getD (cols - 3) default).width = 0 ∧
+    Ref.regional (row.getD (cols - 4) default).base = true ∧
+    (row.getD (cols - 4) default).marks = []
+
+/-- `v`, between sequences and characters, neither waits to wrap after a row that ends joining
+(`EndsJoining`) nor, while the alternate screen is shown, keeps for the main screen a saved cursor
+that waits after one. -/
+@[expose]
+def Rearms {S : Type} (feed : S → List UInt8 → S) (colCount : S → Nat) (getRow : S → Nat → Row)
+    (cursorPos : S → Nat × Nat) (cursorWaits atBoundary : S → Bool)
+    (stashedCursor : S → Option Ref.Saved) (v : S) : Prop :=
+  atBoundary v = true →
+    (cursorWaits v = true → ¬EndsJoining (getRow v (cursorPos v).2) (colCount v)) ∧
+      ∀ ms,
+        stashedCursor v = some ms →
+          ms.pending = true →
+          ¬EndsJoining (getRow (feed v (Ref.Seq.bytes (.set .alt false))) ms.y) (colCount v)
 
 /-- `u`, what a receiver `w` holds once it has parsed a repaint of the terminal `v`, restores `v`
 as far as `w` can show it, and leaves what XTSAVE saved in `w` as it was. Whatever `w` is, `u` has
@@ -921,8 +965,8 @@ as far as `w` can show it, and leaves what XTSAVE saved in `w` as it was. Whatev
 shape among them, has the mouse protocol too when that is off or one a program sets (9, 1000, 1002
 or 1003), sits between control sequences and characters and holds what XTSAVE saved in `w`
 (`Slots`), as it does once it has parsed what clients are shown of any output fed to `v`
-(`Stream.visible`), from the character `v` holds for REP: neither a repaint nor what clients are
-shown saves or restores a client's modes. When `w` is as tall as `v`
+(`Stream.visible`), which reads the character the terminal holds for REP (`repeats`): neither a
+repaint nor what clients are shown saves or restores a client's modes. When `w` is as tall as `v`
 and `v`'s scroll region is one DECSTBM sets, two rows or more on a screen under 65535 rows, `u` has
 `v`'s `Sticky` fields. When `v` and `w` are `live` and of one size, `u` shows the screen `v` shows
 (`Shows`), and, when `v` sits between control sequences and characters, any output fed to `v`, and
@@ -951,7 +995,7 @@ def Restores {S : Type} (live : S → Prop) (feed : S → List UInt8 → S) (col
       (∀ t ∈ ts, t.Ok) →
         getSlots
             (feed u
-              (Stream.visible feed colCount rowCount cursorPos getModes getSlots v (repeats v)
+              (Stream.visible feed colCount rowCount getRow cursorPos getModes getSlots repeats v
                 ts)) =
           getSlots w) ∧
     ((stick w).rows = (stick v).rows →
@@ -968,26 +1012,26 @@ def Restores {S : Type} (live : S → Prop) (feed : S → List UInt8 → S) (col
               Shows colCount rowCount getRow cursorPos stick
                   (feed v (ts.flatMap Stream.Token.bytes))
                   (feed u
-                    (Stream.visible feed colCount rowCount cursorPos getModes getSlots v (repeats v)
-                      ts)) ∧
+                    (Stream.visible feed colCount rowCount getRow cursorPos getModes getSlots
+                      repeats v ts)) ∧
                 getPen
                     (feed u
-                      (Stream.visible feed colCount rowCount cursorPos getModes getSlots v
-                        (repeats v) ts)) =
+                      (Stream.visible feed colCount rowCount getRow cursorPos getModes getSlots
+                        repeats v ts)) =
                   getPen (feed v (ts.flatMap Stream.Token.bytes)) ∧
                 ({
                       getModes
                         (feed u
-                          (Stream.visible feed colCount rowCount cursorPos getModes getSlots v
-                            (repeats v) ts)) with
+                          (Stream.visible feed colCount rowCount getRow cursorPos getModes getSlots
+                            repeats v ts)) with
                       mouse := 0, synchronized := false } :
                     Modes) =
                   { getModes (feed v (ts.flatMap Stream.Token.bytes)) with
                     mouse := 0, synchronized := false } ∧
                 atBoundary
                     (feed u
-                      (Stream.visible feed colCount rowCount cursorPos getModes getSlots v
-                        (repeats v) ts)) =
+                      (Stream.visible feed colCount rowCount getRow cursorPos getModes getSlots
+                        repeats v ts)) =
                   atBoundary (feed v (ts.flatMap Stream.Token.bytes))))
 
 end Terminal.Vt

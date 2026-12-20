@@ -183,14 +183,38 @@ theorem respects_printAdvance (w : Nat) : Respects (·.printAdvance w) := by
 unfolded so the two sides' tests match. -/
 theorem respects_printMark (ch : Char) : Respects (·.printMark ch) := by
   intro v
-  unfold Vt.printMark Vt.getCell Vt.getRow Vt.rowEnd
+  unfold Vt.printMark Vt.markCol Vt.getCell Vt.getRow Vt.rowEnd
   dsimp only
   repeat' split
   all_goals rfl
 
+theorem respects_wrapEarly (p : Pen) : Respects (·.wrapEarly p) := fun v =>
+  ((((respects_putCell v.cursor.x v.cursor.y (Cell.erased p)).comp
+              (respects_mendRow v.cursor.x v.cursor.y)).comp
+          (show Respects (·.unpadAbove v.cursor.y true) from fun _ => rfl)).comp
+      (respects_wrapEnding _))
+    v
+
+theorem respects_layWide (g : Cell) : Respects (·.layWide g) := by
+  intro v
+  unfold Vt.layWide
+  dsimp only
+  split <;> rfl
+
+theorem respects_printWiden (ch : Char) : Respects (·.printWiden ch) := by
+  intro v
+  unfold Vt.printWiden Vt.markCol Vt.getCell Vt.getRow
+  dsimp only
+  repeat' split
+  all_goals
+    first
+    | exact respects_layWide _ _
+    | exact ((respects_wrapEarly _).comp (respects_layWide _)) _
+    | rfl
+
 theorem respects_print (ch : Char) : Respects (·.print ch) := by
   intro v
-  unfold Vt.print Vt.printChar
+  unfold Vt.print Vt.printChar Vt.joinsFlag Vt.widens Vt.markCol Vt.getCell Vt.getRow
   dsimp only
   repeat' split
   all_goals
@@ -198,6 +222,8 @@ theorem respects_print (ch : Char) : Respects (·.print ch) := by
       first
       | exact respects_printMark _ v
       | exact (respects_printMark _).set_last _ v
+      | exact respects_printWiden _ v
+      | exact (respects_printWiden _).set_last _ v
       |
         exact
           ((((((respects_printWrap.comp (respects_printWideWrap _)).comp

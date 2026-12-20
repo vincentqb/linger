@@ -206,25 +206,64 @@ theorem parsed_printAdvance (w : Nat) : Parsed (·.printAdvance w) := by
 
 theorem parsed_unpadAboveCursor : Parsed (fun v => v.unpadAbove v.cursor.y) := fun _ => rfl
 
-/-- The cells a mark reads, and how their row ends, are read through `getCell` and `rowEnd`,
-unfolded so the two sides' tests match. -/
+/-- The cells a mark reads, its column and how their row ends, are read through `markCol`,
+`getCell` and `rowEnd`, unfolded so the two sides' tests match. -/
 theorem parsed_printMark (ch : Char) : Parsed (·.printMark ch) := by
   intro v
-  unfold Vt.printMark Vt.getCell Vt.getRow Vt.rowEnd
+  unfold Vt.printMark Vt.markCol Vt.getCell Vt.getRow Vt.rowEnd
   dsimp only
   repeat' split
   all_goals rfl
+
+/-- The column a mark joins is blind to the parser state. -/
+theorem markCol_unparse (v : Vt) : (unparse v).markCol = v.markCol := rfl
+
+/-- A cell is blind to the parser state. -/
+theorem getCell_unparse (v : Vt) (x y : Nat) : (unparse v).getCell x y = v.getCell x y := rfl
+
+/-- Whether a regional indicator joins a flag is blind to the parser state. -/
+theorem joinsFlag_unparse (v : Vt) (c : Char) : (unparse v).joinsFlag c = v.joinsFlag c := rfl
+
+/-- Whether a mark widens its glyph is blind to the parser state. -/
+theorem widens_unparse (v : Vt) (c : Char) : (unparse v).widens c = v.widens c := rfl
+
+theorem parsed_wrapEarly (p : Pen) : Parsed (·.wrapEarly p) := fun v =>
+  ((((parsed_putCell v.cursor.x v.cursor.y (Cell.erased p)).comp
+              (parsed_mendRow v.cursor.x v.cursor.y)).comp
+          (show Parsed (·.unpadAbove v.cursor.y) from fun _ => rfl)).comp
+      (parsed_wrapEnding .padded))
+    v
+
+theorem parsed_layWide (g : Cell) : Parsed (·.layWide g) := by
+  intro v
+  unfold Vt.layWide Vt.rowEnd
+  dsimp only
+  repeat' split
+  all_goals rfl
+
+theorem parsed_printWiden (c : Char) : Parsed (·.printWiden c) := by
+  intro v
+  unfold Vt.printWiden
+  dsimp only
+  rw [markCol_unparse, getCell_unparse]
+  repeat' split
+  · exact parsed_layWide _ _
+  · exact ((parsed_wrapEarly _).comp (parsed_layWide _)) _
+  · rfl
 
 theorem parsed_print (ch : Char) : Parsed (·.print ch) := by
   intro v
   unfold Vt.print Vt.printChar
   dsimp only
+  rw [joinsFlag_unparse, widens_unparse]
   repeat' split
   all_goals
     with_reducible
       first
       | exact parsed_printMark _ v
       | exact (parsed_printMark _).set_last _ v
+      | exact parsed_printWiden _ v
+      | exact (parsed_printWiden _).set_last _ v
       |
         exact
           ((((((parsed_printWrap.comp (parsed_printWideWrap _)).comp (parsed_printShift _)).comp
@@ -1838,13 +1877,15 @@ theorem char_reads (v : Vt) {c : Char} {ss : List Ref.Seq}
       subst hs
       exact hf
     · split at hr'
-      · rename_i hw
-        cases hr'
-        refine ⟨fun s hs => ?_, by rw [List.flatMap_cons, List.flatMap_nil, List.append_nil]; rfl⟩
-        rw [List.mem_singleton] at hs
-        subst hs
-        exact ⟨⟨by omega, by omega, by omega⟩, hw⟩
       · cases hr'
+      · split at hr'
+        · rename_i hw
+          cases hr'
+          refine ⟨fun s hs => ?_, by rw [List.flatMap_cons, List.flatMap_nil, List.append_nil]; rfl⟩
+          rw [List.mem_singleton] at hs
+          subst hs
+          exact ⟨⟨by omega, by omega, by omega⟩, hw⟩
+        · cases hr'
 
 theorem str_never (i : UInt8) (d : List UInt8) {ss : List Ref.Seq} :
     Stream.strVerdict i d ≠ .reads ss := by

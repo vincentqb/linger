@@ -372,6 +372,24 @@ theorem rowAnsi_noBracket (row : Row) (pen : Pen) : NoBracket (rowAnsi row pen).
   unfold rowAnsi
   exact h
 
+/-- Holding no bracket is a property of byte strings closed under concatenation. -/
+theorem noBracket_streamPred : StreamPred NoBracket := ⟨NoBracket.nil, NoBracket.append⟩
+
+theorem heldAnsi_noBracket (row : Row) (pen : Pen) : NoBracket (heldAnsi row pen).1 :=
+  noBracket_streamPred.heldAnsi (fun n => csiNum_noBracket n 0x47 (by decide)) penSgr_noBracket
+    cellText_noBracket row pen
+
+theorem rowPaint_noBracket (row : Row) (pen : Pen) : NoBracket (rowPaint row pen).1 :=
+  noBracket_streamPred.rowPaint penSgr_noBracket (fun ch => NoBracket.of_noEsc (utf8_noEsc ch))
+    (fun cs => NoBracket.of_noEsc (utf8s_noEsc cs)) (fun n => csiNum_noBracket n 0x47 (by decide))
+    row pen
+
+theorem heldEraseAnsi_noBracket (row : Row) (y : Nat) : NoBracket (heldEraseAnsi row y) := by
+  unfold heldEraseAnsi
+  exact
+    NoBracket.flatMap fun _ _ =>
+      (csiNum2_noBracket _ _ 0x48 (by decide)).append (csiNum_noBracket 2 0x58 (by decide))
+
 theorem joinCRLF_noBracket : ∀ {ls : List Bytes}, (∀ l ∈ ls, NoBracket l) → NoBracket (joinCRLF ls)
   | [], _ => NoBracket.nil
   | [l], h => by simpa [joinCRLF] using h l (by simp)
@@ -387,7 +405,7 @@ theorem rowsAnsi_noBracket : ∀ (rows : List Row) (pen : Pen), ∀ l ∈ rowsAn
     intro l hl
     simp only [rowsAnsi, List.mem_cons] at hl
     rcases hl with rfl | hl
-    · exact rowAnsi_noBracket r p
+    · exact rowPaint_noBracket r p
     · exact rowsAnsi_noBracket rs _ l hl
 
 theorem gridAnsi_noBracket (grid : Array Row) : NoBracket (gridAnsi grid) := by
@@ -399,10 +417,10 @@ theorem gridAnsi_noBracket (grid : Array Row) : NoBracket (gridAnsi grid) := by
         (joinCRLF_noBracket (rowsAnsi_noBracket _ _)))
 
 theorem historyPaint_noBracket (ls : List (Row × End)) :
-    NoBracket (csiNum 0 0x6D ++ (csiB ++ [0x48] ++ historyLines rowAnsi ls {})) :=
+    NoBracket (csiNum 0 0x6D ++ (csiB ++ [0x48] ++ historyLines rowPaint ls {})) :=
   StreamPred.historyPaint ⟨NoBracket.nil, NoBracket.append⟩ (csiNum_noBracket 0 0x6D (by decide))
     (NoBracket.esc (by decide) (by decide) (by decide) (by decide)) (NoBracket.of_noEsc (by decide))
-    rowAnsi_noBracket ls
+    rowPaint_noBracket ls
 
 theorem pendingAnsi_noBracket (cols : Nat) (grid : Array Row) (cur : Cursor) (row : Nat)
     (pen : Pen) : NoBracket (pendingAnsi cols grid cur row pen) := by
@@ -520,17 +538,30 @@ theorem charsetsAround_noBracket (s : Saved) {save : Bytes} (h : NoBracket save)
   refine NoBracket.ite ((((NoBracket.append ?_ h).append ?_).append ?_).append ?_) h
   all_goals no_bracket
 
+/-- A cursor DECSC saved, parked and saved with a save that holds no bracket, holds none. -/
+theorem slotAnsi_noBracket (cols : Nat) (grid : Array Row) (s : Saved) {save : Bytes}
+    (h : NoBracket save) : NoBracket (slotAnsi cols grid s save) := by
+  unfold slotAnsi
+  dsimp only
+  refine NoBracket.ite ?_ ?_
+  · exact
+      (((((heldEraseAnsi_noBracket _ _).append (parkAnsi_noBracket _ _ _)).append
+                    (charsetsAround_noBracket _ h)).append
+                (originOffAnsi_noBracket _)).append
+            (csiNum2_noBracket _ _ 0x48 (by decide))).append
+        (heldAnsi_noBracket _ _)
+  · exact
+      ((parkAnsi_noBracket _ _ _).append (charsetsAround_noBracket _ h)).append
+        (originOffAnsi_noBracket _)
+
 /-- The kept alternate screen's stage holds no bracket and no start of one. -/
 theorem keptAnsi_noBracket (v : Vt) : NoBracket (keptAnsi v) := by
   have h47 (on : Bool) : NoBracket (modeSet 47 on) := modeSet_noBracket 47 on (by decide +kernel)
   unfold keptAnsi
   exact
-    (((((((h47 true).append (csiNum_noBracket 0 0x6D (by decide))).append
-                          cleanAnsi_noBracket).append
-                      (gridAnsi_noBracket _)).append
-                  (parkAnsi_noBracket _ _ _)).append
-              (charsetsAround_noBracket _ (escSeq_noBracket 0x37 (by decide)))).append
-          (originOffAnsi_noBracket _)).append
+    (((((h47 true).append (csiNum_noBracket 0 0x6D (by decide))).append cleanAnsi_noBracket).append
+              (gridAnsi_noBracket _)).append
+          (slotAnsi_noBracket _ _ _ (escSeq_noBracket 0x37 (by decide)))).append
       (h47 false)
 
 theorem screensAnsi_noBracket (v : Vt) : NoBracket (screensAnsi v) := by
@@ -547,10 +578,7 @@ theorem screensAnsi_noBracket (v : Vt) : NoBracket (screensAnsi v) := by
 
 theorem savedAnsi_noBracket (v : Vt) : NoBracket (savedAnsi v) := by
   unfold savedAnsi
-  exact
-    ((parkAnsi_noBracket _ _ _).append
-          (charsetsAround_noBracket _ (escSeq_noBracket 0x37 (by decide)))).append
-      (originOffAnsi_noBracket _)
+  exact slotAnsi_noBracket _ _ _ (escSeq_noBracket 0x37 (by decide))
 
 theorem regionAnsi_noBracket (v : Vt) : NoBracket (regionAnsi v) := by
   unfold regionAnsi

@@ -1,6 +1,5 @@
 module
 
-public import Linger.Session.CoreSpec
 public import Linger.Session.WorldCode.Paths
 public import Os.WorldCode
 import Linger.Os.CoreCode.Env

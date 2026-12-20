@@ -3,6 +3,8 @@ module
 -- The round-trip fixtures compare fields on both sides and run compiled under `native_decide`.
 import all Terminal.CoreCode.Vt
 import all Terminal.CoreCode.Render
+import all Terminal.CoreSpec
+import all Init.Data.Array.Basic
 import Terminal.CoreSpec.Wrong
 meta import Terminal.CoreCode.Render
 meta import Terminal.CoreSpec.Wrong
@@ -759,6 +761,38 @@ example :
   native_decide
 
 example : roundtripsFrom (dirtySb 8 2) wideRing = true := by native_decide
+
+/-- A history row of two regional indicators no flag joins: U+1F1F7 at the third column of four,
+then U+1F1EB at the first, moved into the history by a line feed. -/
+def twoRis : Vt :=
+  (Vt.init 4 1).feed
+    [0x1B, 0x5B, 0x33, 0x47, 0xF0, 0x9F, 0x87, 0xB7, 0x0D, 0xF0, 0x9F, 0x87, 0xAB, 0x0A]
+
+/-- The repaint with its history rows written cell by cell (`rowAnsi`) rather than with their
+held cells last (`rowPaint`). -/
+def syncedByCells (v : Vt) : Bytes :=
+  syncBegin ++ lead.flatMap Write.bytes ++ (historyHead v.rowCount).flatMap Write.bytes ++
+    historyLines rowAnsi (sbLines v) {} ++
+    (synced v).drop
+      (syncBegin ++ lead.flatMap Write.bytes ++ (historyHead v.rowCount).flatMap Write.bytes ++
+          historyLines rowPaint (sbLines v) {}).length
+
+/-- Written cell by cell, the row replays as one flag, so the receiver's history is not the
+session's. -/
+example :
+    ((Vt.init 4 1).feed (syncedByCells twoRis)).scrollback.map
+          (fun r => r.toList.map fun c => (c.base, c.marks, c.width)) =
+        [[(Char.ofNat 0x1F1EB, [Char.ofNat 0x1F1F7], 2), (' ', [], 0), (' ', [], 1),
+            (' ', [], 1)]] ∧
+      ((Vt.init 4 1).feed (syncedByCells twoRis)).scrollback ≠ (sbRows twoRis).toList := by
+  decide +kernel
+
+/-- As the repaint writes it, the row replays as its two regional indicators. -/
+example :
+    (sbRows twoRis).toList.map (fun r => r.toList.map fun c => (c.base, c.marks, c.width)) =
+        [[(Char.ofNat 0x1F1EB, [], 2), (' ', [], 0), (Char.ofNat 0x1F1F7, [], 2), (' ', [], 0)]] ∧
+      ((Vt.init 4 1).feed (synced twoRis)).scrollback = (sbRows twoRis).toList := by
+  decide +kernel
 
 /-- **The ring is the one place no invariant covers**, which is what the fit is for
 and why `rowOk_fitRow` may have no hypothesis. The repaint is stated of every `Vt`,

@@ -208,13 +208,19 @@ private def dcsHeadEnd (rev : Bytes) (f : UInt8) : ScanStep :=
         { scan := .strPass false false, visible := (f :: rev).reverse }
       else { scan := .strDrop false false false false }
 
+/-- Whether `u`, which holds a character's bytes but its last, drops a VS16 there, as
+`Stream.dropsVs16` judges the terminal with its decoder expecting no byte. -/
+private def vs16Dropped (u : Vt) : Bool :=
+  Stream.dropsVs16 Vt.feed Vt.colCount Vt.getRow Vt.cursorPos Vt.getModes { u with u8need := 0 }
+
 /-- One scanner step for a byte the state reads as it came, or folded within a sequence, neither
 CAN nor SUB, nor from 0x80 within a sequence, from `u`, the terminal before it, to `v`, the terminal
 after it. A UTF-8 character's bytes are held until its last, which releases them, but for a C1
-control's, which the terminal ignores; a byte that does not continue it, as the terminal's decoder
-reads it (`Vt.fits`), cuts it short, and clients are shown the U+FFFD the terminal draws for it
-before the byte, read afresh in ground. A control or DEL the terminal executes or ignores where it
-meets it is released as `ctlShown` gives it, the sequence still held. A string's ESC is held: `\`
+control's, which the terminal ignores, and a VS16's the terminal drops (`vs16Dropped`); a byte
+that does not continue it, as the terminal's decoder reads it (`Vt.fits`), cuts it short, and
+clients are shown the U+FFFD the terminal draws for it before the byte, read afresh in ground. A
+control or DEL the terminal executes or ignores where it meets it is released as `ctlShown` gives
+it, the sequence still held. A string's ESC is held: `\`
 ends the string, and BEL an OSC's too; a control after it reaches clients at once, after a CAN
 when clients are inside the string, which they then are not; and any other byte abandons the
 string, which clients are shown cancelled before the escape that byte begins when they are inside
@@ -235,7 +241,11 @@ private def Scan.stepLow (s : Scan) (u v : Vt) (b : UInt8) : ScanStep :=
       { g with visible := [0xEF, 0xBF, 0xBD] ++ g.visible }
     else
       if u.u8need == 1 then
-        { scan := .ground, visible := if u.prints b then (b :: rev).reverse else [] }
+        { scan := .ground,
+          visible :=
+            if u.prints b && !((b :: rev).reverse == Vt.Ref.utf8 [0xFE0F] && vs16Dropped u) then
+              (b :: rev).reverse
+            else [] }
       else
         if rev.length < 3 then { scan := .lead (b :: rev) }
         else { scan := .ground, visible := (b :: rev).reverse }
@@ -460,13 +470,18 @@ private def Scan.resumed (s : Scan) (b : UInt8) : Scan :=
 /-- What clients see of a REP of `k` prints from `u`, the terminal before its final byte: for each
 row the terminal's REP takes from `u` back in ground (`Stream.repRuns`), the character the terminal
 repeats, as text (`textChar`), then a REP of one fewer than the row's prints, or the character
-alone for one print; and nothing when the terminal holds none. -/
+alone for one print, and a regional indicator twice, then a REP of two fewer, or the prints alone
+for two (`Stream.repShown`); and nothing when the terminal holds none. -/
 def repOut (u : Vt) (k : Nat) : Bytes :=
   match u.last with
   | some ch =>
     (Stream.repRuns Vt.feed Vt.colCount Vt.cursorPos Vt.getModes { u with pstate := .ground }
           (some ch) k).flatMap
-      fun m => utf8s [textChar ch] ++ if 2 ≤ m then csiNum (m - 1) 0x62 else []
+      fun m =>
+      utf8s [textChar ch] ++
+        if Ref.regional ch = true then
+          (if 2 ≤ m then utf8s [textChar ch] else []) ++ if 3 ≤ m then csiNum (m - 2) 0x62 else []
+        else if 2 ≤ m then csiNum (m - 1) 0x62 else []
   | none => []
 
 /-- What clients see of the byte `b` that ends REP, `CSI Ps b` with no marker and no

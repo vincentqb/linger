@@ -2,7 +2,7 @@ module
 
 public import Linger.Session.CoreSpec.Migrate
 public import Linger.Os.CoreSpec
-import Linger.Session.CoreSpec
+import Linger.Session.CoreSpec.Names
 import Linger.Os.CoreCode.Env
 
 public section

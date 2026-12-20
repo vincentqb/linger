@@ -5,6 +5,7 @@ import all Terminal.CoreCode.Vt
 import Terminal.CoreCode.Render
 meta import Terminal.CoreCode.Render
 import Terminal.Tests.Relay
+import all Terminal.Proofs.Conform.Screen
 
 /-! # Vt behavior tests
 
@@ -408,6 +409,75 @@ example :
         (screen 3 3 "abcd\x1b[2;1H\x1b[L").rowEnd 0 == .soft) =
       true := by
   native_decide
+
+/-- The row above a region, padded before the glyph of two columns the region's top row begins
+with, keeps its pad when a scroll brings up a row that begins with another, in the emulator and in
+the reference (`Ref.Screen.scrollUp`). -/
+example :
+    (let v :=
+        (Vt.init 4 4).feed
+          [0x1b, 0x5b, 0x32, 0x3b, 0x34, 0x72, 0x61, 0x62, 0x63, 0xE4, 0xB8, 0xAD, 0x1b, 0x5b, 0x33,
+            0x3b, 0x31, 0x48, 0xE4, 0xB8, 0xAD, 0x1b, 0x5b, 0x34, 0x3b, 0x31, 0x48, 0x77, 0x78,
+            0x79, 0x7a]
+     (v.feed [0x71]).rowEnd 0 == .padded && ((Conform.screenOf v).type 'q').ends 0 == .padded) =
+      true := by
+  decide +kernel
+
+/-- SU keeps the pad of the row above a region, padded before the glyph of two columns the region's
+top row begins with, only when the row it brings up begins with another, in the emulator and in
+the reference (`Ref.Screen.scrollUp`). -/
+example :
+    (let wide :=
+       (Vt.init 4 4).feed
+         [0x1b, 0x5b, 0x32, 0x3b, 0x34, 0x72, 0x61, 0x62, 0x63, 0xE4, 0xB8, 0xAD, 0x1b, 0x5b, 0x33,
+           0x3b, 0x31, 0x48, 0xE4, 0xB8, 0xAD]
+     let narrow :=
+       (Vt.init 4 4).feed
+         [0x1b, 0x5b, 0x32, 0x3b, 0x34, 0x72, 0x61, 0x62, 0x63, 0xE4, 0xB8, 0xAD, 0x1b, 0x5b, 0x33,
+           0x3b, 0x31, 0x48, 0x78]
+     (wide.feed [0x1b, 0x5b, 0x53]).rowEnd 0 == .padded &&
+       (Ref.Seq.act (Conform.screenOf wide) (.su 1)).ends 0 == .padded &&
+       (narrow.feed [0x1b, 0x5b, 0x53]).rowEnd 0 == .soft &&
+       (Ref.Seq.act (Conform.screenOf narrow) (.su 1)).ends 0 == .soft) =
+      true := by
+  decide +kernel
+
+/-- The row above the cursor's, padded before the glyph of two columns the cursor's row begins
+with, keeps its pad when DL brings up a row that begins with another, as the history's newest row
+does above the main screen's row 0, in the emulator and in the reference (`Ref.Screen.keepsDl`). -/
+example :
+    (let v :=
+       (Vt.init 4 3).feed
+         [0x61, 0x62, 0x63, 0xE4, 0xB8, 0xAD, 0x1b, 0x5b, 0x33, 0x3b, 0x31, 0x48, 0xE4, 0xB8, 0xAD,
+           0x1b, 0x5b, 0x32, 0x3b, 0x31, 0x48]
+     let h :=
+       (Vt.init 4 2).feed
+         [0x61, 0x62, 0x63, 0xE4, 0xB8, 0xAD, 0x0d, 0x0a, 0xE4, 0xB8, 0xAD, 0x1b, 0x5b, 0x31, 0x3b,
+           0x31, 0x48]
+     (v.feed [0x1b, 0x5b, 0x4d]).rowEnd 0 == .padded &&
+       (Ref.Seq.act (Conform.screenOf v) (.dl 1)).ends 0 == .padded &&
+       (h.feed [0x1b, 0x5b, 0x4d]).historyEnds == [.padded] &&
+       (Ref.Seq.act (Conform.screenOf h) (.dl 1)).history.map Prod.snd == [.padded]) =
+      true := by
+  decide +kernel
+
+/-- DL 2 keeps the row above's pad only when each row it brings up begins with a glyph of two
+columns, in the emulator and in the reference (`Ref.Screen.keepsDl`). -/
+example :
+    (let mixed :=
+       (Vt.init 4 4).feed
+         [0x61, 0x62, 0x63, 0xE4, 0xB8, 0xAD, 0x1b, 0x5b, 0x33, 0x3b, 0x31, 0x48, 0x78, 0x1b, 0x5b,
+           0x34, 0x3b, 0x31, 0x48, 0xE4, 0xB8, 0xAD, 0x1b, 0x5b, 0x32, 0x3b, 0x31, 0x48]
+     let wide :=
+       (Vt.init 4 4).feed
+         [0x61, 0x62, 0x63, 0xE4, 0xB8, 0xAD, 0x1b, 0x5b, 0x33, 0x3b, 0x31, 0x48, 0xE4, 0xB8, 0xAD,
+           0x1b, 0x5b, 0x34, 0x3b, 0x31, 0x48, 0xE4, 0xB8, 0xAD, 0x1b, 0x5b, 0x32, 0x3b, 0x31, 0x48]
+     (mixed.feed [0x1b, 0x5b, 0x32, 0x4d]).rowEnd 0 == .soft &&
+       (Ref.Seq.act (Conform.screenOf mixed) (.dl 2)).ends 0 == .soft &&
+       (wide.feed [0x1b, 0x5b, 0x32, 0x4d]).rowEnd 0 == .padded &&
+       (Ref.Seq.act (Conform.screenOf wide) (.dl 2)).ends 0 == .padded) =
+      true := by
+  decide +kernel
 
 /-- A shrink to another width moves rows into the history with their ends, but for the newest, which
 ends hard (`resizedHistory`); a padded row a grow takes back whose pad the fit cuts off ends hard

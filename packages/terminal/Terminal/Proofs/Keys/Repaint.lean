@@ -219,14 +219,25 @@ theorem acts_crlf : Acts id [0x0D, 0x0A] := acts_text (by decide)
 theorem acts_rowAnsi (row : Vt.Row) (p : Vt.Pen) : Acts id (rowAnsi row p).1 :=
   acts_id_streamPred.rowAnsi acts_penSgr acts_utf8_safe acts_utf8s row p
 
+/-- The cells a row holds back, each written at its column in its pen, leave the keys. -/
+theorem acts_heldAnsi (row : Vt.Row) (p : Vt.Pen) : Acts id (heldAnsi row p).1 :=
+  acts_id_streamPred.heldAnsi (fun n => acts_csiNum n (by decide) (by decide)) acts_penSgr
+    acts_cellText row p
+
+/-- A row's paint, the row with the cells it holds back blank and then those cells, leaves the
+keys. -/
+theorem acts_rowPaint (row : Vt.Row) (p : Vt.Pen) : Acts id (rowPaint row p).1 :=
+  acts_id_streamPred.rowPaint acts_penSgr acts_utf8_safe acts_utf8s
+    (fun n => acts_csiNum n (by decide) (by decide)) row p
+
 theorem acts_gridAnsi (grid : Array Vt.Row) : Acts id (gridAnsi grid) :=
   acts_id_streamPred.gridAnsi (acts_csiNum 0 (by decide) (by decide))
-    (acts_params ParamBytes.nil (by decide) (by decide)) acts_crlf acts_rowAnsi grid
+    (acts_params ParamBytes.nil (by decide) (by decide)) acts_crlf acts_rowPaint grid
 
 theorem acts_historyPaint (ls : List (Vt.Row × Vt.End)) :
-    Acts id (csiNum 0 0x6D ++ (csiB ++ [0x48] ++ historyLines rowAnsi ls {})) :=
+    Acts id (csiNum 0 0x6D ++ (csiB ++ [0x48] ++ historyLines rowPaint ls {})) :=
   acts_id_streamPred.historyPaint (acts_csiNum 0 (by decide) (by decide))
-    (acts_params ParamBytes.nil (by decide) (by decide)) acts_crlf acts_rowAnsi ls
+    (acts_params ParamBytes.nil (by decide) (by decide)) acts_crlf acts_rowPaint ls
 
 theorem acts_scrollbackAnsi (v : Vt.Vt) : Acts id (scrollbackAnsi v) := by
   unfold scrollbackAnsi
@@ -271,16 +282,22 @@ theorem acts_parkAnsi (cols : Nat) (grid : Array Vt.Row) (s : Vt.Saved) :
 theorem acts_originOffAnsi (s : Vt.Saved) : Acts id (originOffAnsi s) :=
   acts_id_streamPred.originOffAnsi (acts_modeSet 6 false (by decide)) s
 
+/-- A slot's park and save, with the cells its row holds back erased before them and written
+after them, leaves the keys. -/
+theorem acts_slotAnsi (cols : Nat) (grid : Array Vt.Row) (s : Vt.Saved) {save : List UInt8}
+    (h : Acts id (charsetsAround s save)) : Acts id (slotAnsi cols grid s save) :=
+  acts_id_streamPred.slotAnsi acts_parkAnsi acts_originOffAnsi
+    (fun _ _ => acts_csiNum2 _ _ (by decide) (by decide)) (acts_csiNum 2 (by decide) (by decide))
+    acts_heldAnsi cols grid s h
+
 /-- The paint of the alternate screen a session keeps shows that screen and then the main one:
 `?47h` and `?47l` around stages that leave the keys. -/
 theorem acts_keptAnsi (v : Vt.Vt) : Acts (fun k => { k with onAlt := false }) (keptAnsi v) := by
   unfold keptAnsi
   exact
-    (((((((acts_show47.append (acts_csiNum 0 (by decide) (by decide))).append acts_cleanAnsi).append
-                          (acts_gridAnsi _)).append
-                      (acts_parkAnsi _ _ _)).append
-                  (acts_charsetsAround _ (acts_escSeq 0x37 (by decide)))).append
-              (acts_originOffAnsi _)).append
+    (((((acts_show47.append (acts_csiNum 0 (by decide) (by decide))).append acts_cleanAnsi).append
+                  (acts_gridAnsi _)).append
+              (acts_slotAnsi _ _ _ (acts_charsetsAround _ (acts_escSeq 0x37 (by decide))))).append
           acts_hide47).congr
       fun _ => rfl
 
@@ -309,8 +326,8 @@ theorem acts_screensAnsi (v : Vt.Vt) : Acts (screensEffect (Vt.stick v).alt) (sc
     simp [screensEffect, Vt.stick, heq]
 
 theorem acts_savedAnsi (v : Vt.Vt) : Acts id (savedAnsi v) :=
-  acts_id_streamPred.savedAnsi acts_parkAnsi
-    (fun s => acts_charsetsAround s (acts_escSeq 0x37 (by decide))) acts_originOffAnsi v
+  acts_id_streamPred.savedAnsi
+    (fun _ _ s => acts_slotAnsi _ _ _ (acts_charsetsAround s (acts_escSeq 0x37 (by decide)))) v
 
 theorem acts_regionAnsi (v : Vt.Vt) : Acts id (regionAnsi v) :=
   acts_id_streamPred.regionAnsi (fun _ _ => acts_csiNum2 _ _ (by decide) (by decide)) v

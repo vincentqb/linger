@@ -650,18 +650,27 @@ theorem quiet_cellText (c : Cell) : Quiet (cellText c) := by
 theorem quiet_rowAnsi (row : Row) (p : Pen) : Quiet (rowAnsi row p).1 :=
   Quiet.streamPred.rowAnsi quiet_penSgr quiet_utf8_safe quiet_utf8s row p
 
+theorem quiet_cha (n : Nat) : Quiet (csiNum n 0x47) :=
+  quiet_csiNum n 0x47 (by decide) (by decide) (by decide) (by decide)
+
+theorem quiet_heldAnsi (row : Row) (p : Pen) : Quiet (heldAnsi row p).1 :=
+  Quiet.streamPred.heldAnsi quiet_cha quiet_penSgr quiet_cellText row p
+
+theorem quiet_rowPaint (row : Row) (p : Pen) : Quiet (rowPaint row p).1 :=
+  Quiet.streamPred.rowPaint quiet_penSgr quiet_utf8_safe quiet_utf8s quiet_cha row p
+
 theorem quiet_gridAnsi (grid : Array Row) : Quiet (gridAnsi grid) := by
   refine
     Quiet.streamPred.gridAnsi (quiet_csiNum 0 0x6D (by decide) (by decide) (by decide) (by decide))
-      ?_ (Quiet.text (by decide)) quiet_rowAnsi grid
+      ?_ (Quiet.text (by decide)) quiet_rowPaint grid
   exact quiet_csi_seq [] 0x48 ParamBytes.nil (by decide) (by decide) (by decide) (by decide)
 
 theorem quiet_historyPaint (ls : List (Row × End)) :
-    Quiet (csiNum 0 0x6D ++ (csiB ++ [0x48] ++ historyLines rowAnsi ls {})) :=
+    Quiet (csiNum 0 0x6D ++ (csiB ++ [0x48] ++ historyLines rowPaint ls {})) :=
   Quiet.streamPred.historyPaint
     (quiet_csiNum 0 0x6D (by decide) (by decide) (by decide) (by decide))
     (quiet_csi_seq [] 0x48 ParamBytes.nil (by decide) (by decide) (by decide) (by decide))
-    (Quiet.text (by decide)) quiet_rowAnsi ls
+    (Quiet.text (by decide)) quiet_rowPaint ls
 
 theorem quiet_modeSet (n : Nat) (on : Bool) (hn : n ≠ 6)
     (hr : on = false → n ≠ 1048 ∧ n ≠ 1049) : Quiet (modeSet n on) := by
@@ -752,6 +761,27 @@ theorem quiet_charsetsAround (s : Saved) {save : Bytes} (h : Quiet save) :
   Quiet.streamPred.charsetsAround (fun _ _ hi hx => quiet_escCharset _ _ hi (by grind) (by grind))
     (Quiet.text (by decide)) (Quiet.text (by decide)) s h
 
+theorem quiet_heldEraseAnsi (row : Row) (y : Nat) : Quiet (heldEraseAnsi row y) :=
+  Quiet.streamPred.heldEraseAnsi
+    (fun _ _ => quiet_csiNum2 _ _ 0x48 (by decide) (by decide) (by decide) (by decide))
+    (quiet_csiNum 2 0x58 (by decide) (by decide) (by decide) (by decide)) row y
+
+/-- **A slot's park and save keep DECOM off**, with the cells its row holds back erased before them
+and written after them. -/
+theorem quiet_slotAnsi (cols : Nat) (grid : Array Row) (s : Saved) {save : Bytes}
+    (hx : Quiet (charsetsAround s save)) (hxe : Ends (charsetsAround s save)) :
+    Quiet (slotAnsi cols grid s save) := by
+  unfold slotAnsi
+  dsimp only
+  split
+  · have q := quiet_csiNum2 (s.cur.y + 1) 1 0x48 (by decide) (by decide) (by decide) (by decide)
+    have h :=
+      (((quiet_heldEraseAnsi (grid.getD s.cur.y #[]) s.cur.y).append
+              (quiet_park cols grid s hx hxe)).append q).append
+        (quiet_heldAnsi (grid.getD s.cur.y #[]) s.pen)
+    simpa only [List.append_assoc] using h
+  · exact quiet_park cols grid s hx hxe
+
 /-- The kept alternate screen keeps DECOM off: its park turns it on with the kept slot's and
 `originOffAnsi` turns it off again, and `?47h`/`?47l` do not touch it. -/
 theorem quiet_keptAnsi (v : Vt) : Quiet (keptAnsi v) := by
@@ -761,7 +791,7 @@ theorem quiet_keptAnsi (v : Vt) : Quiet (keptAnsi v) := by
                   (quiet_csiNum 0 0x6D (by decide) (by decide) (by decide) (by decide))).append
               quiet_cleanAnsi).append
             (quiet_gridAnsi v.altKept)).append
-        (quiet_park v.cols v.altKept v.altSaved
+        (quiet_slotAnsi v.cols v.altKept v.altSaved
           (quiet_charsetsAround v.altSaved (quiet_escSeq 0x37 (by decide)))
           (ends_charsetsAround v.altSaved (ends_escSeq 0x37 (by decide))))).append
       (quiet_modeSet 47 false (by decide) (fun _ => ⟨by decide, by decide⟩))
@@ -774,23 +804,25 @@ theorem quiet_screensAnsi (v : Vt) : Quiet (screensAnsi v) := by
   split
   · exact (quiet_keptAnsi v).append (quiet_gridAnsi _)
   · rename_i _ mg ms _
+    rw [← charsetsAround_unjoined v.cols mg ms, ← originOffAnsi_unjoined v.cols mg ms]
     rw [show
-        gridAnsi mg ++ parkAnsi v.cols mg ms ++
-                charsetsAround ms (csiPriv 1049 0x68 ++ Keys.pop.bytes) ++
-              originOffAnsi ms ++
+        gridAnsi mg ++ parkAnsi v.cols mg (unjoined v.cols mg ms) ++
+                charsetsAround (unjoined v.cols mg ms) (csiPriv 1049 0x68 ++ Keys.pop.bytes) ++
+              originOffAnsi (unjoined v.cols mg ms) ++
             gridAnsi v.grid =
           gridAnsi mg ++
-              (parkAnsi v.cols mg ms ++ charsetsAround ms (csiPriv 1049 0x68 ++ Keys.pop.bytes) ++
-                originOffAnsi ms) ++
+              (parkAnsi v.cols mg (unjoined v.cols mg ms) ++
+                  charsetsAround (unjoined v.cols mg ms) (csiPriv 1049 0x68 ++ Keys.pop.bytes) ++
+                originOffAnsi (unjoined v.cols mg ms)) ++
             gridAnsi v.grid
         from by simp only [List.append_assoc]]
     exact
       ((quiet_gridAnsi _).append
-          (quiet_park _ _ ms
-            (quiet_charsetsAround ms
+          (quiet_park _ _ _
+            (quiet_charsetsAround _
               ((quiet_csiPriv 1049 0x68 (by decide) (fun h => absurd h (by decide)) (by decide)
                 (by decide) (by decide) (by decide)).append quiet_keysPop))
-            (ends_charsetsAround ms
+            (ends_charsetsAround _
               ((ends_csiPriv 1049 0x68 (by decide) (by decide)).append ends_keysPop)))).append
         (quiet_gridAnsi _)
 
@@ -804,7 +836,7 @@ theorem quiet_tabsAnsi (v : Vt) : Quiet (tabsAnsi v) :=
     (quiet_escSeq 0x48 (by decide)) v
 
 theorem quiet_savedAnsi (v : Vt) : Quiet (savedAnsi v) :=
-  quiet_park _ _ _ (quiet_charsetsAround _ (quiet_escSeq 0x37 (by decide)))
+  quiet_slotAnsi _ _ _ (quiet_charsetsAround _ (quiet_escSeq 0x37 (by decide)))
     (ends_charsetsAround _ (ends_escSeq 0x37 (by decide)))
 
 theorem quiet_charsetAnsi (v : Vt) : Quiet (charsetAnsi v) :=

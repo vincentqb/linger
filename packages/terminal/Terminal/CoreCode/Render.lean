@@ -246,6 +246,49 @@ theorem rowAnsi_eq_rowAnsiLinear : rowAnsi = rowAnsiLinear := by
   rw [h]
   simp
 
+/-- Whether the cell at column `x` of `row` is a regional indicator of two columns with no marks
+before a glyph whose base is a regional indicator, which a terminal joins to it as a flag when
+the two are written in turn (`Vt.joinsFlag`). -/
+def heldBack (row : Row) (x : Nat) : Bool :=
+  let c := row.at x
+  c.width == 2 && Vt.Ref.regional c.base && c.marks.isEmpty && (row.at (x + 2)).width != 0 &&
+    Vt.Ref.regional (row.at (x + 2)).base
+
+/-- `row` with each cell it holds back (`heldBack`) and that cell's shadow a blank of one column in
+the cell's pen. -/
+def withHeld (row : Row) : Row :=
+  Array.ofFn (n := row.size) fun x =>
+    let c := row.at x.val
+    if heldBack row x.val || x.val != 0 && heldBack row (x.val - 1) then
+      { base := ' ', marks := [], width := 1, pen := c.pen }
+    else c
+
+/-- The cells `row` holds back (`heldBack`), from the right, each written at its column (CHA) in its
+pen, from the pen `pen` in effect, with the pen they leave in effect. -/
+def heldAnsi (row : Row) (pen : Pen) : Bytes × Pen :=
+  ((List.range row.size).reverse.filter (heldBack row)).foldl
+    (fun (acc : Bytes × Pen) x =>
+      let c := row.at x
+      (acc.1 ++ csiNum (x + 1) 0x47 ++ (if c.pen == acc.2 then [] else penSgr c.pen) ++ cellText c,
+        c.pen))
+    ([], pen)
+
+/-- One row as SGR-colored bytes a terminal shows as the row: the row with the cells it holds back
+blank (`withHeld`, `rowAnsi`), then those cells from the right (`heldAnsi`), so that no regional
+indicator joins one it does not hold, with the pen the row leaves in effect. -/
+def rowPaint (row : Row) (startPen : Pen) : Bytes × Pen :=
+  let (s, pen) := rowAnsi (withHeld row) startPen
+  let (t, pen') := heldAnsi row pen
+  (s ++ t, pen')
+
+/-- Whether `row`, on a screen `cols` columns wide, ends in a glyph whose base is a regional
+indicator after a regional indicator of two columns with no marks, which a repaint of the last
+glyph joins to it as a flag (`Vt.EndsJoining`). -/
+def endsJoining (row : Row) (cols : Nat) : Bool :=
+  4 ≤ cols && Vt.Ref.regional (row.at (cols - 2)).base && (row.at (cols - 3)).width == 0 &&
+    Vt.Ref.regional (row.at (cols - 4)).base &&
+    (row.at (cols - 4)).marks.isEmpty
+
 /-- Join painted rows with CR+LF, no trailing separator (a trailing
 CRLF on the last row would scroll the screen). -/
 private def joinCRLF : List Bytes → Bytes
@@ -268,7 +311,7 @@ private def gridAnsi (grid : Array Row) : Bytes :=
   let (rows, _) :=
     grid.foldl
       (fun (acc : List Bytes × Pen) row =>
-        let (line, pen') := rowAnsi row acc.2
+        let (line, pen') := rowPaint row acc.2
         (line :: acc.1, pen'))
       (([], ({} : Pen)))
   csiNum 0 0x6D ++ (csiB ++ [0x48] ++ joinCRLF rows.reverse)
@@ -309,12 +352,12 @@ def crlfB : Bytes := [0x0D, 0x0A]
 def sbReplayBytes : Nat := 262144
 
 /-- What one replayed history row that ends `e` costs the budget: the paint of the cells a replay
-writes of it (`written`) from the default pen, 2 for the CR LF that ends its line, 4 for the SGR a
-paint from another pen can add, and 4 for the SGR 0 when the paint leaves a background other than
-the default. -/
+writes of it (`written`) from the default pen, its held cells included (`rowPaint`), 2 for the CR
+LF that ends its line, 4 for the SGR a paint from another pen can add, and 4 for the SGR 0 when the
+paint leaves a background other than the default. -/
 private def sbRowCost (row : Row) (e : End) : Nat :=
-  (rowAnsi (written row e) {}).1.length + 6 +
-    (if (rowAnsi (written row e) {}).2.bg = .default then 0 else 4)
+  (rowPaint (written row e) {}).1.length + 6 +
+    (if (rowPaint (written row e) {}).2.bg = .default then 0 else 4)
 
 /-- The history rows a budget admits, newest first, each fitted to `cols` with how it ends, up to
 the first that does not fit. -/
@@ -336,7 +379,7 @@ def sbRows (v : Vt) : Array Row := ((sbLines v).map Prod.fst).toArray
 /-- **The history push.** Paint the fitted ring's lines, then scroll them off the top with
 `v.rows - 1` more CRLFs.
 
-`historyLines rowAnsi (sbLines v) {}` homes and writes `m` lines, each ending in CR LF;
+`historyLines rowPaint (sbLines v) {}` homes and writes `m` lines, each ending in CR LF;
 `v.rows - 1` further CRLFs push exactly `m` of them into the receiver's ring. For `m < rows` the
 surplus CRLFs are absorbed by the non-pushing descent (`cursor.y < bot`), so zero blank rows are
 pushed, and for `m > rows` the paint itself pushes and the total is still `m`.
@@ -368,7 +411,8 @@ break-verification is a proof break, never a test. -/
 def scrollbackAnsi (v : Vt) : Bytes :=
   (if (sbRows v).isEmpty then []
     else
-      csiNum 3 0x4A ++ (csiNum 0 0x6D ++ (csiB ++ [0x48] ++ historyLines rowAnsi (sbLines v) {})) ++
+      csiNum 3 0x4A ++
+        (csiNum 0 0x6D ++ (csiB ++ [0x48] ++ historyLines rowPaint (sbLines v) {})) ++
         (List.replicate (v.rows - 1) crlfB).flatten) ++
     csiNum 4 0x6C ++
     modeSet 6 false ++
@@ -502,8 +546,8 @@ def pendingAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (row : Nat) (pen 
   let cell := cellFit (cells.at x)
   if
       cur.pending && cur.y < grid.size && cur.x < cells.size && cur.x + 1 == cols &&
-        charWidth cell.base != 0 &&
-        x + charWidth cell.base == cols then
+        cell.width != 0 &&
+        x + cell.width == cols then
     csiNum2 row (x + 1) 0x48 ++ penSgr cell.pen ++ cellText cell ++ penSgr pen
   else []
 
@@ -536,6 +580,24 @@ def charsetsAround (s : Saved) (save : Bytes) : Bytes :=
       [0x0F]
   else save
 
+/-- The cells `row`, row `y` from 0, holds back (`heldBack`), each erased where it stands (CUP,
+then ECH 2). -/
+def heldEraseAnsi (row : Row) (y : Nat) : Bytes :=
+  ((List.range row.size).filter (heldBack row)).flatMap fun x =>
+    csiNum2 (y + 1) (x + 1) 0x48 ++ csiNum 2 0x58
+
+/-- **Park and save a cursor DECSC saved**: park `s` on `grid` (`parkAnsi`), save it with `save` and
+the character sets (`charsetsAround`), then turn origin mode back off (`originOffAnsi`). When the
+row of a cursor that waits ends joining (`endsJoining`), the cells it holds back are erased first
+(`heldEraseAnsi`) and written again after the save (`heldAnsi`). -/
+def slotAnsi (cols : Nat) (grid : Array Row) (s : Saved) (save : Bytes) : Bytes :=
+  let row := grid.getD s.cur.y #[]
+  if s.cur.pending && endsJoining row cols then
+    heldEraseAnsi row s.cur.y ++ parkAnsi cols grid s ++ charsetsAround s save ++ originOffAnsi s ++
+      csiNum2 (s.cur.y + 1) 1 0x48 ++
+      (heldAnsi row s.pen).1
+  else parkAnsi cols grid s ++ charsetsAround s save ++ originOffAnsi s
+
 /-- **The clean slate**: CUP to the last row and column, ED 1, then CUP home. ED 1 from the last
 cell erases every cell of the screen, its own too, and the second CUP puts the cursor where
 `screensAnsi` starts.
@@ -557,16 +619,21 @@ def cleanAnsi : Bytes := csiNum2 9999 9999 0x48 ++ csiNum 1 0x4A ++ csiPlain 0x4
 
 /-- **The kept alternate screen, while the main one is shown**: `?47h` shows the alternate screen
 as the receiver keeps it, the clean slate (`cleanAnsi`) erases it in the default pen, the paint
-writes the session's kept grid over it, the slot DECSC saved for it is parked and saved as
-`savedAnsi` replays the main screen's, and `?47l` shows the main screen again, keeping both, so a
-later `?47h` or `?1047h` shows what the session keeps. It pushes no row into the history, which
-takes rows only from the main screen. -/
+writes the session's kept grid over it, the slot DECSC saved for it is parked and saved
+(`slotAnsi`) as `savedAnsi` replays the main screen's, and `?47l` shows the main screen again,
+keeping both, so a later `?47h` or `?1047h` shows what the session keeps. It pushes no row into
+the history, which takes rows only from the main screen. -/
 def keptAnsi (v : Vt) : Bytes :=
   csiPriv 47 0x68 ++ csiNum 0 0x6D ++ cleanAnsi ++ gridAnsi v.altKept ++
-    parkAnsi v.cols v.altKept v.altSaved ++
-    charsetsAround v.altSaved (escSeq 0x37) ++
-    originOffAnsi v.altSaved ++
+    slotAnsi v.cols v.altKept v.altSaved (escSeq 0x37) ++
     modeSet 47 false
+
+/-- The cursor `s`, without its wait when its row of `grid` ends joining (`endsJoining`), where a
+re-arm would join the row's last glyph to the one before it. -/
+def unjoined (cols : Nat) (grid : Array Row) (s : Saved) : Saved :=
+  if s.cur.pending && endsJoining (grid.getD s.cur.y #[]) cols then
+    { s with cur := { s.cur with pending := false } }
+  else s
 
 /-- The history, then the two screens: in main, the kept alternate screen (`keptAnsi`), then
 main; in alt, paint main, park the stashed cursor/pen, switch, pop the alternate screen's keyboard
@@ -593,7 +660,7 @@ private def screensAnsi (v : Vt) : Bytes :=
     match v.altGrid with
     | none => keptAnsi v ++ gridAnsi v.grid
     | some (mainGrid, ms) =>
-      gridAnsi mainGrid ++ parkAnsi v.cols mainGrid ms ++
+      gridAnsi mainGrid ++ parkAnsi v.cols mainGrid (unjoined v.cols mainGrid ms) ++
         charsetsAround ms (csiPriv 1049 0x68 ++ Keys.pop.bytes) ++
         originOffAnsi ms ++
         gridAnsi v.grid
@@ -625,9 +692,8 @@ def tabsAnsi (v : Vt) : Bytes :=
       (fun i => csiNum (i + 1) 0x47 ++ escSeq 0x48))
 
 /-- Replay the DECSC slot: park it and save it, cursor, wrap-pending flag, pen, origin mode and
-character sets, then leave origin mode off. -/
-def savedAnsi (v : Vt) : Bytes :=
-  parkAnsi v.cols v.grid v.saved ++ charsetsAround v.saved (escSeq 0x37) ++ originOffAnsi v.saved
+character sets, then leave origin mode off (`slotAnsi`). -/
+def savedAnsi (v : Vt) : Bytes := slotAnsi v.cols v.grid v.saved (escSeq 0x37)
 
 /-- Charset designations and the shift state. -/
 def charsetAnsi (v : Vt) : Bytes :=
@@ -653,10 +719,11 @@ def cursorAnsi (v : Vt) : Bytes :=
 /-- The final repaint runs after all cursor-moving modes and rulers. Only
 non-positioning state is changed afterwards, so the deferred wrap survives.
 Under origin mode the source region must be installable, or the same address
-could repaint a different receiver row. -/
+could repaint a different receiver row. A row that ends joining (`endsJoining`) is not
+repainted, since the repaint would join its last glyph to the one before it. -/
 def cursorPendingAnsi (v : Vt) : Bytes :=
   if
-      v.cursor.pending &&
+      v.cursor.pending && !endsJoining (v.grid.getD v.cursor.y #[]) v.cols &&
         (!v.modes.origin ||
           (((v.top == 0 && v.bot == v.rows - 1) || (v.top < v.bot && v.bot < v.rows)) &&
             v.top ≤ v.cursor.y &&

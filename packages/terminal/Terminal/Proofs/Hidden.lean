@@ -7,6 +7,8 @@ import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.State
 import all Terminal.Proofs.Vt.Parser
+import all Terminal.Proofs.Vt.Renderable
+import all Terminal.Proofs.Render.Pen
 import all Terminal.Proofs.Render.Keeps
 import all Terminal.Proofs.Repeat
 import all Terminal.Proofs.Collect
@@ -14,23 +16,26 @@ import all Terminal.Proofs.Sent
 import all Terminal.Proofs.Stream
 import all Terminal.Proofs.Conform
 import all Terminal.Proofs.Conform.Parse
+import all Terminal.Proofs.Conform.Screen
 import all Terminal.Proofs.Reads
 
 -- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
 
 /-! # What the terminal does with a token the mediator does not show as written
 
-From a boundary, a token the mediator withholds or owns (`Stream.Token.verdict`) leaves the
-terminal as it was, up to the character REP would repeat, which a DEL after it clears
-(`ignores_feed`): what reaches the terminal of it, a control, an escape, a string, an OSC or a
-control sequence, is one the terminal does nothing with (`hidden_feed`). A token the mediator
-rewrites leaves the terminal, up to the same character, as the bytes it is rewritten to do
-(`rewrites_feed`): SUB as CAN then `␦`, a stray byte as U+FFFD, a designation of a set the
-terminal shows as ASCII as one of ASCII, and a control sequence as one the terminal reads the
-same parameters, modes or SGR entries of (`csi_rw`, `long_rw`). It closes `Reads` too: a token the
-model reads, DECSCUSR among them, whose control sequence with an intermediate byte the terminal
-reads as `inter_feed_congr` says, and XTSAVE, which it reads as the model's save (`save_feed`),
-leaves the terminal as the sequences it reads as do (`reads_feed`). -/
+From a boundary, a token the mediator withholds or owns (`Stream.Token.verdict`), or VS16 the
+terminal drops (`Stream.dropsVs16`), leaves the terminal as it was, up to the character REP would
+repeat, which a DEL after it clears (`ignores_feed`): what reaches the terminal of it, a control,
+an escape, a string, an OSC or a control sequence, is one the terminal does nothing with
+(`hidden_feed`), and VS16 one the glyph it would join holds eight marks of or cannot grow to two
+columns (`dropped_feed`). A token the mediator rewrites leaves the terminal, up to the same
+character, as the bytes it is rewritten to do (`rewrites_feed`): SUB as CAN then `␦`, a stray
+byte as U+FFFD, a designation of a set the terminal shows as ASCII as one of ASCII, and a control
+sequence as one the terminal reads the same parameters, modes or SGR entries of (`csi_rw`,
+`long_rw`). It closes `Reads` too: a token the model reads, DECSCUSR among them, whose control
+sequence with an intermediate byte the terminal reads as `inter_feed_congr` says, and XTSAVE,
+which it reads as the model's save (`save_feed`), leaves the terminal as the sequences it reads
+as do (`reads_feed`). -/
 
 namespace Terminal.Vt.Hidden
 
@@ -2230,10 +2235,225 @@ theorem hidden_feed {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
     · exact char_idle hv hb ok h
   | .stray _, _, h => by rcases h with h | h <;> cases h
 
+/-! ## VS16 the terminal drops -/
+
+/-- A printable character of no width above ASCII, but a format character, widens the glyph it
+joins (`Vt.widens`) or else joins it. -/
+theorem print_zero_width {u : Vt} {c : Char} (hp : Printable c) (hh : 0x7F ≤ c.toNat)
+    (hw : charWidth c = 0) (hf : isFormatter c.toNat = false) :
+    u.print c = if u.widens c then u.printWiden c else u.printMark c := by
+  unfold Vt.print
+  dsimp only
+  rw [Conform.printChar_high u c hp hh, hw, ite_eq_left (by rfl),
+    ite_eq_right
+      (by
+        rw [hf]; exact Bool.false_ne_true)]
+
+/-- The glyph a mark joins (`Vt.markCol`) on a terminal a repaint reproduces is no shadow. -/
+theorem markCol_unshadowed {v : Vt} (hr : Renderable v) :
+    (v.getCell v.markCol v.cursor.y).width ≠ 0 := by
+  have hp := (rowOk_getRow hr v.cursor.y).pairs
+  unfold Vt.markCol
+  dsimp only
+  generalize (if v.cursor.pending then v.cursor.x else v.cursor.x - 1) = c0
+  by_cases h : (v.getCell c0 v.cursor.y).width = 0 ∧ c0 ≠ 0
+  · rw [ite_eq_left (by simp [h.1, h.2])]
+    have := ((hp c0).2 h.1).2
+    change (Row.at (v.getRow v.cursor.y) (c0 - 1)).width ≠ 0
+    omega
+  · rw [ite_eq_right (by simpa using h)]
+    intro h0
+    exact h ⟨h0, ((hp c0).2 h0).1⟩
+
+/-- A cell of the width and pen of the cell it is written over, which is no shadow, keeps every
+pair of its row. -/
+theorem pairOk_setCell {row : Row} {x : Nat} {c : Cell} (hp : ∀ j, PairOk row j)
+    (hn : (row.at x).width ≠ 0) (hw : c.width = (row.at x).width) (hpen : c.pen = (row.at x).pen) :
+    ∀ j, PairOk (row.setIfInBounds x c) j := by
+  have hat :
+    ∀ k, Row.at (row.setIfInBounds x c) k = if k = x ∧ x < row.size then c else row.at k := by
+    intro k
+    unfold Row.at
+    by_cases hk : k = x
+    · subst hk
+      by_cases hs : k < row.size
+      · rw [getD_set_self _ _ _ _ hs, ite_eq_left ⟨rfl, hs⟩]
+      · rw [ite_eq_right (fun h => hs h.2)]
+        simp [hs]
+    · rw [getD_set_ne _ _ _ _ _ hk, ite_eq_right (fun h => hk h.1)]
+  have hwk : ∀ k, (Row.at (row.setIfInBounds x c) k).width = (row.at k).width := by
+    intro k
+    rw [hat k]
+    split
+    · rename_i h
+      rw [h.1, hw]
+    · rfl
+  have hsk : ∀ k, Cell.shadow (Row.at (row.setIfInBounds x c) k) = Cell.shadow (row.at k) := by
+    intro k
+    rw [hat k]
+    split
+    · rename_i h
+      rw [h.1]
+      unfold Cell.shadow
+      rw [hpen]
+    · rfl
+  intro j
+  refine ⟨fun h2 => ?_, fun h0 => ?_⟩
+  · rw [hwk] at h2
+    rw [hsk, ← (hp j).1 h2, hat, ite_eq_right]
+    rintro ⟨hj, -⟩
+    subst hj
+    exact
+      hn
+        (by
+          rw [(hp j).1 h2]; rfl)
+  · rw [hwk] at h0
+    rw [hwk]
+    exact (hp j).2 h0
+
+/-- A row whose pairs are whole is its own repair around any column. -/
+theorem mendNear_of_pairOk {row : Row} (h : ∀ j, PairOk row j) (x : Nat) :
+    row.mendNear x = row := by
+  rw [Row.mendNear, mendAt_of_pairOk h, mendAt_of_pairOk h, mendAt_of_pairOk h, mendAt_of_pairOk h]
+
+/-- The row a cell written and repaired at its column leaves. -/
+theorem row_mend_put (v : Vt) (x y : Nat) (c : Cell) (hy : y < v.grid.size) :
+    ((v.putCell x y c).mendRow x y).getRow y = Row.mendNear ((v.getRow y).setIfInBounds x c) x := by
+  rw [mendRow_eq, ← getRow_putCell_same _ _ _ _ hy]
+  unfold Vt.getRow
+  apply getD_set_self
+  rw [putCell_eq]
+  simpa using hy
+
+/-- A mark the glyph it joins (`Vt.markCol`) has room for, on a terminal a repaint reproduces,
+joins that glyph and changes nothing else of the cursor's row. -/
+theorem row_printMark {v : Vt} (hr : Renderable v) (hy : v.cursor.y < v.grid.size) (m : Char)
+    (hcap : (v.getCell v.markCol v.cursor.y).marks.length < 8) :
+    (v.printMark m).getRow v.cursor.y =
+      (v.getRow v.cursor.y).setIfInBounds v.markCol
+        { v.getCell v.markCol v.cursor.y with
+          marks := (v.getCell v.markCol v.cursor.y).marks ++ [m] } := by
+  have hp := (rowOk_getRow hr v.cursor.y).pairs
+  unfold Vt.printMark
+  dsimp only
+  rw [ite_eq_right (by omega)]
+  show ((v.putCell _ _ _).mendRow _ _).getRow _ = _
+  rw [row_mend_put _ _ _ _ hy]
+  apply mendNear_of_pairOk
+  exact pairOk_setCell hp (markCol_unshadowed hr) rfl rfl
+
+/-- **VS16 a terminal drops, as `Stream.dropsVs16` judges it, leaves the terminal as it is**, from
+between sequences and characters on a terminal a repaint reproduces: the glyph it would join holds
+eight marks, which a mark the probe adds leaves unchanged, or it is one column wide in the last
+column, VS16 would make it two, and autowrap is off or the screen one column wide. -/
+theorem print_dropped {v : Vt} (hr : Renderable v) (hgd : Good v) (hg : v.pstate = .ground)
+    (hu : v.u8need = 0) (ha : v.u8acc = 0)
+    (hd : Stream.dropsVs16 Vt.feed Vt.colCount Vt.getRow Vt.cursorPos Vt.getModes v = true) :
+    v.print '\uFE0F' = v := by
+  have hy : v.cursor.y < v.grid.size := by
+    rw [hr.main.1]
+    exact hgd.curY
+  have hcx := Good.markCol_lt hgd
+  have hsize := (rowOk_getRow hr v.cursor.y).size
+  have probe : v.feed (Vt.Ref.utf8 [0x300]) = v.printMark '\u0300' := by
+    rw [show Vt.Ref.utf8 [0x300] = utf8 '\u0300' by decide,
+      utf8_feed _
+        (by
+          unfold Printable; decide)
+        hg hu ha,
+      print_zero_width
+        (by
+          unfold Printable; decide)
+        (by decide) (by decide +kernel) (by decide +kernel),
+      widens_of_ne hr (by decide), ite_eq_right Bool.false_ne_true]
+  rw [print_zero_width
+      (by
+        unfold Printable; decide)
+      (by decide) (by decide +kernel) (by decide +kernel)]
+  unfold Stream.dropsVs16 at hd
+  rw [probe] at hd
+  change
+    (decide ((v.printMark '\u0300').getRow v.cursor.y = v.getRow v.cursor.y) ||
+        decide
+            (((v.printMark '\u0300').getRow v.cursor.y).getD (v.cols - 1) default ≠
+              (v.getRow v.cursor.y).getD (v.cols - 1) default) &&
+          ((v.getRow v.cursor.y).getD (v.cols - 1) default).width == 1 &&
+          Vt.Ref.glyphWidth ((v.getRow v.cursor.y).getD (v.cols - 1) default).base
+              (((v.getRow v.cursor.y).getD (v.cols - 1) default).marks ++ ['\uFE0F']) ==
+            2 &&
+          (!v.modes.wrap || v.cols == 1)) =
+      true at hd
+  by_cases hcap : (v.getCell v.markCol v.cursor.y).marks.length < 8
+  · rw [row_printMark hr hy _ hcap] at hd
+    simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hd
+    rcases hd with hd | ⟨⟨⟨hd, h1⟩, h2⟩, h3⟩
+    · have hcx' : v.markCol < (v.getRow v.cursor.y).size := by
+        rw [hsize]; exact hcx
+      have e := congrArg (fun r : Row => (r.getD v.markCol default).marks.length) hd
+      simp only [getD_set_self _ _ _ _ hcx', List.length_append, List.length_singleton] at e
+      change
+        (v.getCell v.markCol v.cursor.y).marks.length + 1 =
+          (v.getCell v.markCol v.cursor.y).marks.length at e
+      omega
+    · have hlast : v.markCol = v.cols - 1 := by
+        by_cases hne : v.markCol = v.cols - 1
+        · exact hne
+        · exact absurd (getD_set_ne _ _ _ _ _ (Ne.symm hne)) hd
+      have hg1 : (v.getCell v.markCol v.cursor.y).width = 1 := by
+        rw [hlast]; exact h1
+      have hg2 :
+        Vt.Ref.glyphWidth (v.getCell v.markCol v.cursor.y).base
+            ((v.getCell v.markCol v.cursor.y).marks ++ ['\uFE0F']) =
+          2 := by
+        rw [hlast]; exact h2
+      have hwd : v.widens '\uFE0F' = true := by
+        unfold Vt.widens
+        simp only [hcap, hg1, hg2, decide_true, beq_self_eq_true, Bool.and_self]
+      rw [ite_eq_left hwd]
+      unfold Vt.printWiden
+      dsimp only
+      rw [ite_eq_right (by omega)]
+      rw [ite_eq_right]
+      simp only [Bool.not_eq_true'] at h3
+      rcases h3 with h3 | h3 <;> simp [h3]
+  · have hwd : v.widens '\uFE0F' = false := by
+      unfold Vt.widens
+      simp only [hcap, decide_false, Bool.false_and]
+    rw [ite_eq_right
+        (by
+          rw [hwd]; exact Bool.false_ne_true)]
+    unfold Vt.printMark
+    dsimp only
+    rw [ite_eq_left (by omega)]
+
+/-- VS16 a terminal drops (`Stream.dropsVs16`), fed between sequences and characters to a live
+terminal, leaves it as it is. -/
+theorem dropped_feed {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
+    (hd : Stream.dropsVs16 Vt.feed Vt.colCount Vt.getRow Vt.cursorPos Vt.getModes v = true) :
+    v.feed (Stream.Token.char '\uFE0F').bytes = v := by
+  obtain ⟨hg, hu⟩ := (atBoundary_iff v).1 hb
+  have ha := u8Ok_of_liveReachable hv hu
+  show v.feed (String.utf8EncodeChar '\uFE0F') = v
+  rw [← utf8_eq_utf8EncodeChar,
+    utf8_feed _
+      (by
+        unfold Printable; decide)
+      hg hu ha]
+  exact print_dropped (renderable_of_liveReachable hv) (good_of_liveReachable hv) hg hu ha hd
+
 theorem ignores_feed {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true) (t : Stream.Token)
-    (ok : t.Ok) (hidden : t.verdict = .withheld ∨ t.verdict = .owned) :
-    (v.feed t.bytes).feed [0x7F] = v.feed [0x7F] :=
-  ignores_of hb (hidden_feed hv hb t ok (hidden_cases hidden))
+    (ok : t.Ok)
+    (hidden :
+      t.verdict = .withheld ∨
+        t.verdict = .owned ∨
+        t.verdict = .widens ∧
+          Stream.dropsVs16 Vt.feed Vt.colCount Vt.getRow Vt.cursorPos Vt.getModes v = true) :
+    (v.feed t.bytes).feed [0x7F] = v.feed [0x7F] := by
+  rcases hidden with h | h | ⟨hw, hd⟩
+  · exact ignores_of hb (hidden_feed hv hb t ok (hidden_cases (.inl h)))
+  · exact ignores_of hb (hidden_feed hv hb t ok (hidden_cases (.inr h)))
+  · obtain rfl := Mediation.widens_char ok hw
+    rw [dropped_feed hv hb hd]
 
 /-! ## Rewritten tokens -/
 

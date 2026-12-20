@@ -4,7 +4,7 @@ import Linger.Os.CoreCode.Env
 import Linger.Session.CoreCode.Names
 import Linger.Session.CoreCode.Process
 import Linger.Session.CoreCode.Sockets
-public import Linger.Session.CoreSpec
+public import Linger.Session.CoreSpec.Names
 import Os.WorldCode
 import Linger.Target.CoreCode.Name
 import Linger.Target.CoreSpec

@@ -991,11 +991,12 @@ theorem cursor_print_narrow_margin {v : Vt} {ch : Char} (hpc : v.printChar ch = 
 
 theorem cursor_print_wide_fits {v : Vt} {ch : Char} (hpc : v.printChar ch = ch)
     (hw : charWidth ch = 2) (hins : v.modes.insert = false) (hpend : v.cursor.pending = false)
-    (hfit : v.cursor.x + 1 < v.cols) (hfit2 : v.cursor.x + 2 < v.cols) :
+    (hfit : v.cursor.x + 1 < v.cols) (hfit2 : v.cursor.x + 2 < v.cols)
+    (hj : v.joinsFlag ch = false) :
     (v.print ch).cursor =
       { v.cursor with
         x := v.cursor.x + 2, pending := false } := by
-  rw [print_wide_eq hpc hw hins hpend hfit]
+  rw [print_wide_eq hpc hw hins hpend hfit hj]
   simp only [cursor_unpadAbove]
   obtain ⟨hcur, hcol, -⟩ :=
     write_frame v
@@ -1018,11 +1019,12 @@ the advance clamps and arms wrap-pending — the state no absolute cursor move c
 express. -/
 theorem cursor_print_wide_margin {v : Vt} {ch : Char} (hpc : v.printChar ch = ch)
     (hw : charWidth ch = 2) (hins : v.modes.insert = false) (hpend : v.cursor.pending = false)
-    (hfit : v.cursor.x + 1 < v.cols) (hmar : v.cols ≤ v.cursor.x + 2) :
+    (hfit : v.cursor.x + 1 < v.cols) (hmar : v.cols ≤ v.cursor.x + 2)
+    (hj : v.joinsFlag ch = false) :
     (v.print ch).cursor =
       { v.cursor with
         x := v.cols - 1, pending := true } := by
-  rw [print_wide_eq hpc hw hins hpend hfit]
+  rw [print_wide_eq hpc hw hins hpend hfit hj]
   simp only [cursor_unpadAbove]
   obtain ⟨hcur, hcol, -⟩ :=
     write_frame v
@@ -1041,37 +1043,39 @@ theorem cursor_print_wide_margin {v : Vt} {ch : Char} (hpc : v.printChar ch = ch
     hcur, hcol]
 
 /-- A combining mark moves nothing: `print_mark_eq` is a write and a mend. -/
-theorem cursor_print_mark {v : Vt} {m : Char} (hpc : v.printChar m = m) (hw : charWidth m = 0)
+theorem cursor_print_mark {v : Vt} {m : Char} (hpc : v.printChar m = m)
+    (hw : charWidth m = 0 ∨ v.joinsFlag m = true) (hwd : v.widens m = false)
     (hpend : v.cursor.pending = false) (hnw : (v.getCell (v.cursor.x - 1) v.cursor.y).width ≠ 0)
     (hcap : (v.getCell (v.cursor.x - 1) v.cursor.y).marks.length < 8) :
     (v.print m).cursor = v.cursor := by
-  rw [print_mark_eq hpc hw hpend hnw hcap, cursor_mendRow, cursor_putCell]
+  rw [print_mark_eq hpc hw hwd hpend hnw hcap, cursor_mendRow, cursor_putCell]
 
 /-- …and it does not *disarm* wrap-pending either, which is what lets a run of marks on
 a final-column glyph all land on the same cell. -/
 theorem cursor_print_mark_pending {v : Vt} {m : Char} (hpc : v.printChar m = m)
-    (hw : charWidth m = 0) (hpend : v.cursor.pending = true)
-    (hnw : (v.getCell v.cursor.x v.cursor.y).width ≠ 0)
+    (hw : charWidth m = 0 ∨ v.joinsFlag m = true) (hwd : v.widens m = false)
+    (hpend : v.cursor.pending = true) (hnw : (v.getCell v.cursor.x v.cursor.y).width ≠ 0)
     (hcap : (v.getCell v.cursor.x v.cursor.y).marks.length < 8) :
     (v.print m).cursor = v.cursor := by
-  rw [print_mark_pending_eq hpc hw hpend hnw hcap, cursor_mendRow, cursor_putCell]
+  rw [print_mark_pending_eq hpc hw hwd hpend hnw hcap, cursor_mendRow, cursor_putCell]
 
 /-- A mark aimed at a wide glyph's shadow moves nothing either: `print_mark_shadow_eq` is a
 write on the glyph and a mend. -/
 theorem cursor_print_mark_shadow {v : Vt} {m : Char} (hpc : v.printChar m = m)
-    (hw : charWidth m = 0) (hpend : v.cursor.pending = false)
-    (hsh : (v.getCell (v.cursor.x - 1) v.cursor.y).width = 0) (hne : v.cursor.x - 1 ≠ 0)
+    (hw : charWidth m = 0 ∨ v.joinsFlag m = true) (hwd : v.widens m = false)
+    (hpend : v.cursor.pending = false) (hsh : (v.getCell (v.cursor.x - 1) v.cursor.y).width = 0)
+    (hne : v.cursor.x - 1 ≠ 0)
     (hcap : (v.getCell (v.cursor.x - 1 - 1) v.cursor.y).marks.length < 8) :
     (v.print m).cursor = v.cursor := by
-  rw [print_mark_shadow_eq hpc hw hpend hsh hne hcap, cursor_mendRow, cursor_putCell]
+  rw [print_mark_shadow_eq hpc hw hwd hpend hsh hne hcap, cursor_mendRow, cursor_putCell]
 
 /-- …nor one on the shadow with wrap pending, which it leaves armed. -/
 theorem cursor_print_mark_pending_shadow {v : Vt} {m : Char} (hpc : v.printChar m = m)
-    (hw : charWidth m = 0) (hpend : v.cursor.pending = true)
-    (hsh : (v.getCell v.cursor.x v.cursor.y).width = 0) (hne : v.cursor.x ≠ 0)
-    (hcap : (v.getCell (v.cursor.x - 1) v.cursor.y).marks.length < 8) :
+    (hw : charWidth m = 0 ∨ v.joinsFlag m = true) (hwd : v.widens m = false)
+    (hpend : v.cursor.pending = true) (hsh : (v.getCell v.cursor.x v.cursor.y).width = 0)
+    (hne : v.cursor.x ≠ 0) (hcap : (v.getCell (v.cursor.x - 1) v.cursor.y).marks.length < 8) :
     (v.print m).cursor = v.cursor := by
-  rw [print_mark_pending_shadow_eq hpc hw hpend hsh hne hcap, cursor_mendRow, cursor_putCell]
+  rw [print_mark_pending_shadow_eq hpc hw hwd hpend hsh hne hcap, cursor_mendRow, cursor_putCell]
 
 /-! ### Sticky projections of a print
 

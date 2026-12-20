@@ -82,7 +82,8 @@ emulator lays out the rows it writes. -/
 structure Cell where
   /-- The character drawn; a blank in a shadow cell. -/
   base : Char := ' '
-  /-- Combining characters drawn with `base`, usually none; printing attaches at most eight. -/
+  /-- Combining characters drawn with `base`, and a flag's second regional indicator, usually
+  none; printing attaches at most eight. -/
   marks : List Char := []
   /-- Display columns: 1, or 2 for the leading cell of a wide character and 0 for the shadow
   cell to its right. -/
@@ -603,9 +604,9 @@ shown; SCORC with a parameter ends at its final byte, as ECMA-48 ends a sequence
 cursor, as DEC STD 070 ignores a parameter a function does not implement (3.5.1.3) and Ghostty, VTE
 and tmux read it, where kitty ignores the sequence and xterm reads on past it as the same sequence;
 and a control sequence of more than 30 parameters does nothing, where xterm acts on it, its 30th
-parameter's digits running on past further separators. Insert mode and wide characters are outside
-the model. The pen keeps no underline colour (SGR 58), so a repaint, as on a reattach, shows a
-coloured underline in the default colour.
+parameter's digits running on past further separators. Text, wide characters, marks, flags and
+insert mode among it, is typed as `Screen.type` types it. The pen keeps no underline colour (SGR
+58), so a repaint, as on a reattach, shows a coloured underline in the default colour.
 
 How a row ends departs from three members at an edge of the principle: Ghostty and xterm keep a
 row soft after EL 1 from its last column and harden it after ECH short of that column, and Ghostty
@@ -639,6 +640,12 @@ structure Saved where
   /-- The saved shift state: Shift Out selected G1. -/
   so : Bool := false
   deriving DecidableEq
+
+/-- What DECSC saved, keeping only the cursor's position, its deferred wrap and the pen, with origin
+mode `origin` and ASCII in G0 and G1, G0 shifted in. -/
+@[expose]
+def Saved.plain (origin : Bool) (s : Saved) : Saved :=
+  { x := s.x, y := s.y, pending := s.pending, pen := s.pen, origin }
 
 /-- Cells by column and row, from 0. -/
 abbrev Grid := Nat → Nat → Cell
@@ -782,6 +789,15 @@ def unpadded : End → End
 def unpadNewest (h : List (Row × End)) : List (Row × End) :=
   h.dropLast ++ h.getLast?.toList.map fun p => (p.1, unpadded p.2)
 
+/-- Whether `row`, ending padded, keeps its pad before `next`, the row it runs into: `row` is two
+columns wide at least, its last cell is blank in its pen's background (`blank`), and `next` begins
+with a glyph of two columns. -/
+@[expose]
+def padsBefore (row next : Row) : Bool :=
+  decide (2 ≤ row.size) &&
+    decide (row.getD (row.size - 1) default = blank (row.getD (row.size - 1) default).pen) &&
+    (next.getD 0 default).width == 2
+
 namespace Screen
 
 /-- The screen with `c` at column `x` and row `y`. -/
@@ -806,19 +822,26 @@ def cursor (s : Screen) : Saved :=
 
 /-- Scroll the region up a row: its top row leaves, into the history with how it ends when it is
 the main screen's row 0, whatever the region's bottom, and its bottom row comes in blank. Rows
-that move together keep how they end; the row above the region, whose line the region's top row
-continued, and the row the scroll leaves over the blank one keep theirs, a padded end turning soft
-(`unpadded`), and the blank row ends hard. -/
+that move together keep how they end; the row the scroll leaves over the blank one keeps its end,
+a padded end turning soft (`unpadded`), the row above the region keeps its end, padded only before
+a glyph of two columns (`padsBefore`), and the blank row ends hard. -/
 @[expose]
 def scrollUp (s : Screen) : Screen :=
+  let cell := fun x y =>
+    if s.top ≤ y ∧ y < s.bot then s.cell x (y + 1)
+    else if y = s.bot then blank s.pen else s.cell x y
   { s with
-    cell := fun x y =>
-      if s.top ≤ y ∧ y < s.bot then s.cell x (y + 1)
-      else if y = s.bot then blank s.pen else s.cell x y,
+    cell,
     ends := fun y =>
       if s.top ≤ y ∧ y < s.bot then
         if y + 1 < s.bot then s.ends (y + 1) else unpadded (s.ends s.bot)
-      else if y = s.bot then .hard else if y + 1 = s.top then unpadded (s.ends y) else s.ends y,
+      else
+        if y = s.bot then .hard
+        else
+          if y + 1 = s.top then
+            if padsBefore (s.rowOf y) (Array.ofFn (n := s.cols) fun x => cell x s.top) then s.ends y
+            else unpadded (s.ends y)
+          else s.ends y,
     history :=
       if s.top = 0 ∧ s.main.isNone then newest s.cap (s.history ++ [(s.rowOf 0, s.ends 0)])
       else s.history }
@@ -840,6 +863,14 @@ def scrollDown (s : Screen) : Screen :=
         if s.top ≤ y ∧ y ≤ s.bot then .hard
         else if y + 1 = s.top then unpadded (s.ends y) else s.ends y,
     history := if s.top = 0 ∧ s.main.isNone then unpadNewest s.history else s.history }
+
+/-- Whether `row`, ending padded above the cursor's row or as the history's newest, keeps its pad
+through DL `n`: each row DL brings up to the cursor's row, one at a time, is one of the region's
+and begins with a glyph of two columns (`padsBefore`). -/
+@[expose]
+def keepsDl (s : Screen) (row : Row) (n : Nat) : Bool :=
+  decide (s.y + count n ≤ s.bot) &&
+    (List.range (count n)).all fun i => padsBefore row (s.rowOf (s.y + i + 1))
 
 /-- CR: to the first column (ECMA-48 8.3.15). -/
 @[expose]
@@ -1493,9 +1524,15 @@ def Seq.act (s : Screen) : Seq → Screen
           else s.cell x y,
         ends := fun y =>
           if s.y ≤ y ∧ y ≤ s.bot then if y + count n < s.bot then s.ends (y + count n) else .hard
-          else if y + 1 = s.y then unpadded (s.ends y) else s.ends y,
-        history := if s.y = 0 ∧ s.main.isNone then unpadNewest s.history else s.history, x := 0,
-        pending := false }
+          else
+            if y + 1 = s.y then if s.keepsDl (s.rowOf y) n then s.ends y else unpadded (s.ends y)
+            else s.ends y,
+        history :=
+          if s.y = 0 ∧ s.main.isNone then
+            if s.keepsDl ((s.history.getLast?.map Prod.fst).getD #[]) n then s.history
+            else unpadNewest s.history
+          else s.history,
+        x := 0, pending := false }
   | .su n => Nat.repeat Screen.scrollUp (min (count n) (s.bot - s.top + 1)) s
   | .sd n => Nat.repeat Screen.scrollDown (min (count n) (s.bot - s.top + 1)) s
   | .ich n =>
@@ -1604,14 +1641,15 @@ def Seq.apply (s : Screen) : Seq → Screen
 
 /-- `s` is what a terminal shows through its accessors: its size, each cell on the screen and how
 each row ends, the cursor, the pen, the modes, the scroll region, which screen is shown, the
-title, the character REP repeats, the character sets, what XTSAVE saved, and the history, each
-row with how it ends, which keeps the newest `cap` rows. -/
+title, the character REP repeats, the character sets, what XTSAVE saved, the history, each row
+with how it ends, which keeps the newest `cap` rows, and what DECSC saved for the screen shown
+and, while the alternate screen is shown, for the main one. -/
 @[expose]
 def Reads {V : Type} (colCount rowCount : V → Nat) (getRow : V → Nat → Row) (rowEnd : V → Nat → End)
     (cursorPos : V → Nat × Nat) (getPen : V → Pen) (getModes : V → Modes) (getSlots : V → Slots)
     (stick : V → Sticky) (windowTitle : V → String) (repeats : V → Option Char)
-    (scrollback : V → List Row) (historyEnds : V → List End) (cap : Nat) (v : V) (s : Screen) :
-    Prop :=
+    (scrollback : V → List Row) (historyEnds : V → List End) (savedCursor : V → Saved)
+    (stashedCursor : V → Option Saved) (cap : Nat) (v : V) (s : Screen) : Prop :=
   s.cols = colCount v ∧
     s.rows = rowCount v ∧
     (∀ y < s.rows, ∀ x < s.cols, s.cell x y = (getRow v y).getD x default) ∧
@@ -1629,7 +1667,32 @@ def Reads {V : Type} (colCount rowCount : V → Nat) (getRow : V → Nat → Row
     s.so = (stick v).so ∧
     s.slots = getSlots v ∧
     (∀ y < s.rows, s.ends y = rowEnd v y) ∧
-    s.history.map Prod.fst = scrollback v ∧ s.history.map Prod.snd = historyEnds v ∧ s.cap = cap
+    s.history.map Prod.fst = scrollback v ∧
+    s.history.map Prod.snd = historyEnds v ∧
+    s.cap = cap ∧ s.saved = savedCursor v ∧ s.main.map (·.2.2) = stashedCursor v
+
+/-- `w` reads as `v` does through every accessor of a terminal but its modes and what DECSC saved:
+its size, its rows and how they end, the cursor and its deferred wrap, the pen, what XTSAVE saved,
+the history and how its rows end, the fields a repaint keeps (`Sticky`), the title, the character
+REP repeats, and whether it is between sequences and characters. -/
+@[expose]
+def ReadsAlike {V : Type} (colCount rowCount : V → Nat) (getRow : V → Nat → Row)
+    (rowEnd : V → Nat → End) (cursorPos : V → Nat × Nat) (cursorWaits : V → Bool) (getPen : V → Pen)
+    (getSlots : V → Slots) (scrollback : V → List Row) (historyEnds : V → List End)
+    (stick : V → Sticky) (windowTitle : V → String) (repeats : V → Option Char)
+    (atBoundary : V → Bool) (v w : V) : Prop :=
+  colCount w = colCount v ∧
+    rowCount w = rowCount v ∧
+    getRow w = getRow v ∧
+    rowEnd w = rowEnd v ∧
+    cursorPos w = cursorPos v ∧
+    cursorWaits w = cursorWaits v ∧
+    getPen w = getPen v ∧
+    getSlots w = getSlots v ∧
+    scrollback w = scrollback v ∧
+    historyEnds w = historyEnds v ∧
+    stick w = stick v ∧
+    windowTitle w = windowTitle v ∧ repeats w = repeats v ∧ atBoundary w = atBoundary v
 
 /-- Two screens agree on everything a screen holds, each grid on the screen's cells and rows. -/
 @[expose]
@@ -1693,15 +1756,6 @@ def WrapsEarly {V : Type} (colCount : V → Nat) (getRow : V → Nat → Row) (r
     (getRow u left).getD (colCount v - 1) default = blank g.pen ∧
     (getRow u next).getD 0 default = g ∧ (getRow u next).getD 1 default = shadowOf g
 
-/-- Whether `row`, ending padded, keeps its pad before `next`, the row it runs into: `row` is two
-columns wide at least, its last cell is blank in its pen's background (`blank`), and `next` begins
-with a glyph of two columns. -/
-@[expose]
-def padsBefore (row next : Row) : Bool :=
-  decide (2 ≤ row.size) &&
-    decide (row.getD (row.size - 1) default = blank (row.getD (row.size - 1) default).pen) &&
-    (next.getD 0 default).width == 2
-
 /-- The end a row that ends `e` keeps before `next`, the row it runs into, as the decoder's door
 loads it: hard between rows of two widths, soft for a padded end without its pad before a glyph of
 two columns (`Ref.padsBefore`), and else `e`. -/
@@ -1719,6 +1773,138 @@ def loadedEnds : List (Row × End) → List (Row × End)
   | [] => []
   | [(row, _)] => [(row, .hard)]
   | (row, e) :: next :: rest => (row, loadedEnd row next.1 e) :: loadedEnds (next :: rest)
+
+/-! ### Text -/
+
+namespace Screen
+
+/-- Whether the cell at column `x` of row `y` is half a glyph of two columns: two columns wide
+without a shadow on its right, or a shadow without a glyph of two columns on its left. -/
+@[expose]
+def half (s : Screen) (x y : Nat) : Bool :=
+  (s.cell x y).width == 2 && (decide (s.cols ≤ x + 1) || (s.cell (x + 1) y).width != 0) ||
+    (s.cell x y).width == 0 && (x == 0 || (s.cell (x - 1) y).width != 2)
+
+/-- Row `y` with each half of a glyph (`half`) erased in its pen's background (`blank`), and each
+other shadow the shadow of the glyph on its left (`shadowOf`). -/
+@[expose]
+def mend (s : Screen) (y : Nat) : Screen :=
+  { s with
+    cell := fun x y' =>
+      if y' = y ∧ x < s.cols then
+        if s.half x y then blank (s.cell x y).pen
+        else if (s.cell x y).width = 0 then shadowOf (s.cell (x - 1) y) else s.cell x y
+      else s.cell x y' }
+
+/-- The screen with the row above row `y`, or the history's newest above the main screen's row 0,
+ending as `unpadded` leaves it unless it keeps its pad before row `y` (`padsBefore`). -/
+@[expose]
+def unpadAbove (s : Screen) (y : Nat) : Screen :=
+  if y = 0 then
+    if s.main.isNone && s.history.getLast?.all (fun p => !padsBefore p.1 (s.rowOf 0)) then
+      { s with history := unpadNewest s.history }
+    else s
+  else
+    if padsBefore (s.rowOf (y - 1)) (s.rowOf y) then s
+    else s.setEnd (y - 1) (unpadded (s.ends (y - 1)))
+
+/-- Insert mode's shift (IRM) by `n` columns: the cursor's row moves right from the cursor, what
+passes the last column leaving, and is mended (`mend`). -/
+@[expose]
+def shift (s : Screen) (n : Nat) : Screen :=
+  ({ s with cell := fun x y => if y = s.y ∧ s.x + n ≤ x then s.cell (x - n) y else s.cell x y } :
+        Screen).mend
+    s.y
+
+/-- An early wrap from the cursor's cell, which becomes a pad blank in `p`'s background (`blank`):
+the row is mended, the row above it unpadded (`unpadAbove`), and the wrap ends it padded. -/
+@[expose]
+def wrapEarly (s : Screen) (p : Pen) : Screen :=
+  (((s.put s.x s.y (blank p)).mend s.y).unpadAbove s.y).wrapEnding .padded
+
+/-- The glyph `g` laid at the cursor, with its shadow (`shadowOf`) when it takes two columns, or as
+a blank of its pen when they do not fit: the row is mended (`mend`), ends soft for a padded end the
+glyph reaches, and the cursor advances by its columns, holding at the last column with a wrap
+pending, and the row above it is unpadded (`unpadAbove`). -/
+@[expose]
+def lay (s : Screen) (g : Cell) : Screen :=
+  let s :=
+    if g.width = 2 ∧ s.cols ≤ s.x + 1 then s.put s.x s.y { base := ' ', pen := g.pen }
+    else if g.width = 2 then (s.put s.x s.y g).put (s.x + 1) s.y (shadowOf g) else s.put s.x s.y g
+  let s := s.mend s.y
+  let s := if s.cols ≤ s.x + g.width ∧ s.ends s.y = .padded then s.setEnd s.y .soft else s
+  let s :=
+    if s.cols ≤ s.x + g.width then
+      { s with
+        x := s.cols - 1, pending := true }
+    else
+      { s with
+        x := s.x + g.width, pending := false }
+  s.unpadAbove s.y
+
+/-- The glyph `g` placed at the cursor: a pending wrap wraps first under autowrap (`wrapEnding`),
+one of two columns in the last column wraps early under autowrap on a screen two columns wide or
+more (`wrapEarly`), insert mode shifts the row by its columns (`shift`), ending soft a padded end,
+and the glyph is laid (`lay`). -/
+@[expose]
+def place (s : Screen) (g : Cell) : Screen :=
+  let s := if s.pending ∧ s.modes.wrap then s.wrapEnding .soft else { s with pending := false }
+  let s :=
+    if g.width = 2 ∧ 2 ≤ s.cols ∧ s.cols ≤ s.x + 1 ∧ s.modes.wrap then s.wrapEarly g.pen else s
+  let s :=
+    if s.modes.insert then
+      let s := s.shift g.width
+      if s.ends s.y = .padded then s.setEnd s.y .soft else s
+    else s
+  s.lay g
+
+/-- The column of the glyph a mark joins: the cursor's with a wrap pending, else the one before
+it, or the glyph of two columns left of that when it holds a shadow past the first column. -/
+@[expose]
+def target (s : Screen) : Nat :=
+  let x := if s.pending then s.x else s.x - 1
+  if (s.cell x s.y).width = 0 ∧ x ≠ 0 then x - 1 else x
+
+/-- The mark `m` joined to the glyph at column `t` of the cursor's row, which is mended (`mend`)
+and ends soft for a padded end when `t` is the last column. -/
+@[expose]
+def join (s : Screen) (t : Nat) (m : Char) : Screen :=
+  let s := (s.put t s.y { s.cell t s.y with marks := (s.cell t s.y).marks ++ [m] }).mend s.y
+  if s.cols ≤ t + 1 ∧ s.ends s.y = .padded then s.setEnd s.y .soft else s
+
+/-- The glyph `g` of one column at column `t` of the cursor's row laid two columns wide (`lay`):
+from its column when a column follows it, after an early wrap in its pen (`wrapEarly`) under
+autowrap on a screen two columns wide or more, and else not at all. -/
+@[expose]
+def widen (s : Screen) (t : Nat) (g : Cell) : Screen :=
+  if t + 1 < s.cols then { s with x := t }.lay { g with width := 2 }
+  else
+    if 2 ≤ s.cols ∧ s.modes.wrap then ({ s with x := t }.wrapEarly g.pen).lay { g with width := 2 }
+    else s
+
+/-- A printable character typed, drawn from the character set in use (`decGraphic`): one of no
+column, or a regional indicator after one with no marks, joins the glyph `target` names (`join`),
+which widens when it makes it two columns (`glyphWidth`, `widen`), unless the glyph holds eight
+marks, and any other is placed as a glyph of its columns (`place`). REP then repeats the character
+when it is placed, nothing after a format character, and what it repeated after any other. -/
+@[expose]
+def type (s : Screen) (c : Char) : Screen :=
+  let drawn := if (s.so && s.g1) || (!s.so && s.g0) then decGraphic c else c
+  let t := s.target
+  let g := s.cell t s.y
+  if
+      width drawn = 0 ∨
+        regional drawn = true ∧
+          (s.pending = true ∨ s.x ≠ 0) ∧ regional g.base = true ∧ g.marks = [] then
+    let s : Screen := { s with last := if Format drawn then none else s.last }
+    if 8 ≤ g.marks.length then s
+    else
+      if g.width = 1 ∧ glyphWidth g.base (g.marks ++ [drawn]) = 2 then
+        s.widen t { g with marks := g.marks ++ [drawn] }
+      else s.join t drawn
+  else { s.place { base := drawn, width := width drawn, pen := s.pen } with last := some c }
+
+end Screen
 
 /-! ### What leaves a padded end without its glyph -/
 
@@ -1935,6 +2121,19 @@ def Kept.Ok : Kept → Prop
   | .sixel d | .apc d => ∀ b ∈ d, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A
   | .hyperlink p u => ∀ b ∈ p ++ u, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A
 
+/-- A mark a glyph keeps: a printable character of no column. -/
+@[expose]
+def isMark (m : Char) : Bool := decide (Render.Printable m) && width m == 0
+
+/-- What a glyph whose base is `base` keeps of the marks `marks`: a first regional indicator after
+a regional indicator, and the marks (`isMark`), eight at most. -/
+@[expose]
+def keptMarks (base : Char) : List Char → List Char
+  | m :: rest =>
+    if regional base && regional m then (m :: rest.filter isMark).take 8
+    else ((m :: rest).filter isMark).take 8
+  | [] => []
+
 end Ref
 
 /-! ## Lines, and a record of other widths laid out at these
@@ -2003,8 +2202,9 @@ it; a print after one that filled the last column ends the row soft and goes on 
 column of the next row, as `Ref.Screen.print` does for the characters one column wide it covers;
 a character two columns wide that does not fit in the last column of a terminal two columns wide
 or more leaves a pad there (`Ref.blank`), ends the row padded and goes on likewise
-(`Ref.WrapsEarly`), and one column wide prints as a blank. A row the print fills holds its cells
-alone, whatever the row held before. -/
+(`Ref.WrapsEarly`), and one column wide prints as a blank with the marks a blank keeps
+(`Ref.keptMarks`) but VS16 (U+FE0F). A row the print fills holds its cells alone, whatever the row
+held before. -/
 @[expose]
 def LinePrint.print (cols : Nat) (s : LinePrint) (c : Cell) : LinePrint :=
   if c.width = 0 then s
@@ -2018,7 +2218,7 @@ def LinePrint.print (cols : Nat) (s : LinePrint) (c : Cell) : LinePrint :=
       if c.width = 2 ∧ cols ≤ s.x + 1 then
         s.row.setIfInBounds s.x
           { c with
-            base := ' ', width := 1 }
+            base := ' ', marks := (Ref.keptMarks ' ' c.marks).filter (· != '\uFE0F'), width := 1 }
       else
         if c.width = 2 then
           (s.row.setIfInBounds s.x c).setIfInBounds (s.x + 1) { width := 0, pen := c.pen }
@@ -2053,15 +2253,6 @@ def wrapLine (cols : Nat) (e : End) (pad : Pen) (line : List Cell) : List (Row �
 
 namespace Ref
 
-/-- A mark a glyph keeps: a printable character of no column. -/
-@[expose]
-def isMark (m : Char) : Bool := decide (Render.Printable m) && width m == 0
-
-/-- What a glyph whose base is `base` keeps of the marks `marks`: the marks (`isMark`), eight at
-most. -/
-@[expose]
-def keptMarks (_ : Char) (marks : List Char) : List Char := (marks.filter isMark).take 8
-
 /-- A cell as a glyph of these widths: a printable base of one column or two, with the marks it
 keeps (`keptMarks`), as wide as they make it (`glyphWidth`), and any other cell a blank of its
 pen. -/
@@ -2072,9 +2263,21 @@ def glyphOf (c : Cell) : Cell :=
       width := glyphWidth c.base (keptMarks c.base c.marks), pen := c.pen }
   else { pen := c.pen }
 
-/-- The glyphs of `cells`, from the left: each cell but the shadows as a glyph (`glyphOf`). -/
+/-- Glyphs with each regional indicator with no marks joined by a regional indicator after it, from
+the left, as a flag. -/
 @[expose]
-def glyphsOf (cells : List Cell) : List Cell := (cells.filter fun c => c.width != 0).map glyphOf
+def paired : List Cell → List Cell
+  | a :: b :: rest =>
+    if regional a.base && a.marks.isEmpty && regional b.base then
+      { a with marks := keptMarks a.base (b.base :: b.marks) } :: paired rest
+    else a :: paired (b :: rest)
+  | l => l
+
+/-- The glyphs of `cells`, from the left: each cell but the shadows as a glyph (`glyphOf`), with
+flags paired (`paired`). -/
+@[expose]
+def glyphsOf (cells : List Cell) : List Cell :=
+  paired ((cells.filter fun c => c.width != 0).map glyphOf)
 
 /-- The glyphs of a row, from the left (`glyphsOf`). -/
 @[expose]

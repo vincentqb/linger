@@ -833,6 +833,27 @@ theorem restoreCursor_saveCursor {v : Vt}
     simp only [↓reduceIte]
     rw [show min (max v.cursor.y v.top) v.bot = v.cursor.y by omega, ← ho]
 
+/-- A regional indicator takes two columns. -/
+theorem width_regional {c : Char} (h : Ref.regional c = true) : Ref.width c = 2 := by
+  have hr : 0x1F1E6 ≤ c.toNat ∧ c.toNat ≤ 0x1F1FF := by
+    unfold Ref.regional at h
+    simpa only [Bool.and_eq_true, decide_eq_true_eq] using h
+  have key : ∀ k < 26, Ref.width (Char.ofNat (0x1F1E6 + k)) = 2 := by decide +kernel
+  have e := key (c.toNat - 0x1F1E6) (by omega)
+  rwa [show 0x1F1E6 + (c.toNat - 0x1F1E6) = c.toNat by omega, Char.ofNat_toNat] at e
+
+/-- A character of other than two columns is no regional indicator. -/
+theorem regional_of_width {c : Char} (h : charWidth c ≠ 2) : Ref.regional c = false := by
+  cases hr : Ref.regional c
+  · rfl
+  · exact absurd (width_regional hr) h
+
+/-- A character that is no regional indicator joins no flag (`Vt.joinsFlag`). -/
+theorem joinsFlag_of_regional {v : Vt} {c : Char} (h : Ref.regional c = false) :
+    v.joinsFlag c = false := by
+  unfold Vt.joinsFlag
+  simp only [h, Bool.false_and]
+
 /-- No mouse protocol is one a terminal tracks. -/
 theorem tracking_zero : Ref.Tracking 0 := Or.inl rfl
 
@@ -863,6 +884,14 @@ theorem tracking_protocolOf (p : Nat) : Ref.Tracking (protocolOf p) := by
     unfold Ref.Tracking
     omega
   · exact tracking_zero
+
+/-- A glyph keeps eight marks at most. -/
+theorem length_keptMarks (b : Char) (ms : List Char) : (Ref.keptMarks b ms).length ≤ 8 := by
+  cases ms with
+  | nil => exact Nat.zero_le _
+  | cons m rest =>
+    rw [Ref.keptMarks]
+    split <;> exact List.length_take_le _ _
 
 end Terminal.Vt
 
@@ -1396,8 +1425,69 @@ theorem printMark {v : Vt} (ch : Char) (h : Good v) : Good (v.printMark ch) := b
     | with_reducible exact h
     | exact set_ends _ (mendRow _ _ (putCell _ _ _ h))
 
+theorem markCol_lt {v : Vt} (h : Good v) : v.markCol < v.cols := by
+  have := h.curX
+  unfold Vt.markCol
+  dsimp only
+  split <;> split <;> omega
+
+theorem wrapEarly {v : Vt} (p : Pen) (h : Good v) : Good (v.wrapEarly p) :=
+  wrapEnding _ (unpadAbove _ _ (mendRow _ _ (putCell _ _ _ h)))
+
+theorem layWide {v : Vt} (g : Cell) (h : Good v) : Good (v.layWide g) := by
+  have := h.colsPos
+  have := h.curX
+  have hu :=
+    mendRow v.cursor.x v.cursor.y
+      (putCell (v.cursor.x + 1) v.cursor.y (Cell.shadow g) (putCell v.cursor.x v.cursor.y g h))
+  unfold Vt.layWide
+  dsimp only
+  split
+  · have h' :=
+      set_cursor
+        (((v.putCell v.cursor.x v.cursor.y g).putCell (v.cursor.x + 1) v.cursor.y
+              (Cell.shadow g)).mendRow
+          v.cursor.x v.cursor.y)
+        { v.cursor with
+          x := v.cols - 1, pending := true }
+        (show v.cols - 1 < v.cols by omega) h.curY h.originIn
+        (fun _ => show v.cols - 1 + 1 = v.cols by omega) hu
+    exact unpadAbove _ _ { h' with }
+  · rename_i hlt
+    have h' :=
+      set_cursor
+        (((v.putCell v.cursor.x v.cursor.y g).putCell (v.cursor.x + 1) v.cursor.y
+              (Cell.shadow g)).mendRow
+          v.cursor.x v.cursor.y)
+        { v.cursor with
+          x := v.cursor.x + 2, pending := false }
+        (show v.cursor.x + 2 < v.cols by omega) h.curY h.originIn (pend_of_false rfl) hu
+    exact unpadAbove _ _ { h' with }
+
+theorem printWiden {v : Vt} (c : Char) (h : Good v) : Good (v.printWiden c) := by
+  have hw :
+    Good
+      { v with
+        cursor :=
+          { v.cursor with
+            x := v.markCol, pending := false } } :=
+    set_cursor v _ (markCol_lt h) h.curY h.originIn (pend_of_false rfl) h
+  unfold Vt.printWiden
+  dsimp only
+  split
+  · exact layWide _ hw
+  · split
+    · exact layWide _ (wrapEarly _ hw)
+    · exact h
+
 theorem print {v : Vt} (ch : Char) (h : Good v) : Good (v.print ch) := by
-  have hm := printMark (v.printChar ch) h
+  have hm :
+    Good
+      (if v.widens (v.printChar ch) = true then v.printWiden (v.printChar ch)
+      else v.printMark (v.printChar ch)) := by
+    split
+    · exact printWiden _ h
+    · exact printMark _ h
   have ha :=
     printAdvance (charWidth (v.printChar ch))
       (printPut (v.printChar ch) (charWidth (v.printChar ch))
@@ -2794,18 +2884,69 @@ theorem off_printAdvance (v : Vt) (w : Nat) : offScreen (v.printAdvance w) = off
 theorem off_printMark (v : Vt) (ch : Char) : offScreen (v.printMark ch) = offScreen v := by
   rw [frame_printMark]; rfl
 
+theorem off_layWide (v : Vt) (g : Cell) : offScreen (v.layWide g) = offScreen v := by
+  unfold Vt.layWide
+  dsimp only
+  split <;> rfl
+
+theorem off_wrapEarly (v : Vt) (p : Pen) : offScreen (v.wrapEarly p) = offScreen v := by
+  unfold Vt.wrapEarly
+  rw [frame_wrapEnding]
+  rfl
+
+theorem off_printWiden (v : Vt) (c : Char) : offScreen (v.printWiden c) = offScreen v := by
+  unfold Vt.printWiden
+  dsimp only
+  split
+  · exact off_layWide _ _
+  · split
+    · exact (off_layWide _ _).trans (off_wrapEarly _ _)
+    · rfl
+
+/-- A CR and LF leave the cursor at the start of a row with nothing pending. -/
+theorem crlf_cursor (u : Vt) :
+    u.carriageReturn.lineFeed.cursor.x = 0 ∧ u.carriageReturn.lineFeed.cursor.pending = false := by
+  unfold Vt.carriageReturn Vt.lineFeed Vt.clearPending Vt.scrollUp Vt.scrollUpIn
+  dsimp only
+  repeat' split
+  all_goals exact ⟨rfl, rfl⟩
+
+/-- A wrap leaves the cursor at the start of a row with nothing pending. -/
+theorem wrapEnding_cursor (u : Vt) (e : End) :
+    (u.wrapEnding e).cursor.x = 0 ∧ (u.wrapEnding e).cursor.pending = false := by
+  unfold Vt.wrapEnding
+  split
+  · split
+    · exact crlf_cursor u
+    · exact ⟨rfl, rfl⟩
+  · split
+    · exact crlf_cursor u
+    · exact crlf_cursor u
+
+/-- An early wrap leaves the cursor at the start of a row with nothing pending. -/
+theorem wrapEarly_cursor (u : Vt) (p : Pen) :
+    (u.wrapEarly p).cursor.x = 0 ∧ (u.wrapEarly p).cursor.pending = false := wrapEnding_cursor _ _
+
 /-- How the row above a row, or the history's newest row, ends is not off the screen's record. -/
 theorem off_unpadAbove (v : Vt) (y : Nat) (on : Bool) :
     offScreen (v.unpadAbove y on) = offScreen v := rfl
 
 /-- Printing preserves every field outside the grid, how its rows end, the cursor and history. -/
 theorem off_print (v : Vt) (ch : Char) : offScreen (v.print ch) = offScreen v := by
+  have hm :
+    offScreen
+        (if v.widens (v.printChar ch) = true then v.printWiden (v.printChar ch)
+        else v.printMark (v.printChar ch)) =
+      offScreen v := by
+    split
+    · exact off_printWiden _ _
+    · exact off_printMark _ _
   unfold Vt.print
   dsimp only
   split
   · split
-    · exact (off_set_last _ _).trans (off_printMark _ _)
-    · exact off_printMark _ _
+    · exact (off_set_last _ _).trans hm
+    · exact hm
   · exact
       ((off_set_last _ _).trans (off_unpadAbove _ _ _)).trans
         (((((off_printAdvance _ _).trans (off_printPut _ _ _)).trans (off_printShift _ _)).trans
