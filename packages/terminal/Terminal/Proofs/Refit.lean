@@ -251,7 +251,10 @@ theorem retained_plan :
           [.text ((Vt.init 2 1).feed [0x41, 0x0A]).title.toSlice,
             .bytes (afterTitle ((Vt.init 2 1).feed [0x41, 0x0A]))],
         pending := [] } := by
-  simp only [start, Render.scrollbackAnsi, Render.sbRows_observed]
   decide +kernel
+
+/-- A plan whose step writes the end of a history, which `clearingHistory` respells. -/
+theorem next_cleared : ∃ p : Plan, next 4096 p ≠ clearingHistory next 4096 p :=
+  ⟨{ parts := [], pending := Render.historyEnd }, by decide +kernel⟩
 
 end Terminal.Replay

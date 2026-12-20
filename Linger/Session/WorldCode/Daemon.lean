@@ -214,6 +214,9 @@ child, every owned client transport, and the checkpoint hooks. -/
 structure Rt (M : Session.Machine Terminal.Vt.Vt Plan) where
   /-- The session machine's state; `pump` replaces it with the driver's result. -/
   st : M.State
+  /-- The paints of the session's newest history rows, which `pump` follows, each replay fills and
+  each replay's steps take (`Replay.nextWith`). -/
+  paint : Replay.Cache := Replay.Cache.empty
   /-- The nonblocking listening socket at the session's path. -/
   listenFd : UInt32
   /-- The nonblocking pty master of the session's terminal. -/
@@ -658,7 +661,7 @@ and physical heap footprint are outside that bound. Each attempt's outcome is de
 machine, while a full socket waits for the POLLOUT that resumes it. A write that fails for any
 other reason loses the peer the same way, reported: a client's broken transport costs that
 client alone, never the session. -/
-def flushConn (c : Conn) : IO (Option Conn) := do
+def flushConn (paint : Replay.Cache) (c : Conn) : IO (Option Conn) := do
   let mut c := c
   let mut filled := false
   while true do
@@ -667,7 +670,7 @@ def flushConn (c : Conn) : IO (Option Conn) := do
         break
       match c.replay with
       | some plan =>
-        match Replay.next Linger.Session.outputChunk plan with
+        match Replay.nextWith paint Linger.Session.outputChunk plan with
         | none =>
           c := { c with replay := none }
           continue
@@ -677,7 +680,7 @@ def flushConn (c : Conn) : IO (Option Conn) := do
             continue
           let (q, cut) :=
             Session.queue.enqueue (outbufCap - Session.queue.owed c.after) Session.queue.empty
-              (ByteArray.mk (Session.wire.encode (.output bytes)).toArray)
+              (Session.wire.encode (.output bytes)).toByteArray
           if cut then
             return none
           c := { c with out := q }
@@ -928,7 +931,7 @@ private def perform (st : M.State) (rt : Rt M) : (eff : Effect Plan) → IO (Rt 
       if cut then
         -- `Buf.reachableOut_bound`: cut the slow client rather than grow
         return (← rt.closeConn c.fd, true)
-      match ← flushConn c with
+      match ← flushConn rt.paint c with
       | none =>
         return (← rt.closeConn c.fd, true)
       | some c =>
@@ -942,7 +945,11 @@ private def perform (st : M.State) (rt : Rt M) : (eff : Effect Plan) → IO (Rt 
         return (rt, false)
       if c.replay.isSome then
         return (← rt.closeConn c.fd, true)
-      match ← flushConn { c with replay := some plan } with
+      let paint := rt.paint
+      let rt := { rt with paint := Replay.Cache.empty }
+      let paint := paint.fill (M.screen st)
+      let rt := { rt with paint }
+      match ← flushConn paint { c with replay := some plan } with
       | none =>
         return (← rt.closeConn c.fd, true)
       | some c =>
@@ -1068,10 +1075,12 @@ that does not drain its replies among them, removes its client before the rest o
 framer released this round is stepped, and its framer, with what it holds, is gone with its
 transport. Nothing it runs raises, since its executor answers every effect. -/
 def pump (rt : Rt M) (evs : List Event) : BaseIO (Rt M) := do
-  let result ←
+  let ⟨st, world, exiting⟩ ←
     Session.drive.run M.step executeEffect { st := rt.st, world := rt, exiting := rt.exiting } evs
-  return { result.world with
-      st := result.st, exiting := result.exiting }
+  let paint := world.paint
+  let world := { world with paint := Replay.Cache.empty }
+  return { world with
+      st, exiting, paint := paint.follow (M.screen st) }
 
 /-- A round's events, after what the daemon reads of the world when a connection the session machine
 does not show as attached (`peers`) sent a message, as a request is: the clocks, whether the session's
@@ -1246,7 +1255,7 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
     if (rt.conn? c.fd).isNone then
       continue
     if r &&& POLLOUT != 0 then
-      match ← flushConn ((rt.conn? c.fd).getD c) with
+      match ← flushConn rt.paint ((rt.conn? c.fd).getD c) with
       | none =>
         rt ← rt.closeConn c.fd
         if !c.closing then
@@ -1359,7 +1368,7 @@ def drainConns (rt : Rt M) : IO (Rt M) := do
     let revs ← poll fds (Array.replicate fds.size POLLOUT) (Int32.ofNat (min 100 (deadline - now)))
     for (c, i) in polled.zipIdx do
       if revs[i]! &&& (POLLOUT ||| POLLHUP ||| POLLERR) != 0 then
-        match ← flushConn c with
+        match ← flushConn rt.paint c with
         | some c =>
           if c.pending then
             rt := rt.setConn c
@@ -1548,12 +1557,12 @@ private def untaken (asked : Except String ByteArray) (taken : Option Bool) : St
 
 /-- Every byte the daemon still owes connection `c`, in order and framed as it would send them:
 its backlog, the rest of its repaint, then what follows the repaint. -/
-private def owedOf (c : Conn) : IO (List UInt8) := do
+private def owedOf (paint : Replay.Cache) (c : Conn) : IO (List UInt8) := do
   let mut chunks : Array (List UInt8) := #[(Session.queue.pending c.out).toList]
   let mut rest := c.replay
   repeat
     let some plan := rest | break
-    match Replay.next Linger.Session.outputChunk plan with
+    match Replay.nextWith paint Linger.Session.outputChunk plan with
     | none =>
       rest := none
     | some (bytes, plan) =>
@@ -1637,7 +1646,7 @@ private def upgradeTo (id : String) (login : Bool) (rt : Rt M) (asker : Nat) (ex
     return (rt, why)
   let mut conns : List Linger.Session.Handoff.Conn := []
   for c in rt.conns do
-    conns := conns ++ [{ fd := c.fd.toNat, owed := ← owedOf c, closeBy := c.closeBy }]
+    conns := conns ++ [{ fd := c.fd.toNat, owed := ← owedOf rt.paint c, closeBy := c.closeBy }]
   let world : Linger.Session.Handoff.World :=
     { listenFd := rt.listenFd.toNat, ptyFd := rt.ptyFd.toNat, childPid := rt.childPid.toNat,
       programFd := rt.programFd.map (·.fd.toNat), signals := (sigRead.toNat, sigWrite.toNat),

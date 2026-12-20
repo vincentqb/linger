@@ -79,7 +79,7 @@ def stall (rt : Rt Session.impl) (fd : UInt32) : IO (Rt Session.impl) := do
     let ready ← poll #[fd] #[POLLOUT] 0
     if ready[0]! &&& POLLOUT == 0 then
       break
-    match ← flushConn c with
+    match ← flushConn rt.paint c with
     | none =>
       rt ← rt.closeConn fd
       break

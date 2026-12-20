@@ -67,6 +67,13 @@ def scaleBudgetKb : Nat := 1600000
 the replayed marker. -/
 def attachCpuBudgetMs : Nat := 100
 
+/-- How many reattaches `scaleRun` measures its daemon's CPU over. -/
+def reattaches : Nat := 10
+
+/-- The most user-mode CPU milliseconds the loop of the daemon of `scaleRun` may spend over
+`reattaches` reattaches, each from the client's start to the replayed marker. -/
+def replayCpuBudgetMs : Nat := 320
+
 /-- What `scaleRun` saw: whether each step completed, what it produced and what it cost. -/
 structure Scale where
   /-- Whether the screen showed the marker printed after the 10,050 lines. -/
@@ -82,6 +89,14 @@ structure Scale where
   clientCpuMs : Option Nat
   /-- Whether the detach checkpoint on disk came to hold the full ring. -/
   saved : Bool
+  /-- Whether each of `reattaches` more reattaches at 200x50 replayed the marker. -/
+  rereplayed : Bool
+  /-- The user-mode CPU milliseconds of the daemon's loop over those reattaches, each from the
+  client's start to the replayed marker, where `/proc` reports it (`loopMs`). -/
+  daemonCpuMs : Option Nat
+  /-- The user-mode CPU milliseconds of the daemon's loop from typing the fill to the marker on the
+  screen, where `/proc` reports it (`loopMs`). -/
+  fillCpuMs : Option Nat
   /-- That checkpoint's size in bytes. -/
   size : UInt64
   /-- The daemon's peak resident set in KiB, where `/proc` reports it. -/
@@ -95,21 +110,47 @@ structure Scale where
   /-- Milliseconds from the detach to the full checkpoint on disk. -/
   saveMs : Nat
 
+/-- The user-mode CPU milliseconds the daemon's loop, the thread of `after` that spent the most,
+spent between two reads of `Env.daemonThreadsUserMs`, `before` and `after`. -/
+def loopMs (before after : List (String × Nat)) : Option Nat :=
+  let busiest := after.foldl (fun best t => if best.all (·.2 < t.2) then some t else best) none
+  busiest.map fun (tid, ms) => ms - (before.lookup tid).getD 0
+
+/-- Whether each of `reattaches` reattaches of `name` at 200x50 replayed the marker `SCALE-42`, each
+wait `hangMs`, and the user-mode CPU milliseconds its daemon's loop spent over them, each from the
+client's start to the marker, where `/proc` reports it. -/
+def reattachCpu (e : Env) (name : String) : IO (Bool × Option Nat) := do
+  let mut replayed := true
+  let mut total : Option Nat := some 0
+  for _ in [0:reattaches] do
+    let before ← e.daemonThreadsUserMs name
+    let client ← e.spawn #["attach", name] 200 50
+    try
+      replayed := replayed && (← client.awaitNeedle "SCALE-42" hangMs)
+      let after ← e.daemonThreadsUserMs name
+      total := total.bind fun t => before.bind fun b => after.bind fun a => (loopMs b a).map (t + ·)
+    finally
+      client.bye
+  return (replayed, total)
+
 /-- A 200-column session with its 10,000-row history ring full of varied text: fill it, export it
-with `capture --history`, replay it to a reattach and checkpoint it on the detach, each wait
-`hangMs`. -/
+with `capture --history`, replay it to a reattach and checkpoint it on the detach, then replay it to
+`reattaches` more, each wait `hangMs`. -/
 def scaleRun (e : Env) : IO Scale := do
   let name := "scale"
   try
     e.typeIn name #["true"]
     let _ ← e.cli #["resize", name, "200", "50"]
     let start ← Os.Shell.monotonicMs
+    let fillFrom ← e.daemonThreadsUserMs name
     e.typeIn name
         #["awk 'BEGIN { for (i = 0; i < 10050; i++) { s = \"\"; for (j = 0; j < 20; j++) s = s sprintf(\"%09d \", 20 * i + j); print s } }'; echo SCALE-$((40+2))"]
     let filled ←
       await s!"a capture of {name} to show SCALE-42"
           (return has (← e.out #["capture", name]) "SCALE-42")
     let fillMs := (← Os.Shell.monotonicMs) - start
+    let fillTo ← e.daemonThreadsUserMs name
+    let fillCpuMs := fillFrom.bind fun b => fillTo.bind (loopMs b ·)
     let start ← Os.Shell.monotonicMs
     let history ← e.cliTimeout #["capture", "--history", name] hangMs
     let captureMs := (← Os.Shell.monotonicMs) - start
@@ -140,10 +181,12 @@ def scaleRun (e : Env) : IO Scale := do
         e.daemonPeakKb name
       else
         pure none
+    let (rereplayed, daemonCpuMs) ← reattachCpu e name
     let scale : Scale :=
       { filled, historyRc := history.map (·.1),
         historyLines := (history.map fun (_, text, _) => (lines text).length).getD 0, replayed,
-        clientCpuMs, saved, size, peak, fillMs, captureMs, replayMs, saveMs }
+        clientCpuMs, saved, rereplayed, daemonCpuMs, fillCpuMs, size, peak, fillMs, captureMs,
+        replayMs, saveMs }
     return scale
   finally
     e.killAll #[name]
@@ -160,6 +203,8 @@ private def scaleChecks (e : Env) : IO Unit := do
       s!"the daemon's peak resident set stays within {scaleBudgetKb} KiB ({s.peak} KiB)"
   expectMeasured s.clientCpuMs.isSome (s.replayed && s.clientCpuMs.all (· ≤ attachCpuBudgetMs))
       s!"an attach that replays a full ring costs its client at most {attachCpuBudgetMs} ms of user CPU ({s.clientCpuMs.getD 0} ms)"
+  expectMeasured s.daemonCpuMs.isSome (s.rereplayed && s.daemonCpuMs.all (· ≤ replayCpuBudgetMs))
+      s!"{reattaches} attaches that replay a full ring cost its daemon's loop at most {replayCpuBudgetMs} ms of user CPU ({s.daemonCpuMs.getD 0} ms; the fill {s.fillCpuMs.getD 0} ms)"
 
 /-- A resume runs in its saved directory, or in `$HOME` when that is gone, and says so; with
 HOME unset or empty, a resume and an attach refuse it before a daemon begins, exit 1 on the line

@@ -8,6 +8,7 @@ import all Terminal.CoreCode.Replay
 import all Terminal.CoreCode.Vt
 import all Terminal.CoreCode.Render
 import all Terminal.Proofs.Render.Grid
+import all Terminal.Proofs.Render.Row
 import all Terminal.Proofs.Render.Scrollback
 
 /-! A replay cursor denotes the exact remaining renderer stream. These
@@ -21,10 +22,143 @@ def partBytes : Part → Render.Bytes
   | .bytes bytes => bytes
   | .rows rows pen => Render.joinCRLF (Render.rowsAnsi rows pen)
   | .text text => Render.utf8s text.copy.toList
+  | .walk lead after newest cols push _ _ =>
+    lead ++ hist (select cols Render.sbReplayBytes newest []) push after
 
 def partsBytes (parts : List Part) : Render.Bytes := parts.flatMap partBytes
 
 def remaining (p : Plan) : Render.Bytes := p.pending ++ partsBytes p.parts
+
+/-- `bytesOnto`'s loop: the first `i` bytes, then `acc`. -/
+theorem bytesOnto_go (b : ByteArray) :
+    ∀ (i : Nat) (h : i ≤ b.size) (acc : Render.Bytes),
+      bytesOnto.go b i h acc = b.data.toList.take i ++ acc
+  | 0, _, acc => by simp [bytesOnto.go]
+  | i + 1, h, acc => by
+    rw [bytesOnto.go, bytesOnto_go b i _ _]
+    have hi : i < b.data.toList.length := by
+      simp only [Array.length_toList]; exact h
+    rw [List.take_add_one, List.getElem?_eq_getElem hi]
+    simp [List.append_assoc, ByteArray.getElem_eq_getElem_data]
+
+theorem bytesOnto_eq (b : ByteArray) (tail : Render.Bytes) :
+    bytesOnto b tail = b.data.toList ++ tail := by
+  unfold bytesOnto
+  rw [bytesOnto_go,
+    List.take_of_length_le (l := b.data.toList) (i := b.size) (Nat.le_of_eq Array.length_toList)]
+
+theorem bytesOnto_toByteArray (l tail : Render.Bytes) :
+    bytesOnto l.toByteArray tail = l ++ tail := by rw [bytesOnto_eq, List.toList_data_toByteArray]
+
+/-- A row's paint from any pen is the optional SGR of its first cell that paints, then the rest
+of its paint from that cell's pen. -/
+theorem foldl_rowSlot_lead :
+    ∀ (cs : List Cell) (p : Pen),
+      cs.foldl Render.rowSlot ([], p) =
+        match cs.find? (fun c => c.width != 0) with
+        | none => ([], p)
+        | some c =>
+          ((if c.pen == p then [] else Render.penSgr c.pen) ++
+              (cs.foldl Render.rowSlot ([], c.pen)).1,
+            (cs.foldl Render.rowSlot ([], c.pen)).2)
+  | [], p => rfl
+  | c :: cs, p => by
+    by_cases hw : c.width = 0
+    · have hf : (c :: cs).find? (fun c => c.width != 0) = cs.find? (fun c => c.width != 0) := by
+        simp [hw]
+      rw [hf, List.foldl_cons, Render.rowSlot_eq_shadow c [] p hw, foldl_rowSlot_lead cs p]
+      split
+      · rfl
+      · rename_i d _
+        rw [List.foldl_cons, Render.rowSlot_eq_shadow c [] d.pen hw]
+    · have hf : (c :: cs).find? (fun c => c.width != 0) = some c := by simp [hw]
+      rw [hf]
+      simp only [List.foldl_cons]
+      rw [Render.rowSlot_eq_nonzero [] p c hw, Render.rowSlot_eq_nonzero [] c.pen c hw]
+      obtain ⟨h1, h2⟩ :=
+        Render.rowSlot_fold_split cs
+          ((if c.pen == p then [] else [] ++ Render.penSgr c.pen) ++ Render.cellText c) c.pen
+      obtain ⟨h3, h4⟩ :=
+        Render.rowSlot_fold_split cs
+          ((if c.pen == c.pen then [] else [] ++ Render.penSgr c.pen) ++ Render.cellText c) c.pen
+      ext
+      · rw [h1, h3]; simp [List.append_assoc]
+      · rw [h2, h4]
+
+theorem rowAnsi_lead (f : Row) (p : Pen) :
+    Render.rowAnsi f p =
+      match f.find? (fun c => c.width != 0) with
+      | none => ([], p)
+      | some c =>
+        ((if c.pen == p then [] else Render.penSgr c.pen) ++ (Render.rowAnsi f c.pen).1,
+          (Render.rowAnsi f c.pen).2) := by
+  unfold Render.rowAnsi
+  simp only [← Array.foldl_toList, ← Array.find?_toList]
+  exact foldl_rowSlot_lead f.toList p
+
+theorem onto_ofFitted (f : Row) (pen : Pen) (tail : Render.Bytes) :
+    (Paint.ofFitted f).onto pen tail = (Render.rowAnsi f pen).1 ++ tail := by
+  rw [rowAnsi_lead f pen]
+  unfold Paint.ofFitted
+  cases f.find? (fun c => c.width != 0) <;> simp [Paint.onto, bytesOnto_toByteArray]
+
+theorem after_ofFitted (f : Row) (pen : Pen) :
+    (Paint.ofFitted f).after pen = (Render.rowAnsi f pen).2 := by
+  rw [rowAnsi_lead f pen]
+  unfold Paint.ofFitted
+  cases f.find? (fun c => c.width != 0) <;> simp [Paint.after]
+
+theorem cost_ofFitted (f : Row) : (Paint.ofFitted f).cost = Render.sbRowCost f := by
+  unfold Render.sbRowCost
+  rw [rowAnsi_lead f {}]
+  unfold Paint.ofFitted
+  cases f.find? (fun c => c.width != 0) with
+  | none => rfl
+  | some c => by_cases hc : c.pen = ({} : Pen) <;> simp [hc]
+
+theorem fitList_eq (row : Row) (cols : Nat) : fitList row cols = fitRow row cols := by
+  rw [fitList_eq_fitArr]
+  rfl
+
+theorem select_eq (cols : Nat) :
+    ∀ (left : Nat) (rows : List Row) (acc : List Paint),
+      select cols left rows acc = ((Render.sbTake cols left rows).map Paint.ofFitted).reverse ++ acc
+  | _, [], acc => by simp [select, Render.sbTake]
+  | left, row :: rows, acc => by
+    simp only [select, Render.sbTake, Paint.of, fitList_eq, cost_ofFitted]
+    split
+    · rw [select_eq cols _ rows _]
+      simp [List.reverse_cons, List.append_assoc]
+    · simp
+
+theorem paintsOnto_map :
+    ∀ (f : Row) (fs : List Row) (pen : Pen) (tail : Render.Bytes),
+      paintsOnto ((f :: fs).map Paint.ofFitted) pen tail =
+        Render.joinCRLF (Render.rowsAnsi (f :: fs) pen) ++ tail
+  | f, [], pen, tail => by simp [paintsOnto, onto_ofFitted, Render.rowsAnsi, Render.joinCRLF]
+  | f, g :: fs, pen, tail => by
+    simp only [List.map_cons, paintsOnto]
+    rw [onto_ofFitted, after_ofFitted, ← List.map_cons, paintsOnto_map g fs]
+    simp [Render.rowsAnsi, Render.joinCRLF, List.append_assoc]
+
+/-- The history a repaint walks to is the history stage's rows and their push, then what follows
+it. -/
+theorem walk_bytes (v : Vt) (after : Render.Bytes) :
+    hist (select v.cols Render.sbReplayBytes v.scrollback.reverse []) v.rows after =
+      (if (Render.sbRows v).isEmpty then []
+        else
+          Render.csiNum 3 0x4A ++ Render.gridAnsi (Render.sbRows v) ++
+            (List.replicate v.rows Render.crlfB).flatten) ++
+        after := by
+  rw [select_eq, List.append_nil, ← List.map_reverse]
+  unfold Render.sbRows
+  generalize (Render.sbTake v.cols Render.sbReplayBytes v.scrollback.reverse).reverse = fs
+  cases fs with
+  | nil => simp [hist]
+  | cons f fs =>
+    simp only [hist, List.map_cons]
+    rw [← List.map_cons, paintsOnto_map, Render.gridAnsi_eq]
+    simp [List.append_assoc]
 
 /-- The snapshot cursor denotes the same stream as the complete renderer,
 including both screens, inherited row pens, separators and final controls, between the
@@ -33,10 +167,13 @@ theorem start_faithful (v : Vt) : remaining (start v) = Render.synced v := by
   unfold start remaining partsBytes Render.synced Render.restore Render.restoreBody
     Render.screensAnsi Render.keptAnsi
   cases v.altGrid with
-  | none => simp [partBytes, Render.gridAnsi_eq, Render.titleAnsi, List.append_assoc]
+  | none =>
+    simp [-scrollback_eq, partBytes, walk_bytes, Render.scrollbackAnsi, Render.gridAnsi_eq,
+      Render.titleAnsi, List.append_assoc]
   | some saved =>
     rcases saved with ⟨grid, cur, pen⟩
-    simp [partBytes, Render.gridAnsi_eq, Render.titleAnsi, List.append_assoc]
+    simp [-scrollback_eq, partBytes, walk_bytes, Render.scrollbackAnsi, Render.gridAnsi_eq,
+      Render.titleAnsi, List.append_assoc]
 
 theorem text_uncons (text : String.Slice) :
     partBytes (.text text) =
@@ -71,6 +208,7 @@ theorem next_faithful {budget : Nat} {p q : Plan} {bytes : Render.Bytes}
   · simp only [remaining, partsBytes, List.flatMap_cons, List.nil_append, *]
     rw [rows_uncons, ‹Render.rowAnsi _ _ = _›]
     simp [List.append_assoc]
+  · simp [remaining, partsBytes, partBytes, List.append_assoc, *]
 
 /-- A step never emits more bytes than its budget. -/
 public theorem next_bounded {budget : Nat} {p q : Plan} {bytes : Render.Bytes}
@@ -100,7 +238,8 @@ def sourceCount (parts : List Part) : Nat :=
         match part with
         | .bytes _ => 0
         | .rows rows _ => rows.length
-        | .text text => text.copy.toList.length)).sum
+        | .text text => text.copy.toList.length
+        | .walk .. => 0)).sum
 
 def work (p : Plan) : Nat := (remaining p).length + sourceCount p.parts + p.parts.length
 
@@ -126,13 +265,15 @@ theorem next_progress {budget : Nat} {p q : Plan} {bytes : Render.Bytes} (positi
     omega
   · simp_all [work, sourceCount]
   · simp_all [work, sourceCount]
+  · simp_all [work, sourceCount]
 
-/-- Sum of literal stages, independent of all screen paints. -/
+/-- Sum of literal stages, the history's among them, independent of all screen paints. -/
 def literalBytes (parts : List Part) : Nat :=
   (parts.map
       (fun part =>
         match part with
         | .bytes bytes => bytes.length
+        | .walk .. => (partBytes part).length
         | _ => 0)).sum
 
 def largestRow (rows : List Row) : Nat := rows.foldr (fun row n => max (Render.sbRowCost row) n) 0
@@ -143,7 +284,8 @@ def largestPaint (parts : List Part) : Nat :=
       match part with
       | .bytes _ => n
       | .rows rows _ => max (largestRow rows) n
-      | .text _ => max 16384 n)
+      | .text _ => max 16384 n
+      | .walk .. => n)
     0
 
 /-- A cursor's serialized storage is paid for by its literal stages plus just
@@ -176,6 +318,8 @@ theorem next_storage {budget : Nat} {p q : Plan} {bytes : Render.Bytes}
     have sep : (if rows.isEmpty = true then ([] : Render.Bytes) else [0x0D, 0x0A]).length ≤ 2 := by
       split <;> simp
     simp_all [storageBudget, literalBytes, largestPaint, largestRow]
+    omega
+  · simp_all [storageBudget, literalBytes, largestPaint, partBytes]
     omega
 
 theorem next_parts {budget : Nat} {p q : Plan} {bytes : Render.Bytes}
@@ -277,5 +421,58 @@ theorem Emits.unique {P : Type} {next : Nat → P → Option (Render.Bytes × P)
       rw [h] at h'
       cases h'
       rw [ih more']
+
+/-- An entry's paint of a row is the row's paint, whatever the entry holds. -/
+theorem Entry.paintOf_eq (e : Entry) (row : Row) (cols : Nat) :
+    e.paintOf row cols = Paint.of row cols := by
+  unfold Entry.paintOf
+  split
+  · rename_i h
+    obtain ⟨hc, hr⟩ := h
+    simp only [withPtrEq, decide_eq_true_eq] at hr
+    rw [e.valid, hr, hc]
+  · rfl
+
+/-- A cache's paint of a row is the row's paint, whatever the cache holds. -/
+theorem Cache.paint_eq (c : Cache) (row : Row) (cols age : Nat) :
+    c.paint row cols age = Paint.of row cols := by
+  unfold Cache.paint
+  split
+  · exact Entry.paintOf_eq _ row cols
+  · rfl
+
+theorem selectWith_eq (c : Cache) (cols : Nat) :
+    ∀ (left age : Nat) (rows : List Row) (acc : List Paint),
+      selectWith c cols left age rows acc = select cols left rows acc
+  | _, _, [], _ => rfl
+  | left, age, row :: rows, acc => by
+    simp only [selectWith, select, Cache.paint_eq]
+    by_cases h : (Paint.of row cols).cost ≤ left
+    · simp only [h, ↓reduceIte]
+      exact selectWith_eq c cols _ _ rows _
+    · simp only [h, ↓reduceIte]
+
+/-- A step with a cache is the step without it. -/
+theorem nextWith_eq (c : Cache) (budget : Nat) (p : Plan) :
+    nextWith c budget p = next budget p := by
+  rcases p with ⟨parts, pending⟩
+  cases pending with
+  | cons b bs => rfl
+  | nil =>
+    cases parts with
+    | nil => rfl
+    | cons part parts =>
+      cases part with
+      | walk lead after newest cols push size oldest => simp only [nextWith, next, selectWith_eq]
+      | bytes _ => rfl
+      | rows _ _ => rfl
+      | text _ => rfl
+
+/-- A plan whose next step differs at budgets one and two. -/
+theorem next_widens : ∃ p : Plan, next 2 p ≠ next 1 p :=
+  ⟨{ parts := [], pending := [0, 0] }, by decide⟩
+
+/-- A plan with a step. -/
+theorem next_steps : ∃ p : Plan, next 1 p ≠ none := ⟨{ parts := [], pending := [0] }, by decide⟩
 
 end Terminal.Replay

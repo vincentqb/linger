@@ -10,12 +10,17 @@ code_grep '^[[:space:]]+after : Buf := Session[.]queue[.]empty$' 'Linger/Session
   || fail "following output bypasses the proved byte buffer"
 code_grep '^[[:space:]]+[|] [.]replay id plan => do$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
   || fail "the runtime no longer receives the captured replay plan"
-code_grep '^[[:space:]]+match ← flushConn [{] c with replay := some plan [}] with$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+code_grep '^[[:space:]]+match ← flushConn paint [{] c with replay := some plan [}] with$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
   || fail "the runtime no longer executes the captured replay plan"
+code_grep '^[[:space:]]+let paint := paint[.]fill [(]M[.]screen st[)]$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  && code_grep '^[[:space:]]+st, exiting, paint := paint[.]follow [(]M[.]screen st[)] [}]$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  || fail "a replay or a pump no longer brings the history's paints up to date"
 ! code_grep 'Replay[.]start|Render[.]restore' 'Linger/Session/WorldCode/Daemon.lean' \
   || fail "the daemon must consume the captured cursor without constructing another repaint"
-code_grep '^[[:space:]]+match Replay[.]next Linger[.]Session[.]outputChunk plan with$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+code_grep '^[[:space:]]+match Replay[.]nextWith paint Linger[.]Session[.]outputChunk plan with$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
   || fail "replay advancement no longer uses the proved output chunk"
+! code_grep 'Replay[.]next ' 'Linger/Session/WorldCode/Daemon.lean' \
+  || fail "the daemon steps a replay without the history's paints"
 code_grep '^def replayFrameCap : Nat := Linger[.]Session[.]outputChunk [+] [(]Session[.]wire[.]encode [(][.]output [[][]][)][)][.]length$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
   || fail "replay reservation no longer includes the wire encoder's frame overhead"
 code_grep '^[[:space:]]+let cap := followingCap outbufCap replayFrameCap [(]Session[.]queue[.]owed c[.]out[)]$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
@@ -325,7 +330,7 @@ flat_has "$daemon_code" 'def report [(]message : String[)] : IO Unit := do try I
 
 # The shared driver proves feedback order, termination and invariant preservation.
 # Its IO adapter must forward the actual state and retain the returned state/exit.
-printf '%s\n' "$daemon_code" | CG_RE='(^|[[:space:]])def pump [(]rt : Rt M[)] [(]evs : List Event[)] : BaseIO [(]Rt M[)] := do let result ← Session[.]drive[.]run M[.]step executeEffect [{] st := rt[.]st, world := rt, exiting := rt[.]exiting [}] evs return [{] result[.]world with st := result[.]st, exiting := result[.]exiting [}]' awk "$CODE_AWK" >/dev/null \
+printf '%s\n' "$daemon_code" | CG_RE='(^|[[:space:]])def pump [(]rt : Rt M[)] [(]evs : List Event[)] : BaseIO [(]Rt M[)] := do let ⟨st, world, exiting⟩ ← Session[.]drive[.]run M[.]step executeEffect [{] st := rt[.]st, world := rt, exiting := rt[.]exiting [}] evs let paint := world[.]paint let world := [{] world with paint := Replay[.]Cache[.]empty [}] return [{] world with st, exiting, paint := paint[.]follow [(]M[.]screen st[)] [}]' awk "$CODE_AWK" >/dev/null \
   || fail "daemon pump must use the proved driver with its actual state and exit flag"
 code_grep '^private def perform [(]st : M[.]State[)] [(]rt : Rt M[)] : [(]eff : Effect Plan[)] → IO [(]Rt M × Driver[.]Reply eff[)]$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
   || fail "effect interpreter must implement the driver's dependent reply type"

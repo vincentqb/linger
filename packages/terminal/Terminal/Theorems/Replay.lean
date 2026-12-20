@@ -542,7 +542,7 @@ theorem replay_history_rejects_cleared :
   rw [Replay.clearingHistory_refit] at emits
   rw [Replay.refit_stream _ _ Replay.historyCleared_fixed _ 13 Replay.retained_plan
       (by decide +kernel) (by decide +kernel) emits] at kept
-  simp only [Replay.start, Render.scrollbackAnsi, Render.sbRows_observed] at kept
+  rw [Render.sbRows_observed] at kept
   exact absurd (congrArg List.length kept) (by decide +kernel)
 
 theorem replay_history_rejects_alt :
@@ -572,7 +572,6 @@ theorem replay_history_rejects_alt :
   rw [Replay.erasingOnAlt_refit] at emits
   rw [Replay.refit_stream _ _ Replay.altErased_fixed _ 13 Replay.retained_plan (by decide +kernel)
       (by decide +kernel) emits] at main
-  simp only [Replay.start, Render.scrollbackAnsi, Render.sbRows_observed] at main
   exact absurd main (by decide +kernel)
 
 theorem replay_keeps (budget : Nat) (positive : 0 < budget) (v w : Vt.Vt)

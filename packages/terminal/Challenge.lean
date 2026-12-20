@@ -97,6 +97,11 @@ def Terminal.Replay.start : Vt.Vt → Replay.Plan := sorry
 def Terminal.Replay.next :
     (budget : Nat) → Replay.Plan → Option (Render.Bytes × Replay.Plan) := sorry
 
+def Terminal.Replay.Cache : Type := sorry
+
+def Terminal.Replay.nextWith :
+    Replay.Cache → (budget : Nat) → Replay.Plan → Option (Render.Bytes × Replay.Plan) := sorry
+
 namespace Terminal
 
 theorem replay_restores (budget : Nat) (positive : 0 < budget) (v w : Vt.Vt) :
@@ -5883,6 +5888,32 @@ theorem parser_agrees_rejects_fresh :
           (chunks.foldl (Vt.Ref.fresh (Vt.Parser.of (Vt.Vt.init 1 1)) Vt.Parser.feed)
                 (Vt.Parser.of v)).windowTitle =
             (chunks.foldl Vt.Vt.feed v).windowTitle := by
+  sorry
+
+theorem replay_cached (cache : Replay.Cache) (budget : Nat) (p : Replay.Plan) :
+    Replay.nextWith cache budget p = Replay.next budget p := by sorry
+
+@[kills replay_cached]
+theorem replay_cached_rejects_overrun :
+    ¬∀ (cache : Replay.Cache) (budget : Nat) (p : Replay.Plan),
+        (fun (_ : Replay.Cache) (budget : Nat) (p : Replay.Plan) => Replay.next (budget + 1) p)
+            cache budget p =
+          Replay.next budget p := by
+  sorry
+
+@[kills replay_cached]
+theorem replay_cached_rejects_stopped :
+    ¬∀ (cache : Replay.Cache) (budget : Nat) (p : Replay.Plan),
+        (fun (_ : Replay.Cache) (_ : Nat) (_ : Replay.Plan) =>
+              (none : Option (Render.Bytes × Replay.Plan)))
+            cache budget p =
+          Replay.next budget p := by
+  sorry
+
+@[kills replay_cached]
+theorem replay_cached_rejects_cleared :
+    ¬∀ (cache : Replay.Cache) (budget : Nat) (p : Replay.Plan),
+        Replay.nextWith cache budget p = Replay.clearingHistory Replay.next budget p := by
   sorry
 
 end Terminal

@@ -357,7 +357,7 @@ if [ -d /proc/self ]; then
   agent_skips=0 resume_skips=0 robust_skips=0 title_skips=0 quiet_skips=0 upgrade_skips=0
   interop_skips=0 overview_skips=0 remote_skips=0
 else
-  agent_skips=3 resume_skips=2 robust_skips=5 title_skips=1 quiet_skips=4 upgrade_skips=1
+  agent_skips=3 resume_skips=3 robust_skips=5 title_skips=1 quiet_skips=4 upgrade_skips=1
   interop_skips=1 overview_skips=4 remote_skips=1
 fi
 # A check of an opt-out of transparent huge pages reads /proc only on a kernel with them: the
@@ -384,7 +384,7 @@ fi
 # shellcheck disable=SC2086  # each skip count is a number
 ./.lake/build/bin/suites --suites \
   manager:172 delivery:53 attach:140:$attach_skips agent:83:$agent_skips \
-  resume:66:$resume_skips watch:53 title:19:$title_skips graphics:9 robust:61:$robust_skips \
+  resume:67:$resume_skips watch:53 title:19:$title_skips graphics:9 robust:61:$robust_skips \
   interop:78:$interop_skips recipes:35 status:51 terminal:39 overview:55:$overview_skips \
   remote:94:$remote_skips shells:3 identity:42 \
   quiet:7:$quiet_skips upgrade:43:$upgrade_skips rename:23 api:11 \

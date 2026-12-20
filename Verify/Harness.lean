@@ -1585,11 +1585,14 @@ def hugePagesSaid (unshown : Option String) (read : String) : String :=
   | some why => s!"skipped: {why}"
   | none => read
 
+/-- The fields of a `stat` record of `/proc` from its third, the state, on. -/
+private def statOf (stat : String) : List String :=
+  -- The parenthesized command name may hold spaces; the fields after it start at state.
+  (((stat.splitOn ")").getLastD "").splitOn " ").filter (· != "")
+
 /-- The fields of `/proc/<pid>/stat` from its third, the state, on. -/
 private def statFields (pid : UInt32) : IO (List String) := do
-  let stat ← IO.FS.readFile s!"/proc/{pid}/stat"
-  -- The parenthesized command name may hold spaces; the fields after it start at state.
-  return (((stat.splitOn ")").getLastD "").splitOn " ").filter (· != "")
+  return statOf (← IO.FS.readFile s!"/proc/{pid}/stat")
 
 /-- What process `pid` and the children it has reaped have used, from one read of
 `/proc/<pid>/stat`: its CPU milliseconds and theirs, in USER_HZ ticks of 10 ms, and their minor
@@ -1618,6 +1621,30 @@ def processUserMs (pid : UInt32) : IO (Option Nat) := do
     return some (utime * 10)
   | none =>
     throw (IO.userError s!"unreadable /proc/{pid}/stat")
+
+/-- The user-mode CPU milliseconds of each thread of the daemon behind `name`, by thread id, from
+the utime of `/proc/<pid>/task/<tid>/stat` in USER_HZ ticks of 10 ms, read while it is pinned
+(`Env.daemon`); `none` on a platform without `/proc`. A thread that ends while they are read is
+left out. -/
+def Env.daemonThreadsUserMs (e : Env) (name : String) : IO (Option (List (String × Nat))) := do
+  unless ← System.FilePath.pathExists "/proc/self/stat" do
+    return none
+  let some held ← e.daemon name | throw (IO.userError s!"no daemon answered for '{name}'")
+  try
+    let mut threads := []
+    for t in ← System.FilePath.readDir s!"/proc/{held.pid}/task" do
+      try
+        let stat ← IO.FS.readFile s!"/proc/{held.pid}/task/{t.fileName}/stat"
+        -- utime is field 14; state is field 3.
+        if let some utime := (statOf stat)[11]?.bind String.toNat? then
+          threads := threads ++ [(t.fileName, utime * 10)]
+      catch _ =>
+        pure ()
+    unless ← held.alive do
+      throw (IO.userError s!"the daemon of '{name}' ended while its threads were read")
+    return some threads
+  finally
+    held.close
 
 /-- SIGKILL the daemon behind `name` through its pin (`Env.daemon`), leaving its socket as a real
 crash does. `true` iff a daemon was found, pinned as the suite's own, signalled, and is gone after.
