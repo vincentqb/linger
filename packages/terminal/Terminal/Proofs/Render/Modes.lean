@@ -1267,53 +1267,6 @@ theorem mmap_penSgr_of_ground (p : Pen) {v : Vt} (hg : v.pstate = .ground) :
   rw [he] at hm ⊢
   exact mmap_of_esc_lead hm hg
 
-theorem mmap_id_pendingAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (row : Nat) (pen : Pen) :
-    MMap id (pendingAnsi cols grid cur row pen) := by
-  let cells := grid.getD cur.y #[]
-  let x := if (cells.at cur.x).width == 0 then cur.x - 1 else cur.x
-  let cell := cellFit (cells.at x)
-  change
-    MMap id
-      (if
-          cur.pending && cur.y < grid.size && cur.x < cells.size && cur.x + 1 == cols &&
-            cell.width != 0 &&
-            x + cell.width == cols then
-        csiNum2 row (x + 1) 0x48 ++ penSgr cell.pen ++ cellText cell ++ penSgr pen
-      else [])
-  split
-  · intro v hg hu
-    rw [feed_append, feed_append, feed_append]
-    have hc := mmap_id_cup row (x + 1) v hg hu
-    have hp := mmap_id_penSgr cell.pen _ hc.1 hc.2.1
-    have ht := modes_cellText cell hp.1
-    have hq := mmap_penSgr_of_ground pen (ends_cellText cell _ hp.1)
-    exact ⟨hq.1, hq.2.1, hq.2.2.trans (ht.trans (hp.2.2.trans hc.2.2))⟩
-  · exact MMap.nil
-
-/-- The re-arm of a pending wrap at the margin, by column, writes no mode. -/
-theorem mmap_id_pendingColAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (pen : Pen) :
-    MMap id (pendingColAnsi cols grid cur pen) := by
-  let cells := grid.getD cur.y #[]
-  let x := if (cells.at cur.x).width == 0 then cur.x - 1 else cur.x
-  let cell := cellFit (cells.at x)
-  change
-    MMap id
-      (if
-          cur.pending && cur.y < grid.size && cur.x < cells.size && cur.x + 1 == cols &&
-            cell.width != 0 &&
-            x + cell.width == cols then
-        csiNum (x + 1) 0x47 ++ penSgr cell.pen ++ cellText cell ++ penSgr pen
-      else [])
-  split
-  · intro v hg hu
-    rw [feed_append, feed_append, feed_append]
-    have hc := mmap_id_cha (x + 1) v hg hu
-    have hp := mmap_id_penSgr cell.pen _ hc.1 hc.2.1
-    have ht := modes_cellText cell hp.1
-    have hq := mmap_penSgr_of_ground pen (ends_cellText cell _ hp.1)
-    exact ⟨hq.1, hq.2.1, hq.2.2.trans (ht.trans (hp.2.2.trans hc.2.2))⟩
-  · exact MMap.nil
-
 /-- CUU or CUD to a row writes no mode. -/
 theorem mmap_id_rowMoveAnsi (a b : Nat) : MMap id (rowMoveAnsi a b) :=
   mmap_id_streamPred.rowMoveAnsi mmap_id_cuu mmap_id_cud a b
@@ -1337,6 +1290,125 @@ that `rfl` collapses — `smMod` nested that deep blows the `whnf` budget. -/
 
 theorem mmap_wrap (b : Bool) : MMap (fun m => { m with wrap := b }) (modeSet 7 b) :=
   (mmap_modeSet 7 b (by decide) (by decide) (by simp)).congr (fun m => rfl)
+
+/-- Autowrap set or reset on a decoder in ground state, whatever it holds of a UTF-8 sequence. -/
+theorem wrap_of_ground (b : Bool) {v : Vt} (hg : v.pstate = .ground) :
+    (v.feed (modeSet 7 b)).pstate = .ground ∧
+      (v.feed (modeSet 7 b)).u8need = 0 ∧
+      (v.feed (modeSet 7 b)).modes = { v.modes with wrap := b } := by
+  have hm := mmap_wrap b
+  have he : modeSet 7 b = 0x1B :: (modeSet 7 b).drop 1 := by simp [modeSet, csiPriv, csiB]
+  rw [he] at hm ⊢
+  exact mmap_of_esc_lead hm hg
+
+/-- The held cell's repaint between its pen and the pen restored writes no mode but autowrap,
+which it turns on unless the wrap is armed (`heldText`). -/
+theorem mmap_heldText (cur : Cursor) (cell : Cell) (pen : Pen) :
+    MMap (fun m => { m with wrap := m.wrap || !cur.armed })
+      (penSgr cell.pen ++ heldText cur cell ++ penSgr pen) := by
+  intro v hg hu
+  obtain ⟨hp1, hp2, hp3⟩ := mmap_id_penSgr cell.pen v hg hu
+  rw [feed_append, feed_append]
+  unfold heldText
+  cases ha : cur.armed
+  · rw [ite_eq_right Bool.false_ne_true, feed_append, feed_append]
+    obtain ⟨h1, h2, h3⟩ := mmap_wrap false _ hp1 hp2
+    have ht := modes_cellText cell h1
+    obtain ⟨k1, k2, k3⟩ := wrap_of_ground true (ends_cellText cell _ h1)
+    obtain ⟨q1, q2, q3⟩ := mmap_penSgr_of_ground pen k1
+    refine ⟨q1, q2, ?_⟩
+    rw [q3, k3, ht, h3, hp3]
+    show ({ v.modes with wrap := true } : Modes) = { v.modes with wrap := v.modes.wrap || true }
+    rw [Bool.or_true]
+  · rw [ite_eq_left rfl]
+    have ht := modes_cellText cell hp1
+    obtain ⟨q1, q2, q3⟩ := mmap_penSgr_of_ground pen (ends_cellText cell _ hp1)
+    refine ⟨q1, q2, ?_⟩
+    rw [q3, ht, hp3]
+    show v.modes = { v.modes with wrap := v.modes.wrap || false }
+    rw [Bool.or_false]
+
+/-- The margin repaint writes no mode but autowrap, which it turns on where it repaints a hold
+whose wrap is not armed. -/
+theorem mmap_pendingAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (row : Nat) (pen : Pen) :
+    MMap
+      (fun m =>
+        { m with wrap := m.wrap || (!(pendingAnsi cols grid cur row pen).isEmpty && !cur.armed) })
+      (pendingAnsi cols grid cur row pen) := by
+  let cells := grid.getD cur.y #[]
+  let x := if (cells.at cur.x).width == 0 then cur.x - 1 else cur.x
+  let cell := cellFit (cells.at x)
+  generalize hb : pendingAnsi cols grid cur row pen = bs
+  change
+    (if
+          cur.pending && cur.y < grid.size && cur.x < cells.size && cur.x + 1 == cols &&
+            cell.width != 0 &&
+            x + cell.width == cols then
+        csiNum2 row (x + 1) 0x48 ++ penSgr cell.pen ++ heldText cur cell ++ penSgr pen
+      else []) =
+      bs at hb
+  subst hb
+  split
+  · rw [show ∀ a b c d : Bytes, a ++ b ++ c ++ d = a ++ (b ++ c ++ d) from fun _ _ _ _ => by
+        simp only [List.append_assoc]]
+    refine ((mmap_id_cup _ _).comp (mmap_heldText cur cell pen)).congr fun m => ?_
+    have hne :
+      (csiNum2 row (x + 1) 0x48 ++ (penSgr cell.pen ++ heldText cur cell ++ penSgr pen)).isEmpty =
+        false := by
+      simp [csiNum2, csiB]
+    show
+      ({ m with wrap := m.wrap || !cur.armed } : Modes) =
+        { m with
+          wrap :=
+            m.wrap ||
+              (!(csiNum2 row (x + 1) 0x48 ++
+                      (penSgr cell.pen ++ heldText cur cell ++ penSgr pen)).isEmpty &&
+                !cur.armed) }
+    simp only [hne, Bool.not_false, Bool.true_and]
+  · refine MMap.nil.congr fun m => ?_
+    have e : (m.wrap || (!([] : Bytes).isEmpty && !cur.armed)) = m.wrap := by simp
+    exact (congrArg (fun b => ({ m with wrap := b } : Modes)) e).symm
+
+/-- The margin repaint by column writes no mode but autowrap, which it turns on where it repaints a
+hold whose wrap is not armed. -/
+theorem mmap_pendingColAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (pen : Pen) :
+    MMap
+      (fun m =>
+        { m with wrap := m.wrap || (!(pendingColAnsi cols grid cur pen).isEmpty && !cur.armed) })
+      (pendingColAnsi cols grid cur pen) := by
+  let cells := grid.getD cur.y #[]
+  let x := if (cells.at cur.x).width == 0 then cur.x - 1 else cur.x
+  let cell := cellFit (cells.at x)
+  generalize hb : pendingColAnsi cols grid cur pen = bs
+  change
+    (if
+          cur.pending && cur.y < grid.size && cur.x < cells.size && cur.x + 1 == cols &&
+            cell.width != 0 &&
+            x + cell.width == cols then
+        csiNum (x + 1) 0x47 ++ penSgr cell.pen ++ heldText cur cell ++ penSgr pen
+      else []) =
+      bs at hb
+  subst hb
+  split
+  · rw [show ∀ a b c d : Bytes, a ++ b ++ c ++ d = a ++ (b ++ c ++ d) from fun _ _ _ _ => by
+        simp only [List.append_assoc]]
+    refine ((mmap_id_cha _).comp (mmap_heldText cur cell pen)).congr fun m => ?_
+    have hne :
+      (csiNum (x + 1) 0x47 ++ (penSgr cell.pen ++ heldText cur cell ++ penSgr pen)).isEmpty =
+        false := by
+      simp [csiNum, csiB]
+    show
+      ({ m with wrap := m.wrap || !cur.armed } : Modes) =
+        { m with
+          wrap :=
+            m.wrap ||
+              (!(csiNum (x + 1) 0x47 ++
+                      (penSgr cell.pen ++ heldText cur cell ++ penSgr pen)).isEmpty &&
+                !cur.armed) }
+    simp only [hne, Bool.not_false, Bool.true_and]
+  · refine MMap.nil.congr fun m => ?_
+    have e : (m.wrap || (!([] : Bytes).isEmpty && !cur.armed)) = m.wrap := by simp
+    exact (congrArg (fun b => ({ m with wrap := b } : Modes)) e).symm
 
 theorem mmap_appCursor (b : Bool) : MMap (fun m => { m with appCursor := b }) (modeSet 1 b) :=
   (mmap_modeSet 1 b (by decide) (by decide) (by simp)).congr (fun m => rfl)
@@ -1453,7 +1525,7 @@ theorem mmap_rearm (v : Vt) :
                             (mmap_id_charset 0x28 0x42 (Or.inl rfl) (by decide) (by decide))).comp
                         (mmap_id_charset 0x29 0x42 (Or.inr rfl) (by decide) (by decide))).comp
                     mmap_id_si).comp
-                (mmap_id_pendingColAnsi v.cols v.grid v.cursor v.pen)).comp
+                (mmap_pendingColAnsi v.cols v.grid v.cursor v.pen)).comp
             (mmap_wrap v.modes.wrap)).comp
         (mmap_irm v.modes.insert)).congr
     fun _ => rfl
@@ -1508,7 +1580,7 @@ theorem modes_cursorPendingAnsi (v w : Vt) (hg : w.pstate = .ground) (hu : w.u8n
         mmap_id_si
     have hpaint :=
       hstart.comp
-        (mmap_id_pendingAnsi v.cols v.grid v.cursor
+        (mmap_pendingAnsi v.cols v.grid v.cursor
           (if v.modes.origin then v.cursor.y - v.top + 1 else v.cursor.y + 1) v.pen)
     have htail :=
       (((hpaint.comp (mmap_wrap v.modes.wrap)).comp (mmap_irm v.modes.insert)).comp
@@ -1692,7 +1764,7 @@ theorem pen_cursorPendingAnsi (v w : Vt) (hg : w.pstate = .ground) (hu : w.u8nee
         mmap_id_si
     have hpaint :=
       hstart.comp
-        (mmap_id_pendingAnsi v.cols v.grid v.cursor
+        (mmap_pendingAnsi v.cols v.grid v.cursor
           (if v.modes.origin then v.cursor.y - v.top + 1 else v.cursor.y + 1) v.pen)
     have h :=
       (((hpaint.comp (mmap_wrap v.modes.wrap)).comp (mmap_irm v.modes.insert)).comp

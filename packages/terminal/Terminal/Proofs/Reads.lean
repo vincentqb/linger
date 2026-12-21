@@ -169,7 +169,9 @@ theorem parsed_printWrap : Parsed Vt.printWrap := by
   intro v
   unfold Vt.printWrap
   split
-  · exact parsed_wrapEnding .soft v
+  · split
+    · exact parsed_wrapEnding .soft v
+    · rfl
   · rfl
 
 theorem parsed_printWideWrap (w : Nat) : Parsed (·.printWideWrap w) := by

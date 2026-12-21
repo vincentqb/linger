@@ -50,7 +50,7 @@ namespace Terminal
 
 theorem replay_restores_applies :
     ∃ (budget : Nat) (_ : 0 < budget) (v : Vt.Vt) (_ : Vt.Vt),
-      Vt.Rearms Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.cursorWaits
+      Vt.Rearms Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.cursorHolds
         Vt.Vt.atBoundary Vt.Vt.stashedCursor v :=
   ⟨1, Nat.one_pos, Vt.Vt.init 80 24, Vt.Vt.init 80 24, fun _ =>
     ⟨fun waits => absurd waits (by decide +kernel), fun _ held =>
@@ -148,6 +148,13 @@ theorem cursorWaits_last_applies :
     ∃ (v : Vt.Vt) (_ : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v),
       v.cursorWaits = true :=
   ⟨(Vt.Vt.init 2 2).feed [0x61, 0x62], .feed (.init 2 2) _, by decide +kernel⟩
+
+theorem cursorHolds_saved_applies : ∃ (v : Vt.Vt), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, by decide +kernel⟩
+
+theorem cursorHolds_last_applies :
+    ∃ (v : Vt.Vt) (_ : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v),
+      v.cursorHolds = true := ⟨(Vt.Vt.init 1 1).feed [0x41], .feed (.init 1 1) _, by decide +kernel⟩
 
 theorem feed_inert_applies :
     ∃ (v : Vt.Vt) (_ : List UInt8), v.atBoundary = true := ⟨Vt.Vt.init 1 1, [], by decide +kernel⟩

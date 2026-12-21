@@ -43,15 +43,16 @@ structure PaintState where
   pen : Pen
   pending : Bool
 
-/-- `Matches w P g k` — the receiver agrees with row `g` on columns `< k`, its cursor and
-pen are `P`, its decoder is quiet, and the receiver-side context every rung needs
-(autowrap on, IRM off, ASCII charsets, a full-length row) holds. The context travels
-inside the invariant rather than beside it so that one step lemma re-establishes
-everything the next one needs. -/
+/-- `Matches w P g k` — the receiver agrees with row `g` on columns `< k`, its cursor and pen are
+`P`, the wrap armed where it holds, its decoder is quiet, and the receiver-side context every rung
+needs (autowrap on, IRM off, ASCII charsets, a full-length row) holds. The context travels inside
+the invariant rather than beside it so that one step lemma re-establishes everything the next one
+needs. -/
 structure Matches (w : Vt) (P : PaintState) (g : Row) (k : Nat) : Prop where
   curX : w.cursor.x = P.x
   curY : w.cursor.y = P.y
   pend : w.cursor.pending = P.pending
+  arm : w.cursor.armed = P.pending
   pen : w.pen = P.pen
   ground : w.pstate = .ground
   u8need : w.u8need = 0
@@ -283,7 +284,7 @@ theorem step_narrow_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hrow :
           rw [hwid]; omega)
     rw [hmk, glyphWidth_nil, hwid] at h
     exact h
-  have hpd : w.cursor.pending = false := by rw [hm.pend, hpend]
+  have harm : w.cursor.armed = false := by rw [hm.arm, hpend]
   -- the bytes of one cell are one `print`
   have hfeed : w.feed (cellText (g.at k)) = w.print (g.at k).base := by
     rw [cellText_feed_of_width (g.at k) (by omega) hm.ground hm.u8need hm.u8acc, hmk,
@@ -291,34 +292,36 @@ theorem step_narrow_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hrow :
     rfl
   -- …and one `print` is one write plus an advance
   have hx : w.cursor.x = k := by rw [hm.curX, hPx]
-  have hwrite := print_narrow_eq hpc hcw hm.ins hpd
+  have hwrite := print_narrow_eq hpc hcw hm.ins harm
   have hcur :
     (w.print (g.at k).base).cursor.x = P'.x ∧
       (w.print (g.at k).base).cursor.y = w.cursor.y ∧
-      (w.print (g.at k).base).cursor.pending = P'.pending := by
+      (w.print (g.at k).base).cursor.pending = P'.pending ∧
+      (w.print (g.at k).base).cursor.armed = P'.pending := by
     rcases hadv with ⟨hfit, hx', hp'⟩ | ⟨-, hmar, hx', hp'⟩
-    · rw [cursor_print_narrow_fits hpc hcw hm.ins hpd
+    · rw [cursor_print_narrow_fits hpc hcw hm.ins harm
           (by
             rw [hx]; exact hfit)]
       exact
         ⟨by
-          show w.cursor.x + 1 = P'.x; rw [hx', hx], rfl, hp'.symm⟩
-    · rw [cursor_print_narrow_margin hpc hcw hm.ins hpd
+          show w.cursor.x + 1 = P'.x; rw [hx', hx], rfl, hp'.symm, hp'.symm⟩
+    · rw [cursor_print_narrow_margin hpc hcw hm.ins harm
           (by
             rw [hx]; exact hmar)]
       exact
         ⟨by
-          show w.cols - 1 = P'.x; omega, rfl, hp'.symm⟩
+          show w.cols - 1 = P'.x; omega, rfl, hp'.symm, hm.wrap.trans hp'.symm⟩
   have hgs : w.cursor.y < w.clearPending.grid.size := by
     show w.cursor.y < w.grid.size
     rw [hm.curY]; exact hm.inGrid
   have hrl : w.cursor.x < (w.clearPending.getRow w.cursor.y).size := by
     show w.cursor.x < (w.getRow w.cursor.y).size
     rw [hm.curY, hm.rowLen, hx]; omega
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · rw [hfeed]; exact hcur.1
   · rw [hfeed, hcur.2.1, hy]; exact hm.curY
-  · rw [hfeed]; exact hcur.2.2
+  · rw [hfeed]; exact hcur.2.2.1
+  · rw [hfeed]; exact hcur.2.2.2
   · rw [hfeed, pen_print, hp]; exact hm.pen
   · rw [hfeed, Terminal.Vt.ps_print]; exact hm.ground
   · rw [hfeed, Terminal.Vt.un_print]; exact hm.u8need
@@ -437,7 +440,7 @@ theorem step_wide_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hrow : R
           rw [hwid]; omega)
     rw [hmk, glyphWidth_nil, hwid] at h
     exact h
-  have hpd : w.cursor.pending = false := by rw [hm.pend, hpend]
+  have harm : w.cursor.armed = false := by rw [hm.arm, hpend]
   have hsh : g.at (k + 1) = Cell.shadow (g.at k) := (hrow.pairs k).1 hwid
   have hfeed : w.feed (cellText (g.at k)) = w.print (g.at k).base := by
     rw [cellText_feed_of_width (g.at k) (by omega) hm.ground hm.u8need hm.u8acc, hmk,
@@ -446,24 +449,25 @@ theorem step_wide_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hrow : R
   have hx : w.cursor.x = k := by rw [hm.curX, hPx]
   have hfitc : w.cursor.x + 1 < w.cols := by
     rw [hx]; exact hfit
-  have hwrite := print_wide_eq hpc hcw hm.ins hpd hfitc hj
+  have hwrite := print_wide_eq hpc hcw hm.ins harm hfitc hj
   have hcur :
     (w.print (g.at k).base).cursor.x = P'.x ∧
       (w.print (g.at k).base).cursor.y = w.cursor.y ∧
-      (w.print (g.at k).base).cursor.pending = P'.pending := by
+      (w.print (g.at k).base).cursor.pending = P'.pending ∧
+      (w.print (g.at k).base).cursor.armed = P'.pending := by
     rcases hadv with ⟨hfit2, hx', hp'⟩ | ⟨hmar, hx', hp'⟩
-    · rw [cursor_print_wide_fits hpc hcw hm.ins hpd hfitc
+    · rw [cursor_print_wide_fits hpc hcw hm.ins harm hfitc
           (by
             rw [hx]; exact hfit2)
           hj]
       exact
         ⟨by
-          show w.cursor.x + 2 = P'.x; rw [hx', hx], rfl, hp'.symm⟩
-    · rw [cursor_print_wide_margin hpc hcw hm.ins hpd hfitc
+          show w.cursor.x + 2 = P'.x; rw [hx', hx], rfl, hp'.symm, hp'.symm⟩
+    · rw [cursor_print_wide_margin hpc hcw hm.ins harm hfitc
           (by
             rw [hx]; exact hmar)
           hj]
-      exact ⟨hx'.symm, rfl, hp'.symm⟩
+      exact ⟨hx'.symm, rfl, hp'.symm, hm.wrap.trans hp'.symm⟩
   have hgs : w.cursor.y < w.clearPending.grid.size := by
     show w.cursor.y < w.grid.size
     rw [hm.curY]; exact hm.inGrid
@@ -473,10 +477,11 @@ theorem step_wide_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hrow : R
   have hpenW :
     ({ base := (g.at k).base, marks := [], width := 2, pen := w.pen } : Cell).pen = (g.at k).pen :=
     hm.pen.trans hpen.symm
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · rw [hfeed]; exact hcur.1
   · rw [hfeed, hcur.2.1, hy]; exact hm.curY
-  · rw [hfeed]; exact hcur.2.2
+  · rw [hfeed]; exact hcur.2.2.1
+  · rw [hfeed]; exact hcur.2.2.2
   · rw [hfeed, pen_print, hp]; exact hm.pen
   · rw [hfeed, Terminal.Vt.ps_print]; exact hm.ground
   · rw [hfeed, Terminal.Vt.un_print]; exact hm.u8need
@@ -640,8 +645,8 @@ theorem step_pen {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hm : Matches w P
     rw [getD_of_lt w.grid P.y (blankRow w.cols p) (blankRow w.cols w.pen) hm.inGrid]
   rw [heq]
   exact
-    ⟨hm.curX, hm.curY, hm.pend, rfl, hm.ground, hm.u8need, hm.u8acc, hm.ins, hm.wrap, hm.ascii0,
-      hm.ascii1, hrow ▸ hm.rowLen, hm.inGrid, hm.frontier, fun j hj =>
+    ⟨hm.curX, hm.curY, hm.pend, hm.arm, rfl, hm.ground, hm.u8need, hm.u8acc, hm.ins, hm.wrap,
+      hm.ascii0, hm.ascii1, hrow ▸ hm.rowLen, hm.inGrid, hm.frontier, fun j hj =>
       (hcell j).trans (hm.cells j hj)⟩
 
 /-! ### The mark loop
@@ -650,7 +655,7 @@ A cell's marks are printed one at a time *after* its base glyph, and each one la
 a cell the previous rung already painted. So the loop does not move the frontier — it
 refines what sits below it, and the honest way to say that is to move the **source
 row**: after `n` marks the receiver agrees with `withMarks g k (ms.take n)`, and after
-all of them with `g` itself. Reusing `Matches` this way is what keeps the fifteen-field
+all of them with `g` itself. Reusing `Matches` this way is what keeps the sixteen-field
 bookkeeping out of the loop; a bespoke mid-cell invariant would have restated it. -/
 
 /-- The source row with column `k`'s marks replaced. -/
@@ -741,8 +746,8 @@ leaves (against `g`, once every mark is on). -/
 theorem matches_below {w : Vt} {P : PaintState} {g g' : Row} {k : Nat}
     (h : ∀ j, j < k → g'.at j = g.at j) (hm : Matches w P g k) : Matches w P g' k := by
   refine
-    ⟨hm.curX, hm.curY, hm.pend, hm.pen, hm.ground, hm.u8need, hm.u8acc, hm.ins, hm.wrap, hm.ascii0,
-      hm.ascii1, hm.rowLen, hm.inGrid, ?_, ?_⟩
+    ⟨hm.curX, hm.curY, hm.pend, hm.arm, hm.pen, hm.ground, hm.u8need, hm.u8acc, hm.ins, hm.wrap,
+      hm.ascii0, hm.ascii1, hm.rowLen, hm.inGrid, ?_, ?_⟩
   · by_cases hk : k = 0
     · exact Or.inl hk
     · rcases hm.frontier with hz | hne
@@ -761,8 +766,8 @@ column. -/
 theorem matches_row_congr {w : Vt} {P : PaintState} {g g' : Row} {k : Nat}
     (h : ∀ j, g'.at j = g.at j) (hm : Matches w P g' k) : Matches w P g k := by
   refine
-    ⟨hm.curX, hm.curY, hm.pend, hm.pen, hm.ground, hm.u8need, hm.u8acc, hm.ins, hm.wrap, hm.ascii0,
-      hm.ascii1, hm.rowLen, hm.inGrid, ?_, ?_⟩
+    ⟨hm.curX, hm.curY, hm.pend, hm.arm, hm.pen, hm.ground, hm.u8need, hm.u8acc, hm.ins, hm.wrap,
+      hm.ascii0, hm.ascii1, hm.rowLen, hm.inGrid, ?_, ?_⟩
   · rcases hm.frontier with hz | hne
     · exact Or.inl hz
     · exact
@@ -1043,10 +1048,11 @@ theorem mark_step {cols : Nat} {w : Vt} {Q : PaintState} {g : Row} {wcol kf : Na
       rw [(withMarks_keeps g wcol (done ++ [m]) (kf - 1)).2.1]
       rw [(withMarks_keeps g wcol done (kf - 1)).2.1] at hne
       exact hne
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hfront, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hfront, ?_⟩
   · rw [hcur]; exact hm.curX
   · rw [hcur]; exact hm.curY
   · rw [hcur]; exact hm.pend
+  · rw [hcur]; exact hm.arm
   · rw [pen_print]; exact hm.pen
   · rw [Terminal.Vt.ps_print]; exact hm.ground
   · rw [Terminal.Vt.un_print]; exact hm.u8need
@@ -1476,10 +1482,10 @@ theorem print_widen {v : Vt} {k : Nat} {c G : Cell} {m : Char} (hpc : v.printCha
       (v.print m).cursor =
         if k + 2 ≥ v.cols then
           { v.cursor with
-            x := v.cols - 1, pending := true }
+            x := v.cols - 1, pending := true, armed := v.modes.wrap }
         else
           { v.cursor with
-            x := k + 2, pending := false } := by
+            x := k + 2, pending := false, armed := false } := by
   subst hG
   have hx1 : v.cursor.x - 1 = k := by omega
   have hmc : v.markCol = k := by
@@ -1498,7 +1504,7 @@ theorem print_widen {v : Vt} {k : Nat} {c G : Cell} {m : Char} (hpc : v.printCha
         { v with
           cursor :=
             { v.cursor with
-              x := k, pending := false } }
+              x := k, pending := false, armed := false } }
         { c with
           marks := c.marks ++ [m], width := 2 } := by
     unfold Vt.printWiden
@@ -1516,7 +1522,13 @@ theorem print_widen {v : Vt} {k : Nat} {c G : Cell} {m : Char} (hpc : v.printCha
   dsimp only
   by_cases h2 : k + 2 ≥ v.cols
   · rw [ite_eq_left h2, ite_eq_left h2]
-    exact ⟨rfl, rfl⟩
+    refine ⟨rfl, ?_⟩
+    show
+      ({ v.cursor with
+            x := v.cols - 1, pending := true, armed := v.modes.wrap || false } :
+          Cursor) =
+        _
+    rw [Bool.or_false]
   · rw [ite_eq_right h2, ite_eq_right h2]
     exact ⟨rfl, rfl⟩
 
@@ -1710,18 +1722,20 @@ theorem step_vs16_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hrow : R
   have hcur2 :
     (w1.print '\uFE0F').cursor.x = P'.x ∧
       (w1.print '\uFE0F').cursor.y = w1.cursor.y ∧
-      (w1.print '\uFE0F').cursor.pending = P'.pending := by
+      (w1.print '\uFE0F').cursor.pending = P'.pending ∧
+      (w1.print '\uFE0F').cursor.armed = P'.pending := by
     rw [hcur]
     rcases hadv with ⟨h2, hx', hp'⟩ | ⟨h2, hx', hp'⟩
     · rw [ite_eq_right (show ¬(k + 2 ≥ w1.cols) by omega)]
-      exact ⟨hx'.symm, rfl, hp'.symm⟩
+      exact ⟨hx'.symm, rfl, hp'.symm, hp'.symm⟩
     · rw [ite_eq_left (show k + 2 ≥ w1.cols by omega)]
       exact
         ⟨by
-          show w1.cols - 1 = P'.x; rw [hx', hcols1], rfl, hp'.symm⟩
+          show w1.cols - 1 = P'.x; rw [hx', hcols1], rfl, hp'.symm, hfold1.wrap.trans hp'.symm⟩
   have hm2 : Matches (w1.print '\uFE0F') P' (withMarks g k (before ++ ['\uFE0F'])) (k + 2) := by
     refine
-      ⟨hcur2.1, hcur2.2.1.trans hyy.symm, hcur2.2.2, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+      ⟨hcur2.1, hcur2.2.1.trans hyy.symm, hcur2.2.2.1, hcur2.2.2.2, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+        ?_, ?_, ?_, ?_⟩
     · rw [hgpen, hp]; exact hfold1.pen
     · rw [Terminal.Vt.ps_print]; exact hfold1.ground
     · rw [Terminal.Vt.un_print]; exact hfold1.u8need

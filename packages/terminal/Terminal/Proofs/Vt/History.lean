@@ -779,7 +779,9 @@ theorem wrapEnding {v : Vt} (h : Good v) (e : End) : Grows v (v.wrapEnding e) :=
 theorem printWrap {v : Vt} (h : Good v) : Grows v v.printWrap := by
   unfold Vt.printWrap
   split
-  · exact wrapEnding h _
+  · split
+    · exact wrapEnding h _
+    · exact refl
   · exact clearPending h
 
 theorem printWideWrap {v : Vt} (h : Good v) (w : Nat) : Grows v (v.printWideWrap w) := by
@@ -830,14 +832,15 @@ theorem printWiden {v : Vt} (h : Good v) (c : Char) : Grows v (v.printWiden c) :
       { v with
         cursor :=
           { v.cursor with
-            x := v.markCol, pending := false } } :=
-    Good.set_cursor v _ (Good.markCol_lt h) h.curY h.originIn (Good.pend_of_false rfl) h
+            x := v.markCol, pending := false, armed := false } } :=
+    Good.set_cursor v _ (Good.markCol_lt h) h.curY h.originIn (Good.pend_of_false rfl)
+      (Good.arm_of_false rfl) h
   have hf :
     Grows v
       { v with
         cursor :=
           { v.cursor with
-            x := v.markCol, pending := false } } :=
+            x := v.markCol, pending := false, armed := false } } :=
     frame h rfl
   unfold Vt.printWiden
   dsimp only

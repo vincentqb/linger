@@ -60,7 +60,7 @@ namespace Terminal
 
 theorem replay_restores (budget : Nat) (positive : 0 < budget) (v w : Vt.Vt)
     (rearms :
-      Vt.Rearms Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.cursorWaits
+      Vt.Rearms Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.cursorHolds
         Vt.Vt.atBoundary Vt.Vt.stashedCursor v) :
     ∃ bytes,
       Replay.Emits Replay.next budget (Replay.start v) bytes ∧
@@ -71,7 +71,7 @@ theorem replay_restores (budget : Nat) (positive : 0 < budget) (v w : Vt.Vt)
 
 private theorem rearms_narrow {feed : Vt.Vt → List UInt8 → Vt.Vt} {v : Vt.Vt}
     (narrow : v.colCount < 4) :
-    Vt.Rearms feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.cursorWaits Vt.Vt.atBoundary
+    Vt.Rearms feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.cursorHolds Vt.Vt.atBoundary
       Vt.Vt.stashedCursor v :=
   fun _ => ⟨fun _ ends => absurd ends.1 (by omega), fun _ _ _ ends => absurd ends.1 (by omega)⟩
 
@@ -79,7 +79,7 @@ theorem replay_restores_rejects_resaved :
     ¬∀ (budget : Nat),
         0 < budget →
           ∀ (v w : Vt.Vt),
-            Vt.Rearms Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.cursorWaits
+            Vt.Rearms Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.cursorHolds
                 Vt.Vt.atBoundary Vt.Vt.stashedCursor v →
               ∃ bytes,
                 Replay.Emits Replay.next budget
@@ -116,7 +116,7 @@ theorem replay_restores_rejects_unreversed :
     ¬∀ (budget : Nat),
         0 < budget →
           ∀ (v w : Vt.Vt),
-            Vt.Rearms Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.cursorWaits
+            Vt.Rearms Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.cursorHolds
                 Vt.Vt.atBoundary Vt.Vt.stashedCursor v →
               ∃ bytes,
                 Replay.Emits Replay.next budget
@@ -150,7 +150,7 @@ theorem replay_restores_rejects_steady :
     ¬∀ (budget : Nat),
         0 < budget →
           ∀ (v w : Vt.Vt),
-            Vt.Rearms Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.cursorWaits
+            Vt.Rearms Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.cursorHolds
                 Vt.Vt.atBoundary Vt.Vt.stashedCursor v →
               ∃ bytes,
                 Replay.Emits Replay.next budget
@@ -185,7 +185,7 @@ theorem replay_restores_rejects_x10_dropped :
     ¬∀ (budget : Nat),
         0 < budget →
           ∀ (v w : Vt.Vt),
-            Vt.Rearms Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.cursorWaits
+            Vt.Rearms Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.cursorHolds
                 Vt.Vt.atBoundary Vt.Vt.stashedCursor v →
               ∃ bytes,
                 Replay.Emits Replay.next budget
@@ -219,7 +219,7 @@ theorem replay_restores_rejects_saving :
     ¬∀ (budget : Nat),
         0 < budget →
           ∀ (v w : Vt.Vt),
-            Vt.Rearms Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.cursorWaits
+            Vt.Rearms Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.cursorHolds
                 Vt.Vt.atBoundary Vt.Vt.stashedCursor v →
               ∃ bytes,
                 Replay.Emits (Replay.trailed [0x1B, 0x5B, 0x3F, 0x37, 0x73] Replay.next) budget
@@ -282,7 +282,7 @@ theorem replay_restores_rejects_mid_character :
     ¬∀ (budget : Nat),
         0 < budget →
           ∀ (v w : Vt.Vt),
-            Vt.Rearms Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.cursorWaits
+            Vt.Rearms Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.cursorHolds
                 Vt.Vt.atBoundary Vt.Vt.stashedCursor v →
               ∃ bytes,
                 Replay.Emits Replay.next budget (Replay.start v) bytes ∧
@@ -388,7 +388,7 @@ theorem replay_restores_rejects_kept_erased :
     ¬∀ (budget : Nat),
         0 < budget →
           ∀ (v w : Vt.Vt),
-            Vt.Rearms Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.cursorWaits
+            Vt.Rearms Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.cursorHolds
                 Vt.Vt.atBoundary Vt.Vt.stashedCursor v →
               ∃ bytes,
                 Replay.Emits Replay.next budget
@@ -440,7 +440,7 @@ theorem replay_restores_rejects_kept_resaved :
     ¬∀ (budget : Nat),
         0 < budget →
           ∀ (v w : Vt.Vt),
-            Vt.Rearms Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.cursorWaits
+            Vt.Rearms Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.cursorHolds
                 Vt.Vt.atBoundary Vt.Vt.stashedCursor v →
               ∃ bytes,
                 Replay.Emits Replay.next budget
@@ -545,7 +545,7 @@ theorem replay_restores_rejects_neverStashed :
     ¬∀ (budget : Nat),
         0 < budget →
           ∀ (v w : Vt.Vt),
-            Vt.Rearms Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.cursorWaits
+            Vt.Rearms Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.cursorHolds
                 Vt.Vt.atBoundary Vt.Ref.neverStashed v →
               ∃ bytes,
                 Replay.Emits Replay.next budget (Replay.start v) bytes ∧
@@ -592,7 +592,7 @@ theorem replay_restores_rejects_ris_keeps_slots :
         0 < budget →
           ∀ (v w : Vt.Vt),
             Vt.Rearms (Vt.Ref.slotsKept Vt.Vt.feed Vt.Vt.getSlots) Vt.Vt.colCount Vt.Vt.getRow
-                Vt.Vt.cursorPos Vt.Vt.cursorWaits Vt.Vt.atBoundary Vt.Vt.stashedCursor v →
+                Vt.Vt.cursorPos Vt.Vt.cursorHolds Vt.Vt.atBoundary Vt.Vt.stashedCursor v →
               ∃ bytes,
                 Replay.Emits Replay.next budget (Replay.start v) bytes ∧
                   Vt.Restores
@@ -1889,8 +1889,8 @@ theorem fit_keeps_rejects_resets :
 
 theorem fit_relays (v : Vt.Vt) :
     Vt.Relayed Vt.sbCap Vt.Vt.feed Vt.Vt.fit Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd
-        Vt.Vt.cursorPos Vt.Vt.cursorWaits Vt.Vt.scrollback Vt.Vt.historyEnds Vt.stick Vt.Vt.getModes
-        Vt.Vt.atBoundary v ∧
+        Vt.Vt.cursorPos Vt.Vt.cursorHolds Vt.Vt.cursorWaits Vt.Vt.scrollback Vt.Vt.historyEnds
+        Vt.stick Vt.Vt.getModes Vt.Vt.atBoundary v ∧
       v.fit.getPen = v.getPen ∧
       v.fit.getModes = v.getModes ∧
       v.fit.getSlots = v.getSlots ∧
@@ -1900,8 +1900,8 @@ theorem fit_relays (v : Vt.Vt) :
 theorem fit_relays_rejects_unfitted :
     ¬∀ (v : Vt.Vt),
         Vt.Relayed Vt.sbCap Vt.Vt.feed Vt.Ref.unfitted Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow
-            Vt.Vt.rowEnd Vt.Vt.cursorPos Vt.Vt.cursorWaits Vt.Vt.scrollback Vt.Vt.historyEnds
-            Vt.stick Vt.Vt.getModes Vt.Vt.atBoundary v ∧
+            Vt.Vt.rowEnd Vt.Vt.cursorPos Vt.Vt.cursorHolds Vt.Vt.cursorWaits Vt.Vt.scrollback
+            Vt.Vt.historyEnds Vt.stick Vt.Vt.getModes Vt.Vt.atBoundary v ∧
           (Vt.Ref.unfitted v).getPen = v.getPen ∧
           (Vt.Ref.unfitted v).getModes = v.getModes ∧
           (Vt.Ref.unfitted v).getSlots = v.getSlots ∧
@@ -1914,8 +1914,8 @@ theorem fit_relays_rejects_unfitted :
 theorem fit_relays_rejects_resets :
     ¬∀ (v : Vt.Vt),
         Vt.Relayed Vt.sbCap Vt.Vt.feed (Vt.Ref.resets Vt.Vt.feed) Vt.Vt.colCount Vt.Vt.rowCount
-            Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos Vt.Vt.cursorWaits Vt.Vt.scrollback
-            Vt.Vt.historyEnds Vt.stick Vt.Vt.getModes Vt.Vt.atBoundary v ∧
+            Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos Vt.Vt.cursorHolds Vt.Vt.cursorWaits
+            Vt.Vt.scrollback Vt.Vt.historyEnds Vt.stick Vt.Vt.getModes Vt.Vt.atBoundary v ∧
           (Vt.Ref.resets Vt.Vt.feed v).getPen = v.getPen ∧
           (Vt.Ref.resets Vt.Vt.feed v).getModes = v.getModes ∧
           (Vt.Ref.resets Vt.Vt.feed v).getSlots = v.getSlots ∧
@@ -1930,8 +1930,9 @@ theorem fit_relays_rejects_resets :
 theorem fit_relays_rejects_altKept :
     ¬∀ (v : Vt.Vt),
         Vt.Relayed Vt.sbCap Vt.Vt.feed (Vt.Ref.altKept Vt.Vt.fit Vt.stick) Vt.Vt.colCount
-            Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos Vt.Vt.cursorWaits
-            Vt.Vt.scrollback Vt.Vt.historyEnds Vt.stick Vt.Vt.getModes Vt.Vt.atBoundary v ∧
+            Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos Vt.Vt.cursorHolds
+            Vt.Vt.cursorWaits Vt.Vt.scrollback Vt.Vt.historyEnds Vt.stick Vt.Vt.getModes
+            Vt.Vt.atBoundary v ∧
           (Vt.Ref.altKept Vt.Vt.fit Vt.stick v).getPen = v.getPen ∧
           (Vt.Ref.altKept Vt.Vt.fit Vt.stick v).getModes = v.getModes ∧
           (Vt.Ref.altKept Vt.Vt.fit Vt.stick v).getSlots = v.getSlots ∧
@@ -1950,8 +1951,9 @@ theorem fit_relays_rejects_cramped :
     ¬∀ (v : Vt.Vt),
         Vt.Relayed Vt.sbCap Vt.Vt.feed
             (Vt.Ref.cramped Vt.Vt.resize Vt.Vt.fit Vt.Vt.colCount Vt.Vt.rowCount) Vt.Vt.colCount
-            Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos Vt.Vt.cursorWaits
-            Vt.Vt.scrollback Vt.Vt.historyEnds Vt.stick Vt.Vt.getModes Vt.Vt.atBoundary v ∧
+            Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos Vt.Vt.cursorHolds
+            Vt.Vt.cursorWaits Vt.Vt.scrollback Vt.Vt.historyEnds Vt.stick Vt.Vt.getModes
+            Vt.Vt.atBoundary v ∧
           (Vt.Ref.cramped Vt.Vt.resize Vt.Vt.fit Vt.Vt.colCount Vt.Vt.rowCount v).getPen =
             v.getPen ∧
           (Vt.Ref.cramped Vt.Vt.resize Vt.Vt.fit Vt.Vt.colCount Vt.Vt.rowCount v).getModes =
@@ -1984,8 +1986,8 @@ theorem fit_relays_rejects_unpends :
             (Vt.Ref.unpends Vt.Vt.feed Vt.Vt.fit Vt.Vt.colCount Vt.Vt.cursorPos Vt.Vt.repeats
               Vt.Vt.atBoundary)
             Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
-            Vt.Vt.cursorWaits Vt.Vt.scrollback Vt.Vt.historyEnds Vt.stick Vt.Vt.getModes
-            Vt.Vt.atBoundary v ∧
+            Vt.Vt.cursorHolds Vt.Vt.cursorWaits Vt.Vt.scrollback Vt.Vt.historyEnds Vt.stick
+            Vt.Vt.getModes Vt.Vt.atBoundary v ∧
           (Vt.Ref.unpends Vt.Vt.feed Vt.Vt.fit Vt.Vt.colCount Vt.Vt.cursorPos Vt.Vt.repeats
                 Vt.Vt.atBoundary v).getPen =
             v.getPen ∧
@@ -2017,8 +2019,8 @@ theorem fit_relays_rejects_keepsPending :
             (Vt.Ref.keepsPending Vt.Vt.feed Vt.Vt.fit Vt.Vt.cursorWaits Vt.Vt.repeats
               Vt.Vt.atBoundary)
             Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
-            Vt.Vt.cursorWaits Vt.Vt.scrollback Vt.Vt.historyEnds Vt.stick Vt.Vt.getModes
-            Vt.Vt.atBoundary v ∧
+            Vt.Vt.cursorHolds Vt.Vt.cursorWaits Vt.Vt.scrollback Vt.Vt.historyEnds Vt.stick
+            Vt.Vt.getModes Vt.Vt.atBoundary v ∧
           (Vt.Ref.keepsPending Vt.Vt.feed Vt.Vt.fit Vt.Vt.cursorWaits Vt.Vt.repeats Vt.Vt.atBoundary
                 v).getPen =
             v.getPen ∧
@@ -2043,15 +2045,17 @@ theorem fit_relays_rejects_keepsPending :
   obtain ⟨⟨-, -, -, h4⟩, -⟩ :=
     h
       { Vt.Vt.init 2 1 with
-        grid := #[#[{ width := 0 }, { base := 'a' }]], cursor := { x := 1, pending := true } }
+        grid := #[#[{ width := 0 }, { base := 'a' }]],
+        cursor := { x := 1, pending := true, armed := true } }
   obtain ⟨h4a, -, -, -⟩ := h4 (by decide +kernel)
   exact absurd (h4a (by decide +kernel)).1 (by decide +kernel)
 
 theorem fit_relays_rejects_resaves :
     ¬∀ (v : Vt.Vt),
         Vt.Relayed Vt.sbCap Vt.Vt.feed (Vt.Ref.resaves Vt.Vt.feed Vt.Vt.fit) Vt.Vt.colCount
-            Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos Vt.Vt.cursorWaits
-            Vt.Vt.scrollback Vt.Vt.historyEnds Vt.stick Vt.Vt.getModes Vt.Vt.atBoundary v ∧
+            Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos Vt.Vt.cursorHolds
+            Vt.Vt.cursorWaits Vt.Vt.scrollback Vt.Vt.historyEnds Vt.stick Vt.Vt.getModes
+            Vt.Vt.atBoundary v ∧
           (Vt.Ref.resaves Vt.Vt.feed Vt.Vt.fit v).getPen = v.getPen ∧
           (Vt.Ref.resaves Vt.Vt.feed Vt.Vt.fit v).getModes = v.getModes ∧
           (Vt.Ref.resaves Vt.Vt.feed Vt.Vt.fit v).getSlots = v.getSlots ∧
@@ -2069,8 +2073,9 @@ theorem fit_relays_rejects_untabs :
     ¬∀ (v : Vt.Vt),
         Vt.Relayed Vt.sbCap Vt.Vt.feed
             (Vt.Ref.untabs Vt.Vt.feed Vt.Vt.fit Vt.Vt.repeats Vt.Vt.atBoundary) Vt.Vt.colCount
-            Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos Vt.Vt.cursorWaits
-            Vt.Vt.scrollback Vt.Vt.historyEnds Vt.stick Vt.Vt.getModes Vt.Vt.atBoundary v ∧
+            Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos Vt.Vt.cursorHolds
+            Vt.Vt.cursorWaits Vt.Vt.scrollback Vt.Vt.historyEnds Vt.stick Vt.Vt.getModes
+            Vt.Vt.atBoundary v ∧
           (Vt.Ref.untabs Vt.Vt.feed Vt.Vt.fit Vt.Vt.repeats Vt.Vt.atBoundary v).getPen = v.getPen ∧
           (Vt.Ref.untabs Vt.Vt.feed Vt.Vt.fit Vt.Vt.repeats Vt.Vt.atBoundary v).getModes =
             v.getModes ∧
@@ -2113,7 +2118,7 @@ theorem cursorWaits_print_rejects_neverWaits :
 theorem cursorWaits_last (v : Vt.Vt)
     (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
     (waits : v.cursorWaits = true) : v.cursorPos.1 + 1 = v.colCount :=
-  (Vt.good_of_liveReachable hv).pendX waits
+  (Vt.good_of_liveReachable hv).pendX ((Vt.good_of_liveReachable hv).armHeld waits)
 
 theorem cursorWaits_last_rejects_alwaysWaits :
     ¬∀ (v : Vt.Vt),
@@ -2121,6 +2126,37 @@ theorem cursorWaits_last_rejects_alwaysWaits :
           Vt.Ref.alwaysWaits v = true → v.cursorPos.1 + 1 = v.colCount := by
   intro h
   -- a fresh screen's cursor stands at column 0 of two
+  exact absurd (h (Vt.Vt.init 2 2) (.init 2 2) rfl) (by decide +kernel)
+
+theorem cursorHolds_saved (v : Vt.Vt) (between : v.atBoundary = true) :
+    v.cursorHolds = (v.feed (Vt.Ref.Seq.bytes .decsc)).savedCursor.pending := by
+  rw [show Vt.Ref.Seq.bytes .decsc = [0x1B, 0x37] from rfl, Vt.Reads.decsc_feed between]
+  rfl
+
+theorem cursorHolds_saved_rejects_neverWaits :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          Vt.Ref.neverWaits v = (v.feed (Vt.Ref.Seq.bytes .decsc)).savedCursor.pending := by
+  intro h
+  exact absurd (h ((Vt.Vt.init 1 1).feed [0x41]) (by decide +kernel)) (by decide +kernel)
+
+theorem cursorHolds_saved_rejects_alwaysWaits :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          Vt.Ref.alwaysWaits v = (v.feed (Vt.Ref.Seq.bytes .decsc)).savedCursor.pending := by
+  intro h
+  exact absurd (h (Vt.Vt.init 1 1) (by decide +kernel)) (by decide +kernel)
+
+theorem cursorHolds_last (v : Vt.Vt)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
+    (holds : v.cursorHolds = true) : v.cursorPos.1 + 1 = v.colCount :=
+  (Vt.good_of_liveReachable hv).pendX holds
+
+theorem cursorHolds_last_rejects_alwaysWaits :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          Vt.Ref.alwaysWaits v = true → v.cursorPos.1 + 1 = v.colCount := by
+  intro h
   exact absurd (h (Vt.Vt.init 2 2) (.init 2 2) rfl) (by decide +kernel)
 
 end Terminal

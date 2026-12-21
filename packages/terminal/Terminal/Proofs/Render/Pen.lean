@@ -935,12 +935,12 @@ reason `charsetAnsi` is emitted *after* the repaint, since with `ESC ( 0` in
 force every ASCII glyph would be re-drawn as a box character — and it is not a
 control codepoint, which `Vt.printableChar` would otherwise replace. -/
 theorem print_narrow {v : Vt} (ch : Char) (hpc : v.printChar ch = ch) (hw : charWidth ch = 1)
-    (hins : v.modes.insert = false) (hpend : v.cursor.pending = false)
+    (hins : v.modes.insert = false) (harm : v.cursor.armed = false)
     (hrow : (v.getRow v.cursor.y).size = v.cols) (hgrid : v.grid.size = v.rows)
     (hx : v.cursor.x < v.cols) (hy : v.cursor.y < v.rows) :
     (v.print ch).getCell v.cursor.x v.cursor.y =
       { base := ch, marks := [], width := 1, pen := v.pen } := by
-  rw [print_narrow_eq hpc hw hins hpend, getCell_last, getCell_unpadAbove, getCell_printAdvance]
+  rw [print_narrow_eq hpc hw hins harm, getCell_last, getCell_unpadAbove, getCell_printAdvance]
   refine getCell_write_mendRow_narrow _ _ _ _ rfl ?_ ?_
   · show v.cursor.y < v.grid.size
     rw [hgrid]; exact hy
@@ -953,9 +953,9 @@ print ends in a repair of the columns beside it (`Row.mendNear`), which may rewr
 them in a row that was not already pair-consistent — so the one-cell form is stated
 where the row is known pair-consistent (`Renderable`), not here. -/
 theorem print_narrow_frame {v : Vt} (ch : Char) (hpc : v.printChar ch = ch) (hw : charWidth ch = 1)
-    (hins : v.modes.insert = false) (hpend : v.cursor.pending = false) (x' y' : Nat)
+    (hins : v.modes.insert = false) (harm : v.cursor.armed = false) (x' y' : Nat)
     (hne : y' ≠ v.cursor.y) : (v.print ch).getCell x' y' = v.getCell x' y' := by
-  rw [print_narrow_eq hpc hw hins hpend, getCell_last, getCell_unpadAbove, getCell_printAdvance]
+  rw [print_narrow_eq hpc hw hins harm, getCell_last, getCell_unpadAbove, getCell_printAdvance]
   rw [getCell_write_mendRow_other _ _ _ _ _ _ (show y' ≠ v.cursor.y from hne)]
   rfl
 
@@ -964,15 +964,14 @@ with width 2, and a width-0 *shadow* to its right, which carries nothing of its 
 the base re-creates it, which is why marks are stored on the base
 (`Vt.printMark`) and why a half pair is repaired rather than emitted. -/
 theorem print_wide {v : Vt} (ch : Char) (hpc : v.printChar ch = ch) (hw : charWidth ch = 2)
-    (hins : v.modes.insert = false) (hpend : v.cursor.pending = false)
-    (hfit : v.cursor.x + 1 < v.cols) (hj : v.joinsFlag ch = false)
-    (hrow : (v.getRow v.cursor.y).size = v.cols) (hgrid : v.grid.size = v.rows)
-    (hy : v.cursor.y < v.rows) :
+    (hins : v.modes.insert = false) (harm : v.cursor.armed = false) (hfit : v.cursor.x + 1 < v.cols)
+    (hj : v.joinsFlag ch = false) (hrow : (v.getRow v.cursor.y).size = v.cols)
+    (hgrid : v.grid.size = v.rows) (hy : v.cursor.y < v.rows) :
     (v.print ch).getCell v.cursor.x v.cursor.y =
         { base := ch, marks := [], width := 2, pen := v.pen } ∧
       (v.print ch).getCell (v.cursor.x + 1) v.cursor.y =
         { base := ' ', marks := [], width := 0, pen := v.pen } := by
-  rw [print_wide_eq hpc hw hins hpend hfit hj]
+  rw [print_wide_eq hpc hw hins harm hfit hj]
   simp only [getCell_last, getCell_unpadAbove, getCell_printAdvance]
   refine getCell_write_mendRow_wide _ _ _ _ rfl ?_ ?_
   · show v.cursor.y < v.grid.size

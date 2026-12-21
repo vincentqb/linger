@@ -200,7 +200,9 @@ theorem blind_printWrap : Blind Vt.printWrap := by
   intro v
   unfold Vt.printWrap
   split
-  · exact blind_wrapEnding .soft v
+  · split
+    · exact blind_wrapEnding .soft v
+    · rfl
   · rfl
 
 theorem blind_printWideWrap (w : Nat) : Blind (·.printWideWrap w) := by
@@ -275,14 +277,14 @@ theorem blind_printWiden (c : Char) : Blind (·.printWiden c) := by
         { v with
           cursor :=
             { v.cursor with
-              x := v.markCol, pending := false } }
+              x := v.markCol, pending := false, armed := false } }
   · split
     · exact
         ((blind_wrapEarly _).comp (blind_layWide _))
           { v with
             cursor :=
               { v.cursor with
-                x := v.markCol, pending := false } }
+                x := v.markCol, pending := false, armed := false } }
     · rfl
 
 theorem blind_print (ch : Char) : Blind (·.print ch) := by

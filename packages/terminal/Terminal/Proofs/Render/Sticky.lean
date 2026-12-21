@@ -619,10 +619,6 @@ theorem smap_id_historyPaint (ls : List (Row × End)) :
 theorem smap_id_cursorAnsi (v : Vt) : SMap id (cursorAnsi v) :=
   SMap.streamPred.cursorAnsi smap_id_cup v
 
-theorem smap_id_pendingAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (row : Nat) (pen : Pen) :
-    SMap id (pendingAnsi cols grid cur row pen) :=
-  SMap.streamPred.pendingAnsi smap_id_cup smap_id_penSgr smap_cellText cols grid cur row pen
-
 theorem smap_id_tabsAnsi (v : Vt) : SMap id (tabsAnsi v) :=
   SMap.streamPred.tabsAnsi (smap_id_tbc 3) smap_id_cha (smap_id_escSeq 0x48 (by decide)) v
 
@@ -644,6 +640,14 @@ theorem smap_id_modeSet_safe (n : Nat) (on : Bool) (hn : 0 < n) (hlt : n < 65535
     (h1047 : n ≠ 1047) (h1048 : n ≠ 1048) (h1049 : n ≠ 1049) : SMap id (modeSet n on) :=
   (smap_modeSet n on hn hlt (fun _ => ⟨h1048, h1049⟩)).congr fun s =>
     stSetMode_of_not_screen on s (by simp [h47, h1047, h1049])
+
+theorem smap_id_pendingAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (row : Nat) (pen : Pen) :
+    SMap id (pendingAnsi cols grid cur row pen) :=
+  SMap.streamPred.pendingAnsi smap_id_cup smap_id_penSgr smap_cellText
+    (fun on =>
+      smap_id_modeSet_safe 7 on (by decide) (by decide) (by decide) (by decide) (by decide)
+        (by decide))
+    cols grid cur row pen
 
 theorem smap_id_parkAnsi (cols : Nat) (grid : Array Row) (sv : Saved) :
     SMap id (parkAnsi cols grid sv) :=
@@ -878,7 +882,11 @@ theorem smap_id_rowMoveAnsi (a b : Nat) : SMap id (rowMoveAnsi a b) :=
 /-- The re-arm of a pending wrap at the margin, by column, moves no sticky field. -/
 theorem smap_id_pendingColAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (pen : Pen) :
     SMap id (pendingColAnsi cols grid cur pen) :=
-  SMap.streamPred.pendingColAnsi smap_id_cha smap_id_penSgr smap_cellText cols grid cur pen
+  SMap.streamPred.pendingColAnsi smap_id_cha smap_id_penSgr smap_cellText
+    (fun on =>
+      smap_id_modeSet_safe 7 on (by decide) (by decide) (by decide) (by decide) (by decide)
+        (by decide))
+    cols grid cur pen
 
 /-- The move after the DECRC of the anchoring slot leaves the session's character sets and shift
 state, whatever the slot held: both of its branches shift in before `charsetAnsi`. -/

@@ -551,24 +551,29 @@ manual for the cursor's shapes (DECSCUSR) and for the background an erase leaves
 kitty's underline styles for SGR's `4:` forms; and Unicode's UAX #11 and UAX #44 for the columns a
 character takes (`width`). The members are Ghostty 1.4.0, kitty 0.51.1, VTE 0.84.3, tmux 3.8a and
 xterm 414, which is cited as evidence and decides nothing alone. A screen is its cells, as a
-function of column and row, how each row ends, the cursor and its deferred wrap, the pen, the modes,
-the scroll region, the tab stops, what DECSC saved for each screen, the screen not shown, the title,
-whether the bell rang, the character REP repeats, the character sets, what XTSAVE saved of the modes
-and the history.
+function of column and row, how each row ends, the cursor, its hold and its deferred wrap, the pen,
+the modes, the scroll region, the tab stops, what DECSC saved for each screen, the screen not shown,
+the title, whether the bell rang, the character REP repeats, the character sets, what XTSAVE saved
+of the modes and the history.
 
-The deferred wrap is DEC's (DEC STD 070, D.6): a print in the last column leaves the cursor there
-with a wrap pending, which the next print resolves by wrapping first when autowrap (DECAWM) is on.
-Every cursor movement but a tab drops it, a backspace moving back a column from the last as from
-any other, and so do an erase and an insertion or deletion of characters or lines, as D.6 resets
-it and Ghostty and xterm drop it, where kitty, tmux and VTE keep it through some of them and
-kitty and tmux back up from it only onto the last column (`Screen.erase`, `Screen.backspace`).
-The model departs from D.6 where the members split: a print arms the wrap under autowrap or not,
-as Ghostty, kitty, VTE and xterm arm it, where D.6 and tmux arm it only under autowrap; and a tab
-keeps it, as DEC's VT100, VT420 and VT510 kept it and Ghostty, VTE, tmux and xterm keep it, so that
-the next print starts the next row rather than overwriting the last column, where D.6 resets it
-and kitty wraps at the tab (`Screen.tab`). D.6 also resets it at the reset of autowrap, where the
-model keeps it, as Ghostty, kitty, VTE and tmux do, and tmux then drops each print until the
-cursor moves or autowrap is set; SUB prints `␦`, which resolves it as any print does.
+The deferred wrap is DEC's (DEC STD 070, D.6): a print in the last column leaves the cursor there,
+held on the glyph it laid, and under autowrap (DECAWM) arms a wrap, D.6's Last Column Flag, which
+the next print resolves by wrapping first when autowrap is on. With autowrap off, a print in the
+last column overwrites it and arms nothing, as D.6 has it, and a mark after it joins the glyph it
+laid, as Unicode has a mark follow its base and Ghostty, kitty and VTE join it, where tmux joins the
+glyph before. Every cursor movement but a tab drops the hold and the wrap, a backspace moving back
+a column from the last as from any other, and so do an erase and an insertion or deletion of
+characters or lines, as D.6 resets the flag and Ghostty and xterm drop it, where kitty, tmux and
+VTE keep it through some of them and kitty and tmux back up from it only onto the last column
+(`Screen.erase`, `Screen.backspace`); a tab keeps both (`Screen.tab`). D.6 also resets the flag at
+the reset of autowrap, where the model keeps the wrap, as Ghostty, kitty, VTE and tmux keep it, so
+that a print once autowrap is set again wraps first. The members split twice where D.6 decides:
+after autowrap is set again, a print over a hold laid with autowrap off overwrites the last column,
+as D.6 and tmux have it, where Ghostty, kitty, VTE and xterm, which arm the wrap with autowrap off
+too, wrap first; and with autowrap off, a print over an armed wrap overwrites the last column, as
+D.6 has a print there overwrite it and Ghostty, kitty and VTE do, where tmux drops the print, and
+the wrap stays armed, as all four keep it. SUB prints `␦`, which resolves the wrap as any print
+does.
 
 A row ends as its wrap left it (`End`). A wrap ends the row the cursor leaves soft, its line
 running on into the row the cursor moves to, or padded, where a glyph of two columns that does not
@@ -621,18 +626,20 @@ under the region soft at a wrap there. -/
 
 namespace Ref
 
-/-- What DECSC (`ESC 7`) saves, as the VT510 says: the cursor's position and its deferred wrap,
-the pen, origin mode and the character sets, G0, G1 and the shift state. A screen whose cursor
-DECSC has not saved holds the default, which DECRC restores as the VT510 says it restores when
-nothing was saved: the cursor home, origin mode off, every attribute off and ASCII in use, as xterm
-414 and Ghostty 1.4.0 restore it, where kitty 0.51.1 keeps the pen. -/
+/-- What DECSC (`ESC 7`) saves, as the VT510 says: the cursor's position, its hold and its deferred
+wrap, the pen, origin mode and the character sets, G0, G1 and the shift state. A screen whose
+cursor DECSC has not saved holds the default, which DECRC restores as the VT510 says it restores
+when nothing was saved: the cursor home, origin mode off, every attribute off and ASCII in use, as
+xterm 414 and Ghostty 1.4.0 restore it, where kitty 0.51.1 keeps the pen. -/
 structure Saved where
   /-- The saved column, from 0. -/
   x : Nat := 0
   /-- The saved row, from 0. -/
   y : Nat := 0
-  /-- The saved deferred wrap. -/
+  /-- The saved hold. -/
   pending : Bool := false
+  /-- The saved deferred wrap. -/
+  armed : Bool := false
   /-- The saved pen. -/
   pen : Pen := {}
   /-- The saved origin mode. -/
@@ -645,11 +652,11 @@ structure Saved where
   so : Bool := false
   deriving DecidableEq
 
-/-- What DECSC saved, keeping only the cursor's position, its deferred wrap and the pen, with origin
-mode `origin` and ASCII in G0 and G1, G0 shifted in. -/
+/-- What DECSC saved, keeping only the cursor's position, its hold, its deferred wrap and the pen,
+with origin mode `origin` and ASCII in G0 and G1, G0 shifted in. -/
 @[expose]
 def Saved.plain (origin : Bool) (s : Saved) : Saved :=
-  { x := s.x, y := s.y, pending := s.pending, pen := s.pen, origin }
+  { x := s.x, y := s.y, pending := s.pending, armed := s.armed, pen := s.pen, origin }
 
 /-- Cells by column and row, from 0. -/
 abbrev Grid := Nat → Nat → Cell
@@ -668,8 +675,11 @@ structure Screen where
   x : Nat
   /-- The cursor's row, from 0. -/
   y : Nat
-  /-- A print in the last column left a wrap pending. -/
+  /-- A print in the last column left the cursor held on the glyph it laid. -/
   pending : Bool
+  /-- The cursor stands past the last column, DEC STD 070's Last Column Flag, so that under autowrap
+  the next print starts the next row. -/
+  armed : Bool := false
   /-- The pen new text is drawn with. -/
   pen : Pen
   /-- The modes. -/
@@ -821,8 +831,8 @@ def rowOf (s : Screen) (y : Nat) : Row := Array.ofFn (n := s.cols) fun x => s.ce
 /-- What DECSC saves of the screen. -/
 @[expose]
 def cursor (s : Screen) : Saved :=
-  { x := s.x, y := s.y, pending := s.pending, pen := s.pen, origin := s.modes.origin, g0 := s.g0,
-    g1 := s.g1, so := s.so }
+  { x := s.x, y := s.y, pending := s.pending, armed := s.armed, pen := s.pen,
+    origin := s.modes.origin, g0 := s.g0, g1 := s.g1, so := s.so }
 
 /-- Scroll the region up a row: its top row leaves, into the history with how it ends when it is
 the main screen's row 0, whatever the region's bottom, and its bottom row comes in blank. Rows
@@ -880,26 +890,32 @@ def keepsDl (s : Screen) (row : Row) (n : Nat) : Bool :=
 @[expose]
 def cr (s : Screen) :
     Screen := { s with
-    x := 0, pending := false }
+    x := 0, pending := false, armed := false }
 
 /-- LF and IND: down a row, scrolling the region up at its bottom margin, and staying put on the
 last row below it (ECMA-48 8.3.74, the VT510's IND). -/
 @[expose]
 def lineFeed (s : Screen) : Screen :=
-  if s.y = s.bot then { s.scrollUp with pending := false }
+  if s.y = s.bot then
+    { s.scrollUp with
+      pending := false, armed := false }
   else
     if s.y + 1 < s.rows then
       { s with
-        y := s.y + 1, pending := false }
-    else { s with pending := false }
+        y := s.y + 1, pending := false, armed := false }
+    else
+      { s with
+        pending := false, armed := false }
 
 /-- RI: up a row, scrolling the region down at its top margin (ECMA-48 8.3.104). -/
 @[expose]
 def reverseIndex (s : Screen) : Screen :=
-  if s.y = s.top then { s.scrollDown with pending := false }
+  if s.y = s.top then
+    { s.scrollDown with
+      pending := false, armed := false }
   else
     { s with
-      y := s.y - 1, pending := false }
+      y := s.y - 1, pending := false, armed := false }
 
 /-- A wrap: CR and LF, the row the cursor leaves ending `e`, its line running on into the row the
 cursor moves to, where the scroll at the region's bottom moves it, or into the history, where the
@@ -911,26 +927,28 @@ def wrapEnding (s : Screen) (e : End) : Screen :=
     if s.top < s.bot then s.cr.lineFeed.setEnd (s.bot - 1) e else (s.setEnd s.y e).cr.lineFeed
   else if s.y + 1 < s.rows then s.cr.lineFeed.setEnd s.y e else s.cr.lineFeed
 
-/-- A printable character: a pending wrap wraps first under autowrap, the row it leaves ending
-soft (`wrapEnding`), the character takes the cursor's cell with the pen, drawn from the character
-set in use, G1 after Shift Out and else G0, as DEC Special Graphics draws it when that is the set
+/-- A printable character: an armed wrap wraps first under autowrap, the row it leaves ending soft
+(`wrapEnding`), the character takes the cursor's cell with the pen, drawn from the character set in
+use, G1 after Shift Out and else G0, as DEC Special Graphics draws it when that is the set
 (`decGraphic`), it becomes the character REP repeats, a row it ends with a pad of now ends soft,
-the character in the pad's place, and the cursor advances, holding at the last column with a wrap
-pending, under autowrap (DECAWM) or not, as Ghostty 1.4.0, kitty 0.51.1, VTE 0.84.3 and xterm 414
-arm it, a departure from DEC STD 070, whose D.6 arms it only under autowrap, as tmux 3.8a does. -/
+the character in the pad's place, and the cursor advances, holding on the glyph at the last column,
+where it arms the wrap under autowrap (DECAWM) and keeps an armed one, as DEC STD 070's D.6 sets its
+Last Column Flag only under autowrap. -/
 @[expose]
 def print (s : Screen) (c : Char) : Screen :=
   let drawn := if (s.so && s.g1) || (!s.so && s.g0) then decGraphic c else c
-  let s := if s.pending ∧ s.modes.wrap then s.wrapEnding .soft else { s with pending := false }
+  let s := if s.armed ∧ s.modes.wrap then s.wrapEnding .soft else { s with pending := false }
   let s : Screen := { s.put s.x s.y { base := drawn, pen := s.pen } with last := some c }
   let s := if s.cols ≤ s.x + 1 ∧ s.ends s.y = .padded then s.setEnd s.y .soft else s
   if s.cols ≤ s.x + 1 then
     { s with
-      x := s.cols - 1, pending := true }
-  else { s with x := s.x + 1 }
+      x := s.cols - 1, pending := true, armed := s.modes.wrap || s.armed }
+  else
+    { s with
+      x := s.x + 1, armed := false }
 
 /-- A format character, which takes no column: an invisible mark on the cell before the cursor, or
-the cursor's own with a wrap pending, as a combining mark attaches, unless that cell holds eight
+the cursor's own while it holds there, as a combining mark attaches, unless that cell holds eight
 marks, the most a cell keeps; the cursor stays. -/
 @[expose]
 def attach (s : Screen) (c : Char) : Screen :=
@@ -938,24 +956,22 @@ def attach (s : Screen) (c : Char) : Screen :=
   if 8 ≤ (s.cell x s.y).marks.length then s
   else s.put x s.y { s.cell x s.y with marks := (s.cell x s.y).marks ++ [c] }
 
-/-- BS: back a column (ECMA-48 8.3.5), from the last column with a wrap pending as from any other,
-dropping the wrap, as DEC STD 070 has it, which autowrap does not affect, and DEC's VT100, VT220,
-VT420 and VT510 do, as Ghostty 1.4.0, VTE 0.84.3 and xterm 414 do without reverse wraparound,
-which `xterm-256color` does not declare (`bw`); in the first column it stays. A variation point:
-kitty 0.51.1 and tmux 3.8a, whose pending wrap is a cursor past the last column, back up only onto
-the last column, so that their clients draw what follows a column right of linger's until a move
-to a column named outright. -/
+/-- BS: back a column (ECMA-48 8.3.5), from the last column with the cursor held as from any other,
+dropping the hold and the wrap, as DEC STD 070 has it, which autowrap does not affect, and DEC's
+VT100, VT220, VT420 and VT510 do, as Ghostty 1.4.0, VTE 0.84.3 and xterm 414 do without reverse
+wraparound, which `xterm-256color` does not declare (`bw`); in the first column it stays. A
+variation point: kitty 0.51.1 and tmux 3.8a, whose pending wrap is a cursor past the last column,
+back up only onto the last column, so that their clients draw what follows a column right of
+linger's until a move to a column named outright. -/
 @[expose]
 def backspace (s : Screen) :
     Screen := { s with
-    x := s.x - 1, pending := false }
+    x := s.x - 1, pending := false, armed := false }
 
-/-- HT: to the next tab stop, or the last column (ECMA-48 8.3.60); a pending wrap stays pending, so
-the next print still wraps rather than overwriting the last column, as DEC's VT100, VT420 and VT510
-kept it and Ghostty 1.4.0, VTE 0.84.3, tmux 3.8a and xterm 414 keep it, a departure from DEC STD
-070, whose D.6 drops it at HT. kitty 0.51.1 instead wraps at the tab under autowrap: its clients
-make the next print where the others make it, on the next row, but a move after the tab from that
-row. -/
+/-- HT: to the next tab stop, or the last column (ECMA-48 8.3.60), keeping the hold and the wrap, so
+that the next print starts the next row, as Ghostty 1.4.0, kitty 0.51.1, VTE 0.84.3 and tmux 3.8a
+make it. The tab itself wraps nothing, as the VT510 has HT not wrap, where kitty wraps at the tab
+under autowrap, so that its clients make a move after the tab from the next row. -/
 @[expose]
 def tab (s : Screen) : Screen := { s with x := min (nextStop s.tabs s.cols (s.x + 1)) (s.cols - 1) }
 
@@ -969,11 +985,11 @@ def rowAt (s : Screen) (row : Nat) : Nat :=
 @[expose]
 def home (s : Screen) :
     Screen := { s with
-    x := 0, y := s.rowAt 1, pending := false }
+    x := 0, y := s.rowAt 1, pending := false, armed := false }
 
-/-- Erase the cells `erases` picks, in the pen's background, dropping a pending wrap, as DEC STD
-070's D.6 resets it at ED, EL and ECH and Ghostty 1.4.0 and xterm 414 drop it; a row whose last
-cell it erases ends hard. A variation point: kitty 0.51.1 and tmux 3.8a keep the wrap through
+/-- Erase the cells `erases` picks, in the pen's background, dropping the hold and the wrap, as DEC
+STD 070's D.6 resets its flag at ED, EL and ECH and Ghostty 1.4.0 and xterm 414 drop it; a row whose
+last cell it erases ends hard. A variation point: kitty 0.51.1 and tmux 3.8a keep the wrap through
 every erase, and VTE 0.84.3 through EL 0, which there erases nothing, so that when a match grep
 prints ends in the last column, its `ESC[m ESC[K` leaves the character on their clients, where
 linger's own screen erases it, as Ghostty and xterm erase it. -/
@@ -981,7 +997,8 @@ linger's own screen erases it, as Ghostty and xterm erase it. -/
 def erase (s : Screen) (erases : Nat → Nat → Bool) : Screen :=
   { s with
     cell := fun x y => if erases x y then blank s.pen else s.cell x y,
-    ends := fun y => if erases (s.cols - 1) y then .hard else s.ends y, pending := false }
+    ends := fun y => if erases (s.cols - 1) y then .hard else s.ends y, pending := false,
+    armed := false }
 
 /-- Show the alternate screen, unless it is shown, as mode 47 sets it (XTerm Control Sequences, "Use
 Alternate Screen Buffer"): stash the main screen with what DECSC saved for it, and show the
@@ -1021,7 +1038,7 @@ was left and kitty in the default pen. -/
 @[expose]
 def enterAlt (s : Screen) : Screen :=
   { ({ s with saved := s.cursor } : Screen).toAlt with
-    cell := fun _ _ => blank s.pen, ends := fun _ => .hard, pending := false }
+    cell := fun _ _ => blank s.pen, ends := fun _ => .hard, pending := false, armed := false }
 
 /-- Mode 1047 reset, as XTerm Control Sequences defines it ("Clear the screen first if in the
 Alternate Screen Buffer"): clear the alternate screen, if it is shown, as ED 2 clears a screen, in
@@ -1032,7 +1049,7 @@ def leaveAltClear (s : Screen) : Screen :=
   (match s.main with
     | some _ =>
       { s with
-        cell := fun _ _ => blank s.pen, ends := fun _ => .hard, pending := false }
+        cell := fun _ _ => blank s.pen, ends := fun _ => .hard, pending := false, armed := false }
     | none => s).toMain
 
 /-- DECRC: restore what DECSC saved, the cursor where it was saved, outside the scroll region too
@@ -1040,13 +1057,17 @@ under the origin mode (DECOM) it restores. Ghostty 1.4.0 (`restoreCursor`, Termi
 kitty 0.51.1 (`screen_restore_cursor`, screen.c 2976-2991), VTE 0.84.3 (`Terminal::restore_cursor`,
 vte.cc 3228-3233) and tmux 3.8a (`input_restore_state`, input.c 861-872) restore it so, keeping the
 row within the screen, where xterm 414 under origin mode confines a row saved below the region to
-its bottom (`CursorRestoreFlags`, cursor.c 503-512, and `CursorSet`, 86-91). -/
+its bottom (`CursorRestoreFlags`, cursor.c 503-512, and `CursorSet`, 86-91). The hold and the wrap
+come back with it, as D.6 restores its Last Column Flag and Ghostty, VTE and xterm restore their
+wait (`pending_wrap`, Terminal.zig 2117; a column past the last, vte.cc 3231; `do_wrap`, cursor.c
+513), where kitty and tmux, clamping the column to the last (`screen_ensure_bounds`, screen.c 3009;
+`screen_write_cursormove`, screen-write.c 1739-1740), restore neither. -/
 @[expose]
 def restore (s : Screen) : Screen :=
   { s with
-    x := s.saved.x, y := s.saved.y, pending := s.saved.pending, pen := s.saved.pen,
-    modes := { s.modes with origin := s.saved.origin }, g0 := s.saved.g0, g1 := s.saved.g1,
-    so := s.saved.so }
+    x := s.saved.x, y := s.saved.y, pending := s.saved.pending, armed := s.saved.armed,
+    pen := s.saved.pen, modes := { s.modes with origin := s.saved.origin }, g0 := s.saved.g0,
+    g1 := s.saved.g1, so := s.saved.so }
 
 /-- Mode 1049 reset, as XTerm Control Sequences defines it: show the main screen (`toMain`) and
 restore the cursor as DECRC does, from what DECSC saved for it, whichever screen was shown, as
@@ -1473,25 +1494,27 @@ def Seq.act (s : Screen) : Seq → Screen
   | .bel => { s with bell := true }
   | .cuu n =>
     { s with
-      y := max (s.y - count n) (if s.top ≤ s.y then s.top else 0), pending := false }
+      y := max (s.y - count n) (if s.top ≤ s.y then s.top else 0), pending := false,
+      armed := false }
   | .cud n =>
     { s with
-      y := min (s.y + count n) (if s.y ≤ s.bot then s.bot else s.rows - 1), pending := false }
+      y := min (s.y + count n) (if s.y ≤ s.bot then s.bot else s.rows - 1), pending := false,
+      armed := false }
   | .cuf n =>
     { s with
-      x := min (s.x + count n) (s.cols - 1), pending := false }
+      x := min (s.x + count n) (s.cols - 1), pending := false, armed := false }
   | .cub n =>
     { s with
-      x := s.x - count n, pending := false }
+      x := s.x - count n, pending := false, armed := false }
   | .cup row col =>
     { s with
-      x := min (count col - 1) (s.cols - 1), y := s.rowAt row, pending := false }
+      x := min (count col - 1) (s.cols - 1), y := s.rowAt row, pending := false, armed := false }
   | .cha col =>
     { s with
-      x := min (count col - 1) (s.cols - 1), pending := false }
+      x := min (count col - 1) (s.cols - 1), pending := false, armed := false }
   | .vpa row =>
     { s with
-      y := s.rowAt row, pending := false }
+      y := s.rowAt row, pending := false, armed := false }
   | .ed m =>
     s.erase fun x y =>
       (m.val = 0 && (y == s.y && decide (s.x ≤ x) || decide (s.y < y))) ||
@@ -1513,7 +1536,7 @@ def Seq.act (s : Screen) : Seq → Screen
             if s.y + count n ≤ y ∧ y < s.bot then s.ends (y - count n) else .hard
           else if y + 1 = s.y then unpadded (s.ends y) else s.ends y,
         history := if s.y = 0 ∧ s.main.isNone then unpadNewest s.history else s.history, x := 0,
-        pending := false }
+        pending := false, armed := false }
   | .dl n =>
     if s.y < s.top ∨ s.bot < s.y then s
     else
@@ -1532,7 +1555,7 @@ def Seq.act (s : Screen) : Seq → Screen
             if s.keepsDl ((s.history.getLast?.map Prod.fst).getD #[]) n then s.history
             else unpadNewest s.history
           else s.history,
-        x := 0, pending := false }
+        x := 0, pending := false, armed := false }
   | .su n => Nat.repeat Screen.scrollUp (min (count n) (s.bot - s.top + 1)) s
   | .sd n => Nat.repeat Screen.scrollDown (min (count n) (s.bot - s.top + 1)) s
   | .ich n =>
@@ -1544,14 +1567,14 @@ def Seq.act (s : Screen) : Seq → Screen
         if y = s.y then
           if s.cols ≤ s.x + count n then .hard else if s.ends y = .padded then .soft else s.ends y
         else s.ends y,
-      pending := false }
+      pending := false, armed := false }
   | .dch n =>
     { s with
       cell := fun x y =>
         if y = s.y ∧ s.x ≤ x then
           if x + count n < s.cols then s.cell (x + count n) y else blank s.pen
         else s.cell x y,
-      ends := fun y => if y = s.y then .hard else s.ends y, pending := false }
+      ends := fun y => if y = s.y then .hard else s.ends y, pending := false, armed := false }
   | .ech n => s.erase fun x y => y == s.y && decide (s.x ≤ x) && decide (x < s.x + count n)
   | .sgr attrs =>
     { s with pen := (if attrs.isEmpty then [Sgr.reset] else attrs).foldl Sgr.apply s.pen }
@@ -1670,20 +1693,21 @@ def Reads {V : Type} (colCount rowCount : V → Nat) (getRow : V → Nat → Row
     s.cap = cap ∧ s.saved = savedCursor v ∧ s.main.map (·.2.2) = stashedCursor v
 
 /-- `w` reads as `v` does through every accessor of a terminal but its modes and what DECSC saved:
-its size, its rows and how they end, the cursor and its deferred wrap, the pen, what XTSAVE saved,
-the history and how its rows end, the fields a repaint keeps (`Sticky`), the title, the character
-REP repeats, and whether it is between sequences and characters. -/
+its size, its rows and how they end, the cursor, its hold and its deferred wrap, the pen, what
+XTSAVE saved, the history and how its rows end, the fields a repaint keeps (`Sticky`), the title,
+the character REP repeats, and whether it is between sequences and characters. -/
 @[expose]
 def ReadsAlike {V : Type} (colCount rowCount : V → Nat) (getRow : V → Nat → Row)
-    (rowEnd : V → Nat → End) (cursorPos : V → Nat × Nat) (cursorWaits : V → Bool) (getPen : V → Pen)
-    (getSlots : V → Slots) (scrollback : V → List Row) (historyEnds : V → List End)
-    (stick : V → Sticky) (windowTitle : V → String) (repeats : V → Option Char)
-    (atBoundary : V → Bool) (v w : V) : Prop :=
+    (rowEnd : V → Nat → End) (cursorPos : V → Nat × Nat) (cursorHolds cursorWaits : V → Bool)
+    (getPen : V → Pen) (getSlots : V → Slots) (scrollback : V → List Row)
+    (historyEnds : V → List End) (stick : V → Sticky) (windowTitle : V → String)
+    (repeats : V → Option Char) (atBoundary : V → Bool) (v w : V) : Prop :=
   colCount w = colCount v ∧
     rowCount w = rowCount v ∧
     getRow w = getRow v ∧
     rowEnd w = rowEnd v ∧
     cursorPos w = cursorPos v ∧
+    cursorHolds w = cursorHolds v ∧
     cursorWaits w = cursorWaits v ∧
     getPen w = getPen v ∧
     getSlots w = getSlots v ∧
@@ -1723,7 +1747,8 @@ def Same (a b : Screen) : Prop :=
     (∀ y < a.rows, ∀ x < a.cols, a.altCell x y = b.altCell x y) ∧
     a.altSaved = b.altSaved ∧
     (∀ y < a.rows, a.ends y = b.ends y) ∧
-    (∀ y < a.rows, a.altEnds y = b.altEnds y) ∧ a.cap = b.cap ∧ a.history = b.history
+    (∀ y < a.rows, a.altEnds y = b.altEnds y) ∧
+    a.cap = b.cap ∧ a.history = b.history ∧ a.armed = b.armed
 
 /-- A terminal and a sequence the model covers, through the terminal's accessors: every cell on
 its screen is one column wide, insert mode is off and, when the sequence is a REP, which alone of
@@ -1822,8 +1847,9 @@ def wrapEarly (s : Screen) (p : Pen) : Screen :=
 
 /-- The glyph `g` laid at the cursor, with its shadow (`shadowOf`) when it takes two columns, or as
 a blank of its pen when they do not fit: the row is mended (`mend`), ends soft for a padded end the
-glyph reaches, and the cursor advances by its columns, holding at the last column with a wrap
-pending, and the row above it is unpadded (`unpadAbove`). -/
+glyph reaches, and the cursor advances by its columns, holding on the glyph at the last column,
+where it arms the wrap under autowrap and keeps an armed one, and the row above it is unpadded
+(`unpadAbove`). -/
 @[expose]
 def lay (s : Screen) (g : Cell) : Screen :=
   let s :=
@@ -1834,19 +1860,19 @@ def lay (s : Screen) (g : Cell) : Screen :=
   let s :=
     if s.cols ≤ s.x + g.width then
       { s with
-        x := s.cols - 1, pending := true }
+        x := s.cols - 1, pending := true, armed := s.modes.wrap || s.armed }
     else
       { s with
-        x := s.x + g.width, pending := false }
+        x := s.x + g.width, pending := false, armed := false }
   s.unpadAbove s.y
 
-/-- The glyph `g` placed at the cursor: a pending wrap wraps first under autowrap (`wrapEnding`),
+/-- The glyph `g` placed at the cursor: an armed wrap wraps first under autowrap (`wrapEnding`),
 one of two columns in the last column wraps early under autowrap on a screen two columns wide or
 more (`wrapEarly`), insert mode shifts the row by its columns (`shift`), ending soft a padded end,
 and the glyph is laid (`lay`). -/
 @[expose]
 def place (s : Screen) (g : Cell) : Screen :=
-  let s := if s.pending ∧ s.modes.wrap then s.wrapEnding .soft else { s with pending := false }
+  let s := if s.armed ∧ s.modes.wrap then s.wrapEnding .soft else { s with pending := false }
   let s :=
     if g.width = 2 ∧ 2 ≤ s.cols ∧ s.cols ≤ s.x + 1 ∧ s.modes.wrap then s.wrapEarly g.pen else s
   let s :=
@@ -1856,7 +1882,7 @@ def place (s : Screen) (g : Cell) : Screen :=
     else s
   s.lay g
 
-/-- The column of the glyph a mark joins: the cursor's with a wrap pending, else the one before
+/-- The column of the glyph a mark joins: the cursor's while it holds there, else the one before
 it, or the glyph of two columns left of that when it holds a shadow past the first column. -/
 @[expose]
 def target (s : Screen) : Nat :=
@@ -2423,11 +2449,11 @@ ending as the decoder's door loads it before the row after it (`loadedEnds`). -/
 def altRelaid (rows : List (Row × End)) : List (Row × End) :=
   loadedEnds (rows.map fun r => clipped r.1 r.2)
 
-/-- Where the alternate screen's cursor at column `x` of `row`, waiting to wrap when `pending` says
-so, goes as the row is laid out in place (`clipped`), as a column and whether it waits to wrap:
-where it is when the row is kept; and else past the glyphs of the columns before it, on the second
-column of a glyph of two columns when it stood on that glyph's shadow or second half, at the last
-column at most, and waiting to wrap only there. -/
+/-- Where the alternate screen's cursor at column `x` of `row`, holding when `pending` says so, goes
+as the row is laid out in place (`clipped`), as a column and whether it holds: where it is when the
+row is kept; and else past the glyphs of the columns before it, on the second column of a glyph of
+two columns when it stood on that glyph's shadow or second half, at the last column at most, and
+holding only there. -/
 @[expose]
 def clippedAt (row : Row) (x : Nat) (pending : Bool) : Nat × Bool :=
   let before := glyphs (row.extract 0 x)
@@ -2497,13 +2523,13 @@ terminal `cols` columns wide (`LinePrint.print`). -/
 def printed (cols : Nat) (cells : List Cell) : LinePrint :=
   (glyphsOf cells).foldl (LinePrint.print cols) (LinePrint.start cols)
 
-/-- Where a cursor on the `o`th of the cells `text` of a line, waiting to wrap when `pending` says
-so, goes as the line is printed anew at `cols` columns (`printed`), as a row of those the line
-prints into, a column and whether it waits to wrap. On a cell of the text, a cursor that waits goes
-where the print of the cells up to its own leaves the cursor, and one that does not goes on that
-cell's glyph, on the glyph's second column when the cell was its shadow or second half. Past the
-text, it goes as many columns past the text's end as it stood past the text, and to the last
-column, waiting to wrap, when that is past the row or the text filled the row. -/
+/-- Where a cursor on the `o`th of the cells `text` of a line, holding when `pending` says so, goes
+as the line is printed anew at `cols` columns (`printed`), as a row of those the line prints into, a
+column and whether it holds. On a cell of the text, a cursor that holds goes where the print of the
+cells up to its own leaves the cursor, and one that does not goes on that cell's glyph, on the
+glyph's second column when the cell was its shadow or second half. Past the text, it goes as many
+columns past the text's end as it stood past the text, and to the last column, holding, when that is
+past the row or the text filled the row. -/
 @[expose]
 def wrappedAt (cols : Nat) (text : List Cell) (o : Nat) (pending : Bool) : Nat × Nat × Bool :=
   if o < text.length then
@@ -2521,10 +2547,10 @@ def wrappedAt (cols : Nat) (text : List Cell) (o : Nat) (pending : Bool) : Nat �
 
 /-- Where a cursor at column `x` of the `i`th of the rows of `runs`, the first of which is the
 `before`th of the rows laid out, goes as they are laid out run by run at `least` columns at least
-(`relaidRun`), waiting to wrap when `pending` says so, as a row of the rows laid out, a column and
-whether it waits to wrap: in a run kept, where it is; in a run printed anew, where its cell's place
-in the run's line puts it (`wrappedAt`); and past the runs, as many rows past the rows laid out as
-it stood past the runs. -/
+(`relaidRun`), holding when `pending` says so, as a row of the rows laid out, a column and whether
+it holds: in a run kept, where it is; in a run printed anew, where its cell's place in the run's
+line puts it (`wrappedAt`); and past the runs, as many rows past the rows laid out as it stood past
+the runs. -/
 @[expose]
 def placeIn (least : Nat) : List (List (Row × End)) → Nat → Nat → Nat → Bool → Nat × Nat × Bool
   | [], before, i, x, pending => (before + i, x, pending)
@@ -2539,11 +2565,11 @@ def placeIn (least : Nat) : List (List (Row × End)) → Nat → Nat → Nat →
     else placeIn least rest (before + (relaidRun least run).length) (i - run.length) x pending
 
 /-- Where the main screen's cursor at column `x` of row `y` of a terminal `cols` columns wide,
-waiting to wrap when `pending` says so, goes once its history `H` and its rows `S`, with how each
-ends, are laid out together at two columns at least, or `cols` when that is fewer (`relay`), as a
-row of those it shows (`mainShown`), the first when its row went up into the history, a column and
-whether it waits to wrap (`placeIn`), among the runs of the rows ending as the decoder's door loads
-them (`loadedEnds`). -/
+holding when `pending` says so, goes once its history `H` and its rows `S`, with how each ends, are
+laid out together at two columns at least, or `cols` when that is fewer (`relay`), as a row of those
+it shows (`mainShown`), the first when its row went up into the history, a column and whether it
+holds (`placeIn`), among the runs of the rows ending as the decoder's door loads them
+(`loadedEnds`). -/
 @[expose]
 def fitCursor (cols : Nat) (H S : List (Row × End)) (x y : Nat) (pending : Bool) :
     Nat × Nat × Bool :=
@@ -2578,26 +2604,26 @@ def region {V : Type} (feed : V → List UInt8 → V) (cursorPos : V → Nat × 
   ((cursorPos (feed v (Seq.bytes (.cup 1 1)))).2, (cursorPos (feed v (Seq.bytes (.cup 1000 1)))).2)
 
 /-- Where `v`'s cursor goes once these widths lay its screen out (`fitRows`), as its position and
-whether it waits to wrap (`cursorWaits`): where it is, waiting as it waits, when it waits away from
+whether it holds there (`cursorHolds`): where it is, holding as it holds, when it holds away from
 the last column, stands past it, or stands outside the scroll region (`region`) under origin mode
 (DECOM); else on the alternate screen, on its row (`clippedAt`); and on the main screen, where its
 cell goes (`fitCursor`), on the nearest row of the scroll region under origin mode. -/
 @[expose]
 def fitPlace {V : Type} (feed : V → List UInt8 → V) (colCount rowCount : V → Nat)
     (getRow : V → Nat → Row) (rowEnd : V → Nat → End) (cursorPos : V → Nat × Nat)
-    (cursorWaits : V → Bool) (scrollback : V → List Row) (historyEnds : V → List End)
+    (cursorHolds : V → Bool) (scrollback : V → List Row) (historyEnds : V → List End)
     (stick : V → Sticky) (getModes : V → Modes) (v : V) : (Nat × Nat) × Bool :=
   let x := (cursorPos v).1
   let y := (cursorPos v).2
   let r := region feed cursorPos v
-  let a := clippedAt (getRow v y) x (cursorWaits v)
+  let a := clippedAt (getRow v y) x (cursorHolds v)
   let m :=
     fitCursor (colCount v) (ended (scrollback v) (historyEnds v))
-      (screenOf rowCount getRow rowEnd v) x y (cursorWaits v)
+      (screenOf rowCount getRow rowEnd v) x y (cursorHolds v)
   if
-      cursorWaits v && x + 1 != colCount v || decide (colCount v ≤ x) ||
+      cursorHolds v && x + 1 != colCount v || decide (colCount v ≤ x) ||
         (getModes v).origin && !(decide (r.1 ≤ y) && decide (y ≤ r.2)) then
-    ((x, y), cursorWaits v)
+    ((x, y), cursorHolds v)
   else
     if (stick v).alt then ((a.1, y), a.2)
     else
@@ -2632,21 +2658,21 @@ def glyphLines (rows : List (Row × End)) : List (List Cell) :=
 end Ref
 
 /-- **`fit` lays `v` out under these widths**, as a record of other widths loads, of each state's
-size, rows, how each ends, cursor, whether it waits to wrap, history and how each of its rows ends:
-`fit v` shows what `v` shows laid out (`Ref.FitShows`); with the main screen shown, on a terminal
-two columns wide or more, it keeps the glyphs of every line of the main screen and its history
-(`Ref.glyphLines`), each row ending as the decoder's door loads it (`Ref.loadedEnds`), all of them
-while the history holds fewer than `cap` rows, and else all but the first line, which the cap may
-cut; it leaves a cursor that waits to wrap away from the last column, which no print leaves, where
-it is, waiting; and between sequences, where the screen's rows are as wide as the terminal, it puts
-the cursor where its cell goes, waiting to wrap where it waits to wrap (`Ref.fitPlace`); lays the
-other screen out too (mode 47); puts the cursor DECSC saved for each screen where its cell goes,
-waiting where it waits, as DECRC restores it without origin mode; and keeps the tab stops (CHA,
-then HT). -/
+size, rows, how each ends, cursor, whether it holds and waits to wrap, history and how each of its
+rows ends: `fit v` shows what `v` shows laid out (`Ref.FitShows`); with the main screen shown, on a
+terminal two columns wide or more, it keeps the glyphs of every line of the main screen and its
+history (`Ref.glyphLines`), each row ending as the decoder's door loads it (`Ref.loadedEnds`), all
+of them while the history holds fewer than `cap` rows, and else all but the first line, which the
+cap may cut; it leaves a cursor that holds away from the last column, which no print leaves, where
+it is, holding and waiting as it did; and between sequences, where the screen's rows are as wide as
+the terminal, it puts the cursor where its cell goes, holding where it holds (`Ref.fitPlace`) and
+waiting to wrap where it holds but where it held without waiting; lays the other screen out too
+(mode 47); puts the cursor DECSC saved for each screen where its cell goes, holding and waiting
+where it does, as DECRC restores it without origin mode; and keeps the tab stops (CHA, then HT). -/
 @[expose]
 def Relayed {V : Type} (cap : Nat) (feed : V → List UInt8 → V) (fit : V → V)
     (colCount rowCount : V → Nat) (getRow : V → Nat → Row) (rowEnd : V → Nat → End)
-    (cursorPos : V → Nat × Nat) (cursorWaits : V → Bool) (scrollback : V → List Row)
+    (cursorPos : V → Nat × Nat) (cursorHolds cursorWaits : V → Bool) (scrollback : V → List Row)
     (historyEnds : V → List End) (stick : V → Sticky) (getModes : V → Modes) (atBoundary : V → Bool)
     (v : V) : Prop :=
   let screens := fun (on : Bool) => Ref.Seq.bytes (.set .altScreen on)
@@ -2657,25 +2683,29 @@ def Relayed {V : Type} (cap : Nat) (feed : V → List UInt8 → V) (fit : V → 
       (Ref.loadedEnds
         (ended (scrollback u) (historyEnds u) ++ Ref.screenOf rowCount getRow rowEnd u))
   let place :=
-    Ref.fitPlace feed colCount rowCount getRow rowEnd cursorPos cursorWaits scrollback historyEnds
+    Ref.fitPlace feed colCount rowCount getRow rowEnd cursorPos cursorHolds scrollback historyEnds
       stick getModes v
   Ref.FitShows cap colCount rowCount getRow rowEnd scrollback historyEnds stick (fit v) v ∧
     ((stick v).alt = false →
       2 ≤ colCount v →
       ((scrollback (fit v)).length < cap → text (fit v) = text v) ∧
         (text (fit v)).tail <:+ text v) ∧
-    (cursorWaits v = true →
+    (cursorHolds v = true →
       (cursorPos v).1 + 1 ≠ colCount v →
-      cursorPos (fit v) = cursorPos v ∧ cursorWaits (fit v) = true) ∧
+      cursorPos (fit v) = cursorPos v ∧
+        cursorHolds (fit v) = true ∧ cursorWaits (fit v) = cursorWaits v) ∧
     (atBoundary v = true →
       ((∀ y < rowCount v, (getRow v y).size = colCount v) →
-          cursorPos (fit v) = place.1 ∧ cursorWaits (fit v) = place.2) ∧
+          cursorPos (fit v) = place.1 ∧
+            cursorHolds (fit v) = place.2 ∧
+            cursorWaits (fit v) = (place.2 && (cursorWaits v || !cursorHolds v))) ∧
         (∀ on : Bool,
           Ref.FitShows cap colCount rowCount getRow rowEnd scrollback historyEnds stick
             (feed (fit v) (screens on)) (feed v (screens on))) ∧
         (∀ on : Bool,
           (getModes (feed v (restore on))).origin = false →
             cursorPos (feed (fit v) (restore on)) = cursorPos (fit (feed v (restore on))) ∧
+              cursorHolds (feed (fit v) (restore on)) = cursorHolds (fit (feed v (restore on))) ∧
               cursorWaits (feed (fit v) (restore on)) = cursorWaits (fit (feed v (restore on)))) ∧
         ∀ x : Nat, (cursorPos (feed (fit v) (tab x))).1 = (cursorPos (feed v (tab x))).1)
 

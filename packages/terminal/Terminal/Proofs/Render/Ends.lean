@@ -387,16 +387,25 @@ theorem tabsAnsi {P : Bytes → Prop} (hP : StreamPred P) (htbc : P (csiNum 3 0x
     P (Terminal.Render.tabsAnsi v) :=
   hP.append htbc (hP.flatMap fun _ => hP.append (hcha _) hhts)
 
+/-- The margin cell's repaint, alone or between autowrap off and on. -/
+theorem heldText {P : Bytes → Prop} (hP : StreamPred P) (hcell : ∀ c, P (cellText c))
+    (h7 : ∀ on, P (Terminal.Render.modeSet 7 on)) (cur : Cursor) (c : Cell) :
+    P (Terminal.Render.heldText cur c) :=
+  hP.ite (fun _ => hcell _) fun _ => hP.append3 (h7 _) (hcell _) (h7 _)
+
 theorem pendingAnsi {P : Bytes → Prop} (hP : StreamPred P) (hcup : ∀ a b, P (csiNum2 a b 0x48))
-    (hpen : ∀ p, P (penSgr p)) (hcell : ∀ c, P (cellText c)) (cols : Nat) (grid : Array Row)
-    (cur : Cursor) (row : Nat) (pen : Pen) :
-    P (Terminal.Render.pendingAnsi cols grid cur row pen) :=
-  hP.ite (fun _ => hP.append4 (hcup _ _) (hpen _) (hcell _) (hpen _)) fun _ => hP.nil
+    (hpen : ∀ p, P (penSgr p)) (hcell : ∀ c, P (cellText c))
+    (h7 : ∀ on, P (Terminal.Render.modeSet 7 on)) (cols : Nat) (grid : Array Row) (cur : Cursor)
+    (row : Nat) (pen : Pen) : P (Terminal.Render.pendingAnsi cols grid cur row pen) :=
+  hP.ite (fun _ => hP.append4 (hcup _ _) (hpen _) (hP.heldText hcell h7 _ _) (hpen _)) fun _ =>
+    hP.nil
 
 theorem pendingColAnsi {P : Bytes → Prop} (hP : StreamPred P) (hcha : ∀ n, P (csiNum n 0x47))
-    (hpen : ∀ p, P (penSgr p)) (hcell : ∀ c, P (cellText c)) (cols : Nat) (grid : Array Row)
-    (cur : Cursor) (pen : Pen) : P (Terminal.Render.pendingColAnsi cols grid cur pen) :=
-  hP.ite (fun _ => hP.append4 (hcha _) (hpen _) (hcell _) (hpen _)) fun _ => hP.nil
+    (hpen : ∀ p, P (penSgr p)) (hcell : ∀ c, P (cellText c))
+    (h7 : ∀ on, P (Terminal.Render.modeSet 7 on)) (cols : Nat) (grid : Array Row) (cur : Cursor)
+    (pen : Pen) : P (Terminal.Render.pendingColAnsi cols grid cur pen) :=
+  hP.ite (fun _ => hP.append4 (hcha _) (hpen _) (hP.heldText hcell h7 _ _) (hpen _)) fun _ =>
+    hP.nil
 
 /-- The DECRC of the slot that keeps a cursor outside the scroll region, with the other screen
 shown for it alone when the slot is that screen's. -/
@@ -1089,10 +1098,15 @@ theorem ends_cellText (c : Cell) : Ends (cellText c) := by
   unfold cellText
   exact (ends_utf8_safe _).append (ends_utf8s c.marks)
 
+/-- One both-ways mode emit. `modeSet` is a definition rather than a local lambda
+precisely so this matches structurally. -/
+theorem ends_modeSet (n : Nat) (on : Bool) : Ends (modeSet n on) :=
+  Ends.streamPred.modeSet (fun _ hf => ends_csiPriv n _ (by grind) (by grind)) on
+
 theorem ends_pendingAnsi (cols : Nat) (grid : Array Row) (cur : Cursor)
     (row : Nat) (pen : Pen) : Ends (Terminal.Render.pendingAnsi cols grid cur row pen) :=
   Ends.streamPred.pendingAnsi (fun _ _ => ends_csiNum2 _ _ 0x48 (by decide) (by decide)) ends_penSgr
-    ends_cellText cols grid cur row pen
+    ends_cellText (ends_modeSet 7) cols grid cur row pen
 
 theorem ends_rowAnsi (row : Row) (p : Pen) : Ends (rowAnsi row p).1 :=
   Ends.streamPred.rowAnsi ends_penSgr ends_utf8_safe ends_utf8s row p
@@ -1116,11 +1130,6 @@ theorem ends_historyPaint (ls : List (Row × End)) :
     Ends (csiNum 0 0x6D ++ (csiB ++ [0x48] ++ historyLines rowPaint ls {})) :=
   Ends.streamPred.historyPaint (ends_csiNum 0 0x6D (by decide) (by decide))
     (ends_csi_seq [] 0x48 ParamBytes.nil (by decide) (by decide)) ends_crlf ends_rowPaint ls
-
-/-- One both-ways mode emit. `modeSet` is a definition rather than a local lambda
-precisely so this matches structurally. -/
-theorem ends_modeSet (n : Nat) (on : Bool) : Ends (modeSet n on) :=
-  Ends.streamPred.modeSet (fun _ hf => ends_csiPriv n _ (by grind) (by grind)) on
 
 /-! ### The scrollback stage
 
@@ -1237,7 +1246,7 @@ theorem ends_outsideAnsi (v : Vt) : Ends (outsideAnsi v) :=
     (fun f _ => ends_csiNum 4 f (by grind) (by grind))
     (fun _ _ hi _ => ends_escCharset _ _ hi (by grind) (by grind)) (Ends.text (by decide))
     (Ends.text (by decide)) ends_penSgr
-    (fun _ _ _ _ => Ends.streamPred.pendingColAnsi ends_cha ends_penSgr ends_cellText _ _ _ _) v
+    (fun _ _ _ _ => Ends.streamPred.pendingColAnsi ends_cha ends_penSgr ends_cellText (ends_modeSet 7) _ _ _ _) v
 
 /-- What `outsideAnsi` writes after CHA: the re-arm at the margin when the cursor waits to wrap
 there, and else SI. -/
@@ -1318,7 +1327,7 @@ theorem ends_outsideMove (v : Vt) : Ends (outsideMove v) := by
         Ends.append
           (Ends.append
             (Ends.append ?_
-              (Ends.streamPred.pendingColAnsi ends_cha ends_penSgr ends_cellText _ _ _ _))
+              (Ends.streamPred.pendingColAnsi ends_cha ends_penSgr ends_cellText (ends_modeSet 7) _ _ _ _))
             (ends_modeSet 7 _))
           (ends_irm _)
       refine Ends.append ?_ (Ends.text (bs := [0x0F]) (by decide))

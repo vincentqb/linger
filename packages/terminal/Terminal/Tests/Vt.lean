@@ -294,17 +294,17 @@ example :
 /-- `?1049h` on the alternate screen saves the cursor in that screen's slot, and `?1049l` on the
 main screen restores the main screen's slot. -/
 example :
-    ((screen 10 4 "\x1b[?1049h\x1b[2;3H\x1b[?1049h\x1b[4;1H\x1b8").cursor == ⟨2, 1, false⟩ &&
-        (screen 10 4 "\x1b[2;3H\x1b7\x1b[4;5H\x1b[?1049l").cursor == ⟨2, 1, false⟩) =
+    ((screen 10 4 "\x1b[?1049h\x1b[2;3H\x1b[?1049h\x1b[4;1H\x1b8").cursor == ⟨2, 1, false, false⟩ &&
+        (screen 10 4 "\x1b[2;3H\x1b7\x1b[4;5H\x1b[?1049l").cursor == ⟨2, 1, false, false⟩) =
       true := by
   native_decide
 
 /-- DECSTR resets the slot of the screen shown only, and RIS both screens and both slots. -/
 example :
-    ((screen 10 4 "\x1b[2;3H\x1b7\x1b[?47h\x1b[!p\x1b[?47l\x1b8").cursor == ⟨2, 1, false⟩ &&
+    ((screen 10 4 "\x1b[2;3H\x1b7\x1b[?47h\x1b[!p\x1b[?47l\x1b8").cursor == ⟨2, 1, false, false⟩ &&
         rowStr (screen 10 4 "\x1b[?47hX\x1b[2;3H\x1b7\x1b[?47l\x1bc\x1b[?47h") 0 == "" &&
         (screen 10 4 "\x1b[?47h\x1b[2;3H\x1b7\x1b[?47l\x1bc\x1b[?47h\x1b8").cursor ==
-          ⟨0, 0, false⟩) =
+          ⟨0, 0, false, false⟩) =
       true := by
   native_decide
 

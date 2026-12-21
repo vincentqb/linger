@@ -351,6 +351,14 @@ theorem cellText_noBracket (c : Cell) : NoBracket (cellText c) :=
   (NoBracket.of_noEsc (utf8_noEsc (baseGlyph c.base))).append
     (NoBracket.of_noEsc (utf8s_noEsc c.marks))
 
+/-- The held cell's repaint holds no bracket (`heldText`). -/
+theorem heldText_noBracket (cur : Cursor) (c : Cell) : NoBracket (heldText cur c) := by
+  have h7 (on : Bool) : NoBracket (modeSet 7 on) := modeSet_noBracket 7 on (by decide +kernel)
+  unfold heldText
+  exact
+    NoBracket.ite (cellText_noBracket _)
+      (((h7 false).append (cellText_noBracket _)).append (h7 true))
+
 theorem rowSlot_noBracket (acc : Bytes × Pen) (c : Cell) (h : NoBracket acc.1) :
     NoBracket (rowSlot acc c).1 := by
   obtain ⟨s, pen⟩ := acc
@@ -429,7 +437,7 @@ theorem pendingAnsi_noBracket (cols : Nat) (grid : Array Row) (cur : Cursor) (ro
   refine NoBracket.ite ?_ NoBracket.nil
   exact
     (((csiNum2_noBracket _ _ 0x48 (by decide)).append (penSgr_noBracket _)).append
-          (cellText_noBracket _)).append
+          (heldText_noBracket _ _)).append
       (penSgr_noBracket _)
 
 theorem parkAnsi_noBracket (cols : Nat) (grid : Array Row) (s : Saved) :
@@ -530,7 +538,7 @@ theorem pendingColAnsi_noBracket (cols : Nat) (grid : Array Row) (cur : Cursor) 
   refine NoBracket.ite ?_ NoBracket.nil
   exact
     (((csiNum_noBracket _ 0x47 (by decide)).append (penSgr_noBracket _)).append
-          (cellText_noBracket _)).append
+          (heldText_noBracket _ _)).append
       (penSgr_noBracket _)
 
 /-- DECRC of the slot that keeps the cursor outside the region holds no bracket. -/

@@ -3507,6 +3507,16 @@ theorem formats_round_trip_rejects_refuses_nine :
   sorry
 
 @[kills formats_round_trip]
+theorem formats_round_trip_rejects_refuses_ten :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.refusesTen Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave := by
+  sorry
+
+@[kills formats_round_trip]
 theorem formats_round_trip_rejects_refuses_one :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →

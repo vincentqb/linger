@@ -986,7 +986,7 @@ theorem written_writes_row {w : Vt} {r : Row} {e : End} {p : Pen} {Y : Nat} (hro
           pending := false }
         (heldFrom r (written r e).size) w.cols := by
       refine
-        ⟨hM.curX, hM.curY, hM.pend, hM.pen, hM.ground, hM.u8need, hM.u8acc, hM.ins, hM.wrap,
+        ⟨hM.curX, hM.curY, hM.pend, hM.arm, hM.pen, hM.ground, hM.u8need, hM.u8acc, hM.ins, hM.wrap,
           hM.ascii0, hM.ascii1, hM.rowLen, hM.inGrid, frontier_cols (rowOk_heldFrom _ hrow),
           fun j hj => ?_⟩
       rcases Nat.lt_or_ge j (written r e).size with hjk | hjk
@@ -1064,6 +1064,7 @@ structure Pushing (cols rows : Nat) (L B : List Row) (off D Y : Nat) (p : Pen) (
     Prop extends Painted cols rows L B off D Y p u where
   curx : u.cursor.x = 0
   cpend : u.cursor.pending = false
+  carm : u.cursor.armed = false
 
 /-- Rows a paint left alone are the same rows. -/
 theorem row_eq_of_offRow {y y' : Nat} {u u' : Vt} (hO : OffRow y u u') (hne : y' ≠ y)
@@ -1089,8 +1090,8 @@ theorem pushing_paint {cols rows : Nat} {L B : List Row} {off Y : Nat} {p : Pen}
   have hgsY : Y < u.grid.size := by
     rw [hP.gsz]; exact hP.ylt
   have hm0 : Matches u { x := 0, y := Y, pen := p, pending := false } r 0 :=
-    matches_zero hP.curx hP.cury hP.cpend hP.pen hP.ground hP.u8need hP.u8acc hP.ins hP.wrap hP.g0
-      hP.g1 (by rw [hP.rlens Y, hP.colsEq]) hgsY
+    matches_zero hP.curx hP.cury hP.cpend hP.carm hP.pen hP.ground hP.u8need hP.u8acc hP.ins hP.wrap
+      hP.g0 hP.g1 (by rw [hP.rlens Y, hP.colsEq]) hgsY
   obtain ⟨hg', hu', hua', hins', hwrap', hcy', hpen', hO, hrowY⟩ :=
     written_writes_row (e := e) hrow_u
       (by
@@ -1204,7 +1205,7 @@ theorem painted_crlf_down {cols rows : Nat} {L B : List Row} {off D Y : Nat} {p 
         show u.cursor.y + 1 = Y + 1
         omega, hP.pen, hP.gsz, hP.rlens, hP.known, hP.dle, by omega, hP.sbStart, hP.sbData, hP.sum,
         hP.fresh⟩,
-      rfl, rfl⟩
+      rfl, rfl, rfl⟩
 
 /-- **The `CRLF` at the region bottom.** It scrolls: the oldest on-screen history row is
 pushed into the receiver's ring (`off + 1`), the rest shift up by one (`D - 1`), and the
@@ -1273,7 +1274,7 @@ theorem painted_crlf_push {cols rows : Nat} {L B : List Row} {off D Y : Nat} {p 
   refine
     ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by omega, hylt, ?_, ?_, by
         omega, ?_⟩,
-      ?_, ?_⟩
+      ?_, ?_, ?_⟩
   · rw [hstate]; exact hP.colsEq
   · rw [hstate]; exact hP.rowsEq
   · rw [hstate]; exact hP.top
@@ -1325,6 +1326,7 @@ theorem painted_crlf_push {cols rows : Nat} {L B : List Row} {off D Y : Nat} {p 
             rw [frame_carriageReturn]; exact hP.pen]
         exact erased_default hbg
       · rfl
+  · rw [hstate]
   · rw [hstate]
   · rw [hstate]
 
@@ -1576,6 +1578,11 @@ theorem push_walk (v w : Vt) (hw : Good w) (hren : Renderable w) (hcols : w.cols
               { w with
                 pen := ({} : Pen), last := none })
             0 0).cursor.pending =
+        false ∧
+      ((Vt.moveTo
+              { w with
+                pen := ({} : Pen), last := none })
+            0 0).cursor.armed =
         false := by
     simp [Vt.moveTo, horg]
   have hrlw : ∀ (P : Pen) (y' : Nat), ((Vt.getRow { w with pen := P }) y').size = v.cols := by
@@ -1597,7 +1604,7 @@ theorem push_walk (v w : Vt) (hw : Good w) (hren : Renderable w) (hcols : w.cols
     refine
       ⟨⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hcur.2.1, ?_, ?_, ?_, fun y' h =>
           absurd h (by omega), by omega, hposr, ?_, ?_, by simp, ?_⟩,
-        hcur.1, hcur.2.2⟩
+        hcur.1, hcur.2.2.1, hcur.2.2.2⟩
     · rw [frame_moveTo]; exact hcols
     · rw [frame_moveTo]; exact hrows
     · rw [frame_moveTo]; exact htop
@@ -2213,6 +2220,8 @@ theorem restore_sb_of_paint (v w : Vt) (hgood : Good w) (hren : Renderable w)
     (hgrid : (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)).grid = v.grid)
     (hins :
       (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)).modes.insert = false)
+    (hwrap :
+      (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)).modes.wrap = true)
     (hland :
       outsideRegion v = true →
         Good v ∧
@@ -2225,7 +2234,7 @@ theorem restore_sb_of_paint (v w : Vt) (hgood : Good w) (hren : Renderable w)
   have ua : u.u8acc = 0 := u8Ok_feed _ (fun _ => hua) hn
   have hf :=
     pending_tail_frames v u (Good.feed _ hgood) (renderable_feed hren _) uc ur hgrid ut ub u0 u1
-      hins uo hps hn ua
+      hins hwrap uo hps hn ua
   let a := u.feed (savedAnsi v)
   let c :=
     a.feed

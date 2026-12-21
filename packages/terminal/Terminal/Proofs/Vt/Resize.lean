@@ -581,15 +581,15 @@ theorem margin_wideWrap (v : Vt) : v.printWideWrap 1 = v := by
   unfold Vt.printWideWrap
   simp
 
-/-- A character of one column printed into the last column, with no wrap pending, stays there and
-arms the wrap. -/
+/-- A character of one column printed into the last column, with no wrap armed, stays there, holds
+the cursor and arms the wrap under autowrap. -/
 theorem print_margin {w : Vt} {ch : Char} (hw : charWidth (w.printChar ch) = 1)
-    (hpend : w.cursor.pending = false) (hmar : w.cols ≤ w.cursor.x + 1) :
+    (harm : w.cursor.armed = false) (hmar : w.cols ≤ w.cursor.x + 1) :
     (w.print ch).cursor =
       { w.cursor with
-        x := w.cols - 1, pending := true } := by
+        x := w.cols - 1, pending := true, armed := w.modes.wrap } := by
   have hpw : w.printWrap = w.clearPending := by
-    unfold Vt.printWrap; rw [hpend]; rfl
+    unfold Vt.printWrap; rw [harm]; rfl
   unfold Vt.print
   dsimp only
   rw [hw, margin_wideWrap, hpw,
@@ -607,15 +607,18 @@ theorem print_margin {w : Vt} {ch : Char} (hw : charWidth (w.printChar ch) = 1)
     (off_printPut _ _ _).trans (off_printShift _ _)
   have hcols : ((w.clearPending.printShift 1).printPut (w.printChar ch) 1).cols = w.cols :=
     congrArg OffScreen.cols ho
+  have hmodes : ((w.clearPending.printShift 1).printPut (w.printChar ch) 1).modes = w.modes :=
+    congrArg OffScreen.modes ho
   have hcur :
     ((w.clearPending.printShift 1).printPut (w.printChar ch) 1).cursor =
-      { w.cursor with pending := false } := by
+      { w.cursor with
+        pending := false, armed := false } := by
     rw [Pushes.cursor_printPut, Pushes.cursor_printShift]; rfl
   rw [cursor_unpadAbove,
     cursor_printAdvance_ge _ 1
       (by
         rw [hcur, hcols]; exact hmar),
-    hcur, hcols]
+    hcur, hcols, hmodes, Bool.or_false]
 
 theorem width_printChar (w : Vt) {c : Char} (hc : Render.Printable c) (hw : Ref.width c = 1) :
     charWidth (w.printChar c) = 1 := by
@@ -647,7 +650,7 @@ theorem margin_feed {v : Vt} (hg : Good v) (hb : v.atBoundary = true) (c : Char)
     ∀ w : Vt,
       w.cols = v.cols →
         w.cursor.x = v.cols - 1 →
-        w.cursor.pending = false →
+        w.cursor.armed = false →
         (w.print c).cols = v.cols ∧
           (w.print c).cursor.x = v.cols - 1 ∧ (w.print c).cursor.pending = true := by
     intro w h1 h2 h3
@@ -659,7 +662,7 @@ theorem margin_feed {v : Vt} (hg : Good v) (hb : v.atBoundary = true) (c : Char)
         U.u8need = 0 →
         U.cols = v.cols →
         U.cursor.x = v.cols - 1 →
-        U.cursor.pending = false →
+        U.cursor.armed = false →
         (U.feed (Ref.Seq.bytes (.print c))).cols = v.cols ∧
           (U.feed (Ref.Seq.bytes (.print c))).cursor.x = v.cols - 1 ∧
           (U.feed (Ref.Seq.bytes (.print c))).cursor.pending = true := by

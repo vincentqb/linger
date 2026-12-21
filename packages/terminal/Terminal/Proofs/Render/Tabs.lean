@@ -306,6 +306,37 @@ theorem tabs_penSgr_of_ground (p : Pen) {v : Vt} (hg : v.pstate = .ground) :
       ((ps_abortUtf8 _ _).trans hg) (un_abortUtf8_esc v)
   exact ⟨h.1, h.2.1, h.2.2.trans (tabs_abortUtf8 _ _)⟩
 
+/-- The leading ESC aborts any partial glyph before a mode set preserves tabs. -/
+theorem tabs_modeSet_of_ground (n : Nat) (on : Bool) {v : Vt} (hg : v.pstate = .ground) :
+    (v.feed (modeSet n on)).pstate = .ground ∧
+      (v.feed (modeSet n on)).u8need = 0 ∧ (v.feed (modeSet n on)).tabs = v.tabs := by
+  have he : modeSet n on = 0x1B :: (modeSet n on).drop 1 := by simp [modeSet, csiPriv, csiB]
+  have hf : v.feed (modeSet n on) = (v.abortUtf8 0x1B).feed (modeSet n on) := by
+    rw [he]
+    exact feed_esc_of_abort v _ hg
+  rw [hf]
+  have h :=
+    fixes_tabs_modeSet n on (v.abortUtf8 0x1B) ((ps_abortUtf8 _ _).trans hg) (un_abortUtf8_esc v)
+  exact ⟨h.1, h.2.1, h.2.2.trans (tabs_abortUtf8 _ _)⟩
+
+/-- The held cell's repaint between its pen and the pen restored preserves tabs (`heldText`). -/
+theorem fixes_tabs_heldText (cur : Cursor) (cell : Cell) (pen : Pen) :
+    Fixes (fun v : Vt => v.tabs) (penSgr cell.pen ++ heldText cur cell ++ penSgr pen) := by
+  intro v hg hu
+  have hp := fixes_penSgr psBlind_tabs cell.pen tabs_csiDispatch_sgr v hg hu
+  rw [feed_append, feed_append]
+  unfold heldText
+  split
+  · have ht := tabs_cellText cell hp.1
+    have hq := tabs_penSgr_of_ground pen (ends_cellText cell _ hp.1)
+    exact ⟨hq.1, hq.2.1, hq.2.2.trans (ht.trans hp.2.2)⟩
+  · rw [feed_append, feed_append]
+    have h7 := fixes_tabs_modeSet 7 false _ hp.1 hp.2.1
+    have ht := tabs_cellText cell h7.1
+    have h7' := tabs_modeSet_of_ground 7 true (ends_cellText cell _ h7.1)
+    have hq := tabs_penSgr_of_ground pen h7'.1
+    exact ⟨hq.1, hq.2.1, hq.2.2.trans (h7'.2.2.trans (ht.trans (h7.2.2.trans hp.2.2)))⟩
+
 /-- Reprinting the pending glyph preserves tabs without a grid or decoder invariant. -/
 theorem fixes_tabs_pendingAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (row : Nat)
     (pen : Pen) : Fixes (fun v : Vt => v.tabs) (pendingAnsi cols grid cur row pen) := by
@@ -318,18 +349,18 @@ theorem fixes_tabs_pendingAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (r
           cur.pending && cur.y < grid.size && cur.x < cells.size && cur.x + 1 == cols &&
             cell.width != 0 &&
             x + cell.width == cols then
-        csiNum2 row (x + 1) 0x48 ++ penSgr cell.pen ++ cellText cell ++ penSgr pen
+        csiNum2 row (x + 1) 0x48 ++ penSgr cell.pen ++ heldText cur cell ++ penSgr pen
       else [])
   split
   · intro v hg hu
-    rw [feed_append, feed_append, feed_append]
+    rw [show ∀ a b c d : Bytes, a ++ b ++ c ++ d = a ++ (b ++ c ++ d) from fun _ _ _ _ => by
+        simp only [List.append_assoc],
+      feed_append]
     have hc :=
       fixes_csiNum2 psBlind_tabs row (x + 1) 0x48 (by decide) (by decide) tabs_csiDispatch_cup v hg
         hu
-    have hp := fixes_penSgr psBlind_tabs cell.pen tabs_csiDispatch_sgr _ hc.1 hc.2.1
-    have ht := tabs_cellText cell hp.1
-    have hq := tabs_penSgr_of_ground pen (ends_cellText cell _ hp.1)
-    exact ⟨hq.1, hq.2.1, hq.2.2.trans (ht.trans (hp.2.2.trans hc.2.2))⟩
+    have hh := fixes_tabs_heldText cur cell pen _ hc.1 hc.2.1
+    exact ⟨hh.1, hh.2.1, hh.2.2.trans hc.2.2⟩
   · exact Fixes.nil _
 
 /-- Reprinting the pending glyph on the receiver's row preserves tabs. -/
@@ -344,18 +375,18 @@ theorem fixes_tabs_pendingColAnsi (cols : Nat) (grid : Array Row) (cur : Cursor)
           cur.pending && cur.y < grid.size && cur.x < cells.size && cur.x + 1 == cols &&
             cell.width != 0 &&
             x + cell.width == cols then
-        csiNum (x + 1) 0x47 ++ penSgr cell.pen ++ cellText cell ++ penSgr pen
+        csiNum (x + 1) 0x47 ++ penSgr cell.pen ++ heldText cur cell ++ penSgr pen
       else [])
   split
   · intro v hg hu
-    rw [feed_append, feed_append, feed_append]
+    rw [show ∀ a b c d : Bytes, a ++ b ++ c ++ d = a ++ (b ++ c ++ d) from fun _ _ _ _ => by
+        simp only [List.append_assoc],
+      feed_append]
     have hc :=
       fixes_csiNum psBlind_tabs (x + 1) 0x47 (by decide) (by decide)
         (fun w t => by rw [frame_csiDispatch_cha]) v hg hu
-    have hp := fixes_penSgr psBlind_tabs cell.pen tabs_csiDispatch_sgr _ hc.1 hc.2.1
-    have ht := tabs_cellText cell hp.1
-    have hq := tabs_penSgr_of_ground pen (ends_cellText cell _ hp.1)
-    exact ⟨hq.1, hq.2.1, hq.2.2.trans (ht.trans (hp.2.2.trans hc.2.2))⟩
+    have hh := fixes_tabs_heldText cur cell pen _ hc.1 hc.2.1
+    exact ⟨hh.1, hh.2.1, hh.2.2.trans hc.2.2⟩
   · exact Fixes.nil _
 
 /-- A cursor brought back from its slot preserves tabs. -/

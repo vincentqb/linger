@@ -168,10 +168,18 @@ theorem handoff_eleven :
   rw [rTerminal_eq]
   decide +kernel
 
-/-- The handoff of format 12, as the daemon of this version wrote it, loads as its reference
-says. -/
+/-- The handoff of format 12 loads as its reference says. -/
 theorem handoff_twelve :
     impl.loaded store (Handoff.references[11]).bytes = some (Handoff.references[11]).loaded := by
+  simp only [Machine.loaded, impl, store, Checkpoint.saveBytes_eq]
+  unfold Handoff.load Handoff.decode Handoff.rState
+  rw [rTerminal_eq]
+  decide +kernel
+
+/-- The handoff of format 13, as the daemon of this version wrote it, loads as its reference
+says. -/
+theorem handoff_thirteen :
+    impl.loaded store (Handoff.references[12]).bytes = some (Handoff.references[12]).loaded := by
   simp only [Machine.loaded, impl, store, Checkpoint.saveBytes_eq]
   unfold Handoff.load Handoff.decode Handoff.rState
   rw [rTerminal_eq]
@@ -181,7 +189,7 @@ theorem handoff_twelve :
 theorem handoffs_load : ∀ r ∈ Handoff.references, impl.loaded store r.bytes = some r.loaded := by
   intro r mem
   obtain ⟨i, h, rfl⟩ := List.getElem_of_mem mem
-  have length : Handoff.references.length = 12 := rfl
+  have length : Handoff.references.length = 13 := rfl
   match i, h with
   | 0, _ => exact handoff_one
   | 1, _ => exact handoff_two
@@ -195,7 +203,8 @@ theorem handoffs_load : ∀ r ∈ Handoff.references, impl.loaded store r.bytes 
   | 9, _ => exact handoff_ten
   | 10, _ => exact handoff_eleven
   | 11, _ => exact handoff_twelve
-  | _ + 12, h => omega
+  | 12, _ => exact handoff_thirteen
+  | _ + 13, h => omega
 
 /-- Every format of a checkpoint this version reads has a reference, headed as that format. -/
 theorem checkpoints_covered :
@@ -257,21 +266,26 @@ theorem checkpoint_ten : Resaves Checkpoint.references[9] := by
   simp only [Resaves, store_load, store_save, Checkpoint.loadBytes_eq, Checkpoint.saveBytes_eq]
   decide +kernel
 
+/-- The checkpoint of format 11 loads as its reference says. -/
+theorem checkpoint_eleven : Resaves Checkpoint.references[10] := by
+  simp only [Resaves, store_load, store_save, Checkpoint.loadBytes_eq, Checkpoint.saveBytes_eq]
+  decide +kernel
+
 /-- The checkpoint build 535 wrote of characters build 537 widened loads laid out at these widths,
 as its reference says. -/
-theorem checkpoint_eleven : Resaves Checkpoint.references[10] := by
+theorem checkpoint_twelve : Resaves Checkpoint.references[11] := by
   simp only [Resaves, store_load, store_save, Checkpoint.loadBytes_eq, Checkpoint.saveBytes_eq]
   decide +kernel
 
 /-- The checkpoint build 537 wrote of characters this version widens loads laid out at these
 widths, as its reference says. -/
-theorem checkpoint_twelve : Resaves Checkpoint.references[11] := by
+theorem checkpoint_thirteen : Resaves Checkpoint.references[12] := by
   simp only [Resaves, store_load, store_save, Checkpoint.loadBytes_eq, Checkpoint.saveBytes_eq]
   decide +kernel
 
 /-- The checkpoint build 541 wrote of characters this version widens loads laid out at these
 widths, as its reference says. -/
-theorem checkpoint_thirteen : Resaves Checkpoint.references[12] := by
+theorem checkpoint_fourteen : Resaves Checkpoint.references[13] := by
   simp only [Resaves, store_load, store_save, Checkpoint.loadBytes_eq, Checkpoint.saveBytes_eq]
   decide +kernel
 
@@ -279,7 +293,7 @@ theorem checkpoint_thirteen : Resaves Checkpoint.references[12] := by
 theorem checkpoints_load : ∀ r ∈ Checkpoint.references, Resaves r := by
   intro r mem
   obtain ⟨i, h, rfl⟩ := List.getElem_of_mem mem
-  have length : Checkpoint.references.length = 13 := rfl
+  have length : Checkpoint.references.length = 14 := rfl
   match i, h with
   | 0, _ => exact checkpoint_one
   | 1, _ => exact checkpoint_two
@@ -294,10 +308,11 @@ theorem checkpoints_load : ∀ r ∈ Checkpoint.references, Resaves r := by
   | 10, _ => exact checkpoint_eleven
   | 11, _ => exact checkpoint_twelve
   | 12, _ => exact checkpoint_thirteen
-  | _ + 13, h => omega
+  | 13, _ => exact checkpoint_fourteen
+  | _ + 14, h => omega
 
 /-- The checkpoint of format 2 is the record of format 2 of the checkpoint it loads as: its
-records of format 10 with its cursor's shape 0 and 1, less the byte where they differ. -/
+records of format 11 with its cursor's shape 0 and 1, less the byte where they differ. -/
 theorem checkpoint_two_common :
     ∃ c : Checkpoint.Ckpt Vt.Vt,
       store.load ⟨(Checkpoint.references[1]).bytes.toArray⟩ =
@@ -332,7 +347,7 @@ theorem checkpoint_two_common :
 
 /-- The checkpoint of format 1 is the record of format 1 of the checkpoint it loads as with the
 starter it holds, whose label format 1 reads without (`Checkpoint.labelsOf`): its records of format
-10 with its cursor's shape 0 and its saved cursors plain with origin mode off, and with its
+11 with its cursor's shape 0 and its saved cursors plain with origin mode off, and with its
 cursor's shape 1 and its saved cursors plain with origin mode on, less each byte where they
 differ. -/
 theorem checkpoint_one_common :
@@ -394,7 +409,7 @@ theorem checkpoints_two :
                   ((store.save { c with vt := Vt.Vt.withShape c.vt 1 }).data.toList.drop 5) := by
   intro r mem
   obtain ⟨i, h, rfl⟩ := List.getElem_of_mem mem
-  have length : Checkpoint.references.length = 13 := rfl
+  have length : Checkpoint.references.length = 14 := rfl
   match i, h with
   | 1, _ => exact fun _ => checkpoint_two_common
   | 0, _ => exact fun two => absurd two (by decide : ¬(1 : Nat) = 2)
@@ -406,10 +421,11 @@ theorem checkpoints_two :
   | 7, _ => exact fun two => absurd two (by decide : ¬(8 : Nat) = 2)
   | 8, _ => exact fun two => absurd two (by decide : ¬(9 : Nat) = 2)
   | 9, _ => exact fun two => absurd two (by decide : ¬(10 : Nat) = 2)
-  | 10, _ => exact fun two => absurd two (by decide : ¬(8 : Nat) = 2)
+  | 10, _ => exact fun two => absurd two (by decide : ¬(11 : Nat) = 2)
   | 11, _ => exact fun two => absurd two (by decide : ¬(8 : Nat) = 2)
-  | 12, _ => exact fun two => absurd two (by decide : ¬(9 : Nat) = 2)
-  | _ + 13, h => omega
+  | 12, _ => exact fun two => absurd two (by decide : ¬(8 : Nat) = 2)
+  | 13, _ => exact fun two => absurd two (by decide : ¬(9 : Nat) = 2)
+  | _ + 14, h => omega
 
 /-- **Every checkpoint of format 1 is the record of format 1 of the checkpoint it loads as.** -/
 theorem checkpoints_one :
@@ -432,7 +448,7 @@ theorem checkpoints_one :
                     5) := by
   intro r mem
   obtain ⟨i, h, rfl⟩ := List.getElem_of_mem mem
-  have length : Checkpoint.references.length = 13 := rfl
+  have length : Checkpoint.references.length = 14 := rfl
   match i, h with
   | 0, _ => exact fun _ => checkpoint_one_common
   | 1, _ => exact fun one => absurd one (by decide : ¬(2 : Nat) = 1)
@@ -444,10 +460,11 @@ theorem checkpoints_one :
   | 7, _ => exact fun one => absurd one (by decide : ¬(8 : Nat) = 1)
   | 8, _ => exact fun one => absurd one (by decide : ¬(9 : Nat) = 1)
   | 9, _ => exact fun one => absurd one (by decide : ¬(10 : Nat) = 1)
-  | 10, _ => exact fun one => absurd one (by decide : ¬(8 : Nat) = 1)
+  | 10, _ => exact fun one => absurd one (by decide : ¬(11 : Nat) = 1)
   | 11, _ => exact fun one => absurd one (by decide : ¬(8 : Nat) = 1)
-  | 12, _ => exact fun one => absurd one (by decide : ¬(9 : Nat) = 1)
-  | _ + 13, h => omega
+  | 12, _ => exact fun one => absurd one (by decide : ¬(8 : Nat) = 1)
+  | 13, _ => exact fun one => absurd one (by decide : ¬(9 : Nat) = 1)
+  | _ + 14, h => omega
 
 /-- **Every checkpoint this version saves is headed as the format it writes.** -/
 theorem saves_headed (c : Checkpoint.Ckpt Vt.Vt) :

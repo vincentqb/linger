@@ -537,8 +537,12 @@ theorem lineFeed_full {w : Vt} (hsz : w.grid.size = w.rows) (hrow : ∀ j, (w.ge
   by_cases hy : w.cursor.y = w.bot
   · rw [ite_eq_left (by simp [hy]), ite_eq_left hy]
     exact
-      scrollUp_full (w := { w with cursor := { w.cursor with pending := false } }) hsz hrow htb hb
-        hle
+      scrollUp_full (w :=
+        { w with
+          cursor :=
+            { w.cursor with
+              pending := false, armed := false } })
+        hsz hrow htb hb hle
   · rw [ite_eq_right (by simp [hy]), ite_eq_right hy]
     by_cases hr : w.cursor.y + 1 < w.rows
     · rw [ite_eq_left hr, ite_eq_left hr]; exact same_refl _
@@ -749,11 +753,11 @@ theorem same_endsHist {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (
         ends := e, history := l } := by
   obtain
     ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21,
-      h22, h23, -, h25, h26, -⟩ :=
+      h22, h23, -, h25, h26, -, h28⟩ :=
     hS
   exact
     ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21,
-      h22, h23, he, h25, h26, hl⟩
+      h22, h23, he, h25, h26, hl, h28⟩
 
 /-- Rule A at a row of a terminal as the reference unpads above it, the rows of any width. -/
 theorem same_unpadAbove {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R)
@@ -761,7 +765,8 @@ theorem same_unpadAbove {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R)
     Ref.Same (screenOf (u.unpadAbove y)) (R.unpadAbove y) := by
   have hmain : R.main.isNone = u.altGrid.isNone :=
     (Same.parts hS).2.2.2.2.2.2.2.1.symm.trans (main_isNone u)
-  obtain ⟨h1, -, h3, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, h24, -, -, h27⟩ :=
+  obtain
+    ⟨h1, -, h3, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, h24, -, -, h27, -⟩ :=
     id hS
   dsimp only at h1 h27
   have hro : ∀ j < u.rows, R.rowOf j = u.getRow j := fun j hj =>
@@ -892,37 +897,47 @@ theorem same_moveX {T : Vt} {S : Ref.Screen} (h : Ref.Same (screenOf T) S) {a b 
     ⟨h1, h2, h3, -, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩ := h
   exact ⟨h1, h2, h3, hx, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩
 
-/-- A terminal and a screen the same stay the same with their cursors held at the last column, a
-wrap pending. -/
+/-- A terminal and a screen the same stay the same with their cursors held at the last column, the
+wrap armed under autowrap or where it was armed. -/
 theorem same_hold {T : Vt} {S : Ref.Screen} (h : Ref.Same (screenOf T) S) :
     Ref.Same
       (screenOf
         { T with
           cursor :=
             { T.cursor with
-              x := T.cols - 1, pending := true } })
+              x := T.cols - 1, pending := true, armed := T.modes.wrap || T.cursor.armed } })
       { S with
-        x := S.cols - 1, pending := true } := by
+        x := S.cols - 1, pending := true, armed := S.modes.wrap || S.armed } := by
   obtain
-    ⟨h1, h2, h3, -, h5, -, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩ := h
+    ⟨h1, h2, h3, -, h5, -, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21,
+      h22, h23, h24, h25, h26, h27, h28⟩ :=
+    h
   have hx : T.cols - 1 = S.cols - 1 := by rw [show T.cols = S.cols from h1]
-  exact ⟨h1, h2, h3, hx, h5, rfl, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩
+  have ha : (T.modes.wrap || T.cursor.armed) = (S.modes.wrap || S.armed) := by
+    rw [show T.modes = S.modes from h8, show T.cursor.armed = S.armed from h28]
+  exact
+    ⟨h1, h2, h3, hx, h5, rfl, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20,
+      h21, h22, h23, h24, h25, h26, h27, ha⟩
 
 /-- A terminal and a screen the same stay the same with their cursors moved `w` columns right, no
-wrap pending. -/
+hold and no wrap armed. -/
 theorem same_step {T : Vt} {S : Ref.Screen} (h : Ref.Same (screenOf T) S) (w : Nat) :
     Ref.Same
       (screenOf
         { T with
           cursor :=
             { T.cursor with
-              x := T.cursor.x + w, pending := false } })
+              x := T.cursor.x + w, pending := false, armed := false } })
       { S with
-        x := S.x + w, pending := false } := by
+        x := S.x + w, pending := false, armed := false } := by
   obtain
-    ⟨h1, h2, h3, h4, h5, -, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩ := h
+    ⟨h1, h2, h3, h4, h5, -, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21,
+      h22, h23, h24, h25, h26, h27, -⟩ :=
+    h
   have hx : T.cursor.x + w = S.x + w := by rw [show T.cursor.x = S.x from h4]
-  exact ⟨h1, h2, h3, hx, h5, rfl, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩
+  exact
+    ⟨h1, h2, h3, hx, h5, rfl, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20,
+      h21, h22, h23, h24, h25, h26, h27, rfl⟩
 
 /-- A terminal and a screen the same stay the same with the same row ending `e`. -/
 theorem same_setEnd_rel {T : Vt} {S : Ref.Screen} (h : Ref.Same (screenOf T) S) {y y' : Nat}
@@ -994,31 +1009,33 @@ theorem wrapEarly_rel {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (
   rw [← h4]
   exact h3
 
-/-- A pending wrap's resolution in a terminal that keeps its invariants is the reference's. -/
+/-- A wrap's resolution in a terminal that keeps its invariants, unless the wrap is armed with
+autowrap off, is the reference's. -/
 theorem printWrap_rel {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (hg : Good u)
-    (hr : Renderable u) :
+    (hr : Renderable u) (hn : ¬(u.cursor.armed = true ∧ u.modes.wrap = false)) :
     Ref.Same (screenOf u.printWrap)
-      (if R.pending ∧ R.modes.wrap then R.wrapEnding .soft else { R with pending := false }) := by
-  have h6 : u.cursor.pending = R.pending := hS.2.2.2.2.2.1
+      (if R.armed ∧ R.modes.wrap then R.wrapEnding .soft else { R with pending := false }) := by
   have h8 : u.modes = R.modes := hS.2.2.2.2.2.2.2.1
+  have h28 : u.cursor.armed = R.armed := same_armed_eq hS
   unfold Vt.printWrap
-  split
-  · rename_i hb
-    simp only [Bool.and_eq_true] at hb
-    have hc : R.pending = true ∧ R.modes.wrap = true := by
-      rw [← h6, ← h8]
-      exact hb
-    rw [ite_eq_left hc]
+  by_cases ha : u.cursor.armed = true
+  · have hw : u.modes.wrap = true := by
+      cases hwv : u.modes.wrap
+      · exact absurd ⟨ha, hwv⟩ hn
+      · rfl
+    rw [ite_eq_left ha, ite_eq_left hw,
+      ite_eq_left
+        (show R.armed = true ∧ R.modes.wrap = true by
+          rw [← h28, ← h8]; exact ⟨ha, hw⟩)]
     exact wrapEnding_rel hS hg hr .soft
-  · rename_i hb
-    have hc : ¬(R.pending = true ∧ R.modes.wrap = true) := by
-      rw [← h6, ← h8]
-      intro h
-      apply hb
-      simp only [Bool.and_eq_true]
-      exact h
-    rw [ite_eq_right hc]
-    exact same_pending hS false
+  · rw [ite_eq_right ha,
+      ite_eq_right
+        (show ¬(R.armed = true ∧ R.modes.wrap = true) by
+          rw [← h28]; exact fun hb => ha hb.1)]
+    have hRa : ({ R with pending := false } : Ref.Screen).armed = false := by
+      show R.armed = false
+      rw [← h28]; simpa using ha
+    exact same_armed_left (same_pending hS false) hRa
 
 /-- The early wrap of a wide character in a terminal that keeps its invariants is the
 reference's. -/
@@ -1097,10 +1114,10 @@ theorem advance_tail_rel {U : Vt} {S : Ref.Screen} (hS : Ref.Same (screenOf U) S
         let s :=
         if s.cols ≤ s.x + w then
           { s with
-            x := s.cols - 1, pending := true }
+            x := s.cols - 1, pending := true, armed := s.modes.wrap || s.armed }
         else
           { s with
-            x := s.x + w, pending := false }
+            x := s.x + w, pending := false, armed := false }
         s.unpadAbove s.y) := by
   have h1 : U.cols = S.cols := hS.1
   have h4 : U.cursor.x = S.x := hS.2.2.2.1
@@ -1300,6 +1317,45 @@ theorem shift_lay_rel {u : Vt} {S : Ref.Screen} (hS : Ref.Same (screenOf u) S) (
               rw [hm3, h8] at h; exact h)
             hins)
 
+/-- The reference lays a glyph as it would with any hold. -/
+theorem lay_pending (t : Ref.Screen) (p : Bool) (g : Cell) :
+    ({ t with pending := p } : Ref.Screen).lay g = t.lay g := by
+  unfold Ref.Screen.lay
+  dsimp only
+  repeat' split
+  all_goals
+    first
+    | rfl
+    | (exfalso; contradiction)
+
+/-- The reference's insert shift keeps the hold. -/
+theorem shift_pending (s : Ref.Screen) (p : Bool) (n : Nat) :
+    ({ s with pending := p } : Ref.Screen).shift n = { s.shift n with pending := p } := rfl
+
+/-- With autowrap off the reference places a glyph as insert mode shifts the row and the glyph is
+laid, from the screen with its hold. -/
+theorem place_nowrap {s : Ref.Screen} (hw : s.modes.wrap = false) (g : Cell) :
+    s.place g =
+      (if s.modes.insert then
+            if (s.shift g.width).ends (s.shift g.width).y = .padded then
+              (s.shift g.width).setEnd (s.shift g.width).y .soft
+            else s.shift g.width
+          else s).lay
+        g := by
+  unfold Ref.Screen.place
+  dsimp only
+  rw [ite_eq_right (show ¬(s.armed = true ∧ s.modes.wrap = true) by simp [hw])]
+  dsimp only
+  rw [ite_eq_right
+      (show ¬(g.width = 2 ∧ 2 ≤ s.cols ∧ s.cols ≤ s.x + 1 ∧ s.modes.wrap = true) by simp [hw]),
+    shift_pending]
+  dsimp only
+  split
+  · split
+    · exact lay_pending ((s.shift g.width).setEnd (s.shift g.width).y .soft) false g
+    · exact lay_pending (s.shift g.width) false g
+  · exact lay_pending s false g
+
 /-- A glyph placed at the cursor of a terminal that keeps its invariants, as the reference places
 it on a screen the same. -/
 theorem place_rel {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (hg : Good u)
@@ -1315,10 +1371,26 @@ theorem place_rel {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (hg :
   have hr1 := renderable_printWrap hr
   have hp2 : (u.printWrap.printWideWrap k).pen = u.printWrap.pen :=
     (congrArg (fun v : Vt => v.pen) (frame_printWideWrap u.printWrap k) :)
-  exact
-    shift_lay_rel (printWideWrap_rel (printWrap_rel hS hg hr) hg1 hr1 k (hp1.trans h7))
-      (Good.printWideWrap k hg1) (renderable_printWideWrap hr1 k) hD hk ((hp2.trans hp1).trans h7)
-      rfl
+  by_cases hn : u.cursor.armed = true ∧ u.modes.wrap = false
+  · have h8 : u.modes = R.modes := hS.2.2.2.2.2.2.2.1
+    have hwR : R.modes.wrap = false := by
+      rw [← h8]; exact hn.2
+    have e : u.printWrap = u := by
+      unfold Vt.printWrap
+      rw [ite_eq_left hn.1, ite_eq_right (show ¬u.modes.wrap = true by simp [hn.2])]
+    have hS1 : Ref.Same (screenOf u.printWrap) R := by
+      rw [e]; exact hS
+    have hW := printWideWrap_rel hS1 hg1 hr1 k (hp1.trans h7)
+    rw [ite_eq_right
+        (show ¬(k = 2 ∧ 2 ≤ R.cols ∧ R.cols ≤ R.x + 1 ∧ R.modes.wrap = true) by simp [hwR])] at hW
+    rw [place_nowrap hwR]
+    exact
+      shift_lay_rel hW (Good.printWideWrap k hg1) (renderable_printWideWrap hr1 k) hD hk
+        ((hp2.trans hp1).trans h7) rfl
+  · exact
+      shift_lay_rel (printWideWrap_rel (printWrap_rel hS hg hr hn) hg1 hr1 k (hp1.trans h7))
+        (Good.printWideWrap k hg1) (renderable_printWideWrap hr1 k) hD hk ((hp2.trans hp1).trans h7)
+        rfl
 
 /-! ## The mark branch of a print -/
 
@@ -1473,23 +1545,25 @@ theorem join_rel {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (hg : 
     rw [ite_eq_right hcu, ite_eq_right hc]
     exact hP0
 
-/-- A wide glyph's lay reads no pending wrap. -/
-theorem layWide_pending (v : Vt) (a : Nat) (b : Bool) (g : Cell) :
+/-- A wide glyph's lay from a cursor with no wrap armed reads no hold. -/
+theorem layWide_pending (v : Vt) (a : Nat) (b : Bool) (g : Cell) (ha : v.cursor.armed = false) :
     Vt.layWide
         { v with
           cursor :=
             { v.cursor with
-              x := a, pending := b } }
+              x := a, pending := b, armed := false } }
         g =
-      Vt.layWide { v with cursor := { v.cursor with x := a } } g := rfl
+      Vt.layWide { v with cursor := { v.cursor with x := a } } g := by
+  rw [← ha]
+  rfl
 
-/-- An early wrap reads no pending wrap. -/
-theorem wrapEarly_pending (v : Vt) (a : Nat) (b : Bool) (p : Pen) :
+/-- An early wrap reads no hold and no armed wrap. -/
+theorem wrapEarly_pending (v : Vt) (a : Nat) (b e : Bool) (p : Pen) :
     Vt.wrapEarly
         { v with
           cursor :=
             { v.cursor with
-              x := a, pending := b } }
+              x := a, pending := b, armed := e } }
         p =
       Vt.wrapEarly { v with cursor := { v.cursor with x := a } } p := rfl
 
@@ -1514,10 +1588,10 @@ theorem layWide_tail {u B : Vt} {g : Cell} {S : Ref.Screen}
         let s :=
         if s.cols ≤ s.x + 2 then
           { s with
-            x := s.cols - 1, pending := true }
+            x := s.cols - 1, pending := true, armed := s.modes.wrap || s.armed }
         else
           { s with
-            x := s.x + 2, pending := false }
+            x := s.x + 2, pending := false, armed := false }
         s.unpadAbove s.y) := by
   subst hB
   have h1 : u.cols = S.cols := hS.1
@@ -1577,6 +1651,22 @@ theorem layWide_rel {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R)
     layWide_tail rfl (same_put2_cur hS hr hy g (Cell.shadow g) hx)
       (fun j => (rowOk_getRow hrm j).size) hy
 
+/-- While the wrap is armed a mark widens no glyph short of the last column: the cursor holds
+there, and the glyph a mark joins is that column's or the wide one a shadow there belongs to. -/
+theorem armed_widens {u : Vt} (hg : Good u) (hr : Renderable u) (ha : u.cursor.armed = true)
+    (hx : u.markCol + 1 < u.cols) (h1 : (u.getCell u.markCol u.cursor.y).width = 1) : False := by
+  have hp : u.cursor.pending = true := hg.armHeld ha
+  have hcx : u.cursor.x + 1 = u.cols := hg.pendX hp
+  have hpairs := (rowOk_getRow hr u.cursor.y).pairs
+  unfold Vt.markCol at hx h1
+  simp only [hp, ↓reduceIte] at hx h1
+  by_cases hs : (u.getCell u.cursor.x u.cursor.y).width = 0 ∧ u.cursor.x ≠ 0
+  · rw [ite_eq_left (by simp [hs.1, hs.2])] at h1
+    have e : (u.getCell (u.cursor.x - 1) u.cursor.y).width = 2 := ((hpairs u.cursor.x).2 hs.1).2
+    omega
+  · rw [ite_eq_right (by simpa using hs)] at hx
+    omega
+
 /-- A mark that widens the glyph it joins in a terminal that keeps its invariants, as the
 reference widens it on a screen the same. -/
 theorem widen_rel {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (hg : Good u)
@@ -1617,7 +1707,11 @@ theorem widen_rel {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (hg :
   by_cases hx : u.markCol + 1 < u.cols
   · have hxR : u.markCol + 1 < R.cols := by
       rw [← h1]; exact hx
-    rw [ite_eq_left hx, ite_eq_left hxR, layWide_pending u u.markCol false]
+    have hna : u.cursor.armed = false := by
+      cases ha : u.cursor.armed
+      · rfl
+      · exact (armed_widens hg hr ha hx h1').elim
+    rw [ite_eq_left hx, ite_eq_left hxR, layWide_pending u u.markCol false _ hna]
     exact layWide_rel hM hg.curY hm hgok rfl hx
   · have hxR : ¬u.markCol + 1 < R.cols := by
       rw [← h1]; exact hx
@@ -1627,14 +1721,15 @@ theorem widen_rel {u : Vt} {R : Ref.Screen} (hS : Ref.Same (screenOf u) R) (hg :
       have hw2' : 2 ≤ R.cols ∧ R.modes.wrap = true := by
         rw [← h1, ← h8]
         simpa using hw2
-      rw [ite_eq_left hw2', wrapEarly_pending u u.markCol false]
+      rw [ite_eq_left hw2', wrapEarly_pending u u.markCol false false]
       have hgW :=
         Good.wrapEarly (u.getCell u.markCol u.cursor.y).pen
           (Good.set_cursor u
             { u.cursor with
-              x := u.markCol, pending := false }
-            (Good.markCol_lt hg) hg.curY hg.originIn (Good.pend_of_false rfl) hg)
-      rw [wrapEarly_pending u u.markCol false] at hgW
+              x := u.markCol, pending := false, armed := false }
+            (Good.markCol_lt hg) hg.curY hg.originIn (Good.pend_of_false rfl)
+            (Good.arm_of_false rfl) hg)
+      rw [wrapEarly_pending u u.markCol false false] at hgW
       have hW :=
         wrapEarly_rel hM hm hg.curY hg.topLe hg.botLt hg.sbLe (u.getCell u.markCol u.cursor.y).pen
       have hx0 :=
@@ -2034,8 +2129,8 @@ theorem screen_place_lay {s : Ref.Screen} (g : Cell) (hx : s.x = 0) (hi : s.mode
       u.x = 0 ∧
         u.cols = s.cols ∧ u.so = s.so ∧ u.g0 = s.g0 ∧ u.g1 = s.g1 ∧ s.place g = u.lay g := by
   refine
-    ⟨if s.pending ∧ s.modes.wrap then s.wrapEnding .soft else { s with pending := false }, ?_, ?_,
-      ?_, ?_, ?_, ?_⟩
+    ⟨if s.armed ∧ s.modes.wrap then s.wrapEnding .soft else { s with pending := false }, ?_, ?_, ?_,
+      ?_, ?_, ?_⟩
   · split
     · exact screen_wrapEnding_x s _
     · exact hx

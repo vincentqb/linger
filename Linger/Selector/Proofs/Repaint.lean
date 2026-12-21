@@ -217,7 +217,8 @@ private theorem paint_at {cols rows : Nat} {u : Vt} (hu : Canon cols rows u) {g 
       rw [hwg, hu.gsz]; exact hy
     subst hw
     exact
-      matches_zero rfl rfl rfl rfl hu.ground hu.u8need hu.u8acc hu.ins hu.wrap hu.g0 hu.g1 hrl hin
+      matches_zero rfl rfl rfl rfl rfl hu.ground hu.u8need hu.u8acc hu.ins hu.wrap hu.g0 hu.g1 hrl
+        hin
   obtain ⟨pd, hM, hO⟩ :=
     rowAnsi_writes_row hrow hjl
       (by

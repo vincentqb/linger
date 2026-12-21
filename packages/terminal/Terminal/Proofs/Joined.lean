@@ -679,7 +679,8 @@ theorem fine_prologueAnsi (v : Vt) : Fine (prologueAnsi v) := by
 
 theorem fine_pendingAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (row : Nat) (pen : Pen) :
     Fine (pendingAnsi cols grid cur row pen) :=
-  Fine.streamPred.pendingAnsi fine_cup fine_penSgr fine_cellText cols grid cur row pen
+  Fine.streamPred.pendingAnsi fine_cup fine_penSgr fine_cellText (fine_modeSet 7) cols grid cur row
+    pen
 
 theorem fine_parkAnsi (cols : Nat) (grid : Array Row) (s : Saved) : Fine (parkAnsi cols grid s) :=
   Fine.streamPred.parkAnsi (fine_modeSet 6 true) fine_penSgr fine_cup fine_pendingAnsi cols grid s
@@ -748,7 +749,8 @@ theorem fine_cursorAnsi (v : Vt) : Fine (cursorAnsi v) := Fine.streamPred.cursor
 
 theorem fine_pendingColAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (pen : Pen) :
     Fine (pendingColAnsi cols grid cur pen) :=
-  Fine.streamPred.pendingColAnsi fine_cha fine_penSgr fine_cellText cols grid cur pen
+  Fine.streamPred.pendingColAnsi fine_cha fine_penSgr fine_cellText (fine_modeSet 7) cols grid cur
+    pen
 
 /-- A cursor outside the scroll region, brought back from its slot, joins no glyphs. -/
 theorem fine_outsideAnsi (v : Vt) : Fine (outsideAnsi v) :=

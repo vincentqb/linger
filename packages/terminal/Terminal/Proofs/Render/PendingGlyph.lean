@@ -469,8 +469,9 @@ theorem print_phase (V : Vt) (x : Nat) (b : Char) (full ms rest tail : List Char
   · simp only [List.length_append, List.length_cons] at hlen ⊢
     omega
 
-/-- Reprinting the base of a margin glyph that does not join a flag arms deferred wrap at the
-margin, leaves REP its character, and ends a row that ended with a pad soft (`marginEnds`). -/
+/-- Reprinting the base of a margin glyph that does not join a flag holds the cursor at the margin,
+arming the wrap under autowrap, leaves REP its character, and ends a row that ended with a pad soft
+(`marginEnds`). -/
 theorem print_base (w : Vt) (hg : Good w) (hr : Renderable w) (h0 : w.g0Line = false)
     (h1 : w.g1Line = false) (hins : w.modes.insert = false) (hpend : w.cursor.pending = false)
     (hp : (w.getCell w.cursor.x w.cursor.y).pen = w.pen)
@@ -485,7 +486,7 @@ theorem print_base (w : Vt) (hg : Good w) (hr : Renderable w) (h0 : w.g0Line = f
           { w with
             cursor :=
               { w.cursor with
-                x := w.cols - 1, pending := true },
+                x := w.cols - 1, pending := true, armed := w.modes.wrap },
             last := some (printableChar (w.getCell w.cursor.x w.cursor.y).base),
             ends := marginEnds w.ends w.rows w.cursor.y }
           w.cursor.x w.cursor.y [])
@@ -499,9 +500,22 @@ theorem print_base (w : Vt) (hg : Good w) (hr : Renderable w) (h0 : w.g0Line = f
     rw [(rowOk_getRow hr w.cursor.y).size]
     exact hg.curX
   have hpair := (rowOk_getRow hr w.cursor.y).pairs
+  have harm : w.cursor.armed = false := by
+    cases e : w.cursor.armed
+    · rfl
+    · simp [hg.armHeld e] at hpend
   have hclear : w.clearPending = w := by
+    have hc :
+      ({ w.cursor with
+            pending := false, armed := false } :
+          Cursor) =
+        w.cursor := by
+      show
+        Cursor.mk w.cursor.x w.cursor.y false false =
+          Cursor.mk w.cursor.x w.cursor.y w.cursor.pending w.cursor.armed
+      rw [hpend, harm]
     unfold Vt.clearPending
-    rw [← hpend]
+    rw [hc]
   have hmar : w.cols ≤ w.cursor.x + c.width := Nat.le_of_eq hmargin.symm
   have hadv :
     (markState w w.cursor.x w.cursor.y []).printAdvance c.width =
@@ -509,7 +523,7 @@ theorem print_base (w : Vt) (hg : Good w) (hr : Renderable w) (h0 : w.g0Line = f
         { w with
           cursor :=
             { w.cursor with
-              x := w.cols - 1, pending := true },
+              x := w.cols - 1, pending := true, armed := w.modes.wrap },
           ends := marginEnds w.ends w.rows w.cursor.y }
         w.cursor.x w.cursor.y [] := by
     have he :
@@ -523,12 +537,14 @@ theorem print_base (w : Vt) (hg : Good w) (hr : Renderable w) (h0 : w.g0Line = f
     unfold Vt.printAdvance
     dsimp only
     rw [ite_eq_left hm', he]
+    have ha : (markState w w.cursor.x w.cursor.y []).cursor.armed = false := harm
+    rw [ha, Bool.or_false]
     rfl
   rcases base_width hc hwidth with hw | hw
   · have hcell :
       ({ base := c.base, marks := [], width := 1, pen := w.pen } : Cell) = { c with marks := [] } :=
       Cell.ext rfl rfl hw.symm hp.symm
-    rw [print_narrow_eq hpc (hcw.trans hw) hins hpend, hclear, hcell]
+    rw [print_narrow_eq hpc (hcw.trans hw) hins harm, hclear, hcell]
     change
       {
           Vt.unpadAbove
@@ -549,7 +565,7 @@ theorem print_base (w : Vt) (hg : Good w) (hr : Renderable w) (h0 : w.g0Line = f
         Cell.shadow c := by
       rw [markState_ne w w.cursor.x w.cursor.y (w.cursor.x + 1) [] hy (by omega)]
       exact (hpair w.cursor.x).1 hw
-    rw [print_wide_eq hpc (hcw.trans hw) hins hpend hfit hj, hclear, hcell]
+    rw [print_wide_eq hpc (hcw.trans hw) hins harm hfit hj, hclear, hcell]
     change
       {
           Vt.unpadAbove
@@ -741,7 +757,7 @@ def narrowState (w : Vt) : Vt :=
   { (w.putCell w.cursor.x w.cursor.y (narrowCell w)).mendRow w.cursor.x w.cursor.y with
     cursor :=
       { w.cursor with
-        x := w.cursor.x + 1, pending := false } }
+        x := w.cursor.x + 1, pending := false, armed := false } }
 
 /-- The narrow state but for the character REP repeats and how its rows and the history's rows
 end. -/
@@ -749,29 +765,38 @@ def narrowAs (w : Vt) (l : Option Char) (es se : Array End) : Vt :=
   { narrowState w with
     last := l, ends := es, sb := { (narrowState w).sb with ends := se } }
 
-/-- The state with the cursor at the margin and a wrap pending. -/
+/-- The state with the cursor held at the margin, its wrap armed under autowrap. -/
 def marginState (w : Vt) : Vt :=
   { w with
     cursor :=
       { w.cursor with
-        x := w.cols - 1, pending := true } }
+        x := w.cols - 1, pending := true, armed := w.modes.wrap } }
 
 /-- A narrow reprint of the base of the glyph at the cursor, before the margin, reaches the narrow
 state with no marks. -/
 theorem print_narrow_base (w : Vt) (h0 : w.g0Line = false) (h1 : w.g1Line = false)
     (hins : w.modes.insert = false) (hpend : w.cursor.pending = false)
-    (hem : Emittable (w.getCell w.cursor.x w.cursor.y).base)
+    (harm : w.cursor.armed = false) (hem : Emittable (w.getCell w.cursor.x w.cursor.y).base)
     (hw1 : charWidth (w.getCell w.cursor.x w.cursor.y).base = 1) (hfit : w.cursor.x + 1 < w.cols)
     (hy : w.cursor.y < w.grid.size) (hx : w.cursor.x < (w.getRow w.cursor.y).size) :
     Marked (narrowState w) w.cursor.x w.cursor.y []
       (w.print (w.getCell w.cursor.x w.cursor.y).base) := by
   have hpc := printChar_id_of_ascii (v := w) h0 h1 hem
   have hclear : w.clearPending = w := by
+    have hc :
+      ({ w.cursor with
+            pending := false, armed := false } :
+          Cursor) =
+        w.cursor := by
+      show
+        Cursor.mk w.cursor.x w.cursor.y false false =
+          Cursor.mk w.cursor.x w.cursor.y w.cursor.pending w.cursor.armed
+      rw [hpend, harm]
     unfold Vt.clearPending
-    rw [← hpend]
+    rw [hc]
   have hn : (narrowState w).getCell w.cursor.x w.cursor.y = narrowCell w :=
     getCell_write_mendRow_narrow w w.cursor.x w.cursor.y (narrowCell w) rfl hy hx
-  rw [print_narrow_eq hpc hw1 hins hpend, hclear, frame_printAdvance,
+  rw [print_narrow_eq hpc hw1 hins harm, hclear, frame_printAdvance,
     cursor_printAdvance_lt _ _ (by exact hfit)]
   exact marked_nil (congrArg Cell.marks hn) rfl
 
@@ -785,6 +810,11 @@ def Framed (V u : Vt) : Prop :=
 
 /-- A framed state's screen is as wide as its frame's. -/
 theorem framed_cols {V u : Vt} (h : Framed V u) : u.cols = V.cols := by
+  obtain ⟨g, c, l, e, se, rfl⟩ := h
+  rfl
+
+/-- A framed state has its frame's modes. -/
+theorem framed_modes {V u : Vt} (h : Framed V u) : u.modes = V.modes := by
   obtain ⟨g, c, l, e, se, rfl⟩ := h
   rfl
 
@@ -881,7 +911,7 @@ theorem printWiden_eq {v : Vt} {c : Char} {t y : Nat} (hcol : v.markCol = t) (hy
             t y with
           cursor :=
             { v.cursor with
-              x := v.cols - 1, pending := true },
+              x := v.cols - 1, pending := true, armed := v.modes.wrap },
           ends := if v.rowEnd y == .padded then setEndAt v.ends y .soft else v.ends }
         y := by
   subst hyc
@@ -891,6 +921,7 @@ theorem printWiden_eq {v : Vt} {c : Char} {t y : Nat} (hcol : v.markCol = t) (hy
   unfold Vt.layWide
   dsimp only
   rw [ite_eq_left (show t + 2 ≥ v.cols by omega)]
+  rw [Bool.or_false]
   rfl
 
 /-- The cursor at the margin with a wrap pending, set from a state whose cursor stands one column
@@ -899,14 +930,14 @@ theorem cursor_margin {U w : Vt}
     (hU :
       U.cursor =
         { w.cursor with
-          x := w.cursor.x + 1, pending := false })
-    (hc : U.cols = w.cols) :
+          x := w.cursor.x + 1, pending := false, armed := false })
+    (hc : U.cols = w.cols) (hm : U.modes = w.modes) :
     ({ U.cursor with
-          x := U.cols - 1, pending := true } :
+          x := U.cols - 1, pending := true, armed := U.modes.wrap } :
         Cursor) =
       { w.cursor with
-        x := w.cols - 1, pending := true } := by
-  rw [hU, hc]
+        x := w.cols - 1, pending := true, armed := w.modes.wrap } := by
+  rw [hU, hc, hm]
 
 /-- VS16 printed on a state framed by `w`, whose cursor stands one column past the narrow reprint
 of the glyph at `w`'s cursor with the marks `pre`, lays the glyph two columns wide again, at the
@@ -920,7 +951,7 @@ theorem vs16_core (w U : Vt) (m : Char) (pre : List Char) (hg : Good w) (hr : Re
     (hUcur :
       U.cursor =
         { w.cursor with
-          x := w.cursor.x + 1, pending := false })
+          x := w.cursor.x + 1, pending := false, armed := false })
     (hUg :
       U.grid =
         w.grid.setIfInBounds w.cursor.y
@@ -979,7 +1010,7 @@ theorem vs16_core (w U : Vt) (m : Char) (pre : List Char) (hg : Good w) (hr : Re
             w.grid.setIfInBounds w.cursor.y ((w.getRow w.cursor.y).setIfInBounds w.cursor.x c))
           ?_
       exact Cell.ext hUb (congrArg (· ++ [m]) hUm) h2.symm (hUpen.trans hp.symm)
-    · exact (cursor_margin hUcur hcols).trans rfl
+    · exact (cursor_margin hUcur hcols (framed_modes hF)).trans rfl
   rw [print_widens hpc hz hwid]
   split
   · exact marked_lastNone hR
@@ -1039,7 +1070,11 @@ theorem print_narrow_marks (w : Vt) (pre post : List Char) (hg : Good w) (hr : R
   have hrow := rowOk_getRow hr w.cursor.y
   have hx : w.cursor.x < (w.getRow w.cursor.y).size := by
     rw [hrow.size]; omega
-  have hm0 := print_narrow_base w h0 h1 hins hpend hc.base hb1 (by omega) hy hx
+  have harm : w.cursor.armed = false := by
+    cases e : w.cursor.armed
+    · rfl
+    · simp [hg.armHeld e] at hpend
+  have hm0 := print_narrow_base w h0 h1 hins hpend harm hc.base hb1 (by omega) hy hx
   have hw0 : w.grid = w.grid.setIfInBounds w.cursor.y (w.getRow w.cursor.y) :=
     (setIfInBounds_getD_self w.grid w.cursor.y (blankRow w.cols w.pen)).symm
   have hNg :
@@ -1112,7 +1147,7 @@ theorem reprint_margin (w : Vt) (hg : Good w) (hr : Renderable w) (h0 : w.g0Line
         { w with
           cursor :=
             { w.cursor with
-              x := w.cols - 1, pending := true },
+              x := w.cols - 1, pending := true, armed := w.modes.wrap },
           last := l, ends := es, sb := { w.sb with ends := se } } := by
   have hc := cellOk_getCell hr w.cursor.x w.cursor.y
   have hy : w.cursor.y < w.grid.size := by
@@ -1128,7 +1163,7 @@ theorem reprint_margin (w : Vt) (hg : Good w) (hr : Renderable w) (h0 : w.g0Line
             { w with
               cursor :=
                 { w.cursor with
-                  x := w.cols - 1, pending := true },
+                  x := w.cols - 1, pending := true, armed := w.modes.wrap },
               last := l, ends := es, sb := { w.sb with ends := se } } := by
     rintro u ⟨l, es, se, rfl⟩
     exact ⟨l, es, se, markState_self _ _ _⟩
@@ -1209,7 +1244,7 @@ theorem reprint_margin (w : Vt) (hg : Good w) (hr : Renderable w) (h0 : w.g0Line
           { w with
             cursor :=
               { w.cursor with
-                x := w.cols - 1, pending := true },
+                x := w.cols - 1, pending := true, armed := w.modes.wrap },
             last := some (printableChar (w.getCell w.cursor.x w.cursor.y).base),
             ends := marginEnds w.ends w.rows w.cursor.y }
           w.cursor.x w.cursor.y [] true hy hx]

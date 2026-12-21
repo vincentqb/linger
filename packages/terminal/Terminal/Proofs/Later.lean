@@ -239,7 +239,8 @@ theorem spared_modesAnsi (v : Vt) : Spared (modesAnsi v) :=
 /-- A deferred wrap's stage keeps what XTSAVE saved. -/
 theorem spared_pendingAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (row : Nat) (pen : Pen) :
     Spared (pendingAnsi cols grid cur row pen) :=
-  Spared.streamPred.pendingAnsi spared_cup spared_penSgr spared_cellText cols grid cur row pen
+  Spared.streamPred.pendingAnsi spared_cup spared_penSgr spared_cellText (spared_modeSet 7) cols
+    grid cur row pen
 
 /-- A parked cursor's stage keeps what XTSAVE saved. -/
 theorem spared_parkAnsi (cols : Nat) (grid : Array Row) (s : Saved) :
@@ -315,7 +316,7 @@ theorem spared_decrc : Spared (escSeq 0x38) := fun v hg hu => by
 theorem spared_pendingColAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (pen : Pen) :
     Spared (pendingColAnsi cols grid cur pen) :=
   Spared.streamPred.pendingColAnsi (fun n => spared_csiNum n (by decide) (by decide) (by decide))
-    spared_penSgr spared_cellText cols grid cur pen
+    spared_penSgr spared_cellText (spared_modeSet 7) cols grid cur pen
 
 /-- A cursor outside the scroll region, brought back from its slot, keeps what XTSAVE saved. -/
 theorem spared_outsideAnsi (v : Vt) : Spared (outsideAnsi v) :=
@@ -2789,7 +2790,7 @@ theorem leave_shows_main {v : Vt} {g : Array Row} {s : Saved} (hg : v.pstate = .
 neither its cursor nor the stashed main screen's waits after a row that ends joining. -/
 theorem unjoin_of_rearms {v : Vt} (hb : v.atBoundary = true)
     (h :
-      Rearms Vt.feed Vt.colCount Vt.getRow Vt.cursorPos Vt.cursorWaits Vt.atBoundary
+      Rearms Vt.feed Vt.colCount Vt.getRow Vt.cursorPos Vt.cursorHolds Vt.atBoundary
         Vt.stashedCursor v) :
     unjoin v = v := by
   obtain ⟨hcur, hstash⟩ := h hb
@@ -2798,6 +2799,12 @@ theorem unjoin_of_rearms {v : Vt} (hb : v.atBoundary = true)
     simpa using hb
   have hc :
     (v.cursor.pending && !endsJoining (v.grid.getD v.cursor.y #[]) v.cols) = v.cursor.pending := by
+    cases hp : v.cursor.pending
+    · rfl
+    · cases hj : endsJoining (v.grid.getD v.cursor.y #[]) v.cols
+      · rfl
+      · exact absurd (ends_getRow hj) (hcur hp)
+  have hpj : (v.cursor.pending && endsJoining (v.grid.getD v.cursor.y #[]) v.cols) = false := by
     cases hp : v.cursor.pending
     · rfl
     · cases hj : endsJoining (v.grid.getD v.cursor.y #[]) v.cols
@@ -2827,7 +2834,7 @@ theorem unjoin_of_rearms {v : Vt} (hb : v.atBoundary = true)
           rw [hlg, hlc]
           exact hj
   unfold unjoin
-  rw [hc, ha]
+  rw [hc, hpj, Bool.not_false, Bool.and_true, ha]
 
 /-- What a terminal's repaint restores of it keeps its `Sticky` fields. -/
 theorem stick_unjoin (v : Vt) : stick (unjoin v) = stick v := by
@@ -2846,7 +2853,7 @@ between sequences and characters, which re-arms (`unjoin_of_rearms`), stays bare
 any output and what clients are shown of it (`lockstep`, `restates_bare`). -/
 theorem synced_restores (v w : Vt)
     (rearms :
-      Rearms Vt.feed Vt.colCount Vt.getRow Vt.cursorPos Vt.cursorWaits Vt.atBoundary
+      Rearms Vt.feed Vt.colCount Vt.getRow Vt.cursorPos Vt.cursorHolds Vt.atBoundary
         Vt.stashedCursor v) :
     Restores LiveReachableVt Vt.feed Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos Vt.getPen
       Vt.getModes Vt.getSlots stick Vt.atBoundary Vt.repeats v w (w.feed (synced v)) := by
@@ -2887,7 +2894,7 @@ theorem synced_restores (v w : Vt)
 one synchronized update (`synced_restores`). -/
 theorem restores (budget : Nat) (positive : 0 < budget) (v w : Vt)
     (rearms :
-      Rearms Vt.feed Vt.colCount Vt.getRow Vt.cursorPos Vt.cursorWaits Vt.atBoundary
+      Rearms Vt.feed Vt.colCount Vt.getRow Vt.cursorPos Vt.cursorHolds Vt.atBoundary
         Vt.stashedCursor v) :
     ∃ bytes,
       Replay.Emits Replay.next budget (Replay.start v) bytes ∧

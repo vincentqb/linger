@@ -329,22 +329,24 @@ inductive PState where
 
 /-! ## The screen -/
 
-/-- Cursor position and its wrap-pending flag. -/
+/-- Cursor position, its hold and its deferred wrap. -/
 structure Cursor where
   /-- Column, from 0. -/
   x : Nat := 0
   /-- Row, from 0. -/
   y : Nat := 0
-  /-- Wrap pending: a print reached the right margin, and under autowrap the next
-  printable character wraps first. -/
+  /-- Held: a print laid a glyph in the last column and the cursor stands on it. -/
   pending : Bool := false
+  /-- The cursor stands past the last column, DEC STD 070's Last Column Flag, so that under
+  autowrap the next printable character wraps first. -/
+  armed : Bool := false
   deriving Repr, DecidableEq, Inhabited
 
 /-- What DECSC saves and DECRC restores, as the VT510 and xterm do: the cursor, the pen, origin
 mode and the character sets. Entering the alternate screen with mode 1049 saves the same with the
 main screen, and leaving it restores them. -/
 structure Saved where
-  /-- The saved cursor, including its wrap-pending flag. -/
+  /-- The saved cursor, with its hold and its deferred wrap. -/
   cur : Cursor := {}
   /-- The saved pen. -/
   pen : Pen := {}
@@ -524,9 +526,13 @@ def Vt.rowCount (v : Vt) : Nat := v.rows
 /-- Cursor column and row, in that order. -/
 def Vt.cursorPos (v : Vt) : Nat × Nat := (v.cursor.x, v.cursor.y)
 
-/-- Whether the cursor waits to wrap: a print filled the last column, so the next one wraps
-first. The public reading of the sealed `cursor.pending`. -/
-def Vt.cursorWaits (v : Vt) : Bool := v.cursor.pending
+/-- Whether the cursor waits to wrap: it stands past the last column, so the next print under
+autowrap wraps first. The public reading of the sealed `cursor.armed`. -/
+def Vt.cursorWaits (v : Vt) : Bool := v.cursor.armed
+
+/-- Whether the cursor holds: a print laid a glyph in the last column and the cursor stands on it.
+The public reading of the sealed `cursor.pending`. -/
+def Vt.cursorHolds (v : Vt) : Bool := v.cursor.pending
 
 /-- Is the alternate screen live? True exactly when MAIN state is stashed, which is
 what "a full-screen app is running" means to `linger ls NAME --porcelain`. -/
@@ -574,8 +580,8 @@ def stick (v : Vt) : Sticky :=
 
 /-- What DECSC saved, as the reference holds it. -/
 private def Saved.ref (s : Saved) : Ref.Saved :=
-  { x := s.cur.x, y := s.cur.y, pending := s.cur.pending, pen := s.pen, origin := s.origin,
-    g0 := s.g0Line, g1 := s.g1Line, so := s.shiftOut }
+  { x := s.cur.x, y := s.cur.y, pending := s.cur.pending, armed := s.cur.armed, pen := s.pen,
+    origin := s.origin, g0 := s.g0Line, g1 := s.g1Line, so := s.shiftOut }
 
 /-- What DECSC saved for the screen shown, as the reference holds it. -/
 def Vt.savedCursor (v : Vt) : Ref.Saved := v.saved.ref
@@ -590,8 +596,8 @@ def Vt.stashedCursor (v : Vt) : Option Ref.Saved := v.altGrid.map (·.2.ref)
 def Vt.withShape (v : Vt) (k : Fin 7) : Vt := { v with modes := { v.modes with cursorShape := k } }
 
 /-- The terminal with both saved cursors, the DECSC slot's and the stashed main screen's, keeping
-only their position, deferred wrap and pen, with origin mode `origin` and ASCII in G0 and G1, G0
-shifted in. -/
+only their position, hold, deferred wrap and pen, with origin mode `origin` and ASCII in G0 and G1,
+G0 shifted in. -/
 def Vt.withSavedOrigin (v : Vt) (origin : Bool) : Vt :=
   { v with
     saved := { cur := v.saved.cur, pen := v.saved.pen, origin },
@@ -670,15 +676,15 @@ the other half; the door checks both.
 
 Besides the bounds, it checks what only the emulator's own transitions establish and a repaint
 needs: under origin mode the cursor stands where the mode lets it (`Vt.originRow`, with the slot
-shown and the other one, `Vt.otherOf`), wrap is pending only at the right margin (for the cursor,
-the saved cursor, the stashed one and the one saved for the alternate screen), the region is the
-whole screen or spans two rows, as `DECSTBM` sets it, and nothing is saved for the alternate screen
-while it is shown, where DECSC saves into `saved`, and the mouse protocol tracked, and each XTSAVE
-saved of it, is none or one a program sets (`Vt.Ref.Tracking`). A record without them describes a
-screen no session reaches and no repaint reproduces. No row of the history is wider than 1000 cells,
-as no terminal is (`clampDim`): the history keeps a row at the width it was pushed, so a wider one
-is damage no session reaches. The history is read through its list, as `Vt.laidOut` reads its
-arrays. -/
+shown and the other one, `Vt.otherOf`), each cursor holds only at the right margin (the cursor, the
+saved cursor, the stashed one and the one saved for the alternate screen), the region is the whole
+screen or spans two rows, as `DECSTBM` sets it, and nothing is saved for the alternate screen while
+it is shown, where DECSC saves into `saved`, and the mouse protocol tracked, and each XTSAVE saved
+of it, is none or one a program sets (`Vt.Ref.Tracking`). A record without them describes a screen
+no session reaches and no repaint reproduces. No row of the history is wider than 1000 cells, as no
+terminal is (`clampDim`): the history keeps a row at the width it was pushed, so a wider one is
+damage no session reaches. The history is read through its list, as `Vt.laidOut` reads its arrays.
+-/
 private def Vt.decodedOk (cols rows : Nat) (cursor : Cursor) (modes : Modes) (top bot : Nat)
     (sb : Ring) (altGrid : Option (Array Row × Saved)) (saved altSaved : Saved) (slots : Slots) :
     Bool :=
@@ -789,31 +795,36 @@ CUP 1;1 puts the cursor on, its top, and the row CUP 1000;1 does, its bottom, as
 counts them. -/
 private def Vt.region (v : Vt) : Nat × Nat := (min v.top v.bot, min (v.top + 999) v.bot)
 
-/-- Whether a fit of `v` leaves cursor `c` where it is (`Ref.fitPlace`): it waits to wrap away from
-the last column, stands past it, or, when `origin` says origin mode (DECOM) holds, stands outside
+/-- Cursor `c` with its deferred wrap dropped where it does not hold, as no run leaves one. -/
+private def Cursor.settled (c : Cursor) : Cursor := { c with armed := c.armed && c.pending }
+
+/-- Whether a fit of `v` leaves cursor `c` where it is (`Ref.fitPlace`): it holds away from the last
+column, stands past it, or, when `origin` says origin mode (DECOM) holds, stands outside
 the scroll region (`Vt.region`). -/
 private def Vt.stays (v : Vt) (origin : Bool) (c : Cursor) : Bool :=
   c.pending && c.x + 1 != v.cols || decide (v.cols ≤ c.x) ||
     origin && !(decide (v.region.1 ≤ c.y) && decide (c.y ≤ v.region.2))
 
 /-- Where cursor `c` of `v`'s main screen goes once its rows `S`, with the history `H` before them,
-are laid out (`Ref.fitCursor`): where it is when it stays (`Vt.stays`), and else where its cell
-goes, on the row of the scroll region nearest it when `origin` says origin mode holds. -/
+are laid out (`Ref.fitCursor`): where it is when it stays (`Vt.stays`), waiting to wrap only where
+it holds (`Cursor.settled`), and else where its cell goes, on the row of the scroll region nearest
+it when `origin` says origin mode holds, holding where it holds there and waiting to wrap where it
+holds but where it held without waiting. -/
 private def Vt.relaid (v : Vt) (origin : Bool) (H S : List (Row × End)) (c : Cursor) : Cursor :=
-  if v.stays origin c then c
+  if v.stays origin c then c.settled
   else
     let p := Ref.fitCursor v.cols H S c.x c.y c.pending
     { x := p.2.1, y := if origin then min (max p.1 v.region.1) v.region.2 else p.1,
-      pending := p.2.2 }
+      pending := p.2.2, armed := p.2.2 && (c.armed || !c.pending) }
 
 /-- Where cursor `c` of `v`'s alternate screen goes once its row `row` is laid out in place
-(`Ref.clippedAt`): where it is when it stays (`Vt.stays`). -/
+(`Ref.clippedAt`): where it is when it stays (`Vt.stays`), waiting to wrap as `Vt.relaid` has it. -/
 private def Vt.clipped (v : Vt) (origin : Bool) (row : Row) (c : Cursor) : Cursor :=
-  if v.stays origin c then c
+  if v.stays origin c then c.settled
   else
     let p := Ref.clippedAt row c.x c.pending
     { c with
-      x := p.1, pending := p.2 }
+      x := p.1, pending := p.2, armed := p.2 && (c.armed || !c.pending) }
 
 /-- The state laid out at these widths, every row ending as the decoder's door loads it
 (`Ref.loadedEnds`): the main screen's rows laid out with the history before them, at two columns at
@@ -857,10 +868,19 @@ private def Vt.relayout (v : Vt) : Vt :=
       stashEnds := (stash.map (·.2)).toArray,
       sb := Ring.ofEnded (Ref.mainKept sbCap least H (S v.pen)) }
 
-/-- The state with its screens and history laid out at these widths (`Vt.relayout`), unless they
-are laid out so already, each row ending as the decoder's door loads it (`Vt.laidOut`), when it is
-kept as it is: what a record an emulator of other widths wrote, or a damaged one, loads as. -/
-def Vt.fit (v : Vt) : Vt := if v.laidOut then v else v.relayout
+/-- The state with each cursor, saved or stashed, waiting to wrap only where it holds
+(`Cursor.settled`). -/
+private def Vt.settleCursors (v : Vt) : Vt :=
+  { v with
+    cursor := v.cursor.settled, saved := { v.saved with cur := v.saved.cur.settled },
+    altSaved := { v.altSaved with cur := v.altSaved.cur.settled },
+    altGrid := v.altGrid.map fun gs => (gs.1, { gs.2 with cur := gs.2.cur.settled }) }
+
+/-- The state with its screens and history laid out at these widths (`Vt.relayout`), unless they are
+laid out so already, each row ending as the decoder's door loads it (`Vt.laidOut`), when it is kept
+as it is but for each cursor waiting to wrap only where it holds (`Vt.settleCursors`): what a record
+an emulator of other widths wrote, or a damaged one, loads as. -/
+def Vt.fit (v : Vt) : Vt := if v.laidOut then v.settleCursors else v.relayout
 
 /-- The fit (`Vt.fit`) of a state whose dimensions are ones linger keeps (`Vt.dimsOk`): the door's
 gate, since a fit's work grows with the rows and columns a state claims, which a damaged record
@@ -873,37 +893,42 @@ private def Vt.titleFit (t : String) : String :=
   String.ofList (Cut.glyphs Char.utf8Size Ref.titleCap (t.toList.filter fun c => !Ref.titleStop c))
 
 /-- The state with the cursor on the scroll region's nearest row when origin mode (DECOM) holds and
-no slot keeps it where it stands (`Vt.originRow`), and else as it is: how the decoder's door
-repairs a record that holds a cursor no run leaves there. -/
+no slot keeps it where it stands (`Vt.originRow`), and else as it is, and each cursor, saved or
+stashed, waiting to wrap only where it holds (`Cursor.settled`): how the decoder's door repairs a
+record that holds a cursor no run leaves there. -/
 private def Vt.confine (v : Vt) : Vt :=
   { v with
     cursor :=
-      if
-          v.modes.origin &&
-            !Vt.originRow v.top v.bot v.cursor.y v.saved (Vt.otherOf v.altGrid v.altSaved) then
-        { v.cursor with y := min (max v.cursor.y v.top) v.bot }
-      else v.cursor }
+      (if
+            v.modes.origin &&
+              !Vt.originRow v.top v.bot v.cursor.y v.saved (Vt.otherOf v.altGrid v.altSaved) then
+          { v.cursor with y := min (max v.cursor.y v.top) v.bot }
+        else v.cursor).settled,
+    saved := { v.saved with cur := v.saved.cur.settled },
+    altSaved := { v.altSaved with cur := v.altSaved.cur.settled },
+    altGrid := v.altGrid.map fun gs => (gs.1, { gs.2 with cur := gs.2.cur.settled }) }
 
 /-- The decoder's door itself: the record laid out at these widths (`Vt.fit`) once its dimensions
 are ones linger keeps (`Vt.dimsOk`, through the gate `Vt.fitWithin`), then `Good`'s decidable
 content **and** `Renderable`'s checked of what that makes, with REP's character kept only when REP
-may repeat it (`Vt.repeatable`), the title cut to one a run sets (`Vt.titleFit`) and the cursor
-confined to the scroll region under origin mode where no slot keeps it outside (`Vt.confine`),
-which are `Good`'s three clauses the door establishes rather than checks: a record that holds
-another character, which only an older width table or a damaged file writes, loads with none, as a
-fresh terminal holds, one whose title holds CAN or SUB, which a linger kept before they cancelled
-an OSC, loads without them, and one whose cursor stands outside the region where no slot keeps it,
-which a fit at other widths leaves when it moves the slots, loads with the cursor on the region's
-nearest row, rather than being refused. The fit keeps the dimensions, holds the
-history to `sbCap` rows and each screen to `rows`, and lays every row out as these widths lay
-glyphs out, so the door checks only what it leaves. Three of `Good`'s clauses need no check
-because this constructor *fixes* the
-fields they are about — `pstate := .ground` forces `csiLe`/`oscLe` and `u8need := 0` forces
-`u8Le`. Parser state is deliberately not persisted (`Checkpoint.wVt`), so there is nothing on disk
-to validate. How the rows end is read as written, an array of ends of any length reading every row
-past it as ending hard (`endOf`, `Ring.endsArr`), so none is refused, and loads as the fit leaves
-it: a padded end keeps its pad only before a glyph of two columns, and a soft or padded one between
-rows of two widths loads hard (`Ref.loadedEnds`).
+may repeat it (`Vt.repeatable`), the title cut to one a run sets (`Vt.titleFit`), the cursor
+confined to the scroll region under origin mode where no slot keeps it outside and each cursor
+waiting to wrap only where it holds (`Vt.confine`), which are `Good`'s clauses the door establishes
+rather than checks: a record that holds another character, which only an older width table or a
+damaged file writes, loads with none, as a fresh terminal holds, one whose title holds CAN or SUB,
+which a linger kept before they cancelled an OSC, loads without them, and one whose cursor stands
+outside the region where no slot keeps it, which a fit at other widths leaves when it moves the
+slots, loads with the cursor on the region's nearest row, and one whose cursor waits to wrap where
+it does not hold, which no linger writes, loads without that wrap, rather than being refused. The
+fit keeps the dimensions, holds the history to `sbCap` rows and each screen to `rows`, and lays
+every row out as these widths lay glyphs out, so the door checks only what it leaves. Three of
+`Good`'s clauses need no check because this constructor *fixes* the fields they are about —
+`pstate := .ground` forces `csiLe`/`oscLe` and `u8need := 0` forces `u8Le`. Parser state is
+deliberately not persisted (`Checkpoint.wVt`), so there is nothing on disk to validate. How the rows
+end is read as written, an array of ends of any length reading every row past it as ending hard
+(`endOf`, `Ring.endsArr`), so none is refused, and loads as the fit leaves it: a padded end keeps
+its pad only before a glyph of two columns, and a soft or padded one between rows of two widths
+loads hard (`Ref.loadedEnds`).
 
 Claimed by `Vt.ofDecoded_good` and `Vt.ofDecoded_renderable`/`Vt.ofDecoded_tabsOk`
 (nothing bad comes out), `Vt.ofDecoded_of_good` (nothing good is rejected),
@@ -1054,7 +1079,12 @@ def Vt.repeatAtMost (v : Vt) (cap count : Nat) (f : Vt → Vt) : Vt :=
 
 /-! ## Cursor motion -/
 
-private def Vt.clearPending (v : Vt) : Vt := { v with cursor := { v.cursor with pending := false } }
+/-- The state with the hold and the deferred wrap dropped. -/
+private def Vt.clearPending (v : Vt) : Vt :=
+  { v with
+    cursor :=
+      { v.cursor with
+        pending := false, armed := false } }
 
 private def Vt.moveTo (v : Vt) (x y : Nat) : Vt :=
   let lo := if v.modes.origin then v.top else 0
@@ -1088,30 +1118,30 @@ private def Vt.carriageReturn (v : Vt) : Vt :=
   { v with
     cursor :=
       { v.cursor with
-        x := 0, pending := false } }
+        x := 0, pending := false, armed := false } }
 
 /-- Set the column only (CHA/HPA): clamped, row untouched. -/
 private def Vt.setCol (v : Vt) (x : Nat) : Vt :=
   { v with
     cursor :=
       { v.cursor with
-        x := min x (v.cols - 1), pending := false } }
+        x := min x (v.cols - 1), pending := false, armed := false } }
 
-/-- BS: back a column, from the last column with a wrap pending as from any other, dropping the
-wrap, as DEC STD 070 has it (`Ref.Screen.backspace`); in the first column it stays. -/
+/-- BS: back a column, from the last column with the cursor held as from any other, dropping the
+hold and the wrap, as DEC STD 070 has it (`Ref.Screen.backspace`); in the first column it stays. -/
 private def Vt.backspace (v : Vt) : Vt :=
   { v with
     cursor :=
       { v.cursor with
-        x := v.cursor.x - 1, pending := false } }
+        x := v.cursor.x - 1, pending := false, armed := false } }
 
 /-- The first tab stop at or after column `i`, capped at the last column. -/
 private def nextTabStop (tabs : Array Bool) (cols i : Nat) : Nat :=
   if i + 1 < cols then if tabs.getD i false then i else nextTabStop tabs cols (i + 1) else cols - 1
 termination_by cols - i
 
-/-- HT: to the next tab stop, or the last column, keeping a pending wrap, as DEC's VT100, VT420 and
-VT510 kept it, a departure from DEC STD 070 (`Ref.Screen.tab`). -/
+/-- HT: to the next tab stop, or the last column, keeping the hold and the deferred wrap
+(`Ref.Screen.tab`). -/
 private def Vt.tab (v : Vt) : Vt :=
   { v with
     cursor := { v.cursor with x := min (nextTabStop v.tabs v.cols (v.cursor.x + 1)) (v.cols - 1) } }
@@ -1121,20 +1151,20 @@ private def prevTabStop (tabs : Array Bool) : Nat → Nat
   | 0 => 0
   | x + 1 => if tabs.getD x false then x else prevTabStop tabs x
 
-/-- CBT: to the previous tab stop, or the first column, dropping a pending wrap, as VTE does,
-where xterm keeps it, its TabToPrevStop setting only the column. -/
+/-- CBT: to the previous tab stop, or the first column, dropping the hold and the wrap, as VTE does,
+where xterm keeps them, its TabToPrevStop setting only the column. -/
 private def Vt.backTab (v : Vt) : Vt :=
   -- the found stop is < cursor.x < cols already; the clamp makes the
   -- bound local so preserving `Good` needs no invariant
   { v with
     cursor :=
       { v.cursor with
-        x := min (prevTabStop v.tabs v.cursor.x) (v.cols - 1), pending := false } }
+        x := min (prevTabStop v.tabs v.cursor.x) (v.cols - 1), pending := false, armed := false } }
 
 /-! ## Saving and restoring the cursor -/
 
-/-- What DECSC saves of the state: the cursor with its wrap-pending flag, the pen, origin mode and
-the character sets. -/
+/-- What DECSC saves of the state: the cursor with its hold and its deferred wrap, the pen, origin
+mode and the character sets. -/
 private def Vt.cursorSaved (v : Vt) : Saved :=
   { cur := v.cursor, pen := v.pen, origin := v.modes.origin, g0Line := v.g0Line, g1Line := v.g1Line,
     shiftOut := v.shiftOut }
@@ -1143,7 +1173,7 @@ private def Vt.cursorSaved (v : Vt) : Saved :=
 character sets. -/
 private def Vt.saveCursor (v : Vt) : Vt := { v with saved := v.cursorSaved }
 
-/-- Restore a saved cursor, with its wrap-pending flag, pen, origin mode and character sets. The
+/-- Restore a saved cursor, with its hold, deferred wrap, pen, origin mode and character sets. The
 row is restored as saved, outside the scroll region under origin mode too (`Ref.Screen.restore`). -/
 private def Vt.restoreFrom (v : Vt) (s : Saved) : Vt :=
   { v with
@@ -1167,10 +1197,11 @@ private def Vt.wrapEnding (v : Vt) (e : End) : Vt :=
     if v.cursor.y + 1 < v.rows then (v.carriageReturn.lineFeed).setEnd v.cursor.y e
     else v.carriageReturn.lineFeed
 
-/-- Wrap-pending resolution: if a previous print left us hanging at the right margin, a new
-printable wraps to the next line first (DECAWM), the row it leaves ending soft. -/
+/-- The deferred wrap resolved: a printable character wraps to the next line first where the wrap is
+armed under autowrap (DECAWM), the row it leaves ending soft, keeps the hold and the wrap where the
+wrap is armed with autowrap off, as the advance after it keeps them, and else drops the hold. -/
 private def Vt.printWrap (v : Vt) : Vt :=
-  if v.cursor.pending && v.modes.wrap then v.wrapEnding .soft else v.clearPending
+  if v.cursor.armed then if v.modes.wrap then v.wrapEnding .soft else v else v.clearPending
 
 /-- An early wrap from the cursor's cell, which becomes a pad blank in pen `p`'s background: the
 row is repaired, the row above unpadded (`unpadAbove`) and the wrap ends the row padded
@@ -1239,22 +1270,22 @@ private def Vt.printPut (v : Vt) (ch : Char) (w : Nat) : Vt :=
       (v'.putCell (x + 1) y { base := ' ', marks := [], width := 0, pen := v.pen }).mendRow x y
     else v'.mendRow x y
 
-/-- Advance the cursor by `w`, arming wrap-pending at the margin, under autowrap or not, as Ghostty,
-kitty, VTE and xterm arm it (`Ref.Screen.print`); a row the print took the pad's place of ends soft
-(`printEnds`). -/
+/-- Advance the cursor by `w`, holding on the glyph at the margin, where it arms the wrap under
+autowrap and keeps an armed one (`Ref.Screen.print`); a row the print took the pad's place of ends
+soft (`printEnds`). -/
 private def Vt.printAdvance (v : Vt) (w : Nat) : Vt :=
   let nx := v.cursor.x + w
   if nx ≥ v.cols then
     { v with
       cursor :=
         { v.cursor with
-          x := v.cols - 1, pending := true },
+          x := v.cols - 1, pending := true, armed := v.modes.wrap || v.cursor.armed },
       ends := (v.printEnds w).ends }
   else
     { v with
       cursor :=
         { v.cursor with
-          x := nx, pending := false },
+          x := nx, pending := false, armed := false },
       ends := (v.printEnds w).ends }
 
 /-- The codepoint a print actually stores: charset translation, DEC Special Graphics as the
@@ -1265,7 +1296,7 @@ private def Vt.printChar (v : Vt) (ch : Char) : Char :=
   printableChar
     (if (v.shiftOut && v.g1Line) || (!v.shiftOut && v.g0Line) then Ref.decGraphic ch else ch)
 
-/-- The column of the glyph a mark joins (`Ref.Screen.target`): the cursor's with a wrap pending,
+/-- The column of the glyph a mark joins (`Ref.Screen.target`): the cursor's while it holds there,
 else the one before it, or the glyph of two columns left of that when it holds a shadow past the
 first column. -/
 private def Vt.markCol (v : Vt) : Nat :=
@@ -1273,7 +1304,7 @@ private def Vt.markCol (v : Vt) : Nat :=
   if (v.getCell cx0 v.cursor.y).width == 0 && cx0 != 0 then cx0 - 1 else cx0
 
 /-- Whether the regional indicator `c` joins the glyph a mark joins (`markCol`) as a flag's second
-half: a wrap is pending or the cursor is past the first column, and that glyph is a regional
+half: the cursor holds or stands past the first column, and that glyph is a regional
 indicator with no marks (`Ref.Screen.type`). -/
 private def Vt.joinsFlag (v : Vt) (c : Char) : Bool :=
   let g := v.getCell v.markCol v.cursor.y
@@ -1294,7 +1325,7 @@ The shadow redirect is what lets a mark on the final column round-trip. A
 shadow is a blank continuation cell that a repaint re-creates from its base, so
 `Render.rowAnsi` cannot carry marks parked there, `Render.rowText` skips them
 outright (so `linger capture --history` would never show them), and at the right margin the
-cursor sits on the shadow with wrap pending — the one position no absolute
+cursor holds on the shadow — the one position no absolute
 cursor move can address.
 
 Under `Renderable` (preserved by `renderable_step`) a column-0 shadow cannot occur; `markCol`'s
@@ -1314,8 +1345,8 @@ private def Vt.printMark (v : Vt) (ch : Char) : Vt :=
         else v.ends }
 
 /-- The glyph `g` of two columns laid at the cursor with its shadow, the row repaired, a padded end
-it reaches ending soft, the cursor past it or at the last column with a wrap pending, and the row
-above unpadded (`Ref.Screen.lay`). -/
+it reaches ending soft, the cursor past it or held on it at the last column, where it arms the wrap
+under autowrap and keeps an armed one, and the row above unpadded (`Ref.Screen.lay`). -/
 private def Vt.layWide (v : Vt) (g : Cell) : Vt :=
   let x := v.cursor.x
   let y := v.cursor.y
@@ -1325,13 +1356,13 @@ private def Vt.layWide (v : Vt) (g : Cell) : Vt :=
       { u with
         cursor :=
           { u.cursor with
-            x := v.cols - 1, pending := true },
+            x := v.cols - 1, pending := true, armed := v.modes.wrap || v.cursor.armed },
         ends := if v.rowEnd y == .padded then setEndAt v.ends y .soft else v.ends }
     else
       { u with
         cursor :=
           { u.cursor with
-            x := x + 2, pending := false } }
+            x := x + 2, pending := false, armed := false } }
   u.unpadAbove y
 
 /-- The glyph the mark `c` joins (`markCol`), with `c` among its marks, laid two columns wide in
@@ -1348,11 +1379,11 @@ private def Vt.printWiden (v : Vt) (c : Char) : Vt :=
     { v with
       cursor :=
         { v.cursor with
-          x := t, pending := false } }
+          x := t, pending := false, armed := false } }
   if t + 1 < v.cols then w.layWide g
   else if 2 ≤ v.cols && v.modes.wrap then (w.wrapEarly g.pen).layWide g else v
 
-/-- Place one printable character at the cursor, handling wrap-pending, wide characters, insert
+/-- Place one printable character at the cursor, handling the deferred wrap, wide characters, insert
 mode, a row that ends with a pad (`printAdvance`), the row above, which ends padded only before a
 glyph of two columns (`unpadAbove`), and combining marks. A regional indicator after a regional
 indicator with no marks joins it as a mark does (`joinsFlag`), and a mark that makes the glyph it
@@ -1625,12 +1656,15 @@ private def Vt.toMain (v : Vt) : Vt :=
       altGrid := none, grid := g, saved := s, altKept := v.grid, altSaved := v.saved,
       ends := v.stashEnds, keptEnds := v.ends, stashEnds := #[] }
 
-/-- The screen blank in the pen's background, every row ending hard, with no wrap pending, as ED 2
-clears it. -/
+/-- The screen blank in the pen's background, every row ending hard, the cursor neither holding nor
+waiting to wrap, as ED 2 clears it. -/
 private def Vt.cleared (v : Vt) : Vt :=
   { v with
     grid := Array.replicate v.rows (blankRow v.cols v.pen),
-    cursor := { v.cursor with pending := false }, ends := #[] }
+    cursor :=
+      { v.cursor with
+        pending := false, armed := false },
+    ends := #[] }
 
 /-- Mode 1049 set (`Ref.Screen.enterAlt`): save the cursor as DECSC does, for the screen shown, show
 the alternate screen and clear it, whichever screen was shown. -/
@@ -1726,12 +1760,12 @@ private def reshape (g : Array Row) (back : List Row) (k r c : Nat) : Array Row 
       else blankRow c {}
 
 /-- A cursor moved to row `y` of a screen `c` columns wide from one `c0` wide, its column
-clamped. A pending wrap stays pending, at the last column, unless the screen widens, as xterm
-keeps it; on a wider screen the cursor moves past the character that armed it, as tmux places
-it, so that the next character lands after that one in both. -/
+clamped. A held cursor stays held, at the last column, with its deferred wrap, unless the screen
+widens, as xterm keeps it; on a wider screen the cursor moves past the character it holds on, as
+tmux places it, so that the next character lands after that one in both. -/
 private def Cursor.refit (cur : Cursor) (c0 c y : Nat) : Cursor :=
   { x := if cur.pending && decide (c0 < c) then min (cur.x + 1) (c - 1) else min cur.x (c - 1), y,
-    pending := cur.pending && decide (c ≤ c0) }
+    pending := cur.pending && decide (c ≤ c0), armed := cur.armed && decide (c ≤ c0) }
 
 /-- Resize to clamped dimensions without reflow, keeping what xterm 414's `ScreenResize` and
 tmux 3.8's `screen_resize_y` (each in screen.c) keep of the main screen. The same size changes
@@ -1740,7 +1774,7 @@ and as they were, only as many top rows as keep the cursor's row on the screen, 
 stays on its row. A grow takes back onto the top as many of the history's newest rows as it adds
 and the history holds, fitted to the width (`fitRow`); the rows and the cursor move down by as
 many, and blank rows fill the rest at the bottom. Cells are cut or padded to the width, and a
-wide character cut in half is mended, where tmux reflows the rows; a pending wrap moves as
+wide character cut in half is mended, where tmux reflows the rows; a held cursor moves as
 `Cursor.refit` says. The scroll region becomes the whole screen, as xterm resets it, where tmux
 keeps it when only the width changes. The tab stops stay at the same width, as in both, and are
 reset to every eighth column at another, as tmux resets them, where xterm keeps them. How each row
@@ -1922,7 +1956,7 @@ private def Vt.csiDispatch (v : Vt) (s : CsiState) (final : UInt8) : Vt :=
     | 0x47 => v.setCol (a1 - 1) -- G CHA
     | 0x48 => v.moveTo (s.arg 1 1 - 1) (a1 - 1) -- H CUP
     | 0x49 => v.repeatAtMost v.cols a1 Vt.tab -- I CHT
-    | 0x4A => -- J ED: its modes 0 to 2 drop a pending wrap, as DEC STD 070's D.6 has it
+    | 0x4A => -- J ED: its modes 0 to 2 drop the hold and the wrap, as DEC STD 070's D.6 has it
       if s.arg 0 0 ≤ 2 then (v.eraseScreen (s.arg 0 0)).clearPending else v.eraseScreen (s.arg 0 0)
     | 0x4B => -- K EL, likewise
       if s.arg 0 0 ≤ 2 then (v.eraseLine (s.arg 0 0)).clearPending else v.eraseLine (s.arg 0 0)

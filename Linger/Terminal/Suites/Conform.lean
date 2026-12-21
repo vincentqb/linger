@@ -34,7 +34,8 @@ erases the history and what XTSAVE saved and keeps the title; SGR 8 and 28 conce
 underlines doubly and 24 ends both underlines, and `4:0` to `4:5` set the underline's style, no
 sub-parameter read as a parameter of its own; DEC Special Graphics draws the VT100's table, `_` as a
 blank and `0` as itself; `CSI s` with a parameter does nothing and `CSI u` with one restores as
-DECRC does; HP's memory lock and unlock (`ESC l`, `ESC m`) do nothing; DECRC and leaving the
+DECRC does; HP's memory lock and unlock (`ESC l`, `ESC m`) do nothing; after autowrap is set again,
+a print over a hold laid with autowrap off overwrites the last column; DECRC and leaving the
 alternate screen with 1049 restore the character sets, and a row saved above the scroll region under
 origin mode; CAN and SUB cancel a sequence or a string, SUB drawing `␦`; a C1 control is ignored;
 inside a sequence a byte from A0 to FE reads as the byte 0x80 below it, a C1 byte waits for the byte
@@ -86,9 +87,10 @@ def rowChars (row : Row) (cols : Nat) : String :=
 def baseAt (v : Vt) (x y : Nat) : Char := ((v.getRow y).getD x default).base
 
 /-- What the advertised terminal draws: REP, DECSTR, RIS, the SGR attributes and underline
-styles, DEC Special Graphics, `CSI s` and `CSI u` with a parameter, HP's memory lock, the
-character sets DECRC and 1049 restore, and what it makes of CAN, SUB, a C1 control, a high byte
-inside a sequence, the byte after a string's ESC and malformed UTF-8. -/
+styles, DEC Special Graphics, `CSI s` and `CSI u` with a parameter, HP's memory lock, a print over
+a hold laid with autowrap off, the character sets DECRC and 1049 restore, and what it makes of CAN,
+SUB, a C1 control, a high byte inside a sequence, the byte after a string's ESC and malformed
+UTF-8. -/
 def drawn : IO Unit := do
   let rep := (Vt.init 4 2).feed ([0x61] ++ Seq.bytes (.rep 2))
   let capped := (Vt.init 2 2).feed ([0x61] ++ Seq.bytes (.rep 65535))
@@ -191,6 +193,12 @@ def drawn : IO Unit := do
         rowChars (unlocked.getRow 0) 2 == "c " &&
         unlocked.scrollback.length == 2)
       "ESC l and ESC m do nothing, as Ghostty, kitty, VTE and tmux ignore HP's memory lock and unlock: the rows above the cursor scroll"
+  let held :=
+    (Vt.init 3 1).feed
+      (Seq.bytes (.set .wrap false) ++ [0x61, 0x62, 0x63] ++ Seq.bytes (.set .wrap true) ++ [0x64])
+  expect
+      (rowChars (held.getRow 0) 3 == "abd" && held.scrollback.isEmpty && held.cursorPos == (2, 0))
+      "after autowrap is set again, a print over a hold laid with autowrap off overwrites the last column, as DEC STD 070's D.6 and tmux have it: CSI ? 7 l abc CSI ? 7 h d on a 3×1 screen shows abd"
   let restored :=
     (Vt.init 2 1).feed
       (Seq.bytes (.designate false true) ++ Seq.bytes .decsc ++

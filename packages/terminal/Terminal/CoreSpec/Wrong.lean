@@ -120,7 +120,7 @@ def tabUnwraps {V : Type} (feed : V → List UInt8 → V) (cursorPos : V → Nat
 an erase, an insertion or a deletion of characters, and VTE 0.84.3 through EL 0, where DEC STD 070,
 Ghostty 1.4.0 and xterm 414 drop it: with the default pen, on three columns or more
 (`wrapPending`), a space after `seq` in the last column, which draws the blank `seq` left there,
-arms the wrap again, and DEL leaves REP nothing, as `seq` does. -/
+arms the wrap again under autowrap, and DEL leaves REP nothing, as `seq` does. -/
 @[expose]
 def wrapKept {V : Type} (seq : Seq) (feed : V → List UInt8 → V) (cursorPos : V → Nat × Nat)
     (getPen : V → Pen) (v : V) (bytes : List UInt8) : V :=
@@ -136,9 +136,9 @@ def wrapDropped {V : Type} (seq : Seq) (feed : V → List UInt8 → V) (cursorPo
   if bytes = Seq.bytes seq then feed v (Seq.bytes (.cha ((cursorPos v).1 + 1)) ++ bytes)
   else feed v bytes
 
-/-- An emulator that drops a pending wrap when autowrap is set (`CSI ? 7 h`) in the last column
-with autowrap off, through a CUF first, which moves nowhere there: the wrap a print there armed,
-which an emulator that arms one only under autowrap never holds. -/
+/-- An emulator that drops the hold and the wrap when autowrap is set (`CSI ? 7 h`) in the last
+column with autowrap off, through a CUF first, which moves nowhere there, so that a wrap armed under
+autowrap that the reset of autowrap kept wraps nothing. -/
 @[expose]
 def unarmed {V : Type} (feed : V → List UInt8 → V) (colCount : V → Nat) (cursorPos : V → Nat × Nat)
     (getModes : V → Modes) (v : V) (bytes : List UInt8) : V :=
@@ -148,12 +148,12 @@ def unarmed {V : Type} (feed : V → List UInt8 → V) (colCount : V → Nat) (c
     feed v (Seq.bytes (.cuf 1) ++ bytes)
   else feed v bytes
 
-/-- An emulator whose print into the last column with autowrap off arms no wrap, and which is
-otherwise the right one: after a chunk that is one print, of a character one column wide that REP
-then repeats, from the last column with autowrap off, it moves back a column and prints the chunk
-again, which leaves the cursor in the last column with no wrap pending, and only where the column
-before the last already holds what the print drew in the last, so that the reprint changes no
-cell. -/
+/-- An emulator whose print into the last column with autowrap off leaves the cursor unheld, as
+tmux 3.8a's does, and which is otherwise the right one: after a chunk that is one print, of a
+character one column wide that REP then repeats, from the last column with autowrap off, it moves
+back a column and prints the chunk again, which leaves the cursor in the last column unheld, and
+only where the column before the last already holds what the print drew in the last, so that the
+reprint changes no cell. -/
 @[expose]
 def unarmedPrint {V : Type} (feed : V → List UInt8 → V) (colCount : V → Nat)
     (getRow : V → Nat → Row) (cursorPos : V → Nat × Nat) (getModes : V → Modes)
@@ -166,6 +166,24 @@ def unarmedPrint {V : Type} (feed : V → List UInt8 → V) (colCount : V → Na
         (getRow (feed v bytes) (cursorPos v).2).getD (colCount v - 2) default =
           (getRow (feed v bytes) (cursorPos v).2).getD (colCount v - 1) default then
     feed (feed v bytes) (Seq.bytes .bs ++ bytes)
+  else feed v bytes
+
+/-- An emulator whose print into the last column with autowrap off arms the wrap, as Ghostty 1.4.0,
+kitty 0.51.1, VTE 0.84.3 and xterm 414 arm it, and which is otherwise the right one: after a chunk
+that is one print, of a character one column wide that REP then repeats, from the last column with
+autowrap off, it drops the hold and the wrap (CUF), sets autowrap, prints the chunk again, which
+arms the wrap, resets autowrap and prints the chunk once more, which keeps the wrap and leaves REP
+the character. -/
+@[expose]
+def armsUnwrapped {V : Type} (feed : V → List UInt8 → V) (colCount : V → Nat)
+    (cursorPos : V → Nat × Nat) (getModes : V → Modes) (repeats : V → Option Char) (v : V)
+    (bytes : List UInt8) : V :=
+  if
+      (repeats (feed v bytes)).any (fun c => bytes == Seq.bytes (.print c) && width c == 1) = true ∧
+        (getModes v).wrap = false ∧ (cursorPos v).1 + 1 = colCount v then
+    feed (feed v bytes)
+      (Seq.bytes (.cuf 1) ++ Seq.bytes (.set .wrap true) ++ bytes ++ Seq.bytes (.set .wrap false) ++
+        bytes)
   else feed v bytes
 
 /-- An emulator whose SGR 0 keeps bold. -/
@@ -428,12 +446,12 @@ laid out only the main screen would. -/
 def altKept {V : Type} (fit : V → V) (stick : V → Sticky) (v : V) : V :=
   if (stick v).alt then v else fit v
 
-/-- A wrong reading of the wait: none, as a window that never told it would read. -/
+/-- A wrong reading of the wait or the hold: none, as a window that never told it would read. -/
 @[expose]
 def neverWaits {V : Type} (_ : V) : Bool := false
 
-/-- A wrong reading of the wait: always, as a window that told one wherever the cursor stood would
-read. -/
+/-- A wrong reading of the wait or the hold: always, as a window that told one wherever the cursor
+stood would read. -/
 @[expose]
 def alwaysWaits {V : Type} (_ : V) : Bool := true
 

@@ -1431,12 +1431,13 @@ theorem laidOut_relayout (v : Vt) : v.relayout.laidOut = true := by
     · exact all_laid_map _ (mainKept_relaid _ _ _ _).2
     · exact (mainKept_relaid _ _ _ _).1
 
-/-- **What comes out of the fit is laid out** (`Vt.fit`): it was laid out already and is kept, or
-the relayout lays it out. -/
+/-- **What comes out of the fit is laid out** (`Vt.fit`): it was laid out already, which settling
+its cursors keeps, or the relayout lays it out. -/
 theorem laidOut_fit (v : Vt) : v.fit.laidOut = true := by
   unfold Vt.fit
   split
-  · assumption
+  · rename_i h
+    exact (laidOut_settleCursors v).trans h
   · exact laidOut_relayout v
 
 end Terminal.Vt

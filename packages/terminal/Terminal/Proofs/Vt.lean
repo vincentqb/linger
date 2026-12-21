@@ -69,10 +69,10 @@ theorem decodable_of_ofDecoded {cols rows : Nat} {grid : Array Row} {cursor : Cu
     exact quiesce_eq_self (fit_pstate _) (fit_u8need _) (fit_u8acc _)
   have hh : ∀ r ∈ v.sb.toList, Ref.laid r = true := by
     rw [hv]
-    exact sb_laid_of_laidOut (laidOut_fit _)
+    exact sb_laid_of_laidOut ((laidOut_confine _).trans (laidOut_fit _))
   have hj : v.endsJudged = true := by
     rw [hv]
-    exact endsJudged_of_laidOut (laidOut_fit _)
+    exact endsJudged_of_laidOut ((laidOut_confine _).trans (laidOut_fit _))
   unfold Vt.Decodable
   rw [ofDecoded_of_good (ofDecoded_good h) (ofDecoded_renderable h) (ofDecoded_tabsOk h) hh
       (ofDecoded_narrow h) hj,
@@ -686,7 +686,7 @@ theorem lineFeed_interior (v : Vt) (hy : v.cursor.y < v.bot) (hlt : v.bot < v.ro
       { v with
         cursor :=
           { v.cursor with
-            y := v.cursor.y + 1, pending := false } } := by
+            y := v.cursor.y + 1, pending := false, armed := false } } := by
   unfold Vt.lineFeed Vt.clearPending
   dsimp only
   rw [ite_eq_right
@@ -900,11 +900,11 @@ theorem printChar_id_of_ascii {v : Vt} (hg0 : v.g0Line = false) (hg1 : v.g1Line 
 /-! #### Where the cursor goes
 
 `print_narrow_eq` and its siblings say what a print *writes*; the row induction also
-needs where it leaves the cursor, because `hpend : cursor.pending = false` is a
-hypothesis of all three and has to be re-established for column `k+1`. The margin
-case is the interesting one and it is why `pending` is in the invariant at all: at
-the right margin `printAdvance` clamps the column and arms wrap-pending, so the last
-cell of a row leaves a state no absolute cursor move can express. -/
+needs where it leaves the cursor, because `harm : cursor.armed = false` is a hypothesis of
+all three and has to be re-established for column `k+1`. The margin case is the interesting one
+and it is why `pending` is in the invariant at all: at the right margin `printAdvance` clamps the
+column, holds there and arms the wrap under autowrap, so the last cell of a row leaves a state no
+absolute cursor move can express. -/
 
 theorem off_putCell (v : Vt) (x y : Nat) (c : Cell) :
     offScreen (v.putCell x y c) = offScreen v := by
@@ -922,14 +922,14 @@ theorem cursor_mendRow (v : Vt) (x y : Nat) : (v.mendRow x y).cursor = v.cursor 
 theorem cursor_printAdvance_lt (v : Vt) (n : Nat) (h : v.cursor.x + n < v.cols) :
     (v.printAdvance n).cursor =
       { v.cursor with
-        x := v.cursor.x + n, pending := false } := by
+        x := v.cursor.x + n, pending := false, armed := false } := by
   unfold Vt.printAdvance
   rw [ite_eq_right (by omega)]
 
 theorem cursor_printAdvance_ge (v : Vt) (n : Nat) (h : v.cols ≤ v.cursor.x + n) :
     (v.printAdvance n).cursor =
       { v.cursor with
-        x := v.cols - 1, pending := true } := by
+        x := v.cols - 1, pending := true, armed := v.modes.wrap || v.cursor.armed } := by
   unfold Vt.printAdvance
   rw [ite_eq_left (by omega)]
 
@@ -938,7 +938,9 @@ lemma: a write touches only the grid, so the cursor is the `clearPending` one an
 columns and modes are `v`'s. -/
 theorem write_frame (v : Vt) (f : Vt → Vt)
     (hf : ∀ u : Vt, offScreen (f u) = offScreen u ∧ (f u).cursor = u.cursor) :
-    (f v.clearPending).cursor = { v.cursor with pending := false } ∧
+    (f v.clearPending).cursor =
+        { v.cursor with
+          pending := false, armed := false } ∧
       (f v.clearPending).cols = v.cols ∧ (f v.clearPending).modes = v.modes := by
   obtain ⟨ho, hc⟩ := hf v.clearPending
   exact
@@ -946,12 +948,12 @@ theorem write_frame (v : Vt) (f : Vt → Vt)
       rw [hc]; rfl, congrArg OffScreen.cols ho, congrArg OffScreen.modes ho⟩
 
 theorem cursor_print_narrow_fits {v : Vt} {ch : Char} (hpc : v.printChar ch = ch)
-    (hw : charWidth ch = 1) (hins : v.modes.insert = false) (hpend : v.cursor.pending = false)
+    (hw : charWidth ch = 1) (hins : v.modes.insert = false) (harm : v.cursor.armed = false)
     (hfit : v.cursor.x + 1 < v.cols) :
     (v.print ch).cursor =
       { v.cursor with
-        x := v.cursor.x + 1, pending := false } := by
-  rw [print_narrow_eq hpc hw hins hpend]
+        x := v.cursor.x + 1, pending := false, armed := false } := by
+  rw [print_narrow_eq hpc hw hins harm]
   simp only [cursor_unpadAbove]
   obtain ⟨hcur, hcol, -⟩ :=
     write_frame v
@@ -968,14 +970,14 @@ theorem cursor_print_narrow_fits {v : Vt} {ch : Char} (hpc : v.printChar ch = ch
     hcur]
 
 theorem cursor_print_narrow_margin {v : Vt} {ch : Char} (hpc : v.printChar ch = ch)
-    (hw : charWidth ch = 1) (hins : v.modes.insert = false) (hpend : v.cursor.pending = false)
+    (hw : charWidth ch = 1) (hins : v.modes.insert = false) (harm : v.cursor.armed = false)
     (hmar : v.cols ≤ v.cursor.x + 1) :
     (v.print ch).cursor =
       { v.cursor with
-        x := v.cols - 1, pending := true } := by
-  rw [print_narrow_eq hpc hw hins hpend]
+        x := v.cols - 1, pending := true, armed := v.modes.wrap } := by
+  rw [print_narrow_eq hpc hw hins harm]
   simp only [cursor_unpadAbove]
-  obtain ⟨hcur, hcol, -⟩ :=
+  obtain ⟨hcur, hcol, hmod⟩ :=
     write_frame v
       (fun u =>
         (u.putCell v.cursor.x v.cursor.y
@@ -987,16 +989,16 @@ theorem cursor_print_narrow_margin {v : Vt} {ch : Char} (hpc : v.printChar ch = 
   rw [cursor_printAdvance_ge _ 1
       (by
         rw [hcur, hcol]; exact hmar),
-    hcur, hcol]
+    hcur, hcol, hmod, Bool.or_false]
 
 theorem cursor_print_wide_fits {v : Vt} {ch : Char} (hpc : v.printChar ch = ch)
-    (hw : charWidth ch = 2) (hins : v.modes.insert = false) (hpend : v.cursor.pending = false)
+    (hw : charWidth ch = 2) (hins : v.modes.insert = false) (harm : v.cursor.armed = false)
     (hfit : v.cursor.x + 1 < v.cols) (hfit2 : v.cursor.x + 2 < v.cols)
     (hj : v.joinsFlag ch = false) :
     (v.print ch).cursor =
       { v.cursor with
-        x := v.cursor.x + 2, pending := false } := by
-  rw [print_wide_eq hpc hw hins hpend hfit hj]
+        x := v.cursor.x + 2, pending := false, armed := false } := by
+  rw [print_wide_eq hpc hw hins harm hfit hj]
   simp only [cursor_unpadAbove]
   obtain ⟨hcur, hcol, -⟩ :=
     write_frame v
@@ -1018,15 +1020,15 @@ theorem cursor_print_wide_fits {v : Vt} {ch : Char} (hpc : v.printChar ch = ch)
 the advance clamps and arms wrap-pending — the state no absolute cursor move can
 express. -/
 theorem cursor_print_wide_margin {v : Vt} {ch : Char} (hpc : v.printChar ch = ch)
-    (hw : charWidth ch = 2) (hins : v.modes.insert = false) (hpend : v.cursor.pending = false)
+    (hw : charWidth ch = 2) (hins : v.modes.insert = false) (harm : v.cursor.armed = false)
     (hfit : v.cursor.x + 1 < v.cols) (hmar : v.cols ≤ v.cursor.x + 2)
     (hj : v.joinsFlag ch = false) :
     (v.print ch).cursor =
       { v.cursor with
-        x := v.cols - 1, pending := true } := by
-  rw [print_wide_eq hpc hw hins hpend hfit hj]
+        x := v.cols - 1, pending := true, armed := v.modes.wrap } := by
+  rw [print_wide_eq hpc hw hins harm hfit hj]
   simp only [cursor_unpadAbove]
-  obtain ⟨hcur, hcol, -⟩ :=
+  obtain ⟨hcur, hcol, hmod⟩ :=
     write_frame v
       (fun u =>
         ((u.putCell v.cursor.x v.cursor.y
@@ -1040,7 +1042,7 @@ theorem cursor_print_wide_margin {v : Vt} {ch : Char} (hpc : v.printChar ch = ch
   rw [cursor_printAdvance_ge _ 2
       (by
         rw [hcur, hcol]; exact hmar),
-    hcur, hcol]
+    hcur, hcol, hmod, Bool.or_false]
 
 /-- A combining mark moves nothing: `print_mark_eq` is a write and a mend. -/
 theorem cursor_print_mark {v : Vt} {m : Char} (hpc : v.printChar m = m)

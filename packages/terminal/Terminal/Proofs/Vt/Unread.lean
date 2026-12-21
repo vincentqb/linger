@@ -141,7 +141,9 @@ theorem respects_printWrap : Respects Vt.printWrap := by
   intro v
   unfold Vt.printWrap
   split
-  · exact respects_wrapEnding _ v
+  · split
+    · exact respects_wrapEnding _ v
+    · rfl
   · rfl
 
 theorem respects_printWideWrap (w : Nat) : Respects (·.printWideWrap w) := by

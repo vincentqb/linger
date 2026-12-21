@@ -962,15 +962,15 @@ def EndsJoining (row : Row) (cols : Nat) : Prop :=
     Ref.regional (row.getD (cols - 4) default).base = true ∧
     (row.getD (cols - 4) default).marks = []
 
-/-- `v`, between sequences and characters, neither waits to wrap after a row that ends joining
+/-- `v`, between sequences and characters, neither holds after a row that ends joining
 (`EndsJoining`) nor, while the alternate screen is shown, keeps for the main screen a saved cursor
-that waits after one. -/
+that holds after one. -/
 @[expose]
 def Rearms {S : Type} (feed : S → List UInt8 → S) (colCount : S → Nat) (getRow : S → Nat → Row)
-    (cursorPos : S → Nat × Nat) (cursorWaits atBoundary : S → Bool)
+    (cursorPos : S → Nat × Nat) (cursorHolds atBoundary : S → Bool)
     (stashedCursor : S → Option Ref.Saved) (v : S) : Prop :=
   atBoundary v = true →
-    (cursorWaits v = true → ¬EndsJoining (getRow v (cursorPos v).2) (colCount v)) ∧
+    (cursorHolds v = true → ¬EndsJoining (getRow v (cursorPos v).2) (colCount v)) ∧
       ∀ ms,
         stashedCursor v = some ms →
           ms.pending = true →

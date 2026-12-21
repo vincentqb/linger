@@ -96,11 +96,28 @@ theorem screen_join_cols (s : Ref.Screen) (t : Nat) (m : Char) : (s.join t m).co
   simp only [Ref.Screen.join, apply_ite (f := Ref.Screen.cols), Ref.Screen.mend, Ref.Screen.put,
     Ref.Screen.setEnd, ite_self]
 
-/-- Joining a mark keeps a pending wrap. -/
+/-- Joining a mark keeps the hold. -/
 theorem screen_join_pending (s : Ref.Screen) (t : Nat) (m : Char) :
     (s.join t m).pending = s.pending := by
   simp only [Ref.Screen.join, apply_ite (f := Ref.Screen.pending), Ref.Screen.mend, Ref.Screen.put,
     Ref.Screen.setEnd, ite_self]
+
+/-- Joining a mark keeps an armed wrap. -/
+theorem screen_join_armed (s : Ref.Screen) (t : Nat) (m : Char) : (s.join t m).armed = s.armed := by
+  simp only [Ref.Screen.join, apply_ite (f := Ref.Screen.armed), Ref.Screen.mend, Ref.Screen.put,
+    Ref.Screen.setEnd, ite_self]
+
+/-- Unpadding the row above keeps an armed wrap. -/
+theorem screen_unpadAbove_armed (s : Ref.Screen) (y : Nat) : (s.unpadAbove y).armed = s.armed := by
+  unfold Ref.Screen.unpadAbove
+  split <;> split <;> rfl
+
+/-- A glyph laid short of the last column leaves no wrap armed. -/
+theorem screen_lay_armed {s : Ref.Screen} {g : Cell} (h : ¬s.cols ≤ s.x + g.width) :
+    (s.lay g).armed = false := by
+  simp only [Ref.Screen.lay, screen_unpadAbove_armed, apply_ite (f := Ref.Screen.armed),
+    apply_ite (f := Ref.Screen.cols), apply_ite (f := Ref.Screen.x), Ref.Screen.mend,
+    Ref.Screen.put, Ref.Screen.setEnd, ite_self, h, ↓reduceIte]
 
 /-- Joining a mark keeps the modes. -/
 theorem screen_join_modes (s : Ref.Screen) (t : Nat) (m : Char) : (s.join t m).modes = s.modes := by
@@ -214,12 +231,19 @@ theorem screen_join_cell {s : Ref.Screen} {p : Nat} (m : Char)
         (by
           rw [hput]; exact h2)⟩
 
-/-- With no wrap pending and insert mode off, a glyph placed where a column follows the cursor is
-laid there. -/
+/-- With the cursor not held, no wrap armed and insert mode off, a glyph placed where a column
+follows the cursor is laid there. -/
 theorem screen_place_plain {s : Ref.Screen} (g : Cell) (hp : s.pending = false)
-    (hi : s.modes.insert = false) (hx : ¬s.cols ≤ s.x + 1) : s.place g = s.lay g := by
-  have he : ({ s with pending := false } : Ref.Screen) = s := by rw [← hp]
-  simp only [Ref.Screen.place, hp, hi, hx, Bool.false_eq_true, false_and, and_false, ↓reduceIte]
+    (ha : s.armed = false) (hi : s.modes.insert = false) (hx : ¬s.cols ≤ s.x + 1) :
+    s.place g = s.lay g := by
+  have he :
+    ({ s with
+          pending := false, armed := false } :
+        Ref.Screen) =
+      s := by
+    cases s
+    simp_all
+  simp only [Ref.Screen.place, ha, hi, hx, Bool.false_eq_true, false_and, and_false, ↓reduceIte]
   rw [he]
 
 /-- A glyph widened at column `t`, a column short of the last, is laid two columns wide from `t`. -/
@@ -228,7 +252,7 @@ theorem screen_widen_lay (s : Ref.Screen) {t : Nat} (g : Cell) (ht : t + 1 < s.c
   unfold Ref.Screen.widen
   exact ite_eq_left ht
 
-/-- With no wrap pending, past a cell that takes a column or two, a mark joins the glyph in the
+/-- With the cursor not held, past a cell that takes a column or two, a mark joins the glyph in the
 column before the cursor. -/
 theorem screen_target_before {s : Ref.Screen} (hp : s.pending = false)
     (hw : (s.cell (s.x - 1) s.y).width ≠ 0) : s.target = s.x - 1 := by
@@ -290,14 +314,17 @@ theorem screen_type_join {s : Ref.Screen} {c : Char}
 /-! ## A screen that tracks a typing -/
 
 /-- What a screen holds as it types a text along its cursor's row after a blank, as the reference
-types it from `t` (`Ref.Typing`): `C` columns, no wrap pending, insert mode off, G0 and G1 as
-ASCII, the cursor `1 + t.columns` columns in, and the glyph before it, `t.width` columns back, of
-`t`'s character, marks and columns, one or two, with its shadow after it when it takes two. -/
+types it from `t` (`Ref.Typing`): `C` columns, the cursor not held and no wrap armed, insert mode
+off, G0 and G1 as ASCII, the cursor `1 + t.columns` columns in, and the glyph before it, `t.width`
+columns back, of `t`'s character, marks and columns, one or two, with its shadow after it when it
+takes two. -/
 structure Tracks (C : Nat) (s : Ref.Screen) (t : Ref.Typing) : Prop where
   /-- The screen is `C` columns wide. -/
   cols : s.cols = C
-  /-- No wrap is pending. -/
+  /-- The cursor does not hold. -/
   idle : s.pending = false
+  /-- No wrap is armed. -/
+  unarmed : s.armed = false
   /-- G0 and G1 are ASCII. -/
   ascii : ((s.so && s.g1) || (!s.so && s.g0)) = false
   /-- Insert mode is off. -/
@@ -320,7 +347,8 @@ structure Tracks (C : Nat) (s : Ref.Screen) (t : Ref.Typing) : Prop where
 /-- A screen tracks a typing whatever character REP repeats. -/
 theorem tracks_last {C : Nat} {s : Ref.Screen} {t : Ref.Typing} (h : Tracks C s t)
     (l : Option Char) : Tracks C { s with last := l } t :=
-  ⟨h.cols, h.idle, h.ascii, h.replace, h.col, h.sized, h.fits, h.base, h.marks, h.wide, h.shadow⟩
+  ⟨h.cols, h.idle, h.unarmed, h.ascii, h.replace, h.col, h.sized, h.fits, h.base, h.marks, h.wide,
+    h.shadow⟩
 
 /-- Where a screen tracks a typing, a mark joins the typing's glyph. -/
 theorem tracks_target {C : Nat} {s : Ref.Screen} {t : Ref.Typing} (h : Tracks C s t) :
@@ -369,7 +397,7 @@ theorem tracks_lay {C k w : Nat} {u : Ref.Screen} {g : Cell} {b : Char} {ms : Li
     · exact (screen_lay_wide (s := u) (hgw.trans hw) (by omega)).1
   have hsub : (u.lay g).x - w = u.x := by omega
   refine
-    ⟨by rw [screen_lay_cols, hc], screen_lay_pending hlt, ?_, by
+    ⟨by rw [screen_lay_cols, hc], screen_lay_pending hlt, screen_lay_armed hlt, ?_, by
       rw [screen_lay_modes]; exact hi, by rw [hX, hx], hw, ?_, ?_, ?_, ?_, ?_⟩
   · rw [screen_lay_so, screen_lay_g0, screen_lay_g1]
     exact hd
@@ -435,7 +463,8 @@ theorem tracks_join {C : Nat} {s : Ref.Screen} {t : Ref.Typing} (h : Tracks C s 
   refine
     ⟨by
       rw [screen_join_cols]; exact hcols, by
-      rw [screen_join_pending]; exact h.idle, ?_, by
+      rw [screen_join_pending]; exact h.idle, by
+      rw [screen_join_armed]; exact h.unarmed, ?_, by
       rw [screen_join_modes]; exact h.replace, by
       rw [hX]; exact hcol, h.sized, by
       rw [hX]; exact hf, ?_, ?_, ?_, ?_⟩
@@ -508,7 +537,7 @@ theorem tracks_type {C : Nat} {s : Ref.Screen} {t : Ref.Typing} (h : Tracks C s 
     have hw0 := typing_place_width hjoin
     have hw2 := width_le_two c
     rw [screen_type_place h.ascii (fun hc => hjoin (hj.mp hc)),
-      screen_place_plain _ h.idle h.replace (by omega)]
+      screen_place_plain _ h.idle h.unarmed h.replace (by omega)]
     exact
       tracks_last
         (tracks_lay (k := t.columns + Ref.width c) (w := Ref.width c) (b := c) (ms := []) hcols
@@ -529,9 +558,10 @@ theorem tracks_foldl {C : Nat} :
         (Nat.lt_of_le_of_lt (Nat.add_le_add_left (typing_foldl_columns cs (t.type c)) 1) room))
       room
 
-/-- A blank typed at the first column of a screen two columns wide or more, with no wrap pending,
-insert mode off and G0 and G1 as ASCII, leaves it tracking a typing that has taken no column. -/
-theorem tracks_blank {s : Ref.Screen} (hx : s.x = 0) (hp : s.pending = false)
+/-- A blank typed at the first column of a screen two columns wide or more, with the cursor not
+held, no wrap armed, insert mode off and G0 and G1 as ASCII, leaves it tracking a typing that has
+taken no column. -/
+theorem tracks_blank {s : Ref.Screen} (hx : s.x = 0) (hp : s.pending = false) (ha : s.armed = false)
     (hi : s.modes.insert = false) (hd : ((s.so && s.g1) || (!s.so && s.g0)) = false)
     (hc : 2 ≤ s.cols) : Tracks s.cols (s.type ' ') Ref.Typing.start := by
   have hnj :
@@ -543,7 +573,7 @@ theorem tracks_blank {s : Ref.Screen} (hx : s.x = 0) (hp : s.pending = false)
     · exact absurd h (by decide)
     · exact absurd h (by decide)
   have hw : Ref.width ' ' = 1 := by decide
-  rw [screen_type_place hd hnj, screen_place_plain _ hp hi (by omega)]
+  rw [screen_type_place hd hnj, screen_place_plain _ hp ha hi (by omega)]
   exact
     tracks_last
       (tracks_lay (k := 0) (b := ' ') (ms := []) rfl hd hi hw (by omega) (by omega) (Or.inl rfl) rfl
@@ -551,12 +581,12 @@ theorem tracks_blank {s : Ref.Screen} (hx : s.x = 0) (hp : s.pending = false)
       _
 
 /-- **The columns a text takes, as the reference types it**: on a screen with the cursor in its
-first column, no wrap pending, insert mode off and G0 and G1 as ASCII, a blank and then a text
-with room for it leave the cursor `1 + Ref.columns text` columns in. -/
+first column, not held, no wrap armed, insert mode off and G0 and G1 as ASCII, a blank and then a
+text with room for it leave the cursor `1 + Ref.columns text` columns in. -/
 theorem typed_x {s : Ref.Screen} {text : List Char} (hx : s.x = 0) (hp : s.pending = false)
-    (hi : s.modes.insert = false) (hd : ((s.so && s.g1) || (!s.so && s.g0)) = false)
-    (room : 1 + Ref.columns text < s.cols) :
+    (ha : s.armed = false) (hi : s.modes.insert = false)
+    (hd : ((s.so && s.g1) || (!s.so && s.g0)) = false) (room : 1 + Ref.columns text < s.cols) :
     ((' ' :: text).foldl Ref.Screen.type s).x = 1 + Ref.columns text :=
-  (tracks_foldl text (tracks_blank hx hp hi hd (by omega)) room).col
+  (tracks_foldl text (tracks_blank hx hp ha hi hd (by omega)) room).col
 
 end Terminal.Vt.Conform

@@ -26,15 +26,15 @@ abbrev gridOf (g : Array Row) (cols : Nat) (p : Pen) : Ref.Grid := fun x y =>
 
 /-- What DECSC saved, as the reference holds it. -/
 abbrev savedOf (s : Saved) : Ref.Saved :=
-  { x := s.cur.x, y := s.cur.y, pending := s.cur.pending, pen := s.pen, origin := s.origin,
-    g0 := s.g0Line, g1 := s.g1Line, so := s.shiftOut }
+  { x := s.cur.x, y := s.cur.y, pending := s.cur.pending, armed := s.cur.armed, pen := s.pen,
+    origin := s.origin, g0 := s.g0Line, g1 := s.g1Line, so := s.shiftOut }
 
 /-- A terminal as the reference's screen. -/
 abbrev screenOf (v : Vt) : Ref.Screen :=
   { cols := v.cols, rows := v.rows, cell := gridOf v.grid v.cols v.pen,
     ends := fun y => endOf v.ends v.rows y, x := v.cursor.x, y := v.cursor.y,
-    pending := v.cursor.pending, pen := v.pen, modes := v.modes, top := v.top, bot := v.bot,
-    tabs := fun i => v.tabs.getD i false, saved := savedOf v.saved,
+    pending := v.cursor.pending, armed := v.cursor.armed, pen := v.pen, modes := v.modes,
+    top := v.top, bot := v.bot, tabs := fun i => v.tabs.getD i false, saved := savedOf v.saved,
     main :=
       v.altGrid.map fun gs =>
         (gridOf gs.1 v.cols {}, fun y => endOf v.stashEnds v.rows y, savedOf gs.2),
@@ -79,6 +79,7 @@ structure Facts (v : Vt) : Prop where
   keptSize : v.altGrid = none → v.altKept.size = v.rows
   sbLe : v.sb.data.size ≤ sbCap
   noPad : NoPad v
+  armHeld : v.cursor.armed = true → v.cursor.pending = true
 
 theorem screenOf_pstate (v : Vt) (p : PState) : screenOf { v with pstate := p } = screenOf v := rfl
 
@@ -97,7 +98,7 @@ theorem same_with (b : Ref.Screen) (c c' : Ref.Grid) (e e' : Nat → End)
   exact
     ⟨rfl, rfl, hc, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl, rfl, fun g e c h =>
       ⟨g, e, h, fun _ _ _ _ => rfl, fun _ _ => rfl⟩, id, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-      fun _ _ _ _ => rfl, rfl, he, fun _ _ => rfl, rfl, rfl⟩
+      fun _ _ _ _ => rfl, rfl, he, fun _ _ => rfl, rfl, rfl, rfl⟩
 
 theorem same_refl (a : Ref.Screen) : Ref.Same a a :=
   same_with a a.cell a.cell a.ends a.ends (fun _ _ _ _ => rfl) fun _ _ => rfl
@@ -121,7 +122,7 @@ theorem Same.parts {a b : Ref.Screen} (h : Ref.Same a b) :
       a.main.isNone = b.main.isNone ∧ a.cap = b.cap ∧ a.history = b.history := by
   obtain
     ⟨h1, h2, h3, -, -, -, h7, -, h9, h10, -, -, h13, h14, -, -, -, -, -, -, -, -, -, h24, -, h26,
-      h27⟩ :=
+      h27, -⟩ :=
     h
   refine ⟨h1, h2, h9, h10, h7, h3, h24, ?_, h26, h27⟩
   cases hm : a.main with
@@ -184,11 +185,11 @@ theorem same_setEnd {a b : Ref.Screen} (h : Ref.Same a b) (y : Nat) (e : End) :
     Ref.Same (a.setEnd y e) (b.setEnd y e) := by
   obtain
     ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21,
-      h22, h23, h24, h25, h26, h27⟩ :=
+      h22, h23, h24, h25, h26, h27, h28⟩ :=
     h
   refine
     ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21,
-      h22, h23, fun y' hy' => ?_, h25, h26, h27⟩
+      h22, h23, fun y' hy' => ?_, h25, h26, h27, h28⟩
   show (if y' = y then e else a.ends y') = if y' = y then e else b.ends y'
   split
   · rfl
@@ -202,8 +203,8 @@ theorem count_pos (n : Nat) : 0 < Ref.count n := by
 theorem moveRel_up {w : Vt} (h : Facts w) (c : Nat) :
     screenOf (w.moveRel 0 (-(Int.ofNat c))) =
       { screenOf w with
-        y := max (w.cursor.y - c) (if w.top ≤ w.cursor.y then w.top else 0),
-        pending := false } := by
+        y := max (w.cursor.y - c) (if w.top ≤ w.cursor.y then w.top else 0), pending := false,
+        armed := false } := by
   have := h.curX; have := h.curY; have := h.topLe; have := h.botLt
   simp only [screenOf, Vt.moveRel, Ref.Screen.mk.injEq, true_and, and_true]
   refine ⟨?_, ?_⟩
@@ -214,7 +215,7 @@ theorem moveRel_down {w : Vt} (h : Facts w) (c : Nat) :
     screenOf (w.moveRel 0 (Int.ofNat c)) =
       { screenOf w with
         y := min (w.cursor.y + c) (if w.cursor.y ≤ w.bot then w.bot else w.rows - 1),
-        pending := false } := by
+        pending := false, armed := false } := by
   have := h.curX; have := h.curY; have := h.topLe; have := h.botLt
   simp only [screenOf, Vt.moveRel, Ref.Screen.mk.injEq, true_and, and_true]
   refine ⟨?_, ?_⟩
@@ -224,7 +225,7 @@ theorem moveRel_down {w : Vt} (h : Facts w) (c : Nat) :
 theorem moveRel_right {w : Vt} (h : Facts w) (c : Nat) :
     screenOf (w.moveRel (Int.ofNat c) 0) =
       { screenOf w with
-        x := min (w.cursor.x + c) (w.cols - 1), pending := false } := by
+        x := min (w.cursor.x + c) (w.cols - 1), pending := false, armed := false } := by
   have := h.curX; have := h.curY; have := h.topLe; have := h.botLt
   simp only [screenOf, Vt.moveRel, Ref.Screen.mk.injEq, true_and, and_true]
   refine ⟨?_, ?_⟩
@@ -234,7 +235,7 @@ theorem moveRel_right {w : Vt} (h : Facts w) (c : Nat) :
 theorem moveRel_left {w : Vt} (h : Facts w) (c : Nat) :
     screenOf (w.moveRel (-(Int.ofNat c)) 0) =
       { screenOf w with
-        x := w.cursor.x - c, pending := false } := by
+        x := w.cursor.x - c, pending := false, armed := false } := by
   have := h.curX; have := h.curY; have := h.topLe; have := h.botLt
   simp only [screenOf, Vt.moveRel, Ref.Screen.mk.injEq, true_and, and_true]
   refine ⟨?_, ?_⟩
@@ -245,15 +246,15 @@ theorem moveTo_eq (w : Vt) (x y : Nat) :
     screenOf (w.moveTo x y) =
       { screenOf w with
         x := min x (w.cols - 1),
-        y := if w.modes.origin then min (w.top + y) w.bot else min y (w.rows - 1),
-        pending := false } := by
+        y := if w.modes.origin then min (w.top + y) w.bot else min y (w.rows - 1), pending := false,
+        armed := false } := by
   simp only [screenOf, Vt.moveTo, Ref.Screen.mk.injEq, true_and, and_true]
   split <;> simp_all
 
 theorem setCol_eq (w : Vt) (x : Nat) :
     screenOf (w.setCol x) =
       { screenOf w with
-        x := min x (w.cols - 1), pending := false } := rfl
+        x := min x (w.cols - 1), pending := false, armed := false } := rfl
 
 theorem carriageReturn_eq (w : Vt) : screenOf w.carriageReturn = (screenOf w).cr := rfl
 
@@ -584,7 +585,7 @@ theorem facts_of_live {v : Vt} (hv : LiveReachableVt v) {s : Ref.Seq}
       savY := hg.savY, gridSize := hr.main.1, rowSize := fun y _ => ?_, narrow := hnar,
       tabsSize := ht, insertOff := hi, colsLe := hg.colsLe, rowsLe := hg.rowsLe,
       altSize := fun g s hg => (hr.alt g s hg).1, keptSize := fun hn => (hr.kept hn).1,
-      sbLe := hg.sbLe, noPad := noPad_of_padsKept hk hg.rowsPos hnar }
+      sbLe := hg.sbLe, noPad := noPad_of_padsKept hk hg.rowsPos hnar, armHeld := hg.armHeld }
   have := (hr.main.2 y).size
   by_cases hy : y < v.grid.size
   · rwa [getD_of_lt v.grid y _ (blankRow v.cols {}) hy]
@@ -827,15 +828,58 @@ theorem same_pending {a b : Ref.Screen} (h : Ref.Same a b) (p : Bool) :
     ⟨h1, h2, h3, h4, h5, _, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩ := h
   exact ⟨h1, h2, h3, h4, h5, rfl, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩
 
-/-- An erase as the emulator does it: the cells it erases and the rows it ends hard, then the
-pending wrap it drops. -/
+/-- Screens the same stay the same with their wraps set alike. -/
+theorem same_armed {a b : Ref.Screen} (h : Ref.Same a b) (p : Bool) :
+    Ref.Same { a with armed := p } { b with armed := p } := by
+  obtain
+    ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21,
+      h22, h23, h24, h25, h26, h27, -⟩ :=
+    h
+  exact
+    ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21,
+      h22, h23, h24, h25, h26, h27, rfl⟩
+
+/-- Screens the same stay the same with the first's wrap set as the second's stands. -/
+theorem same_armed_left {a b : Ref.Screen} (h : Ref.Same a b) {p : Bool} (hb : b.armed = p) :
+    Ref.Same { a with armed := p } b := by
+  obtain
+    ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21,
+      h22, h23, h24, h25, h26, h27, -⟩ :=
+    h
+  exact
+    ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21,
+      h22, h23, h24, h25, h26, h27, hb.symm⟩
+
+/-- Screens the same stay the same with the first's hold set as the second's stands. -/
+theorem same_pending_left {a b : Ref.Screen} (h : Ref.Same a b) {p : Bool} (hb : b.pending = p) :
+    Ref.Same { a with pending := p } b := by
+  obtain
+    ⟨h1, h2, h3, h4, h5, -, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩ := h
+  exact
+    ⟨h1, h2, h3, h4, h5, hb.symm, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩
+
+/-- Screens the same stay the same with their holds and their wraps dropped. -/
+theorem same_settle {a b : Ref.Screen} (h : Ref.Same a b) :
+    Ref.Same
+      { a with
+        pending := false, armed := false }
+      { b with
+        pending := false, armed := false } := same_armed (same_pending h false) false
+
+/-- Two screens that are the same arm the wrap alike. -/
+theorem same_armed_eq {a b : Ref.Screen} (h : Ref.Same a b) : a.armed = b.armed := by
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, h28⟩ := h
+  exact h28
+
+/-- An erase as the emulator does it: the cells it erases and the rows it ends hard, then the hold
+and the wrap it drops. -/
 theorem same_erase {u : Vt} {s : Ref.Screen} {f : Nat → Nat → Bool}
     (h :
       Ref.Same (screenOf u)
         { s with
           cell := fun x y => if f x y then Ref.blank s.pen else s.cell x y,
           ends := fun y => if f (s.cols - 1) y then .hard else s.ends y }) :
-    Ref.Same (screenOf u.clearPending) (s.erase f) := same_pending h false
+    Ref.Same (screenOf u.clearPending) (s.erase f) := same_settle h
 
 theorem span_ok {w : Vt} (h : Facts w) (a b : Nat) (f : Nat → Nat → Bool)
     (hf :
@@ -1356,7 +1400,7 @@ theorem same_with_history (b : Ref.Screen) (c c' : Ref.Grid) (e e' : Nat → End
   exact
     ⟨rfl, rfl, hc, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl, rfl, fun g e c h =>
       ⟨g, e, h, fun _ _ _ _ => rfl, fun _ _ => rfl⟩, id, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-      fun _ _ _ _ => rfl, rfl, he, fun _ _ => rfl, rfl, rfl⟩
+      fun _ _ _ _ => rfl, rfl, he, fun _ _ => rfl, rfl, rfl, rfl⟩
 
 /-- A terminal whose grid, row ends and history alone differ from another's, read against the
 other's screen with its cells, row ends and history replaced. -/
@@ -1517,11 +1561,11 @@ theorem scrollDown_ok {w : Vt} (hs : Shape w) (htb : w.top ≤ w.bot) (hb : w.bo
 theorem same_trans {a b d : Ref.Screen} (h : Ref.Same a b) (h' : Ref.Same b d) : Ref.Same a d := by
   obtain
     ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21,
-      h22, h23, h24, h25, h26, h27⟩ :=
+      h22, h23, h24, h25, h26, h27, h28⟩ :=
     h
   obtain
     ⟨k1, k2, k3, k4, k5, k6, k7, k8, k9, k10, k11, k12, k13, k14, k15, k16, k17, k18, k19, k20, k21,
-      k22, k23, k24, k25, k26, k27⟩ :=
+      k22, k23, k24, k25, k26, k27, k28⟩ :=
     h'
   refine
     ⟨h1.trans k1, h2.trans k2, fun y hy x hx => (h3 y hy x hx).trans (k3 y (by omega) x (by omega)),
@@ -1531,7 +1575,7 @@ theorem same_trans {a b d : Ref.Screen} (h : Ref.Same a b) (h' : Ref.Same b d) :
       h20.trans k20, h21.trans k21, fun y hy x hx =>
       (h22 y hy x hx).trans (k22 y (by omega) x (by omega)), h23.trans k23, fun y hy =>
       (h24 y hy).trans (k24 y (by omega)), fun y hy => (h25 y hy).trans (k25 y (by omega)),
-      h26.trans k26, h27.trans k27⟩
+      h26.trans k26, h27.trans k27, h28.trans k28⟩
   obtain ⟨g', e', hg', hgg, hee⟩ := h13 g e c hg
   obtain ⟨g'', e'', hg'', hgg', hee'⟩ := k13 g' e' c hg'
   exact
@@ -1542,14 +1586,21 @@ theorem same_cr {a b : Ref.Screen} (h : Ref.Same a b) : Ref.Same a.cr b.cr := by
   obtain
     ⟨h1, h2, h3, -, h5, -, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩ := h
   exact
-    ⟨h1, h2, h3, rfl, h5, rfl, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩
+    same_armed (a :=
+      { a with
+        x := 0, pending := false })
+      (b :=
+      { b with
+        x := 0, pending := false })
+      ⟨h1, h2, h3, rfl, h5, rfl, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩
+      false
 
 theorem same_scrollUp {a b : Ref.Screen} (h : Ref.Same a b) (htb : a.top ≤ a.bot)
     (hb : a.bot < a.rows) : Ref.Same a.scrollUp b.scrollUp := by
   obtain ⟨-, -, -, -, -, -, -, hn, -, -⟩ := Same.parts h
   obtain
     ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21,
-      h22, h23, h24, h25, h26, h27⟩ :=
+      h22, h23, h24, h25, h26, h27, h28⟩ :=
     h
   have hcell : ∀ y < a.rows, ∀ x < a.cols, a.scrollUp.cell x y = b.scrollUp.cell x y := by
     intro y hy x hx
@@ -1567,7 +1618,7 @@ theorem same_scrollUp {a b : Ref.Screen} (h : Ref.Same a b) (htb : a.top ≤ a.b
       · rw [ite_eq_right e2, ite_eq_right e2]; exact h3 y hy x hx
   refine
     ⟨h1, h2, hcell, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20,
-      h21, h22, h23, fun y hy => ?_, h25, h26, ?_⟩
+      h21, h22, h23, fun y hy => ?_, h25, h26, ?_, h28⟩
   · show
       (if a.top ≤ y ∧ y < a.bot then
           if y + 1 < a.bot then a.ends (y + 1) else Ref.unpadded (a.ends a.bot)
@@ -1621,7 +1672,7 @@ theorem same_lineFeed {a b : Ref.Screen} (h : Ref.Same a b) (htb : a.top ≤ a.b
       ite_eq_left
         (show b.y = b.bot by
           rw [← h5, ← h10]; exact hy)]
-    exact same_pending (same_scrollUp h htb hb) false
+    exact same_settle (same_scrollUp h htb hb)
   · rw [ite_eq_right hy,
       ite_eq_right
         (show ¬b.y = b.bot by
@@ -1632,15 +1683,22 @@ theorem same_lineFeed {a b : Ref.Screen} (h : Ref.Same a b) (htb : a.top ≤ a.b
           (show b.y + 1 < b.rows by
             rw [← h5, ← h2]; exact hr)]
       exact
-        ⟨h1, h2, h3, h4,
-          (by
-            show a.y + 1 = b.y + 1; rw [h5]),
-          rfl, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩
+        same_armed (a :=
+          { a with
+            y := a.y + 1, pending := false })
+          (b :=
+          { b with
+            y := b.y + 1, pending := false })
+          ⟨h1, h2, h3, h4,
+            (by
+              show a.y + 1 = b.y + 1; rw [h5]),
+            rfl, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩
+          false
     · rw [ite_eq_right hr,
         ite_eq_right
           (show ¬b.y + 1 < b.rows by
             rw [← h5, ← h2]; exact hr)]
-      exact same_pending h false
+      exact same_settle h
 
 theorem same_noLast {a b : Ref.Screen} (h : Ref.Same a b) :
     Ref.Same { a with last := none } { b with last := none } := by
@@ -1943,7 +2001,7 @@ theorem insertLines_ok {w : Vt} (h : Facts w) (n : Nat) :
     refine
       same_on_all
         { screenOf w with
-          x := 0, pending := false }
+          x := 0, pending := false, armed := false }
         u.carriageReturn _ _ _
         (by
           rw [e]; rfl)
@@ -2015,7 +2073,7 @@ theorem deleteLines_ok {w : Vt} (h : Facts w) (n : Nat) :
     refine
       same_on_all
         { screenOf w with
-          x := 0, pending := false }
+          x := 0, pending := false, armed := false }
         u.carriageReturn _ _ _
         (by
           rw [e]; rfl)
@@ -2060,11 +2118,11 @@ theorem same_scrollDown {a b : Ref.Screen} (h : Ref.Same a b) :
   obtain ⟨-, -, -, -, -, -, -, hn, -, -⟩ := Same.parts h
   obtain
     ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21,
-      h22, h23, h24, h25, h26, h27⟩ :=
+      h22, h23, h24, h25, h26, h27, h28⟩ :=
     h
   refine
     ⟨h1, h2, fun y (hy : y < a.rows) x hx => ?_, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14,
-      h15, h16, h17, h18, h19, h20, h21, h22, h23, fun y (hy : y < a.rows) => ?_, h25, h26, ?_⟩
+      h15, h16, h17, h18, h19, h20, h21, h22, h23, fun y (hy : y < a.rows) => ?_, h25, h26, ?_, h28⟩
   · show
       (if a.top < y ∧ y ≤ a.bot then a.cell x (y - 1)
         else if y = a.top then Ref.blank a.pen else a.cell x y) =
@@ -2298,8 +2356,10 @@ theorem insertChars_ok {w : Vt} (h : Facts w) (n : Nat) :
   have hp := count_pos n
   simp only [Ref.Seq.act]
   refine
-    same_on_all { screenOf w with pending := false } _ _ _ _ rfl (fun j hj x' hx' => ?_)
-      (fun j _ => ?ends) ?hist
+    same_on_all
+      { screenOf w with
+        pending := false, armed := false }
+      _ _ _ _ rfl (fun j hj x' hx' => ?_) (fun j _ => ?ends) ?hist
   case ends => exact (rowEnd_insertChars h.noPad (Ref.count n) j).trans rfl
   case hist =>
     show historyOf (w.insertChars (Ref.count n)).sb = historyOf w.sb
@@ -2339,8 +2399,10 @@ theorem deleteChars_ok {w : Vt} (h : Facts w) (n : Nat) :
   have hp := count_pos n
   simp only [Ref.Seq.act]
   refine
-    same_on_all { screenOf w with pending := false } _ _ _ _ rfl (fun j hj x' hx' => ?_)
-      (fun j _ => ?ends) ?hist
+    same_on_all
+      { screenOf w with
+        pending := false, armed := false }
+      _ _ _ _ rfl (fun j hj x' hx' => ?_) (fun j _ => ?ends) ?hist
   case ends => exact (rowEnd_deleteChars h.noPad (Ref.count n) j).trans rfl
   case hist =>
     show historyOf (w.deleteChars (Ref.count n)).sb = historyOf w.sb
@@ -2376,7 +2438,8 @@ theorem deleteChars_ok {w : Vt} (h : Facts w) (n : Nat) :
 
 theorem Facts.cr {w : Vt} (h : Facts w) : Facts w.carriageReturn :=
   { h with
-    curX := h.colsPos, pendX := fun hp => absurd hp (by simp [Vt.carriageReturn]), curY := h.curY }
+    curX := h.colsPos, pendX := fun hp => absurd hp (by simp [Vt.carriageReturn]), curY := h.curY,
+    armHeld := fun ha => absurd ha (by simp [Vt.carriageReturn]) }
 
 theorem shape_lineFeed {w : Vt} (hs : Shape w) : Shape w.lineFeed := by
   unfold Vt.lineFeed Vt.clearPending
@@ -2413,6 +2476,13 @@ theorem lineFeed_x (w : Vt) : w.lineFeed.cursor.x = w.cursor.x := by
   · split <;> rfl
 
 theorem lineFeed_pending (w : Vt) : w.lineFeed.cursor.pending = false := by
+  unfold Vt.lineFeed Vt.clearPending Vt.scrollUp
+  dsimp only
+  split
+  · rw [scrollUpIn_fields]
+  · split <;> rfl
+
+theorem lineFeed_armed (w : Vt) : w.lineFeed.cursor.armed = false := by
   unfold Vt.lineFeed Vt.clearPending Vt.scrollUp
   dsimp only
   split
@@ -2482,6 +2552,7 @@ theorem Facts.lineFeed {w : Vt} (h : Facts w) : Facts w.lineFeed := by
   have hy := lineFeed_cursor h
   have hx := lineFeed_x w
   have hp := lineFeed_pending w
+  have ha := lineFeed_armed w
   have hl := lineFeed_sbLe h.sbLe
   have hn := noPad_lineFeed h
   have := h.curX
@@ -2493,6 +2564,7 @@ theorem Facts.lineFeed {w : Vt} (h : Facts w) : Facts w.lineFeed := by
           show w.lineFeed.cursor.x < w.cols; omega)
       curY := hy
       pendX := fun hq => absurd (hp.symm.trans hq) (by decide)
+      armHeld := fun hq => absurd (ha.symm.trans hq) (by decide)
       gridSize := hs.size
       rowSize := hs.rowSize
       narrow := fun y x => hs.narrow y x
@@ -2500,7 +2572,9 @@ theorem Facts.lineFeed {w : Vt} (h : Facts w) : Facts w.lineFeed := by
       noPad := hn }
 
 theorem Facts.clearPending {w : Vt} (h : Facts w) : Facts w.clearPending :=
-  { h with pendX := fun hp => absurd hp (by simp [Vt.clearPending]) }
+  { h with
+    pendX := fun hp => absurd hp (by simp [Vt.clearPending]),
+    armHeld := fun ha => absurd ha (by simp [Vt.clearPending]) }
 
 /-- A row set to end other than padded leaves no row ending padded when none did. -/
 theorem NoPad.setEnd {u : Vt} (hn : NoPad u) (y : Nat) {e : End} (he : e ≠ .padded) :
@@ -2537,7 +2611,9 @@ theorem Facts.wrapEnding {w : Vt} (h : Facts w) {e : End} (he : e ≠ .padded) :
 theorem Facts.printWrap {w : Vt} (h : Facts w) : Facts w.printWrap := by
   unfold Vt.printWrap
   split
-  · exact h.wrapEnding (e := .soft) (by decide)
+  · split
+    · exact h.wrapEnding (e := .soft) (by decide)
+    · exact h
   · exact h.clearPending
 
 theorem screen_lineFeed_pending (s : Ref.Screen) : s.lineFeed.pending = false := by
@@ -2709,13 +2785,15 @@ theorem Facts.advance {u : Vt} (h : Facts u) : Facts (u.printAdvance 1) := by
             show u.cols - 1 < u.cols; omega)
         pendX := fun _ =>
           (by
-            show u.cols - 1 + 1 = u.cols; omega) }
+            show u.cols - 1 + 1 = u.cols; omega)
+        armHeld := fun _ => rfl }
   · exact
       { h with
         curX :=
           (by
             show u.cursor.x + 1 < u.cols; omega)
-        pendX := fun hq => absurd hq (by simp) }
+        pendX := fun hq => absurd hq (by simp)
+        armHeld := fun hq => absurd hq (by simp) }
 
 theorem Facts.withLast {w : Vt} (h : Facts w) (l : Option Char) : Facts { w with last := l } :=
   { h with }
@@ -2809,12 +2887,15 @@ theorem printAdvance_one (u : Vt) :
     u.printAdvance 1 =
       if (u.printEnds 1).cols ≤ (u.printEnds 1).cursor.x + 1 then
         { u.printEnds 1 with
-          cursor := { (u.printEnds 1).cursor with x := (u.printEnds 1).cols - 1, pending := true } }
+          cursor :=
+            { (u.printEnds 1).cursor with
+              x := (u.printEnds 1).cols - 1, pending := true,
+              armed := (u.printEnds 1).modes.wrap || (u.printEnds 1).cursor.armed } }
       else
         { u.printEnds 1 with
           cursor :=
-            { (u.printEnds 1).cursor with x := (u.printEnds 1).cursor.x + 1, pending := false } } :=
-  rfl
+            { (u.printEnds 1).cursor with
+              x := (u.printEnds 1).cursor.x + 1, pending := false, armed := false } } := rfl
 
 /-- The advance keeps REP's character. -/
 theorem printAdvance_last (v : Vt) (w : Nat) (l : Option Char) :
@@ -2825,22 +2906,33 @@ theorem printAdvance_last (v : Vt) (w : Nat) (l : Option Char) :
   · rw [ite_eq_left hm, ite_eq_left hm]; rfl
   · rw [ite_eq_right hm, ite_eq_right hm]; rfl
 
-/-- Two screens that are the same advance the cursor alike, holding at the last column with a wrap
-pending. -/
+/-- Two screens that are the same advance the cursor alike, holding at the last column, where it
+arms the wrap under autowrap and keeps an armed one. -/
 theorem same_advance {T : Vt} {S : Ref.Screen} (hT : Ref.Same (screenOf T) S)
     (hp : S.pending = false) :
     Ref.Same
       (screenOf
         (if T.cols ≤ T.cursor.x + 1 then
-          { T with cursor := { T.cursor with x := T.cols - 1, pending := true } }
-        else { T with cursor := { T.cursor with x := T.cursor.x + 1, pending := false } }))
+          { T with
+            cursor :=
+              { T.cursor with
+                x := T.cols - 1, pending := true, armed := T.modes.wrap || T.cursor.armed } }
+        else
+          { T with
+            cursor :=
+              { T.cursor with
+                x := T.cursor.x + 1, pending := false, armed := false } }))
       (if S.cols ≤ S.x + 1 then
         { S with
-          x := S.cols - 1, pending := true }
-      else { S with x := S.x + 1 }) := by
+          x := S.cols - 1, pending := true, armed := S.modes.wrap || S.armed }
+      else
+        { S with
+          x := S.x + 1, armed := false }) := by
   obtain
-    ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩ := hT
-  dsimp only at h1 h4
+    ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21,
+      h22, h23, h24, h25, h26, h27, h28⟩ :=
+    hT
+  dsimp only at h1 h4 h8 h28
   have hm2 : (T.cols ≤ T.cursor.x + 1) = (S.cols ≤ S.x + 1) := by rw [← h1, ← h4]
   by_cases hm : T.cols ≤ T.cursor.x + 1
   · rw [ite_eq_left hm, ite_eq_left (hm2 ▸ hm)]
@@ -2848,13 +2940,17 @@ theorem same_advance {T : Vt} {S : Ref.Screen} (hT : Ref.Same (screenOf T) S)
       ⟨h1, h2, h3,
         (by
           show T.cols - 1 = S.cols - 1; rw [h1]),
-        h5, rfl, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩
+        h5, rfl, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21, h22, h23,
+        h24, h25, h26, h27,
+        (by
+          show (T.modes.wrap || T.cursor.armed) = (S.modes.wrap || S.armed); rw [h8, h28])⟩
   · rw [ite_eq_right hm, ite_eq_right (hm2 ▸ hm)]
     exact
       ⟨h1, h2, h3,
         (by
           show T.cursor.x + 1 = S.x + 1; rw [h4]),
-        h5, hp.symm, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20⟩
+        h5, hp.symm, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21, h22,
+        h23, h24, h25, h26, h27, rfl⟩
 
 /-- **The advance after a put, as the reference makes it**, insert mode off: a row that ends with a
 pad ends soft once the print covers its last column, and the cursor advances. -/
@@ -2864,16 +2960,17 @@ theorem advance_ok {u : Vt} (hi : u.modes.insert = false) (hy : u.cursor.y < u.r
       (let s := if S.cols ≤ S.x + 1 ∧ S.ends S.y = .padded then S.setEnd S.y .soft else S
        if s.cols ≤ s.x + 1 then
         { s with
-          x := s.cols - 1, pending := true }
-      else { s with x := s.x + 1 }) := by
-  obtain
-    ⟨h1, -, -, h4, h5, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, h24, -⟩ := id hS
+          x := s.cols - 1, pending := true, armed := s.modes.wrap || s.armed }
+      else
+        { s with
+          x := s.x + 1, armed := false }) := by
+  obtain ⟨h1, -, -, h4, h5, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, h24, -⟩ := id hS
   dsimp only at h1 h4 h5 h24
   have he : u.rowEnd u.cursor.y = S.ends S.y := by
     rw [← h5]; exact h24 _ hy
   have hc :
-      (u.cols ≤ u.cursor.x + 1 ∧ u.rowEnd u.cursor.y = .padded) ↔
-        (S.cols ≤ S.x + 1 ∧ S.ends S.y = .padded) := by
+    (u.cols ≤ u.cursor.x + 1 ∧ u.rowEnd u.cursor.y = .padded) ↔
+      (S.cols ≤ S.x + 1 ∧ S.ends S.y = .padded) := by
     rw [he, ← h1, ← h4]
   rw [printAdvance_one, printEnds_one u hi]
   by_cases hP : u.cols ≤ u.cursor.x + 1 ∧ u.rowEnd u.cursor.y = .padded
@@ -2902,8 +2999,10 @@ theorem putAdvance_ok {u : Vt} (hs : Shape u) (hx : u.cursor.x < u.cols) (hy : u
        let s := if s.cols ≤ s.x + 1 ∧ s.ends s.y = .padded then s.setEnd s.y .soft else s
        if s.cols ≤ s.x + 1 then
         { s with
-          x := s.cols - 1, pending := true }
-      else { s with x := s.x + 1 }) := by
+          x := s.cols - 1, pending := true, armed := s.modes.wrap || s.armed }
+      else
+        { s with
+          x := s.x + 1, armed := false }) := by
   rw [printAdvance_last]
   refine advance_ok ?_ ?_ (put_ok hs hx hy d c hR) hp
   · exact hi
@@ -2919,8 +3018,10 @@ theorem printMark_narrow {w : Vt} (h : Facts w) (c : Char) :
             8 then
         w
       else
-        { (w.putCell (if w.cursor.pending then w.cursor.x else w.cursor.x - 1) w.cursor.y
-                { w.getCell (if w.cursor.pending then w.cursor.x else w.cursor.x - 1)
+        {
+          (w.putCell (if w.cursor.pending then w.cursor.x else w.cursor.x - 1) w.cursor.y
+                {
+                  w.getCell (if w.cursor.pending then w.cursor.x else w.cursor.x - 1)
                     w.cursor.y with
                   marks :=
                     (w.getCell (if w.cursor.pending then w.cursor.x else w.cursor.x - 1)
@@ -3076,17 +3177,63 @@ theorem joinsFlag_one (w : Vt) (c : Char) (hc : Render.Printable c) (hw : Ref.wi
       (by
         rw [printChar_width w c hc hw]; decide))
 
+/-- A print's wrap step with its hold dropped, as the reference takes the step. -/
+theorem printWrap_settle_ok {w : Vt} (h : Facts w) {R : Ref.Screen} (hR : Ref.Same (screenOf w) R) :
+    Ref.Same (screenOf { w.printWrap with cursor := { w.printWrap.cursor with pending := false } })
+      (if R.armed ∧ R.modes.wrap then R.wrapEnding .soft else { R with pending := false }) := by
+  have e8 : w.modes = R.modes := hR.2.2.2.2.2.2.2.1
+  have e28 : w.cursor.armed = R.armed := same_armed_eq hR
+  unfold Vt.printWrap
+  by_cases ha : w.cursor.armed = true
+  · by_cases hwr : w.modes.wrap = true
+    · rw [ite_eq_left ha, ite_eq_left hwr,
+        ite_eq_left
+          (show R.armed = true ∧ R.modes.wrap = true by
+            rw [← e28, ← e8]; exact ⟨ha, hwr⟩)]
+      exact
+        same_pending_left
+          (same_trans (wrapEnding_ok h .soft) (same_wrapEnding hR h.topLe h.botLt .soft))
+          (wrapEnding_pending R .soft)
+    · rw [ite_eq_left ha, ite_eq_right hwr,
+        ite_eq_right
+          (show ¬(R.armed = true ∧ R.modes.wrap = true) by
+            rw [← e28, ← e8]; exact fun hb => hwr hb.2)]
+      exact same_pending hR false
+  · rw [ite_eq_right ha,
+      ite_eq_right
+        (show ¬(R.armed = true ∧ R.modes.wrap = true) by
+          rw [← e28]; exact fun hb => ha hb.1)]
+    have hRa : ({ R with pending := false } : Ref.Screen).armed = false := by
+      show R.armed = false
+      rw [← e28]; simpa using ha
+    exact same_armed_left (same_pending hR false) hRa
+
+/-- The reference's wrap step leaves no hold. -/
+theorem settle_pending (R : Ref.Screen) :
+    (if R.armed ∧ R.modes.wrap then R.wrapEnding .soft else { R with pending := false }).pending =
+      false := by
+  split
+  · exact wrapEnding_pending R .soft
+  · rfl
+
+/-- A put and the advance after it read no hold. -/
+theorem putAdvance_hold (u : Vt) (p : Bool) (cell : Cell) :
+    ((u.putCell u.cursor.x u.cursor.y cell).mendRow u.cursor.x u.cursor.y).printAdvance 1 =
+      ((Vt.putCell { u with cursor := { u.cursor with pending := p } } u.cursor.x u.cursor.y
+                cell).mendRow
+            u.cursor.x u.cursor.y).printAdvance
+        1 := rfl
+
 theorem print_ok {w : Vt} (h : Facts w) (c : Char) (hc : Render.Printable c) (hw : Ref.width c = 1)
     {R : Ref.Screen} (hR : Ref.Same (screenOf w) R) :
     Ref.Same (screenOf (w.print c)) (R.print c) := by
-  obtain ⟨-, -, -, -, -, e6, -, e8, -, -, -, -, -, -, -, -, -, e18, e19, e20, -⟩ := id hR
-  replace e6 : w.cursor.pending = R.pending := e6
-  replace e8 : w.modes = R.modes := e8
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, e18, e19, e20, -⟩ := id hR
   replace e18 : w.g0Line = R.g0 := e18
   replace e19 : w.g1Line = R.g1 := e19
   replace e20 : w.shiftOut = R.so := e20
   have hd : w.printChar c = if (R.so && R.g1) || (!R.so && R.g0) then Ref.decGraphic c else c := by
     rw [printChar_charset w c hc, e18, e19, e20]
+  have hu := h.printWrap
   unfold Vt.print
   dsimp only
   rw [printChar_width w c hc hw, joinsFlag_one w c hc hw]
@@ -3097,27 +3244,12 @@ theorem print_ok {w : Vt} (h : Facts w) (c : Char) (hc : Render.Printable c) (hw
         rw [printWrap_modes]; exact h.insertOff)]
   unfold Vt.printPut
   simp only [show (1 == 2) = false from rfl, Bool.false_eq_true, Bool.false_and, ↓reduceIte]
-  rw [NoPad.unpadAbove ((h.printWrap.put _).advance).noPad, hd]
+  rw [NoPad.unpadAbove ((hu.put _).advance).noPad, hd, putAdvance_hold w.printWrap false]
   unfold Ref.Screen.print
   dsimp only
-  unfold Vt.printWrap
-  by_cases hp : w.cursor.pending = true ∧ w.modes.wrap = true
-  · rw [ite_eq_left (by simp [hp]),
-      ite_eq_left
-        (show R.pending = true ∧ R.modes.wrap = true by
-          rw [← e6, ← e8]; exact hp)]
-    have hu := h.wrapEnding (e := .soft) (by decide)
-    exact
-      putAdvance_ok hu.shape hu.curX hu.curY hu.insertOff _ c
-        (same_trans (wrapEnding_ok h .soft) (same_wrapEnding hR h.topLe h.botLt .soft))
-        (wrapEnding_pending R .soft)
-  · rw [ite_eq_right (by simpa using hp),
-      ite_eq_right
-        (show ¬(R.pending = true ∧ R.modes.wrap = true) by
-          rw [← e6, ← e8]; exact hp)]
-    exact
-      putAdvance_ok (h.shape.cursor { w.cursor with pending := false }) h.curX h.curY h.insertOff _
-        c (same_pending hR false) rfl
+  exact
+    putAdvance_ok (hu.shape.cursor { w.printWrap.cursor with pending := false }) hu.curX hu.curY
+      hu.insertOff _ c (printWrap_settle_ok h hR) (settle_pending R)
 
 theorem Facts.print {w : Vt} (h : Facts w) (c : Char) (hc : Render.Printable c)
     (hw : Ref.width c = 1) : Facts (w.print c) := by
@@ -3246,7 +3378,7 @@ theorem ris_ok {w : Vt} (h : Facts w) :
   refine
     ⟨hc, hr, fun y hy x hx => ?_, rfl, rfl, rfl, rfl, rfl, rfl, ?_, fun x hx => ?_, rfl,
       fun _ _ _ hg => ?_, fun _ => rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun y hy x hx => ?_, rfl,
-      fun y _ => endOf_empty _ y, fun y _ => endOf_empty _ y, rfl, rfl⟩
+      fun y _ => endOf_empty _ y, fun y _ => endOf_empty _ y, rfl, rfl, rfl⟩
   · change y < clampDim w.rows at hy
     change x < clampDim w.cols at hx
     show
@@ -3378,8 +3510,7 @@ theorem gridOf_kept_none (cols : Nat) (x y : Nat) (hx : x < cols) :
 theorem screenOf_main (w : Vt) :
     (screenOf w).main =
       w.altGrid.map fun gs =>
-        (gridOf gs.1 w.cols {}, fun y => endOf w.stashEnds w.rows y, savedOf gs.2) :=
-  rfl
+        (gridOf gs.1 w.cols {}, fun y => endOf w.stashEnds w.rows y, savedOf gs.2) := rfl
 
 theorem toAlt_ok {w : Vt} (h : Facts w) : Ref.Same (screenOf w.toAlt) (screenOf w).toAlt := by
   unfold Vt.toAlt Ref.Screen.toAlt
@@ -3396,8 +3527,8 @@ theorem toAlt_ok {w : Vt} (h : Facts w) : Ref.Same (screenOf w.toAlt) (screenOf 
     refine
       ⟨rfl, rfl, fun y hy x _ => ?_, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl, rfl,
         fun g e c hgc => ?_, fun hn => by simp at hn, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
-        fun y _ x hx => gridOf_kept_none _ x y hx, rfl, fun _ _ => rfl,
-        fun y _ => endOf_empty _ y, rfl, rfl⟩
+        fun y _ x hx => gridOf_kept_none _ x y hx, rfl, fun _ _ => rfl, fun y _ => endOf_empty _ y,
+        rfl, rfl, rfl⟩
     · exact
         gridOf_inb _ _ _ _ _ x y
           (by
@@ -3405,8 +3536,7 @@ theorem toAlt_ok {w : Vt} (h : Facts w) : Ref.Same (screenOf w.toAlt) (screenOf 
     · simp at hgc
       obtain ⟨rfl, rfl, rfl⟩ := hgc
       exact
-        ⟨_, _, rfl,
-          fun y hy x _ =>
+        ⟨_, _, rfl, fun y hy x _ =>
           gridOf_inb _ _ _ _ _ x y
             (by
               rw [h.gridSize]; exact hy),
@@ -3436,7 +3566,7 @@ theorem toMain_same {w : Vt} (hgs : w.grid.size = w.rows)
         gridOf_inb _ _ _ _ _ x y
           (by
             rw [hgs]; exact hy),
-        rfl, fun _ _ => rfl, fun _ _ => rfl, rfl, rfl⟩
+        rfl, fun _ _ => rfl, fun _ _ => rfl, rfl, rfl, rfl⟩
 
 theorem toMain_ok {w : Vt} (h : Facts w) :
     Ref.Same (screenOf w.toMain) (screenOf w).toMain := toMain_same h.gridSize h.altSize
@@ -3445,7 +3575,7 @@ theorem toMain_ok {w : Vt} (h : Facts w) :
 theorem same_toMain {a b : Ref.Screen} (h : Ref.Same a b) : Ref.Same a.toMain b.toMain := by
   obtain
     ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21,
-      h22, h23, h24, h25, h26, h27⟩ :=
+      h22, h23, h24, h25, h26, h27, h28⟩ :=
     h
   unfold Ref.Screen.toMain
   cases ha : a.main with
@@ -3453,29 +3583,30 @@ theorem same_toMain {a b : Ref.Screen} (h : Ref.Same a b) : Ref.Same a.toMain b.
     rw [h14 ha]
     exact
       ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, (fun g e c hgc => by simp [ha] at hgc),
-        fun _ => h14 ha, h15, h16, h17, h18, h19, h20, h21, h22, h23, h24, h25, h26, h27⟩
+        fun _ => h14 ha, h15, h16, h17, h18, h19, h20, h21, h22, h23, h24, h25, h26, h27, h28⟩
   | some m =>
     obtain ⟨g, e, c⟩ := m
     obtain ⟨g', e', hb, hgg, hee⟩ := h13 g e c ha
     rw [hb]
     exact
-      ⟨h1, h2, hgg, h4, h5, h6, h7, h8, h9, h10, h11, rfl, (fun _ _ _ hn => by simp at hn),
-        fun _ => rfl, h15, h16, h17, h18, h19, h20, h21, h3, h12, hee, h24, h26, h27⟩
+      ⟨h1, h2, hgg, h4, h5, h6, h7, h8, h9, h10, h11, rfl, (fun _ _ _ hn => by simp at hn), fun _ =>
+        rfl, h15, h16, h17, h18, h19, h20, h21, h3, h12, hee, h24, h26, h27, h28⟩
 
 /-- A screen cleared as `Vt.cleared` clears it, in the background of its pen `p`, every row
-ending hard, with no wrap pending, the other fields as they were. -/
+ending hard, the cursor neither holding nor waiting to wrap, the other fields as they were. -/
 theorem same_cleared {u : Vt} {B : Ref.Screen} {p : Pen} (h : Ref.Same (screenOf u) B)
     (hp : u.pen = p) :
     Ref.Same (screenOf u.cleared)
       { B with
-        cell := fun _ _ => Ref.blank p, ends := fun _ => .hard, pending := false } := by
+        cell := fun _ _ => Ref.blank p, ends := fun _ => .hard, pending := false,
+        armed := false } := by
   obtain
     ⟨h1, h2, h3, h4, h5, _, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17, h18, h19, h20, h21,
-      h22, h23, _, h25, h26, h27⟩ :=
+      h22, h23, _, h25, h26, h27, -⟩ :=
     h
   refine
     ⟨h1, h2, fun y hy x hx => ?_, h4, h5, rfl, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17,
-      h18, h19, h20, h21, h22, h23, fun y _ => endOf_empty _ y, h25, h26, h27⟩
+      h18, h19, h20, h21, h22, h23, fun y _ => endOf_empty _ y, h25, h26, h27, rfl⟩
   change y < u.rows at hy
   change x < u.cols at hx
   show
@@ -3516,8 +3647,8 @@ theorem leaveAltClear_ok {w : Vt} (h : Facts w) :
   | some
     gs =>
     have hm :
-        (screenOf w).main =
-          some (gridOf gs.1 w.cols {}, fun y => endOf w.stashEnds w.rows y, savedOf gs.2) := by
+      (screenOf w).main =
+        some (gridOf gs.1 w.cols {}, fun y => endOf w.stashEnds w.rows y, savedOf gs.2) := by
       show w.altGrid.map _ = _
       rw [ha]; rfl
     have hc := same_toMain (same_cleared (same_refl (screenOf w)) rfl)
@@ -3547,7 +3678,7 @@ theorem leaveAlt_ok {w : Vt} (h : Facts w) :
           gridOf_inb _ _ _ _ _ x y
             (by
               rw [h.gridSize]; exact hy),
-          rfl, fun _ _ => rfl, fun _ _ => rfl, rfl, rfl⟩ <;>
+          rfl, fun _ _ => rfl, fun _ _ => rfl, rfl, rfl, rfl⟩ <;>
       rfl
 
 end Terminal.Vt.Conform

@@ -281,7 +281,9 @@ theorem printWrap {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols 
     HistoryRows v.printWrap := by
   unfold Vt.printWrap
   split
-  · exact wrapEnding h hh hc _
+  · split
+    · exact wrapEnding h hh hc _
+    · exact hh
   · exact hh.of_sb rfl
 
 theorem printWideWrap {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols ≤ 1000)
@@ -333,14 +335,14 @@ theorem printWiden {v : Vt} (h : Renderable v) (hh : HistoryRows v) (hc : v.cols
       { v with
         cursor :=
           { v.cursor with
-            x := v.markCol, pending := false } } :=
+            x := v.markCol, pending := false, armed := false } } :=
     renderable_congr h rfl rfl rfl rfl rfl
   have hw :
     HistoryRows
       { v with
         cursor :=
           { v.cursor with
-            x := v.markCol, pending := false } } :=
+            x := v.markCol, pending := false, armed := false } } :=
     hh.of_sb rfl
   unfold Vt.printWiden
   dsimp only
@@ -699,7 +701,7 @@ theorem ofDecoded {v : Vt} (hd : v.Decodable) : HistoryRows v := by
   obtain ⟨-, hv, -⟩ := ofDecoded_eq_some hd
   refine ⟨?_, ofDecoded_narrow hd⟩
   rw [hv]
-  exact sb_laid_of_laidOut (laidOut_fit _)
+  exact sb_laid_of_laidOut ((laidOut_confine _).trans (laidOut_fit _))
 
 end HistoryRows
 
@@ -786,7 +788,8 @@ theorem ofDecoded_fit {v : Vt} (h : Good v.fit) (hren : Renderable v.fit) (htabs
       { v.fit with
         title := Vt.titleFit v.fit.title, last := v.fit.last.filter Vt.repeatable,
         pstate := .ground, u8need := 0, u8acc := 0 } :=
-    fit_of_laidOut (laidOut_fit v)
+    Eq.trans (fit_of_laidOut (laidOut_fit v))
+      (settleCursors_eq_self h.armHeld h.savArmHeld h.altArmHeld h.keptArmHeld)
   unfold Vt.ofDecoded Vt.fitWithin
   simp only [hd, hd', ↓reduceDIte]
   rw [fit_withParser, hq, fit_last, fit_title]

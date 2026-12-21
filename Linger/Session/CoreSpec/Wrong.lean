@@ -797,10 +797,10 @@ bytes name, as a reader that never looked at the version would. The headline tha
 reads back is shown to reject it. -/
 @[expose]
 def versionBlind {V : Type} (S : Store V) : Store V :=
-  { S with load := fun b => S.load (b.set! 4 10) }
+  { S with load := fun b => S.load (b.set! 4 11) }
 
 /-- A wrong store: `S`, refusing every checkpoint of format 5, as a reader that dropped the
-format versions 6 to 10 extend would. The headline that every format reads back is shown to reject
+format versions 6 to 11 extend would. The headline that every format reads back is shown to reject
 it. -/
 @[expose]
 def refusesFive {V : Type} (S : Store V) : Store V :=
@@ -808,7 +808,7 @@ def refusesFive {V : Type} (S : Store V) : Store V :=
     load := fun b => if b.data.toList.take 5 = [0x4C, 0x4E, 0x47, 0x52, 5] then none else S.load b }
 
 /-- A wrong store: `S`, refusing every checkpoint of format 6, as a reader that dropped the
-format versions 7 to 10 extend would. The headline that every format reads back is shown to reject
+format versions 7 to 11 extend would. The headline that every format reads back is shown to reject
 it. -/
 @[expose]
 def refusesSix {V : Type} (S : Store V) : Store V :=
@@ -816,7 +816,7 @@ def refusesSix {V : Type} (S : Store V) : Store V :=
     load := fun b => if b.data.toList.take 5 = [0x4C, 0x4E, 0x47, 0x52, 6] then none else S.load b }
 
 /-- A wrong store: `S`, refusing every checkpoint of format 7, as a reader that dropped the
-format versions 8 to 10 extend would. The headline that every format reads back is shown to reject
+format versions 8 to 11 extend would. The headline that every format reads back is shown to reject
 it. -/
 @[expose]
 def refusesSeven {V : Type} (S : Store V) : Store V :=
@@ -824,7 +824,7 @@ def refusesSeven {V : Type} (S : Store V) : Store V :=
     load := fun b => if b.data.toList.take 5 = [0x4C, 0x4E, 0x47, 0x52, 7] then none else S.load b }
 
 /-- A wrong store: `S`, refusing every checkpoint of format 8, as a reader that dropped the
-format versions 9 and 10 extend would. The headline that every format reads back is shown to reject
+format versions 9 to 11 extend would. The headline that every format reads back is shown to reject
 it. -/
 @[expose]
 def refusesEight {V : Type} (S : Store V) : Store V :=
@@ -832,11 +832,20 @@ def refusesEight {V : Type} (S : Store V) : Store V :=
     load := fun b => if b.data.toList.take 5 = [0x4C, 0x4E, 0x47, 0x52, 8] then none else S.load b }
 
 /-- A wrong store: `S`, refusing every checkpoint of format 9, as a reader that dropped the format
-version 10 extends would. The headline that every format reads back is shown to reject it. -/
+versions 10 and 11 extend would. The headline that every format reads back is shown to reject
+it. -/
 @[expose]
 def refusesNine {V : Type} (S : Store V) : Store V :=
   { S with
     load := fun b => if b.data.toList.take 5 = [0x4C, 0x4E, 0x47, 0x52, 9] then none else S.load b }
+
+/-- A wrong store: `S`, refusing every checkpoint of format 10, as a reader that dropped the format
+version 11 extends would. The headline that every format reads back is shown to reject it. -/
+@[expose]
+def refusesTen {V : Type} (S : Store V) : Store V :=
+  { S with
+    load := fun b =>
+      if b.data.toList.take 5 = [0x4C, 0x4E, 0x47, 0x52, 10] then none else S.load b }
 
 /-- A wrong store: `S`, refusing every checkpoint of format 1, as a reader that dropped the layout
 with neither the cursor's shape nor the saved cursors' origin modes would. The headline that every

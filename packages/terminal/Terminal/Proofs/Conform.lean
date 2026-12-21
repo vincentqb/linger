@@ -1016,19 +1016,22 @@ theorem Reads.cell_at {V : Type} {colCount rowCount : V → Nat} {getRow : V →
 `Ref.Screen.print` in three steps: the screen it draws on (`printFrom`), the cell it draws, and its
 last steps (`printTail`), the pad step and the advance, which read only the screen they act on. -/
 
-/-- The screen a print draws on: a pending wrap under autowrap wraps first, the row it leaves
-ending soft, and otherwise no wrap stays pending. -/
+/-- The screen a print draws on: a wrap armed under autowrap wraps first, the row it leaves ending
+soft, and otherwise the hold drops. -/
 def printFrom (s : Ref.Screen) : Ref.Screen :=
-  if s.pending ∧ s.modes.wrap then s.wrapEnding .soft else { s with pending := false }
+  if s.armed ∧ s.modes.wrap then s.wrapEnding .soft else { s with pending := false }
 
 /-- A print's last steps, once it has drawn: a row it ends with a pad of now ends soft, and the
-cursor advances, holding at the last column with a wrap pending. -/
+cursor advances, holding at the last column, where it arms the wrap under autowrap and keeps an
+armed one. -/
 def printTail (w : Ref.Screen) : Ref.Screen :=
   let w := if w.cols ≤ w.x + 1 ∧ w.ends w.y = .padded then w.setEnd w.y .soft else w
   if w.cols ≤ w.x + 1 then
     { w with
-      x := w.cols - 1, pending := true }
-  else { w with x := w.x + 1 }
+      x := w.cols - 1, pending := true, armed := w.modes.wrap || w.armed }
+  else
+    { w with
+      x := w.x + 1, armed := false }
 
 /-- A print is those steps. -/
 theorem print_eq (s : Ref.Screen) (c : Char) :
@@ -1040,18 +1043,18 @@ theorem print_eq (s : Ref.Screen) (c : Char) :
               pen := (printFrom s).pen } with
           last := some c } := rfl
 
-theorem printFrom_wrap {s : Ref.Screen} (h : s.pending = true ∧ s.modes.wrap = true) :
+theorem printFrom_wrap {s : Ref.Screen} (h : s.armed = true ∧ s.modes.wrap = true) :
     printFrom s = s.wrapEnding .soft := by
   unfold printFrom
   rw [ite_eq_left h]
 
-theorem printFrom_stay {s : Ref.Screen} (h : ¬(s.pending = true ∧ s.modes.wrap = true)) :
+theorem printFrom_stay {s : Ref.Screen} (h : ¬(s.armed = true ∧ s.modes.wrap = true)) :
     printFrom s = { s with pending := false } := by
   unfold printFrom
   rw [ite_eq_right h]
 
-/-- A wrap moves the cursor to the first column, leaves no wrap pending, and keeps the size, the
-modes, the pen and the region. -/
+/-- A wrap moves the cursor to the first column, holds it no longer, and keeps the size, the modes,
+the pen and the region. -/
 theorem wrapEnding_keeps (t : Ref.Screen) (e : End) :
     (t.wrapEnding e).x = 0 ∧
       (t.wrapEnding e).pending = false ∧
@@ -1064,8 +1067,8 @@ theorem wrapEnding_keeps (t : Ref.Screen) (e : End) :
   repeat' split
   all_goals exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-/-- A print's last steps keep all but the cursor's column, the wrap pending and how a row a pad
-ends ends. -/
+/-- A print's last steps keep all but the cursor's column, its hold, the wrap armed and how a row
+a pad ends ends. -/
 theorem printTail_keeps (w : Ref.Screen) :
     (printTail w).cols = w.cols ∧
       (printTail w).rows = w.rows ∧
@@ -1078,14 +1081,20 @@ theorem printTail_keeps (w : Ref.Screen) :
   dsimp only [printTail]
   split <;> split <;> exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
-/-- From the last column a print's last steps hold the cursor there with a wrap pending. -/
+/-- From the last column a print's last steps hold the cursor there. -/
 theorem printTail_last (w : Ref.Screen) (h : w.cols ≤ w.x + 1) :
     (printTail w).x = w.cols - 1 ∧ (printTail w).pending = true := by
   dsimp only [printTail]
   split <;> (try split) <;> simp_all [Ref.Screen.setEnd]
 
-/-- Short of the last column a print's last steps move the cursor a column on and keep the wrap
-pending as it was. -/
+/-- From the last column a print's last steps arm the wrap under autowrap and keep an armed one. -/
+theorem printTail_armed (w : Ref.Screen) (h : w.cols ≤ w.x + 1) :
+    (printTail w).armed = (w.modes.wrap || w.armed) := by
+  dsimp only [printTail]
+  split <;> (try split) <;> simp_all [Ref.Screen.setEnd]
+
+/-- Short of the last column a print's last steps move the cursor a column on and keep its hold as
+it was. -/
 theorem printTail_short (w : Ref.Screen) (h : ¬w.cols ≤ w.x + 1) :
     (printTail w).x = w.x + 1 ∧ (printTail w).pending = w.pending := by
   dsimp only [printTail]
@@ -1113,7 +1122,7 @@ theorem print_keeps (s : Ref.Screen) (c : Char) :
   rw [print_eq, (printTail_keeps _).1, (printTail_keeps _).2.1, (printTail_keeps _).2.2.2.2.1,
     (printTail_keeps _).2.2.2.2.2.1, (printTail_keeps _).2.2.2.2.2.2.1,
     (printTail_keeps _).2.2.2.2.2.2.2.1]
-  by_cases hp : s.pending = true ∧ s.modes.wrap = true
+  by_cases hp : s.armed = true ∧ s.modes.wrap = true
   · obtain ⟨-, -, h3, h4, h5, h6, h7, h8⟩ := wrapEnding_keeps s .soft
     rw [printFrom_wrap hp]
     exact ⟨h3, h4, h5, h6, h7, h8⟩
@@ -1126,29 +1135,35 @@ theorem print_x (s : Ref.Screen) (c : Char) (hc : s.cols = 2) (hx : s.x = 1) :
     (s.print c).x = 1 := by
   obtain ⟨h1, -, h2, -⟩ := wrapEnding_keeps s .soft
   rw [print_eq]
-  by_cases hp : s.pending = true ∧ s.modes.wrap = true
+  by_cases hp : s.armed = true ∧ s.modes.wrap = true
   · rw [printFrom_wrap hp, (printTail_short _ (by simp [Ref.Screen.put, h1, h2, hc])).1]
     simp [Ref.Screen.put, h1]
   · rw [printFrom_stay hp, (printTail_last _ (by simp [Ref.Screen.put, hc, hx])).1]
     simp [Ref.Screen.put, hc]
 
-/-- A print that does not wrap first, with no wrap pending or autowrap off, keeps the cursor's
-row. -/
-theorem print_y (s : Ref.Screen) (c : Char) (h : ¬(s.pending = true ∧ s.modes.wrap = true)) :
+/-- A print that does not wrap first, with no wrap armed or autowrap off, keeps the cursor's row. -/
+theorem print_y (s : Ref.Screen) (c : Char) (h : ¬(s.armed = true ∧ s.modes.wrap = true)) :
     (s.print c).y = s.y := by
   rw [print_eq, (printTail_keeps _).2.2.1, printFrom_stay h]
   all_goals rfl
 
-/-- A print from the last column that does not wrap first leaves a wrap pending there, with
-autowrap on or off. -/
-theorem print_arms (s : Ref.Screen) (c : Char) (h : ¬(s.pending = true ∧ s.modes.wrap = true))
+/-- A print from the last column that does not wrap first holds the cursor there, with autowrap on
+or off. -/
+theorem print_holds (s : Ref.Screen) (c : Char) (h : ¬(s.armed = true ∧ s.modes.wrap = true))
     (hx : s.x + 1 = s.cols) : (s.print c).pending = true := by
   rw [print_eq, printFrom_stay h]
   exact (printTail_last _ (by simp [Ref.Screen.put, hx])).2
 
-/-- A print with a wrap pending under autowrap, off the region's bottom and above the screen's last
+/-- A print from the last column that does not wrap first arms the wrap there under autowrap and
+keeps an armed one. -/
+theorem print_armed (s : Ref.Screen) (c : Char) (h : ¬(s.armed = true ∧ s.modes.wrap = true))
+    (hx : s.x + 1 = s.cols) : (s.print c).armed = (s.modes.wrap || s.armed) := by
+  rw [print_eq, printFrom_stay h]
+  exact printTail_armed _ (by simp [Ref.Screen.put, hx])
+
+/-- A print with the wrap armed under autowrap, off the region's bottom and above the screen's last
 row, wraps to the next row first. -/
-theorem print_wrap_y (s : Ref.Screen) (c : Char) (hp : s.pending = true) (hw : s.modes.wrap = true)
+theorem print_wrap_y (s : Ref.Screen) (c : Char) (hp : s.armed = true) (hw : s.modes.wrap = true)
     (hb : s.y ≠ s.bot) (hr : s.y + 1 < s.rows) : (s.print c).y = s.y + 1 := by
   have hl : (s.wrapEnding .soft).y = s.y + 1 := by
     unfold Ref.Screen.wrapEnding
@@ -1157,9 +1172,9 @@ theorem print_wrap_y (s : Ref.Screen) (c : Char) (hp : s.pending = true) (hw : s
   rw [print_eq, (printTail_keeps _).2.2.1, printFrom_wrap ⟨hp, hw⟩]
   simpa [Ref.Screen.put] using hl
 
-/-- A print with a wrap pending under autowrap, off the region's bottom and above the screen's last
+/-- A print with the wrap armed under autowrap, off the region's bottom and above the screen's last
 row, ends the row it leaves soft: its line runs on into the next. -/
-theorem print_wrap_end (s : Ref.Screen) (c : Char) {y : Nat} (hp : s.pending = true)
+theorem print_wrap_end (s : Ref.Screen) (c : Char) {y : Nat} (hp : s.armed = true)
     (hw : s.modes.wrap = true) (hy : s.y = y) (hb : y ≠ s.bot) (hr : y + 1 < s.rows) :
     (s.print c).ends y = .soft := by
   subst hy
@@ -1226,7 +1241,7 @@ the modes and the width. -/
 theorem print_nowrap (s : Ref.Screen) (c : Char) (hw : s.modes.wrap = false)
     (hx : s.x + 1 < s.cols) :
     (s.print c).x = s.x + 1 ∧ (s.print c).modes = s.modes ∧ (s.print c).cols = s.cols := by
-  have hp : ¬(s.pending = true ∧ s.modes.wrap = true) := by simp [hw]
+  have hp : ¬(s.armed = true ∧ s.modes.wrap = true) := by simp [hw]
   have hn : ¬s.cols ≤ s.x + 1 := by omega
   obtain ⟨h1, -, h3, -⟩ := print_keeps s c
   refine ⟨?_, h3, h1⟩
@@ -1263,12 +1278,12 @@ theorem rep_x (s : Ref.Screen) {c : Char} (k : Nat) (hl : s.last = some c)
   simp only [Ref.Seq.act, hl, Nat.min_eq_left hn]
   exact (repeat_print c (Ref.count k) s hw hx).1
 
-/-- A print short of the last column leaves no wrap pending, whatever the screen's. -/
+/-- A print short of the last column leaves the cursor unheld, whatever the screen's. -/
 theorem print_pending (s : Ref.Screen) (c : Char) (hx : s.x + 1 < s.cols) :
     (s.print c).pending = false := by
   obtain ⟨h1, h2, h3, -⟩ := wrapEnding_keeps s .soft
   rw [print_eq]
-  by_cases hp : s.pending = true ∧ s.modes.wrap = true
+  by_cases hp : s.armed = true ∧ s.modes.wrap = true
   · rw [printFrom_wrap hp,
       (printTail_short _
           (by
@@ -1280,20 +1295,49 @@ theorem print_pending (s : Ref.Screen) (c : Char) (hx : s.x + 1 < s.cols) :
             simp only [Ref.Screen.put]; omega)).2]
     all_goals rfl
 
-/-- REP 3 on a screen of one row and two columns, from its last column with no wrap pending,
+/-- Short of the last column a print's last steps leave no wrap armed. -/
+theorem printTail_short_armed (w : Ref.Screen) (h : ¬w.cols ≤ w.x + 1) :
+    (printTail w).armed = false := by
+  dsimp only [printTail]
+  split <;> (try split) <;> simp_all
+
+/-- A print short of the last column leaves no wrap armed, whatever the screen's. -/
+theorem print_armed_short (s : Ref.Screen) (c : Char) (hx : s.x + 1 < s.cols) :
+    (s.print c).armed = false := by
+  obtain ⟨h1, -, h3, -⟩ := wrapEnding_keeps s .soft
+  rw [print_eq]
+  by_cases hp : s.armed = true ∧ s.modes.wrap = true
+  · rw [printFrom_wrap hp]
+    exact
+      printTail_short_armed _
+        (by
+          simp only [Ref.Screen.put, h1, h3]; omega)
+  · rw [printFrom_stay hp]
+    exact
+      printTail_short_armed _
+        (by
+          simp only [Ref.Screen.put]; omega)
+
+/-- A print that does not wrap first keeps the history. -/
+theorem print_history (s : Ref.Screen) (c : Char) (h : ¬(s.armed = true ∧ s.modes.wrap = true)) :
+    (s.print c).history = s.history := by
+  rw [print_eq, (printTail_keeps _).2.2.2.2.2.2.2.2, printFrom_stay h]
+  rfl
+
+/-- REP 3 on a screen of one row and two columns, from its last column with no wrap armed,
 prints its character a screenful of times, twice: the second print wraps, scrolling the row away,
 and leaves the last column blank. -/
 theorem rep_wraps (s : Ref.Screen) {c : Char} (hl : s.last = some c) (hc : s.cols = 2)
-    (hr : s.rows = 1) (hx : s.x = 1) (hy : s.y = 0) (hp : s.pending = false)
+    (hr : s.rows = 1) (hx : s.x = 1) (hy : s.y = 0) (hp : s.armed = false)
     (hw : s.modes.wrap = true) (hb : s.bot = 0) :
     (Ref.Seq.apply s (.rep 3)).cell 1 0 = Ref.blank s.pen := by
   show (Ref.Seq.act s (.rep 3)).cell 1 0 = _
   simp only [Ref.Seq.act, hl, hc, hr]
   show ((s.print c).print c).cell 1 0 = _
-  have hs : ¬(s.pending = true ∧ s.modes.wrap = true) := by simp [hp]
+  have hs : ¬(s.armed = true ∧ s.modes.wrap = true) := by simp [hp]
   obtain ⟨-, -, k3, k4, -, k6⟩ := print_keeps s c
-  have h1 : (s.print c).pending = true ∧ (s.print c).modes.wrap = true :=
-    ⟨print_arms s c hs (by omega), by
+  have h1 : (s.print c).armed = true ∧ (s.print c).modes.wrap = true :=
+    ⟨by simp [print_armed s c hs (by omega), hw], by
       rw [k3]; exact hw⟩
   have h2 : (s.print c).y = (s.print c).bot := by rw [print_y s c hs, k6, hy, hb]
   have h3 : ¬(s.print c).top < (s.print c).bot := by
@@ -1312,7 +1356,7 @@ Special Graphics leaves as it is, draws that character there, whatever the defer
 theorem print_origin (s : Ref.Screen) (c : Char) (hg : Ref.decGraphic c = c) (hx : s.x = 0)
     (hy : s.y = 0) (hb : s.bot = 0) : ((s.print c).cell 0 0).base = c := by
   have hF : (printFrom s).x = 0 ∧ (printFrom s).y = 0 := by
-    by_cases hp : s.pending = true ∧ s.modes.wrap = true
+    by_cases hp : s.armed = true ∧ s.modes.wrap = true
     · rw [printFrom_wrap hp]
       refine ⟨(wrapEnding_keeps s .soft).1, ?_⟩
       unfold Ref.Screen.wrapEnding
@@ -1643,7 +1687,13 @@ theorem wide_ww_eq (W : Vt) (y : Nat) (hx : W.cursor.x + 1 = W.cols) (hy : W.cur
                 (W.cols - 1) y).unpadAbove
             y).wrapEnding
         .padded := by
-  have hcp : W.clearPending = { W with cursor := { W.cursor with pending := false } } := rfl
+  have hcp :
+    W.clearPending =
+      { W with
+        cursor :=
+          { W.cursor with
+            pending := false, armed := false } } :=
+    rfl
   have e1 : W.clearPending.cursor.x = W.cols - 1 := by
     show W.cursor.x = W.cols - 1
     omega
@@ -1653,7 +1703,7 @@ theorem wide_ww_eq (W : Vt) (y : Nat) (hx : W.cursor.x + 1 = W.cols) (hy : W.cur
 
 theorem wide_print_eq (W : Vt) (c : Char) (y : Nat) (hc : Render.Printable c)
     (hhi : 0x300 ≤ c.toNat) (wide : Ref.width c = 2) (hx : W.cursor.x + 1 = W.cols)
-    (hy : W.cursor.y = y) (hp : W.cursor.pending = false) (wrap : W.modes.wrap = true)
+    (hy : W.cursor.y = y) (hp : W.cursor.armed = false) (wrap : W.modes.wrap = true)
     (room : 2 ≤ W.cols) (hj : W.joinsFlag c = false) :
     W.print c =
       {
@@ -1685,7 +1735,7 @@ theorem wide_print_eq (W : Vt) (c : Char) (y : Nat) (hc : Render.Printable c)
 
 theorem wide_key (W : Vt) (c : Char) (y : Nat) (hR : Renderable W) (hc : Render.Printable c)
     (hhi : 0x300 ≤ c.toNat) (wide : Ref.width c = 2) (hx : W.cursor.x + 1 = W.cols)
-    (hy : W.cursor.y = y) (hp : W.cursor.pending = false) (wrap : W.modes.wrap = true)
+    (hy : W.cursor.y = y) (hp : W.cursor.armed = false) (wrap : W.modes.wrap = true)
     (room : 2 ≤ W.cols) (hbr : W.bot < W.rows)
     (below : y + 1 < W.rows ∧ y ≠ W.bot ∨ W.top < y ∧ y = W.bot) (hj : W.joinsFlag c = false) :
     Ref.WrapsEarly Vt.colCount Vt.getRow Vt.rowEnd stick
@@ -1713,7 +1763,7 @@ theorem wide_key (W : Vt) (c : Char) (y : Nat) (hR : Renderable W) (hc : Render.
 
 theorem wide_feed (U : Vt) (c : Char) (y : Nat) (h1 : U.pstate = .ground) (h2 : U.u8need = 0)
     (hR : Renderable U) (hc : Render.Printable c) (hhi : 0x300 ≤ c.toNat) (wide : Ref.width c = 2)
-    (hx : U.cursor.x + 1 = U.cols) (hy : U.cursor.y = y) (hp : U.cursor.pending = false)
+    (hx : U.cursor.x + 1 = U.cols) (hy : U.cursor.y = y) (hp : U.cursor.armed = false)
     (wrap : U.modes.wrap = true) (room : 2 ≤ U.cols) (hbr : U.bot < U.rows)
     (below : y + 1 < U.rows ∧ y ≠ U.bot ∨ U.top < y ∧ y = U.bot) (hj : U.joinsFlag c = false) :
     Ref.WrapsEarly Vt.colCount Vt.getRow Vt.rowEnd stick
@@ -1724,8 +1774,8 @@ theorem wide_feed (U : Vt) (c : Char) (y : Nat) (h1 : U.pstate = .ground) (h2 : 
     wide_key { U with u8acc := 0 } c y (renderable_congr hR rfl rfl rfl rfl rfl) hc hhi wide hx hy
       hp wrap room hbr below hj
 
-/-- A character joins no flag (`Vt.joinsFlag`) from the last column of row `y` with no wrap pending
-when each regional indicator it could join there holds a mark. -/
+/-- A character joins no flag (`Vt.joinsFlag`) from the last column of row `y`, the cursor not held
+there, when each regional indicator it could join there holds a mark. -/
 theorem joinsFlag_last (u : Vt) (c : Char) (y : Nat) (hy : u.cursor.y = y)
     (hp : u.cursor.pending = false) (hx : u.cursor.x + 1 = u.cols) (room : 2 ≤ u.cols)
     (lone :
@@ -1988,14 +2038,14 @@ theorem wrapEarly_layWide (V w : Vt) (g : Cell) (y : Nat) (hg : g.width = 2) (hR
     rw [hRcols, hQc, hcols] at t
     exact wrapsEarly_bot (hyb.trans hbot) t.1 t.2.1 t.2.2.1 t.2.2.2
 
-/-- A character of one column printed at the last column with no wrap pending leaves its cell
-there in the pen and the cursor at that column with a wrap pending. -/
+/-- A character of one column printed at the last column with no wrap armed leaves its cell there
+in the pen and the cursor held at that column, the wrap armed under autowrap. -/
 theorem print_last_narrow (W : Vt) (c : Char) (hR : Renderable W) (hpc : W.printChar c = c)
-    (hw : charWidth c = 1) (hx : W.cursor.x + 1 = W.cols) (hp : W.cursor.pending = false)
+    (hw : charWidth c = 1) (hx : W.cursor.x + 1 = W.cols) (hp : W.cursor.armed = false)
     (hyr : W.cursor.y < W.rows) :
     (W.print c).cursor =
         { W.cursor with
-          x := W.cols - 1, pending := true } ∧
+          x := W.cols - 1, pending := true, armed := W.modes.wrap } ∧
       (W.print c).getCell W.cursor.x W.cursor.y =
         { base := c, marks := [], width := 1, pen := W.pen } := by
   have hj : W.joinsFlag c = false := joinsFlag_of_regional (regional_of_width (by omega))
@@ -2018,7 +2068,10 @@ theorem print_last_narrow (W : Vt) (c : Char) (hR : Renderable W) (hpc : W.print
     rw [h1, h2]
   have hRS := renderable_printShift (renderable_clearPending hR) 1
   have hF := frame_printShift W.clearPending 1
-  have hcur : (W.clearPending.printShift 1).cursor = { W.cursor with pending := false } := by
+  have hcur :
+    (W.clearPending.printShift 1).cursor =
+      { W.cursor with
+        pending := false, armed := false } := by
     rw [hF]
     rfl
   have hpen : (W.clearPending.printShift 1).pen = W.pen := by
@@ -2049,7 +2102,11 @@ theorem print_last_narrow (W : Vt) (c : Char) (hR : Renderable W) (hpc : W.print
           show W.cols ≤ W.cursor.x + 1
           omega),
       frame_printPut, hcur, hF]
-    rfl
+    show
+      { W.cursor with
+          x := W.cols - 1, pending := true, armed := W.modes.wrap || false } =
+        _
+    rw [Bool.or_false]
   · show (((W.clearPending.printShift 1).printPut c 1).printAdvance 1).getCell _ _ = _
     rw [getCell_printAdvance, hput]
     exact
@@ -2061,14 +2118,20 @@ theorem print_last_narrow (W : Vt) (c : Char) (hR : Renderable W) (hpc : W.print
           rw [hrs]
           omega)
 
-/-- VS16 printed with a wrap pending after a glyph of one column in the last column lays the glyph,
+/-- VS16 printed with the cursor held on a glyph of one column in the last column lays the glyph,
 VS16 among its marks, two columns wide after an early wrap in its pen. -/
 theorem print_vs16_last (X : Vt) (c : Char) (p : Pen) (hx : X.cursor.x + 1 = X.cols)
     (hp : X.cursor.pending = true)
     (hcell : X.getCell X.cursor.x X.cursor.y = { base := c, marks := [], width := 1, pen := p })
     (hw : charWidth c = 1) (wrap : X.modes.wrap = true) (room : 2 ≤ X.cols) :
     X.print '\uFE0F' =
-      Vt.layWide (Vt.wrapEarly { X with cursor := { X.cursor with pending := false } } p)
+      Vt.layWide
+        (Vt.wrapEarly
+          { X with
+            cursor :=
+              { X.cursor with
+                pending := false, armed := false } }
+          p)
         { base := c, marks := ['\uFE0F'], width := 2, pen := p } := by
   have hpc : X.printChar '\uFE0F' = '\uFE0F' := printChar_high X _ (by decide) (by decide)
   have hmw : charWidth '\uFE0F' = 0 := by decide +kernel
@@ -2084,7 +2147,13 @@ theorem print_vs16_last (X : Vt) (c : Char) (p : Pen) (hx : X.cursor.x + 1 = X.c
     simp [Ref.glyphWidth, hw']
   have hpw :
     X.printWiden '\uFE0F' =
-      Vt.layWide (Vt.wrapEarly { X with cursor := { X.cursor with pending := false } } p)
+      Vt.layWide
+        (Vt.wrapEarly
+          { X with
+            cursor :=
+              { X.cursor with
+                pending := false, armed := false } }
+          p)
         { base := c, marks := ['\uFE0F'], width := 2, pen := p } := by
     unfold Vt.printWiden
     simp only [hmc, hcell, List.nil_append]
@@ -2098,11 +2167,11 @@ theorem print_vs16_last (X : Vt) (c : Char) (p : Pen) (hx : X.cursor.x + 1 = X.c
     exact absurd hf (by decide +kernel)
   · exact hpw
 
-/-- A character of one column printed in the last column of row `y` with no wrap pending, then
-VS16, wraps early: the glyph, VS16 among its marks, begins the next row two columns wide. -/
+/-- A character of one column printed in the last column of row `y` with no wrap armed, then VS16,
+wraps early: the glyph, VS16 among its marks, begins the next row two columns wide. -/
 theorem vs16_key (V W : Vt) (c : Char) (y : Nat) (hR : Renderable W) (narrow : Ref.width c = 1)
     (hpc : W.printChar c = c) (hx : W.cursor.x + 1 = W.cols) (hy : W.cursor.y = y)
-    (hp : W.cursor.pending = false) (wrap : W.modes.wrap = true) (room : 2 ≤ W.cols)
+    (hp : W.cursor.armed = false) (wrap : W.modes.wrap = true) (room : 2 ≤ W.cols)
     (hbr : W.bot < W.rows) (below : y + 1 < W.rows ∧ y ≠ W.bot ∨ W.top < y ∧ y = W.bot)
     (hg : W.pstate = .ground) (hu : W.u8need = 0) (hcols : W.cols = V.cols) (hbot : W.bot = V.bot)
     (hpen : W.pen = V.pen) :
@@ -2177,7 +2246,7 @@ theorem vs16_key (V W : Vt) (c : Char) (y : Nat) (hR : Renderable W) (narrow : R
 (`Render.utf8_feed_any_acc`). -/
 theorem vs16_feed (V W : Vt) (c : Char) (y : Nat) (hR : Renderable W) (narrow : Ref.width c = 1)
     (hpc : W.printChar c = c) (hx : W.cursor.x + 1 = W.cols) (hy : W.cursor.y = y)
-    (hp : W.cursor.pending = false) (wrap : W.modes.wrap = true) (room : 2 ≤ W.cols)
+    (hp : W.cursor.armed = false) (wrap : W.modes.wrap = true) (room : 2 ≤ W.cols)
     (hbr : W.bot < W.rows) (below : y + 1 < W.rows ∧ y ≠ W.bot ∨ W.top < y ∧ y = W.bot)
     (hg : W.pstate = .ground) (hu : W.u8need = 0) (hcols : W.cols = V.cols) (hbot : W.bot = V.bot)
     (hpen : W.pen = V.pen) :

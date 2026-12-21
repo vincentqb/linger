@@ -157,8 +157,18 @@ theorem bare_wrapEnding (e : End) : Bare (·.wrapEnding e) := by
 theorem bare_printWrap : Bare Vt.printWrap := by
   intro v
   unfold Vt.printWrap
+  show
+    bare
+          (if v.cursor.armed then if v.modes.wrap then v.wrapEnding .soft else v
+          else v.clearPending) =
+        bare
+          (if v.cursor.armed then if v.modes.wrap then (bare v).wrapEnding .soft else bare v
+          else (bare v).clearPending) ∧
+      _
   split
-  · exact bare_wrapEnding _ v
+  · split
+    · exact bare_wrapEnding _ v
+    · exact ⟨rfl, rfl⟩
   · exact ⟨rfl, rfl⟩
 
 theorem bare_printWideWrap (w : Nat) : Bare (·.printWideWrap w) := by

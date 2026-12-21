@@ -15,15 +15,15 @@ import all Terminal.Proofs.Vt.Relaid
 
 /-! # The fit relays what a state shows
 
-The fit at the decoder's door (`Vt.fit`) keeps a state these widths laid out and lays any other
-out anew (`Vt.relayout`), and does what the spec says a fit does (`Vt.Relayed`): it shows what the
-state shows laid out (`Ref.FitShows`); with the main screen shown, on a terminal two columns wide or
-more, it keeps the glyphs of every line of the main screen and its history, all but the first once
-the cap may cut it; it leaves a cursor that waits to wrap away from the last column where it is;
-and between sequences it puts the cursor where `Ref.fitPlace` puts it, lays the other screen out
-too, puts the cursor DECSC saved where DECRC finds it and keeps the tab stops. It keeps the pen,
-the modes, the character sets, the title, what REP repeats and whether the state is between
-sequences (`fit_relayed`). -/
+The fit at the decoder's door (`Vt.fit`) keeps a state these widths laid out, each cursor waiting to
+wrap only where it holds (`Vt.settleCursors`), and lays any other out anew (`Vt.relayout`), and does
+what the spec says a fit does (`Vt.Relayed`): it shows what the state shows laid out
+(`Ref.FitShows`); with the main screen shown, on a terminal two columns wide or more, it keeps the
+glyphs of every line of the main screen and its history, all but the first once the cap may cut it;
+it leaves a cursor that holds away from the last column where it is; and between sequences it puts
+the cursor where `Ref.fitPlace` puts it, lays the other screen out too, puts the cursor DECSC saved
+where DECRC finds it and keeps the tab stops. It keeps the pen, the modes, the character sets, the
+title, what REP repeats and whether the state is between sequences (`fit_relayed`). -/
 
 namespace Terminal.Vt.Relays
 
@@ -420,7 +420,7 @@ theorem print_eq (cols : Nat) (s : Vt.LinePrint) (c : Vt.Cell) :
       else finish cols c (wide cols c (if s.pending then s.next cols s.row .soft else s)) := rfl
 
 /-- What a print `s` of the cells `P` holds: its rows done end soft or padded, its column is in
-the row and is the last when it waits to wrap, and its row holds what it wrote, `W`, then blanks,
+the row and is the last when it holds, and its row holds what it wrote, `W`, then blanks,
 where the cells of its rows done and `W` are the cells `P` lays out (`expand`). -/
 def Inv (cols : Nat) (P : List Vt.Cell) (s : Vt.LinePrint) : Prop :=
   (∀ r ∈ s.done, r.2 ≠ .hard) ∧
@@ -913,14 +913,14 @@ end
 
 /-! ## Where `Ref.fitPlace` puts the cursor
 
-In the screen, and at the last column when it waits to wrap, for a record whose screen rows are
+In the screen, and at the last column when it holds, for a record whose screen rows are
 as wide as it; and where it leaves a cursor whose rows are laid out already. -/
 
 section
 
 /-! ### A print's column -/
 
-/-- A print's column is in its row, and the last when it waits to wrap. -/
+/-- A print's column is in its row, and the last when it holds. -/
 def XInv (cols : Nat) (s : Vt.LinePrint) : Prop := s.x < cols ∧ (s.pending = true → s.x + 1 = cols)
 
 theorem xinv_start (cols : Nat) (hc : 1 ≤ cols) : XInv cols (Vt.LinePrint.start cols) := by
@@ -1467,12 +1467,12 @@ theorem fitCursor_laid (cols : Nat) (H S : List (Vt.Row × Vt.End)) (x y : Nat) 
   congr 1
   omega
 
-/-- **A state laid out keeps its place**: its cursor, waiting as it waits, with its screen's rows,
+/-- **A state laid out keeps its place**: its cursor, holding as it holds, with its screen's rows,
 its history's and the cursor's row laid out, and the main screen's rows ending as the door loads
 them after the history's. -/
 theorem fitPlace_laid {V : Type} (feed : V → List UInt8 → V) (colCount rowCount : V → Nat)
     (getRow : V → Nat → Vt.Row) (rowEnd : V → Nat → Vt.End) (cursorPos : V → Nat × Nat)
-    (cursorWaits : V → Bool) (scrollback : V → List Vt.Row) (historyEnds : V → List Vt.End)
+    (cursorHolds : V → Bool) (scrollback : V → List Vt.Row) (historyEnds : V → List Vt.End)
     (stick : V → Vt.Sticky) (getModes : V → Vt.Modes) (v : V)
     (hS : ∀ y < rowCount v, Vt.Ref.laid (getRow v y) = true)
     (hH : ∀ r ∈ scrollback v, Vt.Ref.laid r = true)
@@ -1482,9 +1482,9 @@ theorem fitPlace_laid {V : Type} (feed : V → List UInt8 → V) (colCount rowCo
         Vt.endsLoaded
             (Vt.ended (scrollback v) (historyEnds v) ++ Vt.Ref.screenOf rowCount getRow rowEnd v) =
           true) :
-    Vt.Ref.fitPlace feed colCount rowCount getRow rowEnd cursorPos cursorWaits scrollback
+    Vt.Ref.fitPlace feed colCount rowCount getRow rowEnd cursorPos cursorHolds scrollback
         historyEnds stick getModes v =
-      (cursorPos v, cursorWaits v) := by
+      (cursorPos v, cursorHolds v) := by
   have hS' := screenOf_laid rowCount getRow rowEnd v hS
   have hH' := ended_laid (scrollback v) (historyEnds v) hH
   have hall :
@@ -1528,7 +1528,7 @@ section
 
 /-! ### The two branches -/
 
-theorem fit_of_laid {v : Vt} (h : v.laidOut = true) : v.fit = v := by
+theorem fit_of_laid {v : Vt} (h : v.laidOut = true) : v.fit = v.settleCursors := by
   unfold Vt.fit
   rw [ite_eq_left h]
 
@@ -1636,7 +1636,9 @@ theorem fit_frame (v : Vt) :
       rw [relayout_some ha]
       exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   · rw [fit_of_laid hl]
-    exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    exact
+      ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+        settleCursors_isSome v⟩
 
 /-- What `fit_relays` asks a fit to keep besides the screens and the cursor. -/
 theorem fit_fields (v : Vt) :
@@ -1650,15 +1652,15 @@ theorem fit_fields (v : Vt) :
   unfold Vt.atBoundary
   rw [hs, hu]
 
-/-! ### A cursor that waits away from the last column -/
+/-! ### A cursor that holds away from the last column -/
 
-theorem stays_waits (v : Vt) (o : Bool) (c : Cursor) (hw : c.pending = true)
+theorem stays_holds (v : Vt) (o : Bool) (c : Cursor) (hw : c.pending = true)
     (hx : c.x + 1 ≠ v.cols) : v.stays o c = true := by
   unfold Vt.stays
   simp [hw, hx]
 
-/-- **A fit leaves a cursor that waits to wrap away from the last column where it is.** -/
-theorem fit_waits (v : Vt) (hw : v.cursor.pending = true) (hx : v.cursor.x + 1 ≠ v.cols) :
+/-- **A fit leaves a cursor that holds away from the last column where it is.** -/
+theorem fit_holds (v : Vt) (hw : v.cursor.pending = true) (hx : v.cursor.x + 1 ≠ v.cols) :
     v.fit.cursor = v.cursor := by
   cases hl : v.laidOut
   · rw [fit_of_not hl]
@@ -1667,14 +1669,17 @@ theorem fit_waits (v : Vt) (hw : v.cursor.pending = true) (hx : v.cursor.x + 1 �
       rw [relayout_none ha]
       show v.relaid _ _ _ v.cursor = v.cursor
       unfold Vt.relaid
-      rw [ite_eq_left (stays_waits v _ _ hw hx)]
+      rw [ite_eq_left (stays_holds v _ _ hw hx)]
+      exact settled_eq_self fun _ => hw
     | some p =>
       obtain ⟨g, s⟩ := p
       rw [relayout_some ha]
       show v.clipped _ _ v.cursor = v.cursor
       unfold Vt.clipped
-      rw [ite_eq_left (stays_waits v _ _ hw hx)]
+      rw [ite_eq_left (stays_holds v _ _ hw hx)]
+      exact settled_eq_self fun _ => hw
   · rw [fit_of_laid hl]
+    exact settled_eq_self fun _ => hw
 
 /-! ### Rows, read back -/
 
@@ -1903,6 +1908,44 @@ theorem shows_laid {v : Vt} (h : v.laidOut = true) :
         rw [scrollback_length]; exact hcap)
       (fun _ => judged_shown hj) (fun ha => judged_main hj (altGrid_of_stick ha))
 
+/-- Settling the cursors keeps the sticky fields. -/
+theorem stick_settleCursors (v : Vt) : stick v.settleCursors = stick v := by
+  unfold stick
+  rw [settleCursors_isSome]
+  rfl
+
+/-- What a state shows does not hang on where its cursors wait to wrap (`Vt.settleCursors`). -/
+theorem fitShows_settleCursors {u w : Vt}
+    (h :
+      Ref.FitShows sbCap Vt.colCount Vt.rowCount Vt.getRow Vt.rowEnd Vt.scrollback Vt.historyEnds
+        stick u w) :
+    Ref.FitShows sbCap Vt.colCount Vt.rowCount Vt.getRow Vt.rowEnd Vt.scrollback Vt.historyEnds
+      stick u.settleCursors w :=
+  ⟨h.1, h.2.1, (stick_settleCursors u).trans h.2.2.1, h.2.2.2.1, h.2.2.2.2⟩
+
+/-- Settling the cursors, then showing the alternate screen, settles the cursors it shows. -/
+theorem settleCursors_toAlt (v : Vt) : v.settleCursors.toAlt = v.toAlt.settleCursors := by
+  unfold Vt.toAlt
+  rw [settleCursors_isSome]
+  by_cases h : v.altGrid.isSome = true
+  · rw [ite_eq_left h, ite_eq_left h]
+  · rw [ite_eq_right h, ite_eq_right h]
+    rfl
+
+/-- Settling the cursors, then showing the main screen, settles the cursors it shows. -/
+theorem settleCursors_toMain (v : Vt) : v.settleCursors.toMain = v.toMain.settleCursors := by
+  unfold Vt.toMain
+  cases h : v.altGrid with
+  | none =>
+    have hs : v.settleCursors.altGrid = none := by simp [Vt.settleCursors, h]
+    rw [hs]
+  | some p =>
+    obtain ⟨g, s⟩ := p
+    have hs : v.settleCursors.altGrid = some (g, { s with cur := s.cur.settled }) := by
+      simp [Vt.settleCursors, h]
+    rw [hs]
+    rfl
+
 theorem shows_none {v : Vt} (h : v.altGrid = none) :
     Ref.FitShows sbCap Vt.colCount Vt.rowCount Vt.getRow Vt.rowEnd Vt.scrollback Vt.historyEnds
       stick v.relayout v := by
@@ -1950,7 +1993,7 @@ theorem fit_shows (v : Vt) :
       obtain ⟨g, s⟩ := p
       exact shows_some ha
   · rw [fit_of_laid hl]
-    exact shows_laid hl
+    exact fitShows_settleCursors (shows_laid hl)
 
 end
 
@@ -2077,14 +2120,14 @@ theorem fit_none {v : Vt} (h : v.altGrid = none) : v.fit.altGrid = none := by
   · rw [fit_of_not hl, relayout_none h]
     exact h
   · rw [fit_of_laid hl]
-    exact h
+    simp [Vt.settleCursors, h]
 
 /-! ### Where the cursor goes (`Ref.fitPlace`) -/
 
 /-- `Ref.fitPlace` of a state between sequences, as the fit reads it: the scroll region under
 origin mode is `Vt.region` (`region_eq`). -/
 theorem fitPlace_eq {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
-    Ref.fitPlace Vt.feed Vt.colCount Vt.rowCount Vt.getRow Vt.rowEnd Vt.cursorPos Vt.cursorWaits
+    Ref.fitPlace Vt.feed Vt.colCount Vt.rowCount Vt.getRow Vt.rowEnd Vt.cursorPos Vt.cursorHolds
         Vt.scrollback Vt.historyEnds stick Vt.getModes v =
       if v.stays v.modes.origin v.cursor then ((v.cursor.x, v.cursor.y), v.cursor.pending)
       else
@@ -2106,33 +2149,42 @@ theorem fitPlace_eq {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     simp only [Vt.getModes, Vt.stays, hf, Bool.false_and, Bool.or_false]
     rfl
 
-/-- **Between sequences, a fit puts the cursor where its cell goes** (`Ref.fitPlace`). -/
+/-- **Between sequences, a fit puts the cursor where its cell goes** (`Ref.fitPlace`), holding where
+it holds there and waiting to wrap where it holds but where it held without waiting. -/
 theorem fit_place {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
     Vt.cursorPos v.fit =
         (Ref.fitPlace Vt.feed Vt.colCount Vt.rowCount Vt.getRow Vt.rowEnd Vt.cursorPos
-            Vt.cursorWaits Vt.scrollback Vt.historyEnds stick Vt.getModes v).1 ∧
-      v.fit.cursorWaits =
+            Vt.cursorHolds Vt.scrollback Vt.historyEnds stick Vt.getModes v).1 ∧
+      v.fit.cursorHolds =
         (Ref.fitPlace Vt.feed Vt.colCount Vt.rowCount Vt.getRow Vt.rowEnd Vt.cursorPos
-            Vt.cursorWaits Vt.scrollback Vt.historyEnds stick Vt.getModes v).2 := by
+            Vt.cursorHolds Vt.scrollback Vt.historyEnds stick Vt.getModes v).2 ∧
+      v.fit.cursorWaits =
+        ((Ref.fitPlace Vt.feed Vt.colCount Vt.rowCount Vt.getRow Vt.rowEnd Vt.cursorPos
+              Vt.cursorHolds Vt.scrollback Vt.historyEnds stick Vt.getModes v).2 &&
+          (v.cursorWaits || !v.cursorHolds)) := by
   cases hl : v.laidOut
   · rw [fit_of_not hl, fitPlace_eq hg hu]
     cases ha : v.altGrid with
     | none =>
       rw [relayout_none ha]
       unfold Vt.relaid
-      cases v.stays v.modes.origin v.cursor <;> exact ⟨rfl, rfl⟩
+      cases v.stays v.modes.origin v.cursor
+      · exact ⟨rfl, rfl, rfl⟩
+      · exact ⟨rfl, rfl, settled_armed _⟩
     | some p =>
       obtain ⟨g, s⟩ := p
       rw [relayout_some ha]
       unfold Vt.clipped
-      cases v.stays v.modes.origin v.cursor <;> exact ⟨rfl, rfl⟩
+      cases v.stays v.modes.origin v.cursor
+      · exact ⟨rfl, rfl, rfl⟩
+      · exact ⟨rfl, rfl, settled_armed _⟩
   · rw [fit_of_laid hl]
     obtain ⟨_, hgl, hsb, _, _, _, hj⟩ := laidOut_parts hl
     rw [fitPlace_laid Vt.feed Vt.colCount Vt.rowCount Vt.getRow Vt.rowEnd Vt.cursorPos
-        Vt.cursorWaits Vt.scrollback Vt.historyEnds stick Vt.getModes v
+        Vt.cursorHolds Vt.scrollback Vt.historyEnds stick Vt.getModes v
         (fun y _ => getRow_laid hgl y) (scrollback_laid hsb) (getRow_laid hgl _)
         (fun ha => judged_main hj (altGrid_of_stick ha))]
-    exact ⟨rfl, rfl⟩
+    exact ⟨rfl, rfl, settled_armed _⟩
 
 /-! ### The other screen (mode 47) -/
 
@@ -2194,7 +2246,8 @@ theorem shows_toAlt_none {v : Vt} (ha : v.altGrid = none) :
     rw [screenOf_eq]
     exact read_rows _ v.rows v.cols v.pen (by rw [altRelaid_length, rowsEnded_length])
       (fun hr => altRelaid_endsHard _ (rowsEnded_endsHard _ _ _ _ _ hr)) y hy
-  · rw [fit_of_laid hl]
+  · rw [fit_of_laid hl, settleCursors_toAlt]
+    refine fitShows_settleCursors ?_
     obtain ⟨_, _, hsb, hcap, hK, _, hj⟩ := laidOut_parts hl
     obtain ⟨_, hK'⟩ := hK ha
     have hg : ∀ r ∈ v.toAlt.grid, Ref.laid r = true := by rw [toAlt_none ha]; exact hK'
@@ -2219,7 +2272,8 @@ theorem shows_toMain_some {v : Vt} {g : Array Row} {s : Saved} (ha : v.altGrid =
     · intro _
       rw [screenOf_eq]
       exact ended_ofEnded _
-  · rw [fit_of_laid hl]
+  · rw [fit_of_laid hl, settleCursors_toMain]
+    refine fitShows_settleCursors ?_
     obtain ⟨_, _, hsb, hcap, _, hG, hj⟩ := laidOut_parts hl
     obtain ⟨_, hG'⟩ := hG g s ha
     have hg : ∀ r ∈ v.toMain.grid, Ref.laid r = true := by rw [toMain_some ha]; exact hG'
@@ -2428,18 +2482,31 @@ theorem fit_restore_cursor {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0
           restoreCursor_of (by exact ho')]
         rfl
   · rw [fit_of_laid hl, fit_of_laid (hR.trans hl)]
+    cases on
+    · rw [restore_off_feed (w := v.settleCursors) hg hu, restore_off_feed hg hu]
+      show v.settleCursors.toMain.saved.cur = v.toMain.saved.cur.settled
+      rw [settleCursors_toMain]
+      rfl
+    · rw [restore_on_feed (w := v.settleCursors) hg hu, restore_on_feed hg hu]
+      show v.settleCursors.toAlt.saved.cur = v.toAlt.saved.cur.settled
+      rw [settleCursors_toAlt]
+      rfl
 
-/-- **A fit puts the cursor DECSC saved for each screen where its cell goes**, as DECRC restores
-it without origin mode. -/
+/-- **A fit puts the cursor DECSC saved for each screen where its cell goes**, holding and waiting
+to wrap where it does, as DECRC restores it without origin mode. -/
 theorem fit_restore {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (on : Bool)
     (ho : (Vt.getModes (v.feed (Ref.Seq.bytes (.set .altScreen on) ++
       Ref.Seq.bytes .decrc))).origin = false) :
     Vt.cursorPos (v.fit.feed (Ref.Seq.bytes (.set .altScreen on) ++ Ref.Seq.bytes .decrc)) =
         Vt.cursorPos (v.feed (Ref.Seq.bytes (.set .altScreen on) ++ Ref.Seq.bytes .decrc)).fit ∧
+      (v.fit.feed (Ref.Seq.bytes (.set .altScreen on) ++ Ref.Seq.bytes .decrc)).cursorHolds =
+        (v.feed (Ref.Seq.bytes (.set .altScreen on) ++ Ref.Seq.bytes .decrc)).fit.cursorHolds ∧
       (v.fit.feed (Ref.Seq.bytes (.set .altScreen on) ++ Ref.Seq.bytes .decrc)).cursorWaits =
         (v.feed (Ref.Seq.bytes (.set .altScreen on) ++ Ref.Seq.bytes .decrc)).fit.cursorWaits := by
   have h := fit_restore_cursor hg hu on ho
-  exact ⟨by unfold Vt.cursorPos; rw [h], by unfold Vt.cursorWaits; rw [h]⟩
+  exact
+    ⟨by unfold Vt.cursorPos; rw [h], by unfold Vt.cursorHolds; rw [h],
+      by unfold Vt.cursorWaits; rw [h]⟩
 
 /-! ### The tab stops -/
 
@@ -2462,7 +2529,8 @@ section
 /-- **The fit relays what a state shows** (`Vt.Relayed`) **and keeps the rest.** -/
 theorem fit_relayed (v : Vt) :
     Relayed sbCap Vt.feed Vt.fit Vt.colCount Vt.rowCount Vt.getRow Vt.rowEnd Vt.cursorPos
-        Vt.cursorWaits Vt.scrollback Vt.historyEnds stick Vt.getModes Vt.atBoundary v ∧
+        Vt.cursorHolds Vt.cursorWaits Vt.scrollback Vt.historyEnds stick Vt.getModes Vt.atBoundary
+        v ∧
       v.fit.getPen = v.getPen ∧ v.fit.getModes = v.getModes ∧ v.fit.getSlots = v.getSlots ∧
       v.fit.windowTitle = v.windowTitle ∧ v.fit.repeats = v.repeats ∧
       v.fit.atBoundary = v.atBoundary := by
@@ -2472,8 +2540,10 @@ theorem fit_relayed (v : Vt) :
   refine ⟨fit_shows v,
     fun halt hc => relayed_text sbCap _ _ _ _ _ _ _ _ v (fit_shows v) halt hc,
     fun hw hx => ?_, fun hb => ?_⟩
-  · have h := fit_waits v hw hx
-    exact ⟨by unfold Vt.cursorPos; rw [h], by unfold Vt.cursorWaits; rw [h]; exact hw⟩
+  · have h := fit_holds v hw hx
+    exact
+      ⟨by unfold Vt.cursorPos; rw [h], by unfold Vt.cursorHolds; rw [h]; exact hw,
+        by unfold Vt.cursorWaits; rw [h]⟩
   · obtain ⟨hg, hu⟩ := (atBoundary_iff v).mp hb
     exact ⟨fun _ => fit_place hg hu, fun on => fit_screens hg hu on,
       fun on ho => fit_restore hg hu on ho, fun x => fit_tab hg hu x⟩
@@ -2491,7 +2561,7 @@ theorem fit_list : Vt.fit = fun v =>
         v.altGrid.elim (v.altKept.size == v.rows && v.altKept.toList.all Ref.laid)
           (fun p => p.1.size == v.rows && p.1.toList.all Ref.laid) &&
         v.sb.data.toList.all Ref.laid && decide (v.sb.data.size ≤ sbCap) &&
-        v.endsJudged) = true then v
+        v.endsJudged) = true then v.settleCursors
     else v.relayout := by
   funext v
   unfold Vt.fit Vt.laidOut

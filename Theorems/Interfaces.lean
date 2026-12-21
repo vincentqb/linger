@@ -4511,7 +4511,7 @@ private theorem refuses_tagged {t : List UInt8} (len : t.length = 5) (fresh : Ch
 /-- A store that refuses each record of format `n`, one whose layout today's extends, and reads the
 others as linger's store does, breaks the round trip: it refuses today's record of a blank
 terminal under that format's tag. -/
-private theorem refuses_old (n : Nat) (old : n ∈ [3, 4, 5, 6, 7, 8, 9])
+private theorem refuses_old (n : Nat) (old : n ∈ [3, 4, 5, 6, 7, 8, 9, 10])
     (fresh : Checkpoint.magic ≠ Checkpoint.header n) :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
@@ -4576,6 +4576,15 @@ theorem formats_round_trip_rejects_refuses_nine :
             Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
             Vt.Vt.stashedCursor afterSave :=
   fun h => refuses_old 9 (by decide) (by decide) fun a k => (h a k).1
+
+theorem formats_round_trip_rejects_refuses_ten :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.refusesTen Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor afterSave :=
+  fun h => refuses_old 10 (by decide) (by decide) fun a k => (h a k).1
 
 private theorem formats_round_trip_rejects_refuses_one_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
@@ -4684,6 +4693,9 @@ private theorem formats_round_trip_rejects_exacting_parts :
     Checkpoint.liveReachable_fit_of_ofDecoded (by decide +kernel) rfl rfl rfl rfl
       (by
         unfold Vt.Ref.Titled; decide +kernel)
+      (fun h => absurd h (by decide +kernel)) (fun h => absurd h (by decide +kernel))
+      (fun h => absurd h (by decide +kernel))
+      (fun _ _ e => nomatch e.symm.trans (by decide +kernel : nelScreen.fit.altGrid = none))
       (fun h => absurd h (by decide +kernel))
   have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.1 ⟨nelScreen, "", []⟩).1 hw live
   simp only [Checkpoint.Store.exacting, store_load, store_save] at k
@@ -4723,6 +4735,9 @@ private theorem formats_round_trip_rejects_unbounded_parts :
     Checkpoint.liveReachable_fit_of_ofDecoded (by decide +kernel) rfl rfl rfl rfl
       (by
         unfold Vt.Ref.Titled; decide +kernel)
+      (fun h => absurd h (by decide +kernel)) (fun h => absurd h (by decide +kernel))
+      (fun h => absurd h (by decide +kernel))
+      (fun _ _ e => nomatch e.symm.trans (by decide +kernel : tallScreen.fit.altGrid = none))
       (fun h => absurd h (by decide +kernel))
   have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.1 ⟨tallScreen, "", []⟩).1 rfl live
   simp only [Checkpoint.Store.unbounded, store_load, store_save] at k

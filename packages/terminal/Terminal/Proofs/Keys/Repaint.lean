@@ -279,7 +279,7 @@ theorem acts_charsetsAround (s : Vt.Saved) {f : State → State} {save : List UI
 theorem acts_pendingAnsi (cols : Nat) (grid : Array Vt.Row) (cur : Vt.Cursor) (row : Nat)
     (pen : Vt.Pen) : Acts id (pendingAnsi cols grid cur row pen) :=
   acts_id_streamPred.pendingAnsi (fun _ _ => acts_csiNum2 _ _ (by decide) (by decide)) acts_penSgr
-    acts_cellText cols grid cur row pen
+    acts_cellText (fun on => acts_modeSet 7 on (by decide)) cols grid cur row pen
 
 theorem acts_parkAnsi (cols : Nat) (grid : Array Vt.Row) (s : Vt.Saved) :
     Acts id (parkAnsi cols grid s) :=
@@ -373,7 +373,7 @@ theorem acts_cursorAnsi (v : Vt.Vt) : Acts id (cursorAnsi v) :=
 theorem acts_pendingColAnsi (cols : Nat) (grid : Array Vt.Row) (cur : Vt.Cursor) (pen : Vt.Pen) :
     Acts id (pendingColAnsi cols grid cur pen) :=
   acts_id_streamPred.pendingColAnsi (fun n => acts_csiNum n (by decide) (by decide)) acts_penSgr
-    acts_cellText cols grid cur pen
+    acts_cellText (fun on => acts_modeSet 7 on (by decide)) cols grid cur pen
 
 /-- What the DECRC of the slot that keeps a cursor outside the scroll region makes of the keys:
 nothing for the slot of the screen shown, and else the session's screen shown after the other's. -/

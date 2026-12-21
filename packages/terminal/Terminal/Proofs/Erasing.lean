@@ -591,7 +591,8 @@ theorem silent_prologueAnsi (v : Vt) : Silent ok (prologueAnsi v) := by
 
 theorem silent_pendingAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (row : Nat) (pen : Pen) :
     Silent ok (pendingAnsi cols grid cur row pen) :=
-  Silent.streamPred.pendingAnsi silent_cup silent_penSgr silent_cellText cols grid cur row pen
+  Silent.streamPred.pendingAnsi silent_cup silent_penSgr silent_cellText (silent_modeSet 7) cols
+    grid cur row pen
 
 theorem silent_parkAnsi (cols : Nat) (grid : Array Row) (s : Saved) :
     Silent ok (parkAnsi cols grid s) :=
@@ -671,7 +672,8 @@ theorem silent_cursorAnsi (v : Vt) : Silent ok (cursorAnsi v) :=
 
 theorem silent_pendingColAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (pen : Pen) :
     Silent ok (pendingColAnsi cols grid cur pen) :=
-  Silent.streamPred.pendingColAnsi silent_cha silent_penSgr silent_cellText cols grid cur pen
+  Silent.streamPred.pendingColAnsi silent_cha silent_penSgr silent_cellText (silent_modeSet 7) cols
+    grid cur pen
 
 /-- A cursor outside the scroll region, brought back from its slot, erases nothing. -/
 theorem silent_outsideAnsi (v : Vt) : Silent ok (outsideAnsi v) :=

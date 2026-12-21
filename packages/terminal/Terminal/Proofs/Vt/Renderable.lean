@@ -936,7 +936,7 @@ theorem repeatable_print (v : Vt) (ch : Char) (hw : charWidth (v.printChar ch) �
     decide +kernel
 
 theorem print_narrow_eq {v : Vt} {ch : Char} (hpc : v.printChar ch = ch) (hw : charWidth ch = 1)
-    (hins : v.modes.insert = false) (hpend : v.cursor.pending = false) :
+    (hins : v.modes.insert = false) (harm : v.cursor.armed = false) :
     v.print ch =
       {
         Vt.unpadAbove
@@ -951,7 +951,7 @@ theorem print_narrow_eq {v : Vt} {ch : Char} (hpc : v.printChar ch = ch) (hw : c
   simp only [hpc, hw]
   rw [ite_eq_right (by simp [hj])]
   have h1 : v.printWrap = v.clearPending := by
-    unfold Vt.printWrap; rw [ite_eq_right (by simp [hpend])]
+    unfold Vt.printWrap; rw [ite_eq_right (by simp [harm])]
   have h2 : ∀ (w : Vt), w.printWideWrap 1 = w := by
     intro w; unfold Vt.printWideWrap; rw [ite_eq_right (by simp)]
   have h3 : ∀ (w : Vt), w.modes.insert = false → w.printShift 1 = w := by
@@ -979,8 +979,8 @@ theorem print_narrow_eq {v : Vt} {ch : Char} (hpc : v.printChar ch = ch) (hw : c
   rfl
 
 theorem print_wide_eq {v : Vt} {ch : Char} (hpc : v.printChar ch = ch) (hw : charWidth ch = 2)
-    (hins : v.modes.insert = false) (hpend : v.cursor.pending = false)
-    (hfit : v.cursor.x + 1 < v.cols) (hj : v.joinsFlag ch = false) :
+    (hins : v.modes.insert = false) (harm : v.cursor.armed = false) (hfit : v.cursor.x + 1 < v.cols)
+    (hj : v.joinsFlag ch = false) :
     v.print ch =
       {
         Vt.unpadAbove
@@ -995,9 +995,15 @@ theorem print_wide_eq {v : Vt} {ch : Char} (hpc : v.printChar ch = ch) (hw : cha
   unfold Vt.print
   simp only [hpc, hw]
   rw [ite_eq_right (by simp [hj])]
-  have hcp : v.clearPending = { v with cursor := { v.cursor with pending := false } } := by rfl
+  have hcp :
+    v.clearPending =
+      { v with
+        cursor :=
+          { v.cursor with
+            pending := false, armed := false } } := by
+    rfl
   have h1 : v.printWrap = v.clearPending := by
-    unfold Vt.printWrap; rw [ite_eq_right (by simp [hpend])]
+    unfold Vt.printWrap; rw [ite_eq_right (by simp [harm])]
   have h2 : v.clearPending.printWideWrap 2 = v.clearPending := by
     unfold Vt.printWideWrap
     rw [ite_eq_right
@@ -1643,8 +1649,9 @@ theorem laidOut_of {v : Vt} (h : Renderable v) (hg : Good v)
   simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq]
   exact ⟨⟨⟨⟨⟨h.main.1, all_laid_of_gridOk h.main⟩, halt⟩, hsb⟩, hle⟩, hj⟩
 
-/-- A state laid out is its own fit. -/
-theorem fit_of_laidOut {v : Vt} (h : v.laidOut = true) : v.fit = v := by simp [Vt.fit, h]
+/-- A state laid out is its own fit, but for each cursor waiting to wrap only where it holds. -/
+theorem fit_of_laidOut {v : Vt} (h : v.laidOut = true) : v.fit = v.settleCursors := by
+  simp [Vt.fit, h]
 
 /-- The history of a state laid out (`Vt.laidOut`) is laid out, row by row. -/
 theorem sb_laid_of_laidOut {v : Vt} (h : v.laidOut = true) :
@@ -1660,7 +1667,8 @@ end as the door keeps them, is its own fit**, and so is every live one
 (`historyLaid_of_liveReachable`). -/
 theorem fit_of_renderable {v : Vt} (h : Renderable v) (hg : Good v)
     (hh : ∀ r ∈ v.sb.toList, Ref.laid r = true) (hj : v.endsJudged = true) : v.fit = v :=
-  fit_of_laidOut (laidOut_of h hg hh hj)
+  (fit_of_laidOut (laidOut_of h hg hh hj)).trans
+    (settleCursors_eq_self hg.armHeld hg.savArmHeld hg.altArmHeld hg.keptArmHeld)
 
 /-! ### The decoder's door, part two — the shape half
 
@@ -1762,7 +1770,7 @@ theorem ofDecoded_renderable {cols rows : Nat} {grid : Array Row} {cursor : Curs
   exact
     (renderable_of_laidOut
         (by
-          rw [hv]; exact laidOut_fit _)
+          rw [hv, laidOut_confine]; exact laidOut_fit _)
         hg.2).1
 
 /-- …and the tab ruler is the width of the screen. Split from `ofDecoded_renderable`
@@ -1838,10 +1846,12 @@ theorem ofDecoded_of_good {v : Vt} (h : Good v) (hren : Renderable v) (htabs : T
         { v with
           pstate := .ground, u8need := 0, u8acc := 0 } =
       v.quiesce :=
-    fit_of_laidOut (laidOut_of hren h hh hj : v.laidOut = true)
+    Eq.trans (fit_of_laidOut (laidOut_of hren h hh hj : v.laidOut = true))
+      (settleCursors_eq_self h.armHeld h.savArmHeld h.altArmHeld h.keptArmHeld)
   unfold Vt.ofDecoded Vt.fitWithin
   simp only [hd, ↓reduceDIte]
-  rw [hl, titleFit_of_titled h.titleOk, hq, confine_eq_self (v := v.quiesce) h.originIn]
+  rw [hl, titleFit_of_titled h.titleOk, hq,
+    confine_eq_self (v := v.quiesce) h.originIn h.armHeld h.savArmHeld h.altArmHeld h.keptArmHeld]
   rw [ite_eq_left
       (by
         simp only [Bool.and_eq_true]
@@ -2377,7 +2387,9 @@ theorem renderable_wrapEnding {v : Vt} (h : Renderable v) (e : End) :
 theorem renderable_printWrap {v : Vt} (h : Renderable v) : Renderable v.printWrap := by
   unfold Vt.printWrap
   split
-  · exact renderable_wrapEnding h _
+  · split
+    · exact renderable_wrapEnding h _
+    · exact h
   · exact renderable_clearPending h
 
 /-- The early wide wrap blanks the last cell, the pad, and repairs the row before it wraps. -/
@@ -2488,7 +2500,12 @@ theorem renderable_printWiden {v : Vt} (h : Renderable v) (ch : Char) (hpc : Emi
     ⟨hold.base, fun _ => h2,
       by simp only [List.length_append, List.length_cons, List.length_nil]; omega,
       MarksOk.append hold.marks hw0 hpc⟩
-  have hc : Renderable { v with cursor := { v.cursor with x := v.markCol, pending := false } } :=
+  have hc :
+      Renderable
+        { v with
+          cursor :=
+            { v.cursor with
+              x := v.markCol, pending := false, armed := false } } :=
     renderable_congr h rfl rfl rfl rfl rfl
   unfold Vt.printWiden
   dsimp only

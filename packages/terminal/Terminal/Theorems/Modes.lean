@@ -26,6 +26,7 @@ import all Terminal.Proofs.Render.Shows
 import all Terminal.Proofs.Replay
 import all Terminal.Proofs.Title
 import all Terminal.Proofs.Conform
+import all Terminal.Proofs.Conform.Screen
 import all Terminal.Proofs.Conform.Types
 import all Terminal.Proofs.Columns
 import all Terminal.Proofs.Marked
@@ -244,21 +245,24 @@ theorem vt_conforms_rejects_tabUnwraps :
   have hm : ∀ w, (scr w).modes = w.getModes := fun w => (hR w).2.2.2.2.2.2.1
   have hb : ∀ w, (scr w).bot = (Vt.stick w).bot := fun w => (hR w).2.2.2.2.2.2.2.2.1
   have h0 :=
-    (hS _ (.print 'a') (.init 2 2) (by decide +kernel)
+    Vt.Conform.same_armed_eq
+      (hS _ (.print 'a') (.init 2 2) (by decide +kernel)
         (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
-          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.1
+          unfold Vt.Ref.Seq.Ok; decide))
   have h1 :=
-    (hS _ (.print 'b') (.feed (.init 2 2) (Vt.Ref.Seq.bytes (.print 'a'))) (by decide +kernel)
+    Vt.Conform.same_armed_eq
+      (hS _ (.print 'b') (.feed (.init 2 2) (Vt.Ref.Seq.bytes (.print 'a'))) (by decide +kernel)
         (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
-          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.1
+          unfold Vt.Ref.Seq.Ok; decide))
   have h2 :=
-    (hS _ .ht
+    Vt.Conform.same_armed_eq
+      (hS _ .ht
         (.feed (.feed (.init 2 2) (Vt.Ref.Seq.bytes (.print 'a'))) (Vt.Ref.Seq.bytes (.print 'b')))
         (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
-          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.1
+          unfold Vt.Ref.Seq.Ok; decide))
   have h3 :=
     (hS _ (.print 'X')
         (.feed
@@ -270,16 +274,17 @@ theorem vt_conforms_rejects_tabUnwraps :
           unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.1
   simp only [Vt.Ref.Seq.apply] at h0 h1 h3
   simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, Vt.Ref.Screen.tab] at h2
-  rw [Vt.Conform.print_pending _ _
+  rw [Vt.Conform.print_armed_short _ _
       (by
         rw [hx, hc]; decide +kernel)] at h0
-  rw [Vt.Conform.print_arms _ _
+  rw [Vt.Conform.print_armed _ _
       (by
         rw [h0]; simp)
       (by
-        rw [hx, hc]; decide +kernel)] at h1
+        rw [hx, hc]; decide +kernel),
+    h0, hm, Bool.or_false] at h1
   rw [h1] at h2
-  rw [Vt.Conform.print_wrap_y _ _ h2
+  rw [Vt.Conform.print_wrap_y _ _ (h2.trans (by decide +kernel))
       (by
         rw [hm]; decide +kernel)
       (by
@@ -312,10 +317,11 @@ theorem vt_conforms_rejects_erase_keeps_wrap :
   rintro ⟨scr, hR, hS⟩
   have hy : ∀ w, (scr w).y = w.cursorPos.2 := fun w => (hR w).2.2.2.2.1
   have h2 :=
-    (hS _ (.el 0) (.feed (.init 10 3) (Vt.Ref.Seq.bytes (.cup 1 10) ++ [0x41])) (by decide +kernel)
-        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+    Vt.Conform.same_armed_eq
+      (hS _ (.el 0) (.feed (.init 10 3) (Vt.Ref.Seq.bytes (.cup 1 10) ++ [0x41]))
+        (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
-          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.1
+          unfold Vt.Ref.Seq.Ok; decide))
   have h3 :=
     (hS _ (.print 'B')
         (.feed (.feed (.init 10 3) (Vt.Ref.Seq.bytes (.cup 1 10) ++ [0x41]))
@@ -354,10 +360,11 @@ theorem vt_conforms_rejects_edit_keeps_wrap :
   rintro ⟨scr, hR, hS⟩
   have hy : ∀ w, (scr w).y = w.cursorPos.2 := fun w => (hR w).2.2.2.2.1
   have h2 :=
-    (hS _ (.dch 1) (.feed (.init 10 3) (Vt.Ref.Seq.bytes (.cup 1 10) ++ [0x41])) (by decide +kernel)
-        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+    Vt.Conform.same_armed_eq
+      (hS _ (.dch 1) (.feed (.init 10 3) (Vt.Ref.Seq.bytes (.cup 1 10) ++ [0x41]))
+        (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
-          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.1
+          unfold Vt.Ref.Seq.Ok; decide))
   have h3 :=
     (hS _ (.print 'B')
         (.feed (.feed (.init 10 3) (Vt.Ref.Seq.bytes (.cup 1 10) ++ [0x41]))
@@ -399,30 +406,34 @@ theorem vt_conforms_rejects_autowrap_off_drops_wrap :
   have hm : ∀ w, (scr w).modes = w.getModes := fun w => (hR w).2.2.2.2.2.2.1
   have hb : ∀ w, (scr w).bot = (Vt.stick w).bot := fun w => (hR w).2.2.2.2.2.2.2.2.1
   have h0 :=
-    (hS _ (.print 'a') (.init 2 2) (by decide +kernel)
+    Vt.Conform.same_armed_eq
+      (hS _ (.print 'a') (.init 2 2) (by decide +kernel)
         (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
-          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.1
+          unfold Vt.Ref.Seq.Ok; decide))
   have h1 :=
-    (hS _ (.print 'b') (.feed (.init 2 2) (Vt.Ref.Seq.bytes (.print 'a'))) (by decide +kernel)
+    Vt.Conform.same_armed_eq
+      (hS _ (.print 'b') (.feed (.init 2 2) (Vt.Ref.Seq.bytes (.print 'a'))) (by decide +kernel)
         (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
-          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.1
+          unfold Vt.Ref.Seq.Ok; decide))
   have h2 :=
-    (hS _ (.set .wrap false)
+    Vt.Conform.same_armed_eq
+      (hS _ (.set .wrap false)
         (.feed (.feed (.init 2 2) (Vt.Ref.Seq.bytes (.print 'a'))) (Vt.Ref.Seq.bytes (.print 'b')))
         (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
-          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.1
+          unfold Vt.Ref.Seq.Ok; decide))
   have h3 :=
-    (hS _ (.set .wrap true)
+    Vt.Conform.same_armed_eq
+      (hS _ (.set .wrap true)
         (.feed
           (.feed (.feed (.init 2 2) (Vt.Ref.Seq.bytes (.print 'a')))
             (Vt.Ref.Seq.bytes (.print 'b')))
           (Vt.Ref.Seq.bytes (.set .wrap false)))
         (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
-          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.1
+          unfold Vt.Ref.Seq.Ok; decide))
   have h4 :=
     (hS _ (.print 'X')
         (.feed
@@ -436,17 +447,18 @@ theorem vt_conforms_rejects_autowrap_off_drops_wrap :
           unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.1
   simp only [Vt.Ref.Seq.apply] at h0 h1 h4
   simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act] at h2 h3
-  rw [Vt.Conform.print_pending _ _
+  rw [Vt.Conform.print_armed_short _ _
       (by
         rw [hx, hc]; decide +kernel)] at h0
-  rw [Vt.Conform.print_arms _ _
+  rw [Vt.Conform.print_armed _ _
       (by
         rw [h0]; simp)
       (by
-        rw [hx, hc]; decide +kernel)] at h1
+        rw [hx, hc]; decide +kernel),
+    h0, hm, Bool.or_false] at h1
   rw [h1] at h2
   rw [h2] at h3
-  rw [Vt.Conform.print_wrap_y _ _ h3
+  rw [Vt.Conform.print_wrap_y _ _ (h3.trans (by decide +kernel))
       (by
         rw [hm]; decide +kernel)
       (by
@@ -480,15 +492,17 @@ theorem vt_conforms_rejects_sub_drops_wrap :
   have hm : ∀ w, (scr w).modes = w.getModes := fun w => (hR w).2.2.2.2.2.2.1
   have hb : ∀ w, (scr w).bot = (Vt.stick w).bot := fun w => (hR w).2.2.2.2.2.2.2.2.1
   have h0 :=
-    (hS _ (.print 'a') (.init 2 2) (by decide +kernel)
+    Vt.Conform.same_armed_eq
+      (hS _ (.print 'a') (.init 2 2) (by decide +kernel)
         (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
-          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.1
+          unfold Vt.Ref.Seq.Ok; decide))
   have h1 :=
-    (hS _ (.print 'b') (.feed (.init 2 2) (Vt.Ref.Seq.bytes (.print 'a'))) (by decide +kernel)
+    Vt.Conform.same_armed_eq
+      (hS _ (.print 'b') (.feed (.init 2 2) (Vt.Ref.Seq.bytes (.print 'a'))) (by decide +kernel)
         (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
-          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.1
+          unfold Vt.Ref.Seq.Ok; decide))
   have h2 :=
     (hS _ .sub
         (.feed (.feed (.init 2 2) (Vt.Ref.Seq.bytes (.print 'a'))) (Vt.Ref.Seq.bytes (.print 'b')))
@@ -497,15 +511,16 @@ theorem vt_conforms_rejects_sub_drops_wrap :
           unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.1
   simp only [Vt.Ref.Seq.apply] at h0 h1
   simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act] at h2
-  rw [Vt.Conform.print_pending _ _
+  rw [Vt.Conform.print_armed_short _ _
       (by
         rw [hx, hc]; decide +kernel)] at h0
-  rw [Vt.Conform.print_arms _ _
+  rw [Vt.Conform.print_armed _ _
       (by
         rw [h0]; simp)
       (by
-        rw [hx, hc]; decide +kernel)] at h1
-  rw [Vt.Conform.print_wrap_y _ _ h1
+        rw [hx, hc]; decide +kernel),
+    h0, hm, Bool.or_false] at h1
+  rw [Vt.Conform.print_wrap_y _ _ (h1.trans (by decide +kernel))
       (by
         rw [hm]; decide +kernel)
       (by
@@ -535,8 +550,6 @@ theorem vt_conforms_rejects_unarmed :
                   ((Vt.Ref.unarmed Vt.Vt.feed Vt.Vt.colCount Vt.Vt.cursorPos Vt.Vt.getModes) v
                     s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- with autowrap off, `A` in the last column arms a wrap, which setting autowrap keeps, so `B`
-  -- wraps to the second row, where dropping it there leaves `B` over `A`
   rintro ⟨scr, hR, hS⟩
   have hy : ∀ w, (scr w).y = w.cursorPos.2 := fun w => (hR w).2.2.2.2.1
   have hx : ∀ w, (scr w).x = w.cursorPos.1 := fun w => (hR w).2.2.2.1
@@ -544,50 +557,61 @@ theorem vt_conforms_rejects_unarmed :
   have hr : ∀ w, (scr w).rows = w.rowCount := fun w => (hR w).2.1
   have hm : ∀ w, (scr w).modes = w.getModes := fun w => (hR w).2.2.2.2.2.2.1
   have hb : ∀ w, (scr w).bot = (Vt.stick w).bot := fun w => (hR w).2.2.2.2.2.2.2.2.1
+  have h0 :=
+    Vt.Conform.same_armed_eq
+      (hS _ .cr (.init 1 2) (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+        (by
+          unfold Vt.Ref.Seq.Ok; decide))
   have h1 :=
-    (hS _ (.print 'A')
-        (.feed (.init 10 3) (Vt.Ref.Seq.bytes (.set .wrap false) ++ Vt.Ref.Seq.bytes (.cup 1 10)))
-        (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+    Vt.Conform.same_armed_eq
+      (hS _ (.print 'A') (.feed (.init 1 2) (Vt.Ref.Seq.bytes .cr)) (by decide +kernel)
+        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
-          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.1
+          unfold Vt.Ref.Seq.Ok; decide))
   have h2 :=
-    (hS _ (.set .wrap true)
-        (.feed
-          (.feed (.init 10 3) (Vt.Ref.Seq.bytes (.set .wrap false) ++ Vt.Ref.Seq.bytes (.cup 1 10)))
-          (Vt.Ref.Seq.bytes (.print 'A')))
+    Vt.Conform.same_armed_eq
+      (hS _ (.set .wrap false)
+        (.feed (.feed (.init 1 2) (Vt.Ref.Seq.bytes .cr)) (Vt.Ref.Seq.bytes (.print 'A')))
         (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
-          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.1
+          unfold Vt.Ref.Seq.Ok; decide))
   have h3 :=
+    Vt.Conform.same_armed_eq
+      (hS _ (.set .wrap true)
+        (.feed (.feed (.feed (.init 1 2) (Vt.Ref.Seq.bytes .cr)) (Vt.Ref.Seq.bytes (.print 'A')))
+          (Vt.Ref.Seq.bytes (.set .wrap false)))
+        (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+        (by
+          unfold Vt.Ref.Seq.Ok; decide))
+  have h4 :=
     (hS _ (.print 'B')
         (.feed
-          (.feed
-            (.feed (.init 10 3)
-              (Vt.Ref.Seq.bytes (.set .wrap false) ++ Vt.Ref.Seq.bytes (.cup 1 10)))
-            (Vt.Ref.Seq.bytes (.print 'A')))
+          (.feed (.feed (.feed (.init 1 2) (Vt.Ref.Seq.bytes .cr)) (Vt.Ref.Seq.bytes (.print 'A')))
+            (Vt.Ref.Seq.bytes (.set .wrap false)))
           (Vt.Ref.Seq.bytes (.set .wrap true)))
         (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
           unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.1
-  simp only [Vt.Ref.Seq.apply] at h1 h3
-  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act] at h2
-  rw [Vt.Conform.print_arms _ _
-      (fun h =>
-        absurd h.2
-          (by
-            rw [hm]; decide +kernel))
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, Vt.Ref.Screen.cr] at h0
+  simp only [Vt.Ref.Seq.apply] at h1 h4
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act] at h2 h3
+  rw [Vt.Conform.print_armed _ _
       (by
-        rw [hx, hc]; decide +kernel)] at h1
+        rw [h0]; simp)
+      (by
+        rw [hx, hc]; decide +kernel),
+    h0, hm, Bool.or_false] at h1
   rw [h1] at h2
-  rw [Vt.Conform.print_wrap_y _ _ h2
+  rw [h2] at h3
+  rw [Vt.Conform.print_wrap_y _ _ (h3.trans (by decide +kernel))
       (by
         rw [hm]; decide +kernel)
       (by
         rw [hy, hb]; decide +kernel)
       (by
         rw [hy, hr]; decide +kernel),
-    hy, hy] at h3
-  exact absurd h3 (by decide +kernel)
+    hy, hy] at h4
+  exact absurd h4 (by decide +kernel)
 
 theorem vt_conforms_rejects_unarmedPrint :
     ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
@@ -611,43 +635,30 @@ theorem vt_conforms_rejects_unarmedPrint :
                       Vt.Vt.getModes Vt.Vt.repeats)
                     v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- with autowrap off, `A` in the last column arms a wrap, which setting autowrap keeps, so `B`
-  -- wraps to the second row, where a print that arms none leaves `B` over `A`
   rintro ⟨scr, hR, hS⟩
-  have hy : ∀ w, (scr w).y = w.cursorPos.2 := fun w => (hR w).2.2.2.2.1
   have hx : ∀ w, (scr w).x = w.cursorPos.1 := fun w => (hR w).2.2.2.1
   have hc : ∀ w, (scr w).cols = w.colCount := fun w => (hR w).1
-  have hr : ∀ w, (scr w).rows = w.rowCount := fun w => (hR w).2.1
   have hm : ∀ w, (scr w).modes = w.getModes := fun w => (hR w).2.2.2.2.2.2.1
-  have hb : ∀ w, (scr w).bot = (Vt.stick w).bot := fun w => (hR w).2.2.2.2.2.2.2.2.1
   have h1 :=
     (hS _ (.print 'A')
-        (.feed (.init 2 2) (Vt.Ref.Seq.bytes (.set .wrap false) ++ Vt.Ref.Seq.bytes (.print 'A')))
+        (.feed (.init 2 1) (Vt.Ref.Seq.bytes (.set .wrap false) ++ Vt.Ref.Seq.bytes (.print 'A')))
         (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
           unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.1
   have h2 :=
-    (hS _ (.set .wrap true)
-        (.feed
-          (.feed (.init 2 2) (Vt.Ref.Seq.bytes (.set .wrap false) ++ Vt.Ref.Seq.bytes (.print 'A')))
-          (Vt.Ref.Seq.bytes (.print 'A')))
-        (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
-        (by
-          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.1
-  have h3 :=
-    (hS _ (.print 'B')
-        (.feed
+    congrArg Vt.Ref.Saved.pending
+      (hS _ .decsc
           (.feed
-            (.feed (.init 2 2)
+            (.feed (.init 2 1)
               (Vt.Ref.Seq.bytes (.set .wrap false) ++ Vt.Ref.Seq.bytes (.print 'A')))
             (Vt.Ref.Seq.bytes (.print 'A')))
-          (Vt.Ref.Seq.bytes (.set .wrap true)))
-        (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
-        (by
-          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.1
-  simp only [Vt.Ref.Seq.apply] at h1 h3
-  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act] at h2
-  rw [Vt.Conform.print_arms _ _
+          (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+          (by
+            unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.2.2.2.2.1
+  simp only [Vt.Ref.Seq.apply] at h1
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, Vt.Ref.Screen.cursor,
+    (hR _).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1] at h2
+  rw [Vt.Conform.print_holds _ _
       (fun h =>
         absurd h.2
           (by
@@ -655,15 +666,89 @@ theorem vt_conforms_rejects_unarmedPrint :
       (by
         rw [hx, hc]; decide +kernel)] at h1
   rw [h1] at h2
-  rw [Vt.Conform.print_wrap_y _ _ h2
+  exact absurd h2 (by decide +kernel)
+
+theorem vt_conforms_rejects_armsUnwrapped :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
+              Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init
+                (Vt.Ref.armsUnwrapped Vt.Vt.feed Vt.Vt.colCount Vt.Vt.cursorPos Vt.Vt.getModes
+                  Vt.Vt.repeats)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
+              s.Ok →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.armsUnwrapped Vt.Vt.feed Vt.Vt.colCount Vt.Vt.cursorPos Vt.Vt.getModes
+                      Vt.Vt.repeats)
+                    v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  rintro ⟨scr, hR, hS⟩
+  have hx : ∀ w, (scr w).x = w.cursorPos.1 := fun w => (hR w).2.2.2.1
+  have hc : ∀ w, (scr w).cols = w.colCount := fun w => (hR w).1
+  have hm : ∀ w, (scr w).modes = w.getModes := fun w => (hR w).2.2.2.2.2.2.1
+  have hh : ∀ w, (scr w).history.map Prod.fst = w.scrollback := fun w =>
+    (hR w).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+  have h0 :=
+    Vt.Conform.same_armed_eq
+      (hS _ .cr (.init 1 1) (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+        (by
+          unfold Vt.Ref.Seq.Ok; decide))
+  have h1 :=
+    Vt.Conform.same_armed_eq
+      (hS _ (.set .wrap false) (.feed (.init 1 1) (Vt.Ref.Seq.bytes .cr)) (by decide +kernel)
+        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+        (by
+          unfold Vt.Ref.Seq.Ok; decide))
+  have h2 :=
+    Vt.Conform.same_armed_eq
+      (hS _ (.print 'A')
+        (.feed (.feed (.init 1 1) (Vt.Ref.Seq.bytes .cr)) (Vt.Ref.Seq.bytes (.set .wrap false)))
+        (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+        (by
+          unfold Vt.Ref.Seq.Ok; decide))
+  have h3 :=
+    Vt.Conform.same_armed_eq
+      (hS _ (.set .wrap true)
+        (.feed
+          (.feed (.feed (.init 1 1) (Vt.Ref.Seq.bytes .cr)) (Vt.Ref.Seq.bytes (.set .wrap false)))
+          (Vt.Ref.Seq.bytes (.print 'A')))
+        (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+        (by
+          unfold Vt.Ref.Seq.Ok; decide))
+  have h4 :=
+    congrArg (List.map Prod.fst)
+      (hS _ (.print 'B')
+          (.feed
+            (.feed
+              (.feed (.feed (.init 1 1) (Vt.Ref.Seq.bytes .cr))
+                (Vt.Ref.Seq.bytes (.set .wrap false)))
+              (Vt.Ref.Seq.bytes (.print 'A')))
+            (Vt.Ref.Seq.bytes (.set .wrap true)))
+          (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+          (by
+            unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, Vt.Ref.Screen.cr] at h0
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act] at h1 h3
+  simp only [Vt.Ref.Seq.apply] at h2 h4
+  rw [h0] at h1
+  rw [Vt.Conform.print_armed _ _
       (by
-        rw [hm]; decide +kernel)
+        rw [h1]; simp)
       (by
-        rw [hy, hb]; decide +kernel)
-      (by
-        rw [hy, hr]; decide +kernel),
-    hy, hy] at h3
-  exact absurd h3 (by decide +kernel)
+        rw [hx, hc]; decide +kernel),
+    h1, hm, Bool.or_false] at h2
+  rw [h2] at h3
+  rw [Vt.Conform.print_history _ _ (fun h => absurd (h3.symm.trans h.1) (by decide +kernel)), hh,
+    hh] at h4
+  exact absurd h4 (by decide +kernel)
 
 theorem vt_conforms_rejects_resetKeepsBold :
     ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
@@ -823,13 +908,14 @@ theorem vt_conforms_rejects_rep_uncapped :
   -- of times, twice, wrapping once and leaving the second column blank, where three prints fill it
   rintro ⟨scr, hR, hS⟩
   have hp :=
-    (hS _ (.print 'a') (.init 2 1) (by decide +kernel)
+    Vt.Conform.same_armed_eq
+      (hS _ (.print 'a') (.init 2 1) (by decide +kernel)
         (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
-          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.1
+          unfold Vt.Ref.Seq.Ok; decide))
   rw [show Vt.Ref.Seq.apply (scr (Vt.Vt.init 2 1)) (.print 'a') = (scr (Vt.Vt.init 2 1)).print 'a'
       from rfl,
-    Vt.Conform.print_pending _ _
+    Vt.Conform.print_armed_short _ _
       (by
         rw [(hR _).2.2.2.1, (hR _).1]; decide +kernel)] at hp
   have h :=
@@ -2248,8 +2334,6 @@ theorem vt_conforms_rejects_hard_ends :
               Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
                 s →
               s.Ok → Vt.Ref.Same (screen (v.feed s.bytes)) (Vt.Ref.Seq.apply (screen v) s) := by
-  -- with autowrap off, `A` in the last column arms a wrap, which setting autowrap keeps, so `B`
-  -- wraps to the second row and ends the first soft, which reading every row hard reads hard
   rintro ⟨scr, hR, hS⟩
   have hy : ∀ w, (scr w).y = w.cursorPos.2 := fun w => (hR w).2.2.2.2.1
   have hx : ∀ w, (scr w).x = w.cursorPos.1 := fun w => (hR w).2.2.2.1
@@ -2259,45 +2343,35 @@ theorem vt_conforms_rejects_hard_ends :
   have hb : ∀ w, (scr w).bot = (Vt.stick w).bot := fun w => (hR w).2.2.2.2.2.2.2.2.1
   have he : ∀ w, ∀ y < (scr w).rows, (scr w).ends y = .hard := fun w =>
     (hR w).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+  have h0 :=
+    Vt.Conform.same_armed_eq
+      (hS _ .cr (.init 1 2) (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+        (by
+          unfold Vt.Ref.Seq.Ok; decide))
   have h1 :=
-    (hS _ (.print 'A')
-        (.feed (.init 2 2) (Vt.Ref.Seq.bytes (.set .wrap false) ++ Vt.Ref.Seq.bytes (.print 'A')))
-        (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+    Vt.Conform.same_armed_eq
+      (hS _ (.print 'A') (.feed (.init 1 2) (Vt.Ref.Seq.bytes .cr)) (by decide +kernel)
+        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
-          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.1
+          unfold Vt.Ref.Seq.Ok; decide))
   have h2 :=
-    (hS _ (.set .wrap true)
-        (.feed
-          (.feed (.init 2 2) (Vt.Ref.Seq.bytes (.set .wrap false) ++ Vt.Ref.Seq.bytes (.print 'A')))
-          (Vt.Ref.Seq.bytes (.print 'A')))
-        (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
-        (by
-          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.1
-  have h3 :=
     (hS _ (.print 'B')
-          (.feed
-            (.feed
-              (.feed (.init 2 2)
-                (Vt.Ref.Seq.bytes (.set .wrap false) ++ Vt.Ref.Seq.bytes (.print 'A')))
-              (Vt.Ref.Seq.bytes (.print 'A')))
-            (Vt.Ref.Seq.bytes (.set .wrap true)))
+          (.feed (.feed (.init 1 2) (Vt.Ref.Seq.bytes .cr)) (Vt.Ref.Seq.bytes (.print 'A')))
           (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
           (by
             unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
       0
       (by
         rw [hr]; decide +kernel)
-  simp only [Vt.Ref.Seq.apply] at h1 h3
-  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act] at h2
-  rw [Vt.Conform.print_arms _ _
-      (fun h =>
-        absurd h.2
-          (by
-            rw [hm]; decide +kernel))
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, Vt.Ref.Screen.cr] at h0
+  simp only [Vt.Ref.Seq.apply] at h1 h2
+  rw [Vt.Conform.print_armed _ _
       (by
-        rw [hx, hc]; decide +kernel)] at h1
-  rw [h1] at h2
-  rw [Vt.Conform.print_wrap_end _ _ (y := 0) h2
+        rw [h0]; simp)
+      (by
+        rw [hx, hc]; decide +kernel),
+    h0, hm, Bool.or_false] at h1
+  rw [Vt.Conform.print_wrap_end _ _ (y := 0) (h1.trans (by decide +kernel))
       (by
         rw [hm]; decide +kernel)
       (by
@@ -2308,8 +2382,8 @@ theorem vt_conforms_rejects_hard_ends :
         rw [hr]; decide +kernel),
     he _ 0
       (by
-        rw [hr]; decide +kernel)] at h3
-  exact absurd h3 (by decide)
+        rw [hr]; decide +kernel)] at h2
+  exact absurd h2 (by decide)
 
 theorem vt_conforms_rejects_hard_history :
     ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
@@ -2349,7 +2423,7 @@ theorem vt_conforms_rejects_hard_history :
     (hS _ .lf (.feed (.init 2 2) [0x61, 0x62, 0x63]) (by decide +kernel)
         (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
-          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
   rw [← h2, (hR _).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1] at h1
   exact absurd h1 (by decide +kernel)
 
@@ -2384,7 +2458,7 @@ theorem vt_conforms_rejects_dropped :
   have h2 :=
     (hS _ .lf (.init 1 1) (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
-          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
   rw [← h2, (hR _).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1] at h1
   exact absurd h1 (by decide +kernel)
 
@@ -2424,7 +2498,7 @@ theorem vt_conforms_rejects_newest_soft :
   have h2 :=
     (hS _ .lf (.init 1 1) (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
-          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
   rw [← h2, (hR _).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, Vt.Ref.newestSoft, ←
     Array.all_toList] at h1
   exact absurd h1 (by decide +kernel)
@@ -2637,7 +2711,7 @@ theorem vt_columns (text : List Char) (printable : ∀ c ∈ text, Render.Printa
       · decide
       · exact printable c hc
   rw [← (Vt.Conform.reads_screenOf _).2.2.2.1, hS.2.2.2.1]
-  exact Vt.Conform.typed_x rfl rfl rfl rfl room
+  exact Vt.Conform.typed_x rfl rfl rfl rfl rfl room
 
 theorem vt_columns_rejects_vs16_dropped :
     ¬∀ (text : List Char),

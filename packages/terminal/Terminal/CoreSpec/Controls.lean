@@ -382,8 +382,8 @@ It paints each screen's rows from the first row down, one CRLF between two, unde
 whole screen, which its prologue sets, so that none is written on the last row. After it sets the
 session's own region, it writes the tab stops, the title, the modes, the character sets, the pen and
 the cursor, with no line feed of any kind (LF, VT, FF, IND, NEL), SU or DL among them, and the one
-glyph it may print there, which leaves a wrap pending, is printed after a CUP to the cell from which
-it fills its row to the last column, so it does not wrap.
+glyph it may print there, which holds the cursor as the session's holds, is printed after a CUP to
+the cell from which it fills its row to the last column, so it does not wrap.
 
 A repaint of a session with history writes one erase in display besides the clean slates' ED 1:
 ED 3, which erases the client's history before the history's rows scroll into it. It writes ED 3

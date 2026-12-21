@@ -1144,7 +1144,9 @@ theorem PadsOk.printWrap {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderable 
     PadsOk v.printWrap := by
   unfold Vt.printWrap
   split
-  · exact h.wrapEnding hg hr (by decide)
+  · split
+    · exact h.wrapEnding hg hr (by decide)
+    · exact h
   · exact h.of_view rfl
 
 /-! ### Writing cells -/
@@ -1649,21 +1651,22 @@ theorem PadsOk.printWiden {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderable
       { v with
         cursor :=
           { v.cursor with
-            x := v.markCol, pending := false } } :=
+            x := v.markCol, pending := false, armed := false } } :=
     h.of_view rfl
   have gw :
     Good
       { v with
         cursor :=
           { v.cursor with
-            x := v.markCol, pending := false } } :=
-    Good.set_cursor v _ (Good.markCol_lt hg) hg.curY hg.originIn (Good.pend_of_false rfl) hg
+            x := v.markCol, pending := false, armed := false } } :=
+    Good.set_cursor v _ (Good.markCol_lt hg) hg.curY hg.originIn (Good.pend_of_false rfl)
+      (Good.arm_of_false rfl) hg
   have rw' :
     Renderable
       { v with
         cursor :=
           { v.cursor with
-            x := v.markCol, pending := false } } :=
+            x := v.markCol, pending := false, armed := false } } :=
     renderable_congr hr rfl rfl rfl rfl rfl
   unfold Vt.printWiden
   dsimp only

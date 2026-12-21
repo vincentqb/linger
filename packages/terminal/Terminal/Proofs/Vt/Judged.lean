@@ -638,7 +638,9 @@ theorem wrapEnding {v : Vt} (hr : Renderable v) (h : WidthsOk v) (e : End) :
 theorem printWrap {v : Vt} (hr : Renderable v) (h : WidthsOk v) : WidthsOk v.printWrap := by
   unfold Vt.printWrap
   split
-  · exact wrapEnding hr h _
+  · split
+    · exact wrapEnding hr h _
+    · exact h
   · exact h.clearPending
 
 theorem printWideWrap {v : Vt} (hr : Renderable v) (h : WidthsOk v) (w : Nat) :
@@ -696,14 +698,14 @@ theorem printWiden {v : Vt} (hr : Renderable v) (h : WidthsOk v) (c : Char) :
       { v with
         cursor :=
           { v.cursor with
-            x := v.markCol, pending := false } } :=
+            x := v.markCol, pending := false, armed := false } } :=
     renderable_congr hr rfl rfl rfl rfl rfl
   have hw :
     WidthsOk
       { v with
         cursor :=
           { v.cursor with
-            x := v.markCol, pending := false } } :=
+            x := v.markCol, pending := false, armed := false } } :=
     h.of_sb rfl rfl
   unfold Vt.printWiden
   dsimp only
@@ -1151,7 +1153,7 @@ theorem init (cols rows : Nat) : WidthsOk (Vt.init cols rows) := of_empty rfl
 theorem ofDecoded {v : Vt} (hd : v.Decodable) : WidthsOk v := by
   obtain ⟨-, hv, -⟩ := ofDecoded_eq_some hd
   have hl : v.laidOut = true := by
-    rw [hv]; exact laidOut_fit _
+    rw [hv, laidOut_confine]; exact laidOut_fit _
   have hj := endsJudged_of_laidOut hl
   have hren := ofDecoded_renderable hd
   have hgd := ofDecoded_good hd
@@ -1185,7 +1187,7 @@ theorem widthsOk_of_liveReachable {v : Vt} (h : LiveReachableVt v) : WidthsOk v 
 theorem padsOk_of_decodable (v : Vt) (hd : Vt.Decodable v) : PadsOk v := by
   obtain ⟨-, hv, -⟩ := ofDecoded_eq_some hd
   have hl : v.laidOut = true := by
-    rw [hv]; exact laidOut_fit _
+    rw [hv, laidOut_confine]; exact laidOut_fit _
   have hj := endsJudged_of_laidOut hl
   have hren := ofDecoded_renderable hd
   have hgd := ofDecoded_good hd

@@ -2041,14 +2041,14 @@ theorem loadBytes_resave
     store.load (store.save c) = some c := (h.2.2.2.2.2.2.2.2.1 b c loaded).2
 
 /-- **A record an older linger wrote reads as it meant then**, of a machine whose formats read
-back: a record of format 3 to 9, its format's header then the layout of today's record of a
+back: a record of format 3 to 10, its format's header then the layout of today's record of a
 checkpoint, loads as today's record of the checkpoint does, with its labels as they meant then
 (`Checkpoint.labelsOf`). -/
 theorem older_record
     (h :
       FormatsRoundTrip codec boot load step infoFields handoffSave screen store init vtFeed resize
         quiesce fit decodable shaped plain stashed afterSave)
-    {v : Nat} (older : v ∈ [3, 4, 5, 6, 7, 8, 9]) (c : Checkpoint.Ckpt V) (old : ByteArray)
+    {v : Nat} (older : v ∈ [3, 4, 5, 6, 7, 8, 9, 10]) (c : Checkpoint.Ckpt V) (old : ByteArray)
     (format : old.data.toList = Checkpoint.header v ++ (store.save c).data.toList.drop 5) :
     store.load old =
       (store.load (store.save c)).map fun d =>
@@ -2062,7 +2062,7 @@ theorem older_record_fit
     (h :
       FormatsRoundTrip codec boot load step infoFields handoffSave screen store init vtFeed resize
         quiesce fit decodable shaped plain stashed afterSave)
-    {v : Nat} (older : v ∈ [3, 4, 5, 6, 7, 8, 9]) (c : Checkpoint.Ckpt V)
+    {v : Nat} (older : v ∈ [3, 4, 5, 6, 7, 8, 9, 10]) (c : Checkpoint.Ckpt V)
     (within : store.within c.vt = true)
     (live : Terminal.Vt.Live init vtFeed resize quiesce (Checkpoint.Decoded store.load) (fit c.vt))
     (old : ByteArray)

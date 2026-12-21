@@ -735,7 +735,8 @@ theorem quiet_pendingAnsi (cols : Nat) (grid : Array Row) (cur : Cursor)
     (row : Nat) (pen : Pen) : Quiet (pendingAnsi cols grid cur row pen) :=
   Quiet.streamPred.pendingAnsi
     (fun _ _ => quiet_csiNum2 _ _ 0x48 (by decide) (by decide) (by decide) (by decide))
-    quiet_penSgr quiet_cellText cols grid cur row pen
+    quiet_penSgr quiet_cellText (fun on => quiet_modeSet 7 on (by decide) fun _ => by decide)
+    cols grid cur row pen
 
 /-- **A park and what saves it keep DECOM off.** Under a saved origin mode the park turns it on
 and the trailing reset turns it off again; otherwise every piece is `Quiet`. -/

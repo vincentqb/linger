@@ -43,8 +43,8 @@ layout_bad="$( { git ls-files -- 'Linger/*.lean' | awk -F/ '{ print $3 "\t" $0 }
 # basename too. CamelCase names (types, structures) and file/section names are skipped:
 # the target here is the `snake_case` claim names, which is what a reader would try to
 # look up. Two lists hold names cited but not declared in Lean here: claims a comment states
-# are absent, which must stay undeclared, and names from C, the Lean toolchain, GitHub or
-# ExactJSON, the keys of a session's record, plus one lemma-name prefix. Every listed name must
+# are absent, which must stay undeclared, and names from C, Zig, the Lean toolchain, GitHub
+# or ExactJSON, the keys of a session's record, plus one lemma-name prefix. Every listed name must
 # still be cited, so an extraction that finds nothing fails too.
 cite_absent='mmap_id_gridAnsi sb_csiDispatch_any load_legacy_save save_no_legacy'
 cite_foreign="lean_chmod lean_io_process_get_pid pid_t tty_do_resize screen_resize_y close_range \
@@ -54,7 +54,8 @@ cite_foreign="lean_chmod lean_io_process_get_pid pid_t tty_do_resize screen_resi
   clear_screen screen_write_clearscreen screen_write_clearendofscreen screen_erase_in_display \
   screen_move_into_scrollback screen_index screen_scroll drop_scrollback screen_write_clearhistory \
   screen_alternate_on screen_alternate_off screen_clear_scrollback character_replacement \
-  screen_resize window_pane_resize set_geometry screen_restore_cursor screen_toggle_screen_buffer"
+  screen_resize window_pane_resize set_geometry screen_restore_cursor screen_toggle_screen_buffer \
+  pending_wrap do_wrap screen_ensure_bounds screen_write_cursormove"
 cite_scan() {                                # file:line:basename per backticked snake_case name
   git grep -noE '`[A-Za-z][A-Za-z0-9_.]*`' -- '*.lean' \
   | awk -F: '{ name = $3; gsub(/`/, "", name); base = name; sub(/.*[.]/, "", base)

@@ -195,8 +195,8 @@ shadow's place would join them.
 Any other cell writes its pen's SGR when the pen changes, then its text: the base glyph and its
 marks, nothing between them, so that a terminal joins each mark to the glyph it follows
 (`Render.MarksJoined`). The glyph's advance leaves the cursor past the cell, a wide glyph's past
-its shadow, or at the right margin on the cell with wrap pending. A mark aims at the cell before
-the cursor, or at the cursor's own under wrap pending, and `Vt.printMark` follows a shadow back to
+its shadow, or held on the cell at the right margin. A mark aims at the cell before the cursor, or
+at the cursor's own while it holds there, and `Vt.printMark` follows a shadow back to
 its glyph, so every mark lands on the glyph it follows. tmux 3.8 joins them so, and joins none
 written after a CHA between glyph and marks: か and U+3099 so written show as か, not が.
 
@@ -344,7 +344,7 @@ non-goal on images (AGENTS.md). -/
 /-- One CR+LF, as one syntactic unit: the flush is `List.replicate v.rows crlfB`
 flattened, and a proof has to name the pushing pair rather than rediscover it
 inside a literal. CR **then** LF, which is also why a full-width row does not
-push twice — `carriageReturn` clears the wrap-pending flag the last glyph set. -/
+push twice — `carriageReturn` drops the hold and the wrap the last glyph set. -/
 def crlfB : Bytes := [0x0D, 0x0A]
 
 /-- The replay's budget: the most that the history rows a replay paints may cost, summed by
@@ -438,7 +438,7 @@ below removes one hazard:
   would smear;
 * `?6l` (DECOM) — under origin mode `CSI H` homes to the region top, not row 0,
   and every absolute address in the stream is reinterpreted;
-* `?7h` (DECAWM) — wrap must be **on**: `Vt.printMark` reads wrap-pending to
+* `?7h` (DECAWM) — wrap must be **on**: `Vt.printMark` reads the hold to
   attach a combining mark to the margin cell it just wrote (see the note on
   `restoreBody`);
 * `1;rows r` — a leftover scroll region turns the repaint's line feeds into
@@ -531,8 +531,13 @@ Named stages throughout, so the replay proof can discharge one at a time and eac
 whole-stream claim is their composition (`packages/terminal/Terminal/Proofs/Render.lean`).
 -/
 
-/-- Re-arm deferred wrap by repainting the glyph already at the margin.
-Start at the base of a wide pair and emit its marks without a cursor move:
+/-- The text of `cell` printed in the last column so that the cursor holds on it as `cur` does:
+under autowrap where `cur` waits to wrap, and else between a reset and a set of autowrap. -/
+def heldText (cur : Cursor) (cell : Cell) : Bytes :=
+  if cur.armed then cellText cell else modeSet 7 false ++ cellText cell ++ modeSet 7 true
+
+/-- Hold the cursor again, waiting to wrap where it waited, by repainting the glyph already at the
+margin (`heldText`). Start at the base of a wide pair and emit its marks without a cursor move:
 at the margin `printMark` follows the shadow back to that base.
 
 The caller supplies an absolute or region-relative row and establishes ASCII,
@@ -548,10 +553,10 @@ def pendingAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (row : Nat) (pen 
       cur.pending && cur.y < grid.size && cur.x < cells.size && cur.x + 1 == cols &&
         cell.width != 0 &&
         x + cell.width == cols then
-    csiNum2 row (x + 1) 0x48 ++ penSgr cell.pen ++ cellText cell ++ penSgr pen
+    csiNum2 row (x + 1) 0x48 ++ penSgr cell.pen ++ heldText cur cell ++ penSgr pen
   else []
 
-/-- Re-arm deferred wrap as `pendingAnsi` does, on the row the receiver's cursor stands on: CHA to
+/-- Hold the cursor again as `pendingAnsi` does, on the row the receiver's cursor stands on: CHA to
 the margin glyph's base column in place of CUP, for a cursor no address reaches (`outsideAnsi`). -/
 def pendingColAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (pen : Pen) : Bytes :=
   let cells := grid.getD cur.y #[]
@@ -561,13 +566,13 @@ def pendingColAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (pen : Pen) : 
       cur.pending && cur.y < grid.size && cur.x < cells.size && cur.x + 1 == cols &&
         cell.width != 0 &&
         x + cell.width == cols then
-    csiNum (x + 1) 0x47 ++ penSgr cell.pen ++ cellText cell ++ penSgr pen
+    csiNum (x + 1) 0x47 ++ penSgr cell.pen ++ heldText cur cell ++ penSgr pen
   else []
 
-/-- **Establish a saved cursor**: origin mode as saved, the pen, the position, and deferred wrap
-by repainting the margin cell (`pendingAnsi`). The receiver's scroll region must be the whole
-screen, which makes the address absolute under either origin mode, and its autowrap on, as
-`pendingAnsi` requires. What follows saves the result: `ESC 7` for the DECSC slot, `?1049h` for
+/-- **Establish a saved cursor**: origin mode as saved, the pen, the position, and the hold and the
+deferred wrap by repainting the margin cell (`pendingAnsi`). The receiver's scroll region must be
+the whole screen, which makes the address absolute under either origin mode, and its autowrap on,
+as `pendingAnsi` requires. What follows saves the result: `ESC 7` for the DECSC slot, `?1049h` for
 the stash, each then turning origin mode back off. -/
 def parkAnsi (cols : Nat) (grid : Array Row) (s : Saved) : Bytes :=
   (if s.origin then modeSet 6 true else []) ++ penSgr s.pen ++
@@ -641,11 +646,15 @@ def keptAnsi (v : Vt) : Bytes :=
     slotAnsi v.cols v.altKept v.altSaved (escSeq 0x37) ++
     modeSet 47 false
 
-/-- The cursor `s`, without its wait when its row of `grid` ends joining (`endsJoining`), where a
-re-arm would join the row's last glyph to the one before it. -/
+/-- The cursor `s`, without its hold and its wait when its row of `grid` ends joining
+(`endsJoining`), where a repaint of its glyph would join the row's last glyph to the one before it.
+-/
 def unjoined (cols : Nat) (grid : Array Row) (s : Saved) : Saved :=
   if s.cur.pending && endsJoining (grid.getD s.cur.y #[]) cols then
-    { s with cur := { s.cur with pending := false } }
+    { s with
+      cur :=
+        { s.cur with
+          pending := false, armed := false } }
   else s
 
 /-- The history, then the two screens: in main, the kept alternate screen (`keptAnsi`), then
@@ -704,8 +713,8 @@ def tabsAnsi (v : Vt) : Bytes :=
     (((List.range v.cols).filter (fun i => v.tabs.getD i false)).flatMap
       (fun i => csiNum (i + 1) 0x47 ++ escSeq 0x48))
 
-/-- Replay the DECSC slot: park it and save it, cursor, wrap-pending flag, pen, origin mode and
-character sets, then leave origin mode off (`slotAnsi`). -/
+/-- Replay the DECSC slot: park it and save it, cursor, its hold and its deferred wrap, pen, origin
+mode and character sets, then leave origin mode off (`slotAnsi`). -/
 def savedAnsi (v : Vt) : Bytes := slotAnsi v.cols v.grid v.saved (escSeq 0x37)
 
 /-- Charset designations and the shift state. -/
@@ -760,8 +769,8 @@ def rowMoveAnsi (a b : Nat) : Bytes :=
 /-- **A cursor outside the scroll region under origin mode** (`outsideRegion`), where no address
 reaches: DECRC of the slot that keeps it there (`anchorAnsi`), CUU or CUD to its row
 (`rowMoveAnsi`), which stop at a margin only on the region's side, CHA to its column, the glyph at
-the margin painted again when the cursor waits to wrap there (`pendingColAnsi`) and its row does
-not end joining (`endsJoining`), and else SI, then the character sets and the pen the DECRC
+the margin painted again when the cursor holds there (`pendingColAnsi`) and its row does not end
+joining (`endsJoining`), and else SI, then the character sets and the pen the DECRC
 replaced. -/
 def outsideAnsi (v : Vt) : Bytes :=
   if outsideRegion v then

@@ -2218,7 +2218,7 @@ structure Store (V : Type) where
 
 /-- The format of the checkpoints this version writes. -/
 @[expose]
-def version : Nat := 10
+def version : Nat := 11
 
 /-- The formats of the checkpoints this version reads: every format from the first to the one it
 writes. -/
@@ -2261,8 +2261,8 @@ structure Reference where
 /-- **A checkpoint of each format**, from the first to this version's, as a linger that writes it
 wrote it, and the bytes this version's store saves of the checkpoint each loads as: what the
 linger that wrote it held, as its own decoder reads the bytes, with what a later format added at
-what a checkpoint without it loads as. The checkpoint of format 4, 5, 6, 7, 8, 9 or 10 is of the
-session whose handoff of format 4, 5, 8, 9, 10, 11 or 12 is frozen too, and saves as that
+what a checkpoint without it loads as. The checkpoint of format 4, 5, 6, 7, 8, 9, 10 or 11 is of
+the session whose handoff of format 4, 5, 8, 9, 10, 11, 12 or 13 is frozen too, and saves as that
 handoff's snapshot does. A second of format 8, which build 535 wrote of characters build 537
 widened (`Frozen.checkpoint535`), saves laid out at these widths, each row that holds one printed
 anew (`Frozen.saved535`), and so do a third of format 8 and a second of format 9, which builds 537
@@ -2280,6 +2280,7 @@ def references : List Reference :=
     { format := 8, bytes := Frozen.checkpoint8, saved := Frozen.snapshot10 },
     { format := 9, bytes := Frozen.checkpoint9, saved := Frozen.snapshot11 },
     { format := 10, bytes := Frozen.checkpoint10, saved := Frozen.snapshot12 },
+    { format := 11, bytes := Frozen.checkpoint11, saved := Frozen.snapshot13 },
     { format := 8, bytes := Frozen.checkpoint535, saved := Frozen.saved535 },
     { format := 8, bytes := Frozen.checkpoint537, saved := Frozen.saved537 },
     { format := 9, bytes := Frozen.checkpoint541, saved := Frozen.saved541 }]
@@ -2359,7 +2360,7 @@ def magic : List UInt8 := [0x4C, 0x4E, 0x47, 0x48]
 
 /-- The format of the handoffs this version writes. -/
 @[expose]
-def version : Nat := 12
+def version : Nat := 13
 
 /-- The formats of the handoffs this version reads: every format from the first to the one it
 writes, so that a newer version reads every older format, and a daemon hands its session only to
@@ -2993,6 +2994,48 @@ def references : List Reference :=
             { listenFd := 13, ptyFd := 18, childPid := 165905, programFd := none,
               signals := (16, 17), locks := [3, 12, 14],
               conns := [{ fd := 19, owed := [], closeBy := none }], ptyIn := [], login := false,
+              asker := 19 } } },
+    { format := 13, bytes := Frozen.handoff13,
+      loaded :=
+        {
+          peers :=
+            [{ id := 19, cols := 80, rows := 24, attached := false, mode := .writable, seq := 0,
+               waiting := false, dropped := 0 }],
+          snapshot := Frozen.snapshot13, scan := .ground,
+          status :=
+            { progress := none, running := false, unseen := false, asks := false, askedAt := none },
+          owned :=
+            { title := "t11", asks := false, notice := none,
+              commands := { running := none, finished := none },
+              observed :=
+                some
+                  { nowMs := 3008129950, wallS := 1797866305, login := false,
+                    foreground :=
+                      some { pid := 137131, argv := ["sleep", "7171"], dir := "/var/opt" },
+                    echo := some false },
+              ready := false, status := none, progress := none },
+          wake := some 3008186581,
+          record :=
+            [("name", "w11"), ("pid", "137131"), ("created", "1797866302"),
+              ("cmd",
+                "sh -c stty -echo; read x; printf '\\033]2;t11\\007\\033[1;33mabcdef\
+               \\0337\\033[?7l\\r\\nghijkl'; exec sleep 7171"),
+              ("start_dir", "/var/opt"), ("clients", "0"), ("unseen", "false"),
+              ("running", "false"), ("asks", "false"), ("behind", "0"), ("progress", "none"),
+              ("cols", "6"), ("rows", "3"), ("cursorx", "5"), ("cursory", "1"), ("alt", "false"),
+              ("outseq", "1"), ("title", "t11"), ("idle", "3"), ("lastout", "1797866302"),
+              ("fg", "sleep 7171"), ("fgpid", "137131"), ("fgdir", "/var/opt"), ("echo", "false"),
+              ("ready", "false"), ("started_by", "cli")],
+          metadata :=
+            [("name", "w11"), ("pid", "137131"), ("created", "1797866302"),
+              ("cmd",
+                "sh -c stty -echo; read x; printf '\\033]2;t11\\007\\033[1;33mabcdef\
+               \\0337\\033[?7l\\r\\nghijkl'; exec sleep 7171"),
+              ("start_dir", "/var/opt")],
+          world :=
+            { listenFd := 13, ptyFd := 18, childPid := 137131, programFd := none,
+              signals := (16, 17), locks := [3, 12, 14],
+              conns := [{ fd := 19, owed := [], closeBy := none }], ptyIn := [], login := false,
               asker := 19 } } }]
 
 end Linger.Session.Handoff
@@ -3108,16 +3151,16 @@ store reads of the checkpoint record it begins with, after the record's count (`
 a checkpoint whose terminal is one the store keeps a checkpoint of and, fitted, is one a session
 can hold reads back as that terminal with its parser state forgotten, and one whose terminal the
 store keeps no checkpoint of loads as nothing; every checkpoint that loads holds a terminal the
-door admits, and saves and loads again exactly; every record of format 3 to 9, whose layouts
-format 10 keeps or extends, reads as the record of format 10 of its terminal does, with its labels
+door admits, and saves and loads again exactly; every record of format 3 to 10, whose layouts
+format 11 keeps or extends, reads as the record of format 11 of its terminal does, with its labels
 as they meant then (`Checkpoint.labelsOf`); a record of format 2, which holds no cursor shape, or
 of format 1, which holds no origin mode with either saved cursor either, is the record of format
-10 of a terminal less each byte where it differs from the record of format 10 of that terminal
+11 of a terminal less each byte where it differs from the record of format 11 of that terminal
 with those fields set otherwise (`Checkpoint.common`): for format 2, its shape 0 against 1, and
 for format 1, also both saved cursors plain, origin mode off against on; the two records are of
 one length and differ at one byte for each such field, the shape and each saved cursor, of which a
 terminal holds two with its main screen stashed and else one, and the record of format 2 or 1
-reads as the record of format 10 of the first terminal does, with its labels as they meant then;
+reads as the record of format 11 of the first terminal does, with its labels as they meant then;
 so that a record of any format loads laid out under this version's widths, as the door lays out a
 terminal, whatever columns its glyphs took when it was written; and a name's end record reads back
 as its answer (`Record.ReadsBack`). -/
@@ -3168,7 +3211,7 @@ def FormatsRoundTrip {V S W Plan : Type} (codec : Wire.Codec)
     (∀ (b : ByteArray) (c : Checkpoint.Ckpt V),
       store.load b = some c → decodable c.vt ∧ store.load (store.save c) = some c) ∧
     (∀ (v : Nat) (c : Checkpoint.Ckpt V) (old : ByteArray),
-      v ∈ [3, 4, 5, 6, 7, 8, 9] →
+      v ∈ [3, 4, 5, 6, 7, 8, 9, 10] →
         old.data.toList = Checkpoint.header v ++ (store.save c).data.toList.drop 5 →
         store.load old =
           (store.load (store.save c)).map fun d =>
@@ -3200,7 +3243,7 @@ a handoff, from the first to this version's, has a frozen handoff (`Handoff.refe
 loads as what its reference states; every format of a checkpoint, from the first to this version's,
 has a frozen checkpoint (`Checkpoint.references`), each loads as the checkpoint its reference saves
 as, each of format 2 or 1 is the record the round trip builds of that format (`FormatsRoundTrip`)
-of the checkpoint it loads as, with its labels as they were written: the records of format 10 of
+of the checkpoint it loads as, with its labels as they were written: the records of format 11 of
 the checkpoint with the fields the format lacks set otherwise, less each byte where they differ
 (`Checkpoint.common`), so that the layout the round trip states of those formats is the one their
 writers wrote, and every checkpoint this version saves names this version's format; every format

@@ -42,7 +42,7 @@ theorem boundary {v : Vt} (hb : v.atBoundary = true) : v.pstate = .ground ∧ v.
   simpa using hb
 
 /-- The state the probe's character is printed on. -/
-def armed (v : Vt) : Vt :=
+def probed (v : Vt) : Vt :=
   {
     { v with
       modes := { v.modes with wrap := true }, last := none } with
@@ -55,7 +55,7 @@ def armed (v : Vt) : Vt :=
     last := none }
 
 theorem probeI_feed (v : Vt) (hb : v.atBoundary = true) (ch : Char) (hch : ch = 'A' ∨ ch = 'B') :
-    v.feed (probeI ch) = (armed v).print ch := by
+    v.feed (probeI ch) = (probed v).print ch := by
   have hg := (boundary hb).1
   have hu := (boundary hb).2
   have h1 : (0x20 : UInt8) ≤ ch.toNat.toUInt8 := by rcases hch with rfl | rfl <;> decide
@@ -295,7 +295,7 @@ theorem ne_of_keeps {a b o c : Char} (h1 : a = b ∨ a = ' ') (h2 : b = o ∨ b 
 /-- **On a state whose grid and rows are whole, two columns wide or more, between sequences, the
 probe reads the wait**: `Good` and `Renderable`, which every live state has. -/
 theorem pendsT_good (v : Vt) (hb : v.atBoundary = true) (hg : Good v) (hr : Renderable v)
-    (hc : 2 ≤ v.cols) : pendsT v = v.cursor.pending := by
+    (hc : 2 ≤ v.cols) : pendsT v = v.cursor.armed := by
   have hgrid : v.grid.size = v.rows := hr.main.1
   have hrow : (v.getRow v.cursor.y).size = v.cols := (rowOk_getRow hr v.cursor.y).size
   have hx := hg.curX
@@ -322,19 +322,19 @@ theorem pendsT_good (v : Vt) (hb : v.atBoundary = true) (hg : Good v) (hr : Rend
       by
       rw [csi4_bytes]; rfl,
     probeI_feed v hb c hcAB]
-  have hpc : (armed v).printChar c = c := printChar_AB _ c hcAB
+  have hpc : (probed v).printChar c = c := printChar_AB _ c hcAB
   have hw : charWidth c = 1 := charWidth_AB c hcAB
-  have hins : (armed v).modes.insert = false := rfl
+  have hins : (probed v).modes.insert = false := rfl
   rw [print_getRow hpc hw hins]
-  cases hp : v.cursor.pending
-  · have hpw : (armed v).printWrap = (armed v).clearPending := by
+  cases ha : v.cursor.armed
+  · have hpw : (probed v).printWrap = (probed v).clearPending := by
       unfold Vt.printWrap
-      rw [ite_eq_right (by simp [armed, hp])]
-    rw [hpw, show (armed v).clearPending.cursor.x = v.cursor.x from rfl,
-      show (armed v).clearPending.cursor.y = v.cursor.y from rfl]
+      rw [ite_eq_right (by simp [probed, ha])]
+    rw [hpw, show (probed v).clearPending.cursor.x = v.cursor.x from rfl,
+      show (probed v).clearPending.cursor.y = v.cursor.y from rfl]
     have e :=
-      getCell_write_mendRow_narrow (armed v).clearPending v.cursor.x v.cursor.y
-        { base := c, marks := [], width := 1, pen := (armed v).clearPending.pen } rfl
+      getCell_write_mendRow_narrow (probed v).clearPending v.cursor.x v.cursor.y
+        { base := c, marks := [], width := 1, pen := (probed v).clearPending.pen } rfl
         (by
           show v.cursor.y < v.grid.size; omega)
         (by
@@ -342,23 +342,24 @@ theorem pendsT_good (v : Vt) (hb : v.atBoundary = true) (hg : Good v) (hr : Rend
     unfold Vt.getCell at e
     rw [e]
     simp
-  · have hx1 : v.cursor.x + 1 = v.cols := hg.pendX hp
-    have hpw : (armed v).printWrap = (armed v).wrapEnding .soft := by
+  · have hx1 : v.cursor.x + 1 = v.cols := hg.pendX (hg.armHeld ha)
+    have hpw : (probed v).printWrap = (probed v).wrapEnding .soft := by
       unfold Vt.printWrap
-      rw [ite_eq_left (by simp [armed, hp])]
+      rw [ite_eq_left (by simp [probed, ha]),
+        ite_eq_left (show (probed v).modes.wrap = true from rfl)]
     rw [hpw]
-    have hx0 : v.cursor.x ≠ ((armed v).wrapEnding .soft).cursor.x := by
-      rw [(wrapEnding_cursor' (armed v) .soft).1]
+    have hx0 : v.cursor.x ≠ ((probed v).wrapEnding .soft).cursor.x := by
+      rw [(wrapEnding_cursor' (probed v) .soft).1]
       omega
     have h1 :=
-      write_base ((armed v).wrapEnding .soft)
-        { base := c, marks := [], width := 1, pen := ((armed v).wrapEnding .soft).pen } v.cursor.y
+      write_base ((probed v).wrapEnding .soft)
+        { base := c, marks := [], width := 1, pen := ((probed v).wrapEnding .soft).pen } v.cursor.y
         v.cursor.x hx0
     have h2 :
-      ((((armed v).wrapEnding .soft).getRow v.cursor.y).getD v.cursor.x default).base =
+      ((((probed v).wrapEnding .soft).getRow v.cursor.y).getD v.cursor.x default).base =
           ((v.getRow v.cursor.y).getD v.cursor.x default).base ∨
-        ((((armed v).wrapEnding .soft).getRow v.cursor.y).getD v.cursor.x default).base = ' ' :=
-      wrapEnding_base (armed v) .soft v.cursor.x
+        ((((probed v).wrapEnding .soft).getRow v.cursor.y).getD v.cursor.x default).base = ' ' :=
+      wrapEnding_base (probed v) .soft v.cursor.x
         (by
           show v.bot < v.grid.size; have := hg.botLt; omega)
         (by
@@ -371,7 +372,7 @@ theorem pendsT_good (v : Vt) (hb : v.atBoundary = true) (hg : Good v) (hr : Rend
 /-- **On a live state, between sequences, on a terminal two columns wide or more, the probe reads
 the wait.** -/
 theorem pendsT_live (v : Vt) (hv : LiveReachableVt v) (hb : v.atBoundary = true) (hc : 2 ≤ v.cols) :
-    pendsT v = v.cursor.pending :=
+    pendsT v = v.cursor.armed :=
   pendsT_good v hb (good_of_liveReachable hv) (renderable_of_liveReachable hv) hc
 
 /-- **On a live state, between sequences, on a terminal two columns wide or more, the cursor waits

@@ -34,7 +34,7 @@ open Terminal
 open Linger.Session.Checkpoint
 
 /-- The formats this version reads, one by one. -/
-theorem formats_eq : formats = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] := rfl
+theorem formats_eq : formats = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13] := rfl
 
 theorem rt_byte : RT wByte rByte := fun _ _ => rfl
 
@@ -156,14 +156,14 @@ theorem rState_wState (s : State) (live : Vt.LiveReachableVt s.vt) (quiet : s.vt
     (ground : s.scan = .ground) (unjoined : ∀ c ∈ s.clients, c.joined = false) (rest : List UInt8) :
     rState version (wState s ++ rest) = some (s, rest) := by
   have clients :
-    ∀ rest, rList (rClient 12) (wList wClient s.clients ++ rest) = some (s.clients, rest) :=
+    ∀ rest, rList (rClient 13) (wList wClient s.clients ++ rest) = some (s.clients, rest) :=
     rt_list_of (P := fun c : Peer => c.joined = false) (fun c h rest => rt_client c h rest)
       s.clients unjoined
   unfold rState wState
   simp only [List.append_assoc, rTerminal_wTerminal s.vt live quiet, rt_scan_ground ground, clients,
     rt_fields, rt_opt rt_ending, rt_bool, rt_nat, rt_opt rt_bytes, rt_opt rt_cmdline,
     rt_opt rt_finished, rt_opt rt_nat, rt_opt rt_progress,
-    rt_opt (show RT wObservation (rObservation 12) from rt_observation), version, Nat.reduceLT,
+    rt_opt (show RT wObservation (rObservation 13) from rt_observation), version, Nat.reduceLT,
     ↓reduceIte, Option.bind_eq_bind, Option.bind_some]
 
 theorem rt_conn : RT wConn rConn := by
@@ -642,7 +642,7 @@ theorem stripHeader_header {v : Nat} (hv : v ∈ formats) (rest : List UInt8) :
     stripHeader (header v ++ rest) = some (v, rest) := by
   rw [formats_eq] at hv
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
-  rcases hv with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
+  rcases hv with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
 
 /-- **A handoff's terminal is the checkpoint it holds first**: of a handoff of a format this
 version reads that loads, the bytes counted after its header load as a checkpoint of the loaded
@@ -702,14 +702,14 @@ theorem readTakes_takesLine (took : Bool) : readTakes (takesLine took).toUTF8 = 
 
 /-- What this binary prints when asked which formats it reads, `Handoff.formats`, separated by
 spaces. -/
-theorem formatsText_eq : formatsText = "1 2 3 4 5 6 7 8 9 10 11 12" := by
+theorem formatsText_eq : formatsText = "1 2 3 4 5 6 7 8 9 10 11 12 13" := by
   rw [← String.toList_inj]
   simp [formatsText, Handoff.formats_eq, Nat.repr_of_lt, Nat.repr_of_ge, toString]
 
 /-- The words of the line this binary prints when asked which formats it reads. -/
 theorem formats_words :
     ((formatsText ++ "\n").split Char.isWhitespace).toStringList =
-      ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", ""] := by
+      ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", ""] := by
   rw [formatsText_eq]
   simp [String.toList_split_bool, List.splitOnP_cons_eq_ite_splitOnPPrepend,
     List.splitOnPPrepend_cons_eq_ite]
@@ -747,6 +747,14 @@ theorem twelve_toNat? : "12".toNat? = some 12 := by
   rw [spelled]
   exact Nat.toNat?_repr 12
 
+/-- The word `13` reads as its number. -/
+theorem thirteen_toNat? : "13".toNat? = some 13 := by
+  have spelled : "13" = Nat.repr 13 := by
+    rw [← String.toList_inj]
+    simp [Nat.toDigits_of_base_le, Nat.toDigits_of_lt_base]
+  rw [spelled]
+  exact Nat.toNat?_repr 13
+
 /-- **A daemon reads the formats this binary prints as the formats it reads**: the line it prints
 when asked, `formatsText` and a newline, names `Handoff.formats`. -/
 theorem readFormats_formatsText :
@@ -758,7 +766,7 @@ theorem readFormats_formatsText :
     digit_toNat? 4 "4" (by decide) (by simp), digit_toNat? 5 "5" (by decide) (by simp),
     digit_toNat? 6 "6" (by decide) (by simp), digit_toNat? 7 "7" (by decide) (by simp),
     digit_toNat? 8 "8" (by decide) (by simp), digit_toNat? 9 "9" (by decide) (by simp), ten_toNat?,
-    eleven_toNat?, twelve_toNat?]
+    eleven_toNat?, twelve_toNat?, thirteen_toNat?]
 
 /-- A daemon holds what it has read of a probe's answer, all of it, exactly while it fits the cap,
 and refuses the binary once it passes it. -/

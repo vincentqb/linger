@@ -451,8 +451,8 @@ theorem sOk_join (W : Vt) (c : Char) (hp : W.cursor.pending = false) (hxc : W.cu
 running on into `S`, on a terminal that keeps every pad. -/
 theorem sOk_print (W : Vt) (c : Char) (hc : Render.Printable c)
     (hw : Ref.width c = 1 ∨ Ref.width c = 2 ∧ W.cursor.x + 1 < W.cols)
-    (hp : W.cursor.pending = false) (hxc : W.cursor.x < W.cols) (h : SPre W W.cursor.y)
-    (hk : PadsOk (W.print c)) : SOk (W.print c) W.cursor.y := by
+    (hp : W.cursor.pending = false) (ha : W.cursor.armed = false) (hxc : W.cursor.x < W.cols)
+    (h : SPre W W.cursor.y) (hk : PadsOk (W.print c)) : SOk (W.print c) W.cursor.y := by
   cases hj : W.joinsFlag (W.printChar c)
   case true => exact sOk_join W c hp hxc hj h hk
   have hcw :
@@ -467,7 +467,7 @@ theorem sOk_print (W : Vt) (c : Char) (hc : Render.Printable c)
   have hw0 : charWidth (W.printChar c) ≠ 0 := by rcases hcw with h' | h' <;> omega
   have h1 : W.printWrap = W.clearPending := by
     unfold Vt.printWrap
-    exact ite_eq_right (by simp [hp])
+    exact ite_eq_right (by simp [ha])
   have h2 : W.clearPending.printWideWrap (charWidth (W.printChar c)) = W.clearPending :=
     printWideWrap_id _ _
       (by
@@ -1179,8 +1179,8 @@ theorem lineFeed_cr_below (Y : Vt) (hy : Y.cursor.y = Y.bot) (htb : Y.top < Y.bo
 leaves `R` running on into `S`, on a terminal that keeps every pad, and the parser in ground, with
 no UTF-8 sequence pending. -/
 theorem print_at (W : Vt) (y : Nat) (c : Char) (hg : W.pstate = .ground) (hu : W.u8need = 0)
-    (hy : W.cursor.y = y) (hp : W.cursor.pending = false) (hxc : W.cursor.x < W.cols)
-    (hc : Render.Printable c)
+    (hy : W.cursor.y = y) (hp : W.cursor.pending = false) (ha : W.cursor.armed = false)
+    (hxc : W.cursor.x < W.cols) (hc : Render.Printable c)
     (hw : Ref.width c = 1 ∨ Ref.width c = 2 ∧ W.cursor.x + 1 < W.cols) (h : SPre W y)
     (hk : PadsOk (W.feed (Ref.Seq.bytes (.print c)))) :
     SOk (W.feed (Ref.Seq.bytes (.print c))) y ∧
@@ -1191,10 +1191,10 @@ theorem print_at (W : Vt) (y : Nat) (c : Char) (hg : W.pstate = .ground) (hu : W
     ← Render.utf8_eq_utf8EncodeChar, Render.utf8_feed_any_acc c hc hg hu] at hk ⊢
   by_cases hlt : c.toNat < 0x80
   · rw [ite_eq_left hlt] at hk ⊢
-    exact ⟨sOk_print W c hc hw hp hxc h hk, (ps_print W c).trans hg, (un_print W c).trans hu⟩
+    exact ⟨sOk_print W c hc hw hp ha hxc h hk, (ps_print W c).trans hg, (un_print W c).trans hu⟩
   · rw [ite_eq_right hlt] at hk ⊢
     exact
-      ⟨sOk_print { W with u8acc := 0 } c hc hw hp hxc h hk,
+      ⟨sOk_print { W with u8acc := 0 } c hc hw hp ha hxc h hk,
         (ps_print { W with u8acc := 0 } c).trans hg, (un_print { W with u8acc := 0 } c).trans hu⟩
 
 /-- CUP to `S`, then a print there. -/
@@ -1211,7 +1211,7 @@ theorem cup_print (U : Vt) (y x : Nat) (c : Char) (hg : U.pstate = .ground) (hu 
           0 := by
   rw [cup_feed U y x hg hu hyl (by omega)] at hk ⊢
   refine
-    print_at { U.moveTo x y with last := none } y c hg hu (moveTo_y U x y ho hy) rfl
+    print_at { U.moveTo x y with last := none } y c hg hu (moveTo_y U x y ho hy) rfl rfl
       (show min x (U.cols - 1) < U.cols by omega) hc ?_
       (SPre.of h ⟨fun _ => rfl, fun _ => ⟨rfl, rfl⟩⟩) hk
   rcases hw with hw | ⟨hw, hx1, hc3⟩

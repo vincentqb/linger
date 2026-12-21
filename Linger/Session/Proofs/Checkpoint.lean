@@ -419,10 +419,21 @@ theorem rRows_bounded (bytes : List UInt8) (cols rows : Nat) :
   simp only [rRow_bounded]
   rw [rList_filter (fun l => rRow l) (fun row => row.size ≤ cols), Option.filter_filter]
 
-theorem rt_cursor : RT wCursor rCursor := by
+/-- A cursor's byte reads as the hold and the wait it writes, in every format (`waitOf`). -/
+theorem waitOf_waitByte (old : Bool) (c : Cursor) :
+    waitOf old (waitByte c) = some (c.pending, c.armed) := by
+  obtain ⟨x, y, pending, armed⟩ := c
+  cases pending <;> cases armed <;> rfl
+
+/-- A cursor's byte reads back as its hold and its wait, before what follows it. -/
+theorem rt_wait (old : Bool) (c : Cursor) (rest : List UInt8) :
+    rWait old ([waitByte c] ++ rest) = some ((c.pending, c.armed), rest) := by
+  simp only [List.singleton_append, rWait, waitOf_waitByte, Option.map_some]
+
+theorem rt_cursor (old : Bool) : RT wCursor (rCursor old) := by
   intro c rest
   unfold wCursor rCursor
-  simp only [List.append_assoc, rt_nat, rt_bool, Option.bind_eq_bind, Option.bind_some]
+  simp only [List.append_assoc, rt_nat, rt_wait, Option.bind_eq_bind, Option.bind_some]
 
 theorem encodingOf_encodingByte (e : Encoding) : encodingOf (encodingByte e) = some e := by
   cases e <;> rfl
@@ -458,7 +469,7 @@ theorem rt_originTail (origin g0 g1 so : Bool) (rest : List UInt8) :
     rOriginTail (wOriginTail origin g0 g1 so ++ rest) = some ((origin, g0, g1, so), rest) := by
   cases origin <;> cases g0 <;> cases g1 <;> cases so <;> rfl
 
-theorem rt_saved : RT wSaved (rSaved false) := by
+theorem rt_saved (old : Bool) : RT wSaved (rSaved old false) := by
   intro s rest
   unfold wSaved wSavedV1 rSaved
   simp only [List.append_assoc, rt_cursor, rt_pen, rt_originTail, Option.bind_eq_bind,
@@ -466,8 +477,8 @@ theorem rt_saved : RT wSaved (rSaved false) := by
 
 /-- Format version 1's saved cursor reads back with only its position and pen, which is all
 version 1 recorded: origin mode off and the character sets ASCII, G0 shifted in. -/
-theorem rt_savedV1 (s : Saved) (rest : List UInt8) :
-    rSaved true (wSavedV1 s ++ rest) = some ({ cur := s.cur, pen := s.pen }, rest) := by
+theorem rt_savedV1 (old : Bool) (s : Saved) (rest : List UInt8) :
+    rSaved old true (wSavedV1 s ++ rest) = some ({ cur := s.cur, pen := s.pen }, rest) := by
   unfold wSavedV1 rSaved
   simp only [List.append_assoc, rt_cursor, rt_pen, Option.bind_eq_bind, Option.bind_some,
     ↓reduceIte]
@@ -503,8 +514,8 @@ theorem rRing_bounded (bytes : List UInt8) (limit length : Nat) :
         simp [Option.filter_some, Ring.size, h, h2]
 
 /-- The stash reads back when each of its cells keeps the cell rule. -/
-theorem rt_alt :
-    RTIf (fun a => wAlt a) (fun l => rAlt l)
+theorem rt_alt (old : Bool) :
+    RTIf (fun a => wAlt a) (fun l => rAlt old l)
       (fun a => a.all fun screen => rowsWithin screen.1) := by
   unfold wAlt rAlt
   apply rtIf_opt
@@ -515,8 +526,8 @@ theorem rt_alt :
 
 /-- Format version 1's stash reads back with only its saved cursor's position and pen, when each
 of its cells keeps the cell rule. -/
-theorem rt_altV1 (a : Option (Array Row × Saved)) (rest : List UInt8) :
-    rAlt (wAlt a true ++ rest) none none true =
+theorem rt_altV1 (old : Bool) (a : Option (Array Row × Saved)) (rest : List UInt8) :
+    rAlt old (wAlt a true ++ rest) none none true =
       if a.all fun screen => rowsWithin screen.1 then
         some (a.map (fun (g, sv) => (g, { cur := sv.cur, pen := sv.pen })), rest)
       else none := by
@@ -551,8 +562,8 @@ theorem rt_bellTail (bell : Bool) (last : Option Char) (slots : Slots) (kept end
 
 /-- The kept alternate screen reads back, after a bell's byte that says whether it follows, when
 each of its cells keeps the cell rule. -/
-theorem rt_kept (k : Option (Array Row × Saved)) (rest : List UInt8) :
-    rKept k.isSome (wKept k ++ rest) =
+theorem rt_kept (old : Bool) (k : Option (Array Row × Saved)) (rest : List UInt8) :
+    rKept old k.isSome (wKept k ++ rest) =
       if k.all fun screen => rowsWithin screen.1 then some (k, rest) else none := by
   cases k with
   | none => rfl
@@ -606,9 +617,9 @@ theorem endsOf_getD (v : Vt) :
 /-- The history read back without its ends, given them back, is the history. -/
 theorem ring_ends (r : Ring) : { { r with ends := #[] } with ends := r.ends } = r := rfl
 
-theorem rAlt_bounded (bytes : List UInt8) (cols rows : Nat) (legacy : Bool) :
-    rAlt bytes (some cols) (some rows) legacy =
-      (rAlt bytes none none legacy).filter
+theorem rAlt_bounded (old : Bool) (bytes : List UInt8) (cols rows : Nat) (legacy : Bool) :
+    rAlt old bytes (some cols) (some rows) legacy =
+      (rAlt old bytes none none legacy).filter
         (fun out =>
           out.1.all
             (fun screen =>
@@ -625,16 +636,16 @@ theorem rAlt_bounded (bytes : List UInt8) (cols rows : Nat) (legacy : Bool) :
     cases h : grid.all (fun row => row.size ≤ cols) && grid.length ≤ rows <;>
       simp only [Option.filter_some, h, Bool.false_eq_true, ite_false, ite_true,
         Option.bind_eq_bind, Option.bind_none, Option.bind_some] <;>
-      cases hs : rSaved legacy rest <;>
+      cases hs : rSaved old legacy rest <;>
       simp only [Option.bind_none, Option.bind_some, Option.filter_none]
     all_goals
       rename_i pair
       obtain ⟨sv, tail⟩ := pair
       simp only [Option.filter_some, List.size_toArray, h, Bool.false_eq_true, ite_false, ite_true]
 
-theorem rKept_bounded (follows : Bool) (bytes : List UInt8) (cols rows : Nat) :
-    rKept follows bytes (some cols) (some rows) =
-      (rKept follows bytes).filter
+theorem rKept_bounded (old follows : Bool) (bytes : List UInt8) (cols rows : Nat) :
+    rKept old follows bytes (some cols) (some rows) =
+      (rKept old follows bytes).filter
         (fun out =>
           out.1.all
             (fun screen =>
@@ -651,7 +662,7 @@ theorem rKept_bounded (follows : Bool) (bytes : List UInt8) (cols rows : Nat) :
       cases h : grid.all (fun row => row.size ≤ cols) && grid.length ≤ rows <;>
         simp only [Option.filter_some, h, Bool.false_eq_true, ite_false, ite_true,
           Option.bind_eq_bind, Option.bind_none, Option.bind_some] <;>
-        cases hs : rSaved false rest <;>
+        cases hs : rSaved old false rest <;>
         simp only [Option.bind_none, Option.bind_some, Option.filter_none]
       all_goals
         rename_i pair
@@ -847,6 +858,25 @@ theorem within_of_liveReachable {v : Vt} (h : LiveReachableVt v) : within v = tr
   within_of_good (good_of_liveReachable h) (renderable_of_liveReachable h)
     (tabsOk_of_liveReachable h) (historyLaid_of_liveReachable h)
 
+/-- A cursor that waits to wrap only while it holds writes a byte of 0 to 2. -/
+theorem waitByte_le_two {c : Cursor} (h : c.armed = true → c.pending = true) : waitByte c ≤ 2 := by
+  unfold waitByte
+  cases hp : c.pending <;> cases ha : c.armed
+  · decide
+  · exact absurd (hp.symm.trans (h ha)) Bool.false_ne_true
+  · decide
+  · decide
+
+/-- **A live terminal's cursors write bytes of 0 to 2**: the shown one, the one DECSC saved, the
+one the stashed main screen saved and the one XTSAVE kept. -/
+theorem waits_live {v : Vt} (h : LiveReachableVt v) :
+    waitByte v.cursor ≤ 2 ∧
+      waitByte v.saved.cur ≤ 2 ∧
+      (∀ g s, v.altGrid = some (g, s) → waitByte s.cur ≤ 2) ∧ waitByte v.altSaved.cur ≤ 2 :=
+  have good := good_of_liveReachable h
+  ⟨waitByte_le_two good.armHeld, waitByte_le_two good.savArmHeld, fun g s hs =>
+    waitByte_le_two (good.altArmHeld g s hs), waitByte_le_two good.keptArmHeld⟩
+
 /-- **The reader's early guards refuse exactly the records outside the store's bounds, and change
 nothing else.** On every byte string, including accepted noncanonical encodings, `rVt` is the
 unrestricted reader chain with the dimensions checked before any row is read and the fields held to
@@ -863,21 +893,21 @@ theorem rVt_guarded (version : Nat) (bytes : List UInt8) :
         else
           do
             let (grid, l) ← rList rRow l
-            let (cursor, l) ← rCursor l
+            let (cursor, l) ← rCursor (version < 11) l
             let (pen, l) ← rPen l
             let (modes, l) ← rModes (2 < version) l
             let (top, l) ← rNat l
             let (bot, l) ← rNat l
             let (tabs, l) ← rList rBool l
             let (sb, l) ← rRing l
-            let (alt, l) ← rAlt l none none (version == 1)
-            let (saved, l) ← rSaved (version == 1) l
+            let (alt, l) ← rAlt (version < 11) l none none (version == 1)
+            let (saved, l) ← rSaved (version < 11) (version == 1) l
             let (title, l) ← rStr l
             let (g0, l) ← rBool l
             let (g1, l) ← rBool l
             let (shift, l) ← rBool l
             let ((bell, last, slots, follows, endsFollow), l) ← rBellTail l
-            let (kept, l) ← rKept follows l
+            let (kept, l) ← rKept (version < 11) follows l
             let (endings, l) ← rEnds endsFollow l
             if fieldsWithin cols rows grid.toArray tabs.toArray sb alt kept then
               let k := kept.getD (keptDefault cols rows alt)
@@ -952,7 +982,28 @@ constructor's decision.** The reader refuses the record of a terminal the store 
 (`rt_cell`); every other default combinator remains an unconditional inverse.
 
 The claims above it read off this one: `rt_vt` by `ofDecoded_of_good`, `rt_vt_fit` by
-`Vt.ofDecoded_fit` and `rt_vt_outside` by `within`. -/
+`Vt.ofDecoded_fit` and `rt_vt_outside` by `within`. Every format from 3 reads a terminal's record
+so, its cursors' bytes among them (`waitOf_waitByte`). -/
+theorem rVt_fieldsAt {n : Nat} (hn : 2 < n) (v : Vt) (rest : List UInt8) :
+    rVt n (wVt v ++ rest) =
+      if within v then
+        (Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen v.modes v.top v.bot v.tabs v.sb v.altGrid
+              v.saved v.title v.g0Line v.g1Line v.shiftOut v.bell v.last v.slots v.altKept
+              v.altSaved v.ends v.stashEnds v.keptEnds).map
+          (fun w => (w, rest))
+      else none := by
+  have shape : decide (2 < n) = true := decide_eq_true hn
+  have later : (n == 1) = false := beq_eq_false_iff_ne.mpr (by omega)
+  rw [rVt_guarded, within_eq]
+  unfold wVt
+  simp only [shape, later, Nat.reduceBEq, Nat.reduceLT, decide_true, Bool.false_eq_true, ↓reduceIte,
+    List.append_assoc, rt_nat, rt_rows, rt_cursor, rt_pen, rt_modes, rt_list rt_bool, rt_ring,
+    rt_alt, rt_saved, rt_str, rt_bool, rt_bellTail, rt_kept, keptOf_getD, rt_ends, endsOf_getD,
+    Option.bind_eq_bind, Option.bind_some, bind_ite, Array.toArray_toList]
+  refine checks_nest _ _ _ _ _ _ ?_
+  exact Option.map_eq_bind.symm
+
+/-- Format version 4's reader reads a terminal's record as `rVt_fieldsAt` says. -/
 theorem rVt_fields (v : Vt) (rest : List UInt8) :
     rVt 4 (wVt v ++ rest) =
       if within v then
@@ -960,15 +1011,7 @@ theorem rVt_fields (v : Vt) (rest : List UInt8) :
               v.saved v.title v.g0Line v.g1Line v.shiftOut v.bell v.last v.slots v.altKept
               v.altSaved v.ends v.stashEnds v.keptEnds).map
           (fun w => (w, rest))
-      else none := by
-  rw [rVt_guarded, within_eq]
-  unfold wVt
-  simp only [Nat.reduceBEq, Nat.reduceLT, decide_true, Bool.false_eq_true, ↓reduceIte,
-    List.append_assoc, rt_nat, rt_rows, rt_cursor, rt_pen, rt_modes, rt_list rt_bool, rt_ring,
-    rt_alt, rt_saved, rt_str, rt_bool, rt_bellTail, rt_kept, keptOf_getD, rt_ends, endsOf_getD,
-    Option.bind_eq_bind, Option.bind_some, bind_ite, Array.toArray_toList]
-  refine checks_nest _ _ _ _ _ _ ?_
-  exact Option.map_eq_bind.symm
+      else none := rVt_fieldsAt (by decide) v rest
 
 /-- **A format version 2 record decodes to the same fields with the terminal's own cursor
 shape**, within the same bounds: the one difference between versions 2 and 3. -/
@@ -1070,7 +1113,7 @@ theorem good_withSavedV1 {v : Vt} (h : Good v)
   refine
     { h with
       originIn := fun ho => by simp [Vt.originRow, (hin ho).1, (hin ho).2], altCur := ?_,
-      altPendX := ?_, keptBlank := ?_ }
+      altPendX := ?_, keptBlank := ?_, altArmHeld := ?_ }
   · intro g sv heq
     cases hv : v.altGrid with
     | none =>
@@ -1098,6 +1141,16 @@ theorem good_withSavedV1 {v : Vt} (h : Good v)
     | some x =>
       obtain ⟨g0, s0⟩ := x
       exact h.keptBlank g0 s0 hv
+  · intro g sv heq
+    cases hv : v.altGrid with
+    | none =>
+      rw [hv] at heq; exact nomatch heq
+    | some x =>
+      obtain ⟨g0, s0⟩ := x
+      rw [hv] at heq
+      simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at heq
+      obtain ⟨-, rfl⟩ := heq
+      exact h.altArmHeld g0 s0 hv
 
 theorem renderable_withSavedV1 {v : Vt} (h : Renderable v) :
     Renderable
@@ -1198,9 +1251,9 @@ theorem quiesce_of_ofDecoded {cols rows : Nat} {grid : Array Row} {cursor : Curs
   exact quiesce_eq_self (fit_pstate _) (fit_u8need _) (fit_u8acc _)
 
 /-- **The door admits the fit of a terminal whose record it accepts**, when the terminal's parser
-is at rest, REP's character is one REP may repeat, its title is one a run sets and its fit's cursor
-stands where origin mode lets it: what it returns is that fit (`ofDecoded_eq_some`), which a
-session can therefore hold. -/
+is at rest, REP's character is one REP may repeat, its title is one a run sets, its fit's cursor
+stands where origin mode lets it and each of its fit's cursors waits to wrap only where it holds:
+what it returns is that fit (`ofDecoded_eq_some`), which a session can therefore hold. -/
 theorem liveReachable_fit_of_ofDecoded {v : Vt}
     (hd :
       (Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen v.modes v.top v.bot v.tabs v.sb v.altGrid
@@ -1213,7 +1266,11 @@ theorem liveReachable_fit_of_ofDecoded {v : Vt}
       v.fit.modes.origin = true →
         Vt.originRow v.fit.top v.fit.bot v.fit.cursor.y v.fit.saved
             (Vt.otherOf v.fit.altGrid v.fit.altSaved) =
-          true) :
+          true)
+    (hc : v.fit.cursor.armed = true → v.fit.cursor.pending = true)
+    (hs : v.fit.saved.cur.armed = true → v.fit.saved.cur.pending = true)
+    (hg : ∀ g s, v.fit.altGrid = some (g, s) → s.cur.armed = true → s.cur.pending = true)
+    (hk : v.fit.altSaved.cur.armed = true → v.fit.altSaved.cur.pending = true) :
     LiveReachableVt v.fit := by
   obtain ⟨w, hw⟩ := Option.isSome_iff_exists.mp hd
   obtain ⟨-, hv, -⟩ := ofDecoded_eq_some hw
@@ -1222,7 +1279,7 @@ theorem liveReachable_fit_of_ofDecoded {v : Vt}
   cases v
   simp only at hp hn ha hl hf
   subst hp hn ha
-  rw [hl, hf, confine_eq_self ho] at hv
+  rw [hl, hf, confine_eq_self ho hc hs hg hk] at hv
   exact hv ▸ live
 
 /-- Every accepted byte string reaches the checked constructor, so the decoder's door admits
@@ -1298,7 +1355,16 @@ theorem rVt_live {version : Nat} {l : List UInt8} {v : Vt} {rest : List UInt8}
 `load_save_none_of_cols_zero` go through it instead of unfolding the decision into the
 parser chain. -/
 
-theorem stripMagic_magic (p : List UInt8) : stripMagic (magic ++ p) = some (10, p) := rfl
+theorem stripMagic_magic (p : List UInt8) : stripMagic (magic ++ p) = some (11, p) := rfl
+
+/-- Format version 11 reads a terminal's record as versions 4 to 10 did: its layout is theirs, and
+they read each byte it writes of a cursor's hold and wait as it does (`waitOf_waitByte`). -/
+theorem rVt_eleven (v : Vt) (rest : List UInt8) :
+    rVt 11 (wVt v ++ rest) = rVt 4 (wVt v ++ rest) := by
+  rw [rVt_fieldsAt (by decide), rVt_fieldsAt (by decide)]
+
+/-- Format version 10's tag. -/
+theorem stripMagic_v10 (p : List UInt8) : stripMagic (magicV10 ++ p) = some (10, p) := rfl
 
 /-- Format version 10 reads its terminal as versions 4 to 9 did: its layout is version 9's. -/
 theorem rVt_ten : rVt 10 = rVt 4 := rfl
@@ -1429,7 +1495,7 @@ theorem load_save_append (c : Ckpt Vt.Vt) (h : Good c.vt) (hren : Renderable c.v
   unfold load save
   simp only [List.append_assoc]
   rw [stripMagic_magic]
-  simp only [rVt_ten, rt_vt _ h hren htabs hh, rt_str, rt_list (rt_pair rt_str rt_str),
+  simp only [rVt_eleven, rt_vt _ h hren htabs hh, rt_str, rt_list (rt_pair rt_str rt_str),
     Option.bind_eq_bind, Option.bind_some]
   cases rest <;> rfl
 
@@ -1468,7 +1534,7 @@ theorem load_save_fit (c : Ckpt Vt.Vt) (hw : within c.vt = true) (h : LiveReacha
   unfold load save
   simp only [List.append_assoc]
   rw [stripMagic_magic]
-  simp only [rVt_ten,
+  simp only [rVt_eleven,
     rt_vt_fit c.vt hw (good_of_liveReachable h) (renderable_of_liveReachable h)
         (tabsOk_of_liveReachable h) (historyLaid_of_liveReachable h),
     rt_str, rt_list (rt_pair rt_str rt_str), Option.bind_eq_bind, Option.bind_some]
@@ -1480,8 +1546,24 @@ theorem load_save_outside (c : Ckpt Vt.Vt) (hw : within c.vt = false) : load (sa
   unfold load save
   simp only [List.append_assoc]
   rw [stripMagic_magic]
-  simp only [Option.bind_eq_bind, Option.bind_some, rVt_ten]
+  simp only [Option.bind_eq_bind, Option.bind_some, rVt_eleven]
   rw [rt_vt_outside c.vt hw]
+  rfl
+
+/-- **A format version 10 checkpoint still loads.** The record version 10 wrote of a state a live
+session can hold, version 11's layout under its own tag, loads to that state with its parser
+quiesced and its labels as they are. -/
+theorem load_saveV10_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
+    load (saveV10 c) = some { c with vt := c.vt.quiesce } := by
+  rw [show saveV10 c = saveV10 c ++ [] from (List.append_nil _).symm]
+  unfold load saveV10
+  simp only [List.append_assoc]
+  rw [stripMagic_v10]
+  simp only [Option.bind_eq_bind, Option.bind_some]
+  rw [rVt_ten,
+    rt_vt c.vt (good_of_liveReachable h) (renderable_of_liveReachable h) (tabsOk_of_liveReachable h)
+      (historyLaid_of_liveReachable h)]
+  simp only [rt_str, rt_list (rt_pair rt_str rt_str), Option.bind_some]
   rfl
 
 /-- **A format version 9 checkpoint still loads.** The record version 9 wrote of a state a live
@@ -1954,9 +2036,16 @@ theorem rRowB_mirrors (maxLength : Option Nat) :
     Function.comp_def, Array.toArray_toList]
   exact Option.map_eq_bind
 
-theorem rCursorB_mirrors : Mirrors rCursorB rCursor := by
+theorem rWaitB_mirrors (old : Bool) : Mirrors (rWaitB old) (rWait old) := by
   intro b i
-  simp only [rCursorB, rCursor, Option.bind_eq_bind, ← rNatB_mirrors, ← rBoolB_mirrors,
+  by_cases h : i < b.size
+  · rw [drop_lt h]
+    cases e : waitOf old b[i] <;> simp [rWaitB, rWait, h, e]
+  · simp [rWaitB, rWait, h, drop_ge h]
+
+theorem rCursorB_mirrors (old : Bool) : Mirrors (rCursorB old) (rCursor old) := by
+  intro b i
+  simp only [rCursorB, rCursor, Option.bind_eq_bind, ← rNatB_mirrors, ← rWaitB_mirrors old,
     Option.bind_map, Option.map_bind, Function.comp_def, Option.map_some]
 
 theorem rEncodingTailB_mirrors : Mirrors rEncodingTailB rEncodingTail := by
@@ -1992,12 +2081,12 @@ theorem rOriginTailB_mirrors : Mirrors rOriginTailB rOriginTail := by
     · simp [rOriginTailB, rOriginTail, h, hc]
   · simp [rOriginTailB, rOriginTail, h, drop_ge h]
 
-theorem rSavedB_mirrors (legacy : Bool) : Mirrors (rSavedB legacy) (rSaved legacy) := by
+theorem rSavedB_mirrors (old legacy : Bool) : Mirrors (rSavedB old legacy) (rSaved old legacy) := by
   intro b i
   cases legacy <;>
     simp only [rSavedB, rSaved, Bool.false_eq_true, ↓reduceIte, Option.bind_eq_bind,
-      ← rCursorB_mirrors, ← rPenB_mirrors, ← rOriginTailB_mirrors, Option.bind_map, Option.map_bind,
-      Function.comp_def, Option.map_some]
+      ← rCursorB_mirrors old, ← rPenB_mirrors, ← rOriginTailB_mirrors, Option.bind_map,
+      Option.map_bind, Function.comp_def, Option.map_some]
 
 theorem rRingB_mirrors (maxRows maxLength : Option Nat) :
     Mirrors (fun b i => rRingB b i maxRows maxLength) (fun l => rRing l maxRows maxLength) := by
@@ -2006,13 +2095,13 @@ theorem rRingB_mirrors (maxRows maxLength : Option Nat) :
     ← rListB_mirrors (rRowB_mirrors maxLength), Option.bind_map, Option.map_bind, Function.comp_def,
     Option.map_some]
 
-theorem rAltB_mirrors (maxCols maxRows : Option Nat) (legacy : Bool) :
-    Mirrors (fun b i => rAltB b i maxCols maxRows legacy)
-      (fun l => rAlt l maxCols maxRows legacy) := by
+theorem rAltB_mirrors (old : Bool) (maxCols maxRows : Option Nat) (legacy : Bool) :
+    Mirrors (fun b i => rAltB old b i maxCols maxRows legacy)
+      (fun l => rAlt old l maxCols maxRows legacy) := by
   intro b i
   apply rOptB_mirrors
   intro b i
-  simp only [← rListB_mirrors (rRowB_mirrors maxCols), ← rSavedB_mirrors legacy,
+  simp only [← rListB_mirrors (rRowB_mirrors maxCols), ← rSavedB_mirrors old legacy,
     Option.bind_eq_bind, Option.bind_map, Option.map_bind, Function.comp_def, Option.map_some]
 
 theorem rEncodingB_mirrors : Mirrors rEncodingB rEncoding := by
@@ -2037,15 +2126,15 @@ theorem rBellTailB_mirrors : Mirrors rBellTailB rBellTail := by
         Option.map_bind, Option.map_map, Function.comp_def, Option.map_some, Option.bind_some]
   · simp [rBellTailB, rBellTail, h, drop_ge h]
 
-theorem rKeptB_mirrors (follows : Bool) (maxCols maxRows : Option Nat) :
-    Mirrors (fun b i => rKeptB follows b i maxCols maxRows)
-      (fun l => rKept follows l maxCols maxRows) := by
+theorem rKeptB_mirrors (old follows : Bool) (maxCols maxRows : Option Nat) :
+    Mirrors (fun b i => rKeptB old follows b i maxCols maxRows)
+      (fun l => rKept old follows l maxCols maxRows) := by
   intro b i
   cases follows with
   | false => rfl
   | true =>
     simp only [rKeptB, rKept, ↓reduceIte, ← rListB_mirrors (rRowB_mirrors maxCols),
-      ← rSavedB_mirrors false, Option.bind_eq_bind, Option.bind_map, Option.map_bind,
+      ← rSavedB_mirrors old false, Option.bind_eq_bind, Option.bind_map, Option.map_bind,
       Function.comp_def, Option.map_some]
 
 theorem rEndB_mirrors : Mirrors rEndB rEnd := by
@@ -2074,11 +2163,13 @@ theorem rVtB_mirrors (version : Nat) : Mirrors (rVtB version) (rVt version) := b
   funext r
   split
   · rfl
-  · simp only [← rListB_mirrors (rRowB_mirrors (some c.1)), ← rCursorB_mirrors, ← rPenB_mirrors,
-      ← rModesB_mirrors (2 < version), ← rNatB_mirrors, ← rListB_mirrors rBoolB_mirrors,
-      ← rRingB_mirrors, ← rAltB_mirrors _ _ (version == 1), ← rSavedB_mirrors (version == 1),
-      ← rStrB_mirrors, ← rBoolB_mirrors, ← rBellTailB_mirrors, ← rKeptB_mirrors, ← rEndsB_mirrors,
-      Option.bind_map, Option.map_bind, Function.comp_def, Option.map_some]
+  · simp only [← rListB_mirrors (rRowB_mirrors (some c.1)), ← rCursorB_mirrors (version < 11),
+      ← rPenB_mirrors, ← rModesB_mirrors (2 < version), ← rNatB_mirrors,
+      ← rListB_mirrors rBoolB_mirrors, ← rRingB_mirrors,
+      ← rAltB_mirrors (version < 11) _ _ (version == 1),
+      ← rSavedB_mirrors (version < 11) (version == 1), ← rStrB_mirrors, ← rBoolB_mirrors,
+      ← rBellTailB_mirrors, ← rKeptB_mirrors (version < 11), ← rEndsB_mirrors, Option.bind_map,
+      Option.map_bind, Function.comp_def, Option.map_some]
 
 theorem prefixB_mirrors (p : List UInt8) (b : ByteArray) (i : Nat) :
     (prefixB p b i).map (b.data.toList.drop ·) = p.isPrefixOf? (b.data.toList.drop i) := by
@@ -2095,6 +2186,7 @@ position where it starts. -/
 theorem stripMagicB_mirrors (b : ByteArray) :
     (stripMagicB b).map (fun p => (p.1, b.data.toList.drop p.2)) = stripMagic b.data.toList := by
   have hp := prefixB_mirrors magic b 0
+  have h10 := prefixB_mirrors magicV10 b 0
   have h9 := prefixB_mirrors magicV9 b 0
   have h8 := prefixB_mirrors magicV8 b 0
   have h7 := prefixB_mirrors magicV7 b 0
@@ -2104,18 +2196,30 @@ theorem stripMagicB_mirrors (b : ByteArray) :
   have h3 := prefixB_mirrors magicV3 b 0
   have h2 := prefixB_mirrors magicV2 b 0
   have hl := prefixB_mirrors legacyMagic b 0
-  rw [List.drop_zero] at hp h9 h8 h7 h6 h5 h4 h3 h2 hl
+  rw [List.drop_zero] at hp h10 h9 h8 h7 h6 h5 h4 h3 h2 hl
   unfold stripMagicB stripMagic
-  rw [← hp, ← h9, ← h8, ← h7, ← h6, ← h5, ← h4, ← h3, ← h2, ← hl]
-  cases prefixB magic b 0 <;> cases prefixB magicV9 b 0 <;> cases prefixB magicV8 b 0 <;>
-    cases prefixB magicV7 b 0 <;>
-    cases prefixB magicV6 b 0 <;>
-    cases prefixB magicV5 b 0 <;>
-    cases prefixB magicV4 b 0 <;>
-    cases prefixB magicV3 b 0 <;>
-    cases prefixB magicV2 b 0 <;>
-    cases prefixB legacyMagic b 0 <;>
-    rfl
+  rw [← hp, ← h10, ← h9, ← h8, ← h7, ← h6, ← h5, ← h4, ← h3, ← h2, ← hl]
+  cases prefixB magic b 0
+  case some => rfl
+  cases prefixB magicV10 b 0
+  case some => rfl
+  cases prefixB magicV9 b 0
+  case some => rfl
+  cases prefixB magicV8 b 0
+  case some => rfl
+  cases prefixB magicV7 b 0
+  case some => rfl
+  cases prefixB magicV6 b 0
+  case some => rfl
+  cases prefixB magicV5 b 0
+  case some => rfl
+  cases prefixB magicV4 b 0
+  case some => rfl
+  cases prefixB magicV3 b 0
+  case some => rfl
+  cases prefixB magicV2 b 0
+  case some => rfl
+  cases prefixB legacyMagic b 0 <;> rfl
 
 /-- **The runtime decoder is `load`**: on any byte array, `loadBytes` returns what `load`
 returns on the array's bytes, so `load_good`, `load_live`, `load_save_live` and every other
@@ -2298,21 +2402,21 @@ theorem save_split (c : Ckpt Vt.Vt) : save c = magic ++ (save c).drop 5 := by
   rw [save_drop]
   simp only [save, List.append_assoc]
 
-/-- Today's record of a checkpoint with its tag's version byte made 10, the format it names, is
+/-- Today's record of a checkpoint with its tag's version byte made 11, the format it names, is
 that record. -/
-theorem saveBytes_retag (c : Ckpt Vt.Vt) : (saveBytes c).set! 4 10 = saveBytes c := by
+theorem saveBytes_retag (c : Ckpt Vt.Vt) : (saveBytes c).set! 4 11 = saveBytes c := by
   rw [saveBytes_eq]
-  show (⟨((save c).toArray).set! 4 10⟩ : ByteArray) = _
+  show (⟨((save c).toArray).set! 4 11⟩ : ByteArray) = _
   simp only [Array.set!_eq_setIfInBounds, List.setIfInBounds_toArray]
   rfl
 
 /-- Today's layout of a checkpoint under the header of a format, with the tag's version byte made
-10, is today's record of it. -/
+11, is today's record of it. -/
 theorem header_retag (v : Nat) (c : Ckpt Vt.Vt) :
-    (⟨(header v ++ (saveBytes c).data.toList.drop 5).toArray⟩ : ByteArray).set! 4 10 =
+    (⟨(header v ++ (saveBytes c).data.toList.drop 5).toArray⟩ : ByteArray).set! 4 11 =
       saveBytes c := by
   rw [saveBytes_eq]
-  show (⟨((header v ++ (save c).drop 5).toArray).set! 4 10⟩ : ByteArray) = _
+  show (⟨((header v ++ (save c).drop 5).toArray).set! 4 11⟩ : ByteArray) = _
   conv =>
     rhs; rw [save_split]
   simp only [Array.set!_eq_setIfInBounds, List.setIfInBounds_toArray]
@@ -2336,16 +2440,16 @@ theorem readFields_labelsOf (version : Nat) (labels : List (String × String)) :
   · have four : ¬version < 4 := by omega
     simp [five, four]
 
-/-- A record whose tag names `version`, and whose terminal reads as that of a record of format 10
+/-- A record whose tag names `version`, and whose terminal reads as that of a record of format 11
 past its tag, reads as that record with its labels as they meant then (`labelsOf`). -/
 theorem load_relabel {l l' rest rest' : List UInt8} {version : Nat}
-    (strip : stripMagic l = some (version, rest)) (strip' : stripMagic l' = some (10, rest'))
-    (same : rVt version rest = rVt 10 rest') :
+    (strip : stripMagic l = some (version, rest)) (strip' : stripMagic l' = some (11, rest'))
+    (same : rVt version rest = rVt 11 rest') :
     load l = (load l').map fun d => { d with fields := labelsOf version d.fields } := by
   unfold load
   rw [strip, strip']
   simp only [Option.bind_eq_bind, Option.bind_some, same]
-  cases rVt 10 rest' with
+  cases rVt 11 rest' with
   | none => rfl
   | some p =>
     obtain ⟨vt, r1⟩ := p
@@ -2361,8 +2465,8 @@ theorem load_relabel {l l' rest rest' : List UInt8} {version : Nat}
         obtain ⟨labels, r3⟩ := r
         cases r3 <;> simp [readFields_labelsOf, labelsOf]
 
-/-- Today's record's tag names format 10. -/
-theorem stripMagic_save (c : Ckpt Vt.Vt) : stripMagic (save c) = some (10, (save c).drop 5) := by
+/-- Today's record's tag names format 11. -/
+theorem stripMagic_save (c : Ckpt Vt.Vt) : stripMagic (save c) = some (11, (save c).drop 5) := by
   have strip := stripMagic_magic ((save c).drop 5)
   rwa [← save_split] at strip
 
@@ -2371,11 +2475,11 @@ theorem saveBytes_tag (c : Ckpt Vt.Vt) : (saveBytes c).data.toList.take 5 = magi
   rw [saveBytes_eq]
   exact save_tag c
 
-/-- The tag of a format from 3 to 9 strips to that format. -/
-theorem stripMagic_header {v : Nat} (hv : v ∈ [3, 4, 5, 6, 7, 8, 9]) (p : List UInt8) :
+/-- The tag of a format from 3 to 10 strips to that format. -/
+theorem stripMagic_header {v : Nat} (hv : v ∈ [3, 4, 5, 6, 7, 8, 9, 10]) (p : List UInt8) :
     stripMagic (header v ++ p) = some (v, p) := by
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
-  rcases hv with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
+  rcases hv with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
 
 /-- The tag of format 1 or 2 strips to that format. -/
 theorem stripMagic_early {v : Nat} (hv : v ∈ [1, 2]) (p : List UInt8) :
@@ -2383,18 +2487,19 @@ theorem stripMagic_early {v : Nat} (hv : v ∈ [1, 2]) (p : List UInt8) :
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
   rcases hv with rfl | rfl <;> rfl
 
-/-- **A record of format 3 to 9 reads as today's does**: its format's header, then the layout of
+/-- **A record of format 3 to 10 reads as today's does**: its format's header, then the layout of
 today's record of a checkpoint, loads as that record, with its labels as they meant then
 (`labelsOf`). -/
-theorem loadBytes_retagged {v : Nat} (hv : v ∈ [3, 4, 5, 6, 7, 8, 9]) (c : Ckpt Vt.Vt)
+theorem loadBytes_retagged {v : Nat} (hv : v ∈ [3, 4, 5, 6, 7, 8, 9, 10]) (c : Ckpt Vt.Vt)
     (old : ByteArray) (tagged : old.data.toList = header v ++ (saveBytes c).data.toList.drop 5) :
     loadBytes old =
       (loadBytes (saveBytes c)).map fun d => { d with fields := labelsOf v d.fields } := by
   rw [loadBytes_eq, loadBytes_eq, tagged, saveBytes_eq]
   dsimp only
   refine load_relabel (stripMagic_header hv ((save c).drop 5)) (stripMagic_save c) ?_
+  rw [save_drop, rVt_eleven]
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
-  rcases hv with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
+  rcases hv with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
 
 theorem map_pair (o : Option Vt) (f : Vt → Vt) (rest : List UInt8) :
     (o.map f).map (fun w => (w, rest)) = (o.map fun w => (w, rest)).map fun p => (f p.1, p.2) := by
@@ -2419,7 +2524,7 @@ theorem load_save_retitle (c : Ckpt Vt.Vt) (t : String) :
       (load (save c)).map fun d => { d with vt := { d.vt with title := Vt.titleFit t } } := by
   unfold load
   rw [stripMagic_save, stripMagic_save, save_drop, save_drop]
-  simp only [Option.bind_eq_bind, Option.bind_some, rVt_ten]
+  simp only [Option.bind_eq_bind, Option.bind_some, rVt_eleven]
   rw [rVt_retitle]
   cases rVt 4 (wVt c.vt ++ (wStr c.cwd ++ wList (wPair wStr wStr) c.fields)) with
   | none => rfl
@@ -2597,7 +2702,7 @@ theorem format2_common (c : Ckpt Vt.Vt) (a b : List UInt8)
   · rw [loadBytes_eq, loadBytes_eq, two, saveBytes_eq]
     dsimp only
     refine load_relabel (stripMagic_early (by decide) _) (stripMagic_save _) ?_
-    rw [save_drop, rVt_ten, rVt_fieldsV2, rVt_fields]
+    rw [save_drop, rVt_eleven, rVt_fieldsV2, rVt_fields]
     rfl
 
 /-- **A record of format 1 is today's record of its terminal with the cursor's shape and the
@@ -2649,7 +2754,7 @@ theorem format1_common (c : Ckpt Vt.Vt) (a b : List UInt8)
   · rw [loadBytes_eq, loadBytes_eq, common_eq, saveBytes_eq]
     dsimp only
     refine load_relabel (stripMagic_early (by decide) _) (stripMagic_save _) ?_
-    rw [save_drop, rVt_ten, rVt_fieldsV1, rVt_fields]
+    rw [save_drop, rVt_eleven, rVt_fieldsV1, rVt_fields]
     dsimp only
     simp only [Vt.withSavedOrigin, Vt.withShape, Option.map_map]
     rfl

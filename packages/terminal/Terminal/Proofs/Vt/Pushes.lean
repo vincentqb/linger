@@ -307,7 +307,9 @@ theorem printWrap (v : Vt) : Pushes Vt.printWrap 1 v := by
   intro r t bl m
   unfold Vt.printWrap
   split
-  · exact wrapEnding v _ r t bl m
+  · split
+    · exact wrapEnding v _ r t bl m
+    · exact Pushed.none rfl rfl
   · exact Pushed.none rfl rfl
 
 theorem printWideWrap (v : Vt) (w : Nat) : Pushes (·.printWideWrap w) 1 v := by
@@ -494,14 +496,21 @@ theorem cursor_printPut (u : Vt) (c : Char) (w : Nat) : (u.printPut c w).cursor 
 theorem cursor_printMark (u : Vt) (c : Char) : (u.printMark c).cursor = u.cursor := by
   rw [frame_printMark]
 
-/-- A pending wrap pushes a row only under autowrap, -/
+/-- An armed wrap pushes a row only under autowrap, -/
 theorem printWrap_le (v : Vt) :
-    Pushes Vt.printWrap (if v.cursor.pending && v.modes.wrap then 1 else 0) v := by
+    Pushes Vt.printWrap (if v.cursor.armed && v.modes.wrap then 1 else 0) v := by
   intro r t bl m
   unfold Vt.printWrap
-  split
-  · exact wrapEnding v _ r t bl m
-  · exact Pushed.none rfl rfl
+  by_cases ha : v.cursor.armed = true
+  · rw [ite_eq_left ha, ite_eq_left ha]
+    by_cases hw : v.modes.wrap = true
+    · rw [ite_eq_left hw, ite_eq_left hw,
+        ite_eq_left (show (v.cursor.armed && v.modes.wrap) = true by simp [ha, hw])]
+      exact wrapEnding v _ r t bl m
+    · rw [ite_eq_right hw, ite_eq_right hw]
+      exact Pushed.none rfl rfl
+  · rw [ite_eq_right ha, ite_eq_right ha]
+    exact Pushed.none rfl rfl
 
 /-- …and so does a wide character at the margin. -/
 theorem printWideWrap_le (v : Vt) (w : Nat) :
@@ -523,29 +532,28 @@ theorem printWideWrap_le (v : Vt) (w : Nat) :
         (by omega) r t bl m
   · exact Pushed.none rfl rfl
 
-/-- A pending wrap, resolved, pushes at most one row, and only by taking the cursor back from the
-end of its row to the start of one; nothing is pending after it. -/
-theorem printWrap_reach {u : Vt} (h : Good u) :
+/-- An armed wrap, resolved under autowrap, pushes at most one row, and only by taking the cursor
+back from the end of its row to the start of one; nothing is held after it. -/
+theorem printWrap_reach {u : Vt} (h : Good u) (hw : u.cursor.armed = true → u.modes.wrap = true) :
     ∃ p,
       Pushes Vt.printWrap p u ∧
         p ≤ 1 ∧
         reach u.printWrap + p * (u.cols - 1) ≤ reach u ∧ u.printWrap.cursor.pending = false := by
   have hcx := h.curX
   refine ⟨_, printWrap_le u, by split <;> omega, ?_⟩
-  by_cases hc : (u.cursor.pending && u.modes.wrap) = true
-  · have hp : u.cursor.pending = true := by
-      have hc' := hc
-      rw [Bool.and_eq_true] at hc'
-      exact hc'.1
+  by_cases ha : u.cursor.armed = true
+  · have hw' := hw ha
+    have hc : (u.cursor.armed && u.modes.wrap) = true := by simp [ha, hw']
     obtain ⟨h1, h2⟩ := wrapEnding_cursor u .soft
     have e : u.printWrap = u.wrapEnding .soft := by
       unfold Vt.printWrap
-      exact ite_eq_left hc
-    rw [e, ite_eq_left hc, reach_settled h2, h1, reach_pending hp]
+      rw [ite_eq_left ha, ite_eq_left hw']
+    rw [e, ite_eq_left hc, reach_settled h2, h1, reach_pending (h.armHeld ha)]
     exact ⟨by omega, h2⟩
-  · have e : u.printWrap = u.clearPending := by
+  · have hc : ¬((u.cursor.armed && u.modes.wrap) = true) := by simp [ha]
+    have e : u.printWrap = u.clearPending := by
       unfold Vt.printWrap
-      exact ite_eq_right hc
+      exact ite_eq_right ha
     rw [e, ite_eq_right hc, reach_settled (rfl : u.clearPending.cursor.pending = false)]
     refine ⟨?_, rfl⟩
     show u.cursor.x + 0 * (u.cols - 1) ≤ reach u
@@ -664,10 +672,10 @@ theorem cursor_layWide (v : Vt) (g : Cell) :
     (v.layWide g).cursor =
       if v.cursor.x + 2 ≥ v.cols then
         { v.cursor with
-          x := v.cols - 1, pending := true }
+          x := v.cols - 1, pending := true, armed := v.modes.wrap || v.cursor.armed }
       else
         { v.cursor with
-          x := v.cursor.x + 2, pending := false } := by
+          x := v.cursor.x + 2, pending := false, armed := false } := by
   unfold Vt.layWide
   dsimp only
   split <;> rfl
@@ -760,26 +768,13 @@ theorem print_reach {v : Vt} (h : Good v) (ch : Char) :
       rw [← hc]
       exact hj0
     have hw2 := charWidth_le c
-    obtain ⟨p1, P1, hp1, rr1, pd1⟩ := printWrap_reach h
-    obtain ⟨p2, P2, hp2, rr2, pd2⟩ := printWideWrap_reach pd1 (charWidth c)
     have col1 : v.printWrap.cols = v.cols := congrArg OffScreen.cols (off_printWrap v)
-    rw [col1] at rr2
-    have rr5 :=
-      printAdvance_reach
-        (((v.printWrap.printWideWrap (charWidth c)).printShift (charWidth c)).printPut c
-          (charWidth c))
-        (charWidth c)
-    rw [cursor_printPut, cursor_printShift, ← reach_settled pd2] at rr5
-    have r6 :
-      reach (v.print ch) =
-        reach
-          ((((v.printWrap.printWideWrap (charWidth c)).printShift (charWidth c)).printPut c
-                (charWidth c)).printAdvance
-            (charWidth c)) := by
-      rw [print_eq hc hw hj]
-      rfl
-    refine ⟨p1 + p2, ?_, by omega, ?_⟩
-    · intro r t bl m
+    have push :
+      ∀ p1 p2,
+        Pushes Vt.printWrap p1 v →
+          Pushes (·.printWideWrap (charWidth c)) p2 v.printWrap →
+          Pushes (·.print ch) (p1 + p2) v := by
+      intro p1 p2 P1 P2 r t bl m
       show Pushed (p1 + p2) v r (v.print ch) ((alike v r t bl m).print ch)
       rw [print_eq hc hw hj, print_eq (u := alike v r t bl m) hc hw hj]
       exact
@@ -792,7 +787,42 @@ theorem print_reach {v : Vt} (h : Good v) (ch : Char) :
                           (setLast _ _))))))).mono
             (by omega))
           r t bl m
-    · rw [Nat.add_mul, r6]
+    by_cases hna : v.cursor.armed = true → v.modes.wrap = true
+    · obtain ⟨p1, P1, hp1, rr1, pd1⟩ := printWrap_reach h hna
+      obtain ⟨p2, P2, hp2, rr2, pd2⟩ := printWideWrap_reach pd1 (charWidth c)
+      rw [col1] at rr2
+      have rr5 :=
+        printAdvance_reach
+          (((v.printWrap.printWideWrap (charWidth c)).printShift (charWidth c)).printPut c
+            (charWidth c))
+          (charWidth c)
+      rw [cursor_printPut, cursor_printShift, ← reach_settled pd2] at rr5
+      have r6 :
+        reach (v.print ch) =
+          reach
+            ((((v.printWrap.printWideWrap (charWidth c)).printShift (charWidth c)).printPut c
+                  (charWidth c)).printAdvance
+              (charWidth c)) := by
+        rw [print_eq hc hw hj]
+        rfl
+      refine ⟨p1 + p2, push p1 p2 P1 P2, by omega, ?_⟩
+      rw [Nat.add_mul, r6]
+      omega
+    · have ha : v.cursor.armed = true :=
+        Classical.byContradiction fun hx => hna fun h => absurd h hx
+      have hnw : v.modes.wrap = false := Bool.eq_false_iff.mpr fun hx => hna fun _ => hx
+      have e : v.printWrap = v := by
+        unfold Vt.printWrap
+        rw [ite_eq_left ha, ite_eq_right (show ¬(v.modes.wrap = true) by simp [hnw])]
+      have P1 := printWrap_le v
+      simp only [hnw, Bool.and_false, Bool.false_eq_true, ↓reduceIte] at P1
+      have P2 := printWideWrap_le v (charWidth c)
+      simp only [hnw, Bool.and_false, Bool.false_eq_true, ↓reduceIte] at P2
+      rw [← e] at P2
+      refine ⟨0, push 0 0 P1 P2, by omega, ?_⟩
+      have hle := reach_le (Good.print ch h)
+      rw [hcol] at hle
+      rw [reach_pending (h.armHeld ha)]
       omega
 
 /-- Prints of one character, as many as a list holds: at most two rows pushed for each, and for
