@@ -1172,4 +1172,23 @@ example :
       true := by
   native_decide
 
+/-! ### The columns a text takes
+
+`x`, a heart, VS16 and `y` sum to 3 columns a character at a time but draw in 4, since VS16 widens
+the heart to two columns. `Ref.columns` counts the 4 the emulator advances, where a clip that
+measured by the sum would overflow a room of 3. -/
+
+/-- `x`, a heart, VS16 and `y`. -/
+def heart : List Char := ['x', Char.ofNat 0x2764, Char.ofNat 0xFE0F, 'y']
+
+/-- A character at a time, the text sums to 3 columns. -/
+example : (heart.map charWidth).sum = 3 := by decide +kernel
+
+/-- `Ref.columns` counts the 4 columns it draws in. -/
+example : Ref.columns heart = 4 := by decide +kernel
+
+/-- The emulator draws it in 4: after a blank and the text, the cursor stands at column 5. -/
+example : ((Vt.init 10 1).feed ((' ' :: heart).flatMap String.utf8EncodeChar)).cursorPos.1 = 5 := by
+  decide +kernel
+
 end Terminal.Vt.Tests

@@ -178,12 +178,14 @@ def table : List Command :=
 def summaryColumn : Nat := 42
 
 /-- A command's line in `linger --help`: its word and arguments (`Command.args`), then its summary
-from `summaryColumn` on, at least two spaces after them. -/
+from `summaryColumn` on, at least two spaces after them, in columns as the terminal's reference
+draws them (`Terminal.Vt.Ref.columns`). -/
 @[expose]
 def helpLine (command : Command) : String :=
   command.word ++ " " ++
     (command.args.pushn ' '
-        (max 2 (summaryColumn - (command.word.length + 1 + command.args.length))) ++
+        (max 2
+          (summaryColumn - Terminal.Vt.Ref.columns (command.word ++ " " ++ command.args).toList)) ++
       command.summary)
 
 /-- The usage error a command with the wrong arguments prints: its own row's arguments. -/
@@ -192,11 +194,11 @@ def usageLine (command : Command) : String :=
   if command.args.isEmpty then s!"usage: linger {command.word}"
   else s!"usage: linger {command.word} {command.args}"
 
-/-- A line of the exit statuses `linger --help` lists: a status, in a column five wide, and what the
-answer it gives means. -/
+/-- A line of the exit statuses `linger --help` lists: a status, in a column five wide as the
+terminal's reference draws it (`Terminal.Vt.Ref.columns`), and what the answer it gives means. -/
 @[expose]
 def exitLine (status : UInt32) (meaning : String) : String :=
-  (toString status).pushn ' ' (5 - (toString status).length) ++ meaning
+  (toString status).pushn ' ' (5 - Terminal.Vt.Ref.columns (toString status).toList) ++ meaning
 
 /-- **What `linger --help` prints after the commands' lines**, of the status legend `legend`, the
 marks titles and `ls --summary` count, `counted`, and each answer's exit status, `code`: a blank

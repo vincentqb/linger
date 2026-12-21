@@ -10,6 +10,7 @@ import all Terminal.Proofs.Render
 import all Linger.Display.Proofs.Status
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Vt.Renderable
+import all Linger.Display.Proofs.Columns
 
 /-! # A list row's identity is its socket filename, not the reply
 
@@ -158,29 +159,11 @@ theorem flag_absent (info : List (String × String)) (k : String) (h : info.look
 
 /-! ## The width rule
 
-Widths are display columns, as a terminal gives them (`Terminal.Vt.charWidth`): a wide character
-takes two, a combining mark none, each character as linger draws it (`Display.drawnWidth`). -/
+Widths are the columns the terminal's reference takes as it types a text after a blank
+(`Linger.Display.drawnColumns`): a glyph's marks take none, a VS16 makes a glyph of one column
+two and two regional indicators make one flag, each character as linger draws it. -/
 
-open Terminal.Vt (charWidth charWidth_low)
 open Terminal.Render (textChar)
-
-/-- Making a character printable keeps its width: what it replaces is one column wide, as its
-replacement is. -/
-theorem charWidth_textChar (c : Char) : charWidth (textChar c) = charWidth c := by
-  unfold Terminal.Render.textChar Terminal.Render.safeChar
-  split
-  · rename_i h
-    rw [charWidth_low c
-        (by
-          simp at h; omega)]
-    decide +kernel
-  · split
-    · rename_i h
-      rw [charWidth_low c
-          (by
-            simp at h; omega)]
-      decide +kernel
-    · rfl
 
 /-- Making a character printable keeps whether it is a bidirectional control: what it replaces is
 a control, which is none, and its replacement is none. -/
@@ -216,20 +199,6 @@ theorem drawnText_eq (c : Char) :
 /-- A listing draws a blank as a blank. -/
 theorem drawnText_space : drawnText textChar ' ' = ' ' := by decide
 
-/-- A blank takes one column as a listing draws it. -/
-theorem drawnWidth_space : drawnWidth charWidth ' ' = 1 := by decide +kernel
-
-/-- Drawing a character as a listing does keeps its width as drawn: a bidirectional control takes
-the replacement character's, and any other character its printable one's. -/
-theorem drawnWidth_drawnText (c : Char) :
-    drawnWidth charWidth (drawnText textChar c) = drawnWidth charWidth c := by
-  simp only [drawnWidth, drawnText_eq]
-  by_cases h : Target.Name.bidiControl c = true
-  · simp [drawnChar, h]
-  · have hf : Target.Name.bidiControl c = false := by simpa using h
-    have ht : Target.Name.bidiControl (textChar c) = false := by rw [bidiControl_textChar, hf]
-    simp only [hf, Bool.false_eq_true, ↓reduceIte, drawnChar, ht, charWidth_textChar]
-
 /-- A character a listing draws is printable. -/
 theorem drawnText_safe (c : Char) :
     0x20 ≤ (drawnText textChar c).toNat ∧
@@ -249,32 +218,73 @@ theorem drawnText_bidi (c : Char) : Target.Name.bidiControl (drawnText textChar 
     rw [bidiControl_textChar]
     simpa using h
 
-theorem cols_nil : cols [] = 0 := rfl
-
-theorem cols_cons (c : Char) (cs : List Char) :
-    cols (c :: cs) = drawnWidth charWidth c + cols cs := by simp [cols]
-
-theorem cols_append (a b : List Char) : cols (a ++ b) = cols a + cols b := by simp [cols]
-
-theorem cols_map_drawnText (cs : List Char) : cols (cs.map (drawnText textChar)) = cols cs := by
-  simp only [cols, List.map_map]
-  congr 1
-  exact List.map_congr_left fun c _ => drawnWidth_drawnText c
-
-theorem cols_replicate (n : Nat) : cols (List.replicate n ' ') = n := by
-  induction n with
-  | zero => rfl
-  | succ n ih =>
-    rw [List.replicate_succ, cols_cons, ih, drawnWidth_space]
+/-- The replacement character is typed as any character below U+0300 is: one column wide, no
+regional indicator and no VS16. -/
+theorem same_replacement {c : Char} (hc : c.toNat < 0x300) : Same '\uFFFD' c := by
+  have hw : Terminal.Vt.Ref.width c = 1 := by
+    unfold Terminal.Vt.Ref.width
+    rw [ite_eq_left hc]
+  have hr : Terminal.Vt.Ref.regional c = false := by
+    unfold Terminal.Vt.Ref.regional
+    simp only [Bool.and_eq_false_iff, decide_eq_false_iff_not]
+    omega
+  refine ⟨?_, ?_, ⟨fun h => absurd h (by decide), fun h => ?_⟩⟩
+  · rw [hw]
+    decide +kernel
+  · rw [hr]
+    decide +kernel
+  · exfalso
+    have hv : ('\uFE0F').toNat = 0xFE0F := by decide
+    have := congrArg Char.toNat h
     omega
 
-theorem cols_pad (w : Nat) (cs : List Char) : cols (pad w cs) = cols cs + (w - cols cs) := by
-  rw [pad, cols_append, cols_replicate]
+/-- Making a character printable types it alike: what it replaces is below U+00A0, as U+FFFD is
+typed. -/
+theorem same_textChar (c : Char) : Same (textChar c) c := by
+  unfold Terminal.Render.textChar Terminal.Render.safeChar
+  split
+  · rename_i h
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    exact same_replacement (by omega)
+  · split
+    · rename_i h
+      simp only [Bool.or_eq_true, beq_iff_eq, Bool.and_eq_true, decide_eq_true_eq] at h
+      exact same_replacement (by omega)
+    · exact Same.refl c
 
-theorem cols_prefix {a b : List Char} (h : a <+: b) : cols a ≤ cols b := by
-  obtain ⟨t, rfl⟩ := h
-  rw [cols_append]
-  omega
+/-- A character a listing draws is drawn as the character itself is typed: a bidirectional
+control as U+FFFD, and any other character as its printable one, which is typed alike it. -/
+theorem same_drawnText (c : Char) : Same (drawnChar (drawnText textChar c)) (drawnChar c) := by
+  unfold drawnText
+  rw [drawnChar_drawnChar]
+  by_cases h : Target.Name.bidiControl c = true
+  · have ht : Target.Name.bidiControl (textChar c) = true := by
+      rw [bidiControl_textChar]
+      exact h
+    have e1 : drawnChar (textChar c) = '\uFFFD' := by
+      unfold drawnChar
+      rw [ite_eq_left ht]
+    have e2 : drawnChar c = '\uFFFD' := by
+      unfold drawnChar
+      rw [ite_eq_left h]
+    rw [e1, e2]
+    exact Same.refl _
+  · have ht : ¬Target.Name.bidiControl (textChar c) = true := by
+      rw [bidiControl_textChar]
+      exact h
+    have e1 : drawnChar (textChar c) = textChar c := by
+      unfold drawnChar
+      rw [ite_eq_right ht]
+    have e2 : drawnChar c = c := by
+      unfold drawnChar
+      rw [ite_eq_right h]
+    rw [e1, e2]
+    exact same_textChar c
+
+/-- A text a listing draws takes the columns the text takes. -/
+theorem cols_map_drawnText (cs : List Char) :
+    drawnColumns (cs.map (drawnText textChar)) = drawnColumns cs :=
+  drawnColumns_map same_drawnText cs
 
 /-- Dropping trailing blanks keeps a start of the text. -/
 theorem dropTrailingBlanks_prefix (cs : List Char) :
@@ -301,41 +311,22 @@ theorem dropTrailingBlanks_length (cs : List Char) :
     (Terminal.Render.dropTrailingBlanks cs).length ≤ cs.length :=
   (dropTrailingBlanks_prefix cs).length_le
 
-theorem cols_takeCols (room : Nat) (cs : List Char) : cols (takeCols room cs) ≤ room := by
-  induction cs generalizing room with
-  | nil => simp [takeCols, cols]
-  | cons c cs ih =>
-    unfold takeCols
-    split
-    · rw [cols_cons]
-      have := ih (room - drawnWidth charWidth c)
-      omega
-    · simp [cols]
-
 /-- A cut fits its room. -/
-theorem cols_cut (room : Nat) (cs : List Char) : cols (cut room cs) ≤ room := by
+theorem cols_cut (room : Nat) (cs : List Char) : drawnColumns (cut room cs) ≤ room := by
   unfold cut
   split
   · assumption
   · split
-    · simp [cols]
-    · rw [cols_append]
-      have := cols_prefix (dropTrailingBlanks_prefix (takeCols (room - 1) cs))
-      have := cols_takeCols (room - 1) cs
-      have : cols ['…'] = 1 := by decide +kernel
+    · rw [drawnColumns_nil]
+      exact Nat.zero_le _
+    · rw [drawnColumns_append_opens _ opens_ellipsis, drawnColumns_ellipsis]
+      have := drawnColumns_prefix (dropTrailingBlanks_prefix (takeCols (room - 1) cs))
+      have := drawnColumns_takeCols (room - 1) cs
       omega
 
+/-- What `takeCols` keeps is of its text. -/
 theorem mem_takeCols {room : Nat} {cs : List Char} {c : Char} (h : c ∈ takeCols room cs) :
-    c ∈ cs := by
-  induction cs generalizing room with
-  | nil => simp [takeCols] at h
-  | cons d ds ih =>
-    unfold takeCols at h
-    split at h
-    · rcases List.mem_cons.mp h with rfl | h
-      · exact List.mem_cons_self
-      · exact List.mem_cons_of_mem d (ih h)
-    · simp at h
+    c ∈ cs := (takeCols_prefix room cs).subset h
 
 /-- A cut keeps characters of its text, and adds at most an ellipsis. -/
 theorem mem_cut {room : Nat} {cs : List Char} {c : Char} (h : c ∈ cut room cs) :
@@ -348,6 +339,18 @@ theorem mem_cut {room : Nat} {cs : List Char} {c : Char} (h : c ∈ cut room cs)
     · rcases List.mem_append.mp h with h | h
       · exact .inl (mem_takeCols ((dropTrailingBlanks_prefix _).subset h))
       · exact .inr (by simpa using h)
+
+/-- A cut of a text that joins no glyph before it joins none: it keeps a start of the text, or
+ends it with an ellipsis. -/
+theorem opens_cut {room : Nat} {cs : List Char} (h : Opens cs) : Opens (cut room cs) := by
+  unfold cut
+  split
+  · exact h
+  · split
+    · trivial
+    · exact
+        opens_append (opens_prefix ((dropTrailingBlanks_prefix _).trans (takeCols_prefix _ _)) h)
+          opens_ellipsis
 
 /-- What a row shows after its name, before blanks are dropped: the name's padding and the cells,
 each in its column, drawn as a listing draws them. -/
@@ -648,10 +651,10 @@ theorem cells_project (info : List (String × String)) : cells (project info) = 
   unfold cells
   rw [only_project s0, only_project s1, only_project s2, only_project s3, only_project s4]
 
-/-- **The layout is the view's**: `layoutOf` lays out rows as `Layout.of` does, by the terminal's
-character widths and the rows' cells. -/
+/-- **The layout is the view's**: `layoutOf` lays out rows as `Layout.of` does, by the columns
+linger draws text in and the rows' cells. -/
 theorem layoutOf_eq (rows : List (List (String × String))) (capped : Bool) :
-    layoutOf rows capped = Layout.of (drawnWidth Terminal.Vt.charWidth) cells rows capped := by
+    layoutOf rows capped = Layout.of cells rows capped := by
   simp only [layoutOf, Layout.of, cells_project]
   rfl
 
@@ -705,66 +708,153 @@ theorem rowText_head (width : Option Nat) (layout : Layout) (info : List (String
     List.append_nil, List.cons_append, List.nil_append, List.map_cons, drawnText_space]
   exact ⟨_, rfl⟩
 
-theorem cols_icon (st : Status.State) : drawnWidth charWidth (Status.icon st) = 1 := by
+/-- A state's glyph is drawn as a character of one column that is no regional indicator. -/
+theorem icon_one (st : Status.State) :
+    Terminal.Vt.Ref.width (drawnChar (Status.icon st)) = 1 ∧
+      Terminal.Vt.Ref.regional (drawnChar (Status.icon st)) = false := by
   cases st <;> decide +kernel
 
-theorem cols_mark (a : Status.Attention) : drawnWidth charWidth (Status.mark a) = 1 := by
+/-- An attention's mark is drawn as a character of one column that is no regional indicator. -/
+theorem mark_one (a : Status.Attention) :
+    Terminal.Vt.Ref.width (drawnChar (Status.mark a)) = 1 ∧
+      Terminal.Vt.Ref.regional (drawnChar (Status.mark a)) = false := by
   cases a <;> decide +kernel
 
-/-- **…and fits the rest within the width**: a row given a width takes no more display columns
-than it, unless its glyph and name alone do. -/
-theorem rowText_width (width : Nat) (layout : Layout) (info : List (String × String)) :
-    cols (rowText (some width) layout info) ≤
-      max width (4 + cols ((info.lookup "name").getD "").toList) := by
-  simp only [rowText, rowPiecesIn, piecesOf, look, List.flatMap_cons, List.flatMap_nil,
-    List.append_nil]
-  rw [cols_append, cols_append, cols_append, cols_append, cols_map_drawnText, cols_cons, cols_cons,
-    cols_cons, cols_cons, cols_nil, cols_icon, cols_mark]
-  have :=
-    cols_cut (width - 4 - cols ((info.lookup "name").getD "").toList)
-      (Terminal.Render.dropTrailingBlanks
-        (((columns layout info).drop 2).flatten.drop ((info.lookup "name").getD "").length))
-  have := drawnWidth_space
+/-- Each part of a row after its name opens with a blank or is empty. -/
+theorem segments_opens (layout : Layout) (rest : List (String × String)) :
+    ∀ l ∈ segments layout rest, Opens l := by
+  intro l hl
+  unfold segments at hl
+  obtain ⟨⟨w, i⟩, _, rfl⟩ := List.mem_map.mp hl
+  show Opens (if w = 0 then [] else ' ' :: pad w (cut w ((cells rest).getD i "").toList) ++ [' '])
+  split
+  · trivial
+  · exact opens_append (opens_space _) (opens_space _)
+
+/-- What a row shows after its name joins no glyph before it: it is blanks and parts that each
+open with a blank, or nothing. -/
+theorem after_opens (layout : Layout) (info : List (String × String)) :
+    Opens (((columns layout info).drop 2).flatten.drop (look info "name").length) := by
+  rw [after_eq]
+  exact
+    opens_map same_drawnText
+      (opens_append (opens_replicate _) (opens_flatten (segments_opens layout (project info))))
+
+/-- Pieces within a width take no more columns than it, unless their glyphs and name alone do,
+when what follows the name joins no glyph before it. -/
+theorem piecesOf_width (width : Nat) (name attention status : String) {after : List Char}
+    (h : Opens after) :
+    drawnColumns ((piecesOf (some width) name attention status after).flatMap (·.text)) ≤
+      max width (4 + drawnColumns name.toList) := by
+  have hm := mark_one (Status.ofAttentionName attention)
+  have hi := icon_one (Status.ofName status)
+  simp only [piecesOf, List.flatMap_cons, List.flatMap_nil, List.append_nil, List.cons_append,
+    List.nil_append, List.map_cons, drawnText_space]
+  rw [drawnColumns_cons_one hm.1 hm.2, drawnColumns_space, drawnColumns_cons_one hi.1 hi.2,
+    drawnColumns_space,
+    drawnColumns_append_opens _ (opens_cut (opens_prefix (dropTrailingBlanks_prefix after) h)),
+    cols_map_drawnText]
+  have hc : cols name.toList = drawnColumns name.toList := rfl
+  have := cols_cut (width - 4 - cols name.toList) (Terminal.Render.dropTrailingBlanks after)
   omega
+
+/-- **…and fits the rest within the width**: a row given a width takes no more columns than it,
+unless its glyph and name alone do. -/
+theorem rowText_width (width : Nat) (layout : Layout) (info : List (String × String)) :
+    drawnColumns (rowText (some width) layout info) ≤
+      max width (4 + drawnColumns ((info.lookup "name").getD "").toList) :=
+  piecesOf_width width _ _ _ (after_opens layout info)
 
 /-! ## One field, one column -/
 
+/-- Each part of a row after its name takes its column's width and a blank on each side, or
+nothing for a column of width zero. -/
 theorem segments_cols (layout : Layout) (rest : List (String × String)) :
-    (segments layout rest).map (fun part => cols (part.map (drawnText textChar))) =
+    ((segments layout rest).map (·.map (drawnText textChar))).map drawnColumns =
       layout.widths.map fun w => if w = 0 then 0 else w + 2 := by
-  unfold segments
-  rw [List.map_map]
-  have hsp := drawnWidth_space
-  have step :
-    ∀ p ∈ layout.widths.zipIdx,
-      ((fun part => cols (part.map (drawnText textChar))) ∘ fun (x : Nat × Nat) =>
-            if x.1 = 0 then []
-            else ' ' :: pad x.1 (cut x.1 ((cells rest).getD x.2 "").toList) ++ [' '])
-          p =
-        (fun w => if w = 0 then 0 else w + 2) p.1 := by
-    intro p _
-    simp only [Function.comp]
-    split
-    · rfl
-    · rw [cols_map_drawnText, List.cons_append, cols_cons, cols_append, cols_pad, cols_cons,
-        cols_nil]
-      have := cols_cut p.1 ((cells rest).getD p.2 "").toList
-      omega
-  rw [List.map_congr_left step]
-  have :=
+  have e :=
     congrArg (List.map fun w => if w = 0 then 0 else w + 2) (List.zipIdx_map_fst 0 layout.widths)
-  rw [List.map_map] at this
-  exact this
+  rw [List.map_map] at e
+  rw [← e]
+  unfold segments
+  simp only [List.map_map]
+  apply List.map_congr_left
+  intro ⟨w, i⟩ _
+  by_cases hw : w = 0
+  · simp only [Function.comp, hw, ↓reduceIte, List.map_nil, drawnColumns_nil]
+  · simp only [Function.comp, hw, ↓reduceIte]
+    rw [cols_map_drawnText, drawnColumns_append_space, drawnColumns_space, drawnColumns_nil]
+    unfold pad
+    rw [drawnColumns_append_blanks]
+    have hc :
+      cols (cut w ((cells rest).getD i "").toList) =
+        drawnColumns (cut w ((cells rest).getD i "").toList) :=
+      rfl
+    have := cols_cut w ((cells rest).getD i "").toList
+    omega
+
+/-- While a row's name fits its column, each start of the row's parts takes the columns of the
+spans of as many parts. -/
+theorem columns_spans (layout : Layout) (info : List (String × String))
+    (hname : drawnColumns ((info.lookup "name").getD "").toList ≤ layout.nameCol) (k : Nat) :
+    drawnColumns ((columns layout info).take k).flatten = (layout.spans.take k).sum := by
+  have hm := mark_one (Status.ofAttentionName (look info "attention"))
+  have hi := icon_one (Status.ofName (look info "status"))
+  have hp :
+    drawnColumns ((pad layout.nameCol (look info "name").toList).map (drawnText textChar)) =
+      layout.nameCol := by
+    rw [cols_map_drawnText]
+    unfold pad
+    rw [drawnColumns_append_blanks]
+    have hc : cols (look info "name").toList = drawnColumns ((info.lookup "name").getD "").toList :=
+      rfl
+    have hl :
+      drawnColumns (look info "name").toList = drawnColumns ((info.lookup "name").getD "").toList :=
+      rfl
+    omega
+  have hseg : ∀ l ∈ (segments layout (project info)).map (·.map (drawnText textChar)), Opens l := by
+    intro l hl
+    obtain ⟨s, hs, rfl⟩ := List.mem_map.mp hl
+    exact opens_map same_drawnText (segments_opens layout (project info) s hs)
+  match k with
+  | 0 => rfl
+  |
+  1 =>
+    simp only [columns, Layout.spans, List.cons_append, List.nil_append, List.take_succ_cons,
+      List.take_zero, List.flatten_cons, List.flatten_nil, List.append_nil, List.sum_cons,
+      List.sum_nil]
+    rw [drawnColumns_cons_one hm.1 hm.2, drawnColumns_space, drawnColumns_nil]
+    omega
+  |
+  2 =>
+    simp only [columns, Layout.spans, List.cons_append, List.nil_append, List.take_succ_cons,
+      List.take_zero, List.flatten_cons, List.flatten_nil, List.append_nil, List.sum_cons,
+      List.sum_nil]
+    rw [drawnColumns_cons_one hm.1 hm.2, drawnColumns_space, drawnColumns_cons_one hi.1 hi.2,
+      drawnColumns_space, drawnColumns_nil]
+    omega
+  |
+  j +
+      3 =>
+    have ht :
+      ∀ l ∈ ((segments layout (project info)).map (·.map (drawnText textChar))).take j, Opens l :=
+      fun l hl => hseg l (List.mem_of_mem_take hl)
+    simp only [columns, Layout.spans, List.cons_append, List.nil_append, List.take_succ_cons,
+      List.flatten_cons, List.sum_cons]
+    rw [drawnColumns_cons_one hm.1 hm.2, drawnColumns_space, drawnColumns_cons_one hi.1 hi.2,
+      drawnColumns_space, drawnColumns_append_opens _ (opens_flatten ht), hp,
+      drawnColumns_flatten ht, List.map_take, segments_cols]
+    omega
 
 /-- **Each field starts at its column's offset**: a row's parts are its text and then blanks, and,
-while its name fits the name column, each part takes the display columns its layout gives it, so
-each field starts at the same column in every row of a view. -/
+while its name fits the name column, each start of its parts takes the columns of the spans its
+layout gives as many parts, so each field starts at the same column in every row of a view. -/
 theorem columns_aligned (layout : Layout) (info : List (String × String)) :
     (∃ blanks : List Char,
         (∀ c ∈ blanks, c = ' ') ∧
           (columns layout info).flatten = rowText none layout info ++ blanks) ∧
-      (cols ((info.lookup "name").getD "").toList ≤ layout.nameCol →
-        (columns layout info).map cols = layout.spans) := by
+      (drawnColumns ((info.lookup "name").getD "").toList ≤ layout.nameCol →
+        ∀ k, drawnColumns ((columns layout info).take k).flatten = (layout.spans.take k).sum) := by
   constructor
   · obtain ⟨blanks, hb, hsplit⟩ :=
       dropTrailingBlanks_blanks
@@ -788,21 +878,7 @@ theorem columns_aligned (layout : Layout) (info : List (String × String)) :
       List.take_append_drop (look info "name").length ((columns layout info).drop 2).flatten, hname,
       hsplit]
     simp [rowText, rowPiecesIn, piecesOf, htc]
-  · intro hname
-    simp only [columns, List.map_append, List.map_cons, List.map_nil, Layout.spans]
-    rw [List.map_map]
-    have := segments_cols layout (project info)
-    simp only [Function.comp_def] at this ⊢
-    rw [this]
-    simp only [List.cons_append, List.nil_append, List.cons.injEq, and_true]
-    refine ⟨?_, ?_, ?_⟩
-    · rw [cols_cons, cols_cons, cols_nil, cols_mark]
-      decide
-    · rw [cols_cons, cols_cons, cols_nil, cols_icon]
-      decide
-    · rw [cols_map_drawnText, cols_pad]
-      simp only [look] at hname ⊢
-      omega
+  · exact columns_spans layout info
 
 /-- No paint keeps a style that is not there. -/
 theorem Paint.keep_none (p : Paint) : p.keep none = none := by cases p <;> rfl
@@ -848,16 +924,8 @@ theorem terminalListing_plain_printable (width : Option Nat)
 
 /-! ## Each part as the specification states it -/
 
-/-- `takeCols` is the specification's `fit` over a terminal's widths. -/
-theorem takeCols_eq_fit (room : Nat) (cs : List Char) :
-    takeCols room cs = fit (drawnWidth Terminal.Vt.charWidth) room cs := by
-  induction cs generalizing room with
-  | nil => rfl
-  | cons c cs ih => simp only [takeCols, fit, ih]
-
-/-- `cut` is the specification's `clip` over a terminal's widths. -/
-theorem cut_eq_clip (room : Nat) (cs : List Char) :
-    cut room cs = clip (drawnWidth Terminal.Vt.charWidth) room cs := by
+/-- `cut` is the specification's `clip`. -/
+theorem cut_eq_clip (room : Nat) (cs : List Char) : cut room cs = clip room cs := by
   simp only [cut, clip, cols, takeCols_eq_fit, Terminal.Render.dropTrailingBlanks]
 
 /-- **A row's text within a width is the one the specification states**: its text, its four
@@ -866,9 +934,7 @@ leaves (`clip`). -/
 theorem rowText_within (w : Nat) (layout : Layout) (info : List (String × String)) :
     rowText (some w) layout info =
       (rowText none layout info).take (4 + ((info.lookup "name").getD "").length) ++
-        clip (drawnWidth Terminal.Vt.charWidth)
-          (w - 4 -
-            (((info.lookup "name").getD "").toList.map (drawnWidth Terminal.Vt.charWidth)).sum)
+        clip (w - 4 - drawnColumns ((info.lookup "name").getD "").toList)
           ((rowText none layout info).drop (4 + ((info.lookup "name").getD "").length)) := by
   simp only [rowText, rowPiecesIn, piecesOf, look, List.flatMap_cons, List.flatMap_nil,
     List.append_nil]
@@ -929,12 +995,7 @@ theorem columns_cells (layout : Layout) (info : List (String × String)) :
     (columns layout info).drop 3 =
       layout.widths.zipIdx.map fun wi =>
         (if wi.1 = 0 then []
-            else
-              ' ' ::
-                  padTo (drawnWidth Terminal.Vt.charWidth) wi.1
-                    (clip (drawnWidth Terminal.Vt.charWidth) wi.1
-                      ((cells info).getD wi.2 "").toList) ++
-                [' ']).map
+            else ' ' :: padTo wi.1 (clip wi.1 ((cells info).getD wi.2 "").toList) ++ [' ']).map
           (drawnText Terminal.Render.textChar) := by
   simp only [columns, segments, cells_project, List.map_map, List.cons_append, List.nil_append,
     List.drop_succ_cons, List.drop_zero]

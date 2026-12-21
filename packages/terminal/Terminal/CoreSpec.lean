@@ -1901,6 +1901,70 @@ def type (s : Screen) (c : Char) : Screen :=
 
 end Screen
 
+/-! ### The columns a text takes -/
+
+/-- Where the reference stands as it types a text along a row with room for it: the columns the
+text took so far and the glyph before the cursor, which a character that joins a glyph joins
+(`Screen.target`). -/
+structure Typing where
+  /-- The columns the text took so far. -/
+  columns : Nat
+  /-- The glyph's character. -/
+  base : Char
+  /-- The characters that joined it, at most eight. -/
+  marks : List Char
+  /-- Its columns, 1 or 2. -/
+  width : Nat
+  deriving Repr, DecidableEq
+
+/-- The reference after a blank, before a text: no column taken, after a blank of one column. -/
+@[expose]
+def Typing.start : Typing := { columns := 0, base := ' ', marks := [], width := 1 }
+
+/-- Whether `c`, typed at `t`, joins the glyph before the cursor rather than taking a glyph of its
+own, as `Screen.type` has it: a character of no column (`width`), a mark, or a regional indicator
+after one with no marks, which makes a flag (`regional`). -/
+@[expose]
+def Typing.joins (t : Typing) (c : Char) : Bool :=
+  Ref.width c == 0 || regional c && regional t.base && t.marks.isEmpty
+
+/-- `c` typed at `t`, as `Screen.type` types a printable character in the default character set
+along a row with room for it: one that joins the glyph before it (`joins`) becomes a mark of that
+glyph, unless it holds eight, and widens it to two columns when that makes it two columns wide
+(`glyphWidth`), as a VS16 makes a glyph of one column; any other takes a glyph of its own, of its
+columns (`width`). -/
+@[expose]
+def Typing.type (t : Typing) (c : Char) : Typing :=
+  if t.joins c then
+    if 8 ≤ t.marks.length then t
+    else
+      if t.width = 1 ∧ glyphWidth t.base (t.marks ++ [c]) = 2 then
+        { t with
+          columns := t.columns + 1, marks := t.marks ++ [c], width := 2 }
+      else { t with marks := t.marks ++ [c] }
+  else { columns := t.columns + Ref.width c, base := c, marks := [], width := Ref.width c }
+
+/-- **The columns a text takes**, as the reference types it after a blank along a row with room for
+it (`Typing.type`, `Screen.type`), in the default character set: each character its own (`width`),
+none for one that joins the glyph before it (`Typing.joins`), a mark or a flag's second regional
+indicator, and one for a VS16 that widens a glyph of one column (`glyphWidth`) holding fewer than
+eight marks. -/
+@[expose]
+def columns (text : List Char) : Nat := (text.foldl Typing.type Typing.start).columns
+
+/-- Whether each character of `cs` begins a glyph of its own as the reference types it from `t`
+(`Typing.joins`). -/
+@[expose]
+def Typing.begins : Typing → List Char → List Bool
+  | _, [] => []
+  | t, c :: cs => (!t.joins c) :: Typing.begins (t.type c) cs
+
+/-- **Whether a text may be cut after its first `n` characters** without parting a glyph from a
+character that joins it, as the reference types the text after a blank (`Typing.begins`): at its
+start, at its end, and before a character that begins a glyph of its own. -/
+@[expose]
+def cuts (text : List Char) (n : Nat) : Bool := n == 0 || (Typing.start.begins text).getD n true
+
 /-! ### What leaves a padded end without its glyph -/
 
 /-- A sequence that leaves the cells of a row `R` that ends padded as they are while the row after

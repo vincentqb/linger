@@ -1924,7 +1924,7 @@ give a row's fields of a session's `info` answer and its socket's name, a row's 
 listing, a row's text, its caption, its program, its columns and its cells, and `ls --porcelain`'s
 text; statuses (`Display.Statuses`), which hold the attention marks, the status icons and the names
 they read back from, and classify an observation; the character a listing shows for one it may not
-print and each character's width; what `serve` reads and writes as JSON (`Serve.Json`), whose
+print; what `serve` reads and writes as JSON (`Serve.Json`), whose
 records it gives of a listing's rows, and the JSON lines that hold them; a chooser
 (`Selector.Machine`), which reads that text and shows the fields of a target; linger's targets,
 whose `targetValid` says which words are targets; and linger's import (`I`), which tells what a
@@ -1932,9 +1932,10 @@ pane's dismissal leaves and the panes a listing shows: a row's fields are its so
 `name`, and then every field of its session's answer but a `name`, in order; a row's text reads only
 the keys a listing shows (`Display.Listing.sources`), begins with its attention mark, its status
 icon and its name, and is no wider than its width, or the four columns before its name and the name;
-its columns lay out its text, padded with blanks, each as wide as the layout's span when the name
-fits its column, the first two its mark and its icon, each with a blank; a cell reads only its
-sources (`Display.Listing.cellSources`); the caption is the one the specification gives
+its columns lay out its text, padded with blanks, each starting, as drawn, where the layout's
+spans before it end when the name fits its column, the first two its mark and its icon, each with
+a blank; a cell reads only its sources (`Display.Listing.cellSources`); the caption is the one the
+specification gives
 (`Display.Listing.caption`), the title, else the status text, else the description, and never holds
 its program's command; `serve`'s records are the rows' fields, each character as a listing shows it,
 and porcelain is those records, one JSON line each; the chooser reads from porcelain the targets of
@@ -1964,12 +1965,13 @@ its state icon in its state's (`Display.Listing.badges`), each as the paint keep
 none and whole when it colors, each kept style between the sequence that selects it and the one
 that resets every attribute, and no other character styled (`Display.Listing.styled`). Each
 character a row shows is drawn (`Display.drawnText`), a bidirectional control as U+FFFD, and each
-width is the columns a text takes as drawn (`Display.drawnWidth`), while records keep such a
+width is the columns a text takes as drawn (`Display.drawnColumns`), as the terminal's reference
+types it (`Terminal.Vt.Ref.columns`), while records keep such a
 character as data. -/
 @[expose, reducible]
 def ListingExact {V : Type} (L : Display.Listings) (S : Display.Statuses) (textChar : Char → Char)
-    (charWidth : Char → Nat) (J : Serve.Json) (encodeLines : Array Serve.Record → String)
-    (Sel : Selector.Machine) (T : Target.Targets) (I : Import.Importer V) : Prop :=
+    (J : Serve.Json) (encodeLines : Array Serve.Record → String) (Sel : Selector.Machine)
+    (T : Target.Targets) (I : Import.Importer V) : Prop :=
   (∀ socketName info,
       L.rowFields socketName info = ("name", socketName) :: info.filter (·.1 != "name")) ∧
     (∀ width layout info info',
@@ -1987,18 +1989,16 @@ def ListingExact {V : Type} (L : Display.Listings) (S : Display.Statuses) (textC
           L.rowText width layout info) ∧
         ∀ w,
           width = some w →
-            ((L.rowText width layout info).map (Display.drawnWidth charWidth)).sum ≤
-              max w
-                (4 +
-                  (((info.lookup "name").getD "").toList.map (Display.drawnWidth charWidth)).sum)) ∧
+            Display.drawnColumns (L.rowText width layout info) ≤
+              max w (4 + Display.drawnColumns ((info.lookup "name").getD "").toList)) ∧
     (∀ (layout : Display.Listing.Layout) (info : List (String × String)),
       (∃ blanks : List Char,
           (∀ c ∈ blanks, c = ' ') ∧
             (L.columns layout info).flatten = L.rowText none layout info ++ blanks) ∧
-        ((((info.lookup "name").getD "").toList.map (Display.drawnWidth charWidth)).sum ≤
-            layout.nameCol →
-          (L.columns layout info).map (fun part => (part.map (Display.drawnWidth charWidth)).sum) =
-            layout.spans)) ∧
+        (Display.drawnColumns ((info.lookup "name").getD "").toList ≤ layout.nameCol →
+          ∀ k,
+            Display.drawnColumns ((L.columns layout info).take k).flatten =
+              (layout.spans.take k).sum)) ∧
     (∀ i (info info' : List (String × String)),
       (∀ key ∈ Display.Listing.cellSources.getD i [], info.lookup key = info'.lookup key) →
         (L.cells info)[i]? = (L.cells info')[i]?) ∧
@@ -2036,9 +2036,7 @@ def ListingExact {V : Type} (L : Display.Listings) (S : Display.Statuses) (textC
     (∀ width rows,
       L.terminalListing .plain width rows =
           Display.Listing.printed
-            (L.rowText width
-              (Display.Listing.Layout.of (Display.drawnWidth charWidth) L.cells rows width.isSome))
-            rows ∧
+            (L.rowText width (Display.Listing.Layout.of L.cells rows width.isSome)) rows ∧
         ∀ paint,
           Display.unstyled (L.terminalListing paint width rows) =
             L.terminalListing .plain width rows) ∧
@@ -2046,8 +2044,7 @@ def ListingExact {V : Type} (L : Display.Listings) (S : Display.Statuses) (textC
     (∀ w layout (info : List (String × String)),
       L.rowText (some w) layout info =
         (L.rowText none layout info).take (4 + ((info.lookup "name").getD "").length) ++
-          Display.Listing.clip (Display.drawnWidth charWidth)
-            (w - 4 - (((info.lookup "name").getD "").toList.map (Display.drawnWidth charWidth)).sum)
+          Display.Listing.clip (w - 4 - Display.drawnColumns ((info.lookup "name").getD "").toList)
             ((L.rowText none layout info).drop (4 + ((info.lookup "name").getD "").length))) ∧
     (∀ (layout : Display.Listing.Layout) (info : List (String × String)),
       (L.columns layout info).drop 3 =
@@ -2055,9 +2052,8 @@ def ListingExact {V : Type} (L : Display.Listings) (S : Display.Statuses) (textC
           (if wi.1 = 0 then []
               else
                 ' ' ::
-                    Display.Listing.padTo (Display.drawnWidth charWidth) wi.1
-                      (Display.Listing.clip (Display.drawnWidth charWidth) wi.1
-                        ((L.cells info).getD wi.2 "").toList) ++
+                    Display.Listing.padTo wi.1
+                      (Display.Listing.clip wi.1 ((L.cells info).getD wi.2 "").toList) ++
                   [' ']).map
             (Display.drawnText textChar)) ∧
     (∀ info : List (String × String),
@@ -2076,8 +2072,7 @@ def ListingExact {V : Type} (L : Display.Listings) (S : Display.Statuses) (textC
     (∀ (layout : Display.Listing.Layout) (info : List (String × String)),
       (L.columns layout info)[2]? =
         some
-          ((Display.Listing.padTo (Display.drawnWidth charWidth) layout.nameCol
-                ((info.lookup "name").getD "").toList).map
+          ((Display.Listing.padTo layout.nameCol ((info.lookup "name").getD "").toList).map
             (Display.drawnText textChar))) ∧
     (∀ (layout : Display.Listing.Layout) (info : List (String × String)),
       L.rowText none layout info =
@@ -2089,9 +2084,7 @@ def ListingExact {V : Type} (L : Display.Listings) (S : Display.Statuses) (textC
       L.terminalListing paint width rows =
         Display.Listing.styled
           (fun row => (Display.Listing.badges S.ofAttentionName S.ofName row).map paint.keep)
-          (L.rowText width
-            (Display.Listing.Layout.of (Display.drawnWidth charWidth) L.cells rows width.isSome))
-          rows
+          (L.rowText width (Display.Listing.Layout.of L.cells rows width.isSome)) rows
 
 /-! ## Views that change only when their meaning does -/
 

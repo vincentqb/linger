@@ -6491,85 +6491,90 @@ theorem chooser_shows_rejects_names_only :
         Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
   sorry
 
+@[kills chooser_shows]
+theorem chooser_shows_rejects_summed :
+    ¬Selector.Picker.Shows.on Terminal.ops
+        (Selector.Machine.summed Display.listing.cells Selector.impl) Display.status Display.listing
+        Fuzzy.align Terminal.Render.rowAnsi := by
+  sorry
+
 theorem listing_exact :
-    App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
-      App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
+    App.ListingExact Display.listing Display.status Terminal.Render.textChar App.Serve.json
+      ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_reply :
     ¬App.ListingExact (Display.Listings.asReplied Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_every_field :
     ¬App.ListingExact (Display.Listings.everyField Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_described :
     ¬App.ListingExact (Display.Listings.described Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_overflow :
     ¬App.ListingExact
         (Display.Listings.overflowing Display.status Terminal.Render.textChar Display.listing)
-        Display.status Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json
-        ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
+        Display.status Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl
+        Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_join :
     ¬App.ListingExact (Display.Listings.joined Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_all :
     ¬App.ListingExact (Display.Listings.oneCell Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_tsv :
     ¬App.ListingExact (Display.Listings.tsv Display.listing) Display.status Terminal.Render.textChar
-        Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
+        App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_own :
-    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
-        App.Serve.json ExactJSON.encodeLines (Selector.Machine.ownList Selector.impl) Target.impl
-        Import.impl := by
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar App.Serve.json
+        ExactJSON.encodeLines (Selector.Machine.ownList Selector.impl) Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_memory :
-    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
-        App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar App.Serve.json
+        ExactJSON.encodeLines Selector.impl Target.impl
         (Import.Importer.recordsNothing Import.impl) := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_single :
     ¬App.ListingExact Display.listing (Display.Statuses.single Display.status)
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_raw :
-    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar
         (App.Serve.Json.raw App.Serve.json) ExactJSON.encodeLines Selector.impl Target.impl
         Import.impl := by
   sorry
@@ -6577,212 +6582,225 @@ theorem listing_exact_rejects_raw :
 @[kills listing_exact]
 theorem listing_exact_rejects_unstatused :
     ¬App.ListingExact (Display.Listings.unstatused Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_undescribed :
     ¬App.ListingExact (Display.Listings.undescribed Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_repeated_program :
     ¬App.ListingExact (Display.Listings.repeatsProgram Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_cut_whole :
-    ¬App.ListingExact (Display.Listings.cutWhole Terminal.Vt.charWidth Display.listing)
-        Display.status Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json
-        ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
+    ¬App.ListingExact (Display.Listings.cutWhole Display.listing) Display.status
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_cut_name :
-    ¬App.ListingExact (Display.Listings.cutName Terminal.Vt.charWidth Display.listing)
-        Display.status Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json
-        ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
+    ¬App.ListingExact (Display.Listings.cutName Display.listing) Display.status
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_drops_socket :
-    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
-        App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar App.Serve.json
+        ExactJSON.encodeLines Selector.impl Target.impl
         (Import.Importer.dropsSocket Import.impl) := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_drops_checkpoint :
-    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
-        App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar App.Serve.json
+        ExactJSON.encodeLines Selector.impl Target.impl
         (Import.Importer.dropsCheckpoint Import.impl) := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_drops_entry :
-    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
-        App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar App.Serve.json
+        ExactJSON.encodeLines Selector.impl Target.impl
         (Import.Importer.dropsEntry Import.impl) := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_drops_notify :
-    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
-        App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar App.Serve.json
+        ExactJSON.encodeLines Selector.impl Target.impl
         (Import.Importer.dropsNotify Import.impl) := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_lists_all :
-    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
-        App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        (Import.Importer.listsAll Import.impl) := by
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar App.Serve.json
+        ExactJSON.encodeLines Selector.impl Target.impl (Import.Importer.listsAll Import.impl) := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_overflow_joined :
-    ¬App.ListingExact (Display.Listings.overflowJoined Terminal.Vt.charWidth Display.listing)
-        Display.status Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json
-        ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
+    ¬App.ListingExact (Display.Listings.overflowJoined Display.listing) Display.status
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_name_only :
     ¬App.ListingExact (Display.Listings.nameOnly Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_unknown_live :
     ¬App.ListingExact (Display.Listings.unknownLive Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_peer_unknown :
     ¬App.ListingExact (Display.Listings.peerUnknown Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_silent :
     ¬App.ListingExact (Display.Listings.silent Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_silent_in_color :
     ¬App.ListingExact (Display.Listings.silentInColor Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_plain_in_color :
     ¬App.ListingExact (Display.Listings.plainInColor Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_faintless :
     ¬App.ListingExact (Display.Listings.faintless Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_programless :
     ¬App.ListingExact (Display.Listings.programless Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_width_bare :
     ¬App.ListingExact
         (Display.Listings.widthBare Display.status Terminal.Render.textChar Display.listing)
-        Display.status Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json
-        ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
+        Display.status Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl
+        Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_blank_cells :
-    ¬App.ListingExact (Display.Listings.blankCells Terminal.Vt.charWidth Display.listing)
-        Display.status Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json
-        ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
+    ¬App.ListingExact (Display.Listings.blankCells Display.listing) Display.status
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_unnoticed :
     ¬App.ListingExact (Display.Listings.unnoticed Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_unreached :
     ¬App.ListingExact (Display.Listings.unreached Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_foregroundless :
     ¬App.ListingExact (Display.Listings.foregroundless Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_dirless :
     ¬App.ListingExact (Display.Listings.dirless Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_ageless :
     ¬App.ListingExact (Display.Listings.ageless Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_unwatched :
     ¬App.ListingExact (Display.Listings.unwatched Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_extra_cell :
     ¬App.ListingExact (Display.Listings.extraCell Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_blank_after :
-    ¬App.ListingExact (Display.Listings.blankAfter Terminal.Vt.charWidth Display.listing)
-        Display.status Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json
-        ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
+    ¬App.ListingExact (Display.Listings.blankAfter Display.listing) Display.status
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_padded :
-    ¬App.ListingExact (Display.Listings.padded Terminal.Vt.charWidth Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+    ¬App.ListingExact (Display.Listings.padded Display.listing) Display.status
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_summed :
+    ¬App.ListingExact (Display.Listings.summed Display.listing) Display.status
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_parted :
+    ¬App.ListingExact (Display.Listings.parted Display.listing) Display.status
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
   sorry
 
 theorem chooser_explicit : Selector.Picker.Explicit Selector.impl Display.listing := by sorry

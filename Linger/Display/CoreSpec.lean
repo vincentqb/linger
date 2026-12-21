@@ -194,6 +194,23 @@ def markStyle : Attention → Option (List Nat)
 
 end Linger.Display.Status
 
+namespace Linger.Display
+
+/-- **A character as linger draws text that is not a local session's name**, a program's title, a
+notification's text, a cell of a listing or a row a host's older linger gave: itself, or the
+replacement character U+FFFD for a bidirectional control (`Target.Name.bidiControl`). -/
+@[expose]
+def drawnChar (c : Char) : Char := if Target.Name.bidiControl c then '\uFFFD' else c
+
+/-- **The columns a text takes as linger draws it**: as the terminal's reference types it after a
+blank (`Terminal.Vt.Ref.columns`), each bidirectional control drawn as U+FFFD (`drawnChar`), so
+that a glyph's marks take no column, a VS16 makes a glyph of one column two and two regional
+indicators make one flag. -/
+@[expose]
+def drawnColumns (cs : List Char) : Nat := Terminal.Vt.Ref.columns (cs.map drawnChar)
+
+end Linger.Display
+
 namespace Linger.Display.Listing
 
 /-- Where a listing row came from. **A sum type rather than a handful of
@@ -434,22 +451,20 @@ the caption's, the program's, its directory's, the age's and the watchers'. -/
 @[expose]
 def caps : List Nat := [48, 24, 32, 4, 5]
 
-/-- **The layout of a view of `rows`**, each character as wide as `charWidth` says and a row's cells
-after its name as `cells` gives them: the name column as wide as the widest name, and each later
-column as wide as its widest cell, at most its cap (`caps`) when `capped`, so that each field
-starts at one column in every row. -/
+/-- **The layout of a view of `rows`**, a row's cells after its name as `cells` gives them: the name
+column as wide as the widest name as linger draws it (`drawnColumns`), and each later column as
+wide as its widest cell, at most its cap (`caps`) when `capped`, so that each field starts at one
+column in every row. -/
 @[expose]
-def Layout.of (charWidth : Char → Nat) (cells : List (String × String) → List String)
-    (rows : List (List (String × String))) (capped : Bool) : Layout
+def Layout.of (cells : List (String × String) → List String) (rows : List (List (String × String)))
+    (capped : Bool) : Layout
     where
   nameCol :=
-    rows.foldl
-      (fun widest row => max widest ((((row.lookup "name").getD "").toList.map charWidth).sum)) 0
+    rows.foldl (fun widest row => max widest (drawnColumns ((row.lookup "name").getD "").toList)) 0
   widths :=
     caps.zipIdx.map fun (cap, i) =>
       let widest :=
-        rows.foldl
-          (fun widest row => max widest ((((cells row).getD i "").toList.map charWidth).sum)) 0
+        rows.foldl (fun widest row => max widest (drawnColumns ((cells row).getD i "").toList)) 0
       if capped then min cap widest else widest
 
 /-- **What a terminal listing prints**, of each row's text: the text of each row, in order, as
@@ -551,28 +566,29 @@ def Paint.keep : Paint → Option (List Nat) → Option (List Nat)
     style.bind fun params => if uncolored params = [] then none else some (uncolored params)
   | .colors, style => style
 
-/-- The longest start of `cs` that fits `room` display columns, each character as wide as
-`charWidth` says: what a terminal shows of a line it cuts at its edge. -/
+/-- **The longest start of `cs` that fits `room` columns as linger draws it** (`drawnColumns`) and
+parts no glyph from a character that joins it (`Terminal.Vt.Ref.cuts`): what a terminal shows of a
+line it cuts at its edge, each glyph whole or left out. -/
 @[expose]
-def fit (charWidth : Char → Nat) : Nat → List Char → List Char
-  | _, [] => []
-  | room, c :: cs => if charWidth c ≤ room then c :: fit charWidth (room - charWidth c) cs else []
+def fit (room : Nat) (cs : List Char) : List Char :=
+  cs.take
+    (((List.range (cs.length + 1)).filter fun n =>
+          decide (drawnColumns (cs.take n) ≤ room) &&
+            Terminal.Vt.Ref.cuts (cs.map drawnChar) n).foldl
+      max 0)
 
-/-- **`cs` cut to `room` display columns**, each character as wide as `charWidth` says: whole when
-it fits, else what fits before an ellipsis (`fit`), its trailing blanks dropped, or nothing when
-there is no room. -/
+/-- **`cs` cut to `room` columns as linger draws it** (`drawnColumns`): whole when it fits, else
+what fits before an ellipsis (`fit`), its trailing blanks dropped, or nothing when there is no
+room. -/
 @[expose]
-def clip (charWidth : Char → Nat) (room : Nat) (cs : List Char) : List Char :=
-  if (cs.map charWidth).sum ≤ room then cs
-  else
-    if room = 0 then []
-    else ((fit charWidth (room - 1) cs).reverse.dropWhile (· == ' ')).reverse ++ ['…']
+def clip (room : Nat) (cs : List Char) : List Char :=
+  if drawnColumns cs ≤ room then cs
+  else if room = 0 then [] else ((fit (room - 1) cs).reverse.dropWhile (· == ' ')).reverse ++ ['…']
 
-/-- `cs` padded with blanks to `width` display columns, each character as wide as `charWidth`
-says. -/
+/-- `cs` padded with blanks to `width` columns as linger draws it (`drawnColumns`). -/
 @[expose]
-def padTo (charWidth : Char → Nat) (width : Nat) (cs : List Char) : List Char :=
-  cs ++ List.replicate (width - (cs.map charWidth).sum) ' '
+def padTo (width : Nat) (cs : List Char) : List Char :=
+  cs ++ List.replicate (width - drawnColumns cs) ' '
 
 /-- The progress a field of an answer names, as a daemon writes it: `normal`, `error`,
 `indeterminate` and `paused` each the state of its name, and any other text none. -/
@@ -736,21 +752,10 @@ point. -/
 instance Drawable.decidable (c : Char) : Decidable (Drawable c) :=
   inferInstanceAs (Decidable (Printable c ∧ Target.Name.bidiControl c = false))
 
-/-- **A character as linger draws text that is not a local session's name**, a program's title, a
-notification's text, a cell of a listing or a row a host's older linger gave: itself, or the
-replacement character U+FFFD for a bidirectional control (`Target.Name.bidiControl`). -/
-@[expose]
-def drawnChar (c : Char) : Char := if Target.Name.bidiControl c then '\uFFFD' else c
-
 /-- A character as a listing draws it, of how the listing makes a character printable: printable,
 then drawn (`drawnChar`). -/
 @[expose]
 def drawnText (textChar : Char → Char) (c : Char) : Char := drawnChar (textChar c)
-
-/-- The columns a character takes as linger draws it (`drawnChar`), of the columns each character
-takes: a bidirectional control, which takes none, takes the replacement character's one. -/
-@[expose]
-def drawnWidth (charWidth : Char → Nat) (c : Char) : Nat := charWidth (drawnChar c)
 
 /-- A number's decimal digits, as bytes, most significant first. -/
 @[expose]

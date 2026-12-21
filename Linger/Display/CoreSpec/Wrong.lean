@@ -412,16 +412,107 @@ def Listings.overflowing (S : Statuses) (textChar : Char → Char) (L : Listings
         S.icon (S.ofName ((info.lookup "status").getD "")) ::
         ' ' :: (((info.lookup "name").getD "").toList.map textChar ++ ['…', '…', '…']) }
 
-/-- Wrong listings: `L`, but a row's text within a width cut to it as a whole, its badges and its
-name too, as a terminal cuts a line at its edge (`Listing.fit`), each character as wide as
-`charWidth` says. The headline that a row's text begins with its badges and its whole name at
-every width is shown to reject them. -/
+/-- The columns a character takes alone, as linger draws it (`drawnChar`), as the terminal's
+reference measures one character (`Terminal.Vt.Ref.width`): as linger measured a listing's text
+before it measured a text as the reference types it, so that a VS16 counts no column and a flag
+four. -/
 @[expose]
-def Listings.cutWhole (charWidth : Char → Nat) (L : Listings) : Listings :=
+def Listing.summedWidth (c : Char) : Nat := Terminal.Vt.Ref.width (drawnChar c)
+
+/-- The longest start of `cs` that fits `room` columns, each character as wide as
+`Listing.summedWidth` says. -/
+@[expose]
+def Listing.fitSummed : Nat → List Char → List Char
+  | _, [] => []
+  | room, c :: cs =>
+    if Listing.summedWidth c ≤ room then c :: Listing.fitSummed (room - Listing.summedWidth c) cs
+    else []
+
+/-- `cs` cut to `room` columns as `Listing.clip` cuts it, but each character as wide as
+`Listing.summedWidth` says, summed. -/
+@[expose]
+def Listing.clipSummed (room : Nat) (cs : List Char) : List Char :=
+  if (cs.map Listing.summedWidth).sum ≤ room then cs
+  else
+    if room = 0 then []
+    else ((Listing.fitSummed (room - 1) cs).reverse.dropWhile (· == ' ')).reverse ++ ['…']
+
+/-- `cs` cut to `room` columns as `Listing.clip` cuts it, but at any character: the longest start
+that fits as linger draws it (`drawnColumns`), a glyph parted from the characters that join it when
+they would not fit, as a cut that never asks where a glyph ends. -/
+@[expose]
+def Listing.clipParted (room : Nat) (cs : List Char) : List Char :=
+  if drawnColumns cs ≤ room then cs
+  else
+    if room = 0 then []
+    else
+      ((cs.take
+                (((List.range (cs.length + 1)).filter fun n =>
+                      decide (drawnColumns (cs.take n) ≤ room - 1)).foldl
+                  max 0)).reverse.dropWhile
+            (· == ' ')).reverse ++
+        ['…']
+
+/-- `L`, but a row's text within a width, after its name, cut by `clip` to the room the width
+leaves, its name `measure` columns wide. -/
+@[expose]
+def Listings.clippedBy (clip : Nat → List Char → List Char) (measure : List Char → Nat)
+    (L : Listings) : Listings :=
   { L with
     rowText := fun width layout info =>
       match width with
-      | some w => Listing.fit charWidth w (L.rowText none layout info)
+      | some w =>
+        (L.rowText none layout info).take (4 + ((info.lookup "name").getD "").length) ++
+          clip (w - 4 - measure ((info.lookup "name").getD "").toList)
+            ((L.rowText none layout info).drop (4 + ((info.lookup "name").getD "").length))
+      | none => L.rowText none layout info }
+
+/-- Wrong listings: `L`, but a row's text within a width cut after its name, each character as
+wide as `Listing.summedWidth` says, summed (`Listing.clipSummed`), as linger cut it before it
+measured a text as the reference types it. The headline that a row's text within a width is no
+wider than the width, or than its badges and name, is shown to reject them. -/
+@[expose]
+def Listings.summed (L : Listings) : Listings :=
+  Listings.clippedBy Listing.clipSummed (fun cs => (cs.map Listing.summedWidth).sum) L
+
+/-- Wrong listings: `L`, but a row's text within a width cut after its name at any character
+(`Listing.clipParted`), a glyph parted from a VS16 or a mark after it. The headline that a row's
+text within a width is its text cut after its name to the room the width leaves is shown to reject
+them. -/
+@[expose]
+def Listings.parted (L : Listings) : Listings :=
+  Listings.clippedBy Listing.clipParted drawnColumns L
+
+/-- The layout of a view of `rows` as `Listing.Layout.of` lays it out, but each character as wide
+as `Listing.summedWidth` says, summed, as linger laid a view out before it measured a text as the
+reference types it. -/
+@[expose]
+def Listing.layoutSummed (cells : List (String × String) → List String)
+    (rows : List (List (String × String))) (capped : Bool) : Listing.Layout
+    where
+  nameCol :=
+    rows.foldl
+      (fun widest row =>
+        max widest ((((row.lookup "name").getD "").toList.map Listing.summedWidth).sum))
+      0
+  widths :=
+    Listing.caps.zipIdx.map fun (cap, i) =>
+      let widest :=
+        rows.foldl
+          (fun widest row =>
+            max widest ((((cells row).getD i "").toList.map Listing.summedWidth).sum))
+          0
+      if capped then min cap widest else widest
+
+/-- Wrong listings: `L`, but a row's text within a width cut to it as a whole, its badges and its
+name too, as a terminal cuts a line at its edge (`Listing.fit`). The headline that a row's text
+begins with its badges and its whole name at every width is shown to reject them. -/
+@[expose]
+def Listings.cutWhole (L : Listings) : Listings :=
+  { L with
+    rowText := fun width layout info =>
+      match width with
+      | some w => Listing.fit w (L.rowText none layout info)
       | none => L.rowText none layout info }
 
 /-- A row's text without its cells: its attention's mark, a space, its state's icon, a space and
@@ -454,24 +545,24 @@ def Listings.joined (L : Listings) : Listings :=
   { L with columns := fun _ info => [(String.intercalate " " (info.map (·.2))).toList] }
 
 /-- Wrong listings: `L`, but a row's columns with a name longer than its column cut to the column
-(`Listing.fit`), each character as wide as `charWidth` says, while the row's text shows the whole
-name. The headline that a row's columns lay out its text is shown to reject them. -/
+(`Listing.fit`), while the row's text shows the whole name. The headline that a row's columns lay
+out its text is shown to reject them. -/
 @[expose]
-def Listings.cutName (charWidth : Char → Nat) (L : Listings) : Listings :=
+def Listings.cutName (L : Listings) : Listings :=
   { L with
     columns := fun layout info =>
       (L.columns layout info).set 2
-        (Listing.fit charWidth layout.nameCol ((L.columns layout info).getD 2 [])) }
+        (Listing.fit layout.nameCol ((L.columns layout info).getD 2 [])) }
 
-/-- Wrong listings: `L`, but a row whose name is wider than its column, each character as wide as
-`charWidth` says, laid out as one column, as a view that gives up on its columns when a name
+/-- Wrong listings: `L`, but a row whose name is wider than its column as linger draws it
+(`drawnColumns`) laid out as one column, as a view that gives up on its columns when a name
 overflows. The headline that a row's first two columns are its mark and its icon is shown to
 reject them. -/
 @[expose]
-def Listings.overflowJoined (charWidth : Char → Nat) (L : Listings) : Listings :=
+def Listings.overflowJoined (L : Listings) : Listings :=
   { L with
     columns := fun layout info =>
-      if (((info.lookup "name").getD "").toList.map charWidth).sum ≤ layout.nameCol then
+      if drawnColumns ((info.lookup "name").getD "").toList ≤ layout.nameCol then
         L.columns layout info
       else [(L.columns layout info).flatten] }
 
@@ -481,16 +572,15 @@ sources is shown to reject them. -/
 def Listings.oneCell (L : Listings) : Listings :=
   { L with cells := fun info => [String.join (info.map (·.2))] }
 
-/-- Wrong listings: `L`, but each cell blanks as wide as it is, each character as wide as
-`charWidth` says, so that a view lays out its columns as before while its cells say nothing of what
-the columns show. The headline that each column after the name is its cell, cut and padded to its
-width, is shown to reject them. -/
+/-- Wrong listings: `L`, but each cell blanks as wide as it is as linger draws it (`drawnColumns`),
+so that a view lays out its columns as before while its cells say nothing of what the columns show.
+The headline that each column after the name is its cell, cut and padded to its width, is shown to
+reject them. -/
 @[expose]
-def Listings.blankCells (charWidth : Char → Nat) (L : Listings) : Listings :=
+def Listings.blankCells (L : Listings) : Listings :=
   { L with
     cells := fun info =>
-      (L.cells info).map fun cell =>
-        String.ofList (List.replicate ((cell.toList.map charWidth).sum) ' ') }
+      (L.cells info).map fun cell => String.ofList (List.replicate (drawnColumns cell.toList) ' ') }
 
 /-- The fields of `info` but those `keys` names. -/
 @[expose]
@@ -557,47 +647,42 @@ def Listings.extraCell (L : Listings) : Listings :=
   { L with cells := fun info => L.cells info ++ [""] }
 
 /-- Wrong listings: `L`, but in a layout with no column after the name, a row's name column holds a
-blank after a name wider than it, each character as wide as `charWidth` says, which no view shows.
-The headline that a row's name column is its name padded to the column's width is shown to reject
+blank after a name wider than it as linger draws it (`drawnColumns`), which no view shows. The
+headline that a row's name column is its name padded to the column's width is shown to reject
 them. -/
 @[expose]
-def Listings.blankAfter (charWidth : Char → Nat) (L : Listings) : Listings :=
+def Listings.blankAfter (L : Listings) : Listings :=
   { L with
     columns := fun layout info =>
       if
           layout.widths = [] ∧
-            layout.nameCol < (((info.lookup "name").getD "").toList.map charWidth).sum then
+            layout.nameCol < drawnColumns ((info.lookup "name").getD "").toList then
         (L.columns layout info).set 2 ((L.columns layout info).getD 2 [] ++ [' '])
       else L.columns layout info }
 
 /-- A row's text as its columns lay it out, the blanks that pad its last column kept: without a
 width all of its columns, and within one the four before its name and the name, then what follows
-them cut to the room the width leaves (`Listing.clip`), each character as wide as `charWidth`
-says. -/
+them cut to the room the width leaves (`Listing.clip`). -/
 @[expose]
-def Listing.paddedText (charWidth : Char → Nat)
-    (columns : Listing.Layout → List (String × String) → List (List Char)) :
+def Listing.paddedText (columns : Listing.Layout → List (String × String) → List (List Char)) :
     Option Nat → Listing.Layout → List (String × String) → List Char
   | none, layout, info => (columns layout info).flatten
   | some w, layout, info =>
     (columns layout info).flatten.take (4 + ((info.lookup "name").getD "").length) ++
-      Listing.clip charWidth (w - 4 - (((info.lookup "name").getD "").toList.map charWidth).sum)
+      Listing.clip (w - 4 - drawnColumns ((info.lookup "name").getD "").toList)
         ((columns layout info).flatten.drop (4 + ((info.lookup "name").getD "").length))
 
 /-- Wrong listings: `L`, but a row's text keeps the blanks that pad its last column
-(`Listing.paddedText`), each character as wide as `charWidth` says, and a terminal listing prints
-those texts (`Listing.printed`), in color or not, so that each line `ls` prints and each row the
-chooser shows ends in blanks. The headline that a row's text is its columns without the blanks at
-their end is shown to reject them. -/
+(`Listing.paddedText`), and a terminal listing prints those texts (`Listing.printed`), in color or
+not, so that each line `ls` prints and each row the chooser shows ends in blanks. The headline that
+a row's text is its columns without the blanks at their end is shown to reject them. -/
 @[expose]
-def Listings.padded (charWidth : Char → Nat) (L : Listings) : Listings :=
+def Listings.padded (L : Listings) : Listings :=
   { L with
-    rowText := Listing.paddedText charWidth L.columns
+    rowText := Listing.paddedText L.columns
     terminalListing := fun _ width rows =>
       Listing.printed
-        (Listing.paddedText charWidth L.columns width
-          (Listing.Layout.of charWidth L.cells rows width.isSome))
-        rows }
+        (Listing.paddedText L.columns width (Listing.Layout.of L.cells rows width.isSome)) rows }
 
 /-- Wrong listings: `L`, but porcelain as tab-separated values (`Listing.tsv`). The headline that
 porcelain is the records, one JSON line each, is shown to reject them. -/

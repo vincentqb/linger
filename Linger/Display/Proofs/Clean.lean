@@ -447,9 +447,7 @@ the terminal's width when it is known, on a line of its own, or `no sessions` wh
 row. -/
 theorem terminalListing_printed (width : Option Nat) (rows : List (List (String × String))) :
     Listing.terminalListing .plain width rows =
-      Listing.printed
-        (Listing.rowText width
-          (Listing.Layout.of (drawnWidth Terminal.Vt.charWidth) Listing.cells rows width.isSome))
+      Listing.printed (Listing.rowText width (Listing.Layout.of Listing.cells rows width.isSome))
         rows := by
   rw [Listing.terminalListing_plain, ← Listing.layoutOf_eq]
   unfold Listing.printed
@@ -544,9 +542,7 @@ theorem terminalListing_styled (p : Listing.Paint) (width : Option Nat)
     Listing.terminalListing p width rows =
       Listing.styled
         (fun row => (Listing.badges Status.ofAttentionName Status.ofName row).map p.keep)
-        (Listing.rowText width
-          (Listing.Layout.of (drawnWidth Terminal.Vt.charWidth) Listing.cells rows width.isSome))
-        rows := by
+        (Listing.rowText width (Listing.Layout.of Listing.cells rows width.isSome)) rows := by
   rw [terminalListing_pieces, ← Listing.layoutOf_eq]
   unfold Listing.styled
   split

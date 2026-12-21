@@ -4636,6 +4636,76 @@ theorem vt_never_narrower_rejects_vs16_dropped :
                     (Vt.Vt.init 8 1) sp.bytes).cursorPos.1 := by
   sorry
 
+theorem vt_columns (text : List Char) (printable : ∀ c ∈ text, Render.Printable c) (n : Nat)
+    (room : 1 + Vt.Ref.columns text < Vt.clampDim n) :
+    ((Vt.Vt.init n 1).feed ((' ' :: text).flatMap String.utf8EncodeChar)).cursorPos.1 =
+      1 + Vt.Ref.columns text := by
+  sorry
+
+@[kills vt_columns]
+theorem vt_columns_rejects_vs16_dropped :
+    ¬∀ (text : List Char),
+        (∀ c ∈ text, Render.Printable c) →
+          ∀ (n : Nat),
+            1 + Vt.Ref.columns text < Vt.clampDim n →
+              ((Vt.Ref.readsAs (Vt.Ref.utf8 [0x20, 0x2764, 0xFE0F]) (Vt.Ref.utf8 [0x20, 0x2764])
+                      Vt.Vt.feed)
+                    (Vt.Vt.init n 1) ((' ' :: text).flatMap String.utf8EncodeChar)).cursorPos.1 =
+                1 + Vt.Ref.columns text := by
+  sorry
+
+@[kills vt_columns]
+theorem vt_columns_rejects_two_em_narrow :
+    ¬∀ (text : List Char),
+        (∀ c ∈ text, Render.Printable c) →
+          ∀ (n : Nat),
+            1 + Vt.Ref.columns text < Vt.clampDim n →
+              ((Vt.Ref.readsAs (Vt.Ref.utf8 [0x20, 0x2E3A])
+                      (Vt.Ref.utf8 [0x20, 0x2E3A] ++ Vt.Ref.Seq.bytes (.cub 1)) Vt.Vt.feed)
+                    (Vt.Vt.init n 1) ((' ' :: text).flatMap String.utf8EncodeChar)).cursorPos.1 =
+                1 + Vt.Ref.columns text := by
+  sorry
+
+@[kills vt_columns]
+theorem vt_columns_rejects_three_em_narrow :
+    ¬∀ (text : List Char),
+        (∀ c ∈ text, Render.Printable c) →
+          ∀ (n : Nat),
+            1 + Vt.Ref.columns text < Vt.clampDim n →
+              ((Vt.Ref.readsAs (Vt.Ref.utf8 [0x20, 0x2E3B])
+                      (Vt.Ref.utf8 [0x20, 0x2E3B] ++ Vt.Ref.Seq.bytes (.cub 1)) Vt.Vt.feed)
+                    (Vt.Vt.init n 1) ((' ' :: text).flatMap String.utf8EncodeChar)).cursorPos.1 =
+                1 + Vt.Ref.columns text := by
+  sorry
+
+@[kills vt_columns]
+theorem vt_columns_rejects_lone_narrow :
+    ¬∀ (text : List Char),
+        (∀ c ∈ text, Render.Printable c) →
+          ∀ (n : Nat),
+            1 + Vt.Ref.columns text < Vt.clampDim n →
+              ((Vt.Ref.readsAs (Vt.Ref.utf8 [0x20, 0x1F1EB, 0x78])
+                      (Vt.Ref.utf8 [0x20, 0x1F1EB] ++ Vt.Ref.Seq.bytes (.cub 1) ++
+                        Vt.Ref.utf8 [0x78])
+                      Vt.Vt.feed)
+                    (Vt.Vt.init n 1) ((' ' :: text).flatMap String.utf8EncodeChar)).cursorPos.1 =
+                1 + Vt.Ref.columns text := by
+  sorry
+
+@[kills vt_columns]
+theorem vt_columns_rejects_flag_apart :
+    ¬∀ (text : List Char),
+        (∀ c ∈ text, Render.Printable c) →
+          ∀ (n : Nat),
+            1 + Vt.Ref.columns text < Vt.clampDim n →
+              ((Vt.Ref.readsAs (Vt.Ref.utf8 [0x20, 0x1F1EB, 0x1F1F7])
+                      (Vt.Ref.utf8 [0x20, 0x1F1EB] ++ Vt.Ref.Seq.bytes (.cuf 1) ++
+                        Vt.Ref.utf8 [0x1F1F7])
+                      Vt.Vt.feed)
+                    (Vt.Vt.init n 1) ((' ' :: text).flatMap String.utf8EncodeChar)).cursorPos.1 =
+                1 + Vt.Ref.columns text := by
+  sorry
+
 theorem vt_keeps (v : Vt.Vt) (k : Vt.Ref.Kept) (between : v.atBoundary = true) (ok : k.Ok) :
     (∀ y, (v.feed k.bytes).getRow y = v.getRow y) ∧
       (∀ y, (v.feed k.bytes).rowEnd y = v.rowEnd y) ∧

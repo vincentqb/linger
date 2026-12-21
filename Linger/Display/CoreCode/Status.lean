@@ -48,16 +48,17 @@ def stateOf (o : Obs) : State :=
 /-- The classifier: each column from its own sources. -/
 def classify (o : Obs) : Status := ⟨attentionOf o, stateOf o⟩
 
-/-- The mark for an attention, blank for none. Both marks are single-column *by our own
-`charWidth`*, and East Asian Width neutral, none an emoji: `∙` is U+2219, as `⚑` is U+2691. -/
+/-- The mark for an attention, blank for none. Both marks are single-column *as the terminal's
+reference measures them* (`Terminal.Vt.Ref.width`), and East Asian Width neutral, none an emoji:
+`∙` is U+2219, as `⚑` is U+2691. -/
 def mark : Attention → Char
   | .asked => '⚑'
   | .unread => '∙'
   | .none => ' '
 
-/-- The glyph for a state. All eight are single-column *by our own
-`charWidth`*, and East Asian Width neutral or narrow, none an emoji; note that table covers
-East-Asian Wide and Fullwidth but not Ambiguous, so `✓` may render double-width under a
+/-- The glyph for a state. All eight are single-column *as the terminal's reference measures them*
+(`Terminal.Vt.Ref.width`), and East Asian Width neutral or narrow, none an emoji; note that table
+covers East-Asian Wide and Fullwidth but not Ambiguous, so `✓` may render double-width under a
 CJK-ambiguous locale. The cost there is one column of drift in a listing, not corruption. -/
 def icon : State → Char
   | .unknown => '?'

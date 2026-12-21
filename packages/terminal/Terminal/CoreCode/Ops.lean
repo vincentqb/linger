@@ -13,8 +13,8 @@ unfolds to them. -/
 
 namespace Terminal
 
-/-- The toolkit's emulator and renderer operations (`Terminal.Ops`): `Vt.Vt`'s, `Vt.stick`,
-`Vt.charWidth` and `Render`'s, whose `trim` is `Render.dropTrailingBlanks`. -/
+/-- The toolkit's emulator and renderer operations (`Terminal.Ops`): `Vt.Vt`'s, `Vt.stick` and
+`Render`'s, whose `trim` is `Render.dropTrailingBlanks`. -/
 @[expose, reducible]
 def ops : Ops Vt.Vt where
   init := Vt.Vt.init
@@ -35,6 +35,5 @@ def ops : Ops Vt.Vt where
   rowText := Render.rowText
   utf8s := Render.utf8s
   trim := Render.dropTrailingBlanks
-  charWidth := Vt.charWidth
 
 end Terminal

@@ -1,6 +1,7 @@
 module
 
 public import Linger.Selector.CoreSpec
+public import Linger.Display.CoreSpec.Wrong
 public import Terminal.CoreSpec.Wrong
 
 public section
@@ -947,6 +948,31 @@ def marksOverflowed (Sel : Machine) : Machine :=
     frameRows := fun s snapshot statusOf loaded paint savedTmux remoteAge cols rows =>
       (Sel.frameRows s snapshot statusOf loaded paint savedTmux remoteAge cols rows).map
         (Picker.overflowMarks 0) }
+
+/-- A wrong chooser: `Sel`, but each frame lays out a snapshot that holds no layout of its own with
+each character as wide as `Display.Listing.summedWidth` says, summed
+(`Display.Listing.layoutSummed`), the cells of a row as `cells` gives them, as the chooser laid its
+rows out before it measured a text as the terminal's reference types it. The headline that each
+frame shows what the chooser's state says is shown to reject it. -/
+@[expose]
+def summed (cells : List (String × String) → List String) (Sel : Machine) : Machine :=
+  { Sel with
+    frame := fun s snapshot =>
+      Sel.frame s
+        { snapshot with
+          layout :=
+            some
+              (snapshot.layout.getD
+                (Display.Listing.layoutSummed cells (snapshot.candidates.map (Sel.row snapshot))
+                  true)) }
+    frameRows := fun s snapshot =>
+      Sel.frameRows s
+        { snapshot with
+          layout :=
+            some
+              (snapshot.layout.getD
+                (Display.Listing.layoutSummed cells (snapshot.candidates.map (Sel.row snapshot))
+                  true)) } }
 
 end Machine
 

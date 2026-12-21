@@ -167,17 +167,23 @@ def highlightedPresentation (snapshot : Snapshot) (layout : Linger.Display.Listi
     | .create _ => []
   (presentation snapshot layout item).flatMap (markPiece marks.toArray)
 
-/-- A zero-width mark shares the preceding cell's pen. Carry its match back to
-the base before printing; a backward pass visits every scalar once. -/
-def emphasizeCells : List HighlightedChar → List HighlightedChar
-  | [] => []
-  | char :: chars =>
-    let tail := emphasizeCells chars
+/-- Each character of `chars` emphasized where it or a character after it that joins its glyph is
+matched, of whether each character begins a glyph of its own (`begins`): a backward pass that
+visits every scalar once. -/
+def carryBack : List HighlightedChar → List Bool → List HighlightedChar
+  | [], _ => []
+  | char :: chars, begins =>
+    let tail := carryBack chars begins.tail
     { char with
         matched :=
-          char.matched ||
-            tail.head?.any (fun next => Terminal.Vt.charWidth next.char == 0 && next.matched) } ::
+          char.matched || !begins.tail.headD true && tail.head?.any fun next => next.matched } ::
       tail
+
+/-- A character that joins a glyph as the terminal's reference types the row's text after a blank
+(`Terminal.Vt.Ref.Typing.begins`), a mark or a flag's second regional indicator, draws in the
+glyph's cell and shares its pen. Carry its match back over the glyph before printing. -/
+def emphasizeCells (chars : List HighlightedChar) : List HighlightedChar :=
+  carryBack chars (Terminal.Vt.Ref.Typing.start.begins (chars.map (·.char)))
 
 /-- Existing matches come first. Creation, when enabled, is explicit and never
 rewrites the query. Saved catalogs disable it entirely. -/

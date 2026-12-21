@@ -235,3 +235,20 @@ example :
         "own" =
       ["a", "c", "d", "f"] := by
   native_decide
+
+/-- `x`, a heart, VS16 and `y`: three columns summed a character at a time, four as a terminal
+draws them. -/
+def heart : String := "x❤\uFE0Fy"
+
+-- Cut to three columns, the text keeps `x` and the ellipsis, two columns: the heart would part from
+-- its VS16 or overflow the room.
+example : String.ofList (cut 3 heart.toList) = "x…" ∧ cols (cut 3 heart.toList) = 2 := by
+  native_decide
+
+-- `ls` within nine columns: the row of a session whose caption is the heart draws eight, where
+-- measuring a character at a time kept the heart whole and drew ten.
+example :
+    String.ofList (alone (some 9) [("name", "a"), ("title", heart), ("status", "idle")]) =
+        "  ⣀ a x…" ∧
+      cols (alone (some 9) [("name", "a"), ("title", heart), ("status", "idle")]) = 8 := by
+  native_decide

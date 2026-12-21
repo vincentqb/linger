@@ -132,9 +132,9 @@ def Confined {V : Type} (T : Terminal.Ops V) (Sel : Machine) : Prop :=
 
 /-- **Each row a frame paints is the renderer's paint of the row it shows, and each frame is those
 rows' paints, at every size; an update writes the rows that changed and nothing else; and each row
-shows its record**, of an emulator's operations `T` (`Terminal.Ops`), the chooser's parts `Sel`,
-statuses `S`, listings `L`, the aligner `align` and a renderer's paint of a row from a pen, with the
-pen it leaves in effect (`rowAnsi`). Of any state and at every size, which the runtime passes as
+shows its record**, of the chooser's parts `Sel`, statuses `S`, listings `L`, the aligner `align`
+and a renderer's paint of a row from a pen, with the pen it leaves in effect (`rowAnsi`). Of any
+state and at every size, which the runtime passes as
 the terminal reports it, from 0 by 0 up to 65535 columns and rows, whether or not a terminal the
 chooser draws on has it: the rows a frame paints on a terminal `cols` wide and `rows` tall
 (`Machine.frameRows`) are one for each of its rows, at least one, and row `y` is an SGR 0 and then
@@ -147,8 +147,8 @@ update's bytes. And the fields of a listed target's row (`Machine.row`) are thos
 the snapshot's records that names it, or its name alone (`rowOf`), so each row a frame shows is
 fixed from its record. -/
 @[expose, reducible]
-def Paints {V : Type} (T : Terminal.Ops V) (Sel : Machine) (S : Linger.Display.Statuses)
-    (L : Linger.Display.Listings) (align : String → String → Option Fuzzy.Alignment)
+def Paints (Sel : Machine) (S : Linger.Display.Statuses) (L : Linger.Display.Listings)
+    (align : String → String → Option Fuzzy.Alignment)
     (rowAnsi : Terminal.Vt.Row → Terminal.Vt.Pen → List UInt8 × Terminal.Vt.Pen) : Prop :=
   (∀ (s : State) (snapshot : Snapshot) (statusOf : String → Linger.Display.Status.Status)
       (loaded : Bool) (paint : Linger.Display.Listing.Paint) (savedTmux : Bool)
@@ -158,8 +158,8 @@ def Paints {V : Type} (T : Terminal.Ops V) (Sel : Machine) (S : Linger.Display.S
           Terminal.Vt.Ref.csi [0] 0x6D ++
             (rowAnsi
                 (lineRow cols
-                  ((lines S L Sel.row T.charWidth align s snapshot statusOf loaded paint savedTmux
-                        remoteAge rows).getD
+                  ((lines S L Sel.row align s snapshot statusOf loaded paint savedTmux remoteAge
+                        rows).getD
                     y []))
                 {}).1) ∧
     (∀ (s : State) (snapshot : Snapshot) (statusOf : String → Linger.Display.Status.Status)
@@ -170,8 +170,8 @@ def Paints {V : Type} (T : Terminal.Ops V) (Sel : Machine) (S : Linger.Display.S
           (((List.range (max 1 rows)).map fun y =>
                   (rowAnsi
                       (lineRow cols
-                        ((lines S L Sel.row T.charWidth align s snapshot statusOf loaded paint
-                              savedTmux remoteAge rows).getD
+                        ((lines S L Sel.row align s snapshot statusOf loaded paint savedTmux
+                              remoteAge rows).getD
                           y []))
                       {}).1).intersperse
               [0x0D, 0x0A]).flatten) ∧
@@ -187,16 +187,15 @@ terminal, writing only what draws** (`Confined`), **on the terminals its takeove
 (`Readies`), **painting each row and each frame as the renderer paints the rows they show, at
 every size, each update as a CUP to each row that changed and the row, and each row from its
 record** (`Paints`), on an emulator's operations `T` (`Terminal.Ops`): the chooser draws on the
-terminals `Ready T` admits, which `T` feeds and whose rows and size it gives, and `T` gives how
-wide a character is, and what it writes as it takes a terminal makes any terminal it takes one of
-those; of the chooser's parts `Sel`, statuses `S`, listings `L`, the aligner `align`, which marks
-the characters of a target a query matches, and the renderer's paint of a row from a pen
-(`rowAnsi`). -/
+terminals `Ready T` admits, which `T` feeds and whose rows and size it gives, and what it writes
+as it takes a terminal makes any terminal it takes one of those; of the chooser's parts `Sel`,
+statuses `S`, listings `L`, the aligner `align`, which marks the characters of a target a query
+matches, and the renderer's paint of a row from a pen (`rowAnsi`). -/
 @[expose, reducible]
 def Shows.on {V : Type} (T : Terminal.Ops V) (Sel : Machine) (S : Linger.Display.Statuses)
     (L : Linger.Display.Listings) (align : String → String → Option Fuzzy.Alignment)
     (rowAnsi : Terminal.Vt.Row → Terminal.Vt.Pen → List UInt8 × Terminal.Vt.Pen) : Prop :=
-  Shows Sel (Ready T) T.feed T.getRow T.colCount T.rowCount S L T.charWidth align ∧
-    Confined T Sel ∧ Readies T Sel ∧ Paints T Sel S L align rowAnsi
+  Shows Sel (Ready T) T.feed T.getRow T.colCount T.rowCount S L align ∧
+    Confined T Sel ∧ Readies T Sel ∧ Paints Sel S L align rowAnsi
 
 end Linger.Selector.Picker

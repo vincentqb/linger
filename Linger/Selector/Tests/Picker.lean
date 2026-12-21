@@ -252,6 +252,16 @@ def listed (text : String) : Option (List String) :=
         fun (char, index) => if char.matched then some index else none) ==
       [9]
 
+-- A match on a flag's second regional indicator underlines the flag, which its first one draws;
+-- the next flag's first one starts a glyph of its own.
+#guard
+  ((emphasizeCells (highlightedPresentation {} {} "🇷" (.existing "🇫🇷🇩🇪"))).zipIdx.filterMap
+        fun (char, index) => if char.matched then some index else none) ==
+      [4, 5] &&
+    ((emphasizeCells (highlightedPresentation {} {} "🇩" (.existing "🇫🇷🇩🇪"))).zipIdx.filterMap
+        fun (char, index) => if char.matched then some index else none) ==
+      [6]
+
 #guard maxQueryLength == 256
 
 #guard items [] "" == [.create "main"]
@@ -559,7 +569,7 @@ example :
               (fun _ => default) true .attributes false none 10 2)).getRow
         0 =
       lineRow 10
-        ((lines Display.status Display.listing rowOf Terminal.Vt.charWidth Fuzzy.align
+        ((lines Display.status Display.listing rowOf Fuzzy.align
               { candidates := [], query := "a\uFE0F", allowCreate := false } {} (fun _ => default)
               true .attributes false none 2).getD
           0 []) := by
@@ -574,8 +584,8 @@ example :
               false none 14 2)).getRow
         1 =
       lineRow 14
-        ((lines Display.status Display.listing rowOf Terminal.Vt.charWidth Fuzzy.align
-              { candidates := ["🇫🇷"] } {} (fun _ => default) true .attributes false none 2).getD
+        ((lines Display.status Display.listing rowOf Fuzzy.align { candidates := ["🇫🇷"] } {}
+              (fun _ => default) true .attributes false none 2).getD
           1 []) := by
   decide +kernel
 

@@ -27,12 +27,12 @@ public section
 namespace Linger.App
 
 variable {V : Type} {L : Display.Listings} {S : Display.Statuses} {textChar : Char → Char}
-  {charWidth : Char → Nat} {J : Serve.Json} {encodeLines : Array Serve.Record → String}
-  {Sel : Selector.Machine} {T : Target.Targets} {I : Import.Importer V}
+  {J : Serve.Json} {encodeLines : Array Serve.Record → String} {Sel : Selector.Machine}
+  {T : Target.Targets} {I : Import.Importer V}
 
 /-- **`rowFields_name`, which `listing_exact` replaced**: of any parts whose listings are exact, a
 row's fields name its socket. -/
-theorem ListingExact.rowFields_name (h : ListingExact L S textChar charWidth J encodeLines Sel T I)
+theorem ListingExact.rowFields_name (h : ListingExact L S textChar J encodeLines Sel T I)
     (socketName : String) (info : List (String × String)) :
     (L.rowFields socketName info).lookup "name" = some socketName := by
   rw [h.1 socketName info]
@@ -40,7 +40,7 @@ theorem ListingExact.rowFields_name (h : ListingExact L S textChar charWidth J e
 
 /-- **`rowText_sources`, which `listing_exact` replaced**: of any parts whose listings are exact, a
 row's text reads only the keys a listing shows. -/
-theorem ListingExact.rowText_sources (h : ListingExact L S textChar charWidth J encodeLines Sel T I)
+theorem ListingExact.rowText_sources (h : ListingExact L S textChar J encodeLines Sel T I)
     (width : Option Nat) (layout : Display.Listing.Layout) (info info' : List (String × String))
     (same : ∀ key ∈ Display.Listing.sources, info.lookup key = info'.lookup key) :
     L.rowText width layout info = L.rowText width layout info' := h.2.1 width layout info info' same
@@ -48,8 +48,7 @@ theorem ListingExact.rowText_sources (h : ListingExact L S textChar charWidth J 
 /-- **`caption_precedence`, which `listing_exact` replaced**: of any parts whose listings are exact,
 the caption is the title, else the status text, else the description, and never holds the
 program's command. -/
-theorem ListingExact.caption_precedence
-    (h : ListingExact L S textChar charWidth J encodeLines Sel T I)
+theorem ListingExact.caption_precedence (h : ListingExact L S textChar J encodeLines Sel T I)
     (info : List (String × String)) :
     ((info.lookup "title").getD "" ≠ "" → L.caption info = (info.lookup "title").getD "") ∧
       ((info.lookup "title").getD "" = "" →
@@ -70,7 +69,7 @@ theorem ListingExact.caption_precedence
 /-- **`rowText_fits`, which `listing_exact` replaced**: of any parts whose listings are exact, a
 row's text begins with its mark, its icon and its name, and is no wider than its width, or the four
 columns before its name and the name. -/
-theorem ListingExact.rowText_fits (h : ListingExact L S textChar charWidth J encodeLines Sel T I)
+theorem ListingExact.rowText_fits (h : ListingExact L S textChar J encodeLines Sel T I)
     (width : Option Nat) (layout : Display.Listing.Layout) (info : List (String × String)) :
     (S.mark (S.ofAttentionName ((info.lookup "attention").getD "")) ::
           ' ' ::
@@ -79,37 +78,34 @@ theorem ListingExact.rowText_fits (h : ListingExact L S textChar charWidth J enc
         L.rowText width layout info) ∧
       ∀ w,
         width = some w →
-          ((L.rowText width layout info).map (Display.drawnWidth charWidth)).sum ≤
-            max w
-              (4 +
-                (((info.lookup "name").getD "").toList.map (Display.drawnWidth charWidth)).sum) :=
+          Display.drawnColumns (L.rowText width layout info) ≤
+            max w (4 + Display.drawnColumns ((info.lookup "name").getD "").toList) :=
   h.2.2.2.1 width layout info
 
 /-- **`columns_aligned`, which `listing_exact` replaced**: of any parts whose listings are exact, a
-row's columns lay out its text, padded with blanks, each as wide as its span when the name fits its
-column. -/
-theorem ListingExact.columns_aligned (h : ListingExact L S textChar charWidth J encodeLines Sel T I)
+row's columns lay out its text, padded with blanks, and, when the name fits its column, each start
+of them takes the columns of as many spans. -/
+theorem ListingExact.columns_aligned (h : ListingExact L S textChar J encodeLines Sel T I)
     (layout : Display.Listing.Layout) (info : List (String × String)) :
     (∃ blanks : List Char,
         (∀ c ∈ blanks, c = ' ') ∧
           (L.columns layout info).flatten = L.rowText none layout info ++ blanks) ∧
-      ((((info.lookup "name").getD "").toList.map (Display.drawnWidth charWidth)).sum ≤
-          layout.nameCol →
-        (L.columns layout info).map (fun part => (part.map (Display.drawnWidth charWidth)).sum) =
-          layout.spans) := h.2.2.2.2.1 layout info
+      (Display.drawnColumns ((info.lookup "name").getD "").toList ≤ layout.nameCol →
+        ∀ k,
+          Display.drawnColumns ((L.columns layout info).take k).flatten =
+            (layout.spans.take k).sum) := h.2.2.2.2.1 layout info
 
 /-- **`cells_sources`, which `listing_exact` replaced**: of any parts whose listings are exact, a cell
 reads only its sources. -/
-theorem ListingExact.cells_sources (h : ListingExact L S textChar charWidth J encodeLines Sel T I)
-    (i : Nat) (info info' : List (String × String))
+theorem ListingExact.cells_sources (h : ListingExact L S textChar J encodeLines Sel T I) (i : Nat)
+    (info info' : List (String × String))
     (same : ∀ key ∈ Display.Listing.cellSources.getD i [], info.lookup key = info'.lookup key) :
     (L.cells info)[i]? = (L.cells info')[i]? := h.2.2.2.2.2.1 i info info' same
 
 /-- **`porcelain_records`, which `listing_exact` replaced**: of any parts whose listings are exact,
 `serve`'s records are the rows' fields, each character as a listing shows it, and porcelain is
 those records, one JSON line each. -/
-theorem ListingExact.porcelain_records
-    (h : ListingExact L S textChar charWidth J encodeLines Sel T I)
+theorem ListingExact.porcelain_records (h : ListingExact L S textChar J encodeLines Sel T I)
     (rows : List (List (String × String))) :
     J.records rows =
         rows.map
@@ -121,8 +117,7 @@ theorem ListingExact.porcelain_records
 /-- **`chooser_same_list`, which `listing_exact` replaced**: of any parts whose listings are exact,
 the chooser reads from porcelain the targets of the records and each one's fields, when each
 record's key is a target and no two are the same. -/
-theorem ListingExact.chooser_same_list
-    (h : ListingExact L S textChar charWidth J encodeLines Sel T I)
+theorem ListingExact.chooser_same_list (h : ListingExact L S textChar J encodeLines Sel T I)
     (rows : List (List (String × String)))
     (named : ∀ record ∈ J.records rows, T.targetValid (Serve.Record.key record) = true)
     (distinct : ((J.records rows).map Serve.Record.key).Nodup) :
@@ -136,7 +131,7 @@ theorem ListingExact.chooser_same_list
 /-- **`dismiss_hides`, which `listing_exact` replaced**: of any parts whose listings are exact, a
 pane's dismissal records the pane's end and touches no socket or checkpoint, and a later listing
 that keeps that end does not show the pane. -/
-theorem ListingExact.dismiss_hides (h : ListingExact L S textChar charWidth J encodeLines Sel T I)
+theorem ListingExact.dismiss_hides (h : ListingExact L S textChar J encodeLines Sel T I)
     (saved later : Session.Records) (pane : Import.Resurrect.Pane)
     (panes : List Import.Resurrect.Pane)
     (kept : ∀ name ∈ (I.dismiss saved pane.name).endings, name ∈ later.endings) :
@@ -152,7 +147,7 @@ theorem ListingExact.dismiss_hides (h : ListingExact L S textChar charWidth J en
 /-- **`row_pair`, which `listing_exact` replaced**: of any parts whose listings are exact, each
 attention and state is the status of some observation, and a row's first two columns are its mark
 and its icon, each with a blank. -/
-theorem ListingExact.row_pair (h : ListingExact L S textChar charWidth J encodeLines Sel T I)
+theorem ListingExact.row_pair (h : ListingExact L S textChar J encodeLines Sel T I)
     (layout : Display.Listing.Layout) (info : List (String × String)) :
     (∀ a s, ∃ o, S.classify o = { attention := a, state := s }) ∧
       (L.columns layout info).take 2 =
@@ -162,25 +157,22 @@ theorem ListingExact.row_pair (h : ListingExact L S textChar charWidth J encodeL
 
 /-- Of any parts whose listings are exact, a row's status is the one its statuses give it, by where
 it came from. -/
-theorem ListingExact.rowStatus_ofRow (h : ListingExact L S textChar charWidth J encodeLines Sel T I)
+theorem ListingExact.rowStatus_ofRow (h : ListingExact L S textChar J encodeLines Sel T I)
     (row : Display.Listing.Row) : L.rowStatus row = S.ofRow row := h.2.2.2.2.2.2.2.2.2.2.2.1 row
 
 /-- Of any parts whose listings are exact, a plain terminal listing prints each row's text in the
 view's layout, on a line of its own, or `no sessions` when there is no row. -/
-theorem ListingExact.terminalListing_printed
-    (h : ListingExact L S textChar charWidth J encodeLines Sel T I) (width : Option Nat)
-    (rows : List (List (String × String))) :
+theorem ListingExact.terminalListing_printed (h : ListingExact L S textChar J encodeLines Sel T I)
+    (width : Option Nat) (rows : List (List (String × String))) :
     L.terminalListing .plain width rows =
       Display.Listing.printed
-        (L.rowText width
-          (Display.Listing.Layout.of (Display.drawnWidth charWidth) L.cells rows width.isSome))
+        (L.rowText width (Display.Listing.Layout.of L.cells rows width.isSome))
         rows := (h.2.2.2.2.2.2.2.2.2.2.2.2.1 width rows).1
 
 /-- Of any parts whose listings are exact, a terminal listing in any paint, without its styles, is
 the plain listing. -/
-theorem ListingExact.terminalListing_unstyled
-    (h : ListingExact L S textChar charWidth J encodeLines Sel T I) (paint : Display.Listing.Paint)
-    (width : Option Nat) (rows : List (List (String × String))) :
+theorem ListingExact.terminalListing_unstyled (h : ListingExact L S textChar J encodeLines Sel T I)
+    (paint : Display.Listing.Paint) (width : Option Nat) (rows : List (List (String × String))) :
     Display.unstyled (L.terminalListing paint width rows) = L.terminalListing .plain width rows :=
   (h.2.2.2.2.2.2.2.2.2.2.2.2.1 width rows).2 paint
 
@@ -193,8 +185,8 @@ namespace Linger.App
 /-- **Each listing shows exactly its records' fields**: linger's listing parts and its chooser,
 `Selector.impl`, meet `ListingExact`. -/
 theorem listing_exact_holds :
-    ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
-      Serve.json ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
+    ListingExact Display.listing Display.status Terminal.Render.textChar Serve.json
+      ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
   rw [ListingExact, Serve.json_records]
   exact
     ⟨Display.Listing.rowFields_eq, Display.Listing.rowText_sources, fun info =>

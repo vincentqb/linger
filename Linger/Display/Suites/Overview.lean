@@ -128,21 +128,26 @@ def echoes (e : Env) : IO Unit :=
         s!"no human row shows whether a terminal echoes: {row}"
     e.killAll #["hushed"]
 
-/-- The display column where `needle` starts in `row`, counting each character as wide as a
-terminal shows it, or none when the row lacks it. -/
+/-- The display column where `needle` starts in `row`, as the terminal's reference types the row
+(`Terminal.Vt.Ref.columns`), or none when the row lacks it. -/
 def columnOf (row needle : String) : Option Nat :=
   let cs := row.toList
   (List.range cs.length).findSome? fun i =>
     if (cs.drop i).take needle.length == needle.toList then
-      some ((cs.take i).map Terminal.Vt.charWidth).sum
+      some (Terminal.Vt.Ref.columns (cs.take i))
     else none
 
+/-- `x`, a heart, VS16 and `y`: four columns as a terminal draws them, three summed a character at
+a time. -/
+def heart : String := "x❤\uFE0Fy"
+
 /-- One field, one column: a row's program starts at the same display column in every row,
-whatever the names' lengths and however wide the characters of the captions before it. -/
+whatever the names' lengths and however wide the characters of the captions before it, a heart
+that VS16 widens among them. -/
 def aligned (e : Env) : IO Unit :=
   IO.FS.withTempDir fun scratch => do
     let dir := (← IO.FS.realPath scratch).toString
-    for (name, caption) in [("a", "漢字"), ("longer-name", "abcdefgh")] do
+    for (name, caption) in [("a", "漢字"), ("longer-name", "abcdefgh"), ("h", heart)] do
       -- the caption is the title the program gives its window
       e.typeIn name
           #["printf", s!"'\\033]2;{caption}\\007'", "&&", "cd", shellQuote dir, "&&", "sleep",
@@ -151,24 +156,29 @@ def aligned (e : Env) : IO Unit :=
     -- check says SKIP
     let measured := !(← Os.Shell.lacks).contains .words
     -- alignment is a property of one listing, whose columns are as wide as its widest row's, and a
-    -- daemon that answers one listing late narrows its row there: both rows come from one listing
-    -- in which both daemons answered (`Env.rows`)
+    -- daemon that answers one listing late narrows its row there: the rows come from one listing
+    -- in which every daemon answered (`Env.rows`)
     let listed ← IO.mkRef ([] : List String)
     let row := fun (name : String) => do
       return ((← listed.get).find? fun r => rowName r == name).getD ""
-    let (shortText, longText) := if measured then ("sleep 600", "sleep 600") else ("漢字", "abcdefgh")
+    let shows := fun (caption : String) => if measured then "sleep 600" else caption
     let ready ←
-      await s!"the rows of a and longer-name, in one listing, to show {shortText} and {longText}" do
-          listed.set (← e.rows ["a", "longer-name"])
-          return has (← row "a") shortText && has (← row "longer-name") longText
+      await "the rows of a, longer-name and h, in one listing, to show their programs" do
+          listed.set (← e.rows ["a", "longer-name", "h"])
+          return has (← row "a") (shows "漢字") && has (← row "longer-name") (shows "abcdefgh") &&
+              has (← row "h") (shows heart)
     let short ← row "a"
     let long ← row "longer-name"
+    let wide ← row "h"
     let programs :=
-      (columnOf short "sleep 600").isSome && columnOf short "sleep 600" == columnOf long "sleep 600"
+      (columnOf short "sleep 600").isSome &&
+        columnOf short "sleep 600" == columnOf long "sleep 600" &&
+        columnOf wide "sleep 600" == columnOf long "sleep 600"
     expectMeasured measured
-        (ready && (!measured || programs) && columnOf short "漢字" == columnOf long "abcdefgh")
-        s!"each field starts at one display column in every row: {short} / {long}"
-    e.killAll #["a", "longer-name"]
+        (ready && (!measured || programs) && columnOf short "漢字" == columnOf long "abcdefgh" &&
+          columnOf wide heart == columnOf long "abcdefgh")
+        s!"each field starts at one display column in every row: {short} / {long} / {wide}"
+    e.killAll #["a", "longer-name", "h"]
 
 /-- A row shows two facts, each in its own column: whether there is something for you, then what
 the session is (`row_pair`). A program that rang while it declares itself working lists `⚑ ⣷`, one

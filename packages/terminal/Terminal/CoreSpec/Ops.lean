@@ -11,8 +11,8 @@ parameters, gathered so that the headline names them once: a fresh screen, feedi
 resizing, forgetting partial parser state and the decoder's door, which give the live states
 (`Vt.Live`); the screen's size, rows, cursor, modes, `Sticky` fields and title, and whether a
 state sits between control sequences and characters; and how a screen and a row print as text,
-how a title's character and a run of characters print, how a row's trailing blanks drop and how
-wide a character is. The toolkit's are `Terminal.ops` (`Terminal.CoreCode.Ops`). -/
+how a title's character and a run of characters print and how a row's trailing blanks drop. The
+toolkit's are `Terminal.ops` (`Terminal.CoreCode.Ops`). -/
 
 namespace Terminal
 
@@ -54,7 +54,5 @@ structure Ops (V : Type) where
   utf8s : List Char → List UInt8
   /-- Characters without their trailing blanks. -/
   trim : List Char → List Char
-  /-- How many columns a character takes. -/
-  charWidth : Char → Nat
 
 end Terminal

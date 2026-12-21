@@ -26,7 +26,7 @@ A frame's lines (`frameLines`) hold, piece by piece, the characters and styles o
 spec's `lines`: the header's parts are `headerParts` over linger's statuses, a row's characters
 are its text in the listing's (`Display.Listings.rowText`), its first ones in its badges' styles
 as the frame's paint keeps them, the characters of its name the query matches underlined, as
-`Fuzzy.align` marks them and as `carried` carries a zero-width mark's to its base
+`Fuzzy.align` marks them and as `carried` carries a joining character's to its glyph
 (`emphasizeCells`), the row under the cursor in reverse video, the chrome faint, and the window's
 summary counts as `Display.Listings.hidden` does. Each line's row is the spec's `lineRow` of those
 styled characters, and a frame written over a ready terminal leaves each row showing its line's
@@ -106,22 +106,119 @@ private theorem styled_chars (chars : List HighlightedChar)
 
 private theorem emphasize_charStyles (l : List HighlightedChar) :
     (emphasizeCells l).map (fun ch => (ch.char, ch.style)) =
-      l.map fun ch => (ch.char, ch.style) := by
-  induction l with
-  | nil => rfl
-  | cons c rest ih => simp only [emphasizeCells, List.map_cons, ih]
+      l.map fun ch => (ch.char, ch.style) := emphasizeCells_projection l
 
-/-- The picker's emphasis is the spec's `carried` of each character's match: a matched zero-width
-mark underlines its base. -/
+/-- Whether a character after the `i`th of `n` that joins its glyph is matched, of where the text
+may be cut (`cut`) and which characters are matched (`hit`): what `carried` underlines a character
+for beside its own match. -/
+private def runMatched (cut hit : Nat → Bool) (n i : Nat) : Bool :=
+  ((List.range' (i + 1) (n - (i + 1))).takeWhile fun j => !cut j).any hit
+
+private theorem runMatched_succ (cut hit : Nat → Bool) (n i : Nat) :
+    runMatched cut hit (n + 1) (i + 1) =
+      runMatched (fun j => cut (j + 1)) (fun j => hit (j + 1)) n i := by
+  unfold runMatched
+  rw [show n + 1 - (i + 1 + 1) = n - (i + 1) by omega, List.range'_succ_left, List.takeWhile_map,
+    List.any_map]
+  rfl
+
+private theorem runMatched_zero (cut hit : Nat → Bool) (n : Nat) :
+    runMatched cut hit (n + 2) 0 =
+      (!cut 1 &&
+        (hit 1 || runMatched (fun j => cut (j + 1)) (fun j => hit (j + 1)) (n + 1) 0)) := by
+  rw [← runMatched_succ cut hit (n + 1) 0]
+  unfold runMatched
+  rw [show n + 2 - (0 + 1) = n + 1 by omega, show n + 1 + 1 - (0 + 1 + 1) = n by omega,
+    List.range'_succ, List.takeWhile_cons]
+  cases cut (0 + 1) <;> rfl
+
+private theorem runMatched_one (cut hit : Nat → Bool) : runMatched cut hit 1 0 = false := rfl
+
+private theorem takeWhile_congr {p q : Nat → Bool} :
+    ∀ {l : List Nat}, (∀ x ∈ l, p x = q x) → l.takeWhile p = l.takeWhile q
+  | [], _ => rfl
+  | x :: xs, h => by
+    rw [List.takeWhile_cons, List.takeWhile_cons, h x List.mem_cons_self,
+      takeWhile_congr fun y hy => h y (List.mem_cons_of_mem x hy)]
+
+private theorem runMatched_congr {cut cut' hit hit' : Nat → Bool} {n i : Nat}
+    (hc : ∀ j, i + 1 ≤ j → cut j = cut' j) (ha : ∀ j, hit j = hit' j) :
+    runMatched cut hit n i = runMatched cut' hit' n i := by
+  unfold runMatched
+  rw [takeWhile_congr fun j hj => by
+      show (!cut j) = !cut' j
+      rw [hc j (List.mem_range'_1.mp hj).1],
+    funext ha]
+
+private theorem getD_succ_tail (bs : List Bool) (j : Nat) (d : Bool) :
+    bs.getD (j + 1) d = bs.tail.getD j d := by cases bs <;> simp
+
+private theorem headD_tail (bs : List Bool) (d : Bool) : bs.tail.headD d = bs.getD 1 d := by
+  cases bs with
+  | nil => rfl
+  | cons b bs => cases bs <;> rfl
+
+private theorem head?_any_matched (l : List HighlightedChar) :
+    l.head?.any (·.matched) = (l.map fun ch => (ch.char, ch.matched)).head?.any (·.2) := by
+  cases l <;> rfl
+
+/-- What `carryBack` emphasizes, character by character: a character where it or a character after
+it that joins its glyph, as `bs` says each begins one or not, is matched. -/
+private theorem carryBack_marks (l : List HighlightedChar) (bs : List Bool) :
+    (carryBack l bs).map (fun ch => (ch.char, ch.matched)) =
+      l.mapIdx fun i ch =>
+        (ch.char,
+          ch.matched ||
+            runMatched (fun j => bs.getD j true) (fun j => (l.map (·.matched)).getD j false)
+              l.length i) := by
+  induction l generalizing bs with
+  | nil => rfl
+  | cons ch rest ih =>
+    rw [List.mapIdx_cons]
+    simp only [carryBack, List.map_cons, List.length_cons, runMatched_succ, List.getD_cons_succ,
+      getD_succ_tail, ← ih bs.tail]
+    congr 2
+    cases rest with
+    | nil => simp [carryBack, runMatched_one]
+    | cons r
+      rest' =>
+      rw [head?_any_matched, ih bs.tail, List.mapIdx_cons, List.length_cons, runMatched_zero,
+        headD_tail]
+      simp only [List.head?_cons, Option.any_some, List.map_cons, List.getD_cons_succ,
+        List.getD_cons_zero, getD_succ_tail]
+
+/-- `carried` as `runMatched` states it. -/
+private theorem carried_eq (marked : List (Char × Bool)) :
+    carried marked =
+      marked.mapIdx fun i cm =>
+        (cm.1,
+          cm.2 ||
+            runMatched (Terminal.Vt.Ref.cuts (marked.map (·.1)))
+              (fun j => (marked.getD j (' ', false)).2) marked.length i) := rfl
+
+/-- The picker's emphasis is the spec's `carried` of each character's match: a matched character
+that joins a glyph underlines the glyph. -/
 private theorem emphasize_carried (l : List HighlightedChar) :
     (emphasizeCells l).map (fun ch => (ch.char, ch.matched)) =
-      carried Terminal.Vt.charWidth (l.map fun ch => (ch.char, ch.matched)) := by
-  induction l with
-  | nil => rfl
-  | cons c rest ih =>
-    simp only [emphasizeCells, List.map_cons, carried, ← ih]
-    congr 2
-    cases emphasizeCells rest <;> rfl
+      carried (l.map fun ch => (ch.char, ch.matched)) := by
+  rw [emphasizeCells, carryBack_marks, carried_eq]
+  apply List.ext_getElem (by simp)
+  intro i h1 h2
+  simp only [List.getElem_mapIdx, List.getElem_map, List.length_map]
+  have ht : (l.map fun ch => (ch.char, ch.matched)).map (·.1) = l.map (·.char) := by
+    rw [List.map_map]
+    rfl
+  rw [runMatched_congr (cut' :=
+      Terminal.Vt.Ref.cuts ((l.map fun ch => (ch.char, ch.matched)).map (·.1))) (hit' := fun j =>
+      ((l.map fun ch => (ch.char, ch.matched)).getD j (' ', false)).2)
+      (fun j hj => by
+        rw [ht]
+        unfold Terminal.Vt.Ref.cuts
+        rw [beq_eq_false_iff_ne.mpr (by omega), Bool.false_or])
+      (fun j => by
+        rw [List.getD_eq_getElem?_getD, List.getD_eq_getElem?_getD, List.getElem?_map,
+          List.getElem?_map]
+        cases l[j]? <;> rfl)]
 
 private theorem highlighted_charStyles (snapshot : Snapshot)
     (layout : Linger.Display.Listing.Layout) (query : String) (item : Item) :
@@ -212,7 +309,7 @@ private theorem highlighted_styled (snapshot : Snapshot) (layout : Linger.Displa
 /-- **A window row holds the spec's styled characters**: the cursor's mark, or the blank in its
 place, then the row's text, each character in reverse video under the cursor, the first ones in
 the row's badges' styles as the frame's paint keeps them, and those of its name the query matches
-underlined, a matched zero-width mark underlining its base. -/
+underlined, a matched character that joins a glyph underlining the glyph. -/
 private theorem window_styled (snapshot : Snapshot) (layout : Linger.Display.Listing.Layout)
     (query : String) (paint : Linger.Display.Listing.Paint) (chosen : Bool) (item : Item) :
     styled
@@ -224,7 +321,7 @@ private theorem window_styled (snapshot : Snapshot) (layout : Linger.Display.Lis
       inStyle (if chosen then [7] else []) (if chosen then "  ▸ " else "    ").toList ++
         ((withStyles ((itemStyles Linger.Display.status rowOf snapshot item).map paint.keep)
                   (itemText Linger.Display.listing rowOf snapshot layout item)).zip
-              (carried Terminal.Vt.charWidth
+              (carried
                 ((itemText Linger.Display.listing rowOf snapshot layout item).mapIdx fun i c =>
                   (c, itemMarked Fuzzy.align rowOf snapshot query item i)))).map
           fun p => (p.1.1, (if chosen then [7] else []) ++ p.1.2 ++ if p.2.2 then [4] else []) := by
@@ -256,8 +353,8 @@ private theorem window_styled (snapshot : Snapshot) (layout : Linger.Display.Lis
 
 private theorem laidOut_eq (snapshot : Snapshot) :
     snapshot.laidOut =
-      Linger.Display.Listing.Layout.of (Linger.Display.drawnWidth Terminal.Vt.charWidth)
-        Linger.Display.listing.cells (snapshot.candidates.map (rowOf snapshot)) true := by
+      Linger.Display.Listing.Layout.of Linger.Display.listing.cells
+        (snapshot.candidates.map (rowOf snapshot)) true := by
   unfold Snapshot.laidOut
   rw [Linger.Display.Listing.layoutOf_eq]
   rfl
@@ -273,8 +370,8 @@ private theorem frameLines_styled (state : State) (snapshot : Snapshot)
     (paint : Linger.Display.Listing.Paint) (savedTmux : Bool) (remoteAge : Option Nat)
     (rows : Nat) :
     (frameLines state snapshot statusOf loaded paint savedTmux remoteAge rows).map styled =
-      lines Linger.Display.status Linger.Display.listing rowOf Terminal.Vt.charWidth Fuzzy.align
-        state snapshot statusOf loaded paint savedTmux remoteAge rows := by
+      lines Linger.Display.status Linger.Display.listing rowOf Fuzzy.align state snapshot statusOf
+        loaded paint savedTmux remoteAge rows := by
   have count : matchCount state = (matching state).length := rfl
   have header :
     ∀ (labels : List String) (statuses : List Linger.Display.Status.Status),
@@ -327,7 +424,7 @@ theorem shows_holds :
           (Terminal.Vt.stick v).bot = v.rowCount - 1 ∧
           (Terminal.Vt.stick v).g0 = false ∧ (Terminal.Vt.stick v).g1 = false)
       Terminal.Vt.Vt.feed Terminal.Vt.Vt.getRow Terminal.Vt.Vt.colCount Terminal.Vt.Vt.rowCount
-      Linger.Display.status Linger.Display.listing Terminal.Vt.charWidth Fuzzy.align := by
+      Linger.Display.status Linger.Display.listing Fuzzy.align := by
   intro s snapshot statusOf loaded paint savedTmux remoteAge v
     ⟨⟨hv, replacing, wraps⟩, between, top, bottom, ascii0, ascii1⟩ y hy
   have good := Terminal.Vt.good_of_liveReachable hv
@@ -354,8 +451,8 @@ theorem shows_holds :
   show
     _ =
       lineRow v.colCount
-        ((lines Linger.Display.status Linger.Display.listing rowOf Terminal.Vt.charWidth Fuzzy.align
-              s snapshot statusOf loaded paint savedTmux remoteAge v.rowCount).getD
+        ((lines Linger.Display.status Linger.Display.listing rowOf Fuzzy.align s snapshot statusOf
+              loaded paint savedTmux remoteAge v.rowCount).getD
           y [])
   rw [← frameLines_styled s snapshot statusOf loaded paint savedTmux remoteAge v.rowCount,
     List.getD_eq_getElem?_getD, List.getD_eq_getElem?_getD, List.getElem?_map]
@@ -376,8 +473,7 @@ theorem paints_holds (s : State) (snapshot : Snapshot)
           (Terminal.Render.rowAnsi
               (lineRow cols
                 ((lines Linger.Display.status Linger.Display.listing Linger.Selector.impl.row
-                      Terminal.Vt.charWidth Fuzzy.align s snapshot statusOf loaded paint savedTmux
-                      remoteAge rows).getD
+                      Fuzzy.align s snapshot statusOf loaded paint savedTmux remoteAge rows).getD
                   y []))
               {}).1 := by
   show
@@ -397,8 +493,8 @@ theorem paints_holds (s : State) (snapshot : Snapshot)
         Terminal.Vt.Ref.csi [0] 0x6D ++
           (Terminal.Render.rowAnsi
               (lineRow cols
-                ((lines Linger.Display.status Linger.Display.listing rowOf Terminal.Vt.charWidth
-                      Fuzzy.align s snapshot statusOf loaded paint savedTmux remoteAge rows).getD
+                ((lines Linger.Display.status Linger.Display.listing rowOf Fuzzy.align s snapshot
+                      statusOf loaded paint savedTmux remoteAge rows).getD
                   y []))
               {}).1
     rw [← frameLines_styled s snapshot statusOf loaded paint savedTmux remoteAge rows,
@@ -430,8 +526,8 @@ theorem frames_holds (s : State) (snapshot : Snapshot)
                 (Terminal.Render.rowAnsi
                     (lineRow cols
                       ((lines Linger.Display.status Linger.Display.listing Linger.Selector.impl.row
-                            Terminal.Vt.charWidth Fuzzy.align s snapshot statusOf loaded paint
-                            savedTmux remoteAge rows).getD
+                            Fuzzy.align s snapshot statusOf loaded paint savedTmux remoteAge
+                            rows).getD
                         y []))
                     {}).1).intersperse
             [0x0D, 0x0A]).flatten := by
@@ -445,8 +541,7 @@ theorem frames_holds (s : State) (snapshot : Snapshot)
             (Terminal.Render.rowAnsi
                 (lineRow cols
                   ((lines Linger.Display.status Linger.Display.listing Linger.Selector.impl.row
-                        Terminal.Vt.charWidth Fuzzy.align s snapshot statusOf loaded paint savedTmux
-                        remoteAge rows).getD
+                        Fuzzy.align s snapshot statusOf loaded paint savedTmux remoteAge rows).getD
                     y []))
                 {}).1).map
         (Terminal.Vt.Ref.csi [0] 0x6D ++ ·) := by

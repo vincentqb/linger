@@ -39,7 +39,7 @@ example :
         getRow := Vt.getRow, cursorPos := Vt.cursorPos, getModes := Vt.getModes, stick := stick,
         windowTitle := Vt.windowTitle, atBoundary := Vt.atBoundary, screenText := Render.screenText,
         textChar := Render.textChar, rowText := Render.rowText, utf8s := Render.utf8s,
-        trim := Render.dropTrailingBlanks, charWidth := charWidth } := rfl
+        trim := Render.dropTrailingBlanks } := rfl
 
 /-- Unknown constant `Terminal.Replay.Plan.mk` -/
 #guard_msgs (error, substring := true) in

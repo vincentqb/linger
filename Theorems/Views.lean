@@ -721,7 +721,7 @@ theorem views_stable_rejects_focus_always :
 /-- The line of the opening frame of a chooser that offers creation, loaded, on one row: the row
 that creates `main`, reversed. -/
 private theorem opening_created_lines :
-    Selector.Picker.lines Display.status Display.listing Selector.impl.row Vt.charWidth Fuzzy.align
+    Selector.Picker.lines Display.status Display.listing Selector.impl.row Fuzzy.align
         (Selector.Picker.opening true) {} (fun _ => default) true .attributes false none
         (Vt.Vt.init 2 1).rowCount =
       ["  ▸ + Create main".toList.map fun c => (c, [7])] := by
@@ -1837,6 +1837,154 @@ theorem chooser_shows_rejects_names_only :
   revert row
   decide +kernel
 
+theorem chooser_shows_rejects_summed :
+    ¬Selector.Picker.Shows.on Terminal.ops
+        (Selector.Machine.summed Display.listing.cells Selector.impl) Display.status Display.listing
+        Fuzzy.align Terminal.Render.rowAnsi := by
+  rintro ⟨h, -⟩
+  have rows :
+    List.map
+        (Selector.impl.row
+          { candidates := ["a"],
+            records :=
+              [[("name", "a"), ("fgdir", "x❤\uFE0Fy"), ("status", "working"), ("clients", "1")]] })
+        ["a"] =
+      [[("name", "a"), ("fgdir", "x❤\uFE0Fy"), ("status", "working"), ("clients", "1")]] := by
+    decide +kernel
+  have program :
+    Listing.program
+        (Listing.only (Listing.cellSources.getD 1 [])
+          [("name", "a"), ("fgdir", "x❤\uFE0Fy"), ("status", "working"), ("clients", "1")]) =
+      "" := by
+    unfold Listing.program
+    split <;> decide +kernel
+  have caption :
+    Listing.captionCell Status.ofName Status.ofAttentionName
+        (Listing.caption
+          (Listing.only (Listing.cellSources.getD 0 [])
+            [("name", "a"), ("fgdir", "x❤\uFE0Fy"), ("status", "working"), ("clients", "1")]))
+        (Listing.only (Listing.cellSources.getD 0 [])
+          [("name", "a"), ("fgdir", "x❤\uFE0Fy"), ("status", "working"), ("clients", "1")]) =
+      "" := by
+    unfold Listing.captionCell
+    rw [List.filter_eq_nil_iff.mpr ?_, String.intercalate_nil]
+    decide +kernel
+  have cells :
+    Display.listing.cells
+        [("name", "a"), ("fgdir", "x❤\uFE0Fy"), ("status", "working"), ("clients", "1")] =
+      ["", "", "x❤\uFE0Fy", "", "+1"] := by
+    simp only [Display.listing_cells, Listing.cells, program, caption]
+    decide +kernel
+  have laid :
+    Display.Listing.Layout.of Display.listing.cells
+        (List.map
+          (Selector.impl.row
+            { candidates := ["a"],
+              records :=
+                [[("name", "a"), ("fgdir", "x❤\uFE0Fy"), ("status", "working"),
+                    ("clients", "1")]] })
+          ["a"])
+        true =
+      { nameCol := 1, widths := [0, 0, 4, 0, 2] } := by
+    rw [rows]
+    simp only [Display.Listing.Layout.of, List.foldl_cons, List.foldl_nil, cells,
+      Display.Listing.Layout.mk.injEq]
+    decide +kernel
+  have summed :
+    Display.Listing.layoutSummed Display.listing.cells
+        (List.map
+          (Selector.impl.row
+            { candidates := ["a"],
+              records :=
+                [[("name", "a"), ("fgdir", "x❤\uFE0Fy"), ("status", "working"),
+                    ("clients", "1")]] })
+          ["a"])
+        true =
+      { nameCol := 1, widths := [0, 0, 3, 0, 2] } := by
+    rw [rows]
+    simp only [Display.Listing.layoutSummed, List.foldl_cons, List.foldl_nil, cells,
+      Display.Listing.Layout.mk.injEq]
+    decide +kernel
+  have init :=
+    Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
+      Vt.Vt.quiesce) (decodable := Vt.Vt.Decodable) 18 1
+  have wrong :=
+    h { candidates := ["a"], allowCreate := false }
+      { candidates := ["a"],
+        records :=
+          [[("name", "a"), ("fgdir", "x❤\uFE0Fy"), ("status", "working"), ("clients", "1")]] }
+      (fun _ => default) true .attributes false none (Vt.Vt.init 18 1)
+      ⟨⟨init, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by
+        decide +kernel, by decide +kernel, by decide +kernel⟩
+      0 (by decide +kernel)
+  have right :=
+    Selector.Picker.shows_holds { candidates := ["a"], allowCreate := false }
+      { candidates := ["a"],
+        records :=
+          [[("name", "a"), ("fgdir", "x❤\uFE0Fy"), ("status", "working"), ("clients", "1")]],
+        layout :=
+          some
+            (Display.Listing.layoutSummed Display.listing.cells
+              (List.map
+                (Selector.impl.row
+                  { candidates := ["a"],
+                    records :=
+                      [[("name", "a"), ("fgdir", "x❤\uFE0Fy"), ("status", "working"),
+                          ("clients", "1")]] })
+                ["a"])
+              true) }
+      (fun _ => default) true .attributes false none (Vt.Vt.init 18 1)
+      ⟨⟨init, by decide +kernel, by decide +kernel⟩, by decide +kernel, by decide +kernel, by
+        decide +kernel, by decide +kernel, by decide +kernel⟩
+      0 (by decide +kernel)
+  have same :
+    Selector.Picker.lineRow (Terminal.ops.colCount (Vt.Vt.init 18 1))
+        ((Selector.Picker.lines Display.status Display.listing Selector.impl.row Fuzzy.align
+              { candidates := ["a"], allowCreate := false }
+              { candidates := ["a"],
+                records :=
+                  [[("name", "a"), ("fgdir", "x❤\uFE0Fy"), ("status", "working"),
+                      ("clients", "1")]],
+                layout :=
+                  some
+                    (Display.Listing.Layout.of Display.listing.cells
+                      (List.map
+                        (Selector.impl.row
+                          { candidates := ["a"],
+                            records :=
+                              [[("name", "a"), ("fgdir", "x❤\uFE0Fy"), ("status", "working"),
+                                  ("clients", "1")]] })
+                        ["a"])
+                      true) }
+              (fun _ => default) true .attributes false none
+              (Terminal.ops.rowCount (Vt.Vt.init 18 1))).getD
+          0 []) =
+      Selector.Picker.lineRow (Vt.Vt.colCount (Vt.Vt.init 18 1))
+        ((Selector.Picker.lines Display.status Display.listing Selector.impl.row Fuzzy.align
+              { candidates := ["a"], allowCreate := false }
+              { candidates := ["a"],
+                records :=
+                  [[("name", "a"), ("fgdir", "x❤\uFE0Fy"), ("status", "working"),
+                      ("clients", "1")]],
+                layout :=
+                  some
+                    (Display.Listing.layoutSummed Display.listing.cells
+                      (List.map
+                        (Selector.impl.row
+                          { candidates := ["a"],
+                            records :=
+                              [[("name", "a"), ("fgdir", "x❤\uFE0Fy"), ("status", "working"),
+                                  ("clients", "1")]] })
+                        ["a"])
+                      true) }
+              (fun _ => default) true .attributes false none
+              (Vt.Vt.rowCount (Vt.Vt.init 18 1))).getD
+          0 []) :=
+    wrong.symm.trans right
+  rw [laid, summed] at same
+  revert same
+  decide +kernel
+
 theorem render_table_head (members : List (String × ExactJSON.Value)) :
     (ExactJSON.Value.render (.table members.toArray)).toList.head? = some '{' := by
   rw [show members.toArray = (⟨members⟩ : Array (String × ExactJSON.Value)) from rfl,
@@ -1844,20 +1992,20 @@ theorem render_table_head (members : List (String × ExactJSON.Value)) :
   rfl
 
 theorem listing_exact :
-    App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
+    App.ListingExact Display.listing Display.status Terminal.Render.textChar
       App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl Import.impl :=
   App.listing_exact_holds
 
 theorem listing_exact_rejects_reply :
     ¬App.ListingExact (Display.Listings.asReplied Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl
         Import.impl := fun h =>
   absurd (h.1 "s" []) (by simp [Display.Listings.asReplied])
 
 theorem listing_exact_rejects_every_field :
     ¬App.ListingExact (Display.Listings.everyField Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
   intro h
   have :=
@@ -1866,7 +2014,7 @@ theorem listing_exact_rejects_every_field :
 
 theorem listing_exact_rejects_described :
     ¬App.ListingExact (Display.Listings.described Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
   intro h
   exact absurd (h.2.2.1 [("description", "d"), ("title", "t")]).1 (by decide)
@@ -1874,7 +2022,7 @@ theorem listing_exact_rejects_described :
 theorem listing_exact_rejects_overflow :
     ¬App.ListingExact
         (Display.Listings.overflowing Display.status Terminal.Render.textChar Display.listing)
-        Display.status Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json
+        Display.status Terminal.Render.textChar App.Serve.json
         ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
   intro h
   have := (h.2.2.2.1 (some 0) {} []).2 0 rfl
@@ -1882,15 +2030,17 @@ theorem listing_exact_rejects_overflow :
 
 theorem listing_exact_rejects_join :
     ¬App.ListingExact (Display.Listings.joined Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
   intro h
-  have := (h.2.2.2.2.1 {} []).2 (by decide)
-  simp [Display.Listings.joined, Listing.Layout.spans] at this
+  have := (h.2.2.2.2.1 {} []).2 (by decide) 1
+  simp only [Display.Listings.joined, List.map_nil, String.intercalate_nil] at this
+  revert this
+  decide +kernel
 
 theorem listing_exact_rejects_all :
     ¬App.ListingExact (Display.Listings.oneCell Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
   intro h
   have := h.2.2.2.2.2.1 0 [("x", "a")] [] (by decide)
@@ -1898,7 +2048,7 @@ theorem listing_exact_rejects_all :
 
 theorem listing_exact_rejects_tsv :
     ¬App.ListingExact (Display.Listings.tsv Display.listing) Display.status Terminal.Render.textChar
-        Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
         Import.impl := by
   intro h
   -- a session `a`'s porcelain opens with `{`, where the tab-separated block opens with `name`
@@ -1926,7 +2076,7 @@ theorem listing_exact_rejects_tsv :
   simp [Display.Listings.tsv, Listing.tsv] at same
 
 theorem listing_exact_rejects_own :
-    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar
         App.Serve.json ExactJSON.encodeLines (Selector.Machine.ownList Selector.impl) Target.impl
         Import.impl := by
   intro h
@@ -1940,7 +2090,7 @@ theorem listing_exact_rejects_own :
   simp [App.Serve.json_records, App.Serve.records, Linger.Display.Listing.records] at names
 
 theorem listing_exact_rejects_memory :
-    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar
         App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
         (Import.Importer.recordsNothing Import.impl) := by
   intro h
@@ -1954,7 +2104,7 @@ theorem listing_exact_rejects_memory :
 
 theorem listing_exact_rejects_single :
     ¬App.ListingExact Display.listing (Display.Statuses.single Display.status)
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
   intro h
   obtain ⟨o, ho⟩ := h.2.2.2.2.2.2.2.2.2.1 .asked .working
@@ -1968,7 +2118,7 @@ theorem listing_exact_rejects_single :
   · simp at ho
 
 theorem listing_exact_rejects_raw :
-    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar
         (App.Serve.Json.raw App.Serve.json) ExactJSON.encodeLines Selector.impl Target.impl
         Import.impl := by
   intro h
@@ -1992,7 +2142,7 @@ theorem listing_exact_rejects_raw :
 
 theorem listing_exact_rejects_unstatused :
     ¬App.ListingExact (Display.Listings.unstatused Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
   -- a caption that skips the status text shows nothing of a program that gives only that
   intro h
@@ -2000,7 +2150,7 @@ theorem listing_exact_rejects_unstatused :
 
 theorem listing_exact_rejects_undescribed :
     ¬App.ListingExact (Display.Listings.undescribed Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
   -- a caption that skips the description shows nothing of a session an older linger described
   intro h
@@ -2012,7 +2162,7 @@ private theorem command_vim : Listing.command "vim" = "vim" := by
 
 theorem listing_exact_rejects_repeated_program :
     ¬App.ListingExact (Display.Listings.repeatsProgram Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
   -- `vim` beside a caption that already names it
   intro h
@@ -2029,16 +2179,16 @@ theorem listing_exact_rejects_repeated_program :
   simp [Display.listing, Listing.program, fg, bare, command_vim] at repeated
 
 theorem listing_exact_rejects_cut_whole :
-    ¬App.ListingExact (Display.Listings.cutWhole Terminal.Vt.charWidth Display.listing)
-        Display.status Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json
+    ¬App.ListingExact (Display.Listings.cutWhole Display.listing)
+        Display.status Terminal.Render.textChar App.Serve.json
         ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
   -- `main` cut from its own row three columns wide
   intro h
   exact absurd (h.2.2.2.1 (some 3) {} [("name", "main")]).1 (by decide)
 
 theorem listing_exact_rejects_cut_name :
-    ¬App.ListingExact (Display.Listings.cutName Terminal.Vt.charWidth Display.listing)
-        Display.status Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json
+    ¬App.ListingExact (Display.Listings.cutName Display.listing)
+        Display.status Terminal.Render.textChar App.Serve.json
         ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
   -- `main` cut to a name column two wide, while the row's text holds it whole
   intro h
@@ -2046,19 +2196,19 @@ theorem listing_exact_rejects_cut_name :
   have lengths := congrArg List.length laid
   rw [List.length_append] at lengths
   have short :
-    ((Display.Listings.cutName Terminal.Vt.charWidth Display.listing).columns { nameCol := 2 }
+    ((Display.Listings.cutName Display.listing).columns { nameCol := 2 }
           [("name", "main")]).flatten.length =
       6 := by
     decide
   have whole :
-    ((Display.Listings.cutName Terminal.Vt.charWidth Display.listing).rowText none { nameCol := 2 }
+    ((Display.Listings.cutName Display.listing).rowText none { nameCol := 2 }
           [("name", "main")]).length =
       8 := by
     decide
   omega
 
 theorem listing_exact_rejects_drops_socket :
-    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar
         App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
         (Import.Importer.dropsSocket Import.impl) := by
   -- the kill of the saved pane `a` removes the socket `a`
@@ -2070,7 +2220,7 @@ theorem listing_exact_rejects_drops_socket :
       (by decide)
 
 theorem listing_exact_rejects_drops_checkpoint :
-    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar
         App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
         (Import.Importer.dropsCheckpoint Import.impl) := by
   -- the kill of the saved pane `a` deletes the checkpoint `a`
@@ -2082,7 +2232,7 @@ theorem listing_exact_rejects_drops_checkpoint :
       (by decide)
 
 theorem listing_exact_rejects_drops_entry :
-    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar
         App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
         (Import.Importer.dropsEntry Import.impl) := by
   -- the kill of the saved pane `a` frees the name `a`
@@ -2094,7 +2244,7 @@ theorem listing_exact_rejects_drops_entry :
       (by decide)
 
 theorem listing_exact_rejects_drops_notify :
-    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar
         App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
         (Import.Importer.dropsNotify Import.impl) := by
   -- the kill of the saved pane `a` removes the notification socket `a`
@@ -2106,7 +2256,7 @@ theorem listing_exact_rejects_drops_notify :
       (by decide)
 
 theorem listing_exact_rejects_lists_all :
-    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar Terminal.Vt.charWidth
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar
         App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
         (Import.Importer.listsAll Import.impl) := by
   -- the saved pane `a` listed after its kill recorded its end
@@ -2118,14 +2268,14 @@ theorem listing_exact_rejects_lists_all :
       (List.mem_singleton.mpr rfl)
 
 theorem listing_exact_rejects_overflow_joined :
-    ¬App.ListingExact (Display.Listings.overflowJoined Terminal.Vt.charWidth Display.listing)
-        Display.status Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json
+    ¬App.ListingExact (Display.Listings.overflowJoined Display.listing)
+        Display.status Terminal.Render.textChar App.Serve.json
         ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
   -- `main`, wider than a name column two wide, lays its row out as one column
   intro h
   have one := congrArg List.length (h.2.2.2.2.2.2.2.2.2.2.1 { nameCol := 2 } [("name", "main")])
   have joined :
-    ((Display.Listings.overflowJoined Terminal.Vt.charWidth Display.listing).columns
+    ((Display.Listings.overflowJoined Display.listing).columns
           { nameCol := 2 } [("name", "main")]).length =
       1 := by
     decide
@@ -2134,7 +2284,7 @@ theorem listing_exact_rejects_overflow_joined :
 
 theorem listing_exact_rejects_name_only :
     ¬App.ListingExact (Display.Listings.nameOnly Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
   -- a row whose session answers a title holds it
   intro h
@@ -2143,7 +2293,7 @@ theorem listing_exact_rejects_name_only :
 
 theorem listing_exact_rejects_unknown_live :
     ¬App.ListingExact (Display.Listings.unknownLive Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
   -- a live session whose daemon answered is not unknown
   intro h
@@ -2151,7 +2301,7 @@ theorem listing_exact_rejects_unknown_live :
 
 theorem listing_exact_rejects_peer_unknown :
     ¬App.ListingExact (Display.Listings.peerUnknown Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
   -- a live remote session its peer reports idle is not unknown
   intro h
@@ -2159,7 +2309,7 @@ theorem listing_exact_rejects_peer_unknown :
 
 theorem listing_exact_rejects_silent :
     ¬App.ListingExact (Display.Listings.silent Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
   -- with no row, `ls` prints `no sessions`
   intro h
@@ -2167,7 +2317,7 @@ theorem listing_exact_rejects_silent :
 
 theorem listing_exact_rejects_silent_in_color :
     ¬App.ListingExact (Display.Listings.silentInColor Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
   -- with no row, `ls` in color prints `no sessions` too
   intro h
@@ -2180,7 +2330,7 @@ theorem listing_exact_rejects_silent_in_color :
 
 theorem listing_exact_rejects_plain_in_color :
     ¬App.ListingExact (Display.Listings.plainInColor Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
   -- a working row's icon, which a listing in color writes in cyan
   intro h
@@ -2193,7 +2343,7 @@ theorem listing_exact_rejects_plain_in_color :
 
 theorem listing_exact_rejects_faintless :
     ¬App.ListingExact (Display.Listings.faintless Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
   -- an idle row's icon, which a listing under NO_COLOR writes faint
   intro h
@@ -2206,7 +2356,7 @@ theorem listing_exact_rejects_faintless :
 
 theorem listing_exact_rejects_programless :
     ¬App.ListingExact (Display.Listings.programless Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
   -- `vim` in the foreground, under no caption
   intro h
@@ -2222,7 +2372,7 @@ theorem listing_exact_rejects_programless :
 theorem listing_exact_rejects_width_bare :
     ¬App.ListingExact
         (Display.Listings.widthBare Display.status Terminal.Render.textChar Display.listing)
-        Display.status Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json
+        Display.status Terminal.Render.textChar App.Serve.json
         ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
   -- a row `a` whose foreground program runs in `d`, eighty columns wide, would not show `d`
   intro h
@@ -2233,8 +2383,8 @@ theorem listing_exact_rejects_width_bare :
   decide +kernel
 
 theorem listing_exact_rejects_blank_cells :
-    ¬App.ListingExact (Display.Listings.blankCells Terminal.Vt.charWidth Display.listing)
-        Display.status Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json
+    ¬App.ListingExact (Display.Listings.blankCells Display.listing)
+        Display.status Terminal.Render.textChar App.Serve.json
         ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
   -- a row `a` whose foreground program runs in `d` would show `d` as a blank
   intro h
@@ -2246,7 +2396,7 @@ theorem listing_exact_rejects_blank_cells :
 
 theorem listing_exact_rejects_unnoticed :
     ¬App.ListingExact (Display.Listings.unnoticed Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
   -- a live session that asks with the notice `n` would not show it
   intro h
@@ -2260,7 +2410,7 @@ theorem listing_exact_rejects_unnoticed :
 
 theorem listing_exact_rejects_unreached :
     ¬App.ListingExact (Display.Listings.unreached Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
   -- a live session whose daemon this linger does not reach, as one an older linger started that
   -- cannot hand its session over, would not say so
@@ -2286,7 +2436,7 @@ private theorem program_bare : Listing.program [("pid", "1")] = "" := by
 
 theorem listing_exact_rejects_foregroundless :
     ¬App.ListingExact (Display.Listings.foregroundless Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
   -- `vim` in the foreground of a live session would not show
   intro h
@@ -2309,7 +2459,7 @@ theorem listing_exact_rejects_foregroundless :
 
 theorem listing_exact_rejects_dirless :
     ¬App.ListingExact (Display.Listings.dirless Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
   -- a foreground program that runs in `d` would not show `d`
   intro h
@@ -2323,7 +2473,7 @@ private theorem toNat?_empty : "".toNat? = none :=
 
 theorem listing_exact_rejects_ageless :
     ¬App.ListingExact (Display.Listings.ageless Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
   -- a session that last printed five seconds ago would not show `5s`
   intro h
@@ -2335,7 +2485,7 @@ theorem listing_exact_rejects_ageless :
 
 theorem listing_exact_rejects_unwatched :
     ¬App.ListingExact (Display.Listings.unwatched Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
   -- a session one client watches would not show `+1`
   intro h
@@ -2346,7 +2496,7 @@ theorem listing_exact_rejects_unwatched :
 
 theorem listing_exact_rejects_extra_cell :
     ¬App.ListingExact (Display.Listings.extraCell Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
   -- a sixth, empty cell after a row's five
   intro h
@@ -2355,8 +2505,8 @@ theorem listing_exact_rejects_extra_cell :
   decide +kernel
 
 theorem listing_exact_rejects_blank_after :
-    ¬App.ListingExact (Display.Listings.blankAfter Terminal.Vt.charWidth Display.listing)
-        Display.status Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json
+    ¬App.ListingExact (Display.Listings.blankAfter Display.listing)
+        Display.status Terminal.Render.textChar App.Serve.json
         ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
   -- a name `ab` wider than its column, with no column after it, would end in a blank
   intro h
@@ -2365,13 +2515,36 @@ theorem listing_exact_rejects_blank_after :
   decide +kernel
 
 theorem listing_exact_rejects_padded :
-    ¬App.ListingExact (Display.Listings.padded Terminal.Vt.charWidth Display.listing) Display.status
-        Terminal.Render.textChar Terminal.Vt.charWidth App.Serve.json ExactJSON.encodeLines
+    ¬App.ListingExact (Display.Listings.padded Display.listing) Display.status
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
   -- a name `a` narrower than its column of three would end in the two blanks that pad it
   intro h
   have shown := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 { nameCol := 3 } [("name", "a")]
   revert shown
+  decide +kernel
+
+theorem listing_exact_rejects_summed :
+    ¬App.ListingExact (Display.Listings.summed Display.listing) Display.status
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  intro h
+  exact
+    absurd
+      ((h.2.2.2.1 (some 9) { nameCol := 1, widths := [0, 0, 4] }
+            [("name", "a"), ("fgdir", "x❤\uFE0Fy")]).2
+        9 rfl)
+      (by decide +kernel)
+
+theorem listing_exact_rejects_parted :
+    ¬App.ListingExact (Display.Listings.parted Display.listing) Display.status
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  intro h
+  have within :=
+    h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 8 { nameCol := 1, widths := [0, 0, 3] }
+      [("name", "a"), ("fgdir", "❤\uFE0Fx")]
+  revert within
   decide +kernel
 
 theorem chooser_explicit :

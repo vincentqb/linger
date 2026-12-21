@@ -7,7 +7,6 @@ import Linger.Display.CoreCode.Title
 import Linger.Display.CoreCode.Alert
 import ExactJSON.Codec
 import Terminal.CoreCode.Render
-import Terminal.CoreCode.Vt
 
 public section
 
@@ -150,20 +149,27 @@ def cells (info : List (String × String)) : List String :=
 cannot show any other field. -/
 def project (info : List (String × String)) : List (String × String) := only sources info
 
-/-- The display columns `cs` takes on a terminal as a listing draws it (`drawnWidth`): a wide
-character two, a combining mark none, and a bidirectional control, drawn as U+FFFD, one. -/
-def cols (cs : List Char) : Nat := (cs.map (drawnWidth Terminal.Vt.charWidth)).sum
+/-- The columns `cs` takes on a terminal as linger draws it (`drawnColumns`): a wide character
+two, a mark none, a VS16 that widens a glyph of one column one more, a flag two, and a
+bidirectional control, drawn as U+FFFD, one. -/
+def cols (cs : List Char) : Nat := drawnColumns cs
 
-/-- The longest start of `cs` that fits `room` display columns, as a listing draws it. -/
-def takeCols : Nat → List Char → List Char
-  | _, [] => []
-  | room, c :: cs =>
-    if drawnWidth Terminal.Vt.charWidth c ≤ room then
-      c :: takeCols (room - drawnWidth Terminal.Vt.charWidth c) cs
-    else []
+/-- How many characters of `cs` the longest start that fits `room` columns as linger draws it
+takes, each glyph whole (`fit`): after `i` characters, with the terminal's reference at `t` as it
+types them, and `last` the most characters before a glyph that fit. -/
+def fitCount (room : Nat) (t : Terminal.Vt.Ref.Typing) (i last : Nat) : List Char → Nat
+  | [] => i
+  | c :: cs =>
+    if (t.type (drawnChar c)).columns ≤ room then
+      fitCount room (t.type (drawnChar c)) (i + 1) (if t.joins (drawnChar c) then last else i) cs
+    else if t.joins (drawnChar c) then last else i
 
-/-- Cut `cs` to `room` display columns from the right: whole when it fits, else what fits before
-an ellipsis, its trailing blanks dropped. -/
+/-- The longest start of `cs` that fits `room` columns as linger draws it, each glyph whole. -/
+def takeCols (room : Nat) (cs : List Char) : List Char :=
+  cs.take (fitCount room Terminal.Vt.Ref.Typing.start 0 0 cs)
+
+/-- Cut `cs` to `room` columns from the right: whole when it fits, else what fits before an
+ellipsis, each glyph whole, its trailing blanks dropped. -/
 def cut (room : Nat) (cs : List Char) : List Char :=
   if cols cs ≤ room then cs
   else if room = 0 then [] else dropTrailingBlanks (takeCols (room - 1) cs) ++ ['…']

@@ -439,40 +439,19 @@ theorem highlightedPresentation_creation (snapshot : Snapshot)
       true := by
   simp [highlightedPresentation, presentation, markPiece]
 
-theorem emphasizeCells_head?_any (chars : List HighlightedChar) :
-    (emphasizeCells chars).head?.any
-        (fun char => Terminal.Vt.charWidth char.char == 0 && char.matched) =
-      (chars.takeWhile (fun char => Terminal.Vt.charWidth char.char == 0)).any (·.matched) := by
-  induction chars with
+/-- Emphasis over a glyph never changes a character or its style, whatever says where glyphs
+begin. -/
+theorem carryBack_projection (chars : List HighlightedChar) (begins : List Bool) :
+    (carryBack chars begins).map (fun char => (char.char, char.style)) =
+      chars.map (fun char => (char.char, char.style)) := by
+  induction chars generalizing begins with
   | nil => rfl
-  | cons char chars ih =>
-    cases hz : (Terminal.Vt.charWidth char.char == 0) <;> simp [emphasizeCells, hz, ih]
+  | cons char chars ih => simp only [carryBack, List.map_cons, ih]
 
-/-- Cell emphasis is exactly the union of a scalar's match and the following
-zero-width matches. It stops at the next cell, including a wide character. -/
-theorem emphasizeCells_at (chars : List HighlightedChar) (index : Nat) :
-    (emphasizeCells chars)[index]? =
-      chars[index]?.map fun char =>
-        { char with
-          matched :=
-            char.matched ||
-              ((chars.drop (index + 1)).takeWhile
-                    (fun next => Terminal.Vt.charWidth next.char == 0)).any
-                (·.matched) } := by
-  induction chars generalizing index with
-  | nil => simp [emphasizeCells]
-  | cons char chars ih =>
-    cases index with
-    | zero => simp [emphasizeCells, emphasizeCells_head?_any]
-    | succ index => simpa [emphasizeCells] using ih index
-
-/-- Sharing emphasis across a cell never changes its text or status palette. -/
+/-- Sharing emphasis across a glyph never changes its text or status palette. -/
 theorem emphasizeCells_projection (chars : List HighlightedChar) :
     (emphasizeCells chars).map (fun char => (char.char, char.style)) =
-      chars.map (fun char => (char.char, char.style)) := by
-  induction chars with
-  | nil => rfl
-  | cons char chars ih => simp [emphasizeCells, ih]
+      chars.map (fun char => (char.char, char.style)) := carryBack_projection chars _
 
 theorem mem_visible (candidates : List String) (query target : String)
     (descriptions : List (String × String) := []) :
