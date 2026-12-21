@@ -84,10 +84,10 @@ theorem dash_not_digit (n : Nat) : '-' ∉ Nat.toDigits 10 n := fun h =>
   absurd (Nat.isDigit_of_mem_toDigits (by decide) (by decide) h) (by decide)
 
 /-- A name's candidate from the second on, as characters: a start of the name as a title shows
-it, `-`, and the decimal digits of its number. -/
+it, cut between glyphs, `-`, and the decimal digits of its number. -/
 theorem candidate_toList {name : String} {k : Nat} (hk : 2 ≤ k) :
     (Names.candidate name k).toList =
-      Names.fitBytes (Target.Name.maxBytes - 1 - (toString k).length)
+      Terminal.Vt.Ref.glyphsWithin Char.utf8Size (Target.Name.maxBytes - 1 - (toString k).length)
           (Target.Name.shown name).toList ++
         '-' :: Nat.toDigits 10 k := by
   have digits : (toString k).toList = Nat.toDigits 10 k := Nat.toList_repr

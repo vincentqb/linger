@@ -13,8 +13,9 @@ trimmed by `String.trimAscii`. These evaluate both on every entry below and find
 `.1a2b` and `Work-2_x.y+z`, a name, a fresh ID and a name of every kind of character a key holds,
 each alone, with each byte from 0x00 to 0x20 and 0x7F before it, after it and on both ends, and
 with the UTF-8 of U+0085, U+00A0, U+2028, U+3000 and U+FEFF before it, after it and on both ends,
-which neither trims, so that both read none; an empty entry; and one of whitespace alone.
-`native_decide` is allowed here (it is banned only outside the unit tests). -/
+which neither trims, so that both read none; an empty entry; and one of whitespace alone. A
+migrated name's second candidate leaves out whole a flag, or a heart and its VS16, that would end
+past its room. `native_decide` is allowed here (it is banned only outside the unit tests). -/
 
 namespace Linger.Session.Names.Tests
 
@@ -68,6 +69,15 @@ ID, read as their ID. -/
 example :
     idOf [0x70, 0x31, 0x0A] = some "p1" ∧
       idOf [0x20, 0x09, 0x2E, 0x31, 0x61, 0x32, 0x62, 0x0D, 0x0A] = some ".1a2b" := by
+  native_decide
+
+/-- A migrated name's second candidate keeps the name's glyphs whole: a flag, or a heart and its
+VS16, that would end past the room `Target.Name.maxBytes` leaves for `-2` is left out whole. -/
+example :
+    candidate (String.ofList (List.replicate 112 'a') ++ "🇫🇷") 2 =
+        String.ofList (List.replicate 112 'a') ++ "-2" ∧
+      candidate (String.ofList (List.replicate 114 'a') ++ "❤\uFE0F") 2 =
+        String.ofList (List.replicate 114 'a') ++ "-2" := by
   native_decide
 
 end Linger.Session.Names.Tests

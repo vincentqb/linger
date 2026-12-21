@@ -3987,6 +3987,13 @@ theorem names_one_to_one_rejects_takes_in_use :
           App.NamesOneToOne placed (Names.Directory.takesInUse Session.names) Target.impl := by
   sorry
 
+@[kills names_one_to_one]
+theorem names_one_to_one_rejects_split :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed (Names.Directory.splitsMigrated Session.names) Target.impl := by
+  sorry
+
 theorem one_owner (grant : Claim.State → Nat → Nat → Bool) (exclusive : Claim.Exclusive grant) :
     App.OneOwner grant Session.names Session.process Import.impl := by sorry
 
@@ -4193,6 +4200,10 @@ theorem state_moves_whole_rejects_left_behind :
 @[kills state_moves_whole]
 theorem state_moves_whole_rejects_strands :
     ¬Migrate.MovesWhole (Names.Directory.strands Session.names).relocate := by sorry
+
+@[kills state_moves_whole]
+theorem state_moves_whole_rejects_split :
+    ¬Migrate.MovesWhole (Names.Directory.splitsMoved Session.names).relocate := by sorry
 
 theorem records_named : Names.RecordsNamed Session.names := by sorry
 

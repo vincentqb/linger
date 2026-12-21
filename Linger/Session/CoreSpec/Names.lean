@@ -390,23 +390,17 @@ moves. -/
 @[expose]
 def holdsBidi (name : String) : Bool := name.toList.any Target.Name.bidiControl
 
-/-- The longest start of `cs` whose UTF-8 takes at most `room` bytes. -/
-@[expose]
-def fitBytes : Nat → List Char → List Char
-  | _, [] => []
-  | room, c :: rest => if c.utf8Size ≤ room then c :: fitBytes (room - c.utf8Size) rest else []
-
 /-- **The `k`th name a migrated session may take**, of the name it had: for `k` below 2, the name
 as a title shows it (`Target.Name.shown`), each bidirectional control as `_`, which a person can
-type; else that name, cut at a character to leave room within `Target.Name.maxBytes` for `-` and
-the decimal digits of `k`, then `-` and those digits: `"a_b"`, then `"a_b-2"`, `"a_b-3"` and so
-on. -/
+type; else that name, cut between glyphs (`Terminal.Vt.Ref.glyphsWithin`) to leave room within
+`Target.Name.maxBytes` for `-` and the decimal digits of `k`, then `-` and those digits: `"a_b"`,
+then `"a_b-2"`, `"a_b-3"` and so on. -/
 @[expose]
 def candidate (name : String) (k : Nat) : String :=
   if k < 2 then Target.Name.shown name
   else
     String.ofList
-        (fitBytes (Target.Name.maxBytes - 1 - (toString k).length)
+        (Terminal.Vt.Ref.glyphsWithin Char.utf8Size (Target.Name.maxBytes - 1 - (toString k).length)
           (Target.Name.shown name).toList) ++
       "-" ++
       toString k

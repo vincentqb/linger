@@ -1233,6 +1233,41 @@ def sweptBy (named' : Table → String → Bool) (t : Table) (held replaced : Li
   files.filter fun f =>
     (Migrate.File.id f).any fun id => !held.contains id && (replaced.contains id || !named' t id)
 
+/-- The `k`th name a migrated session may take, as `candidate` gives it, but cut at a character
+rather than between glyphs: the longest start of the name as a title shows it whose UTF-8 leaves
+room within `Target.Name.maxBytes` for `-` and the digits of `k`, so that the first half of a flag
+may end it. -/
+@[expose]
+def splitCandidate (name : String) (k : Nat) : String :=
+  if k < 2 then Target.Name.shown name
+  else
+    String.ofList
+        ((Target.Name.shown name).toList.take
+          (((List.range ((Target.Name.shown name).toList.length + 1)).filter fun n =>
+                decide
+                  ((((Target.Name.shown name).toList.take n).map Char.utf8Size).sum ≤
+                    Target.Name.maxBytes - 1 - (toString k).length)).foldl
+            max 0)) ++
+      "-" ++
+      toString k
+
+/-- `migrateFrom`, but each entry whose name holds a bidirectional control takes the first of its
+candidates cut at a character (`splitCandidate`) not in use: a wrong load's walk. -/
+@[expose]
+def migrateSplitFrom (ids : List String) (done : Table) : Table → Table
+  | [] => done
+  | e :: rest =>
+    if holdsBidi e.1 then
+      migrateSplitFrom ids
+        (done ++
+          [((((List.range ((done ++ e :: rest).length + ids.length + 1)).map fun i =>
+                        splitCandidate e.1 (i + 1)).find?
+                    fun c => !inUse ids (done ++ e :: rest) c).getD
+                (Target.Name.shown e.1),
+              e.2)])
+        rest
+    else migrateSplitFrom ids (done ++ [e]) rest
+
 namespace Directory
 
 /-- A wrong directory: `N`, but a rename refuses once it has waited a second for the names lock
@@ -1428,6 +1463,14 @@ def takesInUse (N : Directory) : Directory :=
   { N with
     migrate := fun _ t => t.map fun e => if holdsBidi e.1 then (Target.Name.shown e.1, e.2) else e }
 
+/-- A wrong directory: `N`, but a command's load moves each entry whose name holds a bidirectional
+control to the first of its candidates not in use, each cut at a character rather than between
+glyphs (`splitCandidate`), so that the first half of a flag may end the name it takes. The headline
+that the names directory reads as every linger wrote it is shown to reject it. -/
+@[expose]
+def splitsMigrated (N : Directory) : Directory :=
+  { N with migrate := fun ids t => migrateSplitFrom ids [] t }
+
 /-- A wrong directory: `N`, but a migration takes no live process for a holder of a session's lock,
 as one that tries no lock would, so that it moves the files of a session an older linger's daemon
 still runs and writes. The headline that a migration moves each session ID whole is shown to
@@ -1475,6 +1518,19 @@ def strands (N : Directory) : Directory :=
   { N with
     relocate := fun old target =>
       N.relocate (old.filter fun g => !g.names.any target.taken.contains) target }
+
+/-- A wrong directory: `N`, but a migration that gives a session the second of its name's
+candidates (`candidate`) gives it that candidate cut at a character rather than between glyphs
+(`splitCandidate`), so that the first half of a flag may end the name it takes. The headline that
+a migration moves each session ID whole is shown to reject it. -/
+@[expose]
+def splitsMoved (N : Directory) : Directory :=
+  { N with
+    relocate := fun old target =>
+      { N.relocate old target with
+        names :=
+          (N.relocate old target).names.map fun p =>
+            (p.1, if p.2 = candidate p.1 2 then splitCandidate p.1 2 else p.2) } }
 
 /-- A wrong directory: `N`, but a sweep removes nothing, as no command swept before, so that the
 records of a session a rename replaced outlive it, and come back under a key that named them once

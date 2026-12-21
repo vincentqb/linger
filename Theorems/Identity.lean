@@ -567,6 +567,126 @@ theorem names_one_to_one_rejects_takes_in_use :
   revert taken
   decide +kernel
 
+/-- A name of 111 `a`s, U+202E and the flag of France, which a title shows as `shownFlag`. -/
+private def bidiFlag : String := String.ofList (List.replicate 111 'a' ++ ['\u202E', '🇫', '🇷'])
+
+/-- `bidiFlag` as a title shows it, with `_` for U+202E: 120 bytes, more than
+`Target.Name.maxBytes` leaves for `-2`, so that its second candidate cuts it. -/
+private def shownFlag : String := String.ofList (List.replicate 111 'a' ++ ['_', '🇫', '🇷'])
+
+private theorem shown_bidiFlag : Target.Name.shown bidiFlag = shownFlag := by
+  rw [Target.Name.shown, bidiFlag, shownFlag, String.toList_ofList]
+  exact congrArg String.ofList (by decide +kernel)
+
+private theorem glyphs_shownFlag :
+    Terminal.Vt.Ref.glyphsWithin Char.utf8Size 118 shownFlag.toList =
+      List.replicate 111 'a' ++ ['_'] := by
+  have len : (List.replicate 111 'a' ++ ['_', '🇫', '🇷']).length = 114 := by decide +kernel
+  have long : Cut.Longest Char.utf8Size 118 (List.replicate 111 'a' ++ ['_', '🇫', '🇷']) 112 :=
+    ⟨by omega, by decide +kernel, by decide +kernel, fun n above within fits => by
+      rcases (by omega : n = 113 ∨ n = 114) with rfl | rfl
+      · decide +kernel
+      · exact absurd fits (by decide +kernel)⟩
+  rw [shownFlag, String.toList_ofList, Cut.glyphsWithin_eq_take long]
+  decide +kernel
+
+private theorem candidate_bidiFlag_one : Names.candidate bidiFlag 1 = shownFlag := by
+  rw [Names.candidate, ite_eq_left (by decide : 1 < 2), shown_bidiFlag]
+
+private theorem candidate_bidiFlag_two :
+    Names.candidate bidiFlag 2 =
+      String.ofList (List.replicate 111 'a' ++ ['_']) ++ "-" ++ toString 2 := by
+  rw [Names.candidate, ite_eq_right (by decide : ¬2 < 2), shown_bidiFlag,
+    show Target.Name.maxBytes - 1 - (toString 2).length = 118 by decide +kernel, glyphs_shownFlag]
+
+private theorem splitCandidate_bidiFlag_one : Names.splitCandidate bidiFlag 1 = shownFlag := by
+  rw [Names.splitCandidate, ite_eq_left (by decide : 1 < 2), shown_bidiFlag]
+
+private theorem splitCandidate_bidiFlag_two :
+    Names.splitCandidate bidiFlag 2 =
+      String.ofList (List.replicate 111 'a' ++ ['_', '🇫']) ++ "-" ++ toString 2 := by
+  have len : (List.replicate 111 'a' ++ ['_', '🇫', '🇷']).length = 114 := by decide +kernel
+  have most :
+    ((List.range ((List.replicate 111 'a' ++ ['_', '🇫', '🇷']).length + 1)).filter fun n =>
+            decide
+              ((((List.replicate 111 'a' ++ ['_', '🇫', '🇷']).take n).map Char.utf8Size).sum ≤
+                Target.Name.maxBytes - 1 - (toString 2).length)).foldl
+        max 0 =
+      113 := by
+    refine
+      Cut.foldl_max_eq (List.mem_filter.mpr ⟨List.mem_range.mpr (by omega), by decide +kernel⟩)
+        fun x mem => ?_
+    obtain ⟨range, fits⟩ := List.mem_filter.mp mem
+    have below := List.mem_range.mp range
+    rcases (by omega : x ≤ 113 ∨ x = 114) with low | rfl
+    · exact low
+    · exact absurd fits (by decide +kernel)
+  rw [Names.splitCandidate, ite_eq_right (by decide : ¬2 < 2), shown_bidiFlag, shownFlag,
+    String.toList_ofList, most,
+    show (List.replicate 111 'a' ++ ['_', '🇫', '🇷']).take 113 = List.replicate 111 'a' ++ ['_', '🇫']
+      by decide +kernel]
+
+private theorem holdsBidi_bidiFlag : Names.holdsBidi bidiFlag = true := by
+  rw [Names.holdsBidi, bidiFlag, String.toList_ofList]
+  decide +kernel
+
+private theorem holdsBidi_shownFlag : Names.holdsBidi shownFlag = false := by
+  rw [Names.holdsBidi, shownFlag, String.toList_ofList]
+  decide +kernel
+
+private theorem inUse_shownFlag :
+    Names.inUse [] [(bidiFlag, ".1"), (shownFlag, ".2")] shownFlag = true := by decide +kernel
+
+private theorem inUse_of_lookup {name : String}
+    (other : ([(bidiFlag, ".1"), (shownFlag, ".2")] : Names.Table).lookup name = none) :
+    Names.inUse [] [(bidiFlag, ".1"), (shownFlag, ".2")] name = false := by
+  simp only [Names.inUse, other, List.contains_nil, Bool.and_false, Bool.or_false]
+  rfl
+
+private theorem range_three : List.range 3 = [0, 1, 2] := rfl
+
+private theorem migrate_bidiFlag :
+    Names.migrate [] [(bidiFlag, ".1"), (shownFlag, ".2")] =
+      [(String.ofList (List.replicate 111 'a' ++ ['_']) ++ "-" ++ toString 2, ".1"),
+        (shownFlag, ".2")] := by
+  have free :
+    Names.inUse [] [(bidiFlag, ".1"), (shownFlag, ".2")]
+        (String.ofList (List.replicate 111 'a' ++ ['_']) ++ "-" ++ toString 2) =
+      false :=
+    inUse_of_lookup (by decide +kernel)
+  simp only [Names.migrate, Names.migrateFrom, holdsBidi_bidiFlag, holdsBidi_shownFlag,
+    Bool.false_eq_true, ↓reduceIte, List.nil_append, List.length_cons, List.length_nil,
+    Nat.reduceAdd, range_three, List.map_cons, List.map_nil, candidate_bidiFlag_one,
+    candidate_bidiFlag_two, List.find?_cons, inUse_shownFlag, free, Bool.not_true, Bool.not_false,
+    Option.getD_some, List.cons_append]
+
+private theorem migrateSplitFrom_bidiFlag :
+    Names.migrateSplitFrom [] [] [(bidiFlag, ".1"), (shownFlag, ".2")] =
+      [(String.ofList (List.replicate 111 'a' ++ ['_', '🇫']) ++ "-" ++ toString 2, ".1"),
+        (shownFlag, ".2")] := by
+  have free :
+    Names.inUse [] [(bidiFlag, ".1"), (shownFlag, ".2")]
+        (String.ofList (List.replicate 111 'a' ++ ['_', '🇫']) ++ "-" ++ toString 2) =
+      false :=
+    inUse_of_lookup (by decide +kernel)
+  simp only [Names.migrateSplitFrom, holdsBidi_bidiFlag, holdsBidi_shownFlag, Bool.false_eq_true,
+    ↓reduceIte, List.nil_append, List.length_cons, List.length_nil, Nat.reduceAdd, range_three,
+    List.map_cons, List.map_nil, splitCandidate_bidiFlag_one, splitCandidate_bidiFlag_two,
+    List.find?_cons, inUse_shownFlag, free, Bool.not_true, Bool.not_false, Option.getD_some,
+    List.cons_append]
+
+theorem names_one_to_one_rejects_split :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed (Names.Directory.splitsMigrated Session.names) Target.impl := by
+  intro h
+  have split :=
+    (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 []
+      [(bidiFlag, ".1"), (shownFlag, ".2")]
+  simp only [Names.Directory.splitsMigrated, migrateSplitFrom_bidiFlag, migrate_bidiFlag] at split
+  revert split
+  decide +kernel
+
 theorem one_owner (grant : Claim.State → Nat → Nat → Bool) (exclusive : Claim.Exclusive grant) :
     App.OneOwner grant Session.names Session.process Import.impl :=
   App.one_owner_holds grant exclusive
@@ -923,6 +1043,55 @@ theorem state_moves_whole_rejects_strands :
     decide
   rw [empty] at kept
   cases kept
+
+private theorem assigns_second {ids taken : List String} {name new one two : String}
+    (named : Names.candidate name 1 = one) (second : Names.candidate name 2 = two)
+    (used : one ∈ taken ++ ids.filter (· != name)) (free : two ∉ taken ++ ids.filter (· != name))
+    (h : Migrate.Assigns ids taken [(name, new)]) : new = two := by
+  obtain ⟨⟨k, hk, e, fresh, before⟩, -⟩ := h
+  rcases (by omega : k = 1 ∨ k = 2 ∨ 3 ≤ k) with rfl | rfl | h3
+  · rw [e, named] at fresh
+    exact absurd used fresh
+  · exact e.trans second
+  · rw [← second] at free
+    exact absurd (before 2 (by omega) (by omega)) free
+
+theorem state_moves_whole_rejects_split :
+    ¬Migrate.MovesWhole (Names.Directory.splitsMoved Session.names).relocate := by
+  intro h
+  have fst :
+    (Session.names.relocate [⟨"x", [bidiFlag], [⟨"", "x.ckpt"⟩], [], false⟩]
+            ⟨[], [], [shownFlag]⟩).names.map
+        Prod.fst =
+      [bidiFlag] := by
+    rw [show Session.names.relocate = Migrate.plan from rfl, Migrate.plan_names_fst]
+    decide +kernel
+  obtain ⟨⟨q1, q2⟩, hq, hq1⟩ := List.map_eq_singleton_iff.mp fst
+  simp only at hq1
+  subst hq1
+  have real :=
+    (state_moves_whole [⟨"x", [bidiFlag], [⟨"", "x.ckpt"⟩], [], false⟩] ⟨[], [], [shownFlag]⟩
+        (by decide) (by decide)).2.2.2.2.2.2.1
+  rw [hq] at real
+  have given :=
+    assigns_second candidate_bidiFlag_one candidate_bidiFlag_two (by decide +kernel)
+      (by decide +kernel) real
+  subst given
+  have wrong :=
+    (h [⟨"x", [bidiFlag], [⟨"", "x.ckpt"⟩], [], false⟩] ⟨[], [], [shownFlag]⟩ (by decide)
+        (by decide)).2.2.2.2.2.2.1
+  change
+    Migrate.Assigns _ _
+      ((Session.names.relocate _ _).names.map fun p =>
+        (p.1, if p.2 = Names.candidate p.1 2 then Names.splitCandidate p.1 2 else p.2)) at wrong
+  rw [hq] at wrong
+  simp only [List.map_cons, List.map_nil] at wrong
+  rw [candidate_bidiFlag_two, splitCandidate_bidiFlag_two] at wrong
+  exact
+    absurd
+      (assigns_second candidate_bidiFlag_one candidate_bidiFlag_two (by decide +kernel)
+        (by decide +kernel) wrong)
+      (by decide +kernel)
 
 theorem records_named : Names.RecordsNamed Session.names := by
   refine ⟨fun t wf id => ⟨fun h => ?_, fun ⟨name, h⟩ => ?_⟩, fun _ _ _ _ => rfl⟩
