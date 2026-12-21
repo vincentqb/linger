@@ -1521,6 +1521,47 @@ to its session is shown to reject it. -/
 def keepsReplaced (N : Directory) : Directory :=
   { N with sweep := fun t held _ files => swept t held [] files }
 
+/-- A wrong directory: `N`, but a prune removes nothing, as no command pruned before, so that the
+entry a start gave a fresh ID outlives the start that started nothing, and keeps that ID's lock
+files with it. The headline that no name outlives its session is shown to reject it. -/
+@[expose]
+def prunesNothing (N : Directory) : Directory := { N with prune := fun t _ _ => t }
+
+/-- A wrong directory: `N`, but a prune takes no live process for a holder of a session's lock, so
+that it removes the entry of a session that a start is giving its name before its first save. The
+headline that no name outlives its session is shown to reject it. -/
+@[expose]
+def prunesHeld (N : Directory) : Directory := { N with prune := fun t _ files => pruned t [] files }
+
+/-- A wrong directory: `N`, but a prune takes no record of the state directory for a session's, so
+that it removes the entry of a session that ended or was saved, and `wait` and `resume` lose its
+name. The headline that no name outlives its session is shown to reject it. -/
+@[expose]
+def prunesRecorded (N : Directory) : Directory :=
+  { N with prune := fun t held _ => pruned t held [] }
+
+/-- A wrong directory: `N`, but a prune takes a session's lock files and its log for records, as
+well as its checkpoint and its end record: `<id>.lock` at the top of the state directory, as where
+it holds the sockets too, `<id>.lock` and `<id>.daemon` in `.locks` and `<id>.log` in `logs`, so
+that the entry of a start that started nothing stays with the files it left. The headline that no
+name outlives its session is shown to reject it. -/
+@[expose]
+def keepsOnFiles (N : Directory) : Directory :=
+  { N with
+    prune := fun t held files =>
+      t.filter fun e =>
+        there held files e.2 ||
+          [(⟨"", e.2 ++ ".lock"⟩ : Migrate.File), ⟨".locks", e.2 ++ ".lock"⟩,
+                ⟨".locks", e.2 ++ ".daemon"⟩, ⟨"logs", e.2 ++ ".log"⟩].any
+            files.contains }
+
+/-- A wrong directory: `N`, but a prune asks of an entry's name what it should ask of its ID, so
+that it removes the entry of a renamed session that runs. The headline that no name outlives its
+session is shown to reject it. -/
+@[expose]
+def prunesByName (N : Directory) : Directory :=
+  { N with prune := fun t held files => t.filter fun e => there held files e.1 }
+
 end Directory
 
 end Linger.Session.Names
@@ -1803,6 +1844,18 @@ session or not, so that linger starts nothing. The headline that a session has a
 rejects it. -/
 @[expose]
 def neverBegins (P : Process) : Process := { P with begins := fun _ => false }
+
+/-- A wrong process: its daemon keeps nothing of a request whose program did not run, even when no
+command took its report, so that nothing tells an ending no command told. The headline that every
+ending is told once rejects it. -/
+@[expose]
+def prunesUntold (P : Process) : Process := { P with keeps := fun _ => false }
+
+/-- A wrong process: its daemon keeps the records of a request whose program did not run even once
+the command that asked took its report and told the ending, so that the name, its end record and its
+log tell it again. The headline that every ending is told once rejects it. -/
+@[expose]
+def keepsTold (P : Process) : Process := { P with keeps := fun _ => true }
 
 /-- A wrong process: the command that asked for a program answers that it runs, whatever
 happened. The headline that a session has at most one owner rejects it. -/

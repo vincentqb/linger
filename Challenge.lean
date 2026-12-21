@@ -4222,6 +4222,37 @@ theorem records_named_rejects_replaced :
 theorem records_named_rejects_entries_only :
     ¬Names.RecordsNamed (Names.Directory.entriesOnly Session.names) := by sorry
 
+theorem entries_recorded : Names.EntriesRecorded Session.names := by sorry
+
+@[kills entries_recorded]
+theorem entries_recorded_rejects_kept :
+    ¬Names.EntriesRecorded (Names.Directory.prunesNothing Session.names) := by sorry
+
+@[kills entries_recorded]
+theorem entries_recorded_rejects_held :
+    ¬Names.EntriesRecorded (Names.Directory.prunesHeld Session.names) := by sorry
+
+@[kills entries_recorded]
+theorem entries_recorded_rejects_recorded :
+    ¬Names.EntriesRecorded (Names.Directory.prunesRecorded Session.names) := by sorry
+
+@[kills entries_recorded]
+theorem entries_recorded_rejects_files :
+    ¬Names.EntriesRecorded (Names.Directory.keepsOnFiles Session.names) := by sorry
+
+@[kills entries_recorded]
+theorem entries_recorded_rejects_by_name :
+    ¬Names.EntriesRecorded (Names.Directory.prunesByName Session.names) := by sorry
+
+theorem told_once : Start.ToldOnce Session.process := by sorry
+
+@[kills told_once]
+theorem told_once_rejects_untold : ¬Start.ToldOnce (Process.prunesUntold Session.process) := by
+  sorry
+
+@[kills told_once]
+theorem told_once_rejects_told : ¬Start.ToldOnce (Process.keepsTold Session.process) := by sorry
+
 theorem runs_what_was_asked : Start.RunsWhatWasAsked Session.process := by sorry
 
 @[kills runs_what_was_asked]

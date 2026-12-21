@@ -316,6 +316,27 @@ def swept (t : Table) (held replaced : List String) (files : List Migrate.File) 
   files.filter fun f =>
     (Migrate.File.id f).any fun id => !held.contains id && (replaced.contains id || !named t id)
 
+/-! ## The names no session holds -/
+
+/-- **Whether the session with ID `id` is there**, of the IDs a live process holds a lock of
+(`held`), as a daemon does for its life and a command while it waits for a request of the ID, and
+of the files of the state directory (`files`): a process holds a lock of it, or the top of the state
+directory holds a record of it, its checkpoint `<id>.ckpt` or its end record `<id>.end`. No other
+file is a record: not its final screen, a file a writer keeps beside a record, its log or another
+file of `logs`, or a lock file, `<id>.lock` at the top, as where the state directory holds the
+sockets too, or `<id>.lock` and `<id>.daemon` in `.locks`. -/
+@[expose]
+def there (held : List String) (files : List Migrate.File) (id : String) : Bool :=
+  held.contains id || files.contains ⟨"", id ++ ".ckpt"⟩ || files.contains ⟨"", id ++ ".end"⟩
+
+/-- **The names table a prune leaves** of the table `t`, of the IDs a live process holds a lock of
+(`held`) and of the files of the state directory (`files`): each entry whose session is there
+(`there`), in its place, and no other, so that the entry a start gave a fresh ID goes once the
+start started nothing. -/
+@[expose]
+def pruned (t : Table) (held : List String) (files : List Migrate.File) : Table :=
+  t.filter fun e => there held files e.2
+
 end Linger.Session.Names
 
 namespace Linger.Session.Names.Rename
@@ -487,6 +508,9 @@ structure Directory where
   /-- What a sweep removes of the files of the state directory, of the names table, of the IDs a
   live process holds a lock of, of the IDs of the sessions a rename replaced, and of those files. -/
   sweep : Table → List String → List String → List Migrate.File → List Migrate.File
+  /-- What a prune leaves of the names table, of the IDs a live process holds a lock of and of the
+  files of the state directory. -/
+  prune : Table → List String → List Migrate.File → Table
 
 /-- **The names table a names directory reads as**, of a names directory `N`, from each file in
 it, its name and then its bytes, in the directory's order: each file whose name holds a name
@@ -530,5 +554,14 @@ table linger keeps (`Wf`), an ID is named (`named`) exactly when some name leads
 def RecordsNamed (N : Directory) : Prop :=
   (∀ t, Wf t → ∀ id, named t id = true ↔ ∃ name, N.resolve t name = some id) ∧
     ∀ t held replaced files, N.sweep t held replaced files = swept t held replaced files
+
+/-- **No name outlives its session**, of a names directory `N`: a prune keeps exactly the entries
+whose session is there, a live process holding a lock of its ID or the top of the state directory
+its checkpoint or its end record (`pruned`), so that the entry a start gave a fresh ID goes once the
+start started nothing, while the entry of a session that runs, is starting, ended or was saved
+stays. -/
+@[expose]
+def EntriesRecorded (N : Directory) : Prop :=
+  ∀ t held files, N.prune t held files = pruned t held files
 
 end Linger.Session.Names

@@ -2362,9 +2362,10 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
       let tell (r : Start.Report) : IO Unit := (start.getD asks).tell r
       let didNot (resumes : Bool) (why : String) : String :=
         s!"session '{name}' did not {if resumes then "resume" else "start"}: {why}"
-      unless (← Names.leadsTo name) == some id do
-        -- holding the ID, the name must still lead to it: a rename onto the name since the
-        -- command resolved it gave the name to another session, which this one never takes
+      unless ← Names.reclaim name id do
+        -- holding the ID, the name must still lead to it, its entry placed again where a prune
+        -- took it while no process held the ID (`Names.reclaim`): a rename onto the name since
+        -- the command resolved it gave the name to another session, which this one never takes
         let why := s!"the name '{name}' now leads to another session"
         tell (.failed Linger.Os.Answer.notDone.code.toUInt8 (didNot resume why).toUTF8.toList)
         if start.isNone then

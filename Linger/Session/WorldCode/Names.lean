@@ -19,7 +19,8 @@ rewritten. A start places an entry by linking a temporary file that holds the ID
 moves one with a rename that may not replace, so neither ever replaces a name
 (`Os.Place.NoReplace`): of a start and a rename onto one name, at once, exactly one places it
 (`Names.call_second_fails`). A fresh ID is claimed by creating its persistent checkpoint lock the
-same way, and that lock stays while a record or an entry names the ID (`Locks.release`). Renames, and the
+same way, held from before its file has the ID's name until the command begins a request of the
+ID, and that lock stays while a record or an entry names the ID (`Locks.release`). Renames, and the
 removal of an entry whose session is gone, hold the names lock, `names/.lock`; a start needs no
 lock to place an entry, since it places one only where none is. A command's load of the table
 moves each entry whose name holds a bidirectional control, as an older linger left it, as a rename
@@ -27,7 +28,9 @@ would (`Names.migrate`), holding the names lock it takes at one attempt; a daemo
 reads the table as it is. A rename that replaces a session under its name, and a load's move of an
 entry onto a key, sweep the files of the session it replaced (`sweepReplaced`), and a listing of
 every session those of each session no name leads to (`sweep`), holding the names lock and the
-session's locks. -/
+session's locks. A listing of every session also prunes the entries of the sessions that are not
+there (`prune`), and a request that started nothing drops its ID's (`dropOwn`), as the names
+directory's prune says (`entries_recorded`), holding the same locks. -/
 
 namespace Linger.Session.Shell.Names
 
@@ -41,6 +44,26 @@ structure Ref where
   name : String
   /-- The session's ID. -/
   id : String
+  /-- The claim of a fresh ID: the descriptor by which the command that drew it holds its
+  checkpoint lock, from before the ID's entry is placed until the command begins a request of
+  the ID, whose wait lock holds the ID from then on, or begins none (`Ref.letGo`), so that no prune
+  takes the entry meanwhile; `none` once let go, and for an ID the name led to. -/
+  claim : Option (IO.Ref (Option UInt32)) := none
+
+/-- Let go of the claim of the fresh ID `s` holds, if it still holds it: `true` when it did. -/
+def Ref.letGo (s : Ref) : IO Bool := do
+  let some claim := s.claim | return false
+  let some fd ← claim.get | return false
+  claim.set none
+  Os.Shell.close fd
+  return true
+
+/-- Whether `s` still holds the claim of its fresh ID (`Ref.letGo`): no other process then holds
+the ID's checkpoint lock, which the claim is and which every holder of the session's files holds,
+so that this process reads them as one holding the ID's locks does. -/
+def Ref.holdsClaim (s : Ref) : IO Bool := do
+  let some claim := s.claim | return false
+  return (← claim.get).isSome
 
 /-- The names directory, `names/` in `Paths.stateDir`. -/
 def namesDir : IO String := do
@@ -79,21 +102,29 @@ private def place (op : Linger.Session.Names.Op) (src dst : String) : IO Bool :=
 
 /-- Draw a fresh ID, a dot and 16 hexadecimal digits of the operating system's randomness, and
 claim it by creating its persistent checkpoint lock as an entry is created (`place .create`), which
-no other start can create while it stays, as it does while an entry leads to its ID; a drawn ID whose lock exists is drawn again, eight times at
-most. -/
-private def mint : IO String := do
+no other start can create while it stays, as it does while an entry leads to its ID; a drawn ID
+whose lock exists is drawn again, eight times at most. The lock is held from before its file has
+the ID's name, by the descriptor this returns with the ID, so that a prune, which takes an ID's
+locks at one attempt, finds the claim held (`prune`). -/
+private def mint : IO (String × UInt32) := do
   let locks := (← Paths.stateDir) ++ "/.locks"
   Paths.ensureDir locks
   let tmp := s!"{locks}/.claim-{← Os.Shell.getpid}-{(← IO.monoNanosNow)}"
-  Os.Shell.writeFile Linger.Os.Env.fileMode tmp ByteArray.empty
+  let fd ← Os.Shell.flock Linger.Os.Env.fileMode tmp
+  if fd < 0 then
+    throw (IO.userError s!"another process holds the claim {tmp}")
+  let held := fd.toUInt64.toUInt32
   try
     for _ in [0:8] do
       let bytes ← IO.getRandomBytes 8
       let digits := bytes.toList.foldl (fun acc b => acc ++ hex2 b) ""
       let id := "." ++ digits
       if ← place .create tmp s!"{locks}/{id}.lock" then
-        return id
+        return (id, held)
     throw (IO.userError "no fresh session ID could be claimed")
+  catch err =>
+    Os.Shell.close held
+    throw err
   finally
     try
       IO.FS.removeFile tmp
@@ -190,7 +221,11 @@ command holds the wait lock of one of its reports (`Os.Shell.lockHeld`), as one 
 request of the ID does until it reads no more of it, each file the names directory's sweep says
 goes (`Linger.Session.names`) but its lock files, which go as its locks are let go, once nothing
 names the ID (`Locks.release`), a wait lock's holding it, as a daemon deletes one; and so do its
-socket and its notification socket, on which no daemon listens while its locks are held. -/
+socket and its notification socket, but only where the look proves that nothing listens there
+(`Paths.unheardAt`). Holding the ID's locks proves nothing of the sockets: a daemon of another
+state directory that shares this runtime directory listens on the same socket, and once a cleaner
+took the socket's lock file from its path, this process locks a new file there while that daemon
+still holds the old one. -/
 private def sweepId (table : Table) (replaced : List String)
     (files : List Linger.Session.Migrate.File) (id : String) : IO Unit := do
   let state ← Paths.stateDir
@@ -211,8 +246,9 @@ private def sweepId (table : Table) (replaced : List String)
     else
       discard <| (IO.FS.removeFile path).toBaseIO
   unless gone.isEmpty do
-    for path in [← Paths.socketPath id, ← Paths.notifyPath id] do
-      discard <| (IO.FS.removeFile path).toBaseIO
+    if ← Paths.unheardAt id then
+      for path in [← Paths.socketPath id, ← Paths.notifyPath id] do
+        discard <| (IO.FS.removeFile path).toBaseIO
 
 /-- **Sweep the session ID `id`, which a rename or a load's move replaced under its name**, as its
 caller does, holding the names lock and the ID's locks, once it placed the name or failed to: the
@@ -246,6 +282,78 @@ def sweep (between : IO Unit := pure ()) : IO Unit := do
           between
           for id in ((Linger.Session.names.sweep table [] [] files).filterMap (·.id)).eraseDups do
             discard <| (Paths.withSessionLock id (sweepId table [] files id)).toBaseIO
+  catch _ =>
+    pure ()
+
+/-! ## The names no session holds -/
+
+/-- Whether a command waits for a request of the session ID `id`, of the files of the state
+directory `files`: it holds the wait lock of one of the ID's reports (`Os.Shell.lockHeld`), as one
+that began a request of the ID does until it reads no more of it. -/
+private def waitedFor (files : List Linger.Session.Migrate.File) (id : String) : IO Bool := do
+  let state ← Paths.stateDir
+  (files.filter fun f => f.id == some id && f.name.endsWith ".wait").anyM fun f =>
+      Os.Shell.lockHeld (pathOf state f)
+
+/-- Whether the session with ID `id` is there, of the IDs a live process holds a lock of (`held`)
+and of the files of the state directory (`files`): the names directory's prune keeps an entry that
+leads to it (`Linger.Session.names`, `entries_recorded`). -/
+private def thereOf (held : List String) (files : List Linger.Session.Migrate.File) (id : String) :
+    Bool := !(Linger.Session.names.prune [(id, id)] held files).isEmpty
+
+/-- **Prune the session ID `id`**, as its caller does holding the names lock and the ID's locks: of
+the files of the state directory and then the names table, read in that order, each entry that
+leads to the ID goes unless its session is there, as the names directory's prune says
+(`Linger.Session.names`), a command that waits for one of its reports counting as a holder
+(`waitedFor`); and then, once an entry went, or `own`, for the ID of a request that started
+nothing, every file of the ID goes, as a rename's replaced one's do (`sweepId`), unless its session
+is there (`thereOf`). -/
+private def pruneId (id : String) (own : Bool) : IO Unit := do
+  let files ← stateFiles
+  let table ← read
+  let held := if ← waitedFor files id then [id] else []
+  let kept := Linger.Session.names.prune table held files
+  let gone := table.filter fun e => e.2 == id && !kept.contains e
+  for e in gone do
+    remove e.1
+  if (own || !gone.isEmpty) && !thereOf held files id then
+    sweepId (← read) [id] (← stateFiles) id
+
+/-- **Prune the names no session holds**, as a listing of every session does: each entry whose
+session is not there goes, and then its ID's files (`pruneId`), holding the names lock, taken at
+one attempt, and each such ID's locks, taken at one attempt, so that a session whose daemon holds
+its ID keeps its name, as does one whose request a command waits for, and a start of a fresh ID,
+which holds the ID's claim from before it placed the entry until its wait lock holds the ID
+(`claim`, `recheck`). It takes the names lock only where a first look without it finds an entry
+whose ID has neither a checkpoint nor an end record, so that it never waits for a rename. It
+throws nothing and tells nothing, since no session holds what it removes. -/
+def prune : IO Unit := do
+  try
+    let unrecorded (table : Table) (files : List Linger.Session.Migrate.File) : List String :=
+      let kept := Linger.Session.names.prune table [] files
+      ((table.filter (!kept.contains ·)).map (·.2)).eraseDups
+    if (unrecorded (← read) (← stateFiles)).isEmpty then
+      return
+    discard <|
+        withLockBy (← Os.Shell.monotonicMs) do
+          let table ← read
+          for id in unrecorded table (← stateFiles) do
+            discard <| (Paths.withSessionLock id (pruneId id false)).toBaseIO
+  catch _ =>
+    pure ()
+
+/-- **Drop the session ID `id` of a request that started nothing**, as the request's daemon does
+once the command that asked took its report or its ticket, so that the command told how the request
+ended, and as that command does once that daemon ended without telling it (`Process.keeps`):
+holding the names lock, tried again while a rename holds it for up to the directory's
+`lockWaitMs`, and the ID's locks, taken at one attempt, so that a start that took the ID since
+keeps it, the ID loses its entries and its files unless its session is there (`pruneId`). It throws
+nothing: what it cannot remove stays, for a listing's prune. -/
+def dropOwn (id : String) : IO Unit := do
+  try
+    discard <|
+        withLockBy ((← Os.Shell.monotonicMs) + Linger.Session.names.lockWaitMs) do
+          discard <| (Paths.withSessionLock id (pruneId id true)).toBaseIO
   catch _ =>
     pure ()
 
@@ -342,24 +450,66 @@ def said (id : String) : IO String := do
   catch _ =>
     return "?"
 
+/-- Let go of the claim of the fresh ID `id`, held as `fd`, that no entry was placed for: its lock
+file goes, holding it, since nothing names the ID. It throws nothing. -/
+private def dropClaim (id : String) (fd : UInt32) : IO Unit := do
+  try
+    Os.Shell.unlinkHeld fd (← Paths.stateLockPath id)
+  catch _ =>
+    pure ()
+  Os.Shell.close fd
+
 /-- The ID a new session under `name` takes: the one `name` leads to (`Names.resolve`), or, when
 it leads nowhere because a renamed session holds the name's own ID, a fresh one (`mint`), given
-an entry (`create`, `Names.claim_fresh`). A start or a rename that places the name first wins,
-and then the name leads to that one's session. -/
+an entry (`create`, `Names.claim_fresh`), whose claim the reference holds until the command begins
+a request of the ID (`Ref.letGo`). A start or a rename that places the name first wins, and then
+the name leads to that one's session, and the fresh ID's claim goes (`dropClaim`). -/
 def claim (name : String) : IO Ref := do
   let table ← load
   if let some id := Linger.Session.names.resolve table name then
     return { name, id }
-  let id ← mint
-  if ← create name id then
+  let (id, held) ← mint
+  let placed ←
+    try
+      create name id
+    catch err =>
+      dropClaim id held
+      throw err
+  if placed then
     -- the entry placed, the name leads where `Names.claim` says: to the fresh ID (`claim_fresh`)
     if let some id :=
         Linger.Session.names.resolve (Linger.Session.names.claim table name id) name then
-      return { name, id }
+      return { name, id, claim := some (← IO.mkRef (some held)) }
+  dropClaim id held
   match ← resolve name with
   | some other =>
     return { name, id := other }
   | none =>
     throw (IO.userError s!"session '{name}' could not be given an ID")
+
+/-- **Whether `name` leads to the ID `id`**, a request's, as a command looks again once it holds
+the request's wait lock and as the request's daemon looks holding the ID's locks: in the table as
+the directory holds it (`read`), with the entry for the name placed again where it leads nowhere
+and no entry leads to the ID, as a prune leaves the name of a request it found no process holding
+(`prune`), which then leads to the ID as a claim that drew it would have it (`claim`). A rename
+since gave the name, or the ID, to another session, which keeps it. -/
+def reclaim (name id : String) : IO Bool := do
+  let table ← read
+  if Linger.Session.names.resolve table name == some id then
+    return true
+  if (Linger.Session.names.resolve table name).isNone && !table.any (·.2 == id) then
+    discard <| create name id
+  return (← leadsTo name) == some id
+
+/-- **Look at the name of `s` again**, as a command does once it holds the wait lock of a request
+of its ID, which keeps any prune from taking the ID from then on: holding the names lock, which
+every prune holds, so that none runs meanwhile, the name leads to the ID, placed again where a
+prune that ran before took its entry (`reclaim`), and then the claim of a fresh ID goes
+(`Ref.letGo`), the wait lock holding it. It throws nothing: the request's daemon looks again. -/
+def recheck (s : Ref) : IO Unit := do
+  try
+    discard <| (withLock (reclaim s.name s.id)).toBaseIO
+  finally
+    discard <| s.letGo
 
 end Linger.Session.Shell.Names

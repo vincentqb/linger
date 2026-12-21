@@ -779,22 +779,23 @@ def heldReads (e : Env) : IO Unit := do
         s!"kill of a saved session another process holds waits for the name and discards it \
           ({killed.taken} {killed.released} {killed.outlasted} {killRc}: {killErr.trimAscii})"
     -- a name no session holds: only a holder of its locks says so, so `resume` says it once the
-    -- name is let go, its daemon having taken the locks, and the daemon's log says that it waited
-    -- and then what the command says
+    -- name is let go, its daemon having taken the locks, and that daemon, having told it, leaves
+    -- nothing of the name by the time the command answers, its log and its locks included
     let (hold, release) ← nameHold e.dir missing
     let resumed ← whileHeld hold release stopMs (e.cli #["resume", missing])
     let (resumeRc, _, resumeErr) := resumed.result
     let said := s!"linger: no session '{missing}'"
-    let log ← e.log missing
+    let files :=
+      [s!"{missing}.ckpt", s!"logs/{missing}.log", s!"{missing}.lock", s!".locks/{missing}.lock"]
+    let left ← files.filterM fun file => System.FilePath.pathExists s!"{e.dir}/{file}"
     expect
         (resumed.taken && resumed.released && resumed.outlasted && resumeRc == 127 &&
           has resumeErr said &&
-          has log s!"{claimWaitLine missing}\n{said}\n" &&
-          !(← System.FilePath.pathExists s!"{e.dir}/{missing}.ckpt"))
-        s!"a resume of a name no session holds, which another process holds, waits for the name \
-          and then says that no session holds it, its daemon's log saying that it waited and then \
-          that ({resumed.taken} {resumed.released} {resumed.outlasted} {resumeRc}: \
-          {resumeErr.trimAscii}; log {log.trimAscii})"
+          left.isEmpty)
+        s!"a resume of a name no session holds, which another process holds, waits for the name, \
+          then says that no session holds it and leaves nothing of the name, its daemon's log \
+          and its locks included ({resumed.taken} {resumed.released} {resumed.outlasted} \
+          {resumeRc}: {resumeErr.trimAscii}; left {left})"
   finally
     e.killAll (#[crash, saved, seen, missing] ++ (viewed.map (·.1)).toArray)
 
@@ -2214,9 +2215,13 @@ private def queueContext (e : Env) (state : String) : Array (String × Option St
 its socket lock file is gone, as a cleaner that ages the files of its directory takes it: `ls`
 keeps its socket and lists it, its status unknown, a start of its name from a context that shares
 its runtime directory and keeps a state directory of its own refuses, saying that another process
-owns the session, and the daemon answers with its program once it runs again. A nonblocking
-connect to such a socket fails at once, which Linux tells apart (`Os.Connect.Failure.busy`) and
-macOS refuses as it refuses a socket nothing listens on, so both checks are skipped there. -/
+owns the session, and the daemon answers with its program once it runs again, the start's daemon
+having found the queue full as it dropped the ID (`Paths.unheardAt`). Stopped once more, its queue
+drained, the daemon queues the connections it does not answer, and another such start refuses
+so too, its daemon's connect to the socket accepted as it drops the ID, and the daemon answers
+with its program once it runs again. A nonblocking connect to a full queue fails at once, which
+Linux tells apart (`Os.Connect.Failure.busy`) and macOS refuses as it refuses a socket nothing
+listens on, so the checks, the last of which follows the first two, are skipped there. -/
 private def fullQueue (e : Env) : IO Unit := do
   let listed :=
     "ls keeps the socket of a daemon whose queue of connections is full, its socket lock file \
@@ -2225,9 +2230,14 @@ private def fullQueue (e : Env) : IO Unit := do
     "a start of the name of a daemon whose queue of connections is full, from a context that \
       shares its runtime directory and keeps a state directory of its own, refuses, and the \
       daemon answers with its program once it runs again"
+  let queued :=
+    "a start of the name of a daemon stopped with room in its queue of connections, its socket \
+      lock file gone, from a context that shares its runtime directory and keeps a state \
+      directory of its own, refuses, and the daemon answers with its program once it runs again"
   if System.Platform.isOSX then
     expectMeasured false true listed
     expectMeasured false true refused
+    expectMeasured false true queued
     return
   let home := queueContext e "a"
   let other := queueContext e "b"
@@ -2270,6 +2280,38 @@ private def fullQueue (e : Env) : IO Unit := do
           program.isSome &&
           after == program)
         s!"{refused} (start {startRc} {startErr.quote}, program {program} then {after})"
+    -- stopped once more, its queue drained, the daemon queues each connection and answers none:
+    -- the start's ask and its daemon's look go unanswered, and that daemon's drop of the ID finds
+    -- its connect to the socket accepted (`Paths.unheardAt`)
+    let stoppedAgain ←
+      if after == program then
+        let sent ← held.signal Os.Shell.sigstop
+        if sent then
+          await "the daemon of 'full' to stop again" (stopped held.pid)
+        else
+          pure false
+      else
+        pure false
+    let (againRc, _, againErr) ←
+      if stoppedAgain then
+        try
+          e.cliEnv other #["start", "full", "/bin/sh"]
+        finally
+          discard <| held.signal Os.Shell.sigcont
+      else
+        pure ((0 : UInt32), "", "")
+    let last ←
+      if stoppedAgain then
+        e.info "full" "pid" home
+      else
+        pure none
+    expect
+        (stoppedAgain && againRc == Linger.Os.Answer.code .failed &&
+          has againErr (ownedLine "full" "start") &&
+          program.isSome &&
+          last == program)
+        s!"{queued} (stopped again={stoppedAgain}, start {againRc} {againErr.quote}, program \
+          {program} then {last})"
   finally
     for fd in ← fillers.get do
       Os.Shell.close fd

@@ -126,8 +126,9 @@ namespace Linger.Session
 each field is the function of its name in `Linger.Session.Names`, `renamePlan` its `Rename.plan`,
 `enters`, `release` and `onLock` `Claim.enters`, `Locks.release` and `Claim.move`
 (`Linger/Session/CoreCode/Claim.lean`), which the pure code calls by those names and the runtime
-through the bundle, `migrate` and `sweep` the specification's own (`Names.migrate`,
-`Names.swept`), which a command's load and a sweep of the files no name leads to plan by, and
+through the bundle, `migrate`, `sweep` and `prune` the specification's own (`Names.migrate`,
+`Names.swept`, `Names.pruned`), which a command's load, a sweep of the files no name leads to and a
+prune of the names no session holds plan by, and
 `relocate` `Migrate.plan` (`Linger/Session/CoreCode/Migrate.lean`), which a migration of an older
 linger's state plans by. -/
 @[expose]
@@ -149,5 +150,6 @@ def names : Names.Directory where
   migrate := Names.migrate
   relocate := Migrate.plan
   sweep := Names.swept
+  prune := Names.pruned
 
 end Linger.Session

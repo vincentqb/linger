@@ -99,6 +99,11 @@ theorem process_begins : process.begins = Start.begins := rfl
 @[simp]
 theorem process_answer : process.answer = Start.answer := rfl
 
+/-- linger's session process keeps the records of a request whose program did not run as
+`Start.keeps` decides. -/
+@[simp]
+theorem process_keeps : process.keeps = Start.keeps := rfl
+
 /-- linger's session process gives its program the environment `Start.programEnv` gives for this
 linger's version. -/
 @[simp]

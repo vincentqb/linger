@@ -41,23 +41,31 @@ done
 # daemon reported and finds of it what `start` finds of its own (`startStatus`), but of a name no
 # session holds, which it finds as `resume` does (`toldLine`), and of a daemon that ended without
 # saying, which left a checkpoint that does not decode as it is (`undecoded`); and of a daemon that
-# took the ticket and ended without saying, it looks at the name once more (`lookAgain`), showing a
-# session that ended there as an attach shows one, before it says `start`'s line. However the
+# took the ticket and ended without saying, it puts back what that daemon left of a session that
+# never ran (`putBackUnsaved`) and looks at the name once more (`lookAgain`), showing a session that
+# ended there as an attach shows one, before it says `start`'s line. An attach that no
+# daemon speaks to lets the lock go before it answers, once it read what the daemon's log ends with
+# (`endingOf`), waits for a daemon whose report it took to end (`awaitDaemonEnd`), and drops the ID
+# of one that ended first or without a word (`Names.dropOwn`), as `start` does. However the
 # attach ends, answering or failing, it takes the ticket of the daemon it began (`cmdAttach`), so
 # that one short of its commit point starts nothing once the attach has ended, and then ends its
 # wait for that daemon, unless a daemon spoke to it before (`attachSpoken`), removing what it
 # reported, which nothing reads then.
 # Linger.Session.Suites.Agent attaches to create a session whose program cannot start, and one
-# whose first save fails, and reads that its daemon's log says why once and that the attach says
-# it as `start` does, with `start`'s answer, and Linger.Session.Suites.Resume one whose daemon does
-# not answer within the cap, which answers as `start` does then, one whose daemon runs its session
-# to its end before the attach looks again, two that reach another command's daemon once theirs
-# ended, one that gives up on a held name and one that fails, which leave no request behind.
+# whose first save fails, and reads that the attach says why as `start` does, with `start`'s
+# answer, and that nothing of the session is left, its log included, and
+# Linger.Session.Suites.Resume one whose daemon does not answer within the cap, which answers as
+# `start` does then, quoting the end of its daemon's log, each control a visible mark, one whose
+# daemon runs its session to its end before the attach looks again, one whose daemon is killed
+# before its session's first save landed, which leaves nothing of the session, two that reach
+# another command's daemon once theirs ended, one that gives up on a held name and one that fails,
+# which leave no request behind.
 flat_has "$cli_code" 'if Linger[.]App[.]client[.]starts [(]← began[.]get[)][.]isSome then refuseBeforeStart s cmd let report ← Paths[.]startReportPath s[.]id s!"[{]← getpid[}]-[{]← IO[.]rand 0 0xFFFFFFFF[}]" let [(]pid, wait[)] ← spawnDaemon env s report cwd cmd began[.]set [(]some [(]pid, report, some wait[)][)]' \
   && flat_has "$cli_code" '[(]began : IO[.]Ref [(]Option [(]UInt32 × String × Option UInt32[)][)][)] : IO Found := do let mut heldSince : Option Nat := none repeat' \
   && flat_has "$cli_code" 'IO Found := do let began ← IO[.]mkRef [(]none : Option [(]UInt32 × String × Option UInt32[)][)] try attachLooks env s mode cmd began finally if let some [(]_, report, _[)]← began[.]get then discard <[|] takeTicket report endBegan began' \
   && flat_has "$cli_code" 'let some [(]pid, report, _[)] ← began[.]get [|] throw [(]IO[.]userError s!"daemon for .[{]s[.]name[}]. did not come up [(]see [{]log[}][)]"[)]' \
-  && flat_has "$cli_code" 'match ← awaitReport pid report socketWaitCapMs [(]Client[.]connect s[.]id[)] with [|] [.]answered fd => sayMoved env s return [.]ok fd [|] [.]told [(]some [(][.]missing line[)][)] => return [.]error [(][.]error [(]← toldLine env line s!"no session .[{]s[.]name[}]." [.]missing[)][)] [|] waited => if waited matches [.]silent then if let some outcome← lookAgain then return [.]error [(][.]ok outcome[)] if waited matches [.]took false [|] [.]silent then if let some answer← undecoded s[.]id then return [.]error [(][.]error [(]← refused env s answer[)][)] return [.]error [(][.]error [(]← startStatus env s log waited socketWaitCapMs[)][)]' \
+  && flat_has "$cli_code" 'match ← awaitReport pid report socketWaitCapMs [(]Client[.]connect s[.]id[)] with [|] [.]answered fd => sayMoved env s return [.]ok fd [|] waited =>' \
+  && flat_has "$cli_code" 'let ending ← endingOf log waited endBegan began awaitDaemonEnd pid waited if let [.]told [(]some [(][.]missing line[)][)] := waited then return [.]error [(][.]error [(]← toldLine env line s!"no session .[{]s[.]name[}]." [.]missing[)][)] if waited matches [.]silent then putBackUnsaved s[.]id if let some outcome← lookAgain then return [.]error [(][.]ok outcome[)] if waited matches [.]took false [|] [.]silent then if let some answer← undecoded s[.]id then return [.]error [(][.]error [(]← refused env s answer[)][)] Names[.]dropOwn s[.]id return [.]error [(][.]error [(]← startStatus env s log waited ending socketWaitCapMs[)][)]' \
   && flat_has "$cli_code" 'let lookAgain : IO [(]Option Client[.]Outcome[)] := do match ← [(]visitOffline env s false[)][.]toBaseIO with [|] [.]ok [(][.]ok [(][.]ok [(]some outcome[)][)][)] => pure [(]some outcome[)] [|] _ => pure none match ← connectUpsert env s cmd began lookAgain with [|] [.]ok fd => attachSpoken env s fd mode cmd [(]spoke := endBegan began[)] [|] [.]error result => pure [(][.]ok result[)]' \
   && flat_has "$cli_code" 'beginDaemon env log [[]"__take-over", report, s[.]id, toString d[.]pid[]]' \
   && [ "$(code_count 'spawnDaemon env' Linger/App/WorldCode/Api.lean)" -eq 1 ] \
@@ -67,16 +75,18 @@ flat_has "$cli_code" 'if Linger[.]App[.]client[.]starts [(]← began[.]get[)][.]
   && [ "$(code_count 'beginDaemon env' Linger/App/WorldCode/Api.lean)" -eq 2 ] \
   || fail "a command begins a daemon other than once at most: an attach as Linger.App.client.starts decides (starts_once), start and resume once each"
 # An attach ends its wait for the daemon it began once, as a daemon first speaks to it on a look
-# that begins no daemon or on one that does, or as the attach ends, whichever comes first: a daemon
-# says that it speaks this linger's wire level only once its program runs (`Daemon.serve`), and so
-# reports nothing, or is another command's, which leaves the one the attach began to report what
-# nothing reads (`settle`); until then, its report, as of a program that could not start, stays for
-# the attach's next look (`awaitReport`). The resume suite reads the logs directory as an attach
-# that reached another command's daemon attaches, and as its own daemon, which it gave up on, ends.
+# that begins no daemon or on one that does, as it answers with no daemon speaking to it, before
+# it waits for a daemon whose report it took to end (`connectUpsert`), or as the attach ends,
+# whichever comes first: a daemon says that it speaks this linger's wire level only once its
+# program runs (`Daemon.serve`), and so reports nothing, or is another command's, which leaves the
+# one the attach began to report what nothing reads (`settle`); until then, its report, as of a
+# program that could not start, stays for the attach's next look (`awaitReport`). The resume suite
+# reads the logs directory as an attach that reached another command's daemon attaches, and as its
+# own daemon, which it gave up on, ends.
 flat_has "$cli_code" 'private def endBegan [(]began : IO[.]Ref [(]Option [(]UInt32 × String × Option UInt32[)][)][)] : IO Unit := do if let some [(]pid, report, some wait[)]← began[.]get then began[.]set [(]some [(]pid, report, none[)][)] endWait report wait' \
   && flat_has "$cli_code" 'let reached ← reachOn env s [(][.]attach mode command[)] fd if reached matches [.]spoken _ _ then spoke attachReached env s[.]name mode mirror reached' \
   && flat_has "$cli_code" 'match ← Client[.]connect s[.]id with [|] some fd => attachSpoken env s fd mode cmd [(]spoke := endBegan began[)] [|] none => adoptPane env s[.]name cmd' \
-  && [ "$(code_count 'endBegan began' Linger/App/WorldCode/Api.lean)" -eq 3 ] \
+  && [ "$(code_count 'endBegan began' Linger/App/WorldCode/Api.lean)" -eq 4 ] \
   && [ "$(code_count '[(]spoke := ' Linger/App/WorldCode/Api.lean)" -eq 2 ] \
   || fail "an attach ends its wait for the daemon it began other than once a daemon spoke to it or as it ends"
 # An attach whose daemon closes the connection before it sent anything was never let in, for the

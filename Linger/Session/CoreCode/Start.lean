@@ -162,6 +162,13 @@ nothing for a session no save holds, so that a session a crash ends once anyone 
 one a resume finds. -/
 def begins (saved : Bool) : Bool := saved
 
+/-- The daemon's decision once its request ended without its program running: it keeps the
+session's end record, its log and the name that leads to it exactly when the command that asked took
+neither the request's ticket nor the daemon's report of that ending, so that they tell an ending no
+command told, and otherwise keeps nothing, since the command told it, so that every ending is told
+exactly once. -/
+def keeps (taken : Bool) : Bool := !taken
+
 /-- What a command answers once its request is decided, or once its waits for the daemon that took
 the ticket run out, from whether the command took the ticket and what it knows of whether the
 program runs, `none` when that daemon did not say: that it runs only when the daemon took the

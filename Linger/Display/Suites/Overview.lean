@@ -294,6 +294,72 @@ def sweeps (e : Env) : IO Unit := do
       s!"a listing of every session removes every file of each session no name leads to, and no \
         other (rc={rc}: {err.trimAscii}; left {left}, lost {lost})"
 
+/-- A listing of every session prunes the names that lead to no session (`entries_recorded`),
+holding the names lock, which it takes at one attempt, and each such session's locks, which it
+takes at one attempt each, and says nothing of it: the entry of a session that is not there, as a
+start that crashed before its first writes leaves it, goes, and every file of its ID with it; a
+name whose locks another process holds, one whose request a command waits for, one whose session
+ended and a live session's keep their entries and files. Each name's entry and files are as linger
+names them, made by hand, but the live session's, which `start` made. -/
+def prunes (e : Env) : IO Unit := do
+  let dangling := ".00000000000000c1"
+  let claimed := ".00000000000000c2"
+  let waited := ".00000000000000c3"
+  let ended := ".00000000000000c4"
+  let live := "live one"
+  let entryOf := fun (name : String) => s!"names/{Linger.Session.names.entryFile name}"
+  let entries :=
+    [(entryOf "dangling one", dangling), (entryOf "claimed one", claimed),
+      (entryOf "waited one", waited), (entryOf "ended one", ended)]
+  let gone := [entryOf "dangling one", s!".locks/{dangling}.lock", s!"logs/{dangling}.log"]
+  let kept :=
+    [entryOf "claimed one", s!".locks/{claimed}.lock", s!"logs/{claimed}.log", entryOf "waited one",
+      s!"logs/{waited}.start-5-6", s!"logs/{waited}.start-5-6.wait", entryOf "ended one",
+      s!"{ended}.end"]
+  for file in gone ++ kept do
+    let path := System.FilePath.mk s!"{e.dir}/{file}"
+    if let some parent := path.parent then
+      IO.FS.createDirAll parent
+    IO.FS.writeBinFile path
+        (match entries.lookup file with
+        | some id => ByteArray.mk (Linger.Session.names.entryBytes id).toArray
+        | none => ByteArray.empty)
+  let (liveRc, _, _) ← e.cli #["start", live, "/bin/cat"]
+  let named := kept ++ [entryOf live]
+  let present := fun (files : List String) =>
+    files.filterM fun file => System.FilePath.pathExists s!"{e.dir}/{file}"
+  let hold := fun (file : String) => do
+    let fd ← Os.Shell.flock Linger.Os.Env.fileMode s!"{e.dir}/{file}"
+    return if fd < 0 then none else some fd.toUInt64.toUInt32
+  let held ← [s!".locks/{claimed}.lock", s!"logs/{waited}.start-5-6.wait"].mapM hold
+  let namesLock ← hold "names/.lock"
+  let (busyRc, _, busyErr) ← e.cli #["ls"]
+  let busyLeft ← present (gone ++ named)
+  if let some fd := namesLock then
+    Os.Shell.unlinkHeld fd s!"{e.dir}/names/.lock"
+    Os.Shell.close fd
+  let (rc, out, err) ← e.cli #["ls"]
+  let left ← present gone
+  let stays ← present named
+  let lost := named.filter (!stays.contains ·)
+  for fd in held do
+    if let some fd := fd then
+      Os.Shell.close fd
+  e.killAll #[live]
+  -- the files made, and the lock files the listing's attempts made beside them
+  let attempted :=
+    [s!"{dangling}.lock", s!"{claimed}.lock", s!"{waited}.lock", s!".locks/{waited}.lock"]
+  for file in gone ++ kept ++ attempted do
+    discard <| (IO.FS.removeFile s!"{e.dir}/{file}").toBaseIO
+  expect
+      (held.all (·.isSome) && namesLock.isSome && liveRc == 0 && busyRc == 0 && busyErr.isEmpty &&
+        busyLeft.length == (gone ++ named).length)
+      s!"a listing that cannot take the names lock prunes no name (rc={busyRc}, \
+        {busyLeft.length} of {(gone ++ named).length} left)"
+  expect (rc == 0 && err.isEmpty && has out live && left.isEmpty && lost.isEmpty)
+      s!"a listing of every session prunes the name of each session that is not there, with every \
+        file of its ID, and no other (rc={rc}: {err.trimAscii}; left {left}, lost {lost})"
+
 /-- The overview suite: explicit `linger ls` lists, exits and never reads stdin. -/
 def run : IO UInt32 :=
   Env.suite "overview" fun e => do
@@ -348,6 +414,7 @@ def run : IO UInt32 :=
         "a hostile checkpoint filename neither injects an escape nor creates an alias"
     IO.FS.removeFile ((System.FilePath.mk e.dir) / hostile)
     sweeps e
+    prunes e
     present e
     aligned e
     echoes e

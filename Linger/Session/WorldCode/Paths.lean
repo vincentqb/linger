@@ -699,7 +699,11 @@ with its queue of connections full, as a stopped daemon's fills, which a nonbloc
 at once (`Process.unreached`), so that no look waits on a daemon that takes no connection;
 otherwise a process that holds it only for a while: an offline reader while it reads, or a daemon
 before it listens and once it has stopped. The probe comes first, and wakes no daemon, so a
-summary that finds a daemon there reads what it published without waking it. -/
+summary that finds a daemon there reads what it published without waking it. A connect that
+fails for any other reason (`Os.Connect.Failure.failed`), as one to a socket this process may not
+reach, proves nothing, and a claim reads it as such a process, which it only waits for; the
+sweep's probe of the same socket reads it the other way, as a daemon (`unheardAt`), since a sweep
+that took it for none would remove a live session's socket, by which alone it is reached. -/
 def holderAt (sockPath daemonPath : String) : IO Linger.Session.Claim.Holder := do
   if ← Os.Shell.lockHeld daemonPath then
     return .daemon
@@ -710,9 +714,30 @@ def holderAt (sockPath daemonPath : String) : IO Linger.Session.Claim.Holder := 
   | .error failure =>
     return if Linger.Session.process.unreached failure == .absent then .transient else .daemon
 
-/-- Who holds a lock of the session `name`, its ID (`holderAt`). -/
-def holderOf (name : String) : IO Linger.Session.Claim.Holder := do
-  holderAt (← socketPath name) (← daemonLockPath name)
+/-- **Whether nothing listens on the socket of the session `name`**, its ID, as a sweep asks before
+it removes the ID's socket and its notification socket (`Names.sweepId`): only where the look
+proves it, the daemon lock free (`Os.Shell.lockHeld`) and a nonblocking connect to the socket
+refused, as a socket no process listens on refuses it and, on Linux, a path that is no socket, or
+finding nothing at the path. An accepted connect, which it closes at once, a full queue and any
+other failure are a daemon, and so is a look that throws: unlike `holderAt`, which a claim asks, it
+reads a failure that proves nothing as a holder, since a stale socket left behind costs little and
+a live session whose socket goes can no longer be reached. XNU refuses a connect to a full queue as
+it refuses one to a socket no process listens on, so there only the daemon lock keeps a stopped
+daemon's socket, and only within the daemon's own state directory. -/
+def unheardAt (name : String) : IO Bool := do
+  try
+    if ← Os.Shell.lockHeld (← daemonLockPath name) then
+      return false
+    match ← Os.Shell.unixConnect (← socketPath name) true with
+    | .ok live =>
+      Os.Shell.close live
+      return false
+    | .error .refused | .error .missing =>
+      return true
+    | .error _ =>
+      return false
+  catch _ =>
+    return false
 
 /-- The lock of the daemon lock file at `path`, spelled as on disk when `listed`, tried again
 every 10 ms until `Os.hangMs` has passed (`takeDaemonLock`). -/

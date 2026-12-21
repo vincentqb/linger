@@ -407,6 +407,15 @@ it takes as a start does, and the final screen that session left goes. `rename` 
 for the session's daemon to say what it is, and for another rename to let the names go, and
 refuses, changing nothing, when either takes longer.
 
+A command that starts nothing says why and, once it answers, leaves nothing of its request: a new
+session's name, files and daemon's log go, and a saved session stays as it was. Of a daemon that
+ended, or did not answer, without saying why, it quotes the last line of that daemon's log, each
+control as a visible mark, since nothing keeps the log. When the command could not hear how its
+request ended, as when it gave up waiting or was killed, the daemon keeps that ending: its log
+says it, and `wait` tells a failure's status. A listing of every session removes the name of a
+session that is not there, as a start that crashed before its first writes leaves one, with every
+file of its ID.
+
 A name holds no control character and no bidirectional control (U+061C, U+200E, U+200F, U+202A to
 U+202E and U+2066 to U+2069), which would reorder the text after it. The next command renames a
 session an older linger named with one to its name with `_` for each, or, when another session

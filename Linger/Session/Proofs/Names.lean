@@ -621,6 +621,10 @@ theorem names_relocate : names.relocate = Migrate.plan := rfl
 @[simp]
 theorem names_sweep : names.sweep = Names.swept := rfl
 
+/-- linger's names directory prunes the names table as `Names.pruned` says. -/
+@[simp]
+theorem names_prune : names.prune = Names.pruned := rfl
+
 end Linger.Session
 
 /-! ## The names directories older lingers left

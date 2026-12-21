@@ -23,6 +23,7 @@ for tie in \
   'def daemonLockPath [(]name : String[)] : IO String := do namedPath [(][(]← stateDir[)] [+][+] "/[.]locks"[)] name "[.]daemon"' \
   'def Listed[.]daemonLockPath [(]n : Listed[)] : IO String := do pathIn [(][(]← stateDir[)] [+][+] "/[.]locks"[)] n[.]name "[.]daemon" true' \
   'def holderAt [(]sockPath daemonPath : String[)] : IO Linger[.]Session[.]Claim[.]Holder := do if ← Os[.]Shell[.]lockHeld daemonPath then return [.]daemon match ← Os[.]Shell[.]unixConnect sockPath true with [|] [.]ok live => Os[.]Shell[.]close live return [.]daemon [|] [.]error failure => return if Linger[.]Session[.]process[.]unreached failure == [.]absent then [.]transient else [.]daemon' \
+  'def unheardAt [(]name : String[)] : IO Bool := do try if ← Os[.]Shell[.]lockHeld [(]← daemonLockPath name[)] then return false match ← Os[.]Shell[.]unixConnect [(]← socketPath name[)] true with [|] [.]ok live => Os[.]Shell[.]close live return false [|] [.]error [.]refused [|] [.]error [.]missing => return true [|] [.]error _ => return false catch _ => return false' \
   'def heldMove [(]sockPath daemonPath : String[)] [(]deadline : Nat[)] : IO Linger[.]Session[.]Claim[.]Move := do let holder ← holderAt sockPath daemonPath return Linger[.]Session[.]names[.]onLock [(]some holder[)] [(][(]← Os[.]Shell[.]monotonicMs[)] ≥ deadline[)]' \
   'private def takeDaemonLockAt [(]path : String[)] [(]listed : Bool[)] : IO [(]Option UInt32[)] := do let deadline := [(]← Os[.]Shell[.]monotonicMs[)] [+] Os[.]hangMs acquire path [(]Os[.]Shell[.]nap deadline 10[)] listed' \
   'def takeDaemonLock [(]name : String[)] : IO [(]Option UInt32[)] := do takeDaemonLockAt [(]← daemonLockPath name[)] false' \
@@ -77,7 +78,7 @@ flat_has "$client_code" 'let connected ← unixConnect path nonblocking if let [
   || fail "successful connects must reject case-folded aliases and close on failure"
 # A daemon started fresh first closes what the command that started it left open across exec
 # (`Os.Shell.closeInherited`), and then runs its recovery and lifetime inside both ownership locks.
-flat_has "$daemon_code" 'IO Unit := do closeInherited let entries := handed[.]getD [(][(]← environ[)][.]toList[.]map [(]·[.]data[.]toList[)][)] let pathVar [(]name : String[)] := [(]Linger[.]Session[.]process[.]varOf entries name[)][.]value name let deadline := [(]← monotonicMs[)] [+] Linger[.]Session[.]process[.]claimWaitMs let reported ← IO[.]mkRef false let retry := claimRetry id name [(]← Paths[.]socketPath id[)] [(]← Paths[.]daemonLockPath id[)] deadline reported [(]start[.]getD asks[)][.]heard Paths[.]withSessionLockHeld id retry fun locks => do ignoreSighup let tell [(]r : Start[.]Report[)] : IO Unit := [(]start[.]getD asks[)][.]tell r let didNot [(]resumes : Bool[)] [(]why : String[)] : String := s!"session .[{]name[}]. did not [{]if resumes then "resume" else "start"[}]: [{]why[}]" unless [(]← Names[.]leadsTo name[)] == some id do' \
+flat_has "$daemon_code" 'IO Unit := do closeInherited let entries := handed[.]getD [(][(]← environ[)][.]toList[.]map [(]·[.]data[.]toList[)][)] let pathVar [(]name : String[)] := [(]Linger[.]Session[.]process[.]varOf entries name[)][.]value name let deadline := [(]← monotonicMs[)] [+] Linger[.]Session[.]process[.]claimWaitMs let reported ← IO[.]mkRef false let retry := claimRetry id name [(]← Paths[.]socketPath id[)] [(]← Paths[.]daemonLockPath id[)] deadline reported [(]start[.]getD asks[)][.]heard Paths[.]withSessionLockHeld id retry fun locks => do ignoreSighup let tell [(]r : Start[.]Report[)] : IO Unit := [(]start[.]getD asks[)][.]tell r let didNot [(]resumes : Bool[)] [(]why : String[)] : String := s!"session .[{]name[}]. did not [{]if resumes then "resume" else "start"[}]: [{]why[}]" unless ← Names[.]reclaim name id do' \
   || fail "daemon recovery and lifetime must execute inside both ownership locks, once the name still leads to the ID"
 # A variable that names a path, LINGER_DIR, HOME, SHELL or an XDG base directory, is read as
 # linger's environment policy reads its bytes (`Env.pathOf`, `Env.xdgOf`, the policies `Standard`
@@ -343,9 +344,9 @@ flat_has "$cli_code" 'match Linger[.]Session[.]names[.]renamePlan valid oldHeld 
 # `one_owner` and `records_named` state, `Linger.Session.names`, as the ties above and below pin,
 # and none by the name the bundle is built of: the `Names.resolve`, `Names.nameOf` and
 # `Names.claim` it calls bare are its own IO (`Linger.Session.Shell.Names`), which reads the
-# directory on disk, and `Names.swept` is the specification's, which it calls as the bundle's
-# `sweep`.
-! code_grep '(^|[^[:alnum:]_.])((Linger[.])?Session[.]Names[.](resolve|nameOf|claim|rename|call|entryFile|entryName|entryBytes|idOf|Rename[.]plan)|((Linger[.])?Session[.])?(Claim[.]enters|Locks[.]release|Names[.]lockWaitMs|Names[.]swept))([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
+# directory on disk, and `Names.swept`, `Names.pruned` and `Names.there` are the specification's,
+# which it calls as the bundle's `sweep` and `prune`.
+! code_grep '(^|[^[:alnum:]_.])((Linger[.])?Session[.]Names[.](resolve|nameOf|claim|rename|call|entryFile|entryName|entryBytes|idOf|Rename[.]plan)|((Linger[.])?Session[.])?(Claim[.]enters|Locks[.]release|Names[.]lockWaitMs|Names[.]swept|Names[.]pruned|Names[.]there))([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
   || fail "a runtime shell calls a part of the names directory by its name: call it through Linger.Session.names, the directory the headlines state"
 # A rename waits for the names lock another rename holds for the directory's `lockWaitMs`, which
 # `patient` holds to the hang bound, and then refuses.
@@ -356,22 +357,46 @@ flat_has "$names_code" 'let mut fd ← Os[.]Shell[.]flock Linger[.]Os[.]Env[.]fi
 # (`records_named`), of the names table and the files it reads holding the names lock, once a
 # first look without it found a file to sweep: each ID's, holding the ID's locks and counting a
 # command that waits for one of its reports as a holder, but its lock files, which go only as the
-# locks are let go (`Locks.release`), and its sockets once it removed any. A rename and a load's
-# move sweep the ID they replaced under its name (`Names.sweepReplaced`), and a listing of every
-# session sweeps every ID no name leads to (`Names.sweep`) before it lets go of the locks of every
-# ID nothing names. The overview suite sweeps such files, held and not, and the attach suite
-# renames sessions over ended ones' names.
+# locks are let go (`Locks.release`), and its sockets once it removed any, only where the look
+# proves that nothing listens on them (`Paths.unheardAt`): a daemon of another state directory
+# that shares the runtime directory listens there though this process holds the ID's locks, once a
+# cleaner took the socket's lock file. A rename and a load's move sweep the ID they replaced under
+# its name (`Names.sweepReplaced`), and a listing of every session sweeps every ID no name leads to
+# (`Names.sweep`) before it lets go of the locks of every ID nothing names. The overview suite
+# sweeps such files, held and not, the attach suite renames sessions over ended ones' names, and
+# the robust suite keeps the socket of such a daemon, its queue of connections full and with room.
 for tie in \
   'let mine := files[.]filter [(]·[.]id == some id[)] let waits := mine[.]filter [(]·[.]name[.]endsWith "[.]wait"[)] let waited ← waits[.]anyM fun f => Os[.]Shell[.]lockHeld [(]pathOf state f[)] let gone := Linger[.]Session[.]names[.]sweep table [(]if waited then [[]id[]] else [[][]][)] replaced mine for f in gone[.]filter [(]·[.]dir != "[.]locks"[)] do' \
-  'unless gone[.]isEmpty do for path in [[]← Paths[.]socketPath id, ← Paths[.]notifyPath id[]] do' \
+  'unless gone[.]isEmpty do if ← Paths[.]unheardAt id then for path in [[]← Paths[.]socketPath id, ← Paths[.]notifyPath id[]] do' \
   'def sweepReplaced [(]id : String[)] : IO Unit := do try let files ← stateFiles sweepId [(]← read[)] [[]id[]] files id catch _ => pure [(][)]' \
   'if [(]Linger[.]Session[.]names[.]sweep [(]← read[)] [[][]] [[][]] [(]← stateFiles[)][)][.]isEmpty then return discard <[|] withLockBy [(]← Os[.]Shell[.]monotonicMs[)] do let files ← stateFiles let table ← read between for id in [(][(]Linger[.]Session[.]names[.]sweep table [[][]] [[][]] files[)][.]filterMap [(]·[.]id[)][)][.]eraseDups do discard <[|] [(]Paths[.]withSessionLock id [(]sweepId table [[][]] files id[)][)][.]toBaseIO' \
   'let moved ← move old new if moved then sweepReplaced new return moved'; do
   flat_has "$names_code" "$tie" \
     || fail "a sweep removes the files of the state directory other than as Linger.Session.names.sweep says, holding the names lock and each ID's locks (records_named): $tie"
 done
-flat_has "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Inventory.lean)" 'if only[.]isNone && !statusOnly then Names[.]sweep let kept := [(]← Paths[.]listSocketNames[)] [+][+] [(]← Paths[.]listCkptNames[)] [+][+] [(]← Paths[.]listRecordNames[)] sweepLocks' \
-  || fail "a listing of every session sweeps the files no name leads to other than before it lets go of the locks of every ID nothing names (records_named)"
+# A listing of every session also prunes, holding the names lock, which it takes at one attempt,
+# once a first look without it found an entry whose ID has neither a checkpoint nor an end record,
+# each entry whose session is not there, as the names directory's `prune` says
+# (`entries_recorded`), holding the ID's locks, taken at one attempt, a command that waits for one
+# of the ID's reports counting as a holder, and then the ID's files; a request that started nothing
+# drops its own ID so once who told how it ended is decided (`Names.dropOwn`, `Process.keeps`). A
+# fresh ID's claim, its checkpoint lock, is held from before its entry is placed until the command
+# holds its request's wait lock, which keeps any prune from the ID from then on, and the command
+# and the daemon look at the name again then, placing the entry again where a prune took it
+# (`Names.recheck`, `Names.reclaim`). The overview suite prunes such entries, held and not, and the
+# agent suite starts a session of a fresh ID that leaves nothing once it answers.
+for tie in \
+  'let files ← stateFiles let table ← read let held := if ← waitedFor files id then [[]id[]] else [[][]] let kept := Linger[.]Session[.]names[.]prune table held files let gone := table[.]filter fun e => e[.]2 == id && !kept[.]contains e for e in gone do remove e[.]1 if [(]own [|][|] !gone[.]isEmpty[)] && !thereOf held files id then sweepId [(]← read[)] [[]id[]] [(]← stateFiles[)] id' \
+  'let kept := Linger[.]Session[.]names[.]prune table [[][]] files [(][(]table[.]filter [(]!kept[.]contains ·[)][)][.]map [(]·[.]2[)][)][.]eraseDups if [(]unrecorded [(]← read[)] [(]← stateFiles[)][)][.]isEmpty then return discard <[|] withLockBy [(]← Os[.]Shell[.]monotonicMs[)] do let table ← read for id in unrecorded table [(]← stateFiles[)] do discard <[|] [(]Paths[.]withSessionLock id [(]pruneId id false[)][)][.]toBaseIO' \
+  'withLockBy [(][(]← Os[.]Shell[.]monotonicMs[)] [+] Linger[.]Session[.]names[.]lockWaitMs[)] do discard <[|] [(]Paths[.]withSessionLock id [(]pruneId id true[)][)][.]toBaseIO' \
+  'let fd ← Os[.]Shell[.]flock Linger[.]Os[.]Env[.]fileMode tmp if fd < 0 then throw' \
+  'return [{] name, id, claim := some [(]← IO[.]mkRef [(]some held[)][)] [}]' \
+  'def recheck [(]s : Ref[)] : IO Unit := do try discard <[|] [(]withLock [(]reclaim s[.]name s[.]id[)][)][.]toBaseIO finally discard <[|] s[.]letGo'; do
+  flat_has "$names_code" "$tie" \
+    || fail "a prune removes an entry other than as Linger.Session.names.prune says, holding the names lock and the ID's locks, or a fresh ID's claim goes before its request's wait lock holds the ID (entries_recorded): $tie"
+done
+flat_has "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Inventory.lean)" 'if only[.]isNone && !statusOnly then Names[.]prune Names[.]sweep let kept := [(]← Paths[.]listSocketNames[)] [+][+] [(]← Paths[.]listCkptNames[)] [+][+] [(]← Paths[.]listRecordNames[)] sweepLocks' \
+  || fail "a listing of every session prunes the entries of the sessions that are not there and sweeps the files no name leads to other than before it lets go of the locks of every ID nothing names (records_named, entries_recorded)"
 # A start takes a name only by the process's `result` (`start_one_owner`), a held name kept by
 # the session `Start.planOf` names, decided before the program's start, by the command and again
 # by the daemon holding the name, which reads a saved session's checkpoint and end record only to
@@ -523,39 +548,73 @@ done
 # tell whether the program started (`said` is `none`). An attach waits so for the daemon it began,
 # within `socketWaitCapMs` (`connectUpsert`), and takes that daemon's ticket however it ends
 # (`cmdAttach`). The command holds the request's wait lock from before it makes the ticket
-# (`holdWait`) until its wait ends, when it lets it go and removes what the daemon reported, which
-# nothing reads then (`endWait`); a daemon that reported, and one that ends, removes its report and
-# the lock's file while no command holds the lock (`settle`), so that a report its command no
-# longer waits for, as one written once the command gave up or died, does not outlive it. A
-# takeover's command holds the wait lock of its report so, from before it begins the daemon that
-# takes the session over until it reads no more of the report (`takeOver`), and that daemon
-# settles the report after each mark it tells and as it ends (`serveTakeover`, `tellAt`).
+# (`holdWait`) until its wait ends, when it lets it go and removes a report that the program
+# started, which nothing reads then (`endWait`); a daemon that reported that, and one that ends,
+# removes its report and the lock's file while no command holds the lock (`settle`), so that a
+# report its command no longer waits for, as one written once the command gave up or died, does
+# not outlive it. One unlink of a report that the daemon started nothing decides who tells how the
+# request ended: the command takes it as it reads it, a report it finds gone at its look, its read
+# or its unlink being none, so that it tells none it read and did not remove, and any other failure
+# throwing (`takeReport`), and the daemon, once the lock went, for at most as long as the command
+# waits, takes it back, unless the command took it first (`reportTaken`); the process then says what
+# the daemon keeps (`told_once`, `Process.keeps`): of a request the command told, nothing, its ID
+# dropped, which the command waits for once its wait ended (`awaitDaemonEnd`), as the command drops
+# the ID of a daemon that ended first or without a word, once it put back what one that ended
+# without a word left of a session that never ran (`putBackUnsaved`), and of one nothing told, its
+# ending, as its end record, its log and its name tell it (`keepEnding`). Of a daemon that ended,
+# or did not answer, without saying why, the command says the last line of its log, read while it
+# holds the wait lock, at most `logLineCap` bytes (`Os.Tail`), each control a visible mark, since
+# nothing keeps that log (`endingOf`). A takeover's command holds the wait lock of its report so,
+# from before it begins the daemon that takes the session over until it reads no more of the
+# report, and then removes the report, which only it reads (`takeOver`), and that daemon settles
+# the report after each mark it tells and as it ends (`serveTakeover`, `tellAt`).
 for tie in \
   'private def writeReport [(]path : String[)] [(]report : Linger[.]Session[.]Start[.]Report[)] : IO Unit := do Os[.]Shell[.]writeFile Linger[.]Os[.]Env[.]fileMode s!"[{]path[}][.]tmp" [(]ByteArray[.]mk report[.]encode[.]toArray[)] IO[.]FS[.]rename s!"[{]path[}][.]tmp" path' \
   'private def takeTicket [(]report : String[)] : IO Bool := do try IO[.]FS[.]removeFile [(]ticketPath report[)] return true catch _ => return false' \
-  'let take : IO Bool := do if let some held← took[.]get then return held let held ← takeTicket report took[.]set [(]some held[)] return held let tell [(]r : Linger[.]Session[.]Start[.]Report[)] : IO Unit := do if ← take then writeReport report r settle report return [{] take, tell [}]' \
-  'IO [(]UInt32 × UInt32[)] := do let wait ← holdWait report try Os[.]Shell[.]writeFile Linger[.]Os[.]Env[.]fileMode [(]ticketPath report[)] ByteArray[.]empty [(]fresh := true[)] catch err => endWait report wait throw err try return [(]← beginDaemon env log args, wait[)] catch err => discard <[|] takeTicket report endWait report wait throw err' \
+  'let takeOnce : IO Bool := do if let some held← took[.]get then return held let held ← takeTicket report took[.]set [(]some held[)] return held' \
+  'let take : IO Bool := do let first := [(]← took[.]get[)][.]isNone let held ← takeOnce if first && held then committed[.]set true return held let tell [(]r : Linger[.]Session[.]Start[.]Report[)] : IO Unit := do if ← takeOnce then writeReport report r if r matches [.]started then settle report else wrote[.]set [(]some r[)]' \
+  'let finish [(]logged : Bool[)] : IO Unit := do let taken ← match ← took[.]get, ← wrote[.]get with [|] some false, _ => pure [(]some true[)] [|] some true, some _ => some <[$]> reportTaken report capMs [|] _, _ => pure none if let some taken := taken then if Linger[.]Session[.]process[.]keeps taken then if let some r← wrote[.]get then keepEnding id r [(]← committed[.]get[)] logged else Names[.]dropOwn id settle report return [{] req := [{] take, tell [}], finish [}]' \
+  'private def reportTaken [(]report : String[)] [(]capMs : Nat[)] : IO Bool := do let deadline := [(]← monotonicMs[)] [+] capMs [+] takenWaitMs let waits : IO Bool := do try Os[.]Shell[.]lockHeld [(]waitPath report[)] catch _ => pure false while ← waits do unless ← nap deadline 10 do break match ← [(]IO[.]FS[.]removeFile report[)][.]toBaseIO with [|] [.]ok [(][)] => return false [|] [.]error [(][.]noFileOrDirectory [.][.][)] => return true [|] [.]error _ => return false' \
+  'private def takeReport [(]path : String[)] : IO [(]Option [(]Option Linger[.]Session[.]Start[.]Report[)][)] := do match ← [(]System[.]FilePath[.]metadata path[)][.]toBaseIO with [|] [.]ok _ => pure [(][)] [|] [.]error [(][.]noFileOrDirectory [.][.][)] => return none [|] [.]error err => throw err match ← [(]IO[.]FS[.]readBinFile path[)][.]toBaseIO with [|] [.]error [(][.]noFileOrDirectory [.][.][)] => return none [|] [.]error err => throw err [|] [.]ok bytes => match ← [(]IO[.]FS[.]removeFile path[)][.]toBaseIO with [|] [.]ok [(][)] => return some [(]Linger[.]Session[.]Start[.]Report[.]decode bytes[.]toList[)] [|] [.]error [(][.]noFileOrDirectory [.][.][)] => return none [|] [.]error err => throw err' \
+  'IO [(]UInt32 × UInt32[)] := do let wait ← holdWait report try Names[.]recheck s Os[.]Shell[.]writeFile Linger[.]Os[.]Env[.]fileMode [(]ticketPath report[)] ByteArray[.]empty [(]fresh := true[)] catch err => endWait report wait throw err try return [(]← beginDaemon env log args, wait[)] catch err => discard <[|] takeTicket report endWait report wait Names[.]dropOwn s[.]id throw err' \
   'private def holdWait [(]report : String[)] : IO UInt32 := do let fd ← Os[.]Shell[.]flock Linger[.]Os[.]Env[.]fileMode [(]waitPath report[)] if fd < 0 then throw' \
-  'private def endWait [(]report : String[)] [(]fd : UInt32[)] : IO Unit := do try Os[.]Shell[.]unlinkHeld fd [(]waitPath report[)] catch _ => pure [(][)] close fd try IO[.]FS[.]removeFile report catch _ => pure [(][)]' \
+  'private def endWait [(]report : String[)] [(]fd : UInt32[)] : IO Unit := do try Os[.]Shell[.]unlinkHeld fd [(]waitPath report[)] catch _ => pure [(][)] close fd try if Linger[.]Session[.]Start[.]Report[.]decode [(]← IO[.]FS[.]readBinFile report[)][.]toList matches some [.]started then IO[.]FS[.]removeFile report catch _ => pure [(][)]' \
   'private def settle [(]report : String[)] : IO Unit := do try unless ← Os[.]Shell[.]lockHeld [(]waitPath report[)] do try IO[.]FS[.]removeFile report catch _ => pure [(][)] if ← System[.]FilePath[.]pathExists [(]waitPath report[)] then let fd ← Os[.]Shell[.]flock Linger[.]Os[.]Env[.]fileMode [(]waitPath report[)] if fd ≥ 0 then let held := fd[.]toUInt64[.]toUInt32 try Os[.]Shell[.]unlinkHeld held [(]waitPath report[)] finally close held catch _ => pure [(][)]' \
   'repeat let ended := ![(]← alive pid[)] if let some fd← answers then unless ← alive pid do discard <[|] takeTicket report try IO[.]FS[.]removeFile report catch _ => pure [(][)] return [.]answered fd if let some told← takeReport report then unless ← alive pid do if let some fd← answers then return [.]answered fd return [.]told told if ended then return if ← takeTicket report then [.]took false else [.]silent if bounded then unless ← nap deadline 10 do if ← takeTicket report then return [.]took true bounded := false else unless ← nap [(]deadline [+] takenWaitMs[)] 10 do return [.]untold return [.]silent' \
   'match ← awaitReport pid report socketWaitCapMs [(]Client[.]connect s[.]id[)] with [|] [.]answered fd => sayMoved env s return [.]ok fd' \
   'let said := if waited matches [.]untold then none else some [(]waited matches [.]told [(]some [.]started[)][)] match Linger[.]Session[.]process[.]answer [(]waited matches [.]took _[)] said, waited with [|] [.]started, _ => return [.]done [|] [.]notStarted,' \
   'let runs := waited matches [.]told [(]some [.]started[)] [|][|] waited matches [.]told [(]some [.]running[)] let said := if waited matches [.]untold then none else some runs match Linger[.]Session[.]process[.]answer [(]waited matches [.]took _[)] said, waited with [|] [.]started, [.]told [(]some [.]started[)] => do sayMoved env s return [.]done [|] [.]started, _ => return [.]done [|] [.]notStarted,' \
-  'let [(]pid, wait[)] ← beginRequest env report log [(][[]"__start", report, s[.]id, s[.]name, cwd, env[.]client[]] [+][+] argv[)] let waited ← try awaitReport pid report finally endWait report wait startStatus env s log waited' \
-  'let [(]pid, wait[)] ← beginRequest env report log [[]"__resume", report, s[.]id, s[.]name, cwd, env[.]client[]] let waited ← try awaitReport pid report finally endWait report wait resumeStatus env s log waited'; do
+  'let [(]pid, wait[)] ← beginRequest env s report log [(][[]"__start", report, s[.]id, s[.]name, cwd, env[.]client[]] [+][+] argv[)] let [(]waited, ending[)] ← try let waited ← awaitReport pid report pure [(]waited, ← endingOf log waited[)] finally endWait report wait awaitDaemonEnd pid waited if waited matches [.]silent then putBackUnsaved s[.]id if waited matches [.]took false [|] [.]silent then Names[.]dropOwn s[.]id startStatus env s log waited ending' \
+  'let [(]pid, wait[)] ← beginRequest env s report log [[]"__resume", report, s[.]id, s[.]name, cwd, env[.]client[]] let [(]waited, ending[)] ← try let waited ← awaitReport pid report pure [(]waited, ← endingOf log waited[)] finally endWait report wait awaitDaemonEnd pid waited if waited matches [.]silent then putBackUnsaved s[.]id if waited matches [.]took false [|] [.]silent then Names[.]dropOwn s[.]id resumeStatus env s log waited ending' \
+  'let ends := match waited with [|] [.]told [(]some [.]started[)] => false [|] [.]told [(]some [(][.]failed status _[)][)] => ![(]failedFound status matches [.]late[)] [|] [.]told _ => true [|] _ => false if ends then let deadline := [(]← monotonicMs[)] [+] takenWaitMs while ← alive pid do unless ← nap deadline 10 do return' \
+  'private def endingOf [(]log : String[)] [(]waited : Waited[)] : IO String := do unless waited matches [.]took _ [|] [.]silent do return "" match ← lastLogLine log with [|] some line => return s!"its log ends: [{]line[}]" [|] none => return "its log says nothing"' \
+  'unless [(]← System[.]FilePath[.]metadata log[)][.]type == [.]file do return none let tail := [(][{][}] : Os[.]Tail[)][.]add logLineCap [(]← IO[.]FS[.]readBinFile log[)] let lines := [(]String[.]fromUTF8Lossy [(]tail[.]lines logLineCap[)][)][.]splitOn'; do
   flat_has "$cli_code" "$tie" \
     || fail "start, resume or an attach answered without its request's ticket, or read half a report: $tie"
 done
+# A daemon killed past its commit point, before its session's first save landed, ends without a
+# word and leaves the end record its begin fence wrote, which says that a session runs that never
+# ran (`Process.begins`). The command that began it, start's, resume's or an attach's, puts it back
+# as the fence would have, once that daemon ended so (`Waited.silent`), and before it looks at the
+# name again or drops the ID: holding the ID's locks, taken at one attempt, whose failure leaves
+# every file as it is, a record that decodes as running goes where no checkpoint holds the session
+# (`putBackUnsaved`). Linger.Session.Suites.Resume kills a start's and an attach's daemon so.
+flat_has "$cli_code" 'private def putBackUnsaved [(]id : String[)] : IO Unit := do try Paths[.]withSessionLock id do if [(]← [(]System[.]FilePath[.]metadata [(]← Paths[.]ckptPath id[)][)][.]toBaseIO[)] matches [.]error [(][.]noFileOrDirectory [.][.][)] then if [(]← Record[.]load id[)][.]bind Linger[.]Session[.]Record[.]decode matches some [(][.]running _[)] then Record[.]restore id none catch _ => pure [(][)]' \
+  && [ "$(code_count 'putBackUnsaved s[.]id' Linger/App/WorldCode/Api.lean)" -eq 3 ] \
+  && [ "$(code_count 'putBackUnsaved' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*')" -eq 4 ] \
+  || fail "a command puts back what a daemon that ended without a word left other than holding the ID's locks, of a running record where no checkpoint holds the session, or other than once start's, resume's or an attach's daemon so ended"
 [ "$(code_count 'takeTicket report' Linger/App/WorldCode/Api.lean)" -eq 6 ] \
   || fail "only the daemon's take-once, a failed begin, the command's wait and an attach's end take a request's ticket"
+[ "$(code_count 'Linger[.]Session[.]process[.]keeps' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*')" -eq 1 ] \
+  || fail "a daemon keeps or drops what a request that started nothing left other than as the process's keeps decides once who told how it ended is decided (told_once)"
 [ "$(code_count 'endWait report wait' Linger/App/WorldCode/Api.lean)" -eq 7 ] \
   && [ "$(code_count 'holdWait report' Linger/App/WorldCode/Api.lean)" -eq 2 ] \
-  && [ "$(code_count 'settle report' Linger/App/WorldCode/Api.lean)" -eq 5 ] \
-  || fail "a request's or a takeover's wait lock is taken other than as the request's ticket is made or the takeover's daemon begins, or let go other than as a failed begin and the waits of start, resume, an attach and a takeover end, or a daemon settles its report other than once it reported and as it ends"
+  && [ "$(code_count 'settle report' Linger/App/WorldCode/Api.lean)" -eq 4 ] \
+  || fail "a request's or a takeover's wait lock is taken other than as the request's ticket is made or the takeover's daemon begins, or let go other than as a failed begin and the waits of start, resume, an attach and a takeover end, or a daemon settles its report other than once it reported that its program started, once its request's end is decided, and as a takeover's tells a mark and ends"
 takeover_told="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Takeover.lean)"
 flat_has "$cli_code" 'let wait ← try holdWait report catch err => unable s!"its daemon could not begin: [{]err[}]" return ← stranded env s fields [.]older false pin let taker ← try beginDaemon env log [[]"__take-over", report, s[.]id, toString d[.]pid[]] catch err => endWait report wait unable' \
   && flat_has "$cli_code" 'finally if let some t := takerFd then t[.]close endWait report wait' \
+  && flat_has "$cli_code" 'discard <[|] [(]IO[.]FS[.]removeFile report[)][.]toBaseIO discard <[|] [(]IO[.]FS[.]removeFile s!"[{]report[}][.]tmp"[)][.]toBaseIO' \
   && flat_has "$cli_code" '[(]settle report[)] [(]← Resume[.]saver Session[.]impl id[)] [(]Resume[.]dropCkpt id[)] [(]recordFile id[)] finally settle report' \
   && flat_has "$takeover_told" 'pure false settle return wrote' \
   && flat_has "$takeover_told" 'let tell := tellAt report told settle' \
@@ -575,8 +634,8 @@ flat_has "$cli_code" 'let wait ← try holdWait report catch err => unable s!"it
 for tie in \
   'let tells [(]r : Linger[.]Session[.]Start[.]Report[)] : IO Unit := do told[.]set true unless r matches [.]started do held[.]set [(]some r[)]' \
   'let tellNow [(]r : Linger[.]Session[.]Start[.]Report[)] : IO Unit := do told[.]set true req[.]tell r' \
-  'unless ← told[.]get do match ← heard[.]get with [|] some [.]live [|] some [.]ended => discard <[|] req[.]take [|] _ => let verb := if ← resumes[.]get then "resume" else "start" tells [(][.]failed [(]Linger[.]App[.]cli[.]code [.]failed[)][.]toUInt8 s!"session .[{]name[}]. did not [{]verb[}]: [{]err[}]"[.]toUTF8[.]toList[)] Daemon[.]report s!"linger: [{]err[}]" return [.]notDone finally if let some r← held[.]get then req[.]tell r settle report' \
-  'unless ← told[.]get do match ← heard[.]get with [|] some [.]live => tell [.]running [|] some [.]ended => tell [(][.]failed [(]Linger[.]App[.]cli[.]code [.]notDone[)][.]toUInt8 [(]Daemon[.]endingLine name[)][.]toUTF8[.]toList[)] [|] _ => tell [(][.]failed [(]Linger[.]App[.]cli[.]code [.]failed[)][.]toUInt8 s!"session .[{]name[}]. did not [{]verb[}]: [{]err[}]"[.]toUTF8[.]toList[)] Daemon[.]report s!"linger: [{]err[}]" return [.]notDone finally if let some r← held[.]get then req[.]tell r settle report' \
+  'unless ← told[.]get do match ← heard[.]get with [|] some [.]live [|] some [.]ended => discard <[|] req[.]take [|] _ => let verb := if ← resumes[.]get then "resume" else "start" tells [(][.]failed [(]Linger[.]App[.]cli[.]code [.]failed[)][.]toUInt8 s!"session .[{]name[}]. did not [{]verb[}]: [{]err[}]"[.]toUTF8[.]toList[)] Daemon[.]report s!"linger: [{]err[}]" return [.]notDone finally if let some r← held[.]get then req[.]tell r asked[.]finish true' \
+  'unless ← told[.]get do match ← heard[.]get with [|] some [.]live => tell [.]running [|] some [.]ended => tell [(][.]failed [(]Linger[.]App[.]cli[.]code [.]notDone[)][.]toUInt8 [(]Daemon[.]endingLine name[)][.]toUTF8[.]toList[)] [|] _ => tell [(][.]failed [(]Linger[.]App[.]cli[.]code [.]failed[)][.]toUInt8 s!"session .[{]name[}]. did not [{]verb[}]: [{]err[}]"[.]toUTF8[.]toList[)] Daemon[.]report s!"linger: [{]err[}]" logged[.]set true return [.]notDone finally if let some r← held[.]get then req[.]tell r asked[.]finish [(]← logged[.]get[)]' \
   'serve [{] req with tell, tellNow, heard := [(]heard[.]set <[|] some ·[)] [}]' \
   '[(]asks := [{] req with tell := tells, tellNow, heard := [(]heard[.]set <[|] some ·[)] [}][)]'; do
   flat_has "$cli_code" "$tie" \
@@ -593,7 +652,7 @@ done
 # command stopped mid-handoff. Each of the three routes answers as its daemon does.
 for tie in \
   'spawnDetached Linger[.]Os[.]Env[.]fileMode env[.]exe [(]"__handed" :: [(]← Paths[.]childArgs[)] [+][+] args[)][.]toArray log [(]some [(]Linger[.]Session[.]process[.]handEnvironment [(][(]← environ[)][.]toList[.]map [(]·[.]data[.]toList[)][)][)][)]' \
-  'beginRequest env report [(]← Paths[.]logPath s[.]id[)] [(][[]"__daemon", report, s[.]id, s[.]name, cwd, env[.]client[]] [+][+] cmd[)]' \
+  'beginRequest env s report [(]← Paths[.]logPath s[.]id[)] [(][[]"__daemon", report, s[.]id, s[.]name, cwd, env[.]client[]] [+][+] cmd[)]' \
   '[|] "__handed" :: rest => main source server peer rest [(]some [(]← Linger[.]Session[.]Shell[.]Daemon[.]handedEnvironment[)][)]' \
   '[|] "__dirs" :: sockets :: state :: rest => Paths[.]withDirs [{] sockets, state [}] [(]main source server peer rest handed[)]' \
   '[|] "__daemon" :: report :: id :: name :: cwd :: client :: cmd => Linger[.]App[.]Api[.]serveDaemon report id name cwd client cmd handed [|] "__start" :: report :: id :: name :: cwd :: client :: argv => Linger[.]App[.]Api[.]serveStart report id name cwd client argv handed [|] [[]"__resume", report, id, name, cwd, client[]] => Linger[.]App[.]Api[.]serveResume report id name cwd client handed [|] [[]"__upgraded", id, path, pid[]] =>'; do
@@ -804,7 +863,9 @@ done
 # `info` is asked once more, and a second loss is its answer, so no live daemon renders a reply it
 # cuts for every look. The robust suite resumes a session while a capture of it waits on a pipe
 # nobody reads, and the attach suite captures sessions as their programs end and a daemon that cuts
-# every capture.
+# every capture. An attach that finds no daemon reads the name's record and checkpoint holding both
+# locks, or, of a fresh ID, the claim it holds, which is the ID's checkpoint lock (`Names.claim`)
+# and which no other process takes while it stays.
 for tie in \
   'private def runHolding [(]s : Names[.]Ref[)] [(]plan : List Linger[.]App[.]Capture[.]Step[)] [(]run : Linger[.]App[.]Capture[.]Step → IO Unit[)] : IO Unit := do for phase in Linger[.]App[.]client[.]phases plan do match phase with [|] [.]locked inside => Paths[.]withSessionLock s[.]id [(]inside[.]forM run[)] [|] [.]unlocked step => run step' \
   'try runHolding s Linger[.]App[.]client[.]capture fun step => do entered[.]set true match step with [|] [.]load => match ← Resume[.]readCkpt s[.]id with [|] some bytes => files[.]set [(]some bytes, none[)] [|] none => files[.]set [(]none, ← Resume[.]readFinal s[.]id[)] [|] [.]render =>' \
@@ -817,7 +878,8 @@ for tie in \
   'heldSince := some first unless ← heldWaits s [(]first [+] Linger[.]App[.]client[.]heldNameMs[)] do say env s!"no answer for .[{]s[.]name[}].: [{]why[}]" return [{] found := [.]unknown, shown := [.]bytes ByteArray[.]empty [}]' \
   'private def heldWaits [(]s : Names[.]Ref[)] [(]deadline : Nat[)] : IO Bool := do match ← Paths[.]heldMove [(]← Paths[.]socketPath s[.]id[)] [(]← Paths[.]daemonLockPath s[.]id[)] deadline with [|] [.]wait => discard <[|] nap deadline 20 return true [|] _ => match ← Client[.]connect s[.]id with [|] some fd => close fd return true [|] none => return false' \
   'if mode == [.]readOnly then match ← Client[.]connect s[.]id with [|] some fd => attachSpoken env s fd mode cmd [|] none => match ← visitOffline env s true with' \
-  'Option ByteArray[)] ← try Paths[.]withSessionLock s[.]id do entered[.]set true let record ← [(]Record[.]load s[.]id[)][.]toBaseIO let steps := Linger[.]App[.]client[.]visit readOnly record[.]toOption[.]join if steps == [[][.]resume[]] then return [.]ok [(]steps, record, none[)] return [.]ok [(]steps, record, ← Resume[.]readCkpt s[.]id[)] catch err => if ← entered[.]get then throw err pure [(][.]error err[.]toString[)]' \
+  'Option ByteArray[)] ← try let visit := do entered[.]set true let record ← [(]Record[.]load s[.]id[)][.]toBaseIO let steps := Linger[.]App[.]client[.]visit readOnly record[.]toOption[.]join if steps == [[][.]resume[]] then return [.]ok [(]steps, record, none[)] return [.]ok [(]steps, record, ← Resume[.]readCkpt s[.]id[)]' \
+  'if ← s[.]holdsClaim then visit else Paths[.]withSessionLock s[.]id visit catch err => if ← entered[.]get then throw err pure [(][.]error err[.]toString[)]' \
   '[|] none => match ← visitOffline env s true with [|] [.]error why => pure [(][.]error why[)]' \
   'adoptPane env s[.]name cmd match ← [(]visitOffline env s false[)][.]toBaseIO with [|] [.]ok [(][.]error why[)] => pure [(][.]error why[)]' \
   'Paths[.]withSessionLockBy s[.]id [(][(]← monotonicMs[)] [+] Linger[.]App[.]client[.]heldNameMs[)] do if [(]← Resume[.]readCkpt s[.]id[)][.]map [(]·[.]data[)] == some shown[.]data then Resume[.]dropCkpt s[.]id'; do

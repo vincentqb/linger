@@ -884,6 +884,47 @@ theorem records_named_rejects_entries_only :
   obtain ⟨name, found⟩ := (h.1 [] (by simp [Names.Wf]) "k").mp (by decide)
   simp [Names.Directory.entriesOnly] at found
 
+theorem entries_recorded : Names.EntriesRecorded Session.names := fun _ _ _ => rfl
+
+theorem entries_recorded_rejects_kept :
+    ¬Names.EntriesRecorded (Names.Directory.prunesNothing Session.names) := by
+  intro h
+  exact absurd (h [("k", ".0")] [] []) (by decide)
+
+theorem entries_recorded_rejects_held :
+    ¬Names.EntriesRecorded (Names.Directory.prunesHeld Session.names) := by
+  intro h
+  exact absurd (h [("k", ".0")] [".0"] []) (by decide)
+
+theorem entries_recorded_rejects_recorded :
+    ¬Names.EntriesRecorded (Names.Directory.prunesRecorded Session.names) := by
+  intro h
+  exact absurd (h [("k", ".0")] [] [⟨"", ".0.end"⟩]) (by decide)
+
+theorem entries_recorded_rejects_files :
+    ¬Names.EntriesRecorded (Names.Directory.keepsOnFiles Session.names) := by
+  intro h
+  exact
+    absurd
+      (h [("k", ".0")] []
+        [⟨"", ".0.lock"⟩, ⟨".locks", ".0.lock"⟩, ⟨".locks", ".0.daemon"⟩, ⟨"logs", ".0.log"⟩])
+      (by decide)
+
+theorem entries_recorded_rejects_by_name :
+    ¬Names.EntriesRecorded (Names.Directory.prunesByName Session.names) := by
+  intro h
+  exact absurd (h [("k", ".0")] [".0"] []) (by decide)
+
+theorem told_once : Start.ToldOnce Session.process := fun _ => rfl
+
+theorem told_once_rejects_untold : ¬Start.ToldOnce (Process.prunesUntold Session.process) := by
+  intro h
+  exact absurd (h false) (by decide)
+
+theorem told_once_rejects_told : ¬Start.ToldOnce (Process.keepsTold Session.process) := by
+  intro h
+  exact absurd (h true) (by decide)
+
 theorem runs_what_was_asked : Start.RunsWhatWasAsked Session.process :=
   Start.runs_what_was_asked_holds
 

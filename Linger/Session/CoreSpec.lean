@@ -3853,7 +3853,8 @@ the signals its signal pipe carried, when a poll round asks after its program's 
 at the end of a poll round, and how it decides its off-loop writes; what a look at a name's socket
 whose connect failed comes to, what one ask of a daemon's `info` tells of it and what a start and a
 resume of a name come to, how a request's ticket decides whether its program runs and what the
-command that asked answers; the program, environment, reset, metadata and record fields a start
+command that asked answers, and whether the daemon keeps the records of a request whose program did
+not run; the program, environment, reset, metadata and record fields a start
 gives and the status of a program that could not start and of a start whose first writes did not
 reach the disk; how a command hands its environment to the daemon it begins and how much of it the
 daemon reads, and how, and how long it waits for each part; the descriptors an upgrade's exec keeps,
@@ -3914,6 +3915,10 @@ structure Process where
   waits for the daemon that took the ticket run out, from whether the command took the ticket and
   what it knows of whether the program runs, `none` when that daemon did not say. -/
   answer : Bool → Option Bool → Start.Answer
+  /-- The daemon's decision once its request ended without its program running, whether it keeps
+  the session's end record, its log and the name that leads to it, from whether the command that
+  asked took the request's ticket or the daemon's report of that ending. -/
+  keeps : Bool → Bool
   /-- The environment a start gives its program, each entry's bytes, of the session's ID, the
   socket its daemon reads the program's notifications at and the entries of the environment of the
   command that asked for the session. -/
@@ -4121,6 +4126,14 @@ def EnvironmentExact (version : String) (listed : List (List UInt8) → List (Li
         (P.takeEnvironment (P.handEnvironment entries)).map
             (fun taken => listed (P.programEnv id notify taken)) =
           some (programEnv version id notify entries)
+
+/-- **Every ending is told once** (`told_once`), of the session's process (`Process`), which tells
+whether a daemon keeps a session's records once its request ended without its program running: it
+keeps nothing when the command that asked took the request's ticket or the daemon's report of that
+ending, since that command told it, and otherwise keeps the session's end record, its log and the
+name that leads to it, which tell the ending nothing told until the name is reused or killed. -/
+@[expose, reducible]
+def ToldOnce (P : Process) : Prop := ∀ taken, P.keeps taken = !taken
 
 end Linger.Session.Start
 

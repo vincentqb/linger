@@ -1,6 +1,7 @@
 module
 
 import Os.WorldCode
+import Os.CoreCode.Tail
 public import Os.CoreSpec
 public import Linger.Session.WorldCode.Paths
 import Linger.Session.WorldCode.Names
@@ -300,10 +301,11 @@ private def takeTicket (report : String) : IO Bool := do
 
 /-- The wait lock of the request at `report`, `<report>.wait`: its command holds it from before it
 begins the request's daemon until it reads no more of what that daemon reports, and then deletes
-its file, holding it, and lets it go (`endWait`). A daemon that reports, or ends, while no command
-holds it removes what it reported, which nothing would read, and the lock's file (`settle`); the
-kernel lets the lock go when its holder dies, so the report of a command killed as it waited goes
-too. -/
+its file, holding it, and lets it go (`endWait`). A daemon that reported that its program started
+while no command holds it removes that report, which nothing would read, and a daemon that ends the
+lock's file (`settle`); one that reported that it started nothing waits for the lock to go, and
+then takes its report back, unless the command took it (`reportTaken`). The kernel lets the lock go
+when its holder dies, so that daemon hears that a command killed as it waited took nothing. -/
 private def waitPath (report : String) : String := s!"{report}.wait"
 
 /-- Take the wait lock of the request at `report` (`waitPath`), as its command does before it makes
@@ -316,10 +318,11 @@ private def holdWait (report : String) : IO UInt32 := do
   return fd.toUInt64.toUInt32
 
 /-- End a command's wait for the daemon of the request at `report`, whose wait lock it holds as
-`fd`: delete the lock's file, holding it, let the lock go, and remove the report if it is there,
-which nothing reads now. A daemon that reported before the lock went found it held and left its
-report, which this removes; one that reports after finds no lock, and removes its own
-(`settle`). -/
+`fd`: delete the lock's file, holding it, and let the lock go. A report that the daemon started
+nothing, which this command did not take, stays for that daemon, which takes it back once the lock
+went, so that it keeps how the request ended, which nothing told (`reportTaken`); a report that the
+program started, which nothing reads now, goes, as one does that a daemon writes once no command
+waits (`settle`). -/
 private def endWait (report : String) (fd : UInt32) : IO Unit := do
   try
     Os.Shell.unlinkHeld fd (waitPath report)
@@ -327,16 +330,20 @@ private def endWait (report : String) (fd : UInt32) : IO Unit := do
     pure ()
   close fd
   try
-    IO.FS.removeFile report
+    if
+        Linger.Session.Start.Report.decode (← IO.FS.readBinFile report).toList matches
+          some .started then
+      IO.FS.removeFile report
   catch _ =>
     pure ()
 
-/-- What the daemon of the request at `report` does once it has reported, and as it ends: while no
-command holds the request's wait lock, that command's wait having ended or the command having died,
-it removes the report, which nothing would read, and the lock's file, holding the lock as it
-deletes it, as only a holder deletes a lock file; while one does, that command reads the report,
-or removes it, and deletes the file itself as its wait ends (`endWait`). It throws nothing: what it
-cannot remove stays. -/
+/-- What the daemon of the request at `report` does once it has reported that its program started,
+and as it ends, once the request's end was decided (`reportTaken`): while no command holds the
+request's wait lock, that command's wait having ended or the command having died, it removes the
+report, which nothing would read, and the lock's file, holding the lock as it deletes it, as only a
+holder deletes a lock file; while one does, that command reads the report, or removes it, and
+deletes the file itself as its wait ends (`endWait`). It throws nothing: what it cannot remove
+stays. -/
 private def settle (report : String) : IO Unit := do
   try
     unless ← Os.Shell.lockHeld (waitPath report) do
@@ -355,22 +362,129 @@ private def settle (report : String) : IO Unit := do
   catch _ =>
     pure ()
 
-/-- The daemon's side of the request at `report`: it takes the ticket at most once, and writes the
-report only holding it, so a command that took the ticket gets no report after its answer; once it
-wrote it, it removes it again when no command waits for it (`settle`). -/
-private def daemonRequest (report : String) : IO Daemon.Request := do
+/-- How long `start` and `resume` wait for their daemon's report before they take the request's
+ticket: the client's `startWaitMs`, past the hang bound (`patient`). Past it, they wait on only
+while a daemon that took the ticket first lives, at most `takenWaitMs` more (`awaitReport`). -/
+private abbrev startWaitMs : Nat := Linger.App.client.startWaitMs
+
+/-- How much longer than its wait, `startWaitMs` or an attach's `socketWaitCapMs`, a command waits
+for a daemon that took its request's ticket first to report or end: the client's `takenWaitMs`
+(`patient`). Past it, the command says that it cannot tell whether the program started, which
+that daemon decides (`awaitReport`). -/
+private abbrev takenWaitMs : Nat := Linger.App.client.takenWaitMs
+
+/-- **Decide who tells how the request at `report` ended**, as its daemon does once it wrote that it
+started nothing, its command waiting at most `capMs` and then `takenWaitMs` more for it: it waits
+while the command holds the request's wait lock, which the command does until it reads no more of
+what the daemon reports (`endWait`), every 10 ms for at most as long as that command waits, and
+then takes its report back, one unlink, which only one of the two makes, as the command takes it
+(`takeReport`): `true` when the command took it first, so that the command told how the request
+ended, and `false` when this daemon took it back, so that nothing did. -/
+private def reportTaken (report : String) (capMs : Nat) : IO Bool := do
+  let deadline := (← monotonicMs) + capMs + takenWaitMs
+  let waits : IO Bool := do
+    try
+      Os.Shell.lockHeld (waitPath report)
+    catch _ =>
+      pure false
+  while ← waits do
+    unless ← nap deadline 10 do
+      break
+  match ← (IO.FS.removeFile report).toBaseIO with
+  | .ok () =>
+    return false
+  | .error (.noFileOrDirectory ..) =>
+    return true
+  | .error _ =>
+    return false
+
+/-- What the daemon of a request that started nothing keeps of how it ended once no command took its
+report, so that nothing told it (`Process.keeps`): the line it reported, in its log, unless it is
+there already (`logged`), as every line is that no session holds the name, and, of a request that
+failed, the status it reported, as the ending of the session `id` in its end record, holding the
+session's locks, taken at one attempt so that a start that took the ID since keeps it, when this
+daemon took the request's ticket at its commit point (`committed`), so that the session is its own,
+or no session of the ID is there, its checkpoint or its end record, so that it replaces no other
+session's: the end record, its log and the name that leads to it then tell the ending, as `wait`
+does, until a start or a kill takes the name. It throws nothing. -/
+private def keepEnding (id : String) (r : Linger.Session.Start.Report) (committed logged : Bool) :
+    IO Unit := do
+  let line : Option (List UInt8) :=
+    match r with
+    | .saved why | .failed _ why | .missing why => some why
+    | .started | .running => none
+  if let some why := line then
+    unless logged || r matches .missing _ do
+      Daemon.report s!"linger: {String.fromUTF8Lossy why.toByteArray}"
+  if let .failed status _ := r then
+    discard <|
+        (Paths.withSessionLock id do
+            let there :=
+              (← System.FilePath.pathExists (← Paths.ckptPath id)) ||
+                (← System.FilePath.pathExists (← Paths.recordPath id))
+            if committed || !there then
+              Record.save id (.ended (.exited status))).toBaseIO
+
+/-- The daemon's side of a request (`daemonRequest`): what the daemon's session is given of it, and
+what the daemon does once the request has ended. -/
+private structure Asked where
+  /-- What the daemon's session is given of the request (`Daemon.serve`). -/
+  req : Daemon.Request
+  /-- What the daemon does once `serve` returned or threw and it told what it held, of whether its
+  log says why the request started nothing: it decides who told how the request ended, and keeps
+  that ending or drops the session's ID as the process says (`Process.keeps`). -/
+  finish : Bool → IO Unit
+
+/-- The daemon's side of the request at `report`, for the session `id`, whose command waits at most
+`capMs` and then `takenWaitMs` more for it: it takes the ticket at most once, and writes the report
+only holding it, so a command that took the ticket gets no report after its answer. A report that
+its program started it removes again when no command waits for it (`settle`). Once the request
+ended (`Asked.finish`), the process decides what it keeps (`Process.keeps`) of whether the command
+took the ticket, so that this daemon started nothing, or the report it wrote that it started
+nothing, which one unlink decides (`reportTaken`): of a request the command told, nothing, its ID's
+entries and files going unless a session of the ID is there (`Names.dropOwn`), and of one nothing
+told, its ending (`keepEnding`). -/
+private def daemonRequest (report id : String) (capMs : Nat) : IO Asked := do
   let took ← IO.mkRef (none : Option Bool)
-  let take : IO Bool := do
+  let committed ← IO.mkRef false
+  let wrote ← IO.mkRef (none : Option Linger.Session.Start.Report)
+  let takeOnce : IO Bool := do
     if let some held← took.get then
       return held
     let held ← takeTicket report
     took.set (some held)
     return held
+  -- the commit point's take, when it is the first, decides that the session is this daemon's
+  let take : IO Bool := do
+    let first := (← took.get).isNone
+    let held ← takeOnce
+    if first && held then
+      committed.set true
+    return held
   let tell (r : Linger.Session.Start.Report) : IO Unit := do
-    if ← take then
+    if ← takeOnce then
       writeReport report r
-      settle report
-  return { take, tell }
+      if r matches .started then
+        settle report
+      else
+        wrote.set (some r)
+  let finish (logged : Bool) : IO Unit := do
+    let taken ←
+      match ← took.get, ← wrote.get with
+      | some false, _ =>
+        pure (some true)
+      | some true, some _ =>
+        some <$> reportTaken report capMs
+      | _, _ =>
+        pure none
+    if let some taken := taken then
+      if Linger.Session.process.keeps taken then
+        if let some r← wrote.get then
+          keepEnding id r (← committed.get) logged
+      else
+        Names.dropOwn id
+    settle report
+  return { req := { take, tell }, finish }
 
 /-- The daemon of the session `name`, with ID `id`, its program `cmd` run in `cwd`, as `__daemon`
 runs it for the client `client`, with the environment its command handed it, `handed`, if any, for
@@ -385,11 +499,13 @@ locks gave up on a daemon that answered for the session, live or ended, which th
 (`Daemon.Request.heard`), the daemon reports nothing and takes the ticket, so that none is left. A
 session it started gets no report: the attach finds it listening. A failure it throws, it writes to
 its log after `linger: `, once, as `main` writes any error, and before it reports, so that the log
-says why by the time the attach answers; it then answers `notDone`. As it ends, it removes what it
+says why by the time the attach answers; it then answers `notDone`. As it ends, it drops its ID or
+keeps how its request ended, as who told it decides (`Asked.finish`), and removes what it
 reported, and the request's wait lock, when no command waits for them (`settle`). -/
 def serveDaemon (report id name cwd client : String) (cmd : List String)
     (handed : Option (List (List UInt8))) : IO Answer := do
-  let req ← daemonRequest report
+  let asked ← daemonRequest report id socketWaitCapMs
+  let req := asked.req
   let told ← IO.mkRef false
   let held ← IO.mkRef (none : Option Linger.Session.Start.Report)
   let heard ← IO.mkRef (none : Option Linger.Session.Start.Heard)
@@ -429,7 +545,7 @@ def serveDaemon (report id name cwd client : String) (cmd : List String)
   finally
     if let some r← held.get then
       req.tell r
-    settle report
+    asked.finish true
 
 /-- Serve the request at `report` for the session `name`, with ID `id`, which would `verb` it:
 `serve` is given the daemon's side of it (`daemonRequest`), which reports what the daemon did
@@ -446,11 +562,13 @@ one that ended, that its daemon holds the name until its last writes are over
 names the session and says that it did not `verb`, and why. A failure `serve` throws, the daemon
 writes to its log after `linger: `, once, as `main` writes any error, and before it reports, so
 that the log says why by the time the command answers; it then answers `notDone`. As it ends, it
-removes what it reported, and the request's wait lock, when no command waits for them
-(`settle`). -/
-private def serveRequest (report name verb : String) (serve : Daemon.Request → IO Unit) :
+drops its ID or keeps how its request ended, as who told it decides (`Asked.finish`), and removes
+what it reported, and the request's wait lock, when no command waits for them (`settle`). -/
+private def serveRequest (report id name verb : String) (serve : Daemon.Request → IO Unit) :
     IO Answer := do
-  let req ← daemonRequest report
+  let asked ← daemonRequest report id startWaitMs
+  let req := asked.req
+  let logged ← IO.mkRef false
   let told ← IO.mkRef false
   let held ← IO.mkRef (none : Option Linger.Session.Start.Report)
   let heard ← IO.mkRef (none : Option Linger.Session.Start.Heard)
@@ -480,39 +598,50 @@ private def serveRequest (report name verb : String) (serve : Daemon.Request →
             (.failed (Linger.App.cli.code .failed).toUInt8
               s!"session '{name}' did not {verb}: {err}".toUTF8.toList)
     Daemon.report s!"linger: {err}"
+    logged.set true
     return .notDone
   finally
     if let some r← held.get then
       req.tell r
-    settle report
+    asked.finish (← logged.get)
 
 /-- The daemon `start` began for the client `client`, with the environment its command handed it,
 `handed`, if any, which reports what it did as `serveRequest` says. -/
 def serveStart (report id name cwd client : String) (argv : List String)
     (handed : Option (List (List UInt8))) : IO Answer := do
-  serveRequest report name "start" fun req => do
+  serveRequest report id name "start" fun req => do
       let saver ← Resume.saverIf Session.impl id
       Daemon.serve Session.impl id name cwd argv saver (Resume.dropCkpt id)
           (recoverFor { name, id }) (recordFile id) client (some req) (handed := handed)
 
-/-- How long `start` and `resume` wait for their daemon's report before they take the request's
-ticket: the client's `startWaitMs`, past the hang bound (`patient`). Past it, they wait on only
-while a daemon that took the ticket first lives, at most `takenWaitMs` more (`awaitReport`). -/
-private abbrev startWaitMs : Nat := Linger.App.client.startWaitMs
-
-/-- How much longer than its wait, `startWaitMs` or an attach's `socketWaitCapMs`, a command waits
-for a daemon that took its request's ticket first to report or end: the client's `takenWaitMs`
-(`patient`). Past it, the command says that it cannot tell whether the program started, which
-that daemon decides (`awaitReport`). -/
-private abbrev takenWaitMs : Nat := Linger.App.client.takenWaitMs
-
-/-- The report a command named, once its daemon has written it; reading it removes it. -/
+/-- The report a command named, once its daemon has written it, taken: read, and then removed, one
+unlink, which only one of the command and its daemon makes (`reportTaken`), so that the command
+tells only a report it removed, and a daemon that took its report back before the command did
+keeps how its request ended, which nothing told then. A report that is not there, as before its
+daemon writes it and once that daemon took it back, is none, whether the look, the read or the
+unlink finds it gone, so that the command tells nothing of a report it read and its daemon took
+back; any other failure throws, as a report the command cannot read does. -/
 private def takeReport (path : String) : IO (Option (Option Linger.Session.Start.Report)) := do
-  if !(← System.FilePath.pathExists path) then
+  match ← (System.FilePath.metadata path).toBaseIO with
+  | .ok _ =>
+    pure ()
+  | .error (.noFileOrDirectory ..) =>
     return none
-  let bytes ← IO.FS.readBinFile path
-  IO.FS.removeFile path
-  return some (Linger.Session.Start.Report.decode bytes.toList)
+  | .error err =>
+    throw err
+  match ← (IO.FS.readBinFile path).toBaseIO with
+  | .error (.noFileOrDirectory ..) =>
+    return none
+  | .error err =>
+    throw err
+  | .ok bytes =>
+    match ← (IO.FS.removeFile path).toBaseIO with
+    | .ok () =>
+      return some (Linger.Session.Start.Report.decode bytes.toList)
+    | .error (.noFileOrDirectory ..) =>
+      return none
+    | .error err =>
+      throw err
 
 /-- How a command's wait for the daemon it began ended. -/
 private inductive Waited where
@@ -530,24 +659,29 @@ private inductive Waited where
   | answered (fd : UInt32)
 
 /-- The report a daemon this command began writes, looked for every 10 ms while that daemon lives,
-after the name's socket for an attach (`answers`), and taken as soon as it is there: the daemon
-writes it whole, through a temporary sibling it renames onto it (`writeReport`), so a report found
-is never half of one, and it writes it before it ends, so none appears once it has ended. Once
-`capMs` has passed, the command takes the request's ticket, and the daemon then starts nothing;
-when the daemon took it first, the command waits on while the daemon lives, until it reports or
-ends, at most `takenWaitMs` more, and then gives up, `untold`: what a daemon does past its commit
-point waits on no other process, but one that hangs there, as one whose first save waits on a
-FIFO, would otherwise hold the command as long as it lives; the daemon decides whether the program
-starts, and a report it writes once the command's wait ended, which nothing reads then, it removes
-(`settle`), as the command removes one that came before (`endWait`). Each look asks first
+after the name's socket for an attach (`answers`), and taken as soon as it is there (`takeReport`):
+the daemon writes it whole, through a temporary sibling it renames onto it (`writeReport`), so a
+report found is never half of one, and it writes it before it ends, so none appears once it has
+ended. Once `capMs` has passed, the command takes the request's ticket, and the daemon then starts
+nothing; when the daemon took it first, the command waits on while the daemon lives, until it
+reports or ends, at most `takenWaitMs` more, and then gives up, `untold`: what a daemon does past
+its commit point waits on no other process, but one that hangs there, as one whose first save
+waits on a FIFO, would otherwise hold the command as long as it lives; the daemon decides whether
+the program starts. Of a report the command did not take, the daemon removes one that its program
+started, as the command does once its wait ended (`settle`, `endWait`), and one that it started
+nothing it leaves for the command while the command holds the request's wait lock, at most as long
+as the command waits, and then takes back, keeping how its request ended, which nothing told
+(`reportTaken`): such a daemon ends only once its report was taken or taken back. A report its
+daemon took back is none, even one the command read before it, so that a command held in a look
+past its whole wait, as between its look at the socket and its look at the report, goes on to find
+what its next look finds, another daemon that took the name since among them. Each look asks first
 whether the daemon lives, so that a look after its end sees all that came before it: its report,
 or another daemon that took the name, and the last comes once the wait's deadline has passed. A
 command that reaches another daemon once its own has ended takes its own's ticket and removes its
-report, which nothing else reads, so that nothing of its request is left, and a report it reads
-once its daemon has ended gives way to another daemon that answers, which took the name since, as
-the look after that end would find it: where a look was held, as between its look at the socket
-and its look at the report, changes nothing. While its own lives, that daemon decides its ticket
-(`serveDaemon`). -/
+report, which nothing else reads, so that nothing of its request is left, and a report it took once
+its daemon has ended, as of one killed since it wrote it, gives way to another daemon that answers,
+which took the name since, as the look after that end would find it. While its own lives, that
+daemon decides its ticket (`serveDaemon`). -/
 private def awaitReport (pid : UInt32) (report : String) (capMs : Nat := startWaitMs)
     (answers : IO (Option UInt32) := pure none) : IO Waited := do
   let deadline := (← monotonicMs) + capMs
@@ -579,14 +713,17 @@ private def awaitReport (pid : UInt32) (report : String) (capMs : Nat := startWa
         return .untold
   return .silent
 
-/-- Take the wait lock of the request at `report` (`holdWait`), make its ticket, then begin its
+/-- Take the wait lock of the request at `report` for the session `s` (`holdWait`), which keeps any
+prune from taking the session's ID from then on, look at its name again, which then leads to the
+ID, and let the claim of a fresh ID go (`Names.recheck`), make the request's ticket, then begin its
 daemon, `Env.exe` with `args` (`beginDaemon`): the daemon's pid and the descriptor the command holds
 the lock by until its wait ends (`endWait`). A daemon that could not begin leaves no ticket and no
-lock. -/
-private def beginRequest (env : Env) (report log : String) (args : List String) :
+lock, and the ID nothing unless its session is there (`Names.dropOwn`). -/
+private def beginRequest (env : Env) (s : Names.Ref) (report log : String) (args : List String) :
     IO (UInt32 × UInt32) := do
   let wait ← holdWait report
   try
+    Names.recheck s
     Os.Shell.writeFile Linger.Os.Env.fileMode (ticketPath report) ByteArray.empty (fresh := true)
   catch err =>
     endWait report wait
@@ -596,6 +733,7 @@ private def beginRequest (env : Env) (report log : String) (args : List String) 
   catch err =>
     discard <| takeTicket report
     endWait report wait
+    Names.dropOwn s.id
     throw err
 
 /-- Start `name`'s daemon detached for an attach, running `Env.exe` as `__daemon report id name cwd
@@ -607,7 +745,7 @@ and the descriptor of the request's wait lock; `connectUpsert` waits for its soc
 report. -/
 private def spawnDaemon (env : Env) (s : Names.Ref) (report cwd : String) (cmd : List String) :
     IO (UInt32 × UInt32) := do
-  beginRequest env report (← Paths.logPath s.id)
+  beginRequest env s report (← Paths.logPath s.id)
       (["__daemon", report, s.id, s.name, cwd, env.client] ++ cmd)
 
 /-- End, once, the wait of an attach for the daemon `began` holds, its pid, where it reports and
@@ -643,6 +781,80 @@ private def failedFound (status : UInt8) : Found :=
   | .timedOut => .late
   | _ => .unstarted status
 
+/-- The most bytes of the end of a daemon's log a command quotes (`lastLogLine`). -/
+private abbrev logLineCap : Nat := 4096
+
+/-- **The last line of the log at `log`**, as the daemon a command began wrote it last, which the
+command quotes when that daemon ended, or did not answer, without saying why, since nothing keeps
+that log once the request ended: the log read whole, as linger reads each file it keeps, of which
+it keeps only the last lines, at most `logLineCap` bytes (`Os.Tail`), decoded as UTF-8 with each
+byte that is not replaced; `none` when the log is no regular file, cannot be read, or holds no
+whole line within them. Its bytes are untrusted, and a command says them as it says every line,
+each control a visible mark (`Said.drawn`). -/
+private def lastLogLine (log : String) : IO (Option String) := do
+  try
+    unless (← System.FilePath.metadata log).type == .file do
+      return none
+    let tail := ({} : Os.Tail).add logLineCap (← IO.FS.readBinFile log)
+    let lines := (String.fromUTF8Lossy (tail.lines logLineCap)).splitOn "\n"
+    return (lines.filter (!·.isEmpty)).getLast?
+  catch _ =>
+    return none
+
+/-- What a command says of the log at `log` of the daemon it began, once its wait for it ended as
+`waited`: when that daemon ended, or did not answer, without saying why, the log's last line
+(`lastLogLine`), or that it says nothing, read while the command holds the request's wait lock,
+which keeps any prune from the log, since nothing keeps that log once the request ended
+(`Names.dropOwn`); nothing otherwise. -/
+private def endingOf (log : String) (waited : Waited) : IO String := do
+  unless waited matches .took _ | .silent do
+    return ""
+  match ← lastLogLine log with
+  | some line =>
+    return s!"its log ends: {line}"
+  | none =>
+    return "its log says nothing"
+
+/-- Wait for the daemon `pid` a command began to end, once the command's wait for it ended as
+`waited` and the command let the request's wait lock go, when the command took a report of it
+that it started nothing: that daemon then decides who told how the request ended, and, the command
+having told it, drops what the request left of the session's ID (`Process.keeps`) and ends, which
+this waits for, every 10 ms for at most `takenWaitMs`, so that a command finds none of it once its
+answer is out. A daemon whose session's first writes are late holds the name until they are over,
+which this does not wait for. -/
+private def awaitDaemonEnd (pid : UInt32) (waited : Waited) : IO Unit := do
+  let ends :=
+    match waited with
+    | .told (some .started) => false
+    | .told (some (.failed status _)) => !(failedFound status matches .late)
+    | .told _ => true
+    | _ => false
+  if ends then
+    let deadline := (← monotonicMs) + takenWaitMs
+    while ← alive pid do
+      unless ← nap deadline 10 do
+        return
+
+/-- **Put back what the daemon of the session `id` left once it was killed before its first save
+landed**, as a command does of the daemon it began that took the request's ticket and ended without
+a word (`Waited.silent`), before it looks at the name again or drops the ID: holding the ID's
+locks, taken at one attempt each, whose failure leaves every file as it is, an end record that says
+the session runs goes, as the daemon's begin fence would have put it back (`Record.restore`), where
+no checkpoint holds the session, since a new session's program runs only once its first save
+landed (`Process.begins`), so that the record tells of a session that never ran; a record that
+cannot be read, does not decode or says anything else stays, as does every file where a checkpoint
+is there or cannot be looked at. It throws nothing. -/
+private def putBackUnsaved (id : String) : IO Unit := do
+  try
+    Paths.withSessionLock id do
+        if
+            (← (System.FilePath.metadata (← Paths.ckptPath id)).toBaseIO) matches
+              .error (.noFileOrDirectory ..) then
+          if (← Record.load id).bind Linger.Session.Record.decode matches some (.running _) then
+            Record.restore id none
+  catch _ =>
+    pure ()
+
 /-- What `start` found once its wait ended: `done` exactly when the program runs (`Start.answer`);
 `refused`, saying which session holds the name, for a refusal: a live one (`startRefused`), or a
 saved one, on the line its daemon said (`Daemon.savedLine`); for a program that could not start,
@@ -650,11 +862,14 @@ the status a shell or `env` reports, saying the line its daemon reported (`toldL
 saying it, for first writes that did not reach the disk in time (`failedFound`); `late` when the
 daemon did not answer within `capMs`, so it starts nothing; and
 `untold` when the daemon took the ticket and did not say within `takenWaitMs` more, saying that
-the command cannot tell whether the program started, which that daemon decides. A report that is
-no report, or a daemon that ended without one, is linger's own failure. An attach finds of the
-daemon it began what `start` finds of its own, through this (`connectUpsert`). -/
+the command cannot tell whether the program started, which that daemon decides, and where its log
+is, which keeps how it ended (`Process.keeps`). A report that is no report, or a daemon that ended
+without one, is linger's own failure. Of a daemon that ended, or did not answer, without saying
+why, it says `ending`, what that daemon's log ends with (`endingOf`), since nothing keeps that log.
+An attach finds of the daemon it began what `start` finds of its own, through this
+(`connectUpsert`). -/
 private def startStatus (env : Env) (s : Names.Ref) (log : String) (waited : Waited)
-    (capMs : Nat := startWaitMs) : IO Found := do
+    (ending : String) (capMs : Nat := startWaitMs) : IO Found := do
   let said := if waited matches .untold then none else some (waited matches .told (some .started))
   match Linger.Session.process.answer (waited matches .took _) said, waited with
   | .started, _ =>
@@ -673,15 +888,15 @@ private def startStatus (env : Env) (s : Names.Ref) (log : String) (waited : Wai
     do
       say env
           s!"session '{s.name}' did not start: its daemon did not answer within \
-        {capMs / 1000} s, so it starts nothing (see {log})"
+        {capMs / 1000} s, so it starts nothing ({ending})"
       return .late
   | .notStarted, .took false =>
     do
-      say env s!"session '{s.name}' did not start: its daemon ended first (see {log})"
+      say env s!"session '{s.name}' did not start: its daemon ended first ({ending})"
       return .unknown
   | .notStarted, _ =>
     do
-      say env s!"session '{s.name}': its daemon ended without saying whether it started (see {log})"
+      say env s!"session '{s.name}': its daemon ended without saying whether it started ({ending})"
       return .unknown
   | .unknown, _ =>
     do
@@ -709,13 +924,19 @@ nothing, its connection lost or silent, that daemon asks again as it claims the 
 that cannot start finds the status a shell or `env` reports, 125 for its directory, 127 when not
 found and 126 when not runnable, and a session whose first writes fail, as one on a full disk
 does, finds 125, linger's own failure, saying so; either leaves no session, checkpoint, record,
-socket or lock behind once it answers (`serveRequest`). One whose first writes do not reach the
-disk within the begin fence's wait finds 124, saying so, and its daemon holds the name until they
-are over. A daemon that has not taken the request's ticket within `startWaitMs` starts nothing,
-and `start` says so, `late`, and `start` waits for one that took it first while that daemon
-lives, at most `takenWaitMs` more, after which it says that it cannot tell whether the program
-started, `untold` (`awaitReport`). However its wait ends, it removes what the daemon reported,
-which nothing reads then, and lets the request's wait lock go (`endWait`). -/
+socket, lock, log or name behind once it answers, which its daemon drops once `start` took its
+report and which `start` waits for (`awaitDaemonEnd`), while a daemon whose report `start` did not
+take keeps how its request ended, as its end record, its log and its name tell it
+(`Process.keeps`, `serveRequest`). One whose first writes do not reach the disk within the begin
+fence's wait finds 124, saying so, and its daemon holds the name until they are over. A daemon
+that has not taken the request's ticket within `startWaitMs` starts nothing, and `start` says so,
+`late`, and `start` waits for one that took it first while that daemon lives, at most
+`takenWaitMs` more, after which it says that it cannot tell whether the program started, `untold`
+(`awaitReport`). However its wait ends, it lets the request's wait lock go (`endWait`), once it
+read what the log ends with of a daemon that ended, or did not answer, without saying why, which
+it says, since nothing keeps that log (`endingOf`), and it drops the ID of one that ended first or
+without a word (`Names.dropOwn`), once it put back what one that ended without a word left of a
+session that never ran (`putBackUnsaved`). -/
 private def cmdStart (env : Env) (s : Names.Ref) (argv : List String) : IO Found := do
   -- of a daemon that answers; whether a saved session holds the name, or none does, only the
   -- daemon that holds it says
@@ -730,20 +951,26 @@ private def cmdStart (env : Env) (s : Names.Ref) (argv : List String) : IO Found
   let cwd := (← IO.Process.getCurrentDir).toString
   let log ← Paths.logPath s.id
   let (pid, wait) ←
-    beginRequest env report log (["__start", report, s.id, s.name, cwd, env.client] ++ argv)
-  let waited ←
+    beginRequest env s report log (["__start", report, s.id, s.name, cwd, env.client] ++ argv)
+  let (waited, ending) ←
     try
-      awaitReport pid report
+      let waited ← awaitReport pid report
+      pure (waited, ← endingOf log waited)
     finally
       endWait report wait
-  startStatus env s log waited
+  awaitDaemonEnd pid waited
+  if waited matches .silent then
+    putBackUnsaved s.id
+  if waited matches .took false | .silent then
+    Names.dropOwn s.id
+  startStatus env s log waited ending
 
 /-- The daemon `resume` began for the client `client`, with the environment its command handed it,
 `handed`, if any: `serveStart`'s, running only a saved session's program again, which keeps the
 fields it saved. -/
 def serveResume (report id name cwd client : String) (handed : Option (List (List UInt8))) :
     IO Answer := do
-  serveRequest report name "resume" fun req => do
+  serveRequest report id name "resume" fun req => do
       let saver ← Resume.saverIf Session.impl id
       Daemon.serve Session.impl id name cwd [] saver (Resume.dropCkpt id) (recoverFor { name, id })
           (recordFile id) client (some req) (resume := true) (handed := handed)
@@ -786,10 +1013,12 @@ for a saved session that cannot be read or a program that cannot start, the stat
 first writes that did not reach the disk in time (`failedFound`); `late` when the daemon did not
 answer in time, so it starts nothing; and `untold` when the daemon took the ticket and did not
 say within `takenWaitMs` more, saying that the command cannot tell whether the program resumed,
-which that daemon decides. A report that is no report, or a daemon that ended without one, is
-linger's own failure. -/
-private def resumeStatus (env : Env) (s : Names.Ref) (log : String) (waited : Waited) : IO Found :=
-  do
+which that daemon decides, and where its log is, which keeps how it ended (`Process.keeps`). A
+report that is no report, or a daemon that ended without one, is linger's own failure. Of a daemon
+that ended, or did not answer, without saying why, it says `ending`, what that daemon's log ends
+with (`endingOf`), since nothing keeps that log. -/
+private def resumeStatus (env : Env) (s : Names.Ref) (log : String) (waited : Waited)
+    (ending : String) : IO Found := do
   let runs := waited matches .told (some .started) || waited matches .told (some .running)
   let said := if waited matches .untold then none else some runs
   match Linger.Session.process.answer (waited matches .took _) said, waited with
@@ -811,15 +1040,15 @@ private def resumeStatus (env : Env) (s : Names.Ref) (log : String) (waited : Wa
     do
       say env
           s!"session '{s.name}' did not resume: its daemon did not answer within \
-        {startWaitMs / 1000} s, so it starts nothing (see {log})"
+        {startWaitMs / 1000} s, so it starts nothing ({ending})"
       return .late
   | .notStarted, .took false =>
     do
-      say env s!"session '{s.name}' did not resume: its daemon ended first (see {log})"
+      say env s!"session '{s.name}' did not resume: its daemon ended first ({ending})"
       return .unknown
   | .notStarted, _ =>
     do
-      say env s!"session '{s.name}': its daemon ended without saying whether it resumed (see {log})"
+      say env s!"session '{s.name}': its daemon ended without saying whether it resumed ({ending})"
       return .unknown
   | .unknown, _ =>
     do
@@ -913,8 +1142,11 @@ fence's wait finds 124, saying so, and its daemon holds the name until they are 
 that has not taken the request's ticket within `startWaitMs` starts nothing, and `resume` says so,
 `late`, and `resume` waits for one that took it first while that daemon lives, at most
 `takenWaitMs` more, after which it says that it cannot tell whether the program resumed, `untold`
-(`awaitReport`). However its wait ends, it removes what the daemon reported, which nothing reads
-then, and lets the request's wait lock go (`endWait`). -/
+(`awaitReport`). However its wait ends, it lets the request's wait lock go (`endWait`), as `start`
+does, saying what the log ends with of a daemon that ended, or did not answer, without saying why
+(`endingOf`), and it waits for a daemon whose report it took to end (`awaitDaemonEnd`) and drops
+the ID of one that ended first or without a word (`Names.dropOwn`), once it put back what one that
+ended without a word left of a session that never ran (`putBackUnsaved`). -/
 private def cmdResume (env : Env) (s : Names.Ref) : IO Found := do
   adoptPane env s.name []
   match ← heardOf s with
@@ -935,13 +1167,19 @@ private def cmdResume (env : Env) (s : Names.Ref) : IO Found := do
     let cwd := (← IO.Process.getCurrentDir).toString
     let log ← Paths.logPath s.id
     let (pid, wait) ←
-      beginRequest env report log ["__resume", report, s.id, s.name, cwd, env.client]
-    let waited ←
+      beginRequest env s report log ["__resume", report, s.id, s.name, cwd, env.client]
+    let (waited, ending) ←
       try
-        awaitReport pid report
+        let waited ← awaitReport pid report
+        pure (waited, ← endingOf log waited)
       finally
         endWait report wait
-    resumeStatus env s log waited
+    awaitDaemonEnd pid waited
+    if waited matches .silent then
+      putBackUnsaved s.id
+    if waited matches .took false | .silent then
+      Names.dropOwn s.id
+    resumeStatus env s log waited ending
 
 /-- The answer of an attach whose daemon ended without listening, when the name's checkpoint
 does not decode, so that daemon started nothing over it (`Recovery.decide`). `none` when there
@@ -977,8 +1215,9 @@ report as soon as it is there, whole (`writeReport`), and finds of its daemon wh
 its own (`startStatus`): the line the daemon reported (`toldLine`), or, once it took the ticket,
 `late`, saying that nothing starts, but that it reads a report that no session holds the name as
 `resume` does; that, of a daemon that took the ticket and ended without reporting, as one does whose
-session ended before the attach looked, it looks at the name once more (`lookAgain`), and finds the
-session that ended there as the attach shows one, saying `start`'s line only when there is none; and
+session ended before the attach looked, it puts back what that daemon left of a session that never
+ran (`putBackUnsaved`), looks at the name once more (`lookAgain`), and finds the session that
+ended there as the attach shows one, saying `start`'s line only when there is none; and
 that, of a daemon that ended without reporting, which it can then no longer do, it answers a
 checkpoint that does not decode with the refusal (`undecoded`). Without a connection, it gives what
 the attach found, or the outcome of the session the second look showed. A daemon that finds another
@@ -986,11 +1225,16 @@ daemon answering for the session reports nothing and takes the ticket (`serveDae
 report comes once the attach answered, as when the attach reached another command's daemon, which
 took the name the attach's daemon let go, while that daemon still lived, reports what nothing
 reads: the attach, which holds the request's wait lock, the last of what `began` holds, until a
-daemon speaks to it or it ends, removes it then (`endBegan`), or the daemon does, finding that the
-attach's wait ended (`settle`). What the daemon would refuse its session for, a HOME that is unset
-or empty where a resume's directory is gone, or a HOME or SHELL it would read whose bytes are not
-UTF-8, is refused before it begins one, on the line the daemon says it with
-(`refuseBeforeStart`). -/
+daemon speaks to it or it ends, removes a report that the program started then (`endBegan`), or
+the daemon does, finding that the attach's wait ended (`settle`), and the daemon takes back one
+that it started nothing once that lock went, keeping how its request ended (`reportTaken`). An
+attach no daemon speaks to lets that lock go before it answers, once it read what the daemon's log
+ends with (`endingOf`), and waits for a daemon it took a report of to end (`awaitDaemonEnd`), which
+then drops what the request left of the session's ID, as the attach drops it of a daemon that ended
+first or without a word (`Names.dropOwn`), so that nothing of the request is left once it answers.
+What the daemon would refuse its session for, a HOME that is unset or empty where a resume's
+directory is gone, or a HOME or SHELL it would read whose bytes are not UTF-8, is refused before it
+begins one, on the line the daemon says it with (`refuseBeforeStart`). -/
 private def connectUpsert (env : Env) (s : Names.Ref) (cmd : List String)
     (began : IO.Ref (Option (UInt32 × String × Option UInt32)))
     (lookAgain : IO (Option Client.Outcome)) : IO (Except (Except Found Client.Outcome) UInt32) :=
@@ -1017,16 +1261,24 @@ private def connectUpsert (env : Env) (s : Names.Ref) (cmd : List String)
     | .answered fd =>
       sayMoved env s
       return .ok fd
-    | .told (some (.missing line)) =>
-      return .error (.error (← toldLine env line s!"no session '{s.name}'" .missing))
     | waited =>
+      -- no daemon speaks to this attach, which then ends: what the log says is read while the
+      -- request's wait lock keeps any prune from it, and the wait ends before the answer, once a
+      -- daemon that was told ended, so that nothing of the request is left
+      let ending ← endingOf log waited
+      endBegan began
+      awaitDaemonEnd pid waited
+      if let .told (some (.missing line)) := waited then
+        return .error (.error (← toldLine env line s!"no session '{s.name}'" .missing))
       if waited matches .silent then
+        putBackUnsaved s.id
         if let some outcome← lookAgain then
           return .error (.ok outcome)
       if waited matches .took false | .silent then
         if let some answer← undecoded s.id then
           return .error (.error (← refused env s answer))
-      return .error (.error (← startStatus env s log waited socketWaitCapMs))
+        Names.dropOwn s.id
+      return .error (.error (← startStatus env s log waited ending socketWaitCapMs))
 
 /-- Reject an operand that is neither an exact name nor a well-formed `name@host` target: say the
 name rule; it is `invalid`. -/
@@ -1502,7 +1754,9 @@ private def takeOver (env : Env) (s : Names.Ref) (fields : List (String × Strin
       if let some t := takerFd then
         t.close
       endWait report wait
-      -- the sibling a taker ended as it told leaves (`Os.Shell.replaceFile`)
+      -- the marks, which only this command reads, and the sibling a taker ended as it told leaves
+      -- (`Os.Shell.replaceFile`)
+      discard <| (IO.FS.removeFile report).toBaseIO
       discard <| (IO.FS.removeFile s!"{report}.tmp").toBaseIO
 
 /-- **Reach the daemon of `s` over `fd` for the transition `act`**, as linger's client decides it
@@ -1702,7 +1956,8 @@ program that ended, shown and then discarded, or a saved session viewed or, `non
 (`Recovery.visit`), or, when its checkpoint does not decode or there is none, the refusal
 `Recovery.decide` answers; or, `.error`, why the name could not be held, which another process
 holds, for the attach to look at again. The record alone decides a resume, so a resume leaves the
-checkpoint unread, to the daemon it starts. -/
+checkpoint unread, to the daemon it starts. A fresh ID's claim, which the command holds until it
+begins a request of it (`Names.claim`), holds the name as its locks would (`Ref.holdsClaim`). -/
 private def visitOffline (env : Env) (s : Names.Ref) (readOnly : Bool) :
     IO (Except String (Except Answer (Option Client.Outcome))) := do
   let entered ← IO.mkRef false
@@ -1711,13 +1966,18 @@ private def visitOffline (env : Env) (s : Names.Ref) (readOnly : Bool) :
       (List Linger.App.Visit.Step × Except IO.Error (Option (List UInt8)) × Option ByteArray)
     ←
     try
-      Paths.withSessionLock s.id do
-          entered.set true
-          let record ← (Record.load s.id).toBaseIO
-          let steps := Linger.App.client.visit readOnly record.toOption.join
-          if steps == [.resume] then
-            return .ok (steps, record, none)
-          return .ok (steps, record, ← Resume.readCkpt s.id)
+      let visit := do
+        entered.set true
+        let record ← (Record.load s.id).toBaseIO
+        let steps := Linger.App.client.visit readOnly record.toOption.join
+        if steps == [.resume] then
+          return .ok (steps, record, none)
+        return .ok (steps, record, ← Resume.readCkpt s.id)
+      -- a fresh ID's claim, which this command holds, is its checkpoint lock (`Names.claim`)
+      if ← s.holdsClaim then
+        visit
+      else
+        Paths.withSessionLock s.id visit
     catch err =>
       if ← entered.get then
         throw err
@@ -2192,7 +2452,10 @@ private def present (env : Env) (s : Names.Ref) : IO Bool := do
   return (← env.source.row s.name).isSome
 
 /-- `withTarget` for a command that may create a session, its local action given the ID the name
-leads to, or, when it leads nowhere, a fresh one with an entry for the name (`Names.claim`). A new
+leads to, or, when it leads nowhere, a fresh one with an entry for the name (`Names.claim`), whose
+claim the action lets go as it begins a request of the ID (`beginRequest`); an action that begins
+none, as one refused before it does, lets it go as it ends, and the ID's entry and files go
+unless its session is there (`Names.dropOwn`), so that no name is left leading nowhere. A new
 session's name is clean text (`Linger.Target.Name.fresh`, `cli_orthogonal`): any other name, as a
 key an older linger kept that starts with `-`, leads only to a session that is there (`present`),
 and to no new one, which is `invalid`. -/
@@ -2213,7 +2476,12 @@ private def withNew (env : Env) (request : Request) (target : String)
       | some s =>
         localAction s
       | none =>
-        localAction (← Names.claim name)
+        let s ← Names.claim name
+        try
+          localAction s
+        finally
+          if ← s.letGo then
+            Names.dropOwn s.id
 
 /-- A reply that shows nothing, once `action` has found what it found. -/
 private def reply (action : IO Found) : IO Reply := do

@@ -16,12 +16,13 @@ code_grep '^[[:space:]]+Linger[.]Target[.]Remote[.]targetValid target = true ∧
 # leads to (`Names.find`, `Names.claim`), and every verb on a target goes through one of them, its
 # request with it, which a remote target's host performs (`remoteRequest`). A new session's name is
 # clean text (`Linger.Target.Name.fresh`, cli_orthogonal): `withNew` claims an ID, its one
-# `Names.claim`, for no other name, and leads one only to a session that is there (`present`), and
-# a rename takes no other name as its new one.
+# `Names.claim`, for no other name, lets its claim go and drops the ID once an action that began
+# no request of it ends (`Names.dropOwn`), and leads one only to a session that is there
+# (`present`), and a rename takes no other name as its new one.
 [ "$(code_count 'Names[.]claim' Linger/App/WorldCode/Api.lean)" -eq 1 ] \
   || fail "a session is given an ID outside withNew, which gives one only to a fresh name"
 for tie in \
-  'withTarget env request target fun name => do if [(]Linger[.]Target[.]Name[.]fresh name[)][.]isNone then match ← Names[.]find name with [|] some s => if ← present env s then localAction s else return [{] found := ← invalidTarget env [}] [|] none => return [{] found := ← invalidTarget env [}] else match ← Names[.]find name with [|] some s => localAction s [|] none => localAction [(]← Names[.]claim name[)]' \
+  'withTarget env request target fun name => do if [(]Linger[.]Target[.]Name[.]fresh name[)][.]isNone then match ← Names[.]find name with [|] some s => if ← present env s then localAction s else return [{] found := ← invalidTarget env [}] [|] none => return [{] found := ← invalidTarget env [}] else match ← Names[.]find name with [|] some s => localAction s [|] none => let s ← Names[.]claim name try localAction s finally if ← s[.]letGo then Names[.]dropOwn s[.]id' \
   'let valid := [(]Linger[.]Target[.]Name[.]fresh new[)][.]isSome' \
   '[|] [.]attach _ target _, [.]attach mode command => if mode == [.]readOnly then withSession env request target fun s => reply [(]cmdAttach env s mode command[)] else withNew env request target fun s => reply [(]cmdAttach env s mode command[)]' \
   '[|] [.]start target _ _, [.]start program args => withNew env request target fun s => reply [(]cmdStart env s [(]program :: args[)][)]' \
@@ -125,9 +126,10 @@ done
 # `cmdListNamed` takes the worse through the command line's bundle (`Linger.App.cli.worse`), each
 # read of a daemon's report, by `startStatus`, which an attach's `connectUpsert` reads its own
 # through, and `resumeStatus`, reads through it (`failedFound`, `Linger.App.cli.ofCode`) and says
-# the line the daemon reported (`toldLine`), the selector reads a failed listing's status with the
-# reader `main` hands it, the bundle's, as roles.sh holds `main`, and the program names the spec's
-# `Api.Found.worse` and `Os.Answer.ofCode` only in the bundle.
+# the line the daemon reported (`toldLine`), as the wait for a daemon that was told to end reads
+# whether its first writes were late (`awaitDaemonEnd`), the selector reads a failed listing's
+# status with the reader `main` hands it, the bundle's, as roles.sh holds `main`, and the program
+# names the spec's `Api.Found.worse` and `Os.Answer.ofCode` only in the bundle.
 for tie in \
   'found := Linger[.]App[.]cli[.]worse found remote[.]found else match rows[.]find[?] [(]·[.]lookup "name" == some target[.]name[)] with' \
   '[|] none => found := Linger[.]App[.]cli[.]worse found [(]← noSession env target[.]name[)] [|] some [(][.]recorded [(]some ending[)][)] =>' \
@@ -140,7 +142,7 @@ for tie in \
   flat_has "$cli_code" "$tie" \
     || fail "a command's findings or a status read back bypass Linger.App.cli's worse and ofCode, which cli_one_meaning and signals_standard state: $tie"
 done
-[ "$(code_count 'failedFound status' Linger/App/WorldCode/Api.lean)" -eq 2 ] \
+[ "$(code_count 'failedFound status' Linger/App/WorldCode/Api.lean)" -eq 3 ] \
   && [ "$(code_count 'ofCode status' Linger/App/WorldCode/Api.lean)" -eq 1 ] \
   || fail "a status a daemon reported is read other than through failedFound, the command line's ofCode"
 for tie in \
