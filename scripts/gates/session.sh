@@ -811,10 +811,28 @@ for tie in \
   flat_has "$record_code" "$tie" \
     || fail "an end record is written other than whole and durably, through Os.Shell.replaceFile: $tie"
 done
-# A command reads a name's end record as `answers_true` states it, through the store's
-# `readRecord`.
-flat_has "$cli_code" 'return [.]recorded [(]Linger[.]Session[.]store[.]readRecord [(]← IO[.]ofExcept loaded[)][)]' \
-  || fail "a command reads a name's end record otherwise than through the store's readRecord (answers_true)"
+# A command reads what a name no daemon answers for keeps as `kept_alike` states it, through the
+# client's `kept`: its end record, read holding the name when the record needs it, and whether its
+# checkpoint and its final screen are there, and the latest tmux-resurrect save only when it keeps
+# none of them, as only then `kept` reads it (`Kept.of_pane`); `wait` and `ls NAME` hear what it
+# keeps as `kept` answers it, and a kill discards what the client's `discard` says, holding the
+# name, its files before its end record. The program names the parts only through the bundle.
+for tie in \
+  'private def keptOf [(]env : Env[)] [(]s : Names[.]Ref[)] [(]record : Option [(]List UInt8[)][)] : IO Linger[.]App[.]Kept := do let checkpoint ← System[.]FilePath[.]pathExists [(]← Paths[.]ckptPath s[.]id[)] let final ← System[.]FilePath[.]pathExists [(]← Paths[.]finalPath s[.]id[)] match Linger[.]App[.]client[.]kept record checkpoint final false with [|] [.]nothing false => return Linger[.]App[.]client[.]kept record checkpoint final [(]← env[.]source[.]row s[.]name[)][.]isSome [|] kept => return kept' \
+  'let record ← Record[.]load s[.]id if [(]Linger[.]Session[.]Record[.]settled record[)][.]isSome then return [.]kept [(]← keptOf env s record[)]' \
+  'let read : IO [(]Except IO[.]Error Linger[.]App[.]Kept[)] := [(]Record[.]load s[.]id >>= keptOf env s[)][.]toBaseIO' \
+  'return [.]kept [(]← IO[.]ofExcept loaded[)]' \
+  '[|] [.]kept kept => return [(][.]recorded kept[.]answer, [(]keptLine s[.]name kept[)][.]getD ""[)]' \
+  '[|] some [(][.]kept kept[)] => return [(][.]recorded kept[.]answer, ""[)]' \
+  'private def dropKept [(]env : Env[)] [(]s : Names[.]Ref[)] : IO Kill[.]Discard := do let plan := Linger[.]App[.]client[.]discard [(]← keptOf env s [(]← Record[.]load s[.]id[)][)] match plan with [|] [.]save => discard <[|] dropSaved s[.]id Record[.]save s[.]id [.]dismissed [|] [.]screen => discard <[|] dropSaved s[.]id [|] [.]ending => Record[.]save s[.]id [.]dismissed [|] [.]pane [|] [.]nothing => pure [(][)] return plan' \
+  'return ← [(]dropKept env s[)][.]toBaseIO' \
+  '[|] none => match ← discardKept env s with [|] [.]ok [.]pane => if ← env[.]source[.]dismiss s[.]name [(][(]← monotonicMs[)] [+] Linger[.]App[.]client[.]heldNameMs[)] then return [.]done noSession env s[.]name [|] [.]ok [.]nothing => noSession env s[.]name [|] [.]ok plan => return plan[.]found'; do
+  flat_has "$cli_code" "$tie" \
+    || fail "a command reads or discards what a name keeps otherwise than through the client's kept and discard (kept_alike): $tie"
+done
+! code_grep '(^|[^[:alnum:]_.])((Linger[.])?App[.])?(Kept[.]of|Kill[.]discard)([^[:alnum:]_]|$)' \
+    'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*.lean' \
+  || fail "the program reads or discards what a name keeps by the parts the bundle is built of: call them through Linger.App.client.kept and discard, which kept_alike states"
 # A summary reads what a daemon published in its name's end record as `formats_round_trip` states
 # it, through the store's `published`, and no runtime shell reads it by the decoder the store is
 # built of.
@@ -857,7 +875,9 @@ done
 # locks where `Capture.work` reads them held: it loads and renders holding both locks and writes
 # once it has let them go. It reads the checkpoint, or else the final screen a program that ended by
 # itself left (`step_final_screen`), and renders what `Capture.shows` decides of what it read
-# (`resume_restores`), deciding nothing itself. A daemon that went before it answered, or a name
+# (`resume_restores`), deciding nothing itself; of a name it finds no screen of whose pane the
+# latest tmux-resurrect save has, it says so, as `wait` does (`paneLine`), reading the save once it
+# let the locks go. A daemon that went before it answered, or a name
 # held, as an ending daemon holds it, is looked at again for `Wait.heldNameMs`, and then the capture
 # could not find out, as `wait` could not; a daemon that lost the conversation and still answers
 # `info` is asked once more, and a second loss is its answer, so no live daemon renders a reply it
@@ -869,7 +889,7 @@ done
 for tie in \
   'private def runHolding [(]s : Names[.]Ref[)] [(]plan : List Linger[.]App[.]Capture[.]Step[)] [(]run : Linger[.]App[.]Capture[.]Step → IO Unit[)] : IO Unit := do for phase in Linger[.]App[.]client[.]phases plan do match phase with [|] [.]locked inside => Paths[.]withSessionLock s[.]id [(]inside[.]forM run[)] [|] [.]unlocked step => run step' \
   'try runHolding s Linger[.]App[.]client[.]capture fun step => do entered[.]set true match step with [|] [.]load => match ← Resume[.]readCkpt s[.]id with [|] some bytes => files[.]set [(]some bytes, none[)] [|] none => files[.]set [(]none, ← Resume[.]readFinal s[.]id[)] [|] [.]render =>' \
-  '[|] [.]write => match ← shown[.]get with [|] [.]session bytes => sink [(]ByteArray[.]mk bytes[.]toArray[)] found[.]set [.]done [|] [.]refusal said why => say env why found[.]set said [|] [.]acquire [|] [.]release => pure [(][)] catch err => if ← entered[.]get then throw err return [.]held err[.]toString return [.]read [(]← found[.]get[)]' \
+  '[|] [.]write => match ← shown[.]get with [|] [.]session bytes => sink [(]ByteArray[.]mk bytes[.]toArray[)] found[.]set [.]done [|] [.]refusal [.]missing why => say env [(]if [(]← env[.]source[.]row s[.]name[)][.]isSome then paneLine s[.]name else why[)] found[.]set [.]missing [|] [.]refusal said why => say env why found[.]set said [|] [.]acquire [|] [.]release => pure [(][)] catch err => if ← entered[.]get then throw err return [.]held err[.]toString return [.]read [(]← found[.]get[)]' \
   'private def answers [(]id : String[)] : IO Bool := do match ← queryInfo id [(]some [(][(]← monotonicMs[)] [+] Client[.]replySilenceMs[.]toNatClampNeg[)][)] [(]retainUnavailable := false[)] with [|] some [(][.]ok _[)] => return true [|] _ => return false' \
   'match ← Client[.]oneShot s[.]id m sink with [|] some [(][.]lost why[)] => if ← answers s[.]id then if cut then say env' \
   'cut := true offline := false [|] some [.]silent => silent := true [|] some [(][.]exited _[)] =>' \

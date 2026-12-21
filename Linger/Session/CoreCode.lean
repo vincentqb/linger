@@ -382,7 +382,7 @@ def outcomeFields : Outcome → List (String × String)
 /-- How `info` reports how a session ended: its program's ending as `outcomeFields` reports it, or,
 for a session a signal to its daemon saved, `saved` with that signal's number and no `exit`,
 since its program has no status to report, so no saved session reads as an ending of its
-program (`answers_true`), and nothing for a dismissed tmux pane, which no program ran. -/
+program (`answers_true`), and nothing for a name of which a kill discarded what it kept. -/
 def endingFields : Ending → List (String × String)
   | .program outcome => outcomeFields outcome
   | .saved signal => [("saved", toString signal.toNat)]

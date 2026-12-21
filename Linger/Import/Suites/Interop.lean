@@ -669,16 +669,22 @@ private def adoptHomeless (f : Fixture) : IO Bool := do
     ok := ok && resumed
   return ok
 
-/-- A kill of a saved pane writes an end record and nothing else, which says only that the pane
-was dismissed, so `wait` answers for it, as before the kill, that no session has the name, and no
-signal, and `ls` of its name lists no row and finds no session (`named_as_listed`); the pane stays
-hidden, even once the save is written again; a kill of a name neither linger nor the save knows
-finds nothing. -/
+/-- A kill of a saved pane writes an end record and nothing else, which says only that a kill
+discarded what the name kept, so `wait` answers for it, as before the kill, that no session has
+the name, and no signal: before the kill, as `capture` does, that the latest tmux-resurrect save
+has a pane of the name, which `linger resume NAME` runs, and after it, that a kill discarded
+what the name kept. `ls` of its name lists no row and finds no session (`named_as_listed`); the
+pane stays hidden, even once the save is written again; a kill of a name neither linger nor the
+save knows finds nothing. -/
 private def killDismisses (f : Fixture) : IO Bool := do
   let text := paneLine "dismissed" "0" "0" (f.root / "home").toString ""
   f.writeSave text
   let before ← namesIn (System.FilePath.mk f.env.dir)
-  let (waitBefore, _, _) ← f.cli #["wait", "dismissed-w0-p0"]
+  let pane :=
+    "no session 'dismissed-w0-p0': the latest tmux-resurrect save has a pane of that name, which \
+      `linger resume dismissed-w0-p0` runs"
+  let (waitBefore, _, waitBeforeErr) ← f.cli #["wait", "dismissed-w0-p0"]
+  let (captureBefore, captured, captureBeforeErr) ← f.cli #["capture", "dismissed-w0-p0"]
   let (rc, _, err) ← f.cli #["kill", "dismissed-w0-p0"]
   let after ← namesIn (System.FilePath.mk f.env.dir)
   let written := after.filter (!before.contains ·)
@@ -693,8 +699,12 @@ private def killDismisses (f : Fixture) : IO Bool := do
         (fun name => name == "dismissed-w0-p0.end" || name.endsWith ".lock" || name == ".locks") &&
       written.contains "dismissed-w0-p0.end" &&
       waitBefore == (Linger.Os.Answer.code .notFound) &&
+      has waitBeforeErr pane &&
+      captureBefore == Linger.Os.Answer.code .notFound &&
+      captured.isEmpty &&
+      has captureBeforeErr pane &&
       waitRc == (Linger.Os.Answer.code .notFound) &&
-      has waitErr "dismissed" &&
+      has waitErr "no session 'dismissed-w0-p0': a kill discarded what it kept" &&
       namedRc == Linger.Os.Answer.code .notFound &&
       named.isEmpty &&
       has namedErr "no session" &&
@@ -1734,7 +1744,7 @@ def runWith (binary : String) : IO UInt32 := do
           adoptUnreadable),
         ("a resume of a saved pane whose directory is gone runs it in the account's home when HOME is unset, empty or relative",
           adoptHomeless),
-        ("a kill of a saved pane leaves only an end record that says it was dismissed, and hides it for good",
+        ("wait and capture of a saved pane say that linger resume NAME runs it, and a kill of it leaves only an end record that says a kill discarded what it kept, and hides it for good",
           killDismisses),
         ("tmux is an unknown word, refused as any other", retiredSpellings),
         ("a configured directory with no last lists no pane, without falling back or scanning history",

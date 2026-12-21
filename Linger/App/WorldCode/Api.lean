@@ -23,7 +23,6 @@ import Linger.App.CoreCode.Serve
 public import Linger.App.WorldCode.Remote
 import Linger.Session.WorldCode.Resume
 import Linger.Session.WorldCode.Record
-import Linger.Session.CoreCode.Checkpoint
 public import Linger.Session.CoreCode.Machine -- shake: keep (the compiler unfolds `impl.State` publicly)
 import Std.Async.Signal
 import Linger.Display.CoreCode.Status
@@ -226,6 +225,13 @@ shell answers for a command it cannot find. -/
 private def noSession (env : Env) (name : String) : IO Found := do
   say env s!"no session '{name}'"
   return .missing
+
+/-- The line a command that finds no session of the name `name` says when the latest tmux-resurrect
+save has a pane of that name that no record names: that no session has it, and that the save has
+the pane, which `linger resume NAME` runs. -/
+private def paneLine (name : String) : String :=
+  s!"no session '{name}': the latest tmux-resurrect save has a pane of that name, which `linger \
+    resume {name}` runs"
 
 /-- Whether a daemon's `info` answer says that its session ended, as the process reads an answer
 (`Process.heard`): it gives the fields of an ending, a program's `exit` or a saved session's
@@ -2675,8 +2681,9 @@ through loading and rendering, and lets them go before it writes what it rendere
 reader that does not read holds up no attach or resume (`locks_to_read_holds`). It reads the
 name's checkpoint, or, when it has none, the final screen a program that ended by itself left
 (`Effect.finalScreen`), and shows what `Capture.shows` decides of them (`resume_restores`): a
-terminal, rendered by `render`, or why there is none; a name another process holds is `held`,
-with why. Never start or modify a session. -/
+terminal, rendered by `render`, or why there is none, which, of a name with neither whose pane the
+latest tmux-resurrect save has, says so, as `wait` does (`paneLine`); a name another process holds
+is `held`, with why. Never start or modify a session. -/
 private def readOffline (env : Env) (s : Names.Ref) (render : Terminal.Vt.Vt → List UInt8)
     (sink : ByteArray → IO Unit) : IO Offline := do
   -- the bytes it read of the checkpoint, and of the final screen when there is no checkpoint
@@ -2714,6 +2721,9 @@ private def readOffline (env : Env) (s : Names.Ref) (render : Terminal.Vt.Vt →
           | .session bytes =>
             sink (ByteArray.mk bytes.toArray)
             found.set .done
+          | .refusal .missing why =>
+            say env (if (← env.source.row s.name).isSome then paneLine s.name else why)
+            found.set .missing
           | .refusal said why =>
             say env why
             found.set said
@@ -2939,53 +2949,88 @@ where
     finally
       close fd
 
-/-- Say how the session ended when a signal killed its program, how its program ended is
-unknown, or a signal to its daemon saved it, and that no session has the name when a kill
-dismissed its tmux pane; an exit status says the rest. -/
-private def sayEnding (env : Env) (name : String) : Linger.Session.Ending → IO Unit
-  | .program (.exited _) => pure ()
-  | .dismissed => say env s!"no session '{name}' (a kill dismissed its tmux pane)"
-  | .program outcome =>
-    say env s!"session '{name}' ended ({(Client.Ending.outcome outcome).describe})"
+/-- The line said of how the session `name` ended when a signal killed its program, how its program
+ended is unknown, or a signal to its daemon saved it, and that no session has the name when a kill
+discarded what it kept; none when its program exited, whose exit status says it. -/
+private def endingLine (name : String) : Linger.Session.Ending → Option String
+  | .program (.exited _) => none
+  | .dismissed => some s!"no session '{name}': a kill discarded what it kept"
+  | .program outcome => some s!"session '{name}' ended ({(Client.Ending.outcome outcome).describe})"
   | .saved signal =>
-    say env
+    some
       s!"session '{name}' was saved when signal {signal} stopped its daemon; `linger resume \
           {name}` runs it again"
+
+/-- Say how the session ended, as `endingLine` words it. -/
+private def sayEnding (env : Env) (name : String) (ending : Linger.Session.Ending) : IO Unit := do
+  if let some line := endingLine name ending then
+    say env line
+
+/-- The line said of what the name `name` keeps while no daemon answers for it (`Kept`): what
+`endingLine` says of what a wait hears of it (`Kept.answer`), with, of a save whose end record does
+not say how it ended, that `linger resume NAME` runs it again; of a pane, that no session has the
+name and that the latest tmux-resurrect save has a pane of it, which `linger resume NAME` runs; and
+of a name no session took, that no session has it. -/
+private def keptLine (name : String) : Linger.App.Kept → Option String
+  | .save none =>
+    some s!"session '{name}' ended (outcome unknown); `linger resume {name}` runs it again"
+  | .pane => some (paneLine name)
+  | .nothing false => some s!"no session '{name}'"
+  | kept => kept.answer.bind (endingLine name)
+
+/-- What the name of the session `s` keeps while no daemon answers for it, as every command reads
+it (`Linger.App.client.kept`, `kept_alike`): from the bytes of its end record, `record`, and whether
+its checkpoint and its final screen are there, and, only when it keeps none of them, as only then
+`Kept.of` reads it (`Kept.of_pane`), whether the latest tmux-resurrect save has a pane of its name
+that no record names (`Source.row`). -/
+private def keptOf (env : Env) (s : Names.Ref) (record : Option (List UInt8)) :
+    IO Linger.App.Kept := do
+  let checkpoint ← System.FilePath.pathExists (← Paths.ckptPath s.id)
+  let final ← System.FilePath.pathExists (← Paths.finalPath s.id)
+  match Linger.App.client.kept record checkpoint final false with
+  | .nothing false =>
+    return Linger.App.client.kept record checkpoint final (← env.source.row s.name).isSome
+  | kept =>
+    return kept
 
 /-- What answers for a name when no daemon does. -/
 private inductive Unanswered where
   /-- Another process holds the name, as a daemon does while it starts or ends; `why` says so. -/
   | held (why : String)
-  /-- The name's end record says this (`Record.answer`), read while holding the name when the
-  answer depends on it (`Record.settled`). -/
-  | recorded (ending : Option Linger.Session.Ending)
+  /-- What the name keeps (`keptOf`), read while holding the name when its end record needs it
+  (`Record.settled`). -/
+  | kept (kept : Linger.App.Kept)
 
-/-- Read the name's end record. A missing record or one that says how its program ended answers
-at once (`Record.settled`); only a running one needs the name held to read, since a reader that
-can hold the name knows the record's daemon is gone: one look, which `wait` repeats, or, with
-`deadline`, looks until then, on the monotonic clock, while another process holds the name and no
-daemon answers for it (`Paths.withSessionLockBy`). A record that cannot be read throws. -/
-private def unanswered (name : String) (deadline : Option Nat) : IO Unanswered := do
-  if let some answer := Linger.Session.Record.settled (← Record.load name) then
-    return .recorded answer
-  let read : IO (Except IO.Error (Option (List UInt8))) := (Record.load name).toBaseIO
+/-- Read what the name of the session `s` keeps (`keptOf`). With a missing end record, or one that
+says how its session ended (`Record.settled`), it reads it at once; only a running one, or bytes
+that are no record, need the name held to read, since a reader that can hold the name knows the
+record's daemon is gone: one look, which `wait` repeats, or, with `deadline`, looks until then, on
+the monotonic clock, while another process holds the name and no daemon answers for it
+(`Paths.withSessionLockBy`). A record that cannot be read throws. -/
+private def unanswered (env : Env) (s : Names.Ref) (deadline : Option Nat) : IO Unanswered := do
+  let record ← Record.load s.id
+  if (Linger.Session.Record.settled record).isSome then
+    return .kept (← keptOf env s record)
+  let read : IO (Except IO.Error Linger.App.Kept) := (Record.load s.id >>= keptOf env s).toBaseIO
   let loaded ←
     try
       match deadline with
       | some due =>
-        Paths.withSessionLockBy name due read
+        Paths.withSessionLockBy s.id due read
       | none =>
-        Paths.withSessionLock name read
+        Paths.withSessionLock s.id read
     catch err =>
       return .held err.toString
-  return .recorded (Linger.Session.store.readRecord (← IO.ofExcept loaded))
+  return .kept (← IO.ofExcept loaded)
 
 /-- One look at `name` for `wait` (`Wait.Heard`): its daemon's reply to `m`, given up after
-`silenceMs` of silence, or, with no daemon to answer, its end record, that a daemon holds it, as
-one of another runtime directory that shares the state directory does while it listens there,
-which its daemon lock tells (`Paths.daemonLockPath`), or that another process holds it; with why,
-for a refusal or a held name. -/
-private def hear (s : Names.Ref) (m : Msg) (silenceMs : Int32) : IO (Wait.Heard × String) := do
+`silenceMs` of silence, or, with no daemon to answer, what the name keeps (`Kept.answer`), that a
+daemon holds it, as one of another runtime directory that shares the state directory does while it
+listens there, which its daemon lock tells (`Paths.daemonLockPath`), or that another process holds
+it; with what to say: why, for a refusal or a held name, and of what the name keeps, its line
+(`keptLine`). -/
+private def hear (env : Env) (s : Names.Ref) (m : Msg) (silenceMs : Int32) :
+    IO (Wait.Heard × String) := do
   match ← Client.oneShot s.id m unshown (untilDone := false) (silenceMs := silenceMs) with
   | some (.exited (.outcome outcome)) =>
     return (.ended (.program outcome), "")
@@ -3000,9 +3045,9 @@ private def hear (s : Names.Ref) (m : Msg) (silenceMs : Int32) : IO (Wait.Heard 
   | some .done =>
     return (.refused, s!"no exit status from '{s.name}'")
   | some (.lost _) | none =>
-    match ← unanswered s.id none with
-    | .recorded answer =>
-      return (.recorded answer, "")
+    match ← unanswered env s none with
+    | .kept kept =>
+      return (.recorded kept.answer, (keptLine s.name kept).getD "")
     | .held why =>
       if ← lockHeld (← Paths.daemonLockPath s.id) then
         return (.elsewhere, why)
@@ -3010,11 +3055,13 @@ private def hear (s : Names.Ref) (m : Msg) (silenceMs : Int32) : IO (Wait.Heard 
 
 /-- `wait`: block until the session ends and find what `Wait.decide` does with what each look
 hears, saying why when that is not the program's own exit. The ending comes from its daemon or,
-with no daemon to answer, from the name's end record once nothing else holds the name: the
-program's, or `saved` with the signal for a session a signal to its daemon saved, whose program
-did not end by itself, which exits with 128 plus the signal's number, as a shell's `wait` reports
-a job that signal stopped; `missing`, as a shell's `wait` reports an unknown job, when no session
-has taken the name. A daemon lost during the wait leaves its own record, never an older one. With
+with no daemon to answer, from what the name keeps once nothing else holds the name (`keptOf`,
+`kept_alike`): the program's, or `saved` with the signal for a session a signal to its daemon
+saved, whose program did not end by itself and whose checkpoint `resume` runs again, which exits
+with 128 plus the signal's number, as a shell's `wait` reports a job that signal stopped;
+`missing`, as a shell's `wait` reports an unknown job, when no session has taken the name, when a
+kill discarded what it kept, and of a tmux pane, which is no session. A daemon lost during the wait
+leaves its own record, never an older one. With
 a `deadline` on the monotonic clock, which only a Lean caller gives, `late` once it has passed and
 the session is still running, leaving the session as it is. A refusal is `refused`; linger could
 not find out only for an unknown ending or a name held with no daemon answering for
@@ -3031,16 +3078,17 @@ private def cmdWait (env : Env) (m : Msg) (deadline : Option Nat) (s : Names.Ref
       match deadline with
       | some limit => Int32.ofNat (min (limit - now) 2147483647)
       | none => -1
-    let (heard, why) ← hear s m silenceMs
+    let (heard, why) ← hear env s m silenceMs
     match Linger.App.client.wait deadline heldSince (← monotonicMs) heard with
     | .answer found =>
       match found, heard with
       | .late, _ =>
         say env s!"timed out waiting for '{s.name}'"
-      | _, .ended ending | _, .recorded (some ending) =>
+      | _, .ended ending =>
         sayEnding env s.name ending
-      | _, .recorded none =>
-        say env s!"no session '{s.name}'"
+      | _, .recorded _ =>
+        unless why.isEmpty do
+          say env why
       | _, .refused =>
         say env why
       | _, .held =>
@@ -3094,14 +3142,49 @@ private def dropSaved (name : String) : IO Bool := do
     return true
   return final
 
-/-- Discard the saved or ended session `name` while holding the name, which another process may
-hold while it reads, for up to `Wait.heldNameMs` (`Paths.withSessionLockBy`): whether it had a
-checkpoint or a final screen to discard, or why another process holds the name. -/
+/-- Discard what the session `name` left itself, its checkpoint and its final screen, while holding
+the name, which another process may hold while it reads, for up to `Wait.heldNameMs`
+(`Paths.withSessionLockBy`), keeping its end record: whether it had either to discard, or why
+another process holds the name. -/
 private def discardSaved (name : String) : IO (Except String Bool) := do
   let discarded ←
     try
       Paths.withSessionLockBy name ((← monotonicMs) + Linger.App.client.heldNameMs) do
           return ← (dropSaved name).toBaseIO
+    catch err =>
+      return .error err.toString
+  return .ok (← IO.ofExcept discarded)
+
+/-- Discard the newest of what the name of the session `s` keeps while no daemon answers for it
+(`keptOf`), as `Kill.discard` says (`Linger.App.client.discard`, `kept_alike`): of a save, its
+checkpoint and its final screen, and only then its end record, which becomes `dismissed`, so that
+a kill cut short between the two leaves nothing `resume` runs; of the screen of a session whose
+program ended, its checkpoint and its final screen, keeping how its program ended; of how a
+program ended, when that is all the name keeps, its end record, which becomes `dismissed`; and
+nothing of a pane, which the kill hides once it has let the name go (`Source.dismiss`), or of a
+name that keeps nothing. What it discards. -/
+private def dropKept (env : Env) (s : Names.Ref) : IO Kill.Discard := do
+  let plan := Linger.App.client.discard (← keptOf env s (← Record.load s.id))
+  match plan with
+  | .save =>
+    discard <| dropSaved s.id
+    Record.save s.id .dismissed
+  | .screen =>
+    discard <| dropSaved s.id
+  | .ending =>
+    Record.save s.id .dismissed
+  | .pane | .nothing =>
+    pure ()
+  return plan
+
+/-- Discard what the name of the session `s` keeps as `dropKept` does, while holding the name,
+which another process may hold while it reads, for up to `Wait.heldNameMs`
+(`Paths.withSessionLockBy`): what it discards, or why another process holds the name. -/
+private def discardKept (env : Env) (s : Names.Ref) : IO (Except String Kill.Discard) := do
+  let discarded ←
+    try
+      Paths.withSessionLockBy s.id ((← monotonicMs) + Linger.App.client.heldNameMs) do
+          return ← (dropKept env s).toBaseIO
     catch err =>
       return .error err.toString
   return .ok (← IO.ofExcept discarded)
@@ -3179,14 +3262,15 @@ answers its `info` on the same connection (`askEnd`), told by the start it repor
 once that daemon has had `Wait.heldNameMs`, a session it still answers for as itself has not
 ended, `refused`, and one whose name a process holds that `kill` cannot tell from it is
 `unknown`, each said. Once no process holds the name, what a program that ended by itself as the
-kill came left, its final screen and, when nobody saw it end, its checkpoint, is discarded, as for
-a session with no daemon. With no daemon, a saved session is discarded instead, an ended one
-included, its final screen too, whose end record stays for `wait` and `ls`, so a kill of a session
-whose ending was seen discards its final screen and is `done`; and a name no record names whose
-pane the latest tmux-resurrect save has gets the end record a kill leaves, which hides the pane
+kill came left, its final screen and, when nobody saw it end, its checkpoint, is discarded, keeping
+how it ended. With no daemon, the kill discards the newest of what the name keeps and is `done`
+(`discardKept`, `kept_alike`): a save, whose end record then says that a kill discarded it; the
+screen of a session whose program ended, seen or not, keeping how it ended for `wait` and `ls`;
+how a program ended, when that is all the name keeps, which then says that a kill discarded it;
+and the latest tmux-resurrect save's pane of the name, which the end record a kill leaves hides
 (`Source.dismiss`), each holding the name, which another process may hold while it reads, for up
-to `Wait.heldNameMs`. No session is `missing`; a refusal, or a saved session's name another
-process still holds then, says why and is `refused`. -/
+to `Wait.heldNameMs`. A name that keeps nothing is `missing`; a refusal, or a name another process
+still holds then, says why and is `refused`. -/
 private def cmdKill (env : Env) (m : Msg) (s : Names.Ref) : IO Found := do
   match ← askEnd s m with
   | some (.refused why) =>
@@ -3218,13 +3302,15 @@ private def cmdKill (env : Env) (m : Msg) (s : Names.Ref) : IO Found := do
       | .again =>
         discard <| nap (taken + Linger.App.client.heldNameMs) 20
   | none =>
-    match ← discardSaved s.id with
-    | .ok true =>
-      return .done
-    | .ok false =>
+    match ← discardKept env s with
+    | .ok .pane =>
       if ← env.source.dismiss s.name ((← monotonicMs) + Linger.App.client.heldNameMs) then
         return .done
       noSession env s.name
+    | .ok .nothing =>
+      noSession env s.name
+    | .ok plan =>
+      return plan.found
     | .error why =>
       say env why
       return .refused
@@ -3369,9 +3455,9 @@ private def cmdRename (env : Env) (new old : String) : IO Found := do
 
 /-- What `ls NAME` found of the local name `name` (`Named.Heard`), given the rows the listing of
 every session gave the names it lists, `rows`: the row it gives the name, of its live or saved
-session; else what the end record of the session the name leads to says, read holding the name
-when the answer depends on it, for up to `Wait.heldNameMs` while another process holds it, `none`
-when the name leads to no session, and of a record that says nothing, the row of the latest
+session; else what the session the name leads to keeps says (`keptOf`, `Kept.answer`), read
+holding the name when the answer depends on it, for up to `Wait.heldNameMs` while another process
+holds it, `none` when the name leads to no session, and of a pane, the row of the latest
 tmux-resurrect save's pane of the name, which that listing lists while no record names it; or that
 another process held the name throughout, with why, once that listing, asked again, still gives the
 name no row, as it gives one of a daemon that came up meanwhile. -/
@@ -3380,17 +3466,17 @@ private def namedHeard (env : Env) (rows : List (List (String × String))) (name
   if let some row := rows.find? (·.lookup "name" == some name) then
     return (.listed row, "")
   let deadline := (← monotonicMs) + Linger.App.client.heldNameMs
-  match ← (← Names.find name).mapM (unanswered ·.id (some deadline)) with
+  match ← (← Names.find name).mapM (unanswered env · (some deadline)) with
   | none =>
     return (.recorded none, "")
-  | some (.recorded none) =>
+  | some (.kept .pane) =>
     match ← env.source.row name with
     | some row =>
       return (.listed row, "")
     | none =>
       return (.recorded none, "")
-  | some (.recorded (some ending)) =>
-    return (.recorded (some ending), "")
+  | some (.kept kept) =>
+    return (.recorded kept.answer, "")
   | some (.held why) =>
     -- the look ends once a daemon answers for the name, as one that came up meanwhile does:
     -- its row is the name's

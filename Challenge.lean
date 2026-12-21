@@ -6919,6 +6919,60 @@ theorem named_as_listed_rejects_edited :
         Session.impl.outcomeFields := by
   sorry
 
+theorem kept_alike : App.KeptAlike App.client Session.process := by sorry
+
+@[kills kept_alike]
+theorem kept_alike_rejects_saved_outlives_save :
+    ¬App.KeptAlike (App.Client.savedOutlivesSave App.client) Session.process := by sorry
+
+@[kills kept_alike]
+theorem kept_alike_rejects_unseen_as_save :
+    ¬App.KeptAlike (App.Client.unseenAsSave App.client) Session.process := by sorry
+
+@[kills kept_alike]
+theorem kept_alike_rejects_final_unread :
+    ¬App.KeptAlike (App.Client.finalUnread App.client) Session.process := by sorry
+
+@[kills kept_alike]
+theorem kept_alike_rejects_save_record_kept :
+    ¬App.KeptAlike (App.Client.keepsSaveRecord App.client) Session.process := by sorry
+
+@[kills kept_alike]
+theorem kept_alike_rejects_unseen_dismissed :
+    ¬App.KeptAlike (App.Client.dismissesUnseen App.client) Session.process := by sorry
+
+@[kills kept_alike]
+theorem kept_alike_rejects_screen_dismissed :
+    ¬App.KeptAlike (App.Client.dismissesScreen App.client) Session.process := by sorry
+
+@[kills kept_alike]
+theorem kept_alike_rejects_ending_kept :
+    ¬App.KeptAlike (App.Client.keepsEnding App.client) Session.process := by sorry
+
+@[kills kept_alike]
+theorem kept_alike_rejects_pane_kept :
+    ¬App.KeptAlike (App.Client.keepsPane App.client) Session.process := by sorry
+
+@[kills kept_alike]
+theorem kept_alike_rejects_nothing_dismissed :
+    ¬App.KeptAlike (App.Client.dismissesNothing App.client) Session.process := by sorry
+
+@[kills kept_alike]
+theorem kept_alike_rejects_resumes_fresh :
+    ¬App.KeptAlike App.client (Process.resumesFresh Session.process) := by sorry
+
+@[kills kept_alike]
+theorem kept_alike_rejects_checkpoint_only :
+    ¬App.KeptAlike (App.Client.checkpointOnly App.client) Session.process := by sorry
+
+@[kills kept_alike]
+theorem kept_alike_rejects_waits_on_dismissed :
+    ¬App.KeptAlike (App.Client.waitsOnDismissed App.client) Session.process := by sorry
+
+@[kills kept_alike]
+theorem kept_alike_rejects_lists_dismissed :
+    ¬App.KeptAlike (App.Client.listsDismissed App.client) Session.process := by sorry
+
 theorem chooser_explicit : Selector.Picker.Explicit Selector.impl Display.listing := by sorry
 
 @[kills chooser_explicit]

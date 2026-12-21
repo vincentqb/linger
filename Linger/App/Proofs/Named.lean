@@ -14,8 +14,8 @@ import Linger.Session.Proofs.Impl
 `ls NAME` of a name the listing of every session lists gives that row; of a name with no socket
 and no checkpoint, whose end record says how its program ended, the row of that ending, its name,
 the status and attention a listing reads of such a row and its program's ending; of one whose end
-record says that a signal saved a session whose checkpoint is gone or that a kill dismissed its
-pane, or says nothing, no row, `missing`; and of one another process held throughout, `refused`
+record says that a signal saved a session whose checkpoint is gone or that a kill discarded what it
+kept, or says nothing, no row, `missing`; and of one another process held throughout, `refused`
 (`App.NamedAsListed`). -/
 
 namespace Linger.App
@@ -34,7 +34,7 @@ theorem Named.ending_row (name : String) (o : Session.Outcome) (status attention
 (`named_as_listed`): linger's client lists a name the listing of every session lists by that row,
 and a name whose end record alone says how its program ended by the row of that ending, read as a
 listing reads such a row; it finds `missing` a name whose record says nothing, that a signal saved
-a session whose checkpoint is gone or that a kill dismissed its pane, and `refused` one another
+a session whose checkpoint is gone or that a kill discarded what it kept, and `refused` one another
 process held throughout. -/
 theorem named_as_listed_holds :
     NamedAsListed client Display.listing Display.status Session.impl.outcomeFields := by

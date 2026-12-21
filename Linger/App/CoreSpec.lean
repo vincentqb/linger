@@ -2099,8 +2099,8 @@ a row (`L.rowFields`): its name, the status a row of that end record shows
 unread, as no session is left to look at, and how its program ended, with no `state` field, as it
 neither runs nor is saved, so that it reads `ended` and how, and never `(busy)`; of
 a name that leads to no session or that no session took, and of one whose end record says that a
-signal to its daemon saved a session whose checkpoint is gone, or that a kill dismissed its tmux
-pane, no row, `missing`, as `resume` finds each; and of a name another process held throughout,
+signal to its daemon saved a session whose checkpoint is gone, or that a kill discarded what it
+kept, no row, `missing`, as `resume` finds each; and of a name another process held throughout,
 no row, `refused`. -/
 @[expose, reducible]
 def NamedAsListed {V : Type} (K : Client.Policy V) (L : Display.Listings) (S : Display.Statuses)
@@ -2118,6 +2118,52 @@ def NamedAsListed {V : Type} (K : Client.Policy V) (L : Display.Listings) (S : D
     (∀ name, K.named name (.recorded (some .dismissed)) = .answer .missing) ∧
     (∀ name, K.named name (.recorded none) = .answer .missing) ∧
     ∀ name, K.named name .held = .answer .refused
+
+/-! ## What a name keeps, every command reads alike -/
+
+/-- **Every command reads what a name keeps alike, and a kill discards the newest of it**
+(`kept_alike`), given linger's client (`K`) and the session's process (`P`), of a name no daemon
+answers for, from its files: the bytes of its end record, `none` for no file, its checkpoint and its
+final screen, each present or not, and whether the latest tmux-resurrect save has a pane of the name
+that no record of it hides. Each command reads them as `Kept.of` does. A kill discards a save,
+leaving `dismissed`; the screen of a session whose program ended, its checkpoint or its final
+screen, keeping how it ended; how a program ended, when that is all the name keeps, leaving
+`dismissed`; and a pane, hiding it; and it finds no session of a name that keeps nothing. `resume`
+runs again exactly a name whose save a kill would discard, or the checkpoint of a session whose
+program ended unseen, as it takes a pane for a save before it runs it; `capture` shows a screen
+exactly of a name whose screen or save a kill would discard; a wait finds no session exactly of a
+name of which a kill finds nothing, or whose pane it would hide, as a pane is no session; and
+`ls NAME`, of a name the listing of every session does not list, as it lists each checkpoint and
+pane, lists a row exactly of one of which a kill would discard something. -/
+@[expose, reducible]
+def KeptAlike {V : Type} (K : Client.Policy V) (P : Session.Process) : Prop :=
+  (∀ (record : Option (List UInt8)) (checkpoint final pane : Bool),
+      K.kept record checkpoint final pane = Kept.of record checkpoint final pane) ∧
+    (∀ signal, K.discard (.save signal) = .save) ∧
+    (∀ outcome, K.discard (.unseen outcome) = .screen) ∧
+    (∀ outcome, K.discard (.screen outcome) = .screen) ∧
+    (∀ outcome, K.discard (.ending outcome) = .ending) ∧
+    K.discard .pane = .pane ∧
+    (∀ dismissed, K.discard (.nothing dismissed) = .nothing) ∧
+    (∀ (record : Option (List UInt8)) (checkpoint final pane : Bool),
+      P.resumes .nobody checkpoint = .resume ↔
+        K.discard (K.kept record checkpoint final pane) = .save ∨
+          ∃ outcome, K.kept record checkpoint final pane = .unseen outcome) ∧
+    (∀ (record : Option (List UInt8)) (saved final : Option ByteArray) (pane : Bool),
+      K.shows saved final = .missing ↔
+        K.discard (K.kept record saved.isSome final.isSome pane) ≠ .save ∧
+          K.discard (K.kept record saved.isSome final.isSome pane) ≠ .screen) ∧
+    (∀ (record : Option (List UInt8)) (checkpoint final pane : Bool)
+      (deadline heldSince : Option Nat) (now : Nat),
+      Wait.Next.told
+            (K.wait deadline heldSince now
+              (.recorded (K.kept record checkpoint final pane).answer)) =
+          some .notFound ↔
+        K.discard (K.kept record checkpoint final pane) = .nothing ∨
+          K.discard (K.kept record checkpoint final pane) = .pane) ∧
+    ∀ (name : String) (record : Option (List UInt8)) (final : Bool),
+      K.named name (.recorded (K.kept record false final false).answer) = .answer .missing ↔
+        K.discard (K.kept record false final false) = .nothing
 
 /-! ## Views that change only when their meaning does -/
 

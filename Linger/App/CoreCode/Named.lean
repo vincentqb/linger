@@ -19,7 +19,7 @@ every session lists, it lists by that row; a session whose program ended and of 
 is kept, by the row of its ending, its name, the status of such a row
 (`Display.Listing.Row.recorded`) and how its program ended (`Session.outcomeFields`); a name that
 leads to no session or that no session took, and one whose end record says that a signal to its
-daemon saved a session whose checkpoint is gone or that a kill dismissed its tmux pane, it finds
+daemon saved a session whose checkpoint is gone or that a kill discarded what it kept, it finds
 `missing`; and a name another process held throughout, `refused`. -/
 def decide (name : String) : Heard → Next
   | .listed row => .lists row

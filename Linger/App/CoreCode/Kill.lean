@@ -29,4 +29,14 @@ def decide (taken now : Nat) : Heard → Next
   | .asked => if taken + Wait.heldNameMs ≤ now then .answer .refused else .again
   | .held => if taken + Wait.heldNameMs ≤ now then .answer .unknown else .again
 
+/-- What `kill` discards of a name no daemon answers for, given what it keeps: the newest of it, a
+save, the screen of a session whose program ended, seen or not, how a program ended when that is
+all the name keeps, or a pane; and nothing of a name that keeps nothing. -/
+def discard : Kept → Discard
+  | .save _ => .save
+  | .unseen _ | .screen _ => .screen
+  | .ending _ => .ending
+  | .pane => .pane
+  | .nothing _ => .nothing
+
 end Linger.App.Kill

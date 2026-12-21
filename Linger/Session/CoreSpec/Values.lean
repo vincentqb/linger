@@ -120,8 +120,8 @@ inductive Record where
   stops it at logout or shutdown, and saved the session first, as it stood when the signal came:
   its program did not end by itself, and `resume` runs it again from that screen. -/
   | saved (signal : UInt8)
-  /-- A kill dismissed the saved tmux pane of this name, which linger only read: no session took
-  the name and no program ran, so nothing ended. -/
+  /-- A kill discarded what the name kept, a saved session, how a program ended or the saved tmux
+  pane of this name, which linger only read: nothing of it is left for a command to show or run. -/
   | dismissed
   deriving Repr, DecidableEq
 
@@ -134,8 +134,8 @@ inductive Ending where
   | program (outcome : Outcome)
   /-- The daemon was stopped by this signal, and saved the session. -/
   | saved (signal : UInt8)
-  /-- No session ended: a kill dismissed the saved tmux pane of this name, which linger never
-  ran. -/
+  /-- Nothing is kept of the name: a kill discarded it, a saved session, how a program ended or
+  the saved tmux pane of this name, which linger never ran. -/
   | dismissed
   deriving Repr, DecidableEq
 
@@ -149,9 +149,9 @@ def Ending.record : Ending → Record
 /-- The answer that tells how a session ended: its program's, as `Outcome.answer` gives it, or,
 for a session a signal to its daemon saved, `saved` with that signal, whose status says which
 signal, as a shell reports a job that signal stopped, and never a status of its program, which
-did not end by itself and runs again on `resume`; and, for a dismissed tmux pane, that no
-session has the name, `notFound`, as for a name no session ever took: linger never ran it, and a
-dismissal hides it, so no signal and no status of a program is true of it. -/
+did not end by itself and runs again on `resume`; and, of a name a kill discarded, that no
+session has it, `notFound`, as for a name no session ever took: nothing of it is kept, so no
+signal and no status of a program is told of it. -/
 @[expose]
 def Ending.answer : Ending → Os.Answer
   | .program outcome => outcome.answer
@@ -761,7 +761,7 @@ def seenOf : Record → Option Seen
 /-- What a reader holding the name learns from the name's end record file: with no file, that no
 session has taken the name (`none`); from an ended record, how its program ended; from a saved
 record, that a signal stopped its daemon, which saved the session, and no outcome of its
-program; from a dismissed record, that a kill dismissed a saved tmux pane and nothing ended; and
+program; from a dismissed record, that a kill discarded what the name kept; and
 from a running record, whose session gave the name up without saying how it ended,
 or from bytes that are no record, that its program's ending is unknown. -/
 @[expose]

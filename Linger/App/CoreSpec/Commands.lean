@@ -863,11 +863,83 @@ structure Cli where
 
 end Linger.App
 
+namespace Linger.App
+
+/-! ## What a name keeps while no daemon answers for it -/
+
+/-- What a name keeps while no daemon answers for it, as every command reads its files
+(`Kept.of`): `ls NAME`, `wait`, `resume`, `capture` and `kill` each act on what it keeps, and a kill
+discards the newest of it (`Kill.Discard`). -/
+inductive Kept where
+  /-- A session's checkpoint, whose program did not end by itself, which `resume` runs again from
+  its screen: by the signal that stopped its daemon, which saved it, or `none` when its end record
+  does not say, as of a daemon that died while its program ran. -/
+  | save (signal : Option UInt8)
+  /-- The checkpoint of a session whose program ended this way while nobody watched, which an
+  attach shows, telling how it ended, and `resume` runs again from its screen. -/
+  | unseen (outcome : Linger.Session.Outcome)
+  /-- The final screen a session's program left when it ended, which `capture` shows, and how it
+  ended, `unknown` when its end record does not say; nothing runs it again. -/
+  | screen (outcome : Linger.Session.Outcome)
+  /-- Only how the program of the session that last held the name ended. -/
+  | ending (outcome : Linger.Session.Outcome)
+  /-- No session: the latest tmux-resurrect save's pane of the name, which `resume` takes as a
+  save and runs. -/
+  | pane
+  /-- Nothing: a kill discarded what the name kept, when `dismissed`, or no session took it. -/
+  | nothing (dismissed : Bool)
+  deriving Repr, DecidableEq
+
+/-- **What a name no daemon answers for keeps**, read from the bytes of its end record, `none` for
+no file, whether it has a checkpoint and a final screen, and whether the latest tmux-resurrect save
+has a pane of the name that no record of it hides, the newest first: a checkpoint, of a session
+whose program ended unseen when its end record says that it ended (`Session.Record.decode`), and
+otherwise a save, by the signal its record names; then a final screen, with how its program
+ended; then the end record alone, how a program ended, `unknown` of a running session's record or
+of bytes that are no record; then the pane. A record that says that a kill discarded what the name
+kept keeps nothing, and so does one that says that a signal saved a session whose checkpoint is
+gone, as a kill of an older linger left it, or one cut short before it left `dismissed`, which no
+`resume` runs. -/
+@[expose]
+def Kept.of (record : Option (List UInt8)) (checkpoint final pane : Bool) : Kept :=
+  if checkpoint then
+    match record.bind Linger.Session.Record.decode with
+    | some (.ended outcome) => .unseen outcome
+    | some (.saved signal) => .save (some signal)
+    | _ => .save none
+  else
+    if final then
+      match record.bind Linger.Session.Record.decode with
+      | some (.ended outcome) => .screen outcome
+      | _ => .screen .unknown
+    else
+      match record.bind Linger.Session.Record.decode with
+      | some (.ended outcome) => .ending outcome
+      | some (.saved _) | some .dismissed => .nothing true
+      | some (.running _) => .ending .unknown
+      | none => if record.isSome then .ending .unknown else if pane then .pane else .nothing false
+
+/-- **What `wait` and `ls NAME` hear of what a name keeps** while no daemon answers for it
+(`Wait.Heard.recorded`, `Named.Heard.recorded`): of a save, that a signal to its daemon saved it, by
+that signal, and otherwise that linger did not see how it ended; how its program ended, of a
+session whose program ended; that a kill discarded what the name kept, of a name it did; and
+nothing of a pane, which is no session, or of a name no session took. -/
+@[expose]
+def Kept.answer : Kept → Option Linger.Session.Ending
+  | .save (some signal) => some (.saved signal)
+  | .save none => some (.program .unknown)
+  | .unseen outcome | .screen outcome | .ending outcome => some (.program outcome)
+  | .pane => none
+  | .nothing true => some .dismissed
+  | .nothing false => none
+
+end Linger.App
+
 namespace Linger.App.Wait
 
-/-- What one look at a name tells `wait`: its daemon's reply, or, with no daemon to answer, the
-name's end record, that a daemon of another runtime directory holds the name or that another
-process does. -/
+/-- What one look at a name tells `wait`: its daemon's reply, or, with no daemon to answer, what
+the name keeps, that a daemon of another runtime directory holds the name or that another process
+does. -/
 inductive Heard where
   /-- The daemon said how the session ended: how its program ended, or that a signal stopped the
   daemon, which saved the session. -/
@@ -878,8 +950,8 @@ inductive Heard where
   | silent
   /-- The daemon refused, or answered without saying how the program ended. -/
   | refused
-  /-- No daemon answered, and the name's end record says this, as `Record.answer` reads it:
-  `none` when no session has taken the name. -/
+  /-- No daemon answered, and what the name keeps says this (`Kept.answer`): `none` when no
+  session has taken the name, or of a tmux pane, which is no session. -/
   | recorded (answer : Option Linger.Session.Ending)
   /-- No daemon answered, and another process holds the name, as a daemon does while it starts
   or ends, while none holds it as a daemon does while it listens. -/
@@ -966,21 +1038,48 @@ def Next.told : Next → Option Os.Answer
   | .answer found => some found.answer
   | .again => none
 
+/-- What `kill` discards of a name no daemon answers for, holding the name: the newest thing the
+name keeps (`Kept`). -/
+inductive Discard where
+  /-- The saved session: its checkpoint and a final screen an older session left with it, and
+  then its end record, in whose place it leaves `dismissed`, so that no command finds a session
+  there and a tmux pane of the name stays hidden. -/
+  | save
+  /-- The screen of a session whose program ended: its checkpoint, kept for an attach to show,
+  and its final screen, leaving the end record, which tells how its program ended. -/
+  | screen
+  /-- How the program of the session that last held the name ended: it leaves `dismissed` in place
+  of the end record. -/
+  | ending
+  /-- The latest tmux-resurrect save's pane of the name, which linger only reads: it leaves the
+  import's dismissal as the name's end record (`Import.Importer.dismissal`), which hides the
+  pane. -/
+  | pane
+  /-- Nothing: the name keeps nothing, and no session has it. -/
+  | nothing
+  deriving Repr, DecidableEq
+
+/-- What a kill that discards this answers: `done`, and that no session has the name, `missing`,
+of a name that keeps nothing, as `resume` finds it. -/
+@[expose]
+def Discard.found : Discard → Api.Found
+  | .nothing => .missing
+  | _ => .done
+
 end Linger.App.Kill
 
 namespace Linger.App.Named
 
 /-- What `ls NAME` found of a local name: the row the listing of every session gives it, of its
 live or saved session, or of the latest tmux-resurrect save's pane of the name, which that listing
-lists while no record names it; when that listing gives the name no row, what the end record of
-the session the name leads to says, as `Record.answer` reads it, `none` when the name leads to no
-session or none has taken it; or that another process held the name for as long as a command looks
-at a held name (`Wait.heldNameMs`), as a daemon holds it while it starts or ends, and the listing,
-asked again, still gave it no row. -/
+lists while no record names it; when that listing gives the name no row, what the name keeps says
+(`Kept.answer`), `none` when the name leads to no session or none has taken it; or that another
+process held the name for as long as a command looks at a held name (`Wait.heldNameMs`), as a
+daemon holds it while it starts or ends, and the listing, asked again, still gave it no row. -/
 inductive Heard where
   /-- The listing of every session gives the name this row. -/
   | listed (row : List (String × String))
-  /-- That listing gives the name no row, and the name's end record says this. -/
+  /-- That listing gives the name no row, and what the name keeps says this. -/
   | recorded (answer : Option Linger.Session.Ending)
   /-- That listing gives the name no row, and another process held the name throughout. -/
   | held
@@ -1356,14 +1455,13 @@ namespace Linger.App
 
 /-- What linger's commands decide as the daemon of a name answers them, or as no daemon does, of
 the terminals `V`: how long a held name is looked at, what `wait` and `kill` do after a look, what
-`ls NAME` does with what it found of a local name, what a command does with a name no live session
-holds and an attach with a saved session, whether an
-attach that found no session begins a daemon, the steps of a capture of a saved session, the
-phases it runs them in and what it shows, what a command does with the session's daemon before it
-speaks to it, how it reaches the daemon, what it says when it refuses it and whether it runs the
-daemon's image in its place, what `send` answers
-and says of what it heard, and how long its commands wait for a daemon. linger's is
-`Linger.App.client`. -/
+`ls NAME` does with what it found of a local name, what a name no daemon answers for keeps and what
+`kill` discards of it, what a command does with a name no live session holds and an attach with a
+saved session, whether an attach that found no session begins a daemon, the steps of a capture of
+a saved session, the phases it runs them in and what it shows, what a command does with the
+session's daemon before it speaks to it, how it reaches the daemon, what it says when it refuses it
+and whether it runs the daemon's image in its place, what `send` answers and says of what it
+heard, and how long its commands wait for a daemon. linger's is `Linger.App.client`. -/
 structure Client.Policy (V : Type) where
   /-- How long a command looks at a name another process holds while no daemon answers on it:
   `wait` and `kill`, which look again after each look, and every command whose answer rests on the
@@ -1378,6 +1476,13 @@ structure Client.Policy (V : Type) where
   /-- What `ls NAME` does with a local name, given the name and what it found of it
   (`Named.decide`). -/
   named : String → Named.Heard → Named.Next
+  /-- What a name no daemon answers for keeps, given the bytes of its end record, `none` for no
+  file, whether it has a checkpoint and a final screen, and whether the latest tmux-resurrect save
+  has a pane of the name that no record of it hides (`Kept.of`). -/
+  kept : Option (List UInt8) → Bool → Bool → Bool → Kept
+  /-- What `kill` discards of a name no daemon answers for, given what it keeps
+  (`Kill.discard`). -/
+  discard : Kept → Kill.Discard
   /-- What a command does with a name no live session holds, given whether it may start a new
   session and the bytes of the name's checkpoint, `none` for no file (`Recovery.decide`). -/
   recover : Bool → Option ByteArray → Recovery (Session.Checkpoint.Ckpt V)

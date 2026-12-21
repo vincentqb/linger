@@ -34,6 +34,14 @@ theorem client_kill : client.kill = Kill.decide := rfl
 @[simp]
 theorem client_named : client.named = Named.decide := rfl
 
+/-- linger's commands read what a name no daemon answers for keeps as `Kept.of` does. -/
+@[simp]
+theorem client_kept : client.kept = Kept.of := rfl
+
+/-- linger's `kill` discards of a name no daemon answers for what `Kill.discard` says. -/
+@[simp]
+theorem client_discard : client.discard = Kill.discard := rfl
+
 /-- linger's commands do with a name no live session holds what `Recovery.decide` does. -/
 @[simp]
 theorem client_recover : client.recover = Recovery.decide := rfl

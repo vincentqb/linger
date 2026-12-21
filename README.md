@@ -68,6 +68,16 @@ ended with nothing saved, which `ls` no longer lists, it lists by how the progra
 `ended (status 3)`, with nothing unread, since an attach would start a new session; of a name with
 neither, such as one whose save a kill discarded, it says no session and exits 127.
 
+With no daemon to answer, every command reads what a name keeps, newest first: its checkpoint, its
+final screen, its end record, then a tmux-resurrect pane of its name. `wait` exits 128 plus the
+signal that saved a session; 125 for a checkpoint whose end record does not say how it ended,
+saying that `linger resume NAME` runs it again; as the program did for an ending, 125 when nothing
+says how; and 127 for a pane, which is no session, and for a name of which a kill discarded what
+it kept, saying so. A kill discards the newest of what the name keeps and exits 0: a saved
+session, after which the name keeps nothing; the screen of an ended session, keeping how it ended;
+how a program ended, when that is all the name keeps; or a pane, which it hides. Once the name
+keeps nothing, a kill finds no session and exits 127.
+
 Nobody hears that a session ended before its processes have. However it ends, by its program's
 own exit, a kill or a signal to its daemon, the session first ends every process of its program's
 process group and terminal session, with SIGHUP and, for one that outlives ten seconds' grace,
@@ -434,7 +444,9 @@ moves or deletes anything there. `linger ls` and the chooser list each of its pa
 under the pane's name; `linger ls --porcelain` gives those rows the field `source`, `tmux`.
 `linger attach NAME`, or `linger resume NAME`, starts a fresh shell in the pane's directory on
 its saved screen, and never runs its saved command; a name that is already a session's stays
-that session's. `linger kill NAME` hides the pane for good, recording the ending a kill leaves.
+that session's. `linger wait NAME` and `linger capture NAME` of a pane exit 127, saying that the
+save has a pane of that name, which `linger resume NAME` runs. `linger kill NAME` hides the pane
+for good, recording the ending a kill leaves.
 `linger ls --resurrect` writes your sessions' names and directories as a save, to standard output
 only. It waits up to 10 s for the daemons of your live sessions to answer, all of them together,
 and refuses, writing nothing, when one has not answered by then.

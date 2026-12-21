@@ -352,9 +352,10 @@ private def killChecks (e : Env) : IO Unit := do
     held.retire
 
 /-- State is bounded by what it means: after any command, every lock file names a session or
-an ending. A command on a name no record names leaves no lock file of it, a kill that leaves its
-name no record deletes them, a name with an ending keeps them, and a listing deletes the lock
-files of names nothing names, but not one another process holds. -/
+an ending. A command on a name no record names leaves no lock file of it, a name with an ending
+keeps them, as one does once a kill discarded its saved session, which leaves an end record that
+says so, and a listing deletes the lock files of names nothing names, but not one another process
+holds. -/
 private def lockChecks (e : Env) : IO Unit := do
   let mut left : List String := []
   for args in
@@ -372,11 +373,13 @@ private def lockChecks (e : Env) : IO Unit := do
   let (_, listed, _) ← e.cli #["ls", "--porcelain", "orphan"]
   let kept := !(← locksGone e "orphan")
   let (killRc, _, _) ← e.cli #["kill", "orphan"]
+  let record := (← (IO.FS.readBinFile s!"{e.dir}/orphan.end").toBaseIO).toOption.map (·.toList)
   expect
       (has listed "\"name\":\"orphan\"" && kept && killRc == 0 &&
         !(← System.FilePath.pathExists s!"{e.dir}/orphan.ckpt") &&
-        (← locksGone e "orphan"))
-      "a saved session's lock files stay while its checkpoint does, and go with the kill that discards it"
+        record == some (Linger.Session.Record.encode .dismissed) &&
+        !(← locksGone e "orphan"))
+      "a saved session's lock files stay while its checkpoint does, and then with the end record the kill that discards it leaves"
   e.typeIn "ended" #["true"]
   let (endRc, _, _) ← e.cli #["kill", "ended"]
   let ended ←

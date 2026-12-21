@@ -10,10 +10,11 @@ public section
 /-! # Linger.Session.Shell.Record — a name's end record on disk
 
 The record is `Paths.recordPath`, replaced whole and durably, as checkpoints are
-(`Os.Shell.replaceFile`, the world claim `Disk.Durable`). Only the daemon that holds the name
-writes it. A reader needs the name only to read a running record (`Record.settled`): one it
-reads while holding the name is one whose daemon gave the name up without saying how its
-program ended. -/
+(`Os.Shell.replaceFile`, the world claim `Disk.Durable`). Only a process that holds the name
+writes it: the daemon of its session, a start that failed, and a kill with no daemon to answer,
+which leaves `dismissed` where it discards what the name keeps or hides a saved tmux pane. A reader
+needs the name only to read a running record (`Record.settled`): one it reads while holding the
+name is one whose daemon gave the name up without saying how its program ended. -/
 
 namespace Linger.Session.Shell.Record
 

@@ -12,15 +12,15 @@ again when the session ends, before it gives the name up: with how its program e
 signal stopped its daemon, that the daemon saved the session first. While the program runs, its
 daemon also writes what it last saw of the output whenever that changes, so a summary reads the
 record instead of waking the daemon to ask. The record stays until the next session takes the
-name, so a reader learns from it how the last session ended, however long ago (`answer`). Only a
-running record needs the name held to read: whether its daemon still lives decides its answer
-(`settled`).
+name, or a kill with no daemon to answer discards what the name keeps, so a reader learns from it
+how the last session ended, however long ago (`answer`). Only a running record needs the name held
+to read: whether its daemon still lives decides its answer (`settled`).
 
 Format: the magic `LNGE`, version 1, then 0 for a running program, 1 and the ending as
 `Wire.outcomeBytes` writes it, 2 and the number of the signal that stopped the daemon, for a
-session it saved, or 3, for a saved tmux pane a kill dismissed, which no program ran; or version 3,
-0 and one byte of what the daemon saw (1 for a command its shell's marks say runs, 2 for new lines
-in the history, 4 for a bell or a notification since the last look, and 8 times the progress its
+session it saved, or 3, for a name of which a kill discarded what it kept, a saved session, how a
+program ended or a saved tmux pane, which no program ran; or version 3, 0 and one byte of what the
+daemon saw (1 for a command its shell's marks say runs, 2 for new lines in the history, 4 for a bell or a notification since the last look, and 8 times the progress its
 program declared, 0 for none and 1 to 4 for ConEmu's states), for a running program whose daemon
 says so; or version 4, 0, that byte and then when the ask began, in milliseconds of the host's
 monotonic clock, base 256, the most significant byte first, for a running program whose daemon
@@ -87,8 +87,8 @@ def published (bytes : List UInt8) : Option Seen :=
 
 /-- What a reader learns from the record file without holding the name: `answer`'s answer when
 there is no file or the record says how the session ended, which stays true until the next
-session replaces the record (`settled_answer`); `none` for a running record, or bytes that are
-no record, whose answer depends on whether the session's daemon still holds the name. -/
+session or a kill replaces the record (`settled_answer`); `none` for a running record, or bytes
+that are no record, whose answer depends on whether the session's daemon still holds the name. -/
 def settled : Option (List UInt8) → Option (Option Ending)
   | none => some none
   | some bytes =>

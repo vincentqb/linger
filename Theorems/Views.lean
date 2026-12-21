@@ -13,6 +13,7 @@ public import Linger.Selector.CoreCode.Picker
 public import Linger.Session.CoreSpec
 public import Linger.Session.CoreSpec.Wrong
 public import Linger.Session.CoreCode.Machine
+public import Linger.Session.CoreCode.Process
 public import Linger.App.CoreSpec.Session
 public import Linger.App.CoreSpec.Ops
 public import Linger.Selector.CoreSpec.Ops
@@ -23,6 +24,7 @@ public import Terminal.CoreSpec.Keys
 public import Fuzzy.CoreCode
 import all Linger.App.Proofs.Api
 import all Linger.App.Proofs.Capture
+import all Linger.App.Proofs.Client
 import all Linger.App.Proofs.Commands
 import all Linger.App.Proofs.Entry
 import all Linger.App.Proofs.Kill
@@ -36,6 +38,7 @@ import all Linger.App.Proofs.Owned
 import all Linger.App.Proofs.Views
 import all Linger.App.Proofs.Status
 import all Linger.App.Proofs.Named
+import all Linger.App.Proofs.Kept
 import all Linger.Display.Proofs.Alert
 import all Linger.Display.Proofs.Listing
 import all Linger.Display.Proofs.Status
@@ -2673,6 +2676,90 @@ theorem named_as_listed_rejects_edited :
   intro h
   have row := h.1 "x" [("attention", "none")]
   simp [App.Client.editsListed] at row
+
+theorem kept_alike : App.KeptAlike App.client Session.process := App.kept_alike_holds
+
+theorem kept_alike_rejects_saved_outlives_save :
+    ¬App.KeptAlike (App.Client.savedOutlivesSave App.client) Session.process := by
+  intro h
+  have kept := h.1 (some (Session.Record.encode (.saved 15))) false false false
+  simp [App.Client.savedOutlivesSave, App.Kept.of, Session.Record.decode_encode] at kept
+
+theorem kept_alike_rejects_unseen_as_save :
+    ¬App.KeptAlike (App.Client.unseenAsSave App.client) Session.process := by
+  intro h
+  have kept := h.1 (some (Session.Record.encode (.ended (.exited 0)))) true false false
+  simp [App.Client.unseenAsSave, App.Kept.of, Session.Record.decode_encode] at kept
+
+theorem kept_alike_rejects_final_unread :
+    ¬App.KeptAlike (App.Client.finalUnread App.client) Session.process := by
+  intro h
+  have kept := h.1 none false true false
+  simp [App.Client.finalUnread, App.Kept.of] at kept
+
+theorem kept_alike_rejects_save_record_kept :
+    ¬App.KeptAlike (App.Client.keepsSaveRecord App.client) Session.process := by
+  intro h
+  have discarded := h.2.1 none
+  simp [App.Client.keepsSaveRecord] at discarded
+
+theorem kept_alike_rejects_unseen_dismissed :
+    ¬App.KeptAlike (App.Client.dismissesUnseen App.client) Session.process := by
+  intro h
+  have discarded := h.2.2.1 .unknown
+  simp [App.Client.dismissesUnseen] at discarded
+
+theorem kept_alike_rejects_screen_dismissed :
+    ¬App.KeptAlike (App.Client.dismissesScreen App.client) Session.process := by
+  intro h
+  have discarded := h.2.2.2.1 .unknown
+  simp [App.Client.dismissesScreen] at discarded
+
+theorem kept_alike_rejects_ending_kept :
+    ¬App.KeptAlike (App.Client.keepsEnding App.client) Session.process := by
+  intro h
+  have discarded := h.2.2.2.2.1 .unknown
+  simp [App.Client.keepsEnding] at discarded
+
+theorem kept_alike_rejects_pane_kept :
+    ¬App.KeptAlike (App.Client.keepsPane App.client) Session.process := by
+  intro h
+  have discarded := h.2.2.2.2.2.1
+  simp [App.Client.keepsPane] at discarded
+
+theorem kept_alike_rejects_nothing_dismissed :
+    ¬App.KeptAlike (App.Client.dismissesNothing App.client) Session.process := by
+  intro h
+  have discarded := h.2.2.2.2.2.2.1 false
+  simp [App.Client.dismissesNothing] at discarded
+
+theorem kept_alike_rejects_resumes_fresh :
+    ¬App.KeptAlike App.client (Process.resumesFresh Session.process) := by
+  intro h
+  have resumed :=
+    (h.2.2.2.2.2.2.2.1 none false false false).1 ((App.process_resumes_nobody true).2 rfl)
+  simp [App.Kept.of, App.Kill.discard] at resumed
+
+theorem kept_alike_rejects_checkpoint_only :
+    ¬App.KeptAlike (App.Client.checkpointOnly App.client) Session.process := by
+  intro h
+  have shown := h.2.2.2.2.2.2.2.2.1 none none (some ByteArray.empty) false
+  simp [App.Client.checkpointOnly, App.Capture.shows_exact, App.Kept.of, App.Kill.discard] at shown
+
+theorem kept_alike_rejects_waits_on_dismissed :
+    ¬App.KeptAlike (App.Client.waitsOnDismissed App.client) Session.process := by
+  intro h
+  have told :=
+    h.2.2.2.2.2.2.2.2.2.1 (some (Session.Record.encode .dismissed)) false false false none none 0
+  simp [App.Client.waitsOnDismissed, App.Kept.of, App.Kept.answer, App.Kill.discard,
+    App.Wait.Next.told, Session.Record.decode_encode] at told
+
+theorem kept_alike_rejects_lists_dismissed :
+    ¬App.KeptAlike (App.Client.listsDismissed App.client) Session.process := by
+  intro h
+  have named := h.2.2.2.2.2.2.2.2.2.2 "w" (some (Session.Record.encode .dismissed)) false
+  simp [App.Client.listsDismissed, App.Kept.of, App.Kept.answer, App.Kill.discard,
+    Session.Record.decode_encode] at named
 
 theorem chooser_explicit :
     Selector.Picker.Explicit Selector.impl Display.listing := Selector.Picker.explicit_holds

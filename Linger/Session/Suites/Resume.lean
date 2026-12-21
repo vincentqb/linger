@@ -2199,20 +2199,30 @@ private def mainChecks (e : Env) : IO Unit := do
         !(← System.FilePath.pathExists s!"{e.dir}/nosuch.ckpt") &&
         !(← System.FilePath.pathExists s!"{e.dir}/nosuch.sock"))
       "resume of a name no session holds starts nothing and exits 127"
-  -- what a seen ending leaves is its final screen, which capture shows until a `kill` discards it
+  -- what a seen ending leaves is its final screen, which capture shows until a `kill` discards
+  -- it, keeping how its program ended, which `wait` answers until a second kill discards it, and
+  -- then nothing
   let (finalRc, final, _) ← e.cli #["capture", "--history", "boot"]
   let (goneRc, _, _) ← e.cli #["kill", "boot"]
   let (afterRc, _, afterErr) ← e.cli #["capture", "boot"]
+  let (endedRc, _, _) ← e.cli #["wait", "boot"]
   let (againRc, _, _) ← e.cli #["kill", "boot"]
+  let record := (← (IO.FS.readBinFile s!"{e.dir}/boot.end").toBaseIO).toOption.map (·.toList)
+  let (lastRc, _, lastErr) ← e.cli #["kill", "boot"]
   let ckpts3 ← e.dirNames ".ckpt"
   expect
       (finalRc == 0 && has final "LAST-42" && goneRc == 0 && afterRc == 127 &&
         has afterErr "no session" &&
-        againRc == 127 &&
+        endedRc == 0 &&
+        againRc == 0 &&
+        record == some (Linger.Session.Record.encode .dismissed) &&
+        lastRc == 127 &&
+        has lastErr "no session 'boot'" &&
         ckpts3 == [] &&
         !has (← e.out #["ls"]) "boot")
-      s!"a seen ending leaves its final screen, which kill discards, and then nothing \
-          (rc={finalRc}, {goneRc}, {afterRc}, {againRc}; {ckpts3})"
+      s!"a seen ending leaves its final screen, which kill discards, keeping how its program \
+          ended, which a second kill discards, leaving `dismissed`, and then nothing \
+          (rc={finalRc}, {goneRc}, {afterRc}, {endedRc}, {againRc}, {lastRc}; {ckpts3})"
   damagedChecks e
   durableChecks e
   -- ── the resumed pty is born at the CHECKPOINT's size, not a fixed 80x24 ────
@@ -2354,6 +2364,102 @@ private def mainChecks (e : Env) : IO Unit := do
   IO.FS.removeDirAll dropPath
   e.killAll #["drop-fail"]
 
+/-- What the name `name` in `a` answers once a kill discarded what it kept: `wait` answers 127,
+saying so, and a second kill finds no session. Whether it did, and what each said. -/
+private def keptGone (a : Env) (name : String) : IO (Bool × String) := do
+  let (waitRc, _, waitErr) ← a.cli #["wait", name]
+  let (againRc, _, againErr) ← a.cli #["kill", name]
+  return (waitRc == Linger.Os.Answer.code .notFound &&
+        has waitErr s!"no session '{name}': a kill discarded what it kept" &&
+        againRc == Linger.Os.Answer.code .notFound &&
+        has againErr s!"no session '{name}'",
+      s!"wait {waitRc}: {waitErr.trimAscii}; kill {againRc}: {againErr.trimAscii}")
+
+/-- What a name keeps while no daemon answers for it is what each command reads of it
+(`kept_alike`). An end record that says that a signal saved a session whose checkpoint is gone
+keeps nothing, which `wait` answers 127 for, as of a name of which a kill discarded what it kept;
+a checkpoint whose end record does not say how its session ended, there being none or one a kill
+cut short left, is a save, which `wait` answers 125 for, saying that `linger resume NAME` runs it
+again; a final screen whose end record does not say how its program ended is an ending of an
+unknown outcome, which `wait` answers 125 for and `ls NAME` lists. A kill of a save discards its
+files and then leaves `dismissed`, and a kill of how a program ended, when that is all the name
+keeps, is `done` and leaves `dismissed` too (`keptGone`). It runs in a directory of its own, beside
+the rest (`together`). -/
+private def keptChecks (e : Env) : IO Unit := do
+  let a ← e.apart "kept"
+  let ckpt :=
+    Linger.Session.Checkpoint.saveBytes
+      ({ vt := Terminal.Vt.Vt.init 20 5, cwd := a.dir, fields := [] } :
+        Linger.Session.Checkpoint.Ckpt Terminal.Vt.Vt)
+  let record := fun (r : Linger.Session.Record) =>
+    ByteArray.mk (Linger.Session.Record.encode r).toArray
+  let dismissed := some (Linger.Session.Record.encode .dismissed)
+  -- a save whose checkpoint is gone, as a kill of an older linger left it
+  IO.FS.writeBinFile s!"{a.dir}/gone.end" (record (.saved 15))
+  let (goneRc, _, goneErr) ← a.cli #["wait", "gone"]
+  expect
+      (goneRc == Linger.Os.Answer.code .notFound &&
+        has goneErr "no session 'gone': a kill discarded what it kept")
+      s!"wait of an end record that says that a signal saved a session whose checkpoint is gone \
+        answers 127, that a kill discarded what the name kept (rc={goneRc}: {goneErr.trimAscii})"
+  -- a checkpoint with no end record, and one with the end record a kill cut short left
+  IO.FS.writeBinFile s!"{a.dir}/lone.ckpt" ckpt
+  IO.FS.writeBinFile s!"{a.dir}/cut.ckpt" ckpt
+  IO.FS.writeBinFile s!"{a.dir}/cut.end" (record .dismissed)
+  for name in ["lone", "cut"] do
+    let (rc, _, err) ← a.cli #["wait", name]
+    expect
+        (rc == Linger.Os.Answer.code .failed &&
+          has err
+            s!"session '{name}' ended (outcome unknown); `linger resume {name}` runs it again")
+        s!"wait of a checkpoint whose end record does not say how its session ended answers 125, \
+          that linger did not see it end, and that `linger resume NAME` runs it again \
+          ({name}: rc={rc}: {err.trimAscii})"
+  -- a final screen whose end record says that a signal saved its session
+  IO.FS.writeBinFile s!"{a.dir}/final.final" ckpt
+  IO.FS.writeBinFile s!"{a.dir}/final.end" (record (.saved 15))
+  let (finalRc, _, finalErr) ← a.cli #["wait", "final"]
+  let (namedRc, named, _) ← a.cli #["ls", "--porcelain", "final"]
+  let fields := records named
+  expect
+      (finalRc == Linger.Os.Answer.code .failed &&
+        has finalErr "session 'final' ended (outcome unknown)" &&
+        !has finalErr "linger resume" &&
+        namedRc == 0 &&
+        fields.lookup "name" == some "final" &&
+        fields.lookup "outcome" == some "unknown" &&
+        (fields.lookup "saved").isNone)
+      s!"a final screen whose end record does not say how its program ended is an ending of an \
+        unknown outcome, which wait answers 125 for and ls lists (rc={finalRc}, {namedRc}: \
+        {finalErr.trimAscii}; {named.trimAscii})"
+  -- a kill of a save discards its checkpoint and its final screen, and then leaves `dismissed`
+  IO.FS.writeBinFile s!"{a.dir}/saved.ckpt" ckpt
+  IO.FS.writeBinFile s!"{a.dir}/saved.final" ckpt
+  IO.FS.writeBinFile s!"{a.dir}/saved.end" (record (.saved 15))
+  let (savedRc, _, savedErr) ← a.cli #["kill", "saved"]
+  let savedLeft ←
+    [".ckpt", ".final"].filterM fun ext => System.FilePath.pathExists s!"{a.dir}/saved{ext}"
+  let savedRecord := (← (IO.FS.readBinFile s!"{a.dir}/saved.end").toBaseIO).toOption.map (·.toList)
+  let (savedGone, savedSaid) ← keptGone a "saved"
+  expect
+      (savedRc == Linger.Os.Answer.code .done && savedErr.isEmpty && savedLeft.isEmpty &&
+        savedRecord == dismissed &&
+        savedGone)
+      s!"a kill of a save discards its checkpoint and its final screen and leaves `dismissed` \
+        (rc={savedRc}: {savedErr.trimAscii}; left {savedLeft}; {savedSaid})"
+  -- a kill of how a program ended, when that is all its name keeps, leaves `dismissed`
+  IO.FS.writeBinFile s!"{a.dir}/ended.end" (record (.ended (.exited 3)))
+  let (endedWaitRc, _, _) ← a.cli #["wait", "ended"]
+  let (endedRc, _, endedErr) ← a.cli #["kill", "ended"]
+  let endedRecord := (← (IO.FS.readBinFile s!"{a.dir}/ended.end").toBaseIO).toOption.map (·.toList)
+  let (endedGone, endedSaid) ← keptGone a "ended"
+  expect
+      (endedWaitRc == 3 && endedRc == Linger.Os.Answer.code .done && endedErr.isEmpty &&
+        endedRecord == dismissed &&
+        endedGone)
+      s!"a kill of how a program ended, when that is all its name keeps, is done and leaves \
+        `dismissed` (rc={endedWaitRc}, {endedRc}: {endedErr.trimAscii}; {endedSaid})"
+
 /-- A session is saved before anything tells that it runs (`one_owner`): `start` answers once the
 first save of its session, of its boot, is on disk, and its program starts only then, as it sees.
 So a session whose program never writes, which nothing attaches to, resizes or asks to save, is
@@ -2419,14 +2525,15 @@ whose daemon's first save is late, the start killed as it waits for a daemon who
 hangs, the starts whose daemon ends before its commit point or after it without a word, the
 resume killed as it waits for a daemon short of its commit point,
 the attach that gives up on a held name, which waits out `Wait.heldNameMs`, the attaches whose
-daemon ends before they look again, or while they look, or that fail, and the silent session's save
-run beside the rest (`together`). -/
+daemon ends before they look again, or while they look, or that fail, the silent session's save
+and what a name keeps while no daemon answers for it run beside the rest (`together`). -/
 def run : IO UInt32 :=
   Env.suite "resume" fun e =>
     together
       [lateChecks e, attachLateChecks e, untoldStartChecks e, untoldAttachChecks e,
         lateFirstAttachChecks e, killedStartChecks e, endedFirstChecks e, unsaidChecks e,
         unsaidAttachChecks e, killedResumeChecks e, attachEndedChecks e, attachOvertakenChecks e,
-        attachReadChecks e, attachGaveUpChecks e, attachThrewChecks e, silentChecks e, mainChecks e]
+        attachReadChecks e, attachGaveUpChecks e, attachThrewChecks e, silentChecks e, keptChecks e,
+        mainChecks e]
 
 end Linger.Session.Suites.Resume

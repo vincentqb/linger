@@ -59,8 +59,8 @@ def ckptIntervalMs : Nat := 60000
 
 /-- What a client attached to a session, or waiting for its end, hears when the session ends this
 way: how its program ended and then the status a shell would report for that, or that a signal
-stopped the daemon, which saved the session; nothing for a dismissed tmux pane, which no daemon
-ran. -/
+stopped the daemon, which saved the session; nothing for a dismissal, which a kill leaves with no
+daemon to tell it. -/
 @[expose]
 def Ending.told : Ending → List Msg
   | .program outcome => [.ended outcome, .exited outcome.status]

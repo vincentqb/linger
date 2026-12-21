@@ -697,8 +697,8 @@ def Client.listsDiscarded {V : Type} (K : Client.Policy V) : Client.Policy V :=
         .lists [("name", name), ("saved", toString signal.toNat)]
       | heard => K.named name heard }
 
-/-- A wrong client: one whose `ls NAME` lists a name whose end record says that a kill dismissed
-its tmux pane by its name, though no session has it and `wait` finds none; it otherwise does as
+/-- A wrong client: one whose `ls NAME` lists a name whose end record says that a kill discarded
+what it kept by its name, though no session has it and `wait` finds none; it otherwise does as
 `K`'s does. The headline that `ls NAME` shows each local name as the listing of every session does
 rejects it. -/
 @[expose]
@@ -731,6 +731,118 @@ def Client.editsListed {V : Type} (K : Client.Policy V) : Client.Policy V :=
       match heard with
       | .listed row => .lists (row.filter (·.1 != "attention"))
       | heard => K.named name heard }
+
+/-- A wrong client: one that reads a name whose end record says that a signal to its daemon saved
+a session whose checkpoint is gone, as a kill of an older linger left it, as that save, so that
+`wait` says that `resume` runs it again where `resume` finds no session; it otherwise reads as
+`K`'s does. The headline that every command reads what a name keeps alike rejects it. -/
+@[expose]
+def Client.savedOutlivesSave {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with
+    kept := fun record checkpoint final pane =>
+      match record.bind Session.Record.decode with
+      | some (.saved signal) => .save (some signal)
+      | _ => K.kept record checkpoint final pane }
+
+/-- A wrong client: one that reads the checkpoint of a session whose program ended unseen as a save
+whose daemon died, so that a kill discards how the program ended with its screen, and `wait` no
+longer tells it; it otherwise reads as `K`'s does. The headline that every command reads what a
+name keeps alike rejects it. -/
+@[expose]
+def Client.unseenAsSave {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with
+    kept := fun record checkpoint final pane =>
+      match K.kept record checkpoint final pane with
+      | .unseen _ => .save none
+      | kept => kept }
+
+/-- A wrong client: one that reads a name by its checkpoint and its end record alone, never its
+final screen, so that a kill takes the screen `capture` shows for how a program ended alone, and
+leaves both behind it; it otherwise reads as `K`'s does. The headline that every command reads what
+a name keeps alike rejects it. -/
+@[expose]
+def Client.finalUnread {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with kept := fun record checkpoint _ pane => K.kept record checkpoint false pane }
+
+/-- A wrong client: one whose `kill` of a save discards its checkpoint and leaves its end record,
+as linger's did, so that the record still says that a signal saved a session nothing keeps; it
+otherwise discards as `K`'s does. The headline that every command reads what a name keeps alike
+rejects it. -/
+@[expose]
+def Client.keepsSaveRecord {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with
+    discard := fun kept =>
+      match kept with
+      | .save _ => .screen
+      | kept => K.discard kept }
+
+/-- A wrong client: one whose `kill` of the checkpoint of a session whose program ended unseen
+discards how the program ended with it, leaving `dismissed`, so that `wait` and `ls NAME` no longer
+tell it; it otherwise discards as `K`'s does. The headline that every command reads what a name
+keeps alike rejects it. -/
+@[expose]
+def Client.dismissesUnseen {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with
+    discard := fun kept =>
+      match kept with
+      | .unseen _ => .save
+      | kept => K.discard kept }
+
+/-- A wrong client: one whose `kill` of a final screen discards how the program ended with it,
+leaving `dismissed`, so that `wait` and `ls NAME` no longer tell it; it otherwise discards as `K`'s
+does. The headline that every command reads what a name keeps alike rejects it. -/
+@[expose]
+def Client.dismissesScreen {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with
+    discard := fun kept =>
+      match kept with
+      | .screen _ => .save
+      | kept => K.discard kept }
+
+/-- A wrong client: one whose `kill` finds no session of a name that keeps only how its program
+ended, as linger's did, though `ls NAME` lists the name's row; it otherwise discards as `K`'s
+does. The headline that every command reads what a name keeps alike rejects it. -/
+@[expose]
+def Client.keepsEnding {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with
+    discard := fun kept =>
+      match kept with
+      | .ending _ => .nothing
+      | kept => K.discard kept }
+
+/-- A wrong client: one whose `kill` finds no session of a name whose pane the latest tmux-resurrect
+save has, which `ls` lists and `resume` runs, so that no kill hides it; it otherwise discards as
+`K`'s does. The headline that every command reads what a name keeps alike rejects it. -/
+@[expose]
+def Client.keepsPane {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with
+    discard := fun kept =>
+      match kept with
+      | .pane => .nothing
+      | kept => K.discard kept }
+
+/-- A wrong client: one whose `kill` of a name that keeps nothing leaves `dismissed` and answers
+`done`, as if it had discarded how a program ended; it otherwise discards as `K`'s does. The
+headline that every command reads what a name keeps alike rejects it. -/
+@[expose]
+def Client.dismissesNothing {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with
+    discard := fun kept =>
+      match kept with
+      | .nothing _ => .ending
+      | kept => K.discard kept }
+
+/-- A wrong client: one whose `wait` looks again at a name a kill discarded, as if a session might
+yet end there, so that it waits for ever where linger's answers that no session has the name; it
+otherwise decides as `K`'s does. The headline that every command reads what a name keeps alike
+rejects it. -/
+@[expose]
+def Client.waitsOnDismissed {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with
+    wait := fun deadline heldSince now heard =>
+      match heard with
+      | .recorded (some .dismissed) => .again none
+      | heard => K.wait deadline heldSince now heard }
 
 end Linger.App
 
