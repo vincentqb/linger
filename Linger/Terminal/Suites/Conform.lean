@@ -35,12 +35,12 @@ underlines doubly and 24 ends both underlines, and `4:0` to `4:5` set the underl
 sub-parameter read as a parameter of its own; DEC Special Graphics draws the VT100's table, `_` as a
 blank and `0` as itself; `CSI s` with a parameter does nothing and `CSI u` with one restores as
 DECRC does; HP's memory lock and unlock (`ESC l`, `ESC m`) do nothing; DECRC and leaving the
-alternate screen with 1049 restore the character sets; CAN and SUB cancel a sequence or a string,
-SUB drawing `␦`; a C1 control is ignored; inside a sequence a byte from A0 to FE reads as the byte
-0x80 below it, a C1 byte waits for the byte after it and FF drops the sequence; after a string's
-ESC a control executes, `\` and, in an OSC, BEL end the string, and any other byte abandons it;
-and malformed UTF-8 prints one U+FFFD for each maximal subpart, a format character attaching to
-the character before it. -/
+alternate screen with 1049 restore the character sets, and a row saved above the scroll region under
+origin mode; CAN and SUB cancel a sequence or a string, SUB drawing `␦`; a C1 control is ignored;
+inside a sequence a byte from A0 to FE reads as the byte 0x80 below it, a C1 byte waits for the byte
+after it and FF drops the sequence; after a string's ESC a control executes, `\` and, in an OSC, BEL
+end the string, and any other byte abandons it; and malformed UTF-8 prints one U+FFFD for each
+maximal subpart, a format character attaching to the character before it. -/
 
 namespace Linger.Terminal.Suites.Conform
 
@@ -204,6 +204,21 @@ def drawn : IO Unit := do
         [0x71])
   expect (baseAt restored 0 0 == '─' && baseAt left 0 0 == 'q')
       "DECRC and leaving the alternate screen with 1049 restore the character sets DECSC and 1049 saved, as DEC and xterm do"
+  let restoredAbove :=
+    (Vt.init 1 5).feed
+      (Seq.bytes (.set .origin true) ++ Seq.bytes .decsc ++ Seq.bytes (.decstbm 3 5) ++
+        Seq.bytes .decrc)
+  let leftAbove :=
+    (Vt.init 1 5).feed
+      (Seq.bytes (.set .origin true) ++ Seq.bytes (.set .alt true) ++ Seq.bytes (.decstbm 3 5) ++
+        Seq.bytes (.set .alt false))
+  expect
+      (restoredAbove.cursorPos == (0, 0) && restoredAbove.getModes.origin &&
+        (stick restoredAbove).top == 2 &&
+        leftAbove.cursorPos == (0, 0) &&
+        leftAbove.getModes.origin &&
+        (stick leftAbove).top == 2)
+      "DECRC and leaving the alternate screen with 1049 restore a row saved above the scroll region under origin mode, as Ghostty, kitty, VTE and tmux restore it"
   let red (v : Vt) : Bool := ((v.getRow 0).getD 0 default).pen.fg == .idx 1
   let cancelled := (Vt.init 4 1).feed [0x1B, 0x5B, 0x33, 0x31, 0x18, 0x6D]
   let escCancelled := (Vt.init 4 1).feed [0x61, 0x1B, 0x18, 0x62]

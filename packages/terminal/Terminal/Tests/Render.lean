@@ -317,6 +317,55 @@ example :
 mode; the final cursor address is region-relative under DECOM. -/
 example : roundtrips (screen 10 6 "\x1b[2;4r\x1b[?6h\x1b[4h\x1b[2;2H") = true := by native_decide
 
+/-- A cursor DECRC put above the scroll region under origin mode, moved down a row and across, in
+another pen and DEC Special Graphics, comes back where it stands, from the main screen's DECSC
+slot, and the next print lands where the session's does. -/
+example :
+    let v := screen 4 5 "\x1b[?6h\x1b7\x1b[3;5r\x1b8\x1b[B\x1b[3G\x1b[31m\x1b(0"
+    let r := (Vt.init 4 5).feed (restore v)
+    v.modes.origin && v.top == 2 && v.cursor.y == 1 && v.cursor.x == 2 && roundtrips v &&
+      (feedStr r "q").grid == (feedStr v "q").grid = true := by
+  native_decide
+
+/-- A cursor DECRC put below the scroll region under origin mode, moved up a row, comes back where
+it stands. -/
+example :
+    let v := screen 4 5 "\x1b[?6h\x1b[5;1H\x1b7\x1b[1;3r\x1b8\x1b[A"
+    v.modes.origin && v.bot == 2 && v.cursor.y == 3 && roundtrips v = true := by
+  native_decide
+
+/-- A cursor outside the scroll region under origin mode that only the slot DECSC saved for the
+alternate screen holds comes back from that slot, through the alternate screen and back. -/
+example :
+    let v := screen 4 5 "\x1b[?47h\x1b[?6h\x1b7\x1b[3;5r\x1b8\x1b[?47l"
+    v.altGrid.isNone && v.modes.origin && v.cursor.y == 0 && !v.saved.origin &&
+      roundtrips v = true := by
+  native_decide
+
+/-- A cursor outside the scroll region under origin mode on the alternate screen, which only the
+main screen's stashed slot holds, comes back from that slot, through the main screen and back. -/
+example :
+    let v := screen 4 5 "\x1b[?6h\x1b7\x1b[3;5r\x1b8\x1b[?1049h"
+    v.altGrid.isSome && v.modes.origin && v.cursor.y == 0 && !v.saved.origin &&
+      roundtrips v = true := by
+  native_decide
+
+/-- A cursor outside the scroll region under origin mode that waits to wrap at the margin waits
+again after the repaint, and the next print wraps where the session's does. -/
+example :
+    let v := screen 4 5 "\x1b[?6h\x1b7\x1b[3;5r\x1b8abcd"
+    let r := (Vt.init 4 5).feed (restore v)
+    v.cursor.y == 0 && v.cursor.pending && roundtrips v &&
+      (feedStr r "X").grid == (feedStr v "X").grid = true := by
+  native_decide
+
+/-- A cursor outside the scroll region under origin mode comes back with the character set the
+session shows: shifted in (SI), though the slot that holds it was saved shifted out (SO). -/
+example :
+    let v := screen 4 5 "\x1b)0\x0e\x1b[?6h\x1b7\x1b[3;5r\x1b8\x0f"
+    v.cursor.y == 0 && !v.shiftOut && v.saved.shiftOut && roundtrips v = true := by
+  native_decide
+
 /-- Replayable modes: bracketed paste, mouse+SGR, app cursor, hidden
 cursor, wrap off, focus events, app keypad. -/
 example :

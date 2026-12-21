@@ -669,6 +669,23 @@ theorem silent_charsetAnsi (v : Vt) : Silent ok (charsetAnsi v) :=
 theorem silent_cursorAnsi (v : Vt) : Silent ok (cursorAnsi v) :=
   Silent.streamPred.cursorAnsi silent_cup v
 
+theorem silent_pendingColAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (pen : Pen) :
+    Silent ok (pendingColAnsi cols grid cur pen) :=
+  Silent.streamPred.pendingColAnsi silent_cha silent_penSgr silent_cellText cols grid cur pen
+
+/-- A cursor outside the scroll region, brought back from its slot, erases nothing. -/
+theorem silent_outsideAnsi (v : Vt) : Silent ok (outsideAnsi v) :=
+  Silent.streamPred.outsideAnsi (silent_escSeq 0x38 (by decide) (by decide) (by decide))
+    (fun _ hf => by
+      rcases hf with rfl | rfl <;> exact silent_csiPriv 47 _ (by decide) (by decide) (by decide))
+    (fun n => silent_csiNum n 0x41 (by decide) (by decide) (by decide))
+    (fun n => silent_csiNum n 0x42 (by decide) (by decide) (by decide)) silent_cha
+    (silent_modeSet 7)
+    (fun _ hf => by
+      rcases hf with rfl | rfl <;> exact silent_csiNum 4 _ (by decide) (by decide) (by decide))
+    silent_charsets (silent_ctl 0x0E (by decide) (by decide))
+    (silent_ctl 0x0F (by decide) (by decide)) silent_penSgr silent_pendingColAnsi v
+
 theorem silent_cursorPendingAnsi (v : Vt) : Silent ok (cursorPendingAnsi v) := by
   unfold cursorPendingAnsi
   split
@@ -694,7 +711,7 @@ theorem silent_cursorPendingAnsi (v : Vt) : Silent ok (cursorPendingAnsi v) := b
     split
     · exact silent_csiNum 4 _ (by decide) (by decide) (by decide)
     · exact silent_csiNum 4 _ (by decide) (by decide) (by decide)
-  · exact Silent.nil
+  · exact silent_outsideAnsi v
 
 /-- A repaint: its erases are the clean slates' ED 1 and, for a session with history, ED 3. -/
 theorem silent_restore (v : Vt) (h3 : (sbRows v).isEmpty = true ∨ ok [0x33]) (h : ok [0x31]) :
@@ -960,8 +977,8 @@ theorem synced_sb_keeps (v w : Vt) (hw : LiveReachableVt w) (hv : LiveReachableV
   have hw' := hlive hw
   have h :=
     restore_sb_keeps_of_empty v (w.feed syncBegin) (good_of_liveReachable hw')
-      (renderable_of_liveReachable hw') (renderable_of_liveReachable hv) (hc.trans hcols)
-      (hr.trans hrows) (u8Ok_of_liveReachable hw' hu') hu' hg' hne
+      (renderable_of_liveReachable hw') (good_of_liveReachable hv) (renderable_of_liveReachable hv)
+      (hc.trans hcols) (hr.trans hrows) (u8Ok_of_liveReachable hw' hu') hu' hg' hne
   rw [feed_synced]
   generalize (w.feed syncBegin).feed (restore v) = U at h ⊢
   exact h.trans (.of_eq hsb)

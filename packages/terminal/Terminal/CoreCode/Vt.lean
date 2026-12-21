@@ -640,28 +640,48 @@ private def Vt.dimsOk (cols rows : Nat) : Bool := 1 ≤ cols && cols ≤ 1000 &&
 1000, 1002 or 1003. -/
 private def Vt.tracked (p : Nat) : Bool := p == 0 || p == 9 || p == 1000 || p == 1002 || p == 1003
 
+/-- Whether slot `s` keeps a cursor on row `y` outside the scroll region from `top` to `bot`: it
+saves origin mode (DECOM) and a row on the side of the region `y` is on, above it or below it. -/
+def Vt.anchors (top bot y : Nat) (s : Saved) : Bool :=
+  s.origin && (y < top && s.cur.y < top || bot < y && bot < s.cur.y)
+
+/-- The slot DECSC saved for the screen not shown, of a terminal whose stashed main screen is
+`altGrid` and whose slot kept for the alternate screen is `altSaved`: that one while the main
+screen is shown, and the main screen's, stashed with it, while the alternate one is. -/
+def Vt.otherOf (altGrid : Option (Array Row × Saved)) (altSaved : Saved) : Saved :=
+  match altGrid with
+  | none => altSaved
+  | some (_, s) => s
+
+/-- Whether a cursor on row `y` stands where origin mode (DECOM) lets it under the scroll region
+from `top` to `bot`, with slots `s` and `o`: inside the region, or outside it where one of the
+slots keeps it (`Vt.anchors`). -/
+def Vt.originRow (top bot y : Nat) (s o : Saved) : Bool :=
+  top ≤ y && y ≤ bot || Vt.anchors top bot y s || Vt.anchors top bot y o
+
 /-- The cursors, the scroll region and the history's rows — `Good`'s decidable content that a fit
 leaves, and nothing about the grid: the door checks the dimensions before it fits a record
 (`Vt.dimsOk`), and a fit holds at most `sbCap` rows of history. `Vt.decodedRenderable` below is
 the other half; the door checks both.
 
-Besides the bounds, it checks what only the emulator's own transitions establish and a
-repaint needs: under origin mode the cursor is inside the scroll region, wrap is pending only
-at the right margin (for the cursor, the saved cursor, the stashed one and the one saved for the
-alternate screen), the region is the whole screen or spans two rows, as `DECSTBM` sets it, and
-nothing is saved for the alternate screen while it is shown, where DECSC saves into `saved`, and
-the mouse protocol tracked, and each XTSAVE saved of it, is none or one a program sets
-(`Vt.Ref.Tracking`). A record without them describes a screen no session reaches and no repaint
-reproduces. No row of the history is wider than 1000 cells, as no terminal is (`clampDim`): the
-history keeps a row at the width it was pushed, so a wider one is damage no session reaches. The
-history is read through its list, as `Vt.laidOut` reads its arrays. -/
+Besides the bounds, it checks what only the emulator's own transitions establish and a repaint
+needs: under origin mode the cursor stands where the mode lets it (`Vt.originRow`, with the slot
+shown and the other one, `Vt.otherOf`), wrap is pending only at the right margin (for the cursor,
+the saved cursor, the stashed one and the one saved for the alternate screen), the region is the
+whole screen or spans two rows, as `DECSTBM` sets it, and nothing is saved for the alternate screen
+while it is shown, where DECSC saves into `saved`, and the mouse protocol tracked, and each XTSAVE
+saved of it, is none or one a program sets (`Vt.Ref.Tracking`). A record without them describes a
+screen no session reaches and no repaint reproduces. No row of the history is wider than 1000 cells,
+as no terminal is (`clampDim`): the history keeps a row at the width it was pushed, so a wider one
+is damage no session reaches. The history is read through its list, as `Vt.laidOut` reads its
+arrays. -/
 private def Vt.decodedOk (cols rows : Nat) (cursor : Cursor) (modes : Modes) (top bot : Nat)
     (sb : Ring) (altGrid : Option (Array Row × Saved)) (saved altSaved : Saved) (slots : Slots) :
     Bool :=
   cursor.x < cols && cursor.y < rows && saved.cur.x < cols && saved.cur.y < rows && top ≤ bot &&
     bot < rows &&
     sb.data.toList.all (·.size ≤ 1000) &&
-    (!modes.origin || (top ≤ cursor.y && cursor.y ≤ bot)) &&
+    (!modes.origin || Vt.originRow top bot cursor.y saved (Vt.otherOf altGrid altSaved)) &&
     (!cursor.pending || cursor.x + 1 == cols) &&
     (!saved.cur.pending || saved.cur.x + 1 == cols) &&
     (top < bot || rows == 1) &&
@@ -767,15 +787,14 @@ private def Vt.region (v : Vt) : Nat × Nat := (min v.top v.bot, min (v.top + 99
 
 /-- Whether a fit of `v` leaves cursor `c` where it is (`Ref.fitPlace`): it waits to wrap away from
 the last column, stands past it, or, when `origin` says origin mode (DECOM) holds, stands outside
-the scroll region (`Vt.region`), where no print or move leaves it. -/
+the scroll region (`Vt.region`). -/
 private def Vt.stays (v : Vt) (origin : Bool) (c : Cursor) : Bool :=
   c.pending && c.x + 1 != v.cols || decide (v.cols ≤ c.x) ||
     origin && !(decide (v.region.1 ≤ c.y) && decide (c.y ≤ v.region.2))
 
 /-- Where cursor `c` of `v`'s main screen goes once its rows `S`, with the history `H` before them,
 are laid out (`Ref.fitCursor`): where it is when it stays (`Vt.stays`), and else where its cell
-goes, when `origin` says origin mode holds on the row of the scroll region nearest it, as DECRC
-keeps a restored cursor there. -/
+goes, on the row of the scroll region nearest it when `origin` says origin mode holds. -/
 private def Vt.relaid (v : Vt) (origin : Bool) (H S : List (Row × End)) (c : Cursor) : Cursor :=
   if v.stays origin c then c
   else
@@ -854,14 +873,29 @@ OSC (`Ref.titleStop`), and cut at a character to `Ref.titleCap` bytes. -/
 private def Vt.titleFit (t : String) : String :=
   String.ofList (Vt.cutBytes (t.toList.filter fun c => !Ref.titleStop c) Ref.titleCap)
 
+/-- The state with the cursor on the scroll region's nearest row when origin mode (DECOM) holds and
+no slot keeps it where it stands (`Vt.originRow`), and else as it is: how the decoder's door
+repairs a record that holds a cursor no run leaves there. -/
+private def Vt.confine (v : Vt) : Vt :=
+  { v with
+    cursor :=
+      if
+          v.modes.origin &&
+            !Vt.originRow v.top v.bot v.cursor.y v.saved (Vt.otherOf v.altGrid v.altSaved) then
+        { v.cursor with y := min (max v.cursor.y v.top) v.bot }
+      else v.cursor }
+
 /-- The decoder's door itself: the record laid out at these widths (`Vt.fit`) once its dimensions
 are ones linger keeps (`Vt.dimsOk`, through the gate `Vt.fitWithin`), then `Good`'s decidable
 content **and** `Renderable`'s checked of what that makes, with REP's character kept only when REP
-may repeat it (`Vt.repeatable`) and the title cut to one a run sets (`Vt.titleFit`), which are
-`Good`'s two clauses the door establishes rather than checks: a record that holds another
-character, which only an older width table or a damaged file writes, loads with none, as a fresh
-terminal holds, and one whose title holds CAN or SUB, which a linger kept before they cancelled
-an OSC, loads without them, rather than being refused. The fit keeps the dimensions, holds the
+may repeat it (`Vt.repeatable`), the title cut to one a run sets (`Vt.titleFit`) and the cursor
+confined to the scroll region under origin mode where no slot keeps it outside (`Vt.confine`),
+which are `Good`'s three clauses the door establishes rather than checks: a record that holds
+another character, which only an older width table or a damaged file writes, loads with none, as a
+fresh terminal holds, one whose title holds CAN or SUB, which a linger kept before they cancelled
+an OSC, loads without them, and one whose cursor stands outside the region where no slot keeps it,
+which a fit at other widths leaves when it moves the slots, loads with the cursor on the region's
+nearest row, rather than being refused. The fit keeps the dimensions, holds the
 history to `sbCap` rows and each screen to `rows`, and lays every row out as these widths lay
 glyphs out, so the door checks only what it leaves. Three of `Good`'s clauses need no check
 because this constructor *fixes* the
@@ -884,12 +918,12 @@ private def Vt.ofDecoded (cols rows : Nat) (grid : Array Row) (cursor : Cursor) 
     (altSaved : Saved) (ends stashEnds keptEnds : Array End) : Option Vt :=
   if h : Vt.dimsOk cols rows = true then
     let v :=
-      Vt.fitWithin
-        { cols, rows, grid, cursor, pen, modes, top, bot, tabs, sb, altGrid, saved,
-          title := Vt.titleFit title, g0Line, g1Line, shiftOut, bell,
-          last := last.filter Vt.repeatable, slots, altKept, altSaved, pstate := .ground,
-          u8need := 0, u8acc := 0, ends, stashEnds, keptEnds }
-        h
+      (Vt.fitWithin
+          { cols, rows, grid, cursor, pen, modes, top, bot, tabs, sb, altGrid, saved,
+            title := Vt.titleFit title, g0Line, g1Line, shiftOut, bell,
+            last := last.filter Vt.repeatable, slots, altKept, altSaved, pstate := .ground,
+            u8need := 0, u8acc := 0, ends, stashEnds, keptEnds }
+          h).confine
     if
         Vt.decodedOk v.cols v.rows v.cursor v.modes v.top v.bot v.sb v.altGrid v.saved v.altSaved
             v.slots &&
@@ -1110,13 +1144,11 @@ private def Vt.cursorSaved (v : Vt) : Saved :=
 character sets. -/
 private def Vt.saveCursor (v : Vt) : Vt := { v with saved := v.cursorSaved }
 
-/-- Restore a saved cursor, pen, origin mode and character sets. With origin mode on the cursor
-cannot leave the scroll region (DECOM), so a row saved outside the current region is clamped into
-it; the column and the wrap-pending flag are kept. -/
+/-- Restore a saved cursor, with its wrap-pending flag, pen, origin mode and character sets. The
+row is restored as saved, outside the scroll region under origin mode too (`Ref.Screen.restore`). -/
 private def Vt.restoreFrom (v : Vt) (s : Saved) : Vt :=
   { v with
-    cursor := if s.origin then { s.cur with y := min (max s.cur.y v.top) v.bot } else s.cur,
-    pen := s.pen, modes := { v.modes with origin := s.origin }, g0Line := s.g0Line,
+    cursor := s.cur, pen := s.pen, modes := { v.modes with origin := s.origin }, g0Line := s.g0Line,
     g1Line := s.g1Line, shiftOut := s.shiftOut }
 
 /-- DECRC (`ESC 8`, `CSI u`, mode 1048 reset): restore what DECSC saved. -/
@@ -1611,8 +1643,7 @@ private def Vt.leaveAltClear (v : Vt) : Vt :=
   if v.altGrid.isSome then v.cleared.toMain else v.toMain
 
 /-- Mode 1049 reset (`Ref.Screen.leaveAlt`): show the main screen, then restore what DECSC saved for
-it, whichever screen was shown, the cursor's row confined to the region under the saved origin
-mode, as `restoreFrom` confines it. -/
+it, whichever screen was shown. -/
 private def Vt.leaveAlt (v : Vt) : Vt := v.toMain.restoreCursor
 
 /-! ## Resize (truncate/pad; no reflow — see header) -/

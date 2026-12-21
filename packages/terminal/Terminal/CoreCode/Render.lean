@@ -551,6 +551,19 @@ def pendingAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (row : Nat) (pen 
     csiNum2 row (x + 1) 0x48 ++ penSgr cell.pen ++ cellText cell ++ penSgr pen
   else []
 
+/-- Re-arm deferred wrap as `pendingAnsi` does, on the row the receiver's cursor stands on: CHA to
+the margin glyph's base column in place of CUP, for a cursor no address reaches (`outsideAnsi`). -/
+def pendingColAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (pen : Pen) : Bytes :=
+  let cells := grid.getD cur.y #[]
+  let x := if (cells.at cur.x).width == 0 then cur.x - 1 else cur.x
+  let cell := cellFit (cells.at x)
+  if
+      cur.pending && cur.y < grid.size && cur.x < cells.size && cur.x + 1 == cols &&
+        cell.width != 0 &&
+        x + cell.width == cols then
+    csiNum (x + 1) 0x47 ++ penSgr cell.pen ++ cellText cell ++ penSgr pen
+  else []
+
 /-- **Establish a saved cursor**: origin mode as saved, the pen, the position, and deferred wrap
 by repainting the margin cell (`pendingAnsi`). The receiver's scroll region must be the whole
 screen, which makes the address absolute under either origin mode, and its autowrap on, as
@@ -716,11 +729,59 @@ def cursorAnsi (v : Vt) : Bytes :=
   if v.modes.origin then csiNum2 (v.cursor.y - v.top + 1) (v.cursor.x + 1) 0x48
   else csiNum2 (v.cursor.y + 1) (v.cursor.x + 1) 0x48
 
+/-- Whether `v`'s cursor stands outside its scroll region under origin mode (DECOM) on a row a
+slot keeps (`Vt.anchors`), where only DECRC puts it (`Ref.Screen.restore`). -/
+def outsideRegion (v : Vt) : Bool :=
+  v.modes.origin &&
+    (Vt.anchors v.top v.bot v.cursor.y v.saved ||
+      Vt.anchors v.top v.bot v.cursor.y (Vt.otherOf v.altGrid v.altSaved))
+
+/-- The slot that keeps `v`'s cursor outside its scroll region: the one DECSC saved for the screen
+shown when it keeps the cursor's row (`Vt.anchors`), and else the other screen's (`Vt.otherOf`). -/
+def anchorSlot (v : Vt) : Saved :=
+  if Vt.anchors v.top v.bot v.cursor.y v.saved then v.saved else Vt.otherOf v.altGrid v.altSaved
+
+/-- DECRC of the slot `anchorSlot` names: `ESC 8` of the screen shown's, and else of the other
+screen's, shown for it alone, between `?47h` and `?47l` on the main screen and between `?47l` and
+`?47h` on the alternate one. kitty homes the cursor as mode 47 shows the alternate screen
+(`screen_toggle_screen_buffer`, screen.c), after the main screen's slot brought it back, so there
+such a cursor comes back inside the region instead: a variation point. -/
+def anchorAnsi (v : Vt) : Bytes :=
+  if Vt.anchors v.top v.bot v.cursor.y v.saved then escSeq 0x38
+  else
+    match v.altGrid with
+    | none => modeSet 47 true ++ escSeq 0x38 ++ modeSet 47 false
+    | some _ => modeSet 47 false ++ escSeq 0x38 ++ modeSet 47 true
+
+/-- CUU or CUD from row `a` to row `b`, and nothing when they are one row. -/
+def rowMoveAnsi (a b : Nat) : Bytes :=
+  if b < a then csiNum (a - b) 0x41 else if a < b then csiNum (b - a) 0x42 else []
+
+/-- **A cursor outside the scroll region under origin mode** (`outsideRegion`), where no address
+reaches: DECRC of the slot that keeps it there (`anchorAnsi`), CUU or CUD to its row
+(`rowMoveAnsi`), which stop at a margin only on the region's side, CHA to its column, the glyph at
+the margin painted again when the cursor waits to wrap there (`pendingColAnsi`) and its row does
+not end joining (`endsJoining`), and else SI, then the character sets and the pen the DECRC
+replaced. -/
+def outsideAnsi (v : Vt) : Bytes :=
+  if outsideRegion v then
+    anchorAnsi v ++ rowMoveAnsi (anchorSlot v).cur.y v.cursor.y ++ csiNum (v.cursor.x + 1) 0x47 ++
+      (if v.cursor.pending && !endsJoining (v.grid.getD v.cursor.y #[]) v.cols then
+        modeSet 7 true ++ csiNum 4 0x6C ++ escCharset 0x28 0x42 ++ escCharset 0x29 0x42 ++ [0x0F] ++
+          pendingColAnsi v.cols v.grid v.cursor v.pen ++
+          modeSet 7 v.modes.wrap ++
+          csiNum 4 (if v.modes.insert then 0x68 else 0x6C)
+      else [0x0F]) ++
+      charsetAnsi v ++
+      penSgr v.pen
+  else []
+
 /-- The final repaint runs after all cursor-moving modes and rulers. Only
 non-positioning state is changed afterwards, so the deferred wrap survives.
 Under origin mode the source region must be installable, or the same address
 could repaint a different receiver row. A row that ends joining (`endsJoining`) is not
-repainted, since the repaint would join its last glyph to the one before it. -/
+repainted, since the repaint would join its last glyph to the one before it. A cursor outside the
+region under origin mode, which no address reaches, comes back from a slot (`outsideAnsi`). -/
 def cursorPendingAnsi (v : Vt) : Bytes :=
   if
       v.cursor.pending && !endsJoining (v.grid.getD v.cursor.y #[]) v.cols &&
@@ -735,7 +796,7 @@ def cursorPendingAnsi (v : Vt) : Bytes :=
       csiNum 4 (if v.modes.insert then 0x68 else 0x6C) ++
       charsetAnsi v ++
       penSgr v.pen
-  else []
+  else outsideAnsi v
 
 /-- Everything a re-attaching client's terminal needs except the final
 cursor placement. Emission order is load-bearing:

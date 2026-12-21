@@ -1059,15 +1059,18 @@ theorem renderable_withShape {v : Vt} (h : Renderable v) (k : Fin 7) :
   ⟨h.main, h.alt, h.kept, h.keptEmpty⟩
 
 /-- What a format version 1 record of a state restores: the state with each saved cursor keeping
-only its position and pen, which is all version 1 recorded of it. -/
-theorem good_withSavedV1 {v : Vt} (h : Good v) :
+only its position and pen, which is all version 1 recorded of it, of a state whose cursor stands
+in the scroll region under origin mode. -/
+theorem good_withSavedV1 {v : Vt} (h : Good v)
+    (hin : v.modes.origin = true → v.top ≤ v.cursor.y ∧ v.cursor.y ≤ v.bot) :
     Good
       { v with
         saved := { cur := v.saved.cur, pen := v.saved.pen },
         altGrid := v.altGrid.map (fun (g, sv) => (g, { cur := sv.cur, pen := sv.pen })) } := by
   refine
     { h with
-      altCur := ?_, altPendX := ?_, keptBlank := ?_ }
+      originIn := fun ho => by simp [Vt.originRow, (hin ho).1, (hin ho).2], altCur := ?_,
+      altPendX := ?_, keptBlank := ?_ }
   · intro g sv heq
     cases hv : v.altGrid with
     | none =>
@@ -1136,9 +1139,11 @@ theorem judged_withSavedV1 {v : Vt} (h : v.endsJudged = true) :
     obtain ⟨g0, s0⟩ := x
     exact id
 
-/-- The format version 1 round trip, for any state a live session can hold: the state with its
-parser quiesced and both saved cursors keeping only their position and pen. -/
-theorem rVtV1_live (v : Vt) (h : LiveReachableVt v) (rest : List UInt8) :
+/-- The format version 1 round trip, for any state a live session can hold whose cursor stands in
+the scroll region under origin mode: the state with its parser quiesced and both saved cursors
+keeping only their position and pen. -/
+theorem rVtV1_live (v : Vt) (h : LiveReachableVt v)
+    (hin : v.modes.origin = true → v.top ≤ v.cursor.y ∧ v.cursor.y ≤ v.bot) (rest : List UInt8) :
     rVt 1 (wVt v 1 ++ rest) =
       some
         ({ v.quiesce with
@@ -1153,7 +1158,7 @@ theorem rVtV1_live (v : Vt) (h : LiveReachableVt v) (rest : List UInt8) :
         modes := { v.modes with cursorShape := 0 },
         saved := { cur := v.saved.cur, pen := v.saved.pen },
         altGrid := v.altGrid.map (fun (g, sv) => (g, { cur := sv.cur, pen := sv.pen })) })
-      (good_withSavedV1 (good_withShape (good_of_liveReachable h) 0))
+      (good_withSavedV1 (good_withShape (good_of_liveReachable h) 0) hin)
       (renderable_withSavedV1 (renderable_withShape (renderable_of_liveReachable h) 0))
       (tabsOk_of_liveReachable (v := v) h) (historyLaid_of_liveReachable h).laid
       (historyLaid_of_liveReachable h).narrow
@@ -1193,8 +1198,9 @@ theorem quiesce_of_ofDecoded {cols rows : Nat} {grid : Array Row} {cursor : Curs
   exact quiesce_eq_self (fit_pstate _) (fit_u8need _) (fit_u8acc _)
 
 /-- **The door admits the fit of a terminal whose record it accepts**, when the terminal's parser
-is at rest, REP's character is one REP may repeat and its title is one a run sets: what it returns
-is that fit (`ofDecoded_eq_some`), which a session can therefore hold. -/
+is at rest, REP's character is one REP may repeat, its title is one a run sets and its fit's cursor
+stands where origin mode lets it: what it returns is that fit (`ofDecoded_eq_some`), which a
+session can therefore hold. -/
 theorem liveReachable_fit_of_ofDecoded {v : Vt}
     (hd :
       (Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen v.modes v.top v.bot v.tabs v.sb v.altGrid
@@ -1202,7 +1208,12 @@ theorem liveReachable_fit_of_ofDecoded {v : Vt}
             v.ends v.stashEnds v.keptEnds).isSome =
         true)
     (hp : v.pstate = .ground) (hn : v.u8need = 0) (ha : v.u8acc = 0)
-    (hl : v.last.filter Vt.repeatable = v.last) (ht : Ref.Titled v.title) :
+    (hl : v.last.filter Vt.repeatable = v.last) (ht : Ref.Titled v.title)
+    (ho :
+      v.fit.modes.origin = true →
+        Vt.originRow v.fit.top v.fit.bot v.fit.cursor.y v.fit.saved
+            (Vt.otherOf v.fit.altGrid v.fit.altSaved) =
+          true) :
     LiveReachableVt v.fit := by
   obtain ⟨w, hw⟩ := Option.isSome_iff_exists.mp hd
   obtain ⟨-, hv, -⟩ := ofDecoded_eq_some hw
@@ -1211,7 +1222,7 @@ theorem liveReachable_fit_of_ofDecoded {v : Vt}
   cases v
   simp only at hp hn ha hl hf
   subst hp hn ha
-  rw [hl, hf] at hv
+  rw [hl, hf, confine_eq_self ho] at hv
   exact hv ▸ live
 
 /-- Every accepted byte string reaches the checked constructor, so the decoder's door admits
@@ -1609,11 +1620,13 @@ theorem load_saveV2_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
   rfl
 
 /-- **A format version 1 checkpoint still loads.** The record version 1 wrote of a state a live
-session can hold loads to that state with its parser quiesced, both saved cursors, the DECSC
-slot's and the stashed screen's, keeping only their position and pen, with origin mode off and
-the character sets ASCII, G0 shifted in, and the terminal's own cursor shape, none of which
-version 1 recorded, and its labels as they meant then (`readFields`). -/
-theorem load_saveV1_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
+session can hold, its cursor in the scroll region under origin mode, loads to that state with its
+parser quiesced, both saved cursors, the DECSC slot's and the stashed screen's, keeping only their
+position and pen, with origin mode off and the character sets ASCII, G0 shifted in, and the
+terminal's own cursor shape, none of which version 1 recorded, and its labels as they meant then
+(`readFields`). -/
+theorem load_saveV1_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt)
+    (hin : c.vt.modes.origin = true → c.vt.top ≤ c.vt.cursor.y ∧ c.vt.cursor.y ≤ c.vt.bot) :
     load (saveV1 c) =
       some
         { c with
@@ -1629,7 +1642,7 @@ theorem load_saveV1_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
   simp only [List.append_assoc]
   rw [stripMagic_legacy]
   simp only [Option.bind_eq_bind, Option.bind_some]
-  rw [rVtV1_live c.vt h]
+  rw [rVtV1_live c.vt h hin]
   simp only [rt_str, rt_list (rt_pair rt_str rt_str), Option.bind_some]
   rfl
 

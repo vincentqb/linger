@@ -122,9 +122,9 @@ def PState.Capped : PState → Prop
   | .c1 p => p.Capped
 
 /-- The screen's structural sanity and every bound, as one induction hypothesis, and what a
-repaint needs to reproduce a state: under origin mode the cursor is inside the scroll region,
-wrap is pending only at the right margin, and the region is the whole screen or spans two
-rows. -/
+repaint needs to reproduce a state: under origin mode the cursor stands where the mode lets it
+(`Vt.originRow`), wrap is pending only at the right margin, and the region is the whole screen or
+spans two rows. -/
 structure Good (v : Vt) : Prop where
   colsPos : 1 ≤ v.cols
   rowsPos : 1 ≤ v.rows
@@ -142,8 +142,11 @@ structure Good (v : Vt) : Prop where
   /-- A CSI collects at most 30 parameters and an OSC at most 2048 payload bytes, none of them
   BEL, ESC, CAN or SUB, pending or behind a C1 byte. -/
   capped : v.pstate.Capped
-  /-- Under origin mode (DECOM) the cursor is inside the scroll region. -/
-  originIn : v.modes.origin = true → v.top ≤ v.cursor.y ∧ v.cursor.y ≤ v.bot
+  /-- Under origin mode (DECOM) the cursor is inside the scroll region, or outside it where a slot
+  DECSC saved with origin mode keeps it (`Vt.originRow`). -/
+  originIn :
+    v.modes.origin = true →
+      Vt.originRow v.top v.bot v.cursor.y v.saved (Vt.otherOf v.altGrid v.altSaved) = true
   /-- Wrap is pending only at the right margin, the one column a print arms it in. -/
   pendX : v.cursor.pending = true → v.cursor.x + 1 = v.cols
   /-- …and so for the saved cursor, -/
@@ -344,7 +347,8 @@ theorem decodedOk_iff {cols rows top bot : Nat} {cursor : Cursor} {modes : Modes
         top ≤ bot ∧
         bot < rows ∧
         (∀ r ∈ sb.data, r.size ≤ 1000) ∧
-        (modes.origin = true → top ≤ cursor.y ∧ cursor.y ≤ bot) ∧
+        (modes.origin = true →
+          Vt.originRow top bot cursor.y saved (Vt.otherOf altGrid altSaved) = true) ∧
         (cursor.pending = true → cursor.x + 1 = cols) ∧
         (saved.cur.pending = true → saved.cur.x + 1 = cols) ∧
         (top < bot ∨ rows = 1) ∧
@@ -457,9 +461,43 @@ theorem quiesce_eq_self {v : Vt} (hp : v.pstate = .ground) (hn : v.u8need = 0) (
   cases v
   simp_all [Vt.quiesce]
 
+/-- **The confinement's frame**: it writes the cursor alone (`Vt.confine`). -/
+theorem frame_confine (v : Vt) : v.confine = { v with cursor := v.confine.cursor } := rfl
+
+theorem confine_cols (v : Vt) : v.confine.cols = v.cols := rfl
+
+theorem confine_rows (v : Vt) : v.confine.rows = v.rows := rfl
+
+theorem confine_u8need (v : Vt) : v.confine.u8need = v.u8need := rfl
+
+theorem confine_pstate (v : Vt) : v.confine.pstate = v.pstate := rfl
+
+theorem confine_last (v : Vt) : v.confine.last = v.last := rfl
+
+theorem confine_title (v : Vt) : v.confine.title = v.title := rfl
+
+/-- **The door's confinement keeps a cursor origin mode lets stand**: on a state whose cursor
+stands where `Good` says origin mode lets it, as every state a session holds does, it changes
+nothing. -/
+theorem confine_eq_self {v : Vt}
+    (h :
+      v.modes.origin = true →
+        Vt.originRow v.top v.bot v.cursor.y v.saved (Vt.otherOf v.altGrid v.altSaved) = true) :
+    v.confine = v := by
+  have hc :
+    (v.modes.origin &&
+        !Vt.originRow v.top v.bot v.cursor.y v.saved (Vt.otherOf v.altGrid v.altSaved)) =
+      false := by
+    cases ho : v.modes.origin
+    · rfl
+    · simp [h ho]
+  unfold Vt.confine
+  simp only [hc, Bool.false_eq_true, ↓reduceIte]
+
 /-- **What comes out of the door is the record's fit**: the record's dimensions are ones linger
 keeps (`Vt.dimsOk`), what comes out is the fit of the record with REP's character kept only when
-REP may repeat it and the parser at rest, and the door's two checks hold of it. Every claim about
+REP may repeat it and the parser at rest, its cursor confined (`Vt.confine`), and the door's two
+checks hold of it. Every claim about
 the door's output reads it through this, as every claim about its check reads that through
 `decodedOk_iff`. -/
 theorem ofDecoded_eq_some {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
@@ -473,11 +511,11 @@ theorem ofDecoded_eq_some {cols rows : Nat} {grid : Array Row} {cursor : Cursor}
         some v) :
     Vt.dimsOk cols rows = true ∧
       v =
-        Vt.fit
-          { cols, rows, grid, cursor, pen, modes, top, bot, tabs, sb, altGrid, saved,
-            title := Vt.titleFit title, g0Line, g1Line, shiftOut, bell,
-            last := last.filter Vt.repeatable, slots, altKept, altSaved, pstate := .ground,
-            u8need := 0, u8acc := 0, ends, stashEnds, keptEnds } ∧
+        (Vt.fit
+            { cols, rows, grid, cursor, pen, modes, top, bot, tabs, sb, altGrid, saved,
+              title := Vt.titleFit title, g0Line, g1Line, shiftOut, bell,
+              last := last.filter Vt.repeatable, slots, altKept, altSaved, pstate := .ground,
+              u8need := 0, u8acc := 0, ends, stashEnds, keptEnds }).confine ∧
       (Vt.decodedOk v.cols v.rows v.cursor v.modes v.top v.bot v.sb v.altGrid v.saved v.altSaved
             v.slots &&
           Vt.decodedRenderable v.cols v.grid v.tabs v.altGrid v.altKept) =
@@ -519,19 +557,20 @@ theorem ofDecoded_good {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {p
     decodedOk_iff.mp hg.1
   refine
     ⟨by
-      rw [fit_cols]; exact h1, by
-      rw [fit_rows]; exact h3, by
-      rw [fit_cols]; exact h2, by
-      rw [fit_rows]; exact h4, h5, h6, h7, h8, fun g s e => ⟨(halt g s e).1, (halt g s e).2.1⟩, h9,
-      h10, fit_sb_le _, ?_, ?_, hor, hpe, hspe, fun g s e => (halt g s e).2.2.1, hreg, fun c e =>
-      ?_, hkx, hky, hkp, fun g s e => (halt g s e).2.2.2, hmo, hxo, hso, ?_⟩
-  · rw [fit_u8need]
+      rw [confine_cols, fit_cols]; exact h1, by
+      rw [confine_rows, fit_rows]; exact h3, by
+      rw [confine_cols, fit_cols]; exact h2, by
+      rw [confine_rows, fit_rows]; exact h4, h5, h6, h7, h8, fun g s e =>
+      ⟨(halt g s e).1, (halt g s e).2.1⟩, h9, h10, fit_sb_le _, ?_, ?_, hor, hpe, hspe, fun g s e =>
+      (halt g s e).2.2.1, hreg, fun c e => ?_, hkx, hky, hkp, fun g s e => (halt g s e).2.2.2, hmo,
+      hxo, hso, ?_⟩
+  · rw [confine_u8need, fit_u8need]
     exact Nat.zero_le 3
-  · rw [fit_pstate]
+  · rw [confine_pstate, fit_pstate]
     trivial
-  · rw [fit_last] at e
+  · rw [confine_last, fit_last] at e
     exact (Option.filter_eq_some_iff.mp e).2
-  · rw [fit_title]
+  · rw [confine_title, fit_title]
     exact titleFit_titled _
 
 /-! **The other half of the door's claim — "nothing good is rejected" — is
@@ -820,18 +859,40 @@ theorem cursorSaved_eq (v : Vt) :
       { cur := v.cursor, pen := v.pen, origin := v.modes.origin, g0Line := v.g0Line,
         g1Line := v.g1Line, shiftOut := v.shiftOut } := rfl
 
-/-- **DECRC restores what DECSC saved**: under origin mode the cursor is inside the region, so
-the clamp moves nothing, and restoring right after saving changes nothing. -/
-theorem restoreCursor_saveCursor {v : Vt}
-    (h : v.modes.origin = true → v.top ≤ v.cursor.y ∧ v.cursor.y ≤ v.bot) :
-    v.saveCursor.restoreCursor = v.saveCursor := by
-  unfold Vt.restoreCursor Vt.restoreFrom Vt.saveCursor Vt.cursorSaved
-  cases ho : v.modes.origin
-  · simp only [Bool.false_eq_true, ↓reduceIte]
-    rw [← ho]
-  · have hin := h ho
-    simp only [↓reduceIte]
-    rw [show min (max v.cursor.y v.top) v.bot = v.cursor.y by omega, ← ho]
+/-- **DECRC restores what DECSC saved**: restoring right after saving changes nothing. -/
+theorem restoreCursor_saveCursor (v : Vt) : v.saveCursor.restoreCursor = v.saveCursor := rfl
+
+/-- A row inside the scroll region is one origin mode lets the cursor stand on. -/
+theorem originRow_inside {top bot y : Nat} {s o : Saved} (h1 : top ≤ y) (h2 : y ≤ bot) :
+    Vt.originRow top bot y s o = true := by simp [Vt.originRow, h1, h2]
+
+/-- A move from a row origin mode lets the cursor stand on, to a row inside the region or on the
+side of it the row it leaves is on, lands on one too. -/
+theorem originRow_side {top bot y y' : Nat} {s o : Saved} (ht : top ≤ bot)
+    (h : Vt.originRow top bot y s o = true)
+    (hs : top ≤ y' ∧ y' ≤ bot ∨ y < top ∧ y' < top ∨ bot < y ∧ bot < y') :
+    Vt.originRow top bot y' s o = true := by
+  unfold Vt.originRow Vt.anchors at *
+  cases hso : s.origin <;> cases hoo : o.origin <;>
+    simp only [hso, hoo, Bool.false_and, Bool.true_and, Bool.or_false, Bool.or_eq_true,
+      Bool.and_eq_true, decide_eq_true_eq] at h ⊢ <;>
+    omega
+
+/-- Which of the two slots keeps the row does not matter: the screens trade them as they trade
+places (`Vt.toAlt`, `Vt.toMain`). -/
+theorem originRow_comm (top bot y : Nat) (s o : Saved) :
+    Vt.originRow top bot y s o = Vt.originRow top bot y o s := by
+  unfold Vt.originRow
+  cases Vt.anchors top bot y s <;> cases Vt.anchors top bot y o <;> simp
+
+/-- A slot DECSC saved with origin mode keeps the row it saved, inside the region or outside it. -/
+theorem originRow_saved {top bot y : Nat} {s : Saved} (o : Saved) (hs : s.origin = true)
+    (hy : s.cur.y = y) : Vt.originRow top bot y s o = true := by
+  subst hy
+  simp only [Vt.originRow, Bool.or_eq_true]
+  left
+  simp only [Vt.anchors, hs, Bool.true_and, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq]
+  omega
 
 /-- A regional indicator takes two columns. -/
 theorem width_regional {c : Char} (h : Ref.regional c = true) : Ref.width c = 2 := by
@@ -972,12 +1033,14 @@ theorem repeatable_kept (r : Char) :
 theorem pend_of_false {c : Cursor} {n : Nat} (h : c.pending = false) :
     c.pending = true → c.x + 1 = n := fun hc => absurd (h ▸ hc) (by decide)
 
-/-- New modes and a new cursor keep every invariant when the cursor is in bounds, inside the
-region the new origin mode selects, and pending only at the margin: those are the only clauses
-the two fields touch. -/
+/-- New modes and a new cursor keep every invariant when the cursor is in bounds, where the new
+origin mode lets it stand (`Vt.originRow`), and pending only at the margin: those are the only
+clauses the two fields touch. -/
 theorem set_cursor_modes (v : Vt) (m : Modes) (c : Cursor) (hx : c.x < v.cols) (hy : c.y < v.rows)
-    (ho : m.origin = true → v.top ≤ c.y ∧ c.y ≤ v.bot) (hp : c.pending = true → c.x + 1 = v.cols)
-    (hm : Ref.Tracking m.mouse) (h : Good v) :
+    (ho :
+      m.origin = true →
+        Vt.originRow v.top v.bot c.y v.saved (Vt.otherOf v.altGrid v.altSaved) = true)
+    (hp : c.pending = true → c.x + 1 = v.cols) (hm : Ref.Tracking m.mouse) (h : Good v) :
     Good
       { v with
         modes := m, cursor := c } :=
@@ -986,7 +1049,9 @@ theorem set_cursor_modes (v : Vt) (m : Modes) (c : Cursor) (hx : c.x < v.cols) (
 
 /-- …and a new cursor alone. -/
 theorem set_cursor (v : Vt) (c : Cursor) (hx : c.x < v.cols) (hy : c.y < v.rows)
-    (ho : v.modes.origin = true → v.top ≤ c.y ∧ c.y ≤ v.bot)
+    (ho :
+      v.modes.origin = true →
+        Vt.originRow v.top v.bot c.y v.saved (Vt.otherOf v.altGrid v.altSaved) = true)
     (hp : c.pending = true → c.x + 1 = v.cols) (h : Good v) : Good { v with cursor := c } :=
   set_cursor_modes v v.modes c hx hy ho hp h.mouseOk h
 
@@ -1005,7 +1070,8 @@ theorem moveTo_modes {v : Vt} (m : Modes) (x y : Nat) (hm : Ref.Tracking m.mouse
   refine set_cursor_modes v m _ ?_ ?_ ?_ (pend_of_false rfl) hm h
   · dsimp only; omega
   · by_cases ho : m.origin <;> simp [ho] <;> omega
-  · intro ho; simp [ho]; omega
+  · intro ho
+    apply originRow_inside <;> simp [ho] <;> omega
 
 theorem moveTo {v : Vt} (x y : Nat) (h : Good v) : Good (v.moveTo x y) :=
   moveTo_modes v.modes x y h.mouseOk h
@@ -1021,9 +1087,9 @@ theorem moveRel {v : Vt} (dx dy : Int) (h : Good v) : Good (v.moveRel dx dy) := 
   · by_cases hl : v.cursor.y ≥ v.top <;> by_cases hh : v.cursor.y ≤ v.bot <;> simp [hl, hh] <;>
       omega
   · intro ho
-    have hin := h.originIn ho
-    simp only [ge_iff_le, hin.1, hin.2, ↓reduceIte]
-    omega
+    refine originRow_side h.topLe (h.originIn ho) ?_
+    by_cases hl : v.cursor.y ≥ v.top <;> by_cases hh : v.cursor.y ≤ v.bot <;> simp [hl, hh] <;>
+      omega
 
 theorem carriageReturn {v : Vt} (h : Good v) : Good v.carriageReturn :=
   set_cursor v _
@@ -1100,8 +1166,8 @@ theorem lineFeed {v : Vt} (h : Good v) : Good v.lineFeed := by
         set_cursor v.clearPending _ h'.curX
           (by
             dsimp only; omega)
-          (fun ho => ?_) (pend_of_false rfl) h'
-      have := h'.originIn ho
+          (fun ho => originRow_side h'.topLe (h'.originIn ho) ?_) (pend_of_false rfl) h'
+      have := h'.topLe
       simp only [beq_iff_eq] at hne
       dsimp only
       omega
@@ -1118,8 +1184,7 @@ theorem reverseIndex {v : Vt} (h : Good v) : Good v.reverseIndex := by
       set_cursor v.clearPending _ h'.curX
         (by
           have := h'.curY; dsimp only; omega)
-        (fun ho => ?_) (pend_of_false rfl) h'
-    have := h'.originIn ho
+        (fun ho => originRow_side h'.topLe (h'.originIn ho) ?_) (pend_of_false rfl) h'
     have := h'.topLe
     simp only [beq_iff_eq] at hne
     dsimp only
@@ -1182,35 +1247,24 @@ theorem applySgr {v : Vt} (ps : List (Nat × Bool)) (h : Good v) : Good (v.apply
 /-- DECSC keeps every invariant: the saved slot takes the cursor's bounds and margin clause. -/
 theorem saveCursor {v : Vt} (h : Good v) : Good v.saveCursor :=
   { h with
-    savX := h.curX, savY := h.curY, savPendX := h.pendX }
+    savX := h.curX, savY := h.curY, savPendX := h.pendX,
+    originIn := fun ho => originRow_saved _ ho rfl }
 
-/-- Restoring a saved cursor in bounds, pending only at the margin, keeps every invariant:
-under the restored origin mode the clamp puts the row inside the region. -/
+/-- Restoring a saved cursor in bounds, pending only at the margin, where the restored origin
+mode lets it stand (`Vt.originRow`), keeps every invariant. -/
 theorem restoreFrom {v : Vt} (s : Saved) (hx : s.cur.x < v.cols) (hy : s.cur.y < v.rows)
-    (hp : s.cur.pending = true → s.cur.x + 1 = v.cols) (h : Good v) : Good (v.restoreFrom s) := by
-  have := h.topLe
-  have := h.botLt
-  unfold Vt.restoreFrom
-  cases ho : s.origin
-  · exact
-      {
-        set_pen s.pen
-          (set_cursor_modes v { v.modes with origin := false } s.cur hx hy (fun hf => by simp at hf)
-            hp h.mouseOk h) with }
-  · exact
-      {
-        set_pen s.pen
-          (set_cursor_modes v { v.modes with origin := true }
-            { s.cur with y := min (max s.cur.y v.top) v.bot } hx
-            (by
-              dsimp only; omega)
-            (fun _ => by
-              dsimp only; omega)
-            hp h.mouseOk h) with }
+    (hp : s.cur.pending = true → s.cur.x + 1 = v.cols)
+    (ho :
+      s.origin = true →
+        Vt.originRow v.top v.bot s.cur.y v.saved (Vt.otherOf v.altGrid v.altSaved) = true)
+    (h : Good v) : Good (v.restoreFrom s) :=
+  {
+    set_pen s.pen
+      (set_cursor_modes v { v.modes with origin := s.origin } s.cur hx hy ho hp h.mouseOk h) with }
 
-/-- DECRC keeps every invariant. -/
+/-- DECRC keeps every invariant: the slot it restores keeps the row it saved. -/
 theorem restoreCursor {v : Vt} (h : Good v) : Good v.restoreCursor :=
-  restoreFrom v.saved h.savX h.savY h.savPendX h
+  restoreFrom v.saved h.savX h.savY h.savPendX (fun ho => originRow_saved _ ho rfl) h
 
 /-- Showing the alternate screen keeps every invariant: what DECSC saved for the main screen goes
 into the stash, and what it saved for the alternate one comes out of the slot kept for it. -/
@@ -1220,9 +1274,20 @@ theorem toAlt {v : Vt} (h : Good v) : Good v.toAlt := by
   unfold Vt.toAlt
   split
   · exact h
-  · exact
+  · rename_i hs
+    have hn : v.altGrid = none := by
+      cases e : v.altGrid
+      · rfl
+      · rw [e] at hs
+        exact absurd rfl hs
+    exact
       { h with
         savX := h.keptX, savY := h.keptY, savPendX := h.keptPendX,
+        originIn := fun ho => by
+          have e := h.originIn ho
+          rw [hn] at e
+          rw [originRow_comm]
+          exact e,
         altCur := fun g s hs => by
           simp only [Option.some.injEq, Prod.mk.injEq] at hs
           obtain ⟨-, rfl⟩ := hs
@@ -1248,6 +1313,11 @@ theorem toMain {v : Vt} (h : Good v) : Good v.toMain := by
     exact
       { h with
         savX := hax, savY := hay, savPendX := h.altPendX g s heq,
+        originIn := fun ho => by
+          have e := h.originIn ho
+          rw [heq] at e
+          rw [originRow_comm]
+          exact e,
         altCur := fun _ _ hh => (nomatch hh), altPendX := fun _ _ hh => (nomatch hh),
         keptX := h.savX, keptY := h.savY, keptPendX := h.savPendX,
         keptBlank := fun _ _ hh => (nomatch hh) }
@@ -1531,7 +1601,7 @@ theorem stbm {v : Vt} (t b : Nat) (htb : t < b) (hb : b < v.rows) (h : Good v) :
   · intro ho
     dsimp only at ho ⊢
     simp only [ho, ↓reduceIte]
-    omega
+    exact originRow_inside (by omega) (by omega)
 
 theorem csiDispatch {v : Vt} (s : CsiState) (final : UInt8) (h : Good v) :
     Good (v.csiDispatch s final) := by
@@ -1964,10 +2034,11 @@ theorem resize {v : Vt} (cols rows : Nat) (h : Good v) : Good (v.resize cols row
       hv =>
       refine
         ⟨hc1, hr1, hc2, hr2, refit_x_lt _ _ _ _ hc1, ?_, refit_x_lt _ _ _ _ hc1, ?_, fun g s hs =>
-          ?_, ?_, ?_, ring_pushAll_le _ hsb, h.u8Le, h.capped, fun _ => ?_,
-          refit_pendX _ _ _ _ hc1 h.pendX, refit_pendX _ _ _ _ hc1 h.savPendX, fun g s hs => ?_, ?_,
-          h.lastOk, refit_x_lt _ _ _ _ hc1, ?_, refit_pendX _ _ _ _ hc1 h.keptPendX, fun g s hs =>
-          ?_, h.mouseOk, h.x10Ok, h.slotOk, h.titleOk⟩
+          ?_, ?_, ?_, ring_pushAll_le _ hsb, h.u8Le, h.capped, fun _ =>
+          originRow_inside (Nat.zero_le _) ?_, refit_pendX _ _ _ _ hc1 h.pendX,
+          refit_pendX _ _ _ _ hc1 h.savPendX, fun g s hs => ?_, ?_, h.lastOk,
+          refit_x_lt _ _ _ _ hc1, ?_, refit_pendX _ _ _ _ hc1 h.keptPendX, fun g s hs => ?_,
+          h.mouseOk, h.x10Ok, h.slotOk, h.titleOk⟩
       all_goals
         first
         | ( have hs' : v.altGrid = some (g, s) := hs
@@ -1978,10 +2049,10 @@ theorem resize {v : Vt} (cols rows : Nat) (h : Good v) : Good (v.resize cols row
       have hac := h.altCur g s hv
       refine
         ⟨hc1, hr1, hc2, hr2, refit_x_lt _ _ _ _ hc1, ?_, refit_x_lt _ _ _ _ hc1, ?_, fun g' s' hs =>
-          ?_, ?_, ?_, ring_pushAll_le _ hsb, h.u8Le, h.capped, fun _ => ?_,
-          refit_pendX _ _ _ _ hc1 h.pendX, refit_pendX _ _ _ _ hc1 h.savPendX, fun g' s' hs => ?_,
-          ?_, h.lastOk, ?_, ?_, fun hf => ?_, fun _ _ _ => h.keptBlank g s hv, h.mouseOk, h.x10Ok,
-          h.slotOk, h.titleOk⟩
+          ?_, ?_, ?_, ring_pushAll_le _ hsb, h.u8Le, h.capped, fun _ =>
+          originRow_inside (Nat.zero_le _) ?_, refit_pendX _ _ _ _ hc1 h.pendX,
+          refit_pendX _ _ _ _ hc1 h.savPendX, fun g' s' hs => ?_, ?_, h.lastOk, ?_, ?_, fun hf =>
+          ?_, fun _ _ _ => h.keptBlank g s hv, h.mouseOk, h.x10Ok, h.slotOk, h.titleOk⟩
       all_goals
         first
         | (simp only [refit_y]; omega)

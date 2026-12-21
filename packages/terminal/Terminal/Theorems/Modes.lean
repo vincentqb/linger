@@ -1337,6 +1337,88 @@ theorem vt_conforms_rejects_leave_keeps_charsets :
     (hR _).2.2.2.2.2.2.2.2.2.2.2.2.1] at h
   exact absurd h (by decide +kernel)
 
+theorem vt_conforms_rejects_restore_confined :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
+              Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init
+                (Vt.Ref.confined (Vt.Ref.Seq.bytes .decrc) Vt.Vt.feed Vt.Vt.cursorPos Vt.Vt.getModes
+                  Vt.stick)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
+              s.Ok →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.confined (Vt.Ref.Seq.bytes .decrc) Vt.Vt.feed Vt.Vt.cursorPos
+                      Vt.Vt.getModes Vt.stick)
+                    v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  rintro ⟨scr, hR, hS⟩
+  have h :=
+    (hS _ .decrc
+        (.feed
+          (.feed (.feed (.init 1 3) (Vt.Ref.Seq.bytes (.set .origin true)))
+            (Vt.Ref.Seq.bytes .decsc))
+          (Vt.Ref.Seq.bytes (.decstbm 2 3)))
+        (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.1
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, Vt.Ref.Screen.restore, (hR _).2.2.2.2.1,
+    (hR _).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1] at h
+  exact absurd h (by decide +kernel)
+
+theorem vt_conforms_rejects_leave_confined :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
+              Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init
+                (Vt.Ref.confined (Vt.Ref.Seq.bytes (.set .alt false)) Vt.Vt.feed Vt.Vt.cursorPos
+                  Vt.Vt.getModes Vt.stick)
+                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
+              s.Ok →
+              Vt.Ref.Same
+                (screen
+                  ((Vt.Ref.confined (Vt.Ref.Seq.bytes (.set .alt false)) Vt.Vt.feed Vt.Vt.cursorPos
+                      Vt.Vt.getModes Vt.stick)
+                    v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  rintro ⟨scr, hR, hS⟩
+  have key :
+    ∀ V,
+      (Vt.stick V).alt = true →
+        (Vt.Ref.Seq.apply (scr V) (.set .alt false)).y =
+          ((Vt.Vt.stashedCursor V).map (·.y)).getD 0 := by
+    intro V ha
+    obtain ⟨⟨g, e, c⟩, hm⟩ := Option.isSome_iff_exists.mp (((hR V).2.2.2.2.2.2.2.2.2.1).trans ha)
+    rw [← (hR V).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2]
+    simp [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, Vt.Ref.Screen.leaveAlt, Vt.Ref.Screen.toMain,
+      Vt.Ref.Screen.restore, hm]
+  have h :=
+    (hS _ (.set .alt false)
+        (.feed
+          (.feed (.feed (.init 1 3) (Vt.Ref.Seq.bytes (.set .origin true)))
+            (Vt.Ref.Seq.bytes (.set .alt true)))
+          (Vt.Ref.Seq.bytes (.decstbm 2 3)))
+        (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.1
+  rw [key, (hR _).2.2.2.2.1] at h
+  · exact absurd h (by decide +kernel)
+  · decide +kernel
+
 theorem vt_conforms_rejects_alt_idle :
     ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
         (∀ v,

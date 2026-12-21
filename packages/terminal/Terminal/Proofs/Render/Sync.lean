@@ -522,9 +522,43 @@ theorem cursorAnsi_noBracket (v : Vt) : NoBracket (cursorAnsi v) := by
   unfold cursorAnsi
   no_bracket
 
+/-- The margin glyph repainted on the receiver's row holds no bracket. -/
+theorem pendingColAnsi_noBracket (cols : Nat) (grid : Array Row) (cur : Cursor) (pen : Pen) :
+    NoBracket (pendingColAnsi cols grid cur pen) := by
+  unfold pendingColAnsi
+  dsimp only
+  refine NoBracket.ite ?_ NoBracket.nil
+  exact
+    (((csiNum_noBracket _ 0x47 (by decide)).append (penSgr_noBracket _)).append
+          (cellText_noBracket _)).append
+      (penSgr_noBracket _)
+
+/-- DECRC of the slot that keeps the cursor outside the region holds no bracket. -/
+theorem anchorAnsi_noBracket (v : Vt) : NoBracket (anchorAnsi v) := by
+  have h47 (on : Bool) : NoBracket (modeSet 47 on) := modeSet_noBracket 47 on (by decide +kernel)
+  unfold anchorAnsi
+  refine NoBracket.ite (escSeq_noBracket 0x38 (by decide)) ?_
+  split
+  · exact ((h47 true).append (escSeq_noBracket 0x38 (by decide))).append (h47 false)
+  · exact ((h47 false).append (escSeq_noBracket 0x38 (by decide))).append (h47 true)
+
+/-- A cursor brought back from its slot holds no bracket. -/
+theorem outsideAnsi_noBracket (v : Vt) : NoBracket (outsideAnsi v) := by
+  unfold outsideAnsi
+  refine NoBracket.ite ?_ NoBracket.nil
+  refine (NoBracket.append ?_ (charsetAnsi_noBracket v)).append (penSgr_noBracket _)
+  refine NoBracket.append ?_ (NoBracket.ite ?_ (noEsc_noBracket (by decide)))
+  · refine ((anchorAnsi_noBracket v).append ?_).append (csiNum_noBracket _ 0x47 (by decide))
+    unfold rowMoveAnsi
+    no_bracket
+  · refine NoBracket.append ?_ (csiNum_noBracket _ _ (by split <;> decide))
+    refine NoBracket.append ?_ (mode_noBracket 7 (by simp) _)
+    refine NoBracket.append ?_ (pendingColAnsi_noBracket _ _ _ _)
+    no_bracket
+
 theorem cursorPendingAnsi_noBracket (v : Vt) : NoBracket (cursorPendingAnsi v) := by
   unfold cursorPendingAnsi
-  refine NoBracket.ite ?_ NoBracket.nil
+  refine NoBracket.ite ?_ (outsideAnsi_noBracket v)
   refine (NoBracket.append ?_ (charsetAnsi_noBracket v)).append (penSgr_noBracket _)
   refine (NoBracket.append ?_ (csiNum_noBracket _ _ (by split <;> decide)))
   refine (NoBracket.append ?_ (mode_noBracket 7 (by simp) _))

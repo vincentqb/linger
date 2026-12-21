@@ -619,18 +619,30 @@ example :
 /-! ### The corrupt record, part three: what only the emulator establishes
 
 `Vt.decodedOk` also checks what no bound implies but every live session satisfies and a repaint
-needs: under origin mode the cursor is inside the scroll region, a wrap is pending only at the
-right margin, for the cursor, the saved cursor, the stashed one and the one DECSC saved for the
-kept alternate screen, and the region spans two rows unless the screen has one. Each refused
-fixture breaks one of them; its accepted neighbour keeps it.
+needs: a wrap is pending only at the right margin, for the cursor, the saved cursor, the stashed
+one and the one DECSC saved for the kept alternate screen, and the region spans two rows unless
+the screen has one. Each refused fixture breaks one of them; its accepted neighbour keeps it.
+Under origin mode the cursor stands in the scroll region or where a slot keeps it outside, which
+the door establishes rather than checks (`Vt.confine`).
 -/
 
-/-- Refused: origin mode with the cursor above the region, a wrap pending at column 1 in each of
-the four cursors, and a region of one row on a three-row screen. -/
+/-- Under origin mode, a cursor above the region that no slot keeps there loads on the region's
+top row, and one that the DECSC slot keeps there, saved with origin mode above the region, loads
+where it stands. -/
 example :
-    ([{ Vt.init 4 3 with
-              modes := { origin := true }, top := 1, bot := 2 },
-            { Vt.init 4 3 with cursor := { x := 1, pending := true } },
+    (let above := fun (s : Saved) =>
+        let v : Vt :=
+          { Vt.init 4 3 with
+            modes := { origin := true }, top := 1, bot := 2, saved := s }
+        (load (save { vt := v, cwd := "", fields := [] })).map (·.vt.cursor.y)
+     above {} == some 1 && above { origin := true } == some 0) =
+      true := by
+  native_decide
+
+/-- Refused: a wrap pending at column 1 in each of the four cursors, and a region of one row on a
+three-row screen. -/
+example :
+    ([{ Vt.init 4 3 with cursor := { x := 1, pending := true } },
             { Vt.init 4 3 with saved := { cur := { x := 1, pending := true } } },
             { Vt.init 4 3 with
               altGrid :=
@@ -692,10 +704,10 @@ example :
 
 /-! ### The cursors of a record of other widths
 
-The fit puts each cursor where its cell goes (`Ref.fitPlace`), but leaves where it stands one that
-no print or move leaves there: past the last column, waiting to wrap away from it, or outside the
-scroll region under origin mode. The door then refuses it, as it refuses one on a line the fit
-keeps. -/
+The fit puts each cursor where its cell goes (`Ref.fitPlace`), but leaves one where it stands past
+the last column, waiting to wrap away from it, or outside the scroll region under origin mode. The
+door then refuses the first two, as it refuses them on a line the fit keeps, and puts the third on
+the region's nearest row unless a slot keeps it there (`Vt.confine`). -/
 
 /-- A cursor **past the last column** on a line other widths laid out is refused as it is on a line
 the fit keeps: the fit leaves it where it stands (`Ref.fitPlace`), where no print leaves a cursor,
@@ -750,10 +762,9 @@ def origin535 : List UInt8 :=
 
 /-- It loads: its second line prints anew into two rows at these widths, which takes `wxyz` up into
 the history, and its cursor, whose cell goes up with the line onto the screen's first row, above
-the region, goes onto the region's first row, the nearest, as DECRC keeps a restored cursor under
-origin mode, with the region as the program set it; a fit that left the cursor above the region
-would make the record one the door refuses. The source holds the two at one column, the cursor on
-the region's first row, and the region and origin mode set. -/
+the region, goes onto the region's first row, the nearest, with the region as the program set it.
+The source holds the two at one column, the cursor on the region's first row, and the region and
+origin mode set. -/
 example :
     (let cells := fun (r : Row) => r.toList.map fun x => (x.base, x.width)
      let sp := (' ', 1)

@@ -405,7 +405,7 @@ fi
 ./.lake/build/bin/suites --suites \
   manager:172 delivery:53 attach:142:$attach_skips agent:84:$agent_skips \
   resume:70:$resume_skips watch:53 title:19:$title_skips graphics:9 robust:65:$robust_skips \
-  interop:78:$interop_skips recipes:35 status:51 terminal:39 overview:80:$overview_skips \
+  interop:78:$interop_skips recipes:35 status:51 terminal:40 overview:80:$overview_skips \
   remote:93:$remote_skips shells:3 identity:42 \
   quiet:7:$quiet_skips upgrade:44:$upgrade_skips rename:23 api:11 \
   serve:81 table:46 takeover:9:$takeover_skips \

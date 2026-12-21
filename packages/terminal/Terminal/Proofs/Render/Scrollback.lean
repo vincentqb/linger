@@ -16,8 +16,9 @@ fit (`cellFit`/`fitRow` produce rows a repaint can reproduce, with **no**
 hypothesis, which is what keeps the ring out of the screen theorems' statements)
 and the budget (`sbTake`/`sbLines` never count past `sbReplayBytes`, and what they
 keep is a contiguous newest run). It then shows that the rest of `restore` leaves the ring
-the stage built alone, and assembles the history claim for any receiver (`restore_sb_any`,
-`restore_sb_reachable`), which `replay_history` rests on.
+the stage built alone (`restore_sb_of_paint`), from which `Terminal.Proofs.Render.Shows`
+assembles the history claim for any receiver (`restore_sb_any`, `restore_sb_reachable`), which
+`replay_history` rests on.
 
 The receiver-state piece — `scrollback_entry`, that feeding the stage preserves
 every conjunct the screen paint needs — is in `packages/terminal/Terminal/Proofs/Render/Grid.lean` beside
@@ -2211,8 +2212,12 @@ theorem restore_sb_of_paint (v w : Vt) (hgood : Good w) (hren : Renderable w)
         (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ scrollbackAnsi v)).sb)
     (hgrid : (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)).grid = v.grid)
     (hins :
-      (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)).modes.insert =
-        false) :
+      (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)).modes.insert = false)
+    (hland :
+      outsideRegion v = true →
+        Good v ∧
+          (w.feed (restoreBody v ++ cursorAnsi v)).altGrid.isSome = v.altGrid.isSome ∧
+          (anchorFrom v (w.feed (restoreBody v ++ cursorAnsi v))).cur.y = (anchorSlot v).cur.y) :
     (w.feed (restore v)).sb.Like
       (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ scrollbackAnsi v)).sb := by
   let u := w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)
@@ -2232,127 +2237,16 @@ theorem restore_sb_of_paint (v w : Vt) (hgood : Good w) (hren : Renderable w)
               (fixes_sb_charsetAnsi v)).append
           (fixes_penSgr psBlind_sb v.pen sb_csiDispatch_sgr)).append
       (fixes_sb_cursorAnsi v) a hf.1 hf.2.1
+  have hl :
+    outsideRegion v = true →
+      Good v ∧
+        c.altGrid.isSome = v.altGrid.isSome ∧ (anchorFrom v c).cur.y = (anchorSlot v).cur.y := by
+    simpa only [restoreBody, u, a, c, feed_append] using hland
   have he :
     (c.feed (cursorPendingAnsi v)).sb.Like
       (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ scrollbackAnsi v)).sb :=
-    hf.2.2.2.2.2.2.2.trans ((Ring.Like.of_eq hc.2.2).trans (hf.2.2.2.1.trans hsb))
+    (hf.2.2.2.2.2.2 hl).2.trans ((Ring.Like.of_eq hc.2.2).trans (hf.2.2.2.1.trans hsb))
   simpa only [restore_split, u, a, c, feed_append] using he
-
-/-- **The ring `restore` leaves holds the rows the history stage built.** Everything after
-`scrollbackAnsi` — one or two screen paints, the alt switch, the region, the ruler, the DECSC
-slot, the title, the modes, the charsets, the pen and the final cursor address — leaves the
-receiver's scrollback's rows exactly where the history stage left them. With `push_walk` this is
-the whole of what `restore` does to the ring's rows: the walk says what goes in, and this says
-nothing else moves them.
-
-`Renderable v` is the load-bearing hypothesis: its `.1` pins `v.grid.size = v.rows`, and a
-target taller than the receiver keeps emitting separators past the last row, each of which
-pushes — which is why `gridAnsi` gets no `Fixes` lemma. `hcols`/`hrows` are the same fact from
-the other side: a receiver shorter than the target scrolls. The paint's column bound
-(`0 < v.cols`) is **not** a hypothesis — it follows from `Good w`'s
-`1 ≤ cols ≤ 1000` through `hcols`; the row bound `v.rows < 65535` is not stated anywhere in
-the chain any more, since `prologue_sticky` derives it the same way. -/
-theorem restore_sb_of_stage (v w : Vt) (hgood : Good w) (hren : Renderable w)
-    (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hua : w.u8acc = 0) (hun : w.u8need = 0)
-    (hvren : Renderable v) :
-    (w.feed (restore v)).sb.Like
-      (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ scrollbackAnsi v)).sb := by
-  obtain ⟨hps, hn, hgrid, hins, -, hsb⟩ := screens_paint v w hgood hren hcols hrows hua hun hvren
-  exact restore_sb_of_paint v w hgood hren hcols hrows hua hun hps hn hsb hgrid hins
-
-/-! ### The claim, and the two branches the guarded `ED 3` forces -/
-
-/-- **The history, restored into any client.** Feeding `restore v` to any `Good`/`Renderable`
-receiver of the session's dimensions leaves its scrollback holding exactly the session's
-replayed history — including a receiver that arrives with a history of its own, which the
-`ED 3` discards rather than stacks onto.
-
-`.toList`, not `.sb`, and that is deliberate rather than a weakening: the session's ring may
-have wrapped (`start ≠ 0`) while the receiver's is built from index 0, so the two records differ
-in *representation* and agree as *histories*. Comparing the records would be a false claim about
-a true capability.
-
-The target is `sbRows v` rather than `v.sb.toList` because the replay is width-fitted and
-byte-budgeted; `restore_sb_exact` says when the two coincide, and `fitRow_id_of_rowOk` is why
-the fit is the identity on the rows a live session actually stores. -/
-theorem restore_sb_any (v w : Vt) (hgood : Good w) (hren : Renderable w) (hgv : Good v)
-    (hvren : Renderable v) (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hua : w.u8acc = 0)
-    (hun : w.u8need = 0) (hne : (sbRows v).isEmpty = false) :
-    (w.feed (restore v)).sb.toList = (sbRows v).toList := by
-  rw [(restore_sb_of_stage v w hgood hren hcols hrows hua hun hvren).toList]
-  exact restore_sb_stage v w hgood hren hgv hcols hrows hua hun hne
-
-/-- **The other branch, hypothesis-free in the receiver's parser state.** With no history to
-replay there is no `ED 3`, so nothing from the establishing prefix onward touches the ring.
-Stated against the post-prefix state rather than against `w` precisely so it needs no
-`w.pstate = .ground`: the prefix itself is what grounds an arbitrary client, and a receiver
-mid-sequence when the stream arrives has a *pending sequence* whose effect on the ring no
-theorem here bounds. `restore_sb_keeps_of_empty` is the user-facing form, and it pays that
-hypothesis openly. -/
-theorem restore_sb_of_empty (v w : Vt) (hgood : Good w) (hren : Renderable w) (hvren : Renderable v)
-    (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hua : w.u8acc = 0) (hun : w.u8need = 0)
-    (hne : (sbRows v).isEmpty = true) :
-    (w.feed (restore v)).sb.Like (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi)).sb := by
-  refine (restore_sb_of_stage v w hgood hren hcols hrows hua hun hvren).trans (.of_eq ?_)
-  rw [show
-      w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ scrollbackAnsi v) =
-        (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi)).feed (scrollbackAnsi v)
-      from by simp only [feed_append]]
-  exact
-    scrollback_sb_empty (paint_entry v w hgood hren hcols hrows hua hun).2.2.2.2.1
-      (paint_entry v w hgood hren hcols hrows hua hun).2.2.2.2.2.1 hne
-
-/-- **A session with no history leaves the client's own scrollback alone**: its rows, where they
-are. The user-facing half of the `ED 3` guard: an unconditional erase would discard the history of
-any window a session is attached in, including the common case of a session with nothing to put
-there. This is what `restore` promises being two branches rather than one buys, and it is why the
-guard is a user-facing decision and not an optimization.
-
-`hg : w.pstate = .ground` is real here and is **not** discharged by reachability — a live client
-can be mid-sequence. It buys the prefix's own invariance (`fixes_sb_paint_prefix`), which the
-grid claim never needs because the grid is overwritten regardless. -/
-theorem restore_sb_keeps_of_empty (v w : Vt) (hgood : Good w) (hren : Renderable w)
-    (hvren : Renderable v) (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hua : w.u8acc = 0)
-    (hun : w.u8need = 0) (hg : w.pstate = .ground) (hne : (sbRows v).isEmpty = true) :
-    (w.feed (restore v)).sb.Like w.sb :=
-  (restore_sb_of_empty v w hgood hren hvren hcols hrows hua hun hne).trans
-    (like_of_sbPlaced (fixes_sb_paint_prefix v w hg hun).2.2)
-
-/-- **The history claim with the receiver's invariants discharged from reachability.** The
-`restore_grid_reachable` shape: `Good`, `Renderable` and the decoder are not assumptions about a
-*cooperative* client but facts about every state a terminal can reach by being fed bytes. A
-receiver **mid-character** is covered — `restore` opens with `ESC`, which ends the pending
-character (`feed_restore_aborted`) — so `u8need = 0` is not a hypothesis, exactly as in the grid
-twin.
-
-`Good v` and `Renderable v` come from reachability too, so what is left in the statement is the
-genuine part: matching dimensions, and a session that has some history. -/
-theorem restore_sb_reachable (v w : Vt) (hw : LiveReachableVt w) (hv : LiveReachableVt v)
-    (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hne : (sbRows v).isEmpty = false) :
-    (w.feed (restore v)).sb.toList = (sbRows v).toList := by
-  rw [feed_restore_aborted v w (u8Ground_of_liveReachable hw)]
-  exact
-    restore_sb_any v _ (Good.abortUtf8 0x1B (good_of_liveReachable hw))
-      (renderable_abortUtf8 (renderable_of_liveReachable hw) 0x1B) (good_of_liveReachable hv)
-      (renderable_of_liveReachable hv) ((congrArg Prod.fst (dims_abortUtf8 w 0x1B)).trans hcols)
-      ((congrArg Prod.snd (dims_abortUtf8 w 0x1B)).trans hrows)
-      (ua_abortUtf8_esc (u8Ok_of_liveReachable hw)) (un_abortUtf8_esc w) hne
-
-/-- **When the budget kept everything, the client's history IS the session's.** The fitted target
-is not a weakened one: on a session whose ring fits `sbReplayBytes` and whose rows are already
-its own width — which is every ring a live session built, since `scrollUpIn` pushes `v.getRow 0`
-— the replay is `v.sb.toList` itself.
-
-`hrok` is asked for rather than derived because neither `Good` nor `Renderable` says anything
-about the *contents* of ring rows: `Good` bounds only `sb.size`, and `Renderable` speaks of the
-grid. A ring decoded from a checkpoint is exactly the case where the fit has work to do, and
-`Checkpoint.load` is total on arbitrary bytes — so this is the same shape as
-`restore_tabs_any`'s `hvtabs`, and for the same reason. -/
-theorem restore_sb_exact (v w : Vt) (hw : LiveReachableVt w) (hv : LiveReachableVt v)
-    (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hne : (sbRows v).isEmpty = false)
-    (hall : (sbRows v).size = v.sb.size) (hrok : ∀ r ∈ v.sb.toList, RowOk v.cols r) :
-    (w.feed (restore v)).sb.toList = v.sb.toList := by
-  rw [restore_sb_reachable v w hw hv hcols hrows hne, sbRows_toList_eq v hall hrok]
 
 /-- A terminal two columns wide whose one history row is `A` and a blank replays that row. -/
 theorem sbRows_A (v : Vt) (e : End) (hsb : v.sb.toList = [#[{ base := 'A' }, {}]])

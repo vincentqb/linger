@@ -746,9 +746,23 @@ theorem fine_charsetAnsi (v : Vt) : Fine (charsetAnsi v) :=
 
 theorem fine_cursorAnsi (v : Vt) : Fine (cursorAnsi v) := Fine.streamPred.cursorAnsi fine_cup v
 
+theorem fine_pendingColAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (pen : Pen) :
+    Fine (pendingColAnsi cols grid cur pen) :=
+  Fine.streamPred.pendingColAnsi fine_cha fine_penSgr fine_cellText cols grid cur pen
+
+/-- A cursor outside the scroll region, brought back from its slot, joins no glyphs. -/
+theorem fine_outsideAnsi (v : Vt) : Fine (outsideAnsi v) :=
+  Fine.streamPred.outsideAnsi (fine_escSeq 0x38 (by decide) (by decide) (by decide))
+    (fun _ hf => by rcases hf with rfl | rfl <;> exact fine_csiPriv 47 _ (by decide) (by decide))
+    (fun n => fine_csiNum n 0x41 (by decide) (by decide))
+    (fun n => fine_csiNum n 0x42 (by decide) (by decide)) fine_cha (fine_modeSet 7)
+    (fun _ hf => by rcases hf with rfl | rfl <;> exact fine_csiNum 4 _ (by decide) (by decide))
+    fine_charsets (fine_ctl 0x0E (by decide) (by decide)) (fine_ctl 0x0F (by decide) (by decide))
+    fine_penSgr fine_pendingColAnsi v
+
 theorem fine_cursorPendingAnsi (v : Vt) : Fine (cursorPendingAnsi v) := by
   unfold cursorPendingAnsi
-  refine fine_ite ?_ Fine.nil
+  refine fine_ite ?_ (fine_outsideAnsi v)
   refine
     Fine.append
       (Fine.append

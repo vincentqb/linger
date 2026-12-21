@@ -306,6 +306,34 @@ theorem spared_screensAnsi (v : Vt) : Spared (screensAnsi v) := by
             (spared_originOffAnsi _))
           (spared_gridAnsi _)
 
+/-- DECRC keeps what XTSAVE saved. -/
+theorem spared_decrc : Spared (escSeq 0x38) := fun v hg hu => by
+  rw [decrc_feed_eq v hg hu]
+  exact ⟨hg, hu, rfl⟩
+
+/-- The deferred wrap's re-arm on the cursor's row keeps what XTSAVE saved. -/
+theorem spared_pendingColAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (pen : Pen) :
+    Spared (pendingColAnsi cols grid cur pen) :=
+  Spared.streamPred.pendingColAnsi (fun n => spared_csiNum n (by decide) (by decide) (by decide))
+    spared_penSgr spared_cellText cols grid cur pen
+
+/-- A cursor outside the scroll region, brought back from its slot, keeps what XTSAVE saved. -/
+theorem spared_outsideAnsi (v : Vt) : Spared (outsideAnsi v) :=
+  Spared.streamPred.outsideAnsi spared_decrc
+    (fun _ hf =>
+      spared_csiPriv 47 (by rcases hf with rfl | rfl <;> decide)
+        (by rcases hf with rfl | rfl <;> decide) (by rcases hf with rfl | rfl <;> decide))
+    (fun n => spared_csiNum n (by decide) (by decide) (by decide))
+    (fun n => spared_csiNum n (by decide) (by decide) (by decide))
+    (fun n => spared_csiNum n (by decide) (by decide) (by decide)) (spared_modeSet 7)
+    (fun _ hf =>
+      spared_csiNum 4 (by rcases hf with rfl | rfl <;> decide)
+        (by rcases hf with rfl | rfl <;> decide) (by rcases hf with rfl | rfl <;> decide))
+    (fun _ _ hi hx =>
+      spared_escCharset _ _ hi (by rcases hx with h | h <;> subst h <;> decide)
+        (by rcases hx with h | h <;> subst h <;> decide))
+    (spared_shift true) (spared_shift false) spared_penSgr spared_pendingColAnsi v
+
 /-- The cursor's deferred wrap keeps what XTSAVE saved. -/
 theorem spared_cursorPendingAnsi (v : Vt) : Spared (cursorPendingAnsi v) := by
   unfold cursorPendingAnsi
@@ -321,7 +349,7 @@ theorem spared_cursorPendingAnsi (v : Vt) : Spared (cursorPendingAnsi v) := by
     refine
       Spared.streamPred.append ?_ (spared_escCharset 0x28 0x42 (by decide) (by decide) (by decide))
     exact Spared.streamPred.append (spared_modeSet 7 true) (spared_irm false)
-  · exact Spared.streamPred.nil
+  · exact spared_outsideAnsi v
 
 /-- The repaint is its lead, which grounds any receiver, then what follows it. -/
 theorem restore_lead (v : Vt) :

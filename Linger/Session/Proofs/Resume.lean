@@ -4,6 +4,7 @@ import all Terminal.CoreCode.Vt
 -- The claim names private `Vt` fields and composes module-private rungs, hence `import all`.
 import all Linger.Session.Proofs.Checkpoint
 import all Terminal.Proofs.Render
+import all Terminal.Proofs.Render.Shows
 
 /-! # Resume — the end-to-end claim, as one theorem
 
@@ -122,7 +123,7 @@ theorem resume_grid (c : Ckpt Vt.Vt) (h : c.vt.pstate = .ground) (h8 : c.vt.u8ne
   exact
     Render.restore_grid_any c.vt (Vt.Vt.init c.vt.cols c.vt.rows) (Vt.good_init _ _)
       (Vt.renderable_init _ _) (Render.init_dims _ hgood).1 (Render.init_dims _ hgood).2 rfl rfl
-      hren
+      hgood hren
 
 /-- Non-vacuity: a real 80×24 checkpoint satisfies every hypothesis of `resume_grid`, so the
 theorem is not vacuously true. -/
@@ -226,7 +227,8 @@ theorem resume_grid_of_load {l : List UInt8} {c : Ckpt Vt.Vt} (h : load l = some
     ((Vt.Vt.init c.vt.cols c.vt.rows).feed (Render.restore c.vt)).grid = c.vt.grid :=
   Render.restore_grid_any c.vt (Vt.Vt.init c.vt.cols c.vt.rows) (Vt.good_init _ _)
     (Vt.renderable_init _ _) (Render.init_dims _ (Checkpoint.load_good h)).1
-    (Render.init_dims _ (Checkpoint.load_good h)).2 rfl rfl (Checkpoint.load_renderable h)
+    (Render.init_dims _ (Checkpoint.load_good h)).2 rfl rfl (Checkpoint.load_good h)
+    (Checkpoint.load_renderable h)
 
 /-- **Resume, the tab ruler, from disk.** The ruler half, likewise —
 `Checkpoint.load_tabsOk` discharges the hypothesis `resume_tabs` has to ask for. -/

@@ -2287,7 +2287,6 @@ theorem restoreCursor_of {w : Vt} (h : w.saved.origin = false) :
         g0Line := w.saved.g0Line, g1Line := w.saved.g1Line, shiftOut := w.saved.shiftOut } := by
   unfold Vt.restoreCursor Vt.restoreFrom
   rw [h]
-  rfl
 
 theorem saved_eta {s : Saved} (h : s.origin = false) : s = { s with origin := false } := by
   cases s

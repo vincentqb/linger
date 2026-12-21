@@ -135,6 +135,15 @@ example :
       true := by
   native_decide
 
+/-- DECRC and `?1049l` restore a row saved above the scroll region under the origin mode they
+restore, and CUD from there stops at the region's bottom. -/
+example :
+    (let v := screen 1 5 "\x1b[?6h\x1b7\x1b[3;5r\x1b8"
+     let w := screen 1 5 "\x1b[?6h\x1b[?1049h\x1b[3;5r\x1b[?1049l"
+     v.modes.origin && v.top == 2 && v.cursor.y == 0 && w.modes.origin && w.top == 2 &&
+       w.cursor.y == 0 && (feedStr v "\x1b[9B").cursor.y == 4) = true := by
+  native_decide
+
 /-- SGR survives into cells: fg color + bold recorded, reset clears. -/
 example :
           (let v := screen 10 2 "\x1b[1;31mA\x1b[0mB"

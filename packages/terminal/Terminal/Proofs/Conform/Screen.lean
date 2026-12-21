@@ -65,7 +65,6 @@ structure Facts (v : Vt) : Prop where
   topLe : v.top ≤ v.bot
   botLt : v.bot < v.rows
   region : v.top < v.bot ∨ v.rows = 1
-  originIn : v.modes.origin = true → v.top ≤ v.cursor.y ∧ v.cursor.y ≤ v.bot
   pendX : v.cursor.pending = true → v.cursor.x + 1 = v.cols
   savX : v.saved.cur.x < v.cols
   savY : v.saved.cur.y < v.rows
@@ -581,12 +580,11 @@ theorem facts_of_live {v : Vt} (hv : LiveReachableVt v) {s : Ref.Seq}
       split <;> rfl
   refine
     { colsPos := hg.colsPos, rowsPos := hg.rowsPos, curX := hg.curX, curY := hg.curY,
-      topLe := hg.topLe, botLt := hg.botLt, region := hg.region, originIn := hg.originIn,
-      pendX := hg.pendX, savX := hg.savX, savY := hg.savY, gridSize := hr.main.1,
-      rowSize := fun y _ => ?_, narrow := hnar, tabsSize := ht, insertOff := hi,
-      colsLe := hg.colsLe, rowsLe := hg.rowsLe, altSize := fun g s hg => (hr.alt g s hg).1,
-      keptSize := fun hn => (hr.kept hn).1, sbLe := hg.sbLe,
-      noPad := noPad_of_padsKept hk hg.rowsPos hnar }
+      topLe := hg.topLe, botLt := hg.botLt, region := hg.region, pendX := hg.pendX, savX := hg.savX,
+      savY := hg.savY, gridSize := hr.main.1, rowSize := fun y _ => ?_, narrow := hnar,
+      tabsSize := ht, insertOff := hi, colsLe := hg.colsLe, rowsLe := hg.rowsLe,
+      altSize := fun g s hg => (hr.alt g s hg).1, keptSize := fun hn => (hr.kept hn).1,
+      sbLe := hg.sbLe, noPad := noPad_of_padsKept hk hg.rowsPos hnar }
   have := (hr.main.2 y).size
   by_cases hy : y < v.grid.size
   · rwa [getD_of_lt v.grid y _ (blankRow v.cols {}) hy]
@@ -2378,8 +2376,7 @@ theorem deleteChars_ok {w : Vt} (h : Facts w) (n : Nat) :
 
 theorem Facts.cr {w : Vt} (h : Facts w) : Facts w.carriageReturn :=
   { h with
-    curX := h.colsPos, pendX := fun hp => absurd hp (by simp [Vt.carriageReturn]),
-    originIn := h.originIn, curY := h.curY }
+    curX := h.colsPos, pendX := fun hp => absurd hp (by simp [Vt.carriageReturn]), curY := h.curY }
 
 theorem shape_lineFeed {w : Vt} (hs : Shape w) : Shape w.lineFeed := by
   unfold Vt.lineFeed Vt.clearPending
@@ -2421,21 +2418,6 @@ theorem lineFeed_pending (w : Vt) : w.lineFeed.cursor.pending = false := by
   split
   · rw [scrollUpIn_fields]
   · split <;> rfl
-
-theorem lineFeed_origin {w : Vt} (h : Facts w) (ho : w.modes.origin = true) :
-    w.top ≤ w.lineFeed.cursor.y ∧ w.lineFeed.cursor.y ≤ w.bot := by
-  obtain ⟨o1, o2⟩ := h.originIn ho
-  unfold Vt.lineFeed Vt.clearPending Vt.scrollUp
-  dsimp only
-  by_cases hy : w.cursor.y = w.bot
-  · rw [ite_eq_left (by simpa using hy)]
-    rw [scrollUpIn_fields]
-    exact ⟨o1, o2⟩
-  · rw [ite_eq_right (by simpa using hy)]
-    split
-    · show w.top ≤ w.cursor.y + 1 ∧ w.cursor.y + 1 ≤ w.bot
-      exact ⟨by omega, by omega⟩
-    · exact ⟨o1, o2⟩
 
 theorem lineFeed_sbLe {w : Vt} (h : w.sb.data.size ≤ sbCap) : w.lineFeed.sb.data.size ≤ sbCap := by
   unfold Vt.lineFeed Vt.clearPending Vt.scrollUp Vt.scrollUpIn
@@ -2500,7 +2482,6 @@ theorem Facts.lineFeed {w : Vt} (h : Facts w) : Facts w.lineFeed := by
   have hy := lineFeed_cursor h
   have hx := lineFeed_x w
   have hp := lineFeed_pending w
-  have ho := lineFeed_origin h
   have hl := lineFeed_sbLe h.sbLe
   have hn := noPad_lineFeed h
   have := h.curX
@@ -2511,7 +2492,6 @@ theorem Facts.lineFeed {w : Vt} (h : Facts w) : Facts w.lineFeed := by
         (by
           show w.lineFeed.cursor.x < w.cols; omega)
       curY := hy
-      originIn := ho
       pendX := fun hq => absurd (hp.symm.trans hq) (by decide)
       gridSize := hs.size
       rowSize := hs.rowSize
@@ -3251,10 +3231,7 @@ theorem restoreCursor_ok {w : Vt} (h : Facts w) :
     Ref.Same (screenOf w.restoreCursor) (Ref.Seq.act (screenOf w) .decrc) := by
   refine same_pen h _ _ rfl ?_ rfl rfl
   unfold Vt.restoreCursor Vt.restoreFrom
-  simp only [Ref.Seq.act, Ref.Screen.restore]
-  by_cases ho : w.saved.origin = true
-  · rw [ite_eq_left ho]; simp [ho]
-  · rw [ite_eq_right ho]; simp [ho]
+  simp [Ref.Seq.act, Ref.Screen.restore]
 
 theorem bell_ok (w : Vt) : screenOf { w with bell := true } = Ref.Seq.act (screenOf w) .bel := rfl
 
@@ -3571,7 +3548,6 @@ theorem leaveAlt_ok {w : Vt} (h : Facts w) :
             (by
               rw [h.gridSize]; exact hy),
           rfl, fun _ _ => rfl, fun _ _ => rfl, rfl, rfl⟩ <;>
-      cases sv.origin <;>
       rfl
 
 end Terminal.Vt.Conform

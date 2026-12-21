@@ -861,8 +861,64 @@ theorem smap_charsetAnsi (v : Vt) :
   unfold charsetAnsi
   exact ((h0.comp h1).comp h2).congr (fun s => rfl)
 
-theorem stick_cursorPendingAnsi (v w : Vt) (hg : w.pstate = .ground) (hs : stick w = stick v) :
-    stick (w.feed (cursorPendingAnsi v)) = stick v := by
+/-- CUU moves no sticky field. -/
+theorem smap_id_cuu (n : Nat) : SMap id (csiNum n 0x41) :=
+  smap_id_csi_seq _ 0x41 (paramBytes_digits n) (by decide) (by decide) fun w t => by
+    rw [frame_csiDispatch_cuu]; rfl
+
+/-- CUD moves no sticky field. -/
+theorem smap_id_cud (n : Nat) : SMap id (csiNum n 0x42) :=
+  smap_id_csi_seq _ 0x42 (paramBytes_digits n) (by decide) (by decide) fun w t => by
+    rw [frame_csiDispatch_cud]; rfl
+
+/-- CUU or CUD to a row moves no sticky field. -/
+theorem smap_id_rowMoveAnsi (a b : Nat) : SMap id (rowMoveAnsi a b) :=
+  SMap.streamPred.rowMoveAnsi smap_id_cuu smap_id_cud a b
+
+/-- The re-arm of a pending wrap at the margin, by column, moves no sticky field. -/
+theorem smap_id_pendingColAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (pen : Pen) :
+    SMap id (pendingColAnsi cols grid cur pen) :=
+  SMap.streamPred.pendingColAnsi smap_id_cha smap_id_penSgr smap_cellText cols grid cur pen
+
+/-- The move after the DECRC of the anchoring slot leaves the session's character sets and shift
+state, whatever the slot held: both of its branches shift in before `charsetAnsi`. -/
+theorem smap_outsideMove (v : Vt) :
+    SMap
+      (fun s =>
+        { s with
+          g0 := v.g0Line, g1 := v.g1Line, so := v.shiftOut })
+      (outsideMove v) := by
+  unfold outsideMove outsideFinish
+  have hrest :=
+    (smap_id_rowMoveAnsi (anchorSlot v).cur.y v.cursor.y).append (smap_id_cha (v.cursor.x + 1))
+  have hwrap (on : Bool) :=
+    smap_id_modeSet_safe 7 on (by decide) (by decide) (by decide) (by decide) (by decide)
+      (by decide)
+  split
+  · have hpend :=
+      ((((((((hwrap true).append smap_id_irm_reset).comp
+                            (smap_charset 0x28 0x42 (Or.inl rfl) (by decide) (by decide))).comp
+                        (smap_charset 0x29 0x42 (Or.inr rfl) (by decide) (by decide))).comp
+                    smap_si).comp
+                (smap_id_pendingColAnsi v.cols v.grid v.cursor v.pen)).comp
+            (hwrap v.modes.wrap)).comp
+        (smap_id_irm v.modes.insert))
+    exact
+      ((hrest.comp hpend).comp (smap_charsetAnsi v)).congr fun s => by
+        cases v.shiftOut <;> simp [stCharset]
+  · exact
+      ((hrest.comp smap_si).comp (smap_charsetAnsi v)).congr fun s => by cases v.shiftOut <;> simp
+
+/-- What the DECRC of the anchoring slot leaves of the sticky fields: the slot's character sets and
+shift state. -/
+theorem stick_anchored (v w : Vt) :
+    stick (anchored v w) =
+      { stick w with
+        g0 := (anchorFrom v w).g0Line, g1 := (anchorFrom v w).g1Line,
+        so := (anchorFrom v w).shiftOut } := rfl
+
+theorem stick_cursorPendingAnsi (v w : Vt) (hg : w.pstate = .ground) (hu : w.u8need = 0)
+    (hs : stick w = stick v) : stick (w.feed (cursorPendingAnsi v)) = stick v := by
   unfold cursorPendingAnsi
   split
   · have hwrap (on : Bool) :=
@@ -885,7 +941,13 @@ theorem stick_cursorPendingAnsi (v w : Vt) (hg : w.pstate = .ground) (hs : stick
     dsimp only [stCharset] at h
     rw [h, hs]
     cases hso : v.shiftOut <;> simp [stick, hso]
-  · exact hs
+  · rw [outsideAnsi_eq]
+    split
+    · rw [feed_append, anchorAnsi_feed_eq v w hg hu (congrArg Sticky.alt hs), feed_append]
+      have hm := smap_outsideMove v (anchored v w) hg
+      rw [(smap_id_penSgr v.pen _ hm.1).2, hm.2, stick_anchored, hs]
+      rfl
+    · exact hs
 
 /-- The flush run moves no sticky field: no ESC, no SO, no SI. -/
 theorem smap_id_crlfRun (n : Nat) : SMap id ((List.replicate n crlfB).flatten) :=
@@ -1274,6 +1336,8 @@ theorem restore_sticky_any (v w : Vt) (hrows : w.rows = v.rows) (hlt : v.top < v
   rw [feed_append]
   exact
     stick_cursorPendingAnsi v _ (restore_placed_grounds v w)
+      (by
+        rw [feed_append]; exact u8_zero_after_cursorAnsi v _)
       (restore_sticky_placed v w hrows hlt hbot hfits)
 
 /-! ### The decoder, `u8need`, for any receiver

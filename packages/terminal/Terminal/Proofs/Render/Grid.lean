@@ -12,8 +12,8 @@ import all Terminal.Proofs.Render.PendingWrap
 `OffRow` (a row's paint leaves the other rows alone), the row fold assembled
 (`rowAnsi_writes_row`) and the held cells painted after it (`rowPaint_writes_row`), the
 `joinCRLF` row walk (`Walking`, `paint_rows`),
-`gridAnsi_writes_grid`, the prologue's canonical entry state, and the composition to
-`restore_grid_any` on both screens. -/
+`gridAnsi_writes_grid`, the prologue's canonical entry state, and the screens painted on both
+screens, which `Terminal.Proofs.Render.Shows` composes to `restore_grid_any`. -/
 
 namespace Terminal.Render
 
@@ -3248,7 +3248,11 @@ theorem restore_grid_of_paint (v w : Vt) (hgood : Good w) (hren : Renderable w)
     (hgrid : (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)).grid = v.grid)
     (hins :
       (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)).modes.insert =
-        false) :
+        false)
+    (hland :
+      outsideRegion v = true →
+        Good v ∧ (w.feed (restoreBody v ++ cursorAnsi v)).altGrid.isSome = v.altGrid.isSome ∧
+          (anchorFrom v (w.feed (restoreBody v ++ cursorAnsi v))).cur.y = (anchorSlot v).cur.y) :
     (w.feed (restore v)).grid = v.grid := by
   let u := w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v)
   obtain ⟨uc, ur, ut, ub, u0, u1, uo⟩ := restore_paint_canonical v w hgood hren hcols hrows hua hun
@@ -3267,15 +3271,21 @@ theorem restore_grid_of_paint (v w : Vt) (hgood : Good w) (hren : Renderable w)
               (keeps_charsetAnsi v)).append
           (keeps_penSgr v.pen)).append
       (keeps_cursorAnsi v) a hf.1 hf.2.1
+  have hl :
+      outsideRegion v = true →
+        Good v ∧ c.altGrid.isSome = v.altGrid.isSome ∧
+          (anchorFrom v c).cur.y = (anchorSlot v).cur.y := by
+    simpa only [restoreBody, u, a, c, feed_append] using hland
   have he : (c.feed (cursorPendingAnsi v)).grid = v.grid :=
-    hf.2.2.2.2.2.2.1.trans (hc.2.2.trans (hf.2.2.1.trans hgrid))
+    (hf.2.2.2.2.2.2 hl).1.trans (hc.2.2.trans (hf.2.2.1.trans hgrid))
   simpa only [restore_split, u, a, c, feed_append] using he
 
-/-! ### `restore_grid_any` — the grid, restored into any client
+/-! ### The screens, painted into any client, for `restore_grid_any`
 
-The composition. `screensAnsi` has two branches; on the main screen it is the history, the kept
+`screensAnsi` has two branches; on the main screen it is the history, the kept
 alternate screen and `gridAnsi v.grid`, so `paint_entry`, `scrollback_entry`, `kept_entry`,
-`gridAnsi_writes_grid` and `restore_grid_of_paint` close it. `hua`/`hun` are the decoder
+`gridAnsi_writes_grid` and `restore_grid_of_paint` close it, with where the tail lands
+(`restore_lands`, in `Terminal.Proofs.Render.Shows`). `hua`/`hun` are the decoder
 precondition — real here, and **not** hypotheses of `restore_grid_reachable`: the stream itself
 discharges both, since `restore` opens with `ESC`, whose decoder step leaves nothing pending
 (`feed_restore_aborted`, with `U8Ok` and `U8Ground` from reachability). -/
@@ -3748,18 +3758,6 @@ theorem screens_paint (v w : Vt) (hgood : Good w) (hren : Renderable w) (hcols :
   | some (mainGrid, ms) =>
     exact screens_paint_alt v w hgood hren hcols hrows hua hun halt hpos hvren
 
-/-- **The grid, restored into any client — both screens.** The
-screens are painted by `screens_paint`; the tail after them leaves the grid alone.
-
-Every hypothesis here is one the claim genuinely needs: the paint's column bounds are derived
-from `Good w`, and the row count rides `Renderable v`. Same signature as `restore_sb_of_stage`,
-and for the same reason. -/
-theorem restore_grid_any (v w : Vt) (hgood : Good w) (hren : Renderable w) (hcols : w.cols = v.cols)
-    (hrows : w.rows = v.rows) (hua : w.u8acc = 0) (hun : w.u8need = 0) (hvren : Renderable v) :
-    (w.feed (restore v)).grid = v.grid := by
-  obtain ⟨hps, hn, hgrid, hins, -, -⟩ := screens_paint v w hgood hren hcols hrows hua hun hvren
-  exact restore_grid_of_paint v w hgood hren hcols hrows hua hun hps hn hgrid hins
-
 /-- **The grid, restored into any client, before the cursor's deferred wrap**: the body and the
 cursor's position write the session's grid, on either screen. The screens are painted by
 `screens_paint`, the DECSC slot's replay keeps the grid (`pending_tail_frames`), and the stages
@@ -3817,23 +3815,5 @@ theorem ua_abortUtf8_esc {w : Vt} (hok : U8Ok w) : (w.abortUtf8 0x1B).u8acc = 0 
     simp only [fits_of_lt w (show (0x1B : UInt8) < 0x80 by decide), Bool.not_false, Bool.and_true,
       decide_eq_true_eq] at hne
     omega
-
-/-- **The grid claim with every hypothesis discharged from reachability.** The receiver's
-`Good`, `Renderable` and decoder invariants are not assumptions about a *cooperative* client —
-they hold of every state a terminal can reach by being fed bytes, which is every client there
-is (`good_of_liveReachable`, `renderable_of_liveReachable`, `u8Ok_of_liveReachable`,
-`u8Ground_of_liveReachable`). What is
-left in the statement is matching dimensions, on **both** screens, main and alt. The receiver's
-`u8need` is not a hypothesis (section above). -/
-theorem restore_grid_reachable (v w : Vt) (hw : LiveReachableVt w) (hv : LiveReachableVt v)
-    (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) : (w.feed (restore v)).grid = v.grid := by
-  rw [feed_restore_aborted v w (u8Ground_of_liveReachable hw)]
-  exact
-    restore_grid_any v _ (Good.abortUtf8 0x1B (good_of_liveReachable hw))
-      (renderable_abortUtf8 (renderable_of_liveReachable hw) 0x1B)
-      ((congrArg Prod.fst (dims_abortUtf8 w 0x1B)).trans hcols)
-      ((congrArg Prod.snd (dims_abortUtf8 w 0x1B)).trans hrows)
-      (ua_abortUtf8_esc (u8Ok_of_liveReachable hw)) (un_abortUtf8_esc w)
-      (renderable_of_liveReachable hv)
 
 end Terminal.Render

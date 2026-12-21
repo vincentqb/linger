@@ -16,8 +16,10 @@ import all Terminal.Proofs.Refit
 A repaint (`Render.synced`), read from a boundary between sequences, acts on the keys as its lead
 does, then, for a session on its alternate screen, as its switch to that screen and the pop of its
 keyboard flags there do (`acts_synced`). For a session on its main screen, the paint of the
-alternate screen it keeps shows that screen and then the main one again (`acts_keptAnsi`), and
-every other stage it writes leaves the keys. Its lead shows
+alternate screen it keeps shows that screen and then the main one again (`acts_keptAnsi`). The
+DECRC that brings back a cursor outside the scroll region from the other screen's slot shows that
+screen and then the session's again (`acts_anchorAnsi`), which leaves the keys the screens' paint
+left (`outsideEffect_of_onAlt`), and every other stage it writes leaves the keys. Its lead shows
 the main screen and quiets the keys there (`acts_lead`), so that keys arrive as legacy bytes on the
 screen the session shows (`synced_quiets`). The plans the kills of that headline read a repaint
 through stop at a title's text (`init_plan`, `altCell_plan`). -/
@@ -155,6 +157,11 @@ theorem acts_escSeq (f : UInt8) (hf : f = 0x37 ∨ f = 0x3D ∨ f = 0x48 ∨ f =
     Acts id (escSeq f) := by
   intro k
   rcases hf with rfl | rfl | rfl | rfl | rfl <;> simp [escSeq, escB, run, step]
+
+/-- DECRC leaves the keys. -/
+theorem acts_decrc : Acts id (escSeq 0x38) := by
+  intro k
+  simp [escSeq, escB, run, step]
 
 theorem acts_escCharset (i x : UInt8) (hi : i = 0x28 ∨ i = 0x29) (hx : x = 0x30 ∨ x = 0x42) :
     Acts id (escCharset i x) := by
@@ -308,6 +315,10 @@ def screensEffect (alt : Bool) (k : State) : State :=
   if alt then ({ k with onAlt := true } : State).onShown (Stack.pop 99)
   else { k with onAlt := false }
 
+/-- The screens' paint leaves the screen it paints last shown. -/
+theorem screensEffect_onAlt (alt : Bool) (k : State) : (screensEffect alt k).onAlt = alt := by
+  cases alt <;> simp [screensEffect, State.onShown]
+
 theorem acts_screensAnsi (v : Vt.Vt) : Acts (screensEffect (Vt.stick v).alt) (screensAnsi v) := by
   unfold screensAnsi
   refine ((acts_scrollbackAnsi v).append ?_).congr fun _ => rfl
@@ -359,9 +370,81 @@ theorem acts_modesAnsi (v : Vt.Vt) : Acts id (modesAnsi v) := by
 theorem acts_cursorAnsi (v : Vt.Vt) : Acts id (cursorAnsi v) :=
   acts_id_streamPred.cursorAnsi (fun _ _ => acts_csiNum2 _ _ (by decide) (by decide)) v
 
-theorem acts_cursorPendingAnsi (v : Vt.Vt) : Acts id (cursorPendingAnsi v) := by
+theorem acts_pendingColAnsi (cols : Nat) (grid : Array Vt.Row) (cur : Vt.Cursor) (pen : Vt.Pen) :
+    Acts id (pendingColAnsi cols grid cur pen) :=
+  acts_id_streamPred.pendingColAnsi (fun n => acts_csiNum n (by decide) (by decide)) acts_penSgr
+    acts_cellText cols grid cur pen
+
+/-- What the DECRC of the slot that keeps a cursor outside the scroll region makes of the keys:
+nothing for the slot of the screen shown, and else the session's screen shown after the other's. -/
+def anchorEffect (v : Vt.Vt) (k : State) : State :=
+  if Vt.Vt.anchors v.top v.bot v.cursor.y v.saved then k else { k with onAlt := v.altGrid.isSome }
+
+theorem acts_anchorAnsi (v : Vt.Vt) : Acts (anchorEffect v) (anchorAnsi v) := by
+  unfold anchorAnsi
+  by_cases h : Vt.Vt.anchors v.top v.bot v.cursor.y v.saved = true
+  · rw [ite_eq_left h]
+    exact acts_decrc.congr fun k => by simp [anchorEffect, h]
+  · rw [ite_eq_right h]
+    cases hg : v.altGrid with
+    | none =>
+      exact
+        ((acts_show47.append acts_decrc).append acts_hide47).congr fun k => by
+          simp [anchorEffect, h, hg]
+    | some p =>
+      exact
+        ((acts_hide47.append acts_decrc).append acts_show47).congr fun k => by
+          simp [anchorEffect, h, hg]
+
+theorem acts_outsideMove (v : Vt.Vt) : Acts id (outsideMove v) := by
+  unfold outsideMove outsideFinish
+  refine
+    Acts.join (Acts.join (Acts.join ?_ (acts_csiNum _ (by decide) (by decide))) ?_)
+      (acts_charsetAnsi v)
+  · exact
+      acts_id_streamPred.rowMoveAnsi (fun n => acts_csiNum n (by decide) (by decide))
+        (fun n => acts_csiNum n (by decide) (by decide)) _ _
+  · refine acts_id_streamPred.ite (fun _ => ?_) fun _ => acts_text (by decide)
+    refine
+      Acts.join
+        (Acts.join (Acts.join ?_ (acts_pendingColAnsi _ _ _ _)) (acts_modeSet 7 _ (by decide)))
+        (acts_irm _)
+    refine Acts.join ?_ (acts_text (bs := [0x0F]) (by decide))
+    refine Acts.join ?_ (acts_escCharset 0x29 0x42 (by decide) (by decide))
+    refine Acts.join ?_ (acts_escCharset 0x28 0x42 (by decide) (by decide))
+    exact (acts_modeSet 7 true (by decide)).join (acts_irm false)
+
+/-- What a repaint's final stage makes of the keys: its DECRC's, for a cursor outside the scroll
+region under origin mode (`outsideRegion`), and nothing otherwise. -/
+def outsideEffect (v : Vt.Vt) (k : State) : State := if outsideRegion v then anchorEffect v k else k
+
+theorem acts_outsideAnsi (v : Vt.Vt) : Acts (outsideEffect v) (outsideAnsi v) := by
+  rw [outsideAnsi_eq]
+  by_cases h : outsideRegion v = true
+  · rw [ite_eq_left h]
+    exact
+      ((acts_anchorAnsi v).append ((acts_outsideMove v).join (acts_penSgr _))).congr fun k => by
+        simp [outsideEffect, h]
+  · rw [ite_eq_right h]
+    exact Acts.nil.congr fun k => by simp [outsideEffect, h]
+
+/-- The final stage leaves keys that show the session's screen. -/
+theorem outsideEffect_of_onAlt (v : Vt.Vt) {k : State} (h : k.onAlt = v.altGrid.isSome) :
+    outsideEffect v k = k := by
+  unfold outsideEffect anchorEffect
+  rw [← h]
+  split <;> (try split) <;> rfl
+
+theorem acts_cursorPendingAnsi (v : Vt.Vt) : Acts (outsideEffect v) (cursorPendingAnsi v) := by
+  by_cases hout : outsideRegion v = true
+  · rw [cursorPendingAnsi_of_outside hout]
+    exact acts_outsideAnsi v
+  refine Acts.congr (f := id) ?_ fun k => by simp [outsideEffect, hout]
   unfold cursorPendingAnsi
-  refine acts_id_streamPred.ite (fun _ => ?_) fun _ => Acts.nil
+  refine acts_id_streamPred.ite (fun _ => ?_) fun _ => ?_
+  rotate_left
+  · rw [outsideAnsi_nil (by simpa using hout)]
+    exact Acts.nil
   refine Acts.join ?_ (acts_penSgr _)
   refine Acts.join ?_ (acts_charsetAnsi _)
   refine Acts.join ?_ (acts_irm _)
@@ -425,7 +508,7 @@ theorem acts_restore (v : Vt.Vt) :
                   (acts_penSgr _)).append
               (acts_cursorAnsi v)).append
           (acts_cursorPendingAnsi v)).congr
-      fun _ => rfl
+      fun k => outsideEffect_of_onAlt v (screensEffect_onAlt (Vt.stick v).alt (leadEffect k))
 
 theorem acts_synced (v : Vt.Vt) :
     Acts (fun k => screensEffect (Vt.stick v).alt (leadEffect k)) (synced v) :=

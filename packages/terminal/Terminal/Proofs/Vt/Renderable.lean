@@ -1841,7 +1841,7 @@ theorem ofDecoded_of_good {v : Vt} (h : Good v) (hren : Renderable v) (htabs : T
     fit_of_laidOut (laidOut_of hren h hh hj : v.laidOut = true)
   unfold Vt.ofDecoded Vt.fitWithin
   simp only [hd, ↓reduceDIte]
-  rw [hl, titleFit_of_titled h.titleOk, hq]
+  rw [hl, titleFit_of_titled h.titleOk, hq, confine_eq_self (v := v.quiesce) h.originIn]
   rw [ite_eq_left
       (by
         simp only [Bool.and_eq_true]
@@ -1858,9 +1858,9 @@ theorem ofDecoded_of_good {v : Vt} (h : Good v) (hren : Renderable v) (htabs : T
                 (rowOk_of_mem (hren.kept e) hr).size, hren.keptEmpty⟩⟩)]
 
 /-- **A flipped row count, laid out at the record's.** The door lays a record whose grid's length
-is not its row count out at that count (`Vt.relayout`), as it lays out a record other widths laid
-out, rather than refusing it: among them the one a flipped byte makes of a real 4×2 record, its
-`rows` byte changed 2 → 3, which loads at three rows.
+is not its row count out at that count (`Vt.relayout`), its cursor then confined (`Vt.confine`),
+as it lays out a record other widths laid out, rather than refusing it: among them the one a
+flipped byte makes of a real 4×2 record, its `rows` byte changed 2 → 3, which loads at three rows.
 
 The twin of `ofDecoded_none_of_cols_zero`: a record of no columns has no width to lay a row out
 at, and is refused, and one of another row count is laid out at its own.
@@ -1875,11 +1875,11 @@ theorem ofDecoded_rows_mismatch {cols rows : Nat} {grid : Array Row} {cursor : C
           shiftOut bell last slots altKept altSaved ends stashEnds keptEnds =
         some v) :
     v =
-      Vt.relayout
-        { cols, rows, grid, cursor, pen, modes, top, bot, tabs, sb, altGrid, saved,
-          title := Vt.titleFit title, g0Line, g1Line, shiftOut, bell,
-          last := last.filter Vt.repeatable, slots, altKept, altSaved, pstate := .ground,
-          u8need := 0, u8acc := 0, ends, stashEnds, keptEnds } := by
+      (Vt.relayout
+          { cols, rows, grid, cursor, pen, modes, top, bot, tabs, sb, altGrid, saved,
+            title := Vt.titleFit title, g0Line, g1Line, shiftOut, bell,
+            last := last.filter Vt.repeatable, slots, altKept, altSaved, pstate := .ground,
+            u8need := 0, u8acc := 0, ends, stashEnds, keptEnds }).confine := by
   obtain ⟨-, rfl, -⟩ := ofDecoded_eq_some h
   have hno :
     Vt.laidOut

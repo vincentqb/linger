@@ -4684,6 +4684,7 @@ private theorem formats_round_trip_rejects_exacting_parts :
     Checkpoint.liveReachable_fit_of_ofDecoded (by decide +kernel) rfl rfl rfl rfl
       (by
         unfold Vt.Ref.Titled; decide +kernel)
+      (fun h => absurd h (by decide +kernel))
   have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.1 ⟨nelScreen, "", []⟩).1 hw live
   simp only [Checkpoint.Store.exacting, store_load, store_save] at k
   rw [Checkpoint.loadBytes_saveBytes_fit _ hw live] at k
@@ -4722,6 +4723,7 @@ private theorem formats_round_trip_rejects_unbounded_parts :
     Checkpoint.liveReachable_fit_of_ofDecoded (by decide +kernel) rfl rfl rfl rfl
       (by
         unfold Vt.Ref.Titled; decide +kernel)
+      (fun h => absurd h (by decide +kernel))
   have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.1 ⟨tallScreen, "", []⟩).1 rfl live
   simp only [Checkpoint.Store.unbounded, store_load, store_save] at k
   rw [Checkpoint.loadBytes_saveBytes_outside _ outside] at k
@@ -4837,7 +4839,7 @@ private theorem formats_round_trip_rejects_falls_back_parts :
   obtain ⟨-, same, -⟩ := Vt.ofDecoded_eq_some door
   have := congrArg (fun v : Vt.Vt => v.pstate) same
   dsimp only at this
-  rw [Vt.fit_pstate, esc] at this
+  rw [Vt.confine_pstate, Vt.fit_pstate, esc] at this
   cases this
 
 theorem formats_round_trip_rejects_falls_back :

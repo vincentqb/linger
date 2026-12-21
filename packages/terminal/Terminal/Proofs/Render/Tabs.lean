@@ -332,6 +332,60 @@ theorem fixes_tabs_pendingAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (r
     exact ⟨hq.1, hq.2.1, hq.2.2.trans (ht.trans (hp.2.2.trans hc.2.2))⟩
   · exact Fixes.nil _
 
+/-- Reprinting the pending glyph on the receiver's row preserves tabs. -/
+theorem fixes_tabs_pendingColAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (pen : Pen) :
+    Fixes (fun v : Vt => v.tabs) (pendingColAnsi cols grid cur pen) := by
+  let cells := grid.getD cur.y #[]
+  let x := if (cells.at cur.x).width == 0 then cur.x - 1 else cur.x
+  let cell := cellFit (cells.at x)
+  change
+    Fixes (fun v : Vt => v.tabs)
+      (if
+          cur.pending && cur.y < grid.size && cur.x < cells.size && cur.x + 1 == cols &&
+            cell.width != 0 &&
+            x + cell.width == cols then
+        csiNum (x + 1) 0x47 ++ penSgr cell.pen ++ cellText cell ++ penSgr pen
+      else [])
+  split
+  · intro v hg hu
+    rw [feed_append, feed_append, feed_append]
+    have hc :=
+      fixes_csiNum psBlind_tabs (x + 1) 0x47 (by decide) (by decide)
+        (fun w t => by rw [frame_csiDispatch_cha]) v hg hu
+    have hp := fixes_penSgr psBlind_tabs cell.pen tabs_csiDispatch_sgr _ hc.1 hc.2.1
+    have ht := tabs_cellText cell hp.1
+    have hq := tabs_penSgr_of_ground pen (ends_cellText cell _ hp.1)
+    exact ⟨hq.1, hq.2.1, hq.2.2.trans (ht.trans (hp.2.2.trans hc.2.2))⟩
+  · exact Fixes.nil _
+
+/-- A cursor brought back from its slot preserves tabs. -/
+theorem fixes_tabs_outsideAnsi (v : Vt) : Fixes (fun v : Vt => v.tabs) (outsideAnsi v) :=
+  (Fixes.streamPred _).outsideAnsi
+    (fun w hg hu => by
+      rw [decrc_feed_eq w hg hu]
+      exact ⟨hg, hu, rfl⟩)
+    (fun _ hf => by
+      rcases hf with rfl | rfl
+      · exact fixes_tabs_modeSet 47 true
+      · exact fixes_tabs_modeSet 47 false)
+    (fun n =>
+      fixes_csiNum psBlind_tabs n 0x41 (by decide) (by decide) fun w t => by
+        rw [frame_csiDispatch_cuu])
+    (fun n =>
+      fixes_csiNum psBlind_tabs n 0x42 (by decide) (by decide) fun w t => by
+        rw [frame_csiDispatch_cud])
+    (fun n =>
+      fixes_csiNum psBlind_tabs n 0x47 (by decide) (by decide) fun w t => by
+        rw [frame_csiDispatch_cha])
+    (fun on => fixes_tabs_modeSet 7 on)
+    (fun _ hf => by
+      rcases hf with rfl | rfl
+      · exact fixes_tabs_irm true
+      · exact fixes_tabs_irm false)
+    (fun _ _ hi hx => fixes_tabs_escCharset _ _ hi (by grind) (by grind)) (fixes_tabs_shift true)
+    (fixes_tabs_shift false) (fun p => fixes_penSgr psBlind_tabs p tabs_csiDispatch_sgr)
+    fixes_tabs_pendingColAnsi v
+
 theorem fixes_tabs_cursorPendingAnsi (v : Vt) :
     Fixes (fun v : Vt => v.tabs) (cursorPendingAnsi v) := by
   unfold cursorPendingAnsi
@@ -345,7 +399,7 @@ theorem fixes_tabs_cursorPendingAnsi (v : Vt) :
     refine Fixes.append ?_ (fixes_tabs_escCharset 0x29 0x42 (by decide) (by decide) (by decide))
     refine Fixes.append ?_ (fixes_tabs_escCharset 0x28 0x42 (by decide) (by decide) (by decide))
     exact (fixes_tabs_modeSet 7 true).append (fixes_tabs_irm false)
-  · exact Fixes.nil _
+  · exact fixes_tabs_outsideAnsi v
 
 /-- Every stage after the tab ruler, including the active cursor's pending-wrap repair,
 preserves it. -/

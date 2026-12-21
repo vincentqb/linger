@@ -393,6 +393,57 @@ theorem pendingAnsi {P : Bytes → Prop} (hP : StreamPred P) (hcup : ∀ a b, P 
     P (Terminal.Render.pendingAnsi cols grid cur row pen) :=
   hP.ite (fun _ => hP.append4 (hcup _ _) (hpen _) (hcell _) (hpen _)) fun _ => hP.nil
 
+theorem pendingColAnsi {P : Bytes → Prop} (hP : StreamPred P) (hcha : ∀ n, P (csiNum n 0x47))
+    (hpen : ∀ p, P (penSgr p)) (hcell : ∀ c, P (cellText c)) (cols : Nat) (grid : Array Row)
+    (cur : Cursor) (pen : Pen) : P (Terminal.Render.pendingColAnsi cols grid cur pen) :=
+  hP.ite (fun _ => hP.append4 (hcha _) (hpen _) (hcell _) (hpen _)) fun _ => hP.nil
+
+/-- The DECRC of the slot that keeps a cursor outside the scroll region, with the other screen
+shown for it alone when the slot is that screen's. -/
+theorem anchorAnsi {P : Bytes → Prop} (hP : StreamPred P) (hrc : P (escSeq 0x38))
+    (h47 : ∀ f : UInt8, (f = 0x68 ∨ f = 0x6C) → P (csiPriv 47 f)) (v : Vt) :
+    P (Terminal.Render.anchorAnsi v) := by
+  unfold Terminal.Render.anchorAnsi
+  refine hP.ite (fun _ => hrc) fun _ => ?_
+  split
+  · exact hP.append3 (hP.modeSet h47 true) hrc (hP.modeSet h47 false)
+  · exact hP.append3 (hP.modeSet h47 false) hrc (hP.modeSet h47 true)
+
+theorem rowMoveAnsi {P : Bytes → Prop} (hP : StreamPred P) (hcuu : ∀ n, P (csiNum n 0x41))
+    (hcud : ∀ n, P (csiNum n 0x42)) (a b : Nat) : P (Terminal.Render.rowMoveAnsi a b) :=
+  hP.ite (fun _ => hcuu _) fun _ => hP.ite (fun _ => hcud _) fun _ => hP.nil
+
+/-- A cursor outside the scroll region brought back from its slot: the DECRC, the row's CUU or
+CUD, the column's CHA, the deferred-wrap repaint between its preparation and its finish or else
+SI, then the character sets and the pen. -/
+theorem outsideAnsi {P : Bytes → Prop} (hP : StreamPred P) (hrc : P (escSeq 0x38))
+    (h47 : ∀ f : UInt8, (f = 0x68 ∨ f = 0x6C) → P (csiPriv 47 f))
+    (hcuu : ∀ n, P (csiNum n 0x41)) (hcud : ∀ n, P (csiNum n 0x42))
+    (hcha : ∀ n, P (csiNum n 0x47)) (h7 : ∀ on, P (Terminal.Render.modeSet 7 on))
+    (hirm : ∀ f : UInt8, (f = 0x68 ∨ f = 0x6C) → P (csiNum 4 f))
+    (hcs : ∀ i x : UInt8, (i = 0x28 ∨ i = 0x29) → (x = 0x30 ∨ x = 0x42) → P (escCharset i x))
+    (hso : P [0x0E]) (hsi : P [0x0F]) (hpen : ∀ p, P (penSgr p))
+    (hpcol : ∀ cols grid cur pen, P (Terminal.Render.pendingColAnsi cols grid cur pen)) (v : Vt) :
+    P (Terminal.Render.outsideAnsi v) := by
+  unfold Terminal.Render.outsideAnsi
+  refine hP.ite (fun _ => ?_) fun _ => hP.nil
+  refine
+    hP.append
+      (hP.append
+        (hP.append4 (hP.anchorAnsi hrc h47 v) (hP.rowMoveAnsi hcuu hcud _ _) (hcha _)
+          (hP.ite (fun _ => ?_) fun _ => hsi))
+        (hP.charsetAnsi hcs hso v))
+      (hpen _)
+  exact
+    hP.append
+      (hP.append
+        (hP.append
+          (hP.append4 (hP.append (h7 true) (hirm _ (.inr rfl)))
+            (hcs _ _ (.inl rfl) (.inr rfl)) (hcs _ _ (.inr rfl) (.inr rfl)) hsi)
+          (hpcol _ _ _ _))
+        (h7 _))
+      (hP.irm hirm _)
+
 /-- A saved cursor's park: the saved origin mode, the pen, the address and the deferred-wrap
 repaint. -/
 theorem parkAnsi {P : Bytes → Prop} (hP : StreamPred P) (hon : P (Terminal.Render.modeSet 6 true))
@@ -926,6 +977,16 @@ theorem ends_escSeq (b : UInt8) (hb : b = 0x37 ∨ b = 0x3D ∨ b = 0x48 ∨ b =
   show ((v.step 0x1B).step b).pstate = .ground
   exact esc_single_step b (esc_step hg) hb
 
+/-- DECRC (`ESC 8`) lands back in ground. -/
+theorem ends_decrc : Ends (escSeq 0x38) := by
+  intro v hg
+  show (v.feed ([0x1B] ++ [0x38])).pstate = .ground
+  rw [show ([0x1B] ++ [0x38] : Bytes) = 0x1B :: [0x38] from rfl, feed_cons]
+  show ((v.step 0x1B).step 0x38).pstate = .ground
+  rw [Terminal.Vt.step_of_esc 0x38 (esc_step hg)]
+  unfold Vt.stepEsc
+  rfl
+
 /-- `ESC ( x` / `ESC ) x` (charset designation) are `Ends`. -/
 theorem ends_escCharset (i x : UInt8) (hi : i = 0x28 ∨ i = 0x29)
     (hlo : 0x30 ≤ x) (hhi : x ≤ 0x7E) :
@@ -1169,6 +1230,103 @@ theorem ends_modesAnsi (v : Vt) : Ends (modesAnsi v) :=
 theorem ends_cursorAnsi (v : Vt) : Ends (cursorAnsi v) :=
   Ends.streamPred.cursorAnsi (fun _ _ => ends_csiNum2 _ _ 0x48 (by decide) (by decide)) v
 
+theorem ends_outsideAnsi (v : Vt) : Ends (outsideAnsi v) :=
+  Ends.streamPred.outsideAnsi ends_decrc (fun f _ => ends_csiPriv 47 f (by grind) (by grind))
+    (fun n => ends_csiNum n 0x41 (by decide) (by decide))
+    (fun n => ends_csiNum n 0x42 (by decide) (by decide)) ends_cha (ends_modeSet 7)
+    (fun f _ => ends_csiNum 4 f (by grind) (by grind))
+    (fun _ _ hi _ => ends_escCharset _ _ hi (by grind) (by grind)) (Ends.text (by decide))
+    (Ends.text (by decide)) ends_penSgr
+    (fun _ _ _ _ => Ends.streamPred.pendingColAnsi ends_cha ends_penSgr ends_cellText _ _ _ _) v
+
+/-- What `outsideAnsi` writes after CHA: the re-arm at the margin when the cursor waits to wrap
+there, and else SI. -/
+def outsideFinish (v : Vt) : Bytes :=
+  if v.cursor.pending && !endsJoining (v.grid.getD v.cursor.y #[]) v.cols then
+    modeSet 7 true ++ csiNum 4 0x6C ++ escCharset 0x28 0x42 ++ escCharset 0x29 0x42 ++ [0x0F] ++
+        pendingColAnsi v.cols v.grid v.cursor v.pen ++
+      modeSet 7 v.modes.wrap ++
+      csiNum 4 (if v.modes.insert then 0x68 else 0x6C)
+  else [0x0F]
+
+/-- What `outsideAnsi` writes between the DECRC of the anchoring slot and the pen. -/
+def outsideMove (v : Vt) : Bytes :=
+  rowMoveAnsi (anchorSlot v).cur.y v.cursor.y ++ csiNum (v.cursor.x + 1) 0x47 ++ outsideFinish v ++
+    charsetAnsi v
+
+/-- `outsideAnsi` in its parts: the DECRC of the anchoring slot, the move, and the pen. -/
+theorem outsideAnsi_eq (v : Vt) :
+    outsideAnsi v =
+      if outsideRegion v then anchorAnsi v ++ (outsideMove v ++ penSgr v.pen) else [] := by
+  unfold outsideAnsi outsideMove outsideFinish
+  simp only [List.append_assoc]
+
+/-- A cursor is outside the region under origin mode only under origin mode. -/
+theorem outsideRegion_of_origin {v : Vt} (ho : v.modes.origin = false) :
+    outsideRegion v = false := by
+  unfold outsideRegion
+  rw [ho, Bool.false_and]
+
+/-- Nothing is written for a cursor that is not outside the region under origin mode. -/
+theorem outsideAnsi_nil {v : Vt} (h : outsideRegion v = false) : outsideAnsi v = [] := by
+  rw [outsideAnsi_eq, h]
+  rfl
+
+/-- The slot `anchorSlot` names keeps the cursor's row: it saves origin mode and a row on the side
+of the region the cursor's row is on. -/
+theorem anchors_anchorSlot {v : Vt} (h : outsideRegion v = true) :
+    Vt.anchors v.top v.bot v.cursor.y (anchorSlot v) = true := by
+  unfold outsideRegion at h
+  unfold anchorSlot
+  simp only [Bool.and_eq_true, Bool.or_eq_true] at h
+  split
+  · assumption
+  · rename_i hk
+    rcases h.2 with h' | h'
+    · exact absurd h' hk
+    · exact h'
+
+/-- A cursor outside the region under origin mode comes back from its slot alone. -/
+theorem cursorPendingAnsi_of_outside {v : Vt} (h : outsideRegion v = true) :
+    cursorPendingAnsi v = outsideAnsi v := by
+  have hk := anchors_anchorSlot h
+  have ho : v.modes.origin = true := by
+    unfold outsideRegion at h
+    simp only [Bool.and_eq_true] at h
+    exact h.1
+  unfold Vt.anchors at hk
+  simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at hk
+  unfold cursorPendingAnsi
+  rw [ite_eq_right]
+  intro hc
+  rw [ho] at hc
+  simp only [Bool.not_true, Bool.false_or, Bool.and_eq_true, decide_eq_true_eq] at hc
+  obtain ⟨-, ⟨-, h1⟩, h2⟩ := hc
+  rcases hk.2 with h | h <;> omega
+
+theorem ends_anchorAnsi (v : Vt) : Ends (anchorAnsi v) :=
+  Ends.streamPred.anchorAnsi ends_decrc (fun f _ => ends_csiPriv 47 f (by grind) (by grind)) v
+
+theorem ends_outsideMove (v : Vt) : Ends (outsideMove v) := by
+  unfold outsideMove outsideFinish
+  refine Ends.append (Ends.append (Ends.append ?_ (ends_cha _)) ?_) (ends_charsetAnsi v)
+  · exact
+      Ends.streamPred.rowMoveAnsi (fun n => ends_csiNum n 0x41 (by decide) (by decide))
+        (fun n => ends_csiNum n 0x42 (by decide) (by decide)) _ _
+  · apply Ends.ite
+    · refine
+        Ends.append
+          (Ends.append
+            (Ends.append ?_
+              (Ends.streamPred.pendingColAnsi ends_cha ends_penSgr ends_cellText _ _ _ _))
+            (ends_modeSet 7 _))
+          (ends_irm _)
+      refine Ends.append ?_ (Ends.text (bs := [0x0F]) (by decide))
+      refine Ends.append ?_ (ends_escCharset 0x29 0x42 (by decide) (by decide) (by decide))
+      refine Ends.append ?_ (ends_escCharset 0x28 0x42 (by decide) (by decide) (by decide))
+      exact (ends_modeSet 7 true).append (ends_irm false)
+    · exact Ends.text (by decide)
+
 theorem ends_cursorPendingAnsi (v : Vt) : Ends (Terminal.Render.cursorPendingAnsi v) := by
   unfold cursorPendingAnsi
   apply Ends.ite
@@ -1181,7 +1339,7 @@ theorem ends_cursorPendingAnsi (v : Vt) : Ends (Terminal.Render.cursorPendingAns
     refine Ends.append ?_ (ends_escCharset 0x29 0x42 (by decide) (by decide) (by decide))
     refine Ends.append ?_ (ends_escCharset 0x28 0x42 (by decide) (by decide) (by decide))
     exact (ends_modeSet 7 true).append (ends_irm false)
-  · exact Ends.nil
+  · exact ends_outsideAnsi v
 
 /-! ### No half-decoded character either
 
@@ -1223,12 +1381,20 @@ theorem u8_zero_after_penSgr (p : Pen) (w : Vt) : (w.feed (penSgr p)).u8need = 0
   rw [feed_append, feed_append]
   exact hc _ _ _ (hc _ _ _ (hs _ _))
 
+theorem u8_zero_after_outsideAnsi (v w : Vt) (hu : w.u8need = 0) :
+    (w.feed (outsideAnsi v)).u8need = 0 := by
+  unfold outsideAnsi
+  split
+  · rw [feed_append]
+    exact u8_zero_after_penSgr _ _
+  · exact hu
+
 theorem u8_zero_after_cursorPendingAnsi (v w : Vt) (hu : w.u8need = 0) :
     (w.feed (cursorPendingAnsi v)).u8need = 0 := by
   unfold cursorPendingAnsi
   split
   · rw [feed_append]
     exact u8_zero_after_penSgr _ _
-  · exact hu
+  · exact u8_zero_after_outsideAnsi v w hu
 
 end Terminal.Render

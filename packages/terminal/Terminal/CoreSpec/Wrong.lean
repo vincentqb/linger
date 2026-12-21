@@ -275,6 +275,19 @@ def keepsCharsets {V : Type} (seq : List UInt8) (feed : V → List UInt8 → V) 
     (v : V) (bytes : List UInt8) : V :=
   if bytes = seq then feed v (seq ++ charsets (stick v)) else feed v bytes
 
+/-- An emulator whose `seq`, when the origin mode (DECOM) it leaves is on, keeps the cursor it
+restores in the scroll region: CUP then moves the cursor to its row counted from the region's top,
+in its column, which origin mode confines to the region. -/
+@[expose]
+def confined {V : Type} (seq : List UInt8) (feed : V → List UInt8 → V) (cursorPos : V → Nat × Nat)
+    (getModes : V → Modes) (stick : V → Sticky) (v : V) (bytes : List UInt8) : V :=
+  if bytes = seq ∧ (getModes (feed v seq)).origin = true then
+    feed (feed v seq)
+      (Seq.bytes
+        (.cup ((cursorPos (feed v seq)).2 - (stick (feed v seq)).top + 1)
+          ((cursorPos (feed v seq)).1 + 1)))
+  else feed v bytes
+
 /-- An emulator whose 1049 does nothing when it would not switch screens, as kitty 0.51.1 reads
 it, where XTerm Control Sequences saves the cursor and clears the alternate screen at every set,
 and restores the cursor at every reset. -/

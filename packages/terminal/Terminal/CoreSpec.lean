@@ -589,16 +589,15 @@ holds only the rows that left the top of the main screen, in order, and a row pu
 mid-screen, above rows still shown, would come out of order in the history an attach paints.
 
 Where the model departs from a standard, or from a member that reads a sequence otherwise, it says
-so: under origin mode, DECRC and leaving the alternate screen (1049) bring a row saved above the
-scroll region to the region's top, where xterm keeps the row and confines only one saved below the
-region, to its bottom, and tmux and VTE confine a saved row only to the screen; RIS blanks the
-alternate screen and leaves nothing saved for it, as ECMA-48's initial state has it, where xterm
-keeps what DECSC saved for it, and the screen when RIS comes on the main one; REP repeats its
-character at most a screenful of times, by linger's bound that no input does unbounded work,
-wrapping as Ghostty, kitty and xterm wrap it, where xterm repeats it as often as it is asked and VTE
-and tmux stop at the line's end, and nothing after a format character xterm does not ignore, such as
-U+180E, where xterm repeats the one before it;
-DECSTR resets the whole pen and saves a homed cursor with no wrap pending, as DEC STD 070 says,
+so: under origin mode, DECRC and leaving the alternate screen (1049) restore a row saved outside the
+scroll region, as Ghostty, kitty, VTE and tmux restore it, where the VT510's DECOM entry says the
+cursor "cannot move outside of the margins"; RIS blanks the alternate screen and leaves nothing
+saved for it, as ECMA-48's initial state has it, where xterm keeps what DECSC saved for it, and the
+screen when RIS comes on the main one; REP repeats its character at most a screenful of times, by
+linger's bound that no input does unbounded work, wrapping as Ghostty, kitty and xterm wrap it,
+where xterm repeats it as often as it is asked and VTE and tmux stop at the line's end, and nothing
+after a format character xterm does not ignore, such as U+180E, where xterm repeats the one before
+it; DECSTR resets the whole pen and saves a homed cursor with no wrap pending, as DEC STD 070 says,
 where xterm keeps faint, struck-through and doubly underlined text and the pending wrap; SGR's `4:`
 forms set an underline, as Ghostty, kitty, VTE and tmux read them, where xterm ignores them; DEC
 Special Graphics draws `_` as a space, the blank of the VT100's table, as VTE draws it, where xterm
@@ -1036,17 +1035,16 @@ def leaveAltClear (s : Screen) : Screen :=
         cell := fun _ _ => blank s.pen, ends := fun _ => .hard, pending := false }
     | none => s).toMain
 
-/-- DECRC: restore what DECSC saved, the cursor's row confined to the region under the saved
-origin mode (DECOM). A row saved above the region comes back at the region's top, where xterm 414
-keeps it: `CursorRestoreFlags` (cursor.c 503-512) passes the saved row to `CursorSet`, which under
-origin mode confines it only by the region's bottom (86-91), and tmux 3.8
-(`input_restore_state`, input.c 862-872) and VTE 0.84.3 (`Terminal::restore_cursor`, vte.cc
-3229-3233) keep a saved row within the screen. -/
+/-- DECRC: restore what DECSC saved, the cursor where it was saved, outside the scroll region too
+under the origin mode (DECOM) it restores. Ghostty 1.4.0 (`restoreCursor`, Terminal.zig 2116-2122),
+kitty 0.51.1 (`screen_restore_cursor`, screen.c 2976-2991), VTE 0.84.3 (`Terminal::restore_cursor`,
+vte.cc 3228-3233) and tmux 3.8a (`input_restore_state`, input.c 861-872) restore it so, keeping the
+row within the screen, where xterm 414 under origin mode confines a row saved below the region to
+its bottom (`CursorRestoreFlags`, cursor.c 503-512, and `CursorSet`, 86-91). -/
 @[expose]
 def restore (s : Screen) : Screen :=
   { s with
-    x := s.saved.x, y := if s.saved.origin then min (max s.saved.y s.top) s.bot else s.saved.y,
-    pending := s.saved.pending, pen := s.saved.pen,
+    x := s.saved.x, y := s.saved.y, pending := s.saved.pending, pen := s.saved.pen,
     modes := { s.modes with origin := s.saved.origin }, g0 := s.saved.g0, g1 := s.saved.g1,
     so := s.saved.so }
 
@@ -2553,9 +2551,8 @@ def region {V : Type} (feed : V → List UInt8 → V) (cursorPos : V → Nat × 
 /-- Where `v`'s cursor goes once these widths lay its screen out (`fitRows`), as its position and
 whether it waits to wrap (`cursorWaits`): where it is, waiting as it waits, when it waits away from
 the last column, stands past it, or stands outside the scroll region (`region`) under origin mode
-(DECOM), where no print or move leaves it; else on the alternate screen, on its row
-(`clippedAt`); and on the main screen, where its cell goes (`fitCursor`), on a row of the scroll
-region under origin mode, the nearest, as DECRC keeps a restored cursor there. -/
+(DECOM); else on the alternate screen, on its row (`clippedAt`); and on the main screen, where its
+cell goes (`fitCursor`), on the nearest row of the scroll region under origin mode. -/
 @[expose]
 def fitPlace {V : Type} (feed : V → List UInt8 → V) (colCount rowCount : V → Nat)
     (getRow : V → Nat → Row) (rowEnd : V → Nat → End) (cursorPos : V → Nat × Nat)
@@ -3713,7 +3710,12 @@ def seenOf {V : Type} (colCount rowCount : V → Nat) (cursorPos : V → Nat × 
     rows := rowCount v, modes := getModes v, alt := (stick v).alt }
 
 /-- The row a cursor position report gives, from 1: under origin mode from the scroll region's
-top, a cursor above the region on its first row, and otherwise from the screen's top. -/
+top, a cursor above the region on its first row, and otherwise from the screen's top. A variation
+point for a cursor outside the region under origin mode: linger saturates at the region's top, as
+Ghostty 1.4.0 (`cursorReportPos`, stream_handler.zig 848-856) and kitty 0.51.1 (screen.c 3564) do,
+counting a row below the region on past its bottom, where VTE 0.84.3 reports such a row as the
+region's bottom (vteseq.cc 6272) and tmux 3.8a reports every row from the screen's top (input.c
+1731). -/
 @[expose]
 def Seen.reportRow (s : Seen) : Nat :=
   if s.origin then if s.cursor.2 < s.top then 1 else s.cursor.2 - s.top + 1 else s.cursor.2 + 1

@@ -14,9 +14,9 @@ import all Terminal.Proofs.Marked
 
 The lead-in that grounds any receiver, the hand-back's canonical modes
 (`leave_canonical`), `MMap` (modes-from-ground with per-chunk transforms), and the
-value claims that `restore` installs the session's modes and pen in any receiver
-(`restore_modes_any` and `restore_pen_any`, behind `replay_restores` in
-`packages/terminal/Challenge.lean`). -/
+value claims that `restore` installs the session's pen in any receiver (`restore_pen_any`) and its
+modes through the final `CUP` (`restore_modes_placed`), behind `replay_restores` in
+`packages/terminal/Challenge.lean`. -/
 
 namespace Terminal.Render
 
@@ -577,6 +577,152 @@ theorem modeSet_modes (n : Nat) (on : Bool) (hn : 0 < n) (hlt : n < 65535) {v : 
   rw [modeSet_feed_eq n on hn hlt hg hu]
   exact ⟨rfl, rfl, (un_setMode v true n on).trans hu⟩
 
+/-! ### DECRC, and the slot a cursor outside the region comes back from -/
+
+/-- DECRC restores what DECSC saved: the cursor with its wait, the pen, origin mode and the
+character sets, and, a sequence, clears REP's character. -/
+theorem decrc_feed_eq (w : Vt) (hg : w.pstate = .ground) (hu : w.u8need = 0) :
+    w.feed (escSeq 0x38) =
+      { w with
+        cursor := w.saved.cur, pen := w.saved.pen,
+        modes := { w.modes with origin := w.saved.origin }, g0Line := w.saved.g0Line,
+        g1Line := w.saved.g1Line, shiftOut := w.saved.shiftOut, last := none } := by
+  rw [show escSeq 0x38 = [0x1B, 0x38] from rfl,
+    show w.feed [0x1B, 0x38] = (w.step 0x1B).step 0x38 from by simp [Vt.feed], esc_step_eq hg hu,
+    step_of_esc_quiet (v := { w with pstate := .esc }) 0x38 rfl hu]
+  have h :
+    Vt.stepEsc { w with pstate := .esc } 0x38 =
+      { w with
+        cursor := w.saved.cur, pen := w.saved.pen,
+        modes := { w.modes with origin := w.saved.origin }, g0Line := w.saved.g0Line,
+        g1Line := w.saved.g1Line, shiftOut := w.saved.shiftOut } := by
+    simp [Vt.stepEsc, Vt.restoreCursor, Vt.restoreFrom, ← hg,
+      show fold (0x38 : UInt8) = 0x38 by decide]
+  rw [h]
+  exact settle_false (by exact hg) (by exact hu)
+
+/-- `?47h` shows the alternate screen unless it is shown, and clears REP's character. -/
+theorem show47_eq {w : Vt} (hg : w.pstate = .ground) (hu : w.u8need = 0) :
+    w.feed (modeSet 47 true) = { w.toAlt with last := none } := by
+  rw [modeSet_feed_eq 47 true (by decide) (by decide) hg hu]
+  show
+    { w.toAlt with
+        pstate := .ground, last := none } =
+      _
+  rw [← hg]
+  unfold Vt.toAlt
+  split <;> rfl
+
+/-- `?47l` shows the main screen unless it is shown, and clears REP's character. -/
+theorem hide47_eq {w : Vt} (hg : w.pstate = .ground) (hu : w.u8need = 0) :
+    w.feed (modeSet 47 false) = { w.toMain with last := none } := by
+  rw [modeSet_feed_eq 47 false (by decide) (by decide) hg hu]
+  show
+    { w.toMain with
+        pstate := .ground, last := none } =
+      _
+  rw [← hg]
+  unfold Vt.toMain
+  split <;> rfl
+
+/-- The slot `anchorAnsi v` restores of a receiver `w` that shows the screen `v` shows: `w`'s own
+when `v`'s keeps the cursor's row (`Vt.anchors`), and else the other screen's (`Vt.otherOf`). -/
+def anchorFrom (v w : Vt) : Saved :=
+  if Vt.anchors v.top v.bot v.cursor.y v.saved then w.saved else Vt.otherOf w.altGrid w.altSaved
+
+/-- What `anchorAnsi v` leaves of a receiver `w` that shows the screen `v` shows: the slot
+`anchorFrom` names restored, and, when that slot is the other screen's, what the alternate screen
+keeps while it is shown emptied, or the main screen's stashed ends while it is shown. -/
+def anchored (v w : Vt) : Vt :=
+  { w with
+    cursor := (anchorFrom v w).cur, pen := (anchorFrom v w).pen,
+    modes := { w.modes with origin := (anchorFrom v w).origin }, g0Line := (anchorFrom v w).g0Line,
+    g1Line := (anchorFrom v w).g1Line, shiftOut := (anchorFrom v w).shiftOut,
+    altKept :=
+      if Vt.anchors v.top v.bot v.cursor.y v.saved || w.altGrid.isNone then w.altKept else #[],
+    altSaved :=
+      if Vt.anchors v.top v.bot v.cursor.y v.saved || w.altGrid.isNone then w.altSaved else {},
+    keptEnds :=
+      if Vt.anchors v.top v.bot v.cursor.y v.saved || w.altGrid.isNone then w.keptEnds else #[],
+    stashEnds :=
+      if Vt.anchors v.top v.bot v.cursor.y v.saved || w.altGrid.isSome then w.stashEnds else #[],
+    last := none }
+
+/-- **The DECRC of the slot that keeps a cursor outside the region**, on a receiver that shows the
+screen the session shows: what `anchored` says. -/
+theorem anchorAnsi_feed_eq (v w : Vt) (hg : w.pstate = .ground) (hu : w.u8need = 0)
+    (hal : w.altGrid.isSome = v.altGrid.isSome) : w.feed (anchorAnsi v) = anchored v w := by
+  unfold anchorAnsi
+  by_cases hk : Vt.anchors v.top v.bot v.cursor.y v.saved = true
+  · rw [ite_eq_left hk, decrc_feed_eq w hg hu]
+    simp only [anchored, anchorFrom, hk, ↓reduceIte, Bool.true_or]
+  · rw [ite_eq_right hk]
+    split
+    · rename_i hv
+      have hw : w.altGrid = none := by
+        rw [hv] at hal
+        exact Option.not_isSome_iff_eq_none.mp (by simpa using hal)
+      have hto :
+        w.toAlt =
+          { w with
+            altGrid := some (w.grid, w.saved), grid := w.altKept, saved := w.altSaved,
+            altKept := #[], altSaved := {}, stashEnds := w.ends, ends := w.keptEnds,
+            keptEnds := #[] } := by
+        unfold Vt.toAlt
+        rw [ite_eq_right
+            (by
+              rw [hw]; simp)]
+      rw [feed_append, feed_append, show47_eq hg hu, hto,
+        decrc_feed_eq _ (by exact hg) (by exact hu), hide47_eq (by exact hg) (by exact hu)]
+      simp only [anchored, anchorFrom, hk, Bool.false_eq_true, ↓reduceIte, Bool.false_or, hw,
+        Option.isNone_none, Option.isSome_none, Vt.otherOf]
+      unfold Vt.toMain
+      dsimp only
+    · rename_i mg ms hv
+      obtain ⟨g, s, hw⟩ : ∃ g s, w.altGrid = some (g, s) := by
+        rw [hv] at hal
+        cases h : w.altGrid with
+        | none =>
+          rw [h] at hal; exact absurd hal (by simp)
+        | some p => exact ⟨p.1, p.2, rfl⟩
+      have hto :
+        w.toMain =
+          { w with
+            altGrid := none, grid := g, saved := s, altKept := w.grid, altSaved := w.saved,
+            ends := w.stashEnds, keptEnds := w.ends, stashEnds := #[] } := by
+        unfold Vt.toMain
+        rw [hw]
+      rw [feed_append, feed_append, hide47_eq hg hu, hto,
+        decrc_feed_eq _ (by exact hg) (by exact hu), show47_eq (by exact hg) (by exact hu)]
+      simp only [anchored, anchorFrom, hk, Bool.false_eq_true, ↓reduceIte, Bool.false_or, hw,
+        Option.isNone_some, Option.isSome_some, Vt.otherOf, Vt.toAlt, Option.isSome_none]
+
+/-- The DECRC of the slot that keeps a cursor outside the region leaves any quiet receiver quiet:
+each of its sequences ends in ground with nothing half-decoded. -/
+theorem anchorAnsi_quiet (v w : Vt) (hg : w.pstate = .ground) (hu : w.u8need = 0) :
+    (w.feed (anchorAnsi v)).pstate = .ground ∧ (w.feed (anchorAnsi v)).u8need = 0 := by
+  have hd (x : Vt) (hx : x.pstate = .ground) (hxu : x.u8need = 0) :
+    (x.feed (escSeq 0x38)).pstate = .ground ∧ (x.feed (escSeq 0x38)).u8need = 0 := by
+    rw [decrc_feed_eq x hx hxu]; exact ⟨hx, hxu⟩
+  have ha (x : Vt) (hx : x.pstate = .ground) (hxu : x.u8need = 0) :
+    (x.feed (modeSet 47 true)).pstate = .ground ∧ (x.feed (modeSet 47 true)).u8need = 0 := by
+    rw [show47_eq hx hxu, frame_toAlt]; exact ⟨hx, hxu⟩
+  have hm (x : Vt) (hx : x.pstate = .ground) (hxu : x.u8need = 0) :
+    (x.feed (modeSet 47 false)).pstate = .ground ∧ (x.feed (modeSet 47 false)).u8need = 0 := by
+    rw [hide47_eq hx hxu, frame_toMain]; exact ⟨hx, hxu⟩
+  unfold anchorAnsi
+  split
+  · exact hd w hg hu
+  · split
+    · rw [feed_append, feed_append]
+      obtain ⟨a1, a2⟩ := ha w hg hu
+      obtain ⟨b1, b2⟩ := hd _ a1 a2
+      exact hm _ b1 b2
+    · rw [feed_append, feed_append]
+      obtain ⟨a1, a2⟩ := hm w hg hu
+      obtain ⟨b1, b2⟩ := hd _ a1 a2
+      exact ha _ b1 b2
+
 /-! ## MMap — modes-from-ground, and per-chunk transforms -/
 
 def MMap (f : Modes → Modes) (bs : Bytes) : Prop :=
@@ -851,6 +997,28 @@ theorem mmap_id_tbc : MMap id (csiNum 3 0x67) :=
 theorem mmap_id_cha (n : Nat) : MMap id (csiNum n 0x47) :=
   fixes_csiNum psBlind_modes n 0x47 (by decide) (by decide) fun w t => by rw [frame_csiDispatch_cha]
 
+/-- CUU moves the cursor alone. -/
+theorem frame_csiDispatch_cuu (v : Vt) (s : CsiState) :
+    v.csiDispatch s 0x41 = { v with cursor := (v.csiDispatch s 0x41).cursor } := by
+  by_cases hi : (s.ignore || !s.takes 0x41) = true
+  · rw [csiDispatch_skipped v hi]
+  · unfold Vt.csiDispatch; rw [ite_eq_right hi]; rfl
+
+/-- CUD moves the cursor alone. -/
+theorem frame_csiDispatch_cud (v : Vt) (s : CsiState) :
+    v.csiDispatch s 0x42 = { v with cursor := (v.csiDispatch s 0x42).cursor } := by
+  by_cases hi : (s.ignore || !s.takes 0x42) = true
+  · rw [csiDispatch_skipped v hi]
+  · unfold Vt.csiDispatch; rw [ite_eq_right hi]; rfl
+
+/-- CUU writes no mode. -/
+theorem mmap_id_cuu (n : Nat) : MMap id (csiNum n 0x41) :=
+  fixes_csiNum psBlind_modes n 0x41 (by decide) (by decide) fun w t => by rw [frame_csiDispatch_cuu]
+
+/-- CUD writes no mode. -/
+theorem mmap_id_cud (n : Nat) : MMap id (csiNum n 0x42) :=
+  fixes_csiNum psBlind_modes n 0x42 (by decide) (by decide) fun w t => by rw [frame_csiDispatch_cud]
+
 /-- HTS writes a tab stop alone. -/
 theorem mmap_id_hts : MMap id (escSeq 0x48) := by
   intro v hg hu
@@ -1121,6 +1289,34 @@ theorem mmap_id_pendingAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (row 
     exact ⟨hq.1, hq.2.1, hq.2.2.trans (ht.trans (hp.2.2.trans hc.2.2))⟩
   · exact MMap.nil
 
+/-- The re-arm of a pending wrap at the margin, by column, writes no mode. -/
+theorem mmap_id_pendingColAnsi (cols : Nat) (grid : Array Row) (cur : Cursor) (pen : Pen) :
+    MMap id (pendingColAnsi cols grid cur pen) := by
+  let cells := grid.getD cur.y #[]
+  let x := if (cells.at cur.x).width == 0 then cur.x - 1 else cur.x
+  let cell := cellFit (cells.at x)
+  change
+    MMap id
+      (if
+          cur.pending && cur.y < grid.size && cur.x < cells.size && cur.x + 1 == cols &&
+            cell.width != 0 &&
+            x + cell.width == cols then
+        csiNum (x + 1) 0x47 ++ penSgr cell.pen ++ cellText cell ++ penSgr pen
+      else [])
+  split
+  · intro v hg hu
+    rw [feed_append, feed_append, feed_append]
+    have hc := mmap_id_cha (x + 1) v hg hu
+    have hp := mmap_id_penSgr cell.pen _ hc.1 hc.2.1
+    have ht := modes_cellText cell hp.1
+    have hq := mmap_penSgr_of_ground pen (ends_cellText cell _ hp.1)
+    exact ⟨hq.1, hq.2.1, hq.2.2.trans (ht.trans (hp.2.2.trans hc.2.2))⟩
+  · exact MMap.nil
+
+/-- CUU or CUD to a row writes no mode. -/
+theorem mmap_id_rowMoveAnsi (a b : Nat) : MMap id (rowMoveAnsi a b) :=
+  mmap_id_streamPred.rowMoveAnsi mmap_id_cuu mmap_id_cud a b
+
 /-! ### The window title leaves nothing half-decoded -/
 
 /-- The title's leading `ESC` clears any pending UTF-8, and the OSC walk keeps it clear. -/
@@ -1241,10 +1437,66 @@ theorem mmap_focus (b : Bool) : MMap (fun m => { m with focusEvents := b }) (mod
 theorem mmap_origin (b : Bool) : MMap (fun m => { m with origin := b }) (modeSet 6 b) :=
   (mmap_modeSet 6 b (by decide) (by decide) (by simp)).congr (fun m => rfl)
 
+/-- The re-arm at the margin leaves autowrap and insert mode the session's, and no other mode
+changed. -/
+theorem mmap_rearm (v : Vt) :
+    MMap
+      (fun m =>
+        { m with
+          wrap := v.modes.wrap, insert := v.modes.insert })
+      (modeSet 7 true ++ csiNum 4 0x6C ++ escCharset 0x28 0x42 ++ escCharset 0x29 0x42 ++ [0x0F] ++
+        pendingColAnsi v.cols v.grid v.cursor v.pen ++
+        modeSet 7 v.modes.wrap ++
+        csiNum 4 (if v.modes.insert then 0x68 else 0x6C)) :=
+  ((((((((mmap_wrap true).comp (mmap_irm false)).comp
+                            (mmap_id_charset 0x28 0x42 (Or.inl rfl) (by decide) (by decide))).comp
+                        (mmap_id_charset 0x29 0x42 (Or.inr rfl) (by decide) (by decide))).comp
+                    mmap_id_si).comp
+                (mmap_id_pendingColAnsi v.cols v.grid v.cursor v.pen)).comp
+            (mmap_wrap v.modes.wrap)).comp
+        (mmap_irm v.modes.insert)).congr
+    fun _ => rfl
+
+/-- The move after the DECRC of the anchoring slot leaves a quiet receiver quiet, with modes `M`
+as they were when autowrap and insert mode are the session's there. -/
+theorem outsideMove_modes (v : Vt) {w : Vt} (hg : w.pstate = .ground) (hu : w.u8need = 0)
+    {M : Modes} (hm : w.modes = M) (hw : M.wrap = v.modes.wrap) (hi : M.insert = v.modes.insert) :
+    (w.feed (outsideMove v)).pstate = .ground ∧
+      (w.feed (outsideMove v)).u8need = 0 ∧ (w.feed (outsideMove v)).modes = M := by
+  unfold outsideMove outsideFinish
+  have hrest :=
+    (mmap_id_rowMoveAnsi (anchorSlot v).cur.y v.cursor.y).comp (mmap_id_cha (v.cursor.x + 1))
+  split
+  · obtain ⟨h1, h2, h3⟩ := ((hrest.comp (mmap_rearm v)).comp (mmap_id_charsetAnsi v)) w hg hu
+    refine ⟨h1, h2, h3.trans ?_⟩
+    rw [hm]
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _⟩ := M
+    simp only at hw hi
+    subst hw hi
+    rfl
+  · obtain ⟨h1, h2, h3⟩ := ((hrest.comp mmap_id_si).comp (mmap_id_charsetAnsi v)) w hg hu
+    exact ⟨h1, h2, h3.trans hm⟩
+
+/-- The move after the DECRC of the anchoring slot leaves any quiet receiver quiet. -/
+theorem outsideMove_quiet (v : Vt) {w : Vt} (hg : w.pstate = .ground) (hu : w.u8need = 0) :
+    (w.feed (outsideMove v)).pstate = .ground ∧ (w.feed (outsideMove v)).u8need = 0 := by
+  unfold outsideMove outsideFinish
+  have hrest :=
+    (mmap_id_rowMoveAnsi (anchorSlot v).cur.y v.cursor.y).comp (mmap_id_cha (v.cursor.x + 1))
+  split
+  · obtain ⟨h1, h2, -⟩ := ((hrest.comp (mmap_rearm v)).comp (mmap_id_charsetAnsi v)) w hg hu
+    exact ⟨h1, h2⟩
+  · obtain ⟨h1, h2, -⟩ := ((hrest.comp mmap_id_si).comp (mmap_id_charsetAnsi v)) w hg hu
+    exact ⟨h1, h2⟩
+
 /-- The pending-wrap fix-up leaves modes `M` as they were, when autowrap and insert mode are the
-session's there: it writes those two and restores them. -/
+session's there and, for a cursor outside the region, the receiver shows the session's screen and
+the slot it restores keeps `M`'s origin mode. -/
 theorem modes_cursorPendingAnsi (v w : Vt) (hg : w.pstate = .ground) (hu : w.u8need = 0) {M : Modes}
-    (hm : w.modes = M) (hw : M.wrap = v.modes.wrap) (hi : M.insert = v.modes.insert) :
+    (hm : w.modes = M) (hw : M.wrap = v.modes.wrap) (hi : M.insert = v.modes.insert)
+    (hout :
+      outsideRegion v = true →
+        w.altGrid.isSome = v.altGrid.isSome ∧ (anchorFrom v w).origin = M.origin) :
     (w.feed (cursorPendingAnsi v)).modes = M := by
   unfold cursorPendingAnsi
   split
@@ -1267,7 +1519,16 @@ theorem modes_cursorPendingAnsi (v w : Vt) (hg : w.pstate = .ground) (hu : w.u8n
     simp only at hw hi
     subst hw hi
     rfl
-  · exact hm
+  · rw [outsideAnsi_eq]
+    split
+    · rename_i ho
+      obtain ⟨hal, hao⟩ := hout ho
+      rw [feed_append, anchorAnsi_feed_eq v w hg hu hal, feed_append]
+      obtain ⟨h1, h2, h3⟩ :=
+        outsideMove_modes v (w := anchored v w) hg hu
+          (show { w.modes with origin := (anchorFrom v w).origin } = M by rw [hao, hm]) hw hi
+      exact ((mmap_id_penSgr v.pen) _ h1 h2).2.2.trans h3
+    · exact hm
 
 /-- **The scrollback stage's mode tail, from a receiver whose decoder may be
 mid-sequence.** `scrollbackAnsi` ends with `4l ?6l ?7h`, contiguous and
@@ -1372,22 +1633,6 @@ theorem u8_zero_after_cursorAnsi (v w : Vt) : (w.feed (cursorAnsi v)).u8need = 0
           (paramBytes_digits _))
         (by decide) _
 
-/-- **The modes, restored.** For any receiver, `restore` leaves the session's modes, but the mouse
-at the protocol `modesAnsi` keeps (`keptMouse`) and the synchronized update the receiver had
-through the final `CUP`. -/
-theorem restore_modes_any (v w : Vt) :
-    (w.feed (restore v)).modes =
-      { v.modes with
-        mouse := keptMouse v.modes.mouse,
-        synchronized := (w.feed (restoreBody v ++ cursorAnsi v)).modes.synchronized } := by
-  unfold restore
-  rw [feed_append w (restoreBody v ++ cursorAnsi v) (cursorPendingAnsi v)]
-  exact
-    modes_cursorPendingAnsi v _ (restore_placed_grounds v w)
-      (by
-        rw [feed_append]; exact u8_zero_after_cursorAnsi v _)
-      (restore_modes_placed v w) rfl rfl
-
 /-! ### Restore installs the pen too (a restored field outside the modes)
 
 `restore` installs the session's pen into any receiver, which the `dirty`-receiver
@@ -1454,7 +1699,13 @@ theorem pen_cursorPendingAnsi (v w : Vt) (hg : w.pstate = .ground) (hu : w.u8nee
         w hg hu
     rw [feed_append]
     simpa using congrArg VtRec.pen (penSgr_feed v.pen h.1 h.2.1)
-  · exact hp
+  · rw [outsideAnsi_eq]
+    split
+    · obtain ⟨h1, h2⟩ := anchorAnsi_quiet v w hg hu
+      rw [feed_append, feed_append]
+      have h := outsideMove_quiet v h1 h2
+      simpa using congrArg VtRec.pen (penSgr_feed v.pen h.1 h.2)
+    · exact hp
 
 theorem restore_pen_any (v w : Vt) : (w.feed (restore v)).pen = v.pen := by
   unfold restore
