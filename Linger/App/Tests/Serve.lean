@@ -3,6 +3,7 @@ module
 import Linger.App.CoreCode.Codec
 import Linger.App.CoreCode.Json
 import Linger.App.CoreCode.Peer
+import Linger.App.CoreCode.RemoteClient
 import Linger.App.CoreCode.Serve
 import Linger.Display.CoreCode.Listing
 meta import Lean.Compiler.IR.CompilerM
@@ -11,6 +12,7 @@ meta import Lean.Elab.Command
 meta import Linger.App.CoreCode.Codec
 meta import Linger.App.CoreCode.Json
 meta import Linger.App.CoreCode.Peer
+meta import Linger.App.CoreCode.RemoteClient
 meta import Linger.App.CoreCode.Serve
 meta import Linger.Display.CoreCode.Listing
 
@@ -33,11 +35,12 @@ update goes within two turns though an older one has another due at each, the se
 its turn as a watch does; a table's turn, which each look queues whether or not it found another
 grid, so that the writer reads no grid, and whose flush sends nothing when the table's two grids are
 one; a table's look, which draws anew only the rows its terminal changed and whose grid is the one
-`Table.render` draws whole; a table's colours, pens, cells, rows and grids compared with direct
+`Table.render` draws whole; the most rows a frame says its history holds, as many as the emulator's
+scrollback keeps; a table's colours, pens, cells, rows and grids compared with direct
 calls, each one exactly when its derived equality finds them one; and the compiled code of those
 calls, which makes and applies no closure, allocates no cell and changes no reference count, and
 through which a frame and its flush compare rows and grids, calling no derived equality; and
-serve-table 1's peer, which reads `serve`'s messages as JSON-RPC 2.0 states a response and a
+serve-table 2's peer, which reads `serve`'s messages as JSON-RPC 2.0 states a response and a
 notification: it answers the pane's control once `serve` answered the request it handed it, and
 does nothing with a message with no `jsonrpc`, an answer of its table's request whose error is no
 error object or a request of `serve`'s, though it is of `session/table/changed`. -/
@@ -309,7 +312,7 @@ def grid (title : String) : Table.Grid :=
 latest look found `latest`, with no turn queued. -/
 def tableAt (latest : Table.Grid) : State :=
   { stage := .ready "2025-06-18"
-    watches := [(.integer 1, .table true 1 (some (grid "")) latest {} (.near {}))] }
+    watches := [(.integer 1, .table true 1 (some (grid "")) latest {} {} (.near {}))] }
 
 /-- The turn the writer takes next at `s`, when nothing else waits: the first queued. -/
 def next (s : State) : Option Turn := (impl.turns s).head?
@@ -321,26 +324,27 @@ def next (s : State) : Option Turn := (impl.turns s).head?
 
 #guard
   [grid "", grid "t"].all fun latest =>
-    impl.turns (step (tableAt (grid "")) (.tabled (.integer 1) latest)).1 == [.watch (.integer 1)]
+    impl.turns (step (tableAt (grid "")) (.tabled (.integer 1) { grid := latest })).1 ==
+      [.watch (.integer 1)]
 
 -- each path that gives a table a look queues its turn: a look, and the parting of its
 -- conversation, which carries the last grid its session's program left; the flush that sends the
 -- table its latest grid takes the turn, and so does its end
 #guard
-  [(step (tableAt (grid "")) (.tabled (.integer 1) (grid "t"))).1,
-        (step (tableAt (grid "")) (.parted (.integer 1) (some (grid "t")))).1].all
+  [(step (tableAt (grid "")) (.tabled (.integer 1) { grid := grid "t" })).1,
+        (step (tableAt (grid "")) (.parted (.integer 1) (some { grid := grid "t" }))).1].all
     fun s =>
     next s == some (.watch (.integer 1)) && impl.turns (step s (.flush (.integer 1))).1 == []
 
 #guard
   impl.turns
-      (step (step (tableAt (grid "t")) (.tabled (.integer 1) (grid "t"))).1
+      (step (step (tableAt (grid "t")) (.tabled (.integer 1) { grid := grid "t" })).1
           (.unwatched (.integer 1) .done {})).1 ==
     []
 
 -- the flush of a table whose two grids are one takes its turn and sends nothing
 #guard
-  let looked := (step (tableAt (grid "")) (.tabled (.integer 1) (grid ""))).1
+  let looked := (step (tableAt (grid "")) (.tabled (.integer 1) { grid := grid "" })).1
   (step looked (.flush (.integer 1))).2.isEmpty &&
     impl.turns (step looked (.flush (.integer 1))).1 == []
 
@@ -625,6 +629,9 @@ def screening : State := after ready (asking 6 "session/screen" "a")
     answers full (asking 2 "session/screen" "a") == [refusedLine 2] &&
     performed full (asking 2 "session/screen" "a") == []
 
+-- a frame's history holds at most the rows the emulator's scrollback keeps
+example : Table.lengthCap = Terminal.Vt.sbCap := rfl
+
 /-- A terminal of 4 columns and 3 rows after `text`. -/
 def term (text : String) : Terminal.Vt.Vt := (Terminal.Vt.Vt.init 4 3).observe text.toUTF8.toList
 
@@ -869,9 +876,9 @@ def confirmed : String := replyLine 1 (.ok (result .done {}))
         "cannot tell").length ==
     2
 
-/-! ## serve-table 1's peer -/
+/-! ## serve-table 2's peer -/
 
-/-- The lines serve-table 1's peer at `s` writes the pane when it hears this message of
+/-- The lines serve-table 2's peer at `s` writes the pane when it hears this message of
 `serve`'s. -/
 def peerWrites (s : Table.Peer.State) (message : ExactJSON.Value) : List String :=
   (Table.Peer.writes (Table.Peer.step s (.serve message)).2).map ExactJSON.Value.render
@@ -945,5 +952,16 @@ run_cmd
         throwError m!"{n}, which a table's comparisons call, has no compiled code"
     unless reached.contains ``Table.Pen.same && reached.contains ``Table.sameScalars do
       throwError m!"no compiled code of a table's comparisons: {reached.toList}"
+
+-- the bridge of `serve`'s attach or table writes each control the step forwarded, a key, a size or
+-- key events, as the step forwarded it, taking its kind, and any other message as the client's own
+#guard
+  [Linger.Session.Wire.Msg.input [0x61], .resize 80 24, .keys [.event (.key (.char 'a') {})],
+        .keys [.piece "ab", .event (.paste "c")]].all
+    Linger.App.Serve.Remote.isControl
+
+#guard
+  ![Linger.Session.Wire.Msg.attach .writable 80 24, .info, .detachAll, .kill, .history].any
+      Linger.App.Serve.Remote.isControl
 
 end Linger.App.Tests.Serve

@@ -1,7 +1,7 @@
 module
 
 public import Linger.App.CoreSpec
-public import Linger.App.CoreSpec.Wrong
+public import Linger.App.CoreSpec.Wrong.Serve
 import all Linger.App.CoreSpec
 import all Linger.App.CoreSpec.Screen
 import all Linger.App.CoreCode.Serve
@@ -105,6 +105,15 @@ theorem partedToTold_off {σ D : Type} (watching : σ → Id → Option (Watch D
     | rfl
     | simp [Event.isOn, Event.occasion?] at off
 
+/-- `stillQuiet` steps every event but a free writer as the step it wraps does. -/
+theorem stillQuiet_off {σ D : Type} (watching : σ → Id → Option (Watch D))
+    (step : σ → Event → σ × List Effect) (s : σ) (ev : Event) (off : ev.isOn .flush = false) :
+    stillQuiet watching step s ev = step s ev := by
+  cases ev <;>
+    first
+    | rfl
+    | simp [Event.isOn, Event.occasion?] at off
+
 /-! ## What linger's connection reaches -/
 
 /-- A grid of one row of no runs and one column, its cursor shown at its first cell, and of no
@@ -119,14 +128,14 @@ def movedGrid : Table.Grid :=
 /-- **A table's first look opens it on the grid it found**, whose subscriber holds none yet, with a
 link to its daemon that awaits nothing, and queues its turn. -/
 theorem reach_tabled (grid : Table.Grid) :
-    reach State.init step (cleanHandshake ++ [tableLine, .tabled (.integer 2) grid]) =
+    reach State.init step (cleanHandshake ++ [tableLine, .tabled (.integer 2) { grid := grid }]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
-         watches := [(.integer 2, .table false 0 none grid {} (.near {}))],
+         watches := [(.integer 2, .table false 0 none grid {} {} (.near {}))],
          queue := [.watch (.integer 2)] } :
         StateRec) := by
   rw [show
-      cleanHandshake ++ [tableLine, .tabled (.integer 2) grid] =
-        (cleanHandshake ++ [tableLine]) ++ [.tabled (.integer 2) grid]
+      cleanHandshake ++ [tableLine, .tabled (.integer 2) { grid := grid }] =
+        (cleanHandshake ++ [tableLine]) ++ [.tabled (.integer 2) { grid := grid }]
       from rfl,
     reach_append, reach_tabling]
   simp [reach, step, tabled, State.phase, State.watching, State.setWatch, State.queueTurn, enqueue,
@@ -137,18 +146,20 @@ confirmation**: an `info` follows it, which confirms it once answered. -/
 theorem reach_fenced :
     reach State.init step
         (cleanHandshake ++
-          [tableLine, .tabled (.integer 2) blankGrid, sizing (.integer 3) (.integer 2) 1 1]) =
+          [tableLine, .tabled (.integer 2) { grid := blankGrid },
+            sizing (.integer 3) (.integer 2) 1 1]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
          watches :=
            [(.integer 2,
-               .table false 0 none blankGrid {}
+               .table false 0 none blankGrid {} {}
                  (.near { fenced := [{ asker := .integer 3, keys := false }] }))],
          queue := [.watch (.integer 2)] } :
         StateRec) := by
   rw [show
       cleanHandshake ++
-          [tableLine, .tabled (.integer 2) blankGrid, sizing (.integer 3) (.integer 2) 1 1] =
-        (cleanHandshake ++ [tableLine, .tabled (.integer 2) blankGrid]) ++
+          [tableLine, .tabled (.integer 2) { grid := blankGrid },
+            sizing (.integer 3) (.integer 2) 1 1] =
+        (cleanHandshake ++ [tableLine, .tabled (.integer 2) { grid := blankGrid }]) ++
           [sizing (.integer 3) (.integer 2) 1 1]
       from rfl,
     reach_append, reach_tabled]
@@ -160,13 +171,16 @@ theorem reach_fenced :
 grid, and the table's turn is taken. -/
 theorem reach_told :
     reach State.init step
-        (cleanHandshake ++ [tableLine, .tabled (.integer 2) blankGrid, .flush (.integer 2)]) =
+        (cleanHandshake ++
+          [tableLine, .tabled (.integer 2) { grid := blankGrid }, .flush (.integer 2)]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
-         watches := [(.integer 2, .table false 1 (some blankGrid) blankGrid {} (.near {}))] } :
+         watches := [(.integer 2, .table false 1 (some blankGrid) blankGrid {} {} (.near {}))] } :
         StateRec) := by
   rw [show
-      cleanHandshake ++ [tableLine, .tabled (.integer 2) blankGrid, .flush (.integer 2)] =
-        (cleanHandshake ++ [tableLine, .tabled (.integer 2) blankGrid]) ++ [.flush (.integer 2)]
+      cleanHandshake ++
+          [tableLine, .tabled (.integer 2) { grid := blankGrid }, .flush (.integer 2)] =
+        (cleanHandshake ++ [tableLine, .tabled (.integer 2) { grid := blankGrid }]) ++
+          [.flush (.integer 2)]
       from rfl,
     reach_append, reach_tabled]
   simp [reach, step, flushed, State.phase, State.watching, State.setWatch, State.dropTurn,
@@ -176,21 +190,76 @@ theorem reach_told :
 theorem reach_retabled :
     reach State.init step
         (cleanHandshake ++
-          [tableLine, .tabled (.integer 2) blankGrid, .flush (.integer 2),
-            .tabled (.integer 2) movedGrid]) =
+          [tableLine, .tabled (.integer 2) { grid := blankGrid }, .flush (.integer 2),
+            .tabled (.integer 2) { grid := movedGrid }]) =
       ({ stage := .ready protocolVersion, clientName := "leanvim",
-         watches := [(.integer 2, .table false 1 (some blankGrid) movedGrid {} (.near {}))],
+         watches := [(.integer 2, .table false 1 (some blankGrid) movedGrid {} {} (.near {}))],
          queue := [.watch (.integer 2)] } :
         StateRec) := by
   rw [show
       cleanHandshake ++
-          [tableLine, .tabled (.integer 2) blankGrid, .flush (.integer 2),
-            .tabled (.integer 2) movedGrid] =
-        (cleanHandshake ++ [tableLine, .tabled (.integer 2) blankGrid, .flush (.integer 2)]) ++
-          [.tabled (.integer 2) movedGrid]
+          [tableLine, .tabled (.integer 2) { grid := blankGrid }, .flush (.integer 2),
+            .tabled (.integer 2) { grid := movedGrid }] =
+        (cleanHandshake ++
+            [tableLine, .tabled (.integer 2) { grid := blankGrid }, .flush (.integer 2)]) ++
+          [.tabled (.integer 2) { grid := movedGrid }]
       from rfl,
     reach_append, reach_told]
   simp [reach, step, tabled, State.phase, State.watching, State.setWatch, State.queueTurn, enqueue]
+
+/-- **A table's later look at which the history was erased waits for the next frame**, its
+subscriber holding the latest grid. -/
+theorem reach_erased :
+    reach State.init step
+        (cleanHandshake ++
+          [tableLine, .tabled (.integer 2) { grid := blankGrid }, .flush (.integer 2),
+            .tabled (.integer 2)
+              { grid := blankGrid, passed := { history := { erase := true } } }]) =
+      ({ stage := .ready protocolVersion, clientName := "leanvim",
+         watches :=
+           [(.integer 2,
+               .table false 1 (some blankGrid) blankGrid { history := { erase := true } } {}
+                 (.near {}))],
+         queue := [.watch (.integer 2)] } :
+        StateRec) := by
+  rw [show
+      cleanHandshake ++
+          [tableLine, .tabled (.integer 2) { grid := blankGrid }, .flush (.integer 2),
+            .tabled (.integer 2)
+              { grid := blankGrid, passed := { history := { erase := true } } }] =
+        (cleanHandshake ++
+            [tableLine, .tabled (.integer 2) { grid := blankGrid }, .flush (.integer 2)]) ++
+          [.tabled (.integer 2) { grid := blankGrid, passed := { history := { erase := true } } }]
+      from rfl,
+    reach_append, reach_told]
+  simp [reach, step, tabled, State.phase, State.watching, State.setWatch, State.queueTurn, enqueue]
+  decide
+
+/-- **A writer that sends no frame of a table whose subscriber holds the latest grid reaches the
+states linger's connection reaches** over a table's first look, its first frame and a later look. -/
+theorem reach_stillQuiet (look : Table.Look) :
+    reach State.init (stillQuiet (D := Session.wire.D) State.watching step)
+        (cleanHandshake ++
+          [tableLine, .tabled (.integer 2) { grid := blankGrid }, .flush (.integer 2),
+            .tabled (.integer 2) look]) =
+      reach State.init step
+        (cleanHandshake ++
+          [tableLine, .tabled (.integer 2) { grid := blankGrid }, .flush (.integer 2),
+            .tabled (.integer 2) look]) := by
+  rw [show
+      cleanHandshake ++
+          [tableLine, .tabled (.integer 2) { grid := blankGrid }, .flush (.integer 2),
+            .tabled (.integer 2) look] =
+        ((cleanHandshake ++ [tableLine, .tabled (.integer 2) { grid := blankGrid }]) ++
+            [.flush (.integer 2)]) ++
+          [.tabled (.integer 2) look]
+      from rfl]
+  refine
+    reach_then _ _ _ (reach_then _ _ _ ?_ ?_)
+      (congrArg Prod.fst (stillQuiet_off State.watching step _ _ rfl))
+  · exact reach_avoiding _ (Event.isOn .flush) (stillQuiet_off State.watching step) _ rfl
+  · rw [reach_tabled]
+    rfl
 
 /-! ## The kills -/
 
@@ -229,8 +298,8 @@ theorem SubscriptionsExact.rejects_tableAsAttach :
     simp only [tableLine, tableAsAttach, request?_request]
     rfl
   obtain ⟨_, _, same⟩ :=
-    ((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid blankGrid .done {} none
-          {} (.near {}) [] ⟨"a", none⟩).1
+    ((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid {} { grid := blankGrid }
+          .done {} none {} (.near {}) [] ⟨"a", none⟩).1
       (.attaching false none) rfl
       (by
         rw [asked, attached]; rfl)
@@ -248,8 +317,8 @@ theorem SubscriptionsExact.rejects_lookSends_tabling :
       (lookSends_state .tabling State.watching step) _,
     reach_tabling] at held
   have leaf :=
-    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid blankGrid .done {} none
-            {} (.near {}) [] ⟨"a", none⟩).2.1
+    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid {}
+            { grid := blankGrid } .done {} none {} (.near {}) [] ⟨"a", none⟩).2.1
         rfl).1
   simp [lookSends, Event.occasion?, State.watching, Watch.kind, Session.wire, step, tabled, flushed,
     State.phase, State.setWatch, State.queueTurn, enqueue, Table.Grid.held] at leaf
@@ -266,8 +335,8 @@ theorem SubscriptionsExact.rejects_lookFlushes_tabling :
       step) _ (Event.isOn .look) (lookFlushes_off .tabling State.watching step) _ rfl,
     reach_tabling] at held
   have leaf :=
-    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid blankGrid .done {} none
-            {} (.near {}) [] ⟨"a", none⟩).2.1
+    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid {}
+            { grid := blankGrid } .done {} none {} (.near {}) [] ⟨"a", none⟩).2.1
         rfl).2.1
   simp [lookFlushes, Event.occasion?, State.watching, Watch.kind, Session.wire, step, tabled,
     flushed, State.phase, State.setWatch, State.queueTurn, enqueue, State.dropTurn,
@@ -287,8 +356,8 @@ theorem SubscriptionsExact.rejects_answersOn_read_tabling :
       (answersOn_state .read .tabling State.watching json.result step) _,
     reach_tabling] at held
   have leaf :=
-    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid blankGrid .done {} none
-            {} (.near {}) [] ⟨"a", none⟩).2.1
+    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid {}
+            { grid := blankGrid } .done {} none {} (.near {}) [] ⟨"a", none⟩).2.1
         rfl).2.2.1
   simp [answersOn, Event.occasion?, State.watching, Watch.kind, Session.wire] at leaf
 
@@ -304,8 +373,8 @@ theorem SubscriptionsExact.rejects_keepsOn_read_tabling :
       step) _ (Event.isOn .read) (keepsOn_off .read .tabling State.watching step) _ rfl,
     reach_tabling] at held
   have leaf :=
-    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid blankGrid .done {} none
-            {} (.near {}) brokenFrame ⟨"a", none⟩).2.1
+    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid {}
+            { grid := blankGrid } .done {} none {} (.near {}) brokenFrame ⟨"a", none⟩).2.1
         rfl).2.2.2.1
   simp [keepsOn, Event.occasion?, State.watching, Watch.kind, Session.wire, feed_broken] at leaf
 
@@ -319,8 +388,8 @@ theorem SubscriptionsExact.rejects_partedLook :
   rw [reach_heard (f := partedLook step) (g := step) _ (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl,
     reach_tabling] at held
   have leaf :=
-    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid blankGrid .done {} none
-            {} (.near {}) [] ⟨"a", none⟩).2.1
+    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid {}
+            { grid := blankGrid } .done {} none {} (.near {}) [] ⟨"a", none⟩).2.1
         rfl).2.2.2.2.2.1
   simp [partedLook, State.watching, Session.wire, step, tabled, State.phase, State.setWatch,
     State.queueTurn, enqueue, Link.fresh] at leaf
@@ -339,8 +408,8 @@ theorem SubscriptionsExact.rejects_answersOn_parting_tabling :
       _ (answersOn_state .parting .tabling State.watching json.result step) _,
     reach_tabling] at held
   have leaf :=
-    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid blankGrid .done {} none
-            {} (.near {}) [] ⟨"a", none⟩).2.1
+    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid {}
+            { grid := blankGrid } .done {} none {} (.near {}) [] ⟨"a", none⟩).2.1
         rfl).2.2.2.2.2.2.1
   simp [answersOn, Event.occasion?, State.watching, Watch.kind, Session.wire] at leaf
 
@@ -357,8 +426,8 @@ theorem SubscriptionsExact.rejects_keepsOn_parting_tabling :
       (g := step) _ (Event.isOn .parting) (keepsOn_off .parting .tabling State.watching step) _ rfl,
     reach_tabling] at held
   have leaf :=
-    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid blankGrid .done {} none
-            {} (.near {}) [] ⟨"a", none⟩).2.1
+    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid {}
+            { grid := blankGrid } .done {} none {} (.near {}) [] ⟨"a", none⟩).2.1
         rfl).2.2.2.2.2.2.2.1
   simp [keepsOn, Event.occasion?, State.watching, Watch.kind, Session.wire] at leaf
 
@@ -375,8 +444,8 @@ theorem SubscriptionsExact.rejects_mutesOn_ending_tabling :
       step) _ (mutesOn_state .ending .tabling State.watching step) _,
     reach_tabling] at held
   have sent :=
-    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid blankGrid .done {} none
-            {} (.near {}) [] ⟨"a", none⟩).2.1
+    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid {}
+            { grid := blankGrid } .done {} none {} (.near {}) [] ⟨"a", none⟩).2.1
         rfl).2.2.2.2.2.2.2.2.1
   simp [mutesOn, Event.occasion?, State.watching, Watch.kind, Session.wire] at sent
 
@@ -392,8 +461,8 @@ theorem SubscriptionsExact.rejects_keepsOn_ending_tabling :
       step) _ (Event.isOn .ending) (keepsOn_off .ending .tabling State.watching step) _ rfl,
     reach_tabling] at held
   have leaf :=
-    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid blankGrid .done {} none
-            {} (.near {}) [] ⟨"a", none⟩).2.1
+    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid {}
+            { grid := blankGrid } .done {} none {} (.near {}) [] ⟨"a", none⟩).2.1
         rfl).2.2.2.2.2.2.2.2.2
   simp [keepsOn, Event.occasion?, State.watching, Watch.kind, Session.wire] at leaf
 
@@ -403,14 +472,14 @@ theorem SubscriptionsExact.rejects_lookSends_table :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.lookSends .table impl) json C Sc R colCount utf8s trim P fields := by
   intro h
-  have held := h.2.2.1 (cleanHandshake ++ [tableLine, .tabled (.integer 2) blankGrid])
+  have held := h.2.2.1 (cleanHandshake ++ [tableLine, .tabled (.integer 2) { grid := blankGrid }])
   simp only [Machine.lookSends, impl] at held
   rw [reach_states (f := lookSends (D := Session.wire.D) .table State.watching step) (g := step) _
       (lookSends_state .table State.watching step) _,
     reach_tabled] at held
   have leaf :=
-    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid movedGrid .done {} none
-            {} (.near {}) [] ⟨"a", none⟩).2.2.1
+    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid {}
+            { grid := movedGrid } .done {} none {} (.near {}) [] ⟨"a", none⟩).2.2.1
         rfl).1
   simp [lookSends, Event.occasion?, State.watching, Watch.kind, Session.wire, step, tabled, flushed,
     State.phase, State.setWatch, State.queueTurn, enqueue, Table.Grid.held] at leaf
@@ -420,12 +489,13 @@ theorem SubscriptionsExact.rejects_keepsOn_look_table :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.keepsOn .look .table impl) json C Sc R colCount utf8s trim P fields := by
   intro h
-  have held := h.2.2.1 (cleanHandshake ++ [tableLine, .tabled (.integer 2) blankGrid])
+  have held := h.2.2.1 (cleanHandshake ++ [tableLine, .tabled (.integer 2) { grid := blankGrid }])
   simp only [Machine.keepsOn, impl] at held
   have same :
     reach State.init (keepsOn (D := Session.wire.D) .look .table State.watching step)
-        (cleanHandshake ++ [tableLine, .tabled (.integer 2) blankGrid]) =
-      reach State.init step (cleanHandshake ++ [tableLine, .tabled (.integer 2) blankGrid]) :=
+        (cleanHandshake ++ [tableLine, .tabled (.integer 2) { grid := blankGrid }]) =
+      reach State.init step
+        (cleanHandshake ++ [tableLine, .tabled (.integer 2) { grid := blankGrid }]) :=
     reach_then (f := keepsOn (D := Session.wire.D) .look .table State.watching step) (g := step) _
       (cleanHandshake ++ [tableLine]) _ (reach_heard _ (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl)
       (by
@@ -433,8 +503,8 @@ theorem SubscriptionsExact.rejects_keepsOn_look_table :
         simp [keepsOn, Event.occasion?, State.watching, Watch.kind, Session.wire])
   rw [same, reach_tabled] at held
   have leaf :=
-    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid movedGrid .done {} none
-            {} (.near {}) [] ⟨"a", none⟩).2.2.1
+    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid {}
+            { grid := movedGrid } .done {} none {} (.near {}) [] ⟨"a", none⟩).2.2.1
         rfl).2.1
   simp [keepsOn, Event.occasion?, State.watching, Watch.kind, Session.wire, blankGrid,
     movedGrid] at leaf
@@ -448,7 +518,8 @@ theorem SubscriptionsExact.rejects_breakUnsettled :
   have held :=
     h.2.2.1
       (cleanHandshake ++
-        [tableLine, .tabled (.integer 2) blankGrid, sizing (.integer 3) (.integer 2) 1 1])
+        [tableLine, .tabled (.integer 2) { grid := blankGrid },
+          sizing (.integer 3) (.integer 2) 1 1])
   simp only [Machine.breakUnsettled, impl] at held
   rw [reach_states (f :=
       breakUnsettled (D := Session.wire.D) State.watching Session.wire.feed Session.wire.failed
@@ -457,8 +528,9 @@ theorem SubscriptionsExact.rejects_breakUnsettled :
       _,
     reach_fenced] at held
   have leaf :=
-    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid blankGrid .done {} none
-            {} (.near { fenced := [{ asker := .integer 3, keys := false }] }) brokenFrame
+    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid {}
+            { grid := blankGrid } .done {} none {}
+            (.near { fenced := [{ asker := .integer 3, keys := false }] }) brokenFrame
             ⟨"a", none⟩).2.2.1
         rfl).2.2.1
   simp [Session.wire, feed_broken, breakUnsettled, State.watching, Link.settle] at leaf
@@ -469,7 +541,7 @@ theorem SubscriptionsExact.rejects_tableFramingIgnored :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.tableFramingIgnored impl) json C Sc R colCount utf8s trim P fields := by
   intro h
-  have held := h.2.2.1 (cleanHandshake ++ [tableLine, .tabled (.integer 2) blankGrid])
+  have held := h.2.2.1 (cleanHandshake ++ [tableLine, .tabled (.integer 2) { grid := blankGrid }])
   simp only [Machine.tableFramingIgnored, impl] at held
   rw [reach_avoiding (f :=
       tableFramingIgnored (D := Session.wire.D) State.watching Session.wire.feed Session.wire.failed
@@ -478,8 +550,8 @@ theorem SubscriptionsExact.rejects_tableFramingIgnored :
       (tableFramingIgnored_off State.watching Session.wire.feed Session.wire.failed step) _ rfl,
     reach_tabled] at held
   have leaf :=
-    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid blankGrid .done {} none
-            {} (.near {}) brokenFrame ⟨"a", none⟩).2.2.1
+    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid {}
+            { grid := blankGrid } .done {} none {} (.near {}) brokenFrame ⟨"a", none⟩).2.2.1
         rfl).2.2.1
   simp [Session.wire, feed_broken, feed_nothing, tableFramingIgnored, State.watching, step,
     readAttach, State.phase, State.setWatch, Link.heard, Link.drained, Link.settle] at leaf
@@ -492,14 +564,16 @@ theorem SubscriptionsExact.rejects_mutesOn_read_table :
   have held :=
     h.2.2.1
       (cleanHandshake ++
-        [tableLine, .tabled (.integer 2) blankGrid, sizing (.integer 3) (.integer 2) 1 1])
+        [tableLine, .tabled (.integer 2) { grid := blankGrid },
+          sizing (.integer 3) (.integer 2) 1 1])
   simp only [Machine.mutesOn, impl] at held
   rw [reach_states (f := mutesOn (D := Session.wire.D) .read .table State.watching step) (g := step)
       _ (mutesOn_state .read .table State.watching step) _,
     reach_fenced] at held
   have leaf :=
-    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid blankGrid .done {} none
-            {} (.near { fenced := [{ asker := .integer 3, keys := false }] })
+    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid {}
+            { grid := blankGrid } .done {} none {}
+            (.near { fenced := [{ asker := .integer 3, keys := false }] })
             (Session.Wire.encode .done) ⟨"a", none⟩).2.2.1
         rfl).2.2.1
   simp [Session.wire, feed_frame .done (by simp [Session.Wire.Msg.Fits]), mutesOn, Event.occasion?,
@@ -514,14 +588,16 @@ theorem SubscriptionsExact.rejects_keepsOn_read_table :
   have held :=
     h.2.2.1
       (cleanHandshake ++
-        [tableLine, .tabled (.integer 2) blankGrid, sizing (.integer 3) (.integer 2) 1 1])
+        [tableLine, .tabled (.integer 2) { grid := blankGrid },
+          sizing (.integer 3) (.integer 2) 1 1])
   simp only [Machine.keepsOn, impl] at held
   rw [reach_avoiding (f := keepsOn (D := Session.wire.D) .read .table State.watching step) (g :=
       step) _ (Event.isOn .read) (keepsOn_off .read .table State.watching step) _ rfl,
     reach_fenced] at held
   have leaf :=
-    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid blankGrid .done {} none
-            {} (.near { fenced := [{ asker := .integer 3, keys := false }] })
+    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid {}
+            { grid := blankGrid } .done {} none {}
+            (.near { fenced := [{ asker := .integer 3, keys := false }] })
             (Session.Wire.encode .done) ⟨"a", none⟩).2.2.1
         rfl).2.2.1
   simp [Session.wire, feed_frame .done (by simp [Session.Wire.Msg.Fits]), keepsOn, Event.occasion?,
@@ -536,14 +612,16 @@ theorem SubscriptionsExact.rejects_mutesOn_parting_table :
   have held :=
     h.2.2.1
       (cleanHandshake ++
-        [tableLine, .tabled (.integer 2) blankGrid, sizing (.integer 3) (.integer 2) 1 1])
+        [tableLine, .tabled (.integer 2) { grid := blankGrid },
+          sizing (.integer 3) (.integer 2) 1 1])
   simp only [Machine.mutesOn, impl] at held
   rw [reach_states (f := mutesOn (D := Session.wire.D) .parting .table State.watching step) (g :=
       step) _ (mutesOn_state .parting .table State.watching step) _,
     reach_fenced] at held
   have leaf :=
-    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid blankGrid .done {} none
-            {} (.near { fenced := [{ asker := .integer 3, keys := false }] }) [] ⟨"a", none⟩).2.2.1
+    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid {}
+            { grid := blankGrid } .done {} none {}
+            (.near { fenced := [{ asker := .integer 3, keys := false }] }) [] ⟨"a", none⟩).2.2.1
         rfl).2.2.2.1
   simp [mutesOn, Event.occasion?, State.watching, Watch.kind, Session.wire, Link.settle] at leaf
 
@@ -553,14 +631,14 @@ theorem SubscriptionsExact.rejects_keepsOn_parting_table :
         rowText (Machine.keepsOn .parting .table impl) json C Sc R colCount utf8s trim P
         fields := by
   intro h
-  have held := h.2.2.1 (cleanHandshake ++ [tableLine, .tabled (.integer 2) blankGrid])
+  have held := h.2.2.1 (cleanHandshake ++ [tableLine, .tabled (.integer 2) { grid := blankGrid }])
   simp only [Machine.keepsOn, impl] at held
   rw [reach_avoiding (f := keepsOn (D := Session.wire.D) .parting .table State.watching step) (g :=
       step) _ (Event.isOn .parting) (keepsOn_off .parting .table State.watching step) _ rfl,
     reach_tabled] at held
   have leaf :=
-    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid movedGrid .done {} none
-            {} (.near {}) [] ⟨"a", none⟩).2.2.1
+    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid {}
+            { grid := movedGrid } .done {} none {} (.near {}) [] ⟨"a", none⟩).2.2.1
         rfl).2.2.2.2.1
   simp [keepsOn, Event.occasion?, State.watching, Watch.kind, Session.wire] at leaf
 
@@ -573,15 +651,15 @@ theorem SubscriptionsExact.rejects_partedToTold :
   have held :=
     h.2.2.1
       (cleanHandshake ++
-        [tableLine, .tabled (.integer 2) blankGrid, .flush (.integer 2),
-          .tabled (.integer 2) movedGrid])
+        [tableLine, .tabled (.integer 2) { grid := blankGrid }, .flush (.integer 2),
+          .tabled (.integer 2) { grid := movedGrid }])
   simp only [Machine.partedToTold, impl] at held
   rw [reach_avoiding (f := partedToTold (D := Session.wire.D) State.watching step) (g := step) _
       (Event.isOn .parting) (partedToTold_off State.watching step) _ rfl,
     reach_retabled] at held
   have leaf :=
-    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 1 (some blankGrid) movedGrid movedGrid
-            .done {} none {} (.near {}) [] ⟨"a", none⟩).2.2.1
+    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 1 (some blankGrid) movedGrid {}
+            { grid := movedGrid } .done {} none {} (.near {}) [] ⟨"a", none⟩).2.2.1
         rfl).2.2.2.2.2.2.1
   simp [partedToTold, State.watching, Session.wire, step, parted, State.phase, State.setWatch,
     State.queueTurn, enqueue, Link.drained, blankGrid, movedGrid] at leaf
@@ -592,14 +670,14 @@ theorem SubscriptionsExact.rejects_mutesOn_flush_table :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.mutesOn .flush .table impl) json C Sc R colCount utf8s trim P fields := by
   intro h
-  have held := h.2.2.1 (cleanHandshake ++ [tableLine, .tabled (.integer 2) blankGrid])
+  have held := h.2.2.1 (cleanHandshake ++ [tableLine, .tabled (.integer 2) { grid := blankGrid }])
   simp only [Machine.mutesOn, impl] at held
   rw [reach_states (f := mutesOn (D := Session.wire.D) .flush .table State.watching step) (g :=
       step) _ (mutesOn_state .flush .table State.watching step) _,
     reach_tabled] at held
   have leaf :=
-    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid blankGrid .done {} none
-            {} (.near {}) [] ⟨"a", none⟩).2.2.1
+    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid {}
+            { grid := blankGrid } .done {} none {} (.near {}) [] ⟨"a", none⟩).2.2.1
         rfl).2.2.2.2.2.2.2.1
   simp [mutesOn, Event.occasion?, State.watching, Watch.kind, Session.wire] at leaf
 
@@ -609,14 +687,14 @@ theorem SubscriptionsExact.rejects_keepsOn_flush_table :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.keepsOn .flush .table impl) json C Sc R colCount utf8s trim P fields := by
   intro h
-  have held := h.2.2.1 (cleanHandshake ++ [tableLine, .tabled (.integer 2) blankGrid])
+  have held := h.2.2.1 (cleanHandshake ++ [tableLine, .tabled (.integer 2) { grid := blankGrid }])
   simp only [Machine.keepsOn, impl] at held
   rw [reach_avoiding (f := keepsOn (D := Session.wire.D) .flush .table State.watching step) (g :=
       step) _ (Event.isOn .flush) (keepsOn_off .flush .table State.watching step) _ rfl,
     reach_tabled] at held
   have leaf :=
-    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid blankGrid .done {} none
-            {} (.near {}) [] ⟨"a", none⟩).2.2.1
+    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid {}
+            { grid := blankGrid } .done {} none {} (.near {}) [] ⟨"a", none⟩).2.2.1
         rfl).2.2.2.2.2.2.2.2.1
   simp [keepsOn, Event.occasion?, State.watching, Watch.kind, Session.wire] at leaf
 
@@ -625,14 +703,14 @@ theorem SubscriptionsExact.rejects_mutesOn_ending_table :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.mutesOn .ending .table impl) json C Sc R colCount utf8s trim P fields := by
   intro h
-  have held := h.2.2.1 (cleanHandshake ++ [tableLine, .tabled (.integer 2) blankGrid])
+  have held := h.2.2.1 (cleanHandshake ++ [tableLine, .tabled (.integer 2) { grid := blankGrid }])
   simp only [Machine.mutesOn, impl] at held
   rw [reach_states (f := mutesOn (D := Session.wire.D) .ending .table State.watching step) (g :=
       step) _ (mutesOn_state .ending .table State.watching step) _,
     reach_tabled] at held
   have sent :=
-    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid blankGrid .done {} none
-            {} (.near {}) [] ⟨"a", none⟩).2.2.1
+    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid {}
+            { grid := blankGrid } .done {} none {} (.near {}) [] ⟨"a", none⟩).2.2.1
         rfl).2.2.2.2.2.2.2.2.2.1
   simp [mutesOn, Event.occasion?, State.watching, Watch.kind, Session.wire, Link.settle] at sent
 
@@ -641,16 +719,59 @@ theorem SubscriptionsExact.rejects_keepsOn_ending_table :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.keepsOn .ending .table impl) json C Sc R colCount utf8s trim P fields := by
   intro h
-  have held := h.2.2.1 (cleanHandshake ++ [tableLine, .tabled (.integer 2) blankGrid])
+  have held := h.2.2.1 (cleanHandshake ++ [tableLine, .tabled (.integer 2) { grid := blankGrid }])
   simp only [Machine.keepsOn, impl] at held
   rw [reach_avoiding (f := keepsOn (D := Session.wire.D) .ending .table State.watching step) (g :=
       step) _ (Event.isOn .ending) (keepsOn_off .ending .table State.watching step) _ rfl,
     reach_tabled] at held
   have leaf :=
-    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid blankGrid .done {} none
-            {} (.near {}) [] ⟨"a", none⟩).2.2.1
+    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid {}
+            { grid := blankGrid } .done {} none {} (.near {}) [] ⟨"a", none⟩).2.2.1
         rfl).2.2.2.2.2.2.2.2.2.2
   simp [keepsOn, Event.occasion?, State.watching, Watch.kind, Session.wire] at leaf
+
+/-- **A table's look taken as one at which nothing passed** opens the table with nothing waiting
+for its first frame, where the history's erasure at the look should wait. -/
+theorem SubscriptionsExact.rejects_passless :
+    ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
+        rowText (Machine.passless impl) json C Sc R colCount utf8s trim P fields := by
+  intro h
+  have held := h.2.2.1 (cleanHandshake ++ [tableLine])
+  simp only [Machine.passless, impl] at held
+  rw [reach_heard (f := passless step) (g := step) _ (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl,
+    reach_tabling] at held
+  have erased :=
+    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid {}
+            { grid := blankGrid, passed := { history := { erase := true } } } .done {} none {}
+            (.near {}) [] ⟨"a", none⟩).2.1
+        rfl).2.1
+  have cleared :=
+    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 0 none blankGrid {}
+            { grid := blankGrid } .done {} none {} (.near {}) [] ⟨"a", none⟩).2.1
+        rfl).2.1
+  obtain ⟨-, -, -, -, pending, -, -⟩ :=
+    Watch.table.inj (Option.some.inj (erased.symm.trans cleared))
+  exact absurd pending (by decide)
+
+/-- **A writer that sends no frame of a table whose subscriber holds the latest grid** sends no
+frame of the history's erasure at a later look. -/
+theorem SubscriptionsExact.rejects_stillQuiet :
+    ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
+        rowText (Machine.stillQuiet impl) json C Sc R colCount utf8s trim P fields := by
+  intro h
+  have held :=
+    h.2.2.1
+      (cleanHandshake ++
+        [tableLine, .tabled (.integer 2) { grid := blankGrid }, .flush (.integer 2),
+          .tabled (.integer 2) { grid := blankGrid, passed := { history := { erase := true } } }])
+  simp only [Machine.stillQuiet, impl] at held
+  rw [reach_stillQuiet, reach_erased] at held
+  have quiet :=
+    (((held protocolVersion rfl).2.2.2.1 (.integer 2) false 1 (some blankGrid) blankGrid
+            { history := { erase := true } } { grid := blankGrid } .done {} none {} (.near {}) []
+            ⟨"a", none⟩).2.2.1
+        rfl).2.2.2.2.2.2.2.1
+  simp [stillQuiet, State.watching, Table.Passed.isEmpty] at quiet
 
 end
 

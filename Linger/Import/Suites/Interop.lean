@@ -1087,12 +1087,12 @@ private def olderImport (f : Fixture) : IO Bool := do
         { session := "older", window := "4", index := "0", title := "pane title", command := "sh",
           windowTitle := "Old window" } }
   let today := Linger.Import.Resurrect.checkpoint pane none
-  -- the record of a linger older than descriptions: the same layout under the tag 3
+  -- the record of a linger older than descriptions, in format 3
   let old : Ckpt Terminal.Vt.Vt :=
     { today with fields := today.fields.filter (·.1 != "description") }
   f.own "newer"
   let checkpoint := System.FilePath.mk f.env.dir / s!"{pane.name}.ckpt"
-  IO.FS.writeBinFile checkpoint ((saveBytes old).set! 4 3)
+  IO.FS.writeBinFile checkpoint ⟨(saveV3 old).toArray⟩
   unless ← f.resume pane.name do
     throw (IO.userError "older import did not resume")
   let described ← f.info pane.name "description"

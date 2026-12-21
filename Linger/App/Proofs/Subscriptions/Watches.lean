@@ -1,7 +1,7 @@
 module
 
 public import Linger.App.CoreSpec
-public import Linger.App.CoreSpec.Wrong
+public import Linger.App.CoreSpec.Wrong.Serve
 import all Linger.App.CoreSpec
 import all Linger.App.CoreSpec.Screen
 import all Linger.App.CoreCode.Serve
@@ -984,7 +984,7 @@ theorem SubscriptionsExact.rejects_tellsOnce :
   rw [reach_heard (f := tellsOnce State.subscription step) (g := step) _ (fun _ _ => rfl)
       (fun _ _ _ => rfl) _ rfl,
     reach_opened] at held
-  have leaf := ((held protocolVersion rfl).2.2.2.2.2.2 (.integer 2) [] [] rfl rfl rfl).2.1
+  have leaf := ((held protocolVersion rfl).2.2.2.2.2.2.2 (.integer 2) [] [] rfl rfl rfl).2.1
   rw [tellsOnce_subscribed State.subscription step _ (.integer 2) ?_,
     unsubscribeLine_closes _ (.integer 2) protocolVersion ?_ ?_] at leaf
   all_goals
@@ -1002,7 +1002,7 @@ theorem SubscriptionsExact.rejects_retells :
   simp only [Machine.retells, impl] at held
   rw [reach_avoiding (f := retells step) (g := step) _ Event.isWritable (retells_off step) _ rfl,
     reach_sampled] at held
-  have leaf := ((held protocolVersion rfl).2.2.2.2.2.2 (.integer 2) [] [∅] rfl rfl rfl).2.2.1
+  have leaf := ((held protocolVersion rfl).2.2.2.2.2.2.2 (.integer 2) [] [∅] rfl rfl rfl).2.2.1
   simp [retells, State.told] at leaf
 
 /-- **A free writer that then holds the state a listing of nothing leaves** forgets the latest
@@ -1016,7 +1016,7 @@ theorem SubscriptionsExact.rejects_forgetsLatest :
   rw [reach_avoiding (f := forgetsLatest step) (g := step) _ Event.isWritable
       (forgetsLatest_off step) _ rfl,
     reach_sampled] at held
-  have leaf := ((held protocolVersion rfl).2.2.2.2.2.2 (.integer 2) [] [∅] rfl rfl rfl).2.2.2.1
+  have leaf := ((held protocolVersion rfl).2.2.2.2.2.2.2 (.integer 2) [] [∅] rfl rfl rfl).2.2.2.1
   simp [forgetsLatest, step, State.phase, State.subscription, State.told, State.latest] at leaf
 
 /-- **An opening that also sends its records as an update** sends something, where it should send
@@ -1030,7 +1030,7 @@ theorem SubscriptionsExact.rejects_openingNotifies :
   rw [reach_states (f := openingNotifies step) (g := step) _ (openingNotifies_state step) _,
     reach_opened] at held
   have leaf :=
-    (((held protocolVersion rfl).2.2.2.2.2.2 (.integer 2) [] [] rfl rfl rfl).2.2.2.2.2 []).1
+    (((held protocolVersion rfl).2.2.2.2.2.2.2 (.integer 2) [] [] rfl rfl rfl).2.2.2.2.2 []).1
   simp [openingNotifies] at leaf
 
 /-- **A connection that takes no opening once it told records** keeps the records it told before
@@ -1051,7 +1051,7 @@ theorem SubscriptionsExact.rejects_opensOnce :
         rw [reach_subscribed]; rfl)
   rw [same, reach_opened] at held
   have leaf :=
-    (((held protocolVersion rfl).2.2.2.2.2.2 (.integer 2) [] [] rfl rfl rfl).2.2.2.2.2 [∅]).2.1
+    (((held protocolVersion rfl).2.2.2.2.2.2.2 (.integer 2) [] [] rfl rfl rfl).2.2.2.2.2 [∅]).2.1
   simp [opensOnce, State.told] at leaf
 
 /-- **An opening that then holds the state a listing of nothing leaves** holds none of the
@@ -1081,7 +1081,7 @@ theorem SubscriptionsExact.rejects_openedEmpty :
     rfl
   rw [same] at held
   have leaf :=
-    (((held protocolVersion rfl).2.2.2.2.2.2 (.integer 2) [] [] rfl rfl rfl).2.2.2.2.2 [∅]).2.2.1
+    (((held protocolVersion rfl).2.2.2.2.2.2.2 (.integer 2) [] [] rfl rfl rfl).2.2.2.2.2 [∅]).2.2.1
   simp [openedEmpty, step, State.phase, State.subscription, State.told, State.latest] at leaf
 
 /-- **A listing of nothing that closes the subscription** closes the subscription that should
@@ -1096,7 +1096,8 @@ theorem SubscriptionsExact.rejects_closesWhenEmpty :
       (fun _ _ _ => rfl) _ rfl,
     reach_opened] at held
   have leaf :=
-    (((held protocolVersion rfl).2.2.2.2.2.2 (.integer 2) [] [] rfl rfl rfl).2.2.2.2.2 []).2.2.2.2.1
+    (((held protocolVersion rfl).2.2.2.2.2.2.2 (.integer 2) [] [] rfl rfl rfl).2.2.2.2.2
+        []).2.2.2.2.1
   rw [closesWhenEmpty_subscribed State.subscription step _ (.integer 2) ?_,
     unsubscribeLine_closes _ (.integer 2) protocolVersion ?_ ?_] at leaf
   all_goals
@@ -1144,7 +1145,7 @@ theorem SubscriptionsExact.rejects_sampledTold :
   rw [reach_heard (f := sampledTold step) (g := step) _ (fun _ _ => rfl) (fun _ _ _ => rfl) _ rfl,
     reach_opened] at held
   have leaf :=
-    (((held protocolVersion rfl).2.2.2.2.2.2 (.integer 2) [] [] rfl rfl rfl).2.2.2.2.2
+    (((held protocolVersion rfl).2.2.2.2.2.2.2 (.integer 2) [] [] rfl rfl rfl).2.2.2.2.2
         [∅]).2.2.2.2.2.1
   simp [sampledTold, step, State.phase, State.subscription, State.told, State.latest] at leaf
 
@@ -1160,7 +1161,7 @@ theorem SubscriptionsExact.rejects_firstListingOnly :
       rfl,
     reach_opened] at held
   have leaf :=
-    (((held protocolVersion rfl).2.2.2.2.2.2 (.integer 2) [] [] rfl rfl rfl).2.2.2.2.2
+    (((held protocolVersion rfl).2.2.2.2.2.2.2 (.integer 2) [] [] rfl rfl rfl).2.2.2.2.2
         [∅]).2.2.2.2.2.2
   simp [firstListingOnly, State.latest] at leaf
 
@@ -1174,7 +1175,7 @@ theorem SubscriptionsExact.rejects_unopened :
   simp only [Machine.unopened, impl] at held
   rw [reach_avoiding (f := unopened step) (g := step) _ Event.isOpening (unopened_off step) _ rfl,
     reach_subscribed] at held
-  have leaf := ((held protocolVersion rfl).2.2.2.2.2.1 (.integer 2) [] rfl).2.2.1
+  have leaf := ((held protocolVersion rfl).2.2.2.2.2.2.1 (.integer 2) [] rfl).2.2.1
   simp [unopened, State.told] at leaf
 
 /-- **A connection that reads as having told its subscriber nothing** tells it none of the records
@@ -1186,7 +1187,7 @@ theorem SubscriptionsExact.rejects_toldless :
   have held := h.2.2.1 (cleanHandshake ++ [subscribeLine])
   simp only [Machine.toldless, impl] at held
   rw [reach_subscribed] at held
-  have leaf := ((held protocolVersion rfl).2.2.2.2.2.1 (.integer 2) [] rfl).2.2.1
+  have leaf := ((held protocolVersion rfl).2.2.2.2.2.2.1 (.integer 2) [] rfl).2.2.1
   simp at leaf
 
 /-- **A connection that reads as holding no latest records** holds none of the records its
@@ -1198,7 +1199,7 @@ theorem SubscriptionsExact.rejects_latestless :
   have held := h.2.2.1 (cleanHandshake ++ [subscribeLine])
   simp only [Machine.latestless, impl] at held
   rw [reach_subscribed] at held
-  have leaf := ((held protocolVersion rfl).2.2.2.2.2.1 (.integer 2) [] rfl).2.2.2
+  have leaf := ((held protocolVersion rfl).2.2.2.2.2.2.1 (.integer 2) [] rfl).2.2.2
   simp at leaf
 
 /-- **A connection that ends a watch as though its request had said nothing** answers an

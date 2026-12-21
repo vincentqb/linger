@@ -350,7 +350,7 @@ theorem converse_counted (ctx : Option (Option Id)) (m : Method) (s : State) (ke
           · cases g with
             | far far => exact forward_counted ctx m s key _ far messages
             | near near => exact fence_counted ctx m s key _ near messages
-      | table r v t l d g =>
+      | table r v t l p d g =>
         dsimp only [Watch.converses, Watch.link?]
         split
         · rename_i detaching
@@ -360,6 +360,25 @@ theorem converse_counted (ctx : Option (Option Id)) (m : Method) (s : State) (ke
           · cases g with
             | far far => exact forward_counted ctx m s key _ far messages
             | near near => exact fence_counted ctx m s key _ near messages
+
+/-- A call of `session/keys` of an attach or a table, counted. -/
+theorem converseKeys_counted (ctx : Option (Option Id)) (m : Method) (s : State) (key : Id)
+    (strokes : List Stroke) :
+    Counted ctx m s (converseKeys s ctx key strokes).1 (converseKeys s ctx key strokes).2.1 := by
+  unfold converseKeys
+  split
+  · exact Counted.quiet
+  · split
+    · split
+      · split
+        · split
+          · exact forward_counted _ m s key _ _ _
+          · split
+            · exact Counted.quiet
+            · exact Counted.quiet
+        · exact Counted.quiet
+      · exact converse_counted ctx m s key false _ fun h => by cases h
+    · exact converse_counted ctx m s key false _ fun h => by cases h
 
 /-- A call of a method `methods` lists, performed as its command line's request, counted. -/
 theorem performs_counted (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s : State)
@@ -404,6 +423,7 @@ theorem readyCall_counted (ctx : Option (Option Id)) (limit : Nat) (s : State) (
     | exact unsubscribe_counted ctx _ s _ rfl
     | exact converse_counted ctx _ s _ false _ fun h => by cases h
     | exact converse_counted ctx _ s _ true _ fun _ => rfl
+    | exact converseKeys_counted ctx _ s _ _
     | exact Counted.quiet
     | skip
   split
@@ -808,13 +828,13 @@ theorem watched_counted (s : State) (id : Id) (screen : Screen) (left : Log Line
       | (rw [List.mem_singleton.mp held]; exact .inl ⟨_, _, rfl⟩)
 
 /-- A table's look writes at most the answer to its request. -/
-theorem tabled_counted (s : State) (id : Id) (grid : Table.Grid) :
-    EffectsCounted Method.reader Call.request? State.watching step s (.tabled id grid) := by
+theorem tabled_counted (s : State) (id : Id) (look : Table.Look) :
+    EffectsCounted Method.reader Call.request? State.watching step s (.tabled id look) := by
   refine counted_short ?_ fun e held => ?_
-  · show (tabled s id grid).2.length ≤ 1
+  · show (tabled s id look).2.length ≤ 1
     unfold tabled
     split <;> simp
-  · change e ∈ (tabled s id grid).2 at held
+  · change e ∈ (tabled s id look).2 at held
     unfold tabled at held
     split at held
     all_goals
@@ -958,7 +978,7 @@ theorem read_counted (s : State) (id : Id) (bytes : List UInt8) (said : Log Stri
       rw [awaitsAt_link hw rfl]
       exact bound
     · exact ⟨List.nodup_nil, rfl, List.nil_sublist _⟩
-    · rename_i readOnly version told latest dec link _ hw
+    · rename_i readOnly version told latest pending dec link _ hw
       split
       · rw [settle_subjects, settle_performed, replies_settle, awaitsAt_link hw rfl]
         exact ⟨List.nodup_nil, rfl, List.Sublist.refl _⟩
@@ -975,7 +995,7 @@ theorem read_counted (s : State) (id : Id) (bytes : List UInt8) (said : Log Stri
 
 /-- A parting writes at most the answer to a table's request, or the answers of every control the
 link awaits, oldest first. -/
-theorem parted_counted (s : State) (id : Id) (last : Option Table.Grid) :
+theorem parted_counted (s : State) (id : Id) (last : Option Table.Look) :
     EffectsCounted Method.reader Call.request? State.watching step s (.parted id last) := by
   have facts :
       ((parted s id last).2.filterMap Effect.subject?).Nodup ∧
@@ -987,8 +1007,10 @@ theorem parted_counted (s : State) (id : Id) (last : Option Table.Grid) :
       · exact ⟨nodup_short (Nat.le_refl 1), rfl, List.nil_sublist _⟩
       · exact ⟨List.nodup_nil, rfl, List.nil_sublist _⟩
     · rename_i hw
-      rw [settle_subjects, settle_performed, replies_settle, awaitsAt_link hw rfl]
-      exact ⟨List.nodup_nil, rfl, List.Sublist.refl _⟩
+      split
+      all_goals
+        rw [settle_subjects, settle_performed, replies_settle, awaitsAt_link hw rfl]
+        exact ⟨List.nodup_nil, rfl, List.Sublist.refl _⟩
     · exact ⟨List.nodup_nil, rfl, List.nil_sublist _⟩
     · rename_i hw
       rw [settle_subjects, settle_performed, replies_settle, awaitsAt_link hw rfl]
@@ -1028,7 +1050,7 @@ theorem count_step (s : State) (ev : Event) :
   | sampled rows => exact sampled_counted s rows
   | writable => exact writable_counted s
   | watched id screen left => exact watched_counted s id screen left
-  | tabled id grid => exact tabled_counted s id grid
+  | tabled id look => exact tabled_counted s id look
   | flush id => exact flush_counted s id
   | unwatched id found said => exact unwatched_counted s id found said
   | read id bytes said => exact read_counted s id bytes said

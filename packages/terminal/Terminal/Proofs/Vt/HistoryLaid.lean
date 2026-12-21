@@ -773,7 +773,7 @@ theorem ofDecoded_fit {v : Vt} (h : Good v.fit) (hren : Renderable v.fit) (htabs
     (hh : HistoryLaid v.fit) :
     Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen v.modes v.top v.bot v.tabs v.sb v.altGrid
         v.saved v.title v.g0Line v.g1Line v.shiftOut v.bell v.last v.slots v.altKept v.altSaved
-        v.ends v.stashEnds v.keptEnds =
+        v.ends v.stashEnds v.keptEnds v.pushed v.taken v.erased =
       some v.fit.quiesce := by
   rw [← ofDecoded_of_good h hren htabs hh.laid hh.narrow hh.judged]
   have hd' : Vt.dimsOk v.fit.cols v.fit.rows = true := by
@@ -799,7 +799,7 @@ forgotten. -/
 theorem ofDecoded_fit_live {v : Vt} (h : LiveReachableVt v.fit) :
     Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen v.modes v.top v.bot v.tabs v.sb v.altGrid
         v.saved v.title v.g0Line v.g1Line v.shiftOut v.bell v.last v.slots v.altKept v.altSaved
-        v.ends v.stashEnds v.keptEnds =
+        v.ends v.stashEnds v.keptEnds v.pushed v.taken v.erased =
       some v.fit.quiesce :=
   ofDecoded_fit (good_of_liveReachable h) (renderable_of_liveReachable h)
     (tabsOk_of_liveReachable h) (historyLaid_of_liveReachable h)
@@ -809,10 +809,10 @@ with that title as the door cuts one (`Vt.titleFit`). -/
 theorem ofDecoded_retitle (v : Vt) (t : String) :
     Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen v.modes v.top v.bot v.tabs v.sb v.altGrid
         v.saved t v.g0Line v.g1Line v.shiftOut v.bell v.last v.slots v.altKept v.altSaved v.ends
-        v.stashEnds v.keptEnds =
+        v.stashEnds v.keptEnds v.pushed v.taken v.erased =
       (Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen v.modes v.top v.bot v.tabs v.sb v.altGrid
             v.saved v.title v.g0Line v.g1Line v.shiftOut v.bell v.last v.slots v.altKept v.altSaved
-            v.ends v.stashEnds v.keptEnds).map
+            v.ends v.stashEnds v.keptEnds v.pushed v.taken v.erased).map
         fun w => { w with title := Vt.titleFit t } := by
   unfold Vt.ofDecoded Vt.fitWithin
   generalize Vt.titleFit t = s

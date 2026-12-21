@@ -80,7 +80,7 @@ inductive Op where
   /-- Answer the operations above, one JSON-RPC 2.0 request each, on standard input and output,
   for a client that runs linger as a child with pipes (`Serve.methods`). -/
   | serve
-  /-- Serve one session's screen to a pane on standard input and output as serve-table 1 frames,
+  /-- Serve one session's screen to a pane on standard input and output as serve-table 2 frames,
   attached as `attach` attaches with no command, read-only on request, typing the pane's keys
   into the session and sizing it to the pane's size (`Serve.Table.Peer`). -/
   | serveTable
@@ -171,7 +171,7 @@ def table : List Command :=
     { word := "serve", op := .serve, options := [], named := .first 0, operands := "",
       summary := "Answer JSON-RPC 2.0 on stdin and stdout, a message a line" },
     { word := "serve-table", op := .serveTable, options := ["--read-only"], named := .first 1,
-      operands := "<name>", summary := "Serve a session's screen to a pane as serve-table 1" }]
+      operands := "<name>", summary := "Serve a session's screen to a pane as serve-table 2" }]
 
 /-- The column help starts each summary at. -/
 @[expose]
@@ -487,7 +487,7 @@ inductive Request where
   ends. -/
   | serve
   /-- `serve-table`: serve the target's screen to a pane on standard input and output as
-  serve-table 1, read-only on request. -/
+  serve-table 2, read-only on request. -/
   | serveTable (readOnly : Bool) (target : String)
   deriving Repr, DecidableEq
 
@@ -612,7 +612,7 @@ inductive Act where
   its method's command line would (`Serve.words`), answering on standard output. -/
   | serve
   /-- Connect as a client in this mode, as an attach with no command does, `Wire.Msg.attach`, whose
-  terminal is a pane on standard input and output that speaks serve-table 1 (`Serve.Table.Peer`):
+  terminal is a pane on standard input and output that speaks serve-table 2 (`Serve.Table.Peer`):
   its frames show the session's screen, and its controls carry the pane's keys and its size. -/
   | table (mode : Session.Mode)
   deriving Repr, DecidableEq

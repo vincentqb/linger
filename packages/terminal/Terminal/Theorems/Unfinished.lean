@@ -169,6 +169,22 @@ theorem controls_kept_rejects_dropped_inside :
         (by decide) (by decide) (by decide))
   exact absurd same (by decide +kernel)
 
+theorem resize_amid (v : Vt.Vt) (pre : List UInt8) (cols rows : Nat) (between : v.atBoundary = true)
+    (held : Vt.Unfinished pre) : (v.feed pre).resize cols rows = (v.resize cols rows).feed pre :=
+  Vt.resize_unfinished between held cols rows
+
+theorem resize_amid_rejects_reset :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8) (cols rows : Nat),
+        v.atBoundary = true →
+          Vt.Unfinished pre →
+          Vt.resetsParser Vt.Vt.resize Vt.Vt.quiesce (v.feed pre) cols rows =
+            (Vt.resetsParser Vt.Vt.resize Vt.Vt.quiesce v cols rows).feed pre := by
+  intro h
+  have same :=
+    congrArg Vt.Vt.atBoundary
+      (h (Vt.Vt.init 1 1) [0x1B] 1 1 (by decide +kernel) (.inl ⟨[], rfl, by simp⟩))
+  exact absurd same (by decide +kernel)
+
 theorem string_controls (v : Vt.Vt) (pre data : List UInt8) (c : UInt8)
     (between : v.atBoundary = true) :
     (Vt.OpenString pre →

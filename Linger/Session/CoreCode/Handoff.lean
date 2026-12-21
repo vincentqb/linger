@@ -127,7 +127,8 @@ def wClient (c : Peer) : List UInt8 :=
 and dropped, whatever it says, as a daemon of an earlier build wrote it, a decoder that holds part
 of a frame or failed is refused, as no daemon hands one over, and a record of a format before 5
 holds no count of dropped input: nothing then counted, so the connection starts with none. No
-record is marked as attached during a string (`Peer.joined`), as no daemon hands one over. -/
+record is marked as attached during a string (`Peer.joined`) or holds part of a paste
+(`Peer.held`), as no daemon hands one over. -/
 def rClient (v : Nat) : R Peer := fun l => do
   let (id, l) ← rNat l
   let (cols, l) ← rU32 l
@@ -407,11 +408,10 @@ def bounded (s : State) : Bool :=
   decide (s.clients.length ≤ maxClients) && decide (s.fields.length ≤ maxFields) && scanFits s.scan
 
 /-- Whether a session holds its connections as every state a boot's trace holds them
-(`held_iff`): one record under each identifier, each attached one ranked below the next attach,
-and each other one writable. -/
+(`held_iff`): one record under each identifier, each attached one ranked below the next attach. -/
 def held (s : State) : Bool :=
   decide (s.clients.map (·.id)).Nodup &&
-    s.clients.all fun c => if c.attached then decide (c.seq < s.attachSeq) else c.mode == .writable
+    s.clients.all fun c => !c.attached || decide (c.seq < s.attachSeq)
 
 /-- Whether a decoded session is one a daemon hands over: within the bounds every state keeps,
 unended, and holding its connections as a boot's trace holds them. Its terminal's parser is quiet
@@ -435,12 +435,16 @@ def kept (w : World) : List Nat :=
 /-- The handoff a daemon writes of its session `s`, with what it kept for it (`w`), when the handoff
 loses nothing: the session unended, its terminal's parser quiet, since the terminal's codec forgets
 a partial sequence (`Vt.quiet`), its scanner outside any sequence, since the handoff writes it as
-ground (`wScan`), and no input owed to its program; none when one of them fails, and the daemon
-keeps its image. A state holds no part of a frame: a connection's framer holds it, and the daemon
+ground (`wScan`), no connection's record holding part of a paste, since the handoff writes none
+(`wClient`), and no input owed to its program; none when one of them fails, and the daemon keeps
+its image. A state holds no part of a frame: a connection's framer holds it, and the daemon
 starts no upgrade while one holds any. The new image loads it as the very state saved
 (`saveAt_load`), so it goes on as the old one would (`upgrade_continues`). -/
 def save (s : State) (w : World) : Option (List UInt8) :=
-  if s.vt.quiet && s.scan == .ground && s.ended.isNone && w.ptyIn.isEmpty then some (encode s w)
+  if
+      s.vt.quiet && s.scan == .ground && s.ended.isNone && s.clients.all (·.held.isEmpty) &&
+        w.ptyIn.isEmpty then
+    some (encode s w)
   else none
 
 end Linger.Session.Handoff

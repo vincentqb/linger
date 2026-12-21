@@ -10,9 +10,10 @@ The operations of an emulator and its renderer that a headline over a terminal t
 parameters, gathered so that the headline names them once: a fresh screen, feeding output,
 resizing, forgetting partial parser state and the decoder's door, which give the live states
 (`Vt.Live`); the screen's size, rows, cursor, modes, `Sticky` fields and title, and whether a
-state sits between control sequences and characters; and how a screen and a row print as text,
-how a title's character and a run of characters print and how a row's trailing blanks drop. The
-toolkit's are `Terminal.ops` (`Terminal.CoreCode.Ops`). -/
+state sits between control sequences and characters; the history and its counts of rows pushed,
+of rows taken back and of erasures; and how a screen and a row print as text, how a title's
+character and a run of characters print and how a row's trailing blanks drop. The toolkit's are
+`Terminal.ops` (`Terminal.CoreCode.Ops`). -/
 
 namespace Terminal
 
@@ -44,6 +45,14 @@ structure Ops (V : Type) where
   windowTitle : V → String
   /-- Whether a state sits between control sequences and characters. -/
   atBoundary : V → Bool
+  /-- The history, the rows that left the top of the main screen, oldest first. -/
+  scrollback : V → List Vt.Row
+  /-- How many rows were pushed onto the history. -/
+  pushes : V → Nat
+  /-- How many of the history's newest rows were taken back onto the screen. -/
+  takes : V → Nat
+  /-- How many times the history was erased whole. -/
+  erases : V → Nat
   /-- The screen as text: each row's, then a line feed. -/
   screenText : V → List UInt8
   /-- A title's character as text shows it. -/

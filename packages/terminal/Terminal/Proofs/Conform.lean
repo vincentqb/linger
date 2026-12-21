@@ -1206,12 +1206,12 @@ theorem il_x (s : Ref.Screen) (n : Nat) (h : ¬(s.y < s.top ∨ s.bot < s.y)) :
   rw [apply_of_ne s (by not_print)]
   simp only [Ref.Seq.act, h, ↓reduceIte]
 
-/-- xterm's Erase Saved Lines (`CSI 3 J`), fed between sequences, empties the history, leaves REP
-no character and leaves every other field as it was. -/
+/-- xterm's Erase Saved Lines (`CSI 3 J`), fed between sequences, empties the history, counts the
+erasure, leaves REP no character and leaves every other field as it was. -/
 theorem feed_eraseSaved {v : Vt} (hb : v.atBoundary = true) :
     v.feed Ref.eraseSaved =
       { v with
-        sb := {}, last := none } := by
+        sb := {}, last := none, erased := v.erased + 1 } := by
   obtain ⟨hg, hu⟩ := boundary hb
   obtain ⟨t, p, hpv, hi, ha, he⟩ := csi1 3 0x4A (by decide) (by decide) (by decide) hg hu
   rw [Ref.eraseSaved, he]
@@ -1233,7 +1233,7 @@ theorem eraseSaved_reads {v : Vt} (hb : v.atBoundary = true) (later : List UInt8
   exact
     readable_feed (v :=
       { v with
-        sb := {}, last := none })
+        sb := {}, last := none, erased := v.erased + 1 })
       (w := { v with last := none }) rfl later
 
 /-- Without autowrap, a print short of the last column moves the cursor one column on and keeps

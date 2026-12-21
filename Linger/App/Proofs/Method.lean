@@ -26,9 +26,10 @@ open ExactJSON ExactJSON.Derive
 theorem tags_increase :
     keysIncrease
         ["initialize", "initialized", "session/attach", "session/capture", "session/detach",
-          "session/history", "session/input", "session/kill", "session/rename", "session/resize",
-          "session/resume", "session/screen", "session/send", "session/start", "session/table",
-          "session/wait", "sessions/list", "sessions/subscribe", "sessions/unsubscribe"] =
+          "session/history", "session/input", "session/keys", "session/kill", "session/rename",
+          "session/resize", "session/resume", "session/screen", "session/send", "session/start",
+          "session/table", "session/wait", "sessions/list", "sessions/subscribe",
+          "sessions/unsubscribe"] =
       true :=
   keysIncrease_cons
     (keysIncreaseFrom_cons (string_lt rfl)
@@ -49,9 +50,10 @@ theorem tags_increase :
                                   (keysIncreaseFrom_cons (string_lt rfl)
                                     (keysIncreaseFrom_cons (string_lt rfl)
                                       (keysIncreaseFrom_cons (string_lt rfl)
-                                        keysIncreaseFrom_nil))))))))))))))))))
+                                        (keysIncreaseFrom_cons (string_lt rfl)
+                                          keysIncreaseFrom_nil)))))))))))))))))))
 
-theorem tags_nodup : (["initialize", "initialized", "session/attach", "session/capture", "session/detach", "session/history", "session/input", "session/kill", "session/rename", "session/resize", "session/resume", "session/screen", "session/send", "session/start", "session/table", "session/wait", "sessions/list", "sessions/subscribe", "sessions/unsubscribe"] : List String).Nodup :=
+theorem tags_nodup : (["initialize", "initialized", "session/attach", "session/capture", "session/detach", "session/history", "session/input", "session/keys", "session/kill", "session/rename", "session/resize", "session/resume", "session/screen", "session/send", "session/start", "session/table", "session/wait", "sessions/list", "sessions/subscribe", "sessions/unsubscribe"] : List String).Nodup :=
   nodup_of_increase tags_increase
 
 /-- How `Method`'s codec reads the params of `initialize`, as its derived codec does. -/
@@ -145,6 +147,13 @@ def Read.sessionInput : Value → Except String Method :=
 /-- The members of `session/input`'s params, each as its type's codec sees it. -/
 def See.sessionInput : List (String × (Value → Value)) := [("data", FromValue.view (α := String)), ("subscription", FromValue.view (α := Id))]
 
+/-- How `Method`'s codec reads the params of `session/keys`, as its derived codec does. -/
+def Read.sessionKeys : Value → Except String Method :=
+  decodeFields "session/keys" [("events", false), ("subscription", false)] (Rd.ap (Rd.ap (Rd.pure Method.«session/keys») (req fromValue? "events")) (req fromValue? "subscription"))
+
+/-- The members of `session/keys`'s params, each as its type's codec sees it. -/
+def See.sessionKeys : List (String × (Value → Value)) := [("events", FromValue.view (α := List Stroke)), ("subscription", FromValue.view (α := Id))]
+
 /-- How `Method`'s codec reads the params of `session/detach`, as its derived codec does. -/
 def Read.sessionDetach : Value → Except String Method :=
   decodeFields "session/detach" [("name", true), ("subscription", true)] (Rd.ap (Rd.ap (Rd.pure Method.«session/detach») (opt fromValue? "name")) (opt fromValue? "subscription"))
@@ -189,12 +198,12 @@ def See.sessionWait : List (String × (Value → Value)) := [("name", FromValue.
 
 /-- The readers of `Method`'s constructors by increasing name, as its derived codec holds them. -/
 def alts : List (String × (Value → Except String Method)) :=
-  [("initialize", Read.initialize), ("initialized", Read.initialized), ("session/attach", Read.sessionAttach), ("session/capture", Read.sessionCapture), ("session/detach", Read.sessionDetach), ("session/history", Read.sessionHistory), ("session/input", Read.sessionInput), ("session/kill", Read.sessionKill), ("session/rename", Read.sessionRename), ("session/resize", Read.sessionResize), ("session/resume", Read.sessionResume), ("session/screen", Read.sessionScreen), ("session/send", Read.sessionSend), ("session/start", Read.sessionStart), ("session/table", Read.sessionTable), ("session/wait", Read.sessionWait), ("sessions/list", Read.sessionsList), ("sessions/subscribe", Read.sessionsSubscribe), ("sessions/unsubscribe", Read.sessionsUnsubscribe)]
+  [("initialize", Read.initialize), ("initialized", Read.initialized), ("session/attach", Read.sessionAttach), ("session/capture", Read.sessionCapture), ("session/detach", Read.sessionDetach), ("session/history", Read.sessionHistory), ("session/input", Read.sessionInput), ("session/keys", Read.sessionKeys), ("session/kill", Read.sessionKill), ("session/rename", Read.sessionRename), ("session/resize", Read.sessionResize), ("session/resume", Read.sessionResume), ("session/screen", Read.sessionScreen), ("session/send", Read.sessionSend), ("session/start", Read.sessionStart), ("session/table", Read.sessionTable), ("session/wait", Read.sessionWait), ("sessions/list", Read.sessionsList), ("sessions/subscribe", Read.sessionsSubscribe), ("sessions/unsubscribe", Read.sessionsUnsubscribe)]
 
 /-- What each constructor's reader sees of its params, by increasing name, as `Method`'s derived
 codec holds them. -/
 def views : List (String × (Value → Value)) :=
-  [("initialize", Value.keepWith See.initialize), ("initialized", Value.keepWith See.initialized), ("session/attach", Value.keepWith See.sessionAttach), ("session/capture", Value.keepWith See.sessionCapture), ("session/detach", Value.keepWith See.sessionDetach), ("session/history", Value.keepWith See.sessionHistory), ("session/input", Value.keepWith See.sessionInput), ("session/kill", Value.keepWith See.sessionKill), ("session/rename", Value.keepWith See.sessionRename), ("session/resize", Value.keepWith See.sessionResize), ("session/resume", Value.keepWith See.sessionResume), ("session/screen", Value.keepWith See.sessionScreen), ("session/send", Value.keepWith See.sessionSend), ("session/start", Value.keepWith See.sessionStart), ("session/table", Value.keepWith See.sessionTable), ("session/wait", Value.keepWith See.sessionWait), ("sessions/list", Value.keepWith See.sessionsList), ("sessions/subscribe", Value.keepWith See.sessionsSubscribe), ("sessions/unsubscribe", Value.keepWith See.sessionsUnsubscribe)]
+  [("initialize", Value.keepWith See.initialize), ("initialized", Value.keepWith See.initialized), ("session/attach", Value.keepWith See.sessionAttach), ("session/capture", Value.keepWith See.sessionCapture), ("session/detach", Value.keepWith See.sessionDetach), ("session/history", Value.keepWith See.sessionHistory), ("session/input", Value.keepWith See.sessionInput), ("session/keys", Value.keepWith See.sessionKeys), ("session/kill", Value.keepWith See.sessionKill), ("session/rename", Value.keepWith See.sessionRename), ("session/resize", Value.keepWith See.sessionResize), ("session/resume", Value.keepWith See.sessionResume), ("session/screen", Value.keepWith See.sessionScreen), ("session/send", Value.keepWith See.sessionSend), ("session/start", Value.keepWith See.sessionStart), ("session/table", Value.keepWith See.sessionTable), ("session/wait", Value.keepWith See.sessionWait), ("sessions/list", Value.keepWith See.sessionsList), ("sessions/subscribe", Value.keepWith See.sessionsSubscribe), ("sessions/unsubscribe", Value.keepWith See.sessionsUnsubscribe)]
 
 theorem fromValue_eq (w : Value) : (fromValue? w : Except String Method) = decodeTagged alts w := rfl
 
@@ -217,30 +226,30 @@ theorem see_initialized : ("initialized", Value.keepWith See.initialized) ∈ vi
 theorem keys_sessionsList : keysIncrease (([("names", true)] : List (String × Bool)).map (·.1)) = true :=
   keysIncrease_cons keysIncreaseFrom_nil
 
-theorem mem_sessionsList : ("sessions/list", Read.sessionsList) ∈ alts := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _)))))))))))))))))
+theorem mem_sessionsList : ("sessions/list", Read.sessionsList) ∈ alts := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _))))))))))))))))))
 
-theorem see_sessionsList : ("sessions/list", Value.keepWith See.sessionsList) ∈ views := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _)))))))))))))))))
+theorem see_sessionsList : ("sessions/list", Value.keepWith See.sessionsList) ∈ views := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _))))))))))))))))))
 
 theorem keys_sessionsSubscribe : keysIncrease (([] : List (String × Bool)).map (·.1)) = true :=
   keysIncrease_nil
 
-theorem mem_sessionsSubscribe : ("sessions/subscribe", Read.sessionsSubscribe) ∈ alts := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _))))))))))))))))))
+theorem mem_sessionsSubscribe : ("sessions/subscribe", Read.sessionsSubscribe) ∈ alts := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _)))))))))))))))))))
 
-theorem see_sessionsSubscribe : ("sessions/subscribe", Value.keepWith See.sessionsSubscribe) ∈ views := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _))))))))))))))))))
+theorem see_sessionsSubscribe : ("sessions/subscribe", Value.keepWith See.sessionsSubscribe) ∈ views := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _)))))))))))))))))))
 
 theorem keys_sessionsUnsubscribe : keysIncrease (([("subscription", false)] : List (String × Bool)).map (·.1)) = true :=
   keysIncrease_cons keysIncreaseFrom_nil
 
-theorem mem_sessionsUnsubscribe : ("sessions/unsubscribe", Read.sessionsUnsubscribe) ∈ alts := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _)))))))))))))))))))
+theorem mem_sessionsUnsubscribe : ("sessions/unsubscribe", Read.sessionsUnsubscribe) ∈ alts := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _))))))))))))))))))))
 
-theorem see_sessionsUnsubscribe : ("sessions/unsubscribe", Value.keepWith See.sessionsUnsubscribe) ∈ views := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _)))))))))))))))))))
+theorem see_sessionsUnsubscribe : ("sessions/unsubscribe", Value.keepWith See.sessionsUnsubscribe) ∈ views := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _))))))))))))))))))))
 
 theorem keys_sessionScreen : keysIncrease (([("name", false)] : List (String × Bool)).map (·.1)) = true :=
   keysIncrease_cons keysIncreaseFrom_nil
 
-theorem mem_sessionScreen : ("session/screen", Read.sessionScreen) ∈ alts := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _))))))))))))
+theorem mem_sessionScreen : ("session/screen", Read.sessionScreen) ∈ alts := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _)))))))))))))
 
-theorem see_sessionScreen : ("session/screen", Value.keepWith See.sessionScreen) ∈ views := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _))))))))))))
+theorem see_sessionScreen : ("session/screen", Value.keepWith See.sessionScreen) ∈ views := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _)))))))))))))
 
 theorem keys_sessionHistory : keysIncrease (([("name", false)] : List (String × Bool)).map (·.1)) = true :=
   keysIncrease_cons keysIncreaseFrom_nil
@@ -259,30 +268,30 @@ theorem see_sessionAttach : ("session/attach", Value.keepWith See.sessionAttach)
 theorem keys_sessionStart : keysIncrease (([("args", true), ("name", false), ("program", false)] : List (String × Bool)).map (·.1)) = true :=
   keysIncrease_cons (keysIncreaseFrom_cons (string_lt rfl) (keysIncreaseFrom_cons (string_lt rfl) keysIncreaseFrom_nil))
 
-theorem mem_sessionStart : ("session/start", Read.sessionStart) ∈ alts := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _))))))))))))))
+theorem mem_sessionStart : ("session/start", Read.sessionStart) ∈ alts := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _)))))))))))))))
 
-theorem see_sessionStart : ("session/start", Value.keepWith See.sessionStart) ∈ views := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _))))))))))))))
+theorem see_sessionStart : ("session/start", Value.keepWith See.sessionStart) ∈ views := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _)))))))))))))))
 
 theorem keys_sessionTable : keysIncrease (([("name", false), ("readOnly", true)] : List (String × Bool)).map (·.1)) = true :=
   keysIncrease_cons (keysIncreaseFrom_cons (string_lt rfl) keysIncreaseFrom_nil)
 
-theorem mem_sessionTable : ("session/table", Read.sessionTable) ∈ alts := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _)))))))))))))))
+theorem mem_sessionTable : ("session/table", Read.sessionTable) ∈ alts := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _))))))))))))))))
 
-theorem see_sessionTable : ("session/table", Value.keepWith See.sessionTable) ∈ views := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _)))))))))))))))
+theorem see_sessionTable : ("session/table", Value.keepWith See.sessionTable) ∈ views := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _))))))))))))))))
 
 theorem keys_sessionResume : keysIncrease (([("name", false)] : List (String × Bool)).map (·.1)) = true :=
   keysIncrease_cons keysIncreaseFrom_nil
 
-theorem mem_sessionResume : ("session/resume", Read.sessionResume) ∈ alts := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _)))))))))))
+theorem mem_sessionResume : ("session/resume", Read.sessionResume) ∈ alts := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _))))))))))))
 
-theorem see_sessionResume : ("session/resume", Value.keepWith See.sessionResume) ∈ views := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _)))))))))))
+theorem see_sessionResume : ("session/resume", Value.keepWith See.sessionResume) ∈ views := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _))))))))))))
 
 theorem keys_sessionSend : keysIncrease (([("data", false), ("name", false)] : List (String × Bool)).map (·.1)) = true :=
   keysIncrease_cons (keysIncreaseFrom_cons (string_lt rfl) keysIncreaseFrom_nil)
 
-theorem mem_sessionSend : ("session/send", Read.sessionSend) ∈ alts := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _)))))))))))))
+theorem mem_sessionSend : ("session/send", Read.sessionSend) ∈ alts := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _))))))))))))))
 
-theorem see_sessionSend : ("session/send", Value.keepWith See.sessionSend) ∈ views := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _)))))))))))))
+theorem see_sessionSend : ("session/send", Value.keepWith See.sessionSend) ∈ views := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _))))))))))))))
 
 theorem keys_sessionInput : keysIncrease (([("data", false), ("subscription", false)] : List (String × Bool)).map (·.1)) = true :=
   keysIncrease_cons (keysIncreaseFrom_cons (string_lt rfl) keysIncreaseFrom_nil)
@@ -290,6 +299,13 @@ theorem keys_sessionInput : keysIncrease (([("data", false), ("subscription", fa
 theorem mem_sessionInput : ("session/input", Read.sessionInput) ∈ alts := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _)))))))
 
 theorem see_sessionInput : ("session/input", Value.keepWith See.sessionInput) ∈ views := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _)))))))
+
+theorem keys_sessionKeys : keysIncrease (([("events", false), ("subscription", false)] : List (String × Bool)).map (·.1)) = true :=
+  keysIncrease_cons (keysIncreaseFrom_cons (string_lt rfl) keysIncreaseFrom_nil)
+
+theorem mem_sessionKeys : ("session/keys", Read.sessionKeys) ∈ alts := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _))))))))
+
+theorem see_sessionKeys : ("session/keys", Value.keepWith See.sessionKeys) ∈ views := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _))))))))
 
 theorem keys_sessionDetach : keysIncrease (([("name", true), ("subscription", true)] : List (String × Bool)).map (·.1)) = true :=
   keysIncrease_cons (keysIncreaseFrom_cons (string_lt rfl) keysIncreaseFrom_nil)
@@ -301,16 +317,16 @@ theorem see_sessionDetach : ("session/detach", Value.keepWith See.sessionDetach)
 theorem keys_sessionKill : keysIncrease (([("name", false)] : List (String × Bool)).map (·.1)) = true :=
   keysIncrease_cons keysIncreaseFrom_nil
 
-theorem mem_sessionKill : ("session/kill", Read.sessionKill) ∈ alts := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _))))))))
+theorem mem_sessionKill : ("session/kill", Read.sessionKill) ∈ alts := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _)))))))))
 
-theorem see_sessionKill : ("session/kill", Value.keepWith See.sessionKill) ∈ views := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _))))))))
+theorem see_sessionKill : ("session/kill", Value.keepWith See.sessionKill) ∈ views := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _)))))))))
 
 theorem keys_sessionRename : keysIncrease (([("name", false), ("new", false)] : List (String × Bool)).map (·.1)) = true :=
   keysIncrease_cons (keysIncreaseFrom_cons (string_lt rfl) keysIncreaseFrom_nil)
 
-theorem mem_sessionRename : ("session/rename", Read.sessionRename) ∈ alts := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _)))))))))
+theorem mem_sessionRename : ("session/rename", Read.sessionRename) ∈ alts := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _))))))))))
 
-theorem see_sessionRename : ("session/rename", Value.keepWith See.sessionRename) ∈ views := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _)))))))))
+theorem see_sessionRename : ("session/rename", Value.keepWith See.sessionRename) ∈ views := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _))))))))))
 
 theorem keys_sessionCapture : keysIncrease (([("history", true), ("name", false)] : List (String × Bool)).map (·.1)) = true :=
   keysIncrease_cons (keysIncreaseFrom_cons (string_lt rfl) keysIncreaseFrom_nil)
@@ -322,16 +338,16 @@ theorem see_sessionCapture : ("session/capture", Value.keepWith See.sessionCaptu
 theorem keys_sessionResize : keysIncrease (([("cols", false), ("name", true), ("rows", false), ("subscription", true)] : List (String × Bool)).map (·.1)) = true :=
   keysIncrease_cons (keysIncreaseFrom_cons (string_lt rfl) (keysIncreaseFrom_cons (string_lt rfl) (keysIncreaseFrom_cons (string_lt rfl) keysIncreaseFrom_nil)))
 
-theorem mem_sessionResize : ("session/resize", Read.sessionResize) ∈ alts := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _))))))))))
+theorem mem_sessionResize : ("session/resize", Read.sessionResize) ∈ alts := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _)))))))))))
 
-theorem see_sessionResize : ("session/resize", Value.keepWith See.sessionResize) ∈ views := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _))))))))))
+theorem see_sessionResize : ("session/resize", Value.keepWith See.sessionResize) ∈ views := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _)))))))))))
 
 theorem keys_sessionWait : keysIncrease (([("name", false)] : List (String × Bool)).map (·.1)) = true :=
   keysIncrease_cons keysIncreaseFrom_nil
 
-theorem mem_sessionWait : ("session/wait", Read.sessionWait) ∈ alts := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _))))))))))))))))
+theorem mem_sessionWait : ("session/wait", Read.sessionWait) ∈ alts := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _)))))))))))))))))
 
-theorem see_sessionWait : ("session/wait", Value.keepWith See.sessionWait) ∈ views := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _))))))))))))))))
+theorem see_sessionWait : ("session/wait", Value.keepWith See.sessionWait) ∈ views := (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _)))))))))))))))))
 
 theorem read_initialize (capabilities? : Option NoParams) (clientInfo : Info) (protocolVersion : String) : decodeTagged alts (toValue (Method.initialize capabilities? clientInfo protocolVersion)) = .ok (Method.initialize capabilities? clientInfo protocolVersion) :=
   decodeTagged_ofTag tags_nodup mem_initialize (decodeFields_record keys_initialize (Fits.opt (Fits.req (Fits.req Fits.nil))) (Reads.ap (Reads.ap (Reads.ap Reads.pure (opt_map LawfulValue.fromValue_toValue capabilities?)) (req_some (LawfulValue.fromValue_toValue clientInfo))) (req_some (LawfulValue.fromValue_toValue protocolVersion))))
@@ -757,6 +773,40 @@ theorem covers_sessionInput (data : String) (subscription : Id) :
 theorem valid_sessionInput (data : String) (subscription : Id) : (toValue (Method.«session/input» data subscription)).Valid :=
   valid_ofTag (valid_record keys_sessionInput (AllValid.some (LawfulValue.toValue_valid data) (AllValid.some (LawfulValue.toValue_valid subscription) AllValid.nil)))
 
+theorem read_sessionKeys (events : List Stroke) (subscription : Id) : decodeTagged alts (toValue (Method.«session/keys» events subscription)) = .ok (Method.«session/keys» events subscription) :=
+  decodeTagged_ofTag tags_nodup mem_sessionKeys (decodeFields_record keys_sessionKeys (Fits.req (Fits.req Fits.nil)) (Reads.ap (Reads.ap Reads.pure (req_some (LawfulValue.fromValue_toValue events))) (req_some (LawfulValue.fromValue_toValue subscription))))
+
+theorem sees_sessionKeys (p : Value) (a : Method) (h : Read.sessionKeys p = .ok a) :
+    ofTag "session/keys" (Value.keepWith See.sessionKeys p) = toValue a := by
+  obtain ⟨es, rest, hf, hlen, hr2⟩ := decodeFields_ok h
+  obtain ⟨g2, e2, a2, hr1, h2, hb2⟩ := Rd.ap_ok hr2
+  subst hb2
+  obtain ⟨g1, e1, a1, hr0, h1, hb1⟩ := Rd.ap_ok hr1
+  subst hb1
+  obtain ⟨hb, hes⟩ := Rd.pure_ok hr0
+  subst hb hes
+  obtain rfl := nil_of_length (l := [e1, e2]) hlen
+  exact congrArg (ofTag "session/keys") ((keepWith_of_fields (views := See.sessionKeys) (by exact rfl) keys_sessionKeys hf).trans
+    (congrArg (record _) (seeAll_cons (req_view h1 LawfulValue.fromValue_iff) (seeAll_cons (req_view h2 LawfulValue.fromValue_iff) seeAll_nil))))
+
+theorem reads_sessionKeys (events : List Stroke) (subscription : Id) (w : Value)
+    (hw : Value.keepWith views w = toValue (Method.«session/keys» events subscription)) : decodeTagged alts w = .ok (Method.«session/keys» events subscription) :=
+  decodeTagged_of_view tags_nodup rfl mem_sessionKeys see_sessionKeys hw
+    fun p hp => by
+  obtain ⟨es, hf, hs⟩ := fields_of_keepWith (name := "session/keys") (views := See.sessionKeys) (by exact rfl) keys_sessionKeys
+    (Fits.req (Fits.req Fits.nil)) hp
+  obtain ⟨e1, es1, rfl, hv1, hs⟩ := seeAll_cons_inv hs
+  obtain ⟨e2, es2, rfl, hv2, hs⟩ := seeAll_cons_inv hs
+  obtain rfl := seeAll_nil_inv hs
+  exact decodeFields_of_fields hf (Reads.ap (Reads.ap Reads.pure (req_see hv1 LawfulValue.fromValue_iff)) (req_see hv2 LawfulValue.fromValue_iff))
+
+theorem covers_sessionKeys (events : List Stroke) (subscription : Id) :
+    Covers (toValue (Method.«session/keys» events subscription)) (Value.keepWith views) :=
+  ofTag_covers tags_nodup see_sessionKeys (record_covers (nodup_of_increase keys_sessionKeys) (CoverSlots.cons (coverEntry_some (covers_view events)) (CoverSlots.cons (coverEntry_some (covers_view subscription)) CoverSlots.nil)))
+
+theorem valid_sessionKeys (events : List Stroke) (subscription : Id) : (toValue (Method.«session/keys» events subscription)).Valid :=
+  valid_ofTag (valid_record keys_sessionKeys (AllValid.some (LawfulValue.toValue_valid events) (AllValid.some (LawfulValue.toValue_valid subscription) AllValid.nil)))
+
 theorem read_sessionDetach (name? : Option String) (subscription? : Option Id) : decodeTagged alts (toValue (Method.«session/detach» name? subscription?)) = .ok (Method.«session/detach» name? subscription?) :=
   decodeTagged_ofTag tags_nodup mem_sessionDetach (decodeFields_record keys_sessionDetach (Fits.opt (Fits.opt Fits.nil)) (Reads.ap (Reads.ap Reads.pure (opt_map LawfulValue.fromValue_toValue name?)) (opt_map LawfulValue.fromValue_toValue subscription?)))
 
@@ -976,6 +1026,7 @@ theorem fromValue_toValue (x : Method) : decodeTagged alts (toValue x) = .ok x :
   | «session/resume» name => exact read_sessionResume name
   | «session/send» data name => exact read_sessionSend data name
   | «session/input» data subscription => exact read_sessionInput data subscription
+  | «session/keys» events subscription => exact read_sessionKeys events subscription
   | «session/detach» name? subscription? => exact read_sessionDetach name? subscription?
   | «session/kill» name => exact read_sessionKill name
   | «session/rename» name new => exact read_sessionRename name new
@@ -984,7 +1035,7 @@ theorem fromValue_toValue (x : Method) : decodeTagged alts (toValue x) = .ok x :
   | «session/wait» name => exact read_sessionWait name
 
 theorem altsView : AltsView (toValue (α := Method)) alts views :=
-  (AltsView.cons sees_initialize (AltsView.cons sees_initialized (AltsView.cons sees_sessionAttach (AltsView.cons sees_sessionCapture (AltsView.cons sees_sessionDetach (AltsView.cons sees_sessionHistory (AltsView.cons sees_sessionInput (AltsView.cons sees_sessionKill (AltsView.cons sees_sessionRename (AltsView.cons sees_sessionResize (AltsView.cons sees_sessionResume (AltsView.cons sees_sessionScreen (AltsView.cons sees_sessionSend (AltsView.cons sees_sessionStart (AltsView.cons sees_sessionTable (AltsView.cons sees_sessionWait (AltsView.cons sees_sessionsList (AltsView.cons sees_sessionsSubscribe (AltsView.cons sees_sessionsUnsubscribe AltsView.nil)))))))))))))))))))
+  (AltsView.cons sees_initialize (AltsView.cons sees_initialized (AltsView.cons sees_sessionAttach (AltsView.cons sees_sessionCapture (AltsView.cons sees_sessionDetach (AltsView.cons sees_sessionHistory (AltsView.cons sees_sessionInput (AltsView.cons sees_sessionKeys (AltsView.cons sees_sessionKill (AltsView.cons sees_sessionRename (AltsView.cons sees_sessionResize (AltsView.cons sees_sessionResume (AltsView.cons sees_sessionScreen (AltsView.cons sees_sessionSend (AltsView.cons sees_sessionStart (AltsView.cons sees_sessionTable (AltsView.cons sees_sessionWait (AltsView.cons sees_sessionsList (AltsView.cons sees_sessionsSubscribe (AltsView.cons sees_sessionsUnsubscribe AltsView.nil))))))))))))))))))))
 
 theorem sound (x : Method) (w : Value) (h : decodeTagged alts w = .ok x) :
     Value.keepWith views w = toValue x :=
@@ -1006,6 +1057,7 @@ theorem complete (x : Method) (w : Value) (hw : Value.keepWith views w = toValue
   | «session/resume» name => exact reads_sessionResume name w hw
   | «session/send» data name => exact reads_sessionSend data name w hw
   | «session/input» data subscription => exact reads_sessionInput data subscription w hw
+  | «session/keys» events subscription => exact reads_sessionKeys events subscription w hw
   | «session/detach» name? subscription? => exact reads_sessionDetach name? subscription? w hw
   | «session/kill» name => exact reads_sessionKill name w hw
   | «session/rename» name new => exact reads_sessionRename name new w hw
@@ -1014,7 +1066,7 @@ theorem complete (x : Method) (w : Value) (hw : Value.keepWith views w = toValue
   | «session/wait» name => exact reads_sessionWait name w hw
 
 theorem view_part (w : Value) : (Value.keepWith views w).Part w :=
-  keepWith_partBelow (v := w) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) PartsBelow.nil))))) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) PartsBelow.nil)) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) PartsBelow.nil))))) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) PartsBelow.nil)))) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) PartsBelow.nil)))) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) PartsBelow.nil))) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) PartsBelow.nil)))) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) PartsBelow.nil))) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) PartsBelow.nil)))) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) PartsBelow.nil)))))) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) PartsBelow.nil))) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) PartsBelow.nil))) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) PartsBelow.nil)))) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) PartsBelow.nil))))) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) PartsBelow.nil)))) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) PartsBelow.nil))) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) PartsBelow.nil))) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) PartsBelow.nil)) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) PartsBelow.nil))) PartsBelow.nil)))))))))))))))))))
+  keepWith_partBelow (v := w) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) PartsBelow.nil))))) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) PartsBelow.nil)) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) PartsBelow.nil))))) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) PartsBelow.nil)))) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) PartsBelow.nil)))) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) PartsBelow.nil))) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) PartsBelow.nil)))) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) PartsBelow.nil)))) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) PartsBelow.nil))) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) PartsBelow.nil)))) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) PartsBelow.nil)))))) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) PartsBelow.nil))) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) PartsBelow.nil))) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) PartsBelow.nil)))) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) PartsBelow.nil))))) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) PartsBelow.nil)))) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) PartsBelow.nil))) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) PartsBelow.nil))) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) PartsBelow.nil)) (PartsBelow.cons (fun _ hu => keepWith_partBelow (PartsBelow.mono (Nat.le_of_lt hu) (PartsBelow.cons (fun u _ => LawfulValue.view_part u) PartsBelow.nil))) PartsBelow.nil))))))))))))))))))))
 
 theorem view_max (x : Method) : Covers (toValue x) (Value.keepWith views) := by
   cases x with
@@ -1031,6 +1083,7 @@ theorem view_max (x : Method) : Covers (toValue x) (Value.keepWith views) := by
   | «session/resume» name => exact covers_sessionResume name
   | «session/send» data name => exact covers_sessionSend data name
   | «session/input» data subscription => exact covers_sessionInput data subscription
+  | «session/keys» events subscription => exact covers_sessionKeys events subscription
   | «session/detach» name? subscription? => exact covers_sessionDetach name? subscription?
   | «session/kill» name => exact covers_sessionKill name
   | «session/rename» name new => exact covers_sessionRename name new
@@ -1053,6 +1106,7 @@ theorem toValue_valid (x : Method) : (toValue x).Valid := by
   | «session/resume» name => exact valid_sessionResume name
   | «session/send» data name => exact valid_sessionSend data name
   | «session/input» data subscription => exact valid_sessionInput data subscription
+  | «session/keys» events subscription => exact valid_sessionKeys events subscription
   | «session/detach» name? subscription? => exact valid_sessionDetach name? subscription?
   | «session/kill» name => exact valid_sessionKill name
   | «session/rename» name new => exact valid_sessionRename name new
@@ -1090,6 +1144,8 @@ theorem toValue_method (m : Method) : toValue m = m.json := by
   | «session/send» data name => exact congrArg (ofTag "session/send") (toValue_sending ⟨data, name⟩)
   | «session/input» data subscription =>
     exact congrArg (ofTag "session/input") (toValue_keys ⟨data, subscription⟩)
+  | «session/keys» events subscription =>
+    exact congrArg (ofTag "session/keys") (toValue_strokes ⟨events, subscription⟩)
   | «session/detach» name? subscription? => cases name? <;> cases subscription? <;> rfl
   | «session/kill» name => exact congrArg (ofTag "session/kill") (toValue_named ⟨name⟩)
   | «session/rename» name new => exact congrArg (ofTag "session/rename") (toValue_renaming ⟨name, new⟩)

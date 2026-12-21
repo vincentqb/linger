@@ -19,12 +19,11 @@ import Terminal.CoreCode.Vt
 
 public section
 
-/-! # `linger serve-table`: a session's screen served to a pane as serve-table 1
+/-! # `linger serve-table`: a session's screen served to a pane as serve-table 2
 
 A pane runs `linger serve-table NAME` as a child with its three streams on pipes, in the suite's
-namespace, and speaks serve-table 1 to it, one JSON-RPC 2.0 object a line. The first line is the
-hello, whose digest is the SHA-256 of the protocol's text, as `sha256sum`, or `shasum -a 256` where
-there is none, gives it of `protocol/serve-table-1.txt`. Then the frames, `screen/changed`, applied
+namespace, and speaks serve-table 2 to it, one JSON-RPC 2.0 object a line. The first line is the
+hello, which names the protocol and its version. Then the frames, `screen/changed`, applied
 to the grid the pane holds by the protocol's rule, rebuild the screen `capture` prints, row for row,
 with its pens and colours, its wide characters and marks, and the cursor and the title its program
 set. The pane's `ui/input` types its text's UTF-8 into the session and its `ui/resize` sizes it, as
@@ -44,7 +43,7 @@ host's `serve`, a fake host's transport. Through `linger serve`, `session/table`
 does not take, refuses a target as `session/attach` does, and, read-only, refuses `session/input`
 and `session/resize` as a read-only `session/attach` does. In every pane the k-th frame carries k
 and a control's answer the number of the last frame written before it, each control answered once;
-every frame is one serve-table 1 admits; and every line is one JSON-RPC 2.0 object, in canonical
+every frame is one serve-table 2 admits; and every line is one JSON-RPC 2.0 object, in canonical
 text. -/
 
 namespace Linger.App.Suites.Table
@@ -66,11 +65,11 @@ def values (p : Peer) : IO (List (Option ExactJSON.Value)) := do
   return (← p.lines.get).toList.map fun line =>
       (ExactJSON.Value.read Linger.Display.Listing.depth line.toUTF8).toOption
 
-/-- Whether a message is serve-table 1's frame, `screen/changed`. -/
+/-- Whether a message is serve-table 2's frame, `screen/changed`. -/
 def isFrame (message : ExactJSON.Value) : Bool :=
   Linger.App.Serve.member? "method" message == some (.string "screen/changed")
 
-/-- The frames a pane was written so far, in order, each as serve-table 1 admits it, or none for
+/-- The frames a pane was written so far, in order, each as serve-table 2 admits it, or none for
 one it does not admit. -/
 def frames (p : Peer) : IO (List (Option Frame)) := do
   return (← values p).filterMap fun
@@ -79,7 +78,7 @@ def frames (p : Peer) : IO (List (Option Frame)) := do
         else none
       | none => none
 
-/-- The grid a pane holds once it applied each frame it was written, by serve-table 1's rule
+/-- The grid a pane holds once it applied each frame it was written, by serve-table 2's rule
 (`Grid.apply`): none before the first frame, or once a frame is none the protocol admits. -/
 def held (p : Peer) : IO (Option Grid) := do
   let written ← frames p
@@ -112,18 +111,6 @@ def awaitCapture (e : Env) (p : Peer) (name : String) : IO Bool :=
   await s!"the pane's frames to rebuild the capture of {name}" do
     return (← shown p) == (← e.out #["capture", name]) && (← held p).isSome
 
-/-- The SHA-256 of a file in lower-case hexadecimal, as `sha256sum` gives it, or `shasum -a 256`
-where there is none, as on macOS. -/
-def sha256 (path : String) : IO (Option String) := do
-  for (cmd, args) in [("sha256sum", #[path]), ("shasum", #["-a", "256", path])] do
-    try
-      let out ← IO.Process.output { cmd, args }
-      if out.exitCode == 0 then
-        return (out.stdout.splitOn " ").head?
-    catch _ =>
-      pure ()
-  return none
-
 /-- The params of a `ui/input` of `text`. -/
 def typing (text : String) : Json := .obj [("bytes", .str text)]
 
@@ -140,7 +127,7 @@ def numbers (message : Option Json) : Bool :=
 def errorText (message : Option Json) : Option String :=
   (message.bind (at? · ["error"])).map Json.render
 
-/-- serve-table 1's read-only refusal, -32001, in canonical text. -/
+/-- serve-table 2's read-only refusal, -32001, in canonical text. -/
 def refusal : String := ExactJSON.Value.render Linger.App.Serve.readOnlyRefused.value
 
 /-- Why an invalid params error says its params do not read, its `data`. -/
@@ -176,9 +163,9 @@ private def started (e : Env) (name script marker : String) : IO Bool := do
   let (rc, _, _) ← e.cli #["start", name, "/bin/sh", "-c", script]
   return rc == 0 && (← e.awaitCapture name marker)
 
-/-- The hello is the first line, serve-table 1's own, and its digest is the SHA-256 of the
-protocol's text; a line that is no JSON text gets -32700 and one that is no request -32600, each
-with id null, a method serve-table 1 does not have -32601 by its id, and a notification nothing. -/
+/-- The hello is the first line, serve-table 2's own; a line that is no JSON text gets -32700 and
+one that is no request -32600, each with id null, a method serve-table 2 does not have -32601 by
+its id, and a notification nothing. -/
 private def helloChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
   let ready ← started e "greeted" "printf 'greeted-ready'; read a" "greeted-ready"
   let p ← Pane.start panes e #["greeted"]
@@ -186,11 +173,7 @@ private def helloChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
     let first ← await "serve-table's first line" (return !(← p.lines.get).isEmpty)
     let line := (← p.lines.get)[0]?.getD ""
     expect (ready && first && line == ExactJSON.Value.render hello)
-        s!"the first line serve-table writes is serve-table 1's hello: its protocol, its version 1 and its digest ({line})"
-    let sum ← sha256 ((← IO.currentDir) / "protocol" / "serve-table-1.txt").toString
-    let said := (Json.parse line).toOption.bind (textAt? · ["params", "digest"])
-    expect (sum.isSome && said == sum.map ("sha256:" ++ ·))
-        s!"the hello's digest is sha256: and the SHA-256 of protocol/serve-table-1.txt ({said}, {sum})"
+        s!"the first line serve-table writes is serve-table 2's hello: its protocol and its version 2 ({line})"
     let _ ← awaitShown p "greeted-ready"
     p.say "not json"
     p.say "[1, 2]"
@@ -208,7 +191,7 @@ private def helloChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
           codes ==
             [(none, some "-32700"), (none, some "-32600"), (some "9", some "-32601"),
               (some "10", some "-32602")])
-        s!"a line that is no JSON text gets -32700 and one that is no request -32600, with id null, a method serve-table 1 lacks -32601 and a size outside 1 to 1000 -32602 by their ids, and a notification nothing ({codes}, {quiet})"
+        s!"a line that is no JSON text gets -32700 and one that is no request -32600, with id null, a method serve-table 2 lacks -32601 and a size outside 1 to 1000 -32602 by their ids, and a notification nothing ({codes}, {quiet})"
     discard <| p.close
   finally
     reapOrKill p.child 1000
@@ -1184,7 +1167,7 @@ private def wakeChecks (e : Env) : IO Unit := do
   expect (landed && !wrote) "a wake once the waker's pair has closed writes to no descriptor"
 
 /-- In every pane, the k-th frame carries k, a control's answer the number of the last frame written
-before it, and each control is answered once; every frame is one serve-table 1 admits; and every
+before it, and each control is answered once; every frame is one serve-table 2 admits; and every
 line is one JSON-RPC 2.0 object, in canonical text. -/
 private def lineChecks (panes : IO.Ref (List Peer)) : IO Unit := do
   let mut numbered := true
@@ -1215,7 +1198,7 @@ private def lineChecks (panes : IO.Ref (List Peer)) : IO Unit := do
         objects := false
   expect numbered
       "in every pane the k-th frame carries k, and each control is answered once, with the number of the last frame written before its answer"
-  expect admitted "every frame serve-table writes is one serve-table 1 admits"
+  expect admitted "every frame serve-table writes is one serve-table 2 admits"
   expect objects "every line serve-table writes is one JSON-RPC 2.0 object, in canonical text"
 
 /-- The suite. -/

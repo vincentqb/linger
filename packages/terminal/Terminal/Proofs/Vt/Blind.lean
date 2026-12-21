@@ -26,15 +26,16 @@ and empties what XTSAVE saved, and a step that it is none of the four (`TameAt`)
 namespace Terminal.Vt
 
 /-- A terminal bare of what a repaint does not restore: its history, its title, its bell, its mouse
-protocol, a synchronized update, what XTSAVE saved, REP's character, and how the rows of its
-screens end. -/
+protocol, a synchronized update, what XTSAVE saved, REP's character, how the rows of its screens
+end and the history's counts. -/
 abbrev bare (v : Vt) : Vt :=
   { v with
     sb := {}, title := "", bell := false,
     modes :=
       { v.modes with
         mouse := 0, synchronized := false },
-    slots := {}, last := none, ends := #[], stashEnds := #[], keptEnds := #[] }
+    slots := {}, last := none, ends := #[], stashEnds := #[], keptEnds := #[], pushed := 0,
+    taken := 0, erased := 0 }
 
 /-- `f` reads nothing `bare` blanks, and keeps what XTSAVE saved. -/
 abbrev Bare (f : Vt → Vt) : Prop := ∀ v, bare (f v) = bare (f (bare v)) ∧ (f v).slots = v.slots

@@ -582,6 +582,12 @@ def wrapDropped {V : Type} (feed : V → List UInt8 → V) (resize : V → Nat �
   feed (resize v cols rows)
     (Ref.Seq.bytes (.cup ((cursorPos (resize v cols rows)).2 + 1) ((cursorPos v).1 + 1)))
 
+/-- A wrong resize that resets the parser: `resize`, then `quiesce`, which forgets the sequence or
+character the terminal holds. -/
+@[expose]
+def resetsParser {V : Type} (resize : V → Nat → Nat → V) (quiesce : V → V) (v : V)
+    (cols rows : Nat) : V := quiesce (resize v cols rows)
+
 /-- A wrong count of a terminal's columns or rows: `count`, one more, as if the screen had a
 column or a row past its edge. The headline about a live terminal's shape rejects it in place of
 the columns at a fresh terminal of 1000 columns, the most a terminal has, and in place of the rows
@@ -1127,6 +1133,19 @@ def mute {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Mediation.
 def unmarked {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V) (v : V)
     (s : Mediation.Scan) (bytes : Render.Bytes) : Mediation.Result V :=
   { feed v s bytes with marks := [] }
+
+/-- A wrong mediator that drops the clipboard writes its program asked for. -/
+@[expose]
+def clipless {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V) (v : V)
+    (s : Mediation.Scan) (bytes : Render.Bytes) : Mediation.Result V :=
+  { feed v s bytes with clips := [] }
+
+/-- A wrong mediator that tells nothing of a clipboard write too long to hold, as if its program
+never asked for it. -/
+@[expose]
+def unheldUntold {V : Type} (feed : V → Mediation.Scan → Render.Bytes → Mediation.Result V) (v : V)
+    (s : Mediation.Scan) (bytes : Render.Bytes) : Mediation.Result V :=
+  { feed v s bytes with clips := (feed v s bytes).clips.filter (·.isSome) }
 
 /-- A wrong mediator that forgets, at the end of each chunk, a request the chunk leaves
 unfinished: its scanner stays where it was. -/

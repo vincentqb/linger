@@ -269,18 +269,33 @@ session under the name with `command`, or the shell, when none holds it, and wit
 own until the client gives one; it answers `done`, and from then on
 `session/output` (`subscription`, `data`) carries in base64 exactly the bytes the session's daemon
 sends an attach client: the synchronized repaint, then the output as it comes. `session/input`
-(`subscription`, `data` in base64) types into the session, `session/resize` (`subscription`,
-`cols`, `rows`) gives it the client's size, and `session/detach` (`subscription`) ends the attach;
-the session runs on. `session/input` and `session/resize` are answered `done` once the session's
-daemon stepped their keys or size and dropped none of their keys: `serve` writes them on the
-attach's connection to the daemon, followed by an `info` request when none is in flight, and the
-daemon answers that only once it stepped every frame before it, telling first how many bytes of the
-connection's keys it dropped, so one answer confirms every control written before it. The daemon
-holds at most 4 MiB of keys for a program that does not read its terminal, and drops, whole, each
-frame of keys that would pass that: when an answer tells more bytes dropped than the one before it,
-each `session/input` it covers is answered -32803, `the session's daemon dropped N bytes of the
-keys of this request and of those answered with it: its program left unread all the input its
-daemon holds for it`, since the count does not say whose keys it dropped, and each
+(`subscription`, `data` in base64) types into the session, `session/keys` (`subscription`,
+`events`) types key events into it, `session/resize` (`subscription`, `cols`, `rows`) gives it the
+client's size, and `session/detach` (`subscription`) ends the attach; the session runs on. An event
+is a key, `{"key":{"name":"enter"}}`, named as a character it types or as one of `enter`, `tab`,
+`backspace`, `escape`, `up`, `down`, `right`, `left`, `home`, `end`, `pageUp`, `pageDown`,
+`insert`, `delete` and `f1` to `f12`; a mouse event,
+`{"mouse":{"action":"press","button":"left","col":0,"row":0}}`, its action `press`, `release` or
+`motion`, its button `left`, `middle`, `right`, `none`, `wheelUp` or `wheelDown`, its cell counted
+from 0, as a frame's cursor counts it, and, when the client knows it, its position in pixels, `x`
+and `y`; or a paste, `{"paste":{"text":"…"}}`; a key or a mouse event holds `alt`, `ctrl` and
+`shift` `true` when held. The session's daemon writes each event as the modes its program set
+encode it, so a client need not know them: a paste between bracketed paste's markers while the
+program asked for them, and under pixel reports (mode 1016) nothing of a mouse event without
+pixels. An event `serve` does not read gets -32602, `each event names a key, or a mouse event's
+action and button, with both of its pixels or neither, and each but a paste fits a message`, and,
+to a `name@host` session, one whose line to the host would pass 1 MiB, `each key event's line to
+the host takes at most 1048576 bytes`. `session/input`, `session/keys` and `session/resize` are
+answered `done` once the session's daemon stepped their keys or size and dropped none of their
+keys: `serve` writes them on the attach's connection to the daemon, followed by an `info` request
+when none is in flight, and the daemon answers that only once it stepped every frame before it,
+telling first how many bytes of the connection's keys it dropped, so one answer confirms every
+control written before it. The daemon holds at most 4 MiB of keys for a program that does not read
+its terminal, and drops, whole, each frame of keys that would pass that: when an answer tells more
+bytes dropped than the one before it, each `session/input` and `session/keys` it covers is
+answered -32803, `the session's daemon dropped N bytes of the keys of this request and of those
+answered with it: its program left unread all the input its daemon holds for it`, since the count
+does not say whose keys it dropped, and each
 `session/resize` `done`, since the daemon drops no size. So `done` says the daemon took all of a
 request's keys, not that the program read them. A control the daemon never confirms, as when it
 lets the client go at a detach, a kill, a cut-off or the session's end and reads nothing more, is
@@ -295,10 +310,10 @@ on the host answered out of turn`; but a host's `serve` of a build before 398 an
 whatever its session's daemon dropped, so a `session/input` it answered so is answered -32803,
 `HOST runs build N of linger, whose serve does not tell what its session's daemon drops, so these
 keys may or may not have reached the session; upgrade it`, and a `session/resize` as it answered.
-A read-only attach refuses both with -32001, `read-only: input refused`, and its session receives
-nothing of them; an attach is read-only from then on once its connection to the daemon is gone,
-as when the session ends, once its daemon hung up on it, which `serve` sees before it steps the
-client's next line, or once a write on it failed. When the session ends, the last update carries
+A read-only attach refuses all three with -32001, `read-only: input refused`, and its session
+receives nothing of them; an attach is read-only from then on once its connection to the daemon is
+gone, as when the session ends, once its daemon hung up on it, which `serve` sees before it steps
+the client's next line, or once a write on it failed. When the session ends, the last update carries
 `closed`, the result of the attach: the answer its ending gives, how the session ended as `ending`,
 and what the attach said as `said`, as of the daemon's last message when that ended it, before the
 line that says how the session ended, which `ending` gives. Every session `linger attach` reaches,
@@ -315,46 +330,68 @@ daemon while 64 KiB wait for the client, the daemon closes the connection once i
 its cap, the attach refuses the client's keys and size with -32001 from then on, and the last
 update carries `closed`.
 
-A client that draws a grid follows a session's terminal as serve-table 1's table, the protocol
-whose text is `protocol/serve-table-1.txt`. `session/table` (`name`, optional `readOnly`) attaches
-to the session as `session/attach` does, writable unless `readOnly`, and reaches every session it
-reaches, a `name@host` session through its host's `session/table`; it answers `done`, and from then
-on `session/table/changed` brings the client's grid to the session's screen, the one
-`session/screen` follows: its params are serve-table 1's frame, the `version`, its number, 1 for the
-first, the `size`, each row that changed, whole, as runs of cells drawn in one pen, the `cursor` and
-the `title`, with the `subscription`, the latest when the client reads late, never a backlog. The
-frames take a new size once the session's next output confirms it, as `session/screen`'s rows do.
-`session/input`, `session/resize` and `session/detach` work on a table as on an attach, the first
-two answered `done` as an attach's are: a table not answered yet refuses them with -32602,
-`no such subscription`, and a read-only table, or one whose connection to the daemon is gone or
-hung up, with -32001. When the session ends, the last update carries the frame of the screen its
-program left, the name's final screen, or, after a kill, which leaves none, the last screen the
-table saw, and `closed`, with how it ended and, as `said`, what the table's request said, as
-`attach` says it.
+A client that draws a grid follows a session's terminal as serve-table 2's table, a protocol with
+no text of its own: the statements of `Linger/App/CoreSpec/Screen.lean` and
+`Linger/App/CoreSpec/Serve.lean` are its protocol. `session/table` (`name`, optional `readOnly`)
+attaches to the session as `session/attach` does, writable unless `readOnly`, and reaches every
+session it reaches, a `name@host` session through its host's `session/table`; it answers `done`,
+and from then on `session/table/changed` brings the client's grid to the session's screen, the one
+`session/screen` follows, with the `subscription`, the latest when the client reads late, never a
+backlog. Its params are serve-table 2's frame, whose members are, by key: `clipboard`, the writes
+the session's program asked for (OSC 52) since the frame before,
+`{"dropped":N,"writes":[[SELECTION,DATA],...]}`, the last 16, each `null` when too long to hold,
+and how many came before them, never a read of the clipboard; `cursor`, `[Y,X,SHOWN]`; `history`,
+what changed of the lines that left the top of the screen,
+`{"back":N,"dropped":N,"erase":B,"length":N,"rows":[ROW,...]}`: a pane drops what it holds of
+them when `erase` is true and else its `back` newest, then appends a gap for each of the `dropped`
+and the `rows`, oldest first, at most 1000, and keeps the newest `length`, which the first frame,
+the first after the table's connection to the session ends and the first after the program erased
+them carry whole; `modes`, as the program set them, `appCursor` (DECCKM), `appKeypad` (DECKPAM),
+`bracketedPaste` (2004), `cursorBlink`, `cursorShape` (0 to 6, as DECSCUSR sets it), `focus`
+(1004), `mouse` (0, 9, 1000, 1002 or 1003), `mouseEncoding` (0, 1005, 1006, 1015 or 1016) and
+`reverseVideo` (DECSCNM); `rows`, each row that changed, whole, `[[INDEX,ROW],...]`; `size`,
+`[ROWS,COLS]`; `title`, its code points; and `version`, its number, 1 for the first. A row is its
+runs of cells drawn in one pen, each `[PEN,[CELL,...]]`, a pen `[FG,BG,ATTRS]`, each colour
+`null` for the pane's own, a palette index or `[R,G,B]`, and its attributes the sum of bold 1,
+dim 2, italic 4, underline 8, reverse 16, strike 32 and blink 64, and a cell `[WIDTH,SCALAR,...]`,
+1 wide, or 2 on a wide character's left half and 0, with no scalar, on its right half, its scalars
+the code points of the character it draws and of its marks, as `capture` prints them. The frames
+take a new size once the session's next output confirms it, as `session/screen`'s rows do. A
+`name@host` table whose host sends a frame serve-table 2 does not admit, as a host whose `serve`
+speaks serve-table 1 does, ends, saying `the host sent a frame serve-table 2 does not admit`.
+`session/input`, `session/keys`, `session/resize` and `session/detach` work on a table as on an
+attach, the first three answered `done` as an attach's are: a table not answered yet refuses them
+with -32602, `no such subscription`, and a read-only table, or one whose connection to the daemon
+is gone or hung up, with -32001. When the session ends, the last update carries the frame of the
+screen its program left, the name's final screen, or, after a kill, which leaves none, the last
+screen the table saw, and `closed`, with how it ended and, as `said`, what the table's request
+said, as `attach` says it.
 
 ## Panes
 
 `linger serve-table NAME` serves a session's screen to a pane, a program that draws it, as
-serve-table 1 on its standard input and output, one JSON-RPC 2.0 object a line, each in canonical
-JSON. Its first line is the hello,
-`{"jsonrpc":"2.0","method":"serve/hello","params":{"digest":"sha256:…","protocol":"serve-table","version":1}}`,
-whose digest is the SHA-256 of `protocol/serve-table-1.txt`. It opens the session's table on a
-`serve` of its own and writes each update as a frame, `screen/changed`, the k-th numbered k. The
-pane's `ui/input` types the UTF-8 of its `bytes` into the session and `ui/resize` gives the session
-its `rows` and `cols`, each 1 to 1000, which the frames take once the session's next output confirms
-them. `serve-table` reads the pane's lines once the table is open, so the size and keys a pane sends
-as it starts reach the session, and hands each control to its `serve` as the table's
-`session/input` or `session/resize`; it answers the control by its id once `serve` answered that,
+serve-table 2 on its standard input and output, one JSON-RPC 2.0 object a line, each in canonical
+JSON. Its first line is the hello, which names the protocol and its version,
+`{"jsonrpc":"2.0","method":"serve/hello","params":{"protocol":"serve-table","version":2}}`. It
+opens the session's table on a `serve` of its own and writes each update as a frame,
+`screen/changed`, the k-th numbered k, its params the frame's members as `session/table/changed`
+carries them. The pane's `ui/input` types the UTF-8 of its `bytes` into the session, `ui/keys` its
+`events`, each as `session/keys` carries it, and `ui/resize` gives the session its `rows` and
+`cols`, each 1 to 1000, which the frames take once the session's next output confirms them.
+`serve-table` reads the pane's lines once the table is open, so the size and keys a pane sends as
+it starts reach the session, and hands each control to its `serve` as the table's `session/input`,
+`session/keys` or `session/resize`; it answers the control by its id once `serve` answered that,
 `{"version":N}`, N the number of the last frame written before the answer, 0 before the first, and
 otherwise with `serve`'s error, so a success means the session's daemon stepped the keys or the
 size, as `serve`'s `done` does.
-`--read-only` attaches read-only and refuses both with -32001, `read-only: input refused`, the error
-`serve` gives a read-only attach's input. A control's params read as `serve` reads a method's: a
-member the control does not define is ignored, and a member missing or of another type gets
--32602, its `data` `serve`'s reason, such as `ui/resize: rows: expected a natural number, found
-decimal 1.0`, as does a size outside 1 to 1000. A line that is no JSON text, one longer than 1 MiB
-or with a lone surrogate's escape among them, gets -32700 and one that is no request -32600, each
-with id null, a method serve-table 1 does not have -32601, by its id, and a notification nothing.
+`--read-only` attaches read-only and refuses all three with -32001, `read-only: input refused`, the
+error `serve` gives a read-only attach's input. A control's params read as `serve` reads a
+method's: a member the control does not define is ignored, and a member missing or of another type
+gets -32602, its `data` `serve`'s reason, such as `ui/resize: rows: expected a natural number,
+found decimal 1.0`, as does a size outside 1 to 1000. A line that is no JSON text, one longer than
+1 MiB or with a lone surrogate's escape among them, gets -32700 and one that is no request -32600,
+each with id null, a method serve-table 2 does not have -32601, by its id, and a notification
+nothing.
 When the session ends, the last line is the frame of the screen its program left, even when it
 ended as the table opened, its daemon closing the table's connection before it let the table in,
 and nothing follows it; `serve-table` exits as `attach` does of that ending, saying on standard
@@ -364,10 +401,6 @@ its standard output closed, it lets the session go at once and exits 1. It reach
 `attach` reaches: a saved one, which it resumes, or shows read-only and keeps saved; an ended one
 whose ending nobody saw, whose final screen it shows before it exits with that ending; and a
 `name@host` session, through its host's `serve`.
-
-A frame cannot say what serve-table 1 has no word for: blink, which has no attribute bit and is
-dropped, the cursor's shape, the terminal's modes, which keys and mouse reports a program asked for
-among them, and the lines that left the screen.
 
 ## Upgrades
 

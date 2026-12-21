@@ -716,12 +716,12 @@ def itermVerdict (key : List UInt8) : Verdict :=
 
 /-- An OSC's verdict by its payload, as its number reads (`oscNumber`): a title, OSC 0 or OSC 2,
 by `titleVerdict`; the icon's name, a hyperlink, a colour's set or reset and a clipboard's set
-depart from the model, but a colour's or a clipboard's payload holding a `?` that is no query the
-terminal owns, which a client would answer, is withheld; the working directory (OSC 7), a
-notification (OSC 9, 99 and 777) or a progress report (OSC 9;4) and the shell's marks (OSC 133,
-633 and 3008) are inert; iTerm2's OSC 1337 by `itermVerdict`; and every other is withheld: a font
-(OSC 50), a log file (OSC 46), the pointer's shape and colours, xterm's other settings and every
-unknown number among them. -/
+(`Mediation.clipSets`) depart from the model, but a colour's payload holding a `?` that is no query
+the terminal owns, which a client would answer, and an OSC 52 that sets no clipboard are withheld;
+the working directory (OSC 7), a notification (OSC 9, 99 and 777) or a progress report (OSC 9;4)
+and the shell's marks (OSC 133, 633 and 3008) are inert; iTerm2's OSC 1337 by `itermVerdict`; and
+every other is withheld: a font (OSC 50), a log file (OSC 46), the pointer's shape and colours,
+xterm's other settings and every unknown number among them. -/
 @[expose]
 def oscVerdict (p : List UInt8) : Verdict :=
   match oscNumber p with
@@ -730,7 +730,7 @@ def oscVerdict (p : List UInt8) : Verdict :=
   | some 2 => titleVerdict false p
   | some 1 => .departs .iconName
   | some 8 => .departs .hyperlink
-  | some 52 => if p.contains 0x3F then .withheld else .departs .clipboard
+  | some 52 => if Mediation.clipSets p then .departs .clipboard else .withheld
   | some 7 | some 9 | some 99 | some 133 | some 633 | some 777 | some 3008 => .inert
   | some 1337 => itermVerdict ((p.drop 5).takeWhile fun b => b != 0x3D)
   | some n =>
@@ -740,17 +740,21 @@ def oscVerdict (p : List UInt8) : Verdict :=
 
 /-- What an OSC clients are shown is, by its payload `p`, as the scanner holds one longer than
 `Mediation.oscCap` whole (`Mediation.Held`): a title, OSC 0 or OSC 2, by its number, since the
-bytes of its text so far may not decode; a data string, whose verdict departs from the model for a
-clipboard's set or for an image, an iTerm2 file; a control string, any other whose verdict shows it
-as written; and none, an OSC clients are not shown. A file iTerm2 sends in parts, `MultipartFile`,
-`FilePart` and `FileEnd`, is as many data strings, each held on its own. -/
+bytes of its text so far may not decode; a data string, an OSC 52 whose bytes so far begin a
+clipboard's set (`Mediation.clipBegins`), its `;` among them or yet to come, or one whose verdict
+departs from the model for a clipboard's set or for an image, an iTerm2 file; a control string,
+any other whose verdict shows it as written; and none, an OSC clients are not shown. A file iTerm2
+sends in parts, `MultipartFile`, `FilePart` and `FileEnd`, is as many data strings, each held on
+its own. -/
 @[expose]
 def oscKind (p : List UInt8) : Option Mediation.Held :=
   if oscNumber p = some 0 ∨ oscNumber p = some 2 then some .title
   else
-    match oscVerdict p with
-    | .departs .clipboard | .departs .images => some .data
-    | verdict => if verdict.written then some .control else none
+    if Mediation.clipBegins p then some .data
+    else
+      match oscVerdict p with
+      | .departs .clipboard | .departs .images => some .data
+      | verdict => if verdict.written then some .control else none
 
 /-- A DCS's head, the parameter bytes, `0` to `?`, then the intermediate bytes, ` ` to `/`, its
 data begins with, and its final byte, `@` to `~`, when that comes within `Mediation.csiCap` bytes
@@ -790,7 +794,9 @@ def Token.unowned : Token → Verdict
   | .text c => .reads [.print c]
   | .control b => controlVerdict b
   | .csi m ps f => csiVerdict (m.toList ++ Vt.Ref.params ps) f
-  | .osc p _ => oscVerdict p
+  | .osc p st =>
+    if Mediation.shownPayload p = p then oscVerdict p
+    else .rewrites (Token.osc (Mediation.shownPayload p) st).bytes
   | .str i d => strVerdict i d
   | .esc f => escVerdict f
   | .raised t _ => t.unowned.lowered t.bytes
@@ -804,12 +810,12 @@ def Token.unowned : Token → Verdict
 /-- What the mediator does with a token: it owns it (`Token.owned`), or, for a printable ASCII
 character, reads it as the model does; a control by `controlVerdict`; a control sequence, written
 by its numbers or by its bytes, by `csiVerdict`, and one longer than the scanner holds of one by
-`longVerdict`; an OSC by `oscVerdict`; a string by `strVerdict`; an escape sequence by
-`escVerdict` or `escSeqVerdict`; a character from U+0080 by `charVerdict`;
-a token written with a raised byte as it reads, shown lowered (`Verdict.lowered`), whether or not
-a client folds it; and a byte that begins no character, for which the terminal draws U+FFFD,
-rewritten to U+FFFD's UTF-8, so that a client draws U+FFFD whatever it would draw for the
-byte. -/
+`longVerdict`; an OSC by `oscVerdict`, but one that sets a clipboard holding format effectors,
+rewritten without them (`Mediation.shownPayload`); a string by `strVerdict`; an escape sequence
+by `escVerdict` or `escSeqVerdict`; a character from U+0080 by `charVerdict`; a token written with
+a raised byte as it reads, shown lowered (`Verdict.lowered`), whether or not a client folds it;
+and a byte that begins no character, for which the terminal draws U+FFFD, rewritten to U+FFFD's
+UTF-8, so that a client draws U+FFFD whatever it would draw for the byte. -/
 @[expose]
 def Token.verdict (t : Token) : Verdict := if t.owned then .owned else t.unowned
 

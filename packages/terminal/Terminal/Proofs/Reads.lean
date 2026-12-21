@@ -666,7 +666,7 @@ theorem repeats_flat {v : Vt} (hb : v.atBoundary = true) (t : Stream.Token) (ok 
   | seq ps is f => exact repeats_seq hb ok hr
   | text c => cases hu
   | control b => exact absurd hu (Mediation.control_ne_rep b)
-  | osc p st => exact absurd hu (Mediation.osc_ne_rep p)
+  | osc p st => exact absurd hu (Mediation.osc_unowned_ne_rep p st)
   | str i d => exact absurd hu (Mediation.str_ne_rep i d)
   | esc f => exact absurd hu (Mediation.esc_ne_rep f)
   | raised t' i => exact absurd rfl (hn t' i)
@@ -2039,7 +2039,11 @@ theorem osc_reads {v : Vt} (hb : v.atBoundary = true) {p : List UInt8} {st : Boo
     (hr : (Stream.Token.osc p st).unowned = .reads ss) :
     (∀ s ∈ ss, s.Ok) ∧ v.feed (Stream.Token.osc p st).bytes = v.feed (ss.flatMap Ref.Seq.bytes) := by
   obtain ⟨hg, hu⟩ := (atBoundary_iff v).1 hb
-  have hr' : Stream.oscVerdict p = .reads ss := hr
+  have hr' : Stream.oscVerdict p = .reads ss := by
+    simp only [Stream.Token.unowned] at hr
+    split at hr
+    · exact hr
+    · cases hr
   unfold Stream.oscVerdict at hr'
   split at hr'
   all_goals first

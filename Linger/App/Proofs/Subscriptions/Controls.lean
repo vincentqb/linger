@@ -1,7 +1,7 @@
 module
 
 public import Linger.App.CoreSpec
-public import Linger.App.CoreSpec.Wrong
+public import Linger.App.CoreSpec.Wrong.Serve
 import all Linger.App.CoreSpec
 import all Linger.App.CoreSpec.Screen
 import all Linger.App.CoreCode.Serve
@@ -115,7 +115,7 @@ theorem hostless_attaching (s : State) :
 daemon's confirmation of the controls `near`. -/
 def tableAwaiting (near : Near) : StateRec :=
   { stage := .ready protocolVersion, clientName := "leanvim",
-    watches := [(.integer 2, .table false 0 none blankGrid {} (.near near))],
+    watches := [(.integer 2, .table false 0 none blankGrid {} {} (.near near))],
     queue := [.watch (.integer 2)] }
 
 /-- **A size of the table `2` that its link has room for goes to its daemon**, the link awaiting
@@ -134,7 +134,7 @@ theorem step_tableAwaiting (near : Near) (room : (near.fenced ++ near.waiting).l
     rw [frames,
       converse_local (tableAwaiting near) (some (some (.integer 3))) (.integer 2)
         [.resize (1 : Nat).toUInt32 (1 : Nat).toUInt32]
-        (.table false 0 none blankGrid {} (.near near)) near
+        (.table false 0 none blankGrid {} {} (.near near)) near
         (by simp [State.watching, tableAwaiting]) rfl rfl]
     dsimp only [fence]
     rw [ite_eq_right (List.cons_ne_nil _ _), ite_eq_left room]
@@ -182,7 +182,8 @@ table `2`, its daemon has yet to confirm every one (`fullNear`). -/
 theorem reach_tableFull :
     reach State.init step
         (cleanHandshake ++
-          [tableLine, .tabled (.integer 2) blankGrid, sizing (.integer 3) (.integer 2) 1 1] ++
+          [tableLine, .tabled (.integer 2) { grid := blankGrid },
+            sizing (.integer 3) (.integer 2) 1 1] ++
           List.replicate 63 (sizing (.integer 3) (.integer 2) 1 1)) =
       tableAwaiting fullNear := by
   rw [reach_append, reach_fenced]
@@ -364,6 +365,51 @@ theorem unsubscribeKept_held {σ D : Type} (watching : σ → Id → Option (Wat
   simp only [unsubscribingFrom, unsubscribeKept, (unsubscribing_line n key).1,
     (unsubscribing_line n key).2, held, ↓reduceIte]
 
+/-! ## Key events typed as bytes -/
+
+/-- A press of the left button that carries its column in pixels and not its row. -/
+def halfPixel : Stroke := .mouse "press" none "left" 0 none 0 none (some 0) none
+
+/-- `halfPixel` names no event (`Stroke.events?`): it carries one of its pixels alone. -/
+theorem halfPixel_unread : Stroke.events? [halfPixel] = none := by
+  simp [Stroke.events?, Stroke.event?, Stroke.pixels?, halfPixel]
+
+/-- `keysTyped` steps a line of a call other than `session/keys` as the step it wraps does. -/
+theorem keysTyped_other {σ : Type} (reader : ExactJSON.FromValue Method)
+    (step : σ → Event → σ × List Effect) (s : σ) (v : Value) {asked : Option Id} {method : String}
+    {params : Value} (got : ExactJSON.RPC.request? v = some (asked, method, params))
+    (other : method ≠ "session/keys") :
+    keysTyped reader step s (.received (.ok v)) = step s (.received (.ok v)) := by
+  simp only [keysTyped, got]
+  split
+  · simp_all
+  · rfl
+
+/-- `keysTyped` steps `session/input` as the step it wraps does. -/
+theorem keysTyped_typing {σ : Type} (reader : ExactJSON.FromValue Method)
+    (step : σ → Event → σ × List Effect) (s : σ) (n key : Id) (data : String) :
+    keysTyped reader step s (typing n key data) = step s (typing n key data) :=
+  keysTyped_other reader step s _ (typing_line n key data).1 (by decide)
+
+/-- `keysTyped` takes `session/keys` of key events that name none (`Stroke.events?`) as
+`session/input` of no keys. -/
+theorem keysTyped_unread {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) (n key : Id)
+    (strokes : List Stroke) (unread : Stroke.events? strokes = none) :
+    keysTyped Method.reader step s (keying n key strokes) = step s (typing n key "") := by
+  simp only [keying, keysTyped, (keying_line n key strokes).1, (keying_line n key strokes).2,
+    unread, Option.getD_none, List.flatMap_nil]
+  rfl
+
+/-- **`keysTyped` reaches over a clean handshake the state the step it wraps reaches.** -/
+theorem keysTyped_handshake :
+    reach State.init (keysTyped Method.reader step) cleanHandshake =
+      reach State.init step cleanHandshake := by
+  refine reach_along _ _ fun s ev mem => ?_
+  simp only [cleanHandshake, List.mem_cons, List.not_mem_nil, or_false] at mem
+  rcases mem with rfl | rfl
+  · exact congrArg Prod.fst (keysTyped_other _ _ s _ (request?_initialize _ _) (by decide))
+  · exact congrArg Prod.fst (keysTyped_other _ _ s _ request?_initialized (by decide))
+
 /-! ## The kills -/
 
 section
@@ -381,7 +427,7 @@ theorem SubscriptionsExact.rejects_keepsOn_input_table :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.keepsOn .input .table impl) json C Sc R colCount utf8s trim P fields := by
   intro h
-  have held := h.2.2.1 (cleanHandshake ++ [tableLine, .tabled (.integer 2) blankGrid])
+  have held := h.2.2.1 (cleanHandshake ++ [tableLine, .tabled (.integer 2) { grid := blankGrid }])
   simp only [Machine.keepsOn, impl] at held
   rw [reach_avoiding (f := keepsOn (D := Session.wire.D) .input .table State.watching step) (g :=
       step) _ (Event.isOn .input) (keepsOn_off .input .table State.watching step) _ rfl,
@@ -390,7 +436,7 @@ theorem SubscriptionsExact.rejects_keepsOn_input_table :
     (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) (Base64.encode [97]) [97] 1 1
               (.ok .null) ⟨"", none⟩ ⟨none, "", none⟩).1
           (Base64.decode_encode [97])).1
-      (.table false 0 none blankGrid {} (.near {})) {} rfl rfl rfl
+      (.table false 0 none blankGrid {} {} (.near {})) {} rfl rfl rfl
   have kept := (fenced.2.1 (inputs_ne_nil flat) (by decide)).2
   simp [keepsOn, occasion?_typing, State.watching, Watch.kind, Watch.withLink, Near.took,
     Session.wire] at kept
@@ -444,7 +490,7 @@ theorem SubscriptionsExact.rejects_keepsOn_resize_table :
     ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
         rowText (Machine.keepsOn .resize .table impl) json C Sc R colCount utf8s trim P fields := by
   intro h
-  have held := h.2.2.1 (cleanHandshake ++ [tableLine, .tabled (.integer 2) blankGrid])
+  have held := h.2.2.1 (cleanHandshake ++ [tableLine, .tabled (.integer 2) { grid := blankGrid }])
   simp only [Machine.keepsOn, impl] at held
   rw [reach_avoiding (f := keepsOn (D := Session.wire.D) .resize .table State.watching step) (g :=
       step) _ (Event.isOn .resize) (keepsOn_off .resize .table State.watching step) _ rfl,
@@ -453,7 +499,7 @@ theorem SubscriptionsExact.rejects_keepsOn_resize_table :
     (((((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) "" [] 1 1 (.ok .null)
                     ⟨"", none⟩ ⟨none, "", none⟩).2.1
                 sizable_one).1
-            (.table false 0 none blankGrid {} (.near {})) {} rfl rfl rfl).1
+            (.table false 0 none blankGrid {} {} (.near {})) {} rfl rfl rfl).1
         (List.cons_ne_nil _ _) (by decide)).2
   simp [keepsOn, occasion?_sizing, State.watching, Watch.kind, Watch.withLink, Near.took,
     Session.wire] at kept
@@ -467,7 +513,8 @@ theorem SubscriptionsExact.rejects_mutesOn_resize_table :
   have held :=
     h.2.2.1
       (cleanHandshake ++
-        [tableLine, .tabled (.integer 2) blankGrid, sizing (.integer 3) (.integer 2) 1 1] ++
+        [tableLine, .tabled (.integer 2) { grid := blankGrid },
+          sizing (.integer 3) (.integer 2) 1 1] ++
         List.replicate 63 (sizing (.integer 3) (.integer 2) 1 1))
   simp only [Machine.mutesOn, impl] at held
   rw [reach_states (f := mutesOn (D := Session.wire.D) .resize .table State.watching step) (g :=
@@ -477,7 +524,7 @@ theorem SubscriptionsExact.rejects_mutesOn_resize_table :
     ((((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) "" [] 1 1 (.ok .null)
                   ⟨"", none⟩ ⟨none, "", none⟩).2.1
               sizable_one).1
-          (.table false 0 none blankGrid {} (.near fullNear)) fullNear rfl rfl rfl).2
+          (.table false 0 none blankGrid {} {} (.near fullNear)) fullNear rfl rfl rfl).2
       (List.cons_ne_nil _ _) (by simp [fullNear, awaitCap])
   simp [mutesOn, occasion?_sizing, State.watching, tableAwaiting, Watch.kind,
     Session.wire] at refused
@@ -798,14 +845,15 @@ theorem SubscriptionsExact.rejects_unsubscribedUnsettled :
   have held :=
     h.2.2.1
       (cleanHandshake ++
-        [tableLine, .tabled (.integer 2) blankGrid, sizing (.integer 3) (.integer 2) 1 1])
+        [tableLine, .tabled (.integer 2) { grid := blankGrid },
+          sizing (.integer 3) (.integer 2) 1 1])
   simp only [Machine.unsubscribedUnsettled, impl] at held
   rw [reach_states (f := unsubscribedUnsettled step) (g := step) _ (fun _ ev => by cases ev <;> rfl)
       _,
     reach_fenced] at held
   exact
     controls_reach_rejects_unsubscribedUnsettled _ protocolVersion rfl (.integer 2)
-      (.table false 0 none blankGrid {}
+      (.table false 0 none blankGrid {} {}
         (.near { fenced := [{ asker := .integer 3, keys := false }] }))
       (by simp [State.watching]) rfl (held protocolVersion rfl).2.2.2.2.1
 
@@ -825,6 +873,28 @@ theorem SubscriptionsExact.rejects_unsubscribeKept :
   rw [unsubscribeKept_held (D := Session.wire.D) State.watching step] at ended
   · simp [State.watching] at ended
   · rfl
+
+/-- **`session/keys` typed as `session/input` of its keys' bytes** refuses key events that name
+none as a control of no subscription, where it should refuse them as unread. -/
+theorem SubscriptionsExact.rejects_keysTyped :
+    ¬SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
+        rowText (Machine.keysTyped impl json.reader) json C Sc R colCount utf8s trim P fields := by
+  intro h
+  have held := h.2.2.1 cleanHandshake
+  simp only [Machine.keysTyped, impl, json_reader] at held
+  rw [keysTyped_handshake, reach_cleanHandshake] at held
+  have unread :=
+    (((held protocolVersion rfl).2.2.2.2.2.1 (.integer 2) (.integer 3) [halfPixel]).2
+        halfPixel_unread).1
+  have unsubscribed :=
+    (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) "" [] 1 1 (.ok .null)
+              ⟨"", none⟩ ⟨none, "", none⟩).1
+          (by simp [Base64.decode])).2.2.2
+      rfl
+  rw [keysTyped_unread _ _ _ _ _ halfPixel_unread] at unread
+  rw [keysTyped_typing, unread] at unsubscribed
+  simp [ExactJSON.RPC.response, ExactJSON.RPC.Error.value, noSuchSubscription,
+    ExactJSON.RPC.invalidParams, unreadStroke] at unsubscribed
 
 end
 

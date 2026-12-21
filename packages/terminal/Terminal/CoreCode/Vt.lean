@@ -225,6 +225,7 @@ structure Ring where
   deriving Repr, Inhabited
 
 /-- Maximum number of rows the scrollback ring retains. -/
+@[expose]
 def sbCap : Nat := 10000
 
 /-- Oldest-first. -/
@@ -481,6 +482,9 @@ structure VtRec where
   private ends : Array End := #[] -- how each row shown ends, by row, read through `rowEnd`
   private stashEnds : Array End := #[] -- how the stashed MAIN grid's rows end while in alt
   private keptEnds : Array End := #[] -- how the kept ALT grid's rows end while MAIN is shown
+  private pushed : Nat := 0 -- rows pushed onto the history, read through `Vt.pushes`
+  private taken : Nat := 0 -- the history's rows a grow took back, read through `Vt.takes`
+  private erased : Nat := 0 -- the history's erasures whole, read through `Vt.erases`
 
 /-- The emulator state, as the headline theorems name it: a definition, because `Challenge.lean`
 declares the type as a hole the program fills, over the sealed record `VtRec`. -/
@@ -572,6 +576,15 @@ def Vt.rowEnd (v : Vt) (y : Nat) : End := endOf v.ends v.rows y
 
 /-- How each history row ends, oldest first, as `scrollback` lists the rows. -/
 def Vt.historyEnds (v : Vt) : List End := v.sb.endsList
+
+/-- How many rows were pushed onto the history. -/
+def Vt.pushes (v : Vt) : Nat := v.pushed
+
+/-- How many of the history's newest rows were taken back onto the screen. -/
+def Vt.takes (v : Vt) : Nat := v.taken
+
+/-- How many times the history was erased whole. -/
+def Vt.erases (v : Vt) : Nat := v.erased
 
 /-- A terminal's `Sticky` fields. -/
 def stick (v : Vt) : Sticky :=
@@ -928,7 +941,7 @@ deliberately not persisted (`Checkpoint.wVt`), so there is nothing on disk to va
 end is read as written, an array of ends of any length reading every row past it as ending hard
 (`endOf`, `Ring.endsArr`), so none is refused, and loads as the fit leaves it: a padded end keeps
 its pad only before a glyph of two columns, and a soft or padded one between rows of two widths
-loads hard (`Ref.loadedEnds`).
+loads hard (`Ref.loadedEnds`). The history's counts load as written.
 
 Claimed by `Vt.ofDecoded_good` and `Vt.ofDecoded_renderable`/`Vt.ofDecoded_tabsOk`
 (nothing bad comes out), `Vt.ofDecoded_of_good` (nothing good is rejected),
@@ -939,14 +952,15 @@ private def Vt.ofDecoded (cols rows : Nat) (grid : Array Row) (cursor : Cursor) 
     (modes : Modes) (top bot : Nat) (tabs : Array Bool) (sb : Ring)
     (altGrid : Option (Array Row × Saved)) (saved : Saved) (title : String)
     (g0Line g1Line shiftOut bell : Bool) (last : Option Char) (slots : Slots) (altKept : Array Row)
-    (altSaved : Saved) (ends stashEnds keptEnds : Array End) : Option Vt :=
+    (altSaved : Saved) (ends stashEnds keptEnds : Array End) (pushed taken erased : Nat) :
+    Option Vt :=
   if h : Vt.dimsOk cols rows = true then
     let v :=
       (Vt.fitWithin
           { cols, rows, grid, cursor, pen, modes, top, bot, tabs, sb, altGrid, saved,
             title := Vt.titleFit title, g0Line, g1Line, shiftOut, bell,
             last := last.filter Vt.repeatable, slots, altKept, altSaved, pstate := .ground,
-            u8need := 0, u8acc := 0, ends, stashEnds, keptEnds }
+            u8need := 0, u8acc := 0, ends, stashEnds, keptEnds, pushed, taken, erased }
           h).confine
     if
         Vt.decodedOk v.cols v.rows v.cursor v.modes v.top v.bot v.sb v.altGrid v.saved v.altSaved
@@ -961,7 +975,7 @@ Every state the door returns is one (`Vt.decodable_of_ofDecoded`). -/
 def Vt.Decodable (v : Vt) : Prop :=
   Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen v.modes v.top v.bot v.tabs v.sb v.altGrid v.saved
       v.title v.g0Line v.g1Line v.shiftOut v.bell v.last v.slots v.altKept v.altSaved v.ends
-      v.stashEnds v.keptEnds =
+      v.stashEnds v.keptEnds v.pushed v.taken v.erased =
     some v
 
 /-! ## Grid primitives (all total) -/
@@ -1035,7 +1049,8 @@ private def Vt.scrollUpPush (v : Vt) (top bot : Nat) (allowSb : Bool) (e : End) 
             if y + 1 < bot then v.rowEnd (y + 1)
             else if allowSb then Ref.unpadded (v.rowEnd bot) else .hard
           else if y = bot then .hard else v.rowEnd y,
-      sb := if top == 0 && v.altGrid.isNone && allowSb then v.sb.push evicted e else v.sb }
+      sb := if top == 0 && v.altGrid.isNone && allowSb then v.sb.push evicted e else v.sb,
+      pushed := if top == 0 && v.altGrid.isNone && allowSb then v.pushed + 1 else v.pushed }
   w.unpadAbove top (!(top == 0 && allowSb))
 
 /-- `scrollUpPush` with the evicted row ending as it does. -/
@@ -1445,7 +1460,9 @@ private def Vt.eraseScreen (v : Vt) (mode : Nat) : Vt :=
     let v := v.eraseLine 1
     (List.range v.cursor.y).foldl (fun v' y => v'.eraseRowSpan y 0 v'.cols) v
   | 2 => (List.range v.rows).foldl (fun v' y => v'.eraseRowSpan y 0 v'.cols) v
-  | 3 => { v with sb := {} } -- the one request that erases history
+  | 3 =>
+    { v with
+      sb := {}, erased := v.erased + 1 } -- the one request that erases history
   | _ => v
 
 /-- IL: insert blank lines at the cursor row, within the region, and move the cursor to the line
@@ -1818,6 +1835,7 @@ def Vt.resize (v : Vt) (cols rows : Nat) : Vt :=
       { v with
         cols := c, rows := r, grid := reshape v.grid back k r c,
         sb := ((v.sb.dropNewest p).pushAll (topRows v.grid v.ends v.rows k)).resized c same (0 < p),
+        pushed := v.pushed + k, taken := v.taken + p,
         cursor := v.cursor.refit v.cols c (min v.cursor.y (r - 1) + p), saved, top := 0,
         bot := r - 1, tabs, altKept := reshape v.altKept [] 0 r c,
         altSaved :=
@@ -1829,6 +1847,7 @@ def Vt.resize (v : Vt) (cols rows : Nat) : Vt :=
       { v with
         cols := c, rows := r, grid := reshape v.grid [] (v.cursor.y + 1 - r) r c,
         sb := ((v.sb.dropNewest p).pushAll (topRows g v.stashEnds v.rows k)).resized c same (0 < p),
+        pushed := v.pushed + (topRows g v.stashEnds v.rows k).length, taken := v.taken + p,
         altGrid :=
           some
             (reshape g back k r c,
@@ -2152,9 +2171,11 @@ private def Vt.stepEsc (v : Vt) (b : UInt8) : Vt :=
           tabs := v.tabs.setIfInBounds v.cursor.x true, -- H HTS
           pstate := .ground }
       | 0x4D => { v.reverseIndex with pstate := .ground } -- M RI
-      | 0x63 => -- c RIS: resets the terminal and erases its history; keeps the title
+      | 0x63 => -- c RIS: resets the terminal and erases its history; keeps the title and the
+        -- history's counts, which count the erasure
         { Vt.init v.cols v.rows with
-          title := v.title, bell := v.bell }
+          title := v.title, bell := v.bell, pushed := v.pushed, taken := v.taken,
+          erased := v.erased + 1 }
       | 0x3D =>
         { v with
           modes := { v.modes with appKeypad := true }, pstate := .ground }

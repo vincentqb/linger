@@ -242,6 +242,32 @@ structure Sized where
   subscription : Id
   deriving DecidableEq, Repr
 
+/-- A key event as `session/keys` carries it, an object of one member that names its kind: a key,
+by its name (`Stroke.nameOf`), with the modifiers held; a mouse event, by its action and its button
+(`Stroke.actionOf`, `Stroke.buttonOf`), with its cell's column and row, from 0, as a frame's cursor
+counts them, the modifiers held and, when the client knows it, its position in pixels; or a paste
+of text. A modifier left out is not held. -/
+inductive Stroke where
+  /-- A key: whether Alt and Ctrl are held, its name and whether Shift is held. -/
+  | key (alt? : Option Bool) (ctrl? : Option Bool) (name : String) (shift? : Option Bool)
+  /-- A mouse event: its action, whether Alt is held, its button, its cell's column, whether Ctrl
+  is held, its cell's row, whether Shift is held, and its column and row in pixels, from 0 at the
+  top left of the terminal's text area, both or neither. -/
+  |
+  mouse (action : String) (alt? : Option Bool) (button : String) (col : Nat) (ctrl? : Option Bool)
+    (row : Nat) (shift? : Option Bool) (x? : Option Nat) (y? : Option Nat)
+  /-- A paste of text. -/
+  | paste (text : String)
+  deriving DecidableEq, Repr
+
+/-- `session/keys`'s params: the key events, in order, and the attach or the table they go to. -/
+structure Strokes where
+  /-- The key events, in order. -/
+  events : List Stroke
+  /-- The attach or the table, by the id of the request that opened it. -/
+  subscription : Id
+  deriving DecidableEq, Repr
+
 /-- Who a client is: its name, and its version when it gives one. -/
 structure Info where
   /-- The name. -/
@@ -347,6 +373,149 @@ def Keys.json (p : Keys) : Value :=
 def Sized.json (p : Sized) : Value :=
   .table
     #[("cols", .integer p.cols), ("rows", .integer p.rows), ("subscription", p.subscription.value)]
+
+/-- A key event as JSON: `{"key": {...}}`, `{"mouse": {...}}` or `{"paste": {"text"}}`, the
+object of its kind's members by increasing key, a modifier left out when absent. -/
+@[expose]
+def Stroke.json : Stroke → Value
+  | .key alt? ctrl? name shift? =>
+    .table
+      #[("key",
+          .table
+            (optional "alt" Value.boolean alt? ++ optional "ctrl" Value.boolean ctrl? ++
+                [("name", Value.string name)] ++
+                optional "shift" Value.boolean shift?).toArray)]
+  | .mouse action alt? button col ctrl? row shift? x? y? =>
+    .table
+      #[("mouse",
+          .table
+            ([("action", Value.string action)] ++ optional "alt" Value.boolean alt? ++
+                [("button", Value.string button), ("col", Value.integer col)] ++
+                optional "ctrl" Value.boolean ctrl? ++
+                [("row", Value.integer row)] ++
+                optional "shift" Value.boolean shift? ++
+                optional "x" (fun x : Nat => Value.integer x) x? ++
+                optional "y" (fun y : Nat => Value.integer y) y?).toArray)]
+  | .paste text => .table #[("paste", .table #[("text", .string text)])]
+
+/-- `session/keys`'s params as JSON. -/
+@[expose]
+def Strokes.json (p : Strokes) : Value :=
+  .table
+    #[("events", .array (p.events.map Stroke.json).toArray), ("subscription", p.subscription.value)]
+
+/-- The name `session/keys` gives a key: the character a key types, alone, and else its own. -/
+@[expose]
+def Stroke.nameOf : Input.Named → String
+  | .char c => String.singleton c
+  | .enter => "enter"
+  | .tab => "tab"
+  | .backspace => "backspace"
+  | .escape => "escape"
+  | .up => "up"
+  | .down => "down"
+  | .right => "right"
+  | .left => "left"
+  | .home => "home"
+  | .end_ => "end"
+  | .pageUp => "pageUp"
+  | .pageDown => "pageDown"
+  | .insert => "insert"
+  | .delete => "delete"
+  | .f n => "f" ++ toString (n.val + 1)
+
+/-- The keys that type no character: Enter, Tab, Backspace, Escape, the cursor keys, Home, End,
+Page Up, Page Down, Insert, Delete and F1 to F12. -/
+@[expose]
+def Stroke.functions : List Input.Named :=
+  [.enter, .tab, .backspace, .escape, .up, .down, .right, .left, .home, .end_, .pageUp, .pageDown,
+    .insert, .delete, .f 0, .f 1, .f 2, .f 3, .f 4, .f 5, .f 6, .f 7, .f 8, .f 9, .f 10, .f 11]
+
+/-- **The key a name names** (`Stroke.nameOf`): a key that types no character, by its name, or the
+printing character a name of one character holds; none of any other name. -/
+@[expose]
+def Stroke.named? (name : String) : Option Input.Named :=
+  match Stroke.functions.find? fun k => Stroke.nameOf k == name with
+  | some k => some k
+  | none =>
+    match name.toList with
+    | [c] => if Input.printing c then some (.char c) else none
+    | _ => none
+
+/-- The name `session/keys` gives a mouse event's action. -/
+@[expose]
+def Stroke.actionOf : Input.Action → String
+  | .press => "press"
+  | .release => "release"
+  | .motion => "motion"
+
+/-- The name `session/keys` gives a mouse button. -/
+@[expose]
+def Stroke.buttonOf : Input.Button → String
+  | .left => "left"
+  | .middle => "middle"
+  | .right => "right"
+  | .none => "none"
+  | .wheelUp => "wheelUp"
+  | .wheelDown => "wheelDown"
+
+/-- The action a name names (`Stroke.actionOf`), none of any other name. -/
+@[expose]
+def Stroke.action? (name : String) : Option Input.Action :=
+  [Input.Action.press, .release, .motion].find? fun a => Stroke.actionOf a == name
+
+/-- The button a name names (`Stroke.buttonOf`), none of any other name. -/
+@[expose]
+def Stroke.button? (name : String) : Option Input.Button :=
+  [Input.Button.left, .middle, .right, .none, .wheelUp, .wheelDown].find? fun b =>
+    Stroke.buttonOf b == name
+
+/-- The modifiers a key event holds, each one left out not held. -/
+@[expose]
+def Stroke.mods (alt? ctrl? shift? : Option Bool) : Input.Mods :=
+  { shift := shift?.getD false, alt := alt?.getD false, ctrl := ctrl?.getD false }
+
+/-- A mouse event's position in pixels, of its column and row in pixels: both, or none for
+neither; nothing for one alone. -/
+@[expose]
+def Stroke.pixels? : Option Nat → Option Nat → Option (Option (Nat × Nat))
+  | some x, some y => some (some (x, y))
+  | none, none => some none
+  | _, _ => none
+
+/-- **The event a key event names**: a key by its name (`Stroke.named?`), a mouse event by its
+action and its button, with its position in pixels when it carries one (`Stroke.pixels?`), and a
+paste, each with the modifiers it holds; none when a name names nothing, or when a mouse event
+carries one of its position's pixels alone. -/
+@[expose]
+def Stroke.event? : Stroke → Option Input.Event
+  | .key alt? ctrl? name shift? =>
+    (Stroke.named? name).map fun k => .key k (Stroke.mods alt? ctrl? shift?)
+  | .mouse action alt? button col ctrl? row shift? x? y? =>
+    (Stroke.action? action).bind fun a =>
+      (Stroke.button? button).bind fun b =>
+        (Stroke.pixels? x? y?).map fun pixels =>
+          .mouse
+            { action := a, button := b, column := col, row, mods := Stroke.mods alt? ctrl? shift?,
+              pixels }
+  | .paste text => some (.paste text)
+
+/-- A modifier as `session/keys` writes it: `true` when held, and left out when not. -/
+@[expose]
+def Stroke.held (held : Bool) : Option Bool := if held then some true else none
+
+/-- **An event as `session/keys` carries it**, which `Stroke.event?` reads back: a key by its name,
+a mouse event by its action and its button, with its position in pixels when it has one, and a
+paste, each modifier written only when held. -/
+@[expose]
+def Stroke.of : Input.Event → Stroke
+  | .key k mods =>
+    .key (Stroke.held mods.alt) (Stroke.held mods.ctrl) (Stroke.nameOf k) (Stroke.held mods.shift)
+  | .mouse e =>
+    .mouse (Stroke.actionOf e.action) (Stroke.held e.mods.alt) (Stroke.buttonOf e.button) e.column
+      (Stroke.held e.mods.ctrl) e.row (Stroke.held e.mods.shift) (e.pixels.map (·.1))
+      (e.pixels.map (·.2))
+  | .paste text => .paste text
 
 /-- Who a client is, as JSON. -/
 @[expose]
@@ -555,10 +724,10 @@ def Remote.tabling (render : Value → String) (name : String) (readOnly : Bool)
 
 /-- What linger writes a host's `serve` with `render` of a message a control of `serve`'s attach or
 table `id` forwards to it (`Effect.forward`), `next` the id of the next request: its keys as
-`session/input`, with the params `keys` writes of them, and its size as `session/resize`, as an
-attach's (`Remote.up`), each a request with that id when the control awaits the host's answers
-(`asks`), and otherwise a notification, which the host answers nothing; nothing of any other
-message. -/
+`session/input`, with the params `keys` writes of them, its size as `session/resize`, as an
+attach's (`Remote.up`), and the events its keys mean as `session/keys` (`Session.Wire.Key.joinFrom`,
+`Stroke.of`), each a request with that id when the control awaits the host's answers (`asks`), and
+otherwise a notification, which the host answers nothing; nothing of any other message. -/
 @[expose]
 def Remote.forwarded (render : Value → String) (keys : Id → List UInt8 → Value) (id : Id)
     (asks : Bool) (next : Nat) : Session.Wire.Msg → Option String
@@ -570,6 +739,16 @@ def Remote.forwarded (render : Value → String) (keys : Id → List UInt8 → V
     some
       (if asks then Remote.request render next "session/resize" (Remote.size id cols rows)
       else Remote.notification render "session/resize" (Remote.size id cols rows))
+  | .keys ks =>
+    some
+      (if asks then
+        Remote.request render next "session/keys"
+          (Strokes.json
+            { events := (Session.Wire.Key.joinFrom "" ks).map Stroke.of, subscription := id })
+      else
+        Remote.notification render "session/keys"
+          (Strokes.json
+            { events := (Session.Wire.Key.joinFrom "" ks).map Stroke.of, subscription := id }))
   | _ => none
 
 end Linger.App.Serve

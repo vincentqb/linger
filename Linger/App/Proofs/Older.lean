@@ -1,11 +1,11 @@
 module
 
 public import Linger.App.CoreCode.RemoteClient
-public import Linger.App.CoreSpec.Wrong
+public import Linger.App.CoreSpec.Wrong.Serve
 import all Linger.App.CoreSpec
 import all Linger.App.CoreSpec.Frozen
 import all Linger.App.CoreSpec.Remote
-import all Linger.App.CoreSpec.Wrong
+import all Linger.App.CoreSpec.Wrong.Serve
 import all Linger.App.CoreCode.Serve
 import all Linger.App.CoreCode.RemoteClient
 import all Linger.App.Proofs.Hosts
@@ -19,9 +19,9 @@ import all Linger.App.Proofs.RemoteClient
 linger reads the lines older hosts' `serve` wrote (`Frozen.hosts`) as what they are: of each, its
 welcome and then its result of a listing are a listing of no record, its welcome and then its
 refusal of a call are the usage answer, and its update of an attach shows the bytes it carries; and
-257's update of a table gives the grid of its frame and relays nothing. A client that reads no
-error whose data is no text reads 243's refusal as no answer, and one that takes no welcome that
-lists no `session/table` reads 243's listing as no handshake. -/
+257's update of a table, a frame of serve-table 1, gives no look and ends the table. A client that
+reads no error whose data is no text reads 243's refusal as no answer, and one that takes no welcome
+that lists no `session/table` reads 243's listing as no handshake. -/
 
 public section
 
@@ -173,30 +173,24 @@ private theorem shown_output (bytes : List UInt8) :
   rw [relay_output carried, shown_outputFrames]
   simp [member?, List.lookup, Session.Wire.shown]
 
-/-- 257's update of a table is the notification of its frame's update of the table 2. -/
+/-- 257's update of a table is the notification of params that name the table 2 and write no
+clipboard. -/
 private theorem changed257_eq :
-    Frozen.changed257 =
-      notification "session/table/changed" (Table.update (.integer 2) Frozen.frame257 none) := rfl
+    ∃ ms : Array (String × Value),
+      Frozen.changed257 = notification "session/table/changed" (.table ms) ∧
+        member? "subscription" (.table ms) = some (ExactJSON.RPC.RequestId.integer 2).value ∧
+        member? "clipboard" (.table ms) = none :=
+  ⟨_, rfl, by simp [member?, List.lookup, ExactJSON.RPC.RequestId.value], by simp [member?]⟩
 
-/-- 257's update of a table gives the grid of its frame and relays nothing. -/
+/-- 257's update of a table, a frame of serve-table 1, gives no look and ends the table. -/
 private theorem table257 :
-    Remote.tableRelay (.integer 2) none Frozen.changed257 =
-      (some (Table.Grid.apply none Frozen.frame257), []) := by
-  have note :
-    notification? Frozen.changed257 =
-      some ("session/table/changed", Table.update (.integer 2) Frozen.frame257 none) := by
-    rw [changed257_eq]
+    Remote.tableRelay (.integer 2) none Frozen.changed257 = (none, [.err Remote.unadmitted]) := by
+  obtain ⟨ms, changed, named, clipless⟩ := changed257_eq
+  refine (Remote.tables (.integer 2)).2.1 none _ _ ?_ named fun f _ written => ?_
+  · rw [changed]
     exact notification?_table _ _
-  have named :
-    member? "subscription" (Table.update (.integer 2) Frozen.frame257 none) =
-      some (.integer 2) := by
-    simp [Table.update, optional, Table.Frame.head, Table.Frame.tail, member?, List.lookup,
-      ExactJSON.RPC.RequestId.value]
-  have admits : Table.Admits Frozen.frame257 := by
-    unfold Table.Admits
-    simp [Frozen.frame257, Table.Cell.Admitted]
-  rw [(Remote.tables (.integer 2)).1 none _ _ _ note named admits (Table.update_writtenIn _ _ _)]
-  simp [Remote.tableEnd, Table.update_closed]
+  · rw [((Table.Frame.writtenIn_iff f _).mp written).1] at clipless
+    cases clipless
 
 /-- **linger reads what older hosts' `serve` wrote as what it is.** -/
 theorem Remote.older : Remote.Older remote.heard remote.relay remote.tableRelay := by

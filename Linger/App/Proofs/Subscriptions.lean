@@ -1,7 +1,7 @@
 module
 
 public import Linger.App.CoreSpec
-import Linger.App.CoreSpec.Wrong
+import Linger.App.CoreSpec.Wrong.Serve
 import Linger.App.CoreCode.Peer
 import Linger.App.CoreCode.Serve
 import Linger.Os.CoreCode.Answer
@@ -33,8 +33,8 @@ sessions table follow what they watch, and what a control's answer means; what e
 the sessions table (`TableKept`); the connection's first state, and the watches every event keeps,
 the effects it owns and their counts (`WatchesKept`, `EffectsNamed`, proved in
 Linger/App/Proofs/Frame.lean, and `EffectsCounted`, in Linger/App/Proofs/Count.lean); how a remote
-attach is relayed, how a table's projection is serve-table 1's peer, how a log keeps its last
-entries and how a remote table shows the frames its host sends (`Remote.Tables`, proved in
+attach is relayed, how a table's projection is serve-table 2's peer, how a log keeps its last
+entries and how linger takes each frame a host's table sends as it is (`Remote.Tables`, proved in
 Linger/App/Proofs/RemoteTable.lean), as `Linger.App.Serve.SubscriptionsExact`. The headlines it
 took the place of are derived here of any parts that meet it, at every state a connection holds
 where they were stated of every ready state, and it is proved of linger's own. -/
@@ -130,7 +130,7 @@ theorem SubscriptionsExact.changed_exactly
       M.subscription (M.step (reach M.init M.step evs) .writable).1 = some id ∧
       M.told (M.step (reach M.init M.step evs) .writable).1 = some now ∧
       M.latest (M.step (reach M.init M.step evs) .writable).1 = some now :=
-  let held := (h.2.2.1 evs version ready).2.2.2.2.2.2 id was now subscribed toldWas latestNow
+  let held := (h.2.2.1 evs version ready).2.2.2.2.2.2.2 id was now subscribed toldWas latestNow
   ⟨held.1, held.2.1, held.2.2.1, held.2.2.2.1⟩
 
 /-- **`remote_attach_exact`, which `subscriptions_exact` replaced**: of any parts whose
@@ -146,14 +146,13 @@ theorem SubscriptionsExact.remote_attach_exact
 /-- **`table_one_renderer`, which `subscriptions_exact` replaced**: of any parts whose
 subscriptions are exact, one renderer draws a table's grids: a row's runs are its cells in maximal
 runs of one pen, and its scalars, trimmed and in UTF-8, are the row as `capture` prints it, and
-every frame of a live terminal's grid is one serve-table 1 admits. -/
+every frame of a live terminal's grid is one serve-table 2 admits. -/
 theorem SubscriptionsExact.table_one_renderer
     (h :
       SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText M J C Sc R colCount utf8s
-        trim P fields) :
-    Table.OneRenderer live rowCount colCount getRow utf8s trim rowText Sc.render Sc.runs Sc.grid Sc.frames :=
-  h.2.1
+        rowText M J C Sc R colCount utf8s trim P fields) :
+    Table.OneRenderer live rowCount colCount getRow getModes utf8s trim rowText Sc.render Sc.runs
+      Sc.grid Sc.frames := h.2.1
 
 /-- **`table_follows`, which `subscriptions_exact` replaced**: of any parts whose subscriptions
 are exact, at every state a connection holds once ready, a table follows its screen exactly, in
@@ -165,8 +164,7 @@ theorem SubscriptionsExact.table_follows
     (evs : List Event) (version : String)
     (ready : M.phase (reach M.init M.step evs) = .ready version) :
     TableFollows M.watching M.step J.result C.answer C.code textChar J.records fields Sc.frames
-      W.feed W.start W.failed (reach M.init M.step evs) :=
-  (h.2.2.1 evs version ready).2.2.2.1
+      W.feed W.start W.failed (reach M.init M.step evs) := (h.2.2.1 evs version ready).2.2.2.1
 
 /-- **`controls_reach`, which `subscriptions_exact` replaced**: of any parts whose subscriptions
 are exact, at every state a connection holds once ready, a control's answer means what
@@ -174,20 +172,18 @@ happened. -/
 theorem SubscriptionsExact.controls_reach
     (h :
       SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText M J C Sc R colCount utf8s
-        trim P fields)
+        rowText M J C Sc R colCount utf8s trim P fields)
     (evs : List Event) (version : String)
     (ready : M.phase (reach M.init M.step evs) = .ready version) :
     ControlsReach M.watching M.step J.result (reach M.init M.step evs) :=
   (h.2.2.1 evs version ready).2.2.2.2.1
 
 /-- **`table_controls`, which `subscriptions_exact` replaced**: of any parts whose subscriptions
-are exact, a table's projection is serve-table 1's peer. -/
+are exact, a table's projection is serve-table 2's peer. -/
 theorem SubscriptionsExact.table_controls
     (h :
       SubscriptionsExact live screenText rowCount getRow cursorPos getModes windowTitle textChar
-        rowText M J C Sc R colCount utf8s
-        trim P fields) :
+        rowText M J C Sc R colCount utf8s trim P fields) :
     Table.Peer.Projects P.start P.readOnly P.version P.ended P.reader P.step := h.2.2.2.2.2.2.1
 
 end Linger.App.Serve
@@ -246,8 +242,8 @@ theorem unwatched_history (s : State) (version : String) (id : Id) (pending : Lo
 /-- **A history's log counts what it drops**, at every ready state. -/
 theorem history_log (s : State) (version : String) (id : Id) (pending left : Log Line)
     (screen : Screen) (found : Api.Found) (said : Log String) (ready : s.phase = .ready version) :
-    HistoryLog State.watching step result Api.answer Os.Answer.code Terminal.Render.textChar
-      records Linger.Session.endingFields s id pending screen left found said :=
+    HistoryLog State.watching step result Api.answer Os.Answer.code Terminal.Render.textChar records
+      Linger.Session.endingFields s id pending screen left found said :=
   ⟨fun asked =>
     ⟨(watched_history_opens s version id screen left ready asked).1,
       ⟨_, (watched_history_opens s version id screen left ready asked).2, by
@@ -355,7 +351,8 @@ theorem subscriptions_exact_holds :
         fun id was now screen left found said =>
         screen_table _ version id was now screen left found said ready,
         table_follows_spec _ version ready, controls_reach_spec _ version ready,
-        fun id rows subscribed => step_opened _ version id rows ready subscribed,
+        keys_reach_spec _ version ready, fun id rows subscribed =>
+        step_opened _ version id rows ready subscribed,
         fun id was now subscribed toldWas latestNow =>
         let written := step_writable _ version id was now ready subscribed toldWas latestNow
         let quiet := table_converges _ version id was now ready subscribed toldWas latestNow

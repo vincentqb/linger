@@ -127,6 +127,13 @@ theorem focusEffects_fits (typist before : Bool) (s : State) :
     trivial
   · simp at he
 
+theorem freshen_fits (s : State) (c : Peer) : ∀ e ∈ (freshen s c).2.2, e.Fits := by
+  unfold freshen
+  dsimp only
+  split
+  · exact resize_fits _ _ _
+  · exact fits_nil
+
 theorem controlResize_fits (s : State) (c : Peer) (cols rows : UInt32) :
     ∀ e ∈ (controlResize s c cols rows).2, e.Fits := by
   intro e he
@@ -173,7 +180,27 @@ theorem onMsg_fits (s : State) (c : Peer) (m : Msg) : ∀ e ∈ (onMsg s c m).2,
       · exact told_fits _ _
     · split
       · exact fits_nil
-      · exact fits_single trivial
+      · refine fits_append ?_ (fits_single trivial)
+        split
+        · exact freshen_fits _ _
+        · exact fits_nil
+  | keys groups =>
+    simp only [onMsg]
+    split
+    · split
+      · exact fits_nil
+      · exact told_fits _ _
+    · split
+      · exact fits_nil
+      · refine fits_append ?_ ?_
+        · split
+          · exact freshen_fits _ _
+          · exact fits_nil
+        · split <;> split
+          · exact fits_nil
+          · exact fits_single trivial
+          · exact fits_nil
+          · exact fits_single trivial
   | resize cols rows =>
     simp only [onMsg]
     split
@@ -181,16 +208,22 @@ theorem onMsg_fits (s : State) (c : Peer) (m : Msg) : ∀ e ∈ (onMsg s c m).2,
       · exact fits_nil
       · exact told_fits _ _
     · split
-      · exact resizeOwned_fits _ _
+      · exact freshen_fits _ _
       · exact controlResize_fits _ _ _ _
   | detachAll =>
     simp only [onMsg]
     split
     · exact fits_single (err_fits _ _ (by decide))
-    · refine fits_append ?_ (fits_single trivial)
-      intro e he
-      obtain ⟨c', -, rfl⟩ := List.mem_map.mp he
-      trivial
+    · refine fits_append (fits_append (fits_append ?_ ?_) ?_) (fits_single trivial)
+      · split
+        · exact fits_nil
+        · exact focusEffects_fits _ _ _
+      · split
+        · exact fits_single trivial
+        · exact fits_nil
+      · intro e he
+        obtain ⟨c', -, rfl⟩ := List.mem_map.mp he
+        trivial
   | kill =>
     simp only [onMsg]
     split
@@ -246,10 +279,8 @@ theorem onMsg_fits (s : State) (c : Peer) (m : Msg) : ∀ e ∈ (onMsg s c m).2,
     exact fits_nil
 
 theorem closeClient_fits (s : State) (id : Nat) : ∀ e ∈ (closeClient s id).2, e.Fits := by
-  simp only [closeClient]
-  split
-  · exact fits_append (focusEffects_fits _ _ _) (fits_single trivial)
-  · exact focusEffects_fits _ _ _
+  intro e he
+  rcases closeClient_effects s id e he with rfl | rfl | ⟨_, _, rfl⟩ <;> trivial
 
 theorem conclude_fits (s : State) (ending : Ending) (keep : Bool) :
     ∀ e ∈ (conclude s ending keep).2, e.Fits := by

@@ -4,12 +4,11 @@ public import Input.CoreSpec
 
 public section
 
-/-! # The input decoder's wrong parts
+/-! # The input package's wrong parts
 
-The wrong decoders and the wrong flush the kills put in place of the decoder's, over
-`Input.CoreSpec`.
-`Challenge.lean` imports this module for its kills. Bodies are exposed: each definition here is
-its own specification. -/
+The wrong decoders, the wrong flush and the wrong encoders the kills put in place of the package's,
+over `Input.CoreSpec`. `Challenge.lean` imports this module for its kills. Bodies are exposed: each
+definition here is its own specification. -/
 
 namespace Input
 
@@ -71,6 +70,35 @@ the paste: its bytes after the split are pasted, and the keys after them with th
 @[expose]
 def heldDropped (state : State) : State × List Key :=
   ({ paste := state.paste }, if state.mode = .escape ∧ state.paste = false then [.escape] else [])
+
+/-- A wrong encoder that sends the cursor keys as `CSI` whatever DECCKM says. -/
+@[expose]
+def csiAlways (m : Modes) (e : Event) : List UInt8 := Event.bytes { m with appCursor := false } e
+
+/-- A wrong encoder that wraps a paste in the bracketed paste markers whatever private mode 2004
+says. -/
+@[expose]
+def alwaysBracketed (m : Modes) (e : Event) : List UInt8 :=
+  Event.bytes { m with bracketedPaste := true } e
+
+/-- A wrong encoder that sends a paste's text as it is, every ESC and other control among it. -/
+@[expose]
+def pasteRaw (m : Modes) : Event → List UInt8
+  | .paste text =>
+    if m.bracketedPaste then Seq.bytes .pasteStart ++ text.toUTF8.toList ++ Seq.bytes .pasteEnd
+    else text.toUTF8.toList
+  | e => Event.bytes m e
+
+/-- A wrong encoder that writes every mouse report in X10's bytes, whatever coding a program
+chose. -/
+@[expose]
+def x10Always (m : Modes) (e : Event) : List UInt8 := Event.bytes { m with coding := .x10 } e
+
+/-- A wrong encoder that reports mouse events as any-event tracking does whenever a program asked
+for any tracking. -/
+@[expose]
+def anyMotion (m : Modes) (e : Event) : List UInt8 :=
+  if m.tracking = .off then Event.bytes m e else Event.bytes { m with tracking := .any } e
 
 /-- A wrong decoder that reads each byte of a mouse report as a value of its own, as X10's
 encoding sends them, and never a byte that leads a two-byte UTF-8 scalar as the start of a value of

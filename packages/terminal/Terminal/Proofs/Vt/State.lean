@@ -328,8 +328,8 @@ theorem decodedOk_iff {cols rows top bot : Nat} {cursor : Cursor} {modes : Modes
 The door fits a record (`Vt.fit`) before it checks it: a record other widths laid out is laid out
 at these (`Vt.relayout`). The fit moves the screens, the history, how their rows end and the
 cursors that stand on them, and nothing else, so the dimensions, the pen, the modes, the scroll
-region, the ruler, the title, the character sets, REP's character, the parser and the decoder that
-come out of the door are the record's. -/
+region, the ruler, the title, the character sets, REP's character, the parser, the decoder and the
+history's counts that come out of the door are the record's. -/
 
 /-- **The fit's frame**: it writes the screens, the history, their ends and the cursors on them,
 and leaves every other field as it was. -/
@@ -378,6 +378,12 @@ theorem fit_pstate (v : Vt) : v.fit.pstate = v.pstate := by rw [frame_fit]
 theorem fit_u8need (v : Vt) : v.fit.u8need = v.u8need := by rw [frame_fit]
 
 theorem fit_u8acc (v : Vt) : v.fit.u8acc = v.u8acc := by rw [frame_fit]
+
+theorem fit_pushed (v : Vt) : v.fit.pushed = v.pushed := by rw [frame_fit]
+
+theorem fit_taken (v : Vt) : v.fit.taken = v.taken := by rw [frame_fit]
+
+theorem fit_erased (v : Vt) : v.fit.erased = v.erased := by rw [frame_fit]
 
 /-- A fit holds at most `sbCap` rows of history: a state laid out already does (`Vt.laidOut`), and
 a relayout keeps the newest `sbCap` (`Ref.mainKept`). -/
@@ -546,10 +552,10 @@ theorem ofDecoded_eq_some {cols rows : Nat} {grid : Array Row} {cursor : Cursor}
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
     {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {altKept : Array Row}
-    {altSaved : Saved} {ends stashEnds keptEnds : Array End} {v : Vt}
+    {altSaved : Saved} {ends stashEnds keptEnds : Array End} {pushed taken erased : Nat} {v : Vt}
     (h :
       Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-          shiftOut bell last slots altKept altSaved ends stashEnds keptEnds =
+          shiftOut bell last slots altKept altSaved ends stashEnds keptEnds pushed taken erased =
         some v) :
     Vt.dimsOk cols rows = true ∧
       v =
@@ -557,7 +563,7 @@ theorem ofDecoded_eq_some {cols rows : Nat} {grid : Array Row} {cursor : Cursor}
             { cols, rows, grid, cursor, pen, modes, top, bot, tabs, sb, altGrid, saved,
               title := Vt.titleFit title, g0Line, g1Line, shiftOut, bell,
               last := last.filter Vt.repeatable, slots, altKept, altSaved, pstate := .ground,
-              u8need := 0, u8acc := 0, ends, stashEnds, keptEnds }).confine ∧
+              u8need := 0, u8acc := 0, ends, stashEnds, keptEnds, pushed, taken, erased }).confine ∧
       (Vt.decodedOk v.cols v.rows v.cursor v.modes v.top v.bot v.sb v.altGrid v.saved v.altSaved
             v.slots &&
           Vt.decodedRenderable v.cols v.grid v.tabs v.altGrid v.altKept) =
@@ -585,10 +591,10 @@ theorem ofDecoded_good {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {p
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
     {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {altKept : Array Row}
-    {altSaved : Saved} {ends stashEnds keptEnds : Array End} {v : Vt}
+    {altSaved : Saved} {ends stashEnds keptEnds : Array End} {pushed taken erased : Nat} {v : Vt}
     (h :
       Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-          shiftOut bell last slots altKept altSaved ends stashEnds keptEnds =
+          shiftOut bell last slots altKept altSaved ends stashEnds keptEnds pushed taken erased =
         some v) :
     Good v := by
   obtain ⟨hd, rfl, hg⟩ := ofDecoded_eq_some h
@@ -641,9 +647,9 @@ theorem ofDecoded_none_of_cols_zero {rows : Nat} {grid : Array Row} {cursor : Cu
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
     {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {altKept : Array Row}
-    {altSaved : Saved} {ends stashEnds keptEnds : Array End} :
+    {altSaved : Saved} {ends stashEnds keptEnds : Array End} {pushed taken erased : Nat} :
     Vt.ofDecoded 0 rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-        shiftOut bell last slots altKept altSaved ends stashEnds keptEnds =
+        shiftOut bell last slots altKept altSaved ends stashEnds keptEnds pushed taken erased =
       none := by
   unfold Vt.ofDecoded
   simp [Vt.dimsOk]
@@ -727,17 +733,17 @@ theorem ring_hardenNewest_toList (r : Ring) : r.hardenNewest.toList = r.toList :
 
 theorem ring_hardenNewest_le {r : Ring} (h : r.size ≤ sbCap) : r.hardenNewest.size ≤ sbCap := h
 
-/-- A resize rewrites only the size, the screens, how their rows end, the history, the cursors, the
-scroll region and the tab ruler, sets the clamped size and, when the size changes, closes a
-synchronized update: every other field is the old state's. -/
+/-- A resize rewrites only the size, the screens, how their rows end, the history and its counts
+of pushes and takes, the cursors, the scroll region and the tab ruler, sets the clamped size and,
+when the size changes, closes a synchronized update: every other field is the old state's. -/
 theorem resize_with (v : Vt) (cols rows : Nat) :
     ∃ (grid : Array Row) (sb : Ring) (altGrid : Option (Array Row × Saved)) (cursor : Cursor) (saved
       : Saved) (top bot : Nat) (tabs : Array Bool) (altKept : Array Row) (altSaved : Saved) (ends
-      stashEnds keptEnds : Array End),
+      stashEnds keptEnds : Array End) (pushed taken : Nat),
       v.resize cols rows =
         { v with
           cols := clampDim cols, rows := clampDim rows, grid, sb, altGrid, cursor, saved, top, bot,
-          tabs, altKept, altSaved, ends, stashEnds, keptEnds,
+          tabs, altKept, altSaved, ends, stashEnds, keptEnds, pushed, taken,
           modes :=
             if clampDim cols = v.cols ∧ clampDim rows = v.rows then v.modes
             else { v.modes with synchronized := false } } := by
@@ -747,17 +753,17 @@ theorem resize_with (v : Vt) (cols rows : Nat) :
   · rw [ite_eq_left hsame, ite_eq_left hsame]
     exact
       ⟨v.grid, v.sb, v.altGrid, v.cursor, v.saved, v.top, v.bot, v.tabs, v.altKept, v.altSaved,
-        v.ends, v.stashEnds, v.keptEnds, by rw [hsame.1, hsame.2]⟩
+        v.ends, v.stashEnds, v.keptEnds, v.pushed, v.taken, by rw [hsame.1, hsame.2]⟩
   · rw [ite_eq_right hsame, ite_eq_right hsame]
     cases v.altGrid with
-    | none => exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩
-    | some x => exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩
+    | none => exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩
+    | some x => exact ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩
 
 /-- A resize sets the clamped size. -/
 theorem resize_dims (v : Vt) (cols rows : Nat) :
     (v.resize cols rows).colCount = clampDim cols ∧
       (v.resize cols rows).rowCount = clampDim rows := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hw⟩ := resize_with v cols rows
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hw⟩ := resize_with v cols rows
   rw [hw]
   exact ⟨rfl, rfl⟩
 
@@ -2255,20 +2261,20 @@ theorem eraseRowSpan_eq (v : Vt) (y a b : Nat) :
       ((List.range (b - a)).foldl (fun (r : Row) i => r.setIfInBounds (a + i) (Cell.erased v.pen))
           row).mend]
 
-/-- A record update: the grid, how its rows end and the history, to which `scrollUpPush` may
-push the evicted line. -/
+/-- A record update: the grid, how its rows end, the history, to which `scrollUpPush` may
+push the evicted line, and its count of pushes. -/
 theorem frame_scrollUpPush (v : Vt) (t b : Nat) (a : Bool) (e : End) :
     v.scrollUpPush t b a e =
       { v with
         grid := (v.scrollUpPush t b a e).grid, sb := (v.scrollUpPush t b a e).sb,
-        ends := (v.scrollUpPush t b a e).ends } := by
+        ends := (v.scrollUpPush t b a e).ends, pushed := (v.scrollUpPush t b a e).pushed } := by
   rfl
 
 theorem frame_scrollUpIn (v : Vt) (t b : Nat) (a : Bool) :
     v.scrollUpIn t b a =
       { v with
         grid := (v.scrollUpIn t b a).grid, sb := (v.scrollUpIn t b a).sb,
-        ends := (v.scrollUpIn t b a).ends } := by
+        ends := (v.scrollUpIn t b a).ends, pushed := (v.scrollUpIn t b a).pushed } := by
   rfl
 
 /-- A scroll that pushes nothing (DL) changes of the history at most how its rows end. -/
@@ -2287,7 +2293,7 @@ theorem frame_lineFeed (v : Vt) :
     v.lineFeed =
       { v with
         grid := v.lineFeed.grid, cursor := v.lineFeed.cursor, sb := v.lineFeed.sb,
-        ends := v.lineFeed.ends } := by
+        ends := v.lineFeed.ends, pushed := v.lineFeed.pushed } := by
   unfold Vt.lineFeed Vt.scrollUp Vt.scrollUpIn Vt.clearPending
   dsimp only
   repeat' split
@@ -2472,13 +2478,14 @@ theorem frame_deleteLines (v : Vt) (n : Nat) :
     rfl
 
 /-- Screen erasure writes only cells, how rows end and how the history's newest row ends, and in
-mode 3 only clears the history. Every other field, including complete tab contents and saved
-state, is exact. -/
+mode 3 only clears the history and counts the erasure. Every other field, including complete tab
+contents and saved state, is exact. -/
 theorem frame_eraseScreen (v : Vt) (m : Nat) :
     v.eraseScreen m =
       { v with
         grid := (v.eraseScreen m).grid, ends := (v.eraseScreen m).ends,
-        sb := if m = 3 then {} else { v.sb with ends := (v.eraseScreen m).sb.ends } } := by
+        sb := if m = 3 then {} else { v.sb with ends := (v.eraseScreen m).sb.ends },
+        erased := if m = 3 then v.erased + 1 else v.erased } := by
   unfold Vt.eraseScreen
   split
   · exact
@@ -2666,7 +2673,7 @@ theorem frame_wrapEnding (v : Vt) (e : End) :
     v.wrapEnding e =
       { v with
         grid := (v.wrapEnding e).grid, cursor := (v.wrapEnding e).cursor, sb := (v.wrapEnding e).sb,
-        ends := (v.wrapEnding e).ends } := by
+        ends := (v.wrapEnding e).ends, pushed := (v.wrapEnding e).pushed } := by
   unfold Vt.wrapEnding Vt.carriageReturn Vt.lineFeed Vt.clearPending Vt.scrollUp Vt.scrollUpIn
     Vt.setEnd
   dsimp only
@@ -2677,7 +2684,7 @@ theorem frame_printWrap (v : Vt) :
     v.printWrap =
       { v with
         grid := v.printWrap.grid, cursor := v.printWrap.cursor, sb := v.printWrap.sb,
-        ends := v.printWrap.ends } := by
+        ends := v.printWrap.ends, pushed := v.printWrap.pushed } := by
   unfold Vt.printWrap
   split
   · split
@@ -2689,7 +2696,8 @@ theorem frame_printWideWrap (v : Vt) (w : Nat) :
     v.printWideWrap w =
       { v with
         grid := (v.printWideWrap w).grid, cursor := (v.printWideWrap w).cursor,
-        sb := (v.printWideWrap w).sb, ends := (v.printWideWrap w).ends } := by
+        sb := (v.printWideWrap w).sb, ends := (v.printWideWrap w).ends,
+        pushed := (v.printWideWrap w).pushed } := by
   unfold Vt.printWideWrap
   split
   · exact frame_wrapEnding _ _

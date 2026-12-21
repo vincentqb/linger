@@ -75,6 +75,299 @@ theorem readOutcome_outcomeBytes (o : Outcome) : readOutcome (outcomeBytes o) = 
 @[simp]
 theorem outcomeBytes_length (o : Outcome) : (outcomeBytes o).length = 2 := by cases o <;> rfl
 
+/-! ## Key events -/
+
+/-- A text's bytes count its UTF-8 encoding: `ByteArray.toList` keeps every byte. -/
+theorem toUTF8_length (s : String) : s.toUTF8.toList.length = s.utf8ByteSize := by
+  have loop (bs : ByteArray) (i : Nat) (r : List UInt8) :
+    (ByteArray.toList.loop bs i r).length = r.length + (bs.size - i) := by
+    fun_induction ByteArray.toList.loop bs i r with simp_all <;> omega
+  simpa [ByteArray.toList] using loop s.toUTF8 0 []
+
+/-- `ByteArray.toList`'s loop lists the bytes from `i` on after the ones it holds. -/
+theorem toList_loop (bs : ByteArray) (i : Nat) (r : List UInt8) :
+    ByteArray.toList.loop bs i r = r.reverse ++ bs.data.toList.drop i := by
+  fun_induction ByteArray.toList.loop bs i r with
+  | case1 i r lt
+    ih =>
+    rw [ih, List.reverse_cons, List.append_assoc, List.singleton_append]
+    congr 1
+    have lt' : i < bs.data.toList.length := by simpa using lt
+    rw [List.drop_eq_getElem_cons lt']
+    congr 1
+    show bs.data[i]! = bs.data.toList[i]
+    simp [getElem!_pos bs.data i (by simpa using lt)]
+  | case2 i r ge =>
+    have : bs.data.toList.length ≤ i := by simpa using ge
+    simp [List.drop_eq_nil_of_le this]
+
+theorem toList_eq (bs : ByteArray) : bs.toList = bs.data.toList := by
+  simp [ByteArray.toList, toList_loop]
+
+theorem fromUTF8_toUTF8 (s : String) : String.fromUTF8? ⟨s.toUTF8.toList.toArray⟩ = some s := by
+  rw [toList_eq, Array.toArray_toList]
+  have e : ({ data := s.toUTF8.data } : ByteArray) = s.toByteArray := rfl
+  rw [e]
+  unfold String.fromUTF8?
+  rw [dite_eq_left s.isValidUTF8]
+  rfl
+
+theorem readNatFrom_natBytes (n scale acc : Nat) (rest : List UInt8) :
+    readNatFrom scale acc (natBytes n ++ rest) = some (acc + scale * n, rest) := by
+  induction n using natBytes.induct generalizing scale acc with
+  | case1 n h =>
+    rw [natBytes, ite_eq_left h]
+    have hb : (UInt8.ofNat n) < 128 := by
+      simp only [UInt8.lt_iff_toNat_lt, UInt8.toNat_ofNat', show (128 : UInt8).toNat = 128 from rfl]
+      omega
+    have hn : (UInt8.ofNat n).toNat = n := by
+      simp only [UInt8.toNat_ofNat']
+      omega
+    simp only [List.cons_append, List.nil_append, readNatFrom, hb, ↓reduceIte, hn]
+  | case2 n h ih =>
+    rw [natBytes, ite_eq_right h]
+    have hb : ¬(UInt8.ofNat (128 + n % 128)) < 128 := by
+      simp only [UInt8.lt_iff_toNat_lt, UInt8.toNat_ofNat', show (128 : UInt8).toNat = 128 from rfl]
+      omega
+    have hn : (UInt8.ofNat (128 + n % 128)).toNat - 128 = n % 128 := by
+      simp only [UInt8.toNat_ofNat']
+      omega
+    have sum : acc + scale * (n % 128) + 128 * scale * (n / 128) = acc + scale * n := by
+      rw [Nat.add_assoc, Nat.mul_comm 128 scale, Nat.mul_assoc, ← Nat.mul_add, Nat.mod_add_div]
+    simp only [List.cons_append, readNatFrom, hb, ite_false, hn, ih, sum]
+
+theorem readNat_natBytes (n : Nat) (rest : List UInt8) :
+    readNat (natBytes n ++ rest) = some (n, rest) := by simp [readNat, readNatFrom_natBytes]
+
+theorem readMods_modsByte (m : Input.Mods) : readMods (modsByte m) = some m := by
+  cases m with
+  | mk s a c => cases s <;> cases a <;> cases c <;> rfl
+
+theorem namedOf_f : ∀ n : Fin 12, namedOf (UInt8.ofNat (15 + n.val)) = some (.f n)
+  | ⟨0, _⟩ => rfl
+  | ⟨1, _⟩ => rfl
+  | ⟨2, _⟩ => rfl
+  | ⟨3, _⟩ => rfl
+  | ⟨4, _⟩ => rfl
+  | ⟨5, _⟩ => rfl
+  | ⟨6, _⟩ => rfl
+  | ⟨7, _⟩ => rfl
+  | ⟨8, _⟩ => rfl
+  | ⟨9, _⟩ => rfl
+  | ⟨10, _⟩ => rfl
+  | ⟨11, _⟩ => rfl
+  | ⟨n + 12, h⟩ => absurd h (by omega)
+
+theorem f_code_ne_zero : ∀ n : Fin 12, UInt8.ofNat (15 + n.val) ≠ 0 := by decide
+
+theorem readNamed_namedBytes (k : Input.Named) (rest : List UInt8) :
+    readNamed (namedBytes k ++ rest) = some (k, rest) := by
+  cases k with
+  | char
+    c =>
+    simp only [namedBytes, List.cons_append, readNamed, ↓reduceIte, readNat_natBytes,
+      Option.bind_some]
+    have hv : c.toNat.isValidChar := c.valid
+    rw [dite_eq_left hv]
+    exact congrArg (fun x => some (Input.Named.char x, rest)) (Char.ext rfl)
+  | f n =>
+    simp only [namedBytes, List.cons_append, List.nil_append, readNamed]
+    rw [ite_eq_right (f_code_ne_zero n), namedOf_f]
+    rfl
+  | _ => rfl
+
+theorem actionOf_actionByte (a : Input.Action) : actionOf (actionByte a) = some a := by
+  cases a <;> rfl
+
+theorem buttonOf_buttonByte (b : Input.Button) : buttonOf (buttonByte b) = some b := by
+  cases b <;> rfl
+
+theorem readText_textBytes (text : String) (rest : List UInt8) :
+    readText (textBytes text ++ rest) = some (text, rest) := by
+  have hl := toUTF8_length text
+  simp only [readText, textBytes, List.append_assoc, readNat_natBytes, Option.bind_some]
+  rw [← hl, List.take_left, List.drop_left, fromUTF8_toUTF8]
+  simp
+
+theorem readPixels_pixelsBytes (p : Option (Nat × Nat)) (rest : List UInt8) :
+    readPixels (pixelsBytes p ++ rest) = some (p, rest) := by
+  cases p with
+  | none => rfl
+  | some
+    p =>
+    simp only [pixelsBytes, List.cons_append, readPixels, List.append_assoc, readNat_natBytes,
+      Option.bind_some, Option.map_some]
+    rfl
+
+theorem readMouse_mouseBytes (e : Input.Mouse) (rest : List UInt8) :
+    readMouse (mouseBytes e ++ rest) = some (e, rest) := by
+  simp only [mouseBytes, List.cons_append, readMouse, actionOf_actionByte, buttonOf_buttonByte,
+    readMods_modsByte, List.append_assoc, readNat_natBytes, readPixels_pixelsBytes,
+    Option.bind_some, Option.map_some]
+
+theorem readKey_keyBytes (k : Key) (rest : List UInt8) :
+    readKey (keyBytes k ++ rest) = some (k, rest) := by
+  cases k with
+  | event e =>
+    cases e with
+    | key k mods =>
+      simp only [keyBytes, List.cons_append, readKey, ↓reduceIte, List.append_assoc,
+        readNamed_namedBytes, Option.bind_some, List.nil_append, readMods_modsByte, Option.map_some]
+    | paste
+      text =>
+      simp only [keyBytes, List.cons_append, readKey, readText_textBytes, Option.map_some]
+      rfl
+    | mouse
+      e =>
+      simp only [keyBytes, List.cons_append, readKey, readMouse_mouseBytes, Option.map_some]
+      rfl
+  | piece
+    text =>
+    simp only [keyBytes, List.cons_append, readKey, readText_textBytes, Option.map_some]
+    rfl
+
+theorem keyBytes_ne_nil (k : Key) : keyBytes k ≠ [] := by
+  cases k with
+  | event e => cases e <;> simp [keyBytes]
+  | piece => simp [keyBytes]
+
+theorem readKeysFrom_keysBytes (acc ks : List Key) :
+    readKeysFrom acc (keysBytes ks) = some (acc.reverse ++ ks) := by
+  induction ks generalizing acc with
+  | nil =>
+    rw [readKeysFrom]
+    simp [keysBytes]
+  | cons k ks
+    ih =>
+    have e : readKey (keysBytes (k :: ks)) = some (k, keysBytes ks) := by
+      simpa [keysBytes] using readKey_keyBytes k (keysBytes ks)
+    rw [readKeysFrom]
+    split
+    · rename_i h
+      simp [keysBytes, keyBytes_ne_nil] at h
+    · split
+      · rename_i h
+        rw [e] at h
+        cases h
+      · rename_i r h
+        rw [e] at h
+        cases h
+        simp [ih]
+
+theorem readKeys_keysBytes (ks : List Key) : readKeys (keysBytes ks) = some ks := by
+  simp [readKeys, readKeysFrom_keysBytes]
+
+theorem toDigits_mono {a b : Nat} (h : a ≤ b) :
+    (Nat.toDigits 10 a).length ≤ (Nat.toDigits 10 b).length := by
+  have hb :=
+    (Nat.length_toDigits_le_iff (b := 10) (n := b) (k := (Nat.toDigits 10 b).length) (by omega)
+          Nat.length_toDigits_pos).mp
+      (Nat.le_refl _)
+  exact
+    (Nat.length_toDigits_le_iff (by omega) Nat.length_toDigits_pos).mpr (Nat.lt_of_le_of_lt h hb)
+
+theorem natBytes_length_le (n : Nat) : (natBytes n).length ≤ (Nat.toDigits 10 n).length := by
+  induction n using natBytes.induct with
+  | case1 n h =>
+    rw [natBytes, ite_eq_left h]
+    exact Nat.length_toDigits_pos
+  | case2 n h
+    ih =>
+    rw [natBytes, ite_eq_right h, List.length_cons, Nat.toDigits_eq_ite (by omega : 1 < 10),
+      ite_eq_right (by omega : ¬n < 10), List.length_append, List.length_singleton]
+    have := toDigits_mono (by omega : n / 128 ≤ n / 10)
+    omega
+
+theorem natBytes_length_small {n k : Nat} (h : n < 10 ^ k) (hk : 0 < k) : (natBytes n).length ≤ k :=
+  Nat.le_trans (natBytes_length_le n) ((Nat.length_toDigits_le_iff (by omega) hk).mpr h)
+
+theorem namedBytes_length (k : Input.Named) : (namedBytes k).length ≤ 8 := by
+  cases k with
+  | char
+    c =>
+    have : c.toNat < 10 ^ 7 := by
+      have hv : c.toNat.isValidChar := c.valid
+      unfold Nat.isValidChar at hv
+      omega
+    simp only [namedBytes, List.length_cons]
+    have := natBytes_length_small this (by omega)
+    omega
+  | _ => simp [namedBytes]
+
+theorem pixelsBytes_length (p : Option (Nat × Nat)) :
+    (pixelsBytes p).length ≤
+      1 + p.elim 0 fun p => (Nat.toDigits 10 p.1).length + (Nat.toDigits 10 p.2).length := by
+  cases p with
+  | none => simp [pixelsBytes]
+  | some p =>
+    simp only [pixelsBytes, List.length_cons, List.length_append, Option.elim_some]
+    have := natBytes_length_le p.1
+    have := natBytes_length_le p.2
+    omega
+
+theorem textBytes_length (text : String) (h : text.utf8ByteSize < 10 ^ 6) :
+    (textBytes text).length ≤ 6 + text.utf8ByteSize := by
+  simp only [textBytes, List.length_append, toUTF8_length]
+  have := natBytes_length_small h (by omega)
+  omega
+
+theorem keyBytes_length (k : Key) (h : k.weight ≤ maxPayload) : (keyBytes k).length ≤ k.weight := by
+  cases k with
+  | event e =>
+    cases e with
+    | key n
+      m =>
+      simp only [keyBytes, List.length_cons, List.length_append, List.length_nil, Key.weight,
+        weight]
+      have := namedBytes_length n
+      omega
+    | paste text =>
+      simp only [Key.weight, weight, maxPayload] at h
+      simp only [keyBytes, List.length_cons, Key.weight, weight]
+      have := textBytes_length text (by omega)
+      omega
+    | mouse
+      e =>
+      simp only [keyBytes, mouseBytes, List.length_cons, List.length_append, Key.weight, weight]
+      have := natBytes_length_le e.column
+      have := natBytes_length_le e.row
+      have := pixelsBytes_length e.pixels
+      omega
+  | piece text =>
+    simp only [Key.weight, maxPayload] at h
+    simp only [keyBytes, List.length_cons, Key.weight]
+    have := textBytes_length text (by omega)
+    omega
+
+/-- A `keys` message's payload is no longer than its keys weigh, when they weigh at most a
+payload. -/
+theorem keysBytes_length (ks : List Key) (h : (ks.map Key.weight).sum ≤ maxPayload) :
+    (keysBytes ks).length ≤ (ks.map Key.weight).sum := by
+  induction ks with
+  | nil => simp [keysBytes]
+  | cons k ks ih =>
+    simp only [List.map_cons, List.sum_cons] at h ⊢
+    simp only [keysBytes, List.flatMap_cons, List.length_append] at ih ⊢
+    have := keyBytes_length k (by omega)
+    have := ih (by omega)
+    omega
+
+/-- A `keys` message whose keys weigh at most a payload reads back from its payload. -/
+theorem decodeKeys_keysBytes (ks : List Key) (h : (ks.map Key.weight).sum ≤ maxPayload) :
+    decodeKeys (keysBytes ks) = .keys ks := by simp [decodeKeys, readKeys_keysBytes, h]
+
+/-- What a tag-23 payload reads as carries at most a payload. -/
+theorem decodeKeys_payload_le (p : List UInt8) (hp : p.length ≤ maxPayload) :
+    (decodeKeys p).payload.length ≤ maxPayload := by
+  unfold decodeKeys
+  split
+  · rename_i ks _
+    split
+    · rename_i w
+      exact Nat.le_trans (keysBytes_length ks w) w
+    · exact hp
+  · exact hp
+
 /-- Re-interpreting a well-formed message's own tag and payload yields
 the message back. `WF` is load-bearing in the `unknown` case: an
 `unknown` wearing a known tag would decode as the known message, which
@@ -82,6 +375,7 @@ is why `WF` forbids constructing one. -/
 theorem decodeMsg_roundtrip (m : Msg) (hm : m.WF) : decodeMsg m.tag m.payload = m := by
   cases m with
   | unknown t p => exact decodeMsg_unknown_of_not_knownTag t p hm.2
+  | keys ks => simp [decodeMsg, Msg.tag, Msg.payload, decodeKeys_keysBytes ks hm.2]
   | _ => simp [decodeMsg, Msg.tag, Msg.payload]
 
 /-! ## takeFrames, frame by frame -/
@@ -246,9 +540,11 @@ theorem decodeMsg_payload_le (t : UInt8) (p : List UInt8) (hp : p.length ≤ max
     unfold decodeAttach
     split <;> simp only [Msg.payload, List.length_cons, List.length_append, writeU32_length] <;>
       omega
+  have keys := decodeKeys_payload_le p hp
   fun_cases decodeMsg t p <;>
     first
     | exact attach
+    | exact keys
     |
       (simp only [Msg.payload, List.length_append, writeU32_length, outcomeBytes_length,
          List.length_nil, List.length_cons];
@@ -487,7 +783,12 @@ theorem fits_wf (m : Msg) (h : m.Fits) : m.WF := by
         intro same
         subst same
         simp at above
-      simp [knownTag, high, other]
+      have keys : t ≠ 23 := by
+        intro same
+        subst same
+        simp at above
+      simp [knownTag, high, other, keys]
+  | keys ks => exact ⟨Nat.le_trans (keysBytes_length ks h) h, h⟩
   | input
   | output
   | infoReply
@@ -541,6 +842,252 @@ theorem inputFrames_exact (bytes : List UInt8) :
   simp only [Msg.Fits, maxPayload]
   simp only [inputChunk] at short
   omega
+
+/-! ## Key frames -/
+
+theorem packKeys_flatten (ks : List Key) : ((packKeys ks).map Prod.snd).flatten = ks := by
+  induction ks with
+  | nil => rfl
+  | cons k ks ih =>
+    rw [packKeys]
+    split
+    · rename_i h
+      rw [h] at ih
+      simp only [List.map_nil, List.flatten_nil] at ih
+      simp [ih]
+    · rename_i w g gs h
+      rw [h] at ih
+      split <;> simp_all
+
+theorem packKeys_weights (ks : List Key) : ∀ g ∈ packKeys ks, g.1 = (g.2.map Key.weight).sum := by
+  induction ks with
+  | nil => simp [packKeys]
+  | cons k ks ih =>
+    rw [packKeys]
+    split
+    · simp
+    · rename_i w g gs h
+      rw [h] at ih
+      have hg := ih (w, g) (by simp)
+      split
+      · intro x hx
+        simp only [List.mem_cons] at hx
+        rcases hx with rfl | hx
+        · simp only [List.map_cons, List.sum_cons]
+          simp only at hg
+          omega
+        · exact ih x (List.mem_cons_of_mem _ hx)
+      · intro x hx
+        simp only [List.mem_cons] at hx
+        rcases hx with rfl | hx
+        · simp
+        · exact ih x (List.mem_cons.mpr hx)
+
+theorem packKeys_fits (ks : List Key) (hk : ∀ k ∈ ks, k.weight ≤ maxPayload) :
+    ∀ g ∈ packKeys ks, g.1 ≤ maxPayload := by
+  induction ks with
+  | nil => simp [packKeys]
+  | cons k ks ih =>
+    have ih := ih fun k' hk' => hk k' (List.mem_cons_of_mem _ hk')
+    have hk0 := hk k (by simp)
+    rw [packKeys]
+    split
+    · simp [hk0]
+    · rename_i w g gs h
+      rw [h] at ih
+      split
+      · rename_i le
+        intro x hx
+        simp only [List.mem_cons] at hx
+        rcases hx with rfl | hx
+        · exact le
+        · exact ih x (List.mem_cons_of_mem _ hx)
+      · intro x hx
+        simp only [List.mem_cons] at hx
+        rcases hx with rfl | hx
+        · exact hk0
+        · exact ih x (List.mem_cons.mpr hx)
+
+theorem joinFrom_pasteKeys (held : String) (cs : List Char) (rest : List Key) :
+    Key.joinFrom held (pasteKeys cs ++ rest) =
+      .paste (held ++ String.ofList cs) :: Key.joinFrom "" rest := by
+  induction cs using pasteKeys.induct generalizing held with
+  | case1 cs h =>
+    rw [pasteKeys, ite_eq_left h]
+    rfl
+  | case2 cs h ih =>
+    rw [pasteKeys, ite_eq_right h, List.cons_append, Key.joinFrom, ih, String.append_assoc, ←
+      String.ofList_append, List.take_append_drop]
+
+theorem joinFrom_eventKeys (e : Input.Event) (rest : List Key) :
+    Key.joinFrom "" (eventKeys e ++ rest) = e :: Key.joinFrom "" rest := by
+  cases e with
+  | paste text => rw [eventKeys, joinFrom_pasteKeys, String.ofList_toList, String.empty_append]
+  | key k m => rfl
+  | mouse m => rfl
+
+theorem joinFrom_flatMap (events : List Input.Event) :
+    Key.joinFrom "" (events.flatMap eventKeys) = events := by
+  induction events with
+  | nil => rfl
+  | cons e es ih => rw [List.flatMap_cons, joinFrom_eventKeys, ih]
+
+theorem pasteKeys_ne_nil (cs : List Char) : pasteKeys cs ≠ [] := by
+  rw [pasteKeys]
+  split <;> simp
+
+theorem pasteKeys_last (cs : List Char) : (pasteKeys cs).getLast?.all (!·.isPiece) = true := by
+  induction cs using pasteKeys.induct with
+  | case1 cs h =>
+    rw [pasteKeys, ite_eq_left h]
+    rfl
+  | case2 cs h ih =>
+    rw [pasteKeys, ite_eq_right h, List.getLast?_cons]
+    cases e : (pasteKeys (cs.drop pieceChars)).getLast? with
+    | none => exact absurd (List.getLast?_eq_none_iff.mp e) (pasteKeys_ne_nil _)
+    | some k =>
+      rw [e] at ih
+      simpa using ih
+
+theorem eventKeys_last (e : Input.Event) : (eventKeys e).getLast?.all (!·.isPiece) = true := by
+  cases e with
+  | paste text => exact pasteKeys_last text.toList
+  | key => rfl
+  | mouse => rfl
+
+theorem flatMap_eventKeys_last (events : List Input.Event) :
+    (events.flatMap eventKeys).getLast?.all (!·.isPiece) = true := by
+  induction events with
+  | nil => rfl
+  | cons e es ih =>
+    rw [List.flatMap_cons, List.getLast?_append]
+    cases h : (es.flatMap eventKeys).getLast? with
+    | none => simpa using eventKeys_last e
+    | some k =>
+      rw [h] at ih
+      simpa using ih
+
+theorem utf8ByteSize_ofList (cs : List Char) : (String.ofList cs).utf8ByteSize ≤ 4 * cs.length := by
+  rw [← String.size_toByteArray, String.toByteArray_ofList]
+  induction cs with
+  | nil => simp
+  | cons c cs
+    ih =>
+    rw [List.utf8Encode_cons, ByteArray.size_append, List.utf8Encode_singleton,
+      List.size_toByteArray, String.length_utf8EncodeChar, List.length_cons]
+    have := c.utf8Size_le_four
+    omega
+
+theorem pasteKeys_weight (cs : List Char) : ∀ k ∈ pasteKeys cs, k.weight ≤ maxPayload := by
+  induction cs using pasteKeys.induct with
+  | case1 cs h =>
+    rw [pasteKeys, ite_eq_left h]
+    intro k hk
+    simp only [List.mem_singleton] at hk
+    subst hk
+    have := utf8ByteSize_ofList cs
+    simp only [Key.weight, weight, maxPayload]
+    simp only [pieceChars] at h
+    omega
+  | case2 cs h ih =>
+    rw [pasteKeys, ite_eq_right h]
+    intro k hk
+    simp only [List.mem_cons] at hk
+    rcases hk with rfl | hk
+    · have := utf8ByteSize_ofList (cs.take pieceChars)
+      have := List.length_take_le pieceChars cs
+      simp only [Key.weight, maxPayload]
+      simp only [pieceChars] at *
+      omega
+    · exact ih k hk
+
+theorem eventKeys_weight (e : Input.Event) (fit : weight e ≤ maxPayload ∨ ∃ text, e = .paste text) :
+    ∀ k ∈ eventKeys e, k.weight ≤ maxPayload := by
+  cases e with
+  | paste text => exact pasteKeys_weight text.toList
+  | key n m =>
+    intro k hk
+    rw [show eventKeys (.key n m) = [.event (.key n m)] from rfl, List.mem_singleton] at hk
+    subst hk
+    rcases fit with fit | ⟨_, no⟩
+    · exact fit
+    · cases no
+  | mouse m =>
+    intro k hk
+    rw [show eventKeys (.mouse m) = [.event (.mouse m)] from rfl, List.mem_singleton] at hk
+    subst hk
+    rcases fit with fit | ⟨_, no⟩
+    · exact fit
+    · cases no
+
+/-- **Key events of any length.** The frames that carry events, each of which weighs at most a
+payload or is a paste of any length, are `keys` frames that fit, whose keys mean the events in
+order and end in no piece of a paste. -/
+theorem keyFrames_fit (events : List Input.Event)
+    (fit : ∀ e ∈ events, weight e ≤ maxPayload ∨ ∃ text, e = .paste text) :
+    ∃ groups : List (List Key),
+      keyFrames events = groups.map Msg.keys ∧
+        Key.joinFrom "" groups.flatten = events ∧
+        groups.flatten.getLast?.all (!·.isPiece) = true ∧ ∀ m ∈ keyFrames events, m.Fits := by
+  have weights : ∀ k ∈ events.flatMap eventKeys, k.weight ≤ maxPayload := by
+    intro k hk
+    obtain ⟨e, he, hk⟩ := List.mem_flatMap.mp hk
+    exact eventKeys_weight e (fit e he) k hk
+  refine ⟨(packKeys (events.flatMap eventKeys)).map Prod.snd, ?_, ?_, ?_, ?_⟩
+  · rw [keyFrames, List.map_map]
+    rfl
+  · rw [packKeys_flatten]
+    exact joinFrom_flatMap events
+  · rw [packKeys_flatten]
+    exact flatMap_eventKeys_last events
+  · intro m hm
+    simp only [keyFrames, List.mem_map] at hm
+    obtain ⟨g, hg, rfl⟩ := hm
+    show (g.2.map Key.weight).sum ≤ maxPayload
+    rw [← packKeys_weights _ g hg]
+    exact packKeys_fits _ weights g hg
+
+/-- **Key events of any length.** The frames that carry events, each of which weighs at most a
+payload or is a paste of at most `pasteCap` bytes, are `keys` frames that fit, whose keys mean the
+events in order and end in no piece of a paste. -/
+theorem keyFrames_exact (events : List Input.Event)
+    (fit :
+      ∀ e ∈ events,
+        weight e ≤ maxPayload ∨ ∃ text, e = .paste text ∧ text.utf8ByteSize ≤ pasteCap) :
+    ∃ groups : List (List Key),
+      keyFrames events = groups.map Msg.keys ∧
+        Key.joinFrom "" groups.flatten = events ∧
+        groups.flatten.getLast?.all (!·.isPiece) = true ∧ ∀ m ∈ keyFrames events, m.Fits :=
+  keyFrames_fit events fun e he => (fit e he).imp id fun ⟨text, paste, _⟩ => ⟨text, paste⟩
+
+theorem packKeys_eq_nil (ks : List Key) : packKeys ks = [] ↔ ks = [] := by
+  cases ks with
+  | nil => exact iff_of_true rfl rfl
+  | cons k rest =>
+    refine iff_of_false ?_ (List.cons_ne_nil k rest)
+    rw [packKeys]
+    split
+    · exact List.cons_ne_nil _ _
+    · split
+      · exact List.cons_ne_nil _ _
+      · exact List.cons_ne_nil _ _
+
+theorem eventKeys_ne_nil (e : Input.Event) : eventKeys e ≠ [] := by
+  cases e with
+  | paste text => exact pasteKeys_ne_nil text.toList
+  | key n m => exact List.cons_ne_nil _ _
+  | mouse m => exact List.cons_ne_nil _ _
+
+/-- Key events go in no frame exactly when they are none. -/
+theorem keyFrames_eq_nil (events : List Input.Event) : keyFrames events = [] ↔ events = [] := by
+  rw [keyFrames, List.map_eq_nil_iff, packKeys_eq_nil, List.flatMap_eq_nil_iff]
+  constructor
+  · intro h
+    cases events with
+    | nil => rfl
+    | cons e rest => exact absurd (h e List.mem_cons_self) (eventKeys_ne_nil e)
+  · rintro rfl x hx
+    cases hx
 
 /-! ## Protocol levels -/
 
@@ -661,30 +1208,6 @@ theorem named_reads (fields : List (String × String)) :
     exact
       ⟨lookup_rename_protocol _, by
         rw [lookup_rename_wire _ wired]; rfl, fun key hw hp => lookup_rename_other _ hw hp⟩
-
-/-- A text's bytes count its UTF-8 encoding: `ByteArray.toList` keeps every byte. -/
-theorem toUTF8_length (s : String) : s.toUTF8.toList.length = s.utf8ByteSize := by
-  have loop (bs : ByteArray) (i : Nat) (r : List UInt8) :
-    (ByteArray.toList.loop bs i r).length = r.length + (bs.size - i) := by
-    fun_induction ByteArray.toList.loop bs i r with simp_all <;> omega
-  simpa [ByteArray.toList] using loop s.toUTF8 0 []
-
-/-- `ByteArray.toList`'s loop lists the bytes from `i` on after the ones it holds. -/
-theorem toList_loop (bs : ByteArray) (i : Nat) (r : List UInt8) :
-    ByteArray.toList.loop bs i r = r.reverse ++ bs.data.toList.drop i := by
-  fun_induction ByteArray.toList.loop bs i r with
-  | case1 i r lt
-    ih =>
-    rw [ih, List.reverse_cons, List.append_assoc, List.singleton_append]
-    congr 1
-    have lt' : i < bs.data.toList.length := by simpa using lt
-    rw [List.drop_eq_getElem_cons lt']
-    congr 1
-    show bs.data[i]! = bs.data.toList[i]
-    simp [getElem!_pos bs.data i (by simpa using lt)]
-  | case2 i r ge =>
-    have : bs.data.toList.length ≤ i := by simpa using ge
-    simp [List.drop_eq_nil_of_le this]
 
 /-- Two byte arrays that list the same bytes are one. -/
 theorem toList_inj {a b : ByteArray} (same : a.toList = b.toList) : a = b := by
@@ -894,6 +1417,10 @@ theorem wire_feed : wire.feed = Wire.Decoder.feed := rfl
 /-- linger's codec carries typed bytes as `Wire.inputFrames` does. -/
 @[simp]
 theorem wire_inputFrames : wire.inputFrames = Wire.inputFrames := rfl
+
+/-- linger's codec carries key events as `Wire.keyFrames` does. -/
+@[simp]
+theorem wire_keyFrames : wire.keyFrames = Wire.keyFrames := rfl
 
 /-- linger's codec admits the protocol levels `Wire.admits` admits. -/
 @[simp]

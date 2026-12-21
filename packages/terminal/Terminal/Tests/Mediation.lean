@@ -443,6 +443,60 @@ example :
       (seenChunked profileVt (bigClip.take (holdCap + 1)) 4096).1 = bigClip.take (holdCap + 1) := by
   native_decide
 
+/-- A clipboard's set whose base64 a program wrapped at 76 columns, a line feed between: the
+clipboard takes the 80 characters without it, and clients are shown the set without it, with BEL
+or ST. -/
+def wrappedClip (st : Bool) : Bytes :=
+  osc
+    ("52;c;" ++ String.ofList (List.replicate 76 'Q') ++ "\n" ++
+      String.ofList (List.replicate 4 'Q'))
+    st
+
+example :
+    (feed profileVt .ground (wrappedClip false)).clips =
+        [some { selection := "c", data := String.ofList (List.replicate 80 'Q') }] ∧
+      (feed profileVt .ground (wrappedClip true)).clips =
+        [some { selection := "c", data := String.ofList (List.replicate 80 'Q') }] ∧
+      (feed profileVt .ground (wrappedClip false)).visible =
+        osc ("52;c;" ++ String.ofList (List.replicate 80 'Q')) false ∧
+      (feed profileVt .ground (wrappedClip true)).visible =
+        osc ("52;c;" ++ String.ofList (List.replicate 80 'Q')) true := by
+  native_decide
+
+/-- A clipboard's set too long to hold is heard as a write too long to hold, `none`, an iTerm2 file
+as none, and a set cancelled by CAN not at all. -/
+example :
+    (feed profileVt .ground bigClip).clips = [none] ∧
+      (feed profileVt .ground bigFile).clips = [] ∧
+      (feed profileVt .ground ((clipOf 10 false).dropLast ++ [0x18])).clips = [] := by
+  native_decide
+
+/-- A clipboard's set whose selections run past the first `oscCap - 2` payload bytes, on which the
+scanner decides, its `;` among none of them, is held whole and passes whole at its end, and its
+selections and data are heard. -/
+def lateSelection : Bytes := osc ("52;" ++ String.ofList (List.replicate 300 'c') ++ ";aGk=") false
+
+example :
+    lateSelection.length = 311 ∧
+      heldWhole profileVt lateSelection = true ∧
+      (feed profileVt .ground lateSelection).visible = lateSelection ∧
+      (feed profileVt .ground lateSelection).clips =
+        [some { selection := String.ofList (List.replicate 300 'c'), data := "aGk=" }] := by
+  native_decide
+
+/-- An OSC 52 too long to hold whose first `oscCap - 2` payload bytes begin a set
+(`clipBegins`) streams and is heard as a write too long to hold, `none`, whether or not a `;`
+follows them. -/
+def bigSelection (semi : Bool) : Bytes :=
+  osc ("52;" ++ String.ofList (List.replicate 70000 'c') ++ if semi then ";aGk=" else "") false
+
+example :
+    seenChunked profileVt (bigSelection false) 4096 = (bigSelection false, false, .ground) ∧
+      (feed profileVt .ground (bigSelection false)).clips = [none] ∧
+      seenChunked profileVt (bigSelection true) 4096 = (bigSelection true, false, .ground) ∧
+      (feed profileVt .ground (bigSelection true)).clips = [none] := by
+  native_decide
+
 /-! ### Rewrites
 
 A token the terminal reads as other bytes reaches clients as those bytes, at every split: an SGR

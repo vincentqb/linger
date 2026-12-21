@@ -1759,10 +1759,10 @@ theorem ofDecoded_renderable {cols rows : Nat} {grid : Array Row} {cursor : Curs
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
     {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {altKept : Array Row}
-    {altSaved : Saved} {ends stashEnds keptEnds : Array End} {v : Vt}
+    {altSaved : Saved} {ends stashEnds keptEnds : Array End} {pushed taken erased : Nat} {v : Vt}
     (h :
       Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-          shiftOut bell last slots altKept altSaved ends stashEnds keptEnds =
+          shiftOut bell last slots altKept altSaved ends stashEnds keptEnds pushed taken erased =
         some v) :
     Renderable v := by
   obtain ⟨-, hv, hg⟩ := ofDecoded_eq_some h
@@ -1780,10 +1780,10 @@ theorem ofDecoded_tabsOk {cols rows : Nat} {grid : Array Row} {cursor : Cursor} 
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
     {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {altKept : Array Row}
-    {altSaved : Saved} {ends stashEnds keptEnds : Array End} {v : Vt}
+    {altSaved : Saved} {ends stashEnds keptEnds : Array End} {pushed taken erased : Nat} {v : Vt}
     (h :
       Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-          shiftOut bell last slots altKept altSaved ends stashEnds keptEnds =
+          shiftOut bell last slots altKept altSaved ends stashEnds keptEnds pushed taken erased =
         some v) :
     TabsOk v := by
   obtain ⟨-, -, hg⟩ := ofDecoded_eq_some h
@@ -1796,10 +1796,10 @@ theorem ofDecoded_narrow {cols rows : Nat} {grid : Array Row} {cursor : Cursor} 
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
     {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {altKept : Array Row}
-    {altSaved : Saved} {ends stashEnds keptEnds : Array End} {v : Vt}
+    {altSaved : Saved} {ends stashEnds keptEnds : Array End} {pushed taken erased : Nat} {v : Vt}
     (h :
       Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-          shiftOut bell last slots altKept altSaved ends stashEnds keptEnds =
+          shiftOut bell last slots altKept altSaved ends stashEnds keptEnds pushed taken erased =
         some v) :
     ∀ r ∈ v.sb.toList, r.size ≤ 1000 := by
   obtain ⟨-, -, hg⟩ := ofDecoded_eq_some h
@@ -1832,7 +1832,7 @@ theorem ofDecoded_of_good {v : Vt} (h : Good v) (hren : Renderable v) (htabs : T
     (hj : v.endsJudged = true) :
     Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen v.modes v.top v.bot v.tabs v.sb v.altGrid
         v.saved v.title v.g0Line v.g1Line v.shiftOut v.bell v.last v.slots v.altKept v.altSaved
-        v.ends v.stashEnds v.keptEnds =
+        v.ends v.stashEnds v.keptEnds v.pushed v.taken v.erased =
       some v.quiesce := by
   have hl : v.last.filter Vt.repeatable = v.last := by
     cases e : v.last with
@@ -1879,24 +1879,26 @@ theorem ofDecoded_rows_mismatch {cols rows : Nat} {grid : Array Row} {cursor : C
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
     {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {altKept : Array Row}
-    {altSaved : Saved} {ends stashEnds keptEnds : Array End} {v : Vt} (hne : grid.size ≠ rows)
+    {altSaved : Saved} {ends stashEnds keptEnds : Array End} {pushed taken erased : Nat} {v : Vt}
+    (hne : grid.size ≠ rows)
     (h :
       Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-          shiftOut bell last slots altKept altSaved ends stashEnds keptEnds =
+          shiftOut bell last slots altKept altSaved ends stashEnds keptEnds pushed taken erased =
         some v) :
     v =
       (Vt.relayout
           { cols, rows, grid, cursor, pen, modes, top, bot, tabs, sb, altGrid, saved,
             title := Vt.titleFit title, g0Line, g1Line, shiftOut, bell,
             last := last.filter Vt.repeatable, slots, altKept, altSaved, pstate := .ground,
-            u8need := 0, u8acc := 0, ends, stashEnds, keptEnds }).confine := by
+            u8need := 0, u8acc := 0, ends, stashEnds, keptEnds, pushed, taken,
+            erased }).confine := by
   obtain ⟨-, rfl, -⟩ := ofDecoded_eq_some h
   have hno :
     Vt.laidOut
         { cols, rows, grid, cursor, pen, modes, top, bot, tabs, sb, altGrid, saved,
           title := Vt.titleFit title, g0Line, g1Line, shiftOut, bell,
           last := last.filter Vt.repeatable, slots, altKept, altSaved, pstate := .ground,
-          u8need := 0, u8acc := 0, ends, stashEnds, keptEnds } ≠
+          u8need := 0, u8acc := 0, ends, stashEnds, keptEnds, pushed, taken, erased } ≠
       true := by
     unfold Vt.laidOut
     simp [hne]

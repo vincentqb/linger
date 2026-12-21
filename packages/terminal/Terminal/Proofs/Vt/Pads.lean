@@ -754,7 +754,8 @@ def scrollRaw (v : Vt) (top bot : Nat) (allowSb : Bool) (e : End) : Vt :=
           if y + 1 < bot then v.rowEnd (y + 1)
           else if allowSb then Ref.unpadded (v.rowEnd bot) else .hard
         else if y = bot then .hard else v.rowEnd y,
-    sb := if top == 0 && v.altGrid.isNone && allowSb then v.sb.push (v.getRow top) e else v.sb }
+    sb := if top == 0 && v.altGrid.isNone && allowSb then v.sb.push (v.getRow top) e else v.sb,
+    pushed := if top == 0 && v.altGrid.isNone && allowSb then v.pushed + 1 else v.pushed }
 
 theorem scrollUpPush_eq (v : Vt) (top bot : Nat) (a : Bool) (e : End) :
     v.scrollUpPush top bot a e = (scrollRaw v top bot a e).unpadAbove top (!(top == 0 && a)) := rfl
@@ -2123,7 +2124,10 @@ theorem PadsOk.setModes {v : Vt} (h : PadsOk v) (priv : Bool) (ps : List (Nat ×
 
 /-- `PadsOk` holds of the state RIS leaves. -/
 theorem padsOk_reset (v : Vt) :
-    PadsOk { Vt.init v.cols v.rows with title := v.title, bell := v.bell } :=
+    PadsOk
+      { Vt.init v.cols v.rows with
+        title := v.title, bell := v.bell, pushed := v.pushed, taken := v.taken,
+        erased := v.erased + 1 } :=
   (padsOk_init v.cols v.rows).of_view rfl
 
 /-! ### Dispatch and the parser -/

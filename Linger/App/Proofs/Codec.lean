@@ -66,9 +66,9 @@ instance : LawfulValue Hue where
   toValue_valid h := by cases h <;> rfl
 
 derive_json LawfulValue for NoParams, Named, Listed, Attaching, Tabling, Starting, Sending,
-  Renaming, Capturing, Resizing, Subscription, Keys, Sized, Info, Initialize, Style, Numbered,
-  Scrolled, Cursor, Shows, Result, Changed, ScreenChanged, HistoryChanged, Output, Abilities,
-  Server, Welcome, Table.Peer.Control
+  Renaming, Capturing, Resizing, Subscription, Keys, Stroke, Strokes, Sized, Info, Initialize,
+  Style, Numbered, Scrolled, Cursor, Shows, Result, Changed, ScreenChanged, HistoryChanged, Output,
+  Abilities, Server, Welcome, Table.Peer.Control
 
 end Linger.App.Serve
 
@@ -152,6 +152,21 @@ theorem toValue_resizing (p : Resizing) : toValue p = p.json := by codec_eq []
 theorem toValue_subscription (p : Subscription) : toValue p = p.json := by codec_eq []
 
 theorem toValue_keys (p : Keys) : toValue p = p.json := by codec_eq []
+
+theorem toValue_stroke (s : Stroke) : toValue s = s.json := by
+  cases s with
+  | key alt? ctrl? name shift? => exact congrArg (ofTag "key") (by codec_eq [])
+  | mouse action alt? button col ctrl? row shift? x? y? =>
+    exact congrArg (ofTag "mouse") (by codec_eq [])
+  | paste text => exact congrArg (ofTag "paste") (by codec_eq [])
+
+theorem toValue_strokeList (events : List Stroke) :
+    toValue events = .array (events.map Stroke.json).toArray := by
+  rw [(codec_list events).1,
+    show (toValue : Stroke → Value) = Stroke.json from funext toValue_stroke]
+
+theorem toValue_strokes (p : Strokes) : toValue p = p.json := by
+  codec_eq [Strokes.json, toValue_strokeList]
 
 theorem toValue_sized (p : Sized) : toValue p = p.json := by codec_eq []
 

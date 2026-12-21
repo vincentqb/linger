@@ -2,7 +2,7 @@ module
 
 public import Linger.App.CoreSpec
 public import Linger.App.CoreSpec.JsonRpc
-public import Linger.App.CoreSpec.Wrong
+public import Linger.App.CoreSpec.Wrong.Serve
 import all Linger.App.CoreSpec
 import all Linger.App.CoreSpec.JsonRpc
 import all Linger.App.CoreCode.Serve

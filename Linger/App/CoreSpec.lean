@@ -261,9 +261,9 @@ structure RemoteClient where
   (`Remote.relay`). -/
   relay : Id → Value → List Session.Wire.Msg
   /-- What linger takes of a line a host's `serve` writes for a table, whose subscriber holds a
-  grid: the grid the subscriber holds next, when the line gives one, and what linger relays to
-  its attach client (`Remote.tableRelay`). -/
-  tableRelay : Id → Option Table.Grid → Value → Option Table.Grid × List Session.Wire.Msg
+  grid: the look the line gives, the grid the subscriber holds next and what passed, when it gives
+  one, and what linger relays to its attach client (`Remote.tableRelay`). -/
+  tableRelay : Id → Option Table.Grid → Value → Option Table.Look × List Session.Wire.Msg
   /-- The params of the `session/input` linger writes of keys typed into an attach
   (`Remote.keys`). -/
   keys : Id → List UInt8 → Value
@@ -530,11 +530,11 @@ def Remote.Relays (relay : Id → Value → List Session.Wire.Msg) (keys : Id �
     (∀ message, notification? message = none → response? message = none → relay id message = []) ∧
     Carries id typed (keys id typed)
 
-/-- `the host sent a frame serve-table 1 does not admit`, in UTF-8: what ends a remote table whose
+/-- `the host sent a frame serve-table 2 does not admit`, in UTF-8: what ends a remote table whose
 host sent such a frame. -/
 @[expose]
 def Remote.unadmitted : List UInt8 :=
-  "the host sent a frame serve-table 1 does not admit".toUTF8.toList
+  "the host sent a frame serve-table 2 does not admit".toUTF8.toList
 
 /-- **What ends a remote table as an update says**, of what linger relays of a line a host's
 `serve` writes for an attach, `relay`, and the update's params: of an update that carries
@@ -548,22 +548,23 @@ def Remote.tableEnd (relay : Id → Value → List Session.Wire.Msg) (id : Id) (
     relay id (Remote.output (.table #[("closed", closed), ("subscription", id.value)]))
   | none => []
 
-/-- **A remote table shows exactly the frames its host's `serve` sends**, of what linger takes of a
-line a host's `serve` writes for the table `id`, `tableRelay`, whose subscriber holds `grid`, and
+/-- **linger takes each frame a host's table sends as it is**, of what linger takes of a line a
+host's `serve` writes for the table `id`, `tableRelay`, whose subscriber holds `grid`, and
 what it relays of a line for an attach, `relay`: an update of the table, the notification
 `session/table/changed` (`notification?`) whose params name its subscription, holding a frame
-serve-table 1 admits (`Table.Admits`) written in them (`Table.Frame.WrittenIn`), gives the grid
-serve-table 1's rule makes of the frame and `grid` (`Table.Grid.apply`), which the subscriber then
-holds, and relays what ends the table as the update says (`Remote.tableEnd`); one whose params hold
-no frame serve-table 1 admits gives no grid and ends the table, with `Remote.unadmitted`; an update
-of another subscription gives nothing; and any other line gives no grid and is relayed as an
+serve-table 2 admits (`Table.Admits`) written in them (`Table.Frame.WrittenIn`), gives the look of
+the grid serve-table 2's rule makes of the frame and `grid` (`Table.Grid.apply`), which the
+subscriber then holds, and of what passed as the frame carries it, and relays what ends the table
+as the update says (`Remote.tableEnd`); one whose params hold no frame serve-table 2 admits gives
+no look and ends the table, with `Remote.unadmitted`; an update
+of another subscription gives nothing; and any other line gives no look and is relayed as an
 attach's (`relay`), so that a refused answer of the table's request is a refusal that says what the
 host said. The four cases cover every line, so that of a given `relay` at most one `tableRelay`
 meets them at `id` (`Remote.Tables.unique`): they state what it takes of each line as an
 equation. -/
 @[expose]
 def Remote.Tables
-    (tableRelay : Id → Option Table.Grid → Value → Option Table.Grid × List Session.Wire.Msg)
+    (tableRelay : Id → Option Table.Grid → Value → Option Table.Look × List Session.Wire.Msg)
     (relay : Id → Value → List Session.Wire.Msg) (id : Id) : Prop :=
   (∀ grid message params (f : Table.Frame),
       notification? message = some ("session/table/changed", params) →
@@ -571,7 +572,8 @@ def Remote.Tables
         Table.Admits f →
         f.WrittenIn params →
         tableRelay id grid message =
-          (some (Table.Grid.apply grid f), Remote.tableEnd relay id params)) ∧
+          (some { grid := Table.Grid.apply grid f, passed := f.passed },
+            Remote.tableEnd relay id params)) ∧
     (∀ grid message params,
       notification? message = some ("session/table/changed", params) →
         member? "subscription" params = some id.value →
@@ -590,20 +592,34 @@ host's `serve` wrote and its command's exit status, `heard`, what it relays of a
 `serve` of each older build (`Frozen.hosts`), 243, 245 and 257, its welcome and then its result of
 a listing are a listing of no record, which says nothing; its welcome and then its refusal of a
 call whose params it does not take are the usage answer, showing nothing; and its update of an
-attach shows the bytes it carries. 257's update of a table, the first build's, gives the grid of
-the frame it holds (`Table.Grid.apply`) and relays nothing. -/
+attach shows the bytes it carries. 257's update of a table, the first build's, a frame of
+serve-table 1, which serve-table 2 replaced, gives no look and ends the table, with
+`Remote.unadmitted`. -/
 @[expose]
 def Remote.Older (heard : List Value → UInt32 → Remote.Heard)
     (relay : Id → Value → List Session.Wire.Msg)
-    (tableRelay : Id → Option Table.Grid → Value → Option Table.Grid × List Session.Wire.Msg) :
+    (tableRelay : Id → Option Table.Grid → Value → Option Table.Look × List Session.Wire.Msg) :
     Prop :=
   (∀ host ∈ Frozen.hosts,
       heard [host.welcome, host.listed] 0 =
           .answered .done { records? := some [], said? := some [], saidDropped? := some 0 } ∧
         heard [host.welcome, host.refused] 0 = .answered .usage {} ∧
         Session.Wire.shown (relay (.integer 2) host.output) = host.shown) ∧
-    tableRelay (.integer 2) none Frozen.changed257 =
-      (some (Table.Grid.apply none Frozen.frame257), [])
+    tableRelay (.integer 2) none Frozen.changed257 = (none, [.err Remote.unadmitted])
+
+/-- **The looks an executor tells a remote table** (`Table.Relayed`), of linger as a remote host's
+client `R`, which takes a line of a host's table as `R.tableRelay` does, and of the connection `M`,
+from its start, before any look. -/
+@[expose, reducible]
+def Table.Relayed.of {W : Session.Wire.Codec} (R : RemoteClient) (M : Machine W) (key : Id)
+    (evs : List Event) (frames : List Table.Frame) : Prop :=
+  Table.Relayed R.tableRelay M.step key none M.init evs frames
+
+/-- **A remote table sends its host's frames, joined** (`Table.Joined`), of the connection `M`,
+from its start, before any look and any frame. -/
+@[expose, reducible]
+def Table.Joined.of {W : Session.Wire.Codec} (M : Machine W) (key : Id) (evs : List Event)
+    (frames : List Table.Frame) : Prop := Table.Joined M.watching M.step key {} M.init evs frames
 
 /-! ## `serve`'s subscriptions are exact -/
 
@@ -626,45 +642,45 @@ of what linger, as a remote host's client, `R` (`RemoteClient`), relays of a hos
 of a table's grids, which `Sc.grid` gives
 of terminals whose columns `colCount` counts, of the runs `Sc.runs` draws of a row, where `utf8s`
 writes scalars in UTF-8 and `trim` drops trailing blanks, and of the frames `Sc.frames` gives; and
-of serve-table 1's peer, `P` (`Table.Peer.Machine`), whose start for a session's name is `P.start`,
+of serve-table 2's peer, `P` (`Table.Peer.Machine`), whose start for a session's name is `P.start`,
 whose states read as `P.readOnly`, `P.version` and `P.ended`, which reads the pane's controls as
 `P.reader` reads them and whose transition is `P.step`. A live terminal's screen is a line per row,
 each with the row's text as `capture` prints it and compact spans that expand to its pens, then its
 cursor and its clean title, so that its lines' text is what `capture` prints, and one renderer draws
-its table's grids (`Table.OneRenderer`). At every state a connection holds (`Reached`) once its
-handshake made it ready, a history's log counts what it drops (`HistoryLog`), an attach's stream is
-exact (`AttachStream`), a screen's table is exact (`ScreenTable`), a table follows its screen
-exactly, in numbered frames (`TableFollows`), and a control's answer means what happened
-(`ControlsReach`); and of its subscription's sessions table, its opening, whatever was told before,
-sends nothing, keeps the subscription, tells its records and holds them as the latest, and once it
-told records a free writer sends exactly the records that changed and the keys that went, when any
-did, after which it has told the latest records, so that what it sends brings what the subscriber
-reads to the latest records, their keys distinct, while a listing sends nothing and holds its
-records as the latest: a subscriber that stops reading costs no queue. At every state it holds,
-an event keeps the subscription, the records it told and the latest, but for a `sessions/subscribe`
-that opens the subscription and a `sessions/unsubscribe` of the open one that closes it, each
-leaving nothing told and nothing latest, the opening of the open subscription's listing, and, once
-it told records and holds the latest, the writer's being free and a later listing (`TableKept`). Its
-first state holds no subscription, has told nothing, holds no latest records and holds no watch;
-and at every state it holds, an event keeps every watch but those it names (`WatchesKept`), and
-each effect it writes is one the event owns (`EffectsNamed`): a response, of a line or a performed
-request's answer; an answer to a subscription's request, of that request's answer, or of a watch
-it holds not answered yet, at a line that unsubscribes it or, an attach's or a table's, detaches it,
-or at its end or the event of its kind that answers it; `sessions/changed` only when the writer is
-free once it told records and holds the latest, and any other notification of the watch it names, of
-an open one at its flush or its end, or of an attach at a read; a performance only at a line, and a
-subscription's only at its own request; a relay or a forward only at a line that is a control of
-the attach or the table, or at a read of its connection; and a control's answer only of one a
-watch's link awaits. At every state it holds, an event also writes each subject at most once,
-performs only requests its calls ask for, each at most once and in their order, and answers only
-controls the links of distinct watches it names await, each at most once and oldest first
-(`EffectsCounted`). A remote attach is relayed exactly (`Remote.Relays`); a table's projection is
-serve-table 1's peer
-(`Table.Peer.Projects`); a log keeps its last entries, at most its cap, and counts the ones
-before them that it dropped; the params of the `session/input` linger writes of keys typed
-into a remote attach are the spec's (`Remote.keys`): the keys in base64, then the attach's
-subscription, and no other member; and a remote table shows exactly the frames its host sends
-(`Remote.Tables`). -/
+its table's grids, with the terminal's modes (`Table.OneRenderer`). At every state a connection
+holds (`Reached`) once its handshake made it ready, a history's log counts what it drops
+(`HistoryLog`), an attach's stream is exact (`AttachStream`), a screen's table is exact
+(`ScreenTable`), a table follows its terminal exactly, in numbered frames (`TableFollows`), a
+control's answer means what happened (`ControlsReach`), and key events reach their session as its
+terminal asks for them (`KeysReach`); and of its subscription's sessions table, its opening,
+whatever was told before, sends nothing, keeps the subscription, tells its records and holds them as
+the latest, and once it told records a free writer sends exactly the records that changed and the
+keys that went, when any did, after which it has told the latest records, so that what it sends
+brings what the subscriber reads to the latest records, their keys distinct, while a listing sends
+nothing and holds its records as the latest: a subscriber that stops reading costs no queue. At
+every state it holds, an event keeps the subscription, the records it told and the latest, but for a
+`sessions/subscribe` that opens the subscription and a `sessions/unsubscribe` of the open one that
+closes it, each leaving nothing told and nothing latest, the opening of the open subscription's
+listing, and, once it told records and holds the latest, the writer's being free and a later listing
+(`TableKept`). Its first state holds no subscription, has told nothing, holds no latest records and
+holds no watch; and at every state it holds, an event keeps every watch but those it names
+(`WatchesKept`), and each effect it writes is one the event owns (`EffectsNamed`): a response, of a
+line or a performed request's answer; an answer to a subscription's request, of that request's
+answer, or of a watch it holds not answered yet, at a line that unsubscribes it or, an attach's or a
+table's, detaches it, or at its end or the event of its kind that answers it; `sessions/changed`
+only when the writer is free once it told records and holds the latest, and any other notification
+of the watch it names, of an open one at its flush or its end, or of an attach at a read; a
+performance only at a line, and a subscription's only at its own request; a relay or a forward only
+at a line that is a control of the attach or the table, or at a read of its connection; and a
+control's answer only of one a watch's link awaits. At every state it holds, an event also writes
+each subject at most once, performs only requests its calls ask for, each at most once and in their
+order, and answers only controls the links of distinct watches it names await, each at most once and
+oldest first (`EffectsCounted`). A remote attach is relayed exactly (`Remote.Relays`); a table's
+projection is serve-table 2's peer (`Table.Peer.Projects`); a log keeps its last entries, at most
+its cap, and counts the ones before them that it dropped; the params of the `session/input` linger
+writes of keys typed into a remote attach are the spec's (`Remote.keys`): the keys in base64, then
+the attach's subscription, and no other member; and linger takes each frame a host's table sends as
+it is (`Remote.Tables`). -/
 @[expose]
 def SubscriptionsExact {V : Type} {W : Session.Wire.Codec} (live : V → Prop)
     (screenText : V → List UInt8) (rowCount : V → Nat) (getRow : V → Nat → Terminal.Vt.Row)
@@ -683,8 +699,8 @@ def SubscriptionsExact {V : Type} {W : Session.Wire.Codec} (live : V → Prop)
           (Sc.render v).cursor =
             { x := (cursorPos v).1, y := (cursorPos v).2, visible := (getModes v).cursorVisible } ∧
           (Sc.render v).title = (windowTitle v).map textChar) ∧
-    Table.OneRenderer live rowCount colCount getRow utf8s trim rowText Sc.render Sc.runs Sc.grid
-      Sc.frames ∧
+    Table.OneRenderer live rowCount colCount getRow getModes utf8s trim rowText Sc.render Sc.runs
+      Sc.grid Sc.frames ∧
     Reached M.init M.step
       (fun s =>
         ∀ version,
@@ -701,6 +717,7 @@ def SubscriptionsExact {V : Type} {W : Session.Wire.Codec} (live : V → Prop)
               TableFollows M.watching M.step J.result C.answer C.code textChar J.records fields
                 Sc.frames W.feed W.start W.failed s ∧
               ControlsReach M.watching M.step J.result s ∧
+              KeysReach M.watching M.step J.result s ∧
               (∀ id rows,
                 M.subscription s = some id →
                   (M.step s (.opened id rows)).2 = [] ∧
@@ -1851,7 +1868,8 @@ before it speaks to it, whose `reach` tells how the command reaches the daemon, 
 what it says when it refuses one for its wire level and whose `runsImage` whether it runs the image
 of a daemon it can neither hand over nor take over, and how an exec treats the descriptors it
 keeps (`exec`): a daemon saves a handoff exactly when the handoff loses nothing, the session
-unended, its terminal quiet, its scanner outside any sequence and no input owed to its program;
+unended, its terminal quiet, its scanner outside any sequence, no connection holding part of a paste
+and no input owed to its program;
 from an origin whose scanner starts in step with its terminal (`Session.Origin.InStep`), its
 scanner is outside any sequence whenever its terminal is quiet and the session unended, so that
 the scanner never keeps such a daemon from saving; from a boot whose terminal a live
@@ -1881,7 +1899,9 @@ def UpgradeContinues {V S F : Type} (init : Nat → Nat → V) (feed : V → Lis
   (∀ (o : Session.Origin V) (pre : List Session.Event) (w : Session.Handoff.World),
       (Session.saveAt boot load step save o pre w).isSome =
         ((Session.reach boot load step o pre).any
-            (fun s => quiet (terminal s) && scanner s == .ground && Session.Trace.unended pre) &&
+            (fun s =>
+              quiet (terminal s) && scanner s == .ground && Session.Trace.unended pre &&
+                (peers s).all (·.held.isEmpty)) &&
           w.ptyIn.isEmpty)) ∧
     (∀ (o : Session.Origin V),
       o.InStep load quiet terminal scanner →

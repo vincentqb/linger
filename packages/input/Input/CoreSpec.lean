@@ -2,12 +2,13 @@ module
 
 public section
 
-/-! # What the input decoder's headlines are stated in
+/-! # What the input package's headlines are stated in
 
-The physical input events a terminal application reads, and the decoder's state between bytes.
-Which action an event requests is the application's own binding, which the decoder does not
-know. The wrong decoders and the wrong flush the kills put in place of the decoder's are in
-`Input.CoreSpec.Wrong`. -/
+The physical input events a terminal application reads, the decoder's state between bytes, and the
+events a client sends with the bytes a terminal sends of each under the modes a program set. Which
+action an event requests is the application's own binding, which the decoder does not know. The
+wrong decoders, the wrong flush and the wrong encoders the kills put in place of the package's are
+in `Input.CoreSpec.Wrong`. -/
 
 namespace Input
 
@@ -283,5 +284,434 @@ def reads (feed : State → UInt8 → State × List Key) (flush : State → Stat
       (run feed { paste := s.pasting } s.bytes).2 ++
         (flush (run feed { paste := s.pasting } s.bytes).1).2)
   else run feed { paste := s.pasting } s.bytes
+
+/-! ## The events a client sends, as a terminal sends them
+
+The bytes a program reads of a key, a paste or a mouse event, under the modes it set. Where
+terminals differ, the first of these rules that decides does: the sequence the session's terminfo,
+xterm-256color's, names; a legacy encoding over CSI u; a mode honoured exactly when linger's
+terminal keeps it, as the mode's definition reads it, xterm's for private modes 9, 1000 to 1006 and
+1016 and urxvt's for 1015; no report of a coordinate a mode's encoding cannot carry; and the bytes
+most of Ghostty, kitty, VTE and tmux send. A paste, which those rules leave split two to two, is
+what it means: between bracketed paste's markers, which xterm defines to hold the text pasted, that
+text, its line endings as it has them, as kitty and Ghostty send it; without them, the keys that
+type it, each line ending the CR that Enter sends, as VTE and kitty send it; and in both, every
+other control but HT its picture. -/
+
+/-- The modifiers held with a key or a mouse event. -/
+structure Mods where
+  /-- Shift. -/
+  shift : Bool := false
+  /-- Alt, which terminals also call Meta. -/
+  alt : Bool := false
+  /-- Ctrl. -/
+  ctrl : Bool := false
+  deriving BEq, Repr, DecidableEq
+
+/-- The modifier parameter of a function key's sequence: 1 plus 1 for Shift, 2 for Alt and 4 for
+Ctrl. -/
+@[expose]
+def Mods.param (m : Mods) : Nat :=
+  1 + (if m.shift then 1 else 0) + (if m.alt then 2 else 0) + (if m.ctrl then 4 else 0)
+
+/-- A key a client names: one that types a character, Shift already applied to it, or a function
+key. -/
+inductive Named where
+  /-- A key that types the character `c`. -/
+  | char (c : Char)
+  /-- Enter. -/
+  | enter
+  /-- Tab. -/
+  | tab
+  /-- Backspace. -/
+  | backspace
+  /-- Escape. -/
+  | escape
+  /-- Up. -/
+  | up
+  /-- Down. -/
+  | down
+  /-- Right. -/
+  | right
+  /-- Left. -/
+  | left
+  /-- Home. -/
+  | home
+  /-- End. -/
+  | end_
+  /-- Page Up. -/
+  | pageUp
+  /-- Page Down. -/
+  | pageDown
+  /-- Insert. -/
+  | insert
+  /-- Delete. -/
+  | delete
+  /-- The function key F`n + 1`. -/
+  | f (n : Fin 12)
+  deriving BEq, Repr, DecidableEq
+
+/-- A mouse button, or none, for motion with no button held. -/
+inductive Button where
+  /-- The left button. -/
+  | left
+  /-- The middle button. -/
+  | middle
+  /-- The right button. -/
+  | right
+  /-- No button. -/
+  | none
+  /-- The wheel, up. -/
+  | wheelUp
+  /-- The wheel, down. -/
+  | wheelDown
+  deriving BEq, Repr, DecidableEq
+
+/-- What a mouse event reports: a press, a release or motion. -/
+inductive Action where
+  /-- A press. -/
+  | press
+  /-- A release. -/
+  | release
+  /-- Motion. -/
+  | motion
+  deriving BEq, Repr, DecidableEq
+
+/-- A mouse event: what it reports, its button, the column and row of its cell, from 0, the
+modifiers held, and its position in pixels when the client knows it. -/
+structure Mouse where
+  /-- What it reports. -/
+  action : Action
+  /-- Its button. -/
+  button : Button
+  /-- Its cell's column, from 0. -/
+  column : Nat
+  /-- Its cell's row, from 0. -/
+  row : Nat
+  /-- The modifiers held. -/
+  mods : Mods := {}
+  /-- Its position in pixels, its column and row from 0 at the top left of the terminal's text
+  area, when the client knows it. -/
+  pixels : Option (Nat × Nat) := none
+  deriving BEq, Repr, DecidableEq
+
+/-- What a client sends a program: a key with the modifiers held, a paste of text, or a mouse
+event. -/
+inductive Event where
+  /-- A key, with the modifiers held. -/
+  | key (key : Named) (mods : Mods)
+  /-- A paste of text. -/
+  | paste (text : String)
+  /-- A mouse event. -/
+  | mouse (mouse : Mouse)
+  deriving BEq, Repr, DecidableEq
+
+/-- The mouse events a program asked a terminal to report: none, X10's presses (private mode 9),
+presses and releases (1000), those and motion with a button held (1002), or all motion too
+(1003). -/
+inductive Tracking where
+  /-- None. -/
+  | off
+  /-- Presses (9). -/
+  | x10
+  /-- Presses and releases (1000). -/
+  | normal
+  /-- Those, and motion with a button held (1002). -/
+  | button
+  /-- Those, and all motion (1003). -/
+  | any
+  deriving BEq, Repr, DecidableEq
+
+/-- How a terminal writes a mouse report: X10's bytes, UTF-8 (private mode 1005), SGR's (1006),
+urxvt's (1015) or SGR's in pixels (1016). -/
+inductive Coding where
+  /-- X10's bytes. -/
+  | x10
+  /-- UTF-8 (1005). -/
+  | utf8
+  /-- SGR's (1006). -/
+  | sgr
+  /-- urxvt's (1015). -/
+  | urxvt
+  /-- SGR's, in pixels (1016). -/
+  | pixels
+  deriving BEq, Repr, DecidableEq
+
+/-- The modes a program set that decide the bytes of an event: the cursor keys' (DECCKM, private
+mode 1), bracketed paste (2004), and the mouse's tracking and coding. -/
+structure Modes where
+  /-- Application cursor keys (DECCKM). -/
+  appCursor : Bool := false
+  /-- Bracketed paste (2004). -/
+  bracketedPaste : Bool := false
+  /-- The mouse events reported. -/
+  tracking : Tracking := .off
+  /-- How a mouse report is written. -/
+  coding : Coding := .x10
+  deriving BEq, Repr, DecidableEq
+
+/-- Whether a character is text a decoder delivers: no C0 or C1 control, and not DEL. -/
+@[expose]
+def printing (c : Char) : Bool := 32 ≤ c.toNat && (c.toNat < 127 || 160 ≤ c.toNat)
+
+/-- The bytes of a cursor key, Home or End whose final byte is `final`: `CSI final`, or `SS3 final`
+under DECCKM, and with modifiers `CSI 1 ; param final` (`Mods.param`). -/
+@[expose]
+def Named.cursor (m : Modes) (mods : Mods) (final : UInt8) : List UInt8 :=
+  if mods.param = 1 then [0x1B, if m.appCursor then 0x4F else 0x5B, final]
+  else [0x1B, 0x5B, 0x31, 0x3B] ++ Seq.decimal mods.param ++ [final]
+
+/-- The bytes of VT220's function key `n`: `CSI n ~`, and with modifiers `CSI n ; param ~`. -/
+@[expose]
+def Named.tilde (mods : Mods) (n : Nat) : List UInt8 :=
+  [0x1B, 0x5B] ++ Seq.decimal n ++
+    (if mods.param = 1 then [] else 0x3B :: Seq.decimal mods.param) ++
+    [0x7E]
+
+/-- The bytes of F1 to F4, whose final byte is `final`: `SS3 final`, and with modifiers
+`CSI 1 ; param final`. -/
+@[expose]
+def Named.function (mods : Mods) (final : UInt8) : List UInt8 :=
+  if mods.param = 1 then [0x1B, 0x4F, final]
+  else [0x1B, 0x5B, 0x31, 0x3B] ++ Seq.decimal mods.param ++ [final]
+
+/-- The character Ctrl and `c` type: the C0 control of `c`'s low five bits, of `@` to `~`; NUL of
+space and `2`, ESC to US of `3` to `7`, US of `/` and `-`, DEL of `?` and `8`; and `c` itself of
+any other character. -/
+@[expose]
+def Named.ctrlChar (c : Char) : Char :=
+  if 0x40 ≤ c.toNat ∧ c.toNat ≤ 0x7E then Char.ofNat (c.toNat % 0x20)
+  else
+    if c = ' ' ∨ c = '2' then Char.ofNat 0
+    else
+      if 0x33 ≤ c.toNat ∧ c.toNat ≤ 0x37 then Char.ofNat (c.toNat - 0x18)
+      else
+        if c = '/' ∨ c = '-' then Char.ofNat 0x1F
+        else if c = '?' ∨ c = '8' then Char.ofNat 0x7F else c
+
+/-- **The bytes of a key**, under the modes `m`: Alt sends ESC first, whatever private modes 1034
+and 1036 say, except before Shift-Tab, which is `CSI Z`, and before the cursor and function keys,
+which carry their modifiers, Alt among them, as a parameter; a key that types a printing character
+sends it in UTF-8, through Ctrl when held, and one that types any other sends nothing; Ctrl and
+Shift change nothing of Enter, Escape and Tab but Shift-Tab; and Ctrl-Backspace is BS. -/
+@[expose]
+def Named.bytes (m : Modes) (mods : Mods) : Named → List UInt8
+  | .char c =>
+    if printing c then
+      (if mods.alt then [0x1B] else []) ++
+        String.utf8EncodeChar (if mods.ctrl then Named.ctrlChar c else c)
+    else []
+  | .enter => (if mods.alt then [0x1B] else []) ++ [0x0D]
+  | .tab => if mods.shift then [0x1B, 0x5B, 0x5A] else (if mods.alt then [0x1B] else []) ++ [0x09]
+  | .backspace => (if mods.alt then [0x1B] else []) ++ [if mods.ctrl then 0x08 else 0x7F]
+  | .escape => (if mods.alt then [0x1B] else []) ++ [0x1B]
+  | .up => Named.cursor m mods 0x41
+  | .down => Named.cursor m mods 0x42
+  | .right => Named.cursor m mods 0x43
+  | .left => Named.cursor m mods 0x44
+  | .home => Named.cursor m mods 0x48
+  | .end_ => Named.cursor m mods 0x46
+  | .insert => Named.tilde mods 2
+  | .delete => Named.tilde mods 3
+  | .pageUp => Named.tilde mods 5
+  | .pageDown => Named.tilde mods 6
+  | .f n =>
+    if n.val < 4 then Named.function mods (UInt8.ofNat (0x50 + n.val))
+    else Named.tilde mods ([15, 17, 18, 19, 20, 21, 23, 24].getD (n.val - 4) 0)
+
+/-- The picture of a control character: U+2400 and its code of a C0 control, U+2421 of DEL, and
+U+FFFD of a C1 control. -/
+@[expose]
+def controlPicture (c : Char) : Char :=
+  if c.toNat < 0x20 then Char.ofNat (0x2400 + c.toNat)
+  else if c.toNat = 0x7F then Char.ofNat 0x2421 else Char.ofNat 0xFFFD
+
+/-- **The characters a program reads of a paste between bracketed paste's markers**, the text
+pasted: each character as the text has it, its line endings CR, LF and CR LF among them, but every
+control other than HT, CR and LF, which shows its picture (`controlPicture`). -/
+@[expose]
+def bracketedChars (text : List Char) : List Char :=
+  text.map fun c => if printing c || c = '\t' || c = '\r' || c = '\n' then c else controlPicture c
+
+/-- **The characters a program reads of a paste without bracketed paste**, the keys that type it:
+each line ending, CR LF, LF or CR, the one CR that Enter sends (`Named.bytes`), and every other
+control but HT its picture (`controlPicture`). -/
+@[expose]
+def typedChars : List Char → List Char
+  | [] => []
+  | '\r' :: '\n' :: rest => '\r' :: typedChars rest
+  | '\n' :: rest => '\r' :: typedChars rest
+  | c :: rest =>
+    if printing c || c = '\t' || c = '\r' then c :: typedChars rest
+    else controlPicture c :: typedChars rest
+
+/-- **The bytes of a paste**, under the modes `m`: while bracketed paste is on, the text pasted
+(`bracketedChars`) in UTF-8 between `CSI 200 ~` and `CSI 201 ~`, and else the keys that type it
+(`typedChars`) in UTF-8. -/
+@[expose]
+def pasteBytes (m : Modes) (text : String) : List UInt8 :=
+  if m.bracketedPaste then
+    Seq.bytes .pasteStart ++ (bracketedChars text.toList).flatMap String.utf8EncodeChar ++
+      Seq.bytes .pasteEnd
+  else (typedChars text.toList).flatMap String.utf8EncodeChar
+
+/-- A button's code in a mouse report: 0, 1 and 2 for left, middle and right, 3 for none, and 64
+and 65 for the wheel. -/
+@[expose]
+def Button.code : Button → Nat
+  | .left => 0
+  | .middle => 1
+  | .right => 2
+  | .none => 3
+  | .wheelUp => 64
+  | .wheelDown => 65
+
+/-- Whether a button is one of the three a person holds down: left, middle or right. -/
+@[expose]
+def Button.held (b : Button) : Bool := b == .left || b == .middle || b == .right
+
+/-- Whether the tracking `t` reports a mouse event: X10's a press of a held button, normal tracking
+a press of any button and a release of a held one, button tracking those and motion with a button
+held, and any-event tracking those and all motion. -/
+@[expose]
+def Tracking.reports (t : Tracking) (e : Mouse) : Bool :=
+  match t, e.action with
+  | .off, _ => false
+  | .x10, .press => e.button.held
+  | .x10, _ => false
+  | _, .press => e.button != .none
+  | _, .release => e.button.held
+  | .normal, .motion => false
+  | .button, .motion => e.button.held
+  | .any, .motion => e.button.held || e.button == .none
+
+/-- The code a mouse report carries: its button's, or 3 for a release outside SGR's codings, in
+cells and in pixels, with 4 for Shift, 8 for Alt and 16 for Ctrl but under X10's tracking, and 32
+for motion. -/
+@[expose]
+def Mouse.code (m : Modes) (e : Mouse) : Nat :=
+  (if e.action == .release && m.coding != .sgr && m.coding != .pixels then 3 else e.button.code) +
+    (if m.tracking == .x10 then 0
+    else
+      (if e.mods.shift then 4 else 0) + (if e.mods.alt then 8 else 0) +
+        (if e.mods.ctrl then 16 else 0)) +
+    if e.action == .motion then 32 else 0
+
+/-- **The bytes of a mouse event**, under the modes `m`: nothing that its tracking does not report,
+and else its code, column and row, each from 1, as X10's `CSI M` and three bytes, nothing past 223,
+as `CSI M` and three UTF-8 scalars (1005), nothing past 2015, as SGR's `CSI < code ; x ; y`, `M`,
+or `m` for a release, or as urxvt's `CSI code + 32 ; x ; y M`, and in pixels (1016) SGR's report of
+its position in pixels, each from 0, or nothing when the client does not know it. -/
+@[expose]
+def Mouse.bytes (m : Modes) (e : Mouse) : List UInt8 :=
+  if m.tracking.reports e then
+    match m.coding with
+    | .x10 =>
+      if e.column + 1 ≤ 223 ∧ e.row + 1 ≤ 223 then
+        [0x1B, 0x5B, 0x4D, UInt8.ofNat (32 + Mouse.code m e), UInt8.ofNat (32 + (e.column + 1)),
+          UInt8.ofNat (32 + (e.row + 1))]
+      else []
+    | .utf8 =>
+      if e.column + 1 ≤ 2015 ∧ e.row + 1 ≤ 2015 then
+        [0x1B, 0x5B, 0x4D] ++ Seq.wide (Mouse.code m e) ++ Seq.wide (e.column + 1) ++
+          Seq.wide (e.row + 1)
+      else []
+    | .sgr =>
+      [0x1B, 0x5B, 0x3C] ++ Seq.decimal (Mouse.code m e) ++ [0x3B] ++ Seq.decimal (e.column + 1) ++
+        [0x3B] ++
+        Seq.decimal (e.row + 1) ++
+        [if e.action == .release then 0x6D else 0x4D]
+    | .urxvt =>
+      [0x1B, 0x5B] ++ Seq.decimal (32 + Mouse.code m e) ++ [0x3B] ++ Seq.decimal (e.column + 1) ++
+        [0x3B] ++
+        Seq.decimal (e.row + 1) ++
+        [0x4D]
+    | .pixels =>
+      match e.pixels with
+      | some (x, y) =>
+        [0x1B, 0x5B, 0x3C] ++ Seq.decimal (Mouse.code m e) ++ [0x3B] ++ Seq.decimal x ++ [0x3B] ++
+          Seq.decimal y ++
+          [if e.action == .release then 0x6D else 0x4D]
+      | none => []
+  else []
+
+/-- **The bytes a program reads of an event**, under the modes `m`: a key's (`Named.bytes`), a
+paste's (`pasteBytes`) or a mouse event's (`Mouse.bytes`). -/
+@[expose]
+def Event.bytes (m : Modes) : Event → List UInt8
+  | .key k mods => Named.bytes m mods k
+  | .paste text => pasteBytes m text
+  | .mouse e => Mouse.bytes m e
+
+/-- The keys a decoder reads of a character typed alone: Escape, Backspace of BS and DEL, Tab,
+Enter of LF and CR, any other C0 control as itself, text, and nothing of a C1 control. -/
+@[expose]
+def Key.ofChar (c : Char) : List Key :=
+  if c.toNat = 0x1B then [.escape]
+  else
+    if c.toNat = 8 ∨ c.toNat = 0x7F then [.backspace]
+    else
+      if c.toNat = 9 then [.tab]
+      else
+        if c.toNat = 10 ∨ c.toNat = 13 then [.enter]
+        else
+          if c.toNat < 0x20 then [.control (UInt8.ofNat c.toNat)]
+          else if printing c then [.text c] else []
+
+/-- The keys a decoder reads of a key's bytes: Escape of the Escape key, with any modifiers, and of
+Alt and Ctrl with a character whose Ctrl is ESC; nothing of any other key with Alt; of a character
+without Alt, what it types alone (`Key.ofChar`), through Ctrl when held; Enter, Tab and Backspace
+of those keys, Tab only without Shift; Up, Down, Home and End of those keys without modifiers; and
+nothing of any other key. -/
+@[expose]
+def Named.keys (mods : Mods) : Named → List Key
+  | .char c =>
+    if printing c then
+      if mods.alt then
+        if (if mods.ctrl then Named.ctrlChar c else c).toNat = 0x1B then [.escape] else []
+      else Key.ofChar (if mods.ctrl then Named.ctrlChar c else c)
+    else []
+  | .enter => if mods.alt then [] else [.enter]
+  | .tab => if mods.alt || mods.shift then [] else [.tab]
+  | .backspace => if mods.alt then [] else [.backspace]
+  | .escape => [.escape]
+  | .up => if mods.param = 1 then [.up] else []
+  | .down => if mods.param = 1 then [.down] else []
+  | .home => if mods.param = 1 then [.home] else []
+  | .end_ => if mods.param = 1 then [.end] else []
+  | _ => []
+
+/-- **The keys a decoder reads of an event's bytes**, under the modes `m`: a key's (`Named.keys`),
+a paste's text, and only its text inside the bracketed paste markers, and none of a mouse
+event. -/
+@[expose]
+def Event.keys (m : Modes) : Event → List Key
+  | .key k mods => Named.keys mods k
+  | .paste text =>
+    if m.bracketedPaste then ((bracketedChars text.toList).filter printing).map Key.text
+    else (typedChars text.toList).flatMap Key.ofChar
+  | .mouse _ => []
+
+/-- Whether an event's bytes under the modes `m` (`Event.bytes`) end in no ESC, `ESC [` or `ESC O`,
+which a longer sequence could continue, and are no mouse report in X10's encoding whose column or
+row byte is from 0xC2 to 0xDF, a byte that may lead a UTF-8 scalar. Bytes that settle leave a
+decoder that read them from its first state nothing to wait for; the X10 reports this excludes
+include some that leave it nothing either, those whose column byte is from 0xC2 to 0xDF and whose
+row byte is from neither 0x80 to 0xBF nor 0xC2 to 0xDF. -/
+@[expose]
+def Event.settles (m : Modes) (e : Event) : Bool :=
+  !([0x1B] : List UInt8).isSuffixOf (Event.bytes m e) &&
+    !([0x1B, 0x5B] : List UInt8).isSuffixOf (Event.bytes m e) &&
+    !([0x1B, 0x4F] : List UInt8).isSuffixOf (Event.bytes m e) &&
+    match Event.bytes m e with
+    | [0x1B, 0x5B, 0x4D, _, c, r] => !(0xC2 ≤ c && c ≤ 0xDF || 0xC2 ≤ r && r ≤ 0xDF)
+    | _ => true
+
+/-- What a decoder makes of bytes from its first state, then the end of the wait for more: the
+state it ends in, and the keys it read. -/
+@[expose]
+def readBack (feed : State → UInt8 → State × List Key) (flush : State → State × List Key)
+    (bytes : List UInt8) : State × List Key :=
+  ((flush (run feed {} bytes).1).1, (run feed {} bytes).2 ++ (flush (run feed {} bytes).1).2)
 
 end Input

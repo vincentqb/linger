@@ -1250,7 +1250,8 @@ theorem painted_crlf_push {cols rows : Nat} {L B : List Row} {off D Y : Nat} {p 
         grid := (u.carriageReturn.scrollUpIn 0 (rows - 1) true).grid
         ends := (u.carriageReturn.scrollUpIn 0 (rows - 1) true).ends
         sb := u.sb.push (u.getRow 0) (u.rowEnd 0)
-        last := none } := by
+        last := none
+        pushed := (u.carriageReturn.scrollUpIn 0 (rows - 1) true).pushed } := by
     rw [show (crlfB : Bytes) = [0x0D, 0x0A] from rfl,
       crlf_scroll_step hP.ground hP.u8need (by rw [hP.cury, hP.bot, hy]), hsu, frame_scrollUpIn,
       hsbEq]
@@ -1691,15 +1692,19 @@ The clean slate (`cleanAnsi`) leaves every cell of the screen blank: its `CUP` p
 the last cell and its `ED 1` erases from there back to the first in the default pen. The `ED 3`
 that opens the history stage keeps every cell. -/
 
-/-- `ED 3` at the dispatch empties the ring and changes nothing else. -/
+/-- `ED 3` at the dispatch empties the ring, counts the erasure and changes nothing else. -/
 theorem csiDispatch_ed3_eq (v : Vt) (s : CsiState) (hi : s.ignore = false) (ha : s.arg 0 0 = 3)
-    (hp : s.priv = 0) : v.csiDispatch s 0x4A = { v with sb := {} } := by
+    (hp : s.priv = 0) :
+    v.csiDispatch s 0x4A =
+      { v with
+        sb := {}, erased := v.erased + 1 } := by
   unfold Vt.csiDispatch
   rw [ite_eq_right (Bool.ne_true_of_eq_false (CsiState.gate_unmarked hi hp 0x4A))]
   show
     (if s.arg 0 0 ≤ 2 then (v.eraseScreen (s.arg 0 0)).clearPending
       else v.eraseScreen (s.arg 0 0)) =
-      { v with sb := {} }
+      { v with
+        sb := {}, erased := v.erased + 1 }
   rw [ha, ite_eq_right (show ¬3 ≤ 2 by decide)]
   rfl
 

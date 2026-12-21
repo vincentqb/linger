@@ -1,7 +1,7 @@
 module
 
 public import Linger.App.CoreSpec
-public import Linger.App.CoreSpec.Wrong
+public import Linger.App.CoreSpec.Wrong.Serve
 import all Linger.App.CoreSpec
 import all Linger.App.CoreCode.Peer
 import all Linger.App.Proofs.Serve
@@ -10,7 +10,7 @@ import all Linger.App.Proofs.Table
 
 /-! # Subscriptions are exact: what a peer gets wrong
 
-The refutations behind the kills of `subscriptions_exact` whose wrong part is serve-table 1's peer,
+The refutations behind the kills of `subscriptions_exact` whose wrong part is serve-table 2's peer,
 linger's (`Linger.App.Serve.peer`), with one way it starts, reads its states, reads the pane's
 controls or steps made wrong (`Peer.Machine`). Each refutes a leaf of `Peer.Projects`, of the
 peer's start, of a state it starts in or reaches, its table ended or not, and of a line of the
@@ -95,7 +95,7 @@ theorem Peer.part_one {k k' : String} {v w : Value}
     | drop rest => cases rest
 
 /-- The peer reads no control of the object whose one member is `x`, which is no method of
-serve-table 1's: a control's object, which is what the reader sees of the value it reads, is no
+serve-table 2's: a control's object, which is what the reader sees of the value it reads, is no
 part of it. -/
 theorem Peer.unread_x :
     ∃ why, Peer.Control.reader.fromValue? (.table #[("x", .table #[])]) = .error why := by
@@ -109,6 +109,15 @@ theorem Peer.unread_x :
     cases c <;> simp [Peer.Control.json] at part <;> exact absurd (Peer.part_one part).1 (by decide)
 
 /-! ## A wrong start or a wrong reading of states -/
+
+/-- A start whose first line is serve-table 1's hello is no projection: the hello is
+serve-table 2's. -/
+theorem Peer.rejects_oldHello :
+    ¬Peer.Projects (Peer.oldHello Peer.start) Peer.State.readOnly Peer.State.version
+        Peer.State.ended Peer.Control.reader Peer.step := by
+  intro h
+  have first := (h.1 "x" false).1
+  simp [Peer.oldHello, hello, helloOne, notification] at first
 
 /-- A start that asks `serve` for a writable table, whether or not it was asked to be read-only, is
 no projection: a read-only start asks for none read-only. -/
@@ -277,7 +286,7 @@ theorem Peer.unclosed_update (f : Frame) (closed : Result) :
     Peer.unclosed (notification "session/table/changed" (update Peer.table f (some closed))) =
       notification "session/table/changed" (update Peer.table f none) := by
   simp [Peer.unclosed, Peer.method_notification, Peer.params_notification, update, optional,
-    Frame.head, Frame.tail]
+    Frame.lead, Frame.head, Frame.tail]
 
 /-- A peer that takes no update of its table for its last is no projection: the last update of a
 writable peer's table leaves it not ended. -/
@@ -404,12 +413,32 @@ theorem Peer.rejects_eagerResize :
         Peer.Control.reader (Peer.eagerOn .resize Peer.step) := by
   intro h
   have handed :=
-    (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 (Peer.start "x" false).1 _ (.integer 1) "ui/resize"
+    (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 (Peer.start "x" false).1 _ (.integer 1) "ui/resize"
         (.table #[("cols", .integer 1), ("rows", .integer 1)]) 1 1 _ rfl rfl Peer.sized_line.1
         Peer.sized_line.2 rfl).1
   simp only [Peer.eagerOn, Peer.Kind.method, Peer.sized_line.1, ↓reduceIte, Peer.writes,
     List.filterMap_cons] at handed
   simp at handed
+
+/-- `ui/keys` of no key events, by the id 1. -/
+theorem Peer.keyed_line :
+    RPC.request? (request (.integer 1) "ui/keys" (.table #[("events", .array #[])])) =
+        some (some (.integer 1), "ui/keys", .table #[("events", .array #[])]) ∧
+      Peer.Control.reader.fromValue? (.table #[("ui/keys", .table #[("events", .array #[])])]) =
+        .ok (.«ui/keys» []) :=
+  ⟨request?_request (.integer 1) "ui/keys" _, Peer.Control.reader_json (.«ui/keys» [])⟩
+
+/-- A peer that hands `serve` nothing of a `ui/keys` request is no projection: a writable peer
+hands it no `session/keys` of no key events. -/
+theorem Peer.rejects_keyless :
+    ¬Peer.Projects Peer.start Peer.State.readOnly Peer.State.version Peer.State.ended
+        Peer.Control.reader (Peer.keyless Peer.step) := by
+  intro h
+  obtain ⟨k, asked, _⟩ :=
+    (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 (Peer.start "x" false).1 _ (.integer 1) "ui/keys"
+        (.table #[("events", .array #[])]) [] _ rfl rfl Peer.keyed_line.1 Peer.keyed_line.2 rfl).2
+  simp only [Peer.keyless, Peer.keyed_line.1] at asked
+  simp [Peer.asks] at asked
 
 /-- A peer that hands `serve` each `ui/resize` twice is no projection. -/
 theorem Peer.rejects_sizesTwice :
@@ -417,7 +446,7 @@ theorem Peer.rejects_sizesTwice :
         Peer.Control.reader (Peer.sizesTwice Peer.step) := by
   intro h
   obtain ⟨k, asked, _⟩ :=
-    (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 (Peer.start "x" false).1 _ (.integer 1) "ui/resize"
+    (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 (Peer.start "x" false).1 _ (.integer 1) "ui/resize"
         (.table #[("cols", .integer 1), ("rows", .integer 1)]) 1 1 _ rfl rfl Peer.sized_line.1
         Peer.sized_line.2 rfl).2
   simp only [Peer.sizesTwice, Peer.sized_line.1,
@@ -438,7 +467,7 @@ theorem Peer.rejects_passesThrough :
         (Peer.passesThrough Peer.step (Peer.start "x" false).1
             (.serve (notification "sessions/changed" (.table #[])))).2 := by
     simp [Peer.passesThrough, Peer.method_notification, Peer.writes, List.filterMap_append]
-  rcases h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 _ _ _ passed with ⟨_, same⟩ | ⟨_, r, same⟩
+  rcases h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 _ _ _ passed with ⟨_, same⟩ | ⟨_, r, same⟩
   · simp [notification] at same
   · cases r <;> simp [notification, RPC.response] at same
 
@@ -449,7 +478,7 @@ theorem Peer.rejects_wholeParams :
         Peer.Control.reader (Peer.wholeParams Peer.step) := by
   intro h
   have framed :=
-    (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 (Peer.start "x" false).1 Peer.firstFrame none rfl).1
+    (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 (Peer.start "x" false).1 Peer.firstFrame none rfl).1
   simp only [Peer.wholeParams, Peer.method_notification, Peer.params_notification] at framed
   rw [Peer.step_serve Peer.fresh_live, Peer.told_update] at framed
   simp [notification, update, Frame.json, Frame.head, Frame.tail, optional] at framed
@@ -461,7 +490,7 @@ theorem Peer.rejects_keptUpdate :
         Peer.Control.reader (Peer.keepsOn .update Peer.step) := by
   intro h
   have held :=
-    (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 (Peer.start "x" false).1 Peer.firstFrame none rfl).2
+    (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 (Peer.start "x" false).1 Peer.firstFrame none rfl).2
   simp [Peer.keepsOn, Peer.Event.occasion?, Peer.method_notification, Peer.start,
     Peer.State.version] at held
 
@@ -480,7 +509,7 @@ theorem Peer.rejects_asksAtUpdate :
         Peer.Control.reader (Peer.asksAtUpdate Peer.State.ended Peer.step) := by
   intro h
   have whole :=
-    (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 (Peer.start "x" false).1 Peer.firstFrame none rfl).1
+    (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 (Peer.start "x" false).1 Peer.firstFrame none rfl).1
   simp only [Peer.asksAtUpdate, Peer.Event.occasion?, Peer.method_notification, ↓reduceIte,
     Peer.fresh_live, and_self] at whole
   rw [Peer.step_serve Peer.fresh_live, Peer.told_update] at whole
@@ -497,8 +526,8 @@ theorem Peer.rejects_endsAtUpdate :
         (Peer.Machine.endsAtUpdate App.Serve.peer).step := by
   intro h
   have open_ :=
-    (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 ((Peer.start "x" false).1, false) Peer.firstFrame none
-          rfl).2.2
+    (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 ((Peer.start "x" false).1, false) Peer.firstFrame
+          none rfl).2.2
       rfl
   simp [Peer.Machine.endsAtUpdate, App.Serve.peer, Peer.Event.occasion?,
     Peer.method_notification] at open_
@@ -577,7 +606,7 @@ theorem Peer.rejects_writesAtIgnored :
         (Peer.writesAtIgnored Peer.State.ended Peer.State.version Peer.step) := by
   intro h
   have quiet :=
-    h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "x" false [] (RPC.response (.integer 7) (.ok .null))
+    h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "x" false [] (RPC.response (.integer 7) (.ok .null))
       (fun ⟨_, note, _⟩ => by
         rw [notification?_response] at note; cases note)
       (fun k _ => Peer.awaits_nil _ _ k)
@@ -606,7 +635,7 @@ theorem Peer.rejects_endsAtMalformed :
       ((Peer.start "x" false).1, []) := by
     simp [Peer.told, notification?, RPC.request?, List.lookup, unread]
   obtain ⟨m, same, reads⟩ :=
-    h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ((Peer.start "x" false).1, false)
+    h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ((Peer.start "x" false).1, false)
       (.serve (.table #[("error", .integer 5), ("id", .integer 1)])) rfl
       (by
         simp only [Peer.Machine.endsAtMalformed, App.Serve.peer, Bool.false_eq_true, ↓reduceIte,
@@ -631,7 +660,7 @@ theorem Peer.rejects_framesRequests :
       some (some (.integer 5), "session/table/changed", update Peer.table Peer.firstFrame none) :=
     request?_request _ _ _
   have quiet :=
-    h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "x" false []
+    h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "x" false []
       (request (.integer 5) "session/table/changed" (update Peer.table Peer.firstFrame none))
       (fun ⟨_, note, _⟩ => by simp [notification?, asked] at note)
       (fun k _ => Peer.awaits_nil _ _ k)

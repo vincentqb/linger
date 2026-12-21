@@ -6,6 +6,7 @@ public import Linger.Session.CoreCode.Record
 public import Terminal.CoreCode.Vt
 public import Terminal.CoreCode.Replay
 import Linger.Session.CoreCode.Build
+import Input.CoreCode.Encode
 import Terminal.CoreCode.Mediation
 import Terminal.CoreCode.Render
 
@@ -92,7 +93,8 @@ structure StateRec where
   (`State.boot`): no save of its daemon holds the session yet. -/
   private dirty : Bool := false
   private lastCkptMs : Nat := 0
-  /-- monotone attach counter, for size ownership. -/
+  /-- The least place in the activity order the next connection made the one active last takes
+  (`State.nextSeq`), above every attached record's, for size ownership. -/
   private attachSeq : Nat := 0
   /-- Monotone output counter: bumped once per pty-output event. A counter
   rather than a timestamp, so "has anything happened since you looked" is
@@ -151,6 +153,9 @@ def State.terminal (s : State) : Vt.Vt := s.vt
 theorems observe them. -/
 @[expose]
 def State.peers (s : State) : List Peer := s.clients
+
+/-- The state with no text of a paste held of any connection. -/
+def State.unheld (s : State) : State := { s with clients := s.clients.map Peer.unheld }
 
 /-- The fields of the session's record, as the headline theorems observe them. -/
 def State.fieldList (s : State) : List (String × String) := s.fields
@@ -275,6 +280,11 @@ def State.client? (s : State) (id : Nat) : Option Peer := s.clients.find? (·.id
 private def State.setClient (s : State) (c : Peer) : State :=
   { s with clients := s.clients.map (fun c' => if c'.id == c.id then c else c') }
 
+/-- The place in the activity order (`Peer.seq`) the connection made the one active last takes:
+`attachSeq` or more, and above every record's, so that its record ranks above every other. -/
+private def State.nextSeq (s : State) : Nat :=
+  s.clients.foldl (fun n c => max n (c.seq + 1)) s.attachSeq
+
 /-- Count, in the record of the connection `id`, `bytes` more of its input the daemon dropped, as
 many as `Peer.droppedCap` at most; every other record stays as it is. -/
 private def State.countDrop (s : State) (id bytes : Nat) : State :=
@@ -303,11 +313,22 @@ private def focusEffects (typist before : Bool) (s : State) : List (Effect Plan)
     [.writePty (focusReport s.focused)]
   else []
 
-/-- One disconnect transition for EOF and malformed traffic. Decide whether
-the last attacher needs a checkpoint before removing its record, and tell a program that
-enabled focus reporting when the last client that could type leaves. The record the identifier
-finds decides whether the leaver could type, as it does for every message. -/
-private def closeClient (s : State) (id : Nat) : State × List (Effect Plan) :=
+/-- The session with every connection's record detached, as a writer's `detachAll` leaves it. -/
+private def detachEvery (s : State) : State :=
+  { s with clients := s.clients.map fun c => { c with attached := false } }
+
+/-- Whether a writer's `detachAll` saves the session: before the session ended, it detaches an
+attached connection from a session holding a change no save holds, as the last attached
+connection's leaving saves it (`dropConnection`). -/
+private def State.detachSaves (s : State) : Bool :=
+  s.ended.isNone && s.dirty && s.clients.any (·.attached)
+
+/-- One disconnect transition for EOF and malformed traffic, but for the size the leaving owes the
+pty (`closeClient`). Decide whether the last attacher needs a checkpoint before removing its
+record, and tell a program that enabled focus reporting when the last client that could type
+leaves. The record the identifier finds decides whether the leaver could type, as it does for
+every message. -/
+private def dropConnection (s : State) (id : Nat) : State × List (Effect Plan) :=
   let hadAttached := s.clients.any (fun c => c.id == id && c.attached)
   let s' := s.dropClient id
   let focus := focusEffects ((s.client? id).any (·.mode == .writable)) s.focused s'
@@ -556,6 +577,49 @@ private def controlResize (s : State) (c : Peer) (cols rows : UInt32) :
       let r := resize s cols rows
       (r.1, r.2 ++ [.send c.id .done])
 
+/-- What the connection `id`'s leaving owes the pty, from the session `s` it leaves to the session
+`t` its leaving left: before the session ended, when its record owned the size, the size of the
+record that owns it in `t`, as a resize gives it (`Size.heir`); nothing else. -/
+private def inherit (s t : State) (id : Nat) : State × List (Effect Plan) :=
+  if s.ended.isNone && (sizeOwner s).any (·.id == id) then
+    match sizeOwner t with
+    | some c => resize t c.cols c.rows
+    | none => (t, [])
+  else (t, [])
+
+/-- One disconnect transition for EOF and malformed traffic: the record's removal and what it
+owes the program and the store (`dropConnection`), then the size its leaving owes the pty
+(`inherit`). -/
+private def closeClient (s : State) (id : Nat) : State × List (Effect Plan) :=
+  let r := dropConnection s id
+  let h := inherit s r.1 id
+  (h.1, r.2 ++ h.2)
+
+/-- The connection whose record is `c` made the one active last: its record takes the next place
+in the activity order (`Peer.seq`), above every other's, and the pty takes its size when it sizes
+the session. The state, the record and the pty's resize, if any. -/
+private def freshen (s : State) (c : Peer) : State × Peer × List (Effect Plan) :=
+  let c := { c with seq := s.nextSeq }
+  let s := { s.setClient c with attachSeq := s.nextSeq + 1 }
+  let r := if c.sizes then resize s c.cols c.rows else (s, [])
+  (r.1, c, r.2)
+
+/-- The bytes the program reads of a key event from a terminal that holds the modes `modes` and
+whose size is `size`, by the input package's encoder: those `Hears.enc` gives. -/
+private def encAt (modes : Vt.Modes) (size : Nat × Nat) (e : Input.Event) : List UInt8 :=
+  Input.encode (keyModes modes) (Hears.onScreen size e)
+
+/-- Whether keys from the connection whose record is `c` take the session's size, at the state `s`:
+they hold a piece of a paste, or they write the program anything at the record's size, the size the
+terminal takes of it when it sizes the session, as `Size.takes` says. -/
+private def takesSize (s : State) (c : Peer) (ks : List Wire.Key) : Bool :=
+  ks.any Wire.Key.isPiece ||
+    !(Hears.keys
+          (encAt s.vt.getModes
+            ((if c.sizes then Size.next (s.vt.colCount, s.vt.rowCount) c.cols c.rows else none).getD
+              (s.vt.colCount, s.vt.rowCount)))
+          c.held ks).isEmpty
+
 /-- Send a byte payload as ≤ 64 KiB `output` frames (`Msg.WF`), cut between whole units
 (`frames`). -/
 private def outputMsgs (id : Nat) (bytes : List UInt8) : List (Effect Plan) :=
@@ -609,10 +673,10 @@ private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan)
       -- a client that attaches while the scanner passes a string was never inside it
       let c :=
         { c with
-          attached := true, mode, seq := s.attachSeq, cols, rows, joined := Output.passes s.scan }
+          attached := true, mode, seq := s.nextSeq, cols, rows, joined := Output.passes s.scan }
       let s :=
         { s.setClient c with
-          attachSeq := s.attachSeq + 1, lookSeq := s.outSeq, asking := false, notice := none,
+          attachSeq := s.nextSeq + 1, lookSeq := s.outSeq, asking := false, notice := none,
           finished := none, unseenLines := false }
       match s.ended with
       | some ending =>
@@ -634,29 +698,64 @@ private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan)
       (s, if c.attached then [] else ending.told.map (Effect.send c.id))
     | none =>
       -- a watcher's keystrokes are dropped; a control connection (not attached, as `linger send`
-      -- opens) is writable
-      if c.mode == .readOnly then (s, []) else (s, [.typePty c.id bytes])
+      -- opens) is writable, and an attached writer's input makes it the one active last; the text
+      -- of a paste's pieces it held goes first, as a paste
+      if c.mode == .readOnly then (s, [])
+      else
+        let r := if c.attached then freshen s c else (s, c, [])
+        let held :=
+          if c.held.isEmpty then []
+          else encAt r.1.vt.getModes (r.1.vt.colCount, r.1.vt.rowCount) (.paste c.held)
+        (r.1.setClient { r.2.1 with held := "" }, r.2.2 ++ [.typePty c.id (held ++ bytes)])
+  | .keys ks =>
+    match s.ended with
+    | some ending =>
+      -- as input: keys reach no program once the session ended
+      (s, if c.attached then [] else ending.told.map (Effect.send c.id))
+    | none =>
+      -- a watcher's keys are dropped; an attached writer's that take the size make it the one
+      -- active last, and the program reads them at the size that leaves
+      if c.mode == .readOnly then (s, [])
+      else
+        let r := if c.attached && takesSize s c ks then freshen s c else (s, c, [])
+        let bytes := Hears.keys (encAt r.1.vt.getModes (r.1.vt.colCount, r.1.vt.rowCount)) c.held ks
+        (r.1.setClient { r.2.1 with held := Hears.kept c.held ks },
+          r.2.2 ++ if bytes.isEmpty then [] else [.typePty c.id bytes])
   | .resize cols rows =>
-    let c :=
-      { c with
-        cols, rows }
-    let s := s.setClient c
     match s.ended with
     | some ending =>
       -- an ended session's terminal keeps its size: a control connection is told the ending, and
       -- an attached one is asked nothing
-      (s, if c.attached then [] else ending.told.map (Effect.send c.id))
+      if c.attached then
+        (s.setClient
+            { c with
+              cols, rows },
+          [])
+      else (s, ending.told.map (Effect.send c.id))
     | none =>
-      if c.attached then resizeOwned s c
+      if c.attached then
+        let r :=
+          freshen s
+            { c with
+              cols, rows }
+        (r.1, r.2.2)
       else
-        -- a control connection (`linger resize`): the named stage above owns
-        -- the decision, and `controlResize_never_overrides` the invariant
+        -- a control connection (`linger resize`): its record keeps its size, the named stage
+        -- above owns the decision, and `controlResize_never_overrides` the invariant
         controlResize s c cols rows
   | .detachAll =>
     if c.mode == .readOnly then (s, [.send c.id (.err "read-only".toUTF8.toList)])
     else
-      (s,
-        (s.clients.filter (·.attached) |>.map (fun c' => Effect.close c'.id)) ++ [.send c.id .done])
+      -- every attached connection is detached at once, before its close: the pty keeps its size;
+      -- before the session ended, a program that asked for focus reports hears that nobody can
+      -- type, and a change no save holds is saved, as the last attached connection's leaving
+      -- saves it (`dropConnection`)
+      let t := detachEvery s
+      ({ t with dirty := s.dirty && !s.detachSaves },
+        (if s.ended.isSome then [] else focusEffects true s.focused t) ++
+          (if s.detachSaves then [.checkpoint] else []) ++
+          (s.clients.filter (·.attached) |>.map (fun c' => Effect.close c'.id)) ++
+          [.send c.id .done])
   | .kill =>
     -- the program's end, which the runtime answers, ends the session (`.stopped`); the kill's
     -- connection closes, so nothing it sent after the kill takes effect
@@ -839,10 +938,13 @@ private theorem focused_dropClient (s : State) (id : Nat) (h : (s.dropClient id)
   obtain ⟨c, ⟨hc, _⟩, hf⟩ := h
   exact ⟨c, hc, hf⟩
 
-/-- Disconnect feedback can request persistence and tell the program it lost focus, but cannot
-create more transport work. Used by the driver's termination argument. -/
+/-- Disconnect feedback can request persistence, tell the program it lost focus and give the pty
+the size of the record that owns it once the owner left, but cannot create more transport work.
+Used by the driver's termination argument. -/
 theorem closed_effects (s : State) (id : Nat) :
-    ∀ eff ∈ (step s (.closed id)).2, eff = .checkpoint ∨ eff = .writePty (focusReport false) := by
+    ∀ eff ∈ (step s (.closed id)).2,
+      eff = .checkpoint ∨
+        eff = .writePty (focusReport false) ∨ ∃ cols rows, eff = .resizePty cols rows := by
   have hfocus :
     ∀ eff ∈ focusEffects ((s.client? id).any (·.mode == .writable)) s.focused (s.dropClient id),
       eff = .writePty (focusReport false) := by
@@ -856,16 +958,33 @@ theorem closed_effects (s : State) (id : Nat) :
       · rfl
       · simp [focused_dropClient s id hd, hd] at hc
     · simp at h
+  have hinherit :
+    ∀ t : State, ∀ eff ∈ (inherit s t id).2, ∃ cols rows, eff = .resizePty cols rows := by
+    intro t eff h
+    unfold inherit at h
+    split at h
+    · split at h
+      · unfold resize at h
+        dsimp only at h
+        split at h
+        · simp at h
+        · simp only [List.mem_singleton] at h
+          exact ⟨_, _, h⟩
+      · simp at h
+    · simp at h
   intro eff h
   simp only [step, closeClient] at h
   split at h
   · simp at h
-  · split at h
-    · rcases List.mem_append.mp h with h | h
-      · exact .inr (hfocus eff h)
-      · simp only [List.mem_singleton] at h
-        exact .inl h
-    · exact .inr (hfocus eff h)
+  · rcases List.mem_append.mp h with h | h
+    · simp only [dropConnection] at h
+      split at h
+      · rcases List.mem_append.mp h with h | h
+        · exact .inr (.inl (hfocus eff h))
+        · simp only [List.mem_singleton] at h
+          exact .inl h
+      · exact .inr (.inl (hfocus eff h))
+    · exact .inr (.inr (hinherit _ eff h))
 
 /-- A failed checkpoint marks the state dirty without immediately retrying. -/
 theorem checkpointFailed_effects (s : State) : (step s .checkpointFailed).2 = [] := by rfl

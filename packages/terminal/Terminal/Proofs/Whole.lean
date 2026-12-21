@@ -16,12 +16,13 @@ public import Terminal.CoreSpec.Classes
 
 The scanner holds an OSC that clients are shown and that outgrows `oscCap` whole
 (`Scan.oscHeld`), to its end within `holdCap` bytes, and shows clients nothing of it before its end
-(`osc_whole_of`). Its end shows it as the whole payload's verdict has it, as it shows a shorter
-one, but for a title, which clients are shown as the terminal keeps it, its first `oscKept` payload
-bytes. What the scanner reads of an OSC's first `oscCap` bytes (`Stream.oscKind`) names a title
-exactly when the whole payload's number does (`kind_title`), and withholds an OSC only where the
-whole payload's verdict withholds it too (`kind_none`), so that an OSC the scanner withholds whole
-past `oscCap` is one clients are not shown.
+(`osc_whole_of`). Its end shows it as the whole payload's verdict has it, a clipboard's set without
+its format effectors, as it shows a shorter one, but for a title, which clients are shown as the
+terminal keeps it, its first `oscKept` payload bytes. What the scanner reads of an OSC's first
+`oscCap` bytes (`Stream.oscKind`) names a title exactly when the whole payload's number does
+(`kind_title`), and withholds an OSC only where the whole payload's verdict withholds it too
+(`kind_none`), so that an OSC the scanner withholds whole past `oscCap` is one clients are not
+shown.
 -/
 
 namespace Terminal.Mediation.Whole
@@ -133,10 +134,8 @@ theorem oscKind_title (q : Bytes) :
   · simp [h]
   · rw [ite_eq_right h]
     simp only [h, iff_false]
-    split
-    · simp
-    · simp
-    · split <;> simp
+    repeat' split
+    all_goals simp
 
 /-- An OSC's first `oscCap` bytes are a title's exactly when its whole payload is. -/
 theorem kind_title (p : Bytes) :
@@ -166,10 +165,64 @@ theorem iterm_len {key : Bytes} (h : (Stream.itermVerdict key).written = true) :
     · next hk => rcases hk with rfl | rfl | rfl | rfl | rfl <;> decide
     · cases h
 
+/-- An OSC 52 that sets a clipboard begins as one does… -/
+theorem clipSets_begins {p : Bytes} (h : Mediation.clipSets p = true) :
+    Mediation.clipBegins p = true := by
+  unfold Mediation.clipSets at h
+  split at h
+  · simp only [Bool.and_eq_true] at h
+    simp only [Mediation.clipBegins]
+    exact h.2
+  · cases h
+
+/-- …and so do its first `oscCap - 2` bytes. -/
+theorem clipBegins_take {p : Bytes} (h : Mediation.clipBegins p = true) :
+    Mediation.clipBegins (p.take (oscCap - 2)) = true := by
+  unfold Mediation.clipBegins at h
+  split at h
+  · rename_i rest
+    rw [show oscCap - 2 = 251 + 1 + 1 + 1 from rfl, List.take_succ_cons, List.take_succ_cons,
+      List.take_succ_cons]
+    simp only [Mediation.clipBegins, List.all_eq_true] at h ⊢
+    exact fun b hb => h b (List.mem_of_mem_take hb)
+  · cases h
+
+/-- An OSC 52 holding a `?` sets no clipboard. -/
+theorem clipSets_asked {p : Bytes} (hm : 0x3F ∈ p) : Mediation.clipSets p = false := by
+  unfold Mediation.clipSets
+  split
+  · rename_i rest
+    have hr : (0x3F : UInt8) ∈ rest := by simpa using hm
+    have hall :
+      (rest.all fun b => 0x20 ≤ b && b < 0x7F && b != 0x3F || Mediation.formatEffector b) = false :=
+      List.all_eq_false.mpr ⟨_, hr, by decide⟩
+    rw [hall, Bool.and_false]
+  · rfl
+
+/-- A payload that begins with bytes setting a clipboard is an OSC 52… -/
+theorem clip_number {p q : Bytes} (h : Mediation.clipSets q = true) (hq : q <+: p) :
+    Stream.oscNumber p = some 52 := by
+  obtain ⟨r, rfl⟩ := hq
+  unfold Mediation.clipSets at h
+  split at h
+  · rfl
+  · cases h
+
+/-- …so that clients are shown a title's payload, and any of its first bytes, as written. -/
+theorem shown_title {p q : Bytes} (hq : q <+: p)
+    (h : Stream.oscNumber p = some 0 ∨ Stream.oscNumber p = some 2) :
+    Mediation.shownPayload q = q := by
+  unfold Mediation.shownPayload
+  cases hc : Mediation.clipSets q
+  · rfl
+  · rw [clip_number hc hq] at h
+    simp at h
+
 /-- A verdict that shows an OSC by its number, a `?` it lacks and its iTerm2 key shows one with
-the same number, that lacks a `?` too and has the same key, unless the number names a title. -/
+the same number, that lacks a `?` too and has the same key, unless the number names a title or a
+clipboard. -/
 theorem verdict_mono {p q : Bytes} {n : Nat} (hp : Stream.oscNumber p = some n)
-    (hq : Stream.oscNumber q = some n) (h0 : n ≠ 0) (h2 : n ≠ 2)
+    (hq : Stream.oscNumber q = some n) (h0 : n ≠ 0) (h2 : n ≠ 2) (h52 : n ≠ 52)
     (hc : p.contains 0x3F = false → q.contains 0x3F = false)
     (hk :
       (Stream.itermVerdict ((p.drop 5).takeWhile fun b => b != 0x3D)).written = true →
@@ -207,9 +260,15 @@ theorem kind_none (p : Bytes) (hk : Stream.oscKind (p.take (oscCap - 2)) = none)
     intro h
     rw [(oscKind_title _).mpr h] at hk
     cases hk
-  have hqw : (Stream.oscVerdict (p.take (oscCap - 2))).written = false := by
+  have hb : Mediation.clipBegins (p.take (oscCap - 2)) = false := by
     unfold Stream.oscKind at hk
     rw [ite_eq_right hq] at hk
+    cases hc : Mediation.clipBegins (p.take (oscCap - 2))
+    · rfl
+    · simp [hc] at hk
+  have hqw : (Stream.oscVerdict (p.take (oscCap - 2))).written = false := by
+    unfold Stream.oscKind at hk
+    simp only [ite_eq_right hq, hb, Bool.false_eq_true, ↓reduceIte] at hk
     revert hk
     cases Stream.oscVerdict (p.take (oscCap - 2)) with
     | departs d => cases d <;> simp [Stream.Verdict.written]
@@ -218,6 +277,14 @@ theorem kind_none (p : Bytes) (hk : Stream.oscKind (p.take (oscCap - 2)) = none)
   · cases hn : Stream.oscNumber p with
     | none => simp [Stream.oscVerdict, hn, Stream.Verdict.written] at hw
     | some n =>
+      by_cases h52 : n = 52
+      · subst h52
+        have hs : Mediation.clipSets p = true := by
+          cases hs : Mediation.clipSets p
+          · simp [Stream.oscVerdict, hn, hs, Stream.Verdict.written] at hw
+          · rfl
+        rw [clipBegins_take (clipSets_begins hs)] at hb
+        cases hb
       by_cases hl : (p.takeWhile (· != 0x3B)).length ≤ oscCap - 2
       · have hnq : Stream.oscNumber (p.take (oscCap - 2)) = some n := by
           rw [oscNumber_eq, ← List.take_takeWhile, List.take_of_length_le hl, ← oscNumber_eq, hn]
@@ -233,7 +300,7 @@ theorem kind_none (p : Bytes) (hk : Stream.oscKind (p.take (oscCap - 2)) = none)
           have := iterm_len hi
           simp only [oscCap]
           omega
-        have := verdict_mono hn hnq h0 h2 (contains_take _) key hw
+        have := verdict_mono hn hnq h0 h2 h52 (contains_take _) key hw
         rw [hqw] at this
         cases this
       · have hcap : oscCap = 256 := rfl
@@ -294,7 +361,7 @@ theorem verdict_asked {p : Bytes} {n : Nat} (hn : Stream.oscNumber p = some n)
       n = 10 ∨ n = 11 ∨ n = 12 ∨ n = 13 ∨ n = 14 ∨ n = 15 ∨ n = 16 ∨ n = 17 ∨ n = 18 ∨ n = 19 := by
     omega
   rcases this with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
-    simp [Stream.oscVerdict, hn, hm, Stream.Verdict.written]
+    simp [Stream.oscVerdict, hn, hm, clipSets_asked hm, Stream.Verdict.written]
 
 /-- A query the terminal owns is withheld by its verdict too. -/
 theorem query_unwritten (p : Bytes) (h : (Stream.oscQuery p || Stream.oscAsks p) = true) :
@@ -342,15 +409,38 @@ theorem title_unasked {p : Bytes} (h : Stream.oscNumber p = some 0 ∨ Stream.os
           omega
   · rfl
 
-/-- An OSC's end shows a title as the terminal keeps it and any other OSC as written, each exactly
-when its verdict does, and otherwise shows nothing. -/
+/-- The title clients are shown of a title's payload begins the payload. -/
+theorem titleKept_prefix (p : Bytes) : Stream.titleKept p <+: p := by
+  unfold Stream.titleKept
+  split
+  · next text he =>
+      obtain ⟨cut, -, henc⟩ := Cut.titleText_some he
+      obtain ⟨rest, hrest⟩ : Ref.titleCut text <+: text := by
+        unfold Ref.titleCut
+        rw [← Cut.glyphs_eq]
+        exact Cut.glyphs_prefix _ _ _
+      have h1 :
+        (Ref.titleCut text).flatMap String.utf8EncodeChar <+: text.flatMap String.utf8EncodeChar :=
+        ⟨rest.flatMap String.utf8EncodeChar, by rw [← List.flatMap_append, hrest]⟩
+      have h2 : text.flatMap String.utf8EncodeChar <+: p.drop 2 := by
+        rw [henc]
+        exact List.take_prefix _ _
+      have hcut := h1.trans h2
+      have hall := (List.prefix_append_right_inj (p.take 2)).mpr hcut
+      rwa [List.take_append_drop] at hall
+  · exact List.prefix_refl p
+
+/-- An OSC's end shows a title as the terminal keeps it and any other OSC as written, a clipboard's
+set without its format effectors, each exactly when its verdict does, and otherwise nothing. -/
 theorem oscEnd_visible (p t : Bytes) :
     (oscEnd p t).visible =
       if Stream.oscNumber p = some 0 ∨ Stream.oscNumber p = some 2 then
         if (Stream.oscVerdict (Stream.titleKept p)).written then
           [ESC, 0x5D] ++ Stream.titleKept p ++ t
         else []
-      else if (Stream.oscVerdict p).written then [ESC, 0x5D] ++ p ++ t else [] := by
+      else
+        if (Stream.oscVerdict p).written then [ESC, 0x5D] ++ Mediation.shownPayload p ++ t
+        else [] := by
   unfold oscEnd
   split
   · next hq =>
@@ -360,7 +450,7 @@ theorem oscEnd_visible (p t : Bytes) :
       · simp [hn, query_unwritten p hq]
   · dsimp only
     by_cases hn : Stream.oscNumber p = some 0 ∨ Stream.oscNumber p = some 2
-    · rw [ite_eq_left hn, ite_eq_left hn, Cut.kept_eq]
+    · rw [ite_eq_left hn, ite_eq_left hn, Cut.kept_eq, shown_title (titleKept_prefix p) hn]
       exact release_osc _ _
     · rw [ite_eq_right hn, ite_eq_right hn]
       exact release_osc _ _
@@ -682,13 +772,14 @@ theorem feed_oscAfter (v : Vt) (q rest : Bytes) (h : Plain rest)
 
 /-- What clients are shown of an OSC with the payload `p` ended by `t` (`osc_whole_of`): a title as
 the terminal keeps it of its first `oscKept` payload bytes (`Stream.titleKept`), and any other
-whole, each as its verdict has it. -/
+whole, a clipboard's set without its format effectors (`Mediation.shownPayload`), each as its
+verdict has it. -/
 def shownWhole (p t : Bytes) : Bytes :=
   if Stream.oscNumber p = some 0 ∨ Stream.oscNumber p = some 2 then
     if (Stream.oscVerdict (Stream.titleKept (p.take oscKept))).written then
       [ESC, 0x5D] ++ Stream.titleKept (p.take oscKept) ++ t
     else []
-  else if (Stream.oscVerdict p).written then [ESC, 0x5D] ++ p ++ t else []
+  else if (Stream.oscVerdict p).written then [ESC, 0x5D] ++ Mediation.shownPayload p ++ t else []
 
 /-- An OSC within the bytes the terminal keeps of a title is shown as its end shows it… -/
 theorem shownWhole_short {p : Bytes} (t : Bytes) (h : p.length ≤ oscKept) :
@@ -851,8 +942,8 @@ theorem feed_open (v : Vt) :
 
 /-- **An OSC clients are shown is shown whole**: from ground, `ESC ]`, a plain payload `p` and BEL
 or ST, within `holdCap` bytes and one more, show clients nothing before the end, and then the OSC
-as its whole payload's verdict has it, a title to the bytes the terminal keeps of it, its first
-`oscKept` payload bytes. -/
+as its whole payload's verdict has it, a clipboard's set without its format effectors and a title
+to the bytes the terminal keeps of it, its first `oscKept` payload bytes. -/
 theorem osc_whole_of (v : Vt) (p t : Bytes) (plain : Plain p)
     (ends : t = [BEL] ∨ t = [ESC, STFinal]) (fits : p.length + t.length + 2 ≤ holdCap + 1) :
     (∀ k,

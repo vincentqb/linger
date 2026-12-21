@@ -2,6 +2,8 @@ module
 
 import all Terminal.CoreCode.Render
 import all Terminal.CoreCode.Vt
+import all Terminal.CoreCode.Parser
+import all Terminal.Proofs.Parser
 import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.State
 import all Terminal.Proofs.Render.Pen
@@ -286,5 +288,44 @@ theorem quiesce_unfinished {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary 
   obtain ⟨p, k, a, he⟩ := feed_unfinished hb h
   rw [he]
   exact quiesce_of_atBoundary (u8Ok_of_liveReachable hv) hb
+
+/-- A resize reads neither the parser state nor the UTF-8 decoder, and keeps both. -/
+theorem resize_parser (v : Vt) (p : PState) (k a cols rows : Nat) :
+    Vt.resize
+        { v with
+          pstate := p, u8need := k, u8acc := a }
+        cols rows =
+      { v.resize cols rows with
+        pstate := p, u8need := k, u8acc := a } := by
+  unfold Vt.resize
+  dsimp only
+  split
+  · rfl
+  · split <;> rfl
+
+/-- A resize keeps a terminal's parser. -/
+theorem of_resize (v : Vt) (cols rows : Nat) : Parser.of (v.resize cols rows) = Parser.of v := by
+  unfold Vt.resize
+  dsimp only
+  split
+  · rfl
+  · split <;> rfl
+
+/-- **Output that acts on nothing yet commutes with a resize.** Fed between sequences, such output
+moves only the parser and the decoder, which a resize keeps and does not read. -/
+theorem resize_unfinished {v : Vt} (hb : v.atBoundary = true) {pre : List UInt8}
+    (h : Unfinished pre) (cols rows : Nat) :
+    (v.feed pre).resize cols rows = (v.resize cols rows).feed pre := by
+  have hb' : (v.resize cols rows).atBoundary = true :=
+    (Parser.atBoundary_of _).symm.trans
+      ((congrArg Parser.atBoundary (of_resize v cols rows)).trans hb)
+  obtain ⟨p, k, a, he⟩ := feed_unfinished hb h
+  obtain ⟨p', k', a', he'⟩ := feed_unfinished hb' h
+  have hof : Parser.of (v.feed pre) = Parser.of ((v.resize cols rows).feed pre) := by
+    rw [Parser.of_feed, Parser.of_feed, of_resize]
+  rw [he, he'] at hof
+  simp only [Parser.of, ParserRec.mk.injEq] at hof
+  obtain ⟨rfl, rfl, rfl, -⟩ := hof
+  rw [he, he', resize_parser]
 
 end Terminal.Vt

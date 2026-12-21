@@ -60,14 +60,11 @@ theorem step_progress_kept (s : State) (ev : Event) (out : ∀ chunk, ev ≠ .pt
     | none => rw [step_malformed_none s id hc]
     | some c =>
       rw [step_malformed s id c hc]
-      unfold closeClient
-      dsimp only
-      split <;> rfl
+      exact (closeClient_unseen s id).1
   | ptyOut chunk => exact absurd rfl (out chunk)
   | connected id =>
     unfold step; dsimp only; split <;> (try split) <;> rfl
-  | closed id =>
-    unfold step closeClient; dsimp only; split <;> rfl
+  | closed id => exact (closeClient_unseen s id).1
   | childExited o => simp only [step, conclude]
   | stopped o => simp only [step, conclude]
   | signal n => simp only [step, conclude]
@@ -100,10 +97,11 @@ theorem onMsg_unseen (s : State) (c : Peer) (m : Msg) (h : (onMsg s c m).1.unsee
   revert h
   cases m
   all_goals
-    unfold onMsg controlResize resizeOwned resize focusEffects infoMsgs Effect.dropsTold outputMsgs
+    unfold onMsg freshen controlResize resizeOwned resize focusEffects
+    unfold infoMsgs Effect.dropsTold outputMsgs
     dsimp only
     repeat' split
-  all_goals simp_all [State.setClient]
+  all_goals simp_all [State.setClient, detachEvery]
 
 /-- No event but output raises the unseen lines. -/
 theorem step_unseen_raised (s : State) (ev : Event) (out : ∀ chunk, ev ≠ .ptyOut chunk)
@@ -120,15 +118,11 @@ theorem step_unseen_raised (s : State) (ev : Event) (out : ∀ chunk, ev ≠ .pt
     | none => rwa [step_malformed_none s id hc] at h
     | some c =>
       rw [step_malformed s id c hc] at h
-      revert h
-      unfold closeClient
-      dsimp only
-      split <;> exact fun x => x
+      exact (closeClient_unseen s id).2.symm.trans h
   | ptyOut chunk => exact absurd rfl (out chunk)
   | connected id =>
     revert h; unfold step; dsimp only; split <;> (try split) <;> exact fun x => x
-  | closed id =>
-    revert h; unfold step closeClient; dsimp only; split <;> exact fun x => x
+  | closed id => exact (closeClient_unseen s id).2.symm.trans h
   | childExited o =>
     revert h; simp only [step, conclude]; exact fun x => x
   | stopped o =>

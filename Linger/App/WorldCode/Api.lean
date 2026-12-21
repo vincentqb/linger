@@ -118,8 +118,8 @@ local session, it converses with the daemon as the attach client does, taking th
 to whoever reads it and the keys and the size whoever writes give it, and closes the connection
 when it is done; how the attach ended. It shows a saved session's screen, as the attach client
 shows one, to whoever reads it, and, when nothing follows the showing (`hold`), keeps showing it
-until whoever reads it lets the attach go. A table's terminal takes a host's session as the grids
-of the host's `session/table` (`grids`), and an attach's as the bytes of its `session/attach`. -/
+until whoever reads it lets the attach go. A table's terminal takes a host's session as the looks
+of the host's `session/table` (`looks`), and an attach's as the bytes of its `session/attach`. -/
 structure Tty where
   /-- Converse over the connection, as an attach in this mode, about the session of this name,
   which a watch reaches as `Watched` says, when it is local. -/
@@ -128,9 +128,9 @@ structure Tty where
   /-- Show the saved screen of the session of this name, and, with `hold`, keep it shown until
   whoever reads it lets the attach go. -/
   view : (name : String) → Terminal.Vt.Vt → (hold : Bool) → IO Client.Outcome
-  /-- A table's: take each grid a host's table gives its subscriber, in order; none for an
-  attach's terminal. -/
-  grids : Option (Serve.Table.Grid → IO Unit) := none
+  /-- A table's: take each look a host's table gives its subscriber, the grid it then holds and
+  what passed with it, in order; none for an attach's terminal. -/
+  looks : Option (Serve.Table.Look → IO Unit) := none
   /-- `serve`'s: how the bridge to a host's session speaks for its step, which forwards the
   attach's or the table's controls to the host (`Remote.Asks`); none for the command line's
   terminal. -/
@@ -162,7 +162,7 @@ structure Env where
   unless the caller passes one, since the API writes to no standard stream. -/
   serve : Option (IO Found) := none
   /-- The peer that `serve-table` runs for a session, read-only on request, which speaks
-  serve-table 1 on standard input and output: none unless the caller passes one, since the API
+  serve-table 2 on standard input and output: none unless the caller passes one, since the API
   writes to no standard stream. -/
   table : Option (String → Bool → IO Found) := none
   /-- The terminal an attach converses on: none for this process's, the attach client's. -/
@@ -2333,16 +2333,16 @@ private def remoteReply (env : Env) (request : Request) (host : String)
 when none holds the name: once the host's `serve` has shaken hands, the attach client converses
 with the host's `session/attach` through a bridge (`Remote.bridge`), on the terminal `Env.tty` gives
 or else on this process's, as with a daemon: the same client, detach key, title, synchronized
-repaint and handback; a table's terminal, with the host's `session/table`, whose grids it takes
+repaint and handback; a table's terminal, with the host's `session/table`, whose looks it takes
 (`Remote.tableBridge`). It says how the attach ended as an attach does (`attachEnded`), and finds
 what the host answered of the attach, but `stopped` when a signal stopped it here. -/
 private def remoteAttach (env : Env) (remote : Remote) (transport : Linger.Target.Remote.Transport)
     (readOnly : Bool) (name host : String) (command : List String) : IO Found := do
   let target := s!"{name}@{host}"
   let bridged ←
-    match env.tty.bind (·.grids) with
-    | some grids =>
-      Linger.App.Remote.tableBridge transport remote.terminal env.client host name readOnly grids
+    match env.tty.bind (·.looks) with
+    | some looks =>
+      Linger.App.Remote.tableBridge transport remote.terminal env.client host name readOnly looks
           (env.tty.bind (·.asks))
     | none =>
       Linger.App.Remote.bridge transport remote.terminal env.client host name readOnly command

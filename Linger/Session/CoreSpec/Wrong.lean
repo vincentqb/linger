@@ -50,6 +50,12 @@ whose frame the decoder refuses past its cap. -/
 @[expose]
 def uncut (W : Codec) : Codec := { W with inputFrames := fun bytes => [.input bytes] }
 
+/-- A wrong codec: `W`, which sends key events as one `keys` message however many there are, whose
+frame the decoder refuses past its cap. -/
+@[expose]
+def keysUncut (W : Codec) : Codec :=
+  { W with keyFrames := fun events => [.keys (events.map .event)] }
+
 /-- A wrong codec: `W`, whose attach goes to a daemon of any protocol level. -/
 @[expose]
 def anyLevel (W : Codec) : Codec := { W with admits := fun _ => true }
@@ -396,6 +402,18 @@ def resizesPtyOnly {S F : Type} (step : S → Event → S × List F) (s : S) : E
   | .msg id (.resize cols rows) => (s, (step s (.msg id (.resize cols rows))).2)
   | ev => step s ev
 
+/-- A wrong transition: `step`, which asks the pty no size at an `input` or `keys` message, as a
+daemon whose typing gave no connection the session's size would. The headline that every event asks
+the pty exactly the sizes the size rule owes it is shown to reject it. -/
+@[expose]
+def typingUnsized {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s : S) :
+    Event → S × List (Effect Plan)
+  | .msg id (.input bytes) =>
+    ((step s (.msg id (.input bytes))).1, (step s (.msg id (.input bytes))).2.filter (!·.resizes))
+  | .msg id (.keys keys) =>
+    ((step s (.msg id (.keys keys))).1, (step s (.msg id (.keys keys))).2.filter (!·.resizes))
+  | ev => step s ev
+
 /-- A wrong transition: `step`, which also sends a connection back as output the bytes its `input`
 message carries, as a daemon that echoed what a person typed would. The headline that input is
 never recorded is shown to reject it. -/
@@ -433,6 +451,20 @@ exactly its input, its focus reports and its answers is shown to reject it. -/
 def forwardsRaw {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s : S) :
     Event → S × List (Effect Plan)
   | .msg id (.input bytes) => ((step s (.msg id (.input bytes))).1, [.typePty id bytes])
+  | ev => step s ev
+
+/-- A wrong transition: `step`, which writes the program the bytes of a `keys` message's events
+under the modes a terminal starts with, whatever modes its program set, as a client that encoded
+its keys without the terminal's modes would. The headline that the program hears exactly its
+input, its focus reports and its answers is shown to reject it. -/
+@[expose]
+def keysUnmoded {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s : S) :
+    Event → S × List (Effect Plan)
+  | .msg id (.keys keys) =>
+    ((step s (.msg id (.keys keys))).1,
+      (step s (.msg id (.keys keys))).2.map fun
+        | .typePty i _ => .typePty i ((Wire.Key.joinFrom "" keys).flatMap (Input.Event.bytes {}))
+        | e => e)
   | ev => step s ev
 
 /-- A wrong transition: `step`, which takes no note of a frame of input the daemon dropped, as a
@@ -582,8 +614,9 @@ def unanswering {S Plan : Type} (step : S → Event → S × List (Effect Plan))
 
 /-- A wrong transition: `step`, which asks its writes to the program's terminal before every other
 effect, as a daemon that wrote to the program first would: an attach then tells the program it has
-focus before the pty takes the attaching terminal's size, so that the program redraws at the size
-it had. The headline that clients see the screen is shown to reject it. -/
+focus, and typing reaches it, before the pty takes the size they give it. The headlines that
+clients see the screen and that the program hears exactly its input, its focus reports and its
+answers are shown to reject it. -/
 @[expose]
 def writesFirst {S E Plan : Type} (step : S → E → S × List (Effect Plan)) (s : S) (ev : E) :
     S × List (Effect Plan) :=
@@ -797,55 +830,65 @@ bytes name, as a reader that never looked at the version would. The headline tha
 reads back is shown to reject it. -/
 @[expose]
 def versionBlind {V : Type} (S : Store V) : Store V :=
-  { S with load := fun b => S.load (b.set! 4 11) }
+  { S with load := fun b => S.load (b.set! 4 12) }
 
 /-- A wrong store: `S`, refusing every checkpoint of format 5, as a reader that dropped the
-format versions 6 to 11 extend would. The headline that every format reads back is shown to reject
-it. -/
+layout versions 6 to 11 extend, which version 12 holds after its counts, would. The headline that
+every format reads back is shown to reject it. -/
 @[expose]
 def refusesFive {V : Type} (S : Store V) : Store V :=
   { S with
     load := fun b => if b.data.toList.take 5 = [0x4C, 0x4E, 0x47, 0x52, 5] then none else S.load b }
 
 /-- A wrong store: `S`, refusing every checkpoint of format 6, as a reader that dropped the
-format versions 7 to 11 extend would. The headline that every format reads back is shown to reject
-it. -/
+layout versions 7 to 11 extend, which version 12 holds after its counts, would. The headline that
+every format reads back is shown to reject it. -/
 @[expose]
 def refusesSix {V : Type} (S : Store V) : Store V :=
   { S with
     load := fun b => if b.data.toList.take 5 = [0x4C, 0x4E, 0x47, 0x52, 6] then none else S.load b }
 
 /-- A wrong store: `S`, refusing every checkpoint of format 7, as a reader that dropped the
-format versions 8 to 11 extend would. The headline that every format reads back is shown to reject
-it. -/
+layout versions 8 to 11 extend, which version 12 holds after its counts, would. The headline that
+every format reads back is shown to reject it. -/
 @[expose]
 def refusesSeven {V : Type} (S : Store V) : Store V :=
   { S with
     load := fun b => if b.data.toList.take 5 = [0x4C, 0x4E, 0x47, 0x52, 7] then none else S.load b }
 
 /-- A wrong store: `S`, refusing every checkpoint of format 8, as a reader that dropped the
-format versions 9 to 11 extend would. The headline that every format reads back is shown to reject
-it. -/
+layout versions 9 to 11 extend, which version 12 holds after its counts, would. The headline that
+every format reads back is shown to reject it. -/
 @[expose]
 def refusesEight {V : Type} (S : Store V) : Store V :=
   { S with
     load := fun b => if b.data.toList.take 5 = [0x4C, 0x4E, 0x47, 0x52, 8] then none else S.load b }
 
-/-- A wrong store: `S`, refusing every checkpoint of format 9, as a reader that dropped the format
-versions 10 and 11 extend would. The headline that every format reads back is shown to reject
-it. -/
+/-- A wrong store: `S`, refusing every checkpoint of format 9, as a reader that dropped the layout
+versions 10 and 11 extend, which version 12 holds after its counts, would. The headline that every
+format reads back is shown to reject it. -/
 @[expose]
 def refusesNine {V : Type} (S : Store V) : Store V :=
   { S with
     load := fun b => if b.data.toList.take 5 = [0x4C, 0x4E, 0x47, 0x52, 9] then none else S.load b }
 
-/-- A wrong store: `S`, refusing every checkpoint of format 10, as a reader that dropped the format
-version 11 extends would. The headline that every format reads back is shown to reject it. -/
+/-- A wrong store: `S`, refusing every checkpoint of format 10, as a reader that dropped the layout
+version 11 extends, which version 12 holds after its counts, would. The headline that every format
+reads back is shown to reject it. -/
 @[expose]
 def refusesTen {V : Type} (S : Store V) : Store V :=
   { S with
     load := fun b =>
       if b.data.toList.take 5 = [0x4C, 0x4E, 0x47, 0x52, 10] then none else S.load b }
+
+/-- A wrong store: `S`, refusing every checkpoint of format 11, the newest older format, as a
+reader that dropped the layout version 12 holds after its counts would. The headline that every
+format reads back is shown to reject it. -/
+@[expose]
+def refusesEleven {V : Type} (S : Store V) : Store V :=
+  { S with
+    load := fun b =>
+      if b.data.toList.take 5 = [0x4C, 0x4E, 0x47, 0x52, 11] then none else S.load b }
 
 /-- A wrong store: `S`, refusing every checkpoint of format 1, as a reader that dropped the layout
 with neither the cursor's shape nor the saved cursors' origin modes would. The headline that every
@@ -862,6 +905,30 @@ it. -/
 def refusesTwo {V : Type} (S : Store V) : Store V :=
   { S with
     load := fun b => if b.data.toList.take 5 = [0x4C, 0x4E, 0x47, 0x52, 2] then none else S.load b }
+
+/-- The bytes a checkpoint writes of a count `n`: seven bits at a time, the least significant
+first, every byte but the last with its eighth bit set. -/
+@[expose]
+def countBytes (n : Nat) : List UInt8 :=
+  if n < 128 then [UInt8.ofNat n] else UInt8.ofNat (128 + n % 128) :: countBytes (n / 128)
+termination_by n
+decreasing_by omega
+
+/-- A wrong store: `S`, loading a checkpoint of an older format with the rows of its terminal's
+history (`scrollback`) counted as pushed onto it, as the record of this version's format that holds
+what `S` loads of it, with the history's length for its count of pushes, loads, as a reader that
+took every row it loaded for a row pushed would. The headline that every format reads back is shown
+to reject it. -/
+@[expose]
+def countsHistory {V : Type} (S : Store V) (scrollback : V → List Terminal.Vt.Row) : Store V :=
+  { S with
+    load := fun b =>
+      if formats.any fun v => decide (v < version) && headed v b.data.toList then
+        (S.load b).bind fun c =>
+          S.load
+            ⟨(header version ++ countBytes (scrollback c.vt).length ++ [0, 0] ++
+                  (S.save c).data.toList.drop 8).toArray⟩
+      else S.load b }
 
 /-- A wrong store: `S`, saving each checkpoint's terminal as it is once `feed` gave it DEL, which
 leaves it no character for REP to repeat, as format version 5's writer, which had no place for
@@ -2522,6 +2589,54 @@ reports and its answers rejects it. -/
 def forwardsRaw {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.forwardsRaw M.step }
 
+/-- A wrong machine: `M`, which writes the program a `keys` message's events under the modes a
+terminal starts with (`Session.keysUnmoded`). The headline that the program hears exactly its
+input, its focus reports and its answers rejects it. -/
+@[expose]
+def keysUnmoded {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.keysUnmoded M.step }
+
+/-- A wrong machine: `M`, whose terminal holds the modes `modes`, which writes the program a mouse
+event a `keys` message carries in its own cell, whether or not the terminal has that cell, as a
+daemon that kept no mouse event on the screen would. The headline that the program hears exactly
+its input, its focus reports and its answers rejects it. -/
+@[expose]
+def keysUnclamped {V Plan : Type} (modes : V → Terminal.Vt.Modes) (M : Machine V Plan) :
+    Machine V Plan :=
+  { M with
+    step := fun s ev =>
+      match ev with
+      | .msg id (.keys keys) =>
+        ((M.step s (.msg id (.keys keys))).1,
+          (M.step s (.msg id (.keys keys))).2.map fun
+            | .typePty i _ =>
+              .typePty i
+                (Hears.keys (Input.Event.bytes (keyModes (modes (M.screen s))))
+                  ((M.client? s id).elim "" (·.held)) keys)
+            | e => e)
+      | ev => M.step s ev }
+
+/-- A wrong machine: `M`, whose terminal holds the modes `modes`, which writes the program each
+piece of a paste a `keys` message carries as a paste of its own, as a daemon that held no paste's
+pieces until its end would. The headline that the program hears exactly its input, its focus
+reports and its answers rejects it. -/
+@[expose]
+def piecesUnheld {V Plan : Type} (modes : V → Terminal.Vt.Modes) (M : Machine V Plan) :
+    Machine V Plan :=
+  { M with
+    step := fun s ev =>
+      match ev with
+      | .msg id (.keys keys) =>
+        ((M.step s (.msg id (.keys keys))).1,
+          (M.step s (.msg id (.keys keys))).2.map fun
+            | .typePty i _ =>
+              .typePty i
+                (keys.flatMap fun
+                  | .piece text => Input.Event.bytes (keyModes (modes (M.screen s))) (.paste text)
+                  | .event e => Input.Event.bytes (keyModes (modes (M.screen s))) e)
+            | e => e)
+      | ev => M.step s ev }
+
 /-- A wrong machine: `M`, which drops what it writes the program at each chunk of output
 (`Session.unanswering`). The headline that the program hears exactly its input, its focus reports
 and its answers rejects it. -/
@@ -2613,6 +2728,39 @@ headline about what a connection may do rejects it. -/
 def upgradeDeaf {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.upgradeDeaf M.step }
 
+/-- A wrong machine: `M`, whose writer's `detachAll` asks no save and leaves it to the next tick:
+a save `M` asks there is owed until a tick, which asks it when `M`'s own tick does not, and a state
+that owes one asks for a tick at once. The headline about what a connection may do rejects it. -/
+@[expose]
+def tickSaves {V Plan : Type} (M : Machine V Plan) : Machine V Plan where
+  State := M.State × Bool
+  boot vt fields metaKv := (M.boot vt fields metaKv, false)
+  load bytes := (M.load bytes).map fun loaded => ((loaded.1, false), loaded.2)
+  step s ev :=
+    match ev with
+    | .msg _ .detachAll =>
+      (((M.step s.1 ev).1, s.2 || (M.step s.1 ev).2.any Effect.saves),
+        (M.step s.1 ev).2.filter (!·.saves))
+    | .tick _ =>
+      (((M.step s.1 ev).1, false),
+        (M.step s.1 ev).2 ++
+          if s.2 && !(M.step s.1 ev).2.any Effect.saves then [.checkpoint] else [])
+    | _ => (((M.step s.1 ev).1, s.2), (M.step s.1 ev).2)
+  peers s := M.peers s.1
+  unheld s := (M.unheld s.1, s.2)
+  snapshot s := M.snapshot s.1
+  scan s := M.scan s.1
+  status s := M.status s.1
+  owned s := M.owned s.1
+  wake s := if s.2 then some 0 else M.wake s.1
+  record s := M.record s.1
+  metadata s := M.metadata s.1
+  infoText s := M.infoText s.1
+  outcomeFields := M.outcomeFields
+  endingFields := M.endingFields
+  bootVt := M.bootVt
+  save s w := M.save s.1 w
+
 /-- A wrong machine: `M`, which takes no note of a `wait` (`Session.waitDeaf`). The ending
 protocol rejects it. -/
 @[expose]
@@ -2663,7 +2811,8 @@ def tellsAlways {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.tellsAlways M.step }
 
 /-- A wrong machine: `M`, which asks its writes to the program's terminal before every other effect
-(`Session.writesFirst`). The headline that clients see the screen rejects it. -/
+(`Session.writesFirst`). The headlines that clients see the screen and that the program hears
+exactly its input, its focus reports and its answers reject it. -/
 @[expose]
 def writesFirst {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.writesFirst M.step }
@@ -2847,6 +2996,63 @@ terminal the size the size rule gives it rejects it. -/
 @[expose]
 def resizesPtyOnly {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.resizesPtyOnly M.step }
+
+/-- A wrong machine: `M`, which asks the pty no size at an `input` or `keys` message
+(`Session.typingUnsized`), as a daemon whose typing gave no connection the session's size would.
+The headline that every event asks the pty exactly the sizes the size rule owes it rejects it. -/
+@[expose]
+def typingUnsized {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.typingUnsized M.step }
+
+/-- A wrong machine: `M`, which asks the pty no size at a resize from an attached connection that
+does not own the size before it (`Size.owner`), as a daemon whose resizes gave no connection the
+session's size would. The headline that every event asks the pty exactly the sizes the size rule
+owes it rejects it. -/
+@[expose]
+def resizesOwnerOnly {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    step := fun s ev =>
+      match ev with
+      | .msg id (.resize cols rows) =>
+        if (M.client? s id).any (·.attached) && !(Size.owner (M.peers s)).any (·.id == id) then
+          ((M.step s (.msg id (.resize cols rows))).1,
+            (M.step s (.msg id (.resize cols rows))).2.filter (!·.resizes))
+        else M.step s (.msg id (.resize cols rows))
+      | ev => M.step s ev }
+
+/-- A wrong machine: `M`, which asks the pty no size as a connection leaves, closed or for bytes
+its framer cannot read, as a daemon that kept the size of a connection that owned it after it left
+would. The headline that every event asks the pty exactly the sizes the size rule owes it rejects
+it. -/
+@[expose]
+def sizeKept {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    step := fun s ev =>
+      match ev with
+      | .closed id => ((M.step s (.closed id)).1, (M.step s (.closed id)).2.filter (!·.resizes))
+      | .malformed id =>
+        ((M.step s (.malformed id)).1, (M.step s (.malformed id)).2.filter (!·.resizes))
+      | ev => M.step s ev }
+
+/-- A wrong machine: `M`, whose terminal has `cols` columns and `rows` rows, which gives the
+session's size, as the connection that owned it closes, to the first record that sizes the session
+among those left, in the roster's order, rather than to the one active last, as a request of that
+size gives it (`Size.next`). The headline that every event asks the pty exactly the sizes the size
+rule owes it rejects it. -/
+@[expose]
+def heirFirst {V Plan : Type} (cols rows : V → Nat) (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    step := fun s ev =>
+      match ev with
+      | .closed id =>
+        ((M.step s (.closed id)).1,
+          (M.step s (.closed id)).2.flatMap fun e =>
+            if e.resizes then
+              ((((M.peers s).find? fun c => c.id != id && Size.sizes c).bind fun c =>
+                      Size.next (cols (M.screen s), rows (M.screen s)) c.cols c.rows).map
+                  fun size => Effect.resizePty (UInt32.ofNat size.1) (UInt32.ofNat size.2)).toList
+            else [e])
+      | ev => M.step s ev }
 
 /-- A wrong machine: `M`, which writes `[unknown]` on the session's screen as it refuses a message
 this version does not know (`Session.notes`). The headline that such a message leaves the screen
@@ -3044,6 +3250,7 @@ def cleanBoot {V Plan : Type} (M : Machine V Plan) : Machine V Plan where
     | .tick _, false => (s, [])
     | ev, _ => (((M.step s.1 ev).1, true), (M.step s.1 ev).2)
   peers s := M.peers s.1
+  unheld s := (M.unheld s.1, s.2)
   snapshot s := M.snapshot s.1
   scan s := M.scan s.1
   status s := M.status s.1

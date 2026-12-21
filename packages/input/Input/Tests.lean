@@ -1,7 +1,9 @@
 module
 
 import Input.CoreCode
+import Input.CoreCode.Encode
 meta import Input.CoreCode
+meta import Input.CoreCode.Encode
 
 /-! Byte-level fixtures exercise incremental state, including paste boundaries, as physical
 events before any application binds them. Unicode validation is Lean's bounded UTF-8
@@ -125,5 +127,83 @@ def decoded (state : State) (bytes : List UInt8) : State × List Key :=
         "\x1b[?62;22c\x1b[>41;400;0c\x1b[?2004;2$y".toUTF8.toList ++
         "\x1b[?1u\x1b[>4;2m\x1b[?5;7;1R".toUTF8.toList) ==
     (init, [])
+
+-- Between bracketed paste's markers a paste's line endings pass as its text has them, and LF
+-- with them.
+#guard
+  Event.bytes { bracketedPaste := true } (.paste "a\nb") ==
+    Seq.bytes .pasteStart ++ [0x61, 0x0A, 0x62] ++ Seq.bytes .pasteEnd
+
+#guard
+  Event.bytes { bracketedPaste := true } (.paste "a\r\nb\rc\td\x01") ==
+    Seq.bytes .pasteStart ++ [0x61, 0x0D, 0x0A, 0x62, 0x0D, 0x63, 0x09, 0x64, 0xE2, 0x90, 0x81] ++
+      Seq.bytes .pasteEnd
+
+-- Without them each line ending, CR LF, LF or CR, is the CR that Enter sends; HT passes, and
+-- every other control shows its picture.
+#guard
+  Event.bytes {} (.paste "a\nb\r\nc\rd\te\x01") ==
+    [0x61, 0x0D, 0x62, 0x0D, 0x63, 0x0D, 0x64, 0x09, 0x65, 0xE2, 0x90, 0x81]
+
+#guard Event.bytes {} (.paste "\n") == Event.bytes {} (.key .enter {})
+
+-- The encoder sends what a terminal sends: every key, under each of the eight sets of modifiers
+-- and with DECCKM off and on, among them the characters to U+00A1, which hold every C0 and some C1
+-- controls, the ones Ctrl changes, and characters of two, three and four bytes.
+def allMods : List Mods :=
+  [false, true].flatMap fun shift =>
+    [false, true].flatMap fun alt => [false, true].map fun ctrl => { shift, alt, ctrl }
+
+def namedKeys : List Named :=
+  ((List.range 0xA2).map Char.ofNat ++ ['é', '€', '😀', '�']).map .char ++
+    [.enter, .tab, .backspace, .escape, .up, .down, .right, .left, .home, .end_, .pageUp, .pageDown,
+      .insert, .delete] ++
+    (List.finRange 12).map .f
+
+#guard
+  [({} : Modes), { appCursor := true }].all fun m =>
+    allMods.all fun mods =>
+      namedKeys.all fun k => encode m (.key k mods) == Event.bytes m (.key k mods)
+
+-- Pastes with controls and every kind of line ending, an end marker among them, bracketed and
+-- not.
+def piece : String := "ab\r\ncd\nef\rg\x01\x1b\th\x7fé\u0085"
+
+def pasteTexts : List String :=
+  ["", "a", "\r", "\n", "\r\n", "\n\r", "\r\r\n\n", "x\r", "a\r\nb\nc\rd\te",
+    "\x00\x01\x1b\x7f\u0085\u009f", "\x1b[201~after", "é€😀\r\n\t", piece]
+
+#guard
+  [({} : Modes), { bracketedPaste := true }].all fun m =>
+    pasteTexts.all fun text => encode m (.paste text) == Event.bytes m (.paste text)
+
+-- A mouse report in each coding, under normal and any-event tracking: presses, releases and
+-- motion of each button, with modifiers, at the cells where a coding stops reporting, and with
+-- and without a position in pixels.
+def mice : List Mouse :=
+  [Action.press, .release, .motion].flatMap fun action =>
+    [Button.left, .middle, .right, .none, .wheelUp, .wheelDown].flatMap fun button =>
+      [({} : Mods), { shift := true, ctrl := true }, { alt := true }].flatMap fun mods =>
+        [(0, 0), (94, 222), (222, 223), (2014, 95), (2015, 0)].flatMap fun (column, row) =>
+          [none, some (7 * column, 3 * row)].map fun pixels =>
+            { action, button, column, row, mods, pixels }
+
+#guard
+  [Coding.x10, .utf8, .sgr, .urxvt, .pixels].all fun coding =>
+    [Tracking.normal, .any].all fun tracking =>
+      mice.all fun e =>
+        encode { tracking, coding } (.mouse e) == Event.bytes { tracking, coding } (.mouse e)
+
+-- A paste of 108,000 characters, 6,000 copies of `piece`, is encoded in one pass over it: 26
+-- bytes of each typed and 27 between the markers, and typed the bytes of its copies.
+def long : String := String.join (List.replicate 6000 piece)
+
+#guard long.length == 108000
+
+#guard (encode {} (.paste long)).length == 156000
+
+#guard (encode { bracketedPaste := true } (.paste long)).length == 162012
+
+#guard encode {} (.paste long) == (List.replicate 6000 (encode {} (.paste piece))).flatten
 
 end Input.Tests

@@ -57,10 +57,10 @@ theorem decodable_of_ofDecoded {cols rows : Nat} {grid : Array Row} {cursor : Cu
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
     {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {altKept : Array Row}
-    {altSaved : Saved} {ends stashEnds keptEnds : Array End} {v : Vt}
+    {altSaved : Saved} {ends stashEnds keptEnds : Array End} {pushed taken erased : Nat} {v : Vt}
     (h :
       Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-          shiftOut bell last slots altKept altSaved ends stashEnds keptEnds =
+          shiftOut bell last slots altKept altSaved ends stashEnds keptEnds pushed taken erased =
         some v) :
     v.Decodable := by
   obtain ⟨-, hv, -⟩ := ofDecoded_eq_some h
@@ -190,10 +190,10 @@ theorem ofDecoded_u8Ok {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {p
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
     {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {altKept : Array Row}
-    {altSaved : Saved} {ends stashEnds keptEnds : Array End} {v : Vt}
+    {altSaved : Saved} {ends stashEnds keptEnds : Array End} {pushed taken erased : Nat} {v : Vt}
     (h :
       Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-          shiftOut bell last slots altKept altSaved ends stashEnds keptEnds =
+          shiftOut bell last slots altKept altSaved ends stashEnds keptEnds pushed taken erased =
         some v) :
     U8Ok v := by
   obtain ⟨-, rfl, -⟩ := ofDecoded_eq_some h
@@ -206,7 +206,7 @@ theorem u8Ok_of_liveReachable {v : Vt} (h : LiveReachableVt v) : U8Ok v := by
   | feed _ bytes ih => exact u8Ok_feed bytes ih
   | @resize w _ c r
     ih =>
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hw⟩ := resize_with w c r
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hw⟩ := resize_with w c r
     rw [hw]
     exact ih
   | quiesce _ _ =>
@@ -594,10 +594,10 @@ theorem ofDecoded_csiOk {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
     {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {altKept : Array Row}
-    {altSaved : Saved} {ends stashEnds keptEnds : Array End} {v : Vt}
+    {altSaved : Saved} {ends stashEnds keptEnds : Array End} {pushed taken erased : Nat} {v : Vt}
     (h :
       Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-          shiftOut bell last slots altKept altSaved ends stashEnds keptEnds =
+          shiftOut bell last slots altKept altSaved ends stashEnds keptEnds pushed taken erased =
         some v) :
     CsiOk v := by
   obtain ⟨-, rfl, -⟩ := ofDecoded_eq_some h
@@ -611,7 +611,7 @@ theorem csiOk_of_liveReachable {v : Vt} (h : LiveReachableVt v) : CsiOk v := by
   | feed _ bytes ih => exact csiOk_feed bytes ih
   | @resize w _ c r
     ih =>
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hw⟩ := resize_with w c r
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hw⟩ := resize_with w c r
     rw [hw]
     exact ih
   | quiesce _ _ => exact csiOk_of_plain (.inl rfl)
@@ -1708,10 +1708,10 @@ theorem ofDecoded_u8Ground {cols rows : Nat} {grid : Array Row} {cursor : Cursor
     {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
     {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
     {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {altKept : Array Row}
-    {altSaved : Saved} {ends stashEnds keptEnds : Array End} {v : Vt}
+    {altSaved : Saved} {ends stashEnds keptEnds : Array End} {pushed taken erased : Nat} {v : Vt}
     (h :
       Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-          shiftOut bell last slots altKept altSaved ends stashEnds keptEnds =
+          shiftOut bell last slots altKept altSaved ends stashEnds keptEnds pushed taken erased =
         some v) :
     U8Ground v := by
   obtain ⟨-, rfl, -⟩ := ofDecoded_eq_some h
@@ -1724,7 +1724,7 @@ theorem u8Ground_of_liveReachable {v : Vt} (h : LiveReachableVt v) : U8Ground v 
   | feed _ bytes ih => exact u8Ground_feed bytes ih
   | @resize w _ c r
     ih =>
-    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hw⟩ := resize_with w c r
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hw⟩ := resize_with w c r
     rw [hw]
     exact ih
   | quiesce _ _ => exact .inl rfl
@@ -2204,7 +2204,7 @@ theorem resize_observed (v : Vt) (cols rows : Nat) :
       (v.resize cols rows).getPen = v.getPen ∧
       (v.resize cols rows).windowTitle = v.windowTitle ∧
       (v.resize cols rows).atBoundary = v.atBoundary := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hw⟩ := resize_with v cols rows
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hw⟩ := resize_with v cols rows
   rw [hw]
   exact ⟨rfl, rfl, by split <;> rfl, rfl, rfl, rfl⟩
 
@@ -2213,7 +2213,7 @@ resized with the session, closes its own. -/
 theorem resize_sync (v : Vt) (cols rows : Nat)
     (resized : clampDim cols ≠ v.colCount ∨ clampDim rows ≠ v.rowCount) :
     (v.resize cols rows).getModes.synchronized = false := by
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hw⟩ := resize_with v cols rows
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hw⟩ := resize_with v cols rows
   rw [hw]
   show
     (if clampDim cols = v.cols ∧ clampDim rows = v.rows then v.modes

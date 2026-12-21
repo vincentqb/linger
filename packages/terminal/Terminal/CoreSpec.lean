@@ -464,6 +464,42 @@ inductive Live {S : Type} (init : Nat → Nat → S) (feed : S → List UInt8 �
   bound on the state's fields. -/
   | ofDecoded {v : S} (h : decodable v) : Live init feed resize quiesce decodable v
 
+/-- The states a session's terminal passes through from `v`, given the emulator's operations:
+`v` itself, and a state those steps reach fed bytes, resized or with its partial parser state
+forgotten. -/
+inductive Steps {S : Type} (feed : S → List UInt8 → S) (resize : S → Nat → Nat → S)
+    (quiesce : S → S) (v : S) : S → Prop where
+  /-- No step. -/
+  | refl : Steps feed resize quiesce v v
+  /-- Pty output fed to a state the steps reach. -/
+  |
+  feed {w : S} (h : Steps feed resize quiesce v w) (bytes : List UInt8) :
+    Steps feed resize quiesce v (feed w bytes)
+  /-- A resize of a state the steps reach. -/
+  |
+  resize {w : S} (h : Steps feed resize quiesce v w) (cols rows : Nat) :
+    Steps feed resize quiesce v (resize w cols rows)
+  /-- A state the steps reach, with its partial parser state forgotten. -/
+  | quiesce {w : S} (h : Steps feed resize quiesce v w) : Steps feed resize quiesce v (quiesce w)
+
+/-- **A history's counts tell how it changed** from the state `v` to the state `w`, of the history
+`scrollback` holds, oldest first, and its counts of rows pushed onto it (`pushes`), of its newest
+rows taken back onto the screen (`takes`) and of its erasures whole (`erases`): no count goes down,
+the history `w` holds ends the history `v` held less as many of its newest rows as the takes rose,
+followed by as many rows as the pushes rose, and a history none of whose counts moved is the
+history it was. -/
+@[expose]
+def Counted {S : Type} (scrollback : S → List Row) (pushes takes erases : S → Nat) (v w : S) :
+    Prop :=
+  pushes v ≤ pushes w ∧
+    takes v ≤ takes w ∧
+    erases v ≤ erases w ∧
+    (∃ added : List Row,
+      added.length = pushes w - pushes v ∧
+        scrollback w <:+
+          (scrollback v).take ((scrollback v).length - (takes w - takes v)) ++ added) ∧
+    (pushes w = pushes v → takes w = takes v → erases w = erases v → scrollback w = scrollback v)
+
 /-- `u` shows the screen `v` shows, as the emulator's accessors read it: the screen's size, each
 of its rows, the cursor and the `Sticky` fields. -/
 @[expose]
@@ -511,8 +547,8 @@ grow takes back onto the top, the cursor's row becomes `y + p - k`; each row kee
 row or the old row it now shows (`RowKept`), and an old row's whole wide characters
 (`PairsKept`); and the history becomes the old one less those `p` rows, followed by the `k` rows,
 of which it keeps the newest `cap`. The alternate screen keeps no history, as in tmux: it takes no
-rows back and drops the rows that leave it, while the main screen behind it may take back from
-the history as many rows as the screen grew. -/
+rows back and drops the rows that leave it, while the main screen behind it takes back as many of
+the history's newest rows as the screen grew, or all it holds, and may move rows into it. -/
 @[expose]
 def Resized {S : Type} (cap : Nat) (colCount rowCount : S → Nat) (getRow : S → Nat → Row)
     (cursorPos : S → Nat × Nat) (scrollback : S → List Row) (stick : S → Sticky) (v u : S) : Prop :=
@@ -531,9 +567,9 @@ def Resized {S : Type} (cap : Nat) (colCount rowCount : S → Nat) (getRow : S �
     ((stick v).alt = false →
       scrollback u = newest cap (H.take (H.length - p) ++ (List.range k).map (getRow v))) ∧
     ((stick v).alt = true →
-      ∃ q added,
-        q ≤ min (rowCount u - rowCount v) H.length ∧
-          scrollback u = newest cap (H.take (H.length - q) ++ added))
+      ∃ added,
+        scrollback u =
+          newest cap (H.take (H.length - min (rowCount u - rowCount v) H.length) ++ added))
 
 /-! ## A reference model of the core sequences
 
@@ -784,6 +820,10 @@ def blank (p : Pen) : Cell := { pen := { bg := p.bg } }
 /-- A count parameter: 0, which is also what an omitted one reads as, means 1 (ECMA-48 5.4.2). -/
 @[expose]
 def count (n : Nat) : Nat := if n = 0 then 1 else n
+
+/-- The bytes that print `c` `k` times: its UTF-8, `k` times over. -/
+@[expose]
+def prints (c : Char) (k : Nat) : List UInt8 := (List.replicate k (String.utf8EncodeChar c)).flatten
 
 /-- The first tab stop at or after column `i`, or the last column when there is none (ECMA-48
 8.3.60). -/
@@ -2789,8 +2829,8 @@ def resizedHistory (cap cols : Nat) (same taken : Bool) (kept added : List (Row 
 another width every row of the screen ends hard, and at the same width each keeps its end as it
 moves, but the last row and a padded row a grow takes back without its pad (`takenEnd`), which end
 hard. The history keeps the ends of its rows and of the rows the screen moves into it, but for its
-newest (`resizedHistory`), and with the alternate screen shown the main screen behind it moves
-rows into the history and back as `Resized` leaves open. -/
+newest (`resizedHistory`), and with the alternate screen shown the main screen behind it takes
+rows back as `Resized` says and moves rows into the history as it leaves open. -/
 @[expose]
 def ResizedEnds {S : Type} (cap : Nat) (colCount rowCount : S → Nat) (getRow : S → Nat → Row)
     (cursorPos : S → Nat × Nat) (rowEnd : S → Nat → End) (scrollback : S → List Row)
@@ -2812,10 +2852,68 @@ def ResizedEnds {S : Type} (cap : Nat) (colCount rowCount : S → Nat) (getRow :
         resizedHistory cap (colCount u) same (decide (0 < p)) (H.take (H.length - p))
           ((List.range k).map fun i => (getRow v i, rowEnd v i))) ∧
     ((stick v).alt = true →
-      ∃ (q : Nat) (added : List (Row × End)),
-        q ≤ min (rowCount u - rowCount v) H.length ∧
-          ended (scrollback u) (historyEnds u) =
-            resizedHistory cap (colCount u) same (decide (0 < q)) (H.take (H.length - q)) added)
+      ∃ added : List (Row × End),
+        ended (scrollback u) (historyEnds u) =
+          resizedHistory cap (colCount u) same (decide (0 < min (rowCount u - rowCount v) H.length))
+            (H.take (H.length - min (rowCount u - rowCount v) H.length)) added)
+
+/-! ## How each step moves a history's counts -/
+
+/-- **How each step from the state `v` moves its history's counts**, of rows pushed onto it
+(`pushes`), of its newest rows taken back onto the screen (`takes`) and of its erasures whole
+(`erases`): a feed takes no row back; at a boundary, a feed that may not erase (`mayErase`) erases
+nothing and pushes the rows `added` it leaves after the history, which it leaves alone after ED 3
+(`Ref.eraseSaved`) when it opens with no REP that repeats a character `v` holds (`repLed`), a REP
+of at most 65535 that repeats one moves the history as its prints do (`Ref.prints`), at most a
+screenful, and RIS and ED 3 each erase once and push nothing; a resize leaves a state at a boundary
+exactly when it was at one (`atBoundary`), erases nothing, takes back the rows `Resized` takes back
+and, on the main screen, pushes the rows it moves into the history, and on the alternate screen the
+rows the history shows it pushed; and forgetting partial parser state moves no count. -/
+@[expose]
+def Recounted {S : Type} (cap : Nat) (colCount rowCount : S → Nat) (cursorPos : S → Nat × Nat)
+    (scrollback : S → List Row) (stick : S → Sticky) (atBoundary : S → Bool)
+    (repeats : S → Option Char) (feed : S → List UInt8 → S) (resize : S → Nat → Nat → S)
+    (quiesce : S → S) (pushes takes erases : S → Nat) (v : S) : Prop :=
+  (∀ bytes, takes (feed v bytes) = takes v) ∧
+    (atBoundary v = true →
+      (∀ bytes,
+          mayErase bytes = false →
+            erases (feed v bytes) = erases v ∧
+              ∃ added : List Row,
+                scrollback (feed v bytes) = newest cap (scrollback v ++ added) ∧
+                  pushes (feed v bytes) = pushes v + added.length ∧
+                  (repLed bytes = false ∨ repeats v = none →
+                    scrollback (feed v (Ref.eraseSaved ++ bytes)) = newest cap added)) ∧
+        (∀ (c : Char) (n : Nat),
+          repeats v = some c →
+            n ≤ 65535 →
+            scrollback (feed v (Ref.Seq.bytes (.rep n))) =
+                scrollback (feed v (Ref.prints c (min (Ref.count n) (colCount v * rowCount v)))) ∧
+              pushes (feed v (Ref.Seq.bytes (.rep n))) =
+                pushes (feed v (Ref.prints c (min (Ref.count n) (colCount v * rowCount v))))) ∧
+        erases (feed v [0x1B, 0x63]) = erases v + 1 ∧
+        pushes (feed v [0x1B, 0x63]) = pushes v ∧
+        erases (feed v Ref.eraseSaved) = erases v + 1 ∧ pushes (feed v Ref.eraseSaved) = pushes v) ∧
+    (∀ cols rows,
+      atBoundary (resize v cols rows) = atBoundary v ∧
+        erases (resize v cols rows) = erases v ∧
+        ((stick v).alt = false →
+          takes (resize v cols rows) =
+              takes v + min (rowCount (resize v cols rows) - rowCount v) (scrollback v).length ∧
+            pushes (resize v cols rows) =
+              pushes v + ((cursorPos v).2 + 1 - rowCount (resize v cols rows))) ∧
+        ((stick v).alt = true →
+          takes (resize v cols rows) =
+              takes v + min (rowCount (resize v cols rows) - rowCount v) (scrollback v).length ∧
+            ∃ added : List Row,
+              scrollback (resize v cols rows) =
+                  newest cap
+                    ((scrollback v).take
+                        ((scrollback v).length -
+                          min (rowCount (resize v cols rows) - rowCount v) (scrollback v).length) ++
+                      added) ∧
+                pushes (resize v cols rows) = pushes v + added.length)) ∧
+    pushes (quiesce v) = pushes v ∧ takes (quiesce v) = takes v ∧ erases (quiesce v) = erases v
 
 end Terminal.Vt
 
@@ -3568,6 +3666,70 @@ def progressOf : List UInt8 → Option (Option Progress)
     else none
   | _ => none
 
+/-- A clipboard write a program asked for, an OSC 52 that sets: the selections it names and the
+data, each as it wrote them but for their format effectors. -/
+structure Clip where
+  /-- The selections, as written but for format effectors: `c` for the clipboard, `p` for the
+  primary selection. -/
+  selection : String
+  /-- The data, as written but for format effectors. -/
+  data : String
+  deriving DecidableEq, Repr
+
+/-- Whether a byte is a format effector, BS to CR (00/08 to 00/13), which ECMA-48 allows in a
+command string. -/
+@[expose]
+def formatEffector (b : UInt8) : Bool := 0x08 ≤ b && b ≤ 0x0D
+
+/-- The selections and the data of an OSC 52's payload after its `52;`, without its format
+effectors (`formatEffector`): what comes before its first `;`, and what comes after it. -/
+@[expose]
+def clipParts (rest : List UInt8) : List UInt8 × List UInt8 :=
+  ((rest.filter (!formatEffector ·)).takeWhile (· != 0x3B),
+    ((rest.filter (!formatEffector ·)).dropWhile (· != 0x3B)).drop 1)
+
+/-- Whether an OSC's payload `p` is an OSC 52 that sets: `52;`, then its selections, `;` and its
+data (`clipParts`), each byte printable ASCII other than `?` or a format effector. -/
+@[expose]
+def clipSets (p : List UInt8) : Bool :=
+  match p with
+  | 0x35 :: 0x32 :: 0x3B :: rest =>
+    rest.contains 0x3B && rest.all fun b => 0x20 ≤ b && b < 0x7F && b != 0x3F || formatEffector b
+  | _ => false
+
+/-- Whether an OSC's payload `p` begins as an OSC 52 that sets (`clipSets`) does: `52;`, then bytes
+each printable ASCII other than `?` or a format effector, whether or not its `;` is among them. -/
+@[expose]
+def clipBegins (p : List UInt8) : Bool :=
+  match p with
+  | 0x35 :: 0x32 :: 0x3B :: rest =>
+    rest.all fun b => 0x20 ≤ b && b < 0x7F && b != 0x3F || formatEffector b
+  | _ => false
+
+/-- The payload clients are shown of an OSC whose payload is `p`: one that sets a clipboard
+(`clipSets`) without its format effectors, as tmux drops the controls inside an OSC, and any other
+as written. -/
+@[expose]
+def shownPayload (p : List UInt8) : List UInt8 :=
+  if clipSets p then p.filter (!formatEffector ·) else p
+
+/-- The clipboard write an OSC's payload `p` asks for, of an OSC that takes `size` bytes from its
+`ESC ]` to its terminator's last byte: the write `p` sets (`clipSets`), read past its format
+effectors (`clipParts`), when the scanner holds the OSC whole, in at most one byte more than
+`holdCap`; none, a write too long to hold, when it does not and the first `oscCap - 2` bytes of
+`p`, on which the scanner decides, begin a set (`clipBegins`), whether or not a `;` follows them,
+since clients are then shown the OSC as it streams; and nothing else. -/
+@[expose]
+def clipOf (p : List UInt8) (size : Nat) : Option (Option Clip) :=
+  if size ≤ holdCap + 1 then
+    if clipSets p then
+      some
+        (some
+          { selection := String.ofList ((clipParts (p.drop 3)).1.map fun b => Char.ofNat b.toNat),
+            data := String.ofList ((clipParts (p.drop 3)).2.map fun b => Char.ofNat b.toNat) })
+    else none
+  else if clipBegins (p.take (oscCap - 2)) then some none else none
+
 /-- After feeding a chunk to the mediator: the terminal, the scanner, the bytes released to
 presentation clients, the replies to owned requests, and what the chunk told of its program. -/
 structure Result (V : Type) where
@@ -3590,12 +3752,15 @@ structure Result (V : Type) where
   progress : Option (Option Progress) := none
   /-- Whether the chunk added rows to the terminal's history. -/
   lines : Bool := false
+  /-- The clipboard writes the chunk completed, in order (`clipOf`), none for one too long to
+  hold. -/
+  clips : List (Option Clip) := []
 
 /-- What two chunks fed one after the other give, `first` then `second`, fed where `first` left
 the terminal and the scanner: where `second` leaves them, the bytes released to clients, the
-replies and the marks of both, in order, that the chunks asked for someone when either did, the
-later notification and progress report, or the earlier when the later chunk has none, and that
-they added rows to the history when either did. -/
+replies, the marks and the clipboard writes of both, in order, that the chunks asked for someone
+when either did, the later notification and progress report, or the earlier when the later chunk
+has none, and that they added rows to the history when either did. -/
 @[expose]
 def Result.append {V : Type} (first second : Result V) : Result V where
   vt := second.vt
@@ -3607,6 +3772,7 @@ def Result.append {V : Type} (first second : Result V) : Result V where
   marks := first.marks ++ second.marks
   progress := second.progress.or first.progress
   lines := first.lines || second.lines
+  clips := first.clips ++ second.clips
 
 end Terminal.Mediation
 
@@ -3708,6 +3874,12 @@ def Token.retitle (title : String) : Token → String
   | .osc (0x30 :: 0x3B :: rest) _ | .osc (0x32 :: 0x3B :: rest) _ =>
     ((Vt.Ref.titleText rest).map fun cs => String.ofList (Vt.Ref.titleCut cs)).getD title
   | _ => title
+
+/-- The clipboard write a token asks for: an OSC's, in the bytes it takes (`Mediation.clipOf`). -/
+@[expose]
+def Token.clip : Token → Option (Option Mediation.Clip)
+  | .osc p st => Mediation.clipOf p (p.length + if st then 4 else 3)
+  | _ => none
 
 /-- The text of the notification a token posts: an OSC whose payload posts one (`noticeOf`). -/
 @[expose]

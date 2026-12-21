@@ -3,6 +3,7 @@ module
 public import Linger.Session.CoreSpec.Values
 import all Linger.Session.CoreCode.Record
 import all Linger.Session.CoreCode.Wire
+import Linger.Session.CoreSpec.Formats
 import Linger.Session.WorldSpec
 
 /-! # A name's end record

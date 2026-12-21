@@ -191,12 +191,14 @@ private def csiLongEnd (u : Vt) (f : UInt8) : ScanStep :=
 /-- An OSC's end, its payload `p` and its terminator `t` as the terminal reads them: a query the
 terminal owns (`Stream.oscQuery`, `Stream.oscAsks`) is answered as `Stream.oscReply` answers it and
 shown to no client, a title is shown as the terminal keeps it (`Cut.kept`), and any other OSC as
-its verdict has it (`Stream.oscVerdict`). -/
+its verdict has it (`Stream.oscVerdict`), a clipboard's set without its format effectors
+(`shownPayload`). -/
 private def oscEnd (p t : Bytes) : ScanStep :=
   if Stream.oscQuery p || Stream.oscAsks p then { scan := .ground, replies := Stream.oscReply p }
   else
     let q := if Stream.oscNumber p = some 0 ∨ Stream.oscNumber p = some 2 then Cut.kept p else p
-    { scan := .ground, visible := release (Stream.oscVerdict q) ([ESC, 0x5D] ++ q ++ t) }
+    { scan := .ground,
+      visible := release (Stream.oscVerdict q) ([ESC, 0x5D] ++ shownPayload q ++ t) }
 
 /-- A DCS's final byte `f` after its head, held reversed in `rev` from `ESC P`: an XTGETTCAP or
 DECRQSS request (`+ q`, `$ q`) is held for its payload, xterm's resource query (`+ Q`), which the
@@ -614,6 +616,46 @@ def Scan.mark (s : Scan) (b : UInt8) : Option Mark :=
     | .c1 inner => if 0x21 ≤ b && b ≤ 0x7F then inner.mark b else none
     | _ => none
 
+/-! ## Clipboard writes
+
+A program sets a clipboard with OSC 52, `ESC ] 52 ; selections ; data`, ended by BEL or ST
+(`clipSets`). The mediator hears the write as it scans the byte that completes it (`Scan.clip`),
+beside the scanner, whose decisions it leaves as they were, and reads it past its format effectors
+(`clipOf`). A write the scanner held whole is heard with its selections and data; one that
+streamed past `holdCap` is heard as a write too long to hold, `none`, when the first `oscCap - 2`
+bytes of its payload, which the terminal's collector still holds (`passedClip`), begin a set,
+whether or not a `;` follows them. One cancelled or abandoned is not heard. -/
+
+/-- The clipboard write an OSC too long to hold asks for, from `u`, the terminal before its end:
+none, a write too long to hold, when the first `oscCap - 2` bytes its collector holds begin a set
+(`clipBegins`), and nothing otherwise. -/
+def passedClip (u : Vt) : Option (Option Clip) :=
+  match u.pstate with
+  | .osc acc _ => if clipBegins (acc.toList.take (oscCap - 2)) then some none else none
+  | _ => none
+
+/-- The clipboard write scanning `b` from `s` completes, from `u`, the terminal before it: an OSC's,
+as BEL or ST completes it, read from the bytes the scanner holds (`clipOf`), and one that streamed
+past `holdCap` as `passedClip` reads it. -/
+def Scan.clip (s : Scan) (u : Vt) (b : UInt8) : Option (Option Clip) :=
+  if b == 0x18 || b == 0x1A then none
+  else
+    match s with
+    | .osc rev escSeen =>
+      if escSeen then
+        if fold b == BEL || fold b == STFinal then clipOf (heldPayload rev) (rev.length + 1)
+        else none
+      else if b == BEL then clipOf (heldPayload rev) (rev.length + 1) else none
+    | .oscHeld _ rev count escSeen =>
+      if escSeen then
+        if fold b == BEL || fold b == STFinal then clipOf (heldPayload rev) (count + 1) else none
+      else if b == BEL then clipOf (heldPayload rev) (count + 1) else none
+    | .oscPass escSeen =>
+      if escSeen then if fold b == BEL || fold b == STFinal then passedClip u else none
+      else if b == BEL then passedClip u else none
+    | .c1 inner => if 0x21 ≤ b && b ≤ 0x7F then inner.clip (u.resume b) b else none
+    | _ => none
+
 /-! ## Lines that enter the history
 
 A step of the emulator adds rows to the history exactly when it pushes them into the scrollback
@@ -641,6 +683,7 @@ def feed (v : Vt) (scan : Scan) : Bytes → Result Vt
       { vt := rest.vt, scan := rest.scan, visible := out.visible ++ rest.visible,
         replies := out.replies ++ rest.replies, asks := heard.asks || rest.asks,
         notice := rest.notice.or heard.notice, marks := (scan.mark b).toList ++ rest.marks,
-        progress := rest.progress.or heard.progress, lines := addedLines v v' || rest.lines }
+        progress := rest.progress.or heard.progress, lines := addedLines v v' || rest.lines,
+        clips := (scan.clip v b).toList ++ rest.clips }
 
 end Terminal.Mediation

@@ -5,13 +5,13 @@ import Linger.Os.CoreCode.Answer
 
 public section
 
-/-! # Linger.App.Serve.Table.Peer — serve-table 1's peer, a table's projection
+/-! # Linger.App.Serve.Table.Peer — serve-table 2's peer, a table's projection
 
-`linger serve-table NAME` speaks serve-table 1 to a pane on standard input and output, and opens
+`linger serve-table NAME` speaks serve-table 2 to a pane on standard input and output, and opens
 the session's table, `session/table`, on `serve`'s machine, as a client of its own. The peer is a
 state machine (`Peer.step`) between them: its first line is the hello (`Table.hello`), then it
 asks `serve` for the handshake and the table (`Peer.start`); each update of the table it writes as
-serve-table 1's frame, `screen/changed`, the update's members but `subscription` and `closed`,
+serve-table 2's frame, `screen/changed`, the update's members but `subscription` and `closed`,
 and holds its number; the pane's controls it reads as `serve` reads its calls
 (`Peer.Control.reader`), refusing one that does not read as `serve` refuses such a call, and a
 read-only peer refuses `ui/input` and `ui/resize` (`readOnlyRefused`); a writable peer hands
@@ -122,7 +122,7 @@ def Peer.refused : Peer.Ended :=
   { answer := answerName .usage, code := Os.Answer.usage.code.toNat, said := [] }
 
 /-- **A frame of an update of the table**: its members but the subscription and `closed`, which are
-the update's, as serve-table 1's `screen/changed` params. -/
+the update's, as serve-table 2's `screen/changed` params. -/
 def Peer.frame : Value → Value
   | .table members => .table (members.filter fun m => m.1 != "subscription" && m.1 != "closed")
   | other => other
@@ -175,19 +175,22 @@ def Peer.callError (method : String) (params : Value) (why : String) : RPC.Error
   | _ => RPC.invalidParams why
 
 /-- The request of `serve`'s a control becomes, under the id `key`: the table's `session/input` of
-the text's UTF-8, in base64, or its `session/resize` to the size. -/
+the text's UTF-8, in base64, its `session/keys` of the key events, or its `session/resize` to the
+size. -/
 def Peer.handing (key : Id) : Peer.Control → Value
   | .«ui/input» text =>
     request key "session/input"
       (Keys.json { data := Base64.encode text.toUTF8.toList, subscription := Peer.table })
+  | .«ui/keys» events =>
+    request key "session/keys" (Strokes.json { events, subscription := Peer.table })
   | .«ui/resize» cols rows =>
     request key "session/resize" (Sized.json { cols, rows, subscription := Peer.table })
 
 /-- What the peer does with a request of the pane's, with an id: a control that does not read as
 `Peer.Control.reader` reads it is refused as `serve` refuses such a call (`Peer.callError`); a
-read-only peer refuses `ui/input` and `ui/resize` (`readOnlyRefused`); and a writable peer hands
-`serve` the control's request (`Peer.handing`), under the next id of its own, and waits for its
-answer, which it gives the pane by the request's id. -/
+read-only peer refuses `ui/input`, `ui/keys` and `ui/resize` (`readOnlyRefused`); and a writable
+peer hands `serve` the control's request (`Peer.handing`), under the next id of its own, and waits
+for its answer, which it gives the pane by the request's id. -/
 def Peer.control (s : Peer.State) (id : Id) (method : String) (params : Value) :
     Peer.State × List Peer.Effect :=
   match Peer.Control.reader.fromValue? (.table #[(method, params)]) with
@@ -224,7 +227,7 @@ end Linger.App.Serve.Table
 
 namespace Linger.App.Serve
 
-/-- serve-table 1's peer, the bundle `subscriptions_exact` states: its states are `Peer.State`,
+/-- serve-table 2's peer, the bundle `subscriptions_exact` states: its states are `Peer.State`,
 and each other field is the function of its name, which the pure code calls by that name and the
 `WorldCode` modules through the bundle; exposed, as the queue is, so that a `WorldCode` module
 reads a state the bundle gives as a `Peer.State`. -/

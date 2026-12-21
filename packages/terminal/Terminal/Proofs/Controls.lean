@@ -1044,7 +1044,8 @@ theorem string_escape_step (u v : Vt) {s : Mediation.Scan} (hs : Mediation.Escap
 
 /-- **CAN and SUB end whatever the scanner holds**, as the terminal ends the sequence or the
 string: clients see what it held, then CAN, then `␦` for SUB, then the bell a string owed, and
-the byte answers nothing and tells of no one asking, no notification, mark or progress. -/
+the byte answers nothing and tells of no one asking, no notification, mark, progress or clipboard
+write. -/
 theorem cancel_released (v : Vt) (s : Mediation.Scan) (k : UInt8) (cancels : k = 0x18 ∨ k = 0x1A) :
     (Mediation.feed v s [k]).vt = v.feed [k] ∧
       (Mediation.feed v s [k]).scan = .ground ∧
@@ -1053,7 +1054,8 @@ theorem cancel_released (v : Vt) (s : Mediation.Scan) (k : UInt8) (cancels : k =
       (Mediation.feed v s [k]).replies = [] ∧
       (Mediation.feed v s [k]).asks = false ∧
       (Mediation.feed v s [k]).notice = none ∧
-      (Mediation.feed v s [k]).marks = [] ∧ (Mediation.feed v s [k]).progress = none := by
+      (Mediation.feed v s [k]).marks = [] ∧
+      (Mediation.feed v s [k]).progress = none ∧ (Mediation.feed v s [k]).clips = [] := by
   have hk : (k == 0x18 || k == 0x1A) = true := by rcases cancels with rfl | rfl <;> rfl
   have hadv : s.advance v (v.step k) k = s.cancel k := by
     rw [Mediation.advance_of_ne_rep s v (v.step k) (by rcases cancels with rfl | rfl <;> decide)]
@@ -1065,7 +1067,10 @@ theorem cancel_released (v : Vt) (s : Mediation.Scan) (k : UInt8) (cancels : k =
   have hm : s.mark k = none := by
     unfold Scan.mark
     rw [ite_eq_left hk]
-  refine ⟨Mediation.feed_vt v s [k], ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  have hc : s.clip v k = none := by
+    unfold Scan.clip
+    rw [ite_eq_left hk]
+  refine ⟨Mediation.feed_vt v s [k], ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · simp [Mediation.feed, hadv, Scan.cancel]
   · simp [Mediation.feed, hadv, Scan.cancel]
   · simp [Mediation.feed, hadv, Scan.cancel]
@@ -1073,6 +1078,7 @@ theorem cancel_released (v : Vt) (s : Mediation.Scan) (k : UInt8) (cancels : k =
   · simp [Mediation.feed, hh]
   · simp [Mediation.feed, hm]
   · simp [Mediation.feed, hh]
+  · simp [Mediation.feed, hc]
 
 /-- **After a string's ESC, a byte from space to `~` but `\`, as the terminal folds it, abandons
 the string**: clients see what the scanner held of it but the ESC, then CAN when they are inside it
@@ -1157,7 +1163,12 @@ theorem escape_released (v : Vt) (s : Mediation.Scan) (b : UInt8)
     · simp [Scan.mark, hcan]
     · simp [Scan.mark, hcan, hfb, hfs]
   have hem : Scan.esc.mark b = none := by simp [Scan.mark, hcan]
-  simp [Mediation.feed, hadv, hadv', hhear, heh, hm, hem, Mediation.Result.append]
+  have hcl : s.clip v b = none := by
+    rcases escaped_cases escaped with ⟨rev, rfl⟩ | rfl | ⟨c, rfl⟩ | ⟨kind, p, rfl⟩ | ⟨rang, rfl⟩ |
+        ⟨sos, c, rang, rfl⟩ | ⟨kind, rev, count, rfl⟩ <;>
+      simp [Scan.clip, hcan, hfb, hfs]
+  have hec : Scan.esc.clip v b = none := by simp [Scan.clip]
+  simp [Mediation.feed, hadv, hadv', hhear, heh, hm, hem, hcl, hec, Mediation.Result.append]
 
 end Mediator
 

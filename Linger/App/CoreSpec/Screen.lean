@@ -6,7 +6,7 @@ public section
 
 /-! # What `serve` shows of a session's terminal
 
-A session's screen as `serve` shows it, as rows and as serve-table 1's table, and the logs a reader
+A session's screen as `serve` shows it, as rows and as serve-table 2's table, and the logs a reader
 keeps. `Linger.App.CoreSpec` imports this module and states what each watch's updates send of
 them. -/
 
@@ -19,6 +19,7 @@ structure Log (α : Type) where
   tail : List α := []
   /-- How many entries before them were dropped. -/
   dropped : Nat := 0
+  deriving DecidableEq
 
 /-! ## A session's terminal as rows
 
@@ -144,21 +145,43 @@ def Log.Masks {α : Type} : List (Option α) → List (Option α) → Prop
   | shown :: rest, entry :: entries => (shown = entry ∨ shown = none) ∧ Log.Masks rest entries
   | _, _ => False
 
-/-! ## A session's screen as serve-table 1's table
+/-- The log of `entries` after `dropped` gaps, as a reader keeps at most `cap` entries: the last
+`cap` of them, and every entry before those counted as dropped. -/
+@[expose]
+def Log.keep {α : Type} (cap dropped : Nat) (entries : List α) : Log α :=
+  { tail := entries.drop (entries.length - cap), dropped := dropped + (entries.length - cap) }
 
-serve-table 1, whose text linger holds as `protocol/serve-table-1.txt` and whose SHA-256 is
-`Table.digest`'s, serves a screen to a pane as a grid of cells, in frames. A table of a session's
-screen is a second encoding of the screen `session/screen` follows and `capture` prints: each row
-of the grid is the terminal's row, cell for cell, each cell its width and its scalars, the
-character it draws and each mark after it as `capture` prints them, none for the right half of a
-wide character, in maximal runs of cells drawn with one pen; and the cursor and the title are the
-screen's. A frame cannot say what the protocol has no word for: a pen's blink, which has no
-attribute bit, the cursor's shape, the terminal's modes, which keys and mouse reports a program
-asked for among them, and the lines that left the screen. -/
+/-- **A log after more entries**, at most `cap` of them kept (`Log.keep`): `more`'s after `log`'s,
+with `log`'s counted as dropped when `more` dropped any. -/
+@[expose]
+def Log.join {α : Type} (cap : Nat) (log more : Log α) : Log α :=
+  if more.dropped = 0 then Log.keep cap log.dropped (log.tail ++ more.tail)
+  else Log.keep cap (log.dropped + log.tail.length + more.dropped) more.tail
+
+/-- A log less its newest `n` entries as a reader reads them (`Log.reads`): entries kept first, then
+gaps. -/
+@[expose]
+def Log.retract {α : Type} (n : Nat) (log : Log α) : Log α :=
+  { tail := log.tail.take (log.tail.length - n), dropped := log.dropped - (n - log.tail.length) }
+
+/-! ## A session's terminal as serve-table 2's table
+
+serve-table 2 serves a session's terminal to a pane as a grid of cells, in frames, and these
+statements are its protocol: it has no text of its own. A table of a session's screen is a second
+encoding of the screen `session/screen` follows and `capture` prints: each row of the grid is the
+terminal's row, cell for cell, each cell its width and its scalars, the character it draws and each
+mark after it as `capture` prints them, none for the right half of a wide character, in maximal runs
+of cells drawn with one pen, blinking among its attributes; the cursor and the title are the
+screen's, and the modes, carried by every frame, the terminal's, as its program set them. Each
+frame also carries what passed since the frame before: what changed of the history (`Edit`), which
+the first frame, the first after a parting or an erasure, and one whose rows would outnumber the
+rows the history holds carry whole; and the clipboard writes the program asked for (OSC 52), none
+for each too long to hold, at most `clipCap` of them, with a count of those dropped, and never a
+read of the clipboard. -/
 
 namespace Table
 
-/-- A colour as serve-table 1 writes it: the pane's own, a palette index, or red, green and blue. -/
+/-- A colour as serve-table 2 writes it: the pane's own, a palette index, or red, green and blue. -/
 inductive Color where
   /-- The pane's own colour, `null`. -/
   | own
@@ -176,7 +199,7 @@ def Color.of : Terminal.Vt.Color → Color
   | .idx i => .index i
   | .rgb r g b => .rgb r g b
 
-/-- A pen as serve-table 1 writes it: its foreground, its background and its attributes, a bit set.
+/-- A pen as serve-table 2 writes it: its foreground, its background and its attributes, a bit set.
 -/
 structure Pen where
   /-- The foreground. -/
@@ -191,15 +214,15 @@ structure Pen where
 @[expose]
 def flag (set : Bool) (bit : Nat) : Nat := if set then bit else 0
 
-/-- **A terminal's pen as the table writes it**: its colours, and its attributes as serve-table 1's
-bits, bold 1, dim 2, italic 4, underline 8, reverse 16 and strike 32. Blink has no bit, and the
-table drops it. -/
+/-- **A terminal's pen as the table writes it**: its colours, and its attributes as serve-table 2's
+bits, bold 1, dim 2, italic 4, underline 8, reverse 16, strike 32 and blink 64. -/
 @[expose]
 def Pen.of (p : Terminal.Vt.Pen) : Pen :=
   { fg := Color.of p.fg, bg := Color.of p.bg,
     attrs :=
       flag p.bold 1 + flag p.dim 2 + flag p.italic 4 + flag p.underline 8 + flag p.reverse 16 +
-        flag p.strike 32 }
+        flag p.strike 32 +
+        flag p.blink 64 }
 
 /-- A scalar as the table writes it, as `capture` prints it (`Render.textChar`): a C0 control, DEL
 or a C1 control becomes U+FFFD, and any other scalar is itself. -/
@@ -207,7 +230,7 @@ or a C1 control becomes U+FFFD, and any other scalar is itself. -/
 def scalar (c : Char) : Char :=
   if c.toNat < 0x20 ∨ c.toNat = 0x7F ∨ 0x80 ≤ c.toNat ∧ c.toNat < 0xA0 then '\uFFFD' else c
 
-/-- A cell as serve-table 1 writes it: the columns it covers and its scalars, a base and its marks,
+/-- A cell as serve-table 2 writes it: the columns it covers and its scalars, a base and its marks,
 none on the right half of a wide character. -/
 structure Cell where
   /-- The columns it covers: 1, or 2 on a wide character's left half and 0 on its right half. -/
@@ -247,8 +270,160 @@ def scalarsOf (spans : List Span) : List Char := (cellsOf spans).flatMap (·.sca
 def Compact (spans : List Span) : Prop :=
   (∀ s ∈ spans, s.cells ≠ []) ∧ ∀ pair ∈ spans.zip spans.tail, pair.1.pen ≠ pair.2.pen
 
-/-- A grid as a pane holds it: its rows and its columns, each row's runs, top first, the cursor and
-the title. -/
+/-- The modes of a terminal a table carries, as its program set them: the cursor keys' (DECCKM) and
+the keypad's (DECKPAM), bracketed paste (2004), the mouse's tracking, the last of the DEC private
+modes 9, 1000, 1002 and 1003 it set and 0 for none, and the mouse reports' coding, the last of
+1005, 1006, 1015 and 1016 and 0 for none, focus reports (1004), the whole screen's reverse video
+(DECSCNM), and the cursor's shape, as DECSCUSR sets it, from 0 to 6, and whether it blinks. -/
+structure Modes where
+  /-- Application cursor keys (DECCKM). -/
+  appCursor : Bool := false
+  /-- Application keypad (DECKPAM). -/
+  appKeypad : Bool := false
+  /-- Bracketed paste (2004). -/
+  bracketedPaste : Bool := false
+  /-- The cursor blinks. -/
+  cursorBlink : Bool := false
+  /-- The cursor's shape, as DECSCUSR sets it, 0 for the terminal's own. -/
+  cursorShape : Nat := 0
+  /-- Focus reports (1004). -/
+  focus : Bool := false
+  /-- The mouse's tracking: 0, 9, 1000, 1002 or 1003. -/
+  mouse : Nat := 0
+  /-- The mouse reports' coding: 0, 1005, 1006, 1015 or 1016. -/
+  mouseEncoding : Nat := 0
+  /-- The whole screen's reverse video (DECSCNM). -/
+  reverseVideo : Bool := false
+  deriving DecidableEq, Repr
+
+/-- **A terminal's modes as the table carries them**, exactly as the terminal holds them. -/
+@[expose]
+def Modes.of (m : Terminal.Vt.Modes) : Modes :=
+  { appCursor := m.appCursor, appKeypad := m.appKeypad, bracketedPaste := m.bracketedPaste,
+    cursorBlink := m.cursorBlink, cursorShape := m.cursorShape.val, focus := m.focusEvents,
+    mouse := m.mouse, mouseEncoding := m.mouseEncoding.mode, reverseVideo := m.reverseVideo }
+
+/-- The most clipboard writes a frame carries: the last this many since the frame before, and a
+count of those before them. -/
+@[expose]
+def clipCap : Nat := 16
+
+/-- The most rows a frame says its table's history holds (`Edit.length`). -/
+@[expose]
+def lengthCap : Nat := 10000
+
+/-- What a frame carries of its session's history, serve-table 2's `history`: whether a pane
+drops what it holds of it first, how many of its newest rows it drops then, the rows that follow,
+oldest first, as a log keeps them, and how many rows the history holds. -/
+structure Edit where
+  /-- Drop what you hold of this session's history. -/
+  erase : Bool := false
+  /-- How many of the newest rows held to drop. -/
+  back : Nat := 0
+  /-- The rows that follow, each its runs. -/
+  rows : Log (List Span) := {}
+  /-- How many rows the history holds, of which a pane keeps the newest. -/
+  length : Nat := 0
+  deriving DecidableEq
+
+/-- **serve-table 2's rule for applying a frame's history to the copy a pane holds**, of a row or a
+gap for each: the copy less its `back` newest, none when the frame erases, then the frame's rows as
+a reader reads them (`Log.reads`), of which the pane keeps the newest `length`. -/
+@[expose]
+def Edit.apply (copy : List (Option (List Span))) (e : Edit) : List (Option (List Span)) :=
+  Terminal.Vt.newest e.length
+    ((if e.erase then [] else copy.take (copy.length - e.back)) ++ e.rows.reads)
+
+/-- **An edit as a table keeps it**: one whose rows as a reader reads them (`Log.reads`) outnumber
+the rows its history holds is an erasure that carries the newest of them, one for each row, and
+one that drops more than `lengthCap` of the rows held drops `lengthCap`. -/
+@[expose]
+def Edit.normal (e : Edit) : Edit :=
+  if e.length < e.rows.dropped + e.rows.tail.length then
+    { erase := true,
+      rows :=
+        { tail := e.rows.tail.drop (e.rows.tail.length - e.length),
+          dropped := e.length - e.rows.tail.length },
+      length := e.length }
+  else { e with back := min e.back lengthCap }
+
+/-- **What a table keeps of its history between frames**: `more` when it erases, and else `more`'s
+rows after `e`'s less the `back` newest of those (`Log.retract`), at most `historyCap` of them
+(`Log.join`), the rest of `back` dropped from the copy, and `more`'s length, each kept as an edit
+is (`Edit.normal`). -/
+@[expose]
+def Edit.join (e more : Edit) : Edit :=
+  Edit.normal
+    (if more.erase then more
+    else
+      { erase := e.erase, back := e.back + (more.back - (e.rows.tail.length + e.rows.dropped)),
+        rows := Log.join historyCap (Log.retract more.back e.rows) more.rows,
+        length := more.length })
+
+/-- **A look's edit of the history `after` holds**, which took back `taken` rows and pushed `pushed`
+since the look before, or was `erased`: all of it when erased, and else `taken` rows dropped and
+its newest `pushed` rows, each as `runs` draws it, at most `historyCap` of them (`Log.keep`). -/
+@[expose]
+def Edit.between (runs : Terminal.Vt.Row → List Span) (pushed taken : Nat) (erased : Bool)
+    (after : List Terminal.Vt.Row) : Edit :=
+  if erased then
+    { erase := true, rows := Log.keep historyCap 0 (after.map runs), length := after.length }
+  else
+    { back := taken, rows := Log.keep historyCap 0 ((Terminal.Vt.newest pushed after).map runs),
+      length := after.length }
+
+/-- **A look's edit of the history of the terminal `v`**, the look before at the terminal `prev`,
+none at a first look, of the history `scrollback` holds and its counts of rows pushed (`pushes`),
+taken back (`takes`) and erasures (`erases`), each row as `runs` draws it: the whole history at a
+first look and once the erasures rose, and else the rows the takes took back and the newest rows
+the pushes pushed (`Edit.between`). -/
+@[expose]
+def Edit.of {S : Type} (runs : Terminal.Vt.Row → List Span) (scrollback : S → List Terminal.Vt.Row)
+    (pushes takes erases : S → Nat) (prev : Option S) (v : S) : Edit :=
+  match prev with
+  | none => Edit.between runs 0 0 true (scrollback v)
+  | some u =>
+    Edit.between runs (pushes v - pushes u) (takes v - takes u) (decide (erases u < erases v))
+      (scrollback v)
+
+/-- What passed a table since its last frame: what changed of the history, and the clipboard
+writes its program asked for, as a log keeps them. -/
+structure Passed where
+  /-- What changed of the history. -/
+  history : Edit := {}
+  /-- The clipboard writes, none for each too long to hold. -/
+  clips : Log (Option Terminal.Mediation.Clip) := {}
+  deriving DecidableEq
+
+/-- **What a table keeps of what passes between frames**: `more`'s history after `p`'s
+(`Edit.join`) and its writes after `p`'s, at most `clipCap` of them (`Log.join`). -/
+@[expose]
+def Passed.join (p more : Passed) : Passed :=
+  { history := p.history.join more.history, clips := Log.join clipCap p.clips more.clips }
+
+/-- Whether nothing passed but the history's length: no erasure, no row dropped or added, no write
+and nothing dropped. -/
+@[expose]
+def Passed.isEmpty (p : Passed) : Bool :=
+  !p.history.erase && p.history.back == 0 && p.history.rows.tail.isEmpty &&
+    p.history.rows.dropped == 0 &&
+    p.clips.tail.isEmpty &&
+    p.clips.dropped == 0
+
+/-- What waits of what passed once a frame carried it: the history's length alone. -/
+@[expose]
+def Passed.flushed (p : Passed) : Passed := { history := { length := p.history.length } }
+
+/-- **The clipboard writes a table keeps of what a mediator told**, in order
+(`Terminal.Mediation.Result.clips`): each write, none for one too long to hold, at most `clipCap`
+of them (`Log.join`). -/
+@[expose]
+def clipLog (clips : List (Option Terminal.Mediation.Clip)) :
+    Log (Option Terminal.Mediation.Clip) :=
+  clips.foldl (fun log c => Log.join clipCap log { tail := [c] }) {}
+
+/-- A grid as a pane holds it: its rows and its columns, each row's runs, top first, the cursor,
+the title and the modes. -/
 structure Grid where
   /-- The rows. -/
   rows : Nat
@@ -260,10 +435,21 @@ structure Grid where
   cursor : Cursor
   /-- The title. -/
   title : String
+  /-- The modes. -/
+  modes : Modes := {}
   deriving DecidableEq
 
-/-- A frame, serve-table 1's `screen/changed`: its number, the size of its grid, the rows it
-replaces, each under its index, and the cursor and the title. -/
+/-- What a table sees of its session's terminal at a look: the grid, and what passed since its last
+look (`Passed`), the whole history at the first. -/
+structure Look where
+  /-- The grid. -/
+  grid : Grid
+  /-- What passed since the last look. -/
+  passed : Passed := {}
+
+/-- A frame, serve-table 2's `screen/changed`: its number, the size of its grid, the rows it
+replaces, each under its index, the cursor, the title and the modes, and what passed since the
+frame before. -/
 structure Frame where
   /-- Its number: the k-th frame of a table carries k. -/
   version : Nat
@@ -277,6 +463,10 @@ structure Frame where
   cursor : Cursor
   /-- The title. -/
   title : String
+  /-- The modes. -/
+  modes : Modes := {}
+  /-- What passed since the frame before. -/
+  passed : Passed := {}
   deriving DecidableEq
 
 /-- The rows a frame of a size starts from on the grid a pane holds, none before the first frame:
@@ -287,14 +477,14 @@ def Grid.base (g : Option Grid) (rows cols : Nat) : List (List Span) :=
   | some g => if g.rows = rows ∧ g.cols = cols then g.lines else List.replicate rows []
   | none => List.replicate rows []
 
-/-- **serve-table 1's rule for applying a frame to the grid a pane holds**, none before the first: a
+/-- **serve-table 2's rule for applying a frame to the grid a pane holds**, none before the first: a
 frame whose size differs from the grid's starts from a blank grid of its size, each row it carries
-then replaces the row it names, and the cursor and the title are the frame's. -/
+then replaces the row it names, and the cursor, the title and the modes are the frame's. -/
 @[expose]
 def Grid.apply (g : Option Grid) (f : Frame) : Grid :=
   { rows := f.rows, cols := f.cols,
     lines := f.changed.foldl (fun lines r => lines.set r.1 r.2) (Grid.base g f.rows f.cols),
-    cursor := f.cursor, title := f.title }
+    cursor := f.cursor, title := f.title, modes := f.modes }
 
 /-- **A frame that is exact from `told` to `latest`**: applied to the grid a pane holds, `told`, it
 gives `latest`, and it carries exactly the rows the pane would hold otherwise: each row of
@@ -307,34 +497,59 @@ def Exact (told : Option Grid) (latest : Grid) (f : Frame) : Prop :=
         latest.lines[i]? = some spans ∧ (Grid.base told latest.rows latest.cols)[i]? ≠ some spans) ∧
     (f.changed.map (·.1)).Nodup
 
-/-- A cell serve-table 1 admits: one column or two with a base scalar and its marks, or none with no
+/-- A cell serve-table 2 admits: one column or two with a base scalar and its marks, or none with no
 scalar. -/
 @[expose]
 def Cell.Admitted (c : Cell) : Prop :=
   c.width = 0 ∧ c.scalars = [] ∨ (c.width = 1 ∨ c.width = 2) ∧ c.scalars ≠ []
 
-/-- **A frame serve-table 1 admits**: its rows and its columns each at most 1000, each row it
-carries one of the grid's, and every pen's attributes at most 63 and every cell admitted. A
-colour's index and parts are bytes, and a scalar a Unicode scalar value, by their types. -/
+/-- Runs serve-table 2 admits: every pen's attributes at most 127 and every cell admitted. -/
+@[expose]
+def Spans.Admitted (spans : List Span) : Prop :=
+  ∀ s ∈ spans, s.pen.attrs ≤ 127 ∧ ∀ c ∈ s.cells, Cell.Admitted c
+
+/-- A clipboard write serve-table 2 admits: printable ASCII but `?`, and data of at most
+`Terminal.Mediation.holdCap` bytes. -/
+@[expose]
+def Clip.Admitted (c : Terminal.Mediation.Clip) : Prop :=
+  (∀ ch ∈ c.selection.toList ++ c.data.toList, 0x20 ≤ ch.toNat ∧ ch.toNat < 0x7F ∧ ch ≠ '?') ∧
+    c.data.length ≤ Terminal.Mediation.holdCap
+
+/-- **A frame serve-table 2 admits**: at most 1000 rows and columns, rows of the grid's with runs
+admitted, modes a DEC private mode or DECSCUSR sets, the mouse's one a terminal tracks
+(`Terminal.Vt.Ref.Tracking`), a history of at most `lengthCap` rows, of which it drops at most
+`lengthCap` and carries at most `historyCap`, admitted, and counts as dropped no more than it
+holds, and at most `clipCap` clipboard writes, each admitted. -/
 @[expose]
 def Admits (f : Frame) : Prop :=
   f.rows ≤ 1000 ∧
     f.cols ≤ 1000 ∧
-    ∀ r ∈ f.changed, r.1 < f.rows ∧ ∀ s ∈ r.2, s.pen.attrs ≤ 63 ∧ ∀ c ∈ s.cells, Cell.Admitted c
+    (∀ r ∈ f.changed, r.1 < f.rows ∧ Spans.Admitted r.2) ∧
+    f.modes.cursorShape ≤ 6 ∧
+    Terminal.Vt.Ref.Tracking f.modes.mouse ∧
+    f.modes.mouseEncoding ∈ [0, 1005, 1006, 1015, 1016] ∧
+    f.passed.history.length ≤ lengthCap ∧
+    f.passed.history.back ≤ lengthCap ∧
+    f.passed.history.rows.dropped + f.passed.history.rows.tail.length ≤ f.passed.history.length ∧
+    f.passed.history.rows.tail.length ≤ historyCap ∧
+    (∀ row ∈ f.passed.history.rows.tail, Spans.Admitted row) ∧
+    f.passed.clips.tail.length ≤ clipCap ∧ ∀ c, some c ∈ f.passed.clips.tail → Clip.Admitted c
 
 /-- **One renderer draws a table's grids**, of the terminals `live` admits, whose rows and
-columns `rowCount` and `colCount` count and whose rows `getRow` gives, where `utf8s` writes scalars
-in UTF-8, `trim` drops trailing blanks and `rowText` is a row as `capture` prints it, for the grids
-`render` gives, the runs `row` draws, the screens `screen` gives and the frames `changes` gives:
-a live terminal's grid is its rows, each as `row` draws it, with the cursor and the title `screen`
-gives; a row's runs hold its cells, cell for cell (`Cell.of`), and give each its pen, are maximal
+columns `rowCount` and `colCount` count, whose rows `getRow` gives and whose modes `getModes` gives,
+where `utf8s` writes scalars in UTF-8, `trim` drops trailing blanks and `rowText` is a row as
+`capture` prints it, for the grids `render` gives, the runs `row` draws, the screens `screen` gives
+and the frames `changes` gives: a live terminal's grid is its rows, each as `row` draws it, with
+the cursor and the title `screen` gives and its modes, as the terminal holds them (`Modes.of`); a
+row's runs hold its cells, cell for cell (`Cell.of`), and give each its pen, are maximal
 (`Compact`), and hold scalars that, trimmed and in UTF-8, are the row as `capture` prints it; and
-every frame of a live terminal's grid, from any grid a client holds, is one serve-table 1 admits
+every frame of a live terminal's grid, from any grid a client holds, is one serve-table 2 admits
 (`Admits`). -/
 @[expose]
 def OneRenderer {V : Type} (live : V → Prop) (rowCount colCount : V → Nat)
-    (getRow : V → Nat → Terminal.Vt.Row) (utf8s : List Char → List UInt8)
-    (trim : List Char → List Char) (rowText : Terminal.Vt.Row → List UInt8) (screen : V → Screen)
+    (getRow : V → Nat → Terminal.Vt.Row) (getModes : V → Terminal.Vt.Modes)
+    (utf8s : List Char → List UInt8) (trim : List Char → List Char)
+    (rowText : Terminal.Vt.Row → List UInt8) (screen : V → Screen)
     (row : Terminal.Vt.Row → List Span) (render : V → Grid)
     (changes : Nat → Option Grid → Grid → Frame) : Prop :=
   ∀ (v : V) (r : Terminal.Vt.Row) (sent : Nat) (told : Option Grid),
@@ -342,7 +557,8 @@ def OneRenderer {V : Type} (live : V → Prop) (rowCount colCount : V → Nat)
       render v =
           { rows := rowCount v, cols := colCount v,
             lines := (List.range (rowCount v)).map fun y => row (getRow v y),
-            cursor := (screen v).cursor, title := (screen v).title } ∧
+            cursor := (screen v).cursor, title := (screen v).title,
+            modes := Modes.of (getModes v) } ∧
         cellsOf (row r) = r.toList.map Cell.of ∧
         pensOf (row r) = r.toList.map (fun c => Pen.of c.pen) ∧
         Compact (row r) ∧

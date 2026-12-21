@@ -1,7 +1,6 @@
 module
 
 public import Linger.App.CoreSpec.Remote
-public import Linger.App.CoreSpec.Screen
 
 public section
 
@@ -295,7 +294,8 @@ def output257 : Value :=
         .table #[("data", .string (Base64.encode shown257)), ("subscription", .integer 2)])]
 
 /-- An update of a table, request 2, as the `serve` of build 257, the first to write one, wrote it:
-`session/table/changed` of `frame257`, as its text. -/
+`session/table/changed` of serve-table 1's first frame of a screen of one row of three blank
+columns, the cursor at the third, as its text. -/
 @[expose]
 def changed257Text : String :=
   "{\"jsonrpc\":\"2.0\",\"method\":\"session/table/changed\",\"params\":{\"cursor\":[0,\
@@ -303,7 +303,7 @@ def changed257Text : String :=
     \"size\":[1,3],\"subscription\":2,\"title\":[],\"version\":1}}"
 
 /-- An update of a table, request 2, as the `serve` of build 257, the first to write one, wrote it:
-`session/table/changed` of `frame257` (`changed257Text`), as ExactJSON reads it. -/
+`session/table/changed` of serve-table 1's frame (`changed257Text`), as ExactJSON reads it. -/
 @[expose]
 def changed257 : Value :=
   .table
@@ -324,20 +324,6 @@ def changed257 : Value :=
                                   .array #[.integer 1, .integer 32]]]]]]),
             ("size", .array #[.integer 1, .integer 3]), ("subscription", .integer 2),
             ("title", .array #[]), ("version", .integer 1)])]
-
-/-- The frame of the update of a table the `serve` of build 257 wrote (`changed257`): its first,
-of the session's screen of one row of three columns, three blank cells drawn with the pane's own
-colours, the cursor at the third. -/
-@[expose]
-def frame257 : Table.Frame :=
-  { version := 1, rows := 1, cols := 3,
-    changed :=
-      [(0,
-          [{ pen := { fg := .own, bg := .own, attrs := 0 },
-             cells :=
-               [{ width := 1, scalars := [' '] }, { width := 1, scalars := [' '] },
-                 { width := 1, scalars := [' '] }] }])],
-    cursor := { x := 2, y := 0, visible := true }, title := "" }
 
 /-- What the `serve` of an older build wrote, frozen. -/
 structure Host where

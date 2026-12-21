@@ -110,6 +110,12 @@ theorem history_kept_applies :
     ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v :=
   ⟨Vt.Vt.init 1 1, .init 1 1⟩
 
+theorem history_counted_applies :
+    ∃ (v : Vt.Vt) (w : Vt.Vt) (_ :
+      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v),
+      Vt.Steps Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce v w :=
+  ⟨Vt.Vt.init 1 1, Vt.Vt.init 1 1, .init 1 1, .refl⟩
+
 theorem resize_ends_applies :
     ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v :=
   ⟨Vt.Vt.init 1 1, .init 1 1⟩
@@ -193,6 +199,10 @@ theorem escape_ends_applies : ∃ (v : Vt.Vt) (_ : List UInt8) (_ : UInt8), v.at
 
 theorem controls_kept_applies :
     ∃ (v : Vt.Vt) (_ : List UInt8) (_ : UInt8) (_ : UInt8), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, [], 0, 0, by decide +kernel⟩
+
+theorem resize_amid_applies :
+    ∃ (v : Vt.Vt) (_ : List UInt8) (_ : Nat) (_ : Nat), v.atBoundary = true :=
   ⟨Vt.Vt.init 1 1, [], 0, 0, by decide +kernel⟩
 
 theorem string_controls_applies :

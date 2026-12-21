@@ -893,7 +893,16 @@ theorem rewritten_bare {x y : Vt} (hb : x.atBoundary = true) (hxa : x.u8acc = 0)
           rw [List.append_nil]; exact hr)
     rw [e, List.append_nil, ← csi_bytes]
     exact written_csi h m ps f ok (.inr ⟨b, hr⟩)
-  | .osc .., _, _, hr => (Mediation.osc_rewrites hr).elim
+  | .osc p st, ok, b, hr => by
+    simp only [Stream.Token.unowned] at hr
+    split at hr
+    · exact (Mediation.osc_rewrites hr).elim
+    · next hs =>
+        injection hr with hr
+        subst hr
+        rw [(Hidden.clip_kept hb ok (Mediation.shown_ne hs)).1,
+          (Hidden.clip_kept (boundary_of_bare h hb) ok (Mediation.shown_ne hs)).2]
+        exact h
   | .str .., _, _, hr => (Mediation.str_rewrites hr).elim
   | .esc f, _, _, hr => by
     change Stream.escVerdict f = _ at hr
@@ -2058,7 +2067,7 @@ theorem restated_shape :
     exact
       ⟨mm.toList ++ Ref.params ps, f, Hidden.refParams_bytes hm ps, hmk, hig, fun v _ => by
         simp [Stream.Token.bytes], hc⟩
-  | .osc p _, _, r, h => absurd h (Mediation.osc_ne_restates p r)
+  | .osc p st, _, r, h => absurd h (Mediation.osc_unowned_ne_restates p st r)
   | .str i d, _, r, h => absurd h (Mediation.str_ne_restates i d r)
   | .esc f, _, r, h => absurd h (Mediation.esc_ne_restates f r)
   | .raised t i, ok, r, h => by
@@ -2544,7 +2553,17 @@ theorem spared_rewritten :
         (by
           rw [List.append_nil]; exact hr),
       List.append_nil, ← csi_bytes]
-  | .osc .., _, _, _, hr => (Mediation.osc_rewrites hr).elim
+  | .osc p st, ok, _, b, hr => by
+    simp only [Stream.Token.unowned] at hr
+    split at hr
+    · exact (Mediation.osc_rewrites hr).elim
+    · next hs =>
+        injection hr with hr
+        subst hr
+        refine spared_as _ ok (fun w hy => ?_) (fun w hy => ?_)
+        · rw [(Hidden.clip_kept hy ok (Mediation.shown_ne hs)).1,
+            (Hidden.clip_kept hy ok (Mediation.shown_ne hs)).2]
+        · rw [(Hidden.clip_kept hy ok (Mediation.shown_ne hs)).1]
   | .str .., _, _, _, hr => (Mediation.str_rewrites hr).elim
   | .esc f, _, _, _, hr => by
     change Stream.escVerdict f = _ at hr

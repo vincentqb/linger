@@ -47,7 +47,7 @@ part 4):
   screen is wider, and not to the current screen's width: a resize legitimately
   preserves rows wider than it.
 
-Format: `magic "LNGR" ++ version 11 ++ payload`. Bump the version on
+Format: `magic "LNGR" ++ version 12 ++ payload`. Bump the version on
 any layout change, and on any change in what a record's fields mean; old daemons refuse newer
 files (load = none), and a command then starts nothing over the file and keeps it
 (`Linger.App.Recovery.decide`), so a session is never lost to a format. A checkpoint is the
@@ -124,8 +124,15 @@ cursor's and each saved one's, as `waitByte` does: 0 for a cursor that neither h
 column nor waits to wrap, 1 for one that holds and waits, as every earlier version's 1 meant, 2 for
 one that holds without waiting, as a print leaves it under autowrap off, and 3 for one that waits
 without holding, which linger never writes and the door drops (`Vt.fit`). Every version reads the
-byte so (`waitOf`); a version 11 record holding any other byte there is refused, and an earlier one
-reads it as a hold that waits, as `rBool` read every byte but 0 (`formats_round_trip`).
+byte so (`waitOf`); a record of version 11 or 12 holding any other byte there is refused, and an
+earlier one reads it as a hold that waits, as `rBool` read every byte but 0 (`formats_round_trip`).
+
+Version 12 puts the three counts of the terminal's history in front of version 11's layout: the
+rows pushed onto it (`Vt.pushes`), the rows a grow took back from it (`Vt.takes`) and its erasures
+whole (`Vt.erases`), each a `wNat` (`wCounts`). A terminal with no counts saves as the tag, then
+the bytes 0, 0 and 0, then version 11's payload, and each older version reads as that layout of a
+terminal with no counts (`rCounts`, `formats_round_trip`): every record of an older version that
+loads holds a terminal with no counts.
 -/
 
 namespace Linger.Session.Checkpoint
@@ -378,7 +385,7 @@ def waitByte (c : Cursor) : UInt8 :=
 
 /-- The hold and the wait a cursor's byte says (`waitByte`), alike in every format for bytes 0 to
 3: a format before 11 (`old`) reads any other byte as a hold that waits, as `rBool` read every byte
-but 0, and format 11 refuses it. -/
+but 0, and formats 11 and 12 refuse it. -/
 def waitOf (old : Bool) (b : UInt8) : Option (Bool × Bool) :=
   if b = 0 then some (false, false)
   else
@@ -387,7 +394,7 @@ def waitOf (old : Bool) (b : UInt8) : Option (Bool × Bool) :=
       if b = 2 then some (true, false)
       else if b = 3 then some (false, true) else if old then some (true, true) else none
 
-/-- One byte of a cursor's hold and wait, as a format before 11 (`old`) or format 11 reads it
+/-- One byte of a cursor's hold and wait, as a format before 11 (`old`) or a later one reads it
 (`waitOf`). -/
 def rWait (old : Bool) : R (Bool × Bool) := fun l =>
   match l with
@@ -397,7 +404,7 @@ def rWait (old : Bool) : R (Bool × Bool) := fun l =>
 /-- Column, row, then the cursor's hold and wait (`waitByte`). -/
 def wCursor (c : Cursor) : List UInt8 := wNat c.x ++ wNat c.y ++ [waitByte c]
 
-/-- Inverse of `wCursor` (`rt_cursor`), of a format before 11 (`old`) or of format 11
+/-- Inverse of `wCursor` (`rt_cursor`), of a format before 11 (`old`) or of a later one
 (`rWait`). The position is not checked here; `Vt.ofDecoded` bounds it by the screen. -/
 def rCursor (old : Bool) : R Cursor := fun l => do
   let (x, l) ← rNat l
@@ -523,7 +530,7 @@ after it when one is not ASCII or Shift Out was saved (`wOriginTail`). -/
 def wSaved (s : Saved) : List UInt8 :=
   wSavedV1 s ++ wOriginTail s.origin s.g0Line s.g1Line s.shiftOut
 
-/-- Inverse of `wSaved` (`rt_saved`), of a format before 11 (`old`) or of format 11 (`rCursor`),
+/-- Inverse of `wSaved` (`rt_saved`), of a format before 11 (`old`) or of a later one (`rCursor`),
 and with `legacy` of `wSavedV1`, origin mode off and the character sets ASCII, G0 shifted in
 (`rt_savedV1`). -/
 def rSaved (old legacy : Bool) : R Saved := fun l => do
@@ -554,7 +561,7 @@ origin mode nor the character sets. -/
 def wAlt (alt : Option (Array Row × Saved)) (legacy : Bool := false) : List UInt8 :=
   wOpt (fun (g, s) => wList wRow g.toList ++ if legacy then wSavedV1 s else wSaved s) alt
 
-/-- Inverse of `wAlt` (`rt_alt`), of a format before 11 (`old`) or of format 11 (`rSaved`).
+/-- Inverse of `wAlt` (`rt_alt`), of a format before 11 (`old`) or of a later one (`rSaved`).
 `maxRows` bounds the stash's row count before any row is read, and `maxCols` each row's cells
 before that row is expanded. -/
 def rAlt (old : Bool) (l : List UInt8) (maxCols : Option Nat := none) (maxRows : Option Nat := none)
@@ -662,9 +669,9 @@ def wKept : Option (Array Row × Saved) → List UInt8
   | none => []
   | some (g, s) => wList wRow g.toList ++ wSaved s
 
-/-- Inverse of `wKept` (`rt_kept`), of a format before 11 (`old`) or of format 11 (`rSaved`) and of
-a record whose bell's byte says that the kept screen follows (`follows`). `maxRows` bounds its row
-count before any row is read, and `maxCols` each row's cells before that row is expanded. -/
+/-- Inverse of `wKept` (`rt_kept`), of a format before 11 (`old`) or of a later one (`rSaved`) and
+of a record whose bell's byte says that the kept screen follows (`follows`). `maxRows` bounds its
+row count before any row is read, and `maxCols` each row's cells before that row is expanded. -/
 def rKept (old follows : Bool) (l : List UInt8) (maxCols : Option Nat := none)
     (maxRows : Option Nat := none) : Option (Option (Array Row × Saved) × List UInt8) :=
   if follows then do
@@ -721,6 +728,21 @@ def rEnds (follows : Bool) (l : List UInt8) :
     let (history, l) ← rList rEnd l
     some (some (shown.toArray, stashed.toArray, kept.toArray, history.toArray), l)
   else some (none, l)
+
+/-- The history's counts, which format version 12 writes in front of the terminal: the rows pushed
+onto it (`Vt.pushes`), the rows a grow took back from it (`Vt.takes`) and its erasures whole
+(`Vt.erases`), each a `wNat`. -/
+def wCounts (v : Vt) : List UInt8 := wNat v.pushes ++ wNat v.takes ++ wNat v.erases
+
+/-- The history's counts a record of format `version` holds (`rt_counts`): version 12's three
+(`wCounts`), and before version 12, which wrote none, no counts. -/
+def rCounts (version : Nat) : R (Nat × Nat × Nat) := fun l =>
+  if version < 12 then some ((0, 0, 0), l)
+  else do
+    let (pushed, l) ← rNat l
+    let (taken, l) ← rNat l
+    let (erased, l) ← rNat l
+    some ((pushed, taken, erased), l)
 
 /-- The parser state is deliberately not persisted. A poll boundary can bisect
 an escape sequence or a UTF-8 character; loading discards that partial parser
@@ -807,8 +829,10 @@ evadeable by deliberately writing something new, not by reverting a fix.
 
 With `version` 1 or 2 it reads those format versions: neither saved the cursor's shape, which
 loads as the terminal's own, and version 1 saved no origin mode with a saved cursor. Before version
-11 it reads a cursor's byte above 3 as a hold that waits (`waitOf`). -/
-def rVt (version : Nat) : R Vt := fun l => do
+11 it reads a cursor's byte above 3 as a hold that waits (`waitOf`). The history's counts
+(`pushed`, `taken`, `erased`) are the ones the record holds in front of the terminal (`rCounts`),
+and load as written. -/
+def rVt (version : Nat) (pushed taken erased : Nat) : R Vt := fun l => do
   let (cols, l) ← rNat l
   let (rows, l) ← rNat l
   if cols != clampDim cols || rows != clampDim rows then
@@ -837,13 +861,16 @@ def rVt (version : Nat) : R Vt := fun l => do
       let v ←
         Vt.ofDecoded cols rows grid.toArray cursor pen modes top bot tabs.toArray
             { sb with ends := e.2.2.2 } altGrid saved title g0Line g1Line shiftOut bell last slots
-            k.1 k.2 e.1 e.2.1 e.2.2.1
+            k.1 k.2 e.1 e.2.1 e.2.2.1 pushed taken erased
       some (v, l)
 
 /-! ## The checkpoint record -/
 
 /-- On-disk magic: `"LNGR"` and the format version. What `save` writes. -/
-public def magic : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 11] -- "LNGR" v11
+public def magic : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 12] -- "LNGR" v12
+
+/-- Format version 11's tag, which `load` still reads and `save` never writes. -/
+def magicV11 : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 11] -- "LNGR" v11
 
 /-- Format version 10's tag, which `load` still reads and `save` never writes. -/
 def magicV10 : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 10] -- "LNGR" v10
@@ -875,10 +902,17 @@ def magicV2 : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 2] -- "LNGR" v2
 /-- Format version 1's tag, which `load` still reads and `save` never writes. -/
 def legacyMagic : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 1] -- "LNGR" v1
 
-/-- The checkpoint record: `magic`, then the terminal, the working directory and the fields.
-Loading the record of a live state returns it with its parser quiesced (`load_save_live`). -/
+/-- The checkpoint record: `magic`, then the history's counts (`wCounts`), the terminal, the
+working directory and the fields. Loading the record of a live state returns it with its parser
+quiesced (`load_save_live`). -/
 def save (c : Ckpt Vt.Vt) : List UInt8 :=
-  magic ++ wVt c.vt ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
+  magic ++ wCounts c.vt ++ wVt c.vt ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
+
+/-- The record format version 11 wrote: version 12's layout without the history's counts in
+front, under its own tag, which a terminal with no counts writes as version 12 does past them.
+Never written; it states what an old checkpoint is (`load_saveV11_live`). -/
+def saveV11 (c : Ckpt Vt.Vt) : List UInt8 :=
+  magicV11 ++ wVt c.vt ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
 
 /-- The record format version 10 wrote: version 11's layout under its own tag, which a terminal
 each of whose cursors waits exactly when it holds writes as version 10 did. Never written; it
@@ -922,8 +956,9 @@ def saveV4 (c : Ckpt Vt.Vt) : List UInt8 :=
   magicV4 ++ wVt c.vt ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
 
 /-- The record format version 3 wrote: version 9's layout under its own tag. Never written; it
-states what an old checkpoint is (`load_saveV3_live`). -/
-def saveV3 (c : Ckpt Vt.Vt) : List UInt8 :=
+states what an old checkpoint is (`load_saveV3_live`), and a suite writes one as an older linger
+did. -/
+public def saveV3 (c : Ckpt Vt.Vt) : List UInt8 :=
   magicV3 ++ wVt c.vt 3 ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
 
 /-- The record format version 2 wrote: no cursor shape. Never written; it states what an old
@@ -936,46 +971,49 @@ the stashed screen. Never written; it states what an old checkpoint is (`load_sa
 def saveV1 (c : Ckpt Vt.Vt) : List UInt8 :=
   legacyMagic ++ wVt c.vt 1 ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
 
-/-- Strip the format tag, and say which format version it is: 11, 10, 9, 8, 7, 6, 5, 4, 3, 2 or 1.
-A **named stage** rather than the check inlined in `load`: with the decision inline, `load_save`'s
-round-trip proof carries it through the whole parser chain and times out at two million heartbeats,
-where naming it gives the round trip one rewrite (`stripMagic_magic`) and needs no raise at all.
-Measured both ways — the AGENTS.md rule to design code for provability, on the smallest possible
-thing. -/
+/-- Strip the format tag, and say which format version it is: 12, 11, 10, 9, 8, 7, 6, 5, 4, 3,
+2 or 1. A **named stage** rather than the check inlined in `load`: with the decision inline,
+`load_save`'s round-trip proof carries it through the whole parser chain and times out at two
+million heartbeats, where naming it gives the round trip one rewrite (`stripMagic_magic`) and needs
+no raise at all. Measured both ways — the AGENTS.md rule to design code for provability, on the
+smallest possible thing. -/
 def stripMagic (l : List UInt8) : Option (Nat × List UInt8) :=
   match magic.isPrefixOf? l with
-  | some rest => some (11, rest)
+  | some rest => some (12, rest)
   | none =>
-    match magicV10.isPrefixOf? l with
-    | some rest => some (10, rest)
+    match magicV11.isPrefixOf? l with
+    | some rest => some (11, rest)
     | none =>
-      match magicV9.isPrefixOf? l with
-      | some rest => some (9, rest)
+      match magicV10.isPrefixOf? l with
+      | some rest => some (10, rest)
       | none =>
-        match magicV8.isPrefixOf? l with
-        | some rest => some (8, rest)
+        match magicV9.isPrefixOf? l with
+        | some rest => some (9, rest)
         | none =>
-          match magicV7.isPrefixOf? l with
-          | some rest => some (7, rest)
+          match magicV8.isPrefixOf? l with
+          | some rest => some (8, rest)
           | none =>
-            match magicV6.isPrefixOf? l with
-            | some rest => some (6, rest)
+            match magicV7.isPrefixOf? l with
+            | some rest => some (7, rest)
             | none =>
-              match magicV5.isPrefixOf? l with
-              | some rest => some (5, rest)
+              match magicV6.isPrefixOf? l with
+              | some rest => some (6, rest)
               | none =>
-                match magicV4.isPrefixOf? l with
-                | some rest => some (4, rest)
+                match magicV5.isPrefixOf? l with
+                | some rest => some (5, rest)
                 | none =>
-                  match magicV3.isPrefixOf? l with
-                  | some rest => some (3, rest)
+                  match magicV4.isPrefixOf? l with
+                  | some rest => some (4, rest)
                   | none =>
-                    match magicV2.isPrefixOf? l with
-                    | some rest => some (2, rest)
-                    | none => (legacyMagic.isPrefixOf? l).map (1, ·)
+                    match magicV3.isPrefixOf? l with
+                    | some rest => some (3, rest)
+                    | none =>
+                      match magicV2.isPrefixOf? l with
+                      | some rest => some (2, rest)
+                      | none => (legacyMagic.isPrefixOf? l).map (1, ·)
 
 /-- The fields a record of format `version` holds, as they meant when it was written. Versions 5
-to 11 record them as the session last had them, its starter among them. A record before version 5
+to 12 record them as the session last had them, its starter among them. A record before version 5
 holds no starter: a label `started_by` there is one a person set while labels were generic, and it
 reads as no field. A record before version 4 that has no description reads with the description that
 the tmux import gives its labels, none for a session no import made: an import before a row had
@@ -992,7 +1030,8 @@ def readFields (version : Nat) (labels : List (String × String)) : List (String
 garbage is rejected (a torn write is not a checkpoint). -/
 def load (l : List UInt8) : Option (Ckpt Vt.Vt) := do
   let (version, rest) ← stripMagic l
-  let (vt, rest) ← rVt version rest
+  let (counts, rest) ← rCounts version rest
+  let (vt, rest) ← rVt version counts.1 counts.2.1 counts.2.2 rest
   let (cwd, rest) ← rStr rest
   let (labels, rest) ← rList (rPair rStr rStr) rest
   if rest.isEmpty then
@@ -1063,7 +1102,7 @@ def rowB (acc : ByteArray) (r : Row) : ByteArray := rleB cellB acc r.toList
 main screen's and the kept alternate screen's, goes through `rowB`. -/
 public def saveBytes (c : Ckpt Vt.Vt) : ByteArray :=
   let v := c.vt
-  let acc := (magic ++ wNat v.cols ++ wNat v.rows).toByteArray
+  let acc := (magic ++ wCounts v ++ wNat v.cols ++ wNat v.rows).toByteArray
   let acc := listB rowB acc v.grid.toList
   let acc :=
     acc ++
@@ -1411,9 +1450,18 @@ def rEndsB (follows : Bool) (b : ByteArray) (i : Nat) :
     some (some (shown.toArray, stashed.toArray, kept.toArray, history.toArray), j)
   else some (none, i)
 
+/-- `rCounts` at a position. -/
+def rCountsB (version : Nat) : RB (Nat × Nat × Nat) := fun b i =>
+  if version < 12 then some ((0, 0, 0), i)
+  else do
+    let (pushed, i) ← rNatB b i
+    let (taken, i) ← rNatB b i
+    let (erased, i) ← rNatB b i
+    some ((pushed, taken, erased), i)
+
 /-- `rVt` at a position: the same dimension check before reading any row, the same bounds on
 the three screens, the tab ruler and the history, and the same checked constructor. -/
-def rVtB (version : Nat) : RB Vt := fun b i => do
+def rVtB (version : Nat) (pushed taken erased : Nat) : RB Vt := fun b i => do
   let (cols, i) ← rNatB b i
   let (rows, i) ← rNatB b i
   if cols != clampDim cols || rows != clampDim rows then
@@ -1442,7 +1490,7 @@ def rVtB (version : Nat) : RB Vt := fun b i => do
       let v ←
         Vt.ofDecoded cols rows grid.toArray cursor pen modes top bot tabs.toArray
             { sb with ends := e.2.2.2 } altGrid saved title g0Line g1Line shiftOut bell last slots
-            k.1 k.2 e.1 e.2.1 e.2.2.1
+            k.1 k.2 e.1 e.2.1 e.2.2.1 pushed taken erased
       some (v, i)
 
 /-- `List.isPrefixOf?` at a position: when the array's bytes from the given position start
@@ -1454,41 +1502,45 @@ def prefixB : List UInt8 → ByteArray → Nat → Option Nat
 /-- `stripMagic` on a byte array: the position after the tag, and which format version it is. -/
 def stripMagicB (b : ByteArray) : Option (Nat × Nat) :=
   match prefixB magic b 0 with
-  | some i => some (11, i)
+  | some i => some (12, i)
   | none =>
-    match prefixB magicV10 b 0 with
-    | some i => some (10, i)
+    match prefixB magicV11 b 0 with
+    | some i => some (11, i)
     | none =>
-      match prefixB magicV9 b 0 with
-      | some i => some (9, i)
+      match prefixB magicV10 b 0 with
+      | some i => some (10, i)
       | none =>
-        match prefixB magicV8 b 0 with
-        | some i => some (8, i)
+        match prefixB magicV9 b 0 with
+        | some i => some (9, i)
         | none =>
-          match prefixB magicV7 b 0 with
-          | some i => some (7, i)
+          match prefixB magicV8 b 0 with
+          | some i => some (8, i)
           | none =>
-            match prefixB magicV6 b 0 with
-            | some i => some (6, i)
+            match prefixB magicV7 b 0 with
+            | some i => some (7, i)
             | none =>
-              match prefixB magicV5 b 0 with
-              | some i => some (5, i)
+              match prefixB magicV6 b 0 with
+              | some i => some (6, i)
               | none =>
-                match prefixB magicV4 b 0 with
-                | some i => some (4, i)
+                match prefixB magicV5 b 0 with
+                | some i => some (5, i)
                 | none =>
-                  match prefixB magicV3 b 0 with
-                  | some i => some (3, i)
+                  match prefixB magicV4 b 0 with
+                  | some i => some (4, i)
                   | none =>
-                    match prefixB magicV2 b 0 with
-                    | some i => some (2, i)
-                    | none => (prefixB legacyMagic b 0).map (1, ·)
+                    match prefixB magicV3 b 0 with
+                    | some i => some (3, i)
+                    | none =>
+                      match prefixB magicV2 b 0 with
+                      | some i => some (2, i)
+                      | none => (prefixB legacyMagic b 0).map (1, ·)
 
 /-- `load` on a byte array (`loadBytes_eq`): the same tag check, the same reader chain, and
 the same refusal of unread trailing bytes. -/
 public def loadBytes (b : ByteArray) : Option (Ckpt Vt.Vt) := do
   let (version, i) ← stripMagicB b
-  let (vt, i) ← rVtB version b i
+  let (counts, i) ← rCountsB version b i
+  let (vt, i) ← rVtB version counts.1 counts.2.1 counts.2.2 b i
   let (cwd, i) ← rStrB b i
   let (labels, i) ← rListB (rPairB rStrB rStrB) b i
   if b.size ≤ i then

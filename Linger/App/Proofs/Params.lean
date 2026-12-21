@@ -8,7 +8,7 @@ import ExactJSON.Write
 /-! # Why `serve` and its peer refuse a call: as the spec's params say
 
 `Linger.App.CoreSpec` states the params of the methods `serve` answers (`Method.params`) and of
-serve-table 1's controls (`Table.Peer.Control.params`): each member's key, whether a call may leave
+serve-table 2's controls (`Table.Peer.Control.params`): each member's key, whether a call may leave
 it out, what a call sees of its value and why its value does not read, and so why a call's params
 do not read (`Params.why`, `Params.callWhy`). This module proves that a reader ExactJSON derives
 for params refuses a valid value as `Params.why` says, a member at a time, given why each member's
@@ -120,6 +120,59 @@ theorem items_reason {α : Type} [FromValue α] {why : Value → Option String}
     rw [List.mapIdxM_toArray, reason_map]
     refine go_reason _ why (fun i v => ?_) xs #[]
     rw [reason_withContext, h]
+    congr 1
+    funext e
+    simp only [toString, String.append_assoc]
+    rfl
+  | _ => exact typeMismatch_reason _ _
+
+theorem go_reason_valid {β : Type} (f : Nat → Value → Except String β) (why : Value → Option String)
+    (hf : ∀ i v, v.Valid → reason (f i v) = (why v).map fun e => s!"[{i}]: {e}") :
+    ∀ (xs : List Value) (acc : Array β),
+      itemsValid xs = true → reason (List.mapIdxM.go f xs acc) = firstItem why acc.size xs
+  | [], acc, _ => rfl
+  | x :: xs, acc, hxs => by
+    simp only [itemsValid, Bool.and_eq_true] at hxs
+    have hx := hf acc.size x hxs.1
+    simp only [List.mapIdxM.go]
+    cases h : f acc.size x with
+    | error e =>
+      rw [h] at hx
+      cases hw : why x with
+      | none =>
+        rw [hw] at hx; cases hx
+      | some e' =>
+        rw [hw] at hx
+        simp only [firstItem, hw]
+        exact hx
+    | ok b =>
+      rw [h] at hx
+      cases hw : why x with
+      | some e' =>
+        rw [hw] at hx; cases hx
+      | none =>
+        simp only [firstItem, hw]
+        have ih := go_reason_valid f why hf xs (acc.push b) hxs.2
+        rw [Array.size_push] at ih
+        exact ih
+
+theorem items_reason_valid {α : Type} [FromValue α] {why : Value → Option String}
+    (h : ∀ v, v.Valid → reason (fromValue? v : Except String α) = why v) (v : Value)
+    (hv : v.Valid) : reason (fromValue? v : Except String (List α)) = items why v := by
+  show reason (Array.toList <$> (fromValue? v : Except String (Array α))) = _
+  rw [reason_map]
+  cases v with
+  | array xs =>
+    obtain ⟨xs⟩ := xs
+    have hxs : itemsValid xs = true := hv
+    show
+      reason
+          (Array.mapIdxM (fun i v => withContext s!"[{i}]" (fromValue? v : Except String α))
+            xs.toArray) =
+        firstItem why 0 xs
+    rw [List.mapIdxM_toArray, reason_map]
+    refine go_reason_valid _ why (fun i v hv => ?_) xs #[] hxs
+    rw [reason_withContext, h v hv]
     congr 1
     funext e
     simp only [toString, String.append_assoc]
@@ -716,6 +769,169 @@ local macro "reason_chain" : tactic =>
       | exact fun v _ => Linger.App.Serve.Params.requestId_reason v
       | exact fun v _ => Linger.App.Serve.Params.items_reason Linger.App.Serve.Params.text_reason v)
 
+namespace Linger.App.Serve.Stroke
+
+open ExactJSON ExactJSON.Derive Params
+
+/-- How the codec of key events reads a key's members, as its derived codec does. -/
+def Read.key : Value → Except String Stroke :=
+  decodeFields "key" [("alt", true), ("ctrl", true), ("name", false), ("shift", true)]
+    (Rd.ap
+      (Rd.ap (Rd.ap (Rd.ap (Rd.pure Stroke.key) (opt fromValue? "alt")) (opt fromValue? "ctrl"))
+        (req fromValue? "name"))
+      (opt fromValue? "shift"))
+
+/-- How the codec of key events reads a mouse event's members, as its derived codec does. -/
+def Read.mouse : Value → Except String Stroke :=
+  decodeFields "mouse"
+    [("action", false), ("alt", true), ("button", false), ("col", false), ("ctrl", true),
+      ("row", false), ("shift", true), ("x", true), ("y", true)]
+    (Rd.ap
+      (Rd.ap
+        (Rd.ap
+          (Rd.ap
+            (Rd.ap
+              (Rd.ap
+                (Rd.ap
+                  (Rd.ap (Rd.ap (Rd.pure Stroke.mouse) (req fromValue? "action"))
+                    (opt fromValue? "alt"))
+                  (req fromValue? "button"))
+                (req fromValue? "col"))
+              (opt fromValue? "ctrl"))
+            (req fromValue? "row"))
+          (opt fromValue? "shift"))
+        (opt fromValue? "x"))
+      (opt fromValue? "y"))
+
+/-- How the codec of key events reads a paste's members, as its derived codec does. -/
+def Read.paste : Value → Except String Stroke :=
+  decodeFields "paste" [("text", false)] (Rd.ap (Rd.pure Stroke.paste) (req fromValue? "text"))
+
+/-- Each kind's reader, by its name, as the derived codec of key events holds them. -/
+def alts : List (String × (Value → Except String Stroke)) :=
+  [("key", Read.key), ("mouse", Read.mouse), ("paste", Read.paste)]
+
+theorem fromValue_eq (w : Value) : (fromValue? w : Except String Stroke) = decodeTagged alts w :=
+  rfl
+
+theorem tags_nodup : (["key", "mouse", "paste"] : List String).Nodup :=
+  nodup_of_increase
+    (keysIncrease_cons
+      (keysIncreaseFrom_cons (string_lt rfl)
+        (keysIncreaseFrom_cons (string_lt rfl) keysIncreaseFrom_nil)))
+
+theorem reason_key {p : Value} (hp : p.Valid) :
+    reason (Read.key p) = Params.why "key" ((Stroke.params.lookup "key").getD []) p := by
+  refine
+    decodeFields_reason (rms := ((Stroke.params.lookup "key").getD []).reverse) ?_
+      (List.reverse_reverse _) rfl
+      (keysIncrease_cons
+        (keysIncreaseFrom_cons (string_lt rfl)
+          (keysIncreaseFrom_cons (string_lt rfl)
+            (keysIncreaseFrom_cons (string_lt rfl) keysIncreaseFrom_nil))))
+      hp
+  reason_chain
+
+theorem reason_mouse {p : Value} (hp : p.Valid) :
+    reason (Read.mouse p) = Params.why "mouse" ((Stroke.params.lookup "mouse").getD []) p := by
+  refine
+    decodeFields_reason (rms := ((Stroke.params.lookup "mouse").getD []).reverse) ?_
+      (List.reverse_reverse _) rfl
+      (keysIncrease_cons
+        (keysIncreaseFrom_cons (string_lt rfl)
+          (keysIncreaseFrom_cons (string_lt rfl)
+            (keysIncreaseFrom_cons (string_lt rfl)
+              (keysIncreaseFrom_cons (string_lt rfl)
+                (keysIncreaseFrom_cons (string_lt rfl)
+                  (keysIncreaseFrom_cons (string_lt rfl)
+                    (keysIncreaseFrom_cons (string_lt rfl)
+                      (keysIncreaseFrom_cons (string_lt rfl) keysIncreaseFrom_nil)))))))))
+      hp
+  reason_chain
+
+theorem reason_paste {p : Value} (hp : p.Valid) :
+    reason (Read.paste p) = Params.why "paste" ((Stroke.params.lookup "paste").getD []) p := by
+  refine
+    decodeFields_reason (rms := ((Stroke.params.lookup "paste").getD []).reverse) ?_
+      (List.reverse_reverse _) rfl (keysIncrease_cons keysIncreaseFrom_nil) hp
+  reason_chain
+
+theorem tag?_single (k : String) (p : Value) : tag? (.table ⟨[(k, p)]⟩) = some (k, p) := rfl
+
+theorem tag?_none : ∀ {l : List (String × Value)}, l.length ≠ 1 → tag? (.table ⟨l⟩) = none
+  | [], _ => rfl
+  | [_], h => absurd rfl h
+  | _ :: _ :: _, _ => rfl
+
+theorem reason_kind {k : String} {p : Value} (hp : p.Valid)
+    (hk : k ∈ (["key", "mouse", "paste"] : List String)) :
+    reason (dispatch k p alts) = Params.callWhy Stroke.params k p := by
+  simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
+  rcases hk with rfl | rfl | rfl
+  · rw [dispatch_of_mem (alts := alts) tags_nodup (List.Mem.head _), reason_withContext,
+      reason_key hp]
+    rfl
+  · rw [dispatch_of_mem (alts := alts) tags_nodup (List.Mem.tail _ (List.Mem.head _)),
+      reason_withContext, reason_mouse hp]
+    rfl
+  · rw [dispatch_of_mem (alts := alts) tags_nodup
+        (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _))),
+      reason_withContext, reason_paste hp]
+    rfl
+
+/-- **Why the codec of key events refuses a valid value**: as `Stroke.why` says. -/
+theorem reason_stroke {v : Value} (hv : v.Valid) :
+    reason (fromValue? v : Except String Stroke) = Stroke.why v := by
+  rw [fromValue_eq]
+  cases v with
+  | table t =>
+    obtain ⟨ms⟩ := t
+    have hvalid : membersValid ms = true := by
+      simp only [Value.Valid, Value.isValid, Bool.and_eq_true] at hv
+      exact hv.2
+    have h1 : alts.map (·.1) = ["key", "mouse", "paste"] := rfl
+    have h2 : Stroke.params.map (·.1) = ["key", "mouse", "paste"] := rfl
+    simp only [decodeTagged, only, Stroke.why, h1, h2]
+    generalize hf :
+      List.filter (fun m => (["key", "mouse", "paste"] : List String).contains m.1) ms = f
+    have hsub : f.Sublist ms := hf ▸ List.filter_sublist
+    have hkinds : ∀ m ∈ f, m.1 ∈ (["key", "mouse", "paste"] : List String) := by
+      intro m hm
+      rw [← hf] at hm
+      simpa using (List.mem_filter.mp hm).2
+    rcases f with _ | ⟨⟨k, p⟩, _ | ⟨b, rest⟩⟩
+    · rw [tag?_none (by simp)]
+      rcases ms with _ | ⟨⟨k, q⟩, _ | ⟨b, rest⟩⟩
+      · exact typeMismatch_reason _ _
+      · rw [tag?_single]
+        simp only [reason, pushString_eq]
+      · rw [tag?_none (by simp)]
+        exact typeMismatch_reason _ _
+    · rw [tag?_single]
+      exact
+        reason_kind (valid_of_mem hvalid (hsub.subset (List.Mem.head _)))
+          (hkinds _ (List.Mem.head _))
+    · have hlen := hsub.length_le
+      rw [tag?_none (by simp)]
+      rcases ms with _ | ⟨_, _ | ⟨_, _⟩⟩
+      · simp at hlen
+      · simp at hlen
+      · rw [tag?_none (by simp)]
+        exact typeMismatch_reason _ _
+  | null => exact typeMismatch_reason (α := Stroke) _ .null
+  | string s => exact typeMismatch_reason (α := Stroke) _ (.string s)
+  | integer n => exact typeMismatch_reason (α := Stroke) _ (.integer n)
+  | decimal d => exact typeMismatch_reason (α := Stroke) _ (.decimal d)
+  | boolean b => exact typeMismatch_reason (α := Stroke) _ (.boolean b)
+  | array a => exact typeMismatch_reason (α := Stroke) _ (.array a)
+
+/-- **Why the codec of key events refuses valid items**: as `Params.items` of `Stroke.why` says. -/
+theorem reason_events {v : Value} (hv : v.Valid) :
+    reason (fromValue? v : Except String (List Stroke)) = Params.items Stroke.why v :=
+  items_reason_valid (fun _ hv => reason_stroke hv) v hv
+
+end Linger.App.Serve.Stroke
+
 namespace Linger.App.Serve.Method
 
 open ExactJSON ExactJSON.Derive Params
@@ -798,6 +1014,14 @@ theorem reason_sessionInput {p : Value} (hp : p.Valid) :
     decodeFields_reason (rms := (listed "session/input").reverse) ?_ (List.reverse_reverse _) rfl
       (keys_sessionInput) hp
   reason_chain
+
+theorem reason_sessionKeys {p : Value} (hp : p.Valid) :
+    reason (Read.sessionKeys p) = Params.why "session/keys" (listed "session/keys") p := by
+  refine
+    decodeFields_reason (rms := (listed "session/keys").reverse) ?_ (List.reverse_reverse _) rfl
+      (keys_sessionKeys) hp
+  refine Chain.req rfl rfl (fun v _ => requestId_reason v) ?_
+  exact Chain.req rfl rfl (fun _ hv => Stroke.reason_events hv) (Chain.pure _)
 
 theorem reason_sessionKill {p : Value} (hp : p.Valid) :
     reason (Read.sessionKill p) = Params.why "session/kill" (listed "session/kill") p := by
@@ -894,7 +1118,7 @@ theorem reason_isSome {n : String} (hn : n ∈ Method.params.map (·.1)) {p : Va
     simp only [Method.params, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil,
       or_false] at hn
     rcases hn with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-        rfl | rfl | rfl | rfl | rfl | rfl <;>
+        rfl | rfl | rfl | rfl | rfl | rfl | rfl <;>
       rfl
   simp only [Params.callWhy, lookup_bind hl, Option.isSome_map]
   change
@@ -904,7 +1128,7 @@ theorem reason_isSome {n : String} (hn : n ∈ Method.params.map (·.1)) {p : Va
   simp only [Method.params, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil,
     or_false] at hn
   rcases hn with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-    rfl | rfl | rfl | rfl | rfl
+    rfl | rfl | rfl | rfl | rfl | rfl
   · rw [decodeTagged_listed (alts := alts) tags_nodup mem_initialize, reason_withContext,
       reason_initialize hp, Option.isSome_map]
     exact why_alike initializeTyped_alike p
@@ -920,6 +1144,8 @@ theorem reason_isSome {n : String} (hn : n ∈ Method.params.map (·.1)) {p : Va
       reason_sessionHistory hp, Option.isSome_map]
   · rw [decodeTagged_listed (alts := alts) tags_nodup mem_sessionInput, reason_withContext,
       reason_sessionInput hp, Option.isSome_map]
+  · rw [decodeTagged_listed (alts := alts) tags_nodup mem_sessionKeys, reason_withContext,
+      reason_sessionKeys hp, Option.isSome_map]
   · rw [decodeTagged_listed (alts := alts) tags_nodup mem_sessionKill, reason_withContext,
       reason_sessionKill hp, Option.isSome_map]
   · rw [decodeTagged_listed (alts := alts) tags_nodup mem_sessionRename, reason_withContext,
@@ -1006,6 +1232,11 @@ def Read.input : Value → Except String Peer.Control :=
   decodeFields "ui/input" [("bytes", false)]
     (Rd.ap (Rd.pure Peer.Control.«ui/input») (req fromValue? "bytes"))
 
+/-- How the peer's codec reads the params of `ui/keys`, as its derived codec does. -/
+def Read.keys : Value → Except String Peer.Control :=
+  decodeFields "ui/keys" [("events", false)]
+    (Rd.ap (Rd.pure Peer.Control.«ui/keys») (req fromValue? "events"))
+
 /-- How the peer's codec reads the params of `ui/resize`, as its derived codec does. -/
 def Read.resize : Value → Except String Peer.Control :=
   decodeFields "ui/resize" [("cols", false), ("rows", false)]
@@ -1014,12 +1245,15 @@ def Read.resize : Value → Except String Peer.Control :=
 
 /-- Each control's reader, by its method, as the peer's derived codec holds them. -/
 def alts : List (String × (Value → Except String Peer.Control)) :=
-  [("ui/input", Read.input), ("ui/resize", Read.resize)]
+  [("ui/input", Read.input), ("ui/keys", Read.keys), ("ui/resize", Read.resize)]
 
 theorem fromValue_eq (w : Value) : Peer.Control.reader.fromValue? w = decodeTagged alts w := rfl
 
-theorem tags_nodup : (["ui/input", "ui/resize"] : List String).Nodup :=
-  nodup_of_increase (keysIncrease_cons (keysIncreaseFrom_cons (string_lt rfl) keysIncreaseFrom_nil))
+theorem tags_nodup : (["ui/input", "ui/keys", "ui/resize"] : List String).Nodup :=
+  nodup_of_increase
+    (keysIncrease_cons
+      (keysIncreaseFrom_cons (string_lt rfl)
+        (keysIncreaseFrom_cons (string_lt rfl) keysIncreaseFrom_nil)))
 
 theorem reason_input {p : Value} (hp : p.Valid) :
     reason (Read.input p) = Params.why "ui/input" [.must "bytes" Params.text] p := by
@@ -1038,6 +1272,16 @@ theorem reason_resize {p : Value} (hp : p.Valid) :
       (keysIncrease_cons (keysIncreaseFrom_cons (string_lt rfl) keysIncreaseFrom_nil)) hp
   reason_chain
 
+theorem reason_keys {p : Value} (hp : p.Valid) :
+    reason (Read.keys p) =
+      Params.why "ui/keys" [.must "events" (Params.items Stroke.why) (Params.each Stroke.view)]
+        p := by
+  refine
+    decodeFields_reason (rms :=
+      ([.must "events" (Params.items Stroke.why) (Params.each Stroke.view)] : List Member).reverse)
+      ?_ (List.reverse_reverse _) rfl (keysIncrease_cons keysIncreaseFrom_nil) hp
+  exact Chain.req rfl rfl (fun _ hv => Stroke.reason_events hv) (Chain.pure _)
+
 /-- **Why the peer refuses a control of valid params**: as `Peer.Control.params` says. -/
 theorem reader_reason {n : String} (hn : n ∈ Peer.Control.params.map (·.1)) {p : Value}
     (hp : p.Valid) :
@@ -1046,11 +1290,15 @@ theorem reader_reason {n : String} (hn : n ∈ Peer.Control.params.map (·.1)) {
   rw [fromValue_eq]
   simp only [Peer.Control.params, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil,
     or_false] at hn
-  rcases hn with rfl | rfl
+  rcases hn with rfl | rfl | rfl
   · rw [decodeTagged_listed (alts := alts) tags_nodup (List.Mem.head _), reason_withContext,
       reason_input hp]
     rfl
   · rw [decodeTagged_listed (alts := alts) tags_nodup (List.Mem.tail _ (List.Mem.head _)),
+      reason_withContext, reason_keys hp]
+    rfl
+  · rw [decodeTagged_listed (alts := alts) tags_nodup
+        (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _))),
       reason_withContext, reason_resize hp]
     rfl
 

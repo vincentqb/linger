@@ -182,7 +182,7 @@ for tie in \
   '[|] [.]answered answer shows => for line in Linger[.]App[.]Serve[.]remote[.]said host shows do say env line if let some build := Linger[.]App[.]Serve[.]remote[.]sendUncounted request asked[.]wrote answer then say env [(]Serve[.]Remote[.]sendUnconfirmed host build[)] return [{] found := [.]unknown [}] return [{] found := Linger[.]App[.]Serve[.]remote[.]found answer shows, shown := remoteShown request host shows [}]' \
   '[|] [.]refused => say env [(]remoteRefusal host[)] return [{] found := [.]refused [}]' \
   'if let some build := asked[.]stale then say env [(]Serve[.]Remote[.]staleRefusal host build[)] return [{] found := [.]refused [}] match asked[.]heard with' \
-  'let bridged ← match env[.]tty[.]bind [(]·[.]grids[)] with [|] some grids => Linger[.]App[.]Remote[.]tableBridge transport remote[.]terminal env[.]client host name readOnly grids [(]env[.]tty[.]bind [(]·[.]asks[)][)] [|] none => Linger[.]App[.]Remote[.]bridge transport remote[.]terminal env[.]client host name readOnly command [(]env[.]tty[.]bind [(]·[.]asks[)][)] match bridged with' \
+  'let bridged ← match env[.]tty[.]bind [(]·[.]looks[)] with [|] some looks => Linger[.]App[.]Remote[.]tableBridge transport remote[.]terminal env[.]client host name readOnly looks [(]env[.]tty[.]bind [(]·[.]asks[)][)] [|] none => Linger[.]App[.]Remote[.]bridge transport remote[.]terminal env[.]client host name readOnly command [(]env[.]tty[.]bind [(]·[.]asks[)][)] match bridged with' \
   'match env[.]tty with [|] some tty => tty[.]attach target bridge[.]fd mode none [|] none => Client[.]attach target bridge[.]fd [(]attentionSample target[)] readOnly catch err => discard bridge[.]join throw err let asked ← bridge[.]join' \
   'remote := some [{] config := remoteConfig, terminal := true [}],' \
   'let served := [{] env with remote := some [{] config := remoteConfig [}], argv := none [}] let env := [{] env with serve := some [(]server served[)], table := some [(]peer served[)] [}]' \
@@ -199,23 +199,24 @@ done
 # `Serve.remote`'s relay frames it, and the client's messages as `Serve.remote`'s up and leave write
 # them, to a host that is fenced or not as its welcome says (`Serve.Remote.fenced`); a table's
 # bridge asks for the host's table as `Serve.remote`'s tabling writes it, relays its frames as
-# `Serve.remote`'s tableRelay reads them, each grid handed to the table first, and the table's keys
-# and size as `Serve.remote`'s noted writes them; and a bridge of `serve`'s attach or table opens,
-# writable unless read-only, on no host whose `serve` answers a control `done` once it wrote it,
-# writing it nothing past the handshake (`Serve.Remote.refusing`), writes each key and size as the
-# step forwarded it, as `Serve.remote`'s forwarded writes it, hands the step a response of the
-# host's as an answer only when its id is that of the oldest request the bridge awaits, an answer of
-# keys as no confirmation when the host's welcome names a build whose `serve` answers keys `done`
-# whatever its session's daemon dropped (`Serve.Remote.taken`, `Serve.Remote.keysUncounted`), and
-# ends at a line that is neither a response nor a notification (`response?`, `notification?`); the
-# bundle writes keys with the params its keys gives of them, the spec's (`Serve.Remote.keys`), and
-# each line with the spec's writers (`one_request`); and a command, a listing and an attach read
-# their host's lines as they come, from the bundle's `hostStart` through its `hostFeed`, which
-# `one_request` states reads them up to `hostLineCap` as `serve` reads its own input
-# (`Received.linesAt`), each line as JSON within `Listing.depth`, as `serve` reads one of its own
-# (`HostLine.read`), and keeps of them what it reads, the first response to the handshake and the
-# first to its call (`Serve.Remote.firsts`, `Remote.heard_firsts`), among them the host's welcome
-# (`Asked.wrote`).
+# `Serve.remote`'s tableRelay reads them, each look handed to the table whole, the grid with what
+# passed, and the table's keys and size as `Serve.remote`'s noted writes them; and a bridge of
+# `serve`'s attach or table opens, writable unless read-only, on no host whose `serve` answers a
+# control `done` once it wrote it, writing it nothing past the handshake (`Serve.Remote.refusing`),
+# writes each key, size and key events as the step forwarded it (`Serve.Remote.isControl`), taking
+# the oldest kind the step gave, as `Serve.remote`'s forwarded writes it, hands the step a response
+# of the host's as an answer only when its id is that of the oldest request the bridge awaits, an
+# answer of keys as no confirmation when the host's welcome names a build whose `serve` answers keys
+# `done` whatever its session's daemon dropped (`Serve.Remote.taken`, `Serve.Remote.keysUncounted`),
+# and ends at a line that is neither a response nor a notification (`response?`,
+# `notification?`); the bundle writes keys with the params its keys gives of them, the spec's
+# (`Serve.Remote.keys`), and each line with the spec's writers (`one_request`); and a command, a
+# listing and an attach read their host's lines as they come, from the bundle's `hostStart` through
+# its `hostFeed`, which `one_request` states reads them up to `hostLineCap` as `serve` reads its own
+# input (`Received.linesAt`), each line as JSON within `Listing.depth`, as `serve` reads one of its
+# own (`HostLine.read`), and keeps of them what it reads, the first response to the handshake and
+# the first to its call (`Serve.Remote.firsts`, `Remote.heard_firsts`), among them the host's
+# welcome (`Asked.wrote`).
 remote_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode/Remote.lean)"
 for tie in \
   'match Linger[.]Target[.]Remote[.]argv transport with [|] cmd :: args => match ← Command[.]talk cmd args[.]toArray [(]isolated := !terminal[)] with [|] [.]ok command => return [.]ok [{] command, lines := ← IO[.]mkRef [(]Linger[.]App[.]Serve[.]remote[.]hostStart, [[][]][)] [}] [|] [.]error failure => return [.]error [(]unstarted cmd failure[)] [|] [[][]] => return [.]error [[][]]' \
@@ -232,8 +233,8 @@ for tie in \
   'let talk := [{] talk with lines := ← IO[.]mkRef [(]← talk[.]lines[.]swap [(]Linger[.]App[.]Serve[.]remote[.]hostStart, [[][]][)][)] [}]' \
   'let frames ← down message if !frames[.]isEmpty && !ended then tell lock ours frames' \
   'lock[.]atomically do try writeAll ours [(]ByteArray[.]mk [(]messages[.]flatMap Linger[.]Session[.]wire[.]encode[)][.]toArray[)]' \
-  'for message in messages do if message == [.]info then tell lock ours [[][.]infoReply [[][]], [.]done[]] match asks, message with [|] some asks, [.]input _ [|] some asks, [.]resize [.][.] =>' \
-  'if let some line := Linger[.]App[.]Serve[.]remote[.]forwarded id request next message then if request then awaited[.]modify [(]· [+][+] [[][(]next, message matches [.]input _[)][]][)] discard <[|] talk[.]say line next := next [+] 1 [|] _, _ => for line in up next message do discard <[|] talk[.]say line next := next [+] 1 discard <[|] talk[.]say [(]Linger[.]App[.]Serve[.]remote[.]leave id next[)] talk[.]hangUp' \
+  'for message in messages do if message == [.]info then tell lock ours [[][.]infoReply [[][]], [.]done[]] match asks[.]filter fun _ => Linger[.]App[.]Serve[.]Remote[.]isControl message with [|] some asks =>' \
+  'if let some line := Linger[.]App[.]Serve[.]remote[.]forwarded id request next message then if request then awaited[.]modify [(]· [+][+] [[][(]next, Linger[.]App[.]Serve[.]Remote[.]carriesKeys message[)][]][)] discard <[|] talk[.]say line next := next [+] 1 [|] none => for line in up next message do discard <[|] talk[.]say line next := next [+] 1 discard <[|] talk[.]say [(]Linger[.]App[.]Serve[.]remote[.]leave id next[)] talk[.]hangUp' \
   'let read := [(]readLine line[)][.]bind fun message => if [(]response[?] message[)][.]isSome [|][|] [(]notification[?] message[)][.]isSome then some message else none let some message := read [|] if asks[.]isSome then strayed := true' \
   'let response := response[?] message if let some asks := asks then if let some [(]answering, answer[)] := response then if answering != id then' \
   'awaited[.]modifyGet fun waiting => match waiting, answering with [|] [(]next, keys[)] :: rest, [.]integer n => if n = [(]next : Int[)] then [(]some [(]hear keys answer[)], rest[)] else [(]none, waiting[)] [|] _, _ => [(]none, waiting[)] match taken with [|] some answer => asks[.]replied answer [|] none => strayed := true' \
@@ -244,7 +245,7 @@ for tie in \
   'return [{] asked with heard := Linger[.]App[.]Serve[.]remote[.]heard last 0, wrote := last [}]' \
   'return [{] heard := Linger[.]App[.]Serve[.]remote[.]heard answered status, errors := errorLines [(]← talk[.]errors[)], wrote := answered [}]' \
   'bridgeWith transport terminal client host [[][]] "session/output" [(]fun message => pure [(]Linger[.]App[.]Serve[.]remote[.]relay [(][.]integer 2[)] message[)][)] [(]Linger[.]App[.]Serve[.]remote[.]up [(][.]integer 2[)] name command[)] readOnly asks' \
-  'bridgeWith transport terminal client host [[]Linger[.]App[.]Serve[.]remote[.]tabling name readOnly[]] "session/table/changed" [(]fun message => do let [(]grid, frames[)] := Linger[.]App[.]Serve[.]remote[.]tableRelay [(][.]integer 2[)] [(]← held[.]get[)] message if let some grid := grid then held[.]set [(]some grid[)] grids grid return frames[)] [(]Linger[.]App[.]Serve[.]remote[.]noted [(][.]integer 2[)][)] readOnly asks'; do
+  'bridgeWith transport terminal client host [[]Linger[.]App[.]Serve[.]remote[.]tabling name readOnly[]] "session/table/changed" [(]fun message => do let [(]look, frames[)] := Linger[.]App[.]Serve[.]remote[.]tableRelay [(][.]integer 2[)] [(]← held[.]get[)] message if let some look := look then held[.]set [(]some look[.]grid[)] looks look return frames[)] [(]Linger[.]App[.]Serve[.]remote[.]noted [(][.]integer 2[)][)] readOnly asks'; do
   flat_has "$remote_code" "$tie" \
     || fail "a remote command bypassed its host's serve, its call or its bridge: $tie"
 done

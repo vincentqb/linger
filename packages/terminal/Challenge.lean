@@ -49,6 +49,12 @@ def Terminal.Vt.Vt.scrollback : Vt.Vt → List Vt.Row := sorry
 
 def Terminal.Vt.Vt.historyEnds : Vt.Vt → List Vt.End := sorry
 
+def Terminal.Vt.Vt.pushes : Vt.Vt → Nat := sorry
+
+def Terminal.Vt.Vt.takes : Vt.Vt → Nat := sorry
+
+def Terminal.Vt.Vt.erases : Vt.Vt → Nat := sorry
+
 def Terminal.Vt.stick : Vt.Vt → Vt.Sticky := sorry
 
 def Terminal.Vt.Vt.windowTitle : Vt.Vt → String := sorry
@@ -832,6 +838,81 @@ theorem history_kept_rejects_wrap_dropped :
 @[witness history_kept]
 theorem history_kept_applies :
     ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v := by
+  sorry
+
+theorem history_counted (v w : Vt.Vt)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
+    (hw : Vt.Steps Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce v w) :
+    Vt.Counted Vt.Vt.scrollback Vt.Vt.pushes Vt.Vt.takes Vt.Vt.erases v w ∧
+      Vt.Recounted Vt.sbCap Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.scrollback Vt.stick
+        Vt.Vt.atBoundary Vt.Vt.repeats Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.pushes
+        Vt.Vt.takes Vt.Vt.erases v := by
+  sorry
+
+@[kills history_counted]
+theorem history_counted_rejects_pushless :
+    ¬∀ (v w : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          Vt.Steps Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce v w →
+          Vt.Counted Vt.Vt.scrollback (fun (_ : Vt.Vt) => 0) Vt.Vt.takes Vt.Vt.erases v w ∧
+            Vt.Recounted Vt.sbCap Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.scrollback
+              Vt.stick Vt.Vt.atBoundary Vt.Vt.repeats Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+              (fun (_ : Vt.Vt) => 0) Vt.Vt.takes Vt.Vt.erases v := by
+  sorry
+
+@[kills history_counted]
+theorem history_counted_rejects_takeless :
+    ¬∀ (v w : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          Vt.Steps Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce v w →
+          Vt.Counted Vt.Vt.scrollback Vt.Vt.pushes (fun (_ : Vt.Vt) => 0) Vt.Vt.erases v w ∧
+            Vt.Recounted Vt.sbCap Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.scrollback
+              Vt.stick Vt.Vt.atBoundary Vt.Vt.repeats Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+              Vt.Vt.pushes (fun (_ : Vt.Vt) => 0) Vt.Vt.erases v := by
+  sorry
+
+@[kills history_counted]
+theorem history_counted_rejects_eraseless :
+    ¬∀ (v w : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          Vt.Steps Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce v w →
+          Vt.Counted Vt.Vt.scrollback Vt.Vt.pushes Vt.Vt.takes (fun (_ : Vt.Vt) => 0) v w ∧
+            Vt.Recounted Vt.sbCap Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.scrollback
+              Vt.stick Vt.Vt.atBoundary Vt.Vt.repeats Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+              Vt.Vt.pushes Vt.Vt.takes (fun (_ : Vt.Vt) => 0) v := by
+  sorry
+
+@[kills history_counted]
+theorem history_counted_rejects_reset :
+    ¬∀ (v w : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          Vt.Steps Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce v w →
+          Vt.Counted Vt.Vt.scrollback
+              (fun (v : Vt.Vt) => if v.scrollback.isEmpty then 0 else v.pushes) Vt.Vt.takes
+              Vt.Vt.erases v w ∧
+            Vt.Recounted Vt.sbCap Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.scrollback
+              Vt.stick Vt.Vt.atBoundary Vt.Vt.repeats Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+              (fun (v : Vt.Vt) => if v.scrollback.isEmpty then 0 else v.pushes) Vt.Vt.takes
+              Vt.Vt.erases v := by
+  sorry
+
+@[kills history_counted]
+theorem history_counted_rejects_erase_per_push :
+    ¬∀ (v w : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          Vt.Steps Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce v w →
+          Vt.Counted Vt.Vt.scrollback Vt.Vt.pushes Vt.Vt.takes
+              (fun (v : Vt.Vt) => v.erases + v.pushes) v w ∧
+            Vt.Recounted Vt.sbCap Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.scrollback
+              Vt.stick Vt.Vt.atBoundary Vt.Vt.repeats Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+              Vt.Vt.pushes Vt.Vt.takes (fun (v : Vt.Vt) => v.erases + v.pushes) v := by
+  sorry
+
+@[witness history_counted]
+theorem history_counted_applies :
+    ∃ (v : Vt.Vt) (w : Vt.Vt) (_ :
+      Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v),
+      Vt.Steps Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce v w := by
   sorry
 
 theorem resize_ends (v : Vt.Vt)
@@ -2145,6 +2226,23 @@ theorem controls_kept_rejects_dropped_inside :
 @[witness controls_kept]
 theorem controls_kept_applies :
     ∃ (v : Vt.Vt) (_ : List UInt8) (_ : UInt8) (_ : UInt8), v.atBoundary = true := by sorry
+
+theorem resize_amid (v : Vt.Vt) (pre : List UInt8) (cols rows : Nat) (between : v.atBoundary = true)
+    (held : Vt.Unfinished pre) : (v.feed pre).resize cols rows = (v.resize cols rows).feed pre := by
+  sorry
+
+@[kills resize_amid]
+theorem resize_amid_rejects_reset :
+    ¬∀ (v : Vt.Vt) (pre : List UInt8) (cols rows : Nat),
+        v.atBoundary = true →
+          Vt.Unfinished pre →
+          Vt.resetsParser Vt.Vt.resize Vt.Vt.quiesce (v.feed pre) cols rows =
+            (Vt.resetsParser Vt.Vt.resize Vt.Vt.quiesce v cols rows).feed pre := by
+  sorry
+
+@[witness resize_amid]
+theorem resize_amid_applies :
+    ∃ (v : Vt.Vt) (_ : List UInt8) (_ : Nat) (_ : Nat), v.atBoundary = true := by sorry
 
 theorem string_controls (v : Vt.Vt) (pre data : List UInt8) (c : UInt8)
     (between : v.atBoundary = true) :
@@ -5519,6 +5617,96 @@ theorem asks_exact_rejects_noticeless :
               Stream.notice ts := by
   sorry
 
+theorem clips_exact (v : Vt.Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts, t.Ok) :
+    (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).clips =
+        ts.filterMap Stream.Token.clip ∧
+      (∀ (p : List UInt8) (st : Bool),
+        (∀ b ∈ p, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) →
+          (Mediation.feed v .ground (Stream.Token.osc p st).bytes).clips =
+              (Stream.Token.osc p st).clip.toList ∧
+            (Mediation.feed v .ground (Stream.Token.raised (.osc p st) 1).bytes).clips =
+              (Stream.Token.osc p st).clip.toList) ∧
+      (∀ p : List UInt8,
+        (∀ b ∈ p, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) →
+          (Mediation.feed v .ground ([0x1B, 0x5D] ++ p ++ [0x1B, 0x07])).clips =
+            (Stream.Token.osc p true).clip.toList) ∧
+      ∀ (p : List UInt8) (b : UInt8),
+        (∀ c ∈ p, c ≠ 0x07 ∧ c ≠ 0x1B ∧ c ≠ 0x18 ∧ c ≠ 0x1A) →
+          (Mediation.feed v .ground ([0x1B, 0x5D] ++ p)).clips = [] ∧
+            (b = 0x18 ∨ b = 0x1A →
+              (Mediation.feed v .ground ([0x1B, 0x5D] ++ p ++ [b])).clips = []) ∧
+            (b ≠ 0x5C →
+              b ≠ 0xDC →
+              b ≠ 0x07 →
+              (Mediation.feed v .ground ([0x1B, 0x5D] ++ p ++ [0x1B, b])).clips = []) := by
+  sorry
+
+@[kills clips_exact]
+theorem clips_exact_rejects_clipless :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((Stream.clipless Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).clips =
+              ts.filterMap Stream.Token.clip ∧
+            (∀ (p : List UInt8) (st : Bool),
+              (∀ b ∈ p, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) →
+                ((Stream.clipless Mediation.feed) v .ground (Stream.Token.osc p st).bytes).clips =
+                    (Stream.Token.osc p st).clip.toList ∧
+                  ((Stream.clipless Mediation.feed) v .ground
+                        (Stream.Token.raised (.osc p st) 1).bytes).clips =
+                    (Stream.Token.osc p st).clip.toList) ∧
+            (∀ p : List UInt8,
+              (∀ b ∈ p, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) →
+                ((Stream.clipless Mediation.feed) v .ground
+                      ([0x1B, 0x5D] ++ p ++ [0x1B, 0x07])).clips =
+                  (Stream.Token.osc p true).clip.toList) ∧
+            ∀ (p : List UInt8) (b : UInt8),
+              (∀ c ∈ p, c ≠ 0x07 ∧ c ≠ 0x1B ∧ c ≠ 0x18 ∧ c ≠ 0x1A) →
+                ((Stream.clipless Mediation.feed) v .ground ([0x1B, 0x5D] ++ p)).clips = [] ∧
+                  (b = 0x18 ∨ b = 0x1A →
+                    ((Stream.clipless Mediation.feed) v .ground ([0x1B, 0x5D] ++ p ++ [b])).clips =
+                      []) ∧
+                  (b ≠ 0x5C →
+                    b ≠ 0xDC →
+                    b ≠ 0x07 →
+                    ((Stream.clipless Mediation.feed) v .ground
+                          ([0x1B, 0x5D] ++ p ++ [0x1B, b])).clips =
+                      []) := by
+  sorry
+
+@[kills clips_exact]
+theorem clips_exact_rejects_unheld_untold :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((Stream.unheldUntold Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).clips =
+              ts.filterMap Stream.Token.clip ∧
+            (∀ (p : List UInt8) (st : Bool),
+              (∀ b ∈ p, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) →
+                ((Stream.unheldUntold Mediation.feed) v .ground
+                        (Stream.Token.osc p st).bytes).clips =
+                    (Stream.Token.osc p st).clip.toList ∧
+                  ((Stream.unheldUntold Mediation.feed) v .ground
+                        (Stream.Token.raised (.osc p st) 1).bytes).clips =
+                    (Stream.Token.osc p st).clip.toList) ∧
+            (∀ p : List UInt8,
+              (∀ b ∈ p, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) →
+                ((Stream.unheldUntold Mediation.feed) v .ground
+                      ([0x1B, 0x5D] ++ p ++ [0x1B, 0x07])).clips =
+                  (Stream.Token.osc p true).clip.toList) ∧
+            ∀ (p : List UInt8) (b : UInt8),
+              (∀ c ∈ p, c ≠ 0x07 ∧ c ≠ 0x1B ∧ c ≠ 0x18 ∧ c ≠ 0x1A) →
+                ((Stream.unheldUntold Mediation.feed) v .ground ([0x1B, 0x5D] ++ p)).clips = [] ∧
+                  (b = 0x18 ∨ b = 0x1A →
+                    ((Stream.unheldUntold Mediation.feed) v .ground
+                          ([0x1B, 0x5D] ++ p ++ [b])).clips =
+                      []) ∧
+                  (b ≠ 0x5C →
+                    b ≠ 0xDC →
+                    b ≠ 0x07 →
+                    ((Stream.unheldUntold Mediation.feed) v .ground
+                          ([0x1B, 0x5D] ++ p ++ [0x1B, b])).clips =
+                      []) := by
+  sorry
+
 theorem progress_source (v : Vt.Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts, t.Ok)
     (p : Option Mediation.Progress) :
     ((Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).progress).getD p =
@@ -6666,7 +6854,8 @@ theorem cancel_released (v : Vt.Vt) (s : Mediation.Scan) (k : UInt8)
       (Mediation.feed v s [k]).replies = [] ∧
       (Mediation.feed v s [k]).asks = false ∧
       (Mediation.feed v s [k]).notice = none ∧
-      (Mediation.feed v s [k]).marks = [] ∧ (Mediation.feed v s [k]).progress = none := by
+      (Mediation.feed v s [k]).marks = [] ∧
+      (Mediation.feed v s [k]).progress = none ∧ (Mediation.feed v s [k]).clips = [] := by
   sorry
 
 @[kills cancel_released]
@@ -6681,7 +6870,8 @@ theorem cancel_released_rejects_ignored :
             ((Stream.readsAs [0x18] [] Mediation.feed) v s [k]).asks = false ∧
             ((Stream.readsAs [0x18] [] Mediation.feed) v s [k]).notice = none ∧
             ((Stream.readsAs [0x18] [] Mediation.feed) v s [k]).marks = [] ∧
-            ((Stream.readsAs [0x18] [] Mediation.feed) v s [k]).progress = none := by
+            ((Stream.readsAs [0x18] [] Mediation.feed) v s [k]).progress = none ∧
+            ((Stream.readsAs [0x18] [] Mediation.feed) v s [k]).clips = [] := by
   sorry
 
 @[kills cancel_released]
@@ -6696,7 +6886,8 @@ theorem cancel_released_rejects_alone :
             ((Stream.cancelsAlone Mediation.feed) v s [k]).asks = false ∧
             ((Stream.cancelsAlone Mediation.feed) v s [k]).notice = none ∧
             ((Stream.cancelsAlone Mediation.feed) v s [k]).marks = [] ∧
-            ((Stream.cancelsAlone Mediation.feed) v s [k]).progress = none := by
+            ((Stream.cancelsAlone Mediation.feed) v s [k]).progress = none ∧
+            ((Stream.cancelsAlone Mediation.feed) v s [k]).clips = [] := by
   sorry
 
 @[kills cancel_released]
@@ -6711,7 +6902,8 @@ theorem cancel_released_rejects_answered :
             ((Stream.readsAs [0x18] [0x6E] Mediation.feed) v s [k]).asks = false ∧
             ((Stream.readsAs [0x18] [0x6E] Mediation.feed) v s [k]).notice = none ∧
             ((Stream.readsAs [0x18] [0x6E] Mediation.feed) v s [k]).marks = [] ∧
-            ((Stream.readsAs [0x18] [0x6E] Mediation.feed) v s [k]).progress = none := by
+            ((Stream.readsAs [0x18] [0x6E] Mediation.feed) v s [k]).progress = none ∧
+            ((Stream.readsAs [0x18] [0x6E] Mediation.feed) v s [k]).clips = [] := by
   sorry
 
 @[kills cancel_released]
@@ -6726,7 +6918,8 @@ theorem cancel_released_rejects_notified :
             ((Stream.readsAs [0x18] [0x07] Mediation.feed) v s [k]).asks = false ∧
             ((Stream.readsAs [0x18] [0x07] Mediation.feed) v s [k]).notice = none ∧
             ((Stream.readsAs [0x18] [0x07] Mediation.feed) v s [k]).marks = [] ∧
-            ((Stream.readsAs [0x18] [0x07] Mediation.feed) v s [k]).progress = none := by
+            ((Stream.readsAs [0x18] [0x07] Mediation.feed) v s [k]).progress = none ∧
+            ((Stream.readsAs [0x18] [0x07] Mediation.feed) v s [k]).clips = [] := by
   sorry
 
 @[kills cancel_released]
@@ -6741,7 +6934,8 @@ theorem cancel_released_rejects_sub_passed :
             ((Stream.subPassed Mediation.feed) v s [k]).asks = false ∧
             ((Stream.subPassed Mediation.feed) v s [k]).notice = none ∧
             ((Stream.subPassed Mediation.feed) v s [k]).marks = [] ∧
-            ((Stream.subPassed Mediation.feed) v s [k]).progress = none := by
+            ((Stream.subPassed Mediation.feed) v s [k]).progress = none ∧
+            ((Stream.subPassed Mediation.feed) v s [k]).clips = [] := by
   sorry
 
 theorem escape_released (v : Vt.Vt) (s : Mediation.Scan) (b : UInt8)
@@ -6838,7 +7032,9 @@ theorem osc_whole (v : Vt.Vt) (p t : List UInt8)
           if (Stream.oscVerdict (Stream.titleKept (p.take Vt.oscKept))).written then
             [0x1B, 0x5D] ++ Stream.titleKept (p.take Vt.oscKept) ++ t
           else []
-        else if (Stream.oscVerdict p).written then [0x1B, 0x5D] ++ p ++ t else [] := by
+        else
+          if (Stream.oscVerdict p).written then [0x1B, 0x5D] ++ Mediation.shownPayload p ++ t
+          else [] := by
   sorry
 
 @[kills osc_whole]
@@ -6857,7 +7053,9 @@ theorem osc_whole_rejects_streaming :
                 if (Stream.oscVerdict (Stream.titleKept (p.take Vt.oscKept))).written then
                   [0x1B, 0x5D] ++ Stream.titleKept (p.take Vt.oscKept) ++ t
                 else []
-              else if (Stream.oscVerdict p).written then [0x1B, 0x5D] ++ p ++ t else [] := by
+              else
+                if (Stream.oscVerdict p).written then [0x1B, 0x5D] ++ Mediation.shownPayload p ++ t
+                else [] := by
   sorry
 
 @[kills osc_whole]
@@ -6893,7 +7091,9 @@ theorem osc_whole_rejects_split_flag :
                 if (Stream.oscVerdict (Stream.titleKept (p.take Vt.oscKept))).written then
                   [0x1B, 0x5D] ++ Stream.titleKept (p.take Vt.oscKept) ++ t
                 else []
-              else if (Stream.oscVerdict p).written then [0x1B, 0x5D] ++ p ++ t else [] := by
+              else
+                if (Stream.oscVerdict p).written then [0x1B, 0x5D] ++ Mediation.shownPayload p ++ t
+                else [] := by
   sorry
 
 theorem lines_exact (v : Vt.Vt) (bytes : List UInt8)

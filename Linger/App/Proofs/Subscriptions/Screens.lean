@@ -1,7 +1,7 @@
 module
 
 public import Linger.App.CoreSpec
-public import Linger.App.CoreSpec.Wrong
+public import Linger.App.CoreSpec.Wrong.Serve
 import all Linger.App.CoreSpec
 import all Linger.App.CoreSpec.Screen
 import all Linger.App.CoreCode.Serve
@@ -136,8 +136,8 @@ theorem Screen.rejects_untitled :
 /-- A grid whose rows and columns are swapped has two rows, of a fresh terminal of two columns and
 one row. -/
 theorem Table.rejects_transposed :
-    ¬Table.OneRenderer Vt.LiveReachableVt Vt.Vt.rowCount Vt.Vt.colCount Vt.Vt.getRow Render.utf8s
-        Render.dropTrailingBlanks Render.rowText Screen.render Table.row
+    ¬Table.OneRenderer Vt.LiveReachableVt Vt.Vt.rowCount Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.getModes
+        Render.utf8s Render.dropTrailingBlanks Render.rowText Screen.render Table.row
         (Table.transposed Table.render) Table.changes := by
   intro h
   exact
@@ -146,9 +146,9 @@ theorem Table.rejects_transposed :
 
 /-- Runs that draw every cell with the default pen give a bold cell the default pen. -/
 theorem Table.rejects_penless :
-    ¬Table.OneRenderer Vt.LiveReachableVt Vt.Vt.rowCount Vt.Vt.colCount Vt.Vt.getRow Render.utf8s
-        Render.dropTrailingBlanks Render.rowText Screen.render Table.penless Table.render
-        Table.changes := by
+    ¬Table.OneRenderer Vt.LiveReachableVt Vt.Vt.rowCount Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.getModes
+        Render.utf8s Render.dropTrailingBlanks Render.rowText Screen.render Table.penless
+        Table.render Table.changes := by
   intro h
   exact
     absurd (h (Vt.Vt.init 1 1) #[{ pen := { bold := true } }] 0 none (.init 1 1)).2.2.1
@@ -156,28 +156,52 @@ theorem Table.rejects_penless :
 
 /-- Runs led by one of no cells hold a run of no cells. -/
 theorem Table.rejects_emptySpan :
-    ¬Table.OneRenderer Vt.LiveReachableVt Vt.Vt.rowCount Vt.Vt.colCount Vt.Vt.getRow Render.utf8s
-        Render.dropTrailingBlanks Render.rowText Screen.render (Table.emptySpan Table.row)
-        Table.render Table.changes := by
+    ¬Table.OneRenderer Vt.LiveReachableVt Vt.Vt.rowCount Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.getModes
+        Render.utf8s Render.dropTrailingBlanks Render.rowText Screen.render
+        (Table.emptySpan Table.row) Table.render Table.changes := by
   intro h
   exact (h (Vt.Vt.init 1 1) #[] 0 none (.init 1 1)).2.2.2.1.1 _ List.mem_cons_self rfl
 
 /-- Runs of one cell each hold two runs in turn of one pen, of a row of two characters drawn with
 the default pen. -/
 theorem Table.rejects_cellRuns :
-    ¬Table.OneRenderer Vt.LiveReachableVt Vt.Vt.rowCount Vt.Vt.colCount Vt.Vt.getRow Render.utf8s
-        Render.dropTrailingBlanks Render.rowText Screen.render Table.cellRuns Table.render
-        Table.changes := by
+    ¬Table.OneRenderer Vt.LiveReachableVt Vt.Vt.rowCount Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.getModes
+        Render.utf8s Render.dropTrailingBlanks Render.rowText Screen.render Table.cellRuns
+        Table.render Table.changes := by
   intro h
   exact
     absurd (h (Vt.Vt.init 1 1) #[{ base := 'a' }, { base := 'a' }] 0 none (.init 1 1)).2.2.2.1.2
       (by decide +kernel)
 
+/-- Runs that draw no pen's blink give a blinking cell a pen without it. -/
+theorem Table.rejects_blinkless :
+    ¬Table.OneRenderer Vt.LiveReachableVt Vt.Vt.rowCount Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.getModes
+        Render.utf8s Render.dropTrailingBlanks Render.rowText Screen.render
+        (Table.blinkless Table.row) Table.render Table.changes := by
+  intro h
+  exact
+    absurd (h (Vt.Vt.init 1 1) #[{ pen := { blink := true } }] 0 none (.init 1 1)).2.2.1
+      (by decide +kernel)
+
+/-- Grids that hold the modes a terminal starts with lose the application cursor keys of a
+terminal fed `ESC [ ? 1 h`. -/
+theorem Table.rejects_modeless :
+    ¬Table.OneRenderer Vt.LiveReachableVt Vt.Vt.rowCount Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.getModes
+        Render.utf8s Render.dropTrailingBlanks Render.rowText Screen.render Table.row
+        (fun v => { Table.render v with modes := {} }) Table.changes := by
+  intro h
+  exact
+    absurd
+      (congrArg (fun g : Table.Grid => g.modes.appCursor)
+        (h ((Vt.Vt.init 1 1).feed [0x1B, 0x5B, 0x3F, 0x31, 0x68]) #[] 0 none
+            (.feed (.init 1 1) _)).1)
+      (by decide +kernel)
+
 /-- Frames that keep the size of the grid a pane holds have 1001 rows, from a grid that has
 them. -/
 theorem Table.rejects_heldSize :
-    ¬Table.OneRenderer Vt.LiveReachableVt Vt.Vt.rowCount Vt.Vt.colCount Vt.Vt.getRow Render.utf8s
-        Render.dropTrailingBlanks Render.rowText Screen.render Table.row Table.render
+    ¬Table.OneRenderer Vt.LiveReachableVt Vt.Vt.rowCount Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.getModes
+        Render.utf8s Render.dropTrailingBlanks Render.rowText Screen.render Table.row Table.render
         (Table.heldSize Table.changes) := by
   intro h
   have :=
@@ -188,8 +212,8 @@ theorem Table.rejects_heldSize :
 
 /-- Frames with one more column have 1001, of a fresh terminal of 1000. -/
 theorem Table.rejects_cursorRoom :
-    ¬Table.OneRenderer Vt.LiveReachableVt Vt.Vt.rowCount Vt.Vt.colCount Vt.Vt.getRow Render.utf8s
-        Render.dropTrailingBlanks Render.rowText Screen.render Table.row Table.render
+    ¬Table.OneRenderer Vt.LiveReachableVt Vt.Vt.rowCount Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.getModes
+        Render.utf8s Render.dropTrailingBlanks Render.rowText Screen.render Table.row Table.render
         (Table.cursorRoom Table.changes) := by
   intro h
   exact absurd (h (Vt.Vt.init 1000 1) #[] 0 none (.init 1000 1)).2.2.2.2.2.2.1 (by decide +kernel)
@@ -197,39 +221,39 @@ theorem Table.rejects_cursorRoom :
 /-- Frames that blank the rows a pane holds below their last carry a row past theirs, from a grid of
 two rows to a fresh terminal of one. -/
 theorem Table.rejects_clearsBelow :
-    ¬Table.OneRenderer Vt.LiveReachableVt Vt.Vt.rowCount Vt.Vt.colCount Vt.Vt.getRow Render.utf8s
-        Render.dropTrailingBlanks Render.rowText Screen.render Table.row Table.render
+    ¬Table.OneRenderer Vt.LiveReachableVt Vt.Vt.rowCount Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.getModes
+        Render.utf8s Render.dropTrailingBlanks Render.rowText Screen.render Table.row Table.render
         (Table.clearsBelow Table.changes) := by
   intro h
   have below :=
     (h (Vt.Vt.init 1 1) #[] 0
           (some { rows := 2, cols := 1, lines := [[], []], cursor := ⟨0, 0, true⟩, title := "" })
-          (.init 1 1)).2.2.2.2.2.2.2
+          (.init 1 1)).2.2.2.2.2.2.2.1
       (1, []) (by decide +kernel)
   exact absurd below.1 (by decide +kernel)
 
-/-- Frames that write each pen's attributes a bit up write a struck cell's with a bit serve-table 1
-has no attribute for, of a fresh terminal of one cell fed `ESC [ 9 m A`. -/
+/-- Frames that write each pen's attributes a bit up write a blinking cell's with a bit serve-table
+2 has no attribute for, of a fresh terminal of one cell fed `ESC [ 5 m A`. -/
 theorem Table.rejects_shiftedBits :
-    ¬Table.OneRenderer Vt.LiveReachableVt Vt.Vt.rowCount Vt.Vt.colCount Vt.Vt.getRow Render.utf8s
-        Render.dropTrailingBlanks Render.rowText Screen.render Table.row Table.render
+    ¬Table.OneRenderer Vt.LiveReachableVt Vt.Vt.rowCount Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.getModes
+        Render.utf8s Render.dropTrailingBlanks Render.rowText Screen.render Table.row Table.render
         (Table.shiftedBits Table.changes) := by
   intro h
-  have struck :=
-    (h ((Vt.Vt.init 1 1).feed [0x1B, 0x5B, 0x39, 0x6D, 0x41]) #[] 0 none
-          (.feed (.init 1 1) _)).2.2.2.2.2.2.2
-      (0, [{ pen := ⟨.own, .own, 64⟩, cells := [⟨1, ['A']⟩] }]) (by decide +kernel)
-  exact absurd (struck.2 _ (List.mem_singleton_self _)).1 (by decide)
+  have blinking :=
+    (h ((Vt.Vt.init 1 1).feed [0x1B, 0x5B, 0x35, 0x6D, 0x41]) #[] 0 none
+          (.feed (.init 1 1) _)).2.2.2.2.2.2.2.1
+      (0, [{ pen := ⟨.own, .own, 128⟩, cells := [⟨1, ['A']⟩] }]) (by decide +kernel)
+  exact absurd (blinking.2 _ (List.mem_singleton_self _)).1 (by decide)
 
 /-- Frames that write a blank cell with no scalar write a fresh terminal's blank so, a cell
-serve-table 1 does not admit. -/
+serve-table 2 does not admit. -/
 theorem Table.rejects_bareBlanks :
-    ¬Table.OneRenderer Vt.LiveReachableVt Vt.Vt.rowCount Vt.Vt.colCount Vt.Vt.getRow Render.utf8s
-        Render.dropTrailingBlanks Render.rowText Screen.render Table.row Table.render
+    ¬Table.OneRenderer Vt.LiveReachableVt Vt.Vt.rowCount Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.getModes
+        Render.utf8s Render.dropTrailingBlanks Render.rowText Screen.render Table.row Table.render
         (Table.bareBlanks Table.changes) := by
   intro h
   have blank :=
-    (h (Vt.Vt.init 1 1) #[] 0 none (.init 1 1)).2.2.2.2.2.2.2
+    (h (Vt.Vt.init 1 1) #[] 0 none (.init 1 1)).2.2.2.2.2.2.2.1
       (0, [{ pen := ⟨.own, .own, 0⟩, cells := [⟨1, []⟩] }]) (by decide +kernel)
   have := (blank.2 _ (List.mem_singleton_self _)).2 _ (List.mem_singleton_self _)
   simp [Table.Cell.Admitted] at this
@@ -242,9 +266,9 @@ theorem table_follows_rejects_zeroBased (s : State) :
   intro h
   have :=
     (h (.integer 1) false 0 none
-        { rows := 0, cols := 0, lines := [], cursor := ⟨0, 0, true⟩, title := "" }
-        { rows := 0, cols := 0, lines := [], cursor := ⟨0, 0, true⟩, title := "" } .done {} none {}
-        (.near {}) [] ⟨"", none⟩).2.2.2.1
+        { rows := 0, cols := 0, lines := [], cursor := ⟨0, 0, true⟩, title := "" } {}
+        { grid := { rows := 0, cols := 0, lines := [], cursor := ⟨0, 0, true⟩, title := "" } } .done
+        {} none {} (.near {}) [] ⟨"", none⟩).2.2.2.1
   simp [Table.zeroBased] at this
 
 /-- Frames with no window title bring a pane from no grid to one with none, where the latest is
@@ -256,9 +280,9 @@ theorem table_follows_rejects_untitled (s : State) :
   intro h
   have exact :=
     (h (.integer 1) false 0 none
-          { rows := 0, cols := 0, lines := [], cursor := ⟨0, 0, true⟩, title := "x" }
-          { rows := 0, cols := 0, lines := [], cursor := ⟨0, 0, true⟩, title := "x" } .done {} none
-          {} (.near {}) [] ⟨"", none⟩).2.2.2.2
+          { rows := 0, cols := 0, lines := [], cursor := ⟨0, 0, true⟩, title := "x" } {}
+          { grid := { rows := 0, cols := 0, lines := [], cursor := ⟨0, 0, true⟩, title := "x" } }
+          .done {} none {} (.near {}) [] ⟨"", none⟩).2.2.2.2
       rfl (fun _ none_eq => by cases none_eq)
   have := congrArg Table.Grid.title exact.1
   simp [Table.untitled, Table.Grid.apply] at this
@@ -274,8 +298,12 @@ theorem table_follows_rejects_rowsTwice (s : State) :
     (h (.integer 1) false 0 none
           { rows := 1, cols := 1, lines := [[{ pen := ⟨.own, .own, 0⟩, cells := [⟨1, ['a']⟩] }]],
             cursor := ⟨0, 0, true⟩, title := "" }
-          { rows := 1, cols := 1, lines := [[{ pen := ⟨.own, .own, 0⟩, cells := [⟨1, ['a']⟩] }]],
-            cursor := ⟨0, 0, true⟩, title := "" }
+          {}
+          {
+            grid :=
+              { rows := 1, cols := 1,
+                lines := [[{ pen := ⟨.own, .own, 0⟩, cells := [⟨1, ['a']⟩] }]],
+                cursor := ⟨0, 0, true⟩, title := "" } }
           .done {} none {} (.near {}) [] ⟨"", none⟩).2.2.2.2
       rfl (fun _ none_eq => by cases none_eq)
   exact absurd exact.2.2 (by decide +kernel)
@@ -405,20 +433,21 @@ theorem Remote.keys_rejects_doubled : Remote.doubled ≠ Remote.keys := by
 /-! ## A remote table -/
 
 /-- A blank frame of one cell, the first of its table, admitted. -/
-theorem Remote.blank : Table.Admits ⟨1, 1, 1, [], ⟨0, 0, false⟩, ""⟩ := by
+theorem Remote.blank : Table.Admits ⟨1, 1, 1, [], ⟨0, 0, false⟩, "", {}, {}⟩ := by
   unfold Table.Admits
-  simp
+  simp [Terminal.Vt.Ref.Tracking]
 
-/-- The params of an update of the table 2 whose frame has 1001 rows hold no frame serve-table 1
+/-- The params of an update of the table 2 whose frame has 1001 rows hold no frame serve-table 2
 admits: each frame written in them has as many rows. -/
 theorem Remote.big_unadmitted :
     ∀ f : Table.Frame,
       Table.Admits f →
-        ¬f.WrittenIn (Table.update (.integer 2) ⟨1, 1001, 0, [], ⟨0, 0, false⟩, ""⟩ none) := by
+        ¬f.WrittenIn
+            (Table.update (.integer 2) ⟨1, 1001, 0, [], ⟨0, 0, false⟩, "", {}, {}⟩ none) := by
   intro f admits written
   have size :=
     written ("size", .array #[.integer f.rows, .integer f.cols]) (by simp [Table.Frame.head])
-  rw [Table.update_writtenIn (.integer 2) ⟨1, 1001, 0, [], ⟨0, 0, false⟩, ""⟩ none
+  rw [Table.update_writtenIn (.integer 2) ⟨1, 1001, 0, [], ⟨0, 0, false⟩, "", {}, {}⟩ none
       ("size", .array #[.integer 1001, .integer 0]) (by simp [Table.Frame.head])] at size
   simp at size
   have := admits.1
@@ -442,7 +471,7 @@ theorem Remote.tables_rejects_freshGrids :
         (RemoteClient.freshGrids remote).relay (.integer 2) := by
   intro h
   have wrong :=
-    h.1 (some ⟨1, 1, [[⟨⟨.own, .own, 0⟩, [⟨1, ['a']⟩]⟩]], ⟨0, 0, false⟩, ""⟩) _ _ _
+    h.1 (some ⟨1, 1, [[⟨⟨.own, .own, 0⟩, [⟨1, ['a']⟩]⟩]], ⟨0, 0, false⟩, "", {}⟩) _ _ _
       (Table.update_notification (.integer 2) _ none)
       (Table.update_subscription (.integer 2) _ none) Remote.blank
       (Table.update_writtenIn (.integer 2) _ none)
@@ -454,7 +483,7 @@ theorem Remote.tables_rejects_freshGrids :
   simp [Table.Grid.apply, Table.Grid.base] at wrong
 
 /-- A remote client that reads a frame of more than 1000 rows as one of 1000 gives a grid of a frame
-of 1001 rows, which serve-table 1 does not admit. -/
+of 1001 rows, which serve-table 2 does not admit. -/
 theorem Remote.tables_rejects_uncappedFrames :
     ¬Remote.Tables (RemoteClient.uncappedFrames remote).tableRelay
         (RemoteClient.uncappedFrames remote).relay (.integer 2) := by
@@ -465,21 +494,21 @@ theorem Remote.tables_rejects_uncappedFrames :
   have capped :
     Remote.withMember "params" (Remote.withMember "size" Remote.cappedSize)
         (Serve.notification "session/table/changed"
-          (Table.update (.integer 2) ⟨1, 1001, 0, [], ⟨0, 0, false⟩, ""⟩ none)) =
+          (Table.update (.integer 2) ⟨1, 1001, 0, [], ⟨0, 0, false⟩, "", {}, {}⟩ none)) =
       Serve.notification "session/table/changed"
-        (Table.update (.integer 2) ⟨1, 1000, 0, [], ⟨0, 0, false⟩, ""⟩ none) := by
+        (Table.update (.integer 2) ⟨1, 1000, 0, [], ⟨0, 0, false⟩, "", {}, {}⟩ none) := by
     decide
   have right :=
-    (Remote.tables (.integer 2)).1 none _ _ ⟨1, 1000, 0, [], ⟨0, 0, false⟩, ""⟩
+    (Remote.tables (.integer 2)).1 none _ _ ⟨1, 1000, 0, [], ⟨0, 0, false⟩, "", {}, {}⟩
       (Table.update_notification (.integer 2) _ none)
       (Table.update_subscription (.integer 2) _ none)
       (by
-        unfold Table.Admits; simp)
+        unfold Table.Admits; simp [Terminal.Vt.Ref.Tracking])
       (Table.update_writtenIn (.integer 2) _ none)
   simp only [RemoteClient.uncappedFrames, remote_tableRelay, capped, right] at wrong
   simp at wrong
 
-/-- A remote client that reads past a frame serve-table 1 does not admit relays nothing of a frame
+/-- A remote client that reads past a frame serve-table 2 does not admit relays nothing of a frame
 of 1001 rows, which ends the table. -/
 theorem Remote.tables_rejects_quietFrames :
     ¬Remote.Tables (RemoteClient.quietFrames remote).tableRelay
@@ -502,16 +531,17 @@ theorem Remote.tables_rejects_anyTable :
         (.integer 2) := by
   intro h
   have wrong :=
-    h.2.2.1 none _ _ (Table.update_notification (.integer 3) ⟨1, 1, 1, [], ⟨0, 0, false⟩, ""⟩ none)
+    h.2.2.1 none _ _
+      (Table.update_notification (.integer 3) ⟨1, 1, 1, [], ⟨0, 0, false⟩, "", {}, {}⟩ none)
       (by
         rw [Table.update_subscription]; decide)
   have named :
     Remote.withMember "params"
         (Remote.withMember "subscription" fun _ => (ExactJSON.RPC.RequestId.integer 2).value)
         (Serve.notification "session/table/changed"
-          (Table.update (.integer 3) ⟨1, 1, 1, [], ⟨0, 0, false⟩, ""⟩ none)) =
+          (Table.update (.integer 3) ⟨1, 1, 1, [], ⟨0, 0, false⟩, "", {}, {}⟩ none)) =
       Serve.notification "session/table/changed"
-        (Table.update (.integer 2) ⟨1, 1, 1, [], ⟨0, 0, false⟩, ""⟩ none) := by
+        (Table.update (.integer 2) ⟨1, 1, 1, [], ⟨0, 0, false⟩, "", {}, {}⟩ none) := by
     decide
   have right :=
     (Remote.tables (.integer 2)).1 none _ _ _ (Table.update_notification (.integer 2) _ none)
@@ -533,9 +563,10 @@ theorem Remote.tables_rejects_endlessTable :
   have unclosed :
     Table.Peer.unclosed
         (Serve.notification "session/table/changed"
-          (Table.update (.integer 2) ⟨1, 1, 1, [], ⟨0, 0, false⟩, ""⟩ (some ⟨{}, "done", 0⟩))) =
+          (Table.update (.integer 2) ⟨1, 1, 1, [], ⟨0, 0, false⟩, "", {}, {}⟩
+            (some ⟨{}, "done", 0⟩))) =
       Serve.notification "session/table/changed"
-        (Table.update (.integer 2) ⟨1, 1, 1, [], ⟨0, 0, false⟩, ""⟩ none) := by
+        (Table.update (.integer 2) ⟨1, 1, 1, [], ⟨0, 0, false⟩, "", {}, {}⟩ none) := by
     decide
   have right :=
     (Remote.tables (.integer 2)).1 none _ _ _ (Table.update_notification (.integer 2) _ none)
@@ -543,6 +574,29 @@ theorem Remote.tables_rejects_endlessTable :
       (Table.update_writtenIn (.integer 2) _ none)
   simp only [RemoteClient.endlessTable, remote_tableRelay, remote_relay, unclosed, right,
     Remote.tableEnd_relay, Table.update_closed] at wrong
+  simp at wrong
+
+/-- A frame of one cell, the first of its table, at which the history was erased, admitted. -/
+theorem Remote.erased :
+    Table.Admits ⟨1, 1, 1, [], ⟨0, 0, false⟩, "", {}, { history := { erase := true } }⟩ := by
+  unfold Table.Admits
+  simp [Terminal.Vt.Ref.Tracking]
+
+/-- A remote client that takes of each frame of a host's table the grid alone takes nothing of
+what passed at a frame at which the history was erased. -/
+theorem Remote.tables_rejects_passless :
+    ¬Remote.Tables (RemoteClient.passless remote).tableRelay (RemoteClient.passless remote).relay
+        (.integer 2) := by
+  intro h
+  have wrong :=
+    h.1 none _ _ _ (Table.update_notification (.integer 2) _ none)
+      (Table.update_subscription (.integer 2) _ none) Remote.erased
+      (Table.update_writtenIn (.integer 2) _ none)
+  have right :=
+    (Remote.tables (.integer 2)).1 none _ _ _ (Table.update_notification (.integer 2) _ none)
+      (Table.update_subscription (.integer 2) _ none) Remote.erased
+      (Table.update_writtenIn (.integer 2) _ none)
+  simp only [RemoteClient.passless, remote_tableRelay, remote_relay, right] at wrong
   simp at wrong
 
 /-- A remote client that relays nothing of a line that is no update of its table does not refuse

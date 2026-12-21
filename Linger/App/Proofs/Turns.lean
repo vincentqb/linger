@@ -3,7 +3,7 @@ module
 public import Linger.App.CoreSpec.Serve
 import all Linger.App.CoreSpec
 import all Linger.App.CoreSpec.Serve
-import all Linger.App.CoreSpec.Wrong
+import all Linger.App.CoreSpec.Wrong.Serve
 import all Linger.App.CoreCode.Serve
 import all Linger.App.Proofs.Serve
 import all Linger.App.Proofs.Table
@@ -40,8 +40,8 @@ theorem Queue.watched {s : State} (q : Queue s) (id : Id) (screen : Screen) (lef
     | (rename_i ph held; exact q.look ⟨_, ph⟩ held (by trivial))
 
 /-- Turns kept are kept by a table's look. -/
-theorem Queue.tabled {s : State} (q : Queue s) (id : Id) (grid : Table.Grid) :
-    Queue (Serve.tabled s id grid).1 := by
+theorem Queue.tabled {s : State} (q : Queue s) (id : Id) (look : Table.Look) :
+    Queue (Serve.tabled s id look).1 := by
   unfold Serve.tabled
   split
   all_goals
@@ -71,7 +71,7 @@ theorem Queue.flushed {s : State} (q : Queue s) (id : Id) : Queue (Serve.flushed
   · rename_i _ held
     split
     · rename_i same
-      simp only [Table.Grid.held_eq, decide_eq_true_eq] at same
+      simp only [Table.Grid.held_eq, decide_eq_true_eq, Bool.and_eq_true] at same
       exact
         q.taken held
           (by
@@ -79,7 +79,7 @@ theorem Queue.flushed {s : State} (q : Queue s) (id : Id) : Queue (Serve.flushed
     · exact
         q.flush held
           (by
-            intro o; exact o rfl)
+            intro o; exact o ⟨rfl, rfl⟩)
   · exact q
 
 /-- Turns kept are kept by a watch's end. -/
@@ -138,7 +138,7 @@ theorem Queue.readAttach {s : State} (q : Queue s) (id : Id) (bytes : List UInt8
   · exact q
 
 /-- Turns kept are kept by a parting of an attach's or a table's connection. -/
-theorem Queue.parted {s : State} (q : Queue s) (id : Id) (last : Option Table.Grid) :
+theorem Queue.parted {s : State} (q : Queue s) (id : Id) (last : Option Table.Look) :
     Queue (Serve.parted s id last).1 := by
   unfold Serve.parted
   split
@@ -152,7 +152,7 @@ theorem Queue.parted {s : State} (q : Queue s) (id : Id) (last : Option Table.Gr
           (by
             intro o; exact o)
   · rename_i ph held
-    exact q.look ⟨_, ph⟩ held (by trivial)
+    split <;> exact q.look ⟨_, ph⟩ held (by trivial)
   · rename_i _ held
     exact
       q.set held
@@ -212,7 +212,7 @@ theorem Queue.step {s : State} (q : Queue s) (ev : Event) : Queue (Serve.step s 
       exact q.toldLatest now
     · exact q
   | watched id screen left => exact q.watched id screen left
-  | tabled id grid => exact q.tabled id grid
+  | tabled id look => exact q.tabled id look
   | flush id => exact q.flushed id
   | unwatched id found said => exact q.unwatched id found said
   | read id bytes said => exact q.readAttach id bytes said
@@ -366,8 +366,8 @@ theorem grows_step (s : State) (ev : Event) (other : ev.writer = false) :
       first
       | exact Grows.enqueue _ _
       | exact Grows.refl _
-  | tabled id grid =>
-    show Grows s.queue (Serve.tabled s id grid).1.queue
+  | tabled id look =>
+    show Grows s.queue (Serve.tabled s id look).1.queue
     unfold Serve.tabled
     split <;>
       first
@@ -398,6 +398,7 @@ theorem grows_step (s : State) (ev : Event) (other : ev.writer = false) :
     · split
       · exact Grows.enqueue _ _
       · exact Grows.refl _
+    · split <;> exact Grows.enqueue _ _
     all_goals
       first
       | exact Grows.enqueue _ _
@@ -718,7 +719,8 @@ theorem UpdatesInTurn.not_ahead {W : Session.Wire.Codec} {M : Machine W} (h : Up
   exact not_grows_ahead ne ⟨kept, added, sub, turns, fresh⟩
 
 /-- The run that opens a table, whose first look found `blankGrid`. -/
-def tabledRun : List Event := cleanHandshake ++ [tableLine, .tabled (.integer 2) blankGrid]
+def tabledRun : List Event :=
+  cleanHandshake ++ [tableLine, .tabled (.integer 2) { grid := blankGrid }]
 
 /-- **A writer that finds no update due** leaves a table's first frame without its turn. -/
 theorem UpdatesInTurn.rejects_unqueued : ¬UpdatesInTurn (Machine.unqueued impl) := by

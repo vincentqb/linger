@@ -8,10 +8,10 @@ import all Linger.App.Proofs.Serve
 import Linger.App.Proofs.Readers
 import all Linger.Session.CoreCode.Wire
 
-/-! # A remote table shows exactly the frames its host's `serve` sends
+/-! # linger takes each frame a host's table sends as it is
 
 linger reads a frame of a host's table back exactly: `Table.Frame.read?` reads params as a frame
-just when serve-table 1 admits the frame and its members, as `Table.Frame.json` writes them, are the
+just when serve-table 2 admits the frame and its members, as `Table.Frame.json` writes them, are the
 params', whatever other members they hold, each part read back as the integer, the array or the
 scalar its JSON is. So what linger takes of a host's table (`Remote.tableRelay`) meets
 `Remote.Tables`, and of a given relay no other table relay does (`Remote.Tables.unique`). -/
@@ -133,9 +133,9 @@ theorem Color.read?_eq_some (v : Value) (c : Color) : Color.read? v = some c ↔
       simp [Color.json, Color.read?, (byte?_eq_some _ r).mpr rfl, (byte?_eq_some _ g).mpr rfl,
         (byte?_eq_some _ b).mpr rfl]
 
-/-- A pen reads back as exactly the pen whose JSON it is, of attributes at most 63. -/
+/-- A pen reads back as exactly the pen whose JSON it is, of attributes at most 127. -/
 theorem Pen.read?_eq_some (v : Value) (p : Pen) :
-    Pen.read? v = some p ↔ v = p.json ∧ p.attrs ≤ 63 := by
+    Pen.read? v = some p ↔ v = p.json ∧ p.attrs ≤ 127 := by
   constructor
   · intro h
     unfold Pen.read? at h
@@ -151,7 +151,7 @@ theorem Pen.read?_eq_some (v : Value) (p : Pen) :
   · rintro ⟨rfl, le⟩
     simp [Pen.json, Pen.read?, (Color.read?_eq_some _ _).mpr rfl, count?_integer, le]
 
-/-- A cell reads back as exactly the cell whose JSON it is, one serve-table 1 admits. -/
+/-- A cell reads back as exactly the cell whose JSON it is, one serve-table 2 admits. -/
 theorem Cell.read?_eq_some (v : Value) (c : Cell) :
     Cell.read? v = some c ↔ v = c.json ∧ Cell.Admitted c := by
   constructor
@@ -173,10 +173,10 @@ theorem Cell.read?_eq_some (v : Value) (c : Cell) :
     · rfl
     · contradiction
 
-/-- A run reads back as exactly the run whose JSON it is, its pen's attributes at most 63 and each
+/-- A run reads back as exactly the run whose JSON it is, its pen's attributes at most 127 and each
 of its cells admitted. -/
 theorem Span.read?_eq_some (v : Value) (s : Span) :
-    Span.read? v = some s ↔ v = s.json ∧ s.pen.attrs ≤ 63 ∧ ∀ c ∈ s.cells, Cell.Admitted c := by
+    Span.read? v = some s ↔ v = s.json ∧ s.pen.attrs ≤ 127 ∧ ∀ c ∈ s.cells, Cell.Admitted c := by
   have cells := mapM_eq_some Cell.read?_eq_some
   constructor
   · intro h
@@ -193,10 +193,10 @@ theorem Span.read?_eq_some (v : Value) (s : Span) :
     simp [Span.json, Span.read?, (Pen.read?_eq_some _ _).mpr ⟨rfl, le⟩, (cells _ _).mpr ⟨rfl, adm⟩]
 
 /-- A row a frame carries reads back as exactly the row whose JSON it is, each of its runs' pens'
-attributes at most 63 and each of their cells admitted. -/
+attributes at most 127 and each of their cells admitted. -/
 theorem rowRead?_eq_some (v : Value) (r : Nat × List Span) :
     rowRead? v = some r ↔
-      v = rowJson r ∧ ∀ s ∈ r.2, s.pen.attrs ≤ 63 ∧ ∀ c ∈ s.cells, Cell.Admitted c := by
+      v = rowJson r ∧ ∀ s ∈ r.2, s.pen.attrs ≤ 127 ∧ ∀ c ∈ s.cells, Cell.Admitted c := by
   have spans := mapM_eq_some Span.read?_eq_some
   constructor
   · intro h
@@ -213,22 +213,194 @@ theorem rowRead?_eq_some (v : Value) (r : Nat × List Span) :
     rintro ⟨rfl, adm⟩
     simp [rowJson, rowRead?, count?_integer, (spans _ _).mpr ⟨rfl, adm⟩]
 
+/-- A row of the history a frame carries reads back as exactly the runs whose JSON it is, runs
+serve-table 2 admits. -/
+theorem lineRead?_eq_some (v : Value) (spans : List Span) :
+    lineRead? v = some spans ↔
+      v = Value.array (spans.map Span.json).toArray ∧ Spans.Admitted spans := by
+  have runs := mapM_eq_some Span.read?_eq_some
+  constructor
+  · intro h
+    unfold lineRead? at h
+    split at h
+    · rename_i ss
+      obtain ⟨ss⟩ := ss
+      obtain ⟨rfl, adm⟩ := (runs _ _).mp h
+      exact ⟨rfl, adm⟩
+    · cases h
+  · rintro ⟨rfl, adm⟩
+    exact (runs _ _).mpr ⟨by simp, adm⟩
+
+/-- The modes a frame carries read back as exactly the modes whose JSON they are, modes serve-table
+2 admits. -/
+theorem Modes.read?_eq_some (v : Value) (m : Modes) :
+    Modes.read? v = some m ↔
+      v = m.json ∧
+        m.cursorShape ≤ 6 ∧
+        Terminal.Vt.Ref.Tracking m.mouse ∧ m.mouseEncoding ∈ [0, 1005, 1006, 1015, 1016] := by
+  constructor
+  · intro h
+    unfold Modes.read? at h
+    split at h
+    · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, count?_eq_some] at h
+      obtain ⟨shape, rfl, mouse, rfl, coding, rfl, h⟩ := h
+      split at h
+      · rename_i ok
+        cases h
+        obtain ⟨keys, shaped, tracked, coded⟩ := ok
+        cases keys
+        exact ⟨rfl, shaped, tracked, coded⟩
+      · cases h
+    · cases h
+  · rintro ⟨rfl, shaped, tracked, coded⟩
+    simp only [Modes.json, Modes.read?, List.toArray, Option.bind_eq_bind, count?_integer,
+      Option.bind_some]
+    split
+    · rfl
+    · rename_i no
+      exact absurd ⟨trivial, shaped, tracked, coded⟩ no
+
+/-- What a frame carries of its session's history reads back as exactly the edit whose JSON it is,
+one serve-table 2 admits. -/
+theorem Edit.read?_eq_some (v : Value) (e : Edit) :
+    Edit.read? v = some e ↔
+      v =
+          .table
+            #[("back", .integer e.back), ("dropped", .integer e.rows.dropped),
+              ("erase", .boolean e.erase), ("length", .integer e.length),
+              ("rows",
+                .array
+                  (e.rows.tail.map fun spans =>
+                      Value.array (spans.map Span.json).toArray).toArray)] ∧
+        e.length ≤ lengthCap ∧
+        e.back ≤ lengthCap ∧
+        e.rows.dropped + e.rows.tail.length ≤ e.length ∧
+        e.rows.tail.length ≤ historyCap ∧ ∀ row ∈ e.rows.tail, Spans.Admitted row := by
+  have lines := mapM_eq_some lineRead?_eq_some
+  constructor
+  · intro h
+    unfold Edit.read? at h
+    split at h
+    · rename_i rows
+      obtain ⟨rows⟩ := rows
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, count?_eq_some, lines] at h
+      obtain ⟨back, rfl, dropped, rfl, length, rfl, tail, ⟨rfl, adm⟩, h⟩ := h
+      split at h
+      · rename_i ok
+        cases h
+        obtain ⟨keys, held, backed, counted, carried⟩ := ok
+        cases keys
+        exact ⟨rfl, held, backed, counted, carried, adm⟩
+      · cases h
+    · cases h
+  · rintro ⟨rfl, held, backed, counted, carried, adm⟩
+    simp only [Edit.read?, List.toArray, Option.bind_eq_bind, count?_integer, Option.bind_some,
+      (lines _ e.rows.tail).mpr ⟨rfl, adm⟩]
+    split
+    · rfl
+    · rename_i no
+      exact absurd ⟨trivial, held, backed, counted, carried⟩ no
+
+/-- A clipboard write a frame carries reads back as exactly the write whose JSON it is, `null` for
+one too long to hold, a write serve-table 2 admits. -/
+theorem clipRead?_eq_some (v : Value) (c : Option Terminal.Mediation.Clip) :
+    clipRead? v = some c ↔ v = c.elim .null Clip.json ∧ ∀ x, c = some x → Clip.Admitted x := by
+  constructor
+  · intro h
+    unfold clipRead? at h
+    split at h
+    · cases h
+      exact ⟨rfl, fun x none => by cases none⟩
+    · split at h
+      · rename_i ok
+        cases h
+        exact
+          ⟨rfl, fun x same => by
+            cases same; exact ok⟩
+      · cases h
+    · cases h
+  · rintro ⟨rfl, adm⟩
+    cases c with
+    | none => rfl
+    | some x =>
+      have admitted := adm x rfl
+      simp only [Option.elim, Clip.json, clipRead?, List.toArray]
+      split
+      · rfl
+      · rename_i no
+        exact absurd admitted no
+
+/-- The clipboard writes a frame carries read back as exactly the writes whose JSON they are, at
+most `clipCap` of them, each admitted. -/
+theorem clipsRead?_eq_some (v : Value) (l : Log (Option Terminal.Mediation.Clip)) :
+    clipsRead? v = some l ↔
+      v =
+          .table
+            #[("dropped", .integer l.dropped),
+              ("writes", .array (l.tail.map fun c => c.elim .null Clip.json).toArray)] ∧
+        l.tail.length ≤ clipCap ∧ ∀ c, some c ∈ l.tail → Clip.Admitted c := by
+  have writes := mapM_eq_some clipRead?_eq_some
+  constructor
+  · intro h
+    unfold clipsRead? at h
+    split at h
+    · rename_i ws
+      obtain ⟨ws⟩ := ws
+      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, count?_eq_some, writes] at h
+      obtain ⟨dropped, rfl, tail, ⟨rfl, adm⟩, h⟩ := h
+      split at h
+      · rename_i ok
+        cases h
+        obtain ⟨keys, kept⟩ := ok
+        cases keys
+        exact ⟨rfl, kept, fun c mem => adm (some c) mem c rfl⟩
+      · cases h
+    · cases h
+  · obtain ⟨tail, dropped⟩ := l
+    rintro ⟨rfl, kept, adm⟩
+    simp only [clipsRead?, Option.bind_eq_bind, count?_integer, Option.bind_some,
+      (writes _ tail).mpr
+          ⟨rfl, fun c mem x same => by
+            subst same; exact adm x mem⟩]
+    split
+    · rfl
+    · rename_i no
+      exact absurd ⟨trivial, kept⟩ no
+
 /-! ## A frame, read back -/
 
-/-- A frame is written in params just when each of its five members, as `Frame.json` writes them, is
-the params'. -/
+/-- A frame is written in params just when each of its eight members, as `Frame.json` writes them,
+is the params'. -/
 theorem Frame.writtenIn_iff (f : Frame) (params : Value) :
     f.WrittenIn params ↔
-      member? "cursor" params =
+      member? "clipboard" params =
+          some
+            (.table
+              #[("dropped", .integer f.passed.clips.dropped),
+                ("writes",
+                  .array (f.passed.clips.tail.map fun c => c.elim .null Clip.json).toArray)]) ∧
+        member? "cursor" params =
           some (.array #[.integer f.cursor.y, .integer f.cursor.x, .boolean f.cursor.visible]) ∧
+        member? "history" params =
+          some
+            (.table
+              #[("back", .integer f.passed.history.back),
+                ("dropped", .integer f.passed.history.rows.dropped),
+                ("erase", .boolean f.passed.history.erase),
+                ("length", .integer f.passed.history.length),
+                ("rows",
+                  .array
+                    (f.passed.history.rows.tail.map fun spans =>
+                        Value.array (spans.map Span.json).toArray).toArray)]) ∧
+        member? "modes" params = some f.modes.json ∧
         member? "rows" params = some (.array (f.changed.map rowJson).toArray) ∧
         member? "size" params = some (.array #[.integer f.rows, .integer f.cols]) ∧
         member? "title" params =
           some (.array (f.title.toList.map fun ch => Value.integer ch.toNat).toArray) ∧
         member? "version" params = some (.integer f.version) := by
-  simp [Frame.WrittenIn, Frame.head, Frame.tail]
+  simp [Frame.WrittenIn, Frame.lead, Frame.head, Frame.tail]
 
-/-- What linger reads as a frame is one serve-table 1 admits, written in the params it read. -/
+/-- What linger reads as a frame is one serve-table 2 admits, written in the params it read. -/
 theorem Frame.read?_sound {params : Value} {f : Frame} (h : Frame.read? params = some f) :
     Admits f ∧ f.WrittenIn params := by
   unfold Frame.read? at h
@@ -255,17 +427,27 @@ theorem Frame.read?_sound {params : Value} {f : Frame} (h : Frame.read? params =
         split at h
         · rename_i scalars htitle
           simp only [Option.bind_eq_some_iff, Option.map_eq_map, Option.map_eq_some_iff] at h
-          obtain ⟨title, ⟨cs, hcs, rfl⟩, h⟩ := h
+          obtain
+            ⟨title, ⟨cs, hcs, rfl⟩, modes, ⟨mv, hmv, hmodes⟩, history, ⟨ev, hev, hhistory⟩, clips,
+              ⟨cv, hcv, hclips⟩, h⟩ :=
+            h
           split at h
           · rename_i ok
             cases h
             have rowsOk := (mapM_eq_some rowRead?_eq_some _ _).mp hchanged
             have titleOk := (scalars?_eq_some _ _).mp hcs
+            obtain ⟨rfl, shaped, tracked, coded⟩ := (Modes.read?_eq_some _ _).mp hmodes
+            obtain ⟨rfl, held, backed, counted, carried, kept⟩ :=
+              (Edit.read?_eq_some _ _).mp hhistory
+            obtain ⟨rfl, writes, admitted⟩ := (clipsRead?_eq_some _ _).mp hclips
             obtain ⟨rle, cle, all⟩ := ok
             rw [List.all_eq_true] at all
-            refine ⟨⟨rle, cle, fun row mem => ⟨by simpa using all row mem, rowsOk.2 row mem⟩⟩, ?_⟩
+            refine
+              ⟨⟨rle, cle, fun row mem => ⟨by simpa using all row mem, rowsOk.2 row mem⟩, shaped,
+                  tracked, coded, held, backed, counted, carried, kept, writes, admitted⟩,
+                ?_⟩
             rw [Frame.writtenIn_iff]
-            refine ⟨hcursor, ?_, hsize, ?_, hv⟩
+            refine ⟨hcv, hcursor, hev, hmv, ?_, hsize, ?_, hv⟩
             · rw [hrows]
               obtain ⟨lines⟩ := lines
               simp only at rowsOk
@@ -280,29 +462,37 @@ theorem Frame.read?_sound {params : Value} {f : Frame} (h : Frame.read? params =
     · simp at h
   · simp at h
 
-/-- linger reads a frame serve-table 1 admits back from any params it is written in. -/
+/-- linger reads a frame serve-table 2 admits back from any params it is written in. -/
 theorem Frame.read?_complete {params : Value} {f : Frame} (admits : Admits f)
     (written : f.WrittenIn params) : Frame.read? params = some f := by
   rw [Frame.writtenIn_iff] at written
-  obtain ⟨hcursor, hrows, hsize, htitle, hversion⟩ := written
-  obtain ⟨rle, cle, rowsOk⟩ := admits
+  obtain ⟨hclips, hcursor, hhistory, hmodes, hrows, hsize, htitle, hversion⟩ := written
+  obtain
+    ⟨rle, cle, rowsOk, shaped, tracked, coded, held, backed, counted, carried, kept, writes,
+      admitted⟩ :=
+    admits
   have changed : (f.changed.map rowJson).toArray.toList.mapM rowRead? = some f.changed :=
     (mapM_eq_some rowRead?_eq_some _ _).mpr ⟨by simp, fun r mem => (rowsOk r mem).2⟩
   have title :
     (f.title.toList.map fun ch => Value.integer ch.toNat).toArray.toList.mapM scalar? =
       some f.title.toList :=
     (scalars?_eq_some _ _).mpr (by simp)
+  have modes := (Modes.read?_eq_some _ f.modes).mpr ⟨rfl, shaped, tracked, coded⟩
+  have history :=
+    (Edit.read?_eq_some _ f.passed.history).mpr ⟨rfl, held, backed, counted, carried, kept⟩
+  have clips := (clipsRead?_eq_some _ f.passed.clips).mpr ⟨rfl, writes, admitted⟩
   have cond :
     f.rows ≤ 1000 ∧ f.cols ≤ 1000 ∧ (f.changed.all fun r => decide (r.1 < f.rows)) = true :=
     ⟨rle, cle, List.all_eq_true.mpr fun r mem => by simpa using (rowsOk r mem).1⟩
   unfold Frame.read?
-  simp only [hversion, hsize, hrows, hcursor, htitle, Option.bind_eq_bind, Option.bind_some,
-    count?_integer, changed, title, Option.map_eq_map, Option.map_some, String.ofList_toList]
+  simp only [hversion, hsize, hrows, hcursor, htitle, hmodes, hhistory, hclips, Option.bind_eq_bind,
+    Option.bind_some, count?_integer, changed, title, modes, history, clips, Option.map_eq_map,
+    Option.map_some, String.ofList_toList]
   split
   · rfl
   · contradiction
 
-/-- **linger reads params as a frame exactly when serve-table 1 admits the frame and it is
+/-- **linger reads params as a frame exactly when serve-table 2 admits the frame and it is
 written in them.** -/
 theorem Frame.read?_eq_some (params : Value) (f : Frame) :
     Frame.read? params = some f ↔ Admits f ∧ f.WrittenIn params :=
@@ -325,21 +515,21 @@ theorem update_notification (id : Id) (f : Frame) (closed : Option Result) :
 /-- An update's params name its subscription. -/
 theorem update_subscription (id : Id) (f : Frame) (closed : Option Result) :
     member? "subscription" (update id f closed) = some id.value := by
-  cases closed <;> simp [update, optional, Frame.head, Frame.tail, member?, List.lookup]
+  cases closed <;> simp [update, optional, Frame.lead, Frame.head, Frame.tail, member?, List.lookup]
 
 /-- An update's params carry how the table ended, on its last update. -/
 theorem update_closed (id : Id) (f : Frame) (closed : Option Result) :
     member? "closed" (update id f closed) = closed.map Result.json := by
-  cases closed <;> simp [update, optional, Frame.head, Frame.tail, member?, List.lookup]
+  cases closed <;> simp [update, optional, Frame.lead, Frame.head, Frame.tail, member?, List.lookup]
 
 /-- An update's frame is written in its params. -/
 theorem update_writtenIn (id : Id) (f : Frame) (closed : Option Result) :
     f.WrittenIn (update id f closed) := by
   intro m mem
-  simp only [Frame.head, Frame.tail, List.cons_append, List.nil_append, List.mem_cons,
+  simp only [Frame.lead, Frame.head, Frame.tail, List.cons_append, List.nil_append, List.mem_cons,
     List.not_mem_nil, or_false] at mem
-  rcases mem with rfl | rfl | rfl | rfl | rfl <;> cases closed <;>
-    simp [update, optional, Frame.head, Frame.tail, member?, List.lookup]
+  rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> cases closed <;>
+    simp [update, optional, Frame.lead, Frame.head, Frame.tail, member?, List.lookup]
 
 end Table
 
@@ -380,7 +570,7 @@ theorem Remote.tableEnd_relay (id : Id) (params : Value) :
       simp (config := { decide := true }) [member?, List.lookup, Remote.outputFrames,
         Linger.Session.Wire.inputChunks, ExactJSON.RPC.RequestId.of?, ExactJSON.RPC.RequestId.value]
 
-/-- **A remote table shows exactly the frames its host's `serve` sends.** -/
+/-- **linger takes each frame a host's table sends as it is** (`Remote.Tables`). -/
 theorem Remote.tables (id : Id) : Remote.Tables Remote.tableRelay Remote.relay id := by
   refine ⟨?_, ?_, ?_, ?_⟩
   · intro grid message params f update named admits written
@@ -411,7 +601,7 @@ theorem Remote.tables (id : Id) : Remote.Tables Remote.tableRelay Remote.relay i
 /-- **Of a given relay, at most one table relay meets `Remote.Tables` at `id`**: its four cases
 cover every line, so that they state what it takes of each as an equation. -/
 theorem Remote.Tables.unique {relay : Id → Value → List Session.Wire.Msg} {id : Id}
-    {t t' : Id → Option Table.Grid → Value → Option Table.Grid × List Session.Wire.Msg}
+    {t t' : Id → Option Table.Grid → Value → Option Table.Look × List Session.Wire.Msg}
     (h : Remote.Tables t relay id) (h' : Remote.Tables t' relay id) : t id = t' id := by
   funext grid message
   by_cases update : ∃ params, notification? message = some ("session/table/changed", params)

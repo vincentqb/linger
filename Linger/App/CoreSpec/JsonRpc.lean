@@ -57,6 +57,20 @@ def Line.keys (data : String) : Except String Bool :=
   | some bytes => .ok !bytes.isEmpty
   | none => .error notBase64
 
+/-- Whether `session/keys`'s events are any, when each names an event that fits a message alone
+(`Stroke.events?`), or why its params are not taken (`unreadStroke`). -/
+@[expose]
+def Line.strokes (strokes : List Stroke) : Except String Bool :=
+  match Stroke.events? strokes with
+  | some events => .ok !events.isEmpty
+  | none => .error unreadStroke
+
+/-- Whether each of `session/keys`'s events, when `Stroke.events?` reads them, fits a line to a
+host's `serve` alone as a request (`Far.fits`, `Far.keysLine`). -/
+@[expose]
+def Line.fitsFar (strokes : List Stroke) : Bool :=
+  (Stroke.events? strokes).all fun events => events.all fun e => Far.fits true (Far.keysLine [e])
+
 /-- That `session/resize`'s size is a message, when `serve` takes it (`Sizable`), or why its params
 are not taken (`sizeRange`). -/
 @[expose]
@@ -73,16 +87,17 @@ def Line.full : Link → ExactJSON.RPC.Error
 /-- **What a control of an attach's conversation comes to**, of a line that relays no control to
 await its daemon, nor forwards one to a host, its call held as `ctx` says, its results `result`,
 after the calls before it left `h`, for the attach or the table `key`, `session/detach` (`detach`)
-or a control with a message or none (`carries`), or why its params are not taken: its params
-refused, as invalid params; a detach of an attach or a table asked for or open answered `done`,
-ending it; any other control of one asked for, or of no attach or table open, refused as naming no
-subscription (`noSuchSubscription`), and of a read-only one refused (`readOnlyRefused`); then a
-request of its own with no message answered `done`, and one with a message, which went on no
-connection, refused at its link's cap (`Line.full`); a notification answered `done`; and a control
-in a batch refused (`controlAlone`). -/
+or a control with a message or none (`carries`), or why its params are not taken, and whether its
+message fits a line to a host (`fits`): its params refused, as invalid params; a detach of an
+attach or a table asked for or open answered `done`, ending it; any other control of one asked for,
+or of no attach or table open, refused as naming no subscription (`noSuchSubscription`), and of a
+read-only one refused (`readOnlyRefused`); then a request of its own to a host whose message does
+not fit refused as invalid params (`keysTooLong`), one with no message answered `done`, and one
+with a message, which went on no connection, refused at its link's cap (`Line.full`); a
+notification answered `done`; and a control in a batch refused (`controlAlone`). -/
 @[expose]
 def Line.converse {D : Type} (result : Api.Found → Shows → Value) (ctx : Option (Option Id))
-    (h : Line.Held D) (key : Id) (detach : Bool) (carries : Except String Bool) :
+    (h : Line.Held D) (key : Id) (detach : Bool) (carries : Except String Bool) (fits : Bool) :
     Line.Slot × Line.Held D :=
   match carries with
   | .error why => (.now (.error (ExactJSON.RPC.invalidParams why)), h)
@@ -100,8 +115,15 @@ def Line.converse {D : Type} (result : Api.Found → Shows → Value) (ctx : Opt
           else
             match ctx with
             | some (some _) =>
-              if carries then (.now (.error (Line.full link)), h)
-              else (.now (.ok (result .done {})), h)
+              match link with
+              | .far _ =>
+                if !fits then (.now (.error (ExactJSON.RPC.invalidParams keysTooLong)), h)
+                else
+                  if carries then (.now (.error (Line.full link)), h)
+                  else (.now (.ok (result .done {})), h)
+              | .near _ =>
+                if carries then (.now (.error (Line.full link)), h)
+                else (.now (.ok (result .done {})), h)
             | some none => (.now (.ok (result .done {})), h)
             | none => (.now (.error (refused controlAlone)), h)
       | _, _ => (.now (.error noSuchSubscription), h)
@@ -112,13 +134,14 @@ no control to await its daemon, nor forwards one to a host, whose calls' request
 reads and whose results are `J.result`, its call held as `ctx` says, after the calls before it left
 `h`: `sessions/unsubscribe` answered `done` when it names the subscription or a watch, closing
 them, and else refused as naming none (`noSuchSubscription`); a control of an attach's
-conversation as `Line.converse` says, its keys' or its size's params as `Line.keys` and
-`Line.size` take them; `session/resize` or `session/detach` naming both a session and a
-subscription, or neither, refused (`oneTarget`); a call whose request `J.request?` refuses,
-refused as invalid params; a subscription's request, which opened nothing, refused, a request of
-its own as its `refused` result, and else as no message of its own (`alone`); any other call
-performed as its request, unless its line performed `maxAsks` already, when it is refused
-(`tooMany`); and a call with no request, refused (`notInitialized`). -/
+conversation as `Line.converse` says, its keys', its key events' or its size's params as
+`Line.keys`, `Line.strokes` and `Line.size` take them, and its key events' fit as `Line.fitsFar`
+measures it; `session/resize` or `session/detach` naming
+both a session and a subscription, or neither, refused (`oneTarget`); a call whose request
+`J.request?` refuses, refused as invalid params; a subscription's request, which opened nothing,
+refused, a request of its own as its `refused` result, and else as no message of its own (`alone`);
+any other call performed as its request, unless its line performed `maxAsks` already, when it is
+refused (`tooMany`); and a call with no request, refused (`notInitialized`). -/
 @[expose]
 def Line.ready {D : Type} (J : Json) (ctx : Option (Option Id)) (h : Line.Held D) :
     Method → Line.Slot × Line.Held D
@@ -126,10 +149,12 @@ def Line.ready {D : Type} (J : Json) (ctx : Option (Option Id)) (h : Line.Held D
     if h.subscription = some key ∨ (h.watching key).isSome then
       (.now (.ok (J.result .done {})), h.close key)
     else (.now (.error noSuchSubscription), h)
-  | .«session/input» data key => Line.converse J.result ctx h key false (Line.keys data)
+  | .«session/input» data key => Line.converse J.result ctx h key false (Line.keys data) true
+  | .«session/keys» strokes key =>
+    Line.converse J.result ctx h key false (Line.strokes strokes) (Line.fitsFar strokes)
   | .«session/resize» cols none rows (some key) =>
-    Line.converse J.result ctx h key false (Line.size cols rows)
-  | .«session/detach» none (some key) => Line.converse J.result ctx h key true (.ok false)
+    Line.converse J.result ctx h key false (Line.size cols rows) true
+  | .«session/detach» none (some key) => Line.converse J.result ctx h key true (.ok false) true
   | .«session/resize» _ _ _ (some _) | .«session/detach» _ (some _) |
     .«session/resize» _ none _ none | .«session/detach» none none =>
     (.now (.error (ExactJSON.RPC.invalidParams oneTarget)), h)

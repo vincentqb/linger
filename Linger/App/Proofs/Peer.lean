@@ -2,9 +2,9 @@ module
 
 import Linger.App.CoreCode.Peer
 
-/-! # serve-table 1's peer
+/-! # serve-table 2's peer
 
-Each field of serve-table 1's peer, `Linger.App.Serve.peer`, is the function of its name, by which
+Each field of serve-table 2's peer, `Linger.App.Serve.peer`, is the function of its name, by which
 simp and the proofs of the headlines that state it read the bundle.
 -/
 

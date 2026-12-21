@@ -1182,18 +1182,27 @@ theorem getRow_scrollDownIn (v : Vt) (top bot : Nat) (j : Nat) :
     foldl_set_bwd v.grid bot (bot - top) (by omega) (fun j => v.getRow (j - 1))]
   rfl
 
-/-- A scroll up changes the grid, how its rows end and the history. -/
+/-- A scroll up changes the grid, how its rows end, the history and its count of pushes. -/
 theorem scrollUpPush_fields (v : Vt) (top bot : Nat) (a : Bool) (e : End) :
     v.scrollUpPush top bot a e =
       { v with
         grid := (v.scrollUpPush top bot a e).grid, ends := (v.scrollUpPush top bot a e).ends,
-        sb := (v.scrollUpPush top bot a e).sb } := rfl
+        sb := (v.scrollUpPush top bot a e).sb, pushed := (v.scrollUpPush top bot a e).pushed } :=
+  rfl
 
 theorem scrollUpIn_fields (v : Vt) (top bot : Nat) (a : Bool) :
     v.scrollUpIn top bot a =
       { v with
         grid := (v.scrollUpIn top bot a).grid, ends := (v.scrollUpIn top bot a).ends,
-        sb := (v.scrollUpIn top bot a).sb } := rfl
+        sb := (v.scrollUpIn top bot a).sb, pushed := (v.scrollUpIn top bot a).pushed } := rfl
+
+/-- A scroll that keeps no history counts no push. -/
+theorem pushed_scrollUpIn_false (v : Vt) (top bot : Nat) :
+    (v.scrollUpIn top bot false).pushed = v.pushed := by
+  show
+    (if (top == 0 && v.altGrid.isNone && false) = true then v.pushed + 1 else v.pushed) = v.pushed
+  rw [Bool.and_false]
+  rfl
 
 theorem scrollDownIn_fields (v : Vt) (top bot : Nat) :
     v.scrollDownIn top bot =
@@ -1402,13 +1411,13 @@ theorem same_with_history (b : Ref.Screen) (c c' : Ref.Grid) (e e' : Nat → End
       ⟨g, e, h, fun _ _ _ _ => rfl, fun _ _ => rfl⟩, id, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
       fun _ _ _ _ => rfl, rfl, he, fun _ _ => rfl, rfl, rfl, rfl⟩
 
-/-- A terminal whose grid, row ends and history alone differ from another's, read against the
-other's screen with its cells, row ends and history replaced. -/
+/-- A terminal whose grid, row ends, history and count of pushes alone differ from another's, read
+against the other's screen with its cells, row ends and history replaced. -/
 theorem same_of_frameAll {v u : Vt} (c : Ref.Grid) (e : Nat → End) (l : List (Row × End))
     (hf :
       u =
         { v with
-          grid := u.grid, ends := u.ends, sb := u.sb })
+          grid := u.grid, ends := u.ends, sb := u.sb, pushed := u.pushed })
     (hsize : u.grid.size = v.rows)
     (hcell : ∀ y < v.rows, ∀ x < v.cols, (u.getRow y).getD x default = c x y)
     (hend : ∀ y < v.rows, u.rowEnd y = e y) (hl : historyOf u.sb = l) :
@@ -1922,8 +1931,8 @@ theorem repeat_scrollUp {v : Vt} (hs : Shape v) (y bot : Nat) (hyb : y ≤ bot) 
     have hb' : bot < u.rows := by
       rw [e]; exact hb
     refine
-      ⟨by rw [scrollUpIn_fields, e], shape_scrollUpIn hs' _ _ _, fun x hx j hj => ?_, fun _ =>
-        ⟨fun j => ?_, ?_⟩⟩
+      ⟨by rw [scrollUpIn_fields, pushed_scrollUpIn_false, e], shape_scrollUpIn hs' _ _ _,
+        fun x hx j hj => ?_, fun _ => ⟨fun j => ?_, ?_⟩⟩
     · have hx' : x < u.cols := by
         rw [e]; exact hx
       have hj' : j < u.rows := by
@@ -2168,7 +2177,8 @@ theorem repeat_scrollUp_ok {w : Vt} (hs : Shape w) (htb : w.top ≤ w.bot) (hb :
         { w with
           grid := ((List.range k).foldl (fun v _ => v.scrollUp) w).grid,
           ends := ((List.range k).foldl (fun v _ => v.scrollUp) w).ends,
-          sb := ((List.range k).foldl (fun v _ => v.scrollUp) w).sb } ∧
+          sb := ((List.range k).foldl (fun v _ => v.scrollUp) w).sb,
+          pushed := ((List.range k).foldl (fun v _ => v.scrollUp) w).pushed } ∧
       Shape ((List.range k).foldl (fun v _ => v.scrollUp) w) ∧
       ((List.range k).foldl (fun v _ => v.scrollUp) w).sb.data.size ≤ sbCap := by
   induction k with

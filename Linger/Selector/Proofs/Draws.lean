@@ -1412,7 +1412,12 @@ private theorem osc_not (p : List UInt8) (st : Bool) : ¬DrawTok (.osc p st) := 
     unfold Token.verdict at hv
     split at hv
     · cases hv
-    · obtain ⟨s, hs, hn⟩ := osc_reads p ss hv
+    · have shown : oscVerdict p = .reads ss := by
+        simp only [Token.unowned] at hv
+        split at hv
+        · exact hv
+        · cases hv
+      obtain ⟨s, hs, hn⟩ := osc_reads p ss shown
       exact hn (hd s hs)
   · cases hc
 

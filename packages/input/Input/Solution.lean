@@ -1,12 +1,15 @@
 module
 
 public import Input.CoreCode
+public import Input.CoreCode.Encode
 public import Input.CoreSpec.Wrong
+import all Input.CoreSpec
 import all Input.CoreCode
 import Input.Proofs
+import Input.Proofs.Encode
 
-/-! The input decoder's headline theorems, proved of the decoder: `lake comparator` checks that
-these are exactly the statements of `Challenge.lean`. -/
+/-! The input package's headline theorems, proved of its decoder and its encoder: `lake comparator`
+checks that these are exactly the statements of `Challenge.lean`. -/
 
 public section
 
@@ -284,5 +287,77 @@ theorem decode_conforms_rejects_narrow :
   -- private mode 1005's column 200, its lead read as a value of its own
   intro h
   exact List.cons_ne_nil _ _ (congrArg Prod.snd (h (.mouseWide 200 0 0)))
+
+theorem encode_conforms (m : Input.Modes) (e : Input.Event) :
+    Input.encode m e = Input.Event.bytes m e := Input.encode_eq_bytes m e
+
+theorem encode_conforms_rejects_csi :
+    ¬∀ (m : Input.Modes) (e : Input.Event), Input.csiAlways m e = Input.Event.bytes m e := by
+  intro h
+  exact absurd (h { appCursor := true } (.key .up {})) (by decide +kernel)
+
+theorem encode_conforms_rejects_bracketed :
+    ¬∀ (m : Input.Modes) (e : Input.Event), Input.alwaysBracketed m e = Input.Event.bytes m e := by
+  intro h
+  exact absurd (h {} (.paste "")) (by decide +kernel)
+
+theorem encode_conforms_rejects_x10 :
+    ¬∀ (m : Input.Modes) (e : Input.Event), Input.x10Always m e = Input.Event.bytes m e := by
+  intro h
+  exact
+    absurd
+      (h { tracking := .normal, coding := .utf8 }
+        (.mouse { action := .press, button := .left, column := 300, row := 0 }))
+      (by decide +kernel)
+
+theorem encode_conforms_rejects_motion :
+    ¬∀ (m : Input.Modes) (e : Input.Event), Input.anyMotion m e = Input.Event.bytes m e := by
+  intro h
+  exact
+    absurd
+      (h { tracking := .normal }
+        (.mouse { action := .motion, button := .none, column := 0, row := 0 }))
+      (by decide +kernel)
+
+theorem encode_reads_back (m : Input.Modes) (es : List Input.Event)
+    (settle : ∀ e ∈ es.dropLast, Input.Event.settles m e = true) :
+    Input.readBack Input.feed Input.flush (es.flatMap (Input.encode m)) =
+      ({}, es.flatMap (Input.Event.keys m)) := Input.readBack_encode m es settle
+
+theorem encode_reads_back_rejects_raw :
+    ¬∀ (m : Input.Modes) (es : List Input.Event),
+        (∀ e ∈ es.dropLast, Input.Event.settles m e = true) →
+          Input.readBack Input.feed Input.flush (es.flatMap (Input.pasteRaw m)) =
+            ({}, es.flatMap (Input.Event.keys m)) := by
+  intro h
+  exact absurd (h {} [.paste (String.ofList ['\x01'])] (by simp)) (by decide +kernel)
+
+theorem encode_reads_back_rejects_bracketed :
+    ¬∀ (m : Input.Modes) (es : List Input.Event),
+        (∀ e ∈ es.dropLast, Input.Event.settles m e = true) →
+          Input.readBack Input.feed Input.flush (es.flatMap (Input.alwaysBracketed m)) =
+            ({}, es.flatMap (Input.Event.keys m)) := by
+  intro h
+  exact absurd (h {} [.paste (String.ofList ['\t'])] (by simp)) (by decide +kernel)
+
+theorem paste_stays_inside (m : Input.Modes) (text : String) (bracketed : m.bracketedPaste = true) :
+    ∃ body : List UInt8,
+      Input.encode m (.paste text) =
+          Input.Seq.bytes .pasteStart ++ body ++ Input.Seq.bytes .pasteEnd ∧
+        (0x1B : UInt8) ∉ body := Input.encode_paste_inside m text bracketed
+
+theorem paste_stays_inside_rejects_raw :
+    ¬∀ (m : Input.Modes) (text : String),
+        m.bracketedPaste = true →
+          ∃ body : List UInt8,
+            Input.pasteRaw m (.paste text) =
+                Input.Seq.bytes .pasteStart ++ body ++ Input.Seq.bytes .pasteEnd ∧
+              (0x1B : UInt8) ∉ body := by
+  intro h
+  obtain ⟨body, same, clean⟩ := h { bracketedPaste := true } (String.ofList ['\x1b']) rfl
+  have raw : (String.ofList ['\x1b']).toUTF8.toList = [0x1B] := by decide +kernel
+  simp only [Input.pasteRaw, ↓reduceIte, raw] at same
+  have inside : [0x1B] = body := List.append_cancel_left (List.append_cancel_right same)
+  exact clean (inside ▸ List.mem_singleton_self _)
 
 end Input

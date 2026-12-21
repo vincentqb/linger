@@ -1,7 +1,7 @@
 # Contributing to linger
 
 Terminal session attachment, recovery and selection in Lean 4. The executable,
-namespaces and source tree use `linger` / `Linger`; checkpoints use `LNGR` v10, and v1 to v9 still load.
+namespaces and source tree use `linger` / `Linger`; checkpoints use `LNGR` v12, and v1 to v11 still load.
 
 ## Build and verify
 
@@ -92,9 +92,11 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   daemons and offline readers claim a session's locks and the names that lead to sessions' IDs,
   with the names directory. `CoreSpec/Values.lean`, which `CoreSpec.lean` imports, holds the values
   a session exchanges, a start's answer, how its processes end, the wire and the end record's
-  bytes. `CoreSpec/Frozen.lean` holds what older lingers wrote, byte for byte, which
-  `formats_round_trip` and `names_one_to_one` state read as each meant; a new format adds its
-  frozen reference there, from the build that writes it, and raises its kind's `version`.
+  bytes. `CoreSpec/Formats.lean`, over `CoreSpec.lean`, states that every format linger writes
+  reads back, and reads what older lingers wrote. `CoreSpec/Frozen.lean` holds what older lingers
+  wrote, byte for byte, which `formats_round_trip` and `names_one_to_one` state read as each
+  meant; a new format adds its frozen reference there, from the build that writes it, and raises
+  its kind's `version`.
 - `Linger/Selector/`: interactive selection: `Key` bindings of the `input` package's keys and
   the `Picker`, which ranks names with the `fuzzy` package, one bundle, `Linger.Selector.impl`, of
   the spec's `Machine` (`CoreCode/Picker.lean`); `WorldCode.lean` runs the picker on a terminal.
@@ -118,8 +120,8 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   `Linger.App.Serve.json`, of the spec's `Serve.Json` (`CoreCode/Json.lean`), what it shows of a
   screen, one bundle,
   `Linger.App.Serve.screen`, of the spec's `Serve.Screener` (`CoreCode/Screener.lean`), of the
-  screens, serve-table 1's tables and the logs of `CoreSpec/Screen.lean`, which `CoreSpec.lean`
-  imports, and serve-table 1's peer, one bundle, `Linger.App.Serve.peer`, of the spec's
+  screens, serve-table 2's tables and the logs of `CoreSpec/Screen.lean`, which `CoreSpec.lean`
+  imports, and serve-table 2's peer, one bundle, `Linger.App.Serve.peer`, of the spec's
   `Serve.Table.Peer.Machine` (`CoreCode/Peer.lean`), and `WorldCode/Serve.lean` its executor;
   `CoreSpec/Commands.lean`, which `CoreSpec.lean` imports, states the route, the operations and
   their commands, a record's fields, the requests, and the spec's `Cli` and `Client.Policy`;
@@ -128,12 +130,13 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   writes a host's `serve`; `CoreSpec/Serve.lean`, which `CoreSpec.lean` imports, the methods `serve`
   answers and the calls they make, the params each reads and why a call's do not read, the lines
   of its input, the sessions table, what a connection watches, the spec's `Serve.Machine`, its
-  events and effects, the turns its writer takes, serve-table 1's frames and its peer, and what
+  events and effects, the turns its writer takes, serve-table 2's frames and its peer, and what
   `serve` shows of a screen, with the predicates of a connection's frames and counts, over which
   `CoreSpec.lean` states `OneRequest`, `SubscriptionsExact` and `UpdatesInTurn`;
   `CoreSpec/JsonRpc.lean`, over `CoreSpec/Serve.lean`, a line's model, what each of its calls
   comes to, the requests it performs and its answers, and that a connection speaks JSON-RPC 2.0,
-  `IsJsonRpc`;
+  `IsJsonRpc`; `CoreSpec/Wrong/Serve.lean`, which `CoreSpec/Wrong.lean` imports, `serve`'s wrong
+  parts;
   `CoreSpec/Owners.lean` states where a session's fields come from, `FieldsFromOwners`, over a
   session's parts, and `CoreSpec/Session.lean` the predicates of `CoreSpec.lean` and of
   `CoreSpec/Owners.lean` that read a session of a `Session.Machine`, over its fields.
@@ -155,7 +158,8 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   linger's world claims.
 - `packages/`: Lake packages linger requires by path, each with its own `Challenge.lean`,
   solution and statement step, and laid out by role as a component is: `fuzzy`, the fuzzy
-  matcher (namespace `Fuzzy`), `input`, the bounded terminal key decoder (`Input`), `terminal`,
+  matcher (namespace `Fuzzy`), `input`, the bounded terminal key decoder and the encoder of
+  the bytes a program reads of a client's events (`Input`, `CoreCode/Encode.lean`), `terminal`,
   the VT toolkit (`Terminal`): the emulator `Vt`, `Render`, streaming `Replay`, child-facing
   `Mediation` and safe `Title` updates, and `os`, the operating system (`Os`): `WorldSpec.lean`
   holds the foreign declarations and the world claims the bounded waits, an upgrade's exec, what

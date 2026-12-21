@@ -37,9 +37,10 @@ example :
       { init := Vt.init, feed := Vt.feed, resize := Vt.resize, quiesce := Vt.quiesce,
         Decodable := Vt.Decodable, colCount := Vt.colCount, rowCount := Vt.rowCount,
         getRow := Vt.getRow, cursorPos := Vt.cursorPos, getModes := Vt.getModes, stick := stick,
-        windowTitle := Vt.windowTitle, atBoundary := Vt.atBoundary, screenText := Render.screenText,
-        textChar := Render.textChar, rowText := Render.rowText, utf8s := Render.utf8s,
-        trim := Render.dropTrailingBlanks } := rfl
+        windowTitle := Vt.windowTitle, atBoundary := Vt.atBoundary, scrollback := Vt.scrollback,
+        pushes := Vt.pushes, takes := Vt.takes, erases := Vt.erases,
+        screenText := Render.screenText, textChar := Render.textChar, rowText := Render.rowText,
+        utf8s := Render.utf8s, trim := Render.dropTrailingBlanks } := rfl
 
 /-- Unknown constant `Terminal.Replay.Plan.mk` -/
 #guard_msgs (error, substring := true) in

@@ -166,7 +166,7 @@ why when its command's usage line alone does not (`cli.complaint`) and quoting t
 the version read the namespace first (`Paths.dirs`, `versionText`), and an error of that read is
 said and answered as one a request throws (`refusing`). The route makes
 bare invocation help (`Entry.Route.of`).
-`serve` performs its requests through `server`, and `serve-table` speaks serve-table 1 through
+`serve` performs its requests through `server`, and `serve-table` speaks serve-table 2 through
 `peer`, which `main` passes, with this command line's namespace and its remote hosts, whose
 transports reach no terminal: the one `serve` may have is its client's, and `serve-table`'s its
 pane's. `main` routes interactive selection and tmux interchange elsewhere; `__daemon` and its kin

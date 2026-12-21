@@ -27,20 +27,21 @@ namespace Linger.App.Serve
 
 /-- **What linger takes of a line the host's `serve` wrote** for the table `id`, whose subscriber
 holds `grid`: an update of the table, the notification `session/table/changed` naming it
-(`notification?`), is a frame, which it applies to the grid by serve-table 1's rule
-(`Table.Grid.apply`), giving the grid its subscriber then holds, and, when the update carries
-`closed`, the message that ends the attach as the host's table ended (`Remote.ending`); a frame
-serve-table 1 does not admit (`Table.Frame.read?`) ends it as a lost connection does
-(`Remote.unadmitted`); and any other line is relayed as an attach's (`Remote.relay`), the answer of
-the table's request, when it is no `done`, a refusal that says what the host said. -/
+(`notification?`), is a frame, which it applies to the grid by serve-table 2's rule
+(`Table.Grid.apply`), giving the look of the grid its subscriber then holds and of what passed as
+the frame carries it, and, when the update carries `closed`, the message that ends the attach as
+the host's table ended (`Remote.ending`); a frame serve-table 2 does not admit
+(`Table.Frame.read?`) ends it as a lost connection does (`Remote.unadmitted`); and any other line is
+relayed as an attach's (`Remote.relay`), the answer of the table's request, when it is no `done`, a
+refusal that says what the host said. -/
 private def Remote.tableRelay (id : Id) (grid : Option Table.Grid) (message : ExactJSON.Value) :
-    Option Table.Grid × List Linger.Session.Wire.Msg :=
+    Option Table.Look × List Linger.Session.Wire.Msg :=
   match notification? message with
   | some ("session/table/changed", params) =>
     if (member? "subscription" params).bind ExactJSON.RPC.RequestId.of? = some id then
       match Table.Frame.read? params with
       | some frame =>
-        (some (Table.Grid.apply grid frame),
+        (some { grid := Table.Grid.apply grid frame, passed := frame.passed },
           match member? "closed" params with
           | some closed => [Remote.ending closed]
           | none => [])
@@ -94,6 +95,21 @@ the lines the chunk ends, in order, each up to its newline, a line of at most `c
 bytes and a longer one as overlong. -/
 private def Reader.feed (cap : Nat) (r : Reader) (bytes : ByteArray) : Reader × Array HostLine :=
   Reader.feedAt cap bytes r 0 0 #[]
+
+/-- **Whether a message an attach client sends is a control `serve`'s step forwarded**, which the
+bridge of `serve`'s attach or table writes as the step forwarded it (`Remote.forwarded`), taking the
+oldest kind the step gave of what it forwarded (`Linger.App.Remote.Asks`): a key, a size or key
+events; any other message is the client's own. -/
+def Remote.isControl : Session.Wire.Msg → Bool
+  | .input _ | .resize .. | .keys _ => true
+  | _ => false
+
+/-- Whether a control a bridge forwards carries keys, whose answer a host's `serve` before
+`Serve.Remote.keyCountBuild` gives whatever its session's daemon dropped
+(`Serve.Remote.keysUncounted`): a key or key events. -/
+def Remote.carriesKeys : Session.Wire.Msg → Bool
+  | .input _ | .keys _ => true
+  | _ => false
 
 /-- What linger does as a remote host's client, the bundle `one_request`, `older_hosts` and
 `subscriptions_exact` state: each field is the function of its name, which the pure code calls by

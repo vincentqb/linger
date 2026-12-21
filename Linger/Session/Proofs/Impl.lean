@@ -34,6 +34,11 @@ theorem impl_client? : impl.client? = State.client? := rfl
 @[simp]
 theorem impl_peers : impl.peers = State.peers := rfl
 
+/-- linger's session machine lets go of the text of a paste its connections hold as
+`State.unheld` does. -/
+@[simp]
+theorem impl_unheld : impl.unheld = State.unheld := rfl
+
 /-- What a checkpoint of linger's session machine saves is `snapshot`'s. -/
 @[simp]
 theorem impl_snapshot : impl.snapshot = snapshot := rfl

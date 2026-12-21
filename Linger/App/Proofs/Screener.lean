@@ -44,4 +44,8 @@ theorem screen_grid : screen.grid = Table.render := rfl
 @[simp]
 theorem screen_frames : screen.frames = Table.changes := rfl
 
+/-- `serve` keeps of what a table's mediator told the clipboard writes `Table.clipLog` keeps. -/
+@[simp]
+theorem screen_clips : screen.clips = Table.clipLog := rfl
+
 end Linger.App.Serve

@@ -1,20 +1,24 @@
 module
 
+public import Linger.Session.CoreSpec
 import all Linger.Session.CoreCode
 import all Linger.Session.Proofs.Ending
 import all Linger.Session.Proofs.Handoff
 import all Linger.Session.Proofs.Session
+import all Linger.Session.Proofs.Unrecorded
 import Linger.Session.Proofs.Machine
 
 /-! # Only a writer changes the session, and the pty has the size the size rule gives it
 
 A message from a connection that cannot write, and bytes from it its framer cannot read, ask only
 effects addressed to it, and the message leaves the screen as it was; a message this version does
-not know asks exactly its refusal; a connection's messages alone give it its rights; and every
-event asks the pty exactly the sizes the size rule owes it, read from the records the session holds
-and the terminal's size, at every state a daemon runs (`writers_only_holds`). What a writer types
-reaches no state and no effect but its own delivery, from every origin
-(`input_unrecorded_holds`).
+not know asks exactly its refusal; a connection's messages alone give it its rights; every event
+keeps the records in the order their connections connected; and every event asks the pty exactly
+the sizes the size rule owes it and leaves the terminal and the records as the rule leaves them,
+read from the records the session holds and the terminal's modes and size, at every state a daemon
+runs, and a writer's `detachAll` asks the save its tick would ask (`writers_only_holds`). What a
+writer types reaches no state but the text of a paste's pieces a record holds, and no effect but
+its own delivery, from every origin (`input_unrecorded_holds`).
 
 **Friend module**, as `Linger.Session.Proofs.Session` is: these statements read the session's
 private handlers, its records and its size owner. -/
@@ -40,8 +44,10 @@ theorem watches_of_inert {s : State} {id : Nat} (inert : Rights.inert (s.client?
   simpa [Rights.inert, hc, Rights.of, Rights.watcher] using inert
 
 /-- A message from a connection that cannot write asks only effects addressed to it and saves, and
-leaves the terminal as it was; so do bytes from it its framer cannot read. -/
-theorem step_inert (s : State) (id : Nat) (m : Msg) (inert : Rights.inert (s.client? id) = true) :
+leaves the terminal as it was; so do bytes from it its framer cannot read, from a session that
+holds each connection once. -/
+theorem step_inert (s : State) (id : Nat) (m : Msg) (inert : Rights.inert (s.client? id) = true)
+    (nodup : (s.clients.map (·.id)).Nodup) :
     (step s (.msg id m)).2.all (Effect.only id) = true ∧
       (step s (.msg id m)).1.terminal = s.terminal ∧
       (step s (.malformed id)).2.all (Effect.only id) = true := by
@@ -55,7 +61,7 @@ theorem step_inert (s : State) (id : Nat) (m : Msg) (inert : Rights.inert (s.cli
     rfl
   | some c =>
     rw [step_malformed s id c hc]
-    have hcl := closeClient_watcher s id hc (hw c hc).2
+    have hcl := closeClient_watcher s id hc (hw c hc).2 nodup
     simp only [List.all_cons, watcherEffect, beq_self_eq_true, Bool.true_and]
     split
     · rfl
@@ -441,199 +447,466 @@ theorem keys_isNone {o o' : Option Peer}
     (h : o.map (fun c => (c.id, c.seq)) = o'.map (fun c => (c.id, c.seq))) :
     o.isNone = o'.isNone := by cases o <;> cases o' <;> simp_all
 
-/-- Whether a record applies its size, as the session decides it from records that hold it in its
-connection's place. -/
-theorem owned_eq {s : State} {roster : List Peer} {c : Peer} {id : Nat}
-    (clients : s.clients = Size.placed roster c) (hid : c.id = id) :
-    (c.sizes && (sizeOwner s).any (·.id == c.id)) =
-      (Size.sizes c && (Size.owner (Size.placed roster c)).any (·.id == id)) := by
-  rw [sizeOwner_eq, clients, hid]
+/-! ## The size and the records an event leaves -/
+
+/-- Output keeps the size of a terminal a live session can hold. -/
+theorem feed_dims {v : Vt.Vt} (live : Vt.LiveReachableVt v) (chunk : List UInt8) :
+    ((v.feed chunk).colCount, (v.feed chunk).rowCount) = (v.colCount, v.rowCount) :=
+  Vt.dims_feed chunk (Vt.good_of_liveReachable live)
+
+/-- States with one terminal have one size. -/
+theorem dims_eq {s t : State} (h : t.vt = s.vt) :
+    (t.vt.colCount, t.vt.rowCount) = (s.vt.colCount, s.vt.rowCount) := by rw [h]
+
+/-- A record the session holds, each identifier once, is the one its identifier finds. -/
+theorem client?_of_mem {s : State} (nodup : (s.clients.map (·.id)).Nodup) {p : Peer}
+    (mem : p ∈ s.clients) : s.client? p.id = some p := by
+  cases hf : s.client? p.id with
+  | none =>
+    have held : s.clients.any (·.id == p.id) = true :=
+      List.any_eq_true.mpr ⟨p, mem, beq_self_eq_true _⟩
+    rw [← client?_isSome, hf] at held
+    simp at held
+  | some q => rw [eq_of_id_eq nodup (client?_mem hf) mem (client?_id hf)]
+
+/-- A record keeps its own size and place. -/
+theorem keeps_self (c : Peer) : Size.keeps c c = true := by simp [Size.keeps]
+
+/-- A record the session holds keeps the size and place of the record its identifier finds. -/
+theorem keeps_mem {s : State} (nodup : (s.clients.map (·.id)).Nodup) {q : Peer}
+    (mem : q ∈ s.clients) {b : Peer} (hb : s.client? q.id = some b) : Size.keeps b q = true := by
+  rw [client?_of_mem nodup mem, Option.some.injEq] at hb
+  subst hb
+  exact keeps_self _
+
+/-- The records a map leaves of the session's, each with the identifier, size and place of its
+source, keep the size and place of the record their identifier finds. -/
+theorem map_keeps {s : State} (nodup : (s.clients.map (·.id)).Nodup) (g : Peer → Peer)
+    (hg : ∀ c, (g c).id = c.id ∧ Size.keeps c (g c) = true) :
+    ∀ p ∈ s.clients.map g, ∀ b, s.client? p.id = some b → Size.keeps b p = true := by
+  intro p mem b hb
+  obtain ⟨q, orig, rfl⟩ := List.mem_map.mp mem
+  rw [(hg q).1, client?_of_mem nodup orig, Option.some.injEq] at hb
+  subst hb
+  exact (hg _).2
+
+/-- Records that each keep the size and place of the record their identifier finds keep them all,
+as the size rule reads them. -/
+theorem all_keep {s : State} {after : List Peer}
+    (h : ∀ p ∈ after, ∀ b, s.client? p.id = some b → Size.keeps b p = true) :
+    (after.all fun c' => (s.client? c'.id).all fun c => Size.keeps c c') = true := by
+  refine List.all_eq_true.mpr fun p mem => ?_
+  cases hb : s.client? p.id with
+  | none => rfl
+  | some b => exact h p mem b hb
+
+/-- A roster that marks at most whether each connection attached during a string keeps every
+record's size and place. -/
+theorem marks_keeps {s t : State} (nodup : (s.clients.map (·.id)).Nodup)
+    (marks :
+      ∃ f : Peer → Bool,
+        t.clients = s.clients ∨ t.clients = s.clients.map fun c => { c with joined := f c }) :
+    ∀ p ∈ t.clients, ∀ b, s.client? p.id = some b → Size.keeps b p = true := by
+  obtain ⟨f, e | e⟩ := marks
+  · intro p mem b hb
+    rw [e] at mem
+    exact keeps_mem nodup mem hb
+  · rw [e]
+    exact map_keeps nodup _ fun c => ⟨rfl, keeps_self c⟩
+
+/-- A roster that marks at most whether each connection attached during a string keeps the
+identifiers in their order. -/
+theorem marks_ids {s t : State}
+    (marks :
+      ∃ f : Peer → Bool,
+        t.clients = s.clients ∨ t.clients = s.clients.map fun c => { c with joined := f c }) :
+    t.clients.map (·.id) = s.clients.map (·.id) := by
+  obtain ⟨f, e | e⟩ := marks
+  · rw [e]
+  · rw [e]
+    exact List.map_map.trans rfl
+
+/-- Rewriting a record with the one the session holds of it leaves the records as they were. -/
+theorem placed_self {s : State} (nodup : (s.clients.map (·.id)).Nodup) {c : Peer}
+    (hc : s.client? c.id = some c) : Size.placed s.clients c = s.clients :=
+  congrArg StateRec.clients (setClient_found nodup hc)
+
+/-- The last size of an optional size, or `d`, is the size, or `d`. -/
+theorem toList_getLast (o : Option (Nat × Nat)) (d : Nat × Nat) :
+    o.toList.getLast?.getD d = o.getD d := by cases o <;> rfl
+
+/-- The sizes the rule gives one message are the size it gives that message, if any. -/
+theorem asks_one (modes : Vt.Modes) (roster : List Peer) (c : Peer) (fresh : Bool)
+    (size : Nat × Nat) (m : Msg) :
+    Size.asks modes roster c fresh size [m] =
+      ((Size.ask modes roster c fresh size m).bind (·.1)).toList := by
+  simp only [Size.asks]
+  cases Size.ask modes roster c fresh size m with
+  | none => rfl
+  | some r =>
+    obtain ⟨next, c', fresh'⟩ := r
+    cases next <;> rfl
+
+/-- Whether keys take the session's size is what the size rule reads of them (`Size.takes`). -/
+theorem takesSize_eq (s : State) (c : Peer) (ks : List Wire.Key) :
+    takesSize s c ks = Size.takes s.vt.getModes c (s.vt.colCount, s.vt.rowCount) ks := by
+  unfold takesSize Size.takes Hears.writes
+  rw [encAt_eq]
   rfl
 
-/-- **The session applies a record's size exactly when the size rule does** (`Size.owns`): a
-record that sizes the session alike and, unless it attached in the read, ranks alike, and that
-ranks above every other attached record once it attached in the read. -/
-theorem owns_eq {roster : List Peer} {id : Nat} (held : ∃ b ∈ roster, b.id = id) {c c' : Peer}
-    (fresh : Bool) (hid : c.id = id) (hid' : c'.id = id) (sizes : Size.sizes c = Size.sizes c')
-    (seq : fresh = false → Size.sizes c = true → c.seq = c'.seq)
-    (top : fresh = true → ∀ b ∈ roster, b.id ≠ id → b.attached = true → b.seq < c.seq) :
-    (Size.sizes c && (Size.owner (Size.placed roster c)).any (·.id == id)) =
-      Size.owns roster c' fresh := by
-  unfold Size.owns
-  rw [hid', ← sizes]
-  cases hs : Size.sizes c
-  · rfl
-  · simp only [Bool.true_and]
-    cases fresh
-    · rw [Bool.false_or]
-      exact keys_any (owner_placed_keys roster (hid.trans hid'.symm) sizes (seq rfl)) id
-    · have above : ∀ b ∈ roster, b.id ≠ c.id → b.attached = true → b.seq < c.seq := by
-        rw [hid]
-        exact top rfl
-      rw [Bool.true_or,
-        owner_placed_top
-          (by
-            rw [hid]; exact held)
-          hs above]
-      simp [hid]
+/-- Rewriting a record keeps the identifiers in their order. -/
+theorem setClient_ids (s : State) (c : Peer) :
+    (s.setClient c).clients.map (·.id) = s.clients.map (·.id) := by
+  simp only [State.setClient, List.map_map]
+  apply List.map_congr_left
+  intro c' _
+  by_cases e : c'.id = c.id <;> simp [e]
 
-/-- **How a read's records follow the size rule's reading of its messages** (`Size.ask`), from the
-records `roster` the session held as the read began, for the connection `id`: the size rule reads
-the connection's record as `v`, with `fresh` whether it attached in the read, while the session at
-`r` holds `real` in its place, with the same rights, the same size while attached, the same rank
-while it attached before the read, and a rank above every other attached record once it attached in
-the read; until it attaches, every attached record ranks below `r`'s next attach; and the session
-has not ended, as the size rule reads only a session that has not. -/
-structure ReadTracks (roster : List Peer) (id : Nat) (v : Peer) (fresh : Bool) (r : State)
-    (real : Peer) : Prop where
-  clients : r.clients = Size.placed roster real
-  realId : real.id = id
-  virtualId : v.id = id
-  held : ∃ b ∈ roster, b.id = id
-  attached : real.attached = v.attached
-  mode : real.mode = v.mode
-  size : v.attached = true → real.cols = v.cols ∧ real.rows = v.rows
-  seq : fresh = false → v.attached = true → real.seq = v.seq
-  fresh :
-    fresh = true →
-      real.attached = true ∧ ∀ b ∈ roster, b.id ≠ id → b.attached = true → b.seq < real.seq
-  next : v.attached = false → ∀ b ∈ roster, b.attached = true → b.seq < r.attachSeq
-  unended : r.ended = none
+/-- Counting what was dropped of a connection's input keeps the identifiers in their order. -/
+theorem countDrop_ids (s : State) (id bytes : Nat) :
+    (s.countDrop id bytes).clients.map (·.id) = s.clients.map (·.id) := by
+  simp only [State.countDrop, List.map_map]
+  apply List.map_congr_left
+  intro c _
+  by_cases e : c.id = id <;> simp [e]
 
-namespace ReadTracks
+/-- Detaching every connection keeps the identifiers in their order. -/
+theorem detach_ids (s : State) : (detachEvery s).clients.map (·.id) = s.clients.map (·.id) :=
+  List.map_map.trans rfl
 
-variable {roster : List Peer} {id : Nat} {v : Peer} {fresh : Bool} {r : State} {real : Peer}
+/-- A message keeps the identifiers in their order. -/
+theorem onMsg_ids (s : State) (c : Peer) (m : Msg) :
+    (onMsg s c m).1.clients.map (·.id) = s.clients.map (·.id) := by
+  unfold onMsg freshen controlResize resizeOwned resize
+  dsimp only
+  repeat' split
+  all_goals
+    first
+    | rfl
+    | exact setClient_ids s _
+    | exact (setClient_ids _ _).trans (setClient_ids s _)
+    | exact detach_ids s
 
-/-- The record the connection's identifier finds is the one the session holds in its place. -/
-theorem found (t : ReadTracks roster id v fresh r real) : r.client? id = some real := by
-  unfold State.client?
-  rw [t.clients, ← t.realId]
-  unfold Size.placed
-  apply find?_map_set_self real roster
-  obtain ⟨b, mem, hb⟩ := t.held
-  exact List.find?_isSome.mpr ⟨b, mem, by simp [hb, t.realId]⟩
+/-- A tick keeps the records. -/
+theorem step_tick_clients (s : State) (now : Nat) : (step s (.tick now)).1.clients = s.clients := by
+  unfold step
+  dsimp only
+  split <;> rfl
 
-/-- The connection's rights are those the size rule reads. -/
-theorem rights (t : ReadTracks roster id v fresh r real) : Rights.of real = Rights.of v := by
-  simp only [Rights.of, t.attached, t.mode]
+/-- **Every event keeps the records in the order their connections connected**, a new
+connection's last (`Event.joins`). -/
+theorem step_ids (s : State) (ev : Event) :
+    ((step s ev).1.clients.map (·.id)).isSublist (s.clients.map (·.id) ++ ev.joins) = true := by
+  refine List.isSublist_iff_sublist.mpr ?_
+  cases ev with
+  | connected i =>
+    by_cases hopen : (s.client? i).isSome = true
+    · rw [step_connected_open s i hopen]
+      exact List.sublist_append_left _ _
+    · have fresh : s.client? i = none := by simpa using hopen
+      by_cases cap : s.clients.length < maxClients
+      · rw [step_connected_admitted s i fresh cap]
+        simp only [Event.joins, List.map_append, List.map_cons, List.map_nil, List.Sublist.refl]
+      · rw [step_connected_refused s i fresh (by omega)]
+        exact List.sublist_append_left _ _
+  | msg i m =>
+    cases hc : s.client? i with
+    | none =>
+      have st : step s (.msg i m) = (s, []) := by simp [step, hc]
+      rw [st]
+      exact List.sublist_append_left _ _
+    | some c =>
+      rw [step_msg_some hc, onMsg_ids]
+      exact List.sublist_append_left _ _
+  | malformed i =>
+    cases hc : s.client? i with
+    | none =>
+      rw [step_malformed_none s i hc]
+      exact List.sublist_append_left _ _
+    | some
+      c =>
+      have st : (step s (.malformed i)).1.clients = s.clients.filter (·.id != i) := by
+        rw [step_malformed s i c hc]
+        exact closeClient_clients s i
+      rw [st]
+      exact (List.filter_sublist.map _).trans (List.sublist_append_left _ _)
+  | closed
+    i =>
+    have st : (step s (.closed i)).1.clients = s.clients.filter (·.id != i) :=
+      closeClient_clients s i
+    rw [st]
+    exact (List.filter_sublist.map _).trans (List.sublist_append_left _ _)
+  | ptyOut chunk =>
+    rw [marks_ids (ptyOut_marks s chunk)]
+    exact List.sublist_append_left _ _
+  | childExited o =>
+    rw [marks_ids ⟨fun _ => false, .inr (childExited_marks s o)⟩]
+    exact List.sublist_append_left _ _
+  | stopped o =>
+    rw [marks_ids ⟨fun _ => false, .inr (stopped_marks s o)⟩]
+    exact List.sublist_append_left _ _
+  | signal n =>
+    rw [marks_ids ⟨fun _ => false, .inr (signal_marks s n)⟩]
+    exact List.sublist_append_left _ _
+  | tick now =>
+    rw [step_tick_clients]
+    exact List.sublist_append_left _ _
+  | dropped i
+    n =>
+    rw [show (step s (.dropped i n)).1.clients = (s.countDrop i n).clients from rfl, countDrop_ids]
+    exact List.sublist_append_left _ _
+  | _ => exact List.sublist_append_left _ _
 
-/-- The session with a record in the connection's place holds `roster` with that record there. -/
-theorem setClient (t : ReadTracks roster id v fresh r real) {c : Peer} (hc : c.id = id) :
-    (r.setClient c).clients = Size.placed roster c := by
-  show Size.placed r.clients c = _
-  rw [t.clients]
-  exact placed_placed roster (hc.trans t.realId.symm)
+/-- A connection's leaving, before its size's heir resizes the pty, leaves the terminal as it
+was. -/
+theorem dropConnection_vt (s : State) (id : Nat) : (dropConnection s id).1.vt = s.vt := by
+  unfold dropConnection
+  dsimp only
+  split <;> rfl
 
-/-- A message that keeps the connection's rights, its size while attached, its rank, the next
-attach's rank and the session's ending keeps the records following the size rule's reading. -/
-theorem keep (t : ReadTracks roster id v fresh r real) {r' : State} {real' : Peer}
-    (clients : r'.clients = Size.placed roster real') (realId : real'.id = id)
-    (attached : real'.attached = real.attached) (mode : real'.mode = real.mode)
-    (size : v.attached = true → real'.cols = real.cols ∧ real'.rows = real.rows)
-    (seq : real'.seq = real.seq) (attachSeq : r'.attachSeq = r.attachSeq)
-    (ended : r'.ended = r.ended) : ReadTracks roster id v fresh r' real' :=
-  ⟨clients, realId, t.virtualId, t.held, attached.trans t.attached, mode.trans t.mode, fun a =>
-    ⟨(size a).1.trans (t.size a).1, (size a).2.trans (t.size a).2⟩, fun f a =>
-    seq.trans (t.seq f a), fun f =>
-    ⟨attached.trans (t.fresh f).1, fun b mem hb ha => by
-      rw [seq]; exact (t.fresh f).2 b mem hb ha⟩,
-    fun a b mem hb => by
-    rw [attachSeq]; exact t.next a b mem hb, ended.trans t.unended⟩
+/-- Once the session ended, a connection's leaving leaves the terminal as it was. -/
+theorem closeClient_ended_vt (s : State) (id : Nat) (ended : s.ended.isSome = true) :
+    (closeClient s id).1.vt = s.vt := by
+  show (inherit s (dropConnection s id).1 id).1.vt = s.vt
+  rw [inherit_none s _ id (.inr (.inl ended))]
+  exact dropConnection_vt s id
 
-/-- A message that sets the connection's record to one with its rights, size and rank keeps the
-records following the size rule's reading. -/
-theorem set (t : ReadTracks roster id v fresh r real) {c : Peer} (hid : c.id = real.id)
-    (attached : c.attached = real.attached) (mode : c.mode = real.mode) (cols : c.cols = real.cols)
-    (rows : c.rows = real.rows) (seq : c.seq = real.seq) {r' : State}
-    (clients : r'.clients = (r.setClient c).clients) (attachSeq : r'.attachSeq = r.attachSeq)
-    (ended : r'.ended = r.ended) : ReadTracks roster id v fresh r' c :=
-  t.keep (clients.trans (t.setClient (hid.trans t.realId))) (hid.trans t.realId) attached mode
-    (fun _ => ⟨cols, rows⟩) seq attachSeq ended
+/-- Before the session ended, a connection's close is its leaving. -/
+theorem step_closed_unended (s : State) (id : Nat) (unended : s.ended = none) :
+    step s (.closed id) = ((closeClient s id).1, (closeClient s id).2) := by
+  simp only [step, unended, Option.isSome_none, Bool.false_eq_true, ↓reduceIte]
 
-/-- A message closes the connection only as a kill from a connection that is no watcher does, or a
-`detachAll` from an attached writer. -/
-theorem no_close (t : ReadTracks roster id v fresh r real) (m : Msg)
-    (kill : m = .kill → v.mode = .readOnly)
-    (detach : m = .detachAll → v.mode = .readOnly ∨ v.attached = false) :
-    Effect.close id ∉ (onMsg r real m).2 := by
-  intro closes
-  rcases onMsg_closes r real m id closes with ⟨hm, writable, -⟩ | ⟨hm, writable, c', mem, on, hid⟩
-  · rw [t.mode, kill hm] at writable
-    simp at writable
-  · rcases detach hm with ro | un
-    · rw [t.mode, ro] at writable
-      simp at writable
-    · rw [t.clients] at mem
-      have same := placed_mem_id mem (hid.trans t.realId.symm)
-      rw [same, t.attached, un] at on
-      cases on
-
-end ReadTracks
+/-- Typing the program asks the pty no size. -/
+theorem typed_quiet (id : Nat) (bytes : List UInt8) (cols rows : UInt32) :
+    Effect.resizePty cols rows ∉
+      (if bytes.isEmpty then [] else [Effect.typePty (Plan := Plan) id bytes]) := by
+  split <;> simp
 
 /-! ## The size rule, message by message -/
 
-/-- What a message the size rule reads on from leaves, from the session at `r`: the pty asked the
-size `next` gives, the terminal at that size, no close of the connection, no exit, and the records
-following the size rule's reading of the connection as `v` and `fresh`. -/
-def MsgGoes (roster : List Peer) (id : Nat) (r : State) (out : State × List (Effect Plan))
-    (next : Option (Nat × Nat)) (v : Peer) (fresh : Bool) : Prop :=
-  out.2.filterMap Effect.ptySize = next.toList ∧
-    (out.1.vt.colCount, out.1.vt.rowCount) = next.getD (r.vt.colCount, r.vt.rowCount) ∧
-    Effect.close id ∉ out.2 ∧ Effect.exit ∉ out.2 ∧ ∃ real, ReadTracks roster id v fresh out.1 real
+/-- What the size rule leaves of a message from the connection whose record is `c`, at the state
+`s`, when the session answers it with `out`: the pty asked the size the rule gives (`Size.ask`),
+the terminal at that size, and the records as the rule leaves them (`Size.records`). -/
+structure Sized (s : State) (c : Peer) (m : Msg) (out : State × List (Effect Plan)) : Prop where
+  /-- The pty is asked the size the rule gives, if any. -/
+  sizes :
+    out.2.filterMap Effect.ptySize =
+      ((Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) m).bind
+          (·.1)).toList
+  /-- The terminal has the size the rule gives, or keeps its own. -/
+  dims :
+    (out.1.vt.colCount, out.1.vt.rowCount) =
+      ((Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) m).bind (·.1)).getD
+        (s.vt.colCount, s.vt.rowCount)
+  /-- The records are as the rule leaves them. -/
+  records :
+    Size.records s.vt.getModes s.client? s.clients (s.vt.colCount, s.vt.rowCount) out.1.clients
+        (.msg c.id m) =
+      true
 
-/-- What a message that ends what its read does leaves, from the session at `r`: the session as it
-was, no pty size and the connection's close. -/
-def MsgStops (id : Nat) (r : State) (out : State × List (Effect Plan)) : Prop :=
-  out.1 = r ∧ out.2.filterMap Effect.ptySize = [] ∧ Effect.close id ∈ out.2
+/-- The records after a message from the connection whose record is `c` are as the size rule leaves
+them when the connection's record has the size of the record the rule gives it and the rank it
+asks, and every other record keeps the size and place of the record its identifier finds. -/
+theorem records_of {s : State} {c : Peer} (hc : s.client? c.id = some c) {m : Msg}
+    {after : List Peer}
+    (own :
+      ∀ p ∈ after,
+        p.id = c.id →
+          ((Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) m).elim c
+                  (·.2.1)).cols =
+              p.cols ∧
+            ((Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) m).elim c
+                  (·.2.1)).rows =
+              p.rows ∧
+            (Size.freshens s.vt.getModes s.clients c (s.vt.colCount, s.vt.rowCount) m = true →
+              ∀ b ∈ after, b.id ≠ c.id → b.seq < p.seq) ∧
+            (Size.freshens s.vt.getModes s.clients c (s.vt.colCount, s.vt.rowCount) m = false →
+              c.seq = p.seq))
+    (others : ∀ p ∈ after, p.id ≠ c.id → ∀ b, s.client? p.id = some b → Size.keeps b p = true) :
+    Size.records s.vt.getModes s.client? s.clients (s.vt.colCount, s.vt.rowCount) after
+        (.msg c.id m) =
+      true := by
+  simp only [Size.records]
+  refine List.all_eq_true.mpr fun p mem => ?_
+  by_cases hid : p.id = c.id
+  · obtain ⟨hcols, hrows, fresh, stale⟩ := own p mem hid
+    simp only [beq_iff_eq.mpr hid, ↓reduceIte, hc, Option.all_some, hcols, hrows, beq_self_eq_true,
+      Bool.true_and]
+    cases hf : Size.freshens s.vt.getModes s.clients c (s.vt.colCount, s.vt.rowCount) m
+    · simp only [Bool.false_eq_true, ↓reduceIte, stale hf, beq_self_eq_true]
+    · simp only [↓reduceIte]
+      refine List.all_eq_true.mpr fun b bmem => ?_
+      by_cases hb : b.id = c.id
+      · simp [hb]
+      · simp [fresh hf b bmem hb]
+  · simp only [beq_eq_false_iff_ne.mpr hid, Bool.false_eq_true, ↓reduceIte]
+    cases hb : s.client? p.id with
+    | none => rfl
+    | some b => exact others p mem hid b hb
 
-/-- What a message leaves, from the session at `r`, as the size rule reads it. -/
-def MsgAnswers (roster : List Peer) (id : Nat) (r : State) (out : State × List (Effect Plan)) :
-    Option (Option (Nat × Nat) × Peer × Bool) → Prop
-  | none => MsgStops id r out
-  | some (next, v, fresh) => MsgGoes roster id r out next v fresh
+/-- The records after a message the size rule gives no size and no rank are as it leaves them when
+every record keeps the size and place of the record its identifier finds. -/
+theorem records_quiet {s : State} {c : Peer} (hc : s.client? c.id = some c) {m : Msg}
+    {after : List Peer}
+    (ask :
+      Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) m =
+          some (none, c, false) ∨
+        Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) m = none)
+    (keep : ∀ p ∈ after, ∀ b, s.client? p.id = some b → Size.keeps b p = true) :
+    Size.records s.vt.getModes s.client? s.clients (s.vt.colCount, s.vt.rowCount) after
+        (.msg c.id m) =
+      true := by
+  refine records_of hc (fun p mem hid => ?_) fun p mem _ b hb => keep p mem b hb
+  have keeps := keep p mem c (hid ▸ hc)
+  simp only [Size.keeps, Bool.and_eq_true, beq_iff_eq] at keeps
+  obtain ⟨⟨cols, rows⟩, seq⟩ := keeps
+  rcases ask with ask | ask <;> rw [Size.freshens, ask] <;>
+    exact ⟨cols.symm, rows.symm, nofun, fun _ => seq.symm⟩
 
-/-- How a message changes the rights the rest of its read starts from, as the size rule reads it:
-not at all when it ends what the read does, and otherwise to the rights of the record it leaves. -/
-def MsgReads (c : Peer) (m : Msg) (rest : List Msg) :
-    Option (Option (Nat × Nat) × Peer × Bool) → Prop
-  | none => Rights.read (Rights.of c) (m :: rest) = Rights.of c
-  | some (_, c', _) => Rights.read (Rights.of c) (m :: rest) = Rights.read (Rights.of c') rest
+/-- A message the size rule gives no size and no rank, that asks the pty no size, leaves the
+terminal as it was and leaves every record with the size and place of the record its identifier
+finds, leaves what the rule leaves. -/
+theorem sized_unasked {s : State} {c : Peer} (hc : s.client? c.id = some c) {m : Msg}
+    {out : State × List (Effect Plan)}
+    (ask :
+      Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) m =
+          some (none, c, false) ∨
+        Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) m = none)
+    (sizes : out.2.filterMap Effect.ptySize = []) (vt : out.1.vt = s.vt)
+    (keep : ∀ p ∈ out.1.clients, ∀ b, s.client? p.id = some b → Size.keeps b p = true) :
+    Sized s c m out := by
+  refine ⟨?_, ?_, records_quiet hc ask keep⟩
+  · rcases ask with ask | ask <;> rw [ask] <;> exact sizes
+  · rcases ask with ask | ask <;> rw [ask] <;> exact dims_eq vt
 
-/-- The size rule's reading of a message changes the rights the rest of its read starts from as the
-message does (`Rights.read`). -/
-theorem Size.ask_reads (roster : List Peer) (c : Peer) (fresh : Bool) (size : Nat × Nat) (m : Msg)
-    (rest : List Msg) : MsgReads c m rest (Size.ask roster c fresh size m) := by
-  cases m with
-  | attach mode cols rows =>
-    cases ha : c.attached <;> simp [Size.ask, ha, MsgReads, Rights.read, Rights.of]
-  | resize cols rows =>
-    cases ha : c.attached <;> simp [Size.ask, ha, MsgReads, Rights.read, Rights.of]
-  | kill => cases hm : c.mode <;> simp [Size.ask, hm, MsgReads, Rights.read, Rights.of]
-  | detachAll =>
-    cases hm : c.mode <;> cases ha : c.attached <;>
-      simp [Size.ask, hm, ha, MsgReads, Rights.read, Rights.of]
-  | _ => simp [Size.ask, MsgReads, Rights.read]
+/-- The records with one in place of the connection's, of its size and place, keep the size and
+place of the record their identifier finds. -/
+theorem placed_keeps {s : State} (nodup : (s.clients.map (·.id)).Nodup) {c : Peer}
+    (hc : s.client? c.id = some c) {p : Peer} (hid : p.id = c.id) (keeps : Size.keeps c p = true) :
+    ∀ q ∈ Size.placed s.clients p, ∀ b, s.client? q.id = some b → Size.keeps b q = true := by
+  intro q mem b hb
+  by_cases hq : q.id = c.id
+  · obtain rfl := placed_mem_id mem (hq.trans hid.symm)
+    rw [hid, hc, Option.some.injEq] at hb
+    subst hb
+    exact keeps
+  · exact keeps_mem nodup (placed_mem_other mem fun e => hq (e.trans hid)) hb
 
-section Messages
+/-- A message the size rule gives no size and no rank, that asks the pty no size, leaves the
+terminal as it was and rewrites the connection's record with one of its size and place, leaves what
+the rule leaves. -/
+theorem sized_quiet {s : State} (nodup : (s.clients.map (·.id)).Nodup) {c : Peer}
+    (hc : s.client? c.id = some c) {m : Msg} {out : State × List (Effect Plan)}
+    (ask :
+      Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) m =
+          some (none, c, false) ∨
+        Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) m = none)
+    (sizes : out.2.filterMap Effect.ptySize = []) (vt : out.1.vt = s.vt) {p : Peer}
+    (clients : out.1.clients = Size.placed s.clients p) (hid : p.id = c.id)
+    (keeps : Size.keeps c p = true) : Sized s c m out :=
+  sized_unasked hc ask sizes vt fun q mem => placed_keeps nodup hc hid keeps q (clients ▸ mem)
 
-variable {roster : List Peer} {id : Nat} {v : Peer} {fresh : Bool} {r : State} {real : Peer}
+/-- A message the size rule gives no size and no rank, that asks the pty no size and leaves the
+terminal and the records as they were, leaves what the rule leaves. -/
+theorem sized_same {s : State} (nodup : (s.clients.map (·.id)).Nodup) {c : Peer}
+    (hc : s.client? c.id = some c) {m : Msg} {out : State × List (Effect Plan)}
+    (ask :
+      Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) m =
+          some (none, c, false) ∨
+        Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) m = none)
+    (sizes : out.2.filterMap Effect.ptySize = []) (vt : out.1.vt = s.vt)
+    (clients : out.1.clients = s.clients) : Sized s c m out :=
+  sized_unasked hc ask sizes vt fun _ mem _ hb => keeps_mem nodup (clients ▸ mem) hb
 
-/-- A message other than an attach or a resize, which leaves the terminal as it was and closes the
-connection only as a stop does, asks the pty no size. -/
-theorem goes_quiet (t : ReadTracks roster id v fresh r real) (m : Msg)
-    (attach : ∀ mode cols rows, m ≠ .attach mode cols rows)
-    (resize : ∀ cols rows, m ≠ .resize cols rows) (kill : m = .kill → v.mode = .readOnly)
-    (detach : m = .detachAll → v.mode = .readOnly ∨ v.attached = false)
-    (vt : (onMsg r real m).1.vt = r.vt)
-    (tracks : ∃ real', ReadTracks roster id v fresh (onMsg r real m).1 real') :
-    MsgGoes roster id r (onMsg r real m) none v fresh := by
+/-- A message that asks the pty the size the rule gives, leaves the terminal at it and rewrites the
+connection's record with one of the size of the record the rule gives it and of the rank it asks,
+leaves what the rule leaves. -/
+theorem sized_placed {s : State} (nodup : (s.clients.map (·.id)).Nodup) {c : Peer}
+    (hc : s.client? c.id = some c) {m : Msg} {out : State × List (Effect Plan)}
+    {a : Option (Option (Nat × Nat) × Peer × Bool)}
+    (ask : Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) m = a)
+    (sizes : out.2.filterMap Effect.ptySize = (a.bind (·.1)).toList)
+    (dims :
+      (out.1.vt.colCount, out.1.vt.rowCount) = (a.bind (·.1)).getD (s.vt.colCount, s.vt.rowCount))
+    {p : Peer} (clients : out.1.clients = Size.placed s.clients p) (hid : p.id = c.id)
+    (cols : (a.elim c (·.2.1)).cols = p.cols) (rows : (a.elim c (·.2.1)).rows = p.rows)
+    (fresh : a.any (·.2.2) = true → ∀ b ∈ s.clients, b.id ≠ c.id → b.seq < p.seq)
+    (stale : a.any (·.2.2) = false → c.seq = p.seq) : Sized s c m out := by
+  subst ask
+  refine ⟨sizes, dims, ?_⟩
+  rw [clients]
   refine
-    ⟨ptySizes_nil fun cols rows mem => ?_, by
-      rw [vt]; rfl, t.no_close m kill detach, onMsg_no_exit r real m, tracks⟩
-  obtain ⟨mode, w, h, which, -⟩ := onMsg_resizePty_source r real m cols rows mem
-  rcases which with rfl | rfl
-  · exact attach mode w h rfl
-  · exact resize w h rfl
+    records_of hc (fun q mem hq => ?_) fun q mem hq b hb =>
+      keeps_mem nodup (placed_mem_other mem fun e => hq (e.trans hid)) hb
+  obtain rfl := placed_mem_id mem (hq.trans hid.symm)
+  exact
+    ⟨cols, rows, fun f b bmem hb => fresh f b (placed_mem_other bmem fun e => hb (e.trans hid)) hb,
+      stale⟩
+
+/-- A record in place of its own, ranking above every attached record, owns the session's size
+exactly when it sizes the session. -/
+theorem owned_top {r : State} {roster : List Peer} {p : Peer}
+    (clients : r.clients = Size.placed roster p) (held : ∃ b ∈ roster, b.id = p.id)
+    (top : ∀ b ∈ roster, b.id ≠ p.id → b.attached = true → b.seq < p.seq) :
+    (p.sizes && (sizeOwner r).any (·.id == p.id)) = Size.sizes p := by
+  have hs : p.sizes = Size.sizes p := rfl
+  rw [hs]
+  cases sized : Size.sizes p
+  · rfl
+  · rw [sizeOwner_eq, clients, owner_placed_top held sized top]
+    simp
+
+/-- A resize on behalf of a record in place of its own, ranking above every attached record, gives
+the size the rule gives when the record sizes the session, and leaves the records as they were. -/
+theorem resizeOwned_top {r : State} {roster : List Peer} {p : Peer}
+    (clients : r.clients = Size.placed roster p) (held : ∃ b ∈ roster, b.id = p.id)
+    (top : ∀ b ∈ roster, b.id ≠ p.id → b.attached = true → b.seq < p.seq) :
+    (resizeOwned r p).2.filterMap Effect.ptySize =
+        (if Size.sizes p then Size.next (r.vt.colCount, r.vt.rowCount) p.cols p.rows
+          else none).toList ∧
+      ((resizeOwned r p).1.vt.colCount, (resizeOwned r p).1.vt.rowCount) =
+        (if Size.sizes p then Size.next (r.vt.colCount, r.vt.rowCount) p.cols p.rows else none).getD
+          (r.vt.colCount, r.vt.rowCount) ∧
+      (resizeOwned r p).1.clients = r.clients := by
+  obtain ⟨sz, dims, cl, -⟩ := resizeOwned_rule r p 0
+  rw [owned_top clients held top] at sz dims
+  exact ⟨sz, dims, cl⟩
+
+/-- Making a connection the one active last gives the terminal and the pty the size the rule gives
+when its record sizes the session. -/
+theorem freshen_sized (s : State) (c : Peer) :
+    (freshen s c).2.2.filterMap Effect.ptySize =
+        (if Size.sizes c then Size.next (s.vt.colCount, s.vt.rowCount) c.cols c.rows
+          else none).toList ∧
+      ((freshen s c).1.vt.colCount, (freshen s c).1.vt.rowCount) =
+        (if Size.sizes c then Size.next (s.vt.colCount, s.vt.rowCount) c.cols c.rows else none).getD
+          (s.vt.colCount, s.vt.rowCount) := by
+  have hs : Peer.sizes { c with seq := s.nextSeq } = Size.sizes c := rfl
+  unfold freshen
+  dsimp only
+  rw [hs]
+  cases Size.sizes c
+  · exact ⟨rfl, rfl⟩
+  · obtain ⟨p, d, -⟩ :=
+      resize_rule { s.setClient { c with seq := s.nextSeq } with attachSeq := s.nextSeq + 1 } c.cols
+        c.rows 0
+    exact ⟨p, d⟩
+
+/-- A message other than an attach, a resize, input and keys asks the pty no size. -/
+theorem onMsg_unsized (s : State) (c : Peer) (m : Msg)
+    (quiet :
+      ∀ mode width height,
+        m ≠ .attach mode width height ∧
+          m ≠ .resize width height ∧ (∀ bytes, m ≠ .input bytes) ∧ ∀ keys, m ≠ .keys keys) :
+    (onMsg s c m).2.filterMap Effect.ptySize = [] := by
+  refine ptySizes_nil fun cols rows mem => ?_
+  obtain ⟨mode, width, height, src, -⟩ := onMsg_resizePty_source s c m cols rows mem
+  obtain ⟨na, nr, ni, nk⟩ := quiet mode width height
+  rcases src with h | h | ⟨⟨bytes, h⟩ | ⟨keys, h⟩, -⟩
+  · exact na h
+  · exact nr h
+  · exact ni bytes h
+  · exact nk keys h
 
 /-- An attach of a connection not yet attached, to a session that has not ended, is its record's
 resize, as the size owner, and effects that resize nothing. -/
@@ -644,24 +917,24 @@ theorem onMsg_attach_fresh (s : State) (c : Peer) (mode : Mode) (cols rows : UIn
             {
               s.setClient
                 { c with
-                  attached := true, mode, seq := s.attachSeq, cols, rows,
+                  attached := true, mode, seq := s.nextSeq, cols, rows,
                   joined := Output.passes s.scan } with
-              attachSeq := s.attachSeq + 1, lookSeq := s.outSeq, asking := false, notice := none,
+              attachSeq := s.nextSeq + 1, lookSeq := s.outSeq, asking := false, notice := none,
               finished := none, unseenLines := false }
             { c with
-              attached := true, mode, seq := s.attachSeq, cols, rows,
+              attached := true, mode, seq := s.nextSeq, cols, rows,
               joined := Output.passes s.scan }).1 ∧
       (onMsg s c (.attach mode cols rows)).2.filterMap Effect.ptySize =
         (resizeOwned
               {
                 s.setClient
                   { c with
-                    attached := true, mode, seq := s.attachSeq, cols, rows,
+                    attached := true, mode, seq := s.nextSeq, cols, rows,
                     joined := Output.passes s.scan } with
-                attachSeq := s.attachSeq + 1, lookSeq := s.outSeq, asking := false, notice := none,
+                attachSeq := s.nextSeq + 1, lookSeq := s.outSeq, asking := false, notice := none,
                 finished := none, unseenLines := false }
               { c with
-                attached := true, mode, seq := s.attachSeq, cols, rows,
+                attached := true, mode, seq := s.nextSeq, cols, rows,
                 joined := Output.passes s.scan }).2.filterMap
           Effect.ptySize := by
   unfold onMsg
@@ -677,416 +950,311 @@ theorem onMsg_attach_fresh (s : State) (c : Peer) (mode : Mode) (cols rows : UIn
     split at mem <;> simp at mem
   · cases mem
 
-/-- **An attach of a connection not yet attached applies its size exactly when the size rule
-does**, as its record then owns the size, ranking above every connection attached before it. -/
-theorem tracks_attach (t : ReadTracks roster id v fresh r real) (mode : Mode) (cols rows : UInt32)
-    (ha : v.attached = false) :
-    MsgGoes roster id r (onMsg r real (.attach mode cols rows))
-      (if
-          Size.owns roster
-            { v with
-              attached := true, mode, cols, rows }
-            true then
-        Size.next (r.vt.colCount, r.vt.rowCount) cols rows
-      else none)
-      { v with
-        attached := true, mode, cols, rows }
-      true := by
-  obtain ⟨state, sizes⟩ := onMsg_attach_fresh r real mode cols rows (t.attached.trans ha) t.unended
-  have ended := onMsg_ended r real (.attach mode cols rows)
-  rw [state] at ended
-  have clients :
-    ({
-            r.setClient
-              { real with
-                attached := true, mode, seq := r.attachSeq, cols, rows,
-                joined := Output.passes r.scan } with
-            attachSeq := r.attachSeq + 1, lookSeq := r.outSeq, asking := false, notice := none,
-            finished := none, unseenLines := false } :
-          State).clients =
-      Size.placed roster
-        { real with
-          attached := true, mode, seq := r.attachSeq, cols, rows,
-          joined := Output.passes r.scan } :=
-    t.setClient (c :=
-      { real with
-        attached := true, mode, seq := r.attachSeq, cols, rows, joined := Output.passes r.scan })
-      t.realId
-  have cond :=
-    (owned_eq clients t.realId).trans
-      (owns_eq (c' :=
-        { v with
-          attached := true, mode, cols, rows })
-        t.held true t.realId t.virtualId rfl (fun h => absurd h (by decide))
-        (fun _ b mem _ hb => t.next ha b mem hb))
-  obtain ⟨p, d, cl, -, -, -⟩ :=
-    resizeOwned_rule
-      {
-        r.setClient
-          { real with
-            attached := true, mode, seq := r.attachSeq, cols, rows,
-            joined := Output.passes r.scan } with
-        attachSeq := r.attachSeq + 1, lookSeq := r.outSeq, asking := false, notice := none,
-        finished := none, unseenLines := false }
-      { real with
-        attached := true, mode, seq := r.attachSeq, cols, rows, joined := Output.passes r.scan }
-      id
-  rw [cond] at p d
-  refine
-    ⟨sizes.trans p, by
-      rw [state]; exact d, t.no_close _ (by simp) (by simp), onMsg_no_exit _ _ _,
-      { real with
-        attached := true, mode, seq := r.attachSeq, cols, rows, joined := Output.passes r.scan },
-      ?_⟩
-  rw [state]
-  exact
-    ⟨cl.trans clients, t.realId, t.virtualId, t.held, rfl, rfl, fun _ => ⟨rfl, rfl⟩, fun h =>
-      absurd h (by decide), fun _ => ⟨rfl, fun b mem _ hb => t.next ha b mem hb⟩, fun h =>
-      (nomatch h), ended.trans t.unended⟩
+/-- Input from a writer, before the session ended, leaves the state its activity leaves with the
+record's held paste text gone, and asks the pty the sizes its activity asks. -/
+theorem onMsg_input_writer (s : State) (c : Peer) (bytes : List UInt8) (hm : c.mode = .writable)
+    (unended : s.ended = none) :
+    (onMsg s c (.input bytes)).1 =
+        (if c.attached then freshen s c else (s, c, [])).1.setClient
+          { (if c.attached then freshen s c else (s, c, [])).2.1 with held := "" } ∧
+      (onMsg s c (.input bytes)).2.filterMap Effect.ptySize =
+        (if c.attached then freshen s c else (s, c, [])).2.2.filterMap Effect.ptySize := by
+  have hm' : (c.mode == .readOnly) = false := by simp [hm]
+  unfold onMsg
+  dsimp only
+  simp only [unended, hm', Bool.false_eq_true, ↓reduceIte]
+  refine ⟨trivial, ?_⟩
+  exact filterMap_append_quiet (by simp)
 
-/-- **A resize from an attached connection applies its size exactly when the size rule does.** -/
-theorem tracks_resize_attached (t : ReadTracks roster id v fresh r real) (cols rows : UInt32)
-    (ha : v.attached = true) :
-    MsgGoes roster id r (onMsg r real (.resize cols rows))
-      (if
-          Size.owns roster
-            { v with
-              cols, rows }
-            fresh then
-        Size.next (r.vt.colCount, r.vt.rowCount) cols rows
-      else none)
-      { v with
-        cols, rows }
-      fresh := by
-  have e :
-    onMsg r real (.resize cols rows) =
-      resizeOwned
-        (r.setClient
-          { real with
-            cols, rows })
-        { real with
-          cols, rows } := by
+/-- Keys from a writer, before the session ended, leave the state their activity leaves with the
+record holding what the keys leave of a paste, and ask the pty the sizes their activity asks. -/
+theorem onMsg_keys_writer (s : State) (c : Peer) (ks : List Wire.Key) (hm : c.mode = .writable)
+    (unended : s.ended = none) :
+    (onMsg s c (.keys ks)).1 =
+        (if c.attached && takesSize s c ks then freshen s c else (s, c, [])).1.setClient
+          { (if c.attached && takesSize s c ks then freshen s c else (s, c, [])).2.1 with
+            held := Hears.kept c.held ks } ∧
+      (onMsg s c (.keys ks)).2.filterMap Effect.ptySize =
+        (if c.attached && takesSize s c ks then freshen s c else (s, c, [])).2.2.filterMap
+          Effect.ptySize := by
+  have hm' : (c.mode == .readOnly) = false := by simp [hm]
+  unfold onMsg
+  dsimp only
+  simp only [unended, hm', Bool.false_eq_true, ↓reduceIte]
+  refine ⟨trivial, ?_⟩
+  exact filterMap_append_quiet (typed_quiet _ _)
+
+/-- An attach, before the session ended, leaves what the size rule leaves. -/
+theorem onMsg_attach_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup)
+    (unended : s.ended = none) {c : Peer} (hc : s.client? c.id = some c) (mode : Mode)
+    (cols rows : UInt32) :
+    Sized s c (.attach mode cols rows) (onMsg s c (.attach mode cols rows)) := by
+  cases ha : c.attached
+  · obtain ⟨st, sz⟩ := onMsg_attach_fresh s c mode cols rows ha unended
+    obtain ⟨sz', dims, cl⟩ :=
+      resizeOwned_top (r :=
+        {
+          s.setClient
+            { c with
+              attached := true, mode, seq := s.nextSeq, cols, rows,
+              joined := Output.passes s.scan } with
+          attachSeq := s.nextSeq + 1, lookSeq := s.outSeq, asking := false, notice := none,
+          finished := none, unseenLines := false })
+        (roster := s.clients) (p :=
+        { c with
+          attached := true, mode, seq := s.nextSeq, cols, rows, joined := Output.passes s.scan })
+        rfl ⟨c, client?_mem hc, rfl⟩ fun _ mem _ _ => seq_lt_nextSeq mem
+    have ask :
+      Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount)
+          (.attach mode cols rows) =
+        some
+          (if
+                Size.sizes
+                  { c with
+                    attached := true, mode, cols, rows } then
+              Size.next (s.vt.colCount, s.vt.rowCount) cols rows
+            else none,
+            { c with
+              attached := true, mode, cols, rows },
+            true) := by
+      simp only [Size.ask, ha, Bool.false_eq_true, ↓reduceIte]
+    exact
+      sized_placed nodup hc ask (sz.trans sz')
+        ((congrArg (fun t : State => (t.vt.colCount, t.vt.rowCount)) st).trans dims) (p :=
+        { c with
+          attached := true, mode, seq := s.nextSeq, cols, rows, joined := Output.passes s.scan })
+        ((congrArg StateRec.clients st).trans cl) rfl rfl rfl (fun _ _ mem _ => seq_lt_nextSeq mem)
+        nofun
+  · rw [onMsg_attach_already s c mode cols rows ha]
+    exact sized_same nodup hc (.inl (by simp only [Size.ask, ha, ↓reduceIte])) rfl rfl rfl
+
+/-- Input, before the session ended, leaves what the size rule leaves. -/
+theorem onMsg_input_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup)
+    (unended : s.ended = none) {c : Peer} (hc : s.client? c.id = some c) (bytes : List UInt8) :
+    Sized s c (.input bytes) (onMsg s c (.input bytes)) := by
+  cases hm : c.mode with
+  | readOnly =>
+    rw [onMsg_input_readonly s c bytes hm unended]
+    exact sized_same nodup hc (.inl (by simp [Size.ask, hm])) rfl rfl rfl
+  | writable =>
+    obtain ⟨st, sz⟩ := onMsg_input_writer s c bytes hm unended
+    cases ha : c.attached
+    · simp only [ha, Bool.false_eq_true, ↓reduceIte, List.filterMap_nil] at st sz
+      have ask :
+        Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) (.input bytes) =
+          some (none, c, false) := by
+        simp only [Size.ask, ha, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+      exact
+        sized_quiet nodup hc (.inl ask) sz ((congrArg StateRec.vt st).trans rfl) (p :=
+          { c with
+            attached := false, held := "" })
+          (congrArg StateRec.clients st) rfl (keeps_self c)
+    · simp only [ha, ↓reduceIte] at st sz
+      have ask :
+        Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) (.input bytes) =
+          some
+            (if Size.sizes c then Size.next (s.vt.colCount, s.vt.rowCount) c.cols c.rows else none,
+              c, true) := by
+        simp [Size.ask, ha, hm]
+      exact
+        sized_placed nodup hc ask (sz.trans (freshen_sized s c).1)
+          ((congrArg (fun t : State => (t.vt.colCount, t.vt.rowCount)) st).trans
+            (freshen_sized s c).2)
+          (p :=
+          { c with
+            seq := s.nextSeq, held := "" })
+          ((congrArg StateRec.clients st).trans
+            (by
+              show Size.placed (freshen s c).1.clients _ = _
+              rw [freshen_clients]
+              exact placed_placed (a := { c with seq := s.nextSeq }) s.clients rfl))
+          rfl rfl rfl (fun _ _ mem _ => seq_lt_nextSeq mem) nofun
+
+/-- Keys, before the session ended, leave what the size rule leaves. -/
+theorem onMsg_keys_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup)
+    (unended : s.ended = none) {c : Peer} (hc : s.client? c.id = some c) (ks : List Wire.Key) :
+    Sized s c (.keys ks) (onMsg s c (.keys ks)) := by
+  cases hm : c.mode with
+  | readOnly =>
+    have keep : onMsg s c (.keys ks) = (s, []) := by
+      unfold onMsg
+      simp [hm, unended]
+    rw [keep]
+    exact sized_same nodup hc (.inl (by simp [Size.ask, hm])) rfl rfl rfl
+  | writable =>
+    obtain ⟨st, sz⟩ := onMsg_keys_writer s c ks hm unended
+    cases ht : (c.attached && takesSize s c ks)
+    · simp only [ht, Bool.false_eq_true, ↓reduceIte, List.filterMap_nil] at st sz
+      have ask :
+        Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) (.keys ks) =
+          some (none, c, false) := by
+        rw [takesSize_eq] at ht
+        simpa [Size.ask, hm] using ht
+      exact
+        sized_quiet nodup hc (.inl ask) sz ((congrArg StateRec.vt st).trans rfl) (p :=
+          { c with held := Hears.kept c.held ks }) (congrArg StateRec.clients st) rfl (keeps_self c)
+    · simp only [ht, ↓reduceIte] at st sz
+      have ask :
+        Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) (.keys ks) =
+          some
+            (if Size.sizes c then Size.next (s.vt.colCount, s.vt.rowCount) c.cols c.rows else none,
+              c, true) := by
+        rw [takesSize_eq] at ht
+        simpa [Size.ask, hm] using ht
+      exact
+        sized_placed nodup hc ask (sz.trans (freshen_sized s c).1)
+          ((congrArg (fun t : State => (t.vt.colCount, t.vt.rowCount)) st).trans
+            (freshen_sized s c).2)
+          (p :=
+          { c with
+            seq := s.nextSeq, held := Hears.kept c.held ks })
+          ((congrArg StateRec.clients st).trans
+            (by
+              show Size.placed (freshen s c).1.clients _ = _
+              rw [freshen_clients]
+              exact placed_placed (a := { c with seq := s.nextSeq }) s.clients rfl))
+          rfl rfl rfl (fun _ _ mem _ => seq_lt_nextSeq mem) nofun
+
+/-- A resize, before the session ended, leaves what the size rule leaves. -/
+theorem onMsg_resize_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup)
+    (unended : s.ended = none) {c : Peer} (hc : s.client? c.id = some c) (cols rows : UInt32) :
+    Sized s c (.resize cols rows) (onMsg s c (.resize cols rows)) := by
+  cases ha : c.attached
+  · rw [onMsg_resize_control s c cols rows ha unended]
+    obtain ⟨sz, dims, cl, -⟩ := controlResize_rule s c cols rows c.id
+    rw [sizeOwner_eq] at sz dims
+    have ask :
+      Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) (.resize cols rows) =
+        some
+          (if (Size.owner s.clients).isNone && cols != 0 && rows != 0 then
+              Size.next (s.vt.colCount, s.vt.rowCount) cols rows
+            else none,
+            c, false) := by
+      simp only [Size.ask, ha, Bool.false_eq_true, ↓reduceIte, placed_self nodup hc]
+    exact
+      sized_placed nodup hc ask sz dims (p := c) (cl.trans (placed_self nodup hc).symm) rfl rfl rfl
+        nofun fun _ => rfl
+  · have e :
+      onMsg s c (.resize cols rows) =
+        ((freshen s
+              { c with
+                cols, rows }).1,
+          (freshen s
+              { c with
+                cols, rows }).2.2) := by
+      unfold onMsg
+      dsimp only
+      simp only [unended, ha, ↓reduceIte]
+    rw [e]
+    have ask :
+      Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) (.resize cols rows) =
+        some
+          (if
+                Size.sizes
+                  { c with
+                    cols, rows } then
+              Size.next (s.vt.colCount, s.vt.rowCount) cols rows
+            else none,
+            { c with
+              cols, rows },
+            true) := by
+      simp only [Size.ask, ha, ↓reduceIte]
+    exact
+      sized_placed nodup hc ask
+        (freshen_sized s
+            { c with
+              cols, rows }).1
+        (freshen_sized s
+            { c with
+              cols, rows }).2
+        (p :=
+        { c with
+          cols, rows, seq := s.nextSeq })
+        (freshen_clients s _) rfl rfl rfl (fun _ _ mem _ => seq_lt_nextSeq mem) nofun
+
+/-- A kill, before the session ended, leaves what the size rule leaves. -/
+theorem onMsg_kill_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup)
+    (unended : s.ended = none) {c : Peer} (hc : s.client? c.id = some c) :
+    Sized s c .kill (onMsg s c .kill) := by
+  rw [onMsg_kill s c unended]
+  cases hm : c.mode with
+  | writable => exact sized_same nodup hc (.inr (by simp [Size.ask, hm])) rfl rfl rfl
+  | readOnly => exact sized_same nodup hc (.inl (by simp [Size.ask, hm])) rfl rfl rfl
+
+/-- A `detachAll` leaves what the size rule leaves: it detaches every record at once and asks the
+pty no size. -/
+theorem onMsg_detachAll_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup) {c : Peer}
+    (hc : s.client? c.id = some c) : Sized s c .detachAll (onMsg s c .detachAll) := by
+  cases hm : c.mode with
+  | writable =>
+    have vt : (onMsg s c .detachAll).1.vt = s.vt :=
+      (congrArg (fun r : State × List (Effect Plan) => r.1.vt) (onMsg_detachAll s c hm)).trans rfl
+    have cl :
+      (onMsg s c .detachAll).1.clients = s.clients.map fun c => { c with attached := false } :=
+      (congrArg (fun r : State × List (Effect Plan) => r.1.clients) (onMsg_detachAll s c hm)).trans
+        rfl
+    have ask :
+      Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) .detachAll =
+          some (none, c, false) ∨
+        Size.ask s.vt.getModes s.clients c false (s.vt.colCount, s.vt.rowCount) .detachAll =
+          none := by
+      cases ha : c.attached
+      · exact .inl (by simp [Size.ask, hm, ha])
+      · exact .inr (by simp [Size.ask, hm, ha])
+    exact
+      sized_unasked hc ask
+        (onMsg_unsized s c .detachAll fun _ _ _ => ⟨nofun, nofun, fun _ => nofun, fun _ => nofun⟩)
+        vt fun q mem =>
+        map_keeps nodup (fun c => { c with attached := false }) (fun c => ⟨rfl, keeps_self c⟩) q
+          (cl ▸ mem)
+  | readOnly =>
+    have keep : onMsg s c .detachAll = (s, [.send c.id (.err "read-only".toUTF8.toList)]) := by
+      unfold onMsg
+      simp [hm]
+    rw [keep]
+    exact sized_same nodup hc (.inl (by simp [Size.ask, hm])) rfl rfl rfl
+
+/-- A `wait`, before the session ended, leaves what the size rule leaves. -/
+theorem onMsg_wait_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup)
+    (unended : s.ended = none) {c : Peer} (hc : s.client? c.id = some c) :
+    Sized s c .wait (onMsg s c .wait) := by
+  have e : onMsg s c .wait = (s.setClient { c with waiting := true }, []) := by
+    unfold onMsg
+    simp only [unended]
+  rw [e]
+  exact
+    sized_quiet nodup hc (.inl rfl) rfl rfl (p := { c with waiting := true }) rfl rfl (keeps_self c)
+
+/-- An `upgrade` leaves what the size rule leaves: it leaves the state as it was. -/
+theorem onMsg_upgrade_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup) {c : Peer}
+    (hc : s.client? c.id = some c) (exe : List UInt8) :
+    Sized s c (.upgrade exe) (onMsg s c (.upgrade exe)) := by
+  have st : (onMsg s c (.upgrade exe)).1 = s := by
     unfold onMsg
     dsimp only
-    simp only [setClient_ended, t.unended, t.attached, ha, ↓reduceIte]
-  have clients :
-    (r.setClient
-          { real with
-            cols, rows }).clients =
-      Size.placed roster
-        { real with
-          cols, rows } :=
-    t.setClient (c :=
-      { real with
-        cols, rows })
-      t.realId
-  have cond :=
-    (owned_eq clients t.realId).trans
-      (owns_eq (c' :=
-        { v with
-          cols, rows })
-        t.held fresh t.realId t.virtualId (by simp only [Size.sizes, t.attached, t.mode])
-        (fun f _ => t.seq f ha) (fun f => (t.fresh f).2))
-  obtain ⟨p, d, cl, -, nc, ne⟩ :=
-    resizeOwned_rule
-      (r.setClient
-        { real with
-          cols, rows })
-      { real with
-        cols, rows }
-      id
-  rw [cond] at p d
-  have ended := onMsg_ended r real (.resize cols rows)
-  rw [e] at ended ⊢
-  refine
-    ⟨p, d, nc, ne,
-      { real with
-        cols, rows },
-      ?_⟩
+    repeat' split
+    all_goals rfl
   exact
-    ⟨cl.trans clients, t.realId, t.virtualId, t.held, t.attached, t.mode, fun _ => ⟨rfl, rfl⟩,
-      fun f _ => t.seq f ha, fun f => t.fresh f, fun h => (nomatch h.symm.trans ha),
-      ended.trans t.unended⟩
+    sized_same nodup hc (.inl rfl)
+      (onMsg_unsized s c (.upgrade exe) fun _ _ _ => ⟨nofun, nofun, fun _ => nofun, fun _ => nofun⟩)
+      (congrArg StateRec.vt st) (congrArg StateRec.clients st)
 
-/-- **A control resize applies its size exactly when the size rule does**: while no record sizes
-the session, and with no zero in it. -/
-theorem tracks_resize_control (t : ReadTracks roster id v fresh r real) (cols rows : UInt32)
-    (ha : v.attached = false) :
-    MsgGoes roster id r (onMsg r real (.resize cols rows))
-      (if (Size.owner (Size.placed roster v)).isNone && cols != 0 && rows != 0 then
-        Size.next (r.vt.colCount, r.vt.rowCount) cols rows
-      else none)
-      v fresh := by
-  have hra : real.attached = false := t.attached.trans ha
-  have ended := onMsg_ended r real (.resize cols rows)
-  rw [onMsg_resize_control r real cols rows hra t.unended] at ended ⊢
-  have clients :
-    (r.setClient
-          { real with
-            cols, rows }).clients =
-      Size.placed roster
-        { real with
-          cols, rows } :=
-    t.setClient (c :=
-      { real with
-        cols, rows })
-      t.realId
-  have unowned :
-    (sizeOwner
-          (r.setClient
-            { real with
-              cols, rows })).isNone =
-      (Size.owner (Size.placed roster v)).isNone := by
-    rw [sizeOwner_eq, clients]
-    exact
-      keys_isNone
-        (owner_placed_keys roster (t.realId.trans t.virtualId.symm)
-          (by simp only [Size.sizes, hra, ha, Bool.false_and])
-          (fun h => by simp [Size.sizes, hra] at h))
-  obtain ⟨p, d, cl, sq, nc, ne⟩ :=
-    controlResize_rule
-      (r.setClient
-        { real with
-          cols, rows })
-      { real with
-        cols, rows }
-      cols rows id
-  rw [unowned] at p d
-  refine
-    ⟨p, d, nc, ne,
-      { real with
-        cols, rows },
-      ?_⟩
-  exact t.keep (cl.trans clients) t.realId rfl rfl (fun h => nomatch h.symm.trans ha) rfl sq ended
-
-/-- **Each message leaves what the size rule's reading of it says** (`Size.ask`): the sizes it asks
-the pty, the terminal's size, and either its read's stop or the records following the reading. -/
-theorem onMsg_tracks (t : ReadTracks roster id v fresh r real) (m : Msg) :
-    MsgAnswers roster id r (onMsg r real m)
-      (Size.ask roster v fresh (r.vt.colCount, r.vt.rowCount) m) := by
-  have w : (Mode.writable == Mode.readOnly) = false := rfl
-  have ro : (Mode.readOnly == Mode.readOnly) = true := rfl
+/-- **Every message, before the session ended, leaves what the size rule leaves** (`Sized`): the
+pty asked the size the rule gives, the terminal at it, and the records as the rule leaves them. -/
+theorem onMsg_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup) (unended : s.ended = none)
+    {c : Peer} (hc : s.client? c.id = some c) (m : Msg) : Sized s c m (onMsg s c m) := by
   cases m with
-  | attach mode cols rows =>
-    cases ha : v.attached
-    · simp only [Size.ask, ha, Bool.false_eq_true, ↓reduceIte, MsgAnswers]
-      exact tracks_attach t mode cols rows ha
-    · simp only [Size.ask, ha, ↓reduceIte, MsgAnswers]
-      rw [onMsg_attach_already r real mode cols rows (t.attached.trans ha)]
-      exact ⟨rfl, rfl, by simp, by simp, real, t⟩
-  | resize cols rows =>
-    cases ha : v.attached
-    · simp only [Size.ask, ha, Bool.false_eq_true, ↓reduceIte, MsgAnswers]
-      exact tracks_resize_control t cols rows ha
-    · simp only [Size.ask]
-      rw [ite_eq_left ha]
-      exact tracks_resize_attached t cols rows ha
-  | kill =>
-    cases hv : v.mode
-    · simp only [Size.ask, hv, w, Bool.false_eq_true, ↓reduceIte, MsgAnswers]
-      have e : onMsg r real .kill = (r, [.stopProgram, .close real.id]) := by
-        simp only [onMsg, t.mode, hv, w, Bool.false_eq_true, ↓reduceIte, t.unended]
-      rw [e]
-      exact ⟨rfl, rfl, by simp [t.realId]⟩
-    · simp only [Size.ask, hv, ro, ↓reduceIte, MsgAnswers]
-      have e : (onMsg r real .kill).1 = r := by simp only [onMsg, t.mode, hv, ro, ↓reduceIte]
-      exact
-        goes_quiet t .kill (by simp) (by simp) (fun _ => hv) (by simp) (by rw [e])
-          ⟨real, by
-            rw [e]; exact t⟩
-  | detachAll =>
-    cases hv : v.mode
-    · have e :
-        onMsg r real .detachAll =
-          (r,
-            (r.clients.filter (·.attached)).map (fun c' => Effect.close c'.id) ++
-              [.send real.id .done]) := by
-        simp only [onMsg, t.mode, hv, w, Bool.false_eq_true, ↓reduceIte]
-      cases ha : v.attached
-      · simp only [Size.ask, hv, ha, w, Bool.not_false, Bool.or_true, ↓reduceIte, MsgAnswers]
-        exact
-          goes_quiet t .detachAll (by simp) (by simp) (by simp) (fun _ => Or.inr ha) (by rw [e])
-            ⟨real, by
-              rw [e]; exact t⟩
-      · simp only [Size.ask, hv, ha, w, Bool.not_true, Bool.or_false, Bool.false_eq_true,
-          ↓reduceIte, MsgAnswers]
-        rw [e]
-        refine ⟨rfl, ptySizes_nil fun cols rows mem => by simp at mem, ?_⟩
-        apply List.mem_append_left
-        exact
-          List.mem_map.mpr
-            ⟨real, List.mem_filter.mpr ⟨client?_mem t.found, by simp [t.attached, ha]⟩, by
-              simp [t.realId]⟩
-    · simp only [Size.ask, hv, ro, Bool.true_or, ↓reduceIte, MsgAnswers]
-      have e : (onMsg r real .detachAll).1 = r := by simp only [onMsg, t.mode, hv, ro, ↓reduceIte]
-      exact
-        goes_quiet t .detachAll (by simp) (by simp) (by simp) (fun _ => Or.inl hv) (by rw [e])
-          ⟨real, by
-            rw [e]; exact t⟩
-  | info =>
-    simp only [Size.ask, MsgAnswers]
-    have e : (onMsg r real .info).1 = r := rfl
-    exact
-      goes_quiet t .info (by simp) (by simp) (by simp) (by simp) (by rw [e])
-        ⟨real, by
-          rw [e]; exact t⟩
-  | history =>
-    simp only [Size.ask, MsgAnswers]
-    have e : (onMsg r real .history).1 = r := rfl
-    exact
-      goes_quiet t .history (by simp) (by simp) (by simp) (by simp) (by rw [e])
-        ⟨real, by
-          rw [e]; exact t⟩
-  | screen =>
-    simp only [Size.ask, MsgAnswers]
-    have e :
-      (onMsg r real .screen).1 =
-        { r with
-          lookSeq := r.outSeq, asking := false, notice := none, finished := none,
-          unseenLines := false } :=
-      rfl
-    exact
-      goes_quiet t .screen (by simp) (by simp) (by simp) (by simp) (congrArg (·.vt) e)
-        ⟨real, by
-          rw [e]; exact t.keep t.clients t.realId rfl rfl (fun _ => ⟨rfl, rfl⟩) rfl rfl rfl⟩
-  | wait =>
-    simp only [Size.ask, MsgAnswers]
-    cases he : r.ended with
-    | some ending =>
-      have e : (onMsg r real .wait).1 = r := by simp only [onMsg, he]
-      exact
-        goes_quiet t .wait (by simp) (by simp) (by simp) (by simp) (by rw [e])
-          ⟨real, by
-            rw [e]; exact t⟩
-    | none =>
-      have e : (onMsg r real .wait).1 = r.setClient { real with waiting := true } := by
-        simp only [onMsg, he]
-      exact
-        goes_quiet t .wait (by simp) (by simp) (by simp) (by simp)
-          (by
-            rw [e]; rfl)
-          ⟨{ real with waiting := true }, by
-            rw [e];
-            exact t.set (c := { real with waiting := true }) rfl rfl rfl rfl rfl rfl rfl rfl rfl⟩
-  | input bytes =>
-    simp only [Size.ask, MsgAnswers]
-    have e : (onMsg r real (.input bytes)).1 = r := by
-      unfold onMsg
-      dsimp only
-      repeat' split
-      all_goals rfl
-    exact
-      goes_quiet t _ (by simp) (by simp) (by simp) (by simp) (by rw [e])
-        ⟨real, by
-          rw [e]; exact t⟩
-  | upgrade exe =>
-    simp only [Size.ask, MsgAnswers]
-    have e : (onMsg r real (.upgrade exe)).1 = r := by
-      unfold onMsg
-      dsimp only
-      repeat' split
-      all_goals rfl
-    exact
-      goes_quiet t _ (by simp) (by simp) (by simp) (by simp) (by rw [e])
-        ⟨real, by
-          rw [e]; exact t⟩
+  | attach mode cols rows => exact onMsg_attach_sized s nodup unended hc mode cols rows
+  | input bytes => exact onMsg_input_sized s nodup unended hc bytes
+  | keys ks => exact onMsg_keys_sized s nodup unended hc ks
+  | resize cols rows => exact onMsg_resize_sized s nodup unended hc cols rows
+  | kill => exact onMsg_kill_sized s nodup unended hc
+  | detachAll => exact onMsg_detachAll_sized s nodup hc
+  | wait => exact onMsg_wait_sized s nodup unended hc
+  | upgrade exe => exact onMsg_upgrade_sized s nodup hc exe
   | _ =>
-    simp only [Size.ask, MsgAnswers]
-    apply goes_quiet t _ (by simp) (by simp) (by simp) (by simp)
-    · simp only [onMsg]
-    · exact
-        ⟨real, by
-          simp only [onMsg]; exact t⟩
-
-end Messages
-
-/-! ## A read -/
-
-/-- The last size of sizes after a first that may be none. -/
-theorem getLast_append_getD (o : Option (Nat × Nat)) (l : List (Nat × Nat)) (d : Nat × Nat) :
-    (o.toList ++ l).getLast?.getD d = l.getLast?.getD (o.getD d) := by
-  cases o with
-  | none => rfl
-  | some p => simp [List.getLast?_cons]
-
-/-- **A read's messages leave what the size rule's reading of them says**, from records that
-follow the reading, while nothing asked the connection's close or the daemon's exit: the sizes the
-rule gives the pty, after those asked before, the terminal at the last of them, and the rights the
-messages give the connection (`Rights.read`). -/
-theorem feedMsgs_tracks (roster : List Peer) (id : Nat) :
-    ∀ (msgs : List Msg) (v : Peer) (fresh : Bool) (r : State) (acc : List (Effect Plan))
-      (real : Peer),
-      ReadTracks roster id v fresh r real →
-        Effect.close id ∉ acc →
-        Effect.exit ∉ acc →
-        (feedMsgs id msgs (r, acc)).2.filterMap Effect.ptySize =
-            acc.filterMap Effect.ptySize ++
-              Size.asks roster v fresh (r.vt.colCount, r.vt.rowCount) msgs ∧
-          ((feedMsgs id msgs (r, acc)).1.vt.colCount, (feedMsgs id msgs (r, acc)).1.vt.rowCount) =
-            (Size.asks roster v fresh (r.vt.colCount, r.vt.rowCount) msgs).getLast?.getD
-              (r.vt.colCount, r.vt.rowCount) ∧
-          ((feedMsgs id msgs (r, acc)).1.client? id).map Rights.of =
-            some (Rights.read (Rights.of v) msgs)
-  | [], v, fresh, r, acc, real, t, _, _ => by
-    refine ⟨by simp [feedMsgs, Size.asks], by simp [feedMsgs, Size.asks], ?_⟩
-    simp only [feedMsgs, List.foldl_nil, t.found, Option.map_some, Rights.read, t.rights]
-  | m :: rest, v, fresh, r, acc, real, t, hclose, hexit => by
-    have split : feedMsgs id (m :: rest) (r, acc) = feedMsgs id rest (feedMsgs id [m] (r, acc)) :=
-      feedMsgs_append id [m] rest (r, acc)
-    rw [split, feedMsgs_one id m (r, acc) hclose hexit t.found]
-    have answers := onMsg_tracks t m
-    have reads := Size.ask_reads roster v fresh (r.vt.colCount, r.vt.rowCount) m rest
-    cases hask : Size.ask roster v fresh (r.vt.colCount, r.vt.rowCount) m with
-    | none =>
-      rw [hask] at answers reads
-      have reads : Rights.read (Rights.of v) (m :: rest) = Rights.of v := reads
-      obtain ⟨same, sizes, closed⟩ := answers
-      rw [feedMsgs_after_close id rest _ (List.mem_append_right _ closed)]
-      simp only [Size.asks, hask]
-      refine ⟨?_, ?_, ?_⟩
-      · simp only [List.filterMap_append, sizes]
-      · simp only [List.getLast?_nil, Option.getD_none, same]
-      · simp only [same, t.found, Option.map_some, reads, t.rights]
-    | some a =>
-      obtain ⟨next, v', fresh'⟩ := a
-      rw [hask] at answers reads
-      have reads : Rights.read (Rights.of v) (m :: rest) = Rights.read (Rights.of v') rest := reads
-      obtain ⟨sizes, dims, nclose, nexit, real', t'⟩ := answers
-      obtain ⟨ihs, ihd, ihr⟩ :=
-        feedMsgs_tracks roster id rest v' fresh' (onMsg r real m).1 (acc ++ (onMsg r real m).2)
-          real' t' (by simp [hclose, nclose]) (by simp [hexit, nexit])
-      rw [dims] at ihs ihd
-      simp only [Size.asks, hask]
-      refine ⟨?_, ?_, ?_⟩
-      · rw [ihs, List.filterMap_append, sizes, List.append_assoc]
-      · rw [ihd, getLast_append_getD]
-      · rw [ihr, reads]
-
-/-- A message starts from the record the session holds of its connection, which the size rule
-reads as it stands, at a state whose connections are held as a boot's trace holds them, of a
-session that has not ended. -/
-theorem msg_start {s : State} {id : Nat} {c : Peer} (held : Held s) (hc : s.client? id = some c)
-    (unended : s.ended = none) : ReadTracks s.clients id c false s c :=
-  ⟨(congrArg (·.clients) (setClient_found held.1 hc)).symm, client?_id hc, client?_id hc,
-    ⟨c, client?_mem hc, client?_id hc⟩, rfl, rfl, fun _ => ⟨rfl, rfl⟩, fun _ _ => rfl, fun h =>
-    absurd h Bool.false_ne_true, fun _ b mem hb => (held.2 b mem).1 hb, unended⟩
-
-/-- **A message asks the pty exactly the sizes the size rule gives it**, from the record the
-session holds of its connection, before the session ended, leaves the terminal at the last of
-them, and gives the connection the rights it gives it. -/
-theorem step_msg_read {s : State} {id : Nat} {m : Msg} {c : Peer} (held : Held s)
-    (hc : s.client? id = some c) (unended : s.ended = none) :
-    (step s (.msg id m)).2.filterMap Effect.ptySize =
-        Size.asks s.clients c false (s.vt.colCount, s.vt.rowCount) [m] ∧
-      ((step s (.msg id m)).1.vt.colCount, (step s (.msg id m)).1.vt.rowCount) =
-        (Size.asks s.clients c false (s.vt.colCount, s.vt.rowCount) [m]).getLast?.getD
-          (s.vt.colCount, s.vt.rowCount) ∧
-      ((step s (.msg id m)).1.client? id).map Rights.of = some (Rights.read (Rights.of c) [m]) := by
-  rw [step_msg]
-  obtain ⟨p, d, rights⟩ :=
-    feedMsgs_tracks s.clients id [m] c false s [] c (msg_start held hc unended) List.not_mem_nil
-      List.not_mem_nil
-  exact ⟨p, d, rights⟩
+    refine sized_same nodup hc (.inl rfl) (onMsg_unsized s c _ ?_) rfl rfl
+    exact fun _ _ _ => ⟨nofun, nofun, fun _ => nofun, fun _ => nofun⟩
 
 /-- **A message gives the connection the rights `Rights.read` gives it**, from the record the
 session holds of it, whether or not the session ended. -/
@@ -1103,13 +1271,28 @@ theorem step_msg_rights {s : State} {id : Nat} {c : Peer} (hc : s.client? id = s
       simp [Rights.read, Rights.of, ha, attached, moded]
     · rw [onMsg_attach_already s c mode cols rows ha]
       simp [hc, Rights.read, Rights.of, ha]
-  · obtain ⟨c', found, attached, moded⟩ :=
-      onMsg_rights s c m hc fun mode cols rows h => asks ⟨mode, cols, rows, h⟩
-    rw [found]
-    cases m <;>
-      first
-      | exact (asks ⟨_, _, _, rfl⟩).elim
-      | simp [Rights.read, Rights.of, attached, moded]
+  · by_cases detaches : m = .detachAll
+    · subst detaches
+      cases hm : c.mode with
+      | readOnly =>
+        have keep : onMsg s c .detachAll = (s, [.send c.id (.err "read-only".toUTF8.toList)]) := by
+          unfold onMsg
+          simp [hm]
+        rw [keep]
+        simp [hc, Rights.read, Rights.of, hm]
+      | writable =>
+        rw [onMsg_detachAll s c hm]
+        show ((detachEvery s).client? c.id).map Rights.of = _
+        rw [detachEvery_client?, hc]
+        cases ha : c.attached <;> simp [Rights.read, Rights.of, hm, ha]
+    · obtain ⟨c', found, attached, moded⟩ :=
+        onMsg_rights s c m hc (fun mode cols rows h => asks ⟨mode, cols, rows, h⟩) detaches
+      rw [found]
+      cases m <;>
+        first
+        | exact (asks ⟨_, _, _, rfl⟩).elim
+        | exact absurd rfl detaches
+        | simp [Rights.read, Rights.of, attached, moded]
 
 /-- Once the session ended, a message asks the pty no size. -/
 theorem onMsg_ended_unsized (s : State) (c : Peer) (m : Msg) (ended : s.ended.isSome = true)
@@ -1117,7 +1300,7 @@ theorem onMsg_ended_unsized (s : State) (c : Peer) (m : Msg) (ended : s.ended.is
   intro mem
   obtain ⟨_, _, _, which, -⟩ := onMsg_resizePty_source s c m cols rows mem
   obtain ⟨e, he⟩ := Option.isSome_iff_exists.mp ended
-  rcases which with rfl | rfl
+  rcases which with rfl | rfl | ⟨⟨_, rfl⟩ | ⟨_, rfl⟩, -⟩
   · unfold onMsg at mem
     dsimp only at mem
     split at mem
@@ -1126,8 +1309,16 @@ theorem onMsg_ended_unsized (s : State) (c : Peer) (m : Msg) (ended : s.ended.is
       (try split at mem) <;> simp at mem
   · unfold onMsg at mem
     dsimp only at mem
-    simp only [setClient_ended, he] at mem
+    simp only [he] at mem
     (try split at mem) <;> simp at mem
+  · unfold onMsg at mem
+    dsimp only at mem
+    simp only [he] at mem
+    split at mem <;> simp at mem
+  · unfold onMsg at mem
+    dsimp only at mem
+    simp only [he] at mem
+    split at mem <;> simp at mem
 
 /-- Once the session ended, a message leaves the terminal as it was. -/
 theorem onMsg_ended_vt (s : State) (c : Peer) (m : Msg) (ended : s.ended.isSome = true) :
@@ -1145,9 +1336,10 @@ theorem onMsg_ended_vt (s : State) (c : Peer) (m : Msg) (ended : s.ended.isSome 
 theorem step_ended_unsized (s : State) (ended : s.ended.isSome = true) (ev : Event) :
     (step s ev).2.filterMap Effect.ptySize = [] := by
   refine ptySizes_nil fun cols rows mem => ?_
-  obtain ⟨_, c, hc, m, rfl, -⟩ := step_resizePty_source s ev cols rows mem
-  rw [step_msg_some hc] at mem
-  exact onMsg_ended_unsized s c m ended cols rows mem
+  rcases step_resizePty_source s ev cols rows mem with ⟨_, c, hc, m, rfl, -⟩ | ⟨unended, -⟩
+  · rw [step_msg_some hc] at mem
+    exact onMsg_ended_unsized s c m ended cols rows mem
+  · simp [unended] at ended
 
 /-- **Once the session ended, a message leaves the terminal as it was.** -/
 theorem step_msg_ended_vt (s : State) (ended : s.ended.isSome = true) (id : Nat) (m : Msg) :
@@ -1157,14 +1349,6 @@ theorem step_msg_ended_vt (s : State) (ended : s.ended.isSome = true) (id : Nat)
   | some c =>
     rw [step_msg_some hc]
     exact onMsg_ended_vt s c m ended
-
-/-- A connection's close asks the pty no size. -/
-theorem closeClient_unsized (s : State) (id : Nat) (cols rows : UInt32) :
-    Effect.resizePty cols rows ∉ (closeClient s id).2 := by
-  unfold closeClient focusEffects
-  dsimp only
-  repeat' split
-  all_goals simp
 
 /-! ## Every event -/
 
@@ -1218,7 +1402,34 @@ theorem step_rights (s : State) (ev : Event) (id : Nat) :
         exact step_msg_rights hc m
     · have hne : (i == id) = false := by simpa using hi
       simp only [hne, Bool.false_eq_true, ↓reduceIte]
-      rw [step_msg, feedMsgs_other i [m] (s, []) (Ne.symm hi)]
+      by_cases hm : m = .detachAll
+      · subst hm
+        cases hc : s.client? i with
+        | none => simp [step, hc]
+        | some c =>
+          cases hmode : c.mode with
+          | readOnly =>
+            have keep :
+              onMsg s c .detachAll = (s, [.send c.id (.err "read-only".toUTF8.toList)]) := by
+              unfold onMsg
+              simp [hmode]
+            rw [step_msg_some hc, keep]
+            simp [hmode]
+          | writable =>
+            rw [step_msg_some hc, onMsg_detachAll s c hmode]
+            show ((detachEvery s).client? id).map Rights.of = _
+            rw [detachEvery_client?]
+            have writes : (c.mode == Mode.writable) = true := by simp [hmode]
+            simp only [Option.any_some, writes, ↓reduceIte]
+            cases s.client? id <;> rfl
+      · have keep :
+          ((step s (.msg i m)).1.client? id).map Rights.of = (s.client? id).map Rights.of := by
+          rw [step_msg_isolates s i m (Ne.symm hi) hm]
+        rw [keep]
+        cases m <;>
+          first
+          | exact absurd rfl hm
+          | rfl
   | malformed i =>
     simp only [Rights.after]
     cases hc : s.client? i with
@@ -1269,77 +1480,376 @@ theorem step_rights (s : State) (ev : Event) (id : Nat) :
       simp only [Option.map_some]
       split <;> rfl
 
+/-! ## The size rule, event by event -/
+
+/-- A connection the session holds no record of leaves no heir to the size. -/
+theorem heir_none {s : State} {id : Nat} (hc : s.client? id = none) (size : Nat × Nat) :
+    Size.heir s.clients id size = [] := by
+  unfold Size.heir
+  cases ho : Size.owner s.clients with
+  | none => rfl
+  | some
+    o =>
+    have ne : (o.id == id) = false :=
+      Bool.eq_false_iff.mpr (List.find?_eq_none.mp hc o (Size.owner_mem ho).1)
+    simp only [Option.any_some, ne, Bool.false_eq_true, ↓reduceIte]
+
+/-- Before the session ended, a connection's leaving asks the pty the size of its size's heir, if
+any (`Size.heir`), and leaves the terminal at it. -/
+theorem closeClient_heir (s : State) (id : Nat) (unended : s.ended = none) :
+    (closeClient s id).2.filterMap Effect.ptySize =
+        Size.heir s.clients id (s.vt.colCount, s.vt.rowCount) ∧
+      ((closeClient s id).1.vt.colCount, (closeClient s id).1.vt.rowCount) =
+        (Size.heir s.clients id (s.vt.colCount, s.vt.rowCount)).getLast?.getD
+          (s.vt.colCount, s.vt.rowCount) := by
+  have quiet : (dropConnection s id).2.filterMap Effect.ptySize = [] :=
+    ptySizes_nil fun cols rows mem => by
+      rcases dropConnection_effects s id _ mem with h | h <;> cases h
+  have e1 : (closeClient s id).1 = (inherit s (dropConnection s id).1 id).1 := rfl
+  have e2 :
+    (closeClient s id).2 = (dropConnection s id).2 ++ (inherit s (dropConnection s id).1 id).2 :=
+    rfl
+  have vt := dropConnection_vt s id
+  have left := sizeOwner_eq (dropConnection s id).1
+  rw [dropConnection_clients] at left
+  rw [e1, e2, List.filterMap_append, quiet, List.nil_append]
+  unfold Size.heir
+  cases owned : (Size.owner s.clients).any (·.id == id)
+  · rw [inherit_none s _ id
+        (.inl
+          (by
+            rw [sizeOwner_eq]; exact owned))]
+    exact ⟨rfl, dims_eq vt⟩
+  · simp only [↓reduceIte]
+    cases heir : Size.owner (s.clients.filter (·.id != id)) with
+    | none =>
+      rw [inherit_none s _ id (.inr (.inr (left.trans heir)))]
+      exact ⟨rfl, dims_eq vt⟩
+    | some
+      o =>
+      have e :
+        inherit s (dropConnection s id).1 id = resize (dropConnection s id).1 o.cols o.rows := by
+        unfold inherit
+        rw [unended, sizeOwner_eq s, owned, left, heir]
+        rfl
+      obtain ⟨sz, dims, -⟩ := resize_rule (dropConnection s id).1 o.cols o.rows 0
+      rw [e]
+      rw [vt] at sz dims
+      exact ⟨sz, dims.trans (toList_getLast _ _).symm⟩
+
 /-- **Every event asks the pty exactly the sizes the size rule owes it** (`Size.owed`), before the
 session ended. -/
-theorem step_owed (s : State) (held : Held s) (unended : s.ended = none) (ev : Event) :
+theorem step_owed (s : State) (nodup : (s.clients.map (·.id)).Nodup) (unended : s.ended = none)
+    (ev : Event) :
     (step s ev).2.filterMap Effect.ptySize =
-      Size.owed s.client? s.clients (s.vt.colCount, s.vt.rowCount) ev := by
+      Size.owed s.vt.getModes s.client? s.clients (s.vt.colCount, s.vt.rowCount) ev := by
   cases ev with
   | msg id m =>
     cases hc : s.client? id with
     | none => simp [step, hc, Size.owed]
     | some c =>
+      have own := client?_id hc
+      subst own
       simp only [Size.owed, hc]
-      exact (step_msg_read held hc unended).1
+      rw [step_msg_some hc, asks_one]
+      exact (onMsg_sized s nodup unended hc m).sizes
   | malformed id =>
-    simp only [Size.owed]
     cases hc : s.client? id with
-    | none => simp [step_malformed_none s id hc]
+    | none => simp only [Size.owed, step_malformed_none s id hc, heir_none hc, List.filterMap_nil]
     | some c =>
-      rw [step_malformed s id c hc]
-      refine ptySizes_nil fun cols rows mem => ?_
-      rcases List.mem_cons.mp mem with h | h
-      · cases h
-      · split at h
-        · simp at h
-        · exact closeClient_unsized s id cols rows h
+      rw [step_malformed_unended s id c hc unended]
+      show (Effect.close id :: (closeClient s id).2).filterMap Effect.ptySize = _
+      rw [List.filterMap_cons_none (f := Effect.ptySize) (a := (Effect.close id : Effect Plan)) rfl]
+      exact (closeClient_heir s id unended).1
+  | closed id =>
+    rw [step_closed_unended s id unended]
+    exact (closeClient_heir s id unended).1
   | _ =>
     simp only [Size.owed]
     refine ptySizes_nil fun cols rows mem => ?_
-    obtain ⟨_, _, _, _, src, -⟩ := step_resizePty_source s _ cols rows mem
-    cases src
+    rcases step_resizePty_source s _ cols rows mem with ⟨_, _, _, _, src, -⟩ |
+        ⟨-, _, src | src, -⟩ <;>
+      cases src
 
-/-- **A message leaves the terminal the size the size rule gives it** (`Size.after`), before the
-session ended. -/
-theorem step_after (s : State) (held : Held s) (unended : s.ended = none) (id : Nat) (m : Msg) :
-    ((step s (.msg id m)).1.vt.colCount, (step s (.msg id m)).1.vt.rowCount) =
-      Size.after s.client? s.clients (s.vt.colCount, s.vt.rowCount) (.msg id m) := by
+/-- **Every event, before the session ended, leaves the terminal the size the size rule gives
+it** (`Size.after`), from a terminal a live session can hold. -/
+theorem step_after (s : State) (nodup : (s.clients.map (·.id)).Nodup) (live : LiveVt s)
+    (unended : s.ended = none) (ev : Event) :
+    ((step s ev).1.vt.colCount, (step s ev).1.vt.rowCount) =
+      Size.after s.vt.getModes s.client? s.clients (s.vt.colCount, s.vt.rowCount) ev := by
   unfold Size.after
+  cases ev with
+  | msg id m =>
+    cases hc : s.client? id with
+    | none => simp [step, hc, Size.owed]
+    | some c =>
+      have own := client?_id hc
+      subst own
+      simp only [Size.owed, hc]
+      rw [step_msg_some hc, asks_one, toList_getLast]
+      exact (onMsg_sized s nodup unended hc m).dims
+  | malformed id =>
+    cases hc : s.client? id with
+    | none => simp [step_malformed_none s id hc, Size.owed, heir_none hc]
+    | some c =>
+      rw [step_malformed_unended s id c hc unended]
+      exact (closeClient_heir s id unended).2
+  | closed id =>
+    rw [step_closed_unended s id unended]
+    exact (closeClient_heir s id unended).2
+  | ptyOut chunk =>
+    rw [step_ptyOut_vt]
+    exact feed_dims live chunk
+  | connected i =>
+    refine dims_eq (s := s) ?_
+    unfold step
+    dsimp only
+    split
+    · rfl
+    · split <;> rfl
+  | tick now =>
+    refine dims_eq (s := s) ?_
+    unfold step
+    dsimp only
+    split <;> rfl
+  | _ => exact dims_eq (s := s) rfl
+
+/-- Once the session ended, no event changes the terminal's size, from a terminal a live session
+can hold. -/
+theorem step_ended_dims (s : State) (live : LiveVt s) (ended : s.ended.isSome = true) (ev : Event) :
+    ((step s ev).1.vt.colCount, (step s ev).1.vt.rowCount) = (s.vt.colCount, s.vt.rowCount) := by
+  cases ev with
+  | msg id m => exact dims_eq (step_msg_ended_vt s ended id m)
+  | malformed id =>
+    cases hc : s.client? id with
+    | none => simp only [step_malformed_none s id hc]
+    | some c =>
+      rw [step_malformed s id c hc]
+      exact dims_eq (closeClient_ended_vt s id ended)
+  | closed id => exact dims_eq (closeClient_ended_vt s id ended)
+  | ptyOut chunk =>
+    rw [step_ptyOut_vt]
+    exact feed_dims live chunk
+  | connected i =>
+    refine dims_eq ?_
+    unfold step
+    dsimp only
+    split
+    · rfl
+    · split <;> rfl
+  | tick now =>
+    refine dims_eq ?_
+    unfold step
+    dsimp only
+    split <;> rfl
+  | _ => exact dims_eq rfl
+
+/-- **Every event, before the session ended, leaves the records as the size rule leaves them**
+(`Size.records`), from a session that holds each connection once. -/
+theorem step_records (s : State) (held : Held s) (unended : s.ended = none) (ev : Event) :
+    Size.records s.vt.getModes s.client? s.clients (s.vt.colCount, s.vt.rowCount)
+        (step s ev).1.clients ev =
+      true := by
+  have nodup := held.1
+  cases ev with
+  | msg id m =>
+    cases hc : s.client? id with
+    | none =>
+      have st : step s (.msg id m) = (s, []) := by simp [step, hc]
+      rw [st]
+      simp only [Size.records, hc, Option.all_none]
+      refine List.all_eq_true.mpr fun p mem => ?_
+      split
+      · rfl
+      · rw [client?_of_mem nodup mem]
+        exact keeps_self p
+    | some c =>
+      have own := client?_id hc
+      subst own
+      rw [step_msg_some hc]
+      exact (onMsg_sized s nodup unended hc m).records
+  | malformed id =>
+    refine all_keep fun p mem b hb => ?_
+    cases hc : s.client? id with
+    | none =>
+      rw [step_malformed_none s id hc] at mem
+      exact keeps_mem nodup mem hb
+    | some c =>
+      simp only [step_malformed s id c hc, closeClient_clients, List.mem_filter] at mem
+      exact keeps_mem nodup mem.1 hb
+  | closed id =>
+    refine all_keep fun p mem b hb => ?_
+    have st : (step s (.closed id)).1.clients = s.clients.filter (·.id != id) :=
+      closeClient_clients s id
+    rw [st, List.mem_filter] at mem
+    exact keeps_mem nodup mem.1 hb
+  | connected i =>
+    refine all_keep fun p mem b hb => ?_
+    by_cases hopen : (s.client? i).isSome = true
+    · rw [step_connected_open s i hopen] at mem
+      exact keeps_mem nodup mem hb
+    · have fresh : s.client? i = none := by simpa using hopen
+      by_cases cap : s.clients.length < maxClients
+      · rw [step_connected_admitted s i fresh cap] at mem
+        rcases List.mem_append.mp mem with mem | mem
+        · exact keeps_mem nodup mem hb
+        · obtain rfl := List.mem_singleton.mp mem
+          exact nomatch hb.symm.trans fresh
+      · rw [step_connected_refused s i fresh (by omega)] at mem
+        exact keeps_mem nodup mem hb
+  | ptyOut chunk => exact all_keep (marks_keeps nodup (ptyOut_marks s chunk))
+  | childExited o =>
+    exact all_keep (marks_keeps nodup ⟨fun _ => false, .inr (childExited_marks s o)⟩)
+  | stopped o => exact all_keep (marks_keeps nodup ⟨fun _ => false, .inr (stopped_marks s o)⟩)
+  | signal n => exact all_keep (marks_keeps nodup ⟨fun _ => false, .inr (signal_marks s n)⟩)
+  | tick now =>
+    refine all_keep fun p mem b hb => ?_
+    rw [step_tick_clients] at mem
+    exact keeps_mem nodup mem hb
+  | dropped i
+    n =>
+    have e :
+      (step s (.dropped i n)).1.clients =
+        s.clients.map fun c =>
+          if c.id == i then { c with dropped := min (c.dropped + n) Peer.droppedCap } else c :=
+      rfl
+    refine all_keep fun p mem b hb => ?_
+    rw [e] at mem
+    refine map_keeps nodup _ (fun c => ?_) p mem b hb
+    by_cases same : c.id = i <;> simp [same, Size.keeps]
+  | _ => exact all_keep fun p mem b hb => keeps_mem nodup mem hb
+
+/-- Every state a daemon reaches, from an origin whose terminal a live session can hold, by boots
+and handoffs whose terminals a live session can hold, holds a terminal a live session can
+hold. -/
+theorem reach_live {W : Type} {load : List UInt8 → Option (State × W)}
+    (live : ∀ l s w, load l = some (s, w) → Vt.LiveReachableVt s.vt) {o : Origin Vt.Vt}
+    (holds : o.holds (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable))
+    {pre : List Event} {s : State} (reached : reach State.boot load step o pre = some s) :
+    LiveVt s := by
+  unfold reach at reached
+  obtain ⟨s0, started, rfl⟩ := Option.map_eq_some_iff.mp reached
+  rw [trace_step]
+  refine run_vt_live s0 pre ?_
+  cases o with
+  | boot vt fields metadata =>
+    simp only [Origin.start, Option.some.injEq] at started
+    subst started
+    exact holds
+  | handed bytes =>
+    simp only [Origin.start, Option.map_eq_some_iff] at started
+    obtain ⟨⟨s', w⟩, l, rfl⟩ := started
+    exact live bytes s' w l
+
+/-- A tick at the session's next wake asks a save exactly when the session holds a change no save
+holds and has not ended. -/
+theorem nextTick_saves (s : State) :
+    (s.nextTick.any fun w => (step s (.tick w)).2.any Effect.saves) =
+      (s.dirty && s.ended.isNone) := by
+  cases hd : s.dirty
+  · rw [(nextTick_eq_none s).mpr hd]
+    rfl
+  · rw [nextTick_save s hd]
+    cases he : s.ended <;> simp [step, hd, he, Effect.saves]
+
+/-- Effects that write nothing to the pty are what is left of them after the pty writes before
+them. -/
+theorem dropWhile_unwritten {l : List (Effect Plan)} (h : ∀ e ∈ l, e.pty? = none) :
+    l.dropWhile (·.pty?.isSome) = l := by
+  cases l with
+  | nil => rfl
+  | cons e rest =>
+    simp only [List.dropWhile_cons, h e List.mem_cons_self, Option.isSome_none, Bool.false_eq_true,
+      ↓reduceIte]
+
+/-- **A writer's `detachAll`, after its pty writes, asks the save a tick at the session's next wake
+would ask, then closes every attached connection and answers `done`** (`DetachAll.effects`). -/
+theorem detachAll_effects (s : State) {c : Peer} (hc : s.client? c.id = some c)
+    (writer : c.mode = .writable) :
+    (step s (.msg c.id .detachAll)).2.dropWhile (·.pty?.isSome) =
+      DetachAll.effects s.clients (s.nextTick.any fun w => (step s (.tick w)).2.any Effect.saves)
+        c.id := by
+  have front :
+    ∀ e ∈ (if s.ended.isSome then [] else focusEffects true s.focused (detachEvery s)),
+      e.pty?.isSome = true := by
+    intro e mem
+    split at mem
+    · cases mem
+    · unfold focusEffects at mem
+      split at mem
+      · rw [List.mem_singleton] at mem
+        subst mem
+        rfl
+      · cases mem
+  have unwritten :
+    ∀
+      e ∈
+        (if s.detachSaves then [Effect.checkpoint] else []) ++
+          ((s.clients.filter (·.attached)).map (fun c' => Effect.close (Plan := Plan) c'.id) ++
+            [.send c.id .done]),
+      e.pty? = none := by
+    intro e mem
+    simp only [List.mem_append, List.mem_map, List.mem_singleton] at mem
+    rcases mem with mem | ⟨_, -, rfl⟩ | rfl
+    · split at mem
+      · rw [List.mem_singleton] at mem
+        subst mem
+        rfl
+      · cases mem
+    · rfl
+    · rfl
+  rw [step_msg_some hc, onMsg_detachAll s c writer, nextTick_saves]
+  simp only [List.append_assoc]
+  rw [List.dropWhile_append_of_pos front, dropWhile_unwritten unwritten]
+  unfold DetachAll.effects State.detachSaves
+  rw [Bool.and_comm s.ended.isNone s.dirty, List.append_assoc]
+
+/-- Bytes a connection's framer cannot read leave the terminal as it was unless they resize the
+pty. -/
+theorem step_malformed_terminal (s : State) (id : Nat)
+    (still : (step s (.malformed id)).2.any (·.resizes) = false) :
+    (step s (.malformed id)).1.terminal = s.terminal := by
   cases hc : s.client? id with
-  | none => simp [step, hc, Size.owed]
+  | none => simp only [step_malformed_none s id hc]
   | some c =>
-    simp only [Size.owed, hc]
-    exact (step_msg_read held hc unended).2.1
+    rw [step_malformed s id c hc] at still ⊢
+    rcases closeClient_vt s id with same | ⟨unended, _, _, _, _, resizes⟩
+    · exact same
+    · simp [unended, resizes] at still
 
 /-! ## The derivations -/
 
 /-- **The session keeps `writers_only`'s authority** (`WritersOnly`), booted or loaded from a
-handoff that holds its connections as a boot's trace holds them (`Held`) and has not ended, as
-`Handoff.load` asks: at every state it reaches, a message from a connection that cannot write, and
-bytes from it its framer cannot read, ask only effects addressed to it and saves, a message this
-version does not know asks exactly its refusal, and both messages leave the screen as it was; every
-event leaves a connection the rights its messages give it; before the session ended, every event
-asks the pty exactly the sizes the size rule owes it, and a message leaves the terminal the size
-the rule gives it, and after, no event asks a size and no message changes it; bytes a framer cannot
-read leave the screen as it was; and a writer's `detachAll` closes every attached connection and
-answers `done`, and its `upgrade`, from a connection not attached, before the session ended, asks
-that upgrade alone. -/
+handoff that holds each connection once (`Held`), has not ended and holds a terminal a live session
+can hold, as `Handoff.load` asks: at every state it reaches, a connection that cannot write asks
+only effects addressed to it and leaves the screen as it was, a message this version does not know
+asks exactly its refusal, every event leaves a connection the rights its messages give it and the
+records in the order their connections connected, and, before the session ended, asks the pty
+exactly the sizes the size rule owes it and leaves the records as the rule leaves them, and from an
+origin whose terminal a live session can hold the terminal at the size the rule gives it; after,
+no event asks a size or changes it; bytes a framer cannot read leave the screen as it was unless
+they resize the pty; and a writer's `detachAll`, after its pty writes, asks the save its tick would
+ask, closes every attached connection and answers `done`, and its `upgrade`, not attached, before
+the session ended, asks that upgrade alone. -/
 theorem writers_only_holds {W : Type} (load : List UInt8 → Option (State × W))
     (loaded : ∀ l s w, load l = some (s, w) → Held s)
-    (unended : ∀ l s w, load l = some (s, w) → s.ended = none) :
+    (unended : ∀ l s w, load l = some (s, w) → s.ended = none)
+    (live : ∀ l s w, load l = some (s, w) → Vt.LiveReachableVt s.vt) :
     WritersOnly State.boot load step State.client? State.peers State.terminal
-      (fun s => (s.terminal.colCount, s.terminal.rowCount)) := by
+      (fun s => (s.terminal.colCount, s.terminal.rowCount)) (fun s => s.terminal.getModes)
+      State.nextTick
+      (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable) := by
   intro o pre ev id m
-  refine ⟨?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
   · cases reached : reach State.boot load step o pre with
     | none => rfl
     | some s =>
       have held := reach_held loaded reached
       simp only [Option.all_some, Bool.and_eq_true]
-      refine ⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩
+      refine ⟨⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩
       · cases hi : Rights.inert (s.client? id)
         · rfl
-        · obtain ⟨msg, -, malformed⟩ := step_inert s id m hi
+        · obtain ⟨msg, -, malformed⟩ := step_inert s id m hi held.1
           simp [msg, malformed]
       · cases hc : s.client? id with
         | none => rfl
@@ -1350,17 +1860,27 @@ theorem writers_only_holds {W : Type} (load : List UInt8 → Option (State × W)
           · simp only [Bool.not_true, Bool.false_or, beq_iff_eq]
             exact (step_unknown s id hc hu).1
       · exact beq_iff_eq.mpr (step_rights s ev id)
+      · exact step_ids s ev
       · cases fresh : Trace.unended pre
         · simp only [Bool.cond_false]
           exact beq_iff_eq.mpr (step_ended_unsized s (reach_ended fresh reached) ev)
         · simp only [Bool.cond_true]
-          exact beq_iff_eq.mpr (step_owed s held (reach_unended unended fresh reached) ev)
+          exact beq_iff_eq.mpr (step_owed s held.1 (reach_unended unended fresh reached) ev)
       · cases fresh : Trace.unended pre
-        · simp only [Bool.cond_false]
-          have still := step_msg_ended_vt s (reach_ended fresh reached) id m
-          exact beq_iff_eq.mpr (by simp only [State.terminal, still])
-        · simp only [Bool.cond_true]
-          exact beq_iff_eq.mpr (step_after s held (reach_unended unended fresh reached) id m)
+        · rfl
+        · exact step_records s held (reach_unended unended fresh reached) ev
+  · intro holds
+    cases reached : reach State.boot load step o pre with
+    | none => rfl
+    | some s =>
+      have held := reach_held loaded reached
+      have alive := reach_live live holds reached
+      simp only [Option.all_some]
+      cases fresh : Trace.unended pre
+      · simp only [Bool.cond_false]
+        exact beq_iff_eq.mpr (step_ended_dims s alive (reach_ended fresh reached) ev)
+      · simp only [Bool.cond_true]
+        exact beq_iff_eq.mpr (step_after s held.1 alive (reach_unended unended fresh reached) ev)
   · rw [reach_snoc, Option.map_map]
     cases reached : reach State.boot load step o pre with
     | none => rfl
@@ -1371,7 +1891,7 @@ theorem writers_only_holds {W : Type} (load : List UInt8 → Option (State × W)
       · simp only [Bool.cond_true]
         simp only [Bool.or_eq_true] at hk
         rcases hk with inert | known
-        · exact congrArg some (step_inert s id m inert).2.1
+        · exact congrArg some (step_inert s id m inert (reach_held loaded reached).1).2.1
         · cases hc : s.client? id with
           | none => simp [step, hc]
           | some c => exact congrArg some (step_unknown s id hc known).2
@@ -1380,31 +1900,44 @@ theorem writers_only_holds {W : Type} (load : List UInt8 → Option (State × W)
     | none => rfl
     | some s =>
       simp only [Option.map_some, Function.comp_apply]
-      cases hc : s.client? id with
-      | none => simp [step_malformed_none s id hc]
-      | some c =>
-        rw [step_malformed s id c hc]
-        exact congrArg some (closeClient_vt s id)
+      cases hr : (step s (.malformed id)).2.any (·.resizes)
+      · simp only [Bool.cond_false]
+        exact congrArg some (step_malformed_terminal s id hr)
+      · rfl
   · intro s reached c hc writer
     have own := client?_id hc
     subst own
-    refine ⟨?_, fun unattached fresh exe => ?_⟩
-    · rw [step_msg_some hc .detachAll]
-      simp [onMsg, writer, DetachAll.effects, State.peers]
-    · rw [step_msg_some hc (.upgrade exe)]
-      simp [onMsg, writer, unattached, reach_unended unended fresh reached]
+    refine ⟨detachAll_effects s hc writer, fun unattached fresh exe => ?_⟩
+    rw [step_msg_some hc (.upgrade exe)]
+    simp [onMsg, writer, unattached, reach_unended unended fresh reached]
+
+/-- The state with no text of a paste held has the state's terminal. -/
+theorem State.terminal_unheld (s : State) : (State.unheld s).terminal = s.terminal := rfl
+
+/-- A state whose records hold no text of a paste is the state with none held. -/
+theorem State.unheld_of_none (s : State) (held : (State.peers s).all (·.held.isEmpty) = true) :
+    State.unheld s = s := by
+  have keep : ∀ c ∈ s.clients, Peer.unheld c = id c := fun c mem => by
+    have blank : c.held = "" := String.isEmpty_iff.mp (List.all_eq_true.mp held c mem)
+    show { c with held := "" } = c
+    rw [← blank]
+  unfold State.unheld
+  rw [List.map_congr_left keep, List.map_id]
 
 /-- **The session never records typed input** (`InputUnrecorded`), booted or loaded from a
 handoff: from every origin, two traces that differ only in the input their messages carry reach
-the same state and ask the same effects but for what they write the program. -/
+the same state but for the text of a paste's pieces its records hold, and ask the same effects but
+for what they write the program; a state is the one its records' texts and the rest of it give. -/
 theorem input_unrecorded_holds {W : Type} (load : List UInt8 → Option (State × W)) :
-    InputUnrecorded State.boot load step := by
-  intro o evs evs' typed
+    InputUnrecorded State.boot load step State.peers State.unheld := by
+  refine
+    ⟨fun s => ⟨rfl, State.unheld_of_none s⟩, fun _ _ h held => State.eq_of_unheld h held,
+      fun o evs evs' typed => ?_⟩
   unfold reach
   cases o.start State.boot load with
   | none => exact ⟨rfl, rfl⟩
   | some s =>
-    obtain ⟨st, eff⟩ := trace_typed s evs evs' typed
+    obtain ⟨st, eff⟩ := trace_typed_unheld s evs evs' typed
     refine ⟨?_, ?_⟩ <;> simp only [Option.map_some, st, eff]
 
 end Linger.Session

@@ -435,6 +435,33 @@ example :
      r.2 == [.close 1, .send 2 .done, .typePty 2 [0x78]]) = true := by
   native_decide
 
+/-- **`detach-all` keeps the pty's size.** Writers 1 and 2 attach at 30×10 and 20×5, and 1 types
+last, so it owns the size; the control connection 3 detaches every client, and the closes the
+runtime feeds back find no record attached, so no heir takes the size and the pty keeps 30×10. -/
+example :
+    (let s :=
+        (run
+            [.connected 1, .bytes 1 (encode (.attach .writable 30 10)), .connected 2,
+              .bytes 2 (encode (.attach .writable 20 5)), .bytes 1 (encode (.input [0x61])),
+              .connected 3]).1
+     let r := run [.bytes 3 (encode .detachAll), .closed 1, .closed 2] s
+     s.vt.cols == 30 && s.vt.rows == 10 && r.1.vt.cols == 30 && r.1.vt.rows == 10 &&
+       !r.2.any (fun e => match e with | .resizePty .. => true | _ => false)) =
+      true := by
+  native_decide
+
+/-- **`detach-all` saves as the last detach does**: a writer attached to a session whose screen
+changed is detached by a control connection, and the session is saved once, at the `detachAll`,
+before the closes; the close the runtime feeds back saves nothing more. -/
+example :
+    (let s := (run [.connected 1, .bytes 1 (encode (.attach .writable 30 10)), .connected 2]).1
+     let r := run [.bytes 2 (encode .detachAll), .closed 1] s
+     r.2.filter
+         (fun e => match e with | .checkpoint | .close _ | .send _ .done => true | _ => false) ==
+       [.checkpoint, .close 1, .send 2 .done]) =
+      true := by
+  native_decide
+
 /-- A kill stops the decoded packet too: it closes its sender, so later input must not follow
 it. -/
 example :
@@ -693,7 +720,7 @@ example :
 
 A watcher mirrors output, whatever its terminal's size, but never types or sizes the session; a
 writable client types whatever its size, and of the writable clients whose terminals have a size,
-the newest sizes the session. -/
+the one active last, by attaching, typing or resizing, sizes the session. -/
 
 /-- A watcher with a terminal of its own sees output but its keys go nowhere. -/
 example :
@@ -714,14 +741,14 @@ example :
       true := by
   native_decide
 
-/-- The newest full attacher owns the size; an older client's resize
-is recorded but does not touch the pty. -/
+/-- The newest full attacher owns the size, and an older client's resize makes it the one active
+last: its size is the pty's. -/
 example :
     (let (_, effs) :=
         run
           [.connected 1, .bytes 1 (encode (.attach .writable 80 24)), .connected 2,
             .bytes 2 (encode (.attach .writable 100 30)), .bytes 1 (encode (.resize 120 40))]
-     ptyResizes effs == [(80, 24), (100, 30)]) =
+     ptyResizes effs == [(80, 24), (100, 30), (120, 40)]) =
       true := by
   native_decide
 
@@ -855,6 +882,36 @@ example :
           [.connected 1, .bytes 1 (encode (.attach .writable 80 24)), .closed 1, .connected 2,
             .bytes 2 (encode (.resize 100 30))]
      ptyResizes effs == [(80, 24), (100, 30)] && s.vt.cols == 100) =
+      true := by
+  native_decide
+
+/-- As the connection whose record owns the size leaves, the pty takes the size of the record that
+owns it among those left (`Size.heir`): the one active last, not the first. -/
+example :
+    (let (s, effs) :=
+        run
+          [.connected 1, .bytes 1 (encode (.attach .writable 100 30)), .connected 2,
+            .bytes 2 (encode (.attach .writable 120 40)), .connected 3,
+            .bytes 3 (encode (.attach .writable 80 24)), .closed 3]
+     ptyResizes effs == [(100, 30), (120, 40), (80, 24), (120, 40)] && s.vt.cols == 120 &&
+       s.vt.rows == 40) =
+      true := by
+  native_decide
+
+/-- …and so do bytes its framer cannot read; a connection whose record owns no size leaves the
+size alone as it leaves, and so does any once the session ended. -/
+example :
+    (let (s, effs) :=
+        run
+          [.connected 1, .bytes 1 (encode (.attach .writable 100 30)), .connected 2,
+            .bytes 2 (encode (.attach .writable 120 40)), .connected 3,
+            .bytes 3 (encode (.attach .writable 80 24)), .closed 1, .malformed 3]
+     let (ended, endedEffs) :=
+       run
+         [.connected 1, .bytes 1 (encode (.attach .writable 100 30)), .connected 2,
+           .bytes 2 (encode (.attach .writable 120 40)), .childExited (.exited 0), .closed 2]
+     ptyResizes effs == [(100, 30), (120, 40), (80, 24), (120, 40)] && s.vt.cols == 120 &&
+       ptyResizes endedEffs == [(100, 30), (120, 40)] && ended.vt.cols == 120) =
       true := by
   native_decide
 
@@ -1125,6 +1182,66 @@ example :
         !(infoFields unnamed).any (·.1 == "lastcmd") &&
         (infoFields cut).contains ("lastcmd", "make…") &&
         untold plain) =
+      true := by
+  native_decide
+
+/-- A key event of the character `c`, with no modifiers. -/
+def keyOf (c : Char) : Wire.Key := .event (.key (.char c) {})
+
+/-- A mouse motion with no button held, in the top left cell. -/
+def motion : Wire.Key :=
+  .event (.mouse { action := .motion, button := .none, column := 0, row := 0 })
+
+/-- An attached writer whose terminal is 100 by 30, the connection 1. -/
+def typer : Peer := { id := 1, attached := true, cols := 100, rows := 30, seq := 1 }
+
+/-- The records of `typer` and of an attached writer whose terminal is 80 by 24, active last, so
+that it owns the session's size. -/
+def typers : List Peer := [typer, { id := 2, attached := true, cols := 80, rows := 24, seq := 2 }]
+
+/-- What the session owes at a `keys` message from `typer`, among `typers`, at a terminal 80 by 24
+that holds the modes `modes`: what it writes the program (`Hears.msgs`), the sizes it owes the pty
+(`Size.owed`) and whether it makes the connection the one active last (`Size.freshens`). -/
+def decides (keys : List Wire.Key) (modes : Vt.Modes := {}) :
+    List (List UInt8) × List (Nat × Nat) × Bool :=
+  (Hears.msgs modes (80, 24) true (Rights.of typer) "" [.keys keys],
+    Size.owed modes (fun id => typers.find? (·.id == id)) typers (80, 24) (.msg 1 (.keys keys)),
+    Size.freshens modes typers typer (80, 24) (.keys keys))
+
+/-- The reviewer's pairs of `keys` messages, alike blind (`Wire.Msg.blind`) yet one writing the
+program and taking the session's size and the other doing neither: `a` and an empty paste, Ctrl-A's
+control, which no key types, and `a`, a paste of `abc` and an empty one, and a motion no tracking
+reports and `a`. `Typed` does not relate them (`Typed.acts`). -/
+example :
+    ([([keyOf 'a'], [.event (.paste "")]), ([keyOf '\x01'], [keyOf 'a']),
+            ([.event (.paste "abc")], [.event (.paste "")]), ([motion], [keyOf 'a'])].all
+        fun (k, k') =>
+        (Msg.keys k).blind == (Msg.keys k').blind &&
+          [decides k, decides k'].contains ([], [], false) &&
+          (decides k).1 != (decides k').1 &&
+          (decides k).2 != (decides k').2 &&
+          Typed.acts {} (80, 24) "" (.keys k) != Typed.acts {} (80, 24) "" (.keys k')) =
+      true := by
+  native_decide
+
+/-- The pair the reviewer named first, `a` and an empty paste, tells apart exactly: `a` writes its
+byte, takes the size of `typer`'s terminal and makes it the one active last, and the paste does none
+of it; at a terminal in bracketed paste the paste writes its markers, and the two decide alike. -/
+example :
+    (decides [keyOf 'a'] == ([[0x61]], [(100, 30)], true) &&
+        decides [.event (.paste "")] == ([], [], false) &&
+        Typed.acts { bracketedPaste := true } (80, 24) "" (.keys [keyOf 'a']) ==
+          Typed.acts { bracketedPaste := true } (80, 24) "" (.keys [.event (.paste "")])) =
+      true := by
+  native_decide
+
+/-- A pair that differs only in holding a piece: a piece of a paste and a motion no tracking
+reports write the program nothing, but the piece takes the session's size and the motion does not
+(`Size.takes`), the second of what `Typed.acts` tells. -/
+example :
+    (decides [.piece "x"] == ([], [(100, 30)], true) && decides [motion] == ([], [], false) &&
+        Typed.acts {} (80, 24) "" (.keys [.piece "x"]) == (false, true) &&
+        Typed.acts {} (80, 24) "" (.keys [motion]) == (false, false)) =
       true := by
   native_decide
 

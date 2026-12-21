@@ -28,7 +28,8 @@ with a daemon, relays the host's `session/attach` stream to it as the frames of 
 carries (`Serve.Remote.relay`), and what the client sends as the attach's conversation, its keys,
 its terminal's size and its leaving (`Serve.Remote.up`, `Serve.Remote.leave`). A remote table is
 a bridge to the host's `session/table` (`tableBridge`): its updates are frames, which it applies
-to the grid the table's subscriber holds and hands on as grids, and the table converses on it as
+to the grid the table's subscriber holds and hands on as looks, with what passed as each frame
+carries it, and the table converses on it as
 an attach does, its keys and its size relayed as the table's (`Serve.Remote.noted`). A bridge of
 `serve`'s hands its step a host's answers of keys as no confirmation when the host's welcome names
 a build whose `serve` answers keys `done` whatever its session's daemon dropped
@@ -382,9 +383,10 @@ conversation, the lines `up` writes of each message, the id of the next request 
 (`Serve.Remote.up`, `Serve.Remote.noted`), until the client lets its connection go, then let the
 attach go (`Serve.Remote.leave`) and end the host's input. An `info` request, which a client sends
 to be woken, as `serve` wakes an attach it closed, is answered at once, with no fields. For an
-attach or a table of `serve`, whose controls the step forwards (`asks`), each key and size is
-written as the step forwarded it, a request or a notification (`Serve.Remote.forwarded`), each
-request's id awaited (`awaited`) before it is written, with whether it carries keys. -/
+attach or a table of `serve`, whose controls the step forwards (`asks`), each key, size and key
+events (`Serve.Remote.isControl`) is written as the step forwarded it, a request or a notification
+(`Serve.Remote.forwarded`), taking the oldest kind the step gave, each request's id awaited
+(`awaited`) before it is written, with whether it carries keys (`Serve.Remote.carriesKeys`). -/
 private def relayUp (talk : Talk) (lock : Std.Mutex Unit) (ours : UInt32) (id : Id)
     (up : Nat → Linger.Session.Wire.Msg → List String) (asks : Option Asks)
     (awaited : IO.Ref (List (Nat × Bool))) : IO Unit := do
@@ -406,8 +408,8 @@ private def relayUp (talk : Talk) (lock : Std.Mutex Unit) (ours : UInt32) (id : 
     for message in messages do
       if message == .info then
         tell lock ours [.infoReply [], .done]
-      match asks, message with
-      | some asks, .input _ | some asks, .resize .. =>
+      match asks.filter fun _ => Linger.App.Serve.Remote.isControl message with
+      | some asks =>
         -- what the step forwarded: a request, whose answer its control awaits, or a notification
         let request ←
           asks.kinds.modifyGet fun
@@ -415,10 +417,10 @@ private def relayUp (talk : Talk) (lock : Std.Mutex Unit) (ours : UInt32) (id : 
               | [] => (false, [])
         if let some line := Linger.App.Serve.remote.forwarded id request next message then
           if request then
-            awaited.modify (· ++ [(next, message matches .input _)])
+            awaited.modify (· ++ [(next, Linger.App.Serve.Remote.carriesKeys message)])
           discard <| talk.say line
           next := next + 1
-      | _, _ =>
+      | none =>
         for line in up next message do
           discard <| talk.say line
           next := next + 1
@@ -517,21 +519,22 @@ def bridge (transport : Linger.Target.Remote.Transport) (terminal : Bool)
 (`Serve.Remote.tabling`), and gives the end of a connection on which the table converses as an
 attach does with a daemon, its keys and its size relayed as the table's `session/input` and
 `session/resize` (`Serve.Remote.noted`), while each update of the host's table is applied to the
-grid its subscriber holds, which `grids` takes, before what ends the attach, as the update's
-`closed` says, is relayed (`Serve.remote.tableRelay`), speaking for `serve`'s step as `asks` says;
+grid its subscriber holds, the look of that grid and of what passed as the update carries it, which
+`looks` takes, before what ends the attach, as the update's `closed` says, is relayed
+(`Serve.remote.tableRelay`), speaking for `serve`'s step as `asks` says;
 or, when the host did not shake hands or `serve` opens no table, writable unless `readOnly`, on it
 (`Serve.Remote.refusing`), what it told linger. -/
 def tableBridge (transport : Linger.Target.Remote.Transport) (terminal : Bool)
-    (client host name : String) (readOnly : Bool) (grids : Serve.Table.Grid → IO Unit)
+    (client host name : String) (readOnly : Bool) (looks : Serve.Table.Look → IO Unit)
     (asks : Option Asks) : IO (Except Asked Bridge) := do
   let held ← IO.mkRef (none : Option Serve.Table.Grid)
   bridgeWith transport terminal client host [Linger.App.Serve.remote.tabling name readOnly]
       "session/table/changed"
       (fun message => do
-        let (grid, frames) := Linger.App.Serve.remote.tableRelay (.integer 2) (← held.get) message
-        if let some grid := grid then
-          held.set (some grid)
-          grids grid
+        let (look, frames) := Linger.App.Serve.remote.tableRelay (.integer 2) (← held.get) message
+        if let some look := look then
+          held.set (some look.grid)
+          looks look
         return frames)
       (Linger.App.Serve.remote.noted (.integer 2)) readOnly asks
 

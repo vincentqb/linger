@@ -5,9 +5,10 @@ import all Terminal.Proofs.Vt.State
 
 /-! # What later output reads of a terminal
 
-`step` writes the history, the window title, the bell, the mouse mode and the mouse protocols
-XTSAVE saved and never reads them: no cell, cursor, mode it acts on or parser state depends on
-them, and the mouse mode reaches only those slots, and they only it. `readable` blanks them,
+`step` writes the history, the window title, the bell, the mouse mode, the mouse protocols XTSAVE
+saved and the history's counts and never reads them: no cell, cursor, mode it acts on or parser
+state depends on them, and the mouse mode reaches only those slots, and they only it. `readable`
+blanks them,
 and `readable_feed` says that two terminals that read the same keep reading the same under any
 output. A repaint that reproduces everything else therefore keeps showing what its source shows
 (`Terminal.Proofs.Render.Shows`).
@@ -20,14 +21,15 @@ bottom up from the record updates to `step`. `readable` and `Respects` are reduc
 namespace Terminal.Vt
 
 /-- What later output can read of a terminal: everything but its history, its title, its bell,
-its mouse mode and the mouse protocols XTSAVE saved, which `step` only writes, the protocols only
-from the mouse mode and the mouse mode only from them. -/
+its mouse mode, the mouse protocols XTSAVE saved and the history's counts, which `step` only
+writes, the protocols only from the mouse mode and the mouse mode only from them. -/
 abbrev readable (v : Vt) : Vt :=
   { v with
     sb := {}, title := "", bell := false, modes := { v.modes with mouse := 0 },
     slots :=
       { v.slots with
-        mouse := 0, x10 := 0 } }
+        mouse := 0, x10 := 0 },
+    pushed := 0, taken := 0, erased := 0 }
 
 /-- `f` respects what later bytes read: what they read of its result depends only on what they
 read of its argument. -/

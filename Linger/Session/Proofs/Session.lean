@@ -54,7 +54,7 @@ open Terminal
 open Linger.Session.Wire (Msg)
 open Terminal.Replay (Plan)
 
-attribute [local grind] controlResize resizeOwned resize State.setClient
+attribute [local grind] controlResize resizeOwned resize freshen State.setClient
 
 /-! ## Unknown messages and other exact-shape facts -/
 
@@ -163,6 +163,144 @@ theorem infoMsgs_no_resize (id : Nat) (bs : List UInt8) (dropped : Nat) (cols ro
 
 /-! ## Detach: sessions outlive their clients -/
 
+/-- What a leaving owes the pty is nothing, or, before the session ended and when the leaver's
+record owned the size, the resize to the size of the record that owns it among those left. -/
+theorem inherit_eq (s t : State) (id : Nat) :
+    inherit s t id = (t, []) ∨
+      s.ended = none ∧
+        (sizeOwner s).any (·.id == id) = true ∧
+        ∃ o, sizeOwner t = some o ∧ inherit s t id = resize t o.cols o.rows := by
+  unfold inherit
+  split
+  · rename_i cond
+    rw [Bool.and_eq_true, Option.isNone_iff_eq_none] at cond
+    cases owner : sizeOwner t with
+    | none => exact .inl rfl
+    | some o => exact .inr ⟨cond.1, cond.2, o, rfl, rfl⟩
+  · exact .inl rfl
+
+/-- A leaving owes the pty nothing when the leaver's record did not own the size, when the session
+ended, or when no record left sizes it. -/
+theorem inherit_none (s t : State) (id : Nat)
+    (h : (sizeOwner s).any (·.id == id) = false ∨ s.ended.isSome = true ∨ sizeOwner t = none) :
+    inherit s t id = (t, []) := by
+  rcases inherit_eq s t id with e | ⟨ended, owned, o, owner, -⟩
+  · exact e
+  · rcases h with h | h | h
+    · rw [owned] at h
+      cases h
+    · rw [ended] at h
+      simp at h
+    · rw [owner] at h
+      cases h
+
+/-- What a leaving owes the pty changes the terminal and whether the session is unsaved alone, and
+asks the pty's resize alone. -/
+theorem inherit_frame (s t : State) (id : Nat) :
+    (∃ vt dirty,
+        (inherit s t id).1 =
+          { t with
+            vt, dirty }) ∧
+      ∀ e ∈ (inherit s t id).2, ∃ cols rows, e = .resizePty cols rows := by
+  rcases inherit_eq s t id with e | ⟨-, -, o, -, e⟩ <;> rw [e]
+  · exact ⟨⟨t.vt, t.dirty, rfl⟩, fun _ h => absurd h List.not_mem_nil⟩
+  · unfold resize
+    split
+    · exact ⟨⟨t.vt, t.dirty, rfl⟩, fun _ h => absurd h List.not_mem_nil⟩
+    · exact ⟨⟨_, _, rfl⟩, fun _ h => ⟨_, _, List.mem_singleton.mp h⟩⟩
+
+/-- What a leaving owes the pty is nothing, or, before the session ended, a resize of the terminal
+that marks the session unsaved and asks the pty that resize. -/
+theorem inherit_vt (s t : State) (id : Nat) :
+    inherit s t id = (t, []) ∨
+      s.ended = none ∧
+        ∃ cols rows,
+          (inherit s t id).1.vt = t.vt.resize cols rows ∧
+            (inherit s t id).1.dirty = true ∧ (inherit s t id).2.any (·.resizes) = true := by
+  rcases inherit_eq s t id with e | ⟨ended, -, o, -, e⟩
+  · exact .inl e
+  · rw [e]
+    unfold resize
+    split
+    · exact .inl rfl
+    · exact .inr ⟨ended, _, _, rfl, rfl, rfl⟩
+
+/-- No record sizes a session none of whose records is attached. -/
+theorem sizeOwner_unattached {t : State} (h : t.clients.all (fun c => !c.attached) = true) :
+    sizeOwner t = none := by
+  have empty : t.clients.filter (·.sizes) = [] :=
+    List.filter_eq_nil_iff.mpr fun c mem => by
+      have hc := List.all_eq_true.mp h c mem
+      cases ha : c.attached <;> simp_all [Peer.sizes]
+  unfold sizeOwner
+  simp only [empty, List.foldl_nil]
+
+/-- The record that owns the session's size is one of its records, and sizes it. -/
+theorem sizeOwner_mem {t : State} {o : Peer} (h : sizeOwner t = some o) :
+    o ∈ t.clients ∧ o.sizes = true := by
+  unfold sizeOwner at h
+  have key :
+    ∀ (l : List Peer) (acc : Option Peer),
+      (∀ b, acc = some b → b ∈ t.clients.filter (·.sizes)) →
+        (∀ c ∈ l, c ∈ t.clients.filter (·.sizes)) →
+        ∀ r,
+          l.foldl
+                (fun best c =>
+                  match best with
+                  | none => some c
+                  | some b => if c.seq ≥ b.seq then some c else some b)
+                acc =
+              some r →
+            r ∈ t.clients.filter (·.sizes) := by
+    intro l
+    induction l with
+    | nil => exact fun acc hacc _ r hr => hacc r hr
+    | cons x l ih =>
+      intro acc hacc hl r hr
+      rw [List.foldl_cons] at hr
+      refine ih _ ?_ (fun c mem => hl c (List.mem_cons_of_mem _ mem)) r hr
+      intro b hb
+      cases acc with
+      | none =>
+        dsimp only at hb
+        cases hb
+        exact hl x List.mem_cons_self
+      | some a =>
+        dsimp only at hb
+        split at hb
+        · cases hb
+          exact hl x List.mem_cons_self
+        · cases hb
+          exact hacc _ rfl
+  exact List.mem_filter.mp (key _ none (fun _ e => nomatch e) (fun _ mem => mem) o h)
+
+/-- A disconnect is the record's removal and what it owes the program and the store
+(`dropConnection`), then what the leaving owes the pty (`inherit`), which changes the terminal and
+whether the session is unsaved alone and asks the pty's resize alone. -/
+theorem closeClient_frame (s : State) (id : Nat) :
+    (∃ vt dirty,
+        (closeClient s id).1 =
+          { (dropConnection s id).1 with
+            vt, dirty }) ∧
+      (closeClient s id).2 = (dropConnection s id).2 ++ (inherit s (dropConnection s id).1 id).2 ∧
+      ∀ e ∈ (inherit s (dropConnection s id).1 id).2, ∃ cols rows, e = .resizePty cols rows :=
+  ⟨(inherit_frame s (dropConnection s id).1 id).1, rfl, (inherit_frame s _ id).2⟩
+
+/-- A disconnect removes every record of the connection and changes nothing else but the terminal
+and whether the session is unsaved. -/
+theorem closeClient_fst (s : State) (id : Nat) :
+    ∃ vt dirty,
+      (closeClient s id).1 =
+        { s.dropClient id with
+          vt, dirty } := by
+  obtain ⟨⟨vt, dirty, e⟩, -⟩ := closeClient_frame s id
+  rw [e]
+  unfold dropConnection
+  dsimp only
+  split
+  · exact ⟨vt, dirty, rfl⟩
+  · exact ⟨vt, dirty, rfl⟩
+
 /-- Last-attacher detection uses the old roster; dirty state is saved exactly
 once even when the bytes handler removes a malformed peer immediately, after any focus report
 the leaver owes the program. -/
@@ -173,12 +311,24 @@ theorem closeClient_last_dirty (s : State) (id : Nat) (hd : s.dirty = true)
       ({ s.dropClient id with dirty := false },
         focusEffects ((s.client? id).any (·.mode == .writable)) s.focused (s.dropClient id) ++
           [.checkpoint]) := by
-  simp [closeClient, hd, ha, hl]
+  have drop :
+    dropConnection s id =
+      ({ s.dropClient id with dirty := false },
+        focusEffects ((s.client? id).any (·.mode == .writable)) s.focused (s.dropClient id) ++
+          [.checkpoint]) := by
+    simp [dropConnection, hd, ha, hl]
+  have unowned : sizeOwner (dropConnection s id).1 = none := by
+    rw [drop]
+    exact sizeOwner_unattached hl
+  unfold closeClient
+  dsimp only
+  rw [inherit_none s _ id (.inr (.inr unowned)), drop]
+  simp only [List.append_nil]
 
-/-- Every effect of a disconnect is a checkpoint or the focus report that tells the program
+/-- Every effect of a record's removal is a checkpoint or the focus report that tells the program
 nobody can type into it any more. -/
-theorem closeClient_effects (s : State) (id : Nat) :
-    ∀ e ∈ (closeClient s id).2, e = .checkpoint ∨ e = .writePty (focusReport false) := by
+theorem dropConnection_effects (s : State) (id : Nat) :
+    ∀ e ∈ (dropConnection s id).2, e = .checkpoint ∨ e = .writePty (focusReport false) := by
   have hfocus :
     ∀ eff ∈ focusEffects ((s.client? id).any (·.mode == .writable)) s.focused (s.dropClient id),
       eff = .writePty (focusReport false) := by
@@ -193,7 +343,8 @@ theorem closeClient_effects (s : State) (id : Nat) :
       · simp [focused_dropClient s id hd, hd] at hc
     · simp at h
   intro eff h
-  simp only [closeClient] at h
+  unfold dropConnection at h
+  dsimp only at h
   split at h
   · rcases List.mem_append.mp h with h | h
     · exact .inr (hfocus eff h)
@@ -201,48 +352,221 @@ theorem closeClient_effects (s : State) (id : Nat) :
       exact .inl h
   · exact .inr (hfocus eff h)
 
+/-- Every effect of a disconnect is a checkpoint, the focus report that tells the program nobody
+can type into it any more, or the pty's resize its leaving owes. -/
+theorem closeClient_effects (s : State) (id : Nat) :
+    ∀ e ∈ (closeClient s id).2,
+      e = .checkpoint ∨
+        e = .writePty (focusReport false) ∨ ∃ cols rows, e = .resizePty cols rows := by
+  obtain ⟨-, effects, resizes⟩ := closeClient_frame s id
+  intro eff h
+  rw [effects] at h
+  rcases List.mem_append.mp h with h | h
+  · rcases dropConnection_effects s id eff h with h | h
+    · exact .inl h
+    · exact .inr (.inl h)
+  · exact .inr (.inr (resizes eff h))
+
+/-- A record's removal removes every record of the connection. -/
+theorem dropConnection_clients (s : State) (id : Nat) :
+    (dropConnection s id).1.clients = s.clients.filter (·.id != id) := by
+  unfold dropConnection
+  dsimp only
+  split <;> rfl
+
 /-- Comparing two modes with `==` decides whether they are equal. -/
 @[simp]
 theorem mode_beq (a b : Mode) : (a == b) = decide (a = b) := rfl
 
-/-- A watcher's disconnect owes the program no focus report: it could not type. -/
-theorem closeClient_watcher (s : State) (id : Nat) {c : Peer} (hc : s.client? id = some c)
-    (hs : c.mode = .readOnly) : ∀ e ∈ (closeClient s id).2, e = .checkpoint := by
-  unfold closeClient focusEffects
-  simp only [hc, Option.any_some, hs, mode_beq, reduceCtorEq, decide_false, Bool.false_and,
-    Bool.false_eq_true, ↓reduceIte, List.nil_append]
-  split <;> simp
+/-- A disconnect leaves the terminal as it was, or, before the session ended, resizes it to the size
+its leaving owes, marks the session unsaved and asks the pty that resize. -/
+theorem closeClient_vt (s : State) (id : Nat) :
+    (closeClient s id).1.vt = s.vt ∨
+      s.ended = none ∧
+        ∃ cols rows,
+          (closeClient s id).1.vt = s.vt.resize cols rows ∧
+            (closeClient s id).1.dirty = true ∧ (closeClient s id).2.any (·.resizes) = true := by
+  have drop : (dropConnection s id).1.vt = s.vt := by
+    unfold dropConnection
+    dsimp only
+    split <;> rfl
+  rcases inherit_vt s (dropConnection s id).1 id with e | ⟨ended, cols, rows, vt, dirty, resizes⟩
+  · left
+    show (inherit s (dropConnection s id).1 id).1.vt = s.vt
+    rw [e]
+    exact drop
+  · refine .inr ⟨ended, cols, rows, vt.trans (by rw [drop]), dirty, ?_⟩
+    rw [(closeClient_frame s id).2.1, List.any_append, resizes, Bool.or_true]
 
-@[simp]
-theorem closeClient_vt (s : State) (id : Nat) : (closeClient s id).1.vt = s.vt := by
-  unfold closeClient
-  dsimp only
-  split <;> rfl
+/-- A disconnect keeps every property of the terminal that a resize keeps. -/
+theorem closeClient_vt_preserves {P : Vt.Vt → Prop}
+    (hresize : ∀ vt cols rows, P vt → P (vt.resize cols rows)) (s : State) (id : Nat) (h : P s.vt) :
+    P (closeClient s id).1.vt := by
+  rcases closeClient_vt s id with e | ⟨-, cols, rows, e, -⟩
+  · rw [e]
+    exact h
+  · rw [e]
+    exact hresize _ _ _ h
+
+/-- A disconnect that changes the terminal marks the session unsaved. -/
+theorem closeClient_vt_changed_dirty (s : State) (id : Nat) (h : (closeClient s id).1.vt ≠ s.vt) :
+    (closeClient s id).1.dirty = true := by
+  rcases closeClient_vt s id with e | ⟨-, -, -, -, dirty, -⟩
+  · exact absurd e h
+  · exact dirty
 
 /-- Closing a connection leaves the labels alone. -/
 @[simp]
 theorem closeClient_labels (s : State) (id : Nat) : (closeClient s id).1.fields = s.fields := by
-  unfold closeClient
-  dsimp only
-  split <;> rfl
+  obtain ⟨_, _, e⟩ := closeClient_fst s id
+  rw [e]
+  rfl
+
+/-- A disconnect keeps the read mark and the output counter. -/
+theorem closeClient_seqs (s : State) (id : Nat) :
+    (closeClient s id).1.lookSeq = s.lookSeq ∧ (closeClient s id).1.outSeq = s.outSeq := by
+  obtain ⟨_, _, e⟩ := closeClient_fst s id
+  rw [e]
+  exact ⟨rfl, rfl⟩
+
+/-- A disconnect keeps the save clock. -/
+theorem closeClient_lastCkptMs (s : State) (id : Nat) :
+    (closeClient s id).1.lastCkptMs = s.lastCkptMs := by
+  obtain ⟨_, _, e⟩ := closeClient_fst s id
+  rw [e]
+  rfl
+
+/-- A disconnect that asks no save keeps the save clock and does not clear the unsaved mark. -/
+theorem closeClient_unsaved_kept (s : State) (id : Nat)
+    (h : Effect.checkpoint ∉ (closeClient s id).2) :
+    (closeClient s id).1.lastCkptMs = s.lastCkptMs ∧
+      (s.dirty = true → (closeClient s id).1.dirty = true) := by
+  refine ⟨closeClient_lastCkptMs s id, fun d => ?_⟩
+  have kept : (dropConnection s id).1.dirty = true := by
+    rw [(closeClient_frame s id).2.1, List.mem_append, not_or] at h
+    have h := h.1
+    unfold dropConnection at h ⊢
+    dsimp only at h ⊢
+    split at h
+    · simp at h
+    · rename_i cond
+      rw [ite_eq_right cond]
+      exact d
+  rcases inherit_vt s (dropConnection s id).1 id with i | ⟨-, -, -, -, marked, -⟩
+  · show (inherit s (dropConnection s id).1 id).1.dirty = true
+    rw [i]
+    exact kept
+  · exact marked
+
+/-- A disconnect keeps what the session heard and tells: whether it asks, its notification, the
+command running and the last ending nobody saw. -/
+theorem closeClient_heard (s : State) (id : Nat) :
+    (closeClient s id).1.asking = s.asking ∧
+      (closeClient s id).1.notice = s.notice ∧
+      (closeClient s id).1.running = s.running ∧ (closeClient s id).1.finished = s.finished := by
+  obtain ⟨_, _, e⟩ := closeClient_fst s id
+  rw [e]
+  exact ⟨rfl, rfl, rfl, rfl⟩
+
+/-- A disconnect keeps the progress the session heard and whether lines arrived unseen. -/
+theorem closeClient_unseen (s : State) (id : Nat) :
+    (closeClient s id).1.progress = s.progress ∧
+      (closeClient s id).1.unseenLines = s.unseenLines := by
+  obtain ⟨_, _, e⟩ := closeClient_fst s id
+  rw [e]
+  exact ⟨rfl, rfl⟩
 
 /-- Replacing a client's record leaves the session's ending as it was. -/
 theorem setClient_ended (s : State) (c : Peer) : (s.setClient c).ended = s.ended := rfl
+
+/-- The next place a fold of records gives is at least the one it starts from. -/
+theorem foldl_seq_ge (l : List Peer) (n : Nat) : n ≤ l.foldl (fun n c => max n (c.seq + 1)) n := by
+  induction l generalizing n with
+  | nil => exact Nat.le_refl n
+  | cons c l ih => exact Nat.le_trans (Nat.le_max_left n (c.seq + 1)) (ih _)
+
+/-- The next place a fold of records gives is above each record's. -/
+theorem foldl_seq_lt {l : List Peer} {c : Peer} (hc : c ∈ l) (n : Nat) :
+    c.seq < l.foldl (fun n c => max n (c.seq + 1)) n := by
+  induction l generalizing n with
+  | nil => cases hc
+  | cons b l ih =>
+    rcases List.mem_cons.mp hc with rfl | hc
+    · exact
+        Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le (Nat.lt_succ_self _) (Nat.le_max_right _ _))
+          (foldl_seq_ge l _)
+    · exact ih hc _
+
+/-- The place the connection made the one active last takes is at least the next the session
+counts. -/
+theorem nextSeq_ge (s : State) : s.attachSeq ≤ s.nextSeq := foldl_seq_ge _ _
+
+/-- The place the connection made the one active last takes is above every record's. -/
+theorem seq_lt_nextSeq {s : State} {c : Peer} (hc : c ∈ s.clients) : c.seq < s.nextSeq :=
+  foldl_seq_lt hc _
+
+/-- Making a connection the one active last rewrites its record alone, at the next place in the
+activity order. -/
+theorem freshen_clients (s : State) (c : Peer) :
+    (freshen s c).1.clients = (s.setClient { c with seq := s.nextSeq }).clients := by
+  unfold freshen resize
+  dsimp only
+  split
+  · split <;> rfl
+  · rfl
+
+/-- Making a connection the one active last advances the activity order past the place it
+gives. -/
+theorem freshen_attachSeq (s : State) (c : Peer) : (freshen s c).1.attachSeq = s.nextSeq + 1 := by
+  unfold freshen resize
+  dsimp only
+  split
+  · split <;> rfl
+  · rfl
+
+/-- Making a connection the one active last gives its record the next place in the activity
+order. -/
+theorem freshen_peer (s : State) (c : Peer) : (freshen s c).2.1 = { c with seq := s.nextSeq } := rfl
+
+/-- Making a connection the one active last finds every connection as rewriting its record alone
+finds it. -/
+theorem freshen_client? (s : State) (c : Peer) (id : Nat) :
+    (freshen s c).1.client? id = (s.setClient { c with seq := s.nextSeq }).client? id := by
+  simp only [State.client?, freshen_clients]
+
+/-- Making a connection the one active last leaves the session's ending as it was. -/
+theorem freshen_ended (s : State) (c : Peer) : (freshen s c).1.ended = s.ended := by
+  unfold freshen resize
+  dsimp only
+  split
+  · split <;> rfl
+  · rfl
+
+/-- Making a connection whose record does not size the session the one active last leaves the
+terminal as it was and asks nothing. -/
+theorem freshen_unsized (s : State) (c : Peer)
+    (h : Peer.sizes { c with seq := s.nextSeq } = false) :
+    (freshen s c).1.vt = s.vt ∧ (freshen s c).2.2 = [] := by
+  unfold freshen
+  dsimp only
+  rw [h]
+  exact ⟨rfl, rfl⟩
 
 /-- No message changes whether the session has ended: only an ending does. -/
 theorem onMsg_ended (s : State) (c : Peer) (m : Msg) : (onMsg s c m).1.ended = s.ended := by
   cases m
   all_goals
-    unfold onMsg controlResize resizeOwned resize focusEffects infoMsgs Effect.dropsTold outputMsgs
+    unfold onMsg freshen controlResize resizeOwned resize focusEffects infoMsgs Effect.dropsTold
+      outputMsgs
     dsimp only
     repeat' split
   all_goals rfl
 
 /-- A disconnect leaves the session's ending as it was. -/
 theorem closeClient_ended (s : State) (id : Nat) : (closeClient s id).1.ended = s.ended := by
-  unfold closeClient
-  dsimp only
-  split <;> rfl
+  obtain ⟨_, _, e⟩ := closeClient_fst s id
+  rw [e]
+  rfl
 
 /-- One connection's messages, answered in order through `onMsg` from its record as each finds
 it, threading state and effects, until one asks the connection's close or the daemon's exit,
@@ -292,28 +616,39 @@ theorem step_malformed_unended (s : State) (id : Nat) (c : Peer) (hc : s.client?
 theorem step_malformed_none (s : State) (id : Nat) (hc : s.client? id = none) :
     step s (.malformed id) = (s, []) := by simp [step, hc]
 
-/-- Closing a client preserves every field except its roster entry and the
+/-- Closing a client preserves every field except its roster entry, the terminal and the
 dirty flag. Before the session ended, its complete effect list is the focus report the leaver
-owes the program, if any, then possibly one checkpoint. The runtime must deliver this event after
-intentional closes as well as after EOF; the IO consumer is checked in
-`Linger.Session.Suites.Attach`. -/
+owes the program, if any, then possibly one checkpoint, then the pty's resize its leaving owes,
+if any. The runtime must deliver this event after intentional closes as well as after EOF; the IO
+consumer is checked in `Linger.Session.Suites.Attach`. -/
 theorem step_closed_frame (s : State) (id : Nat) (unended : s.ended = none) :
     (step s (.closed id)).1 =
         { s with
-          clients := s.clients.filter (·.id != id), dirty := (step s (.closed id)).1.dirty } ∧
-      ((step s (.closed id)).2 =
-          focusEffects ((s.client? id).any (·.mode == .writable)) s.focused (s.dropClient id) ∨
-        (step s (.closed id)).2 =
-          focusEffects ((s.client? id).any (·.mode == .writable)) s.focused (s.dropClient id) ++
-            [.checkpoint]) := by
+          clients := s.clients.filter (·.id != id), vt := (step s (.closed id)).1.vt,
+          dirty := (step s (.closed id)).1.dirty } ∧
+      ∃ heir : List (Effect Plan),
+        (∀ e ∈ heir, ∃ cols rows, e = .resizePty cols rows) ∧
+          ((step s (.closed id)).2 =
+              focusEffects ((s.client? id).any (·.mode == .writable)) s.focused (s.dropClient id) ++
+                heir ∨
+            (step s (.closed id)).2 =
+              focusEffects ((s.client? id).any (·.mode == .writable)) s.focused (s.dropClient id) ++
+                [.checkpoint] ++
+                heir) := by
   have closes : step s (.closed id) = closeClient s id := by
     simp only [step, unended, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, Prod.eta]
   rw [closes]
-  unfold closeClient
+  obtain ⟨-, effects, resizes⟩ := closeClient_frame s id
+  obtain ⟨vt, dirty, e⟩ := closeClient_fst s id
+  refine
+    ⟨by
+      rw [e]; rfl, _, resizes, ?_⟩
+  rw [effects]
+  unfold dropConnection
   dsimp only
   split
-  · exact ⟨rfl, Or.inr rfl⟩
-  · exact ⟨rfl, Or.inl rfl⟩
+  · exact .inr rfl
+  · exact .inl rfl
 
 /-- With zero clients, before the session ended, the mediator still advances, and an owned query
 still gets its one child-facing reply; only presentation broadcast disappears. -/
@@ -680,20 +1015,36 @@ theorem conclude_last (s : State) (ending : Ending) (keep : Bool) :
   rw [conclude_effects]
   simp
 
-/-- **`detach-all`'s whole purpose, as an equation.** The
-verb changes no state at all, so everything it promises lives in the effect
-list: one `.close` per *attached* client — the filter is the claim, since a
-control connection (`linger send`, `linger info`) must survive a detach-all it
-did not ask for — and a `.done` to the requester last, after the closes, so the
-caller's own socket is not shut before its reply is queued. `rfl`, so dropping
-the filter, reordering the `.done`, or closing the roster instead of the
-attached subset each break it. -/
+/-- **`detach-all`'s whole purpose, as an equation.** The verb detaches every record at once, so
+that the closes it asks for find none attached and owe the pty no size; before the session ended,
+a program that asked for focus reports hears that nobody can type, and a change no save holds is
+saved, as the last attached connection's leaving saves it; then one `.close` per
+*attached* client — the filter is the claim, since a control connection (`linger send`,
+`linger info`) must survive a detach-all it did not ask for — and a `.done` to the requester last,
+after the closes, so the caller's own socket is not shut before its reply is queued. Dropping the
+filter, reordering the `.done`, or closing the roster instead of the attached subset each break
+it. -/
 theorem onMsg_detachAll (s : State) (c : Peer) (control : c.mode = .writable) :
     onMsg s c .detachAll =
-      (s,
-        (s.clients.filter (·.attached) |>.map (fun c' => Effect.close c'.id)) ++
+      ({ detachEvery s with dirty := s.dirty && !s.detachSaves },
+        (if s.ended.isSome then [] else focusEffects true s.focused (detachEvery s)) ++
+          (if s.detachSaves then [.checkpoint] else []) ++
+          (s.clients.filter (·.attached) |>.map (fun c' => Effect.close c'.id)) ++
           [.send c.id .done]) := by
-  simp [onMsg, control]
+  simp only [onMsg, control]
+  rfl
+
+/-- The record `detachEvery` leaves of a connection is its own, detached. -/
+theorem detachEvery_client? (s : State) (id : Nat) :
+    (detachEvery s).client? id = (s.client? id).map fun c => { c with attached := false } := by
+  simp only [detachEvery, State.client?, List.find?_map]
+  rfl
+
+/-- Detaching a record that is not attached leaves it as it is. -/
+theorem Peer.detached_self (c : Peer) (h : c.attached = false) :
+    { c with attached := false } = c := by
+  cases c
+  simp_all
 
 /-- **A same-size reattach leaves the emulator untouched**, region and ruler included: the
 attach handler resizes only on a genuine change, and `Vt.resize` is the identity at the same
@@ -702,7 +1053,7 @@ the kernel answers with no `SIGWINCH` at an unchanged winsize. -/
 theorem onMsg_attach_same_size_vt (s : State) (c : Peer) (mode : Mode) (cols rows : UInt32)
     (hc : s.vt.cols = cols.toNat) (hr : s.vt.rows = rows.toNat) :
     (onMsg s c (.attach mode cols rows)).1.vt = s.vt := by
-  unfold onMsg resizeOwned resize
+  unfold onMsg freshen resizeOwned resize
   dsimp only
   split
   · rfl
@@ -730,26 +1081,27 @@ theorem onMsg_attach_snapshot (s : State) (c : Peer) (mode : Mode) (cols rows : 
           | .replay id plan => some (id, plan)
           | _ => none)) =
       [(c.id, Replay.start (onMsg s c (.attach mode cols rows)).1.vt)] := by
-  unfold onMsg
+  unfold onMsg freshen
   simp only [h, Bool.false_eq_true, ↓reduceIte]
   unfold resizeOwned resize focusEffects
   dsimp only
   repeat' split
   all_goals simp
 
-/-- Keystrokes from a writable client, whatever its terminal's size, before the session ended, go
-to the pty as that connection's, not the emulator: echo is the shell's job, so the machine's
-screen cannot drift. -/
+/-- Keystrokes from a writable connection not attached that holds no text of a paste, before the
+session ended, go to the pty as that connection's, not the emulator: echo is the shell's job, so
+the machine's screen cannot drift. -/
 theorem onMsg_input (s : State) (c : Peer) (bs : List UInt8) (h : c.mode = .writable)
-    (unended : s.ended = none) : onMsg s c (.input bs) = (s, [.typePty c.id bs]) := by
+    (unattached : c.attached = false) (unheld : c.held = "") (unended : s.ended = none) :
+    onMsg s c (.input bs) = (s.setClient { c with held := "" }, [.typePty c.id bs]) := by
   unfold onMsg
-  simp [h, unended]
+  simp [h, unattached, unheld, unended]
 
 /-- A watcher's keyboard goes nowhere, whatever its terminal's size, before the session ended:
 neither state nor pty sees it. -/
 theorem onMsg_input_readonly (s : State) (c : Peer) (bs : List UInt8) (h : c.mode = .readOnly)
     (unended : s.ended = none) : onMsg s c (.input bs) = (s, []) := by
-  unfold onMsg
+  unfold onMsg freshen
   simp [h, unended]
 
 /-! ## The session bounds -/
@@ -921,25 +1273,24 @@ theorem dropClient_length_le (s : State) (id : Nat) :
 
 theorem closeClient_bounded (s : State) (id : Nat) (h : Bounded s) :
     Bounded (closeClient s id).1 := by
-  unfold closeClient
-  dsimp only
-  split
-  all_goals exact ⟨Nat.le_trans (dropClient_length_le s id) h.clientsLe, h.fieldsLe, h.scanOk⟩
+  obtain ⟨_, _, e⟩ := closeClient_fst s id
+  rw [e]
+  exact ⟨Nat.le_trans (dropClient_length_le s id) h.clientsLe, h.fieldsLe, h.scanOk⟩
 
 /-- `onMsg` never grows the client list. -/
 theorem onMsg_clients_length_le (s : State) (c : Peer) (m : Msg) :
     (onMsg s c m).1.clients.length ≤ s.clients.length := by
-  unfold onMsg
+  unfold onMsg detachEvery freshen
   grind
 
 /-- `onMsg` keeps the record fields within the cap. -/
 theorem onMsg_fields_le (s : State) (c : Peer) (m : Msg) (h : s.fields.length ≤ maxFields) :
     (onMsg s c m).1.fields.length ≤ maxFields := by
-  unfold onMsg
+  unfold onMsg detachEvery freshen
   grind
 
 theorem onMsg_scan (s : State) (c : Peer) (m : Msg) : (onMsg s c m).1.scan = s.scan := by
-  unfold onMsg
+  unfold onMsg detachEvery freshen
   grind
 
 /-- One message preserves the bound triple. -/
@@ -1111,24 +1462,23 @@ theorem step_bounded (s : State) (ev : Event) (h : Bounded s) : Bounded (step s 
 
 /-! ## Connections as a boot's trace holds them
 
-A boot holds no connection and ranks its next attach 0; an attach alone sets a connection's mode
-and its rank, to the next attach's, which it advances; only a connection's leaving ends its
-attachment; and `step` admits no second connection under an open identifier. So every state a
-boot's trace reaches holds each identifier once, ranks each attached connection below the next
-attach and keeps each other one writable (`run_held`), which `Handoff.load` asks of a handoff. -/
+A boot holds no connection and ranks its next attach 0; an attach, and a message that makes its
+connection the one active last, rank the connection at the next attach's place, which they
+advance; and `step` admits no second connection under an open identifier. So every state a boot's
+trace reaches holds each identifier once and ranks each attached connection below the next attach
+(`run_held`), which `Handoff.load` asks of a handoff. -/
 
-/-- A connection's rank and rights as a state whose next attach is `next` holds them: attached,
-it attached before that attach; not attached, it is writable, since only an attach sets a mode. -/
-def Ranked (next : Nat) (c : Peer) : Prop :=
-  (c.attached = true → c.seq < next) ∧ (c.attached = false → c.mode = .writable)
+/-- A connection's rank as a state whose next attach is `next` holds it: attached, it ranks below
+that attach. -/
+def Ranked (next : Nat) (c : Peer) : Prop := c.attached = true → c.seq < next
 
 /-- How every state a boot's trace reaches holds its connections (`run_held`): one record under
 each identifier, and each connection ranked as `Ranked` says. -/
 def Held (s : State) : Prop := (s.clients.map (·.id)).Nodup ∧ ∀ c ∈ s.clients, Ranked s.attachSeq c
 
 /-- A connection ranked below one attach is ranked below every later one. -/
-theorem Ranked.mono {n m : Nat} {c : Peer} (h : Ranked n c) (le : n ≤ m) : Ranked m c :=
-  ⟨fun a => Nat.lt_of_lt_of_le (h.1 a) le, h.2⟩
+theorem Ranked.mono {n m : Nat} {c : Peer} (h : Ranked n c) (le : n ≤ m) : Ranked m c := fun a =>
+  Nat.lt_of_lt_of_le (h a) le
 
 /-- A boot holds no connection. -/
 theorem boot_held (vt : Vt.Vt) (fields metaKv : List (String × String)) :
@@ -1184,14 +1534,13 @@ theorem setClient_next_held {s : State} {c : Peer} (h : Held s) (next : Nat)
 
 /-- A connection's leaving keeps the roster held. -/
 theorem closeClient_held (s : State) (id : Nat) (h : Held s) : Held (closeClient s id).1 := by
+  obtain ⟨_, _, e⟩ := closeClient_fst s id
   have next : (closeClient s id).1.attachSeq = s.attachSeq := by
-    unfold closeClient
-    dsimp only
-    split <;> rfl
+    rw [e]
+    rfl
   have clients : (closeClient s id).1.clients = s.clients.filter (·.id != id) := by
-    unfold closeClient
-    dsimp only
-    split <;> rfl
+    rw [e]
+    rfl
   refine ⟨?_, fun c hc => ?_⟩
   · rw [clients]
     exact h.1.sublist (List.filter_sublist.map _)
@@ -1199,25 +1548,44 @@ theorem closeClient_held (s : State) (id : Nat) (h : Held s) : Held (closeClient
     rw [next]
     exact h.2 c (List.mem_filter.mp hc).1
 
-/-- One message keeps the roster held: only an attach ranks a connection, at the next attach,
-which it advances, and every other message rewrites a record keeping its rank and rights. -/
+/-- Detaching every record keeps each identifier once and every connection ranked. -/
+theorem detach_held {s : State} (h : Held s) (dirty : Bool) :
+    Held
+      { s with
+        clients := s.clients.map (fun c => { c with attached := false }), dirty } := by
+  refine ⟨?_, fun c mem => ?_⟩
+  · show ((s.clients.map fun c => { c with attached := false }).map (·.id)).Nodup
+    rw [List.map_map]
+    exact h.1
+  · obtain ⟨c0, -, rfl⟩ := List.mem_map.mp mem
+    intro a
+    cases a
+
+/-- One message keeps the roster held: an attach, and a message that makes its connection the one
+active last, rank the connection at the next attach, which they advance; a writer's `detachAll`
+detaches every record; and every other message rewrites a record keeping its rank. -/
 theorem onMsg_held (s : State) (c : Peer) (m : Msg) (h : Held s) (hc : Ranked s.attachSeq c) :
     Held (onMsg s c m).1 := by
+  have le : s.attachSeq ≤ s.nextSeq + 1 := Nat.le_succ_of_le (nextSeq_ge s)
   have attach :
     ∀ (mode : Mode) (cols rows : UInt32) (joined : Bool),
-      Ranked (s.attachSeq + 1)
+      Ranked (s.nextSeq + 1)
         { c with
-          attached := true, mode, seq := s.attachSeq, cols, rows, joined } :=
-    fun _ _ _ _ => ⟨fun _ => Nat.lt_succ_self _, fun a => by simp at a⟩
-  unfold onMsg controlResize resizeOwned resize
+          attached := true, mode, seq := s.nextSeq, cols, rows, joined } :=
+    fun _ _ _ _ _ => Nat.lt_succ_self _
+  have next : ∀ p : Peer, p.seq = s.nextSeq → Ranked (s.nextSeq + 1) p := fun _ seq _ => by omega
+  unfold onMsg detachEvery freshen controlResize resizeOwned resize
   dsimp only
   repeat' split
   all_goals
     first
     | exact h
+    | exact detach_held h _
     | exact setClient_held h hc
     | exact setClient_held (setClient_held h hc) hc
-    | exact setClient_next_held h _ (Nat.le_succ _) (attach _ _ _ _)
+    | exact setClient_next_held h _ le (attach _ _ _ _)
+    | exact setClient_next_held h _ le (by exact next _ rfl)
+    | exact setClient_held (setClient_next_held h _ le (by exact next _ rfl)) (by exact next _ rfl)
 
 /-- A roster that keeps each record's identifier and rank, marking at most whether each connection
 attached during a string (`Peer.joined`), holds as the roster it replaces. -/
@@ -1307,7 +1675,7 @@ theorem step_held (s : State) (ev : Event) (h : Held s) : Held (step s ev).1 := 
         · exact h.2 c hc
         · simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
           subst hc
-          exact ⟨fun a => by simp at a, fun _ => rfl⟩
+          exact fun a => by simp at a
   · -- msg
     split
     · exact h
@@ -1346,7 +1714,7 @@ closed under resize therefore survives, without restrictions on the message. -/
 theorem onMsg_vt_preserves {P : Vt.Vt → Prop}
     (hresize : ∀ vt cols rows, P vt → P (vt.resize cols rows)) {s : State} {c : Peer} (m : Msg)
     (h : P s.vt) : P (onMsg s c m).1.vt := by
-  unfold onMsg
+  unfold onMsg detachEvery freshen
   grind
 
 /-- Resize and feed are the only terminal transitions a session performs.
@@ -1367,8 +1735,8 @@ theorem step_vt_preserves {P : Vt.Vt → Prop}
     · exact onMsg_vt_preserves hresize _ h
   · split
     · exact h
-    · simpa only [closeClient_vt] using h
-  · simpa only [closeClient_vt] using h
+    · exact closeClient_vt_preserves hresize s _ h
+  · exact closeClient_vt_preserves hresize s _ h
   · -- ptyOut
     dsimp only
     rw [Terminal.Mediation.feed_vt]
@@ -1451,7 +1819,7 @@ theorem screen_behind_zero (s : State) (c : Peer) : behind (onMsg s c .screen).1
 forge activity: `unseen`, `fresh` and `behind` can be *caught up* by a look
 (attach, capture) but never inflated by traffic. -/
 theorem onMsg_outSeq (s : State) (c : Peer) (m : Msg) : (onMsg s c m).1.outSeq = s.outSeq := by
-  unfold onMsg
+  unfold onMsg detachEvery freshen
   grind
 
 /-- The read mark never overtakes the counter through any message: every arm
@@ -1459,19 +1827,20 @@ leaves `lookSeq` alone or catches it up to `outSeq` (attach and capture — the
 looks), and none touches `outSeq`. -/
 theorem onMsg_lookSeq_le (s : State) (c : Peer) (m : Msg) (h : s.lookSeq ≤ s.outSeq) :
     (onMsg s c m).1.lookSeq ≤ (onMsg s c m).1.outSeq := by
-  unfold onMsg
+  unfold onMsg detachEvery freshen
   grind
 
 /-- One event keeps `behind` honest, whatever it is. -/
 theorem step_lookSeq_le (s : State) (ev : Event) (h : s.lookSeq ≤ s.outSeq) :
     (step s ev).1.lookSeq ≤ (step s ev).1.outSeq := by
-  unfold step closeClient
+  unfold step
   dsimp only
   repeat' split
   all_goals
     first
     | exact h
     | exact onMsg_lookSeq_le _ _ _ h
+    | (rw [(closeClient_seqs s _).1, (closeClient_seqs s _).2]; exact h)
     | (dsimp only; omega)
 
 /-- **The unread counter over the daemon's whole life**: no event trace of any length —
@@ -1531,33 +1900,45 @@ theorem setClient_other {s : State} {c : Peer} {other : Nat} (h : other ≠ c.id
 theorem dropClient_other {s : State} {id other : Nat} (h : other ≠ id) :
     (s.dropClient id).client? other = s.client? other := find?_filter_drop id other h s.clients
 
-/-- One message from `c` leaves every other client's record alone. -/
-theorem onMsg_other (s : State) (c : Peer) (m : Msg) {other : Nat} (h : other ≠ c.id) :
-    (onMsg s c m).1.client? other = s.client? other := by
-  unfold onMsg controlResize resizeOwned resize
-  dsimp only
-  repeat' split
+/-- One message from `c` other than a `detachAll`, which a writer's detaches every record, leaves
+every other client's record alone. -/
+theorem onMsg_other (s : State) (c : Peer) (m : Msg) {other : Nat} (h : other ≠ c.id)
+    (kept : m ≠ .detachAll) : (onMsg s c m).1.client? other = s.client? other := by
+  have fresh : ∀ c' : Peer, c'.id = c.id → (freshen s c').1.client? other = s.client? other :=
+    fun c' same => by
+    rw [freshen_client?]
+    exact setClient_other (by simpa [same] using h)
+  cases m
+  case detachAll => exact absurd rfl kept
+  all_goals
+    unfold onMsg controlResize resizeOwned resize
+    dsimp only
+    repeat' split
   all_goals
     first
     | rfl
     | exact setClient_other h
+    | exact fresh _ rfl
+    | exact Eq.trans (setClient_other h) (fresh _ rfl)
 
-/-- …and so does a whole batch of them. -/
+/-- …and so does a whole batch of them that holds no `detachAll`. -/
 theorem feedMsgs_other (id : Nat) (msgs : List Msg) (acc : State × List (Effect Plan)) {other : Nat}
-    (h : other ≠ id) : (feedMsgs id msgs acc).1.client? other = acc.1.client? other := by
-  apply feedMsgs_preserves id msgs acc (P := fun s => s.client? other = acc.1.client? other) ?_ rfl
-  intro s c m hc hs
-  rw [onMsg_other s c m
+    (h : other ≠ id) (kept : Msg.detachAll ∉ msgs) :
+    (feedMsgs id msgs acc).1.client? other = acc.1.client? other := by
+  apply feedMsgs_induct id msgs acc (P := fun r => r.1.client? other = acc.1.client? other) ?_ rfl
+  intro r c m mem _ _ hc hs
+  rw [onMsg_other r.1 c m
       (by
-        rw [client?_id hc]; exact h)]
+        rw [client?_id hc]; exact h)
+      (fun e => kept (e ▸ mem))]
   exact hs
 
-/-- Isolation: a message from one client cannot alter another client's record. Daemon-level
-concurrency safety is this, plus the framer's per-connection ordering, plus
-single-threadedness. -/
-theorem step_msg_isolates (s : State) (id : Nat) (m : Msg) {other : Nat} (h : other ≠ id) :
-    (step s (.msg id m)).1.client? other = s.client? other := by
-  rw [step_msg, feedMsgs_other id _ _ h]
+/-- Isolation: a message from one client other than a `detachAll`, which a writer's detaches
+every record, cannot alter another client's record. Daemon-level concurrency safety is this, plus
+the framer's per-connection ordering, plus single-threadedness. -/
+theorem step_msg_isolates (s : State) (id : Nat) (m : Msg) {other : Nat} (h : other ≠ id)
+    (kept : m ≠ .detachAll) : (step s (.msg id m)).1.client? other = s.client? other := by
+  rw [step_msg, feedMsgs_other id _ _ h (by simpa using Ne.symm kept)]
 
 /-- …nor can bytes its framer cannot read, which close its connection alone. -/
 theorem step_malformed_isolates (s : State) (id : Nat) {other : Nat} (h : other ≠ id) :
@@ -1566,8 +1947,9 @@ theorem step_malformed_isolates (s : State) (id : Nat) {other : Nat} (h : other 
   dsimp only
   split
   · rfl
-  · dsimp only [closeClient]
-    split <;> exact dropClient_other h
+  · obtain ⟨_, _, e⟩ := closeClient_fst s id
+    rw [e]
+    exact dropClient_other h
 
 /-! ## Trace lift — the per-step theorems over the daemon's whole life
 
@@ -1615,14 +1997,15 @@ break the bounds or the screen invariant. -/
 theorem run_wf (s : State) (evs : List Event) (h : WF s) : WF (run s evs).1 :=
   run_preserves s evs (fun s ev _ hs => step_wf s ev hs) h
 
-/-- Isolation over a whole trace: one client's every message, however many, leaves every other
-client's record bit-identical. -/
-theorem run_msgs_isolates (s : State) (id : Nat) (msgs : List Msg) {other : Nat} (h : other ≠ id) :
+/-- Isolation over a whole trace: one client's every message, however many, but a `detachAll`,
+leaves every other client's record bit-identical. -/
+theorem run_msgs_isolates (s : State) (id : Nat) (msgs : List Msg) {other : Nat} (h : other ≠ id)
+    (kept : Msg.detachAll ∉ msgs) :
     (run s (msgs.map (Event.msg id))).1.client? other = s.client? other := by
   apply run_preserves _ _ (P := fun t => t.client? other = s.client? other) ?_ rfl
   intro t ev hev ht
-  obtain ⟨m, _, rfl⟩ := List.mem_map.mp hev
-  rw [step_msg_isolates t id m h]
+  obtain ⟨m, mem, rfl⟩ := List.mem_map.mp hev
+  rw [step_msg_isolates t id m h (fun e => kept (e ▸ mem))]
   exact ht
 
 /-! ## Renderability lifted to the daemon's whole life
@@ -1857,7 +2240,7 @@ theorem onMsg_resizePty_agrees (s : State) (c : Peer) (m : Msg) (ec er : UInt32)
     (h : Effect.resizePty ec er ∈ (onMsg s c m).2) :
     ec.toNat = (onMsg s c m).1.vt.colCount ∧ er.toNat = (onMsg s c m).1.vt.rowCount := by
   revert h
-  unfold onMsg controlResize resizeOwned focusEffects
+  unfold onMsg freshen controlResize resizeOwned focusEffects
   dsimp only
   repeat' split
   all_goals intro h
@@ -1881,7 +2264,7 @@ theorem resize_changed_dirty (s : State) (cols rows : UInt32)
 the store alone and cannot satisfy the premise. -/
 theorem onMsg_labels_changed_dirty (s : State) (c : Peer) (m : Msg)
     (h : (onMsg s c m).1.fields ≠ s.fields) : (onMsg s c m).1.dirty = true := by
-  unfold onMsg at *
+  unfold onMsg detachEvery freshen at *
   grind
 
 /-! ## Size ownership — a control resize never overrides an attached client that sizes it
@@ -1933,20 +2316,12 @@ theorem controlResize_same_size (s : State) (c : Peer) (cols rows : UInt32)
   rfl
 
 /-- The `.resize` arm routes a non-attached connection's request, before the session ended, to the
-stage above (after recording the size on the client record), so the three claims are about what
-the daemon actually runs. -/
+stage above, its record kept as it was, so the three claims are about what the daemon actually
+runs. -/
 theorem onMsg_resize_control (s : State) (c : Peer) (cols rows : UInt32) (hc : c.attached = false)
-    (unended : s.ended = none) :
-    onMsg s c (.resize cols rows) =
-      controlResize
-        (s.setClient
-          { c with
-            cols, rows })
-        { c with
-          cols, rows }
-        cols rows := by
+    (unended : s.ended = none) : onMsg s c (.resize cols rows) = controlResize s c cols rows := by
   unfold onMsg
-  simp [hc, setClient_ended, unended]
+  simp [hc, unended]
 
 /-- **Every control resize answers the requester** — `.done` or `.err`, never
 silence. The three shape theorems above each show a reply *under their guard*;
@@ -2035,11 +2410,11 @@ theorem onMsg_attach_focus (s : State) (c : Peer) (cols rows : UInt32)
     Effect.writePty (focusReport true) ∈ (onMsg s c (.attach .writable cols rows)).2 := by
   let c' : Peer :=
     { c with
-      attached := true, mode := .writable, seq := s.attachSeq, cols, rows,
+      attached := true, mode := .writable, seq := s.nextSeq, cols, rows,
       joined := Output.passes s.scan }
   let s1 : State :=
     { s.setClient c' with
-      attachSeq := s.attachSeq + 1, lookSeq := s.outSeq, asking := false, notice := none,
+      attachSeq := s.nextSeq + 1, lookSeq := s.outSeq, asking := false, notice := none,
       finished := none, unseenLines := false }
   have hfocused : (resizeOwned s1 c').1.focused = true := by
     have hf : s1.focused = true := focused_setClient (c := c') hc rfl rfl
@@ -2053,7 +2428,7 @@ theorem onMsg_attach_focus (s : State) (c : Peer) (cols rows : UInt32)
       [.writePty (focusReport true)] := by
     simp only [focusEffects, hunfocused, hfocused, hmodes, hmode]
     rfl
-  unfold onMsg
+  unfold onMsg freshen
   dsimp only
   simp only [h, Bool.false_eq_true, ↓reduceIte]
   split
@@ -2077,7 +2452,9 @@ theorem closeClient_focus (s : State) (id : Nat) {c : Peer} (hc : s.client? id =
     have hm : (s.dropClient id).vt.getModes.focusEvents = true := hmode
     simp only [focusEffects, hc, Option.any_some, hs, beq_self_eq_true, hfocused, hlast, hm]
     rfl
-  unfold closeClient
+  rw [(closeClient_frame s id).2.1]
+  apply List.mem_append_left
+  unfold dropConnection
   dsimp only
   rw [key]
   split <;> simp
@@ -2090,6 +2467,21 @@ theorem focusEffects_off (typist before : Bool) (s : State)
   rw [h]
   simp
 
+/-- Making a connection the one active last finds its record by its identifier, at its new place
+in the activity order. -/
+theorem freshen_found {s : State} {c c' : Peer} (hc : s.client? c.id = some c)
+    (same : c'.id = c.id) : (freshen s c').1.client? c.id = some { c' with seq := s.nextSeq } := by
+  rw [freshen_client?]
+  have found :=
+    client?_setClient (s := s) (c := { c' with seq := s.nextSeq }) (by simpa [same] using hc)
+  simpa [same] using found
+
+/-- Rewriting a record that a state finds by its identifier finds the rewrite. -/
+theorem client?_setClient_of {t : State} {p c' : Peer} {id : Nat} (same : p.id = id)
+    (found : t.client? id = some c') : (t.setClient p).client? id = some p := by
+  subst same
+  exact client?_setClient found
+
 /-- The sender's record after one message: still a record its identifier finds. -/
 theorem onMsg_sender (s : State) (c : Peer) (m : Msg) (hc : s.client? c.id = some c) :
     ∃ c', (onMsg s c m).1.client? c.id = some c' := by
@@ -2101,7 +2493,7 @@ theorem onMsg_sender (s : State) (c : Peer) (m : Msg) (hc : s.client? c.id = som
     · exact ⟨c, hc⟩
     · let c' : Peer :=
         { c with
-          attached := true, mode, seq := s.attachSeq, cols, rows, joined := Output.passes s.scan }
+          attached := true, mode, seq := s.nextSeq, cols, rows, joined := Output.passes s.scan }
       have h1 : (s.setClient c').client? c.id = some c' := client?_setClient (c := c') hc
       refine ⟨c', ?_⟩
       split
@@ -2110,33 +2502,63 @@ theorem onMsg_sender (s : State) (c : Peer) (m : Msg) (hc : s.client? c.id = som
         split
         · simp only [State.client?, resize_clients]; exact h1
         · exact h1
+  | input bytes =>
+    unfold onMsg
+    dsimp only
+    split
+    · exact ⟨c, hc⟩
+    · split
+      · exact ⟨c, hc⟩
+      · split
+        · exact ⟨_, client?_setClient_of rfl (freshen_found hc rfl)⟩
+        · exact ⟨_, client?_setClient_of rfl hc⟩
+  | keys ks =>
+    unfold onMsg
+    dsimp only
+    split
+    · exact ⟨c, hc⟩
+    · split
+      · exact ⟨c, hc⟩
+      · split
+        · exact ⟨_, client?_setClient_of rfl (freshen_found hc rfl)⟩
+        · exact ⟨_, client?_setClient_of rfl hc⟩
   | resize cols rows =>
     unfold onMsg
     dsimp only
-    let c1 : Peer :=
-      { c with
-        cols, rows }
-    have h1 : (s.setClient c1).client? c.id = some c1 := client?_setClient (c := c1) hc
-    refine ⟨c1, ?_⟩
     split
-    · exact h1
     · split
-      · unfold resizeOwned
-        split
-        · simp only [State.client?, resize_clients]; exact h1
-        · exact h1
+      · exact
+          ⟨_,
+            client?_setClient (c :=
+              { c with
+                cols, rows })
+              hc⟩
+      · exact ⟨c, hc⟩
+    · split
+      · exact ⟨_, freshen_found hc rfl⟩
       · unfold controlResize
         split
-        · exact h1
+        · exact ⟨c, hc⟩
         · split
-          · exact h1
-          · simp only [State.client?, resize_clients]; exact h1
+          · exact ⟨c, hc⟩
+          · exact
+              ⟨c, by
+                simp only [State.client?, resize_clients]; exact hc⟩
   | wait =>
     unfold onMsg
     dsimp only
     split
     · exact ⟨c, hc⟩
     · exact ⟨{ c with waiting := true }, client?_setClient (c := { c with waiting := true }) hc⟩
+  | detachAll =>
+    unfold onMsg
+    dsimp only
+    split
+    · exact ⟨c, hc⟩
+    · refine ⟨{ c with attached := false }, ?_⟩
+      show (detachEvery s).client? c.id = _
+      rw [detachEvery_client?, hc]
+      rfl
   | _ =>
     refine ⟨c, ?_⟩
     unfold onMsg
@@ -2611,7 +3033,9 @@ theorem connected_client_witness :
 /-- Closing a connection removes every record with its identifier. -/
 theorem closeClient_clients (s : State) (id : Nat) :
     (closeClient s id).1.clients = s.clients.filter (·.id != id) := by
-  unfold closeClient; dsimp only; split <;> rfl
+  obtain ⟨_, _, e⟩ := closeClient_fst s id
+  rw [e]
+  rfl
 
 /-- After a close, no record has the closed identifier. -/
 theorem closeClient_client? (s : State) (id : Nat) : (closeClient s id).1.client? id = none := by
@@ -2656,9 +3080,9 @@ theorem boot_gated (vt : Vt.Vt) (fields metaKv : List (String × String)) :
 
 /-- A disconnect leaves the scanner as it was. -/
 theorem closeClient_scan (s : State) (id : Nat) : (closeClient s id).1.scan = s.scan := by
-  unfold closeClient
-  dsimp only
-  split <;> rfl
+  obtain ⟨_, _, e⟩ := closeClient_fst s id
+  rw [e]
+  rfl
 
 /-- A disconnect keeps the marks of the records it leaves. -/
 theorem closeClient_gated (s : State) (id : Nat) (g : Gated s) : Gated (closeClient s id).1 := by
@@ -2692,7 +3116,7 @@ only while the scanner passes one. -/
 theorem onMsg_unjoined (s : State) (c : Peer) (m : Msg) (h : ∀ r ∈ s.clients, r.joined = false)
     (hc : c.joined = false) (quiet : Output.passes s.scan = false) :
     ∀ r ∈ (onMsg s c m).1.clients, r.joined = false := by
-  unfold onMsg controlResize resizeOwned resize
+  unfold onMsg detachEvery freshen controlResize resizeOwned resize
   dsimp only
   repeat' split
   all_goals
@@ -2700,6 +3124,11 @@ theorem onMsg_unjoined (s : State) (c : Peer) (m : Msg) (h : ∀ r ∈ s.clients
     | exact h
     | exact setClient_unjoined h (by exact hc)
     | exact setClient_unjoined h (by exact quiet)
+    | exact setClient_unjoined (setClient_unjoined h (by exact hc)) (by exact hc)
+    |
+      exact fun r mem => by
+        obtain ⟨r0, mem0, rfl⟩ := List.mem_map.mp mem
+        exact h r0 mem0
 
 /-- An event keeps a connection marked only while the scanner passes a string: an attach marks
 its connection while the scanner passes one, a chunk of output keeps a mark while the string goes
@@ -2796,30 +3225,49 @@ theorem watches_setClient {s : State} {c c0 : Peer} {id : Nat} (hid : c.id = id)
   subst hid
   exact watches_of_client? (client?_setClient hc) ha hs
 
-/-- A message from an attached sender keeps its record attached and its mode as it was. -/
+/-- A message from a watcher keeps its record attached and its mode as it was. -/
 theorem onMsg_watcher_record (s : State) (c : Peer) (m : Msg) (hc : s.client? c.id = some c)
-    (ha : c.attached = true) :
+    (ha : c.attached = true) (hs : c.mode = .readOnly) :
     ∃ c', (onMsg s c m).1.client? c.id = some c' ∧ c'.attached = c.attached ∧ c'.mode = c.mode := by
   cases m with
   | attach mode cols rows =>
     exact
       ⟨c, by
         rw [onMsg_attach_already s c mode cols rows ha]; exact hc, rfl, rfl⟩
+  | input bytes =>
+    unfold onMsg
+    dsimp only
+    split
+    · exact ⟨c, hc, rfl, rfl⟩
+    · split
+      · exact ⟨c, hc, rfl, rfl⟩
+      · exact ⟨_, client?_setClient_of rfl (freshen_found hc rfl), rfl, rfl⟩
+  | keys ks =>
+    unfold onMsg
+    dsimp only
+    split
+    · exact ⟨c, hc, rfl, rfl⟩
+    · split
+      · exact ⟨c, hc, rfl, rfl⟩
+      · split
+        · exact ⟨_, client?_setClient_of rfl (freshen_found hc rfl), rfl, rfl⟩
+        · exact ⟨_, client?_setClient_of rfl hc, rfl, rfl⟩
   | resize cols rows =>
     unfold onMsg
     dsimp only
-    let c1 : Peer :=
-      { c with
-        cols, rows }
-    have h1 : (s.setClient c1).client? c.id = some c1 := client?_setClient (c := c1) hc
     split
-    · exact ⟨c1, h1, rfl, rfl⟩
     · split
-      · refine ⟨c1, ?_, rfl, rfl⟩
-        unfold resizeOwned
-        split
-        · simp only [State.client?, resize_clients]; exact h1
-        · exact h1
+      · exact
+          ⟨_,
+            client?_setClient (c :=
+              { c with
+                cols, rows })
+              hc,
+            rfl, rfl⟩
+      · rename_i hna
+        exact absurd ha hna
+    · split
+      · exact ⟨_, freshen_found hc rfl, rfl, rfl⟩
       · rename_i hna
         exact absurd ha hna
   | wait =>
@@ -2830,6 +3278,13 @@ theorem onMsg_watcher_record (s : State) (c : Peer) (m : Msg) (hc : s.client? c.
     · exact
         ⟨{ c with waiting := true }, client?_setClient (c := { c with waiting := true }) hc, rfl,
           rfl⟩
+  | detachAll =>
+    refine ⟨c, ?_, rfl, rfl⟩
+    have e : (onMsg s c .detachAll).1 = s := by
+      unfold onMsg
+      simp [hs]
+    rw [e]
+    exact hc
   | _ =>
     refine ⟨c, ?_, rfl, rfl⟩
     unfold onMsg
@@ -2842,7 +3297,7 @@ theorem onMsg_watcher_own (s : State) (c : Peer) (m : Msg) (ha : c.attached = tr
     (hs : c.mode = .readOnly) : (onMsg s c m).2.all (watcherEffect c.id) = true := by
   cases m
   all_goals
-    unfold onMsg resizeOwned resize controlResize infoMsgs Effect.dropsTold
+    unfold onMsg freshen resizeOwned resize controlResize infoMsgs Effect.dropsTold
     dsimp only
     repeat' split
   all_goals simp_all [watcherEffect, outputMsgs, Peer.sizes]
@@ -2852,7 +3307,7 @@ theorem onMsg_watcher_vt (s : State) (c : Peer) (m : Msg) (ha : c.attached = tru
     (hs : c.mode = .readOnly) : (onMsg s c m).1.vt = s.vt := by
   cases m
   all_goals
-    unfold onMsg resizeOwned resize
+    unfold onMsg freshen resizeOwned resize
     dsimp only
     repeat' split
   all_goals simp_all [State.setClient, Peer.sizes]
@@ -2862,7 +3317,7 @@ theorem onMsg_watcher_labels (s : State) (c : Peer) (m : Msg) (ha : c.attached =
     (hs : c.mode = .readOnly) : (onMsg s c m).1.fields = s.fields := by
   cases m
   all_goals
-    unfold onMsg resizeOwned resize
+    unfold onMsg freshen resizeOwned resize
     dsimp only
     repeat' split
   all_goals simp_all [State.setClient, Peer.sizes]
@@ -2884,7 +3339,7 @@ theorem feedMsgs_watcher (id : Nat) (msgs : List Msg) (acc : State × List (Effe
   have hid : c.id = id := client?_id hc
   subst hid
   obtain ⟨ha, hs⟩ := hw' c hc
-  obtain ⟨c', hc', ha', hs'⟩ := onMsg_watcher_record r.1 c m hc ha
+  obtain ⟨c', hc', ha', hs'⟩ := onMsg_watcher_record r.1 c m hc ha hs
   refine ⟨?_, ?_, ?_, ?_⟩
   · intro c'' h''
     rw [hc'] at h''
@@ -2974,22 +3429,22 @@ theorem onMsg_attach_writePty (t : State) (c : Peer) (mode : Mode) (cols rows : 
                 {
                   t.setClient
                     { c with
-                      attached := true, mode, seq := t.attachSeq, cols, rows,
+                      attached := true, mode, seq := t.nextSeq, cols, rows,
                       joined := Output.passes t.scan } with
-                  attachSeq := t.attachSeq + 1, lookSeq := t.outSeq, asking := false,
-                  notice := none, finished := none, unseenLines := false }
+                  attachSeq := t.nextSeq + 1, lookSeq := t.outSeq, asking := false, notice := none,
+                  finished := none, unseenLines := false }
                 { c with
-                  attached := true, mode, seq := t.attachSeq, cols, rows,
+                  attached := true, mode, seq := t.nextSeq, cols, rows,
                   joined := Output.passes t.scan }).1 := by
   let c' : Peer :=
     { c with
-      attached := true, mode, seq := t.attachSeq, cols, rows, joined := Output.passes t.scan }
+      attached := true, mode, seq := t.nextSeq, cols, rows, joined := Output.passes t.scan }
   let t1 : State :=
     { t.setClient c' with
-      attachSeq := t.attachSeq + 1, lookSeq := t.outSeq, asking := false, notice := none,
+      attachSeq := t.nextSeq + 1, lookSeq := t.outSeq, asking := false, notice := none,
       finished := none, unseenLines := false }
   have hro := resizeOwned_effects t1 c'
-  unfold onMsg
+  unfold onMsg freshen
   dsimp only
   cases ha : c.attached
   · simp only [Bool.false_eq_true, ↓reduceIte, true_and]
@@ -3034,7 +3489,13 @@ theorem step_closed_focus (s : State) (id : Nat) (bytes : List UInt8) (unended :
       Effect.writePty bytes ∈
         focusEffects ((s.client? id).any (·.mode == .writable)) s.focused (s.dropClient id) := by
     simp only [step, unended, Option.isSome_none, Bool.false_eq_true, ↓reduceIte]
-    unfold closeClient
+    obtain ⟨-, effects, resizes⟩ := closeClient_frame s id
+    have heir : Effect.writePty bytes ∉ (inherit s (dropConnection s id).1 id).2 := fun h => by
+      obtain ⟨_, _, e⟩ := resizes _ h
+      cases e
+    rw [effects, List.mem_append]
+    simp only [heir, or_false]
+    unfold dropConnection
     dsimp only
     split <;> simp
   rw [hfx]
@@ -3068,7 +3529,8 @@ theorem step_closed_focus (s : State) (id : Nat) (bytes : List UInt8) (unended :
 theorem onMsg_no_exit (s : State) (c : Peer) (m : Msg) : Effect.exit ∉ (onMsg s c m).2 := by
   cases m
   all_goals
-    unfold onMsg controlResize resizeOwned resize focusEffects infoMsgs Effect.dropsTold outputMsgs
+    unfold onMsg freshen controlResize resizeOwned resize focusEffects infoMsgs Effect.dropsTold
+      outputMsgs
     dsimp only
     repeat' split
   all_goals simp
@@ -3094,8 +3556,9 @@ theorem step_exit_ends (s : State) (ev : Event) (seen : Bool) :
     · simp at h
     · rcases List.mem_cons.mp h with h | h
       · cases h
-      · rcases closed_effects s id _ (by simpa only [step] using h) with h | h <;> cases h
-  | closed id => rcases closed_effects s id _ h with h | h <;> cases h
+      · rcases closed_effects s id _ (by simpa only [step] using h) with h | h | ⟨_, _, h⟩ <;>
+          cases h
+  | closed id => rcases closed_effects s id _ h with h | h | ⟨_, _, h⟩ <;> cases h
   | connected id =>
     simp only [step] at h
     split at h <;> (try split at h) <;> simp at h
@@ -3190,7 +3653,7 @@ theorem onMsg_rendered_run (s : State) (c : Peer) (m : Msg) :
           pre.all (!·.rendered) ∧ frames.all (·.rendered) := by
   cases m
   case info =>
-    unfold onMsg infoMsgs
+    unfold onMsg freshen infoMsgs
     dsimp only
     split
     · left
@@ -3204,14 +3667,14 @@ theorem onMsg_rendered_run (s : State) (c : Peer) (m : Msg) :
       unfold Effect.dropsTold
       split <;> simp [Effect.rendered]
   case history =>
-    unfold onMsg outputMsgs
+    unfold onMsg freshen outputMsgs
     exact Or.inr ⟨[], _, rfl, rfl, by simp [Effect.rendered]⟩
   case screen =>
-    unfold onMsg outputMsgs
+    unfold onMsg freshen outputMsgs
     exact Or.inr ⟨[], _, rfl, rfl, by simp [Effect.rendered]⟩
   all_goals
     left
-    unfold onMsg controlResize resizeOwned resize focusEffects
+    unfold onMsg freshen controlResize resizeOwned resize focusEffects
     dsimp only
     repeat' split
   all_goals simp_all [Effect.rendered]
@@ -3228,7 +3691,8 @@ theorem onMsg_resizes_le (s : State) (c : Peer) (m : Msg) :
     ((onMsg s c m).2.filter (·.resizes)).length ≤ 1 := by
   cases m
   all_goals
-    unfold onMsg controlResize resizeOwned resize focusEffects infoMsgs Effect.dropsTold outputMsgs
+    unfold onMsg freshen controlResize resizeOwned resize focusEffects infoMsgs Effect.dropsTold
+      outputMsgs
     dsimp only
     repeat' split
   all_goals
@@ -3302,6 +3766,28 @@ theorem setClient_found {s : State} {id : Nat} {c : Peer} (nodup : (s.clients.ma
     exact List.map_congr_left keep
   simp only [State.setClient, kept]
 
+/-- A watcher's disconnect, when no two records share an identifier, owes the program no focus
+report, since it could not type, and the pty no size, since it owned none. -/
+theorem closeClient_watcher (s : State) (id : Nat) {c : Peer} (hc : s.client? id = some c)
+    (hs : c.mode = .readOnly) (nodup : (s.clients.map (·.id)).Nodup) :
+    ∀ e ∈ (closeClient s id).2, e = .checkpoint := by
+  have unowned : (sizeOwner s).any (·.id == id) = false := by
+    cases owner : sizeOwner s with
+    | none => rfl
+    | some o =>
+      obtain ⟨mem, sized⟩ := sizeOwner_mem owner
+      simp only [Option.any_some, beq_eq_false_iff_ne, ne_eq]
+      intro same
+      have := eq_of_id_eq nodup mem (client?_mem hc) (same.trans (client?_id hc).symm)
+      subst this
+      simp [Peer.sizes, hs] at sized
+  obtain ⟨-, effects, -⟩ := closeClient_frame s id
+  rw [effects, inherit_none s (dropConnection s id).1 id (.inl unowned)]
+  unfold dropConnection focusEffects
+  simp only [hc, Option.any_some, hs, mode_beq, reduceCtorEq, decide_false, Bool.false_and,
+    Bool.false_eq_true, ↓reduceIte, List.nil_append, List.append_nil]
+  split <;> simp
+
 /-! ## One source for what a session reports
 
 No event changes the session record's fields, which a restored checkpoint gave it, the boot
@@ -3312,7 +3798,8 @@ or resizes it. -/
 theorem onMsg_fields (s : State) (c : Peer) (m : Msg) : (onMsg s c m).1.fields = s.fields := by
   cases m
   all_goals
-    unfold onMsg controlResize resizeOwned resize focusEffects infoMsgs Effect.dropsTold outputMsgs
+    unfold onMsg detachEvery freshen controlResize resizeOwned resize focusEffects infoMsgs
+      Effect.dropsTold outputMsgs
     dsimp only
     repeat' split
   all_goals simp_all [State.setClient]
@@ -3343,13 +3830,16 @@ theorem step_fields_kept (s : State) (ev : Event) : (step s ev).1.fieldList = s.
 
 /-- Closing a connection keeps the boot metadata. -/
 theorem closeClient_metaKv (s : State) (id : Nat) : (closeClient s id).1.metaKv = s.metaKv := by
-  unfold closeClient; dsimp only; split <;> rfl
+  obtain ⟨_, _, e⟩ := closeClient_fst s id
+  rw [e]
+  rfl
 
 /-- No message changes the boot metadata. -/
 theorem onMsg_metaKv (s : State) (c : Peer) (m : Msg) : (onMsg s c m).1.metaKv = s.metaKv := by
   cases m
   all_goals
-    unfold onMsg controlResize resizeOwned resize focusEffects infoMsgs Effect.dropsTold outputMsgs
+    unfold onMsg detachEvery freshen controlResize resizeOwned resize focusEffects infoMsgs
+      Effect.dropsTold outputMsgs
     dsimp only
     repeat' split
   all_goals simp_all [State.setClient]
@@ -3433,7 +3923,7 @@ theorem step_vt_sources (s : State) (ev : Event) :
     dsimp only [step]
     split
     · exact kept
-    · simpa only [closeClient_vt] using kept
+    · exact closeClient_vt_preserves hresize s id kept
   | connected id =>
     right
     show Sized (step s (.connected id)).1.vt
@@ -3442,7 +3932,7 @@ theorem step_vt_sources (s : State) (ev : Event) :
   | closed id =>
     right
     show Sized (step s (.closed id)).1.vt
-    simpa only [step, closeClient_vt] using kept
+    exact closeClient_vt_preserves hresize s id kept
   | childExited o => exact .inr kept
   | stopped o => exact .inr kept
   | signal n => exact .inr kept
@@ -3469,13 +3959,13 @@ theorem onMsg_attach_record (s : State) (c : Peer) (mode : Mode) (cols rows : UI
     (onMsg s c (.attach mode cols rows)).1.client? c.id =
       some
         { c with
-          attached := true, mode, seq := s.attachSeq, cols, rows,
+          attached := true, mode, seq := s.nextSeq, cols, rows,
           joined := Output.passes s.scan } := by
   let c' : Peer :=
     { c with
-      attached := true, mode, seq := s.attachSeq, cols, rows, joined := Output.passes s.scan }
+      attached := true, mode, seq := s.nextSeq, cols, rows, joined := Output.passes s.scan }
   have h1 : (s.setClient c').client? c.id = some c' := client?_setClient (c := c') hc
-  unfold onMsg
+  unfold onMsg freshen
   dsimp only
   simp only [fresh, Bool.false_eq_true, ↓reduceIte]
   split
@@ -3527,12 +4017,29 @@ theorem controlResize_source (s : State) (c : Peer) (cols rows ec er : UInt32)
         refine ⟨fun zero => ?_, fun zero => ?_, hc, hr⟩ <;> simp [zero] at real
       · simp at h
 
-/-- **Every pty resize a message asks for is a real size it gives, clamped**: only an attach or a
-resize asks for one, and only with no zero in its size. -/
+/-- Making a record the one active last asks the pty for its record's size, clamped, and only a
+real one. -/
+theorem freshen_source (s : State) (c : Peer) (ec er : UInt32)
+    (h : Effect.resizePty ec er ∈ (freshen s c).2.2) :
+    c.cols ≠ 0 ∧
+      c.rows ≠ 0 ∧ ec.toNat = Vt.clampDim c.cols.toNat ∧ er.toNat = Vt.clampDim c.rows.toNat := by
+  unfold freshen at h
+  dsimp only at h
+  split at h
+  · rename_i sized
+    obtain ⟨hc, hr⟩ := resize_source _ c.cols c.rows ec er h
+    refine ⟨fun zero => ?_, fun zero => ?_, hc, hr⟩ <;> simp [Peer.sizes, zero] at sized
+  · simp at h
+
+/-- **Every pty resize a message asks for is a real size, clamped**: an attach's or a resize's
+own, or, at an input or keys, the sender's record's; and only with no zero in it. -/
 theorem onMsg_resizePty_source (s : State) (c : Peer) (m : Msg) (ec er : UInt32)
     (h : Effect.resizePty ec er ∈ (onMsg s c m).2) :
     ∃ mode width height,
-      (m = .attach mode width height ∨ m = .resize width height) ∧
+      (m = .attach mode width height ∨
+          m = .resize width height ∨
+          ((∃ bytes, m = .input bytes) ∨ ∃ keys, m = .keys keys) ∧
+            width = c.cols ∧ height = c.rows) ∧
         width ≠ 0 ∧
         height ≠ 0 ∧ ec.toNat = Vt.clampDim width.toNat ∧ er.toNat = Vt.clampDim height.toNat := by
   cases m with
@@ -3540,10 +4047,10 @@ theorem onMsg_resizePty_source (s : State) (c : Peer) (m : Msg) (ec er : UInt32)
     rows =>
     let c' : Peer :=
       { c with
-        attached := true, mode, seq := s.attachSeq, cols, rows, joined := Output.passes s.scan }
+        attached := true, mode, seq := s.nextSeq, cols, rows, joined := Output.passes s.scan }
     let s1 : State :=
       { s.setClient c' with
-        attachSeq := s.attachSeq + 1, lookSeq := s.outSeq, asking := false, notice := none,
+        attachSeq := s.nextSeq + 1, lookSeq := s.outSeq, asking := false, notice := none,
         finished := none, unseenLines := false }
     revert h
     unfold onMsg
@@ -3568,23 +4075,62 @@ theorem onMsg_resizePty_source (s : State) (c : Peer) (m : Msg) (ec er : UInt32)
           split at h <;> simp at h
         · simp at h
     · simp
+  | input bytes =>
+    revert h
+    unfold onMsg
+    dsimp only
+    split
+    · intro h
+      split at h <;> simp at h
+    · split
+      · intro h
+        simp at h
+      · intro h
+        rcases List.mem_append.mp h with h | h
+        · cases ha : c.attached
+          · simp [ha] at h
+          · rw [ite_eq_left ha] at h
+            obtain ⟨hc, hr, hec, her⟩ := freshen_source s c ec er h
+            exact
+              ⟨.writable, c.cols, c.rows, .inr (.inr ⟨.inl ⟨bytes, rfl⟩, rfl, rfl⟩), hc, hr, hec,
+                her⟩
+        · simp at h
+  | keys ks =>
+    revert h
+    unfold onMsg
+    dsimp only
+    split
+    · intro h
+      split at h <;> simp at h
+    · split
+      · intro h
+        simp at h
+      · intro h
+        rcases List.mem_append.mp h with h | h
+        · cases ht : (c.attached && takesSize s c ks)
+          · simp [ht] at h
+          · rw [ite_eq_left ht] at h
+            obtain ⟨hc, hr, hec, her⟩ := freshen_source s c ec er h
+            exact
+              ⟨.writable, c.cols, c.rows, .inr (.inr ⟨.inr ⟨ks, rfl⟩, rfl, rfl⟩), hc, hr, hec, her⟩
+        · split at h <;> simp at h
   | resize cols rows =>
     revert h
     unfold onMsg
     dsimp only
     split
     · intro h
-      simp at h
+      split at h <;> simp at h
     · split
       · intro h
-        obtain ⟨hc, hr, hec, her⟩ := resizeOwned_source _ _ ec er h
-        exact ⟨.writable, cols, rows, .inr rfl, hc, hr, hec, her⟩
+        obtain ⟨hc, hr, hec, her⟩ := freshen_source _ _ ec er h
+        exact ⟨.writable, cols, rows, .inr (.inl rfl), hc, hr, hec, her⟩
       · intro h
         obtain ⟨hc, hr, hec, her⟩ := controlResize_source _ _ cols rows ec er h
-        exact ⟨.writable, cols, rows, .inr rfl, hc, hr, hec, her⟩
+        exact ⟨.writable, cols, rows, .inr (.inl rfl), hc, hr, hec, her⟩
   | _ =>
     revert h
-    unfold onMsg outputMsgs
+    unfold onMsg outputMsgs focusEffects
     dsimp only
     repeat' split
     all_goals simp
@@ -3599,38 +4145,81 @@ theorem conclude_no_resize (s : State) (ending : Ending) (keep : Bool) (cols row
   · exact (front_quiet only).2.2.2.2 cols rows h
   · cases keep <;> simp at h
 
-/-- Only a message asks for a pty resize, from a connection the session holds a record of, and
-each is a real size an attach or a resize message gives, clamped. -/
+/-- A disconnect's resize is, before the session ended, the size, clamped, of a record of another
+connection, which sizes the session. -/
+theorem closeClient_resizePty_source (s : State) (id : Nat) (cols rows : UInt32)
+    (h : Effect.resizePty cols rows ∈ (closeClient s id).2) :
+    s.ended = none ∧
+      ∃ o ∈ s.clients,
+        o.id ≠ id ∧
+          o.sizes = true ∧
+          cols.toNat = Vt.clampDim o.cols.toNat ∧ rows.toNat = Vt.clampDim o.rows.toNat := by
+  rw [(closeClient_frame s id).2.1, List.mem_append] at h
+  rcases h with h | h
+  · rcases dropConnection_effects s id _ h with h | h <;> cases h
+  · rcases inherit_eq s (dropConnection s id).1 id with e | ⟨ended, -, o, owner, e⟩
+    · rw [e] at h
+      cases h
+    · rw [e] at h
+      obtain ⟨mem, sized⟩ := sizeOwner_mem owner
+      rw [dropConnection_clients, List.mem_filter, bne_iff_ne] at mem
+      exact ⟨ended, o, mem.1, mem.2, sized, resize_source _ _ _ _ _ h⟩
+
+/-- Only a message or a leaving asks for a pty resize, and each is a real size, clamped: from a
+connection the session holds a record of, an attach's or a resize's own, or, at an input or keys,
+the record's of the connection that sent them; and, as a connection leaves before the session
+ended, the record's of another connection, which sizes the session. -/
 theorem step_resizePty_source (s : State) (ev : Event) (cols rows : UInt32)
     (resized : Effect.resizePty cols rows ∈ (step s ev).2) :
-    ∃ id c,
-      s.client? id = some c ∧
-        ∃ m,
-          ev = .msg id m ∧
-            ∃ mode width height,
-              (m = .attach mode width height ∨ m = .resize width height) ∧
-                width ≠ 0 ∧
-                height ≠ 0 ∧
-                cols.toNat = Vt.clampDim width.toNat ∧ rows.toNat = Vt.clampDim height.toNat := by
+    (∃ id c,
+        s.client? id = some c ∧
+          ∃ m,
+            ev = .msg id m ∧
+              ∃ mode width height,
+                (m = .attach mode width height ∨
+                    m = .resize width height ∨
+                    ((∃ bytes, m = .input bytes) ∨ ∃ keys, m = .keys keys) ∧
+                      width = c.cols ∧ height = c.rows) ∧
+                  width ≠ 0 ∧
+                  height ≠ 0 ∧
+                  cols.toNat = Vt.clampDim width.toNat ∧ rows.toNat = Vt.clampDim height.toNat) ∨
+      s.ended = none ∧
+        ∃ id,
+          (ev = .malformed id ∨ ev = .closed id) ∧
+            ∃ o ∈ s.clients,
+              o.id ≠ id ∧
+                o.sizes = true ∧
+                cols.toNat = Vt.clampDim o.cols.toNat ∧ rows.toNat = Vt.clampDim o.rows.toNat := by
   cases ev with
   | msg id m =>
+    left
     cases hc : s.client? id with
     | none => simp [step, hc] at resized
     | some c =>
       simp only [step, hc] at resized
       exact ⟨id, c, hc, m, rfl, onMsg_resizePty_source s c m cols rows resized⟩
   | malformed id =>
+    right
     cases hc : s.client? id with
     | none => simp [step, hc] at resized
     | some c =>
       simp only [step, hc] at resized
       rcases List.mem_cons.mp resized with h | h
       · cases h
-      · rcases closed_effects s id _ (by simpa only [step] using h) with h | h <;> cases h
+      · split at h
+        · cases h
+        · obtain ⟨ended, rest⟩ := closeClient_resizePty_source s id cols rows h
+          exact ⟨ended, id, .inl rfl, rest⟩
   | connected id =>
     simp only [step] at resized
     split at resized <;> (try split at resized) <;> simp at resized
-  | closed id => rcases closed_effects s id _ resized with h | h <;> cases h
+  | closed id =>
+    right
+    simp only [step] at resized
+    split at resized
+    · cases resized
+    · obtain ⟨ended, rest⟩ := closeClient_resizePty_source s id cols rows resized
+      exact ⟨ended, id, .inr rfl, rest⟩
   | ptyOut chunk =>
     rw [step_ptyOut_effects] at resized
     dsimp only at resized
@@ -3661,26 +4250,44 @@ theorem step_resizePty_source (s : State) (ev : Event) (cols rows : UInt32)
   | dropped i n => simp [step] at resized
 
 /-- **No pty resize has a zero dimension**: whatever event arrives, every resize the session asks
-for has positive dimensions, and is the size, clamped, of the attach or resize message that asked
-for it, a size with no zero, so a terminal with no size yet never reaches the pty. -/
+for has positive dimensions, and is a size with no zero, clamped: the attach's or the resize's
+that asked for it, the record's of the connection whose input or keys did, or, as a connection
+leaves, the record's of another connection, which sizes the session, so a terminal with no size
+yet never reaches the pty. -/
 theorem step_resizes_sized (s : State) (ev : Event) (cols rows : UInt32)
     (resized : Effect.resizePty cols rows ∈ (step s ev).2) :
     0 < cols ∧
       0 < rows ∧
-      ∃ id c,
-        s.client? id = some c ∧
-          ∃ m,
-            ev = .msg id m ∧
-              ∃ mode width height,
-                (m = .attach mode width height ∨ m = .resize width height) ∧
-                  width ≠ 0 ∧
-                  height ≠ 0 ∧
-                  cols.toNat = Vt.clampDim width.toNat ∧ rows.toNat = Vt.clampDim height.toNat := by
+      ((∃ id c,
+          s.client? id = some c ∧
+            ∃ m,
+              ev = .msg id m ∧
+                ∃ mode width height,
+                  (m = .attach mode width height ∨
+                      m = .resize width height ∨
+                      ((∃ bytes, m = .input bytes) ∨ ∃ keys, m = .keys keys) ∧
+                        width = c.cols ∧ height = c.rows) ∧
+                    width ≠ 0 ∧
+                    height ≠ 0 ∧
+                    cols.toNat = Vt.clampDim width.toNat ∧ rows.toNat = Vt.clampDim height.toNat) ∨
+        s.ended = none ∧
+          ∃ id,
+            (ev = .malformed id ∨ ev = .closed id) ∧
+              ∃ o ∈ s.clients,
+                o.id ≠ id ∧
+                  o.sizes = true ∧
+                  cols.toNat = Vt.clampDim o.cols.toNat ∧
+                  rows.toNat = Vt.clampDim o.rows.toNat) := by
   have source := step_resizePty_source s ev cols rows resized
   have sized : 0 < cols ∧ 0 < rows := by
-    obtain ⟨_, _, _, _, _, _, width, height, _, _, _, hcols, hrows⟩ := source
-    have lc := (Vt.clampDim_range width.toNat).1
-    have lr := (Vt.clampDim_range height.toNat).1
+    obtain ⟨wc, wr, hcols, hrows⟩ :
+      ∃ wc wr : Nat, cols.toNat = Vt.clampDim wc ∧ rows.toNat = Vt.clampDim wr := by
+      rcases source with ⟨_, _, _, _, _, _, _, _, _, _, _, hcols, hrows⟩ |
+        ⟨-, _, -, _, -, -, -, hcols, hrows⟩
+      · exact ⟨_, _, hcols, hrows⟩
+      · exact ⟨_, _, hcols, hrows⟩
+    have lc := (Vt.clampDim_range wc).1
+    have lr := (Vt.clampDim_range wr).1
     constructor <;> rw [UInt32.lt_iff_toNat_lt] <;> simp only [UInt32.toNat_zero] <;> omega
   exact ⟨sized.1, sized.2, source⟩
 
@@ -3690,7 +4297,7 @@ theorem attached_client_witness :
     (trace step (State.boot (Vt.Vt.init 1 1) [] [])
             [.connected 1, .msg 1 (.attach .writable 80 24)]).1.client?
         1 =
-      some { id := 1, attached := true, cols := 80, rows := 24 } := by
+      some { id := 1, attached := true, cols := 80, rows := 24, seq := 1 } := by
   change
     (step (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1
             (.msg 1 (.attach .writable 80 24))).1.client?
@@ -3728,7 +4335,7 @@ theorem attached_output_witness :
       some
         { ({ id := 1 } : Peer) with
           attached := true, mode := .writable,
-          seq := (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1.attachSeq,
+          seq := (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1.nextSeq,
           cols := 80, rows := 24 } := by
     change
       (step (trace step (State.boot (Vt.Vt.init 1 1) [] []) [.connected 1]).1
@@ -3835,46 +4442,30 @@ session unsaved; only a step that asks for a save clears the mark, and only a pe
 the save clock, to its tick's time. So once a session holds a change no save holds, a save falls
 due within `ckptIntervalMs` of the clock at that change, and the session wakes for it. -/
 
-/-- A message keeps the save clock and never clears the unsaved mark. -/
+/-- A message keeps the save clock, and one that asks for no save never clears the unsaved
+mark. -/
 theorem onMsg_unsaved_kept (s : State) (c : Peer) (m : Msg) :
     (onMsg s c m).1.lastCkptMs = s.lastCkptMs ∧
-      (s.dirty = true → (onMsg s c m).1.dirty = true) := by
-  unfold onMsg
-  grind
+      (Effect.checkpoint ∉ (onMsg s c m).2 → s.dirty = true → (onMsg s c m).1.dirty = true) := by
+  cases m
+  case detachAll =>
+    unfold onMsg
+    dsimp only
+    split
+    · exact ⟨rfl, fun _ d => d⟩
+    · refine ⟨rfl, fun kept dirty => ?_⟩
+      cases saves : s.detachSaves
+      · simp [dirty]
+      · simp [saves] at kept
+  all_goals
+    unfold onMsg freshen
+    grind
 
 /-- A message that changes the terminal marks the session unsaved. -/
 theorem onMsg_vt_changed_dirty (s : State) (c : Peer) (m : Msg) (h : (onMsg s c m).1.vt ≠ s.vt) :
     (onMsg s c m).1.dirty = true := by
-  unfold onMsg at *
+  unfold onMsg detachEvery freshen at *
   grind
-
-/-- A batch of messages keeps the save clock and never clears the unsaved mark, and one that
-changes the terminal or the labels marks the session unsaved. -/
-theorem feedMsgs_unsaved (id : Nat) (msgs : List Msg) (acc : State × List (Effect Plan)) :
-    (feedMsgs id msgs acc).1.lastCkptMs = acc.1.lastCkptMs ∧
-      ((feedMsgs id msgs acc).1.dirty = true ∨
-        acc.1.dirty = false ∧
-          (feedMsgs id msgs acc).1.vt = acc.1.vt ∧
-          (feedMsgs id msgs acc).1.fields = acc.1.fields) := by
-  apply
-    feedMsgs_preserves id msgs acc (P := fun t =>
-      t.lastCkptMs = acc.1.lastCkptMs ∧
-        (t.dirty = true ∨ acc.1.dirty = false ∧ t.vt = acc.1.vt ∧ t.fields = acc.1.fields))
-  · intro t c m _ ⟨clock, mark⟩
-    obtain ⟨kept, mono⟩ := onMsg_unsaved_kept t c m
-    refine ⟨kept.trans clock, ?_⟩
-    rcases mark with dirty | ⟨clean, vt, labels⟩
-    · exact .inl (mono dirty)
-    · by_cases hv : (onMsg t c m).1.vt = t.vt
-      · by_cases hl : (onMsg t c m).1.fields = t.fields
-        · cases hd : (onMsg t c m).1.dirty
-          · exact .inr ⟨clean, hv.trans vt, hl.trans labels⟩
-          · exact .inl rfl
-        · exact .inl (onMsg_labels_changed_dirty t c m hl)
-      · exact .inl (onMsg_vt_changed_dirty t c m hv)
-  · cases hd : acc.1.dirty
-    · exact ⟨rfl, .inr ⟨rfl, rfl, rfl⟩⟩
-    · exact ⟨rfl, .inl rfl⟩
 
 /-- An event that changes what a save holds, the terminal or the labels, marks the session
 unsaved. -/
@@ -3883,20 +4474,23 @@ theorem step_changed_dirty (s : State) (ev : Event)
     (step s ev).1.dirty = true := by
   cases ev with
   | msg id m =>
-    rw [step_msg] at h ⊢
-    rcases (feedMsgs_unsaved id [m] (s, [])).2 with dirty | ⟨-, vt, labels⟩
-    · exact dirty
-    · rcases h with h | h
-      · exact absurd vt h
-      · exact absurd labels h
+    cases hc : s.client? id with
+    | none => simp [step, hc] at h
+    | some c =>
+      rw [step_msg_some hc] at h ⊢
+      rcases h with h | h
+      · exact onMsg_vt_changed_dirty s c m h
+      · exact onMsg_labels_changed_dirty s c m h
   | malformed id =>
     cases hc : s.client? id with
     | none =>
       rw [step_malformed_none s id hc] at h
       simp at h
     | some c =>
-      rw [step_malformed s id c hc] at h
-      simp [closeClient_vt, closeClient_labels] at h
+      rw [step_malformed s id c hc] at h ⊢
+      rcases h with h | h
+      · exact closeClient_vt_changed_dirty s id h
+      · exact absurd (closeClient_labels s id) h
   | ptyOut chunk => rfl
   | checkpointFailed => rfl
   | observed o => simp [step] at h
@@ -3906,8 +4500,9 @@ theorem step_changed_dirty (s : State) (ev : Event)
     simp only [step] at h ⊢
     split at h <;> (try split at h) <;> simp_all
   | closed id =>
-    simp only [step, closeClient_vt, closeClient_labels] at h
-    simp at h
+    rcases h with h | h
+    · exact closeClient_vt_changed_dirty s id h
+    · exact absurd (closeClient_labels s id) h
   | childExited o =>
     simp only [step, conclude] at h
     simp at h
@@ -3928,12 +4523,11 @@ theorem step_unsaved_kept (s : State) (ev : Event) (unended : s.ended = none)
     (step s ev).1.lastCkptMs = s.lastCkptMs ∧ (s.dirty = true → (step s ev).1.dirty = true) := by
   cases ev with
   | msg i m =>
-    rw [step_msg] at h ⊢
-    obtain ⟨clock, mark⟩ := feedMsgs_unsaved i [m] (s, [])
-    refine ⟨clock, fun dirty => ?_⟩
-    rcases mark with marked | ⟨clean, -⟩
-    · exact marked
-    · simp [dirty] at clean
+    cases hc : s.client? i with
+    | none => simp [step, hc]
+    | some c =>
+      rw [step_msg_some hc] at h ⊢
+      exact ⟨(onMsg_unsaved_kept s c m).1, (onMsg_unsaved_kept s c m).2 h⟩
   | malformed i =>
     cases hc : s.client? i with
     | none =>
@@ -3941,8 +4535,7 @@ theorem step_unsaved_kept (s : State) (ev : Event) (unended : s.ended = none)
       exact ⟨rfl, fun d => d⟩
     | some c =>
       rw [step_malformed_unended s i c hc unended] at h ⊢
-      simp only [closeClient] at h ⊢
-      split <;> simp_all [State.dropClient]
+      exact closeClient_unsaved_kept s i fun m => h (List.mem_cons_of_mem _ m)
   | ptyOut chunk => exact ⟨rfl, fun _ => rfl⟩
   | checkpointFailed => exact ⟨rfl, fun _ => rfl⟩
   | observed o => exact ⟨rfl, fun d => d⟩
@@ -3957,9 +4550,10 @@ theorem step_unsaved_kept (s : State) (ev : Event) (unended : s.ended = none)
   | tick now =>
     simp only [step] at h ⊢
     split <;> simp_all [State.ticked]
-  | closed i =>
-    simp only [step, closeClient] at h ⊢
-    split <;> simp_all [State.dropClient]
+  | closed
+    i =>
+    simp only [step, unended, Option.isSome_none, Bool.false_eq_true, ↓reduceIte] at h
+    exact closeClient_unsaved_kept s i h
 
 /-- Only a periodic save moves the save clock, to its tick's time. -/
 theorem step_lastCkptMs (s : State) (ev : Event) :
@@ -3968,16 +4562,18 @@ theorem step_lastCkptMs (s : State) (ev : Event) :
   cases ev with
   | msg i m =>
     left
-    rw [step_msg]
-    exact (feedMsgs_unsaved i _ _).1
+    cases hc : s.client? i with
+    | none => simp [step, hc]
+    | some c =>
+      rw [step_msg_some hc]
+      exact (onMsg_unsaved_kept s c m).1
   | malformed i =>
     left
     cases hc : s.client? i with
     | none => rw [step_malformed_none s i hc]
     | some c =>
       rw [step_malformed s i c hc]
-      simp only [closeClient]
-      split <;> rfl
+      exact closeClient_lastCkptMs s i
   | tick now =>
     simp only [step]
     split
@@ -3989,8 +4585,7 @@ theorem step_lastCkptMs (s : State) (ev : Event) :
     split <;> (try split) <;> rfl
   | closed i =>
     left
-    simp only [step, closeClient]
-    split <;> rfl
+    exact closeClient_lastCkptMs s i
   | ptyOut chunk => exact .inl rfl
   | childExited o => exact .inl rfl
   | stopped o => exact .inl rfl
@@ -4161,7 +4756,8 @@ theorem onMsg_asking_kept (s : State) (c : Peer) (m : Msg) (h : ¬m.Looks) :
   cases m
   all_goals simp only [Msg.Looks, not_true_eq_false] at h
   all_goals
-    unfold onMsg controlResize resizeOwned resize focusEffects infoMsgs Effect.dropsTold outputMsgs
+    unfold onMsg detachEvery freshen controlResize resizeOwned resize focusEffects infoMsgs
+      Effect.dropsTold outputMsgs
     dsimp only
     repeat' split
   all_goals simp_all [State.setClient]
@@ -4172,7 +4768,8 @@ theorem onMsg_asking (s : State) (c : Peer) (m : Msg) :
       ((onMsg s c m).1.asking = false ∧ (onMsg s c m).1.notice = none) := by
   cases m
   all_goals
-    unfold onMsg controlResize resizeOwned resize focusEffects infoMsgs Effect.dropsTold outputMsgs
+    unfold onMsg detachEvery freshen controlResize resizeOwned resize focusEffects infoMsgs
+      Effect.dropsTold outputMsgs
     dsimp only
     repeat' split
   all_goals simp_all [State.setClient]
@@ -4222,17 +4819,11 @@ theorem step_asking_raised (s : State) (ev : Event) (h : (step s ev).1.seen.asks
     | none => rwa [step_malformed_none s id hc] at h
     | some c =>
       rw [step_malformed s id c hc] at h
-      revert h
-      unfold closeClient
-      dsimp only
-      split <;> exact fun h => h
+      exact (closeClient_heard s id).1.symm.trans h
   | ptyOut chunk => exact .inr ⟨chunk, rfl⟩
   | closed id =>
     left
-    revert h
-    unfold step closeClient
-    dsimp only
-    split <;> exact fun h => h
+    exact (closeClient_heard s id).1.symm.trans h
   | connected id =>
     left
     revert h
@@ -4287,14 +4878,10 @@ theorem step_asking_cleared (s : State) (ev : Event) (was : s.seen.asks = true)
     | none => rw [step_malformed_none s id hc]
     | some c =>
       rw [step_malformed s id c hc]
-      unfold closeClient
-      dsimp only
-      split <;> rfl
+      exact (closeClient_heard s id).1
   | closed id =>
     refine absurd ?_ kept
-    unfold step closeClient
-    dsimp only
-    split <;> rfl
+    exact (closeClient_heard s id).1
   | connected id =>
     refine absurd ?_ kept
     dsimp only [step]
@@ -4328,9 +4915,7 @@ theorem step_notice_le (s : State) (ev : Event) (hs : s.scan.Bounded)
       exact hn
     | some c =>
       rw [step_malformed s id c hc]
-      unfold closeClient
-      dsimp only
-      split <;> exact hn
+      exact fun text h => hn text ((closeClient_heard s id).2.1.symm.trans h)
   | ptyOut chunk =>
     intro text h
     simp only [step] at h
@@ -4344,10 +4929,7 @@ theorem step_notice_le (s : State) (ev : Event) (hs : s.scan.Bounded)
       | none =>
         rw [hr, Option.none_or] at h
         exact hn text h
-  | closed id =>
-    unfold step closeClient
-    dsimp only
-    split <;> exact hn
+  | closed id => exact fun text h => hn text ((closeClient_heard s id).2.1.symm.trans h)
   | connected id =>
     dsimp only [step]
     split <;> (try split) <;> exact hn
@@ -4427,7 +5009,8 @@ theorem onMsg_commands_kept (s : State) (c : Peer) (m : Msg) (h : ¬m.Looks) :
   cases m
   all_goals simp only [Msg.Looks, not_true_eq_false] at h
   all_goals
-    unfold onMsg controlResize resizeOwned resize focusEffects infoMsgs Effect.dropsTold outputMsgs
+    unfold onMsg detachEvery freshen controlResize resizeOwned resize focusEffects infoMsgs
+      Effect.dropsTold outputMsgs
     dsimp only
     repeat' split
   all_goals simp_all [State.setClient]
@@ -4438,7 +5021,8 @@ theorem onMsg_commands (s : State) (c : Peer) (m : Msg) :
       ((onMsg s c m).1.finished = s.finished ∨ (onMsg s c m).1.finished = none) := by
   cases m
   all_goals
-    unfold onMsg controlResize resizeOwned resize focusEffects infoMsgs Effect.dropsTold outputMsgs
+    unfold onMsg detachEvery freshen controlResize resizeOwned resize focusEffects infoMsgs
+      Effect.dropsTold outputMsgs
     dsimp only
     repeat' split
   all_goals simp_all [State.setClient]
@@ -4478,14 +5062,9 @@ theorem step_running_kept (s : State) (ev : Event) (h : ∀ chunk, ev ≠ .ptyOu
     | none => rw [step_malformed_none s id hc]
     | some c =>
       rw [step_malformed s id c hc]
-      unfold closeClient
-      dsimp only
-      split <;> rfl
+      exact (closeClient_heard s id).2.2.1
   | ptyOut chunk => exact absurd rfl (h chunk)
-  | closed id =>
-    unfold step closeClient
-    dsimp only
-    split <;> rfl
+  | closed id => exact (closeClient_heard s id).2.2.1
   | connected id =>
     dsimp only [step]
     split <;> (try split) <;> rfl
@@ -4530,14 +5109,10 @@ theorem step_finished_changed (s : State) (ev : Event)
     | none => rw [step_malformed_none s id hc]
     | some c =>
       rw [step_malformed s id c hc]
-      unfold closeClient
-      dsimp only
-      split <;> rfl
+      exact (closeClient_heard s id).2.2.2
   | closed id =>
     refine absurd ?_ changed
-    unfold step closeClient
-    dsimp only
-    split <;> rfl
+    exact (closeClient_heard s id).2.2.2
   | connected id =>
     refine absurd ?_ changed
     dsimp only [step]
@@ -4661,7 +5236,8 @@ theorem onMsg_observed (s : State) (c : Peer) (m : Msg) :
     (onMsg s c m).1.observed = s.observed := by
   cases m
   all_goals
-    unfold onMsg controlResize resizeOwned resize focusEffects infoMsgs Effect.dropsTold outputMsgs
+    unfold onMsg detachEvery freshen controlResize resizeOwned resize focusEffects infoMsgs
+      Effect.dropsTold outputMsgs
     dsimp only
     repeat' split
   all_goals simp_all [State.setClient]
@@ -4671,7 +5247,8 @@ theorem onMsg_progress (s : State) (c : Peer) (m : Msg) :
     (onMsg s c m).1.progress = s.progress := by
   cases m
   all_goals
-    unfold onMsg controlResize resizeOwned resize focusEffects infoMsgs Effect.dropsTold outputMsgs
+    unfold onMsg detachEvery freshen controlResize resizeOwned resize focusEffects infoMsgs
+      Effect.dropsTold outputMsgs
     dsimp only
     repeat' split
   all_goals simp_all [State.setClient]
@@ -4690,7 +5267,8 @@ theorem onMsg_notified (s : State) (c : Peer) (m : Msg) :
     (onMsg s c m).1.ready = s.ready ∧ (onMsg s c m).1.status = s.status := by
   cases m
   all_goals
-    unfold onMsg controlResize resizeOwned resize focusEffects infoMsgs Effect.dropsTold outputMsgs
+    unfold onMsg detachEvery freshen controlResize resizeOwned resize focusEffects infoMsgs
+      Effect.dropsTold outputMsgs
     dsimp only
     repeat' split
   all_goals simp_all [State.setClient]
@@ -4711,11 +5289,11 @@ theorem onMsg_owned (s : State) (c : Peer) (m : Msg) :
   · cases m <;> simp only [Msg.Looks] at hl
     · by_cases ha : c.attached = true
       · left
-        unfold onMsg
+        unfold onMsg freshen
         simp only [ha, ↓reduceIte]
       · right
         refine ⟨?_, trivial⟩
-        unfold onMsg
+        unfold onMsg freshen
         simp only [ha, Bool.false_eq_true, ↓reduceIte]
         split
         · rfl
@@ -4730,9 +5308,17 @@ theorem Owned.look_look (o : Owned) : o.look.look = o.look := rfl
 
 /-- Closing a connection keeps what the program owns. -/
 theorem closeClient_owned (s : State) (id : Nat) : (closeClient s id).1.owned = s.owned := by
-  unfold closeClient
-  dsimp only
-  split <;> rfl
+  obtain ⟨vt, dirty, e⟩ := closeClient_fst s id
+  have title : vt.windowTitle = s.vt.windowTitle := by
+    have v := closeClient_vt s id
+    rw [e] at v
+    rcases v with v | ⟨-, cols, rows, v, -⟩
+    · rw [show vt = s.vt from v]
+    · rw [show vt = s.vt.resize cols rows from v, windowTitle_resize]
+  rw [e]
+  unfold State.owned
+  rw [title]
+  rfl
 
 /-- A message keeps what the program owns, or is a look, which only a message that looks, from a
 connection the session holds, makes. -/
@@ -4753,7 +5339,7 @@ theorem step_msg_look_owned (s : State) (id : Nat) {m : Msg} {c : Peer} (hc : s.
     (step s (.msg id m)).1.owned = s.owned.look := by
   simp only [step, hc]
   cases m <;> simp only [Msg.Looks] at looks
-  · unfold onMsg
+  · unfold onMsg freshen
     simp only [fresh, Bool.false_eq_true, ↓reduceIte]
     split
     · rfl
@@ -4823,127 +5409,11 @@ theorem rung_asks :
     show State.scanner (State.boot (Vt.Vt.init 80 24) [] []) = .ground from rfl, feed_bel_asks]
   rfl
 
-/-! ## Input is never recorded
+/-! ## A session that keeps typed input
 
-A person's input reaches the program and nothing else of the session: an `input` message leaves
-the state as it was and asks only for a write to the program, so two runs whose messages differ
-only in the bytes of their `input` messages end in the same state, with the same effects but for
-those writes. -/
-
-/-- Two messages that read the same but for their input are the same, or both inputs. -/
-theorem Msg.blind_cases {m m' : Msg} (h : m.blind = m'.blind) :
-    m = m' ∨ ∃ a b, m = .input a ∧ m' = .input b := by
-  cases m with
-  | input a =>
-    cases m' with
-    | input b => exact .inr ⟨a, b, rfl, rfl⟩
-    | _ => simp [Msg.blind] at h
-  | _ =>
-    left
-    cases m' with
-    | input b => simp [Msg.blind] at h
-    | _ => simp_all [Msg.blind]
-
-/-- Effects that read the same but for what they write the program ask for the same effect that
-writes nothing to it. -/
-theorem contains_blind (l l' : List (Effect Plan)) (h : l.map Effect.blind = l'.map Effect.blind)
-    (e : Effect Plan) (he : ∀ b, e ≠ .writePty b) (ht : ∀ id b, e ≠ .typePty id b) :
-    l.contains e = l'.contains e := by
-  have key : ∀ l : List (Effect Plan), l.contains e = (l.map Effect.blind).contains e := by
-    intro l
-    induction l with
-    | nil => rfl
-    | cons x xs ih =>
-      simp only [List.contains_cons, List.map_cons, ← ih]
-      congr 1
-      cases x with
-      | writePty b =>
-        simp only [Effect.blind, beq_eq_false_iff_ne.mpr (he b), beq_eq_false_iff_ne.mpr (he [])]
-      | typePty id b =>
-        simp only [Effect.blind, beq_eq_false_iff_ne.mpr (ht id b),
-          beq_eq_false_iff_ne.mpr (ht id [])]
-      | _ => rfl
-  rw [key l, key l', h]
-
-/-- Two messages that read the same but for their input leave the same state, and ask for the
-same effects but for what they write the program. -/
-theorem onMsg_blind (s : State) (c : Peer) {m m' : Msg} (h : m.blind = m'.blind) :
-    (onMsg s c m).1 = (onMsg s c m').1 ∧
-      (onMsg s c m).2.map Effect.blind = (onMsg s c m').2.map Effect.blind := by
-  rcases Msg.blind_cases h with rfl | ⟨a, b, rfl, rfl⟩
-  · exact ⟨rfl, rfl⟩
-  · simp only [onMsg]
-    split
-    · exact ⟨rfl, rfl⟩
-    · split <;> simp [Effect.blind]
-
-/-- Two batches that read the same but for their input, from accumulators with the same state whose
-effects read the same, end in the same state, with effects that read the same. -/
-theorem feedMsgs_blind (id : Nat) (ms ms' : List Msg) (h : ms.map Msg.blind = ms'.map Msg.blind)
-    (acc acc' : State × List (Effect Plan)) (hs : acc.1 = acc'.1)
-    (he : acc.2.map Effect.blind = acc'.2.map Effect.blind) :
-    (feedMsgs id ms acc).1 = (feedMsgs id ms' acc').1 ∧
-      (feedMsgs id ms acc).2.map Effect.blind = (feedMsgs id ms' acc').2.map Effect.blind := by
-  induction ms generalizing ms' acc acc' with
-  | nil =>
-    cases ms' with
-    | nil => exact ⟨hs, he⟩
-    | cons _ _ => cases h
-  | cons m ms ih =>
-    cases ms' with
-    | nil => cases h
-    | cons m' ms' =>
-      simp only [List.map_cons, List.cons.injEq] at h
-      obtain ⟨hm, hrest⟩ := h
-      obtain ⟨st, e1⟩ := acc
-      obtain ⟨st', e2⟩ := acc'
-      simp only at hs he
-      subst hs
-      have hclose := contains_blind e1 e2 he (.close id) (fun _ => by simp) (fun _ _ => by simp)
-      have hexit := contains_blind e1 e2 he .exit (fun _ => by simp) (fun _ _ => by simp)
-      rw [show m :: ms = [m] ++ ms from rfl, show m' :: ms' = [m'] ++ ms' from rfl, feedMsgs_append,
-        feedMsgs_append]
-      apply ih ms' hrest
-      · simp only [feedMsgs, List.foldl_cons, List.foldl_nil, hclose, hexit]
-        split
-        · rfl
-        · split
-          · rfl
-          · exact (onMsg_blind _ _ hm).1
-      · simp only [feedMsgs, List.foldl_cons, List.foldl_nil, hclose, hexit]
-        split
-        · exact he
-        · split
-          · exact he
-          · simp only [List.map_append, he, (onMsg_blind _ _ hm).2]
-
-/-- Two messages from one connection, which read the same but for their input, leave the same
-state, and ask for the same effects but for what they write the program. -/
-theorem step_typed_msg (s : State) (id : Nat) {m m' : Msg} (blind : m.blind = m'.blind) :
-    (step s (.msg id m)).1 = (step s (.msg id m')).1 ∧
-      (step s (.msg id m)).2.map Effect.blind = (step s (.msg id m')).2.map Effect.blind := by
-  rw [step_msg, step_msg]
-  exact feedMsgs_blind id [m] [m'] (by simp [blind]) _ _ rfl rfl
-
-/-- **Input is never recorded**: two traces from one state, whose events differ only in the input
-their messages carry, end in the same state, with the same effects but for what they write the
-program. -/
-theorem trace_typed (s : State) (evs evs' : List Event) (typed : Typed evs evs') :
-    (trace step s evs).1 = (trace step s evs').1 ∧
-      (trace step s evs).2.map Effect.blind = (trace step s evs').2.map Effect.blind := by
-  induction typed generalizing s with
-  | nil => exact ⟨rfl, rfl⟩
-  | @same ev evs evs' _ ih =>
-    obtain ⟨h1, h2⟩ := ih (step s ev).1
-    simp only [trace, List.map_append]
-    exact ⟨h1, by rw [h2]⟩
-  | @msg id m m' _ _ blind evs evs' _
-    ih =>
-    obtain ⟨hs, he⟩ := step_typed_msg s id blind
-    obtain ⟨h1, h2⟩ := ih (step s _).1
-    simp only [trace, List.map_append]
-    rw [← hs]
-    exact ⟨h1, by rw [h2, he]⟩
+A session that keeps the bytes of each `input` message in its terminal shows a connection's typed
+input there (`keepsInput_terminal`), as `Linger.Session.Proofs.Unrecorded` proves the session
+never does. -/
 
 /-- A session that keeps the bytes of each `input` message in its terminal, as a checkpoint that
 appended the last input would keep them, shows a connection's typed input there: the kill's
@@ -4956,11 +5426,13 @@ theorem keepsInput_terminal (bytes : List UInt8) :
     (step (State.boot (Vt.Vt.init 10 1) [] []) (.connected 0)).1.client? 0 = some { id := 0 } := by
     simp [step, State.boot, State.client?, maxClients]
   have typed :
-    (step (step (State.boot (Vt.Vt.init 10 1) [] []) (.connected 0)).1 (.msg 0 (.input bytes))).1 =
-      (step (State.boot (Vt.Vt.init 10 1) [] []) (.connected 0)).1 := by
+    (step (step (State.boot (Vt.Vt.init 10 1) [] []) (.connected 0)).1
+          (.msg 0 (.input bytes))).1.vt =
+      (step (State.boot (Vt.Vt.init 10 1) [] []) (.connected 0)).1.vt := by
     have he : (step (State.boot (Vt.Vt.init 10 1) [] []) (.connected 0)).1.ended = none := rfl
     generalize (step (State.boot (Vt.Vt.init 10 1) [] []) (.connected 0)).1 = s at hc he ⊢
-    simp only [step, hc, onMsg_input s { id := 0 } bytes rfl he]
+    simp only [step, hc, onMsg_input s { id := 0 } bytes rfl rfl rfl he]
+    rfl
   simp only [trace, keepsInput, List.append_nil, State.terminal]
   rw [step_ptyOut_vt, typed]
   simp [step, State.boot, maxClients]

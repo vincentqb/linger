@@ -56,9 +56,6 @@ theorem vt_append_rejects_dropped :
           Vt.Ref.whileHeld [0x1B, 0x5B, 0x08] [0x1B, 0x5B] Vt.Vt.feed Vt.Vt.repeats
             (Vt.Ref.whileHeld [0x1B, 0x5B, 0x08] [0x1B, 0x5B] Vt.Vt.feed Vt.Vt.repeats v a) b := by
   intro h
-  -- `a`, then `ESC [`, BS and `C` in one read: BS backs up a column and CUF moves one, where one
-  -- that dropped a BS ending a read as REP held `a` would end a column further when `C` came in
-  -- the next
   have same := congrArg Vt.Vt.cursorPos (h ((Vt.Vt.init 3 1).feed [0x61]) [0x1B, 0x5B, 0x08] [0x43])
   exact absurd same (by decide +kernel)
 
@@ -75,8 +72,6 @@ theorem feed_append_rejects_unscanned :
             ((Stream.unscanned Mediation.feed) ((Stream.unscanned Mediation.feed) v s a).vt
               ((Stream.unscanned Mediation.feed) v s a).scan b) := by
   intro h
-  -- a primary device attributes request split after its ESC, which a mediator that forgets
-  -- where its scanner stood no longer answers
   have := congrArg Mediation.Result.replies (h (Vt.Vt.init 2 1) .ground [0x1B] [0x5B, 0x63])
   exact absurd this (by decide +kernel)
 
@@ -89,8 +84,9 @@ theorem cancel_released (v : Vt.Vt) (s : Mediation.Scan) (k : UInt8)
       (Mediation.feed v s [k]).replies = [] ∧
       (Mediation.feed v s [k]).asks = false ∧
       (Mediation.feed v s [k]).notice = none ∧
-      (Mediation.feed v s [k]).marks = [] ∧ (Mediation.feed v s [k]).progress = none :=
-  Vt.Controls.cancel_released v s k cancels
+      (Mediation.feed v s [k]).marks = [] ∧
+      (Mediation.feed v s [k]).progress = none ∧
+      (Mediation.feed v s [k]).clips = [] := Vt.Controls.cancel_released v s k cancels
 
 theorem cancel_released_rejects_ignored :
     ¬∀ (v : Vt.Vt) (s : Mediation.Scan) (k : UInt8),
@@ -103,9 +99,9 @@ theorem cancel_released_rejects_ignored :
             ((Stream.readsAs [0x18] [] Mediation.feed) v s [k]).asks = false ∧
             ((Stream.readsAs [0x18] [] Mediation.feed) v s [k]).notice = none ∧
             ((Stream.readsAs [0x18] [] Mediation.feed) v s [k]).marks = [] ∧
-            ((Stream.readsAs [0x18] [] Mediation.feed) v s [k]).progress = none := by
+            ((Stream.readsAs [0x18] [] Mediation.feed) v s [k]).progress = none ∧
+            ((Stream.readsAs [0x18] [] Mediation.feed) v s [k]).clips = [] := by
   intro h
-  -- CAN, which the mediator releases, where one that ignored it would keep it from every client
   have := (h (Vt.Vt.init 2 1) .ground 0x18 (Or.inl rfl)).2.2.1
   exact absurd this (by decide +kernel)
 
@@ -120,10 +116,9 @@ theorem cancel_released_rejects_alone :
             ((Stream.cancelsAlone Mediation.feed) v s [k]).asks = false ∧
             ((Stream.cancelsAlone Mediation.feed) v s [k]).notice = none ∧
             ((Stream.cancelsAlone Mediation.feed) v s [k]).marks = [] ∧
-            ((Stream.cancelsAlone Mediation.feed) v s [k]).progress = none := by
+            ((Stream.cancelsAlone Mediation.feed) v s [k]).progress = none ∧
+            ((Stream.cancelsAlone Mediation.feed) v s [k]).clips = [] := by
   intro h
-  -- an ESC held, then CAN: the mediator releases the ESC before CAN, where one that released CAN
-  -- alone would keep the ESC from every client
   have := (h (Vt.Vt.init 2 1) .esc 0x18 (Or.inl rfl)).2.2.1
   exact absurd this (by decide +kernel)
 
@@ -138,10 +133,9 @@ theorem cancel_released_rejects_answered :
             ((Stream.readsAs [0x18] [0x6E] Mediation.feed) v s [k]).asks = false ∧
             ((Stream.readsAs [0x18] [0x6E] Mediation.feed) v s [k]).notice = none ∧
             ((Stream.readsAs [0x18] [0x6E] Mediation.feed) v s [k]).marks = [] ∧
-            ((Stream.readsAs [0x18] [0x6E] Mediation.feed) v s [k]).progress = none := by
+            ((Stream.readsAs [0x18] [0x6E] Mediation.feed) v s [k]).progress = none ∧
+            ((Stream.readsAs [0x18] [0x6E] Mediation.feed) v s [k]).clips = [] := by
   intro h
-  -- `ESC [ 5` held, then CAN: the request is cancelled and goes unanswered, where a mediator that
-  -- read CAN as `n` would answer the status report
   have := (h (Vt.Vt.init 2 1) (.csi [0x35, 0x5B, 0x1B]) 0x18 (Or.inl rfl)).2.2.2.1
   exact absurd this (by decide +kernel)
 
@@ -156,10 +150,9 @@ theorem cancel_released_rejects_notified :
             ((Stream.readsAs [0x18] [0x07] Mediation.feed) v s [k]).asks = false ∧
             ((Stream.readsAs [0x18] [0x07] Mediation.feed) v s [k]).notice = none ∧
             ((Stream.readsAs [0x18] [0x07] Mediation.feed) v s [k]).marks = [] ∧
-            ((Stream.readsAs [0x18] [0x07] Mediation.feed) v s [k]).progress = none := by
+            ((Stream.readsAs [0x18] [0x07] Mediation.feed) v s [k]).progress = none ∧
+            ((Stream.readsAs [0x18] [0x07] Mediation.feed) v s [k]).clips = [] := by
   intro h
-  -- `OSC 9 ; x` held, then CAN: the notification is cancelled, where a mediator that read CAN as
-  -- BEL would post it
   have :=
     (h (Vt.Vt.init 2 1) (.osc [0x78, 0x3B, 0x39, 0x5D, 0x1B] false) 0x18 (Or.inl rfl)).2.2.2.2.2.1
   exact absurd this (by decide +kernel)
@@ -175,10 +168,9 @@ theorem cancel_released_rejects_sub_passed :
             ((Stream.subPassed Mediation.feed) v s [k]).asks = false ∧
             ((Stream.subPassed Mediation.feed) v s [k]).notice = none ∧
             ((Stream.subPassed Mediation.feed) v s [k]).marks = [] ∧
-            ((Stream.subPassed Mediation.feed) v s [k]).progress = none := by
+            ((Stream.subPassed Mediation.feed) v s [k]).progress = none ∧
+            ((Stream.subPassed Mediation.feed) v s [k]).clips = [] := by
   intro h
-  -- SUB, which the mediator releases as CAN and the `␦` the terminal draws for it, where one that
-  -- passed SUB on would leave each client to draw it as it may
   have := (h (Vt.Vt.init 2 1) .ground 0x1A (Or.inr rfl)).2.2.1
   exact absurd this (by decide +kernel)
 
@@ -202,8 +194,6 @@ theorem escape_released_rejects_uncancelled :
                 replies := [] }
               ((Stream.escapeUncancelled Mediation.feed) v .esc [b]) := by
   intro h
-  -- a passed OSC with its ESC held, then `7`: the mediator releases CAN, which ends the string for
-  -- a client in it, where one that released no CAN would leave the client in the string
   have :=
     congrArg Mediation.Result.visible
       (h (Vt.Vt.init 2 1) (.oscPass true) 0x37 rfl (by decide +kernel))
@@ -220,8 +210,6 @@ theorem escape_released_rejects_terminated :
                 replies := [] }
               ((Stream.readsAs [0x37] [0x5C] Mediation.feed) v .esc [b]) := by
   intro h
-  -- a passed OSC with its ESC held, then `7`: the ESC abandons the string, which the mediator ends
-  -- with CAN, where one that read the `7` as the `\` of ST would end it as ST does
   have :=
     congrArg Mediation.Result.visible
       (h (Vt.Vt.init 2 1) (.oscPass true) 0x37 rfl (by decide +kernel))
@@ -238,8 +226,6 @@ theorem escape_released_rejects_held_cancelled :
                 replies := [] }
               ((Stream.heldCancelled Mediation.feed) v .esc [b]) := by
   intro h
-  -- an OSC held whole with its ESC, then `7`: clients were shown nothing of it, and the mediator
-  -- shows them `ESC 7` alone, where one that wrote CAN first would show them a CAN in ground
   have :=
     congrArg Mediation.Result.visible
       (h (Vt.Vt.init 2 1) (.oscHeld .control [0x1B, 0x5D] 2 true) 0x37 rfl (by decide +kernel))
@@ -256,8 +242,6 @@ theorem escape_released_rejects_withheld_cancelled :
                 replies := [] }
               ((Stream.withheldCancelled Mediation.feed) v .esc [b]) := by
   intro h
-  -- a withheld APC with its ESC, then `7`: clients were shown nothing of it, and the mediator
-  -- shows them `ESC 7` alone, where one that wrote CAN first would show them a CAN in ground
   have :=
     congrArg Mediation.Result.visible
       (h (Vt.Vt.init 2 1) (.strDrop false true false false) 0x37 rfl (by decide +kernel))
@@ -274,9 +258,6 @@ theorem scan_capped_rejects_hoarding :
           (Stream.hoarding Mediation.feed v s bytes).scan.capped =
             (Stream.hoarding Mediation.feed v s bytes).scan := by
   intro h
-  -- an OSC of 255 payload bytes, one more than the scanner holds of one with its `ESC ]` in the
-  -- state that holds one within `oscCap`: a scanner that held it there would hold more than that
-  -- state's cap
   have same := h (Vt.Vt.init 1 1) .ground ([0x1B, 0x5D] ++ List.replicate 255 0x41) rfl
   exact absurd same (by decide +kernel)
 
@@ -286,8 +267,6 @@ theorem scan_capped_rejects_nested :
           (Stream.nested Mediation.feed v s bytes).scan.capped =
             (Stream.nested Mediation.feed v s bytes).scan := by
   intro h
-  -- ESC, then CSI's C1 byte: the scanner holds the C1 byte within the escape sequence, and one
-  -- that held it within another would hold two
   have same := h (Vt.Vt.init 1 1) .ground [0x1B, 0x9B] rfl
   exact absurd same (by decide +kernel)
 
@@ -303,8 +282,9 @@ theorem osc_whole (v : Vt.Vt) (p t : List UInt8)
           if (Stream.oscVerdict (Stream.titleKept (p.take Vt.oscKept))).written then
             [0x1B, 0x5D] ++ Stream.titleKept (p.take Vt.oscKept) ++ t
           else []
-        else if (Stream.oscVerdict p).written then [0x1B, 0x5D] ++ p ++ t else [] :=
-  Mediation.Whole.osc_whole_of v p t plain ends fits
+        else
+          if (Stream.oscVerdict p).written then [0x1B, 0x5D] ++ Mediation.shownPayload p ++ t
+          else [] := Mediation.Whole.osc_whole_of v p t plain ends fits
 
 theorem osc_whole_rejects_streaming :
     ¬∀ (v : Vt.Vt) (p t : List UInt8),
@@ -321,11 +301,10 @@ theorem osc_whole_rejects_streaming :
                 if (Stream.oscVerdict (Stream.titleKept (p.take Vt.oscKept))).written then
                   [0x1B, 0x5D] ++ Stream.titleKept (p.take Vt.oscKept) ++ t
                 else []
-              else if (Stream.oscVerdict p).written then [0x1B, 0x5D] ++ p ++ t else [] := by
+              else
+                if (Stream.oscVerdict p).written then [0x1B, 0x5D] ++ Mediation.shownPayload p ++ t
+                else [] := by
   intro h
-  -- a clipboard's set of 300 bytes, `52;c;` and 300 `A`s, then BEL: the mediator shows clients
-  -- nothing of it before its end, where one that streamed an OSC longer than `oscCap` would show
-  -- them its first 258 bytes before the rest came
   have :=
     (h (Vt.Vt.init 1 1) ([0x35, 0x32, 0x3B, 0x63, 0x3B] ++ List.replicate 300 0x41) [0x07]
           (by decide +kernel) (.inl rfl) (by decide +kernel)).1
@@ -490,7 +469,9 @@ theorem osc_whole_rejects_split_flag :
                 if (Stream.oscVerdict (Stream.titleKept (p.take Vt.oscKept))).written then
                   [0x1B, 0x5D] ++ Stream.titleKept (p.take Vt.oscKept) ++ t
                 else []
-              else if (Stream.oscVerdict p).written then [0x1B, 0x5D] ++ p ++ t else [] := by
+              else
+                if (Stream.oscVerdict p).written then [0x1B, 0x5D] ++ Mediation.shownPayload p ++ t
+                else [] := by
   intro h
   have e :=
     (h (Vt.Vt.init 1 1) ([0x32, 0x3B] ++ List.replicate 2038 0x61 ++ Vt.Ref.utf8 [0x1F1EB, 0x1F1F7])
@@ -535,7 +516,6 @@ theorem lines_exact_rejects_lineless :
           ((Stream.lineless Mediation.feed) v .ground bytes).lines =
             decide (v.scrollback.length < (v.feed bytes).scrollback.length) := by
   intro h
-  -- a line feed on the one row of a fresh terminal, which moves that row into the history
   have :=
     h (Vt.Vt.init 2 1) [0x0A] (.init 2 1) (by decide +kernel) (by decide +kernel)
       (by decide +kernel)
@@ -547,30 +527,30 @@ theorem lines_pushed (v : Vt.Vt) (bytes : List UInt8)
     (lead : v.repeats = none ∨ Vt.repLed bytes = false) :
     (Mediation.feed v .ground bytes).lines =
       decide ((v.feed (Vt.Ref.eraseSaved ++ bytes)).scrollback ≠ []) := by
-  -- the rows the output pushes onto `v`'s history it pushes onto the empty history `CSI 3 J`
-  -- leaves, which then holds them: `CSI 3 J` also clears REP's character, which output that
-  -- opens with no REP does not read, and which `v` may hold none of
   obtain ⟨rows, hl, hsb⟩ :=
     Mediation.feed_pushes (Vt.good_of_liveReachable hv)
       (Vt.tracks_ground ((Vt.atBoundary_iff v).mp between).1 .outside) .ground bytes kept {} v.title
-      v.bell (Vt.mice v)
+      v.bell (Vt.mice v) (v.pushed, v.taken, v.erased + 1)
   have e :
     (Vt.Vt.feed
           { v with
-            sb := {}, last := none }
+            sb := {}, last := none, erased := v.erased + 1 }
           bytes).sb =
-      ((Vt.alike v {} v.title v.bell (Vt.mice v)).feed bytes).sb := by
+      ((Vt.alike v {} v.title v.bell (Vt.mice v) (v.pushed, v.taken, v.erased + 1)).feed
+          bytes).sb := by
     rcases lead with hr | hr
     · rw [Vt.eq_of_unrep (x :=
           { v with
-            sb := {}, last := none })
-          (y := Vt.alike v {} v.title v.bell (Vt.mice v)) rfl hr.symm]
+            sb := {}, last := none, erased := v.erased + 1 })
+          (y := Vt.alike v {} v.title v.bell (Vt.mice v) (v.pushed, v.taken, v.erased + 1)) rfl
+          hr.symm]
     · exact
         Vt.sb_of_unrep
           (Vt.feed_unrep bytes .ground
             { v with
-              sb := {}, last := none }
-            (Vt.alike v {} v.title v.bell (Vt.mice v)) ((Vt.atBoundary_iff v).mp between).1 rfl hr)
+              sb := {}, last := none, erased := v.erased + 1 }
+            (Vt.alike v {} v.title v.bell (Vt.mice v) (v.pushed, v.taken, v.erased + 1))
+            ((Vt.atBoundary_iff v).mp between).1 rfl hr)
   rw [hl, Vt.feed_append, Vt.Conform.feed_eraseSaved between, Vt.scrollback_eq, e, hsb.toList,
     Vt.ring_toList_pushAll {} rows (by decide)]
   refine decide_eq_decide.mpr ((Vt.newest_ne_nil (rows.map Prod.fst)).trans ?_).symm
@@ -585,7 +565,6 @@ theorem lines_pushed_rejects_lineless :
           ((Stream.lineless Mediation.feed) v .ground bytes).lines =
             decide ((v.feed (Vt.Ref.eraseSaved ++ bytes)).scrollback ≠ []) := by
   intro h
-  -- a line feed on the one row of a fresh terminal, which moves that row into the history
   have :=
     h (Vt.Vt.init 2 1) [0x0A] (.init 2 1) (by decide +kernel) (by decide +kernel) (.inr (by decide))
   exact absurd this (by decide +kernel)
@@ -599,8 +578,6 @@ theorem lines_pushed_rejects_counted :
           ((Stream.counted Vt.Vt.scrollback Mediation.feed) v .ground bytes).lines =
             decide ((v.feed (Vt.Ref.eraseSaved ++ bytes)).scrollback ≠ []) := by
   intro h
-  -- a line feed on a terminal of one cell whose history is full: the row it pushes drops the
-  -- oldest, so the history pushed a row but did not grow
   obtain ⟨E, hfull⟩ := Vt.feed_lineFeeds_cell 10000
   have hb : ((Vt.Vt.init 1 1).feed (List.replicate 10000 0x0A)).atBoundary = true := by
     rw [hfull]
@@ -612,12 +589,12 @@ theorem lines_pushed_rejects_counted :
           []) =
       true := by
     rw [Vt.feed_append, Vt.Conform.feed_eraseSaved hb, hfull]
-    obtain ⟨E', hE'⟩ := Vt.step_lineFeed_cell {} E
+    obtain ⟨E', hE'⟩ := Vt.step_lineFeed_cell {} E 10000 0 1
     show
       decide
           ((Vt.Vt.step
                 { Vt.Vt.init 1 1 with
-                  sb := {}, ends := E }
+                  sb := {}, ends := E, pushed := 10000, taken := 0, erased := 1 }
                 0x0A).scrollback ≠
             []) =
         true
@@ -627,8 +604,6 @@ theorem lines_pushed_rejects_counted :
     (Stream.counted Vt.Vt.scrollback Mediation.feed
           ((Vt.Vt.init 1 1).feed (List.replicate 10000 0x0A)) .ground [0x0A]).lines =
       false := by
-    -- stated of every terminal and every output, so that no step of this proof makes the
-    -- kernel run the ten thousand line feeds
     have hc :
       ∀ (w : Vt.Vt) (bytes : List UInt8),
         (Stream.counted Vt.Vt.scrollback Mediation.feed w .ground bytes).lines =
@@ -637,12 +612,12 @@ theorem lines_pushed_rejects_counted :
               (Vt.Vt.scrollback (Mediation.feed w .ground bytes).vt).length) :=
       fun _ _ => rfl
     have hs :
-      ∀ (r : Vt.Ring) (E : Array Vt.End),
+      ∀ (r : Vt.Ring) (E : Array Vt.End) (p : Nat),
         (Vt.Vt.scrollback
               { Vt.Vt.init 1 1 with
-                sb := r, ends := E }).length =
+                sb := r, ends := E, pushed := p }).length =
           r.data.size :=
-      fun r _ => Vt.ring_toList_length r
+      fun r _ _ => Vt.ring_toList_length r
     have hA :
       (Vt.Ring.pushAll {} (List.replicate 10000 (Vt.blankRow 1 {}, Vt.End.hard))).data.size =
         10000 := by

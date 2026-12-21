@@ -287,22 +287,44 @@ theorem retitle_hidden {p : List UInt8} (hl : p.length < Ref.titleCap + 6)
         cases h
   · rfl
 
-theorem osc_idle {v : Vt} (hb : v.atBoundary = true) {p : List UInt8} {st : Bool}
+/-- An OSC that leaves every title as it is, fed at a boundary, forgets REP's character and changes
+nothing else. -/
+theorem osc_kept {v : Vt} (hb : v.atBoundary = true) {p : List UInt8} {st : Bool}
     (ok : (Stream.Token.osc p st).Ok)
-    (h : Stream.oscVerdict p = .withheld ∨ (Stream.oscQuery p || Stream.oscAsks p) = true) :
+    (h : ∀ title, Stream.Token.retitle title (.osc p st) = title) :
     v.feed (Stream.Token.osc p st).bytes = { v with last := none } := by
   obtain ⟨hg, hu⟩ := (atBoundary_iff v).1 hb
   rw [Conform.osc_token_feed hg hu p st ok, frame_oscFinish]
   obtain ⟨e1, e2, -⟩ :=
     Conform.oscFinish_title { v with pstate := .osc (#[] ++ p.toArray) false } (#[] ++ p.toArray) st
   have hacc : ((#[] : Array UInt8) ++ p.toArray).toList = p := by simp
+  rw [e1, e2, hacc, h]
+  exact congrArg (fun w : Vt => { w with last := none }) (with_ps hg)
+
+/-- An OSC 52 that sets a clipboard, fed at a boundary, forgets REP's character and changes nothing
+else, and so does the OSC clients are shown of it. -/
+theorem clip_kept {v : Vt} (hb : v.atBoundary = true) {p : List UInt8} {st : Bool}
+    (ok : (Stream.Token.osc p st).Ok) (hc : Mediation.clipSets p = true) :
+    v.feed (Stream.Token.osc p st).bytes = { v with last := none } ∧
+      v.feed (Stream.Token.osc (Mediation.shownPayload p) st).bytes = { v with last := none } := by
+  obtain ⟨r1, e1⟩ := Mediation.clipSets_head hc
+  obtain ⟨r2, e2⟩ := Mediation.shown_head hc
+  refine ⟨osc_kept hb ok fun title => ?_, osc_kept hb (Mediation.shown_ok ok) fun title => ?_⟩
+  · rw [e1]
+    exact Mediation.retitle_clip r1 title st
+  · rw [e2]
+    exact Mediation.retitle_clip r2 title st
+
+theorem osc_idle {v : Vt} (hb : v.atBoundary = true) {p : List UInt8} {st : Bool}
+    (ok : (Stream.Token.osc p st).Ok)
+    (h : Stream.oscVerdict p = .withheld ∨ (Stream.oscQuery p || Stream.oscAsks p) = true) :
+    v.feed (Stream.Token.osc p st).bytes = { v with last := none } := by
   have hl : p.length < Ref.titleCap + 6 := by
     have hcap : p.length + 3 ≤ Mediation.oscCap := ok.2
     have ho : Mediation.oscCap = 256 := rfl
     have hc : Ref.titleCap = 2042 := rfl
     omega
-  rw [e1, e2, hacc, retitle_hidden hl h]
-  exact congrArg (fun w : Vt => { w with last := none }) (with_ps hg)
+  exact osc_kept hb ok fun title => retitle_hidden hl h title st
 
 theorem with_u8 {v : Vt} (hu : v.u8need = 0) (ha : v.u8acc = 0) :
     ({ v with
@@ -1571,7 +1593,7 @@ theorem unowned_ne_owned : ∀ t : Stream.Token, t.unowned ≠ .owned
     refute h
   | .csi m ps f => csiVerdict_ne_owned _ _
   | .osc p _ => fun h => by
-    change Stream.oscVerdict p = _ at h
+    have h := Mediation.osc_unowned_of h fun _ h' => by cases h'
     unfold Stream.oscVerdict Stream.titleVerdict Stream.itermVerdict at h
     refute h
   | .str i d => fun h => by
@@ -2230,7 +2252,8 @@ theorem hidden_feed {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
     · cases h
     · exact control_idle hb ok h
   | .csi _ _ _, ok, h => csi_tok_hidden hb ok h
-  | .osc _ _, ok, h => osc_idle hb ok h.symm
+  | .osc _ _, ok, h =>
+    osc_idle hb ok (h.symm.imp_left fun h => Mediation.osc_unowned_of h fun _ h' => by cases h')
   | .str _ _, ok, _ => str_idle hb ok
   | .esc _, ok, h => esc_hidden hb ok h
   | .raised t i, ok, h => by
@@ -3980,7 +4003,15 @@ theorem unowned_feed {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true
         (v.feed ([0x1B, 0x5B] ++ m.toList ++ Ref.params ps ++ [f])).feed [0x7F]
     rw [e]
     simp only [List.append_nil, List.append_assoc]
-  | .osc .., _, _, h => (Mediation.osc_rewrites h).elim
+  | .osc p st, ok, bytes, h => by
+    simp only [Stream.Token.unowned] at h
+    split at h
+    · exact (Mediation.osc_rewrites h).elim
+    · next hs =>
+        injection h with h
+        subst h
+        obtain ⟨k1, k2⟩ := clip_kept hb ok (Mediation.shown_ne hs)
+        rw [k2, k1]
   | .str .., _, _, h => (Mediation.str_rewrites h).elim
   | .esc f, _, _, h => by
     change Stream.escVerdict f = _ at h
@@ -4237,7 +4268,8 @@ theorem saves_one :
   | .text _, _, h => by cases h
   | .control b, ss, h => absurd h (control_ne_saves b ss)
   | .csi _ _ _, _, h => ⟨_, (csiVerdict_saves h).2.2.2.2⟩
-  | .osc p _, ss, h => absurd h (osc_ne_saves p ss)
+  | .osc p _, ss, h =>
+    absurd (Mediation.osc_unowned_of h fun _ h' => by cases h') (osc_ne_saves p ss)
   | .str i d, ss, h => absurd h (str_ne_saves i d ss)
   | .esc f, ss, h => absurd h (esc_ne_saves f ss)
   | .raised t _, _, h => by
@@ -4340,7 +4372,8 @@ theorem saves_flat {v : Vt} (hb : v.atBoundary = true) :
     rw [List.append_assoc [0x1B, 0x5B] m.toList (Ref.params ps), List.flatMap_cons,
       List.flatMap_nil, List.append_nil]
     exact save_feed hb hbody hmk hig
-  | .osc p _, _, ss, h => absurd h (osc_ne_saves p ss)
+  | .osc p _, _, ss, h =>
+    absurd (Mediation.osc_unowned_of h fun _ h' => by cases h') (osc_ne_saves p ss)
   | .str i d, _, ss, h => absurd h (str_ne_saves i d ss)
   | .esc f, _, ss, h => absurd h (esc_ne_saves f ss)
   | .raised t i, ok, _, h => by

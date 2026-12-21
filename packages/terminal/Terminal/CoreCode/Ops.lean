@@ -30,6 +30,10 @@ def ops : Ops Vt.Vt where
   stick := Vt.stick
   windowTitle := Vt.Vt.windowTitle
   atBoundary := Vt.Vt.atBoundary
+  scrollback := Vt.Vt.scrollback
+  pushes := Vt.Vt.pushes
+  takes := Vt.Vt.takes
+  erases := Vt.Vt.erases
   screenText := Render.screenText
   textChar := Render.textChar
   rowText := Render.rowText

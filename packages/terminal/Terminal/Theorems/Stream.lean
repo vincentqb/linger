@@ -37,6 +37,7 @@ import all Terminal.Proofs.Lockstep
 import all Terminal.Proofs.Reads
 import all Terminal.Proofs.Hidden
 import all Terminal.Proofs.SyncReport
+import all Terminal.Proofs.Clips
 
 /-! # Part 6 of `Challenge.lean`: the stream's tokens
 
@@ -301,6 +302,126 @@ theorem asks_exact_rejects_noticeless :
         (by
           intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide)).2.2
   exact absurd notice (by decide +kernel)
+
+theorem clips_exact (v : Vt.Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts, t.Ok) :
+    (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).clips =
+        ts.filterMap Stream.Token.clip ∧
+      (∀ (p : List UInt8) (st : Bool),
+        (∀ b ∈ p, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) →
+          (Mediation.feed v .ground (Stream.Token.osc p st).bytes).clips =
+              (Stream.Token.osc p st).clip.toList ∧
+            (Mediation.feed v .ground (Stream.Token.raised (.osc p st) 1).bytes).clips =
+              (Stream.Token.osc p st).clip.toList) ∧
+      (∀ p : List UInt8,
+        (∀ b ∈ p, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) →
+          (Mediation.feed v .ground ([0x1B, 0x5D] ++ p ++ [0x1B, 0x07])).clips =
+            (Stream.Token.osc p true).clip.toList) ∧
+      ∀ (p : List UInt8) (b : UInt8),
+        (∀ c ∈ p, c ≠ 0x07 ∧ c ≠ 0x1B ∧ c ≠ 0x18 ∧ c ≠ 0x1A) →
+          (Mediation.feed v .ground ([0x1B, 0x5D] ++ p)).clips = [] ∧
+            (b = 0x18 ∨ b = 0x1A →
+              (Mediation.feed v .ground ([0x1B, 0x5D] ++ p ++ [b])).clips = []) ∧
+            (b ≠ 0x5C →
+              b ≠ 0xDC →
+              b ≠ 0x07 → (Mediation.feed v .ground ([0x1B, 0x5D] ++ p ++ [0x1B, b])).clips = []) :=
+  ⟨Mediation.Clips.stream_clips v ts ok, fun p st h => Mediation.Clips.osc_clips v p st h,
+    fun p h => Mediation.Clips.esc_bel_clips v p h, fun p b h =>
+    Mediation.Clips.unended_clips v p b h⟩
+
+theorem clips_exact_rejects_clipless :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((Stream.clipless Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).clips =
+              ts.filterMap Stream.Token.clip ∧
+            (∀ (p : List UInt8) (st : Bool),
+              (∀ b ∈ p, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) →
+                ((Stream.clipless Mediation.feed) v .ground (Stream.Token.osc p st).bytes).clips =
+                    (Stream.Token.osc p st).clip.toList ∧
+                  ((Stream.clipless Mediation.feed) v .ground
+                        (Stream.Token.raised (.osc p st) 1).bytes).clips =
+                    (Stream.Token.osc p st).clip.toList) ∧
+            (∀ p : List UInt8,
+              (∀ b ∈ p, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) →
+                ((Stream.clipless Mediation.feed) v .ground
+                      ([0x1B, 0x5D] ++ p ++ [0x1B, 0x07])).clips =
+                  (Stream.Token.osc p true).clip.toList) ∧
+            ∀ (p : List UInt8) (b : UInt8),
+              (∀ c ∈ p, c ≠ 0x07 ∧ c ≠ 0x1B ∧ c ≠ 0x18 ∧ c ≠ 0x1A) →
+                ((Stream.clipless Mediation.feed) v .ground ([0x1B, 0x5D] ++ p)).clips = [] ∧
+                  (b = 0x18 ∨ b = 0x1A →
+                    ((Stream.clipless Mediation.feed) v .ground ([0x1B, 0x5D] ++ p ++ [b])).clips =
+                      []) ∧
+                  (b ≠ 0x5C →
+                    b ≠ 0xDC →
+                    b ≠ 0x07 →
+                    ((Stream.clipless Mediation.feed) v .ground
+                          ([0x1B, 0x5D] ++ p ++ [0x1B, b])).clips =
+                      []) := by
+  intro h
+  have told :=
+    (h (Vt.Vt.init 1 1) [.osc [0x35, 0x32, 0x3B, 0x63, 0x3B, 0x61] false]
+        (by
+          intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide)).1
+  exact absurd told (by decide +kernel)
+
+theorem clips_exact_rejects_unheld_untold :
+    ¬∀ (v : Vt.Vt) (ts : List Stream.Token),
+        (∀ t ∈ ts, t.Ok) →
+          ((Stream.unheldUntold Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).clips =
+              ts.filterMap Stream.Token.clip ∧
+            (∀ (p : List UInt8) (st : Bool),
+              (∀ b ∈ p, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) →
+                ((Stream.unheldUntold Mediation.feed) v .ground
+                        (Stream.Token.osc p st).bytes).clips =
+                    (Stream.Token.osc p st).clip.toList ∧
+                  ((Stream.unheldUntold Mediation.feed) v .ground
+                        (Stream.Token.raised (.osc p st) 1).bytes).clips =
+                    (Stream.Token.osc p st).clip.toList) ∧
+            (∀ p : List UInt8,
+              (∀ b ∈ p, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) →
+                ((Stream.unheldUntold Mediation.feed) v .ground
+                      ([0x1B, 0x5D] ++ p ++ [0x1B, 0x07])).clips =
+                  (Stream.Token.osc p true).clip.toList) ∧
+            ∀ (p : List UInt8) (b : UInt8),
+              (∀ c ∈ p, c ≠ 0x07 ∧ c ≠ 0x1B ∧ c ≠ 0x18 ∧ c ≠ 0x1A) →
+                ((Stream.unheldUntold Mediation.feed) v .ground ([0x1B, 0x5D] ++ p)).clips = [] ∧
+                  (b = 0x18 ∨ b = 0x1A →
+                    ((Stream.unheldUntold Mediation.feed) v .ground
+                          ([0x1B, 0x5D] ++ p ++ [b])).clips =
+                      []) ∧
+                  (b ≠ 0x5C →
+                    b ≠ 0xDC →
+                    b ≠ 0x07 →
+                    ((Stream.unheldUntold Mediation.feed) v .ground
+                          ([0x1B, 0x5D] ++ p ++ [0x1B, b])).clips =
+                      []) := by
+  intro h
+  have plain :
+    ∀ b ∈ (0x35 :: 0x32 :: 0x3B :: List.replicate 65533 0x61 : List UInt8),
+      b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A := by
+    intro b hb
+    simp only [List.mem_cons, List.mem_replicate] at hb
+    rcases hb with rfl | rfl | rfl | ⟨-, rfl⟩ <;> decide
+  have hl : (0x35 :: 0x32 :: 0x3B :: List.replicate 65533 (0x61 : UInt8)).length = 65536 := by
+    simp only [List.length_cons, List.length_replicate]
+  have hb :
+    Mediation.clipBegins (0x35 :: 0x32 :: 0x3B :: List.replicate 65533 (0x61 : UInt8)) = true := by
+    simp only [Mediation.clipBegins, List.all_eq_true]
+    intro b hb
+    rw [List.eq_of_mem_replicate hb]
+    decide
+  have long :
+    (Stream.Token.osc (0x35 :: 0x32 :: 0x3B :: List.replicate 65533 0x61) false).clip =
+      some none := by
+    rw [Stream.Token.clip,
+      Mediation.Clips.clipOf_long
+        (by
+          rw [hl]; decide),
+      ite_eq_left (Mediation.Whole.clipBegins_take hb)]
+  have told := ((h (Vt.Vt.init 1 1) [] (by simp)).2.1 _ false plain).1
+  have whole := (Mediation.Clips.osc_clips (Vt.Vt.init 1 1) _ false plain).1
+  rw [Stream.unheldUntold, whole, long] at told
+  exact absurd told (by decide)
 
 theorem progress_source (v : Vt.Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts, t.Ok)
     (p : Option Mediation.Progress) :

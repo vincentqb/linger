@@ -1,25 +1,27 @@
 module
 
 public import Linger.App.CoreSpec
-public import Linger.App.CoreSpec.Wrong
+public import Linger.App.CoreSpec.Wrong.Serve
 import all Linger.App.CoreSpec
 import all Linger.App.CoreCode.Serve
 import all Linger.App.CoreCode.Peer
 import all Linger.App.Proofs.Serve
 import all Linger.App.Proofs.Stream
+import all Linger.Session.Proofs.Wire
 import Linger.App.Proofs.Readers
 import Linger.App.Proofs.Params
+import Linger.App.Proofs.Codec
 import all Terminal.CoreCode.Vt
 import all Terminal.CoreCode.Render
 import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.Renderable
 import all Terminal.Proofs.Render.PendingGlyph
 
-/-! # A session's screen as serve-table 1's table: one renderer, exact frames, a peer that projects
+/-! # A session's screen as serve-table 2's table: one renderer, exact frames, a peer that projects
 
 A table's row is the terminal's row, cell for cell, each as `Table.Cell.of` writes it, in maximal
 runs of one pen, each as `Table.Pen.of` writes it, and its scalars, trimmed and in UTF-8, are the
-row as `capture` prints it; every frame of a live terminal's grid is one serve-table 1 admits. Rows
+row as `capture` prints it; every frame of a live terminal's grid is one serve-table 2 admits. Rows
 and grids compared with direct calls are one exactly when they are. A look draws a row anew only
 where the terminal holds another row than the last look found there, keeping the last look's runs of
 every other, and at every state a table's looks reach its grid is the one `Table.render` draws
@@ -270,6 +272,13 @@ theorem Table.sameLines_eq : ∀ a b : List (List Table.Span), Table.sameLines a
   | _ :: _, [] => rfl
   | a :: as, b :: bs => by simp [Table.sameLines, Table.sameRow_eq, Table.sameLines_eq as bs]
 
+/-- Two tables' modes are one exactly when they are, as `Table.Modes.same` compares them. -/
+theorem Table.Modes.same_eq (a b : Table.Modes) : Table.Modes.same a b = decide (a = b) := by
+  obtain ⟨a1, a2, a3, a4, a5, a6, a7, a8, a9⟩ := a
+  obtain ⟨b1, b2, b3, b4, b5, b6, b7, b8, b9⟩ := b
+  rw [Bool.eq_iff_iff]
+  simp [Table.Modes.same, and_assoc]
+
 /-- **The grid a pane holds is the latest exactly when it is**, as `Table.Grid.held` compares them,
 none before the first frame. -/
 theorem Table.Grid.held_eq (told : Option Table.Grid) (latest : Table.Grid) :
@@ -277,10 +286,11 @@ theorem Table.Grid.held_eq (told : Option Table.Grid) (latest : Table.Grid) :
   cases told with
   | none => rfl
   | some g =>
-    obtain ⟨rows, cols, lines, ⟨x, y, visible⟩, title⟩ := g
-    obtain ⟨rows', cols', lines', ⟨x', y', visible'⟩, title'⟩ := latest
+    obtain ⟨rows, cols, lines, ⟨x, y, visible⟩, title, modes⟩ := g
+    obtain ⟨rows', cols', lines', ⟨x', y', visible'⟩, title', modes'⟩ := latest
     rw [Bool.eq_iff_iff]
-    simp [Table.Grid.held, Table.sameLines_eq, and_comm, and_left_comm, and_assoc]
+    simp [Table.Grid.held, Table.sameLines_eq, Table.Modes.same_eq, and_comm, and_left_comm,
+      and_assoc]
 
 /-! ## Exact frames -/
 
@@ -412,25 +422,26 @@ theorem Table.changes_exact (version : Nat) (told : Option Table.Grid) (latest :
   ⟨Table.changes_apply version told latest rowsOf toldRows, Table.changes_mem version told latest,
     Table.changes_nodup version told latest⟩
 
-/-! ## Frames serve-table 1 admits -/
+/-! ## Frames serve-table 2 admits -/
 
 /-- An attribute's bit is at most the bit. -/
 theorem Table.flag_le (set : Bool) (bit : Nat) : Table.flag set bit ≤ bit := by
   unfold Table.flag
   split <;> omega
 
-/-- A pen's attributes as the table writes them are at most 63. -/
-theorem Table.Pen.of_attrs (p : Terminal.Vt.Pen) : (Table.Pen.of p).attrs ≤ 63 := by
+/-- A pen's attributes as the table writes them are at most 127. -/
+theorem Table.Pen.of_attrs (p : Terminal.Vt.Pen) : (Table.Pen.of p).attrs ≤ 127 := by
   have := Table.flag_le p.bold 1
   have := Table.flag_le p.dim 2
   have := Table.flag_le p.italic 4
   have := Table.flag_le p.underline 8
   have := Table.flag_le p.reverse 16
   have := Table.flag_le p.strike 32
+  have := Table.flag_le p.blink 64
   simp only [Table.Pen.of]
   omega
 
-/-- A cell a repaint can reproduce, as the table writes it, is one serve-table 1 admits. -/
+/-- A cell a repaint can reproduce, as the table writes it, is one serve-table 2 admits. -/
 theorem Table.Cell.of_admitted {c : Terminal.Vt.Cell} (ok : Terminal.Vt.CellOk c) :
     Table.Cell.Admitted (Table.Cell.of c) := by
   by_cases shadow : c.width = 0
@@ -459,11 +470,17 @@ theorem Table.cellOk_of_mem {v : Terminal.Vt.Vt} (hv : Terminal.Vt.LiveReachable
     simpa using same
   exact read ▸ ok
 
-/-- **Every frame of a live terminal's grid is one serve-table 1 admits.** -/
+/-- The coding of a terminal's mouse reports is one serve-table 2 admits. -/
+theorem Table.mode_mem (e : Terminal.Vt.Encoding) : e.mode ∈ [0, 1005, 1006, 1015, 1016] := by
+  cases e <;> decide
+
+/-- **Every frame of a live terminal's grid is one serve-table 2 admits.** -/
 theorem Table.render_admits (v : Terminal.Vt.Vt) (hv : Terminal.Vt.LiveReachableVt v) (sent : Nat)
     (told : Option Table.Grid) : Table.Admits (Table.changes sent told (Table.render v)) := by
   have good := Terminal.Vt.good_of_liveReachable hv
-  refine ⟨good.rowsLe, good.colsLe, ?_⟩
+  refine
+    ⟨good.rowsLe, good.colsLe, ?_, Nat.lt_succ_iff.mp v.getModes.cursorShape.isLt, good.mouseOk,
+      Table.mode_mem v.getModes.mouseEncoding, by simp [Table.changes]⟩
   rintro ⟨i, line⟩ member
   have held := ((Table.changes_mem sent told (Table.render v) i line).mp member).1
   obtain ⟨inside, read⟩ := List.getElem?_eq_some_iff.mp held
@@ -483,11 +500,12 @@ theorem Table.render_admits (v : Terminal.Vt.Vt) (hv : Terminal.Vt.LiveReachable
 /-- **One renderer**, for every terminal a live session holds: a table's grid is its rows, each as
 `Table.row` renders it; a row's runs hold its cells and give each its pen, are maximal, and hold
 scalars that, trimmed and in UTF-8, are the row as `capture` prints it; and every frame of its grid
-is one serve-table 1 admits. -/
+is one serve-table 2 admits. -/
 theorem Table.one_renderer :
     Table.OneRenderer Terminal.Vt.LiveReachableVt Terminal.Vt.Vt.rowCount Terminal.Vt.Vt.colCount
-      Terminal.Vt.Vt.getRow Terminal.Render.utf8s Terminal.Render.dropTrailingBlanks
-      Terminal.Render.rowText Screen.render Table.row Table.render Table.changes :=
+      Terminal.Vt.Vt.getRow Terminal.Vt.Vt.getModes Terminal.Render.utf8s
+      Terminal.Render.dropTrailingBlanks Terminal.Render.rowText Screen.render Table.row
+      Table.render Table.changes :=
   fun v row sent told hv =>
   ⟨rfl, Table.row_cells row, Table.row_pens row, Table.row_compact row, Table.row_text row,
     Table.render_admits v hv sent told⟩
@@ -495,8 +513,9 @@ theorem Table.one_renderer :
 /-- A renderer that drops each cell's marks writes a marked cell without its mark. -/
 theorem Table.rejects_unmarked :
     ¬Table.OneRenderer Terminal.Vt.LiveReachableVt Terminal.Vt.Vt.rowCount Terminal.Vt.Vt.colCount
-        Terminal.Vt.Vt.getRow Terminal.Render.utf8s Terminal.Render.dropTrailingBlanks
-        Terminal.Render.rowText Screen.render Table.unmarked Table.render Table.changes := by
+        Terminal.Vt.Vt.getRow Terminal.Vt.Vt.getModes Terminal.Render.utf8s
+        Terminal.Render.dropTrailingBlanks Terminal.Render.rowText Screen.render Table.unmarked
+        Table.render Table.changes := by
   intro h
   have cells :=
     (h (Terminal.Vt.Vt.init 1 1) #[{ base := 'a', marks := ['\u0301'], width := 1 }] 0 none
@@ -506,8 +525,9 @@ theorem Table.rejects_unmarked :
 /-- A renderer that spells a wide character's right half writes the blank it holds. -/
 theorem Table.rejects_spelledShadow :
     ¬Table.OneRenderer Terminal.Vt.LiveReachableVt Terminal.Vt.Vt.rowCount Terminal.Vt.Vt.colCount
-        Terminal.Vt.Vt.getRow Terminal.Render.utf8s Terminal.Render.dropTrailingBlanks
-        Terminal.Render.rowText Screen.render Table.spelledShadow Table.render Table.changes := by
+        Terminal.Vt.Vt.getRow Terminal.Vt.Vt.getModes Terminal.Render.utf8s
+        Terminal.Render.dropTrailingBlanks Terminal.Render.rowText Screen.render Table.spelledShadow
+        Table.render Table.changes := by
   intro h
   have cells := (h (Terminal.Vt.Vt.init 1 1) #[{ width := 0 }] 0 none (.init 1 1)).2.1
   simp [Table.spelledShadow, Table.cellsOf, Table.Cell.of] at cells
@@ -582,7 +602,7 @@ theorem table_follows_spec (s : State) (version : String) (ready : s.phase = .re
     TableFollows State.watching step result Api.answer Os.Answer.code Terminal.Render.textChar
       records Linger.Session.endingFields Table.changes Session.Wire.Decoder.feed {}
       Session.Wire.Decoder.errored s := by
-  intro id readOnly sent told latest grid found said host dec link bytes tabling
+  intro id readOnly sent told latest pending look found said host dec link bytes tabling
   refine
     ⟨fun w fresh opened => table_created s version ready id tabling w fresh opened, fun asked => ?_,
       fun holds => ?_, rfl, fun rowsOf toldRows =>
@@ -599,10 +619,10 @@ theorem table_follows_spec (s : State) (version : String) (ready : s.phase = .re
     · simp [step, parted, ready, holds, setWatch_watching]
     · simp [step, parted, ready, holds]
     · simp [step, parted, ready, holds, setWatch_watching]
-    · by_cases same : told = some latest <;>
-        simp [step, flushed, ready, holds, same, Table.Grid.held_eq]
-    · by_cases same : told = some latest <;>
-        simp [step, flushed, ready, holds, same, Table.Grid.held_eq, setWatch_watching]
+    · by_cases same : told = some latest <;> by_cases empty : pending.isEmpty = true <;>
+        simp [step, flushed, ready, holds, same, empty, Table.Grid.held_eq]
+    · by_cases same : told = some latest <;> by_cases empty : pending.isEmpty = true <;>
+        simp [step, flushed, ready, holds, same, empty, Table.Grid.held_eq, setWatch_watching]
     · simp [step, unwatched, ready, holds, closedResult_eq]
     · simp [step, unwatched, ready, holds, dropWatch_watching]
 
@@ -614,7 +634,9 @@ theorem table_follows_rejects_everyRow (s : State) :
   intro h
   let g : Table.Grid := { rows := 1, cols := 1, lines := [[]], cursor := ⟨0, 0, true⟩, title := "" }
   have exact :=
-    (h (.integer 1) false 0 (some g) g g .done {} none {} (.near {}) [] ⟨"", none⟩).2.2.2.2 rfl
+    (h (.integer 1) false 0 (some g) g {} { grid := g } .done {} none {} (.near {}) []
+          ⟨"", none⟩).2.2.2.2
+      rfl
       (fun g' same => by
         cases same; rfl)
   have := (exact.2.1 0 []).mp (by simp [Table.everyRow, g, List.zipIdx])
@@ -631,8 +653,9 @@ theorem table_follows_rejects_firstRow (s : State) :
   let g : Table.Grid :=
     { rows := 2, cols := 1, lines := [[span], [span]], cursor := ⟨0, 0, true⟩, title := "" }
   have exact :=
-    (h (.integer 1) false 0 none g g .done {} none {} (.near {}) [] ⟨"", none⟩).2.2.2.2 rfl
-      (fun g' same => by cases same)
+    (h (.integer 1) false 0 none g {} { grid := g } .done {} none {} (.near {}) []
+          ⟨"", none⟩).2.2.2.2
+      rfl (fun g' same => by cases same)
   have := (exact.2.1 1 [span]).mpr ⟨by simp [g], by simp [Table.Grid.base, g]⟩
   simp [Table.firstRow, g, span, Table.Grid.base, List.zipIdx] at this
 
@@ -649,7 +672,9 @@ theorem table_follows_rejects_keepsRows (s : State) :
   let g : Table.Grid :=
     { rows := 1, cols := 2, lines := [[span]], cursor := ⟨0, 0, true⟩, title := "" }
   have exact :=
-    (h (.integer 1) false 0 (some t) g g .done {} none {} (.near {}) [] ⟨"", none⟩).2.2.2.2 rfl
+    (h (.integer 1) false 0 (some t) g {} { grid := g } .done {} none {} (.near {}) []
+          ⟨"", none⟩).2.2.2.2
+      rfl
       (fun g' same => by
         cases same; rfl)
   have := (exact.2.1 0 [span]).mpr ⟨by simp [g], by simp [Table.Grid.base, t, g, span]⟩
@@ -666,10 +691,11 @@ theorem table_follows_rejects_gridless (s : State) (version : String)
   intro h
   let g : Table.Grid := { rows := 1, cols := 1, lines := [[]], cursor := ⟨0, 0, true⟩, title := "" }
   have answered :=
-    ((h id readOnly 0 none g g .done {} host dec (.near {}) [] ⟨"", none⟩).2.1 tabling).2.2.2.2.1
+    ((h id readOnly 0 none g {} { grid := g } .done {} host dec (.near {}) [] ⟨"", none⟩).2.1
+        tabling).2.2.2.2.1
   have quiet :=
-    ((table_follows_spec s version ready id readOnly 0 none g g .done {} host dec (.near {}) []
-            ⟨"", none⟩).2.1
+    ((table_follows_spec s version ready id readOnly 0 none g {} { grid := g } .done {} host dec
+            (.near {}) [] ⟨"", none⟩).2.1
         tabling).2.2.2.2.2.2.1
   simp only [Table.gridless] at answered
   rw [quiet] at answered
@@ -677,20 +703,20 @@ theorem table_follows_rejects_gridless (s : State) (version : String)
 
 /-! ## A table's turn -/
 
-/-- **A flush of a table whose latest grid is the one its subscriber holds takes its turn and
-nothing else**: it sends nothing and leaves every watch as it was. -/
+/-- **A flush of a table whose latest grid is the one its subscriber holds, and to which nothing
+passed, takes its turn and nothing else**: it sends nothing and leaves every watch as it was. -/
 theorem flush_synced (s : State) (version : String) (ready : s.phase = .ready version) (id : Id)
     {readOnly : Bool} {sent : Nat} {told : Option Table.Grid} {latest : Table.Grid}
-    {dec : Session.Wire.Decoder} {link : Link}
-    (held : s.watching id = some (.table readOnly sent told latest dec link))
-    (same : told = some latest) :
+    {pending : Table.Passed} {dec : Session.Wire.Decoder} {link : Link}
+    (held : s.watching id = some (.table readOnly sent told latest pending dec link))
+    (same : told = some latest) (empty : pending.isEmpty = true) :
     step s (.flush id) = (s.dropTurn (.watch id), []) ∧
       ∀ key, (s.dropTurn (.watch id)).watching key = s.watching key := by
   refine ⟨?_, fun _ => rfl⟩
   show flushed s id = _
   unfold flushed
   rw [ready, held]
-  simp [same, Table.Grid.held_eq]
+  simp [same, empty, Table.Grid.held_eq]
 
 /-- **A table's cursor and title are its screen's**, as `Screen.render` gives them. -/
 theorem Table.render_cursor_title (v : Terminal.Vt.Vt) :
@@ -821,7 +847,7 @@ theorem converse_local (s : State) (ctx : Option (Option Id)) (key : Id)
       subst writable local_
       rfl
     | far _ => simp [Watch.near?] at local_
-  | table readOnly _ _ _ _ link =>
+  | table readOnly _ _ _ _ _ link =>
     cases link with
     | near
       pending =>
@@ -848,7 +874,7 @@ theorem converse_far (s : State) (ctx : Option (Option Id)) (key : Id)
       simp only [Watch.converses, Watch.far?, Option.some.injEq] at writable bridged
       subst writable bridged
       rfl
-  | table readOnly _ _ _ _ link =>
+  | table readOnly _ _ _ _ _ link =>
     cases link with
     | near _ => simp [Watch.far?] at bridged
     | far bridge =>
@@ -895,6 +921,105 @@ theorem converse_unconversed (s : State) (ctx : Option (Option Id)) (key : Id)
     | stream _ _ _ _ => simp [Watch.converses] at unconversed
     | table _ _ _ _ _ _ => simp [Watch.converses] at unconversed
     | _ => rfl
+
+/-- Events each alone, joined, are the events. -/
+theorem flatten_singletons : ∀ events : List Input.Event, (events.map fun e => [e]).flatten = events
+  | [] => rfl
+  | e :: rest => by
+    rw [List.map_cons, List.flatten_cons, flatten_singletons rest]; rfl
+
+/-- The groups of key events a control forwards to a host hold the events, in order. -/
+theorem Far.groups_flatten (asks : Bool) (events : List Input.Event) :
+    (Far.groups asks events).flatten = events := by
+  unfold Far.groups
+  split
+  · exact List.flatten_singleton
+  · exact flatten_singletons events
+
+/-- Each group of key events a control forwards to a host fits a line to it, when each event
+alone does. -/
+theorem Far.groups_fit {asks : Bool} {events : List Input.Event}
+    (fit : (events.all fun e => Far.fits asks (Far.keysLine [e])) = true) :
+    ∀ g ∈ Far.groups asks events, Far.fits asks (Far.keysLine g) = true := by
+  unfold Far.groups
+  split
+  · rename_i whole
+    intro g member
+    rw [List.mem_singleton.mp member]
+    simp only [Bool.and_eq_true] at whole
+    exact whole.2
+  · intro g member
+    obtain ⟨e, he, rfl⟩ := List.mem_map.mp member
+    exact List.all_eq_true.mp fit e he
+
+/-- A control forwards a host no group of key events exactly when it carries none. -/
+theorem Far.groups_eq_nil (asks : Bool) (events : List Input.Event) :
+    Far.groups asks events = [] ↔ events = [] := by
+  constructor
+  · intro none
+    have := Far.groups_flatten asks events
+    rw [none] at this
+    exact this.symm
+  · rintro rfl
+    rfl
+
+/-- `session/keys` of events `Stroke.events?` does not read: refused as invalid params. -/
+theorem converseKeys_unread {s : State} {ctx : Option (Option Id)} {key : Id}
+    {strokes : List Stroke} (unread : Stroke.events? strokes = none) :
+    converseKeys s ctx key strokes =
+      (s, [], .now (.error (ExactJSON.RPC.invalidParams unreadStroke))) := by
+  unfold converseKeys
+  rw [unread]
+
+/-- `session/keys` of what does not converse writable over a bridge to a host: a control of its
+keys messages, as `converse` takes it. -/
+theorem converseKeys_near {s : State} {ctx : Option (Option Id)} {key : Id} {strokes : List Stroke}
+    {events : List Input.Event} (read : Stroke.events? strokes = some events)
+    (unbridged :
+      ∀ w far,
+        s.watching key = some w → w.converses = some false → w.link? = some (.far far) → False) :
+    converseKeys s ctx key strokes =
+      converse s ctx key false (.ok (Session.Wire.keyFrames events)) := by
+  unfold converseKeys
+  rw [read]
+  dsimp only
+  cases hk : s.watching key with
+  | none => rfl
+  | some w =>
+    dsimp only
+    split
+    · next far writable bridged => exact (unbridged w far hk writable bridged).elim
+    · rfl
+
+/-- `session/keys` of an attach or a table that converses writable over a bridge to a host: its
+events forwarded in groups each on a line that fits, or refused, or dropped. -/
+theorem converseKeys_far {s : State} {ctx : Option (Option Id)} {key : Id} {strokes : List Stroke}
+    {events : List Input.Event} {w : Watch Session.Wire.Decoder} {far : Far}
+    (read : Stroke.events? strokes = some events) (held : s.watching key = some w)
+    (writable : w.converses = some false) (bridged : w.link? = some (.far far)) :
+    converseKeys s ctx key strokes =
+      match ctx with
+      | some asker =>
+        if events.all fun e => Far.fits asker.isSome (Far.keysLine [e]) then
+          forward s ctx key w far
+            ((Far.groups asker.isSome events).map fun g => .keys (g.map .event))
+        else
+          if asker.isSome then (s, [], .now (.error (ExactJSON.RPC.invalidParams keysTooLong)))
+          else (s, [], .now (.ok (.done, {})))
+      | none => (s, [], .now (.error (refused controlAlone))) := by
+  unfold converseKeys
+  rw [read]
+  dsimp only
+  rw [held]
+  dsimp only
+  rw [writable, bridged]
+  rfl
+
+/-- A ready connection handles `session/keys` as its subscription's conversation. -/
+theorem handleCall_keys (ctx : Option (Option Id)) (limit : Nat) (s : State) (version : String)
+    (ready : s.phase = .ready version) (strokes : List Stroke) (key : Id) :
+    handleCall ctx limit s (.«session/keys» strokes key) = converseKeys s ctx key strokes := by
+  simp only [handleCall, ready, readyCall]
 
 /-- A ready connection's line that holds one request alone, of a call `Method.reader` reads and that
 is no handshake's, whose call its handling answers at once: what the handling does, then the
@@ -1733,6 +1858,231 @@ theorem controls_reach_spec (s : State) (version : String) (ready : s.phase = .r
           rw [sizeFrames_unsizable unsizable]; rfl)]
     rfl
 
+/-! ## Key events reach their session as its terminal asks for them -/
+
+/-- The link of a watch with a bridge to a host is that bridge. -/
+theorem Watch.link_of_far {w : Watch Session.Wire.Decoder} {far : Far}
+    (bridged : w.far? = some far) : w.link? = some (.far far) := by
+  cases w with
+  | stream _ _ _ link =>
+    cases link with
+    | near _ => simp [Watch.far?] at bridged
+    | far bridge =>
+      simp only [Watch.far?, Option.some.injEq] at bridged
+      rw [bridged]
+      rfl
+  | table _ _ _ _ _ _ link =>
+    cases link with
+    | near _ => simp [Watch.far?] at bridged
+    | far bridge =>
+      simp only [Watch.far?, Option.some.injEq] at bridged
+      rw [bridged]
+      rfl
+  | _ => simp [Watch.far?] at bridged
+
+/-- A watch of this host's session has no bridge to a host. -/
+theorem Watch.unbridged_of_near {w : Watch Session.Wire.Decoder} {near : Near}
+    (local_ : w.near? = some near) (far : Far) : w.link? ≠ some (.far far) := by
+  cases w with
+  | stream _ _ _ link =>
+    cases link with
+    | near _ => simp [Watch.link?]
+    | far _ => simp [Watch.near?] at local_
+  | table _ _ _ _ _ _ link =>
+    cases link with
+    | near _ => simp [Watch.link?]
+    | far _ => simp [Watch.near?] at local_
+  | _ => simp [Watch.near?] at local_
+
+/-- Every event `Stroke.events?` reads weighs at most a payload or is a paste. -/
+theorem Stroke.events_fit {strokes : List Stroke} {events : List Input.Event}
+    (read : Stroke.events? strokes = some events) :
+    ∀ e ∈ events, Session.Wire.weight e ≤ Session.Wire.maxPayload ∨ ∃ text, e = .paste text := by
+  unfold Stroke.events? at read
+  cases mapped : strokes.mapM Stroke.event? with
+  | none =>
+    rw [mapped] at read
+    cases read
+  | some es =>
+    rw [mapped, Option.bind_some] at read
+    split at read
+    · rename_i all
+      cases read
+      intro e he
+      have weighed := List.all_eq_true.mp all e he
+      cases e with
+      | paste text => exact .inr ⟨text, rfl⟩
+      | key name mods => exact .inl (of_decide_eq_true weighed)
+      | mouse m => exact .inl (of_decide_eq_true weighed)
+    · cases read
+
+/-- `session/keys`'s request, as `keying` writes it, is read as its call. -/
+theorem keying_line (n key : Id) (strokes : List Stroke) :
+    ExactJSON.RPC.request?
+          (request n "session/keys" (Strokes.json { events := strokes, subscription := key })) =
+        some (some n, "session/keys", Strokes.json { events := strokes, subscription := key }) ∧
+      Method.reader.fromValue?
+          (.table #[("session/keys", Strokes.json { events := strokes, subscription := key })]) =
+        .ok (.«session/keys» strokes key) :=
+  ⟨request?_request n "session/keys" _, Method.reader_json (.«session/keys» strokes key)⟩
+
+/-- `session/keys` as a notification, as `keyingNote` writes it, is read as its call. -/
+theorem keyingNote_line (key : Id) (strokes : List Stroke) :
+    ExactJSON.RPC.request?
+          (notification "session/keys" (Strokes.json { events := strokes, subscription := key })) =
+        some (none, "session/keys", Strokes.json { events := strokes, subscription := key }) ∧
+      Method.reader.fromValue?
+          (.table #[("session/keys", Strokes.json { events := strokes, subscription := key })]) =
+        .ok (.«session/keys» strokes key) :=
+  ⟨notification_request? "session/keys" _, Method.reader_json (.«session/keys» strokes key)⟩
+
+/-- What a ready connection does with `session/keys` of the subscription `key`: what its
+conversation does, then its answer. -/
+theorem step_keying (s : State) (version : String) (ready : s.phase = .ready version) (n key : Id)
+    (strokes : List Stroke) (after : State) (effects : List Effect)
+    (answer : Except ExactJSON.RPC.Error (Api.Found × Shows))
+    (conversed : converseKeys s (some (some n)) key strokes = (after, effects, .now answer)) :
+    step s (keying n key strokes) =
+      (after,
+        effects ++ [.respond (ExactJSON.RPC.response n (answer.map fun fs => result fs.1 fs.2))]) :=
+  step_answered_call s _ n _ _ _ (keying_line n key strokes).1 (keying_line n key strokes).2 rfl
+    after effects answer
+    (by
+      rw [handleCall_keys _ _ s version ready]; exact conversed)
+
+/-- What a ready connection does with `session/keys` of the subscription `key` that its
+conversation hands on to await: what its conversation does, and no answer yet. -/
+theorem step_keying_streams (s : State) (version : String) (ready : s.phase = .ready version)
+    (n key : Id) (strokes : List Stroke) (after : State) (effects : List Effect)
+    (conversed : converseKeys s (some (some n)) key strokes = (after, effects, .stream)) :
+    step s (keying n key strokes) = (after, effects) :=
+  step_streamed_call s _ n _ _ _ (keying_line n key strokes).1 (keying_line n key strokes).2 rfl
+    after effects
+    (by
+      rw [handleCall_keys _ _ s version ready]; exact conversed)
+
+/-- What a ready connection does with `session/keys` of the subscription `key` as a notification:
+what its conversation does, and no response. -/
+theorem step_keyingNote (s : State) (version : String) (ready : s.phase = .ready version) (key : Id)
+    (strokes : List Stroke) (after : State) (effects : List Effect)
+    (answer : Except ExactJSON.RPC.Error (Api.Found × Shows))
+    (conversed : converseKeys s (some none) key strokes = (after, effects, .now answer)) :
+    step s (keyingNote key strokes) = (after, effects) :=
+  step_noted_call s _ _ _ _ (keyingNote_line key strokes).1 (keyingNote_line key strokes).2 rfl
+    after effects answer
+    (by
+      rw [handleCall_keys _ _ s version ready]; exact conversed)
+
+/-- **Key events reach their session as its terminal asks for them**, at a ready connection. -/
+theorem keys_reach_spec (s : State) (version : String) (ready : s.phase = .ready version) :
+    KeysReach State.watching step result s := by
+  intro key n strokes
+  refine
+    ⟨fun events read =>
+      ⟨fun w near held writable local_ => ?_, fun w far held writable bridged => ?_,
+        fun readsOnly => ?_, fun unconversed => ?_⟩,
+      fun unread => ?_⟩
+  · have unbridged :
+      ∀ w' far,
+        s.watching key = some w' →
+          w'.converses = some false → w'.link? = some (.far far) → False := by
+      intro w' far held' _ link
+      rw [held, Option.some.injEq] at held'
+      subst held'
+      exact Watch.unbridged_of_near local_ far link
+    obtain ⟨groups, frames, joined, last, fits⟩ :=
+      Session.Wire.keyFrames_fit events (Stroke.events_fit read)
+    refine
+      ⟨groups, joined, last, fun g member => fits _ (frames ▸ List.mem_map_of_mem member), ?_, ?_⟩
+    · rw [← frames]
+      exact
+        fence_fences s n key w near _ _ held
+          (fun s' effects answer fenced =>
+            step_keying s version ready n key strokes s' effects answer
+              (by
+                rw [converseKeys_near read unbridged,
+                  converse_local s _ key _ w near held writable local_]
+                exact fenced))
+          fun s' effects fenced =>
+          step_keying_streams s version ready n key strokes s' effects
+            (by
+              rw [converseKeys_near read unbridged,
+                converse_local s _ key _ w near held writable local_]
+              exact fenced)
+    · rw [← frames]
+      exact
+        step_keyingNote s version ready key strokes s _ (.ok (.done, {}))
+          (by
+            rw [converseKeys_near read unbridged,
+              converse_local s _ key _ w near held writable local_]
+            rfl)
+  · have link := Watch.link_of_far bridged
+    refine ⟨fun fit => ?_, fun unfit => ?_, fun fit => ?_, fun unfit => ?_⟩
+    · refine ⟨Far.groups true events, Far.groups_flatten true events, Far.groups_fit fit, ?_⟩
+      exact
+        forward_forwards s n key w far _ _ held
+          (fun s' effects answer forwarded =>
+            step_keying s version ready n key strokes s' effects answer
+              (by
+                rw [converseKeys_far read held writable link]
+                simp only [Option.isSome_some, fit, ↓reduceIte]
+                exact forwarded))
+          fun s' effects forwarded =>
+          step_keying_streams s version ready n key strokes s' effects
+            (by
+              rw [converseKeys_far read held writable link]
+              simp only [Option.isSome_some, fit, ↓reduceIte]
+              exact forwarded)
+    · rw [step_keying s version ready n key strokes s []
+          (.error (ExactJSON.RPC.invalidParams keysTooLong))
+          (by
+            rw [converseKeys_far read held writable link]
+            simp only [Option.isSome_some, unfit, Bool.false_eq_true, ↓reduceIte])]
+      rfl
+    · refine ⟨Far.groups false events, Far.groups_flatten false events, Far.groups_fit fit, ?_⟩
+      exact
+        step_keyingNote s version ready key strokes s _ (.ok (.done, {}))
+          (by
+            rw [converseKeys_far read held writable link]
+            simp only [Option.isSome_none, fit, ↓reduceIte]
+            rfl)
+    · exact
+        step_keyingNote s version ready key strokes s [] (.ok (.done, {}))
+          (by
+            rw [converseKeys_far read held writable link]
+            simp only [Option.isSome_none, unfit, Bool.false_eq_true, ↓reduceIte])
+  · have unbridged :
+      ∀ w' far,
+        s.watching key = some w' →
+          w'.converses = some false → w'.link? = some (.far far) → False := by
+      intro w' far held' writable' _
+      simp [held', writable'] at readsOnly
+    refine ⟨?_, ?_⟩
+    · rw [step_keying s version ready n key strokes s [] (.error readOnlyRefused)
+          (by rw [converseKeys_near read unbridged, converse_readOnly s _ key _ readsOnly])]
+      rfl
+    · exact
+        step_keyingNote s version ready key strokes s [] (.error readOnlyRefused)
+          (by rw [converseKeys_near read unbridged, converse_readOnly s _ key _ readsOnly])
+  · have unbridged :
+      ∀ w' far,
+        s.watching key = some w' →
+          w'.converses = some false → w'.link? = some (.far far) → False := by
+      intro w' far held' writable' _
+      simp [held', writable'] at unconversed
+    refine ⟨?_, ?_⟩
+    · rw [step_keying s version ready n key strokes s [] (.error noSuchSubscription)
+          (by rw [converseKeys_near read unbridged, converse_unconversed s _ key _ unconversed])]
+      rfl
+    · exact
+        step_keyingNote s version ready key strokes s [] (.error noSuchSubscription)
+          (by rw [converseKeys_near read unbridged, converse_unconversed s _ key _ unconversed])
+  · refine ⟨?_, ?_⟩
+    · rw [step_keying s version ready n key strokes s []
+          (.error (ExactJSON.RPC.invalidParams unreadStroke)) (converseKeys_unread unread)]
+      rfl
+    · exact step_keyingNote s version ready key strokes s [] _ (converseKeys_unread unread)
+
 /-- A step that hands no connection anything answers a writable attach's or table's size only once
 its daemon confirmed what it never received, at any state that holds one of this host's session
 whose daemon has nothing to confirm. -/
@@ -1926,7 +2276,7 @@ theorem Watch.far_link {w : Watch Session.Wire.Decoder} {far : Far} (bridged : w
     | far bridge =>
       cases bridged
       rfl
-  | table _ _ _ _ _ link =>
+  | table _ _ _ _ _ _ link =>
     cases link with
     | near _ => cases bridged
     | far bridge =>
@@ -2041,9 +2391,10 @@ theorem Awaits.step {s : State} (awaits : Awaits s) (ev : Event) : Awaits (Serve
           Awaits.of rfl
             (Awaits.set (Watch.Within.table (fresh _) fun _ => Link.fresh_settle _) awaits)
       · exact Awaits.set (Watch.Within.unlinked rfl) awaits
-    · exact
-        Awaits.of rfl
-          (Awaits.set (Watch.Within.table (drained _) fun _ => Link.drained_settle _) awaits)
+    · split <;>
+        exact
+          Awaits.of rfl
+            (Awaits.set (Watch.Within.table (drained _) fun _ => Link.drained_settle _) awaits)
     · exact Awaits.set (Watch.Within.unlinked rfl) awaits
     · exact Awaits.set (Watch.Within.stream (drained _) fun _ => Link.drained_settle _) awaits
     · exact awaits
@@ -2086,8 +2437,14 @@ namespace Table
 
 open ExactJSON
 
-/-- serve-table 1's controls are written as `Peer.Control.json` writes them. -/
-theorem Peer.toValue_control (c : Peer.Control) : toValue c = c.json := by cases c <;> rfl
+/-- serve-table 2's controls are written as `Peer.Control.json` writes them. -/
+theorem Peer.toValue_control (c : Peer.Control) : toValue c = c.json := by
+  cases c with
+  | «ui/keys» events =>
+    exact
+      congrArg (fun v => Value.table #[("ui/keys", Value.table #[("events", v)])])
+        (toValue_strokeList events)
+  | _ => rfl
 
 /-- **How the peer reads a control is lawful against the object a control is**:
 `Peer.Control.reader` reads a value as the control whose object (`Peer.Control.json`) is the part
@@ -2232,21 +2589,22 @@ theorem Peer.response_members (key : Id) (r : Except RPC.Error Value) :
         | .error e => some e.value) := by
   cases r <;> simp [RPC.response, member?, List.lookup]
 
-/-- An update's frame is its members but the subscription and `closed`, serve-table 1's frame. -/
+/-- An update's frame is its members but the subscription and `closed`, serve-table 2's frame. -/
 theorem Peer.frame_update (f : Frame) (closed : Option Result) :
     Peer.frame (update Peer.table f closed) = f.json := by
-  cases closed <;> simp [Peer.frame, update, Frame.json, Frame.head, Frame.tail, optional]
+  cases closed <;>
+    simp [Peer.frame, update, Frame.json, Frame.lead, Frame.head, Frame.tail, optional]
 
 /-- An update's number. -/
 theorem Peer.update_version (f : Frame) (closed : Option Result) :
     Peer.integer? "version" (update Peer.table f closed) = some f.version := by
   cases closed <;>
-    simp [Peer.integer?, update, Frame.head, Frame.tail, member?, optional, List.lookup]
+    simp [Peer.integer?, update, Frame.lead, Frame.head, Frame.tail, member?, optional, List.lookup]
 
 /-- An update's `closed`, how the table ended on its last. -/
 theorem Peer.update_closed (f : Frame) (closed : Option Result) :
     member? "closed" (update Peer.table f closed) = closed.map Result.json := by
-  cases closed <;> simp [update, Frame.head, Frame.tail, member?, optional, List.lookup]
+  cases closed <;> simp [update, Frame.lead, Frame.head, Frame.tail, member?, optional, List.lookup]
 
 /-- An update of the table reads as a notification of it. -/
 theorem Peer.notification?_update (method : String) (f : Frame) (closed : Option Result) :
@@ -2686,14 +3044,14 @@ theorem Peer.byTable_quiet (s : Peer.State) (m : Value)
       exact absurd ⟨r, read⟩ unanswered
   · exact Peer.step_ended ended _
 
-/-- **A table's projection is serve-table 1's peer.** -/
+/-- **A table's projection is serve-table 2's peer.** -/
 theorem Peer.projects :
     Peer.Projects Peer.start Peer.State.readOnly Peer.State.version Peer.State.ended
       Peer.Control.reader Peer.step := by
   refine
     ⟨fun name ro => ⟨rfl, ?_, rfl, rfl, rfl⟩, Peer.step_readOnly, Peer.Control.reader_reads,
-      Peer.ended_quiet, ?_, ?_, ?_, Peer.heard_writes, ?_, ?_, ?_, ?_, ?_, ?_, ?_, Peer.told_writes,
-      Peer.quiet, Peer.ends_only, Peer.byTable_quiet, ?_⟩
+      Peer.ended_quiet, ?_, ?_, ?_, Peer.heard_writes, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
+      Peer.told_writes, Peer.quiet, Peer.ends_only, Peer.byTable_quiet, ?_⟩
   · simp [Peer.start, Peer.asks, Peer.handshake]
   · intro s f closed
     cases ended : Peer.State.ended s
@@ -2748,6 +3106,20 @@ theorem Peer.projects :
     refine
       ⟨rfl, .integer (s.handed + 2), Base64.encode text.toUTF8.toList, rfl, Base64.decode_encode _,
         fun evs r unanswered open_ => ?_⟩
+    rw [Peer.step_serve open_]
+    exact
+      Peer.told_waited _ _ id
+        (Peer.keeps_waiting _ id evs _ (Peer.handed_after s) (by simp [List.lookup]) unanswered)
+        (Peer.handed_not_table s.handed) r
+  · intro s v id method params events t ended writable asked read stepped
+    have handed := Peer.control_read s id method params _ read
+    rw [writable] at handed
+    simp only [Bool.false_eq_true, ↓reduceIte] at handed
+    have live := Peer.step_pane ended (.ok v)
+    simp only [Peer.heard, asked, handed] at live
+    subst stepped
+    rw [live]
+    refine ⟨rfl, .integer (s.handed + 2), rfl, fun evs r unanswered open_ => ?_⟩
     rw [Peer.step_serve open_]
     exact
       Peer.told_waited _ _ id

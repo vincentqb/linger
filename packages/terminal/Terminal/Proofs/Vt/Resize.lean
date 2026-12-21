@@ -261,9 +261,7 @@ theorem resized_resize {v : Vt} (hg : Good v) (hr : Renderable v)
         0 := by
       split <;> simp
     rw [hk, hp]
-    refine
-      ⟨rfl, fun i hi => ?_, fun i _ _ _ => pairsKept_refl _ _, fun _ => ?_, fun _ =>
-        ⟨0, [], Nat.zero_le _, ?_⟩⟩
+    refine ⟨rfl, fun i hi => ?_, fun i _ _ _ => pairsKept_refl _ _, fun _ => ?_, fun _ => ⟨[], ?_⟩⟩
     · rw [ite_eq_right (Nat.not_lt_zero i), Nat.sub_zero, Nat.add_zero, ite_eq_left hi]
       exact
         rowKept_refl
@@ -271,7 +269,7 @@ theorem resized_resize {v : Vt} (hg : Good v) (hr : Renderable v)
             rw [getRow_of_lt hr hi (blankRow v.cols {})]; exact (hr.main.2 i).size)
     · simp only [Nat.sub_zero, List.take_length, List.range_zero, List.map_nil, List.append_nil]
       exact (newest_of_le hH).symm
-    · simp only [Nat.sub_zero, List.take_length, List.append_nil]
+    · simp only [Nat.sub_self, Nat.zero_min, Nat.sub_zero, List.take_length, List.append_nil]
       exact (newest_of_le hH).symm
   · obtain ⟨hc1, -, -⟩ := clampDim_range cols
     obtain ⟨hr1, -, -⟩ := clampDim_range rows
@@ -312,9 +310,7 @@ theorem resized_resize {v : Vt} (hg : Good v) (hr : Renderable v)
               rowKept_reshape hr [] _ 0 _ _ _ i _ rfl (fun j hj => absurd hj (Nat.not_lt_zero j)) hl
                 hi
           · exact pairsKept_reshape hr [] 0 _ _ _ i _ rfl hi hpi hs
-          · exact
-              ⟨_, _, Nat.le_refl _,
-                (toList_resized _ _ _ _).trans (toList_pushAll_dropNewest hg _ _)⟩
+          · exact ⟨_, (toList_resized _ _ _ _).trans (toList_pushAll_dropNewest hg _ _)⟩
     exact key _ rfl
 
 /-! ## How each row ends -/
@@ -506,7 +502,7 @@ theorem resizedEnds_resize {v : Vt} (hg : Good v) (hr : Renderable v) (cols rows
         0 := by
       split <;> simp
     rw [hk, hp]
-    refine ⟨fun i hi => ?_, fun _ => ?_, fun _ => ⟨0, [], Nat.zero_le _, ?_⟩⟩
+    refine ⟨fun i hi => ?_, fun _ => ?_, fun _ => ⟨[], ?_⟩⟩
     · rw [beq_self_eq_true, Bool.not_true, Bool.false_or]
       by_cases hl : Vt.rowCount v ≤ i + 1
       · rw [ite_eq_left (decide_eq_true hl)]
@@ -518,7 +514,7 @@ theorem resizedEnds_resize {v : Vt} (hg : Good v) (hr : Renderable v) (cols rows
           Nat.sub_zero, Nat.add_zero, ite_eq_left hi]
     · rw [beq_self_eq_true, Nat.sub_zero, List.take_length, List.range_zero, List.map_nil]
       exact (resizedHistory_same hsb _).symm
-    · rw [beq_self_eq_true, Nat.sub_zero, List.take_length]
+    · rw [beq_self_eq_true, Nat.sub_self, Nat.zero_min, Nat.sub_zero, List.take_length]
       exact (resizedHistory_same hsb _).symm
   · have key :
       ∀ u,
@@ -557,8 +553,7 @@ theorem resizedEnds_resize {v : Vt} (hg : Good v) (hr : Renderable v) (cols rows
               ite_eq_right (Nat.not_lt_zero i)]
             rfl
           · rw [beq_eq_decide_nat]
-            exact
-              ⟨_, _, Nat.le_refl _, historyOf_resize hsb v.stashEnds v.rows (by omega) #[] _ _ _⟩
+            exact ⟨_, historyOf_resize hsb v.stashEnds v.rows (by omega) #[] _ _ _⟩
     exact key _ rfl
 
 /-! ## A pending wrap -/

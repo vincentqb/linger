@@ -15,6 +15,7 @@ import all Terminal.Proofs.Vt.HistoryLaid
 import all Terminal.Proofs.Vt.Pushes
 import all Terminal.Proofs.Vt.Renderable
 import all Terminal.Proofs.Vt.Resize
+import all Terminal.Proofs.Counts
 import all Terminal.Proofs.Vt.Unfinished
 import all Terminal.Proofs.Render.Ends
 import all Terminal.Proofs.Render.Pen
@@ -325,9 +326,15 @@ theorem replay_restores_rejects_mid_character :
         a.slots = b.slots →
         a.altKept = b.altKept →
         a.altSaved = b.altSaved →
-        a.ends = b.ends → a.stashEnds = b.stashEnds → a.keptEnds = b.keptEnds → a = b := by
-    rintro ⟨_, _, _, _, _, _, _, _, _, ⟨_, _, _⟩, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩
-      ⟨_, _, _, _, _, _, _, _, _, ⟨_, _, _⟩, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩
+        a.ends = b.ends →
+        a.stashEnds = b.stashEnds →
+        a.keptEnds = b.keptEnds →
+        a.pushed = b.pushed → a.taken = b.taken → a.erased = b.erased → a = b := by
+    rintro
+      ⟨_, _, _, _, _, _, _, _, _, ⟨_, _, _⟩, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+          _, _⟩
+      ⟨_, _, _, _, _, _, _, _, _, ⟨_, _, _⟩, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+          _, _⟩
     intros
     dsimp only at *
     subst_vars
@@ -346,7 +353,7 @@ theorem replay_restores_rejects_mid_character :
       (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
       (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
       (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
-      (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
   have reached : Vt.LiveReachableVt (((Vt.Vt.init 3 1).feed [0x61, 0x62, 0x63]).feed [0x7F]) :=
     .feed (.feed (.init 3 1) _) _
   have decoded := Vt.quiesce_decodable reached
@@ -1294,6 +1301,94 @@ theorem history_kept_rejects_wrap_dropped :
         (by decide +kernel))
       (by decide +kernel)
 
+theorem history_counted (v w : Vt.Vt)
+    (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
+    (hw : Vt.Steps Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce v w) :
+    Vt.Counted Vt.Vt.scrollback Vt.Vt.pushes Vt.Vt.takes Vt.Vt.erases v w ∧
+      Vt.Recounted Vt.sbCap Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.scrollback Vt.stick
+        Vt.Vt.atBoundary Vt.Vt.repeats Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.pushes
+        Vt.Vt.takes Vt.Vt.erases v :=
+  ⟨Vt.counted_of_moved (Vt.moved_steps hv hw).2, Vt.recounted hv⟩
+
+theorem history_counted_rejects_pushless :
+    ¬∀ (v w : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          Vt.Steps Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce v w →
+          Vt.Counted Vt.Vt.scrollback (fun (_ : Vt.Vt) => 0) Vt.Vt.takes Vt.Vt.erases v w ∧
+            Vt.Recounted Vt.sbCap Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.scrollback
+              Vt.stick Vt.Vt.atBoundary Vt.Vt.repeats Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+              (fun (_ : Vt.Vt) => 0) Vt.Vt.takes Vt.Vt.erases v := by
+  intro h
+  obtain ⟨added, hl, hs⟩ :=
+    (h (Vt.Vt.init 1 1) ((Vt.Vt.init 1 1).feed [0x0A]) (.init 1 1) (.feed .refl [0x0A])).1.2.2.2.1
+  have hle := hs.length_le
+  rw [List.length_append, hl] at hle
+  exact absurd hle (by decide +kernel)
+
+theorem history_counted_rejects_takeless :
+    ¬∀ (v w : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          Vt.Steps Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce v w →
+          Vt.Counted Vt.Vt.scrollback Vt.Vt.pushes (fun (_ : Vt.Vt) => 0) Vt.Vt.erases v w ∧
+            Vt.Recounted Vt.sbCap Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.scrollback
+              Vt.stick Vt.Vt.atBoundary Vt.Vt.repeats Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+              Vt.Vt.pushes (fun (_ : Vt.Vt) => 0) Vt.Vt.erases v := by
+  intro h
+  have hg :=
+    ((h ((Vt.Vt.init 1 1).feed [0x0A]) ((Vt.Vt.init 1 1).feed [0x0A]) (.feed (.init 1 1) [0x0A])
+              .refl).2.2.2.1
+          1 2).2.2.1
+      (by decide +kernel)
+  exact absurd hg.1 (by decide +kernel)
+
+theorem history_counted_rejects_eraseless :
+    ¬∀ (v w : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          Vt.Steps Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce v w →
+          Vt.Counted Vt.Vt.scrollback Vt.Vt.pushes Vt.Vt.takes (fun (_ : Vt.Vt) => 0) v w ∧
+            Vt.Recounted Vt.sbCap Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.scrollback
+              Vt.stick Vt.Vt.atBoundary Vt.Vt.repeats Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+              Vt.Vt.pushes Vt.Vt.takes (fun (_ : Vt.Vt) => 0) v := by
+  intro h
+  exact
+    absurd ((h (Vt.Vt.init 1 1) (Vt.Vt.init 1 1) (.init 1 1) .refl).2.2.1 (by decide +kernel)).2.2.1
+      (by decide +kernel)
+
+theorem history_counted_rejects_reset :
+    ¬∀ (v w : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          Vt.Steps Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce v w →
+          Vt.Counted Vt.Vt.scrollback
+              (fun (v : Vt.Vt) => if v.scrollback.isEmpty then 0 else v.pushes) Vt.Vt.takes
+              Vt.Vt.erases v w ∧
+            Vt.Recounted Vt.sbCap Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.scrollback
+              Vt.stick Vt.Vt.atBoundary Vt.Vt.repeats Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+              (fun (v : Vt.Vt) => if v.scrollback.isEmpty then 0 else v.pushes) Vt.Vt.takes
+              Vt.Vt.erases v := by
+  intro h
+  exact
+    absurd
+      ((h ((Vt.Vt.init 1 1).feed [0x0A]) ((Vt.Vt.init 1 1).feed [0x0A]) (.feed (.init 1 1) [0x0A])
+              .refl).2.2.1
+          (by decide +kernel)).2.2.2.1
+      (by decide +kernel)
+
+theorem history_counted_rejects_erase_per_push :
+    ¬∀ (v w : Vt.Vt),
+        Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+          Vt.Steps Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce v w →
+          Vt.Counted Vt.Vt.scrollback Vt.Vt.pushes Vt.Vt.takes
+              (fun (v : Vt.Vt) => v.erases + v.pushes) v w ∧
+            Vt.Recounted Vt.sbCap Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.cursorPos Vt.Vt.scrollback
+              Vt.stick Vt.Vt.atBoundary Vt.Vt.repeats Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+              Vt.Vt.pushes Vt.Vt.takes (fun (v : Vt.Vt) => v.erases + v.pushes) v := by
+  intro h
+  exact
+    absurd
+      (((h (Vt.Vt.init 1 1) (Vt.Vt.init 1 1) (.init 1 1) .refl).2.2.1 (by decide +kernel)).1 [0x0A]
+          (by decide +kernel)).1
+      (by decide +kernel)
+
 theorem resize_ends (v : Vt.Vt)
     (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)
     (cols rows : Nat) :
@@ -1570,11 +1665,17 @@ private theorem fields_eq (a b : Vt.Vt) (hcols : a.cols = b.cols) (hrows : a.row
     (hneed : a.u8need = b.u8need) (hacc : a.u8acc = b.u8acc) (hbell : a.bell = b.bell)
     (hlast : a.last = b.last) (hslots : a.slots = b.slots) (hkept : a.altKept = b.altKept)
     (haltSaved : a.altSaved = b.altSaved) (hends : a.ends = b.ends)
-    (hstash : a.stashEnds = b.stashEnds) (hkeptEnds : a.keptEnds = b.keptEnds) : a = b := by
+    (hstash : a.stashEnds = b.stashEnds) (hkeptEnds : a.keptEnds = b.keptEnds)
+    (hpushed : a.pushed = b.pushed) (htaken : a.taken = b.taken) (herased : a.erased = b.erased) :
+    a = b := by
   obtain
-    ⟨_, _, _, _, _, _, _, _, _, ⟨_, _, _⟩, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩ := a
+    ⟨_, _, _, _, _, _, _, _, _, ⟨_, _, _⟩, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+      _⟩ :=
+    a
   obtain
-    ⟨_, _, _, _, _, _, _, _, _, ⟨_, _, _⟩, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩ := b
+    ⟨_, _, _, _, _, _, _, _, _, ⟨_, _, _⟩, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+      _⟩ :=
+    b
   dsimp only at *
   subst_vars
   rfl
@@ -1604,7 +1705,7 @@ theorem live_mouse_rejects_any_protocol :
       (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
       (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
       (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
-      (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
   have door :
     Vt.Vt.Decodable
       (Vt.Vt.feed ({ Vt.Vt.init 1 1 with modes := { mouse := 5 } } : Vt.Vt)
@@ -1633,7 +1734,7 @@ theorem live_mouse_rejects_any_x10_slot :
       (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
       (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
       (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
-      (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
   have door :
     Vt.Vt.Decodable
       (Vt.Vt.feed ({ Vt.Vt.init 1 1 with slots := { x10 := 5 } } : Vt.Vt)
@@ -1663,7 +1764,7 @@ theorem live_mouse_rejects_any_mouse_slot :
       (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
       (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
       (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
-      (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
   have door :
     Vt.Vt.Decodable
       (Vt.Vt.feed ({ Vt.Vt.init 1 1 with slots := { mouse := 5 } } : Vt.Vt)
@@ -1699,7 +1800,7 @@ theorem live_title_rejects_any_length :
       (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
       (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
       (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
-      (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
   have clean :
     ∀ c ∈ (String.ofList (List.replicate 2047 'a')).toList, Vt.Ref.titleStop c = false := by
     intro c hc
@@ -1740,7 +1841,7 @@ theorem live_title_rejects_any_control :
       (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
       (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
       (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
-      (by decide +kernel)
+      (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
   have short : (String.singleton '\x18').utf8ByteSize ≤ Vt.Ref.titleCap := by decide +kernel
   have door :
     Vt.Vt.Decodable

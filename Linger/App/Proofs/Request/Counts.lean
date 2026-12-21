@@ -1,7 +1,7 @@
 module
 
 import all Linger.App.CoreSpec
-import all Linger.App.CoreSpec.Wrong
+import all Linger.App.CoreSpec.Wrong.Serve
 import all Linger.App.CoreCode.Serve
 import all Linger.App.CoreCode.Json
 import all Linger.App.Proofs.Serve

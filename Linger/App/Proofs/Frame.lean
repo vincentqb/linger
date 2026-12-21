@@ -163,7 +163,7 @@ theorem far?_link {D : Type} {w : Watch D} {far : Far} (bridged : w.far? = some 
       simp only [Watch.far?, Option.some.injEq] at bridged
       rw [bridged]
       rfl
-  | table readOnly version told latest decoder link =>
+  | table readOnly version told latest pending decoder link =>
     cases link with
     | near near => simp [Watch.far?] at bridged
     | far bridge =>
@@ -326,7 +326,7 @@ theorem converse_framed (ctx : Option (Option Id)) (m : Method) (s : State) (key
           · cases g with
             | far far => exact forward_framed ctx m s key _ far messages (controls staying)
             | near near => exact fence_framed ctx m s key _ near messages (controls staying)
-      | table r v t l d g =>
+      | table r v t l p d g =>
         dsimp only [Watch.converses, Watch.link?]
         split
         · rename_i detaching
@@ -340,6 +340,26 @@ theorem converse_framed (ctx : Option (Option Id)) (m : Method) (s : State) (key
           · cases g with
             | far far => exact forward_framed ctx m s key _ far messages (controls staying)
             | near near => exact fence_framed ctx m s key _ near messages (controls staying)
+
+/-- A call of `session/keys` of an attach or a table, framed: it forwards its key events over the
+bridge, refuses them, or takes them as a control of their keys messages. -/
+theorem converseKeys_framed (ctx : Option (Option Id)) (m : Method) (s : State) (key : Id)
+    (strokes : List Stroke) (controls : m.control? = some key) :
+    Framed ctx m s (converseKeys s ctx key strokes).1 (converseKeys s ctx key strokes).2.1 := by
+  unfold converseKeys
+  split
+  · exact Framed.idle
+  · split
+    · split
+      · split
+        · split
+          · exact forward_framed _ m s key _ _ _ controls
+          · split
+            · exact Framed.idle
+            · exact Framed.idle
+        · exact Framed.idle
+      · exact converse_framed ctx m s key false _ (fun h => by cases h) fun _ => controls
+    · exact converse_framed ctx m s key false _ (fun h => by cases h) fun _ => controls
 
 /-- A call of a method `methods` lists, performed as its command line's request, framed. -/
 theorem performs_framed (ctx : Option (Option Id)) (limit : Nat) (m : Method) (s : State)
@@ -401,6 +421,7 @@ theorem readyCall_framed (ctx : Option (Option Id)) (limit : Nat) (s : State) (m
     | exact unsubscribe_framed ctx _ s _ rfl
     | exact converse_framed ctx _ s _ false _ (fun h => by cases h) fun _ => rfl
     | exact converse_framed ctx _ s _ true _ (fun _ => rfl) fun h => by cases h
+    | exact converseKeys_framed ctx _ s _ _ rfl
     | exact Framed.idle
     | skip
   split
@@ -619,8 +640,8 @@ theorem watched_other (s : State) (id : Id) (screen : Screen) (left : Log Line) 
   split <;> simp only [queueTurn_watching, setWatch_watching, other, ↓reduceIte]
 
 /-- A table's look holds every other watch as it was. -/
-theorem tabled_other (s : State) (id : Id) (grid : Table.Grid) {key : Id} (other : key ≠ id) :
-    (tabled s id grid).1.watching key = s.watching key := by
+theorem tabled_other (s : State) (id : Id) (look : Table.Look) {key : Id} (other : key ≠ id) :
+    (tabled s id look).1.watching key = s.watching key := by
   unfold tabled
   split <;> simp only [queueTurn_watching, setWatch_watching, other, ↓reduceIte]
 
@@ -663,12 +684,13 @@ theorem readAttach_other (s : State) (id : Id) (bytes : List UInt8) (said : Log 
   · rfl
 
 /-- A parting holds every other watch as it was. -/
-theorem parted_other (s : State) (id : Id) (last : Option Table.Grid) {key : Id}
+theorem parted_other (s : State) (id : Id) (last : Option Table.Look) {key : Id}
     (other : key ≠ id) : (parted s id last).1.watching key = s.watching key := by
   unfold parted
   split
   · split <;> simp only [queueTurn_watching, setWatch_watching, other, ↓reduceIte]
-  all_goals simp only [queueTurn_watching, setWatch_watching, other, ↓reduceIte]
+  · split <;> simp only [queueTurn_watching, setWatch_watching, other, ↓reduceIte]
+  all_goals simp only [setWatch_watching, other, ↓reduceIte]
 
 /-- A host's answer holds every other watch as it was. -/
 theorem replied_other (s : State) (id : Id) (answer : Except ExactJSON.RPC.Error Value) {key : Id}
@@ -845,16 +867,16 @@ theorem watched_frame (s : State) (id : Id) (screen : Screen) (left : Log Line) 
 
 /-- A table's look, framed: it keeps every other watch and writes at most the answer to the
 table's request. -/
-theorem tabled_frame (s : State) (id : Id) (grid : Table.Grid) :
-    WatchesKept Method.reader State.watching step s (.tabled id grid) ∧
+theorem tabled_frame (s : State) (id : Id) (look : Table.Look) :
+    WatchesKept Method.reader State.watching step s (.tabled id look) ∧
       EffectsNamed Method.reader State.told State.latest State.watching step s
-        (.tabled id grid) := by
+        (.tabled id look) := by
   unfold WatchesKept EffectsNamed
   refine ⟨fun key => ?_, fun e held => ?_⟩
   · by_cases same : id = key
     · exact .inr same
-    · exact .inl (tabled_other s id grid (Ne.symm same))
-  · change e ∈ (tabled s id grid).2 at held
+    · exact .inl (tabled_other s id look (Ne.symm same))
+  · change e ∈ (tabled s id look).2 at held
     unfold tabled at held
     split at held
     all_goals
@@ -973,7 +995,7 @@ theorem read_frame (s : State) (id : Id) (bytes : List UInt8) (said : Log String
 
 /-- A parting, framed: it keeps every other watch and writes at most the answer to a table's
 request and the answers of the controls its link awaits. -/
-theorem parted_frame (s : State) (id : Id) (last : Option Table.Grid) :
+theorem parted_frame (s : State) (id : Id) (last : Option Table.Look) :
     WatchesKept Method.reader State.watching step s (.parted id last) ∧
       EffectsNamed Method.reader State.told State.latest State.watching step s
         (.parted id last) := by
@@ -991,8 +1013,10 @@ theorem parted_frame (s : State) (id : Id) (last : Option Table.Grid) :
         exact .inr (.inr (.inr (.inr (.inr (.inr ⟨_, rfl, _, _, _, hw⟩)))))
       · cases held
     · rename_i hw
-      obtain ⟨n, answer, rfl, within⟩ := settle_awaits _ e held
-      exact ⟨id, _, _, hw, rfl, within, .inr (.inr (.inl ⟨_, rfl⟩))⟩
+      split at held
+      all_goals
+        obtain ⟨n, answer, rfl, within⟩ := settle_awaits _ e held
+        exact ⟨id, _, _, hw, rfl, within, .inr (.inr (.inl ⟨_, rfl⟩))⟩
     · cases held
     · rename_i hw
       obtain ⟨n, answer, rfl, within⟩ := settle_awaits _ e held
@@ -1034,7 +1058,7 @@ theorem frame_step (s : State) (ev : Event) :
   | sampled rows => exact sampled_frame s rows
   | writable => exact writable_frame s
   | watched id screen left => exact watched_frame s id screen left
-  | tabled id grid => exact tabled_frame s id grid
+  | tabled id look => exact tabled_frame s id look
   | flush id => exact flush_frame s id
   | unwatched id found said => exact unwatched_frame s id found said
   | read id bytes said => exact read_frame s id bytes said

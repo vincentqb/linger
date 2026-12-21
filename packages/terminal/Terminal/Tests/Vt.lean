@@ -751,7 +751,7 @@ example :
      let door := fun (l : Option Char) =>
        (Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen v.modes v.top v.bot v.tabs v.sb
            v.altGrid v.saved v.title v.g0Line v.g1Line v.shiftOut v.bell l v.slots v.altKept
-           v.altSaved v.ends v.stashEnds v.keptEnds).map (·.last)
+           v.altSaved v.ends v.stashEnds v.keptEnds v.pushed v.taken v.erased).map (·.last)
      door (some '\u0301') == some none && door (some '\x07') == some none &&
        door (some 'a') == some (some 'a')) = true := by
   native_decide

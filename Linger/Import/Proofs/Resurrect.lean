@@ -295,17 +295,18 @@ theorem checkpoint_roundtrip (pane : Pane) (contents : Option String) :
   simp only [checkpoint, Terminal.Vt.Vt.quiesce]
 
 /-- **An older import's record reads as today's import.** An import before a row had a
-description recorded the pane's labels and none; in format 3, that record, with nothing else
-changed, reads as the checkpoint today's import writes, the description it gives included. -/
+description recorded the pane's labels and none, in format 3, which holds no counts of the
+terminal's history; that record of today's import reads as the checkpoint today's import writes,
+the description it gives included, with no counts. -/
 theorem older_checkpoint (pane : Pane) (contents : Option String) :
     Linger.Session.Checkpoint.loadBytes
-        ((Linger.Session.Checkpoint.saveBytes
+        ⟨(Linger.Session.Checkpoint.saveV3
               ⟨(checkpoint pane contents).vt, (checkpoint pane contents).cwd,
-                (checkpoint pane contents).fields.filter (·.1 != "description")⟩).set!
-          4 3) =
-      some (checkpoint pane contents) := by
-  rw [Linger.Session.Checkpoint.saveBytes_tagV3,
-    Linger.Session.Checkpoint.loadBytes_saveV3_live
+                (checkpoint pane contents).fields.filter (·.1 != "description")⟩).toArray⟩ =
+      some
+        { checkpoint pane contents with
+          vt := Linger.Session.Checkpoint.uncounted (checkpoint pane contents).vt } := by
+  rw [Linger.Session.Checkpoint.loadBytes_saveV3_live
       ⟨(checkpoint pane contents).vt, (checkpoint pane contents).cwd,
         (checkpoint pane contents).fields.filter (·.1 != "description")⟩
       (checkpoint_live pane contents)]

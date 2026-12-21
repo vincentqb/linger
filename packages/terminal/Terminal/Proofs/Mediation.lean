@@ -380,9 +380,9 @@ theorem feed_replies_noNl (v : Vt) (s : Scan) (bs : Bytes) : NoNl (feed v s bs).
 /-! ## Stream laws -/
 
 /-- The full chunk law: re-chunking preserves the final VT and scanner, concatenates visible
-bytes, child replies and marks in order, asks when either part asks, and keeps the later part's
-last notification, else the earlier one's, and its last progress report, else the earlier
-one's; it adds lines to the history when either part does. -/
+bytes, child replies, marks and clipboard writes in order, asks when either part asks, and keeps
+the later part's last notification, else the earlier one's, and its last progress report, else the
+earlier one's; it adds lines to the history when either part does. -/
 theorem feed_append (v : Vt) (s : Scan) (a b : Bytes) :
     feed v s (a ++ b) =
       let first := feed v s a
@@ -390,7 +390,8 @@ theorem feed_append (v : Vt) (s : Scan) (a b : Bytes) :
       { vt := second.vt, scan := second.scan, visible := first.visible ++ second.visible,
         replies := first.replies ++ second.replies, asks := first.asks || second.asks,
         notice := second.notice.or first.notice, marks := first.marks ++ second.marks,
-        progress := second.progress.or first.progress, lines := first.lines || second.lines } := by
+        progress := second.progress.or first.progress, lines := first.lines || second.lines,
+        clips := first.clips ++ second.clips } := by
   induction a generalizing v s with
   | nil => simp [feed, Option.or_none]
   | cons x xs ih =>

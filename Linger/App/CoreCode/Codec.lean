@@ -35,9 +35,9 @@ instance : FromValue Id where
     | none => .error "expected a string, a number or null (an id)"
 
 derive_json ToValue, FromValue for NoParams, Named, Listed, Attaching, Tabling, Starting, Sending,
-  Renaming, Capturing, Resizing, Subscription, Keys, Sized, Info, Initialize, Style, Numbered,
-  Scrolled, Cursor, Shows, Result, Changed, ScreenChanged, HistoryChanged, Output, Abilities,
-  Server, Welcome, Method, Table.Peer.Control
+  Renaming, Capturing, Resizing, Subscription, Keys, Stroke, Strokes, Sized, Info, Initialize,
+  Style, Numbered, Scrolled, Cursor, Shows, Result, Changed, ScreenChanged, HistoryChanged, Output,
+  Abilities, Server, Welcome, Method, Table.Peer.Control
 
 /-- **Why `serve` refuses a value that `Method`'s codec refuses**, given the codec's reason: what
 `Method.params` says of a call of a method `serve` answers (`Params.callWhy`), and else the codec's
@@ -56,7 +56,7 @@ def Method.reader : FromValue Method where
   view := FromValue.view (α := Method)
 
 /-- **How serve-table's peer reads a control of the pane's**: `Table.Peer.Control`'s codec, which
-reads the object of one member, a control serve-table 1 has, as that control with the named
+reads the object of one member, a control serve-table 2 has, as that control with the named
 arguments its params give, as `serve` reads its calls (`Method.reader`); the reason it gives for a
 control of valid params it refuses is the one `Table.Peer.Control.params` gives. -/
 @[instance_reducible]
