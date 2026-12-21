@@ -224,6 +224,27 @@ def markerless {V : Type} (feed : V → List UInt8 → V) (v : V) (bytes : List 
 def readsAs {V : Type} (seq alt : List UInt8) (feed : V → List UInt8 → V) (v : V)
     (bytes : List UInt8) : V := if bytes = seq then feed v alt else feed v bytes
 
+/-- The model's sequences that, from the modes RIS leaves, make XTSAVE's slots `sl` and leave
+those modes: each mode set as its slot holds it, saved, then set as RIS leaves it. -/
+@[expose]
+def resave (sl : Slots) : List Seq :=
+  [.set .keys sl.appCursor, .save [1], .set .keys false, .set .reverse sl.reverseVideo, .save [5],
+      .set .reverse false, .set .origin sl.origin, .save [6], .set .origin false,
+      .set .wrap sl.wrap, .save [7], .set .wrap true, .set .blink sl.cursorBlink, .save [12],
+      .set .blink false, .set .cursor sl.cursorVisible, .save [25], .set .cursor true,
+      .keypad sl.appKeypad, .save [66], .keypad false, .set .focus sl.focusEvents, .save [1004],
+      .set .focus false, .set .paste sl.bracketedPaste, .save [2004], .set .paste false] ++
+    ((if sl.x10 = 0 then [] else [.set (.mouse sl.x10) true]) ++ [.save [9]] ++ mouseOff) ++
+    ((if sl.mouse = 0 then [] else [.set (.mouse sl.mouse) true]) ++ [.save [1000]] ++ mouseOff) ++
+    (encodingTo sl.mouseEncoding ++ [.save [1006]] ++ encodingOff)
+
+/-- An emulator whose RIS keeps what XTSAVE saved: it saves each slot again after it. -/
+@[expose]
+def slotsKept {V : Type} (feed : V → List UInt8 → V) (getSlots : V → Slots) (v : V)
+    (bytes : List UInt8) : V :=
+  if bytes = Seq.bytes .ris then feed v (bytes ++ (resave (getSlots v)).flatMap Seq.bytes)
+  else feed v bytes
+
 /-- An emulator that reads the output `seq` as `alt` while it holds a character for REP to repeat,
 and reads every other output as `feed` does. -/
 @[expose]

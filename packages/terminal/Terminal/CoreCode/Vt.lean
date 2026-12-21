@@ -2088,16 +2088,9 @@ private def Vt.stepEsc (v : Vt) (b : UInt8) : Vt :=
           tabs := v.tabs.setIfInBounds v.cursor.x true, -- H HTS
           pstate := .ground }
       | 0x4D => { v.reverseIndex with pstate := .ground } -- M RI
-      | 0x63 => -- c RIS: resets the terminal and erases its history, as xterm does; keeps the
-        -- title and what XTSAVE saved
+      | 0x63 => -- c RIS: resets the terminal and erases its history; keeps the title
         { Vt.init v.cols v.rows with
-          title := v.title, bell := v.bell, slots := v.slots }
-      | 0x6C => -- l HP memory lock: the rows above the cursor leave the region, as in xterm
-        { v with
-          top := if v.cursor.y < v.bot then v.cursor.y else v.top, pstate := .ground }
-      | 0x6D =>
-        { v with
-          top := 0, pstate := .ground } -- m HP memory unlock
+          title := v.title, bell := v.bell }
       | 0x3D =>
         { v with
           modes := { v.modes with appKeypad := true }, pstate := .ground }

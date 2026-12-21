@@ -1228,64 +1228,6 @@ theorem vt_conforms_rejects_scorc_parameter_ignored :
   simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, Vt.Ref.Screen.restore, h1, (hR _).2.2.2.1] at h2
   exact absurd h2 (by decide +kernel)
 
-theorem vt_conforms_rejects_lock_ignored :
-    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
-        (∀ v,
-            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
-              Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
-              (screen v)) ∧
-          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
-            Vt.Live Vt.Vt.init (Vt.Ref.readsAs (Vt.Ref.Seq.bytes .memLock) [0x7F] Vt.Vt.feed)
-                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
-              v.atBoundary = true →
-              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
-                s →
-              s.Ok →
-              Vt.Ref.Same
-                (screen ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes .memLock) [0x7F] Vt.Vt.feed) v s.bytes))
-                (Vt.Ref.Seq.apply (screen v) s) := by
-  -- the cursor on the second of three rows, whose memory lock makes it the region's top
-  rintro ⟨scr, hR, hS⟩
-  have h :=
-    (hS _ .memLock (.feed (.init 1 3) [0x0A]) (by decide +kernel)
-        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
-        (by
-          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.2.1
-  rw [Vt.Conform.memLock_top _
-      (by
-        rw [(hR _).2.2.2.2.1, (hR _).2.2.2.2.2.2.2.2.1]; decide +kernel)] at h
-  simp only [(hR _).2.2.2.2.2.2.2.1, (hR _).2.2.2.2.1] at h
-  exact absurd h (by decide +kernel)
-
-theorem vt_conforms_rejects_unlock_ignored :
-    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
-        (∀ v,
-            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
-              Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
-              (screen v)) ∧
-          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
-            Vt.Live Vt.Vt.init (Vt.Ref.readsAs (Vt.Ref.Seq.bytes .memUnlock) [0x7F] Vt.Vt.feed)
-                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
-              v.atBoundary = true →
-              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
-                s →
-              s.Ok →
-              Vt.Ref.Same
-                (screen
-                  ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes .memUnlock) [0x7F] Vt.Vt.feed) v s.bytes))
-                (Vt.Ref.Seq.apply (screen v) s) := by
-  -- a region from the second row, whose top memory unlock moves back to the screen's
-  rintro ⟨scr, hR, hS⟩
-  have h :=
-    (hS _ .memUnlock (.feed (.init 1 3) (Vt.Ref.Seq.decstbm 2 3).bytes) (by decide +kernel)
-        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
-        (by
-          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.2.1
-  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, (hR _).2.2.2.2.2.2.2.1] at h
-  exact absurd h (by decide +kernel)
-
 theorem vt_conforms_rejects_restore_keeps_charsets :
     ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
         (∀ v,
@@ -2089,11 +2031,34 @@ theorem vt_conforms_rejects_ris_saves :
                       (Vt.Ref.Seq.bytes .ris ++ Vt.Ref.Seq.bytes (.save [7])) Vt.Vt.feed)
                     v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- RIS, which keeps what XTSAVE saved, where a terminal that saves autowrap after it saves
-  -- autowrap on
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ .ris (.init 1 1) (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
+        (by
+          unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+  simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, (hR _).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1] at h
+  exact absurd h (by decide +kernel)
+
+theorem vt_conforms_rejects_ris_keeps_slots :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
+              Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init (Vt.Ref.slotsKept Vt.Vt.feed Vt.Vt.getSlots) Vt.Vt.resize
+                Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
+              s.Ok →
+              Vt.Ref.Same (screen ((Vt.Ref.slotsKept Vt.Vt.feed Vt.Vt.getSlots) v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  rintro ⟨scr, hR, hS⟩
+  have h :=
+    (hS _ .ris (.feed (.init 1 1) (Vt.Ref.Seq.bytes (.save [7]))) (by decide +kernel)
+        (Vt.Conform.plain_of_ascii _ (by decide +kernel))
         (by
           unfold Vt.Ref.Seq.Ok; decide)).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
   simp only [Vt.Ref.Seq.apply, Vt.Ref.Seq.act, (hR _).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1] at h

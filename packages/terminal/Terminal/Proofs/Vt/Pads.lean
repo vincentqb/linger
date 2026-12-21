@@ -2120,7 +2120,7 @@ theorem PadsOk.setModes {v : Vt} (h : PadsOk v) (priv : Bool) (ps : List (Nat ×
 
 /-- `PadsOk` holds of the state RIS leaves. -/
 theorem padsOk_reset (v : Vt) :
-    PadsOk { Vt.init v.cols v.rows with title := v.title, bell := v.bell, slots := v.slots } :=
+    PadsOk { Vt.init v.cols v.rows with title := v.title, bell := v.bell } :=
   (padsOk_init v.cols v.rows).of_view rfl
 
 /-! ### Dispatch and the parser -/

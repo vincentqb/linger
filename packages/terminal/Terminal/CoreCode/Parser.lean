@@ -111,8 +111,6 @@ private def stepEsc (p : Parser) (b : UInt8) : Parser :=
       | 0x48 => { p with pstate := .ground }
       | 0x4D => { p with pstate := .ground }
       | 0x63 => { title := p.title }
-      | 0x6C => { p with pstate := .ground }
-      | 0x6D => { p with pstate := .ground }
       | 0x3D => { p with pstate := .ground }
       | 0x3E => { p with pstate := .ground }
       | 0x1B | 0x7F => p

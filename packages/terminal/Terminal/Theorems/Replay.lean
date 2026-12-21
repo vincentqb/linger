@@ -68,9 +68,10 @@ theorem replay_restores (budget : Nat) (positive : 0 < budget) (v w : Vt.Vt)
           Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.atBoundary Vt.Vt.repeats v w
           (w.feed bytes) := Render.restores budget positive v w rearms
 
-private theorem rearms_narrow {v : Vt.Vt} (narrow : v.colCount < 4) :
-    Vt.Rearms Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.cursorWaits
-      Vt.Vt.atBoundary Vt.Vt.stashedCursor v :=
+private theorem rearms_narrow {feed : Vt.Vt → List UInt8 → Vt.Vt} {v : Vt.Vt}
+    (narrow : v.colCount < 4) :
+    Vt.Rearms feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.cursorWaits Vt.Vt.atBoundary
+      Vt.Vt.stashedCursor v :=
   fun _ => ⟨fun _ ends => absurd ends.1 (by omega), fun _ _ _ ends => absurd ends.1 (by omega)⟩
 
 theorem replay_restores_rejects_resaved :
@@ -584,6 +585,36 @@ theorem replay_restores_rejects_neverStashed :
           (by decide +kernel) [.csi (some 0x3F) [1049] 0x6C, .text 'x'] ok).1.2.2.1
       0 (by decide +kernel)
   exact absurd (congrArg (fun r : Vt.Row => (r.getD 0 {}).base) row) (by decide +kernel)
+
+theorem replay_restores_rejects_ris_keeps_slots :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v w : Vt.Vt),
+            Vt.Rearms (Vt.Ref.slotsKept Vt.Vt.feed Vt.Vt.getSlots) Vt.Vt.colCount Vt.Vt.getRow
+                Vt.Vt.cursorPos Vt.Vt.cursorWaits Vt.Vt.atBoundary Vt.Vt.stashedCursor v →
+              ∃ bytes,
+                Replay.Emits Replay.next budget (Replay.start v) bytes ∧
+                  Vt.Restores
+                    (Vt.Live Vt.Vt.init (Vt.Ref.slotsKept Vt.Vt.feed Vt.Vt.getSlots) Vt.Vt.resize
+                      Vt.Vt.quiesce Vt.Vt.Decodable)
+                    (Vt.Ref.slotsKept Vt.Vt.feed Vt.Vt.getSlots) Vt.Vt.colCount Vt.Vt.rowCount
+                    Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick
+                    Vt.Vt.atBoundary Vt.Vt.repeats v w
+                    ((Vt.Ref.slotsKept Vt.Vt.feed Vt.Vt.getSlots) w bytes) := by
+  intro h
+  obtain ⟨bytes, emits, -, -, -, -, -, later, -⟩ :=
+    h 1 Nat.one_pos (Vt.Vt.init 1 1) ((Vt.Vt.init 1 1).feed (Vt.Ref.Seq.bytes (.save [7])))
+      (rearms_narrow (by decide +kernel))
+  have streamed :
+    Replay.Emits Replay.next 1 (Replay.start (Vt.Vt.init 1 1))
+      (Render.synced (Vt.Vt.init 1 1)) := by
+    rw [← Replay.start_faithful]
+    exact Replay.emits_remaining 1 Nat.one_pos _
+  have same := Replay.Emits.unique emits streamed
+  subst same
+  have ok : ∀ t ∈ [Stream.Token.esc 0x63], t.Ok := by
+    intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide
+  exact absurd (later [.esc 0x63] ok) (by decide +kernel)
 
 theorem replay_history (budget : Nat) (positive : 0 < budget) (v w : Vt.Vt)
     (keeps : Stream.Csi → Bool) (keep : Vt.Vt → Vt.Vt)

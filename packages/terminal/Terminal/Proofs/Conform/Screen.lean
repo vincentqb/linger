@@ -3262,7 +3262,7 @@ theorem ris_ok {w : Vt} (h : Facts w) :
     Ref.Same
       (screenOf
         { Vt.init w.cols w.rows with
-          title := w.title, bell := w.bell, slots := w.slots })
+          title := w.title, bell := w.bell })
       (Ref.Seq.act (screenOf w) .ris) := by
   have hc : clampDim w.cols = w.cols := (clampDim_eq_self_iff _).2 ⟨h.colsPos, h.colsLe⟩
   have hr : clampDim w.rows = w.rows := (clampDim_eq_self_iff _).2 ⟨h.rowsPos, h.rowsLe⟩
@@ -3305,14 +3305,6 @@ theorem ris_ok {w : Vt} (h : Facts w) :
         from by simp [Array.getD, hy],
       getD_blankRow, ite_eq_left hx]
     rfl
-
-theorem memLock_ok (w : Vt) :
-    screenOf
-        { w with
-          top := if w.cursor.y < w.bot then w.cursor.y else w.top, pstate := .ground } =
-      Ref.Seq.act (screenOf w) .memLock := by
-  show _ = if w.cursor.y < w.bot then { screenOf w with top := w.cursor.y } else screenOf w
-  split <;> rfl
 
 /-! ## SGR -/
 

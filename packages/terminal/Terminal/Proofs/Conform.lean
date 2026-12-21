@@ -469,19 +469,6 @@ theorem conf_save {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (ns : L
     rw [hd]
     exact same_refl _
 
-theorem conf_memLock {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
-    Ref.Same (screenOf (v.feed Ref.Seq.memLock.bytes)) (Ref.Seq.apply (screenOf v) .memLock) := by
-  rw [Ref.Seq.bytes, esc_feed_ground 0x6C hg hu rfl hu]
-  refine same_last (by not_print) ?_
-  exact same_of_eq (memLock_ok { v with pstate := .esc })
-
-theorem conf_memUnlock {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) :
-    Ref.Same (screenOf (v.feed Ref.Seq.memUnlock.bytes))
-      (Ref.Seq.apply (screenOf v) .memUnlock) := by
-  rw [Ref.Seq.bytes, esc_feed_ground 0x6D hg hu rfl hu]
-  refine same_last (by not_print) ?_
-  exact same_refl _
-
 theorem conf_underline {v : Vt} (hf : Facts v) (hg : v.pstate = .ground) (hu : v.u8need = 0)
     (k : Nat) (hs : (Ref.Seq.underlineStyle k).Ok) :
     Ref.Same (screenOf (v.feed (Ref.Seq.underlineStyle k).bytes))
@@ -772,8 +759,6 @@ theorem conforms {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true) (s
   | shift out => exact conf_shift hg hu out
   | scosc ps => exact conf_scosc hg hu ps hs
   | scorc ps => exact conf_scorc hf hg hu ps hs
-  | memLock => exact conf_memLock hg hu
-  | memUnlock => exact conf_memUnlock hg hu
   | underlineStyle k => exact conf_underline hf hg hu k hs
   | sub =>
     rw [Ref.Seq.bytes, ctl_feed _ (by decide) (by decide) hg hu]
@@ -1334,11 +1319,6 @@ theorem print_origin (s : Ref.Screen) (c : Char) (hg : Ref.decGraphic c = c) (hx
       exact ⟨hx, hy⟩
   rw [print_eq, (printTail_keeps _).2.2.2.1]
   simp [Ref.Screen.put, hF.1, hF.2, hg]
-
-/-- HP's memory lock above the region's bottom makes the cursor's row the region's top. -/
-theorem memLock_top (s : Ref.Screen) (h : s.y < s.bot) : (Ref.Seq.apply s .memLock).top = s.y := by
-  show (Ref.Seq.act s .memLock).top = _
-  simp only [Ref.Seq.act, h, ↓reduceIte]
 
 /-- A screen agreeing with one that stashes a cursor, and stashing a screen too, stashes the same
 cursor. -/

@@ -1701,46 +1701,6 @@ theorem set_u8 {v : Vt} (n a : Nat) (hn : n ≤ 3) (h : Good v) :
 theorem set_sb {v : Vt} (r : Ring) (hr : r.size ≤ sbCap) (h : Good v) : Good { v with sb := r } :=
   { h with sbLe := hr }
 
-/-- HP's memory lock (`ESC l`) keeps every invariant: the cursor's row becomes the region's top
-only above its bottom margin, so the region keeps two rows or more and holds the cursor. -/
-theorem memLock {v : Vt} (h : Good v) :
-    Good
-      { v with
-        top := if v.cursor.y < v.bot then v.cursor.y else v.top, pstate := .ground } := by
-  have := h.topLe
-  refine
-    { h with
-      topLe := ?_, originIn := ?_, region := ?_, capped := trivial }
-  · dsimp only
-    split <;> omega
-  · intro ho
-    have := h.originIn ho
-    dsimp only
-    split <;> omega
-  · dsimp only
-    split
-    · left
-      omega
-    · exact h.region
-
-/-- HP's memory unlock (`ESC m`) keeps every invariant: the region's top goes back to the
-screen's. -/
-theorem memUnlock {v : Vt} (h : Good v) :
-    Good
-      { v with
-        top := 0, pstate := .ground } := by
-  have := h.topLe
-  refine
-    { h with
-      topLe := Nat.zero_le _, originIn := fun ho => ⟨Nat.zero_le _, (h.originIn ho).2⟩,
-      region := ?_, capped := trivial }
-  dsimp only
-  rcases h.region with hr | hr
-  · left
-    omega
-  · right
-    exact hr
-
 /-! ## Per-parser-state steps -/
 
 theorem stepGround {v : Vt} (b : UInt8) (h : Good v) : Good (v.stepGround b) := by
@@ -1798,11 +1758,7 @@ theorem stepEsc {v : Vt} (b : UInt8) (h : Good v) : Good (v.stepEsc b) := by
       | -- HTS: tabs + ground
         exact { set_ground h with }
       | -- RIS: a fresh screen, its title and bell kept
-        exact
-          { good_init v.cols v.rows with
-            x10Ok := h.x10Ok, slotOk := h.slotOk, titleOk := h.titleOk }
-      | exact memLock h
-      | exact memUnlock h
+        exact { good_init v.cols v.rows with titleOk := h.titleOk }
       | ( repeat' split
           all_goals
             with_reducible

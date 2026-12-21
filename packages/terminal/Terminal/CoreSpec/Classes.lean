@@ -6,12 +6,13 @@ public section
 
 /-! # What clients are shown of each token
 
-A client is a terminal of its own, which draws what it is sent as its own parser reads it, and
-the mediator shows it the program's output so that it draws what linger's terminal draws, as
-`xterm-256color`, the entry linger advertises, has it, then the standard that defines a sequence,
-then, where that standard is silent, what Ghostty, kitty, VTE, tmux and xterm agree on; where
-they split and no principle picks, the sequence is a variation point, named with linger's choice
-and the members on each side. Each token has a verdict (`Token.verdict`): the
+A client is a terminal of its own, which draws what it is sent as its own parser reads it, and the
+mediator shows it the program's output so that it draws what linger's terminal draws, which, within
+linger's own bounds that no input does unbounded work, reads a sequence as Ghostty, kitty, VTE and
+tmux agree on it, each that implements it, then, where they split, as `xterm-256color`, the entry
+linger advertises, has it, then as the standard that defines it has it; where none of these picks,
+the sequence is a variation point, named with linger's choice and the members on each side, xterm
+cited as evidence that decides nothing alone. Each token has a verdict (`Token.verdict`): the
 terminal answers it itself (`Token.owned`); it reaches clients as written when the terminal reads
 it as the model of `Terminal.Vt.Ref` does (`Token.reads`), when it is ED 3, when no terminal draws
 anything for it, or when it departs from the model for a reason a constructor of `Departure`
@@ -20,9 +21,9 @@ bytes otherwise, or when the scanner holds too little of it to show it as writte
 as what the terminal reads it as from what it holds as the token comes when that depends on it
 (`Verdict.restates`): XTRESTORE, which restores what XTSAVE saved in the terminal, and a mouse
 encoding's reset; XTSAVE is withheld, read as the model reads it, so that a client keeps what it
-saved itself; and it is withheld when none of these holds. What a repaint leaves its receiver
-holding, and what the receiver then holds of what clients are shown, is `Terminal.Vt.Restores`.
-Bodies are exposed: each definition here is its own specification. -/
+saved itself until a RIS empties it; and it is withheld when none of these holds. What a repaint
+leaves its receiver holding, and what the receiver then holds of what clients are shown, is
+`Terminal.Vt.Restores`. Bodies are exposed: each definition here is its own specification. -/
 
 namespace Terminal.Stream
 
@@ -180,9 +181,11 @@ def controlVerdict : UInt8 → Verdict
   | _ => .withheld
 
 /-- An escape sequence's verdict by its final byte: DECSC, DECRC, IND, NEL (as CR then LF), RI,
-RIS, the keypad's modes (`ESC =`, `ESC >`) and HP's memory lock and unlock are read as the model
-reads them; HTS departs from it; and every other, which the terminal ignores, is withheld: the
-single shifts, the locking shifts of G2 and G3, DECBI, DECFI, `ESC F` and `ESC k` among them. -/
+RIS and the keypad's modes (`ESC =`, `ESC >`) are read as the model reads them; HTS departs from
+it; and every other, which the terminal ignores, is withheld: the single shifts, the locking shifts
+of G2 and G3, DECBI, DECFI, `ESC F` and `ESC k` among them, and HP's memory lock and unlock
+(`ESC l`, `ESC m`), which `xterm-256color` declares (`meml`, `memu`) and Ghostty 1.4.0, kitty
+0.51.1, VTE 0.84.3 and tmux 3.8a ignore, where xterm 414 moves the region's top. -/
 @[expose]
 def escVerdict : UInt8 → Verdict
   | 0x37 => .reads [.decsc]
@@ -191,8 +194,6 @@ def escVerdict : UInt8 → Verdict
   | 0x45 => .reads [.cr, .lf]
   | 0x4D => .reads [.ri]
   | 0x63 => .reads [.ris]
-  | 0x6C => .reads [.memLock]
-  | 0x6D => .reads [.memUnlock]
   | 0x3D => .reads [.keypad true]
   | 0x3E => .reads [.keypad false]
   | 0x48 => .departs .unmodelled
@@ -930,6 +931,13 @@ def visible {V : Type} (feed : V → List UInt8 → V) (colCount rowCount : V �
       | _, _ => t.shown) ++
       visible feed colCount rowCount getRow cursorPos getModes getSlots repeats (feed v t.bytes) ts
 
+/-- RIS, as written or raised, which clients are shown as RIS. -/
+@[expose]
+def Token.resets : Token → Bool
+  | .esc f => f == 0x63
+  | .raised t _ => t.resets
+  | _ => false
+
 end Terminal.Stream
 
 namespace Terminal.Vt
@@ -964,16 +972,17 @@ as far as `w` can show it, and leaves what XTSAVE saved in `w` as it was. Whatev
 `v`'s pen and every mode of `v`'s but the mouse protocol and a synchronized update, the cursor's
 shape among them, has the mouse protocol too when that is off or one a program sets (9, 1000, 1002
 or 1003), sits between control sequences and characters and holds what XTSAVE saved in `w`
-(`Slots`), as it does once it has parsed what clients are shown of any output fed to `v`
-(`Stream.visible`), which reads the character the terminal holds for REP (`repeats`): neither a
-repaint nor what clients are shown saves or restores a client's modes. When `w` is as tall as `v`
-and `v`'s scroll region is one DECSTBM sets, two rows or more on a screen under 65535 rows, `u` has
-`v`'s `Sticky` fields. When `v` and `w` are `live` and of one size, `u` shows the screen `v` shows
-(`Shows`), and, when `v` sits between control sequences and characters, any output fed to `v`, and
-to `u` as clients are shown it, leaves the two showing the same screen, with the same pen, the same
-modes but the mouse protocol and a synchronized update, and both between sequences and characters
-or neither. A terminal inside a sequence or a character holds a partial one its receiver does not.
-The history and the window title are not compared, nor the mouse protocol once output follows. -/
+(`Slots`), as it does once it has parsed what clients are shown (`Stream.visible`) of any output
+fed to `v` but a RIS (`Stream.Token.resets`), after which it holds none. What clients are shown
+reads the character the terminal holds for REP (`repeats`), and neither it nor a repaint saves or
+restores a client's modes. When `w` is as tall as `v` and `v`'s scroll region is one DECSTBM sets,
+two rows or more on a screen under 65535 rows, `u` has `v`'s `Sticky` fields. When `v` and `w` are
+`live` and of one size, `u` shows the screen `v` shows (`Shows`), and, when `v` sits between control
+sequences and characters, any output fed to `v`, and to `u` as clients are shown it, leaves the two
+showing the same screen, with the same pen, the same modes but the mouse protocol and a synchronized
+update, and both between sequences and characters or neither. A terminal inside a sequence or a
+character holds a partial one its receiver does not. The history and the window title are not
+compared, nor the mouse protocol once output follows. -/
 @[expose]
 def Restores {S : Type} (live : S → Prop) (feed : S → List UInt8 → S) (colCount rowCount : S → Nat)
     (getRow : S → Nat → Row) (cursorPos : S → Nat × Nat) (getPen : S → Pen) (getModes : S → Modes)
@@ -997,7 +1006,7 @@ def Restores {S : Type} (live : S → Prop) (feed : S → List UInt8 → S) (col
             (feed u
               (Stream.visible feed colCount rowCount getRow cursorPos getModes getSlots repeats v
                 ts)) =
-          getSlots w) ∧
+          if ts.any Stream.Token.resets then {} else getSlots w) ∧
     ((stick w).rows = (stick v).rows →
       (stick v).top < (stick v).bot →
       (stick v).bot < (stick v).rows → (stick v).rows < 65535 → stick u = stick v) ∧

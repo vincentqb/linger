@@ -1415,19 +1415,17 @@ theorem stick_csiDispatch_tbc (v : Vt) (s : CsiState) : stick (v.csiDispatch s 0
 
 /-! ### The remaining parser states -/
 
-/-- Six bytes after ESC, read folded, move a sticky field, and no linger stream emits them there:
-`RIS` (`ESC c`) resets everything, DECRC (`ESC 8`) restores the character sets a DECSC saved, HP's
-memory lock and unlock (`ESC l`, `ESC m`) move the top of the region, and SO and SI, which execute
-with the ESC pending, shift the character sets. -/
+/-- Four bytes after ESC, read folded, move a sticky field, and no linger stream emits them there:
+`RIS` (`ESC c`) resets everything, DECRC (`ESC 8`) restores the character sets a DECSC saved, and
+SO and SI, which execute with the ESC pending, shift the character sets. -/
 @[reducible]
-def EscKeeps (b : UInt8) : Prop :=
-  fold b ≠ 0x0E ∧ fold b ≠ 0x0F ∧ fold b ≠ 0x38 ∧ fold b ≠ 0x63 ∧ fold b ≠ 0x6C ∧ fold b ≠ 0x6D
+def EscKeeps (b : UInt8) : Prop := fold b ≠ 0x0E ∧ fold b ≠ 0x0F ∧ fold b ≠ 0x38 ∧ fold b ≠ 0x63
 
 theorem stick_stepEsc (v : Vt) (b : UInt8) (h : EscKeeps b) : stick (v.stepEsc b) = stick v := by
-  obtain ⟨h0e, h0f, h38, h63, h6c, h6d⟩ := h
+  obtain ⟨h0e, h0f, h38, h63⟩ := h
   unfold Vt.stepEsc
   dsimp only
-  generalize fold b = c at h0e h0f h38 h63 h6c h6d ⊢
+  generalize fold b = c at h0e h0f h38 h63 ⊢
   split
   · exact stick_cancel _ (by assumption)
   split
@@ -1440,8 +1438,6 @@ theorem stick_stepEsc (v : Vt) (b : UInt8) (h : EscKeeps b) : stick (v.stepEsc b
     | exact stick_reverseIndex _
     | exact absurd rfl h38
     | exact absurd rfl h63
-    | exact absurd rfl h6c
-    | exact absurd rfl h6d
     | ( repeat' split
         all_goals
           first

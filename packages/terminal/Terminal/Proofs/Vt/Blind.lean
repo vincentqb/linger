@@ -1,6 +1,7 @@
 module
 
 import all Terminal.CoreCode.Vt
+import all Terminal.Proofs.Vt.History
 import all Terminal.Proofs.Vt.State
 import all Terminal.Proofs.Vt.Unread
 
@@ -12,14 +13,15 @@ receiver's own history, title, bell, mouse protocol, synchronized update, what X
 and REP's character as they were, and how the rows end as it paints them, every one hard. `bare`
 blanks those. A step reads none of them but at two dispatches: REP reads the character it repeats
 and XTRESTORE what XTSAVE saved; it reads how the rows end only to say how they end and what the
-history keeps; and it keeps what XTSAVE saved but at XTSAVE. Output that reaches neither those two
-nor XTSAVE (`TameFeed`) therefore keeps two terminals that are bare alike bare alike
+history keeps; and it keeps what XTSAVE saved but at XTSAVE and RIS. Output that reaches none of
+those four (`TameFeed`) therefore keeps two terminals that are bare alike bare alike
 (`bare_feed`), and keeps what XTSAVE saved in each (`slots_feed`).
 
 Each operation `f` is shown `Bare`, `bare (f v) = bare (f (bare v))` and `f` keeps what XTSAVE
 saved, bottom up from the record updates to `step`, as `Terminal.Proofs.Vt.Unread` shows them to
-respect what later output reads; a dispatch, and a step, under the hypothesis that it is none of
-the three (`Tame`, `TameAt`). -/
+respect what later output reads; a dispatch under the hypothesis that it is none of the three
+(`Tame`), the byte after an ESC that it is no RIS, which reads nothing `bare` blanks (`BareAlike`)
+and empties what XTSAVE saved, and a step that it is none of the four (`TameAt`). -/
 
 namespace Terminal.Vt
 
@@ -42,6 +44,15 @@ theorem Bare.comp {f g : Vt → Vt} (hf : Bare f) (hg : Bare g) : Bare (fun v =>
   refine ⟨?_, (hg (f v)).2.trans (hf v).2⟩
   show bare (g (f v)) = bare (g (f (bare v)))
   rw [(hg (f v)).1, (hf v).1, ← (hg (f (bare v))).1]
+
+/-- `f` reads nothing `bare` blanks. -/
+abbrev BareAlike (f : Vt → Vt) : Prop := ∀ v, bare (f v) = bare (f (bare v))
+
+theorem Bare.then {f g : Vt → Vt} (hf : Bare f) (hg : BareAlike g) :
+    BareAlike (fun v => g (f v)) := by
+  intro v
+  show bare (g (f v)) = bare (g (f (bare v)))
+  rw [hg (f v), (hf v).1, ← hg (f (bare v))]
 
 theorem Bare.ite {c : Prop} [Decidable c] {f g : Vt → Vt} (hf : c → Bare f) (hg : ¬c → Bare g) :
     Bare (fun v => if c then f v else g v) := by
@@ -648,7 +659,27 @@ theorem bare_stepGround (b : UInt8) : Bare (·.stepGround b) := by
   · rw [ite_eq_left h10, ite_eq_left h10]; exact ⟨rfl, rfl⟩
   · rw [ite_eq_right h10, ite_eq_right h10]; exact bare_print _ v
 
-theorem bare_stepEsc (b : UInt8) : Bare (·.stepEsc b) := by
+/-- The byte after an ESC reads nothing `bare` blanks, RIS among them, -/
+theorem bareAlike_stepEsc (b : UInt8) : BareAlike (·.stepEsc b) := by
+  intro v
+  unfold Vt.stepEsc
+  dsimp only
+  repeat' split
+  all_goals
+    with_reducible
+      first
+      | rfl
+      | exact (bare_saveCursor.comp (bare_setPstate _) v).1
+      | exact (bare_restoreCursor.comp (bare_setPstate _) v).1
+      | exact (bare_lineFeed.comp (bare_setPstate _) v).1
+      | exact ((bare_carriageReturn.comp bare_lineFeed).comp (bare_setPstate _) v).1
+      | exact (bare_reverseIndex.comp (bare_setPstate _) v).1
+      | exact (bare_cancel _ v).1
+      | exact (bare_high _ _ v).1
+      | exact (bare_ctl _ v).1
+
+/-- …and keeps what XTSAVE saved unless it is RIS's `c`. -/
+theorem bare_stepEsc (b : UInt8) (h : fold b ≠ 0x63) : Bare (·.stepEsc b) := by
   intro v
   unfold Vt.stepEsc
   dsimp only
@@ -665,6 +696,7 @@ theorem bare_stepEsc (b : UInt8) : Bare (·.stepEsc b) := by
       | exact bare_cancel _ v
       | exact bare_high _ _ v
       | exact bare_ctl _ v
+      | exact absurd ‹fold b = 0x63› h
 
 theorem bare_stepEscInter (i b : UInt8) : Bare (·.stepEscInter i b) := by
   intro v
@@ -721,7 +753,8 @@ theorem slots_stepCsi (s : CsiState) (b : UInt8) (h : Spares s (fold b)) :
   refine KeepsSlots.ite (fun _ _ => rfl) fun _ => KeepsSlots.ite (fun _ _ => rfl) fun _ => ?_
   exact KeepsSlots.ite (fun _ => (bare_ctl _).keeps) fun _ _ => rfl
 
-theorem bare_oscEscape (acc : Array UInt8) (b : UInt8) : Bare (·.oscEscape acc b) := by
+theorem bare_oscEscape (acc : Array UInt8) (b : UInt8) (h : fold b ≠ 0x63) :
+    Bare (·.oscEscape acc b) := by
   intro v
   unfold Vt.oscEscape
   dsimp only
@@ -733,9 +766,12 @@ theorem bare_oscEscape (acc : Array UInt8) (b : UInt8) : Bare (·.oscEscape acc 
       | exact bare_oscFinish _ v
       | exact bare_ctl _ v
       | exact bare_high _ _ v
-      | exact (bare_setPstate _).comp (bare_stepEsc _) v
+      | exact (bare_setPstate _).comp (bare_stepEsc _ h) v
 
-theorem bare_stepOsc (acc : Array UInt8) (e : Bool) (b : UInt8) : Bare (·.stepOsc acc e b) := by
+theorem bare_stepOsc (acc : Array UInt8) (e : Bool) (b : UInt8) (h : e = true → fold b ≠ 0x63) :
+    Bare (·.stepOsc acc e b) := by
+  have h' : e = true → fold (fold b) ≠ 0x63 := by
+    rw [fold_fold]; exact h
   intro v
   unfold Vt.stepOsc
   dsimp only
@@ -746,9 +782,9 @@ theorem bare_stepOsc (acc : Array UInt8) (e : Bool) (b : UInt8) : Bare (·.stepO
       | (constructor <;> rfl)
       | exact bare_oscFinish _ v
       | exact bare_cancel _ v
-      | exact bare_oscEscape _ _ v
+      | exact bare_oscEscape _ _ (h' ‹e = true›) v
 
-theorem bare_strEscape (sos : Bool) (b : UInt8) : Bare (·.strEscape sos b) := by
+theorem bare_strEscape (sos : Bool) (b : UInt8) (h : fold b ≠ 0x63) : Bare (·.strEscape sos b) := by
   intro v
   unfold Vt.strEscape
   dsimp only
@@ -759,9 +795,12 @@ theorem bare_strEscape (sos : Bool) (b : UInt8) : Bare (·.strEscape sos b) := b
       | (constructor <;> rfl)
       | exact bare_ctl _ v
       | exact bare_high _ _ v
-      | exact (bare_setPstate _).comp (bare_stepEsc _) v
+      | exact (bare_setPstate _).comp (bare_stepEsc _ h) v
 
-theorem bare_stepStr (sos e : Bool) (b : UInt8) : Bare (·.stepStr sos e b) := by
+theorem bare_stepStr (sos e : Bool) (b : UInt8) (h : e = true → fold b ≠ 0x63) :
+    Bare (·.stepStr sos e b) := by
+  have h' : e = true → fold (fold b) ≠ 0x63 := by
+    rw [fold_fold]; exact h
   intro v
   unfold Vt.stepStr
   dsimp only
@@ -771,7 +810,7 @@ theorem bare_stepStr (sos e : Bool) (b : UInt8) : Bare (·.stepStr sos e b) := b
       first
       | (constructor <;> rfl)
       | exact bare_cancel _ v
-      | exact bare_strEscape _ _ v
+      | exact bare_strEscape _ _ (h' ‹e = true›) v
       | exact bare_ctl _ v
 
 /-- Whether a byte continues the decoder's character reads only the decoder. -/
@@ -804,9 +843,28 @@ theorem bare_settle (p : Bool) (w : Vt) : bare (Vt.settle p w) = bare w := rfl
 /-- …and keeps what XTSAVE saved. -/
 theorem slots_settle (p : Bool) (w : Vt) : (Vt.settle p w).slots = w.slots := rfl
 
+/-- The byte `b` is no RIS's `c` from `v`: once a C1 byte `v` holds meets it, after an ESC, alone or
+a string's (`escAt`), it reads as no `c`. -/
+abbrev Unreset (v : Vt) (b : UInt8) : Prop := escAt (v.resume b).pstate = true → fold b ≠ 0x63
+
+/-- After an ESC alone, such a byte is no `c`, -/
+theorem Unreset.esc {v : Vt} {b : UInt8} (h : Unreset v b) (hp : (v.resume b).pstate = .esc) :
+    fold b ≠ 0x63 := h ((congrArg escAt hp).trans rfl)
+
+/-- …nor after an OSC's ESC, -/
+theorem Unreset.osc {v : Vt} {b : UInt8} {acc : Array UInt8} {e : Bool} (h : Unreset v b)
+    (hp : (v.resume b).pstate = .osc acc e) : e = true → fold b ≠ 0x63 := fun he =>
+  h ((congrArg escAt hp).trans he)
+
+/-- …nor after a string's. -/
+theorem Unreset.str {v : Vt} {b : UInt8} {sos e : Bool} (h : Unreset v b)
+    (hp : (v.resume b).pstate = .str sos e) : e = true → fold b ≠ 0x63 := fun he =>
+  h ((congrArg escAt hp).trans he)
+
 /-- The byte `b` is tame from `v`: once a C1 byte `v` holds meets it, it ends no dispatch from a
-control sequence `v` holds that is not tame. -/
-abbrev TameAt (v : Vt) (b : UInt8) : Prop := ∀ s, (v.resume b).pstate = .csi s → Tame s (fold b)
+control sequence `v` holds that is not tame, and no RIS (`Unreset`). -/
+abbrev TameAt (v : Vt) (b : UInt8) : Prop :=
+  (∀ s, (v.resume b).pstate = .csi s → Tame s (fold b)) ∧ Unreset v b
 
 /-- **A tame step reads nothing `bare` blanks**, -/
 theorem bare_step {v : Vt} {b : UInt8} (h : TameAt v b) :
@@ -820,22 +878,23 @@ theorem bare_step {v : Vt} {b : UInt8} (h : TameAt v b) :
     with_reducible
       first
       | exact ((bare_abortUtf8 b).comp (bare_stepGround b) (v.resume b)).1
-      | exact ((bare_abortUtf8 b).comp (bare_stepEsc b) (v.resume b)).1
+      | exact ((bare_abortUtf8 b).comp (bare_stepEsc b (h.2.esc ‹_›)) (v.resume b)).1
       | exact ((bare_abortUtf8 b).comp (bare_stepEscInter _ b) (v.resume b)).1
-      | exact ((bare_abortUtf8 b).comp (bare_stepCsi _ b (h _ ‹_›)) (v.resume b)).1
-      | exact ((bare_abortUtf8 b).comp (bare_stepOsc _ _ b) (v.resume b)).1
-      | exact ((bare_abortUtf8 b).comp (bare_stepStr _ _ b) (v.resume b)).1
+      | exact ((bare_abortUtf8 b).comp (bare_stepCsi _ b (h.1 _ ‹_›)) (v.resume b)).1
+      | exact ((bare_abortUtf8 b).comp (bare_stepOsc _ _ b (h.2.osc ‹_›)) (v.resume b)).1
+      | exact ((bare_abortUtf8 b).comp (bare_stepStr _ _ b (h.2.str ‹_›)) (v.resume b)).1
       | exact ((bare_abortUtf8 b).comp (bare_setPstate _) (v.resume b)).1
 
 /-- The byte `b` keeps what XTSAVE saved from `v`: once a C1 byte `v` holds meets it, it ends no
-XTSAVE from a control sequence `v` holds. -/
-abbrev SparesAt (v : Vt) (b : UInt8) : Prop := ∀ s, (v.resume b).pstate = .csi s → Spares s (fold b)
+XTSAVE from a control sequence `v` holds, and no RIS (`Unreset`). -/
+abbrev SparesAt (v : Vt) (b : UInt8) : Prop :=
+  (∀ s, (v.resume b).pstate = .csi s → Spares s (fold b)) ∧ Unreset v b
 
 /-- A tame byte keeps what XTSAVE saved. -/
-theorem TameAt.spares {v : Vt} {b : UInt8} (h : TameAt v b) : SparesAt v b := fun s hs =>
-  (h s hs).spares
+theorem TameAt.spares {v : Vt} {b : UInt8} (h : TameAt v b) : SparesAt v b :=
+  ⟨fun s hs => (h.1 s hs).spares, h.2⟩
 
-/-- **A step that ends no XTSAVE keeps what XTSAVE saved.** -/
+/-- **A step that ends no XTSAVE nor RIS keeps what XTSAVE saved.** -/
 theorem slots_step {v : Vt} {b : UInt8} (h : SparesAt v b) : (v.step b).slots = v.slots := by
   rw [← slots_resume v b]
   unfold Vt.step
@@ -846,11 +905,11 @@ theorem slots_step {v : Vt} {b : UInt8} (h : SparesAt v b) : (v.step b).slots = 
     with_reducible
       first
       | exact ((bare_abortUtf8 b).comp (bare_stepGround b) (v.resume b)).2
-      | exact ((bare_abortUtf8 b).comp (bare_stepEsc b) (v.resume b)).2
+      | exact ((bare_abortUtf8 b).comp (bare_stepEsc b (h.2.esc ‹_›)) (v.resume b)).2
       | exact ((bare_abortUtf8 b).comp (bare_stepEscInter _ b) (v.resume b)).2
-      | exact (slots_stepCsi _ b (h _ ‹_›) _).trans ((bare_abortUtf8 b).keeps (v.resume b))
-      | exact ((bare_abortUtf8 b).comp (bare_stepOsc _ _ b) (v.resume b)).2
-      | exact ((bare_abortUtf8 b).comp (bare_stepStr _ _ b) (v.resume b)).2
+      | exact (slots_stepCsi _ b (h.1 _ ‹_›) _).trans ((bare_abortUtf8 b).keeps (v.resume b))
+      | exact ((bare_abortUtf8 b).comp (bare_stepOsc _ _ b (h.2.osc ‹_›)) (v.resume b)).2
+      | exact ((bare_abortUtf8 b).comp (bare_stepStr _ _ b (h.2.str ‹_›)) (v.resume b)).2
       | exact ((bare_abortUtf8 b).comp (bare_setPstate _) (v.resume b)).2
 
 /-- Two terminals bare alike are in the same parser state, -/
@@ -860,12 +919,11 @@ theorem ps_of_bare {x y : Vt} (h : bare x = bare y) : x.pstate = y.pstate :=
 /-- …so that a byte tame from one is tame from the other. -/
 theorem TameAt.of_bare {x y : Vt} (h : bare x = bare y) {b : UInt8} (hb : TameAt x b) :
     TameAt y b := by
-  intro s hs
   have e : (x.resume b).pstate = (y.resume b).pstate := by
     have := congrArg (·.resume b) h
     simp only [resume_bare] at this
     exact ps_of_bare this
-  exact hb s (e.trans hs)
+  exact ⟨fun s hs => hb.1 s (e.trans hs), fun he => hb.2 ((congrArg escAt e).trans he)⟩
 
 /-- Two terminals bare alike step alike at a tame byte. -/
 theorem bare_step_congr {x y : Vt} (h : bare x = bare y) {b : UInt8} (hb : TameAt x b) :
@@ -921,40 +979,42 @@ theorem TameFeed.spares : ∀ {v : Vt} {bs : List UInt8}, TameFeed v bs → Spar
   | _, [], _ => trivial
   | _, _ :: _, ⟨h, hs⟩ => ⟨h.spares, TameFeed.spares hs⟩
 
-/-- **Output that ends no XTSAVE keeps what XTSAVE saved.** -/
+/-- **Output that ends no XTSAVE nor RIS keeps what XTSAVE saved.** -/
 theorem slots_feed : ∀ (bs : List UInt8) (v : Vt), SparesFeed v bs → (v.feed bs).slots = v.slots
   | [], _, _ => rfl
   | b :: bs, v, ⟨hb, hbs⟩ => by rw [feed_cons, slots_feed bs (v.step b) hbs, slots_step hb]
 
-/-- A byte read as no XTSAVE final byte keeps what XTSAVE saved, -/
-theorem sparesAt_of_fold {v : Vt} {b : UInt8} (h : fold b ≠ 0x73) : SparesAt v b := fun _ _ _ _ e =>
-  absurd e h
+/-- A byte read as no XTSAVE final byte nor RIS's `c` keeps what XTSAVE saved, -/
+theorem sparesAt_of_fold {v : Vt} {b : UInt8} (h : fold b ≠ 0x73) (h' : fold b ≠ 0x63) :
+    SparesAt v b := ⟨fun _ _ _ _ e => absurd e h, fun _ => h'⟩
 
 /-- …and so does output of no such byte, from any state. -/
 theorem sparesFeed_of_fold :
-    ∀ {v : Vt} {bs : List UInt8}, (∀ b ∈ bs, fold b ≠ 0x73) → SparesFeed v bs
-  | _, [], _ => trivial
-  | _, b :: _, h =>
-    ⟨sparesAt_of_fold (h b List.mem_cons_self),
-      sparesFeed_of_fold fun x hx => h x (List.mem_cons_of_mem _ hx)⟩
-
-/-- A byte from a terminal holding no control sequence, even behind a C1 byte, is tame. -/
-theorem tameAt_of_ps {v : Vt} {b : UInt8} (h : ∀ s, (v.resume b).pstate ≠ .csi s) : TameAt v b :=
-  fun s hs => absurd hs (h s)
-
-/-- A byte read as no REP, XTRESTORE or XTSAVE final byte is tame. -/
-theorem tameAt_of_fold {v : Vt} {b : UInt8} (h1 : fold b ≠ 0x62) (h2 : fold b ≠ 0x72)
-    (h3 : fold b ≠ 0x73) : TameAt v b := fun _ _ _ _ =>
-  ⟨fun e => absurd e h1, fun e => by rcases e with e | e <;> contradiction⟩
-
-/-- Output of no REP, XTRESTORE or XTSAVE final byte is tame from any state. -/
-theorem tameFeed_of_fold :
-    ∀ {v : Vt} {bs : List UInt8},
-      (∀ b ∈ bs, fold b ≠ 0x62 ∧ fold b ≠ 0x72 ∧ fold b ≠ 0x73) → TameFeed v bs
+    ∀ {v : Vt} {bs : List UInt8}, (∀ b ∈ bs, fold b ≠ 0x73 ∧ fold b ≠ 0x63) → SparesFeed v bs
   | _, [], _ => trivial
   | _, b :: _, h =>
     have hb := h b List.mem_cons_self
-    ⟨tameAt_of_fold hb.1 hb.2.1 hb.2.2,
+    ⟨sparesAt_of_fold hb.1 hb.2, sparesFeed_of_fold fun x hx => h x (List.mem_cons_of_mem _ hx)⟩
+
+/-- A byte from a terminal holding no control sequence, even behind a C1 byte, and no RIS's `c`,
+is tame. -/
+theorem tameAt_of_ps {v : Vt} {b : UInt8} (h : ∀ s, (v.resume b).pstate ≠ .csi s)
+    (h' : Unreset v b) : TameAt v b := ⟨fun s hs => absurd hs (h s), h'⟩
+
+/-- A byte read as no REP, XTRESTORE or XTSAVE final byte nor RIS's `c` is tame. -/
+theorem tameAt_of_fold {v : Vt} {b : UInt8} (h1 : fold b ≠ 0x62) (h2 : fold b ≠ 0x72)
+    (h3 : fold b ≠ 0x73) (h4 : fold b ≠ 0x63) : TameAt v b :=
+  ⟨fun _ _ _ _ => ⟨fun e => absurd e h1, fun e => by rcases e with e | e <;> contradiction⟩,
+    fun _ => h4⟩
+
+/-- Output of no REP, XTRESTORE or XTSAVE final byte nor RIS's `c` is tame from any state. -/
+theorem tameFeed_of_fold :
+    ∀ {v : Vt} {bs : List UInt8},
+      (∀ b ∈ bs, fold b ≠ 0x62 ∧ fold b ≠ 0x72 ∧ fold b ≠ 0x73 ∧ fold b ≠ 0x63) → TameFeed v bs
+  | _, [], _ => trivial
+  | _, b :: _, h =>
+    have hb := h b List.mem_cons_self
+    ⟨tameAt_of_fold hb.1 hb.2.1 hb.2.2.1 hb.2.2.2,
       tameFeed_of_fold fun x hx => h x (List.mem_cons_of_mem _ hx)⟩
 
 /-- A held C1 byte is all a byte resumes: from any other state it reads the state as it is. -/
@@ -965,11 +1025,13 @@ theorem resume_of {v : Vt} (h : ∀ p, v.pstate ≠ .c1 p) (b : UInt8) : v.resum
     exact absurd hp (h p)
   · rfl
 
-/-- A byte from a terminal in no control sequence nor C1 byte is tame. -/
+/-- A byte from a terminal in no control sequence nor C1 byte, and no RIS's `c`, is tame. -/
 theorem tameAt_of_not_csi {v : Vt} {b : UInt8} (h : ∀ s, v.pstate ≠ .csi s)
-    (hc : ∀ p, v.pstate ≠ .c1 p) : TameAt v b := by
-  intro s hs
-  rw [resume_of hc] at hs
-  exact absurd hs (h s)
+    (hc : ∀ p, v.pstate ≠ .c1 p) (he : escAt v.pstate = true → fold b ≠ 0x63) : TameAt v b := by
+  have e := resume_of hc b
+  refine ⟨fun s hs => ?_, fun hs => he ?_⟩
+  · rw [e] at hs
+    exact absurd hs (h s)
+  · rwa [e] at hs
 
 end Terminal.Vt

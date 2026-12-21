@@ -22,9 +22,9 @@ as `Terminal.Vt.Restores` states it and carries it through what clients are show
 
 What XTSAVE saved: the repaint saves and restores no mode of its receiver's (`synced_slots`), each
 of its stages keeping the receiver's slots from a boundary (`Spared`), and neither does what
-clients are shown of any output (`spared_visible`), whatever the terminal it is shown of: a token
-shown as written or rewritten, the characters clients are shown for a REP, and a restatement, made
-of modes' sets and resets (`spared_restated`).
+clients are shown of any output but a RIS, which empties them (`slots_visible`), whatever the
+terminal it is shown of: a token shown as written or rewritten, the characters clients are shown
+for a REP, and a restatement, made of modes' sets and resets (`spared_restated`).
 
 Later output: a program's terminal fed any output, and a client bare alike fed what clients are
 shown of it (`Stream.visible`), stay bare alike (`lockstep`), token by token as the scanner cuts
@@ -442,6 +442,11 @@ theorem synced_slots (v w : Vt) : (w.feed (synced v)).slots = w.slots := by
 theorem Bare.congr {f : Vt → Vt} (hf : Bare f) {x y : Vt} (h : bare x = bare y) :
     bare (f x) = bare (f y) := by rw [(hf x).1, (hf y).1, h]
 
+/-- …and so they do under what reads nothing `bare` blanks, whatever it makes of what XTSAVE
+saved. -/
+theorem BareAlike.congr {f : Vt → Vt} (hf : BareAlike f) {x y : Vt} (h : bare x = bare y) :
+    bare (f x) = bare (f y) := by rw [hf x, hf y, h]
+
 /-- A control sequence the terminal acts on with no intermediate byte that is REP, with no private
 marker, or XTRESTORE or XTSAVE, with `?`, is neither shown as written nor rewritten. -/
 theorem csiVerdict_untame {body : Bytes} {f : UInt8} (hi : (Stream.Csi.read body).inters = [])
@@ -504,14 +509,16 @@ theorem tameFeed_csi (v : Vt) {body : Bytes} (hbody : ∀ b ∈ body, 0x20 ≤ b
       rcases hb with rfl | rfl <;> decide
     · have hb' := hbody b hb
       rw [fold_of_lt (by u8)]
-      refine ⟨?_, ?_, ?_⟩ <;> u8
+      refine ⟨?_, ?_, ?_, ?_⟩ <;> u8
   · rw [show ([0x1B, 0x5B] : Bytes) = [Mediation.ESC, 0x5B] from rfl,
       Mediation.feed_body_toVt v body hbody]
-    refine ⟨fun s hs => ?_, trivial⟩
-    rw [resume_of (fun p e => by cases e)] at hs
-    cases hs
-    rw [fold_of_lt hf]
-    exact h
+    refine ⟨⟨fun s hs => ?_, fun he => ?_⟩, trivial⟩
+    · rw [resume_of (fun p e => by cases e)] at hs
+      cases hs
+      rw [fold_of_lt hf]
+      exact h
+    · rw [resume_of (fun p e => by cases e)] at he
+      cases he
 
 /-- A long control sequence rewritten is tame as the terminal collects it. -/
 theorem tame_of_long {body : Bytes} {f : UInt8}
@@ -658,7 +665,7 @@ theorem written_esc {x y : Vt} (hb : x.atBoundary = true) (h : bare x = bare y) 
   obtain ⟨hg', hu'⟩ := Conform.boundary (boundary_of_bare h hb)
   rw [Stream.Token.bytes, Conform.esc_feed f hg hu, Conform.esc_feed f hg' hu', bare_settle false,
     bare_settle false]
-  exact Bare.congr ((bare_setPstate _).comp (bare_stepEsc f)) h
+  exact BareAlike.congr (Bare.then (bare_setPstate _) (bareAlike_stepEsc f)) h
 
 /-- …under a control sequence the scanner kept as bytes, -/
 theorem written_seq {x y : Vt} (h : bare x = bare y) (ps is : Bytes) (f : UInt8)
@@ -2121,10 +2128,10 @@ theorem restates_del {v : Vt} (hb : v.atBoundary = true) (t : Stream.Token) (ok 
   rw [feed_del_quiet hg1 hu1, feed_del_quiet hg2 hu2]
   exact (Reads.calm_ground hg1).symm.trans (e.trans (Reads.calm_ground hg2))
 
-/-- Sequences of `Sets` are written in bytes none raised and none `b`, `r` or `s`, REP's,
-XTRESTORE's and XTSAVE's final bytes. -/
+/-- Sequences of `Sets` are written in bytes none raised and none `b`, `c`, `r` or `s`, REP's,
+RIS's, XTRESTORE's and XTSAVE's final bytes. -/
 theorem sets_tame {L : List Ref.Seq} (hL : Mediation.Sets L) :
-    ∀ x ∈ L.flatMap Ref.Seq.bytes, x < 0x80 ∧ x ≠ 0x62 ∧ x ≠ 0x72 ∧ x ≠ 0x73 := by
+    ∀ x ∈ L.flatMap Ref.Seq.bytes, x < 0x80 ∧ x ≠ 0x62 ∧ x ≠ 0x72 ∧ x ≠ 0x73 ∧ x ≠ 0x63 := by
   intro x hx
   obtain ⟨s, hs, hx⟩ := List.mem_flatMap.mp hx
   rcases hL s hs with ⟨m, o, rfl, -⟩ | ⟨o, rfl⟩
@@ -2133,10 +2140,11 @@ theorem sets_tame {L : List Ref.Seq} (hL : Mediation.Sets L) :
     · rcases List.mem_append.mp hx with hx | hx
       · exact
           (by decide :
-              ∀ y ∈ ([0x1B, 0x5B, 0x3F] : Bytes), y < 0x80 ∧ y ≠ 0x62 ∧ y ≠ 0x72 ∧ y ≠ 0x73)
+              ∀ y ∈ ([0x1B, 0x5B, 0x3F] : Bytes),
+                y < 0x80 ∧ y ≠ 0x62 ∧ y ≠ 0x72 ∧ y ≠ 0x73 ∧ y ≠ 0x63)
             x hx
       · obtain ⟨h1, h2⟩ := Mediation.dec_digit _ x hx
-        exact ⟨by u8, by u8, by u8, by u8⟩
+        exact ⟨by u8, by u8, by u8, by u8, by u8⟩
     · rw [List.mem_singleton] at hx
       subst hx
       split <;> decide
@@ -2148,10 +2156,10 @@ theorem sets_tame {L : List Ref.Seq} (hL : Mediation.Sets L) :
       split <;> decide
 
 /-- **What clients are shown of a token restated is written in bytes none raised and none `b`,
-`r` or `s`**, from any modes and whatever XTSAVE saved. -/
+`c`, `r` or `s`**, from any modes and whatever XTSAVE saved. -/
 theorem restated_tame (t : Stream.Token) (ok : t.Ok) {r : Stream.Restate}
     (h : t.unowned = .restates r) (m : Modes) (sl : Slots) :
-    ∀ x ∈ r.bytes m sl, x < 0x80 ∧ x ≠ 0x62 ∧ x ≠ 0x72 ∧ x ≠ 0x73 := by
+    ∀ x ∈ r.bytes m sl, x < 0x80 ∧ x ≠ 0x62 ∧ x ≠ 0x72 ∧ x ≠ 0x73 ∧ x ≠ 0x63 := by
   obtain ⟨body, f, -, -, -, -, hc⟩ := restated_shape t ok r h
   rcases hc with ⟨rfl, rfl⟩ | ⟨rfl, hd⟩
   · intro x hx
@@ -2169,10 +2177,11 @@ theorem restated_tame (t : Stream.Token) (ok : t.Ok) {r : Stream.Restate}
         · rcases List.mem_append.mp hx with hx | hx
           · exact
               (by decide :
-                  ∀ y ∈ ([0x1B, 0x5B, 0x3F] : Bytes), y < 0x80 ∧ y ≠ 0x62 ∧ y ≠ 0x72 ∧ y ≠ 0x73)
+                  ∀ y ∈ ([0x1B, 0x5B, 0x3F] : Bytes),
+                    y < 0x80 ∧ y ≠ 0x62 ∧ y ≠ 0x72 ∧ y ≠ 0x73 ∧ y ≠ 0x63)
                 x hx
           · obtain ⟨h1, h2⟩ := Hidden.refParams_bytes (m := none) (by simp) _ x (by simpa using hx)
-            exact ⟨by u8, by u8, by u8, by u8⟩
+            exact ⟨by u8, by u8, by u8, by u8, by u8⟩
         · rw [List.mem_singleton] at hx
           subst hx
           decide
@@ -2206,9 +2215,9 @@ theorem restates_bare {x y : Vt} (hb : x.atBoundary = true) (h : bare x = bare y
     have e' := congrArg bare ((Reads.calm_ground hg1).symm.trans (e.trans (Reads.calm_ground hg2)))
     exact e'.symm
   refine e1.trans (bare_feed _ h (tameFeed_of_fold fun b hb' => ?_))
-  obtain ⟨h1, h2, h3, h4⟩ := restated_tame t ok hu x.modes x.slots b hb'
+  obtain ⟨h1, h2, h3, h4, h5⟩ := restated_tame t ok hu x.modes x.slots b hb'
   rw [fold_of_lt (UInt8.lt_of_lt_of_le h1 (by decide))]
-  exact ⟨h2, h3, h4⟩
+  exact ⟨h2, h3, h4, h5⟩
 
 /-! ## What clients are shown keeps what XTSAVE saved in them -/
 
@@ -2372,11 +2381,12 @@ theorem slots_seq (w : Vt) (ps is : Bytes) (f : UInt8) (ok : (Stream.Token.seq p
   rw [Mediation.seq_bytes]
   exact slots_feed _ w (TameFeed.spares (tameFeed_csi w hbody (by u8) ht))
 
-/-- **A token the mediator shows as written keeps what XTSAVE saved in the terminal fed it**, from
-a boundary. -/
+/-- **A token but RIS the mediator shows as written keeps what XTSAVE saved in the terminal fed
+it**, from a boundary. -/
 theorem slots_written {w : Vt} (hb : w.atBoundary = true) :
-    ∀ (t : Stream.Token), t.Ok → t.unowned.written = true → (w.feed t.bytes).slots = w.slots
-  | .text c, ok, _ => by
+    ∀ (t : Stream.Token),
+      t.Ok → t.resets = false → t.unowned.written = true → (w.feed t.bytes).slots = w.slots
+  | .text c, ok, _, _ => by
     obtain ⟨hg, hu⟩ := Conform.boundary hb
     obtain ⟨h1, h2⟩ := ok
     have hb' : (UInt8.ofNat c.toNat).toNat = c.toNat := by
@@ -2387,18 +2397,18 @@ theorem slots_written {w : Vt} (hb : w.atBoundary = true) :
       simp [UInt8.lt_iff_toNat_lt, hb']; omega
     rw [Stream.Token.bytes, Conform.print_feed _ q1 q2 hg hu]
     exact (bare_acceptChar _).keeps w
-  | .control b, ok, hw => by
+  | .control b, ok, _, hw => by
     obtain ⟨hg, hu⟩ := Conform.boundary hb
     rcases ok with ⟨h1, h2⟩ | rfl
     · rw [Stream.Token.bytes, Conform.ctl_feed b h1 h2 hg hu]
       exact ((bare_ctl b).set_last none).keeps w
     · cases hw
-  | .csi m ps f, ok, hw => slots_csi w m ps f ok (.inl hw)
-  | .osc pl st, ok, _ => by
+  | .csi m ps f, ok, _, hw => slots_csi w m ps f ok (.inl hw)
+  | .osc pl st, ok, _, _ => by
     obtain ⟨hg, hu⟩ := Conform.boundary hb
     rw [Conform.osc_token_feed hg hu pl st ok]
     exact (((bare_setPstate _).comp (bare_oscFinish _)).set_last none).keeps w
-  | .str i d, ok, _ => by
+  | .str i d, ok, _, _ => by
     obtain ⟨hg, hu⟩ := Conform.boundary hb
     obtain ⟨hi, hd⟩ := ok
     have e1 : ∃ sos, w.feed [0x1B, i] = { w with pstate := .str sos false } := by
@@ -2410,15 +2420,20 @@ theorem slots_written {w : Vt} (hb : w.atBoundary = true) :
       · exact ⟨false, rfl⟩
     obtain ⟨s1, e1⟩ := e1
     rw [Stream.Token.bytes, Conform.str_feed [0x1B, i] d hg hu hd e1]
-  | .esc f, _, _ => by
+  | .esc f, ok, hz, _ => by
     obtain ⟨hg, hu⟩ := Conform.boundary hb
+    obtain ⟨-, h7, -⟩ := ok
+    have hf : fold f ≠ 0x63 := by
+      rw [fold_of_le_7e h7]
+      rintro rfl
+      exact absurd hz (by decide)
     rw [Stream.Token.bytes, Conform.esc_feed f hg hu, slots_settle]
-    exact ((bare_setPstate _).comp (bare_stepEsc f)).keeps w
-  | .raised t _, _, hw => by
+    exact ((bare_setPstate _).comp (bare_stepEsc f hf)).keeps w
+  | .raised t _, _, _, hw => by
     have hw' : (t.unowned.lowered t.bytes).written = true := hw
     rw [lowered_unwritten] at hw'
     cases hw'
-  | .seq ps is f, ok, hw => by
+  | .seq ps is f, ok, _, hw => by
     apply slots_seq w ps is f ok
     have hw' :
       (if 2 + ps.length + is.length ≤ Mediation.csiCap then Stream.csiVerdict (ps ++ is) f
@@ -2429,7 +2444,7 @@ theorem slots_written {w : Vt} (hb : w.atBoundary = true) :
     · exact .inl hw'
     · rw [Mediation.longVerdict_unwritten] at hw'
       cases hw'
-  | .escSeq is f, ok, hw => by
+  | .escSeq is f, ok, _, hw => by
     obtain ⟨-, -, hf1, hf2⟩ := ok
     show (w.feed ([0x1B] ++ is ++ [f])).slots = w.slots
     change (Stream.escSeqVerdict is f).written = true at hw
@@ -2440,7 +2455,7 @@ theorem slots_written {w : Vt} (hb : w.atBoundary = true) :
     · exact (congrArg (fun x : Vt => x.slots) (Hidden.g0_feed hb hf1 hf2)).trans rfl
     · exact (congrArg (fun x : Vt => x.slots) (Hidden.g1_feed hb hf1 hf2)).trans rfl
     · exact (congrArg (fun x : Vt => x.slots) (Hidden.g1_feed hb hf1 hf2)).trans rfl
-  | .char c, ok, hw => by
+  | .char c, ok, _, hw => by
     obtain ⟨hg, hu⟩ := Conform.boundary hb
     rw [Stream.Token.bytes, (Mediation.char_at hg hu c ok).2, ite_eq_right (char_hi hw)]
     exact
@@ -2452,15 +2467,15 @@ theorem slots_written {w : Vt} (hb : w.atBoundary = true) :
                 from fun _ => ⟨rfl, rfl⟩).comp
             (bare_print c)).keeps
         w
-  | .stray _, _, hw => by cases hw
+  | .stray _, _, _, hw => by cases hw
 
-/-- A token the mediator shows as written keeps what XTSAVE saved in the client shown it, from a
-boundary to a boundary. -/
-theorem spared_written (t : Stream.Token) (ok : t.Ok) (hw : t.unowned.written = true) :
-    Spared t.bytes := fun w hg hu => by
+/-- A token but RIS the mediator shows as written keeps what XTSAVE saved in the client shown it,
+from a boundary to a boundary. -/
+theorem spared_written (t : Stream.Token) (ok : t.Ok) (hz : t.resets = false)
+    (hw : t.unowned.written = true) : Spared t.bytes := fun w hg hu => by
   have hb : w.atBoundary = true := (atBoundary_iff w).2 ⟨hg, hu⟩
   obtain ⟨hg', hu'⟩ := (atBoundary_iff _).1 (Mediation.token_vt hb t ok).2
-  exact ⟨hg', hu', slots_written hb t ok hw⟩
+  exact ⟨hg', hu', slots_written hb t ok hz hw⟩
 
 /-- A token the client reads as the bytes it is rewritten to keeps what XTSAVE saved in it. -/
 theorem spared_as (t : Stream.Token) (ok : t.Ok) {b : Bytes}
@@ -2472,11 +2487,12 @@ theorem spared_as (t : Stream.Token) (ok : t.Ok) {b : Bytes}
   obtain ⟨hg', hu'⟩ := (atBoundary_iff _).1 (Mediation.token_vt hb t ok).2
   exact ⟨hg', hu', hs w hb⟩
 
-/-- **What the mediator rewrites a token to keeps what XTSAVE saved in the client shown it**, from
-a boundary to a boundary. -/
-theorem spared_rewritten : ∀ (t : Stream.Token), t.Ok → ∀ b, t.unowned = .rewrites b → Spared b
-  | .text _, _, _, hr => by cases hr
-  | .control c, _, b, hr => by
+/-- **What the mediator rewrites any token but a raised RIS to keeps what XTSAVE saved in the
+client shown it**, from a boundary to a boundary. -/
+theorem spared_rewritten :
+    ∀ (t : Stream.Token), t.Ok → t.resets = false → ∀ b, t.unowned = .rewrites b → Spared b
+  | .text _, _, _, _, hr => by cases hr
+  | .control c, _, _, b, hr => by
     change Stream.controlVerdict c = _ at hr
     unfold Stream.controlVerdict at hr
     split at hr
@@ -2491,7 +2507,7 @@ theorem spared_rewritten : ∀ (t : Stream.Token), t.Ok → ∀ b, t.unowned = .
         spared_utf8 _
           (by
             unfold Printable; decide)
-  | .csi m ps f, ok, b, hr => by
+  | .csi m ps f, ok, _, b, hr => by
     have ok' := ok
     obtain ⟨hm, -, -, h1, h2⟩ := ok'
     refine spared_as _ ok (fun w hy => ?_) (fun w _ => slots_csi w m ps f ok (.inr ⟨b, hr⟩))
@@ -2499,22 +2515,22 @@ theorem spared_rewritten : ∀ (t : Stream.Token), t.Ok → ∀ b, t.unowned = .
         (by
           rw [List.append_nil]; exact hr),
       List.append_nil, ← csi_bytes]
-  | .osc .., _, _, hr => (Mediation.osc_rewrites hr).elim
-  | .str .., _, _, hr => (Mediation.str_rewrites hr).elim
-  | .esc f, _, _, hr => by
+  | .osc .., _, _, _, hr => (Mediation.osc_rewrites hr).elim
+  | .str .., _, _, _, hr => (Mediation.str_rewrites hr).elim
+  | .esc f, _, _, _, hr => by
     change Stream.escVerdict f = _ at hr
     unfold Stream.escVerdict at hr
     split at hr <;> cases hr
-  | .raised t _, ok, b, hr => by
+  | .raised t _, ok, hz, b, hr => by
     have hr' : t.unowned.lowered t.bytes = .rewrites b := hr
     unfold Stream.Verdict.lowered at hr'
     split at hr'
     · rename_i hw
       injection hr' with hr'
       subst hr'
-      exact spared_written t ok.1 hw
-    · exact spared_rewritten t ok.1 b hr'
-  | .seq ps is f, ok, b, hr => by
+      exact spared_written t ok.1 hz hw
+    · exact spared_rewritten t ok.1 hz b hr'
+  | .seq ps is f, ok, _, b, hr => by
     have ok' := ok
     obtain ⟨hps, hi1, his, h1, h2⟩ := ok'
     have hr' :
@@ -2529,7 +2545,7 @@ theorem spared_rewritten : ∀ (t : Stream.Token), t.Ok → ∀ b, t.unowned = .
     · refine
         spared_as _ ok (fun w hy => ?_) (fun w _ => slots_seq w ps is f ok (.inr (.inr ⟨b, hr'⟩)))
       rw [Hidden.long_rw hy hps hi1 his h1 h2 hr', ← Mediation.seq_bytes]
-  | .escSeq is f, _, b, hr => by
+  | .escSeq is f, _, _, b, hr => by
     change Stream.escSeqVerdict is f = _ at hr
     unfold Stream.escSeqVerdict at hr
     split at hr
@@ -2540,12 +2556,12 @@ theorem spared_rewritten : ∀ (t : Stream.Token), t.Ok → ∀ b, t.unowned = .
     · injection hr with hr
       subst hr
       exact spared_escCharset 0x29 0x42 (.inr rfl) (by decide) (by decide)
-  | .char c, _, _, hr => by
+  | .char c, _, _, _, hr => by
     change Stream.charVerdict c = _ at hr
     unfold Stream.charVerdict at hr
     repeat' split at hr
     all_goals cases hr
-  | .stray c, _, b, hr => by
+  | .stray c, _, _, b, hr => by
     injection hr with hr
     subst hr
     rw [show ([0xEF, 0xBF, 0xBD] : List UInt8) = String.utf8EncodeChar '�' by decide, ←
@@ -2555,32 +2571,33 @@ theorem spared_rewritten : ∀ (t : Stream.Token), t.Ok → ∀ b, t.unowned = .
         (by
           unfold Printable; decide)
 
-/-- What clients are shown of a token neither REP nor restated keeps what XTSAVE saved in them. -/
-theorem spared_shown (t : Stream.Token) (ok : t.Ok) (h1 : t.verdict ≠ .repeated)
-    (h2 : ∀ r, t.verdict ≠ .restates r) : Spared t.shown := by
+/-- What clients are shown of a token neither REP, restated nor RIS keeps what XTSAVE saved in
+them. -/
+theorem spared_shown (t : Stream.Token) (ok : t.Ok) (hz : t.resets = false)
+    (h1 : t.verdict ≠ .repeated) (h2 : ∀ r, t.verdict ≠ .restates r) : Spared t.shown := by
   unfold Stream.Token.shown
   cases hv : t.verdict with
   | reads ss =>
     exact
-      spared_written t ok
+      spared_written t ok hz
         (by
           rw [Reads.unowned_of hv (fun e => nomatch e)]; rfl)
   | erasesSaved =>
     exact
-      spared_written t ok
+      spared_written t ok hz
         (by
           rw [Reads.unowned_of hv (fun e => nomatch e)]; rfl)
   | inert =>
     exact
-      spared_written t ok
+      spared_written t ok hz
         (by
           rw [Reads.unowned_of hv (fun e => nomatch e)]; rfl)
   | departs w =>
     exact
-      spared_written t ok
+      spared_written t ok hz
         (by
           rw [Reads.unowned_of hv (fun e => nomatch e)]; rfl)
-  | rewrites b => exact spared_rewritten t ok b (Reads.unowned_of hv (fun e => nomatch e))
+  | rewrites b => exact spared_rewritten t ok hz b (Reads.unowned_of hv (fun e => nomatch e))
   | repeated => exact absurd hv h1
   | restates r => exact absurd hv (h2 r)
   | widens => exact Spared.streamPred.nil
@@ -2588,42 +2605,120 @@ theorem spared_shown (t : Stream.Token) (ok : t.Ok) (h1 : t.verdict ≠ .repeate
   | withheld => exact Spared.streamPred.nil
   | owned => exact Spared.streamPred.nil
 
-/-- **What clients are shown of any output keeps what XTSAVE saved in them**, from a boundary to a
-boundary, whatever the terminal they are shown it of. -/
-theorem spared_visible :
+/-- A RIS, as written or raised, is `ESC c`, written or with its `c` raised, -/
+theorem resets_cases {t : Stream.Token} (ok : t.Ok) (hz : t.resets = true) :
+    t = .esc 0x63 ∨ t = .raised (.esc 0x63) 1 := by
+  cases t with
+  | esc f => exact .inl (congrArg _ (beq_iff_eq.mp hz))
+  | raised t i =>
+    obtain ⟨-, hra, h1, h2⟩ := ok
+    cases t with
+    | esc f =>
+      obtain rfl : f = 0x63 := beq_iff_eq.mp hz
+      obtain rfl : i = 1 := by
+        change i < 2 at h2
+        omega
+      exact .inr rfl
+    | raised => exact hra.elim
+    | _ => cases hz
+  | _ => cases hz
+
+/-- …which clients are shown as written, `ESC c`. -/
+theorem resets_shown {t : Stream.Token} (ok : t.Ok) (hz : t.resets = true) :
+    (t.verdict = .reads [.ris] ∨ t.verdict = .rewrites [0x1B, 0x63]) ∧ t.shown = [0x1B, 0x63] := by
+  rcases resets_cases ok hz with rfl | rfl
+  · exact ⟨.inl rfl, rfl⟩
+  · exact ⟨.inr rfl, rfl⟩
+
+/-- From a boundary to a boundary, output that leaves what XTSAVE saved as `g` makes it of what it
+was. -/
+def Remaps (g : Slots → Slots) (bs : Bytes) : Prop :=
+  ∀ w : Vt,
+    w.pstate = .ground →
+      w.u8need = 0 →
+      (w.feed bs).pstate = .ground ∧ (w.feed bs).u8need = 0 ∧ (w.feed bs).slots = g w.slots
+
+/-- Output that keeps what XTSAVE saved leaves it as it was, -/
+theorem Spared.remaps {bs : Bytes} (h : Spared bs) {r : Bool} (hr : r = false) :
+    Remaps (fun s => if r then {} else s) bs := fun w hg hu => by
+  subst hr
+  exact h w hg hu
+
+/-- …and output in two parts leaves it as the two make it in turn. -/
+theorem Remaps.append {g g' g'' : Slots → Slots} {a b : Bytes} (ha : Remaps g a) (hb : Remaps g' b)
+    (hg : ∀ s, g'' s = g' (g s)) : Remaps g'' (a ++ b) := by
+  intro w hg0 hu0
+  obtain ⟨hg1, hu1, hs1⟩ := ha w hg0 hu0
+  obtain ⟨hg2, hu2, hs2⟩ := hb (w.feed a) hg1 hu1
+  rw [Vt.feed_append]
+  exact ⟨hg2, hu2, by rw [hs2, hs1, hg]⟩
+
+/-- What clients are shown of a token but RIS, before what they are shown of the rest, keeps what
+XTSAVE saved in them. -/
+theorem visible_spared {t : Stream.Token} (ts : List Stream.Token) (v : Vt) (ht : t.Ok)
+    (hz : t.resets = false) :
+    ∃ head,
+      Stream.visible Vt.feed Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos Vt.getModes Vt.getSlots
+            Vt.repeats v (t :: ts) =
+          head ++
+            Stream.visible Vt.feed Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos Vt.getModes
+              Vt.getSlots Vt.repeats (v.feed t.bytes) ts ∧
+        Spared head := by
+  by_cases hr : t.verdict = .repeated
+  · exact ⟨_, Mediation.visible_rep v ts hr, spared_repSeen _ _ _ _⟩
+  by_cases hs : ∃ r, t.verdict = .restates r
+  · obtain ⟨r, hs⟩ := hs
+    exact
+      ⟨_, Mediation.visible_restates v ts hs,
+        spared_restated t ht (Mediation.unowned_restates hs) _ _⟩
+  have hs' : ∀ r, t.verdict ≠ .restates r := fun r e => hs ⟨r, e⟩
+  by_cases hw : t.verdict = .widens
+  · refine ⟨_, Mediation.visible_widens v ts hw, ?_⟩
+    split
+    · exact Spared.streamPred.nil
+    · obtain rfl := Mediation.widens_char ht hw
+      show Spared (String.utf8EncodeChar '\uFE0F')
+      rw [← utf8_eq_utf8EncodeChar]
+      exact
+        spared_utf8 _
+          (by
+            unfold Printable; decide)
+  · exact ⟨_, Mediation.visible_other v ts hr hs' hw, spared_shown t ht hz hr hs'⟩
+
+/-- **What clients are shown of any output keeps what XTSAVE saved in them until a RIS, which
+empties it**, from a boundary to a boundary, whatever the terminal they are shown it of. -/
+theorem slots_visible :
     ∀ (ts : List Stream.Token) (v : Vt),
       (∀ t ∈ ts, t.Ok) →
-        Spared
+        Remaps (fun s => if ts.any Stream.Token.resets then {} else s)
           (Stream.visible Vt.feed Vt.colCount Vt.rowCount Vt.getRow Vt.cursorPos Vt.getModes
             Vt.getSlots Vt.repeats v ts)
-  | [], _, _ => Spared.streamPred.nil
+  | [], _, _ => fun _ hg hu => ⟨hg, hu, rfl⟩
   | t :: ts, v, hok => by
     have ht := hok t List.mem_cons_self
     have hts : ∀ t' ∈ ts, t'.Ok := fun t' h => hok t' (List.mem_cons_of_mem _ h)
-    by_cases hr : t.verdict = .repeated
-    · rw [Mediation.visible_rep v ts hr]
-      exact Spared.streamPred.append (spared_repSeen _ _ _ _) (spared_visible ts _ hts)
-    by_cases hs : ∃ r, t.verdict = .restates r
-    · obtain ⟨r, hs⟩ := hs
-      rw [Mediation.visible_restates v ts hs]
-      exact
-        Spared.streamPred.append (spared_restated t ht (Mediation.unowned_restates hs) _ _)
-          (spared_visible ts _ hts)
-    have hs' : ∀ r, t.verdict ≠ .restates r := fun r e => hs ⟨r, e⟩
-    by_cases hw : t.verdict = .widens
-    · rw [Mediation.visible_widens v ts hw]
-      refine Spared.streamPred.append ?_ (spared_visible ts _ hts)
-      split
-      · exact Spared.streamPred.nil
-      · obtain rfl := Mediation.widens_char ht hw
-        show Spared (String.utf8EncodeChar '\uFE0F')
-        rw [← utf8_eq_utf8EncodeChar]
-        exact
-          spared_utf8 _
-            (by
-              unfold Printable; decide)
-    · rw [Mediation.visible_other v ts hr hs' hw]
-      exact Spared.streamPred.append (spared_shown t ht hr hs') (spared_visible ts _ hts)
+    have hg :
+      ∀ s : Slots,
+        (if (t :: ts).any Stream.Token.resets then {} else s) =
+          if ts.any Stream.Token.resets then {} else if t.resets then {} else s := by
+      intro s
+      rw [List.any_cons]
+      cases t.resets <;> cases ts.any Stream.Token.resets <;> rfl
+    by_cases hz : t.resets = true
+    · obtain ⟨hv, hs⟩ := resets_shown ht hz
+      have h1 : t.verdict ≠ .repeated := by rcases hv with hv | hv <;> rw [hv] <;> nofun
+      have h2 : ∀ r, t.verdict ≠ .restates r := by
+        intro r
+        rcases hv with hv | hv <;> rw [hv] <;> nofun
+      have h3 : t.verdict ≠ .widens := by rcases hv with hv | hv <;> rw [hv] <;> nofun
+      rw [Mediation.visible_other v ts h1 h2 h3, hs]
+      refine Remaps.append (fun w hg' hu' => ?_) (slots_visible ts _ hts) hg
+      rw [Conform.esc_feed_ground 0x63 hg' hu' rfl rfl, hz]
+      exact ⟨rfl, rfl, rfl⟩
+    have hz : t.resets = false := by simpa using hz
+    obtain ⟨head, e, hsp⟩ := visible_spared ts v ht hz
+    rw [e]
+    exact Remaps.append (hsp.remaps hz) (slots_visible ts _ hts) hg
 
 /-! ## A repaint restores its terminal -/
 
@@ -2711,16 +2806,16 @@ theorem stick_unjoin (v : Vt) : stick (unjoin v) = stick v := by
   unfold unjoin stick
   simp only [Option.isSome_map]
 
-/-- **A repaint as one synchronized update restores its terminal** (`Restores`): the closing
-bracket only ends the update (`feed_synced`), so the receiver holds the pen, the modes, the mouse
-protocol a program sets, the sticky fields and a boundary as the repaint leaves them
-(`restore_pen_any`, `restore_modes_unmoused`, `restore_modes_any`, `restore_sticky_any`,
-`restore_quiesced_any`), what XTSAVE saved in it (`synced_slots`), and keeps that under what
-clients are shown of later output (`spared_visible`). A live receiver of a live terminal's size is
-bare alike with the terminal once its partial parser state is forgotten and its waits after a row
-that ends joining are dropped (`restore_bare_quiesce`, `unjoin`), which shows its screen, and, the
-terminal between sequences and characters, which re-arms (`unjoin_of_rearms`), stays bare alike
-with it under any output and what clients are shown of it (`lockstep`, `restates_bare`). -/
+/-- **A repaint as one synchronized update restores its terminal** (`Restores`): the closing bracket
+only ends the update (`feed_synced`), so the receiver holds the pen, the modes, the mouse protocol a
+program sets, the sticky fields and a boundary as the repaint leaves them (`restore_pen_any`,
+`restore_modes_unmoused`, `restore_modes_any`, `restore_sticky_any`, `restore_quiesced_any`), what
+XTSAVE saved in it (`synced_slots`), and keeps that under what clients are shown of later output
+until a RIS empties it (`slots_visible`). A live receiver of a live terminal's size is bare alike
+with the terminal once its partial parser state is forgotten and its waits after a row that ends
+joining are dropped (`restore_bare_quiesce`, `unjoin`), which shows its screen, and, the terminal
+between sequences and characters, which re-arms (`unjoin_of_rearms`), stays bare alike with it under
+any output and what clients are shown of it (`lockstep`, `restates_bare`). -/
 theorem synced_restores (v w : Vt)
     (rearms :
       Rearms Vt.feed Vt.colCount Vt.getRow Vt.cursorPos Vt.cursorWaits Vt.atBoundary
@@ -2744,9 +2839,9 @@ theorem synced_restores (v w : Vt)
   · show keptMouse v.modes.mouse = v.modes.mouse
     rcases hm with h | h | h | h | h <;> rw [show v.modes.mouse = _ from h] <;> decide
   · exact
-      (spared_visible ts v hts { U with modes := { U.modes with synchronized := false } } hp
+      (slots_visible ts v hts { U with modes := { U.modes with synchronized := false } } hp
             hn).2.2.trans
-        hsl
+        (congrArg (fun s => if ts.any Stream.Token.resets then {} else s) hsl)
   · have hbu :
       bare { U with modes := { U.modes with synchronized := false } } = bare (unjoin v.quiesce) :=
       hbq hv (hlive hw) (hcols.trans hc) (hrows.trans hr)

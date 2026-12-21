@@ -1847,8 +1847,6 @@ theorem esc_reads {v : Vt} (hb : v.atBoundary = true) {f : UInt8} {ss : List Ref
   · cases hr'; exact ⟨by simp [Ref.Seq.Ok], rfl⟩
   · cases hr'; exact ⟨by simp [Ref.Seq.Ok], rfl⟩
   · cases hr'; exact ⟨by simp [Ref.Seq.Ok], rfl⟩
-  · cases hr'; exact ⟨by simp [Ref.Seq.Ok], rfl⟩
-  · cases hr'; exact ⟨by simp [Ref.Seq.Ok], rfl⟩
   all_goals cases hr'
 
 theorem escSeq_reads (v : Vt) {is : List UInt8} {f : UInt8} {ss : List Ref.Seq}

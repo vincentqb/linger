@@ -257,14 +257,14 @@ size: Lean erases proofs regardless of file placement.
   each option one parameter of its `Api.Request`: adding one changes the owned `Op` and `Request`, a
   claim change (`commands_minimal`, `op_meaning`).
 - One signal, one meaning: every signal that crosses linger's boundary means what its standard
-  says, and linger gives none a meaning of its own. That covers a sequence a program writes
-  (ECMA-48 and the xterm, OSC 9, 52, 133 and 777 conventions), a key a person presses (readline
-  and fzf), a variable (no-color.org's NO_COLOR, `TERM=dumb`) and an exit status (128 + N for
-  signal N; 124 to 127 as `timeout` and `env` use them; 130 for a cancelled chooser, as fzf
-  uses it). A standard signal that reports something linger tells, such as an ending or a
-  request for attention, is told as its standard means it. Where no standard covers what linger
-  must say, linger's own word keeps one meaning: a status glyph or a porcelain name never takes
-  a second subject.
+  says, and linger gives none a meaning of its own. That covers a sequence a program writes (ECMA-48
+  and the conventions Ghostty, kitty, VTE and tmux share, OSC 9, 52, 133 and 777 among them), a key
+  a person presses (readline and fzf), a variable (no-color.org's NO_COLOR, `TERM=dumb`) and an exit
+  status (128 + N for signal N; 124 to 127 as `timeout` and `env` use them; 130 for a cancelled
+  chooser, as fzf uses it). A standard signal that reports something linger tells, such as an ending
+  or a request for attention, is told as its standard means it. Where no standard covers what linger
+  must say, linger's own word keeps one meaning: a status glyph or a porcelain name never takes a
+  second subject.
 - One view, one meaning: a view is a function of the records and of what the person did, and it
   changes only on an event that changes its meaning, never on sampling, repetition or refresh. A
   keystroke repaints only the rows it changed, a refresh does not reorder the chooser, printing or

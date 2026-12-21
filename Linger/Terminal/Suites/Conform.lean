@@ -30,13 +30,13 @@ silent, as the reference model reads it, against the reference's own bytes: REP 
 repeats the character before it, at most a screenful of times, and nothing after DEL, a control or
 a sequence, REP among them; DECSTR (`CSI ! p`) resets the pen, the modes it names, the region, the
 saved cursor and the character sets, keeping autowrap on and the cursor where it is; RIS (`ESC c`)
-erases the history and keeps the title; SGR 8 and 28 conceal and reveal, 21 underlines doubly and
-24 ends both underlines, and `4:0` to `4:5` set the underline's style, no sub-parameter read as a
-parameter of its own; DEC Special Graphics draws the VT100's table, `_` as a blank and `0` as
-itself; `CSI s` with a parameter does nothing and `CSI u` with one restores as DECRC does; HP's
-memory lock and unlock (`ESC l`, `ESC m`) set the region's top; DECRC and leaving the alternate
-screen with 1049 restore the character sets; CAN and SUB cancel a sequence or a string, SUB
-drawing `␦`; a C1 control is ignored; inside a sequence a byte from A0 to FE reads as the byte
+erases the history and what XTSAVE saved and keeps the title; SGR 8 and 28 conceal and reveal, 21
+underlines doubly and 24 ends both underlines, and `4:0` to `4:5` set the underline's style, no
+sub-parameter read as a parameter of its own; DEC Special Graphics draws the VT100's table, `_` as a
+blank and `0` as itself; `CSI s` with a parameter does nothing and `CSI u` with one restores as
+DECRC does; HP's memory lock and unlock (`ESC l`, `ESC m`) do nothing; DECRC and leaving the
+alternate screen with 1049 restore the character sets; CAN and SUB cancel a sequence or a string,
+SUB drawing `␦`; a C1 control is ignored; inside a sequence a byte from A0 to FE reads as the byte
 0x80 below it, a C1 byte waits for the byte after it and FF drops the sequence; after a string's
 ESC a control executes, `\` and, in an OSC, BEL end the string, and any other byte abandons it;
 and malformed UTF-8 prints one U+FFFD for each maximal subpart, a format character attaching to
@@ -139,13 +139,17 @@ def drawn : IO Unit := do
         homed.cursorPos == (0, 0))
       "DECSTR resets the pen, the modes, the region, the saved cursor and the character sets, as DEC STD 070 says, keeps autowrap on, as the terminfo entry's am, and leaves the cursor and the screen"
   let titled :=
-    (Vt.init 4 2).feed (Seq.bytes (.title false "t") ++ [0x61, 0x0D, 0x0A, 0x62, 0x0D, 0x0A, 0x63])
+    (Vt.init 4 2).feed
+      (Seq.bytes (.title false "t") ++ Seq.bytes (.save [7]) ++
+        [0x61, 0x0D, 0x0A, 0x62, 0x0D, 0x0A, 0x63])
   let reset := titled.feed (Seq.bytes .ris)
   expect
-      (titled.scrollback.length == 1 && reset.scrollback.isEmpty && reset.windowTitle == "t" &&
+      (titled.scrollback.length == 1 && titled.getSlots.wrap && reset.scrollback.isEmpty &&
+        reset.getSlots == ({} : Slots) &&
+        reset.windowTitle == "t" &&
         rowChars (reset.getRow 0) 4 == "    " &&
         reset.cursorPos == (0, 0))
-      "RIS erases the history, as xterm's does, and keeps the window title, as xterm's does where ECMA-48 is silent"
+      "RIS erases the history, as xterm's does, empties what XTSAVE saved, as Ghostty's, kitty's and VTE's do, and keeps the window title, as Ghostty's, kitty's and tmux's do"
   let pen (bytes : List UInt8) : Pen := ((Vt.init 2 1).feed bytes).getPen
   let p8 := pen (Seq.bytes (.sgr [.conceal]))
   let p28 := pen (Seq.bytes (.sgr [.conceal]) ++ Seq.bytes (.sgr [.reveal]))
@@ -178,15 +182,15 @@ def drawn : IO Unit := do
       "CSI s with a parameter saves nothing, as Ghostty, kitty and xterm read it without left and right margins, and CSI u with one restores what DECSC saved, as DEC STD 070 ignores the parameter"
   let locked :=
     (Vt.init 2 3).feed
-      ([0x61, 0x0D, 0x0A] ++ Seq.bytes .memLock ++ [0x62, 0x0D, 0x0A, 0x63, 0x0D, 0x0A, 0x64])
-  let unlocked := locked.feed (Seq.bytes .memUnlock ++ [0x0D, 0x0A, 0x65])
+      ([0x61, 0x0D, 0x0A] ++ [0x1B, 0x6C] ++ [0x62, 0x0D, 0x0A, 0x63, 0x0D, 0x0A, 0x64])
+  let unlocked := locked.feed ([0x1B, 0x6D] ++ [0x0D, 0x0A, 0x65])
   expect
-      (rowChars (locked.getRow 0) 2 == "a " && rowChars (locked.getRow 1) 2 == "c " &&
+      (rowChars (locked.getRow 0) 2 == "b " && rowChars (locked.getRow 1) 2 == "c " &&
         rowChars (locked.getRow 2) 2 == "d " &&
-        locked.scrollback.isEmpty &&
+        locked.scrollback.length == 1 &&
         rowChars (unlocked.getRow 0) 2 == "c " &&
-        unlocked.scrollback.length == 1)
-      "ESC l keeps the rows above the cursor out of scrolling and ESC m lets them scroll again, as HP's memory lock and unlock in xterm"
+        unlocked.scrollback.length == 2)
+      "ESC l and ESC m do nothing, as Ghostty, kitty, VTE and tmux ignore HP's memory lock and unlock: the rows above the cursor scroll"
   let restored :=
     (Vt.init 2 1).feed
       (Seq.bytes (.designate false true) ++ Seq.bytes .decsc ++

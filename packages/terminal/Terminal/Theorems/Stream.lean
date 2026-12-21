@@ -784,6 +784,58 @@ theorem passes_listed_rejects_shape_several :
             unfold Stream.Token.Ok; decide)
           h2
 
+theorem passes_listed_rejects_lock_shown :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          ∀ (t : Stream.Token),
+            t.Ok →
+              ((Stream.releases [0x1B, 0x6C] Mediation.feed) v .ground t.bytes).visible = t.bytes →
+              t.passes = true ∨
+                t.verdict = .widens ∧
+                  Stream.dropsVs16 Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos
+                      Vt.Vt.getModes v =
+                    false := by
+  intro h
+  have :=
+    h (Vt.Vt.init 2 1) (by decide +kernel) (.esc 0x6C)
+      (by
+        unfold Stream.Token.Ok; decide)
+      (by decide +kernel)
+  rcases this with h1 | ⟨h2, -⟩
+  · exact absurd h1 (by decide +kernel)
+  · exact
+      nomatch
+        Mediation.widens_char
+          (by
+            unfold Stream.Token.Ok; decide)
+          h2
+
+theorem passes_listed_rejects_unlock_shown :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          ∀ (t : Stream.Token),
+            t.Ok →
+              ((Stream.releases [0x1B, 0x6D] Mediation.feed) v .ground t.bytes).visible = t.bytes →
+              t.passes = true ∨
+                t.verdict = .widens ∧
+                  Stream.dropsVs16 Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos
+                      Vt.Vt.getModes v =
+                    false := by
+  intro h
+  have :=
+    h (Vt.Vt.init 2 1) (by decide +kernel) (.esc 0x6D)
+      (by
+        unfold Stream.Token.Ok; decide)
+      (by decide +kernel)
+  rcases this with h1 | ⟨h2, -⟩
+  · exact absurd h1 (by decide +kernel)
+  · exact
+      nomatch
+        Mediation.widens_char
+          (by
+            unfold Stream.Token.Ok; decide)
+          h2
+
 theorem listed_passes (v : Vt.Vt) (between : v.atBoundary = true) (t : Stream.Token) (ok : t.Ok)
     (listed : t.passes = true) : (Mediation.feed v .ground t.bytes).visible = t.bytes :=
   Mediation.visible_of_passes v between t ok listed
@@ -1593,6 +1645,66 @@ theorem vt_ignores_rejects_meta_kept :
   have :=
     congrArg (fun w : Vt.Vt => w.getModes.appCursor)
       (h _ (.init 2 1) (by decide +kernel) (.seq [0x3F, 0x31, 0x30, 0x33, 0x34] [] 0x68) ok
+        (.inl rfl))
+  exact absurd this (by decide +kernel)
+
+theorem vt_ignores_rejects_lock_moves :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init
+            (Vt.Ref.readsAs [0x1B, 0x6C] (Vt.Ref.Seq.bytes (.decstbm 2 3)) Vt.Vt.feed) Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          ∀ (t : Stream.Token),
+            t.Ok →
+              t.verdict = .withheld ∨
+                t.verdict = .owned ∨
+                t.verdict = .widens ∧
+                  Stream.dropsVs16
+                      (Vt.Ref.readsAs [0x1B, 0x6C] (Vt.Ref.Seq.bytes (.decstbm 2 3)) Vt.Vt.feed)
+                      Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes v =
+                    true →
+              (Vt.Ref.readsAs [0x1B, 0x6C] (Vt.Ref.Seq.bytes (.decstbm 2 3)) Vt.Vt.feed)
+                  ((Vt.Ref.readsAs [0x1B, 0x6C] (Vt.Ref.Seq.bytes (.decstbm 2 3)) Vt.Vt.feed) v
+                    t.bytes)
+                  [0x7F] =
+                (Vt.Ref.readsAs [0x1B, 0x6C] (Vt.Ref.Seq.bytes (.decstbm 2 3)) Vt.Vt.feed) v
+                  [0x7F] := by
+  intro h
+  have ok : (Stream.Token.esc 0x6C).Ok := by
+    unfold Stream.Token.Ok; decide
+  have :=
+    congrArg (fun w : Vt.Vt => (Vt.stick w).top)
+      (h _ (.feed (.init 1 3) [0x1B, 0x5B, 0x3F, 0x36, 0x68, 0x0A]) (by decide +kernel) (.esc 0x6C)
+        ok (.inl rfl))
+  exact absurd this (by decide +kernel)
+
+theorem vt_ignores_rejects_unlock_moves :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init
+            (Vt.Ref.readsAs [0x1B, 0x6D] (Vt.Ref.Seq.bytes (.decstbm 1 3)) Vt.Vt.feed) Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          ∀ (t : Stream.Token),
+            t.Ok →
+              t.verdict = .withheld ∨
+                t.verdict = .owned ∨
+                t.verdict = .widens ∧
+                  Stream.dropsVs16
+                      (Vt.Ref.readsAs [0x1B, 0x6D] (Vt.Ref.Seq.bytes (.decstbm 1 3)) Vt.Vt.feed)
+                      Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes v =
+                    true →
+              (Vt.Ref.readsAs [0x1B, 0x6D] (Vt.Ref.Seq.bytes (.decstbm 1 3)) Vt.Vt.feed)
+                  ((Vt.Ref.readsAs [0x1B, 0x6D] (Vt.Ref.Seq.bytes (.decstbm 1 3)) Vt.Vt.feed) v
+                    t.bytes)
+                  [0x7F] =
+                (Vt.Ref.readsAs [0x1B, 0x6D] (Vt.Ref.Seq.bytes (.decstbm 1 3)) Vt.Vt.feed) v
+                  [0x7F] := by
+  intro h
+  have ok : (Stream.Token.esc 0x6D).Ok := by
+    unfold Stream.Token.Ok; decide
+  have :=
+    congrArg (fun w : Vt.Vt => (Vt.stick w).top)
+      (h _ (.feed (.init 1 3) (Vt.Ref.Seq.bytes (.decstbm 2 3))) (by decide +kernel) (.esc 0x6D) ok
         (.inl rfl))
   exact absurd this (by decide +kernel)
 

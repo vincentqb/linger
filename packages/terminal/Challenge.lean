@@ -310,6 +310,24 @@ theorem replay_restores_rejects_neverStashed :
                     Vt.Vt.repeats v w (w.feed bytes) := by
   sorry
 
+@[kills replay_restores]
+theorem replay_restores_rejects_ris_keeps_slots :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v w : Vt.Vt),
+            Vt.Rearms (Vt.Ref.slotsKept Vt.Vt.feed Vt.Vt.getSlots) Vt.Vt.colCount Vt.Vt.getRow
+                Vt.Vt.cursorPos Vt.Vt.cursorWaits Vt.Vt.atBoundary Vt.Vt.stashedCursor v →
+              ∃ bytes,
+                Replay.Emits Replay.next budget (Replay.start v) bytes ∧
+                  Vt.Restores
+                    (Vt.Live Vt.Vt.init (Vt.Ref.slotsKept Vt.Vt.feed Vt.Vt.getSlots) Vt.Vt.resize
+                      Vt.Vt.quiesce Vt.Vt.Decodable)
+                    (Vt.Ref.slotsKept Vt.Vt.feed Vt.Vt.getSlots) Vt.Vt.colCount Vt.Vt.rowCount
+                    Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick
+                    Vt.Vt.atBoundary Vt.Vt.repeats v w
+                    ((Vt.Ref.slotsKept Vt.Vt.feed Vt.Vt.getSlots) w bytes) := by
+  sorry
+
 @[witness replay_restores]
 theorem replay_restores_applies :
     ∃ (budget : Nat) (_ : 0 < budget) (v : Vt.Vt) (_ : Vt.Vt),
@@ -3829,47 +3847,6 @@ theorem vt_conforms_rejects_scorc_parameter_ignored :
   sorry
 
 @[kills vt_conforms]
-theorem vt_conforms_rejects_lock_ignored :
-    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
-        (∀ v,
-            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
-              Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
-              (screen v)) ∧
-          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
-            Vt.Live Vt.Vt.init (Vt.Ref.readsAs (Vt.Ref.Seq.bytes .memLock) [0x7F] Vt.Vt.feed)
-                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
-              v.atBoundary = true →
-              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
-                s →
-              s.Ok →
-              Vt.Ref.Same
-                (screen ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes .memLock) [0x7F] Vt.Vt.feed) v s.bytes))
-                (Vt.Ref.Seq.apply (screen v) s) := by
-  sorry
-
-@[kills vt_conforms]
-theorem vt_conforms_rejects_unlock_ignored :
-    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
-        (∀ v,
-            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
-              Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
-              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
-              (screen v)) ∧
-          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
-            Vt.Live Vt.Vt.init (Vt.Ref.readsAs (Vt.Ref.Seq.bytes .memUnlock) [0x7F] Vt.Vt.feed)
-                Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
-              v.atBoundary = true →
-              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
-                s →
-              s.Ok →
-              Vt.Ref.Same
-                (screen
-                  ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes .memUnlock) [0x7F] Vt.Vt.feed) v s.bytes))
-                (Vt.Ref.Seq.apply (screen v) s) := by
-  sorry
-
-@[kills vt_conforms]
 theorem vt_conforms_rejects_restore_keeps_charsets :
     ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
         (∀ v,
@@ -4337,6 +4314,25 @@ theorem vt_conforms_rejects_ris_saves :
                   ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes .ris)
                       (Vt.Ref.Seq.bytes .ris ++ Vt.Ref.Seq.bytes (.save [7])) Vt.Vt.feed)
                     v s.bytes))
+                (Vt.Ref.Seq.apply (screen v) s) := by
+  sorry
+
+@[kills vt_conforms]
+theorem vt_conforms_rejects_ris_keeps_slots :
+    ¬∃ screen : Vt.Vt → Vt.Ref.Screen,
+        (∀ v,
+            Vt.Ref.Reads Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
+              Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.windowTitle Vt.Vt.repeats
+              Vt.Vt.scrollback Vt.Vt.historyEnds Vt.Vt.savedCursor Vt.Vt.stashedCursor Vt.sbCap v
+              (screen v)) ∧
+          ∀ (v : Vt.Vt) (s : Vt.Ref.Seq),
+            Vt.Live Vt.Vt.init (Vt.Ref.slotsKept Vt.Vt.feed Vt.Vt.getSlots) Vt.Vt.resize
+                Vt.Vt.quiesce Vt.Vt.Decodable v →
+              v.atBoundary = true →
+              Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
+                s →
+              s.Ok →
+              Vt.Ref.Same (screen ((Vt.Ref.slotsKept Vt.Vt.feed Vt.Vt.getSlots) v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
   sorry
 
@@ -5692,6 +5688,34 @@ theorem passes_listed_rejects_shape_several :
                     false := by
   sorry
 
+@[kills passes_listed]
+theorem passes_listed_rejects_lock_shown :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          ∀ (t : Stream.Token),
+            t.Ok →
+              ((Stream.releases [0x1B, 0x6C] Mediation.feed) v .ground t.bytes).visible = t.bytes →
+              t.passes = true ∨
+                t.verdict = .widens ∧
+                  Stream.dropsVs16 Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos
+                      Vt.Vt.getModes v =
+                    false := by
+  sorry
+
+@[kills passes_listed]
+theorem passes_listed_rejects_unlock_shown :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          ∀ (t : Stream.Token),
+            t.Ok →
+              ((Stream.releases [0x1B, 0x6D] Mediation.feed) v .ground t.bytes).visible = t.bytes →
+              t.passes = true ∨
+                t.verdict = .widens ∧
+                  Stream.dropsVs16 Vt.Vt.feed Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos
+                      Vt.Vt.getModes v =
+                    false := by
+  sorry
+
 @[witness passes_listed]
 theorem passes_listed_applies :
     ∃ (v : Vt.Vt) (_ : v.atBoundary = true) (t : Stream.Token) (_ : t.Ok),
@@ -6275,6 +6299,54 @@ theorem vt_ignores_rejects_meta_kept :
                 (Vt.Ref.readsAs [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x33, 0x34, 0x68]
                     [0x1B, 0x5B, 0x3F, 0x31, 0x68] Vt.Vt.feed)
                   v [0x7F] := by
+  sorry
+
+@[kills vt_ignores]
+theorem vt_ignores_rejects_lock_moves :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init
+            (Vt.Ref.readsAs [0x1B, 0x6C] (Vt.Ref.Seq.bytes (.decstbm 2 3)) Vt.Vt.feed) Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          ∀ (t : Stream.Token),
+            t.Ok →
+              t.verdict = .withheld ∨
+                t.verdict = .owned ∨
+                t.verdict = .widens ∧
+                  Stream.dropsVs16
+                      (Vt.Ref.readsAs [0x1B, 0x6C] (Vt.Ref.Seq.bytes (.decstbm 2 3)) Vt.Vt.feed)
+                      Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes v =
+                    true →
+              (Vt.Ref.readsAs [0x1B, 0x6C] (Vt.Ref.Seq.bytes (.decstbm 2 3)) Vt.Vt.feed)
+                  ((Vt.Ref.readsAs [0x1B, 0x6C] (Vt.Ref.Seq.bytes (.decstbm 2 3)) Vt.Vt.feed) v
+                    t.bytes)
+                  [0x7F] =
+                (Vt.Ref.readsAs [0x1B, 0x6C] (Vt.Ref.Seq.bytes (.decstbm 2 3)) Vt.Vt.feed) v
+                  [0x7F] := by
+  sorry
+
+@[kills vt_ignores]
+theorem vt_ignores_rejects_unlock_moves :
+    ¬∀ (v : Vt.Vt),
+        Vt.Live Vt.Vt.init
+            (Vt.Ref.readsAs [0x1B, 0x6D] (Vt.Ref.Seq.bytes (.decstbm 1 3)) Vt.Vt.feed) Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.Decodable v →
+          v.atBoundary = true →
+          ∀ (t : Stream.Token),
+            t.Ok →
+              t.verdict = .withheld ∨
+                t.verdict = .owned ∨
+                t.verdict = .widens ∧
+                  Stream.dropsVs16
+                      (Vt.Ref.readsAs [0x1B, 0x6D] (Vt.Ref.Seq.bytes (.decstbm 1 3)) Vt.Vt.feed)
+                      Vt.Vt.colCount Vt.Vt.getRow Vt.Vt.cursorPos Vt.Vt.getModes v =
+                    true →
+              (Vt.Ref.readsAs [0x1B, 0x6D] (Vt.Ref.Seq.bytes (.decstbm 1 3)) Vt.Vt.feed)
+                  ((Vt.Ref.readsAs [0x1B, 0x6D] (Vt.Ref.Seq.bytes (.decstbm 1 3)) Vt.Vt.feed) v
+                    t.bytes)
+                  [0x7F] =
+                (Vt.Ref.readsAs [0x1B, 0x6D] (Vt.Ref.Seq.bytes (.decstbm 1 3)) Vt.Vt.feed) v
+                  [0x7F] := by
   sorry
 
 @[witness vt_ignores]
