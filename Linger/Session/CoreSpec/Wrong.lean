@@ -752,6 +752,17 @@ end Linger.Session.Driver
 
 namespace Linger.Session.Checkpoint
 
+/-- A title cut at a character, as linger cut one through step 563, rather than between glyphs:
+its longest start within `Terminal.Vt.Ref.titleCap` bytes of UTF-8, so that the first half of a
+flag or a character without its VS16 may end it. -/
+@[expose]
+def splitTitle (t : String) : String :=
+  String.ofList
+    (t.toList.take
+      (((List.range (t.toList.length + 1)).filter fun n =>
+            decide (((t.toList.take n).map Char.utf8Size).sum ≤ Terminal.Vt.Ref.titleCap)).foldl
+        max 0))
+
 namespace Store
 
 /-- A wrong store: `S`, loading no checkpoint from any bytes, as a reader that refused every file
@@ -764,6 +775,15 @@ would. The headline that every format reads back is shown to reject it. -/
 @[expose]
 def savesOnly {V : Type} (S : Store V) (c : Ckpt V) : Store V :=
   { S with save := fun _ => S.save c }
+
+/-- A wrong store: `S`, saving each checkpoint with its terminal's title, as `title` reads it, cut
+at a character rather than between glyphs (`splitTitle`) and set as `retitle` sets it, so that the
+first half of a flag may end a title that loads. The headline that a saved title loads cut
+between glyphs is shown to reject it. -/
+@[expose]
+def splitsTitles {V : Type} (title : V → String) (retitle : V → String → V) (S : Store V) :
+    Store V :=
+  { S with save := fun c => S.save { c with vt := retitle c.vt (splitTitle (title c.vt)) } }
 
 /-- A wrong store: `S`, whose loads drop a checkpoint's description, as a reader that forgot the
 field would. The headline that every format reads back is shown to reject it. -/

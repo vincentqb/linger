@@ -1,6 +1,7 @@
 module
 
 import all Terminal.CoreCode.Vt
+import all Terminal.Proofs.Cut
 
 -- No `public section`, and that is forced by the `Vt` seal. `import all` grants *access* to a
 -- private field, but a **public** declaration's type may still not mention one — so
@@ -222,104 +223,34 @@ theorem good_init (cols rows : Nat) : Good (Vt.init cols rows) := by
 A run's title holds at most `Ref.titleCap` bytes of UTF-8, none of them one that ends or cancels
 an OSC. The door cuts a record's title to one (`Vt.titleFit`) and keeps one a run sets as it is. -/
 
-/-- The UTF-8 of a list of characters is its first character's and then the rest's. -/
-theorem size_utf8Encode_cons (c : Char) (cs : List Char) :
-    (List.utf8Encode (c :: cs)).size = c.utf8Size + (List.utf8Encode cs).size := by
-  rw [List.utf8Encode_cons, ByteArray.size_append, List.utf8Encode_singleton, List.size_toByteArray,
-    String.length_utf8EncodeChar]
-
-/-- The UTF-8 of a list of characters takes each character's bytes. -/
-theorem size_utf8Encode (cs : List Char) :
-    (List.utf8Encode cs).size = (cs.map Char.utf8Size).sum := by
-  induction cs with
-  | nil => simp
-  | cons c cs ih => rw [size_utf8Encode_cons, ih, List.map_cons, List.sum_cons]
-
-/-- A cut takes at most its bytes. -/
-theorem size_cutBytes (cs : List Char) (n : Nat) :
-    (List.utf8Encode (Vt.cutBytes cs n)).size ≤ n := by
-  induction cs generalizing n with
-  | nil => simp [Vt.cutBytes]
-  | cons c cs ih =>
-    unfold Vt.cutBytes
-    split
-    · rename_i hc
-      rw [size_utf8Encode_cons]
-      have := ih (n - c.utf8Size)
-      omega
-    · simp
-
-/-- A list within the bytes is its own cut. -/
-theorem cutBytes_of_le {cs : List Char} {n : Nat} (h : (List.utf8Encode cs).size ≤ n) :
-    Vt.cutBytes cs n = cs := by
-  induction cs generalizing n with
-  | nil => rfl
-  | cons c cs ih =>
-    rw [size_utf8Encode_cons] at h
-    unfold Vt.cutBytes
-    rw [ite_eq_left (show c.utf8Size ≤ n by omega), ih (by omega)]
-
-/-- A cut keeps only characters of its list. -/
-theorem mem_of_mem_cutBytes {cs : List Char} {n : Nat} {c : Char} (h : c ∈ Vt.cutBytes cs n) :
-    c ∈ cs := by
-  induction cs generalizing n with
-  | nil => simp [Vt.cutBytes] at h
-  | cons d cs ih =>
-    unfold Vt.cutBytes at h
-    split at h
-    · rcases List.mem_cons.mp h with rfl | h'
-      · exact List.mem_cons_self
-      · exact List.mem_cons_of_mem _ (ih h')
-    · simp at h
-
 /-- What a record's title loads as is a title a run sets. -/
 theorem titleFit_titled (t : String) : Ref.Titled (Vt.titleFit t) := by
   unfold Vt.titleFit Ref.Titled
   refine ⟨?_, fun c hc => ?_⟩
-  · rw [← String.size_toByteArray, String.toByteArray_ofList]
-    exact size_cutBytes _ _
+  · rw [Cut.utf8ByteSize_ofList]
+    exact Cut.glyphs_fits _ _ _
   · rw [String.toList_ofList] at hc
-    simpa using (List.mem_filter.mp (mem_of_mem_cutBytes hc)).2
+    simpa using (List.mem_filter.mp ((Cut.glyphs_prefix _ _ _).subset hc)).2
 
 /-- A title a run sets loads as itself. -/
 theorem titleFit_of_titled {t : String} (h : Ref.Titled t) : Vt.titleFit t = t := by
   unfold Vt.titleFit
   have hf : t.toList.filter (fun c => !Ref.titleStop c) = t.toList :=
     List.filter_eq_self.mpr fun c hc => by simp [h.2 c hc]
-  rw [hf, cutBytes_of_le, String.ofList_toList]
-  rw [String.utf8Encode_toList, String.size_toByteArray]
-  exact h.1
+  have hs := Cut.utf8ByteSize_ofList t.toList
+  rw [String.ofList_toList] at hs
+  rw [hf,
+    Cut.glyphs_of_fits
+      (by
+        rw [← hs]; exact h.1),
+    String.ofList_toList]
 
-/-- The title an OSC's payload of at most `Ref.titleCap` bytes sets, none of them BEL, ESC, CAN or
-SUB, is one a run sets. -/
-theorem titled_of_payload {text : List UInt8} {t : String}
-    (ht : String.fromUTF8? ⟨text.toArray⟩ = some t) (hle : text.length ≤ Ref.titleCap)
-    (hcl : ∀ b ∈ text, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) : Ref.Titled t := by
-  have hb : t.toByteArray = ⟨text.toArray⟩ := by
-    unfold String.fromUTF8? at ht
-    split at ht
-    · cases ht
-      rfl
-    · cases ht
-  have he : t.toList.flatMap String.utf8EncodeChar = text := by
-    have e := congrArg (fun b : ByteArray => b.data.toList) (String.utf8Encode_toList (b := t))
-    simpa [hb, List.utf8Encode, List.data_toByteArray] using e
-  refine ⟨?_, fun c hc => ?_⟩
-  · rw [← String.size_toByteArray, hb]
-    show text.toArray.size ≤ Ref.titleCap
-    simpa using hle
-  · cases hs : Ref.titleStop c
-    · rfl
-    · exfalso
-      have hm : ∀ x ∈ String.utf8EncodeChar c, x ∈ text := fun x hx =>
-        he ▸ List.mem_flatMap.mpr ⟨c, hc, hx⟩
-      unfold Ref.titleStop at hs
-      simp only [Bool.or_eq_true, beq_iff_eq, or_assoc] at hs
-      rcases hs with rfl | rfl | rfl | rfl
-      · exact (hcl _ (hm 0x07 (by decide))).1 rfl
-      · exact (hcl _ (hm 0x1B (by decide))).2.1 rfl
-      · exact (hcl _ (hm 0x18 (by decide))).2.2.1 rfl
-      · exact (hcl _ (hm 0x1A (by decide))).2.2.2 rfl
+/-- The door cuts a record's title as a run cuts one: the characters of it but those that end or
+cancel an OSC, cut by the specification's `Ref.titleCut`. -/
+theorem titleFit_eq (t : String) :
+    Vt.titleFit t = String.ofList (Ref.titleCut (t.toList.filter fun c => !Ref.titleStop c)) := by
+  unfold Vt.titleFit Ref.titleCut
+  rw [Cut.glyphs_eq]
 
 /-! ### The decoder's door
 
@@ -1692,28 +1623,22 @@ theorem cancel {v : Vt} (b : UInt8) (h : Good v) : Good (v.cancel b) := by
   unfold Vt.cancel
   exact ctl _ (set_ground h)
 
-theorem oscFinish {v : Vt} (acc : Array UInt8) (hacc : acc.size ≤ 2048)
+theorem oscFinish {v : Vt} (acc : Array UInt8)
     (hcl : ∀ b ∈ acc.toList, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) (h : Good v) :
     Good (v.oscFinish acc) := by
   have hg := set_ground h
   have hpay :
     ∀ (p : UInt8) (text : List UInt8) (t : String),
       acc.toList = p :: 0x3B :: text →
-        String.fromUTF8? ⟨text.toArray⟩ = some t →
+        Cut.title text = some t →
         Good
           { v with
             pstate := .ground, title := t } :=
     fun p text t he ht =>
     { hg with
       titleOk :=
-        titled_of_payload ht
-          (by
-            have hl := congrArg List.length he
-            rw [Array.length_toList] at hl
-            simp only [List.length_cons] at hl
-            unfold Ref.titleCap
-            omega)
-          fun b hb => hcl b (he ▸ List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hb)) }
+        Cut.title_titled ht fun b hb =>
+          hcl b (he ▸ List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hb)) }
   unfold Vt.oscFinish
   dsimp only
   split
@@ -1895,7 +1820,7 @@ theorem oscEscape {v : Vt} (acc : Array UInt8) (b : UInt8) (hacc : acc.size ≤ 
   split
   · exact high _ _ ⟨hacc, hcl⟩ h
   split
-  · exact oscFinish _ hacc hcl h
+  · exact oscFinish _ hcl h
   split
   · exact h
   split
@@ -1912,7 +1837,7 @@ theorem stepOsc {v : Vt} (acc : Array UInt8) (e : Bool) (b : UInt8) (hacc : acc.
   split
   · exact oscEscape _ _ hacc hcl h
   split
-  · exact oscFinish _ hacc hcl h
+  · exact oscFinish _ hcl h
   rename_i hbel
   split
   · exact set_pstate_osc _ _ hacc hcl h

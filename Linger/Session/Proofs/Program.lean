@@ -2656,7 +2656,12 @@ theorem feed_clip (v : Vt.Vt) (n : Nat) (hn : n + 8 ≤ Mediation.holdCap) :
     simp only [Stream.oscVerdict, hnum, List.contains_append, List.contains_replicate, head, letter,
       Bool.false_and, Bool.or_false, Bool.false_eq_true, ↓reduceIte]
     rfl
-  rw [ite_eq_left shown] at whole
+  have other :
+    ¬(Stream.oscNumber ([0x35, 0x32, 0x3B, 0x63, 0x3B] ++ List.replicate n 0x41) = some 0 ∨
+        Stream.oscNumber ([0x35, 0x32, 0x3B, 0x63, 0x3B] ++ List.replicate n 0x41) = some 2) := by
+    rw [hnum]
+    decide
+  rw [Mediation.Whole.oscEnd_visible, ite_eq_right other, ite_eq_left shown] at whole
   exact whole
 
 /-- A transition that cuts the bytes a chunk of output sends every 64 KiB (`cutsEvenly`), at a

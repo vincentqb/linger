@@ -2396,6 +2396,47 @@ theorem loadBytes_retagged {v : Nat} (hv : v ∈ [3, 4, 5, 6, 7, 8, 9]) (c : Ckp
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
   rcases hv with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
 
+theorem map_pair (o : Option Vt) (f : Vt → Vt) (rest : List UInt8) :
+    (o.map f).map (fun w => (w, rest)) = (o.map fun w => (w, rest)).map fun p => (f p.1, p.2) := by
+  cases o <;> rfl
+
+/-- A terminal's record of another title reads as the record does, with that title as the door
+cuts one (`Vt.titleFit`). -/
+theorem rVt_retitle (v : Vt) (t : String) (rest : List UInt8) :
+    rVt 4 (wVt { v with title := t } ++ rest) =
+      (rVt 4 (wVt v ++ rest)).map fun p => ({ p.1 with title := Vt.titleFit t }, p.2) := by
+  rw [rVt_fields, rVt_fields, show within { v with title := t } = within v from rfl,
+    Vt.ofDecoded_retitle v t]
+  cases within v
+  · rfl
+  · rw [ite_eq_left rfl, ite_eq_left rfl]
+    exact map_pair _ (fun w => { w with title := Vt.titleFit t }) rest
+
+/-- **A checkpoint of another title loads exactly when the checkpoint does**, with that title as
+the door cuts one (`Vt.titleFit`). -/
+theorem load_save_retitle (c : Ckpt Vt.Vt) (t : String) :
+    load (save { c with vt := { c.vt with title := t } }) =
+      (load (save c)).map fun d => { d with vt := { d.vt with title := Vt.titleFit t } } := by
+  unfold load
+  rw [stripMagic_save, stripMagic_save, save_drop, save_drop]
+  simp only [Option.bind_eq_bind, Option.bind_some, rVt_ten]
+  rw [rVt_retitle]
+  cases rVt 4 (wVt c.vt ++ (wStr c.cwd ++ wList (wPair wStr wStr) c.fields)) with
+  | none => rfl
+  | some p =>
+    obtain ⟨vt, r1⟩ := p
+    simp only [Option.map_some, Option.bind_some]
+    cases rStr r1 with
+    | none => rfl
+    | some q =>
+      obtain ⟨cwd, r2⟩ := q
+      simp only [Option.bind_some]
+      cases rList (rPair rStr rStr) r2 with
+      | none => rfl
+      | some r =>
+        obtain ⟨labels, r3⟩ := r
+        cases r3 <;> rfl
+
 /-- Two records' common bytes keep a byte both hold at one place. -/
 theorem common_cons_same (x : UInt8) (a b : List UInt8) :
     common (x :: a) (x :: b) = x :: common a b := by simp [common]

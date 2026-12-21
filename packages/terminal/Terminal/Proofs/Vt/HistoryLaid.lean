@@ -801,4 +801,24 @@ theorem ofDecoded_fit_live {v : Vt} (h : LiveReachableVt v.fit) :
   ofDecoded_fit (good_of_liveReachable h) (renderable_of_liveReachable h)
     (tabsOk_of_liveReachable h) (historyLaid_of_liveReachable h)
 
+/-- **The door reads a record's title alone**: a record of another title loads as the record does,
+with that title as the door cuts one (`Vt.titleFit`). -/
+theorem ofDecoded_retitle (v : Vt) (t : String) :
+    Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen v.modes v.top v.bot v.tabs v.sb v.altGrid
+        v.saved t v.g0Line v.g1Line v.shiftOut v.bell v.last v.slots v.altKept v.altSaved v.ends
+        v.stashEnds v.keptEnds =
+      (Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen v.modes v.top v.bot v.tabs v.sb v.altGrid
+            v.saved v.title v.g0Line v.g1Line v.shiftOut v.bell v.last v.slots v.altKept v.altSaved
+            v.ends v.stashEnds v.keptEnds).map
+        fun w => { w with title := Vt.titleFit t } := by
+  unfold Vt.ofDecoded Vt.fitWithin
+  generalize Vt.titleFit t = s
+  generalize Vt.titleFit v.title = s'
+  by_cases hd : Vt.dimsOk v.cols v.rows = true
+  · simp only [hd, ↓reduceDIte]
+    rw [fit_withParser v s, fit_withParser v s', Option.map_ite]
+    generalize Vt.fit v = w
+    rfl
+  · rw [dite_eq_right hd, dite_eq_right hd, Option.map_none]
+
 end Terminal.Vt

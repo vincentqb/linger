@@ -688,17 +688,21 @@ example :
   native_decide
 
 /-- A record whose title holds BEL, ESC, CAN or SUB, as a linger kept one before CAN and SUB
-cancelled an OSC, or more than 2046 bytes, loads without those characters and cut at a character
-to 2046 bytes; a title of 2046 bytes loads as it is. -/
+cancelled an OSC, or more than 2042 bytes, loads without those characters and cut between glyphs
+to 2042 bytes, so that a title an older linger cut at a character to 2046 bytes loads cut at a
+glyph; a title of 2042 bytes loads as it is. -/
 example :
     (let title := fun (t : String) =>
         (load (save { vt := { Vt.init 4 2 with title := t }, cwd := "", fields := [] })).map
           (·.vt.title)
      let ascii := fun (n : Nat) => String.ofList (List.replicate n 'a')
       let accented := fun (n : Nat) => String.ofList (List.replicate n '\u00E9')
-      title "a\x07b\x1Bc\x18d\x1Ae" == some "abcde" && title (ascii 2047) == some (ascii 2046) &&
-        title ("a" ++ accented 1023) == some ("a" ++ accented 1022) &&
-        title (ascii 2046) == some (ascii 2046)) =
+      title "a\x07b\x1Bc\x18d\x1Ae" == some "abcde" && title (ascii 2047) == some (ascii 2042) &&
+        title ("a" ++ accented 1023) == some ("a" ++ accented 1020) &&
+        title (ascii 2042) == some (ascii 2042) &&
+        title (ascii 2042 ++ "🇫") == some (ascii 2042) &&
+        title (ascii 2038 ++ "🇫🇷") == some (ascii 2038) &&
+        title (ascii 2038 ++ "❤\uFE0Fé") == some (ascii 2038)) =
       true := by
   native_decide
 

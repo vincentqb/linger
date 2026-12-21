@@ -200,7 +200,7 @@ def next (budget : Nat) (p : Plan) : Option (Render.Bytes × Plan) :=
       if text.isEmpty then some ([], { parts })
       else
         -- At most 4096 scalars (16384 UTF-8 bytes), for a title of any length, though a title
-        -- a session holds, or one a checkpoint loads, fits one slice: it is at most 2046 bytes
+        -- a session holds, or one a checkpoint loads, fits one slice: it is at most 2042 bytes
         -- (`Vt.Ref.titleCap`). The slice keeps the original string shared.
         some
           ([],

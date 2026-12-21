@@ -3769,6 +3769,16 @@ theorem formats_round_trip_rejects_asks_idle_two :
             Vt.Vt.stashedCursor afterSave := by
   sorry
 
+theorem titles_load_cut : Checkpoint.TitlesCut Session.store Vt.Vt.windowTitle Vt.Vt.withTitle := by
+  sorry
+
+@[kills titles_load_cut]
+theorem titles_load_cut_rejects_split :
+    ¬Checkpoint.TitlesCut
+        (Checkpoint.Store.splitsTitles Vt.Vt.windowTitle Vt.Vt.withTitle Session.store)
+        Vt.Vt.windowTitle Vt.Vt.withTitle := by
+  sorry
+
 theorem names_one_to_one
     (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat))
     (noReplace : Os.Place.NoReplace placed) :
@@ -6285,6 +6295,18 @@ theorem views_stable_rejects_titleless :
 theorem views_stable_rejects_bidi_title :
     ¬App.ViewsStable.on Terminal.ops Selector.impl Session.impl
         (Display.Listings.bidiTitle Display.listing) := by
+  sorry
+
+@[kills views_stable]
+theorem views_stable_rejects_splits_notices :
+    ¬App.ViewsStable.on Terminal.ops Selector.impl Session.impl
+        (Display.Listings.splitsNotices Display.listing) := by
+  sorry
+
+@[kills views_stable]
+theorem views_stable_rejects_splits_titles :
+    ¬App.ViewsStable.on Terminal.ops Selector.impl Session.impl
+        (Display.Listings.splitsTitles Display.listing) := by
   sorry
 
 @[kills views_stable]

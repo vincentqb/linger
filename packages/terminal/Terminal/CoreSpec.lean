@@ -1386,13 +1386,18 @@ def Seq.bytes : Seq → List UInt8
   | .shape k => [0x1B, 0x5B] ++ dec k.val ++ [0x20, 0x71]
   | .save ns => [0x1B, 0x5B, 0x3F] ++ params ns ++ [0x73]
 
+/-- The most bytes of UTF-8 a title a run sets holds: the 2048 an OSC payload keeps, less the two
+of `0;` or `2;` and the four of the character after them, which tells whether a glyph ends there
+(`titleCut`). -/
+@[expose]
+def titleCap : Nat := 2042
+
 /-- A sequence of the set as a program writes it: a printable character takes one column, a
 parameter is at most 65535, the most a 16-bit `ws_col` counts and where Ghostty 1.4.0, VTE 0.84.3
 and xterm 414 saturate one, as DEC's terminals saturate theirs at 9999, an SGR, SCOSC, SCORC or
-XTSAVE has at most 30 parameters, a title holds no BEL, ESC, CAN or SUB and fits the 2048 bytes an
-OSC payload keeps, `0;` or `2;` included, a format character is one, a mouse mode is a protocol,
-highlight tracking (1001) only reset, which linger does not track, and an encoding's mode selects
-one. -/
+XTSAVE has at most 30 parameters, a title holds no BEL, ESC, CAN or SUB and fits the bytes a title
+a run sets holds (`titleCap`), a format character is one, a mouse mode is a protocol, highlight
+tracking (1001) only reset, which linger does not track, and an encoding's mode selects one. -/
 @[expose]
 def Seq.Ok : Seq → Prop
   | .print c => Render.Printable c ∧ width c = 1
@@ -1405,7 +1410,7 @@ def Seq.Ok : Seq → Prop
   | .sgr attrs => (attrs.flatMap Sgr.params).length ≤ 30
   | .title _ text =>
     (∀ b ∈ text.toUTF8.data.toList, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) ∧
-      text.toUTF8.data.size + 2 ≤ 2048
+      text.utf8ByteSize ≤ titleCap
   | .format c => Format c
   | _ => True
 
@@ -1963,6 +1968,16 @@ start, at its end, and before a character that begins a glyph of its own. -/
 @[expose]
 def cuts (text : List Char) (n : Nat) : Bool := n == 0 || (Typing.start.begins text).getD n true
 
+/-- **The longest start of a text within a room that ends between glyphs**: the first `n`
+characters of `text`, for the greatest `n` at which the text may be cut (`cuts`) whose characters
+take at most `room`, each as much as `size` gives it; the whole text when it fits. -/
+@[expose]
+def glyphsWithin (size : Char → Nat) (room : Nat) (text : List Char) : List Char :=
+  text.take
+    (((List.range (text.length + 1)).filter fun n =>
+          decide (((text.take n).map size).sum ≤ room) && cuts text n).foldl
+      max 0)
+
 /-! ### What leaves a padded end without its glyph -/
 
 /-- A sequence that leaves the cells of a row `R` that ends padded as they are while the row after
@@ -2117,15 +2132,29 @@ no title a run sets holds it. -/
 @[expose]
 def titleStop (c : Char) : Bool := c == '\x07' || c == '\x1B' || c == '\x18' || c == '\x1A'
 
-/-- The most bytes of UTF-8 a title a run sets holds: the 2048 an OSC payload keeps, less the two
-of `0;` or `2;`. -/
-@[expose]
-def titleCap : Nat := 2046
-
 /-- Whether `t` is a title a run sets: at most `titleCap` bytes of UTF-8, and none of its
 characters one that ends or cancels an OSC (`titleStop`). -/
 @[expose]
 def Titled (t : String) : Prop := t.utf8ByteSize ≤ titleCap ∧ ∀ c ∈ t.toList, titleStop c = false
+
+/-- **A title as a run sets it from its text**: its longest start within `titleCap` bytes of UTF-8
+that ends between glyphs (`glyphsWithin`), so that a title past linger's own bound shows its start
+rather than a stale title, where terminals vary: Ghostty 1.4.0 ignores an OSC past the 2048 bytes
+it keeps, VTE 0.84.3 one past 4096 characters and resets a title past 1024 bytes, tmux 3.8a
+ignores one past its 1 MiB input buffer, and kitty 0.51.1 keeps a title of up to 256 KiB. A glyph
+is the reference's (`Typing.joins`), which parts an emoji ZWJ sequence before each emoji, as
+VTE 0.84.3 measures one (`splits`, `vt_never_narrower`). -/
+@[expose]
+def titleCut (text : List Char) : List Char := glyphsWithin Char.utf8Size titleCap text
+
+/-- **A title's text as a run reads it from the bytes an OSC keeps of it**, `bs`, those after
+`0;` or `2;`: their UTF-8; or, when they fill the `titleCap` and four bytes kept, the UTF-8 of the
+longest of them and of them less one, two or three bytes at the end that is UTF-8, since the cap
+may cut a character short; `none` when none is. -/
+@[expose]
+def titleText (bs : List UInt8) : Option (List Char) :=
+  (if bs.length < titleCap + 4 then [0] else [0, 1, 2, 3]).findSome? fun cut =>
+    (String.fromUTF8? ⟨(bs.take (bs.length - cut)).toArray⟩).map String.toList
 
 /-- The resets of every mouse protocol, X10's (9), 1000, highlight tracking (1001), 1002 and
 1003, which leave a terminal tracking none, whichever it tracked. -/
@@ -3014,10 +3043,12 @@ namespace Terminal.Title
 @[expose]
 def cap : Nat := 500
 
-/-- The window title linger writes for `title`: its first `cap` characters, each scrubbed, so that
-none ends the title or begins a sequence of its own. -/
+/-- The window title linger writes for `title`: its characters, each scrubbed, so that none ends
+the title or begins a sequence of its own, as many as end between glyphs within `cap` of them
+(`Vt.Ref.glyphsWithin`), so that no glyph loses a character that joins it. -/
 @[expose]
-def shown (title : String) : List Char := (title.toList.take cap).map Render.scrub
+def shown (title : String) : List Char :=
+  Vt.Ref.glyphsWithin (fun _ => 1) cap (title.toList.map Render.scrub)
 
 end Terminal.Title
 
@@ -3638,14 +3669,14 @@ def Token.Ok : Token → Prop
   | .stray b => 0x80 ≤ b ∧ b ≤ 0xC1 ∨ 0xF5 ≤ b
 
 /-- The window title after a token: OSC 0 and OSC 2 (xterm's `ctlseqs`) set it to their text when
-it is UTF-8, and `0` or `2` alone to the empty one; nothing else sets it, OSC 1, the icon name,
-among them, nor RIS (`ESC c`), which keeps it, as Ghostty 1.4.0, kitty 0.51.1 and tmux 3.8a do,
-where VTE 0.84.3 empties it. -/
+it is UTF-8, as a run reads and cuts one (`Vt.Ref.titleText`, `Vt.Ref.titleCut`), and `0` or `2`
+alone to the empty one; nothing else sets it, OSC 1, the icon name, among them, nor RIS (`ESC c`),
+which keeps it, as Ghostty 1.4.0, kitty 0.51.1 and tmux 3.8a do, where VTE 0.84.3 empties it. -/
 @[expose]
 def Token.retitle (title : String) : Token → String
   | .osc [0x30] _ | .osc [0x32] _ => ""
   | .osc (0x30 :: 0x3B :: rest) _ | .osc (0x32 :: 0x3B :: rest) _ =>
-    (String.fromUTF8? ⟨rest.toArray⟩).getD title
+    ((Vt.Ref.titleText rest).map fun cs => String.ofList (Vt.Ref.titleCut cs)).getD title
   | _ => title
 
 /-- The text of the notification a token posts: an OSC whose payload posts one (`noticeOf`). -/

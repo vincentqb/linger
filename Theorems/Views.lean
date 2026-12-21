@@ -44,6 +44,8 @@ import all Linger.Import.Proofs.Resurrect
 import all Linger.Selector.Proofs.Picker
 import all Linger.Selector.Proofs.Fetch
 import all Linger.Display.Proofs.Title
+import all Terminal.CoreCode.Cut
+import all Terminal.Proofs.Cut
 import all Linger.Os.Proofs.Answer
 import all Linger.Os.Proofs.Env
 import all Os.Proofs.Wait
@@ -1023,6 +1025,65 @@ private theorem views_stable_rejects_bidi_title_parts :
 theorem views_stable_rejects_bidi_title :
     ¬App.ViewsStable.on Terminal.ops Selector.impl Session.impl
         (Display.Listings.bidiTitle Display.listing) := views_stable_rejects_bidi_title_parts
+
+private theorem views_stable_rejects_splits_notices_parts :
+    ¬App.ViewsStable Selector.impl
+        (fun v : Vt.Vt =>
+          (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        (Display.Listings.splitsNotices Display.listing) := by
+  intro h
+  have told :=
+    h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 (String.ofList (List.replicate 497 'a')) "\u2764\uFE0F"
+  have hm : ("\u2764\uFE0F" : String).isEmpty = false := by decide
+  have hc :
+    Cut.glyphCount (fun _ => 1) Terminal.Title.cap Vt.Ref.Typing.start 0 0 0
+        ((List.replicate 497 'a' ++ ": ".toList ++ "\u2764\uFE0F".toList).map
+          Terminal.Render.scrub) =
+      499 := by
+    rw [List.map_append, List.map_append, List.map_replicate,
+      show Terminal.Render.scrub 'a' = 'a' by decide, List.replicate_succ, List.cons_append,
+      List.cons_append, List.append_assoc,
+      Cut.glyphCount_as (size := fun _ => 1) rfl Terminal.Title.cap 496 _ 0 0 0 _ (by decide)]
+    decide +kernel
+  revert told
+  simp only [Display.Listings.splitsNotices, Display.noticeText, Terminal.Title.shown, toString, hm,
+    Bool.false_eq_true, ↓reduceIte, String.toList_append, String.toList_ofList]
+  rw [← Cut.glyphs_eq, Cut.glyphs, hc]
+  decide +kernel
+
+theorem views_stable_rejects_splits_notices :
+    ¬App.ViewsStable.on Terminal.ops Selector.impl Session.impl
+        (Display.Listings.splitsNotices Display.listing) :=
+  views_stable_rejects_splits_notices_parts
+
+private theorem views_stable_rejects_splits_titles_parts :
+    ¬App.ViewsStable Selector.impl
+        (fun v : Vt.Vt =>
+          (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        (Display.Listings.splitsTitles Display.listing) := by
+  intro h
+  have titled :=
+    congrArg String.toList
+      (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "a"
+        (String.ofList [Char.ofNat 0x1F1EB, Char.ofNat 0x1F1F7]) "" 5)
+  revert titled
+  simp only [Display.Listings.splitsTitles, Display.Title.composed, Name.shown,
+    String.toList_append, String.toList_ofList]
+  decide +kernel
+
+theorem views_stable_rejects_splits_titles :
+    ¬App.ViewsStable.on Terminal.ops Selector.impl Session.impl
+        (Display.Listings.splitsTitles Display.listing) := views_stable_rejects_splits_titles_parts
 
 private theorem views_stable_rejects_relists_read_only_parts :
     ¬App.ViewsStable (Selector.Machine.relistsReadOnly Selector.impl)

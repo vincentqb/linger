@@ -958,6 +958,136 @@ theorem osc_first (w : Vt) (hg : w.pstate = .ground) (hu : w.u8need = 0) (b : UI
   rw [List.foldl_cons, ht]
   rfl
 
+/-- An accumulator with room for a payload keeps all of it. -/
+theorem oscPush_fits :
+    ∀ (bs : List UInt8) (acc : Array UInt8),
+      acc.size + bs.length ≤ 2048 → bs.foldl oscPush acc = acc ++ bs.toArray
+  | [], acc, _ => by simp
+  | b :: bs, acc, h => by
+    have h' : acc.size + bs.length + 1 ≤ 2048 := by
+      simp only [List.length_cons] at h; omega
+    rw [List.foldl_cons, show oscPush acc b = acc.push b from ite_eq_right (by omega),
+      oscPush_fits bs (acc.push b)
+        (by
+          rw [Array.size_push]; omega)]
+    apply Array.ext'
+    simp
+
+/-- An OSC whose payload holds no BEL, ESC, CAN or SUB, from a quiet ground state, is one
+`oscFinish` of the payload's first `oscKept` bytes, and clears REP's character. -/
+theorem osc_long_feed {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (pl : List UInt8)
+    (st : Bool) (hp : ∀ b ∈ pl, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) :
+    v.feed (Stream.Token.osc pl st).bytes =
+      {
+        Vt.oscFinish { v with pstate := .osc (pl.take 2048).toArray false }
+          (pl.take 2048).toArray with
+        last := none } := by
+  have hk : pl.foldl oscPush #[] = (pl.take 2048).toArray := by
+    have e :=
+      oscPush_fits (pl.take 2048) #[]
+        (by
+          rw [Array.size_empty, List.length_take]; omega)
+    rw [Array.empty_append] at e
+    rw [oscPush_take pl #[] (by simp)]
+    exact e
+  rw [Stream.Token.bytes, List.append_assoc, feed_append, feed_cons, esc_step_eq hg hu, feed_cons,
+    feed_nil, step_of_esc_quiet (v := { v with pstate := .esc }) 0x5D rfl hu,
+    show Vt.stepEsc { v with pstate := .esc } 0x5D = { v with pstate := .osc #[] false } from rfl,
+    settle_of_ps _ (by simp), feed_append, osc_run v hu pl #[] hp, hk]
+  exact Conform.osc_end_feed (w := { v with pstate := .osc (pl.take 2048).toArray false }) rfl hu st
+
+/-- A character that neither ends nor cancels an OSC (`Ref.titleStop`) encodes to no byte that
+does. -/
+theorem enc_plain (c : Char) (h : Ref.titleStop c = false) :
+    ∀ b ∈ String.utf8EncodeChar c, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A := by
+  have hle := char_le c
+  have hhi :
+    ∀ m,
+      0x80 ≤ m →
+        m < 256 →
+        UInt8.ofNat m ≠ 0x07 ∧
+          UInt8.ofNat m ≠ 0x1B ∧ UInt8.ofNat m ≠ 0x18 ∧ UInt8.ofNat m ≠ 0x1A := by
+    intro m h1 h2
+    have hm := u8_ofNat_toNat m h2
+    refine ⟨fun e => ?_, fun e => ?_, fun e => ?_, fun e => ?_⟩
+    all_goals
+      rw [e] at hm
+      simp only [UInt8.reduceToNat] at hm
+      omega
+  rw [← utf8_eq_utf8EncodeChar]
+  unfold utf8
+  dsimp only
+  rw [show min c.toNat 0x10FFFF = c.toNat by omega]
+  intro b hb
+  by_cases h1 : c.toNat < 0x80
+  · rw [ite_eq_left h1, List.mem_singleton] at hb
+    subst hb
+    have hm := u8_ofNat_toNat c.toNat (by omega)
+    have hc : ∀ n, c.toNat = n → Ref.titleStop (Char.ofNat n) = false := fun n e => by
+      rw [← e, Char.ofNat_toNat]; exact h
+    refine ⟨fun e => ?_, fun e => ?_, fun e => ?_, fun e => ?_⟩
+    all_goals
+      rw [e] at hm
+      simp only [UInt8.reduceToNat] at hm
+      exact absurd (hc _ hm.symm) (by decide)
+  rw [ite_eq_right h1] at hb
+  by_cases h2 : c.toNat < 0x800
+  · rw [ite_eq_left h2] at hb
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hb
+    rcases hb with rfl | rfl <;> exact hhi _ (by omega) (by omega)
+  rw [ite_eq_right h2] at hb
+  by_cases h3 : c.toNat < 0x10000
+  · rw [ite_eq_left h3] at hb
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hb
+    rcases hb with rfl | rfl | rfl <;> exact hhi _ (by omega) (by omega)
+  · rw [ite_eq_right h3] at hb
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hb
+    rcases hb with rfl | rfl | rfl | rfl <;> exact hhi _ (by omega) (by omega)
+
+/-- A text none of whose characters ends or cancels an OSC encodes to no byte that does. -/
+theorem enc_plain_text (T : List Char) (h : ∀ c ∈ T, Ref.titleStop c = false) :
+    ∀ b ∈ T.flatMap String.utf8EncodeChar, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A := by
+  intro b hb
+  obtain ⟨c, hc, hb⟩ := List.mem_flatMap.mp hb
+  exact enc_plain c (h c hc) b hb
+
+/-- **OSC 0 or 2 of a text none of whose characters ends or cancels it, from a quiet ground
+state, sets the title as the text cuts**, however long the text. -/
+theorem title_long_feed {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (both st : Bool)
+    (T : List Char) (h : ∀ c ∈ T, Ref.titleStop c = false) :
+    (v.feed
+          (Stream.Token.osc
+              ((if both then 0x30 else 0x32) :: 0x3B :: T.flatMap String.utf8EncodeChar)
+              st).bytes).title =
+      String.ofList (Ref.titleCut T) := by
+  have hp :
+    ∀ b ∈ (if both then 0x30 else 0x32) :: 0x3B :: T.flatMap String.utf8EncodeChar,
+      b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A := by
+    intro b hb
+    rcases List.mem_cons.mp hb with rfl | hb
+    · cases both <;> decide
+    rcases List.mem_cons.mp hb with rfl | hb
+    · decide
+    exact enc_plain_text T h b hb
+  have hr :
+    ∀ (t : String) (rest : List UInt8),
+      Stream.Token.retitle t (.osc ((if both then 0x30 else 0x32) :: 0x3B :: rest) st) =
+        (Cut.title rest).getD t := by
+    intro t rest
+    rw [Cut.title_eq]
+    cases both <;> rfl
+  rw [osc_long_feed hg hu _ st hp]
+  show (Vt.oscFinish _ _).title = _
+  rw [(Conform.oscFinish_title _ _ st).1, List.toList_toArray,
+    show
+      ((if both then (0x30 : UInt8) else 0x32) :: 0x3B :: T.flatMap String.utf8EncodeChar).take
+          2048 =
+        (if both then 0x30 else 0x32) ::
+          0x3B :: (T.flatMap String.utf8EncodeChar).take (Ref.titleCap + 4)
+      from rfl,
+    hr, Cut.title_take]
+  rfl
+
 end Sequences
 
 section Characters

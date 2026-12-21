@@ -774,6 +774,35 @@ def Listings.bidiNotice (L : Listings) : Listings :=
       (Piece.notify
           (Terminal.Title.shown s!"{name}: {if notice.isEmpty then "bell" else notice}")).bytes }
 
+/-- Wrong listings: `L`, but a notification whose text is cut at a character to
+`Terminal.Title.cap` characters rather than between glyphs, as a notification was through step
+563, so that a character may lose the VS16 that makes it an emoji. The headline that a
+notification is one OSC 9 of the session's name and its notice as a title shows text is shown to
+reject them. -/
+@[expose]
+def Listings.splitsNotices (L : Listings) : Listings :=
+  { L with
+    notification := fun name notice =>
+      (Piece.notify
+          (((s!"{name}: {if notice.isEmpty then "bell" else notice}").toList.take
+                Terminal.Title.cap).map
+            fun c => drawnChar (Terminal.Render.scrub c))).bytes }
+
+/-- Wrong listings: `L`, but a title whose application's title is cut at a character rather than
+between glyphs, as a title was through step 563, so that the first half of a flag may end it. The
+headline that a title is its session's name, then its application's title, then its summary is
+shown to reject them. -/
+@[expose]
+def Listings.splitsTitles (L : Listings) : Listings :=
+  { L with
+    compose := fun session application summary capacity =>
+      let name := Target.Name.shown session
+      let suffix := if summary.isEmpty then "" else " · " ++ summary
+      let shown :=
+        String.ofList
+          ((application.toList.take (capacity - name.length - suffix.length - 3)).map drawnChar)
+      name ++ (if shown.isEmpty then "" else " · " ++ shown) ++ suffix }
+
 /-- Wrong listings: `L`, but a title that begins with the attention summary. The headline that a
 title keeps its end for the summary is shown to reject them. -/
 @[expose]

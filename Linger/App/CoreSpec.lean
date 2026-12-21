@@ -2152,8 +2152,8 @@ that snapshot's row, so that a late daemon's row keeps what it last answered and
 sort, and every other row as it was listed; an alert's notification is one OSC 9 of the session's
 name and its notice, or `bell`, as a title shows text (`Display.noticeText`); a title is the
 session's name as a title shows it, then as much of the application's title as leaves room for the
-summary, then the summary (`Display.Title.composed`); and names compare as people read them
-(`Display.View.before`). -/
+summary and ends between glyphs, then the summary (`Display.Title.composed`); and names compare as
+people read them (`Display.View.before`). -/
 @[expose, reducible]
 def ViewsStable {T Row S F : Type} (Sel : Selector.Machine) (ready : T → Prop)
     (feed : T → List UInt8 → T) (getRow : T → Nat → Row) (colCount rowCount : T → Nat)

@@ -4,6 +4,7 @@ public import Terminal.CoreSpec.Classes
 import all Terminal.CoreSpec
 import all Terminal.CoreSpec.Classes
 import all Terminal.CoreCode.Vt
+import all Terminal.Proofs.Cut
 import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.State
 import all Terminal.Proofs.Vt.Parser
@@ -213,7 +214,7 @@ theorem title_unhidden (both : Bool) {rest : List UInt8} {t : String}
       _
   rw [hf]
 
-theorem retitle_hidden {p : List UInt8}
+theorem retitle_hidden {p : List UInt8} (hl : p.length < Ref.titleCap + 6)
     (h : Stream.oscVerdict p = .withheld ∨ (Stream.oscQuery p || Stream.oscAsks p) = true)
     (title : String) (st : Bool) : Stream.Token.retitle title (.osc p st) = title := by
   unfold Stream.Token.retitle
@@ -233,16 +234,23 @@ theorem retitle_hidden {p : List UInt8}
   · rename_i _ rest _ heq
     injection heq with hp
     subst hp
-    cases hf : String.fromUTF8? ⟨rest.toArray⟩ with
+    cases hf : Ref.titleText rest with
     | none => rfl
-    | some t =>
+    | some cs =>
       exfalso
+      have hf' : String.fromUTF8? ⟨rest.toArray⟩ = some (String.ofList cs) := by
+        rw [←
+          Cut.titleText_short
+            (by
+              simp only [List.length_cons] at hl; omega)
+            hf]
+        exact Cut.fromUTF8?_enc cs
       rcases h with h | h
       · have hv :
           Stream.oscVerdict (0x30 :: 0x3B :: rest) =
             Stream.titleVerdict true ((if true then 0x30 else 0x32) :: 0x3B :: rest) :=
           rfl
-        rw [hv, title_unhidden true hf] at h
+        rw [hv, title_unhidden true hf'] at h
         cases h
       · have hq :
           (Stream.oscQuery (0x30 :: 0x3B :: rest) || Stream.oscAsks (0x30 :: 0x3B :: rest)) =
@@ -253,16 +261,23 @@ theorem retitle_hidden {p : List UInt8}
   · rename_i _ rest _ heq
     injection heq with hp
     subst hp
-    cases hf : String.fromUTF8? ⟨rest.toArray⟩ with
+    cases hf : Ref.titleText rest with
     | none => rfl
-    | some t =>
+    | some cs =>
       exfalso
+      have hf' : String.fromUTF8? ⟨rest.toArray⟩ = some (String.ofList cs) := by
+        rw [←
+          Cut.titleText_short
+            (by
+              simp only [List.length_cons] at hl; omega)
+            hf]
+        exact Cut.fromUTF8?_enc cs
       rcases h with h | h
       · have hv :
           Stream.oscVerdict (0x32 :: 0x3B :: rest) =
             Stream.titleVerdict false ((if false then 0x30 else 0x32) :: 0x3B :: rest) :=
           rfl
-        rw [hv, title_unhidden false hf] at h
+        rw [hv, title_unhidden false hf'] at h
         cases h
       · have hq :
           (Stream.oscQuery (0x32 :: 0x3B :: rest) || Stream.oscAsks (0x32 :: 0x3B :: rest)) =
@@ -281,7 +296,12 @@ theorem osc_idle {v : Vt} (hb : v.atBoundary = true) {p : List UInt8} {st : Bool
   obtain ⟨e1, e2, -⟩ :=
     Conform.oscFinish_title { v with pstate := .osc (#[] ++ p.toArray) false } (#[] ++ p.toArray) st
   have hacc : ((#[] : Array UInt8) ++ p.toArray).toList = p := by simp
-  rw [e1, e2, hacc, retitle_hidden h]
+  have hl : p.length < Ref.titleCap + 6 := by
+    have hcap : p.length + 3 ≤ Mediation.oscCap := ok.2
+    have ho : Mediation.oscCap = 256 := rfl
+    have hc : Ref.titleCap = 2042 := rfl
+    omega
+  rw [e1, e2, hacc, retitle_hidden hl h]
   exact congrArg (fun w : Vt => { w with last := none }) (with_ps hg)
 
 theorem with_u8 {v : Vt} (hu : v.u8need = 0) (ha : v.u8acc = 0) :

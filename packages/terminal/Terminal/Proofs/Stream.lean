@@ -112,10 +112,12 @@ theorem oscFinish_title (v : Vt) (acc : Array UInt8) (st : Bool) :
       (v.oscFinish acc).pstate = .ground ∧ (v.oscFinish acc).u8need = v.u8need := by
   unfold Vt.oscFinish Stream.Token.retitle
   dsimp only
+  simp only [Cut.title_eq]
   split
   all_goals (try split)
   all_goals (try split)
   all_goals simp_all
+  all_goals (obtain ⟨a, ha, rfl⟩ := ‹∃ a, _ ∧ _›; rw [ha]; rfl)
 
 theorem tt_ctl (v : Vt) (b : UInt8) : (v.ctl b).title = v.title := by
   unfold Vt.ctl
@@ -405,6 +407,38 @@ theorem esc_open_csi (v : Vt) :
   · rw [step_of_str 0x5B he, abortUtf8_of_uz 0x5B hz, stepStr_esc _ _ (x := 0x5B) (by decide)]
     exact ⟨hz, rfl⟩
 
+/-- BEL or ST ends an OSC whose ESC is not pending, with no character pending, at one `oscFinish`,
+and clears REP's character. -/
+theorem osc_end_feed {w : Vt} {acc : Array UInt8} (hw : w.pstate = .osc acc false)
+    (hwu : w.u8need = 0) (st : Bool) :
+    w.feed (if st = true then [0x1B, 0x5C] else [0x07]) =
+      { w.oscFinish acc with last := none } := by
+  cases st with
+  | false =>
+    show w.step 0x07 = _
+    rw [step_of_osc_quiet 0x07 hw hwu]
+    unfold Vt.stepOsc
+    rw [ite_eq_right (by decide), ite_eq_right (by simp), ite_eq_left (by decide),
+      settle_false (ps_oscFinish _ _)
+        (by
+          rw [un_oscFinish]; exact hwu)]
+  | true =>
+    show (w.step 0x1B).step 0x5C = _
+    rw [step_of_osc_quiet 0x1B hw hwu]
+    have e1 : w.stepOsc acc false 0x1B = { w with pstate := .osc acc true } := by
+      unfold Vt.stepOsc
+      rw [ite_eq_right (by decide), ite_eq_right (by simp), ite_eq_right (by decide),
+        ite_eq_left (by decide)]
+    rw [e1, settle_of_ps _ (by simp),
+      step_of_osc_quiet (v := { w with pstate := .osc acc true }) 0x5C rfl hwu,
+      stepOsc_esc _ _ (x := 0x5C) (by decide), show fold (0x5C : UInt8) = 0x5C by decide]
+    unfold Vt.oscEscape
+    rw [ite_eq_right (by decide), ite_eq_left (by decide),
+      settle_false (ps_oscFinish _ _)
+        (by
+          rw [un_oscFinish]; exact hwu)]
+    rfl
+
 /-- An OSC token, from a quiet ground state, is one `oscFinish` of its payload, and clears REP's
 character. -/
 theorem osc_token_feed {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (pl : List UInt8)
@@ -421,41 +455,7 @@ theorem osc_token_feed {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (p
     osc_run pl (v := { v with pstate := .osc #[] false }) (acc := #[]) rfl hu hp
       (by
         simp; omega)]
-  have hfin :
-    ∀ (w : Vt),
-      w.pstate = .osc (#[] ++ pl.toArray) false →
-        w.u8need = 0 →
-        w.feed (if st = true then [0x1B, 0x5C] else [0x07]) =
-          { w.oscFinish (#[] ++ pl.toArray) with last := none } := by
-    intro w hw hwu
-    cases st with
-    | false =>
-      show w.step 0x07 = _
-      rw [step_of_osc_quiet 0x07 hw hwu]
-      unfold Vt.stepOsc
-      rw [ite_eq_right (by decide), ite_eq_right (by simp), ite_eq_left (by decide),
-        settle_false (ps_oscFinish _ _)
-          (by
-            rw [un_oscFinish]; exact hwu)]
-    | true =>
-      show (w.step 0x1B).step 0x5C = _
-      rw [step_of_osc_quiet 0x1B hw hwu]
-      have e1 :
-        w.stepOsc (#[] ++ pl.toArray) false 0x1B =
-          { w with pstate := .osc (#[] ++ pl.toArray) true } := by
-        unfold Vt.stepOsc
-        rw [ite_eq_right (by decide), ite_eq_right (by simp), ite_eq_right (by decide),
-          ite_eq_left (by decide)]
-      rw [e1, settle_of_ps _ (by simp),
-        step_of_osc_quiet (v := { w with pstate := .osc (#[] ++ pl.toArray) true }) 0x5C rfl hwu,
-        stepOsc_esc _ _ (x := 0x5C) (by decide), show fold (0x5C : UInt8) = 0x5C by decide]
-      unfold Vt.oscEscape
-      rw [ite_eq_right (by decide), ite_eq_left (by decide),
-        settle_false (ps_oscFinish _ _)
-          (by
-            rw [un_oscFinish]; exact hwu)]
-      rfl
-  exact hfin { v with pstate := .osc (#[] ++ pl.toArray) false } rfl hu
+  exact osc_end_feed (w := { v with pstate := .osc (#[] ++ pl.toArray) false }) rfl hu st
 
 /-- A printable ASCII character takes a cell in either character set, and is then the one REP
 repeats. -/

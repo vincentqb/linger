@@ -81,13 +81,14 @@ theorem osc_run :
           simp at hcap ⊢; omega)]
     simp
 
-/-- An OSC 0 or 2 payload, `0;` or `2;` and valid UTF-8, sets the title. -/
-theorem oscFinish_text (w : Vt) (c : UInt8) (hc : c = 0x30 ∨ c = 0x32) (text : String) :
+/-- An OSC 0 or 2 payload, `0;` or `2;` and valid UTF-8 within `Ref.titleCap` bytes, sets the
+title. -/
+theorem oscFinish_text (w : Vt) (c : UInt8) (hc : c = 0x30 ∨ c = 0x32) (text : String)
+    (hle : text.utf8ByteSize ≤ Ref.titleCap) :
     w.oscFinish (#[] ++ (c :: 0x3B :: text.toUTF8.data.toList).toArray) =
       { w with
         pstate := .ground, title := text } := by
-  have hd : String.fromUTF8? ⟨text.toByteArray.data⟩ = some text := by
-    simp [String.fromUTF8?, text.isValidUTF8]
+  have hd : Cut.title text.toByteArray.data.toList = some text := Cut.title_toUTF8 hle
   unfold Vt.oscFinish
   rcases hc with rfl | rfl
   · simp
@@ -122,12 +123,14 @@ theorem title_feed {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) (both 
         · decide
         · exact hb b hb')
       (by
+        have hl : text.toUTF8.data.size = text.utf8ByteSize := rfl
+        have hc : Ref.titleCap = 2042 := rfl
         simp only [List.length_cons, Array.length_toList, Array.size_empty]; omega)]
   rw [show ∀ w : Vt, w.feed [0x07] = w.step 0x07 from fun _ => rfl,
     step_of_osc_quiet (v := { v with pstate := .osc _ false }) 0x07 rfl hu]
   unfold Vt.stepOsc
   rw [ite_eq_right (by decide), ite_eq_right (by simp), ite_eq_left (by decide),
-    oscFinish_text _ _ (by cases both <;> simp) text, settle_false (by rfl) (by exact hu)]
+    oscFinish_text _ _ (by cases both <;> simp) text hcap, settle_false (by rfl) (by exact hu)]
   rw [← hg]
 
 /-- A one-parameter CSI from a quiet ground state: the dispatch of a collector whose first

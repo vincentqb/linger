@@ -943,6 +943,13 @@ def passesC1 (title : String) : Render.Bytes :=
       ((title.toList.take cap).map fun c =>
         if 0x80 ≤ c.toNat ∧ c.toNat < 0xA0 then c else Render.scrub c)).bytes
 
+/-- A wrong title: its first `cap` characters, each scrubbed, cut at a character rather than
+between glyphs, as linger wrote a title through step 563, so that the first half of a flag or a
+character without its VS16 may end it. -/
+@[expose]
+def splits (title : String) : Render.Bytes :=
+  (Render.Write.title ((title.toList.take cap).map Render.scrub)).bytes
+
 /-- A wrong title update: the title whatever the output before it, so that it may land inside a
 sequence the terminal has begun. -/
 @[expose]

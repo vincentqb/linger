@@ -304,6 +304,9 @@ theorem reset_erases_applies : ∃ (v : Vt.Vt), v.atBoundary = true :=
 theorem title_source_applies : ∃ (v : Vt.Vt) (_ : List Stream.Token), v.atBoundary = true :=
   ⟨Vt.Vt.init 1 1, [], by decide +kernel⟩
 
+theorem title_cut_applies : ∃ (v : Vt.Vt), v.atBoundary = true :=
+  ⟨Vt.Vt.init 1 1, by decide +kernel⟩
+
 theorem resize_ends_update_applies :
     ∃ (v : Vt.Vt) (cols : Nat) (rows : Nat),
       Vt.clampDim cols ≠ v.colCount ∨ Vt.clampDim rows ≠ v.rowCount :=

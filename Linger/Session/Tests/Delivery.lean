@@ -38,7 +38,7 @@ def acceptedScreen (marks : Bool := false) : Option Vt.Vt :=
 
 /-- A small terminal whose title holds five four-byte characters, an escape, a newline and 9,095
 two-byte characters, as a checkpoint load returns it: the door drops the escape and cuts the title
-at a character to `Vt.Ref.titleCap` bytes, keeping the four-byte characters and the newline, so
+between glyphs to `Vt.Ref.titleCap` bytes, keeping the four-byte characters and the newline, so
 the title fits one slice of replay, as a title a session holds does. -/
 def acceptedTitle : Option Vt.Vt :=
   let title :=

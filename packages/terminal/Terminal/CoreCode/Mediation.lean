@@ -3,6 +3,7 @@ module
 public import Terminal.CoreCode.Vt
 public import Terminal.CoreSpec.Classes
 import Terminal.CoreCode.Render
+import Terminal.CoreCode.Cut
 import Terminal.CoreSpec.Controls
 -- `Vt`'s fields are `private` (the seal). Mediation
 -- is a toolkit module and reads cursor, decoder and mode state to answer owned queries and to
@@ -187,12 +188,15 @@ private def csiLongEnd (u : Vt) (f : UInt8) : ScanStep :=
     else { scan := .ground, visible := csiRelease u (Stream.longVerdict (reading c) f) [] }
   | _ => { scan := .ground }
 
-/-- An OSC's end, `seq` as the terminal reads it with its payload `p`: a query the terminal owns
-(`Stream.oscQuery`, `Stream.oscAsks`) is answered as `Stream.oscReply` answers it and shown to no
-client, and any other OSC is shown as its verdict has it (`Stream.oscVerdict`). -/
-private def oscEnd (seq p : Bytes) : ScanStep :=
+/-- An OSC's end, its payload `p` and its terminator `t` as the terminal reads them: a query the
+terminal owns (`Stream.oscQuery`, `Stream.oscAsks`) is answered as `Stream.oscReply` answers it and
+shown to no client, a title is shown as the terminal keeps it (`Cut.kept`), and any other OSC as
+its verdict has it (`Stream.oscVerdict`). -/
+private def oscEnd (p t : Bytes) : ScanStep :=
   if Stream.oscQuery p || Stream.oscAsks p then { scan := .ground, replies := Stream.oscReply p }
-  else { scan := .ground, visible := release (Stream.oscVerdict p) seq }
+  else
+    let q := if Stream.oscNumber p = some 0 ∨ Stream.oscNumber p = some 2 then Cut.kept p else p
+    { scan := .ground, visible := release (Stream.oscVerdict q) ([ESC, 0x5D] ++ q ++ t) }
 
 /-- A DCS's final byte `f` after its head, held reversed in `rev` from `ESC P`: an XTGETTCAP or
 DECRQSS request (`+ q`, `$ q`) is held for its payload, xterm's resource query (`+ Q`), which the
@@ -284,7 +288,7 @@ private def Scan.stepLow (s : Scan) (u v : Vt) (b : UInt8) : ScanStep :=
       else if b < 0x20 then { scan := s, visible := ctlShown b } else { scan := s }
   | .osc rev escSeen =>
     if escSeen then
-      if b == STFinal || b == BEL then oscEnd (rev.reverse ++ [STFinal]) (heldPayload rev)
+      if b == STFinal || b == BEL then oscEnd (heldPayload rev) [ESC, STFinal]
       else
         if b == ESC || b == 0x7F then { scan := s }
         else
@@ -293,7 +297,7 @@ private def Scan.stepLow (s : Scan) (u v : Vt) (b : UInt8) : ScanStep :=
             let e := escStep b
             { e with visible := rev.reverse.dropLast ++ [0x18] ++ e.visible }
     else
-      if b == BEL then oscEnd (b :: rev).reverse (rev.reverse.drop 2)
+      if b == BEL then oscEnd (rev.reverse.drop 2) [BEL]
       else
         if rev.length < oscCap then { scan := .osc (b :: rev) (b == ESC) }
         else
@@ -302,12 +306,12 @@ private def Scan.stepLow (s : Scan) (u v : Vt) (b : UInt8) : ScanStep :=
           | none => { scan := .oscDrop (b == ESC) false }
   | .oscHeld kind rev count escSeen =>
     if escSeen then
-      if b == STFinal || b == BEL then oscEnd (rev.reverse ++ [STFinal]) (heldPayload rev)
+      if b == STFinal || b == BEL then oscEnd (heldPayload rev) [ESC, STFinal]
       else
         if b == ESC || b == 0x7F then { scan := s }
         else if b < 0x20 then { scan := s, visible := ctlShown b } else escStep b
     else
-      if b == BEL then oscEnd (b :: rev).reverse (rev.reverse.drop 2)
+      if b == BEL then oscEnd (rev.reverse.drop 2) [BEL]
       else
         if count < holdCap then
           if kind == .title && Vt.oscKept + 2 ≤ count then

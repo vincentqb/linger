@@ -3,6 +3,7 @@ module
 public import Terminal.CoreSpec
 import all Terminal.CoreCode.Render
 import all Terminal.CoreCode.Vt
+import all Terminal.CoreCode.Cut
 import all Terminal.Proofs.Render.Keeps
 import all Terminal.Proofs.Conform.Parse
 import all Init.Data.String.Legacy
@@ -247,13 +248,13 @@ theorem finish_empty_title (v : Vt) :
     v.oscFinish #[0x32, 0x3B] =
       { v with
         pstate := .ground, title := "" } := by
-  have hdecode : String.fromUTF8? ⟨#[]⟩ = some "" := by decide
+  have hdecode : Cut.title [] = some "" := by decide
   simp [Vt.oscFinish, hdecode]
 
 /-- On a fresh terminal, OSC 2 with the payload `t` sets the window title to `t`. -/
 theorem title_observed :
     ((Vt.init 2 1).feed [0x1B, 0x5D, 0x32, 0x3B, 0x74, 0x07]).windowTitle = "t" := by
-  have hdecode : String.fromUTF8? ⟨#[0x74]⟩ = some "t" := by decide
+  have hdecode : Cut.title [0x74] = some "t" := by decide
   have hosc :
     (Vt.init 2 1).feed [0x1B, 0x5D, 0x32, 0x3B, 0x74, 0x07] =
       Vt.oscFinish { Vt.init 2 1 with pstate := .osc #[0x32, 0x3B, 0x74] false }

@@ -947,16 +947,18 @@ namespace Linger.Display.Title
 
 /-- **A terminal's title**, of its session's name, its application's title, the attention summary
 and the title's capacity: the name as a title shows it (`Target.Name.shown`), then ` · ` and as
-much of the application's title as leaves room within the capacity for its separator and the
-summary, each bidirectional control as U+FFFD (`drawnChar`), when any of it is left, then ` · `
-and the summary, when there is one. -/
+much of the application's title, each bidirectional control as U+FFFD (`drawnChar`), as leaves
+room within the capacity for its separator and the summary and ends between glyphs
+(`Terminal.Vt.Ref.glyphsWithin`), when any of it is left, then ` · ` and the summary, when there
+is one. -/
 @[expose]
 def composed (session application summary : String) (capacity : Nat) : String :=
   let name := Target.Name.shown session
   let suffix := if summary.isEmpty then "" else " · " ++ summary
   let shown :=
     String.ofList
-      ((application.toList.take (capacity - name.length - suffix.length - 3)).map drawnChar)
+      (Terminal.Vt.Ref.glyphsWithin (fun _ => 1) (capacity - name.length - suffix.length - 3)
+        (application.toList.map drawnChar))
   name ++ (if shown.isEmpty then "" else " · " ++ shown) ++ suffix
 
 end Linger.Display.Title

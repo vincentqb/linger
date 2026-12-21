@@ -311,7 +311,7 @@ def prefixOrder (dir : String) : IO Unit := do
       expect (got.bytes == expected && !got.eof && !got.decoder.errored)
           "delivery/prefix/queued-reply-replay-live"
 
-/-- A title the door cuts at a character to `Vt.Ref.titleCap` bytes, with four-byte characters and
+/-- A title the door cuts between glyphs to `Vt.Ref.titleCap` bytes, with four-byte characters and
 a newline in it, fits one slice of replay, as a title a session holds does, and replay must
 sanitize it as the renderer does. The check also holds the fixture to a newline, which replay must
 sanitize, and a four-byte character, which it must encode, as the renderer does. -/

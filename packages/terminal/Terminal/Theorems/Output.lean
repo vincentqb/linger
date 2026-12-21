@@ -8,6 +8,7 @@ public import Terminal.CoreSpec.Wrong
 public import Terminal.CoreSpec.Controls
 public import Terminal.CoreSpec.Keys
 import all Terminal.CoreCode.Vt
+import all Terminal.CoreCode.Cut
 import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.State
 import all Terminal.Proofs.Vt.History
@@ -35,6 +36,7 @@ import all Terminal.Proofs.Repeat
 import all Terminal.Proofs.Controls
 import all Terminal.Proofs.Decode
 import all Terminal.Proofs.Held
+import all Terminal.Proofs.Cut
 import all Terminal.Proofs.Lockstep
 import all Terminal.Proofs.Reads
 import all Terminal.Proofs.Hidden
@@ -225,6 +227,21 @@ theorem writes_stated_rejects_c1 :
   -- `52;c;aGk=` and U+009C for a write of `hi` to the clipboard
   exact
     absurd (h (Vt.Parser.of (Vt.Vt.init 1 1)) "\u009C\u009D52;c;aGk=\u009C" 0).1 (by decide +kernel)
+
+theorem writes_stated_rejects_split :
+    ¬∀ (v : Vt.Parser) (title : String) (width : Nat),
+        Title.splits title = (Render.Write.title (Title.shown title)).bytes ∧
+          Title.update v title =
+            (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
+          Render.leaveAnsi width = (Render.handback width).flatMap Render.Write.bytes ∧
+          ∀ (b : Bool),
+            Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
+  intro h
+  have e :=
+    (h (Vt.Parser.of (Vt.Vt.init 1 1))
+        (String.ofList (List.replicate 499 'a' ++ [0x1F1EB, 0x1F1F7].map Char.ofNat)) 0).1
+  rw [Title.splits, Title.shown, String.toList_ofList, ← Cut.glyphs_eq] at e
+  exact absurd e (by decide +kernel)
 
 theorem writes_stated_rejects_eager :
     ¬∀ (v : Vt.Parser) (title : String) (width : Nat),

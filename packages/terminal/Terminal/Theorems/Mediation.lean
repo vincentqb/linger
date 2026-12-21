@@ -5,6 +5,7 @@ public import Terminal.CoreSpec
 public import Terminal.CoreSpec.Wrong
 public import Terminal.CoreSpec.Controls
 import all Terminal.CoreCode.Vt
+import all Terminal.CoreCode.Cut
 import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.State
 import all Terminal.Proofs.Vt.History
@@ -30,6 +31,7 @@ import all Terminal.Proofs.Repeat
 import all Terminal.Proofs.Controls
 import all Terminal.Proofs.Decode
 import all Terminal.Proofs.Held
+import all Terminal.Proofs.Cut
 import all Terminal.Proofs.Lockstep
 import all Terminal.Proofs.Reads
 import all Terminal.Proofs.Hidden
@@ -298,8 +300,8 @@ theorem osc_whole (v : Vt.Vt) (p t : List UInt8)
           (Mediation.feed v .ground (([0x1B, 0x5D] ++ p ++ t).take k)).visible = []) ∧
       (Mediation.feed v .ground ([0x1B, 0x5D] ++ p ++ t)).visible =
         if Stream.oscNumber p = some 0 ∨ Stream.oscNumber p = some 2 then
-          if (Stream.oscVerdict (p.take Vt.oscKept)).written then
-            [0x1B, 0x5D] ++ p.take Vt.oscKept ++ t
+          if (Stream.oscVerdict (Stream.titleKept (p.take Vt.oscKept))).written then
+            [0x1B, 0x5D] ++ Stream.titleKept (p.take Vt.oscKept) ++ t
           else []
         else if (Stream.oscVerdict p).written then [0x1B, 0x5D] ++ p ++ t else [] :=
   Mediation.Whole.osc_whole_of v p t plain ends fits
@@ -316,8 +318,8 @@ theorem osc_whole_rejects_streaming :
                   []) ∧
             ((Stream.streamsLong Mediation.feed) v .ground ([0x1B, 0x5D] ++ p ++ t)).visible =
               if Stream.oscNumber p = some 0 ∨ Stream.oscNumber p = some 2 then
-                if (Stream.oscVerdict (p.take Vt.oscKept)).written then
-                  [0x1B, 0x5D] ++ p.take Vt.oscKept ++ t
+                if (Stream.oscVerdict (Stream.titleKept (p.take Vt.oscKept))).written then
+                  [0x1B, 0x5D] ++ Stream.titleKept (p.take Vt.oscKept) ++ t
                 else []
               else if (Stream.oscVerdict p).written then [0x1B, 0x5D] ++ p ++ t else [] := by
   intro h
@@ -329,6 +331,185 @@ theorem osc_whole_rejects_streaming :
           (by decide +kernel) (.inl rfl) (by decide +kernel)).1
       258 (by decide +kernel)
   exact absurd this (by decide +kernel)
+
+private theorem split_flag_bytes (pts : List Nat) :
+    [0x32, 0x3B] ++ List.replicate 2038 0x61 ++ Vt.Ref.utf8 pts =
+      0x32 ::
+        0x3B :: (List.replicate 2038 'a' ++ pts.map Char.ofNat).flatMap String.utf8EncodeChar := by
+  rw [List.flatMap_append, Cut.utf8_as, Vt.Ref.utf8]
+  rfl
+
+private theorem split_flag_plain (pts : List Nat)
+    (h : ∀ b ∈ Vt.Ref.utf8 pts, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) :
+    ∀ b ∈ [0x32, 0x3B] ++ List.replicate 2038 0x61 ++ Vt.Ref.utf8 pts,
+      b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A := by
+  intro b hb
+  rcases List.mem_append.mp hb with hb | hb
+  · rcases List.mem_append.mp hb with hb | hb
+    · simp only [List.mem_cons, List.not_mem_nil, or_false] at hb
+      rcases hb with rfl | rfl <;> decide
+    · rw [List.eq_of_mem_replicate hb]
+      decide
+  · exact h b hb
+
+private theorem split_flag_fits (pts : List Nat) (h : (Vt.Ref.utf8 pts).length ≤ 8) :
+    ([0x32, 0x3B] ++ List.replicate 2038 0x61 ++ Vt.Ref.utf8 pts).length +
+        ([0x07] : List UInt8).length +
+        2 ≤
+      Mediation.holdCap + 1 := by
+  simp only [List.length_append, List.length_cons, List.length_nil, List.length_replicate,
+    Mediation.holdCap]
+  omega
+
+private theorem split_flag_cut :
+    Stream.titleKept
+        (List.take Vt.oscKept
+          ([0x32, 0x3B] ++ List.replicate 2038 0x61 ++ Vt.Ref.utf8 [0x1F1EB, 0x1F1F7])) =
+      0x32 :: 0x3B :: List.replicate 2038 0x61 := by
+  have hl :
+    ((List.replicate 2038 'a' ++ [0x1F1EB, 0x1F1F7].map Char.ofNat).flatMap
+          String.utf8EncodeChar).length =
+      Vt.Ref.titleCap + 4 := by
+    rw [List.flatMap_append, Cut.utf8_as, List.length_append, List.length_replicate]
+    decide +kernel
+  have hk :
+    (0x32 ::
+          0x3B ::
+          (List.replicate 2038 'a' ++ [0x1F1EB, 0x1F1F7].map Char.ofNat).flatMap
+            String.utf8EncodeChar).length ≤
+      Vt.oscKept := by
+    rw [List.length_cons, List.length_cons, hl]
+    decide
+  rw [split_flag_bytes, List.take_of_length_le hk, ← List.take_of_length_le (Nat.le_of_eq hl),
+    Cut.titleKept_take, Cut.titleCut_flag, Cut.utf8_as]
+
+private theorem split_flag_kept :
+    Stream.titleKept
+        (List.take Vt.oscKept ([0x32, 0x3B] ++ List.replicate 2038 0x61 ++ Vt.Ref.utf8 [0x1F1EB])) =
+      [0x32, 0x3B] ++ List.replicate 2038 0x61 ++ Vt.Ref.utf8 [0x1F1EB] := by
+  have hl :
+    ((List.replicate 2038 'a' ++ [0x1F1EB].map Char.ofNat).flatMap String.utf8EncodeChar).length =
+      Vt.Ref.titleCap := by
+    rw [List.flatMap_append, Cut.utf8_as, List.length_append, List.length_replicate]
+    decide +kernel
+  have hk :
+    (0x32 ::
+          0x3B ::
+          (List.replicate 2038 'a' ++ [0x1F1EB].map Char.ofNat).flatMap
+            String.utf8EncodeChar).length ≤
+      Vt.oscKept := by
+    rw [List.length_cons, List.length_cons, hl]
+    decide
+  have hd :
+    (List.drop 2
+          (0x32 ::
+            0x3B ::
+            (List.replicate 2038 'a' ++ [0x1F1EB].map Char.ofNat).flatMap
+              String.utf8EncodeChar)).length ≤
+      Vt.Ref.titleCap :=
+    Nat.le_of_eq hl
+  rw [split_flag_bytes, List.take_of_length_le hk, ← Cut.kept_eq, Cut.kept_short hd]
+
+private theorem two_number (rest : List UInt8) :
+    Stream.oscNumber (0x32 :: 0x3B :: rest) = some 2 := rfl
+
+private theorem two_verdict (rest : List UInt8) :
+    Stream.oscVerdict (0x32 :: 0x3B :: rest) = Stream.titleVerdict false (0x32 :: 0x3B :: rest) :=
+  rfl
+
+private theorem split_flag_written :
+    (Stream.oscVerdict
+          ([0x32, 0x3B] ++ List.replicate 2038 0x61 ++ Vt.Ref.utf8 [0x1F1EB])).written =
+      true := by
+  have hl :
+    ¬(0x32 ::
+            0x3B ::
+            (List.replicate 2038 'a' ++ [0x1F1EB].map Char.ofNat).flatMap
+              String.utf8EncodeChar).length =
+        1 := by
+    rw [List.length_cons, List.length_cons]
+    omega
+  have hd :
+    List.drop 2
+        (0x32 ::
+          0x3B ::
+          (List.replicate 2038 'a' ++ [0x1F1EB].map Char.ofNat).flatMap String.utf8EncodeChar) =
+      (List.replicate 2038 'a' ++ [0x1F1EB].map Char.ofNat).flatMap String.utf8EncodeChar :=
+    rfl
+  rw [split_flag_bytes, two_verdict]
+  unfold Stream.titleVerdict
+  rw [ite_eq_right hl, hd, Cut.fromUTF8?_enc]
+  rfl
+
+private theorem split_flag_reads :
+    (Mediation.feed (Vt.Vt.init 1 1) .ground
+          ([0x1B, 0x5D] ++ ([0x32, 0x3B] ++ List.replicate 2038 0x61 ++ Vt.Ref.utf8 [0x1F1EB]) ++
+            [0x07])).visible =
+      [0x1B, 0x5D] ++ ([0x32, 0x3B] ++ List.replicate 2038 0x61 ++ Vt.Ref.utf8 [0x1F1EB]) ++
+        [0x07] := by
+  have hn :
+    Stream.oscNumber ([0x32, 0x3B] ++ List.replicate 2038 0x61 ++ Vt.Ref.utf8 [0x1F1EB]) =
+      some 2 := by
+    rw [split_flag_bytes]
+    exact two_number _
+  rw [(osc_whole (Vt.Vt.init 1 1)
+        ([0x32, 0x3B] ++ List.replicate 2038 0x61 ++ Vt.Ref.utf8 [0x1F1EB]) [0x07]
+        (split_flag_plain [0x1F1EB] (by decide +kernel)) (.inl rfl)
+        (split_flag_fits [0x1F1EB] (by decide +kernel))).2,
+    ite_eq_left (Or.inr hn), split_flag_kept, ite_eq_left split_flag_written]
+
+theorem osc_whole_rejects_split_flag :
+    ¬∀ (v : Vt.Vt) (p t : List UInt8),
+        (∀ b ∈ p, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) →
+          (t = [0x07] ∨ t = [0x1B, 0x5C]) →
+          p.length + t.length + 2 ≤ Mediation.holdCap + 1 →
+          (∀ k,
+              k < p.length + t.length + 2 →
+                ((Stream.readsAs
+                        ([0x1B, 0x5D] ++
+                          ([0x32, 0x3B] ++ List.replicate 2038 0x61 ++
+                            Vt.Ref.utf8 [0x1F1EB, 0x1F1F7]) ++
+                          [0x07])
+                        ([0x1B, 0x5D] ++
+                          ([0x32, 0x3B] ++ List.replicate 2038 0x61 ++ Vt.Ref.utf8 [0x1F1EB]) ++
+                          [0x07])
+                        Mediation.feed)
+                      v .ground (([0x1B, 0x5D] ++ p ++ t).take k)).visible =
+                  []) ∧
+            ((Stream.readsAs
+                    ([0x1B, 0x5D] ++
+                      ([0x32, 0x3B] ++ List.replicate 2038 0x61 ++
+                        Vt.Ref.utf8 [0x1F1EB, 0x1F1F7]) ++
+                      [0x07])
+                    ([0x1B, 0x5D] ++
+                      ([0x32, 0x3B] ++ List.replicate 2038 0x61 ++ Vt.Ref.utf8 [0x1F1EB]) ++
+                      [0x07])
+                    Mediation.feed)
+                  v .ground ([0x1B, 0x5D] ++ p ++ t)).visible =
+              if Stream.oscNumber p = some 0 ∨ Stream.oscNumber p = some 2 then
+                if (Stream.oscVerdict (Stream.titleKept (p.take Vt.oscKept))).written then
+                  [0x1B, 0x5D] ++ Stream.titleKept (p.take Vt.oscKept) ++ t
+                else []
+              else if (Stream.oscVerdict p).written then [0x1B, 0x5D] ++ p ++ t else [] := by
+  intro h
+  have e :=
+    (h (Vt.Vt.init 1 1) ([0x32, 0x3B] ++ List.replicate 2038 0x61 ++ Vt.Ref.utf8 [0x1F1EB, 0x1F1F7])
+        [0x07] (split_flag_plain [0x1F1EB, 0x1F1F7] (by decide +kernel)) (.inl rfl)
+        (split_flag_fits [0x1F1EB, 0x1F1F7] (by decide +kernel))).2
+  rw [Stream.readsAs, ite_eq_left rfl, split_flag_reads] at e
+  split at e
+  next =>
+    rw [split_flag_cut] at e
+    split at e <;> exact absurd (congrArg List.length e) (by decide +kernel)
+  next
+    hne =>
+    have hn :
+      Stream.oscNumber
+          ([0x32, 0x3B] ++ List.replicate 2038 0x61 ++ Vt.Ref.utf8 [0x1F1EB, 0x1F1F7]) =
+        some 2 := by
+      rw [split_flag_bytes]
+      exact two_number _
+    exact absurd (Or.inr hn) hne
 
 theorem lines_exact (v : Vt.Vt) (bytes : List UInt8)
     (hv : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v)

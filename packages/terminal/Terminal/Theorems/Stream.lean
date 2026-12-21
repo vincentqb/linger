@@ -5,6 +5,7 @@ public import Terminal.CoreSpec
 public import Terminal.CoreSpec.Wrong
 public import Terminal.CoreSpec.Controls
 import all Terminal.CoreCode.Vt
+import all Terminal.CoreCode.Cut
 import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.State
 import all Terminal.Proofs.Vt.History
@@ -31,6 +32,7 @@ import all Terminal.Proofs.Repeat
 import all Terminal.Proofs.Controls
 import all Terminal.Proofs.Decode
 import all Terminal.Proofs.Held
+import all Terminal.Proofs.Cut
 import all Terminal.Proofs.Lockstep
 import all Terminal.Proofs.Reads
 import all Terminal.Proofs.Hidden
@@ -103,6 +105,126 @@ theorem title_source_rejects_reset_clears :
         (by
           intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide)).1
   exact absurd this (by decide +kernel)
+
+theorem title_cut (v : Vt.Vt) (between : v.atBoundary = true) (both st : Bool) (title : String)
+    (plain : ∀ c ∈ title.toList, Vt.Ref.titleStop c = false) :
+    (v.feed
+          (Stream.Token.osc ((if both then 0x30 else 0x32) :: 0x3B :: title.toUTF8.data.toList)
+              st).bytes).windowTitle =
+      String.ofList (Vt.Ref.titleCut title.toList) := by
+  obtain ⟨hg, hu⟩ : v.pstate = .ground ∧ v.u8need = 0 := by
+    unfold Vt.Vt.atBoundary at between
+    simpa using between
+  rw [Cut.toUTF8_eq]
+  exact Vt.Held.title_long_feed hg hu both st title.toList plain
+
+private theorem title_bytes (n : Nat) (pts : List Nat) :
+    (Stream.Token.osc
+          ((if false then 0x30 else 0x32) ::
+            0x3B :: (String.ofList (List.replicate n 'a' ++ pts.map Char.ofNat)).toUTF8.data.toList)
+          false).bytes =
+      [0x1B, 0x5D, 0x32, 0x3B] ++ List.replicate n 0x61 ++ Vt.Ref.utf8 pts ++ [0x07] := by
+  have ha : ∀ k, (List.replicate k 'a').flatMap String.utf8EncodeChar = List.replicate k 0x61 := by
+    intro k
+    induction k with
+    | zero => rfl
+    | succ k ih => exact congrArg (List.cons 0x61) ih
+  rw [Cut.toUTF8_eq, String.toList_ofList, List.flatMap_append, ha]
+  rfl
+
+theorem title_cut_rejects_split_flag :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          ∀ (both st : Bool) (title : String),
+            (∀ c ∈ title.toList, Vt.Ref.titleStop c = false) →
+              ((Vt.Ref.readsAs
+                      ([0x1B, 0x5D, 0x32, 0x3B] ++ List.replicate 2038 0x61 ++
+                        Vt.Ref.utf8 [0x1F1EB, 0x1F1F7] ++
+                        [0x07])
+                      ([0x1B, 0x5D, 0x32, 0x3B] ++ List.replicate 2038 0x61 ++
+                        Vt.Ref.utf8 [0x1F1EB] ++
+                        [0x07])
+                      Vt.Vt.feed)
+                    v
+                    (Stream.Token.osc
+                        ((if both then 0x30 else 0x32) :: 0x3B :: title.toUTF8.data.toList)
+                        st).bytes).windowTitle =
+                String.ofList (Vt.Ref.titleCut title.toList) := by
+  intro h
+  have e :=
+    h (Vt.Vt.init 1 1) (by decide +kernel) false false
+      (String.ofList (List.replicate 2038 'a' ++ [0x1F1EB, 0x1F1F7].map Char.ofNat))
+      (by
+        rw [String.toList_ofList]; decide +kernel)
+  rw [title_bytes, Vt.Ref.readsAs, ite_eq_left rfl, ← title_bytes 2038 [0x1F1EB],
+    title_cut (Vt.Vt.init 1 1) (by decide +kernel) false false
+      (String.ofList (List.replicate 2038 'a' ++ [0x1F1EB].map Char.ofNat))
+      (by
+        rw [String.toList_ofList]; decide +kernel)] at e
+  have hc := congrArg String.toList e
+  simp only [String.toList_ofList, Vt.Ref.titleCut, ← Cut.glyphs_eq] at hc
+  exact absurd hc (by decide +kernel)
+
+theorem title_cut_rejects_stripped_vs16 :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          ∀ (both st : Bool) (title : String),
+            (∀ c ∈ title.toList, Vt.Ref.titleStop c = false) →
+              ((Vt.Ref.readsAs
+                      ([0x1B, 0x5D, 0x32, 0x3B] ++ List.replicate 2039 0x61 ++
+                        Vt.Ref.utf8 [0x2764, 0xFE0F] ++
+                        [0x07])
+                      ([0x1B, 0x5D, 0x32, 0x3B] ++ List.replicate 2039 0x61 ++
+                        Vt.Ref.utf8 [0x2764] ++
+                        [0x07])
+                      Vt.Vt.feed)
+                    v
+                    (Stream.Token.osc
+                        ((if both then 0x30 else 0x32) :: 0x3B :: title.toUTF8.data.toList)
+                        st).bytes).windowTitle =
+                String.ofList (Vt.Ref.titleCut title.toList) := by
+  intro h
+  have e :=
+    h (Vt.Vt.init 1 1) (by decide +kernel) false false
+      (String.ofList (List.replicate 2039 'a' ++ [0x2764, 0xFE0F].map Char.ofNat))
+      (by
+        rw [String.toList_ofList]; decide +kernel)
+  rw [title_bytes, Vt.Ref.readsAs, ite_eq_left rfl, ← title_bytes 2039 [0x2764],
+    title_cut (Vt.Vt.init 1 1) (by decide +kernel) false false
+      (String.ofList (List.replicate 2039 'a' ++ [0x2764].map Char.ofNat))
+      (by
+        rw [String.toList_ofList]; decide +kernel)] at e
+  have hc := congrArg String.toList e
+  simp only [String.toList_ofList, Vt.Ref.titleCut, ← Cut.glyphs_eq] at hc
+  exact absurd hc (by decide +kernel)
+
+theorem title_cut_rejects_ignored :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          ∀ (both st : Bool) (title : String),
+            (∀ c ∈ title.toList, Vt.Ref.titleStop c = false) →
+              ((Vt.Ref.readsAs
+                      ([0x1B, 0x5D, 0x32, 0x3B] ++ List.replicate 2038 0x61 ++
+                        Vt.Ref.utf8 [0x1F1EB, 0x1F1F7] ++
+                        [0x07])
+                      [] Vt.Vt.feed)
+                    v
+                    (Stream.Token.osc
+                        ((if both then 0x30 else 0x32) :: 0x3B :: title.toUTF8.data.toList)
+                        st).bytes).windowTitle =
+                String.ofList (Vt.Ref.titleCut title.toList) := by
+  intro h
+  have e :=
+    h (Vt.Vt.init 1 1) (by decide +kernel) false false
+      (String.ofList (List.replicate 2038 'a' ++ [0x1F1EB, 0x1F1F7].map Char.ofNat))
+      (by
+        rw [String.toList_ofList]; decide +kernel)
+  rw [title_bytes, Vt.Ref.readsAs, ite_eq_left rfl,
+    show (Vt.Vt.feed (Vt.Vt.init 1 1) []).windowTitle = "" from rfl] at e
+  have hl := congrArg String.length e
+  rw [String.length_empty, String.length_ofList, String.toList_ofList, Vt.Ref.titleCut, ←
+    Cut.glyphs_eq] at hl
+  exact absurd hl (by decide +kernel)
 
 theorem asks_exact (v : Vt.Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts, t.Ok) :
     (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).vt =

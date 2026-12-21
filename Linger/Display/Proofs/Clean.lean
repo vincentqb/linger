@@ -577,10 +577,9 @@ theorem title_ansi_drawn (title : String)
     Terminal.Title.payload_safe title c hc
   have bidi : ∀ c ∈ Terminal.Title.payload title, Target.Name.bidiControl c = false := by
     intro c hc
-    simp only [Terminal.Title.payload, List.mem_map] at hc
-    obtain ⟨d, hd, rfl⟩ := hc
+    obtain ⟨d, hd, rfl⟩ := Terminal.Title.payload_mem hc
     rw [Listing.bidiControl_textChar]
-    exact free d (List.mem_of_mem_take hd)
+    exact free d hd
   refine ⟨[.title (Terminal.Title.payload title)], ?_, ?_⟩
   · simp only [List.mem_singleton, forall_eq]
     exact ⟨printable, bidi⟩

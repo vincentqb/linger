@@ -2284,6 +2284,22 @@ def references : List Reference :=
     { format := 8, bytes := Frozen.checkpoint537, saved := Frozen.saved537 },
     { format := 9, bytes := Frozen.checkpoint541, saved := Frozen.saved541 }]
 
+/-- **A saved title loads cut between glyphs**, given what linger keeps on disk (`store`), a
+terminal's title (`title`) and the terminal with its title set (`retitle`): a checkpoint whose
+terminal's title is set to `t` loads exactly when the checkpoint does, whatever `t` is, and its
+title loads as a run sets one of `t`'s characters but those that end or cancel an OSC
+(`Terminal.Vt.Ref.titleStop`): their longest start within `Terminal.Vt.Ref.titleCap` bytes that
+ends between glyphs (`Terminal.Vt.Ref.titleCut`). A linger through step 563 cut a title at a
+character to the 2046 bytes it kept, so that every title it cut holds more bytes than this
+one's `Terminal.Vt.Ref.titleCap` and loads cut between the glyphs of the title it was cut from. -/
+@[expose, reducible]
+def TitlesCut {V : Type} (store : Store V) (title : V → String) (retitle : V → String → V) : Prop :=
+  ∀ (c : Ckpt V) (t : String),
+    (store.load (store.save { c with vt := retitle c.vt t })).map (fun d => title d.vt) =
+      (store.load (store.save c)).map fun _ =>
+        String.ofList
+          (Terminal.Vt.Ref.titleCut (t.toList.filter fun x => !Terminal.Vt.Ref.titleStop x))
+
 end Linger.Session.Checkpoint
 
 namespace Linger.Session.Handoff

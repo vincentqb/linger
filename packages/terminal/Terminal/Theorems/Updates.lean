@@ -5,11 +5,11 @@ public import Terminal.CoreSpec
 public import Terminal.CoreSpec.Wrong
 import all Terminal.CoreCode.Vt
 
-/-! # Part 9 of `Challenge.lean`: the two field updates
+/-! # Part 9 of `Challenge.lean`: the three field updates
 
-The proofs of its headline theorems, that `Vt.Vt.withShape` and `Vt.Vt.withSavedOrigin` set only
-what they name, and of their kills. `Challenge.lean` states them, and `Terminal.Solution` gathers
-every part for `lake comparator`. -/
+The proofs of its headline theorems, that `Vt.Vt.withShape`, `Vt.Vt.withSavedOrigin` and
+`Vt.Vt.withTitle` set only what they name, and of their kills. `Challenge.lean` states them, and
+`Terminal.Solution` gathers every part for `lake comparator`. -/
 
 public section
 
@@ -90,5 +90,43 @@ theorem saved_origin_sets_rejects_reset :
             v.stashedCursor.map (Vt.Ref.Saved.plain origin) := by
   intro h
   exact absurd (h ((Vt.Vt.init 2 1).feed [0x41]) false).1.2.2.2.2.1 (by decide +kernel)
+
+theorem title_sets (v : Vt.Vt) (title : String) :
+    Vt.Ref.ReadsAlike Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
+        Vt.Vt.cursorWaits Vt.Vt.getPen Vt.Vt.getSlots Vt.Vt.scrollback Vt.Vt.historyEnds Vt.stick
+        (fun _ => "") Vt.Vt.repeats Vt.Vt.atBoundary v (v.withTitle title) ∧
+      (v.withTitle title).windowTitle = title ∧
+      (v.withTitle title).getModes = v.getModes ∧
+      (v.withTitle title).savedCursor = v.savedCursor ∧
+      (v.withTitle title).stashedCursor = v.stashedCursor :=
+  ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl⟩
+
+theorem title_sets_rejects_unset :
+    ¬∀ (v : Vt.Vt) (title : String),
+        Vt.Ref.ReadsAlike Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
+            Vt.Vt.cursorWaits Vt.Vt.getPen Vt.Vt.getSlots Vt.Vt.scrollback Vt.Vt.historyEnds
+            Vt.stick (fun _ => "") Vt.Vt.repeats Vt.Vt.atBoundary v (Vt.Ref.unset v title) ∧
+          (Vt.Ref.unset v title).windowTitle = title ∧
+          (Vt.Ref.unset v title).getModes = v.getModes ∧
+          (Vt.Ref.unset v title).savedCursor = v.savedCursor ∧
+          (Vt.Ref.unset v title).stashedCursor = v.stashedCursor := by
+  intro h
+  exact absurd (h (Vt.Vt.init 1 1) "a").2.1 (by decide +kernel)
+
+theorem title_sets_rejects_reset :
+    ¬∀ (v : Vt.Vt) (title : String),
+        Vt.Ref.ReadsAlike Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
+            Vt.Vt.cursorWaits Vt.Vt.getPen Vt.Vt.getSlots Vt.Vt.scrollback Vt.Vt.historyEnds
+            Vt.stick (fun _ => "") Vt.Vt.repeats Vt.Vt.atBoundary v
+            (Vt.Ref.setAfter (Vt.Ref.resets Vt.Vt.feed) Vt.Vt.withTitle v title) ∧
+          (Vt.Ref.setAfter (Vt.Ref.resets Vt.Vt.feed) Vt.Vt.withTitle v title).windowTitle = title ∧
+          (Vt.Ref.setAfter (Vt.Ref.resets Vt.Vt.feed) Vt.Vt.withTitle v title).getModes =
+            v.getModes ∧
+          (Vt.Ref.setAfter (Vt.Ref.resets Vt.Vt.feed) Vt.Vt.withTitle v title).savedCursor =
+            v.savedCursor ∧
+          (Vt.Ref.setAfter (Vt.Ref.resets Vt.Vt.feed) Vt.Vt.withTitle v title).stashedCursor =
+            v.stashedCursor := by
+  intro h
+  exact absurd (h ((Vt.Vt.init 2 1).feed [0x41]) "").1.2.2.2.2.1 (by decide +kernel)
 
 end Terminal

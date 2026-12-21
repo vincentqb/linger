@@ -63,6 +63,8 @@ def Terminal.Vt.Vt.withShape : Vt.Vt → Fin 7 → Vt.Vt := sorry
 
 def Terminal.Vt.Vt.withSavedOrigin : Vt.Vt → Bool → Vt.Vt := sorry
 
+def Terminal.Vt.Vt.withTitle : Vt.Vt → String → Vt.Vt := sorry
+
 def Terminal.Vt.sbCap : Nat := sorry
 
 def Terminal.Vt.Vt.repeatAtMost : Vt.Vt → (cap count : Nat) → (Vt.Vt → Vt.Vt) → Vt.Vt := sorry
@@ -2865,6 +2867,17 @@ theorem writes_stated_rejects_c1 :
   sorry
 
 @[kills writes_stated]
+theorem writes_stated_rejects_split :
+    ¬∀ (v : Vt.Parser) (title : String) (width : Nat),
+        Title.splits title = (Render.Write.title (Title.shown title)).bytes ∧
+          Title.update v title =
+            (if v.atBoundary then (Render.Write.title (Title.shown title)).bytes else []) ∧
+          Render.leaveAnsi width = (Render.handback width).flatMap Render.Write.bytes ∧
+          ∀ (b : Bool),
+            Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
+  sorry
+
+@[kills writes_stated]
 theorem writes_stated_rejects_eager :
     ¬∀ (v : Vt.Parser) (title : String) (width : Nat),
         Title.ansi title = (Render.Write.title (Title.shown title)).bytes ∧
@@ -5311,6 +5324,77 @@ theorem title_source_rejects_reset_clears :
 theorem title_source_applies : ∃ (v : Vt.Vt) (_ : List Stream.Token), v.atBoundary = true := by
   sorry
 
+theorem title_cut (v : Vt.Vt) (between : v.atBoundary = true) (both st : Bool) (title : String)
+    (plain : ∀ c ∈ title.toList, Vt.Ref.titleStop c = false) :
+    (v.feed
+          (Stream.Token.osc ((if both then 0x30 else 0x32) :: 0x3B :: title.toUTF8.data.toList)
+              st).bytes).windowTitle =
+      String.ofList (Vt.Ref.titleCut title.toList) := by
+  sorry
+
+@[kills title_cut]
+theorem title_cut_rejects_split_flag :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          ∀ (both st : Bool) (title : String),
+            (∀ c ∈ title.toList, Vt.Ref.titleStop c = false) →
+              ((Vt.Ref.readsAs
+                      ([0x1B, 0x5D, 0x32, 0x3B] ++ List.replicate 2038 0x61 ++
+                        Vt.Ref.utf8 [0x1F1EB, 0x1F1F7] ++
+                        [0x07])
+                      ([0x1B, 0x5D, 0x32, 0x3B] ++ List.replicate 2038 0x61 ++
+                        Vt.Ref.utf8 [0x1F1EB] ++
+                        [0x07])
+                      Vt.Vt.feed)
+                    v
+                    (Stream.Token.osc
+                        ((if both then 0x30 else 0x32) :: 0x3B :: title.toUTF8.data.toList)
+                        st).bytes).windowTitle =
+                String.ofList (Vt.Ref.titleCut title.toList) := by
+  sorry
+
+@[kills title_cut]
+theorem title_cut_rejects_stripped_vs16 :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          ∀ (both st : Bool) (title : String),
+            (∀ c ∈ title.toList, Vt.Ref.titleStop c = false) →
+              ((Vt.Ref.readsAs
+                      ([0x1B, 0x5D, 0x32, 0x3B] ++ List.replicate 2039 0x61 ++
+                        Vt.Ref.utf8 [0x2764, 0xFE0F] ++
+                        [0x07])
+                      ([0x1B, 0x5D, 0x32, 0x3B] ++ List.replicate 2039 0x61 ++
+                        Vt.Ref.utf8 [0x2764] ++
+                        [0x07])
+                      Vt.Vt.feed)
+                    v
+                    (Stream.Token.osc
+                        ((if both then 0x30 else 0x32) :: 0x3B :: title.toUTF8.data.toList)
+                        st).bytes).windowTitle =
+                String.ofList (Vt.Ref.titleCut title.toList) := by
+  sorry
+
+@[kills title_cut]
+theorem title_cut_rejects_ignored :
+    ¬∀ (v : Vt.Vt),
+        v.atBoundary = true →
+          ∀ (both st : Bool) (title : String),
+            (∀ c ∈ title.toList, Vt.Ref.titleStop c = false) →
+              ((Vt.Ref.readsAs
+                      ([0x1B, 0x5D, 0x32, 0x3B] ++ List.replicate 2038 0x61 ++
+                        Vt.Ref.utf8 [0x1F1EB, 0x1F1F7] ++
+                        [0x07])
+                      [] Vt.Vt.feed)
+                    v
+                    (Stream.Token.osc
+                        ((if both then 0x30 else 0x32) :: 0x3B :: title.toUTF8.data.toList)
+                        st).bytes).windowTitle =
+                String.ofList (Vt.Ref.titleCut title.toList) := by
+  sorry
+
+@[witness title_cut]
+theorem title_cut_applies : ∃ (v : Vt.Vt), v.atBoundary = true := by sorry
+
 theorem asks_exact (v : Vt.Vt) (ts : List Stream.Token) (ok : ∀ t ∈ ts, t.Ok) :
     (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).vt =
         v.feed (ts.flatMap Stream.Token.bytes) ∧
@@ -6683,8 +6767,8 @@ theorem osc_whole (v : Vt.Vt) (p t : List UInt8)
           (Mediation.feed v .ground (([0x1B, 0x5D] ++ p ++ t).take k)).visible = []) ∧
       (Mediation.feed v .ground ([0x1B, 0x5D] ++ p ++ t)).visible =
         if Stream.oscNumber p = some 0 ∨ Stream.oscNumber p = some 2 then
-          if (Stream.oscVerdict (p.take Vt.oscKept)).written then
-            [0x1B, 0x5D] ++ p.take Vt.oscKept ++ t
+          if (Stream.oscVerdict (Stream.titleKept (p.take Vt.oscKept))).written then
+            [0x1B, 0x5D] ++ Stream.titleKept (p.take Vt.oscKept) ++ t
           else []
         else if (Stream.oscVerdict p).written then [0x1B, 0x5D] ++ p ++ t else [] := by
   sorry
@@ -6702,8 +6786,44 @@ theorem osc_whole_rejects_streaming :
                   []) ∧
             ((Stream.streamsLong Mediation.feed) v .ground ([0x1B, 0x5D] ++ p ++ t)).visible =
               if Stream.oscNumber p = some 0 ∨ Stream.oscNumber p = some 2 then
-                if (Stream.oscVerdict (p.take Vt.oscKept)).written then
-                  [0x1B, 0x5D] ++ p.take Vt.oscKept ++ t
+                if (Stream.oscVerdict (Stream.titleKept (p.take Vt.oscKept))).written then
+                  [0x1B, 0x5D] ++ Stream.titleKept (p.take Vt.oscKept) ++ t
+                else []
+              else if (Stream.oscVerdict p).written then [0x1B, 0x5D] ++ p ++ t else [] := by
+  sorry
+
+@[kills osc_whole]
+theorem osc_whole_rejects_split_flag :
+    ¬∀ (v : Vt.Vt) (p t : List UInt8),
+        (∀ b ∈ p, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A) →
+          (t = [0x07] ∨ t = [0x1B, 0x5C]) →
+          p.length + t.length + 2 ≤ Mediation.holdCap + 1 →
+          (∀ k,
+              k < p.length + t.length + 2 →
+                ((Stream.readsAs
+                        ([0x1B, 0x5D] ++
+                          ([0x32, 0x3B] ++ List.replicate 2038 0x61 ++
+                            Vt.Ref.utf8 [0x1F1EB, 0x1F1F7]) ++
+                          [0x07])
+                        ([0x1B, 0x5D] ++
+                          ([0x32, 0x3B] ++ List.replicate 2038 0x61 ++ Vt.Ref.utf8 [0x1F1EB]) ++
+                          [0x07])
+                        Mediation.feed)
+                      v .ground (([0x1B, 0x5D] ++ p ++ t).take k)).visible =
+                  []) ∧
+            ((Stream.readsAs
+                    ([0x1B, 0x5D] ++
+                      ([0x32, 0x3B] ++ List.replicate 2038 0x61 ++
+                        Vt.Ref.utf8 [0x1F1EB, 0x1F1F7]) ++
+                      [0x07])
+                    ([0x1B, 0x5D] ++
+                      ([0x32, 0x3B] ++ List.replicate 2038 0x61 ++ Vt.Ref.utf8 [0x1F1EB]) ++
+                      [0x07])
+                    Mediation.feed)
+                  v .ground ([0x1B, 0x5D] ++ p ++ t)).visible =
+              if Stream.oscNumber p = some 0 ∨ Stream.oscNumber p = some 2 then
+                if (Stream.oscVerdict (Stream.titleKept (p.take Vt.oscKept))).written then
+                  [0x1B, 0x5D] ++ Stream.titleKept (p.take Vt.oscKept) ++ t
                 else []
               else if (Stream.oscVerdict p).written then [0x1B, 0x5D] ++ p ++ t else [] := by
   sorry
@@ -6951,6 +7071,44 @@ theorem saved_origin_sets_rejects_reset :
           (Vt.Ref.setAfter (Vt.Ref.resets Vt.Vt.feed) Vt.Vt.withSavedOrigin v
                 origin).stashedCursor =
             v.stashedCursor.map (Vt.Ref.Saved.plain origin) := by
+  sorry
+
+theorem title_sets (v : Vt.Vt) (title : String) :
+    Vt.Ref.ReadsAlike Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
+        Vt.Vt.cursorWaits Vt.Vt.getPen Vt.Vt.getSlots Vt.Vt.scrollback Vt.Vt.historyEnds Vt.stick
+        (fun _ => "") Vt.Vt.repeats Vt.Vt.atBoundary v (v.withTitle title) ∧
+      (v.withTitle title).windowTitle = title ∧
+      (v.withTitle title).getModes = v.getModes ∧
+      (v.withTitle title).savedCursor = v.savedCursor ∧
+      (v.withTitle title).stashedCursor = v.stashedCursor := by
+  sorry
+
+@[kills title_sets]
+theorem title_sets_rejects_unset :
+    ¬∀ (v : Vt.Vt) (title : String),
+        Vt.Ref.ReadsAlike Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
+            Vt.Vt.cursorWaits Vt.Vt.getPen Vt.Vt.getSlots Vt.Vt.scrollback Vt.Vt.historyEnds
+            Vt.stick (fun _ => "") Vt.Vt.repeats Vt.Vt.atBoundary v (Vt.Ref.unset v title) ∧
+          (Vt.Ref.unset v title).windowTitle = title ∧
+          (Vt.Ref.unset v title).getModes = v.getModes ∧
+          (Vt.Ref.unset v title).savedCursor = v.savedCursor ∧
+          (Vt.Ref.unset v title).stashedCursor = v.stashedCursor := by
+  sorry
+
+@[kills title_sets]
+theorem title_sets_rejects_reset :
+    ¬∀ (v : Vt.Vt) (title : String),
+        Vt.Ref.ReadsAlike Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.rowEnd Vt.Vt.cursorPos
+            Vt.Vt.cursorWaits Vt.Vt.getPen Vt.Vt.getSlots Vt.Vt.scrollback Vt.Vt.historyEnds
+            Vt.stick (fun _ => "") Vt.Vt.repeats Vt.Vt.atBoundary v
+            (Vt.Ref.setAfter (Vt.Ref.resets Vt.Vt.feed) Vt.Vt.withTitle v title) ∧
+          (Vt.Ref.setAfter (Vt.Ref.resets Vt.Vt.feed) Vt.Vt.withTitle v title).windowTitle = title ∧
+          (Vt.Ref.setAfter (Vt.Ref.resets Vt.Vt.feed) Vt.Vt.withTitle v title).getModes =
+            v.getModes ∧
+          (Vt.Ref.setAfter (Vt.Ref.resets Vt.Vt.feed) Vt.Vt.withTitle v title).savedCursor =
+            v.savedCursor ∧
+          (Vt.Ref.setAfter (Vt.Ref.resets Vt.Vt.feed) Vt.Vt.withTitle v title).stashedCursor =
+            v.stashedCursor := by
   sorry
 
 end Terminal

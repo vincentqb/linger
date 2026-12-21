@@ -683,6 +683,15 @@ def titleVerdict (both : Bool) (p : List UInt8) : Verdict :=
     | some t => .reads [.title both t]
     | none => .withheld
 
+/-- **What clients are shown of a title's payload** `p`, as linger's terminal keeps it: its number
+and `;`, then its text as the terminal reads it (`Vt.Ref.titleText`), cut as a run sets a title
+(`Vt.Ref.titleCut`); and `p` itself when that text is not UTF-8. -/
+@[expose]
+def titleKept (p : List UInt8) : List UInt8 :=
+  match Vt.Ref.titleText (p.drop 2) with
+  | some text => p.take 2 ++ (Vt.Ref.titleCut text).flatMap String.utf8EncodeChar
+  | none => p
+
 /-- The verdict of iTerm2's OSC 1337 by its key, the payload's bytes after `1337;` up to its first
 `=`: its marks, `SetMark`, `CurrentDir`, `RemoteHost`, `ShellIntegrationVersion` and
 `SetUserVar`, are inert; its files and its cell size query, `File`, `MultipartFile`, `FilePart`,

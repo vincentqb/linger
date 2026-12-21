@@ -3,6 +3,7 @@ module
 -- The round-trip fixtures compare fields on both sides and run compiled under `native_decide`.
 import all Terminal.CoreCode.Vt
 import all Terminal.CoreCode.Render
+import all Terminal.CoreCode.Cut
 import all Terminal.CoreSpec
 import all Init.Data.Array.Basic
 import Terminal.CoreSpec.Wrong

@@ -6,6 +6,7 @@ import all Terminal.CoreSpec.Controls
 import all Terminal.CoreCode.Render
 import all Terminal.CoreCode.Vt
 import all Terminal.CoreCode.Mediation
+import all Terminal.Proofs.Cut
 import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.State
 import all Terminal.Proofs.Mediation
@@ -1472,8 +1473,8 @@ theorem told_osc_payload :
 
 theorem byteTold_osc_bel (u : Vt) (rev : Bytes) :
     byteTold (.osc rev false) u BEL =
-      { scan := .ground, visible := (oscEnd (BEL :: rev).reverse (rev.reverse.drop 2)).visible,
-        replies := (oscEnd (BEL :: rev).reverse (rev.reverse.drop 2)).replies,
+      { scan := .ground, visible := (oscEnd (rev.reverse.drop 2) [BEL]).visible,
+        replies := (oscEnd (rev.reverse.drop 2) [BEL]).replies,
         asks := (heardOsc (heldPayload rev)).asks, notice := (heardOsc (heldPayload rev)).notice,
         marks := (markOf (heldPayload rev) true).toList,
         progress := (heardOsc (heldPayload rev)).progress } := by
@@ -1496,8 +1497,8 @@ theorem byteTold_osc_esc (u : Vt) (rev : Bytes) (hlt : rev.length < oscCap) :
 
 theorem byteTold_osc_st (u : Vt) (rev : Bytes) :
     byteTold (.osc rev true) u STFinal =
-      { scan := .ground, visible := (oscEnd (rev.reverse ++ [STFinal]) (heldPayload rev)).visible,
-        replies := (oscEnd (rev.reverse ++ [STFinal]) (heldPayload rev)).replies,
+      { scan := .ground, visible := (oscEnd (heldPayload rev) [ESC, STFinal]).visible,
+        replies := (oscEnd (heldPayload rev) [ESC, STFinal]).replies,
         asks := (heardOsc (heldPayload rev)).asks, notice := (heardOsc (heldPayload rev)).notice,
         marks := (markOf (heldPayload rev) true).toList,
         progress := (heardOsc (heldPayload rev)).progress } := by
@@ -1522,9 +1523,9 @@ theorem told_osc_open (v : Vt) (bs : Bytes) :
   rw [told_esc_lead, told_cons]
   exact Told.quiet_append _ _
 
-theorem oscEnd_told (p seq : Bytes) (w : Vt) (st : Bool)
-    (hseq : seq = (Stream.Token.osc p st).bytes) :
-    ({ scan := .ground, visible := (oscEnd seq p).visible, replies := (oscEnd seq p).replies,
+theorem oscEnd_told (p t : Bytes) (w : Vt) (st : Bool)
+    (hseq : [ESC, 0x5D] ++ p ++ t = (Stream.Token.osc p st).bytes) (hk : Cut.kept p = p) :
+    ({ scan := .ground, visible := (oscEnd p t).visible, replies := (oscEnd p t).replies,
        asks := (heardOsc p).asks, notice := (heardOsc p).notice, marks := (markOf p true).toList,
        progress := (heardOsc p).progress } :
         Told) =
@@ -1532,7 +1533,8 @@ theorem oscEnd_told (p seq : Bytes) (w : Vt) (st : Bool)
   rw [shown_eq]
   unfold tokenTold oscEnd
   simp only [heardOsc, Stream.Token.reply, Stream.Token.asks, Stream.Token.notice,
-    Stream.Token.mark, Stream.Token.progress, Stream.Token.owned, Stream.Token.unowned, ← hseq]
+    Stream.Token.mark, Stream.Token.progress, Stream.Token.owned, Stream.Token.unowned, ← hseq, hk,
+    ite_self]
   cases h : (Stream.oscQuery p || Stream.oscAsks p)
   · simp only [Bool.false_eq_true, ↓reduceIte, oscReply_unowned h]
   · simp only [↓reduceIte]
@@ -1546,6 +1548,13 @@ theorem osc_told (v : Vt) (p : Bytes) (st : Bool) (ht : (Stream.Token.osc p st).
     obtain ⟨a, b', c, d⟩ := hp b hb
     exact ⟨a, b', c, d⟩
   obtain ⟨hpay, hpay'⟩ := heldPayload_plain p hplain
+  have hk : Cut.kept p = p := by
+    have ho : oscCap = 256 := rfl
+    have hc : Ref.titleCap = 2042 := rfl
+    exact
+      Cut.kept_short
+        (by
+          rw [List.length_drop]; omega)
   have hA :=
     told_osc_payload p ((v.step ESC).step 0x5D) [0x5D, ESC] hplain
       (by
@@ -1565,7 +1574,7 @@ theorem osc_told (v : Vt) (p : Bytes) (st : Bool) (ht : (Stream.Token.osc p st).
     rw [ite_eq_right Bool.false_ne_true, told_single, byteTold_osc_bel, hpay]
     have hd : (p.reverse ++ [0x5D, ESC]).reverse.drop 2 = p := by simp
     rw [hd]
-    exact oscEnd_told p _ _ false (by simp [osc_bytes])
+    exact oscEnd_told p _ _ false (by simp [osc_bytes]) hk
   | true =>
     rw [ite_eq_left rfl, told_cons,
       byteTold_osc_esc _ _
@@ -1573,7 +1582,7 @@ theorem osc_told (v : Vt) (p : Bytes) (st : Bool) (ht : (Stream.Token.osc p st).
           simp only [List.length_append, List.length_reverse, List.length_cons, List.length_nil];
           omega),
       Told.quiet_append, told_single, byteTold_osc_st, hpay']
-    exact oscEnd_told p _ _ true (by simp [osc_bytes])
+    exact oscEnd_told p _ _ true (by simp [osc_bytes]) hk
 
 /-! ## Strings -/
 

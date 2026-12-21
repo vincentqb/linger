@@ -3,6 +3,7 @@ module
 import all Linger.Display.CoreCode.Title
 import Linger.Display.CoreSpec
 import Terminal.Proofs.Title
+import all Terminal.Proofs.Cut
 
 namespace Linger.Display.Title
 
@@ -10,33 +11,36 @@ open Linger.Target
 
 theorem compose_quiet (session : String) (capacity : Nat) :
     compose session "" "" capacity = Name.shown session := by
-  have ht (n : Nat) : (("".take n).copy.map Linger.Display.drawnChar) = "" := by
-    apply String.toList_injective
-    simp
+  have ht (n : Nat) : Terminal.Cut.glyphs (fun _ => 1) n [] = [] :=
+    List.prefix_nil.mp (Terminal.Cut.glyphs_prefix _ _ _)
   simp [compose, ht]
 
 theorem compose_parts (session application summary : String) (capacity : Nat) :
     let suffix := if summary.isEmpty then "" else " · " ++ summary
     let clipped :=
-      (application.take (capacity - (Name.shown session).length - suffix.length - 3)).copy.map
-        Linger.Display.drawnChar
+      String.ofList
+        (Terminal.Cut.glyphs (fun _ => 1)
+          (capacity - (Name.shown session).length - suffix.length - 3)
+          (application.toList.map Linger.Display.drawnChar))
     compose session application summary capacity =
       String.intercalate " · " (Name.shown session :: [clipped, summary].filter (!·.isEmpty)) := by
   dsimp only [compose]
   generalize
-    (application.take
-          (capacity - (Name.shown session).length -
-            (if summary.isEmpty then "" else " · " ++ summary).length -
-            3)).copy.map
-      Linger.Display.drawnChar =
+    String.ofList
+      (Terminal.Cut.glyphs (fun _ => 1)
+        (capacity - (Name.shown session).length -
+          (if summary.isEmpty then "" else " · " ++ summary).length -
+          3)
+        (application.toList.map Linger.Display.drawnChar)) =
     clipped
   cases hc : clipped.isEmpty <;> cases hs : summary.isEmpty <;> simp [hc, hs, String.append_assoc]
 
 /-- Empty or fully clipped application titles leave no dangling separator. -/
 theorem compose_context (session application : String) (capacity : Nat) :
     let clipped :=
-      (application.take (capacity - (Name.shown session).length - 3)).copy.map
-        Linger.Display.drawnChar
+      String.ofList
+        (Terminal.Cut.glyphs (fun _ => 1) (capacity - (Name.shown session).length - 3)
+          (application.toList.map Linger.Display.drawnChar))
     compose session application "" capacity =
       if clipped.isEmpty then Name.shown session else Name.shown session ++ " · " ++ clipped := by
   dsimp only
@@ -44,8 +48,9 @@ theorem compose_context (session application : String) (capacity : Nat) :
   simp only [show ("".isEmpty) = true from rfl, ite_true, String.length_empty, Nat.sub_zero,
     String.append_empty]
   generalize
-    (application.take (capacity - (Name.shown session).length - 3)).copy.map
-      Linger.Display.drawnChar =
+    String.ofList
+      (Terminal.Cut.glyphs (fun _ => 1) (capacity - (Name.shown session).length - 3)
+        (application.toList.map Linger.Display.drawnChar)) =
     clipped
   cases clipped.isEmpty <;> simp [String.append_assoc]
 
@@ -70,12 +75,13 @@ theorem compose_bound (session application summary : String) (capacity : Nat)
     (compose session application summary capacity).length ≤ capacity := by
   let suffix := if summary.isEmpty then "" else " · " ++ summary
   let clipped :=
-    (application.take (capacity - (Name.shown session).length - suffix.length - 3)).copy.map
-      Linger.Display.drawnChar
+    String.ofList
+      (Terminal.Cut.glyphs (fun _ => 1) (capacity - (Name.shown session).length - suffix.length - 3)
+        (application.toList.map Linger.Display.drawnChar))
   have hb : clipped.length ≤ capacity - (Name.shown session).length - suffix.length - 3 := by
     dsimp only [clipped]
-    rw [String.length_map, ← String.length_toList, String.toList_copy_take]
-    exact List.length_take_le _ _
+    rw [String.length_ofList, ← Terminal.Cut.sum_ones]
+    exact Terminal.Cut.glyphs_fits _ _ _
   change (Name.shown session).length + suffix.length ≤ capacity at h
   change
     (Name.shown session ++ (if clipped.isEmpty then "" else " · " ++ clipped) ++ suffix).length ≤
@@ -103,17 +109,6 @@ theorem compose_payload_attention_last (session application summary : String)
   simp only [hs, Bool.false_eq_true, ite_false] at hb ⊢
   apply Terminal.Title.payload_append
   simpa only [String.length_append] using hb
-
-/-- A string's first `n` characters, copied, are the string of its first `n` characters. -/
-theorem copy_take (s : String) (n : Nat) : (s.take n).copy = String.ofList (s.toList.take n) := by
-  apply String.toList_inj.mp
-  rw [String.toList_copy_take, String.toList_ofList]
-
-/-- A string of characters, each mapped, is the string of the mapped characters. -/
-theorem map_ofList (f : Char → Char) (cs : List Char) :
-    (String.ofList cs).map f = String.ofList (cs.map f) := by
-  apply String.toList_inj.mp
-  rw [String.toList_map, String.toList_ofList, String.toList_ofList]
 
 /-- A name as a title shows it holds no bidirectional control: it shows each as `_`. -/
 theorem shown_bidi (session : String) :
@@ -159,10 +154,11 @@ theorem compose_bidi (session application summary : String) (capacity : Nat)
   · exact shown_bidi session c hc
   · rcases mem_ite_toList hc with hc | hc
     · simp at hc
-    · rw [String.toList_append, List.mem_append, String.toList_map] at hc
+    · rw [String.toList_append, List.mem_append,
+        String.toList_ofList (l := Terminal.Cut.glyphs _ _ _)] at hc
       rcases hc with hc | hc
       · exact hsep c hc
-      · obtain ⟨d, _, rfl⟩ := List.mem_map.mp hc
+      · obtain ⟨d, _, rfl⟩ := List.mem_map.mp ((Terminal.Cut.glyphs_prefix _ _ _).subset hc)
         exact drawnChar_bidi d
   · rcases mem_ite_toList hc with hc | hc
     · simp at hc
@@ -178,6 +174,6 @@ theorem compose_eq (session application summary : String) (capacity : Nat) :
     compose session application summary capacity =
       composed session application summary capacity := by
   unfold compose composed
-  simp only [copy_take, map_ofList]
+  simp only [Terminal.Cut.glyphs_eq]
 
 end Linger.Display.Title

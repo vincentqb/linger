@@ -1,6 +1,7 @@
 module
 
 public import Terminal.CoreSpec
+import Terminal.CoreCode.Cut
 
 public section
 
@@ -583,7 +584,7 @@ def Vt.savedCursor (v : Vt) : Ref.Saved := v.saved.ref
 it, and `none` while the main screen is shown. -/
 def Vt.stashedCursor (v : Vt) : Option Ref.Saved := v.altGrid.map (·.2.ref)
 
-/-! ## Two field updates -/
+/-! ## Three field updates -/
 
 /-- The terminal with the cursor's shape `k`. -/
 def Vt.withShape (v : Vt) (k : Fin 7) : Vt := { v with modes := { v.modes with cursorShape := k } }
@@ -595,6 +596,9 @@ def Vt.withSavedOrigin (v : Vt) (origin : Bool) : Vt :=
   { v with
     saved := { cur := v.saved.cur, pen := v.saved.pen, origin },
     altGrid := v.altGrid.map fun gs => (gs.1, { cur := gs.2.cur, pen := gs.2.pen, origin }) }
+
+/-- The terminal with the window title `title`, as it stands, uncut. -/
+def Vt.withTitle (v : Vt) (title : String) : Vt := { v with title }
 
 /-! ## The decoder's door
 
@@ -863,15 +867,10 @@ gate, since a fit's work grows with the rows and columns a state claims, which a
 may claim past any screen's. -/
 private def Vt.fitWithin (v : Vt) (_ : Vt.dimsOk v.cols v.rows = true) : Vt := v.fit
 
-/-- The longest prefix of `cs` whose UTF-8 takes at most `n` bytes. -/
-private def Vt.cutBytes : List Char → Nat → List Char
-  | [], _ => []
-  | c :: cs, n => if c.utf8Size ≤ n then c :: Vt.cutBytes cs (n - c.utf8Size) else []
-
 /-- The title `t` as a run sets one (`Ref.Titled`): without the characters that end or cancel an
-OSC (`Ref.titleStop`), and cut at a character to `Ref.titleCap` bytes. -/
+OSC (`Ref.titleStop`), and cut between glyphs to `Ref.titleCap` bytes (`Cut.glyphs`). -/
 private def Vt.titleFit (t : String) : String :=
-  String.ofList (Vt.cutBytes (t.toList.filter fun c => !Ref.titleStop c) Ref.titleCap)
+  String.ofList (Cut.glyphs Char.utf8Size Ref.titleCap (t.toList.filter fun c => !Ref.titleStop c))
 
 /-- The state with the cursor on the scroll region's nearest row when origin mode (DECOM) holds and
 no slot keeps it where it stands (`Vt.originRow`), and else as it is: how the decoder's door
@@ -2008,16 +2007,16 @@ private def Vt.csiFinish (v : Vt) (s : CsiState) (final : UInt8) : Vt :=
   let v := v.csiDispatch s final
   { v with pstate := .ground }
 
-/-- OSC 0 and OSC 2 set the window title to the payload after the first `;`, or to the empty title
-without one; a payload that is not UTF-8 sets nothing. The payload is split as bytes, which splits
-its text the same way since `;` is ASCII, so the kernel evaluates it
-(`Terminal/Tests/Keeps.lean`). -/
+/-- OSC 0 and OSC 2 set the window title to the payload after the first `;`, cut between glyphs to
+the bytes a title holds (`Cut.title`), or to the empty title without one; a payload that is not
+UTF-8 sets nothing. The payload is split as bytes, which splits its text the same way since `;`
+is ASCII. -/
 private def Vt.oscFinish (v : Vt) (acc : Array UInt8) : Vt :=
   let v := { v with pstate := .ground }
   match acc.toList with
   | [0x30] | [0x32] => { v with title := "" }
   | 0x30 :: 0x3B :: text | 0x32 :: 0x3B :: text =>
-    match String.fromUTF8? ⟨text.toArray⟩ with
+    match Cut.title text with
     | some title => { v with title }
     | none => v
   | _ => v

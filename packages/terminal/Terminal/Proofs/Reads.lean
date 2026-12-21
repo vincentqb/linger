@@ -4,6 +4,7 @@ public import Terminal.CoreSpec.Classes
 import all Terminal.CoreSpec
 import all Terminal.CoreSpec.Classes
 import all Terminal.CoreCode.Vt
+import all Terminal.Proofs.Cut
 import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.State
 import all Terminal.Proofs.Vt.Parser
@@ -1997,14 +1998,20 @@ theorem title_reads {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) {p : 
       cases hr
       have ht' : String.fromUTF8? ⟨rest.toArray⟩ = some t := ht
       have hb : t.toUTF8.data.toList = rest := by rw [fromUTF8_bytes ht']
+      have hle : t.utf8ByteSize ≤ Ref.titleCap := by
+        have : t.toUTF8.data.size = rest.length := by
+          rw [← Array.length_toList, hb]
+        have hl : t.toUTF8.data.size = t.utf8ByteSize := rfl
+        have hc : Ref.titleCap = 2042 := rfl
+        simp only [List.length_cons] at hcap'
+        omega
       have hok : (Ref.Seq.title both t).Ok := by
-        refine ⟨fun b hb' => ?_, ?_⟩
-        · rw [hb] at hb'
-          exact hp b (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hb'))
-        · have : t.toUTF8.data.size = rest.length := by
-            rw [← Array.length_toList, hb]
-          simp only [List.length_cons] at hcap'
-          omega
+        refine ⟨fun b hb' => ?_, hle⟩
+        rw [hb] at hb'
+        exact hp b (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ hb'))
+      have hct : Cut.title rest = some t := by
+        rw [← hb]
+        exact Cut.title_toUTF8 hle
       refine ⟨fun s hs => ?_, ?_⟩
       · rw [List.mem_singleton] at hs
         subst hs
@@ -2015,11 +2022,11 @@ theorem title_reads {v : Vt} (hg : v.pstate = .ground) (hu : v.u8need = 0) {p : 
             (.osc ((if both then 0x30 else 0x32) :: 0x3B :: rest) st) = t := by
           intro title
           cases both
-          · show (String.fromUTF8? ⟨rest.toArray⟩).getD title = t
-            rw [ht']
+          · show ((Ref.titleText rest).map fun cs => String.ofList (Ref.titleCut cs)).getD title = t
+            rw [← Cut.title_eq, hct]
             rfl
-          · show (String.fromUTF8? ⟨rest.toArray⟩).getD title = t
-            rw [ht']
+          · show ((Ref.titleText rest).map fun cs => String.ofList (Ref.titleCut cs)).getD title = t
+            rw [← Cut.title_eq, hct]
             rfl
         rw [hrt]
         exact congrArg (fun x : Vt => { x with title := t, last := none }) (with_ps hg)

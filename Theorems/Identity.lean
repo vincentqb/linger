@@ -71,6 +71,7 @@ import all Terminal.Proofs.Render.Scrollback
 import all Terminal.Proofs.Render.Sticky
 import all Terminal.Proofs.Replay
 import all Terminal.Proofs.Vt.State
+import all Terminal.Proofs.Cut
 
 /-! # Part 5 of `Challenge.lean`, program identity: the proofs of its headline theorems and their kills
 
@@ -82,6 +83,135 @@ public section
 namespace Linger
 
 open Linger.Display Linger.Session Linger.Target Terminal
+
+theorem titles_load_cut : Checkpoint.TitlesCut Session.store Vt.Vt.windowTitle Vt.Vt.withTitle := by
+  intro c t
+  rw [Session.store_load, Session.store_save, Checkpoint.loadBytes_eq, Checkpoint.loadBytes_eq,
+    Checkpoint.saveBytes_eq, Checkpoint.saveBytes_eq]
+  dsimp only
+  rw [show Vt.Vt.withTitle c.vt t = { c.vt with title := t } from rfl, Checkpoint.load_save_retitle]
+  cases Checkpoint.load (Checkpoint.save c) with
+  | none => rfl
+  | some d => exact congrArg some (Vt.titleFit_eq t)
+
+private theorem splits_load (c : Checkpoint.Ckpt Vt.Vt) :
+    (Checkpoint.Store.splitsTitles Vt.Vt.windowTitle Vt.Vt.withTitle Session.store).load
+        ((Checkpoint.Store.splitsTitles Vt.Vt.windowTitle Vt.Vt.withTitle Session.store).save c) =
+      (Checkpoint.load (Checkpoint.save c)).map fun d =>
+        { d with
+          vt := { d.vt with title := Vt.Vt.titleFit (Checkpoint.splitTitle c.vt.title) } } := by
+  rw [Checkpoint.Store.splitsTitles]
+  dsimp only
+  rw [Session.store_load, Session.store_save, Checkpoint.loadBytes_eq, Checkpoint.saveBytes_eq]
+  dsimp only
+  exact Checkpoint.load_save_retitle c (Checkpoint.splitTitle c.vt.title)
+
+private theorem splits_title (c d : Checkpoint.Ckpt Vt.Vt) (t : String)
+    (h0 : Checkpoint.load (Checkpoint.save c) = some d) :
+    ((Checkpoint.Store.splitsTitles Vt.Vt.windowTitle Vt.Vt.withTitle Session.store).load
+            ((Checkpoint.Store.splitsTitles Vt.Vt.windowTitle Vt.Vt.withTitle Session.store).save
+              { c with vt := Vt.Vt.withTitle c.vt t })).map
+        (fun d => Vt.Vt.windowTitle d.vt) =
+      some (Vt.Vt.titleFit (Checkpoint.splitTitle t)) := by
+  rw [splits_load, show Vt.Vt.withTitle c.vt t = { c.vt with title := t } from rfl,
+    Checkpoint.load_save_retitle, h0]
+  rfl
+
+private theorem splits_saved (c d : Checkpoint.Ckpt Vt.Vt) (s : String)
+    (h0 : Checkpoint.load (Checkpoint.save c) = some d) :
+    ((Checkpoint.Store.splitsTitles Vt.Vt.windowTitle Vt.Vt.withTitle Session.store).load
+            ((Checkpoint.Store.splitsTitles Vt.Vt.windowTitle Vt.Vt.withTitle Session.store).save
+              c)).map
+        (fun _ => s) =
+      some s := by
+  rw [splits_load, h0]
+  rfl
+
+private theorem as_utf8Size (k : Nat) : ((List.replicate k 'a').map Char.utf8Size).sum = k := by
+  rw [List.map_replicate, List.sum_replicate_nat, show Char.utf8Size 'a' = 1 by decide, Nat.mul_one]
+
+private theorem flag_sum (e : List Nat) :
+    ((List.replicate 2038 'a' ++ e.map Char.ofNat).map Char.utf8Size).sum =
+      2038 + ((e.map Char.ofNat).map Char.utf8Size).sum := by
+  rw [List.map_append, List.sum_append, as_utf8Size]
+
+private theorem flag_plain (k : Nat) (pts : List Nat)
+    (h : ∀ p ∈ pts, Vt.Ref.titleStop (Char.ofNat p) = false) :
+    ((List.replicate k 'a' ++ pts.map Char.ofNat).filter fun x => !Vt.Ref.titleStop x) =
+      List.replicate k 'a' ++ pts.map Char.ofNat := by
+  refine List.filter_eq_self.mpr fun x hx => ?_
+  rcases List.mem_append.mp hx with hx | hx
+  · rw [List.eq_of_mem_replicate hx]
+    decide
+  · obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hx
+    rw [h p hp]
+    rfl
+
+private theorem flag_split :
+    Checkpoint.splitTitle
+        (String.ofList (List.replicate 2038 'a' ++ [0x1F1EB, 0x1F1F7].map Char.ofNat)) =
+      String.ofList (List.replicate 2038 'a' ++ [0x1F1EB].map Char.ofNat) := by
+  have hl : (List.replicate 2038 'a' ++ [0x1F1EB, 0x1F1F7].map Char.ofNat).length = 2040 := by
+    rw [List.length_append, List.length_replicate, List.length_map]
+    rfl
+  have h39 :
+    List.take 2039 (List.replicate 2038 'a' ++ [0x1F1EB, 0x1F1F7].map Char.ofNat) =
+      List.replicate 2038 'a' ++ [0x1F1EB].map Char.ofNat := by
+    rw [List.take_append,
+      List.take_of_length_le (l := List.replicate 2038 'a') (i := 2039)
+        (by
+          rw [List.length_replicate]; omega),
+      List.length_replicate]
+    rfl
+  have h40 :
+    List.take 2040 (List.replicate 2038 'a' ++ [0x1F1EB, 0x1F1F7].map Char.ofNat) =
+      List.replicate 2038 'a' ++ [0x1F1EB, 0x1F1F7].map Char.ofNat :=
+    List.take_of_length_le (Nat.le_of_eq hl)
+  have hm :
+    ((List.range ((List.replicate 2038 'a' ++ [0x1F1EB, 0x1F1F7].map Char.ofNat).length + 1)).filter
+            fun n =>
+            decide
+              (((List.take n (List.replicate 2038 'a' ++ [0x1F1EB, 0x1F1F7].map Char.ofNat)).map
+                    Char.utf8Size).sum ≤
+                Vt.Ref.titleCap)).foldl
+        max 0 =
+      2039 := by
+    apply Cut.foldl_max_eq
+    · simp only [List.mem_filter, List.mem_range, hl, h39, flag_sum]
+      exact ⟨by omega, by decide⟩
+    · intro x hx
+      simp only [List.mem_filter, List.mem_range, hl] at hx
+      obtain ⟨hlt, hp⟩ := hx
+      by_cases h : x = 2040
+      · subst h
+        rw [h40, flag_sum] at hp
+        exact absurd hp (by decide)
+      · omega
+  unfold Checkpoint.splitTitle
+  rw [String.toList_ofList, hm, h39]
+
+private theorem flag_fit :
+    Vt.Vt.titleFit (String.ofList (List.replicate 2038 'a' ++ [0x1F1EB].map Char.ofNat)) =
+      String.ofList (List.replicate 2038 'a' ++ [0x1F1EB].map Char.ofNat) := by
+  rw [Vt.titleFit_eq, String.toList_ofList, flag_plain 2038 [0x1F1EB] (by decide), Vt.Ref.titleCut,
+    ← Cut.glyphs_eq, Cut.glyphs_of_fits]
+  rw [flag_sum]
+  decide
+
+theorem titles_load_cut_rejects_split :
+    ¬Checkpoint.TitlesCut
+        (Checkpoint.Store.splitsTitles Vt.Vt.windowTitle Vt.Vt.withTitle Session.store)
+        Vt.Vt.windowTitle Vt.Vt.withTitle := by
+  intro h
+  have h0 := Checkpoint.load_save_live ⟨Vt.Vt.init 1 1, "", []⟩ (.init 1 1)
+  have e :=
+    h ⟨Vt.Vt.init 1 1, "", []⟩
+      (String.ofList (List.replicate 2038 'a' ++ [0x1F1EB, 0x1F1F7].map Char.ofNat))
+  rw [splits_title _ _ _ h0, splits_saved _ _ _ h0, flag_split, flag_fit, String.toList_ofList,
+    flag_plain 2038 [0x1F1EB, 0x1F1F7] (by decide), Cut.titleCut_flag] at e
+  have hl := congrArg String.length (Option.some.inj e)
+  rw [String.length_ofList, String.length_ofList, List.length_append, List.length_replicate] at hl
+  exact absurd hl (by decide)
 
 theorem names_one_to_one
     (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat))

@@ -5,6 +5,7 @@ import all Terminal.CoreSpec.Classes
 import all Terminal.CoreSpec.Controls
 import all Terminal.CoreCode.Vt
 import all Terminal.CoreCode.Mediation
+import all Terminal.Proofs.Cut
 import all Terminal.Proofs.Mediation
 import all Terminal.Proofs.Sent
 public import Terminal.CoreSpec.Classes
@@ -321,14 +322,48 @@ theorem query_unwritten (p : Bytes) (h : (Stream.oscQuery p || Stream.oscAsks p)
       have : n = 60 ∨ n = 61 ∨ n = 62 := by simpa using ha
       rcases this with rfl | rfl | rfl <;> simp [Stream.oscVerdict, hn, Stream.Verdict.written]
 
-/-- An OSC's end shows it as written exactly when its payload's verdict does, and otherwise shows
-nothing. -/
-theorem oscEnd_visible (seq p : Bytes) :
-    (oscEnd seq p).visible = if (Stream.oscVerdict p).written then seq else [] := by
+/-- A title is no query the terminal owns. -/
+theorem title_unasked {p : Bytes} (h : Stream.oscNumber p = some 0 ∨ Stream.oscNumber p = some 2) :
+    (Stream.oscQuery p || Stream.oscAsks p) = false := by
+  have ha : Stream.oscAsks p = false := by rcases h with h | h <;> simp [Stream.oscAsks, h]
+  rw [ha, Bool.or_false]
+  unfold Stream.oscQuery
+  split
+  · rcases h with h | h <;> simp [oscNumber_eq, numOf] at h
+  · rcases h with h | h <;> simp [oscNumber_eq, numOf] at h
+  · rcases h with h | h <;> simp [oscNumber_eq, numOf] at h
+  · next d =>
+      cases hd : (0x30 ≤ d && d ≤ 0x39)
+      · rfl
+      · exfalso
+        have hne : (d != 0x3B) = true := by u8
+        have ht : [0x31, d, 0x3B, 0x3F].takeWhile (· != 0x3B) = [0x31, d] := by simp [hne]
+        rcases h with h | h <;> rw [oscNumber_eq, ht] at h <;> have := numOf_ten h (by simp) <;>
+          omega
+  · rfl
+
+/-- An OSC's end shows a title as the terminal keeps it and any other OSC as written, each exactly
+when its verdict does, and otherwise shows nothing. -/
+theorem oscEnd_visible (p t : Bytes) :
+    (oscEnd p t).visible =
+      if Stream.oscNumber p = some 0 ∨ Stream.oscNumber p = some 2 then
+        if (Stream.oscVerdict (Stream.titleKept p)).written then
+          [ESC, 0x5D] ++ Stream.titleKept p ++ t
+        else []
+      else if (Stream.oscVerdict p).written then [ESC, 0x5D] ++ p ++ t else [] := by
   unfold oscEnd
   split
-  · next hq => simp [query_unwritten p hq]
-  · exact release_osc p seq
+  · next hq =>
+      by_cases hn : Stream.oscNumber p = some 0 ∨ Stream.oscNumber p = some 2
+      · rw [title_unasked hn] at hq
+        cases hq
+      · simp [hn, query_unwritten p hq]
+  · dsimp only
+    by_cases hn : Stream.oscNumber p = some 0 ∨ Stream.oscNumber p = some 2
+    · rw [ite_eq_left hn, ite_eq_left hn, Cut.kept_eq]
+      exact release_osc _ _
+    · rw [ite_eq_right hn, ite_eq_right hn]
+      exact release_osc _ _
 
 /-! ## The scanner's steps within an OSC -/
 
@@ -430,28 +465,26 @@ theorem drop_st (u w : Vt) :
 
 /-- BEL ends an OSC within `oscCap` from what the scanner holds of it… -/
 theorem osc_bel (u w : Vt) (rev : Bytes) :
-    (Scan.osc rev false).advance u w BEL = oscEnd (BEL :: rev).reverse (rev.reverse.drop 2) := by
+    (Scan.osc rev false).advance u w BEL = oscEnd (rev.reverse.drop 2) [BEL] := by
   rw [advance_low u w rfl (by simp) (by simp) (by simp) (by decide)]
   simp [Scan.stepLow]
 
 /-- …and one held whole… -/
 theorem held_bel (u w : Vt) (kind : Held) (rev : Bytes) (count : Nat) :
-    (Scan.oscHeld kind rev count false).advance u w BEL =
-      oscEnd (BEL :: rev).reverse (rev.reverse.drop 2) := by
+    (Scan.oscHeld kind rev count false).advance u w BEL = oscEnd (rev.reverse.drop 2) [BEL] := by
   rw [advance_low u w rfl (by simp) (by simp) (by simp) (by decide)]
   simp [Scan.stepLow]
 
 /-- …and so does ST after its ESC. -/
 theorem osc_st (u w : Vt) (rev : Bytes) :
-    (Scan.osc rev true).advance u w STFinal =
-      oscEnd (rev.reverse ++ [STFinal]) (heldPayload rev) := by
+    (Scan.osc rev true).advance u w STFinal = oscEnd (heldPayload rev) [ESC, STFinal] := by
   rw [advance_st u w rfl (by simp) (by simp) (by simp)]
   simp [Scan.stepLow]
 
 /-- …in both. -/
 theorem held_st (u w : Vt) (kind : Held) (rev : Bytes) (count : Nat) :
     (Scan.oscHeld kind rev count true).advance u w STFinal =
-      oscEnd (rev.reverse ++ [STFinal]) (heldPayload rev) := by
+      oscEnd (heldPayload rev) [ESC, STFinal] := by
   rw [advance_st u w rfl (by simp) (by simp) (by simp)]
   simp [Scan.stepLow]
 
@@ -648,43 +681,53 @@ theorem feed_oscAfter (v : Vt) (q rest : Bytes) (h : Plain rest)
 /-! ## An OSC's end -/
 
 /-- What clients are shown of an OSC with the payload `p` ended by `t` (`osc_whole_of`): a title as
-the terminal keeps it, its first `oscKept` payload bytes, and any other whole, each as its verdict
-has it. -/
+the terminal keeps it of its first `oscKept` payload bytes (`Stream.titleKept`), and any other
+whole, each as its verdict has it. -/
 def shownWhole (p t : Bytes) : Bytes :=
   if Stream.oscNumber p = some 0 ∨ Stream.oscNumber p = some 2 then
-    if (Stream.oscVerdict (p.take oscKept)).written then [ESC, 0x5D] ++ p.take oscKept ++ t else []
+    if (Stream.oscVerdict (Stream.titleKept (p.take oscKept))).written then
+      [ESC, 0x5D] ++ Stream.titleKept (p.take oscKept) ++ t
+    else []
   else if (Stream.oscVerdict p).written then [ESC, 0x5D] ++ p ++ t else []
 
-/-- An OSC within the bytes the terminal keeps of a title is shown whole as its verdict has it… -/
+/-- An OSC within the bytes the terminal keeps of a title is shown as its end shows it… -/
 theorem shownWhole_short {p : Bytes} (t : Bytes) (h : p.length ≤ oscKept) :
-    shownWhole p t = if (Stream.oscVerdict p).written then [ESC, 0x5D] ++ p ++ t else [] := by
+    shownWhole p t = (oscEnd p t).visible := by
+  rw [oscEnd_visible]
   unfold shownWhole
   rw [List.take_of_length_le h]
-  split <;> rfl
 
-/-- …a title past them, to them… -/
+/-- …a title past them as the end of their OSC shows it… -/
 theorem shownWhole_title {p : Bytes} (t : Bytes)
     (hk : Stream.oscKind (p.take (oscCap - 2)) = some .title) :
-    shownWhole p t =
-      if (Stream.oscVerdict (p.take oscKept)).written then [ESC, 0x5D] ++ p.take oscKept ++ t
-      else [] := by
+    shownWhole p t = (oscEnd (p.take oscKept) t).visible := by
+  have hle : oscCap - 2 ≤ oscKept := by decide
+  have hn :=
+    (kind_title (p.take oscKept)).mp
+      (by
+        rw [List.take_take, Nat.min_eq_left hle]; exact hk)
+  rw [oscEnd_visible]
   unfold shownWhole
-  rw [ite_eq_left ((kind_title p).mp hk)]
+  rw [ite_eq_left ((kind_title p).mp hk), ite_eq_left hn]
 
-/-- …any other OSC whole… -/
+/-- …any other OSC as its end shows it… -/
 theorem shownWhole_other {p : Bytes} (t : Bytes)
     (hk : Stream.oscKind (p.take (oscCap - 2)) ≠ some .title) :
-    shownWhole p t = if (Stream.oscVerdict p).written then [ESC, 0x5D] ++ p ++ t else [] := by
+    shownWhole p t = (oscEnd p t).visible := by
+  have hn := fun h => hk ((kind_title p).mpr h)
+  rw [oscEnd_visible]
   unfold shownWhole
-  rw [ite_eq_right (fun h => hk ((kind_title p).mpr h))]
+  rw [ite_eq_right hn, ite_eq_right hn]
 
 /-- …and one whose first `oscCap` bytes are withheld not at all. -/
 theorem shownWhole_none {p : Bytes} (t : Bytes) (hk : Stream.oscKind (p.take (oscCap - 2)) = none) :
     shownWhole p t = [] := by
-  rw [shownWhole_other t
-      (by
-        rw [hk]; simp),
-    kind_none p hk]
+  have hn : ¬(Stream.oscNumber p = some 0 ∨ Stream.oscNumber p = some 2) := fun h => by
+    have := (kind_title p).mpr h
+    rw [hk] at this
+    cases this
+  unfold shownWhole
+  rw [ite_eq_right hn, kind_none p hk]
   rfl
 
 /-- BEL ends an OSC as `osc_whole_of` states. -/
@@ -694,23 +737,23 @@ theorem oscAfter_bel (v : Vt) (p : Bytes) :
   have hkept : oscKept = 2048 := rfl
   rw [feed_cons_visible, show (feed _ _ []).visible = [] from rfl, List.append_nil]
   by_cases h1 : p.length + 2 ≤ oscCap
-  · rw [oscAfter_short h1, osc_bel, oscEnd_visible, shownWhole_short _ (by omega)]
+  · rw [oscAfter_short h1, osc_bel, shownWhole_short _ (by omega)]
     simp
   · cases hk : Stream.oscKind (p.take (oscCap - 2)) with
     | none => rw [oscAfter_none h1 hk, drop_bel, shownWhole_none _ hk]
     | some kind =>
       cases kind with
       | title =>
-        rw [oscAfter_title h1 hk, held_bel, oscEnd_visible, shownWhole_title _ hk]
+        rw [oscAfter_title h1 hk, held_bel, shownWhole_title _ hk]
         simp
       | data =>
-        rw [oscAfter_whole h1 hk (by simp), held_bel, oscEnd_visible,
+        rw [oscAfter_whole h1 hk (by simp), held_bel,
           shownWhole_other _
             (by
               rw [hk]; simp)]
         simp
       | control =>
-        rw [oscAfter_whole h1 hk (by simp), held_bel, oscEnd_visible,
+        rw [oscAfter_whole h1 hk (by simp), held_bel,
           shownWhole_other _
             (by
               rw [hk]; simp)]
@@ -741,7 +784,7 @@ theorem oscAfter_st (v : Vt) (p : Bytes) (h : Plain p) (hfit : p.length + 3 ≤ 
           (by
             simp; omega)]
       refine ⟨rfl, ?_⟩
-      rw [beq_self_eq_true, osc_st, hp.2, oscEnd_visible, shownWhole_short _ (by omega)]
+      rw [beq_self_eq_true, osc_st, hp.2, shownWhole_short _ (by omega)]
       simp
     · have hq : p.length = oscCap - 2 := by omega
       have hdrop : (p.reverse ++ [0x5D, ESC]).reverse.drop 2 = p := by simp
@@ -767,7 +810,7 @@ theorem oscAfter_st (v : Vt) (p : Bytes) (h : Plain p) (hfit : p.length + 3 ≤ 
             (by
               rw [hdrop]; exact hk)]
         refine ⟨rfl, ?_⟩
-        rw [beq_self_eq_true, held_st, hp.2, oscEnd_visible, shownWhole_short _ (by omega)]
+        rw [beq_self_eq_true, held_st, hp.2, shownWhole_short _ (by omega)]
         simp
   · cases hk : Stream.oscKind (p.take (oscCap - 2)) with
     | none =>
@@ -780,12 +823,12 @@ theorem oscAfter_st (v : Vt) (p : Bytes) (h : Plain p) (hfit : p.length + 3 ≤ 
       | title =>
         rw [oscAfter_title h1 hk, (hv _).1, (hv _).2, held_esc _ _ (by omega)]
         refine ⟨rfl, ?_⟩
-        rw [held_st, hpk.2, oscEnd_visible, shownWhole_title _ hk]
+        rw [held_st, hpk.2, shownWhole_title _ hk]
         simp
       | data =>
         rw [oscAfter_whole h1 hk (by simp), (hv _).1, (hv _).2, held_esc _ _ (by omega)]
         refine ⟨rfl, ?_⟩
-        rw [held_st, hp.2, oscEnd_visible,
+        rw [held_st, hp.2,
           shownWhole_other _
             (by
               rw [hk]; simp)]
@@ -793,7 +836,7 @@ theorem oscAfter_st (v : Vt) (p : Bytes) (h : Plain p) (hfit : p.length + 3 ≤ 
       | control =>
         rw [oscAfter_whole h1 hk (by simp), (hv _).1, (hv _).2, held_esc _ _ (by omega)]
         refine ⟨rfl, ?_⟩
-        rw [held_st, hp.2, oscEnd_visible,
+        rw [held_st, hp.2,
           shownWhole_other _
             (by
               rw [hk]; simp)]

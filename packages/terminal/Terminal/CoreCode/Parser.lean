@@ -1,6 +1,7 @@
 module
 
 public import Terminal.CoreCode.Vt
+import Terminal.CoreCode.Cut
 -- The parser reads a terminal's parser fields; it builds no terminal.
 import all Terminal.CoreCode.Vt
 
@@ -159,13 +160,14 @@ private def stepCsi (p : Parser) (s : CsiState) (b : UInt8) : Parser :=
                   if b == 0x1B then { p with pstate := .esc }
                   else if b == 0x7F then p else if b < 0x20 then p else { p with pstate := .ground }
 
-/-- `Vt.oscFinish` on the parser: OSC 0 and OSC 2 set the title. -/
+/-- `Vt.oscFinish` on the parser: OSC 0 and OSC 2 set the title, cut as a run sets one
+(`Cut.title`). -/
 private def oscFinish (p : Parser) (acc : Array UInt8) : Parser :=
   let p := { p with pstate := .ground }
   match acc.toList with
   | [0x30] | [0x32] => { p with title := "" }
   | 0x30 :: 0x3B :: text | 0x32 :: 0x3B :: text =>
-    match String.fromUTF8? ⟨text.toArray⟩ with
+    match Cut.title text with
     | some title => { p with title }
     | none => p
   | _ => p

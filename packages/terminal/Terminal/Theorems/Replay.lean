@@ -7,6 +7,7 @@ public import Terminal.CoreSpec.Wrong
 public import Terminal.CoreSpec.Controls
 public import Terminal.CoreSpec.Keys
 import all Terminal.CoreCode.Vt
+import all Terminal.Proofs.Cut
 import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.State
 import all Terminal.Proofs.Vt.History
@@ -1706,8 +1707,7 @@ theorem live_title_rejects_any_length :
     rw [(List.mem_replicate.mp hc).2]
     rfl
   have long : ¬(String.ofList (List.replicate 2047 'a')).utf8ByteSize ≤ Vt.Ref.titleCap := by
-    rw [← String.size_toByteArray, String.toByteArray_ofList, Vt.size_utf8Encode,
-      List.map_replicate, List.sum_replicate_nat]
+    rw [Cut.utf8ByteSize_ofList, List.map_replicate, List.sum_replicate_nat]
     decide
   have door :
     Vt.Vt.Decodable

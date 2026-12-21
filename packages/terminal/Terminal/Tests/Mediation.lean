@@ -364,12 +364,12 @@ def seenChunked (v : Vt) (seq : Bytes) (k : Nat) : Bytes × Bool × Scan :=
   let rs := fedChunks v seq k
   (rs.flatMap (·.visible), rs.any (·.asks), (rs.getLast?.map (·.scan)).getD .ground)
 
-/-- A title longer than the terminal keeps is released as the terminal read it, its first
-`Vt.oscKept` payload bytes, and the same title the terminal shows is a client's once it reads
-them. -/
+/-- A title longer than the terminal keeps is released as the terminal sets it, cut between
+glyphs within the 2042 bytes of `Vt.Ref.titleCap`, and the same title the terminal shows is a
+client's once it reads them. -/
 def longTitle : Bytes := osc ("2;" ++ String.ofList (List.replicate 3000 'x')) false
 
-def keptTitle : String := String.ofList (List.replicate (Vt.oscKept - 2) 'x')
+def keptTitle : String := String.ofList (List.replicate 2042 'x')
 
 example :
     seenAtSplit profileVt longTitle 0 = (osc ("2;" ++ keptTitle) false, [], .ground) ∧
@@ -384,17 +384,30 @@ example :
       true := by
   native_decide
 
-/-- A title whose kept bytes cut a character short is withheld, and the terminal shows no title
-for it. -/
+/-- A title whose kept bytes cut a character short is released without it, as UTF-8 cut between
+glyphs, and the terminal shows that title; a flag the cut would part is released and shown
+without it. -/
 def cutTitle : Bytes :=
   osc
     ("2;" ++ String.ofList (List.replicate (Vt.oscKept - 3) 'x') ++ "é" ++
       String.ofList (List.replicate 100 'x'))
     false
 
+def flagTitle : Bytes :=
+  osc
+    ("2;" ++ String.ofList (List.replicate 2038 'x') ++ "🇫🇷" ++
+      String.ofList (List.replicate 10 'x'))
+    false
+
+def flagKept : String := String.ofList (List.replicate 2038 'x')
+
 example :
-    withheldWhole profileVt cutTitle = true ∧
-      (feed profileVt .ground cutTitle).vt.windowTitle = profileVt.windowTitle := by
+    seenAtSplit profileVt cutTitle 0 = (osc ("2;" ++ keptTitle) false, [], .ground) ∧
+      seenAtSplit profileVt cutTitle 1000 = (osc ("2;" ++ keptTitle) false, [], .ground) ∧
+      (feed profileVt .ground cutTitle).vt.windowTitle = keptTitle ∧
+      seenAtSplit profileVt flagTitle 0 = (osc ("2;" ++ flagKept) false, [], .ground) ∧
+      seenAtSplit profileVt flagTitle 2045 = (osc ("2;" ++ flagKept) false, [], .ground) ∧
+      (feed profileVt .ground flagTitle).vt.windowTitle = flagKept := by
   native_decide
 
 /-- A clipboard's set within `holdCap` is held whole and passes whole at its end, with BEL or ST;

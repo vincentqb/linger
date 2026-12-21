@@ -8,6 +8,7 @@ import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Parser
 import all Terminal.Proofs.Render.Ends
 import all Terminal.Proofs.Render.Pen
+import all Terminal.Proofs.Cut
 
 /-! Safe title emission is a terminal contract, independent of how an
 application composes its title. Parser observations stay with the VT. -/
@@ -19,26 +20,45 @@ open Terminal.Render
 
 /-- A title payload never exceeds `maxChars` characters. -/
 public theorem payload_bound (title : String) : (payload title).length ≤ maxChars := by
-  simp only [payload, List.length_map, List.length_take]
-  omega
+  have h := Cut.glyphs_fits (fun _ => 1) maxChars (title.toList.map Render.textChar)
+  rw [Cut.sum_ones] at h
+  exact h
+
+/-- A title within `maxChars` characters is its payload whole. -/
+theorem payload_of_le {title : String} (h : title.length ≤ maxChars) :
+    payload title = title.toList.map Render.textChar := by
+  unfold payload
+  apply Cut.glyphs_of_fits
+  rw [Cut.sum_ones, List.length_map, String.length_toList]
+  exact h
 
 /-- A bounded composition keeps every part through payload encoding. -/
 public theorem payload_append (left right : String) (h : left.length + right.length ≤ maxChars) :
     payload (left ++ right) = payload left ++ payload right := by
-  have hl : left.toList.length ≤ maxChars := by
-    rw [String.length_toList]; omega
-  have hr : right.toList.length ≤ maxChars := by
-    rw [String.length_toList]; omega
-  have hb : (left.toList ++ right.toList).length ≤ maxChars := by
-    simpa only [List.length_append, String.length_toList] using h
-  simp only [payload, String.toList_append, List.take_of_length_le hb, List.take_of_length_le hl,
-    List.take_of_length_le hr, List.map_append]
+  rw [payload_of_le (title := left ++ right)
+      (by
+        rw [String.length_append]; exact h),
+    payload_of_le (title := left) (by omega), payload_of_le (title := right) (by omega),
+    String.toList_append, List.map_append]
+
+/-- A title's payload is the title the specification shows (`shown`). -/
+public theorem payload_shown (title : String) : payload title = shown title := by
+  unfold payload shown
+  rw [show (Render.textChar : Char → Char) = Render.scrub from funext textChar_eq_scrub,
+    Cut.glyphs_eq]
+  rfl
+
+/-- Every character of a title's payload is a character of the title, made safe
+(`Render.textChar`). -/
+public theorem payload_mem {title : String} {c : Char} (h : c ∈ payload title) :
+    ∃ d ∈ title.toList, Render.textChar d = c := by
+  unfold payload at h
+  exact List.mem_map.mp ((Cut.glyphs_prefix _ _ _).subset h)
 
 /-- Every payload character is printable: no C0, DEL or C1 control survives. -/
 public theorem payload_safe (title : String) (c : Char) (h : c ∈ payload title) :
     0x20 ≤ c.toNat ∧ c.toNat ≠ 0x7F ∧ ¬(0x80 ≤ c.toNat ∧ c.toNat < 0xA0) := by
-  simp only [payload, List.mem_map] at h
-  obtain ⟨x, _, rfl⟩ := h
+  obtain ⟨x, _, rfl⟩ := payload_mem h
   exact textChar_safe x
 
 /-- The payload itself cannot introduce an ESC or BEL to escape the title. -/
@@ -74,11 +94,25 @@ theorem update_requires_boundary (v : Parser) (title : String) (h : update v tit
     v.pstate = .ground ∧ v.u8need = 0 :=
   (Terminal.Vt.Parser.atBoundary_iff v).mp ((update_nonempty_iff v title).mp h)
 
-/-- **The title is the one the specification states**: OSC 2 of the title's first `maxChars`
-characters, each scrubbed, ended by BEL. -/
+/-- Scrubbed characters are written as their UTF-8. -/
+theorem utf8s_scrubbed {l : List Char} (h : ∀ c ∈ l, ∃ x, c = scrub x) :
+    utf8s l = l.flatMap String.utf8EncodeChar := by
+  induction l with
+  | nil => rfl
+  | cons c l ih =>
+    obtain ⟨x, rfl⟩ := h c List.mem_cons_self
+    simp only [utf8s, List.flatMap_cons] at ih ⊢
+    rw [safeChar_scrub, utf8_eq_utf8EncodeChar, ih fun d hd => h d (List.mem_cons_of_mem _ hd)]
+
+/-- **The title is the one the specification states**: OSC 2 of the title's characters, each
+scrubbed, as many as end between glyphs within `maxChars` of them, ended by BEL. -/
 public theorem ansi_stated (title : String) : ansi title = (Write.title (shown title)).bytes := by
-  simp only [ansi, payload, Write.bytes, shown, cap, maxChars, utf8s, List.flatMap_map,
-    List.cons_append, List.nil_append, safeChar_scrub, utf8_eq_utf8EncodeChar, textChar_eq_scrub]
+  have hs : ∀ c ∈ shown title, ∃ x, c = scrub x := fun c hc => by
+    rw [← payload_shown] at hc
+    obtain ⟨x, _, rfl⟩ := payload_mem hc
+    exact ⟨x, textChar_eq_scrub x⟩
+  rw [ansi, payload_shown, utf8s_scrubbed hs]
+  rfl
 
 /-- **An update writes the title at a boundary of the output it follows, and nothing elsewhere.** -/
 public theorem update_stated (v : Parser) (title : String) :
