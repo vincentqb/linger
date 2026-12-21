@@ -90,7 +90,7 @@ printf '%s\n' "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode.lean)"
   || fail "a usage error no longer says the command line's complaint and usage line (cli.complaint, cli.usageLine)"
 for tie in \
   '[|] [.]help, some [(]stream, answer[)] => tellOn stream [(]usage [+][+] "[\\]n" [+][+] String[.]intercalate "[\\]n" Linger[.]App[.]cli[.]helpFooter[)] return answer' \
-  '[|] [.]version, some [(]stream, answer[)] => tellOn stream [(]← versionText[)] return answer' \
+  '[|] [.]version, some [(]stream, answer[)] => refusing versionText fun text => do tellOn stream text return answer' \
   '[|] [.]usage command, some [(]stream, answer[)] => tellOn stream [(]usageText args command[)] return answer' \
   'private def tellOn : Linger[.]App[.]Entry[.]Stream → String → IO Unit [|] [.]out, text => IO[.]println text [|] [.]err, text => IO[.]eprintln text'; do
   flat_has "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode.lean)" "$tie" \

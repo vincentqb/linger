@@ -180,6 +180,11 @@ parse and lookup. -/
 @[simp]
 theorem cli_top : cli.top = Entry.top Api.parse Commands.lookup := rfl
 
+/-- linger's command line answers an error no command catches `Linger.Os.Answer.failed`, linger's
+own failure. -/
+@[simp]
+theorem cli_uncaught : cli.uncaught = Linger.Os.Answer.failed := rfl
+
 /-- linger's command line means one thing, of linger's targets. -/
 theorem cli_one_meaning_holds :
     CliOneMeaning cli Linger.Target.impl Terminal.Mediation.versionNumber :=

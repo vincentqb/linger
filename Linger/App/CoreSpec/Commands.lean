@@ -818,7 +818,8 @@ names, a command's line in help, help's lines, what help prints after them, the 
 request a session command line makes, the transition a request takes, the answer to what a
 command found, what the command line writes for what a command says, the fields a session's record
 holds, each answer's exit status, this binary's build, the worse of two findings of a command's
-requests, the answer an exit status read back gives, and what a session command line is. -/
+requests, the answer an exit status read back gives, what a session command line is, and the
+answer of an error no command catches. -/
 structure Cli where
   /-- Where a command line goes: interactive selection or the session CLI. -/
   route : List String → Entry.Route
@@ -860,6 +861,9 @@ structure Cli where
   /-- What a session command line is: help, the version, a request, a usage error or one of
   linger's own entries. -/
   top : List String → Entry.Top
+  /-- What linger answers for an error no command catches, which it writes on standard error
+  after `linger: `. -/
+  uncaught : Os.Answer
 
 end Linger.App
 

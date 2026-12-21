@@ -892,6 +892,19 @@ private def usageChecks (e : Env) : IO Unit := do
       return rc == 0 && first == Linger.App.Commands.versionLine &&
           first ==
             s!"linger {Terminal.Mediation.versionNumber} build {Linger.Session.Build.number} serve {Linger.App.Serve.protocolVersion}"
+  -- the handoff a newer linger asks this binary about is a file it reads, and nothing below `main`
+  -- catches the error of reading one that is not there, whose name holds an escape
+  check e "uncaught"
+      "an error no command catches answers linger's own failure, 125, said as a command says it, its escape drawn"
+      fun f => do
+      let gone := f.root / "gone\x1b[2J"
+      let (rc, out, err) ← f.piped #["__handoff-takes", gone.toString]
+      IO.FS.writeFile (f.root / "uncaught-observation") s!"rc={rc} out={out.quote} err={err.quote}"
+      return rc == Linger.App.cli.code Linger.App.cli.uncaught && out.isEmpty &&
+          err.startsWith "linger: " &&
+          err.endsWith "\n" &&
+          !has err "\x1b" &&
+          has err s!"gone{Linger.App.Api.Said.drawn '\x1b'}[2J"
   check e "removed"
       "a word no command has, a removed one's included, gets the ordinary usage error and says nothing of what it was"
       fun f => do

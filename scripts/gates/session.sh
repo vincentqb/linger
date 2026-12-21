@@ -309,7 +309,7 @@ done
   && [ "$(code_count 'Migrate[.]atStart' 'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/WorldCode/Checks.lean')" -eq 2 ] \
   && [ "$(code_count 'Migrate[.](run|moveHeld)([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Suites/*' \
     ':!Linger/*/WorldCode/Checks.lean')" -eq 0 ] \
-  && flat_has "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode.lean)" '[|] [.]request request, _ => let dirs ← Paths[.]dirs Linger[.]Session[.]Shell[.]Migrate[.]atStart let env : Linger[.]App[.]Api[.]Env :=' \
+  && flat_has "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode.lean)" '[|] [.]request request, _ => refusing Paths[.]dirs fun dirs => do Linger[.]Session[.]Shell[.]Migrate[.]atStart let env : Linger[.]App[.]Api[.]Env :=' \
   || fail "an older linger's sessions are planned elsewhere than as the move holds the old place's locks, its names locks are taken another way, or the move begins elsewhere than as a command starts (state_moves_whole)"
 # The names directory reads as `names_one_to_one` states it (`NamesReadAsWritten`): its files as
 # `Session.Names.readOf` reads them through the names directory `Linger.Session.names`, each

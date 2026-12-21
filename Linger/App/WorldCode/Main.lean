@@ -27,26 +27,30 @@ private def source : Linger.App.Api.Source where
 
 /-- The executable: it opts out of transparent huge pages first (`Os.Shell.disableThp`), then the
 command line's route (`Entry.route`) sends the argv to interactive selection or a session command,
-each of which answers. An uncaught error prints `linger: <error>` and answers
-`notDone`. The chooser, `serve` and `serve-table` list the latest tmux-resurrect save, and the
-chooser its namespace's sessions: a variable they would read for a path whose bytes are not UTF-8
-is refused before they draw or write anything (`Paths.dirs`, `Import.Shell.readable`). Whatever
-the route, the process exits with the code of its answer, but for one a signal stopped
-(`stopped`): having handed its terminal back, it ends by that signal, as a program that does not
-catch it ends, so its caller sees the signal itself, and exits with the code only if the signal
-does not end it. -/
+each of which answers. An error no command catches is said as a command says what it says,
+`linger: ` and the error drawn (`cli.render`), and answered `cli.uncaught`, linger's own failure
+(`signals_standard`). The chooser, `serve` and `serve-table` list the latest tmux-resurrect save,
+and the chooser its namespace's sessions: a variable they would read for a path whose bytes are
+not UTF-8 is refused before they draw or write anything (`Paths.dirs`, `Import.Shell.readable`),
+said and answered as a request's refusal is (`Shell.refusing`). Whatever the route, the process
+exits with the code of its answer, but for one a signal stopped (`stopped`): having handed its
+terminal back, it ends by that signal, as a program that does not catch it ends, so its caller
+sees the signal itself, and exits with the code only if the signal does not end it. -/
 def main (args : List String) : IO UInt32 := do
   Os.Shell.disableThp
   let answer : Linger.Os.Answer ←
     try
       match Linger.App.cli.route args with
       | .selector readOnly =>
-        discard Linger.Session.Shell.Paths.dirs
-        Linger.Session.Shell.Migrate.atStart
-        Linger.Import.Shell.readable
-        Linger.Selector.Shell.run (← IO.appPath).toString Linger.Session.Shell.Names.nameOf
-            Linger.App.cli.ofCode Linger.App.Commands.chooserList Linger.App.Commands.chooserAttach
-            readOnly
+        Linger.App.Shell.refusing
+            (do
+              discard Linger.Session.Shell.Paths.dirs
+              Linger.Session.Shell.Migrate.atStart
+              Linger.Import.Shell.readable)
+            fun _ => do
+            Linger.Selector.Shell.run (← IO.appPath).toString Linger.Session.Shell.Names.nameOf
+                Linger.App.cli.ofCode Linger.App.Commands.chooserList
+                Linger.App.Commands.chooserAttach readOnly
       | .session argv =>
         Linger.App.Shell.main source
             (fun env => do
@@ -57,8 +61,8 @@ def main (args : List String) : IO UInt32 := do
               Linger.App.Serve.Shell.table env target readOnly)
             argv
     catch e =>
-      IO.eprintln s!"linger: {e}"
-      pure .notDone
+      IO.eprint (Linger.App.cli.render { text := toString e })
+      pure Linger.App.cli.uncaught
   if let .stopped signal := answer then
     try
       Os.Shell.raiseSignal signal

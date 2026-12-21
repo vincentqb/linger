@@ -435,8 +435,8 @@ theorem signals_standard_rejects_relative_account :
 theorem signals_standard_rejects_temp_state :
     ¬App.Signals.Standard App.cli Session.process (Os.Env.tempState Os.env) := by
   intro h
-  have state :=
-    congrFun (congrFun (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 none) none) none) "host"
+  have dirs := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+  have state := congrFun (congrFun (congrFun (congrFun dirs none) none) none) "host"
   simp only [Os.Env.tempState, Os.Env.env_stateDir_eq] at state
   revert state
   decide
@@ -444,10 +444,14 @@ theorem signals_standard_rejects_temp_state :
 theorem signals_standard_rejects_relative_state_home :
     ¬App.Signals.Standard App.cli Session.process (Os.Env.relativeStateHome Os.env) := by
   intro h
-  have dirs := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+  have dirs := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
   have state := congrFun (congrFun (congrFun (congrFun dirs none) (some "rel")) (some "/h")) "x"
   revert state
   decide
+
+theorem signals_standard_rejects_uncaught_refused :
+    ¬App.Signals.Standard (App.Cli.uncaughtRefused App.cli) Session.process Os.env := fun h =>
+  absurd h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 (by decide)
 
 theorem stop_heard (reads : List UInt8 → List UInt8 → List (List UInt8))
     (piped : Os.Signal.Piped reads) : App.Signals.StopHeard reads Session.process :=

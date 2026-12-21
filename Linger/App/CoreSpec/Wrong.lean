@@ -5478,4 +5478,9 @@ def Cli.signalStatuses (C : Cli) : Cli :=
       if 128 < status ∧ status < 256 then .stopped (status - 128).toUInt8
       else Os.Answer.ofCode status }
 
+/-- A wrong command line: one that answers an error no command catches `notDone`, the 1 of a
+command that refused or failed and said why, where linger itself failed. -/
+@[expose]
+def Cli.uncaughtRefused (C : Cli) : Cli := { C with uncaught := .notDone }
+
 end Linger.App

@@ -403,7 +403,7 @@ else
 fi
 # shellcheck disable=SC2086  # each skip count is a number
 ./.lake/build/bin/suites --suites \
-  manager:172 delivery:53 attach:145:$attach_skips agent:84:$agent_skips \
+  manager:173 delivery:53 attach:145:$attach_skips agent:84:$agent_skips \
   resume:77:$resume_skips watch:53 title:19:$title_skips graphics:9 robust:65:$robust_skips \
   interop:78:$interop_skips recipes:35 status:51 terminal:41 overview:80:$overview_skips \
   remote:93:$remote_skips shells:3 identity:42 \

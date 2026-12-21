@@ -33,6 +33,9 @@ inductive Choice where
   /-- A watched signal, with this number, ended the visit, which handed the terminal back first,
   as a cancellation does. -/
   | stopped (signal : UInt8)
+  /-- The visit refused before it took the terminal, for this reason: it has no terminal to draw
+  on, or one that takes no escape sequences. -/
+  | refused (why : String)
 
 /-- What the chooser says as it refuses on a terminal that takes no escape sequences, which TERM
 names `dumb` (`choose`): the chooser draws its rows with them, and `linger ls` lists the sessions
@@ -95,10 +98,10 @@ def choose (executable : String) (list : Bool → Array String) (readOnly : Bool
     (focus : Option String := none) : IO Choice := do
   let terminal := (← stdinIsTty) && (← (← IO.getStdout).isTty)
   unless terminal do
-    throw (IO.userError "the picker needs terminal input and output")
+    return .refused "the picker needs terminal input and output"
   let term ← IO.getEnv "TERM"
   unless Linger.Os.Env.escapes terminal term do
-    throw (IO.userError needsEscapes)
+    return .refused needsEscapes
   let pending ← IO.mkRef (none : Option Os.Shell.Command.Job)
   let paint :=
     Linger.Display.Listing.Paint.of (Linger.Os.Env.escapes terminal term)
@@ -272,7 +275,9 @@ each runs, the command line's own, which `main` hands it: `list`'s listings
 (`Linger.App.Commands.chooserList`) and `attach`'s attach of the chosen target, read-only on request
 (`Linger.App.Commands.chooserAttach`), which reads back as exactly that target. A listing
 that fails ends the manager with the answer its exit status gives, as `ofCode` reads it: the
-command line's (`Linger.App.cli.ofCode`), which `signals_standard` holds to the spec's. A signal of
+command line's (`Linger.App.cli.ofCode`), which `signals_standard` holds to the spec's. A visit
+that refuses, with no terminal to draw on or one that takes no escape sequences, ends the manager
+saying why and answering `notDone`, as an attach refuses either. A signal of
 `handbackSignals` ends the manager as a cancellation does, answering `stopped` with the first that
 came, even one that came while a visit handed the terminal back (`watching`): a visit hands the
 terminal back first, and an attach, which owns the terminal while it runs and hears the signals
@@ -297,6 +302,9 @@ def run (executable : String) (nameOf : Lookup) (ofCode : UInt32 → Linger.Os.A
         if !stderr.isEmpty then
           IO.eprint stderr
         return ofCode status
+      | .refused why =>
+        IO.eprintln s!"linger: {why}"
+        return .notDone
       | .attach target displayed =>
         left := displayed.candidates
         focus := some target

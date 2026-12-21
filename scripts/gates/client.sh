@@ -193,7 +193,7 @@ for tie in \
     || fail "ls or an attach reads TERM or NO_COLOR outside Paint.of, Env.escapes and Env.withColor: $tie"
 done
 for tie in \
-  'let terminal := [(]← stdinIsTty[)] && [(]← [(]← IO[.]getStdout[)][.]isTty[)] unless terminal do throw [(]IO[.]userError "the picker needs terminal input and output"[)] let term ← IO[.]getEnv "TERM" unless Linger[.]Os[.]Env[.]escapes terminal term do throw [(]IO[.]userError needsEscapes[)]' \
+  'let terminal := [(]← stdinIsTty[)] && [(]← [(]← IO[.]getStdout[)][.]isTty[)] unless terminal do return [.]refused "the picker needs terminal input and output" let term ← IO[.]getEnv "TERM" unless Linger[.]Os[.]Env[.]escapes terminal term do return [.]refused needsEscapes' \
   "$paint_read"; do
   flat_has "$picker_code" "$tie" \
     || fail "the chooser reads TERM or NO_COLOR outside Paint.of, Env.escapes and Env.withColor: $tie"

@@ -1676,7 +1676,9 @@ refused for bytes that are not UTF-8, never as unset or as another text (`Os.Env
 XDG base directory as one that names a path when it is absolute and as unset when it is relative,
 as the XDG Base Directory Specification has it (`Os.Env.xdgPolicy`), and SHELL and HOME read in
 `P`, of the entries a command handed its daemon, as one that names a path
-(`Session.Start.varOf`). -/
+(`Session.Start.varOf`); and an error no command catches answers linger's own failure
+(`Cli.uncaught`), 125, as `env` and `timeout` answer a failure of their own, and not the 1 of a
+command that refused or failed and said why. -/
 @[expose, reducible]
 def Standard (C : Cli) (P : Session.Process) (E : Os.Env.Policy) : Prop :=
   C.code = Os.Answer.standard ∧
@@ -1692,7 +1694,8 @@ def Standard (C : Cli) (P : Session.Process) (E : Os.Env.Policy) : Prop :=
     P.endOfRound = Session.endOfRound ∧
     E.pathOf = Os.Env.pathPolicy ∧
     E.xdgOf = Os.Env.xdgPolicy ∧
-    P.varOf = Session.Start.varOf ∧ E.homeDir = Os.Env.homeOf ∧ E.stateDir = Os.Env.stateOf
+    P.varOf = Session.Start.varOf ∧
+    E.homeDir = Os.Env.homeOf ∧ E.stateDir = Os.Env.stateOf ∧ C.uncaught = .failed
 
 /-- **A daemon hears each stop that comes** (`stop_heard`), given what the reads of a process's
 signal pipe hold (`reads`, `Os.Signal.Piped`), of the kinds of signal held for it across an

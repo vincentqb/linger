@@ -142,6 +142,19 @@ private def tellOn : Linger.App.Entry.Stream → String → IO Unit
   | .out, text => IO.println text
   | .err, text => IO.eprintln text
 
+/-- Run `go` with what `checks` read, which read the namespace's variables, or the latest
+tmux-resurrect save's, before a request, the chooser or the version runs: an error they throw is
+said and answered as `Api.perform` says and answers one a request throws, through `cli.render` and
+as `refused` (`cli.answer`), so that a refusal answers alike before a request and in one. -/
+def refusing {α : Type} (checks : IO α) (go : α → IO Answer) : IO Answer := do
+  let read ←
+    try
+      checks
+    catch err =>
+      IO.eprint (Linger.App.cli.render { text := err.toString })
+      return Linger.App.cli.answer .refused
+  go read
+
 /-- Run one session command and give its answer, whose code is its exit status: a command line is
 what `cli.top` says (`Entry.top`, `cli_orthogonal`), and help, the version and a usage error write
 where `Entry.Top.told` says and answer what it says: the program's two options, `--help` and
@@ -149,7 +162,9 @@ where `Entry.Top.told` says and answer what it says: the program's two options, 
 which `Api.perform` performs in the namespace the environment names, rendering what it says, what it
 shows and, as the answer, what it found (`Api.answer`), or a usage error, on standard error, saying
 why when its command's usage line alone does not (`cli.complaint`) and quoting that line
-(`cli.usageLine`) when its first word names one, and the command table otherwise. The route makes
+(`cli.usageLine`) when its first word names one, and the command table otherwise. A request and
+the version read the namespace first (`Paths.dirs`, `versionText`), and an error of that read is
+said and answered as one a request throws (`refusing`). The route makes
 bare invocation help (`Entry.Route.of`).
 `serve` performs its requests through `server`, and `serve-table` speaks serve-table 1 through
 `peer`, which `main` passes, with this command line's namespace and its remote hosts, whose
@@ -205,30 +220,31 @@ def main (source : Linger.App.Api.Source) (server : Linger.App.Api.Env → IO Li
     let top := Linger.App.cli.top args
     match top, top.told with
     | .request request, _ =>
-      let dirs ← Paths.dirs
-      Linger.Session.Shell.Migrate.atStart
-      let env : Linger.App.Api.Env :=
-        { dirs, client := "cli", exe := (← IO.appPath).toString, source,
-          remote := some { config := remoteConfig, terminal := true },
-          say := fun said => IO.eprint (Linger.App.cli.render said), argv := some args }
-      -- `serve` and `serve-table` perform requests in this namespace and reach the remote hosts,
-      -- as this command line would, but no transport of theirs shares their terminal, which is
-      -- their client's, and none is a command line
-      let served :=
-        { env with
-          remote := some { config := remoteConfig }, argv := none }
-      let env :=
-        { env with
-          serve := some (server served), table := some (peer served) }
-      let reply ← Linger.App.Api.perform env request
-      render request reply.shown
-      return Linger.App.cli.answer reply.found
+      refusing Paths.dirs fun dirs => do
+          Linger.Session.Shell.Migrate.atStart
+          let env : Linger.App.Api.Env :=
+            { dirs, client := "cli", exe := (← IO.appPath).toString, source,
+              remote := some { config := remoteConfig, terminal := true },
+              say := fun said => IO.eprint (Linger.App.cli.render said), argv := some args }
+          -- `serve` and `serve-table` perform requests in this namespace and reach the remote
+          -- hosts, as this command line would, but no transport of theirs shares their terminal,
+          -- which is their client's, and none is a command line
+          let served :=
+            { env with
+              remote := some { config := remoteConfig }, argv := none }
+          let env :=
+            { env with
+              serve := some (server served), table := some (peer served) }
+          let reply ← Linger.App.Api.perform env request
+          render request reply.shown
+          return Linger.App.cli.answer reply.found
     | .help, some (stream, answer) =>
       tellOn stream (usage ++ "\n" ++ String.intercalate "\n" Linger.App.cli.helpFooter)
       return answer
     | .version, some (stream, answer) =>
-      tellOn stream (← versionText)
-      return answer
+      refusing versionText fun text => do
+          tellOn stream text
+          return answer
     | .usage command, some (stream, answer) =>
       tellOn stream (usageText args command)
       return answer

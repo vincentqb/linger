@@ -5864,6 +5864,10 @@ theorem signals_standard_rejects_temp_state :
 theorem signals_standard_rejects_relative_state_home :
     ¬App.Signals.Standard App.cli Session.process (Os.Env.relativeStateHome Os.env) := by sorry
 
+@[kills signals_standard]
+theorem signals_standard_rejects_uncaught_refused :
+    ¬App.Signals.Standard (App.Cli.uncaughtRefused App.cli) Session.process Os.env := by sorry
+
 theorem stop_heard (reads : List UInt8 → List UInt8 → List (List UInt8))
     (piped : Os.Signal.Piped reads) : App.Signals.StopHeard reads Session.process := by sorry
 
