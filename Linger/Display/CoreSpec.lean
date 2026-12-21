@@ -232,6 +232,10 @@ inductive Row where
   a shell reports it: the session's result, nobody saw it end, until the first attach shows it
   or `kill` discards it. -/
   | ended (status : Nat)
+  /-- No socket and no checkpoint, and an end record saying its program ended with this status, as
+  a shell reports it: no session is left to look at, so nothing of it is unread. The listing of
+  every session does not show it; a listing of its name shows how it ended. -/
+  | recorded (status : Nat)
   /-- No socket, and the saved session cannot be read: its end record, which says whether its
   program ended, cannot be read. A checkpoint that will not load would be one too, but the
   listing does not load checkpoints. -/
@@ -380,8 +384,9 @@ def endingText (info : List (String × String)) : Option String :=
 resumable, and which signal stopped its daemon when one saved it (the `saved` field
 `Session.endingFields` writes), or, for a row of a source linger only reads, which source saved
 it, as `(saved by tmux)`; `(busy)` for a local daemon that did not answer, which carries no `pid`
-and no `cmd`; and nothing for a running session. Its state is the one `ofName` reads of its
-status. -/
+and no `cmd`; that it ended, and how, for a row no daemon answered either that carries no state
+and whose status is an ending's, as the row of a name that keeps only how its program ended; and
+nothing for a running session. Its state is the one `ofName` reads of its status. -/
 @[expose]
 def stateText (ofName : String → Status.State) (info : List (String × String)) : String :=
   let st := ofName (look info "status")
@@ -395,7 +400,13 @@ def stateText (ofName : String → Status.State) (info : List (String × String)
       | none, none => "(resumable)"
   else
     if st == .unknown && (look info "pid").isEmpty && (look info "cmd").isEmpty then "(busy)"
-    else ""
+    else
+      if
+          (st == .exitedOk || st == .exitedBad) && (look info "state").isEmpty &&
+            (look info "pid").isEmpty &&
+            (look info "cmd").isEmpty then
+        "ended" ++ ((endingText info).map (s!" ({·})")).getD ""
+      else ""
 
 /-- What a row says of a live session whose daemon the listing's linger does not reach, as the
 `reach` field says: that an older linger started it, which cannot hand it over to this one, or that
@@ -1033,8 +1044,9 @@ structure Statuses where
 /-- **The status a listing shows of a row**, by where the row came from (`Listing.Row`), as these
 statuses classify what linger observes and read a peer's words. Of a live session, they classify
 what its daemon's answer says (`Listing.observe`); of an interrupted one, no daemon and no ending;
-of an ended one, no daemon, the status its end record holds and news nobody saw; of an unreadable
-one, no answer; and of one whose end record speaks for its daemon, what the record says. A remote
+of an ended one, no daemon, the status its end record holds and news nobody saw; of one with no
+checkpoint either, the same with no news, as no session is left to look at; of an unreadable one,
+no answer; and of one whose end record speaks for its daemon, what the record says. A remote
 one shows its peer's attention, and its peer's state while the peer lists it live or says that its
 program ended, and resumable otherwise. -/
 @[expose]
@@ -1042,6 +1054,7 @@ def Statuses.ofRow (S : Statuses) : Listing.Row → Status.Status
   | .live info => S.classify (Listing.observe info)
   | .stale => S.classify { daemonUp := false }
   | .ended status => S.classify { daemonUp := false, exit := some status, unseen := true }
+  | .recorded status => S.classify { daemonUp := false, exit := some status }
   | .broken => S.classify { known := false }
   | .published progress running unseen asks => S.classify { progress, running, unseen, asks }
   | .remote live attention status =>

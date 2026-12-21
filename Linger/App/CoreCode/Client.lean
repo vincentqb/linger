@@ -5,6 +5,7 @@ public import Terminal.CoreCode.Vt
 import Linger.App.CoreCode.Capture
 import Linger.App.CoreCode.Handover
 import Linger.App.CoreCode.Kill
+import Linger.App.CoreCode.Named
 import Linger.App.CoreSpec.Patience
 import Linger.App.CoreCode.Recovery
 import Linger.App.CoreCode.Send
@@ -16,7 +17,8 @@ public section
 
 What linger's commands decide as the daemon of a name answers them, or as no daemon does, as the
 headlines state it: how long `wait` and `kill` look at a held name and what each does after a look
-(`Wait`, `Kill`), what a command does with a name no live session holds, an attach with a saved
+(`Wait`, `Kill`), what `ls NAME` does with what it found of a local name (`Named`), what a command
+does with a name no live session holds, an attach with a saved
 session and whether an attach that found no session begins a daemon (`Recovery`), the steps of a
 capture of a saved session, the phases it runs them in and what it shows (`Capture`), what a
 command does with the session's daemon before it speaks to it (`Handover.plan`), how it reaches the
@@ -29,14 +31,15 @@ whether it runs the image of a daemon it can neither hand over nor take over
 namespace Linger.App
 
 /-- What linger's commands decide as a daemon answers them, the bundle `answers_true`,
-`starts_once`, `bounded`, `patient`, `upgrade_continues`, `resume_restores` and
-`crash_costs_last_save` state: each field is the function of its name, `wait`'s given
-`heldNameMs`, which the pure code calls by that name and the `WorldCode` modules through the
-bundle. -/
+`starts_once`, `bounded`, `patient`, `upgrade_continues`, `resume_restores`,
+`crash_costs_last_save` and `named_as_listed` state: each field is the function of its name,
+`wait`'s given `heldNameMs`, which the pure code calls by that name and the `WorldCode` modules
+through the bundle. -/
 def client : Client.Policy Terminal.Vt.Vt where
   heldNameMs := Wait.heldNameMs
   wait := Wait.decide Wait.heldNameMs
   kill := Kill.decide
+  named := Named.decide
   recover := Recovery.decide
   visit := Recovery.visit
   starts := Recovery.starts

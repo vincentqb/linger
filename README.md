@@ -63,6 +63,11 @@ session ends, and reads how from its end record. It takes no time limit:
 `timeout 5 linger wait NAME` exits 124 when the time runs out first, as `timeout` does, and
 leaves the session running.
 
+`linger ls NAME...` lists each name's session as `ls` lists it. A name whose session's program
+ended with nothing saved, which `ls` no longer lists, it lists by how the program ended, as
+`ended (status 3)`, with nothing unread, since an attach would start a new session; of a name with
+neither, such as one whose save a kill discarded, it says no session and exits 127.
+
 Nobody hears that a session ended before its processes have. However it ends, by its program's
 own exit, a kill or a signal to its daemon, the session first ends every process of its program's
 process group and terminal session, with SIGHUP and, for one that outlives ten seconds' grace,

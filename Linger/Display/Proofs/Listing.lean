@@ -69,6 +69,14 @@ theorem rowStatus_ended (status : Nat) :
     rowStatus (.ended status) = ⟨.unread, if status = 0 then .exitedOk else .exitedBad⟩ := by
   cases status <;> rfl
 
+/-- **An ending with no session left to look at has no news**: a name with no socket and no
+checkpoint, whose end record says how its program ended, shows `✓` for status 0 and `✗` for any
+other, with nothing unread, since no session is left to look at and an attach would start a new
+one. -/
+theorem rowStatus_recorded (status : Nat) :
+    rowStatus (.recorded status) = ⟨.none, if status = 0 then .exitedOk else .exitedBad⟩ := by
+  cases status <;> rfl
+
 /-- No socket and an unreadable saved session is `unknown`. -/
 theorem rowStatus_gone : rowStatus .broken = ⟨.none, .unknown⟩ := rfl
 
@@ -131,6 +139,7 @@ theorem rowStatus_ofRow (row : Row) : rowStatus row = Display.status.ofRow row :
   | live info => rfl
   | stale => rfl
   | ended status => rfl
+  | recorded status => rfl
   | broken => rfl
   | published progress running unseen asks => rfl
   | remote live attention

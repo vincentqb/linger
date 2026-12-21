@@ -57,9 +57,10 @@ private def answered (info : List (String × String)) : Bool :=
   info.any (fun kv => (kv.1 == "pid" || kv.1 == "cmd") && kv.2 != "")
 
 /-- The status a row displays. Only a live row consults the daemon's reply; a row whose program
-ended with nobody attached, the only ending a checkpoint is kept for, has news nobody saw; and a
-remote row shows its peer's attention, and its peer's state while the peer reports it live, or once
-the peer says its program ended. -/
+ended with nobody attached, the only ending a checkpoint is kept for, has news nobody saw; one with
+no checkpoint either has none, as no session is left to look at; and a remote row shows its peer's
+attention, and its peer's state while the peer reports it live, or once the peer says its program
+ended. -/
 def rowStatus : Row → Status
   | .live info =>
     classify
@@ -75,6 +76,7 @@ def rowStatus : Row → Status
         unseen := (info.lookup "running").isSome && flag info "unseen", asks := flag info "asks" }
   | .stale => ⟨.none, .resumable⟩
   | .ended status => classify { daemonUp := false, exit := some status, unseen := true }
+  | .recorded status => classify { daemonUp := false, exit := some status }
   | .broken => ⟨.none, .unknown⟩
   | .remote live peerAttention peerStatus =>
     -- a session the peer lists as saved shows how its program ended, and never what only a

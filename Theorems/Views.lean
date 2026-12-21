@@ -2,6 +2,7 @@ module
 
 public import Linger.App.CoreSpec
 public import Linger.App.CoreSpec.Wrong
+public import Linger.App.CoreCode.Client
 public import Linger.Display.CoreCode.Listing
 public import Linger.Display.CoreSpec.Wrong
 public import Linger.Display.CoreCode.Status
@@ -34,6 +35,7 @@ import all Linger.App.Proofs.Fields
 import all Linger.App.Proofs.Owned
 import all Linger.App.Proofs.Views
 import all Linger.App.Proofs.Status
+import all Linger.App.Proofs.Named
 import all Linger.Display.Proofs.Alert
 import all Linger.Display.Proofs.Listing
 import all Linger.Display.Proofs.Status
@@ -228,7 +230,7 @@ theorem status_declared_rejects_peer_live :
     ¬App.StatusDeclared Display.status (Display.Listings.peerLive Display.listing) := by
   -- a session a host lists as saved read as idle, with a daemon
   intro h
-  obtain ⟨o, -, down, is⟩ := (h.2.2.2.2.2.2.2.2.2.2.1 0 ⟨.none, .idle⟩).2.1
+  obtain ⟨o, -, down, is⟩ := (h.2.2.2.2.2.2.2.2.2.2.1 0 ⟨.none, .idle⟩).2.2.1
   simp [Display.Listings.peerLive, Display.listing, Listing.rowStatus, Display.status,
     Status.attentionName, Status.name, Status.ofName, Status.ofAttentionName, Status.Is,
     Status.State.Is, Status.Attention.Is] at is
@@ -238,7 +240,14 @@ theorem status_declared_rejects_remote_saved :
     ¬App.StatusDeclared Display.status (Display.Listings.remoteSaved Display.listing) := by
   -- a program a host says exited 0 read as one a resume runs again
   intro h
-  exact absurd ((h.2.2.2.2.2.2.2.2.2.2.1 0 ⟨.none, .exitedOk⟩).2.2 (Or.inl rfl)) (by decide)
+  exact absurd ((h.2.2.2.2.2.2.2.2.2.2.1 0 ⟨.none, .exitedOk⟩).2.2.2 (Or.inl rfl)) (by decide)
+
+theorem status_declared_rejects_recorded_unread :
+    ¬App.StatusDeclared Display.status (Display.Listings.recordedUnread Display.listing) := by
+  intro h
+  have unread := (h.2.2.2.2.2.2.2.2.2.2.1 0 default).2.1.1
+  simp [Display.Listings.recordedUnread, Display.listing, Listing.rowStatus, Status.classify,
+    Status.attentionOf, Status.Attention.Is] at unread
 
 theorem views_stable : App.ViewsStable.on Terminal.ops Selector.impl Session.impl Display.listing :=
   App.views_stable_holds
@@ -2546,6 +2555,63 @@ theorem listing_exact_rejects_parted :
       [("name", "a"), ("fgdir", "❤\uFE0Fx")]
   revert within
   decide +kernel
+
+theorem named_as_listed :
+    App.NamedAsListed App.client Display.listing Display.status Session.impl.outcomeFields :=
+  App.named_as_listed_holds
+
+theorem named_as_listed_rejects_bare_ending :
+    ¬App.NamedAsListed (App.Client.bareEndings App.client Session.impl.outcomeFields)
+        Display.listing Display.status Session.impl.outcomeFields := by
+  intro h
+  have row := congrArg List.length (App.Named.Next.lists.inj (h.2.1 "x" .unknown))
+  rw [App.Named.ending_row] at row
+  simp only [List.length_cons] at row
+  all_goals omega
+
+theorem named_as_listed_rejects_unlisted_ending :
+    ¬App.NamedAsListed (App.Client.unlistedEndings App.client) Display.listing Display.status
+        Session.impl.outcomeFields := by
+  intro h
+  have row := h.2.1 "x" .unknown
+  simp [App.Client.unlistedEndings] at row
+
+theorem named_as_listed_rejects_unseen_ending :
+    ¬App.NamedAsListed
+        (App.Client.unseenEndings App.client Display.listing Display.status
+          Session.impl.outcomeFields)
+        Display.listing Display.status Session.impl.outcomeFields := by
+  intro h
+  have row := h.2.1 "x" .unknown
+  simp [App.Client.unseenEndings, Display.listing_rowFields, Listing.rowFields_eq] at row
+
+theorem named_as_listed_rejects_discarded :
+    ¬App.NamedAsListed (App.Client.listsDiscarded App.client) Display.listing Display.status
+        Session.impl.outcomeFields := by
+  intro h
+  have row := h.2.2.1 "x" 15
+  simp [App.Client.listsDiscarded] at row
+
+theorem named_as_listed_rejects_dismissed :
+    ¬App.NamedAsListed (App.Client.listsDismissed App.client) Display.listing Display.status
+        Session.impl.outcomeFields := by
+  intro h
+  have row := h.2.2.2.1 "x"
+  simp [App.Client.listsDismissed] at row
+
+theorem named_as_listed_rejects_held_missing :
+    ¬App.NamedAsListed (App.Client.heldMissing App.client) Display.listing Display.status
+        Session.impl.outcomeFields := by
+  intro h
+  have answer := h.2.2.2.2.2 "x"
+  simp [App.Client.heldMissing] at answer
+
+theorem named_as_listed_rejects_edited :
+    ¬App.NamedAsListed (App.Client.editsListed App.client) Display.listing Display.status
+        Session.impl.outcomeFields := by
+  intro h
+  have row := h.1 "x" [("attention", "none")]
+  simp [App.Client.editsListed] at row
 
 theorem chooser_explicit :
     Selector.Picker.Explicit Selector.impl Display.listing := Selector.Picker.explicit_holds

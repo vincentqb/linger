@@ -6082,6 +6082,10 @@ theorem status_declared_rejects_peer_live :
 theorem status_declared_rejects_remote_saved :
     ¬App.StatusDeclared Display.status (Display.Listings.remoteSaved Display.listing) := by sorry
 
+@[kills status_declared]
+theorem status_declared_rejects_recorded_unread :
+    ¬App.StatusDeclared Display.status (Display.Listings.recordedUnread Display.listing) := by sorry
+
 theorem views_stable :
     App.ViewsStable.on Terminal.ops Selector.impl Session.impl Display.listing := by sorry
 
@@ -6832,6 +6836,54 @@ theorem listing_exact_rejects_parted :
     ¬App.ListingExact (Display.Listings.parted Display.listing) Display.status
         Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
         Import.impl := by
+  sorry
+
+theorem named_as_listed :
+    App.NamedAsListed App.client Display.listing Display.status Session.impl.outcomeFields := by
+  sorry
+
+@[kills named_as_listed]
+theorem named_as_listed_rejects_bare_ending :
+    ¬App.NamedAsListed (App.Client.bareEndings App.client Session.impl.outcomeFields)
+        Display.listing Display.status Session.impl.outcomeFields := by
+  sorry
+
+@[kills named_as_listed]
+theorem named_as_listed_rejects_unlisted_ending :
+    ¬App.NamedAsListed (App.Client.unlistedEndings App.client) Display.listing Display.status
+        Session.impl.outcomeFields := by
+  sorry
+
+@[kills named_as_listed]
+theorem named_as_listed_rejects_unseen_ending :
+    ¬App.NamedAsListed
+        (App.Client.unseenEndings App.client Display.listing Display.status
+          Session.impl.outcomeFields)
+        Display.listing Display.status Session.impl.outcomeFields := by
+  sorry
+
+@[kills named_as_listed]
+theorem named_as_listed_rejects_discarded :
+    ¬App.NamedAsListed (App.Client.listsDiscarded App.client) Display.listing Display.status
+        Session.impl.outcomeFields := by
+  sorry
+
+@[kills named_as_listed]
+theorem named_as_listed_rejects_dismissed :
+    ¬App.NamedAsListed (App.Client.listsDismissed App.client) Display.listing Display.status
+        Session.impl.outcomeFields := by
+  sorry
+
+@[kills named_as_listed]
+theorem named_as_listed_rejects_held_missing :
+    ¬App.NamedAsListed (App.Client.heldMissing App.client) Display.listing Display.status
+        Session.impl.outcomeFields := by
+  sorry
+
+@[kills named_as_listed]
+theorem named_as_listed_rejects_edited :
+    ¬App.NamedAsListed (App.Client.editsListed App.client) Display.listing Display.status
+        Session.impl.outcomeFields := by
   sorry
 
 theorem chooser_explicit : Selector.Picker.Explicit Selector.impl Display.listing := by sorry

@@ -120,6 +120,20 @@ for tie in \
 done
 ! code_grep '^[[:space:]]*[|] [[]?"[a-z][a-z-]*"' Linger/App/WorldCode.lean Linger/App/WorldCode/Api.lean Linger/App/CoreCode/Api.lean \
   || fail "a command word is matched outside the command table (Commands.lookup)"
+# `ls NAME` shows of a local name what the command line's client does with what it found of it
+# (`named_as_listed`), through the bundle (`Linger.App.client.named`): the row the listing of every
+# session gives the name, the row of how the last session to hold it ended, or an answer, and a
+# name another process holds is what `namedHeard` hands the bundle as held only once the listing,
+# asked again, still gives it no row. The program names the bundle's part only through the bundle.
+for tie in \
+  'let [(]heard, why[)] ← namedHeard env rows target[.]name match Linger[.]App[.]client[.]named target[.]name heard with [|] [.]lists row => shown := shown [+][+] [[]row[]] [|] [.]answer [.]missing =>' \
+  'let again ← localRows [(]reach := reachWord[)] [(]only := some [[]name[]][)] match again[.]find[?] [(]·[.]lookup "name" == some name[)] with [|] some row => return [(][.]listed row, ""[)] [|] none => return [(][.]held, why[)]'; do
+  flat_has "$cli_code" "$tie" \
+    || fail "ls NAME shows a local name or answers for it other than as Linger.App.client.named decides, which named_as_listed states: $tie"
+done
+! code_grep '(^|[^[:alnum:]_.])((Linger[.])?App[.])?Named[.]decide([^[:alnum:]_]|$)' \
+    'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*.lean' \
+  || fail "the program decides what ls NAME shows by the name the bundle is built of: call it through Linger.App.client.named, which named_as_listed states"
 # A command of several requests, `ls` of several names, answers the worse of their findings
 # (`cli_one_meaning`), and a status read back, of a daemon's report of a program that did not
 # start or of a listing that failed, gives the answer `signals_standard` states: each fold of
@@ -131,10 +145,8 @@ done
 # status with the reader `main` hands it, the bundle's, as roles.sh holds `main`, and the program
 # names the spec's `Api.Found.worse` and `Os.Answer.ofCode` only in the bundle.
 for tie in \
-  'found := Linger[.]App[.]cli[.]worse found remote[.]found else match rows[.]find[?] [(]·[.]lookup "name" == some target[.]name[)] with' \
-  '[|] none => found := Linger[.]App[.]cli[.]worse found [(]← noSession env target[.]name[)] [|] some [(][.]recorded [(]some ending[)][)] =>' \
-  '[|] none => found := Linger[.]App[.]cli[.]worse found [(]← noSession env target[.]name[)] [|] some [(][.]held why[)] =>' \
-  'found := Linger[.]App[.]cli[.]worse found [.]refused return [{] found, shown := [.]rows porcelain shown [}]' \
+  'found := Linger[.]App[.]cli[.]worse found remote[.]found else let [(]heard, why[)] ← namedHeard env rows target[.]name' \
+  '[|] [.]answer [.]missing => found := Linger[.]App[.]cli[.]worse found [(]← noSession env target[.]name[)] [|] [.]answer answer => say env s!"no answer for .[{]target[.]name[}].: [{]why[}]" found := Linger[.]App[.]cli[.]worse found answer return [{] found, shown := [.]rows porcelain shown [}]' \
   'private def toldLine [(]env : Env[)] [(]line : List UInt8[)] [(]fallback : String[)] [(]found : Found[)] : IO Found := do say env [(]Client[.]replyText fallback line[)] return found' \
   'private def failedFound [(]status : UInt8[)] : Found := match Linger[.]App[.]cli[.]ofCode status[.]toUInt32 with [|] [.]notDone => [.]refused [|] [.]timedOut => [.]late [|] _ => [.]unstarted status' \
   '[|] [.]notStarted, [.]told [(]some [(][.]failed status line[)][)] => toldLine env line s!"session .[{]s[.]name[}]. did not start: no reason" [(]failedFound status[)]' \

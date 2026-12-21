@@ -336,6 +336,19 @@ private def finalChecks (e : Env) : IO Unit := do
         has history "fin-42")
       s!"a capture of a session whose program ended as it was seen shows its final screen and \
         history (rc={screenRc}, {historyRc})"
+  -- the listing of every session no longer shows it, and `ls fin` lists how it ended: ended, as
+  -- its program failed, with nothing unread, as no session is left to look at, never `(busy)`,
+  -- and with no state, as it neither runs nor is saved (`named_as_listed`)
+  let (seenRc, seenRow, _) ← e.cli #["ls", "fin"]
+  let (_, seenInfo, _) ← e.cli #["ls", "--porcelain", "fin"]
+  let seenRecord := (listingRecords seenInfo).find? (·.lookup "name" == some "fin")
+  expect
+      (seenRc == 0 && has seenRow "ended (status 3)" && !has seenRow "(busy)" &&
+        seenRecord.map Linger.Display.Listing.statusOf == some ⟨.none, .exitedBad⟩ &&
+        (seenRecord.bind (·.lookup "state")).isNone &&
+        seenRecord.bind (·.lookup "exit") == some "3")
+      s!"ls of a name whose session ended as it was seen lists how it ended, with nothing unread \
+        (rc={seenRc}, {seenRow.trimAscii.toString}, {seenInfo.trimAscii.toString})"
   -- the next session under the name removes it as it starts, and a kill's ending leaves none
   let (startRc, _, _) ← e.cli #["start", "fin", "sleep", "600"]
   let (liveRc, live, _) ← e.cli #["capture", "fin"]
@@ -362,6 +375,19 @@ private def finalChecks (e : Env) : IO Unit := do
         gone)
       s!"kill discards an ended session's final screen, and capture then finds none \
         (rc={shownRc}, {discardRc}, {goneRc})"
+  -- what the kill discarded had news nobody saw; `ls fin-kill` lists how it ended, with nothing
+  -- unread, as no session is left to look at, and never `(busy)` (`named_as_listed`)
+  let (discardedRc, discardedRow, _) ← e.cli #["ls", "fin-kill"]
+  let (_, discardedInfo, _) ← e.cli #["ls", "--porcelain", "fin-kill"]
+  let discardedRecord := (listingRecords discardedInfo).find? (·.lookup "name" == some "fin-kill")
+  expect
+      (discardedRc == 0 && has discardedRow "ended (status 5)" && !has discardedRow "(busy)" &&
+        discardedRecord.map Linger.Display.Listing.statusOf == some ⟨.none, .exitedBad⟩ &&
+        (discardedRecord.bind (·.lookup "state")).isNone &&
+        discardedRecord.bind (·.lookup "exit") == some "5")
+      s!"ls of an ended session a kill discarded lists how it ended, with nothing unread \
+        (rc={discardedRc}, {discardedRow.trimAscii.toString}, \
+        {discardedInfo.trimAscii.toString})"
   -- a capture as the program ends: whatever it meets, the daemon answering, ending or gone, it
   -- shows the screen, which the ending leaves as it was
   let mut answered := true
@@ -1434,6 +1460,16 @@ private def waitChecks (e : Env) : IO Unit := do
   let (_, killedInfo, _) ← e.cli #["ls", "--porcelain", "w6"]
   expect (killRc == 0 && has killedInfo "\"signal\":1")
       s!"kill returns once the session has ended (rc={killRc})"
+  -- `ls w6` lists how the killed session ended, killed by its hangup, with nothing unread, as no
+  -- session is left to look at, and never `(busy)` (`named_as_listed`)
+  let (killedRowRc, killedRow, _) ← e.cli #["ls", "w6"]
+  let killedRecord := (listingRecords killedInfo).find? (·.lookup "name" == some "w6")
+  expect
+      (killedRowRc == 0 && has killedRow "ended (killed by signal 1)" && !has killedRow "(busy)" &&
+        killedRecord.map Linger.Display.Listing.statusOf == some ⟨.none, .exitedBad⟩ &&
+        (killedRecord.bind (·.lookup "state")).isNone)
+      s!"ls of a killed session lists how it ended, killed by its hangup, with nothing unread \
+        (rc={killedRowRc}, {killedRow.trimAscii.toString}, {killedInfo.trimAscii.toString})"
   -- Nothing of the session's terminal session outlives it: not a background job of a shell
   -- that kill ends, nor one that ignores SIGHUP after its program exits by itself
   -- (`stubbornEndChecks`).

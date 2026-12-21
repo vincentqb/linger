@@ -1284,6 +1284,22 @@ private def everySession (e : Env) (p : Peer) : IO Unit := do
         discarded &&
         has record "\"exit\":7")
       s!"session/attach of an ended session shows its final screen, closes with how it ended and what its request said, and discards it ({answerOf opened}, {saidOver})"
+  -- a client learns how it ended from `sessions/list` of its name as from `ls --porcelain`: the
+  -- row of its ending, a failure with nothing unread and no state (`named_as_listed`)
+  p.say (request 96 "sessions/list" (.obj [("names", .arr [.str "over"])]))
+  let overListed ← p.answer 96
+  let overRecords :=
+    match overListed.bind (at? · ["result", "records"]) with
+    | some (.arr items) => items
+    | _ => []
+  expect
+      (answerOf overListed == some ("done", "0") && overRecords.length == 1 &&
+        overRecords.all fun record =>
+          textAt? record ["name"] == some "over" &&
+            textAt? record ["status"] == some (Linger.Display.Status.name .exitedBad) &&
+            textAt? record ["attention"] == some (Linger.Display.Status.attentionName .none) &&
+            (at? record ["state"]).isNone)
+      s!"sessions/list of an ended session's name lists the row of its ending, as ls --porcelain does ({answerOf overListed}, {overRecords.length} records)"
   saved "glimpsed" "GLIMPSED-MARK"
   p.say (request 94 "session/attach" (named "glimpsed" [("readOnly", .bool true)]))
   let viewing ← p.answer 94

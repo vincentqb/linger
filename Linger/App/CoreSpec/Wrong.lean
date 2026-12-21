@@ -635,6 +635,103 @@ def Client.saysEndedAsSent {V : Type} (K : Client.Policy V) : Client.Policy V :=
       | .ended => K.sendSays name total (.confirmed 0)
       | heard => K.sendSays name total heard }
 
+/-- A wrong client: one whose `ls NAME` lists a session whose program ended and of which no
+checkpoint is kept by its name and how its program ended alone, with no status, which reads
+`(busy)`, as linger's did, and otherwise does as `K`'s does. The headline that `ls NAME` shows each
+local name as the listing of every session does rejects it. -/
+@[expose]
+def Client.bareEndings {V : Type} (K : Client.Policy V)
+    (outcomeFields : Session.Outcome → List (String × String)) : Client.Policy V :=
+  { K with
+    named := fun name heard =>
+      match heard with
+      | .recorded (some (.program outcome)) => .lists (("name", name) :: outcomeFields outcome)
+      | heard => K.named name heard }
+
+/-- A wrong client: one whose `ls NAME` finds no session of a session whose program ended and of
+which no checkpoint is kept, as if only the listing of every session told how sessions end, so that
+neither `ls --porcelain` nor `sessions/list` tells how a killed session ended, and otherwise does
+as `K`'s does. The headline that `ls NAME` shows each local name as the listing of every session
+does rejects it. -/
+@[expose]
+def Client.unlistedEndings {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with
+    named := fun name heard =>
+      match heard with
+      | .recorded (some (.program _)) => .answer .missing
+      | heard => K.named name heard }
+
+/-- A wrong client: one whose `ls NAME` lists a session whose program ended and of which no
+checkpoint is kept as the listing of every session, of the listings `L` and the statuses `S`, lists
+a saved one whose ending nobody saw, given the fields a program's ending gives (`outcomeFields`):
+saved, with news, though nothing is saved and no session is left to look at; it otherwise does as
+`K`'s does. The headline that `ls NAME` shows each local name as the listing of every session does
+rejects it. -/
+@[expose]
+def Client.unseenEndings {V : Type} (K : Client.Policy V) (L : Display.Listings)
+    (S : Display.Statuses) (outcomeFields : Session.Outcome → List (String × String)) :
+    Client.Policy V :=
+  { K with
+    named := fun name heard =>
+      match heard with
+      | .recorded (some (.program outcome)) =>
+        .lists
+          (L.rowFields name
+            (("state", "resumable") ::
+              ("status", S.name (L.rowStatus (.ended outcome.status.toNat)).state) ::
+              ("attention",
+                S.attentionName (L.rowStatus (.ended outcome.status.toNat)).attention) ::
+              outcomeFields outcome))
+      | heard => K.named name heard }
+
+/-- A wrong client: one whose `ls NAME` lists a name whose end record says that a signal to its
+daemon saved a session whose checkpoint is gone, as a kill leaves one, by the signal that saved
+it, though nothing is saved and `resume` finds no session; it otherwise does as `K`'s does. The
+headline that `ls NAME` shows each local name as the listing of every session does rejects it. -/
+@[expose]
+def Client.listsDiscarded {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with
+    named := fun name heard =>
+      match heard with
+      | .recorded (some (.saved signal)) =>
+        .lists [("name", name), ("saved", toString signal.toNat)]
+      | heard => K.named name heard }
+
+/-- A wrong client: one whose `ls NAME` lists a name whose end record says that a kill dismissed
+its tmux pane by its name, though no session has it and `wait` finds none; it otherwise does as
+`K`'s does. The headline that `ls NAME` shows each local name as the listing of every session does
+rejects it. -/
+@[expose]
+def Client.listsDismissed {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with
+    named := fun name heard =>
+      match heard with
+      | .recorded (some .dismissed) => .lists [("name", name)]
+      | heard => K.named name heard }
+
+/-- A wrong client: one whose `ls NAME` finds no session of a name another process held throughout,
+as a daemon holds it while its session starts or ends, though a session may have it; it otherwise
+does as `K`'s does. The headline that `ls NAME` shows each local name as the listing of every
+session does rejects it. -/
+@[expose]
+def Client.heldMissing {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with
+    named := fun name heard =>
+      match heard with
+      | .held => .answer .missing
+      | heard => K.named name heard }
+
+/-- A wrong client: one whose `ls NAME` lists a name the listing of every session lists without its
+attention, so that the two listings disagree on it; it otherwise does as `K`'s does. The headline
+that `ls NAME` shows each local name as the listing of every session does rejects it. -/
+@[expose]
+def Client.editsListed {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with
+    named := fun name heard =>
+      match heard with
+      | .listed row => .lists (row.filter (·.1 != "attention"))
+      | heard => K.named name heard }
+
 end Linger.App
 
 namespace Linger.App.Serve

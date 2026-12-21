@@ -8,10 +8,10 @@ import all Linger.Display.Proofs.Status
 /-! # What a status declares
 
 A status is the classification the legend's predicates state, each of its glyphs and words says
-one thing, a listing reads a saved, a remote and an unanswering row by them
-(`App.StatusDeclared`), and `status_declared` takes the place of the headlines that stated each
-column, each glyph and each row apart, which are derived here from it for any status that
-declares what it shows. -/
+one thing, a listing reads a saved row, the row of an ending no session is left to look at, a
+remote and an unanswering row by them (`App.StatusDeclared`), and `status_declared` takes the
+place of the headlines that stated each column, each glyph and each row apart, which are derived
+here from it for any status that declares what it shows. -/
 
 namespace Linger.App
 
@@ -19,7 +19,8 @@ open Linger.Display
 
 /-- **Linger's status is what its legend declares** (`status_declared`): its classifier computes
 the legend's predicates, each glyph and porcelain word reads one status, the legend and the summary
-list them, and a listing reads a saved, a remote and an unanswering row by them. -/
+list them, and a listing reads a saved row, the row of an ending no session is left to look at, a
+remote and an unanswering row by them. -/
 theorem status_declared_holds : StatusDeclared status listing := by
   simp only [StatusDeclared, status_classify, status_mark, status_icon, status_legend,
     status_summary, status_attentionName, status_ofAttentionName, status_name, status_ofName,
@@ -28,9 +29,11 @@ theorem status_declared_holds : StatusDeclared status listing := by
     ⟨Status.classify_iff, fun a b => ⟨Status.mark_injective a b, congrArg Status.mark⟩, fun x y =>
       ⟨Status.icon_injective x y, congrArg Status.icon⟩, Status.icon_conventional,
       Status.mark_ne_icon, rfl, Status.ofName_name, Status.ofAttentionName_attentionName,
-      Status.legend_listed, Status.summary_exact, fun status st => ⟨?_, ?_, fun h => ?_⟩,
+      Status.legend_listed, Status.summary_exact, fun status st => ⟨?_, ?_, ?_, fun h => ?_⟩,
       (Status.classify_iff _ _).mpr ⟨⟨rfl, rfl⟩, rfl⟩⟩
   · rw [Listing.rowStatus_ended]
+    split <;> simp_all [Status.Is, Status.Attention.Is, Status.State.Is]
+  · rw [Listing.rowStatus_recorded]
     split <;> simp_all [Status.Is, Status.Attention.Is, Status.State.Is]
   · rw [Listing.rowStatus_remote_saved]
     obtain ⟨a, st⟩ := st

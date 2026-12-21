@@ -3367,15 +3367,50 @@ private def cmdRename (env : Env) (new old : String) : IO Found := do
       say env said
     return .refused
 
+/-- What `ls NAME` found of the local name `name` (`Named.Heard`), given the rows the listing of
+every session gave the names it lists, `rows`: the row it gives the name, of its live or saved
+session; else what the end record of the session the name leads to says, read holding the name
+when the answer depends on it, for up to `Wait.heldNameMs` while another process holds it, `none`
+when the name leads to no session, and of a record that says nothing, the row of the latest
+tmux-resurrect save's pane of the name, which that listing lists while no record names it; or that
+another process held the name throughout, with why, once that listing, asked again, still gives the
+name no row, as it gives one of a daemon that came up meanwhile. -/
+private def namedHeard (env : Env) (rows : List (List (String × String))) (name : String) :
+    IO (Linger.App.Named.Heard × String) := do
+  if let some row := rows.find? (·.lookup "name" == some name) then
+    return (.listed row, "")
+  let deadline := (← monotonicMs) + Linger.App.client.heldNameMs
+  match ← (← Names.find name).mapM (unanswered ·.id (some deadline)) with
+  | none =>
+    return (.recorded none, "")
+  | some (.recorded none) =>
+    match ← env.source.row name with
+    | some row =>
+      return (.listed row, "")
+    | none =>
+      return (.recorded none, "")
+  | some (.recorded (some ending)) =>
+    return (.recorded (some ending), "")
+  | some (.held why) =>
+    -- the look ends once a daemon answers for the name, as one that came up meanwhile does:
+    -- its row is the name's
+    let again ← localRows (reach := reachWord) (only := some [name])
+    match again.find? (·.lookup "name" == some name) with
+    | some row =>
+      return (.listed row, "")
+    | none =>
+      return (.held, why)
+
 /-- `ls name...`: the named sessions' listing rows, as `ls` lists them, in the order named, each a
 session's fields as its daemon reports them, with how this linger reaches the daemon
-(`reachWord`), then its name, state and status; with no daemon or
-checkpoint for a name, its name and how the last session to hold it ended
-(`Session.endingFields`), from its end record, or with no record of it, the row of the latest
-tmux-resurrect save's pane of that name. A `name@host` target is listed by its host's `serve`, its
-record every field the host gave, named `name@host`. A name no session has taken is `missing`; one
-another process holds with no daemon answering is looked at for up to `Wait.heldNameMs`, and one
-still held then says why and is `refused`. -/
+(`reachWord`), then its name, state and status, or the row of the latest tmux-resurrect save's pane
+of that name, which `ls` lists while no record names it; with no daemon or checkpoint for a name,
+what the command line's client does with what its end record says (`Linger.App.client.named`):
+the row of how the last session to hold it ended, its name, status and attention and its
+program's ending, or, for a name no session holds, as `resume` finds it, no row, `missing`. A
+`name@host` target is listed by its host's `serve`, its record every field the host gave, named
+`name@host`. A name another process holds with no daemon answering is looked at for up to
+`Wait.heldNameMs` (`namedHeard`), and one still held then says why and is `refused`. -/
 private def cmdListNamed (env : Env) (porcelain : Bool) (names : List String) : IO Reply := do
   let some targets := names.mapM Linger.Target.Remote.parseTarget |
     do
@@ -3392,32 +3427,15 @@ private def cmdListNamed (env : Env) (porcelain : Bool) (names : List String) : 
         shown := shown ++ rows
       found := Linger.App.cli.worse found remote.found
     else
-      match rows.find? (·.lookup "name" == some target.name) with
-      | some row =>
+      let (heard, why) ← namedHeard env rows target.name
+      match Linger.App.client.named target.name heard with
+      | .lists row =>
         shown := shown ++ [row]
-      | none =>
-        let deadline := (← monotonicMs) + Linger.App.client.heldNameMs
-        match ← (← Names.find target.name).mapM (unanswered ·.id (some deadline)) with
-        | none =>
-          found := Linger.App.cli.worse found (← noSession env target.name)
-        | some (.recorded (some ending)) =>
-          shown := shown ++ [("name", target.name) :: Linger.Session.impl.endingFields ending]
-        | some (.recorded none) =>
-          match ← env.source.row target.name with
-          | some row =>
-            shown := shown ++ [row]
-          | none =>
-            found := Linger.App.cli.worse found (← noSession env target.name)
-        | some (.held why) =>
-          -- the look ends once a daemon answers for the name, as one that came up meanwhile does:
-          -- its row is the name's
-          let again ← localRows (reach := reachWord) (only := some [target.name])
-          match again.find? (·.lookup "name" == some target.name) with
-          | some row =>
-            shown := shown ++ [row]
-          | none =>
-            say env s!"no answer for '{target.name}': {why}"
-            found := Linger.App.cli.worse found .refused
+      | .answer .missing =>
+        found := Linger.App.cli.worse found (← noSession env target.name)
+      | .answer answer =>
+        say env s!"no answer for '{target.name}': {why}"
+        found := Linger.App.cli.worse found answer
   return { found, shown := .rows porcelain shown }
 
 /-- `ls`: the attention counts, the sessions as a tmux-resurrect save, or a listing of every

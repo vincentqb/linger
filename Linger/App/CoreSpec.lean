@@ -1491,9 +1491,10 @@ and each attention's word reads back as it; the legend is an `Attention` heading
 asks and one for the unread, each its mark and what it means (`Display.Status.legendLine`), then a
 `State` heading and a line for each state, in the order `Display.Status.State.listed` gives them,
 its icon and what it means; the summary counts the asks and the unread with their marks; a saved
-session reads as its ending, and a remote row through its peer's words, as saved once the peer says
-its program ended; and a daemon that does not answer, a live socket that sent nothing, reads `?`
-with no attention. -/
+session reads as its ending, with news nobody saw, and one of which no checkpoint is kept either
+as its ending with nothing unread, as no session is left to look at; a remote row reads through its
+peer's words, as saved once the peer says its program ended; and a daemon that does not answer, a
+live socket that sent nothing, reads `?` with no attention. -/
 @[expose, reducible]
 def StatusDeclared (S : Display.Statuses) (L : Display.Listings) : Prop :=
   (∀ (o : Display.Status.Obs) (st : Display.Status.Status),
@@ -1522,6 +1523,8 @@ def StatusDeclared (S : Display.Statuses) (L : Display.Listings) : Prop :=
     (∀ (status : Nat) (st : Display.Status.Status),
       Display.Status.Is (L.rowStatus (.ended status))
           { daemonUp := false, exit := some status, unseen := true } ∧
+        Display.Status.Is (L.rowStatus (.recorded status))
+          { daemonUp := false, exit := some status } ∧
         (∃ o : Display.Status.Obs,
           o.known = true ∧
             o.daemonUp = false ∧
@@ -2085,6 +2088,36 @@ def ListingExact {V : Type} (L : Display.Listings) (S : Display.Statuses) (textC
         Display.Listing.styled
           (fun row => (Display.Listing.badges S.ofAttentionName S.ofName row).map paint.keep)
           (L.rowText width (Display.Listing.Layout.of L.cells rows width.isSome)) rows
+
+/-- **`ls NAME` shows each local name as the listing of every session does** (`named_as_listed`),
+given linger's client (`K`), listings (`L`) and statuses (`S`) and the fields a program's ending
+gives (`outcomeFields`), of what `ls NAME` found of a local name (`Named.Heard`): of a name that
+listing lists, the row it lists, as it is; of a session whose program ended and of which no
+checkpoint is kept, which that listing does not list, the row of its ending, as that listing builds
+a row (`L.rowFields`): its name, the status a row of that end record shows
+(`Display.Listing.Row.recorded`), in the words porcelain gives its state and its attention, nothing
+unread, as no session is left to look at, and how its program ended, with no `state` field, as it
+neither runs nor is saved, so that it reads `ended` and how, and never `(busy)`; of
+a name that leads to no session or that no session took, and of one whose end record says that a
+signal to its daemon saved a session whose checkpoint is gone, or that a kill dismissed its tmux
+pane, no row, `missing`, as `resume` finds each; and of a name another process held throughout,
+no row, `refused`. -/
+@[expose, reducible]
+def NamedAsListed {V : Type} (K : Client.Policy V) (L : Display.Listings) (S : Display.Statuses)
+    (outcomeFields : Session.Outcome → List (String × String)) : Prop :=
+  (∀ name row, K.named name (.listed row) = .lists row) ∧
+    (∀ name outcome,
+      K.named name (.recorded (some (.program outcome))) =
+        .lists
+          (L.rowFields name
+            (("status", S.name (L.rowStatus (.recorded outcome.status.toNat)).state) ::
+              ("attention",
+                S.attentionName (L.rowStatus (.recorded outcome.status.toNat)).attention) ::
+              outcomeFields outcome))) ∧
+    (∀ name signal, K.named name (.recorded (some (.saved signal))) = .answer .missing) ∧
+    (∀ name, K.named name (.recorded (some .dismissed)) = .answer .missing) ∧
+    (∀ name, K.named name (.recorded none) = .answer .missing) ∧
+    ∀ name, K.named name .held = .answer .refused
 
 /-! ## Views that change only when their meaning does -/
 

@@ -671,8 +671,9 @@ private def adoptHomeless (f : Fixture) : IO Bool := do
 
 /-- A kill of a saved pane writes an end record and nothing else, which says only that the pane
 was dismissed, so `wait` answers for it, as before the kill, that no session has the name, and no
-signal; the pane stays hidden, even once the save is written again; a kill of a name neither
-linger nor the save knows finds nothing. -/
+signal, and `ls` of its name lists no row and finds no session (`named_as_listed`); the pane stays
+hidden, even once the save is written again; a kill of a name neither linger nor the save knows
+finds nothing. -/
 private def killDismisses (f : Fixture) : IO Bool := do
   let text := paneLine "dismissed" "0" "0" (f.root / "home").toString ""
   f.writeSave text
@@ -682,6 +683,7 @@ private def killDismisses (f : Fixture) : IO Bool := do
   let after ← namesIn (System.FilePath.mk f.env.dir)
   let written := after.filter (!before.contains ·)
   let (waitRc, _, waitErr) ← f.cli #["wait", "dismissed-w0-p0"]
+  let (namedRc, named, namedErr) ← f.cli #["ls", "--porcelain", "dismissed-w0-p0"]
   let (_, out, _) ← f.cli #["ls", "--porcelain"]
   f.writeSave text
   let (_, again, _) ← f.cli #["ls", "--porcelain"]
@@ -693,6 +695,9 @@ private def killDismisses (f : Fixture) : IO Bool := do
       waitBefore == (Linger.Os.Answer.code .notFound) &&
       waitRc == (Linger.Os.Answer.code .notFound) &&
       has waitErr "dismissed" &&
+      namedRc == Linger.Os.Answer.code .notFound &&
+      named.isEmpty &&
+      has namedErr "no session" &&
       sourceNames out == [] &&
       sourceNames again == [] &&
       unknownRc == 127 &&

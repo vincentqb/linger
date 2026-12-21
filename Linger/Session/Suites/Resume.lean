@@ -2048,6 +2048,17 @@ private def signalChecks (e : Env) : IO Unit := do
     if let some held := stopped then
       held.close
   e.killAll #[attached]
+  -- the kill discarded the session the signal saved: `ls` of its name lists no row and finds no
+  -- session, as `resume` would, rather than the signal that saved what is gone
+  -- (`named_as_listed`)
+  let (goneRc, gone, goneErr) ← e.cli #["ls", "--porcelain", attached]
+  let (goneRowRc, goneRow, _) ← e.cli #["ls", attached]
+  expect
+      (goneRc == Linger.Os.Answer.code .notFound && gone.isEmpty && has goneErr "no session" &&
+        goneRowRc == Linger.Os.Answer.code .notFound &&
+        goneRow.isEmpty)
+      s!"ls of a saved session a kill discarded lists no row and finds no session \
+        (rc={goneRc}, {goneRowRc}, {gone.trimAscii.toString}, {goneErr.trimAscii.toString})"
 
 /-- Checkpoint, crash and restore, and where a resume runs: every check of the resume suite but the
 late resume's (`lateChecks`). -/

@@ -4,6 +4,7 @@ import all Linger.App.CoreCode.Client
 import Linger.App.CoreCode.Capture
 import Linger.App.CoreCode.Handover
 import Linger.App.CoreCode.Kill
+import Linger.App.CoreCode.Named
 import Linger.App.CoreSpec.Patience
 import Linger.App.CoreCode.Recovery
 import Linger.App.CoreCode.Send
@@ -28,6 +29,10 @@ theorem client_wait : client.wait = Wait.decide Wait.heldNameMs := rfl
 /-- linger's `kill` does after a look what `Kill.decide` does. -/
 @[simp]
 theorem client_kill : client.kill = Kill.decide := rfl
+
+/-- linger's `ls NAME` does with what it found of a local name what `Named.decide` does. -/
+@[simp]
+theorem client_named : client.named = Named.decide := rfl
 
 /-- linger's commands do with a name no live session holds what `Recovery.decide` does. -/
 @[simp]

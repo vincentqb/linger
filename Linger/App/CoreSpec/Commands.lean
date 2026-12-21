@@ -968,6 +968,35 @@ def Next.told : Next → Option Os.Answer
 
 end Linger.App.Kill
 
+namespace Linger.App.Named
+
+/-- What `ls NAME` found of a local name: the row the listing of every session gives it, of its
+live or saved session, or of the latest tmux-resurrect save's pane of the name, which that listing
+lists while no record names it; when that listing gives the name no row, what the end record of
+the session the name leads to says, as `Record.answer` reads it, `none` when the name leads to no
+session or none has taken it; or that another process held the name for as long as a command looks
+at a held name (`Wait.heldNameMs`), as a daemon holds it while it starts or ends, and the listing,
+asked again, still gave it no row. -/
+inductive Heard where
+  /-- The listing of every session gives the name this row. -/
+  | listed (row : List (String × String))
+  /-- That listing gives the name no row, and the name's end record says this. -/
+  | recorded (answer : Option Linger.Session.Ending)
+  /-- That listing gives the name no row, and another process held the name throughout. -/
+  | held
+  deriving Repr, DecidableEq
+
+/-- What `ls NAME` does with a local name, having found what it holds: list a row of it, or list
+none and answer. -/
+inductive Next where
+  /-- List this row of the name. -/
+  | lists (row : List (String × String))
+  /-- List no row of the name, and answer this. -/
+  | answer (found : Api.Found)
+  deriving Repr, DecidableEq
+
+end Linger.App.Named
+
 namespace Linger.App.Send
 
 /-- What `send` heard of the daemon of the session it sends to, on one connection: it asked first
@@ -1327,7 +1356,8 @@ namespace Linger.App
 
 /-- What linger's commands decide as the daemon of a name answers them, or as no daemon does, of
 the terminals `V`: how long a held name is looked at, what `wait` and `kill` do after a look, what
-a command does with a name no live session holds and an attach with a saved session, whether an
+`ls NAME` does with what it found of a local name, what a command does with a name no live session
+holds and an attach with a saved session, whether an
 attach that found no session begins a daemon, the steps of a capture of a saved session, the
 phases it runs them in and what it shows, what a command does with the session's daemon before it
 speaks to it, how it reaches the daemon, what it says when it refuses it and whether it runs the
@@ -1345,6 +1375,9 @@ structure Client.Policy (V : Type) where
   /-- What `kill` does after a look, given when the daemon it asked took the request, the time and
   what the look heard (`Kill.decide`). -/
   kill : Nat → Nat → Kill.Heard → Kill.Next
+  /-- What `ls NAME` does with a local name, given the name and what it found of it
+  (`Named.decide`). -/
+  named : String → Named.Heard → Named.Next
   /-- What a command does with a name no live session holds, given whether it may start a new
   session and the bytes of the name's checkpoint, `none` for no file (`Recovery.decide`). -/
   recover : Bool → Option ByteArray → Recovery (Session.Checkpoint.Ckpt V)

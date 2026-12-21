@@ -293,6 +293,17 @@ def Listings.endedOk (L : Listings) : Listings :=
       | .ended _ => L.rowStatus (.ended 0)
       | row => L.rowStatus row }
 
+/-- Wrong listings: `L`, but a session whose program ended and of which no checkpoint is kept read
+as a saved one whose ending nobody saw, with news, though no session is left to look at. The
+headline that a status is what its legend declares is shown to reject them. -/
+@[expose]
+def Listings.recordedUnread (L : Listings) : Listings :=
+  { L with
+    rowStatus := fun row =>
+      match row with
+      | .recorded status => L.rowStatus (.ended status)
+      | row => L.rowStatus row }
+
 /-- Wrong listings: `L`, but a remote row read through its peer's words as a live one, whether or
 not the peer lists the session live, so that a session saved on a host shows the state it last
 ran in. The headline that a remote row the peer lists as saved reads as a session with no daemon
