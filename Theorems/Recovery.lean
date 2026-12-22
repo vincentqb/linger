@@ -1037,12 +1037,40 @@ private theorem resume_restores_rejects_missing_parts :
         Import.impl := by
   intro h
   have empty : Checkpoint.loadBytes ByteArray.empty = none := rfl
-  have taken := h.2.1 true (some ByteArray.empty)
+  have taken := h.2.1 true (.found ByteArray.empty)
   simp [App.Client.damagedAsMissing, empty] at taken
 
 theorem resume_restores_rejects_missing :
     ¬App.ResumeRestores.of (App.Client.damagedAsMissing App.client Session.store) Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl Import.impl :=
   resume_restores_rejects_missing_parts
+
+private theorem resume_restores_rejects_unread_parts :
+    ¬App.ResumeRestores (App.Client.unreadAsMissing App.client) Session.store Vt.Vt.init
+        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.step
+        Session.bootVt State.terminal State.fieldList (fun s => (Session.snapshot s).cwd)
+        Import.impl := by
+  intro h
+  have taken := h.2.1 true (.failed "")
+  simp [App.Client.unreadAsMissing, App.client_recover, App.Recovery.recovery_exact] at taken
+
+theorem resume_restores_rejects_unread :
+    ¬App.ResumeRestores.of (App.Client.unreadAsMissing App.client) Session.store Vt.Vt.init
+        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl Import.impl :=
+  resume_restores_rejects_unread_parts
+
+private theorem resume_restores_rejects_unread_capture_parts :
+    ¬App.ResumeRestores (App.Client.unreadAsNoCheckpoint App.client) Session.store Vt.Vt.init
+        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.step
+        Session.bootVt State.terminal State.fieldList (fun s => (Session.snapshot s).cwd)
+        Import.impl := by
+  intro h
+  have shown := h.2.2.2.1 (.failed "") .missing
+  simp [App.Client.unreadAsNoCheckpoint, App.client_shows, App.Capture.shows_exact] at shown
+
+theorem resume_restores_rejects_unread_capture :
+    ¬App.ResumeRestores.of (App.Client.unreadAsNoCheckpoint App.client) Session.store Vt.Vt.init
+        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl Import.impl :=
+  resume_restores_rejects_unread_capture_parts
 
 private theorem resume_restores_rejects_blank_parts :
     ¬App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
@@ -1113,7 +1141,7 @@ private theorem resume_restores_rejects_final_first_parts :
   have empty : Checkpoint.loadBytes ByteArray.empty = none := rfl
   have loaded := Checkpoint.loadBytes_saveBytes_live ⟨Vt.Vt.init 1 1, "", []⟩ (.init 1 1)
   have shown :=
-    h.2.2.2.1 (some ByteArray.empty) (some (Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "", []⟩))
+    h.2.2.2.1 (.found ByteArray.empty) (.found (Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "", []⟩))
   simp [App.Client.finalFirst, App.client_shows, App.Capture.shows_exact, empty, loaded] at shown
 
 theorem resume_restores_rejects_final_first :
@@ -1126,7 +1154,7 @@ private theorem resume_restores_rejects_checkpoint_only_parts :
         State.terminal State.fieldList (fun s => (Session.snapshot s).cwd) Import.impl := by
   intro h
   have loaded := Checkpoint.loadBytes_saveBytes_live ⟨Vt.Vt.init 1 1, "", []⟩ (.init 1 1)
-  have shown := h.2.2.2.1 none (some (Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "", []⟩))
+  have shown := h.2.2.2.1 .missing (.found (Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "", []⟩))
   simp [App.Client.checkpointOnly, App.client_shows, App.Capture.shows_exact, loaded] at shown
 
 theorem resume_restores_rejects_checkpoint_only :
@@ -1211,5 +1239,22 @@ theorem resume_restores_rejects_unlabelled :
     ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
         Vt.Vt.quiesce Vt.Vt.Decodable Session.impl (Import.Importer.unlabelled Import.impl) :=
   resume_restores_rejects_unlabelled_parts
+
+theorem unloaded_told : App.UnloadedTold App.client :=
+  ⟨fun _ _ _ _ => rfl, fun _ _ _ => rfl⟩
+
+theorem unloaded_told_rejects_kill : ¬App.UnloadedTold (App.Client.suggestsKill App.client) := by
+  intro h
+  exact absurd (h.1 .checkpoint "a" "p" .missing) (by decide)
+
+theorem unloaded_told_rejects_newer_as_damaged :
+    ¬App.UnloadedTold (App.Client.newerAsDamaged App.client) := by
+  intro h
+  exact absurd (h.1 .checkpoint "a" "p" (.found ⟨#[0x4C, 0x4E, 0x47, 0x52, 13]⟩)) (by decide)
+
+theorem unloaded_told_rejects_unresolved_missing :
+    ¬App.UnloadedTold (App.Client.unresolvedAsMissing App.client) := by
+  intro h
+  exact absurd (h.2 "a" "d" (.empty "a")) (by decide)
 
 end Linger

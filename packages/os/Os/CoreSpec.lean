@@ -4,9 +4,10 @@ public section
 
 /-! # What the OS boundary's headlines and world claims are stated in
 
-The hang bound, how a polling wait runs against the monotonic clock, what one write attempt reports
-and what a full write does after it, why a connect failed, what a process listens on, the most an
-exec takes and the kinds of signal the signal pipe carries. Bodies are exposed: each definition here
+The hang bound, what a look at a path found, what a change of a directory flushes, how a polling
+wait runs against the monotonic clock, what one write attempt reports and what a full write does
+after it, why a connect failed, what a process listens on, the most an exec takes and the kinds of
+signal the signal pipe carries. Bodies are exposed: each definition here
 is its own specification. The world claim the waits rest on, that a sleep lasts at least as long as
 it was asked to, is `Os.Wait.Lasts`, the one an upgrade's exec rests on, that it keeps the process,
 its children and the descriptors it does not close, is `Os.Exec.Keeps`, the one what a command hands
@@ -27,7 +28,41 @@ and never changes it, so no verdict rests on a shorter wait (`tool_patient`). -/
 @[expose]
 def hangMs : Nat := 10000
 
+/-- **What a look at a path found**, as the operating system answered it: nothing there, which
+ENOENT alone says, so that no other failure ever reads as no file; what is there; or a failure
+that tells nothing of what is there, in the system's words, which a reader acts on by doing
+nothing. -/
+inductive Found (α : Type) where
+  /-- Nothing is there: the system answered ENOENT, the one answer that says so. -/
+  | missing
+  /-- What is there. -/
+  | found (a : α)
+  /-- The look failed otherwise, as these words say, which tells nothing of what is there. -/
+  | failed (why : String)
+  deriving Repr, DecidableEq
+
+/-- What a look at a path finds where `a` is what is there, `none` for nothing, when it does not
+fail. -/
+@[expose]
+def Found.ofOption {α : Type} : Option α → Found α
+  | none => .missing
+  | some a => .found a
+
 end Os
+
+namespace Os.Place
+
+/-- What linger flushes to the device as it changes what a path of a directory names
+(`Os.Shell.fsyncPath`): the bytes of the file it places there, before it places them, and the
+directory, once the change returned. -/
+structure Flushes where
+  /-- Flush the file's bytes before placing them, where the change places a file. -/
+  bytes : Bool
+  /-- Flush the directory once the change returned. -/
+  directory : Bool
+  deriving Repr, DecidableEq
+
+end Os.Place
 
 namespace Os.Wait
 

@@ -12,10 +12,11 @@ A name no live session holds may have a checkpoint: what a detach, an ended prog
 that stopped its daemon or the cadence last saved. A command that may start a session, as
 `attach` does, starts a new one only
 when there is no file; one that may not, as `resume` and the offline readers, answers `notFound`
-then. A file whose bytes decode resumes the session they saved. A file whose bytes do not decode
-is never taken for no file: the command starts nothing, leaves it as it is and answers `notDone`,
-so a torn or emptied file, or one in a newer format, never costs the session itself, and `kill`
-discards it (`recovery_exact`).
+then, and no file is there only where the system said so, ENOENT alone saying it. A file whose
+bytes decode resumes the session they saved. A file whose bytes do not decode is never taken for
+no file: the command starts nothing, leaves it as it is and answers `notDone`, so a torn or
+emptied file, or one in a newer format, never costs the session itself; and a read that failed for
+any other reason starts nothing either, answering `failed` (`recovery_exact`).
 
 An attach to a saved session whose end record says its program ended shows its result to whoever
 attaches, typist or watcher: its last screen, then how its program ended, and then discards it,
@@ -29,17 +30,27 @@ name again, and answers from what that daemon left, beginning no other (`starts_
 
 namespace Linger.App.Recovery
 
-/-- What a command does with a name no live session holds, from the bytes of its checkpoint,
-`none` when there is no file: start a new session when there is none and `create` allows it,
-resume the session the bytes decode to (`Checkpoint.loadBytes`), and otherwise start nothing,
-answering `notFound` for no file and `notDone` for bytes that do not decode. -/
+/-- What a command does with a name no live session holds, from what its read of the name's
+checkpoint found: start a new session when there is no file and `create` allows it, resume the
+session the bytes decode to (`Checkpoint.loadBytes`), and otherwise start nothing, answering
+`notFound` for no file, `notDone` for bytes that do not decode and `failed` for a read that failed
+otherwise. -/
 def decide (create : Bool) :
-    Option ByteArray → Recovery (Linger.Session.Checkpoint.Ckpt Terminal.Vt.Vt)
-  | none => if create then .fresh else .refuse .notFound
-  | some bytes => ((Linger.Session.Checkpoint.loadBytes bytes).map .resume).getD (.refuse .notDone)
+    Os.Found ByteArray → Recovery (Linger.Session.Checkpoint.Ckpt Terminal.Vt.Vt)
+  | .missing => if create then .fresh else .refuse .notFound
+  | .found bytes =>
+    ((Linger.Session.Checkpoint.loadBytes bytes).map .resume).getD (.refuse .notDone)
+  | .failed _ => .refuse .failed
 
 /-- Whether a writable attach whose look at a name found no session begins a daemon for it: when it
 began none at an earlier look, so that one command begins one daemon at most for its name. -/
 def starts (began : Bool) : Bool := !began
+
+/-- What a listing of every session says of a session whose records its sweep keeps though no name
+leads to it (`Session.Names.orphaned`), of the session's ID and the state directory that holds
+them: that no name leads to it, and that they stay as they are there, since only a person can
+tell whose they are. -/
+def orphaned (id state : String) : String :=
+  s!"no name leads to the session with ID {id}, whose records stay as they are in {state}"
 
 end Linger.App.Recovery

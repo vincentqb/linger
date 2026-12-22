@@ -615,13 +615,38 @@ does. -/
 @[simp]
 theorem names_relocate : names.relocate = Migrate.plan := rfl
 
-/-- linger's names directory sweeps the files of the state directory as `Names.swept` says. -/
+/-- linger's names directory sweeps the files of the state directory as `Names.swept` says of a
+names table and a listing its reads found whole, and removes nothing otherwise. -/
 @[simp]
-theorem names_sweep : names.sweep = Names.swept := rfl
+theorem names_sweep : names.sweep = Names.sweepOf := rfl
 
-/-- linger's names directory prunes the names table as `Names.pruned` says. -/
+/-- linger's names directory tells the sessions whose records a sweep keeps though no name leads
+to them as `Names.orphaned` says of a names table and a listing its reads found whole, and tells
+none otherwise. -/
 @[simp]
-theorem names_prune : names.prune = Names.pruned := rfl
+theorem names_orphans : names.orphans = Names.orphansOf := rfl
+
+/-- linger's names directory prunes the names table as `Names.pruned` says of a names table and a
+listing its reads found whole, and removes no entry otherwise. -/
+@[simp]
+theorem names_prune : names.prune = Names.pruneOf := rfl
+
+/-- linger's names directory flushes to the device what `Names.flushes` says: the bytes of each
+entry it places before placing them, and the directory once a change returned. -/
+@[simp]
+theorem names_flushes : names.flushes = Names.flushes := rfl
+
+/-- linger's names directory leads a name where `Names.lookupIn` says of what a read of the names
+directory found: nowhere it can tell where the name's entry holds no ID or could not be read, or
+the names directory could not be listed. -/
+@[simp]
+theorem names_lookup : names.lookup = Names.lookupIn := rfl
+
+/-- linger's names directory tells the entries a read of the names directory found but could not
+read as `Names.unreadIn` says: each whose bytes hold no ID or whose read failed, with its name and
+why. -/
+@[simp]
+theorem names_unread : names.unread = Names.unreadIn := rfl
 
 end Linger.Session
 

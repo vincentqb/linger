@@ -13,7 +13,9 @@ meta import SoftwareChallenge.Attributes -- shake: keep
 an exec keeps the process, its children and the descriptors it does not close, `Os.Exec.Within`
 that an exec takes at most `Os.Exec.argCap` bytes of words and environment, `Os.Env.Lists`
 that a program lists the environment its exec was given, byte for byte, `Os.Place.NoReplace`
-that a link or a rename that may not replace never replaces a name, and `Os.Lock.Tells` that
+that a link or a rename that may not replace never replaces a name, `Os.Place.Durable` that a
+directory keeps what linger placed in it, or removed, through a crash once linger flushed it, and
+`Os.Lock.Tells` that
 `fstat` and `stat` tell the file a descriptor holds from the one a path names, `Os.Signal.Group`
 that a signal to a process group reaches every member, `Os.Signal.Piped` that the signal pipe
 tells each kind of signal that came, none twice in a read, `Os.Dgram.Whole` that datagrams
@@ -24,6 +26,7 @@ marked `@[tests claim]`, observes it: by sleeping and reading the monotonic cloc
 sleep, by running a process that execs, by starting a shell with more environment than an exec
 takes, by starting this driver with an environment no Lean string holds, which it lists back
 (`environHelper`), by placing names in a directory of their own, eight at once onto one, by
+flushing what it placed and removed there and reading it back from a process started after, by
 locking, deleting and creating lock files, by signalling a process group whose members note the
 signal, by signalling this driver, which reads its signal pipe, and makes one and execs itself
 (`pipedHelper`, `pipedExec`, `pipedAdopted`), by sending datagrams to a socket of its own, and
@@ -122,6 +125,59 @@ public def checkPlaceNoReplace : IO Unit := do
           not the file of {winner}, whose rename alone succeeded")
       | _ =>
         throw (IO.userError s!"of eight renames at once onto one free name, {winners} succeeded")
+
+/-- What a directory names once linger flushed a change of it is what a fresh reader finds, as far
+as a check can see it, which cuts no power: in a directory of its own, a file whose bytes were
+flushed is linked at a free name, as an entry is created, then flushed and renamed to another free
+name, as an entry moves, and then removed, as an entry goes, the directory flushed after each; each
+flush succeeds, and a process started after each change finds the bytes at the new name and nothing
+at the old one, and nothing once the file was removed. -/
+@[tests Os.Place.Durable]
+public def checkPlaceDurable : IO Unit := do
+  IO.FS.withTempDir fun dir => do
+      let at_ (name : String) := (dir / name).toString
+      -- what a process started now finds at the name: its bytes, or nothing
+      let fresh (name : String) : IO (Option String) := do
+        let ran ←
+          run s!"a fresh reader of {name}"
+              { cmd := "/bin/sh",
+                args := #["-c", "[ -e \"$1\" ] || exit 3; exec cat \"$1\"", "sh", at_ name] }
+        match ran.exitCode with
+        | 0 =>
+          return some ((String.fromUTF8? ran.stdout).getD "")
+        | 3 =>
+          return none
+        | code =>
+          throw
+              (IO.userError
+                s!"a fresh reader of {name} failed, {code}: \
+                  {(String.fromUTF8? ran.stderr).getD ""}")
+      let flushed (what path : String) (directory : Bool) : IO Unit := do
+        unless ← Os.Shell.fsyncPath path directory do
+          throw (IO.userError s!"the flush of {what} did not succeed")
+      let finds (change : String) (expected : List (String × Option String)) : IO Unit := do
+        for (name, bytes) in expected do
+          let found ← fresh name
+          unless found == bytes do
+            throw
+                (IO.userError
+                  s!"once {change} and the directory were flushed, a fresh reader finds {found} at \
+                  {name}, not {bytes}")
+      Os.Shell.writeFile 0o600 (at_ "a.new") "durable".toUTF8 (fresh := true)
+      flushed "the file's bytes" (at_ "a.new") false
+      unless ← Os.Shell.linkNew (at_ "a.new") (at_ "a") do
+        throw (IO.userError "a link onto a free name did not place it")
+      IO.FS.removeFile (at_ "a.new")
+      flushed "the directory" dir.toString true
+      finds "a link placed the name" [("a", some "durable"), ("a.new", none)]
+      flushed "the file's bytes" (at_ "a") false
+      unless ← Os.Shell.renameNew (at_ "a") (at_ "b") do
+        throw (IO.userError "a rename onto a free name did not place it")
+      flushed "the directory" dir.toString true
+      finds "a rename moved the name" [("b", some "durable"), ("a", none)]
+      IO.FS.removeFile (at_ "b")
+      flushed "the directory" dir.toString true
+      finds "a removal took the name" [("b", none)]
 
 /-- `fstat` and `stat` tell a held file from the one a path names, round after round: a locked file
 the path names reads true; once its holder deleted it the path names none, and once another file is

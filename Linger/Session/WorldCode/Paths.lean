@@ -573,40 +573,86 @@ private def withLockRetrying {α : Type} (path : String) (retry : IO Bool) (acti
   finally
     Os.Shell.close fd
 
-/-- The names table the names directory, `names/` in `stateDir`, holds now, as
-`Session.Names.readOf` reads its files through the names directory `names_one_to_one` states
-(`Linger.Session.names`): each file whose name holds a name (`entryName`), with its bytes, which
-hold its ID (`idOf`), once linger has judged the directory as it judges every one it keeps
-(`ensureDir`). A file removed or unreadable while this reads is left out, and a names directory
-that is not there holds none, and is not made. -/
-def namesTable : IO Linger.Session.Names.Table := do
-  let dir := (← stateDir) ++ "/names"
-  if !(← System.FilePath.isDir dir) then
-    return []
-  ensureDir dir
-  let mut files := []
-  for entry in ← System.FilePath.readDir dir do
-    if (Linger.Session.names.entryName entry.fileName).isSome then
-      if let .ok bytes← (IO.FS.readBinFile entry.path).toBaseIO then
-        files := files ++ [(entry.fileName, bytes.data.toList)]
-  return Linger.Session.Names.readOf Linger.Session.names files
+/-- What a read of the names directory, `names/` in `stateDir`, finds now, once linger has judged
+the state directory as it judges every one it keeps, making it where none is (`ensureDir`), so that
+one linger keeps nothing in is refused before anything below it is looked at: no directory only
+where the system says that none is there, which this does not make (`Os.Shell.lookFound`); why a
+look or a listing of it failed (`Os.Shell.listFound`); and otherwise, once linger has judged the
+names directory too, each file whose name holds a name (`entryName`), in the directory's order,
+with what a read of its bytes found (`Os.Shell.readFound`): its bytes, no file for one removed as
+this read, or why the read failed. -/
+def namesRead : IO Linger.Session.Names.Read := do
+  let state ← stateDir
+  ensureDir state
+  let dir := state ++ "/names"
+  match ← Os.Shell.lookFound dir with
+  | .missing =>
+    return .missing
+  | .failed why =>
+    return .failed why
+  | .found () =>
+    ensureDir dir
+    match ← Os.Shell.listFound dir with
+    | .missing =>
+      return .missing
+    | .failed why =>
+      return .failed why
+    | .found names =>
+      let mut files := #[]
+      for name in names do
+        if (Linger.Session.names.entryName name).isSome then
+          let found : Os.Found (List UInt8) :=
+            match ← Os.Shell.readFound s!"{dir}/{name}" with
+            | .found bytes => .found bytes.data.toList
+            | .missing => .missing
+            | .failed why => .failed why
+          files := files.push (name, found)
+      return .found files.toList
 
-/-- Whether an entry of the names directory leads to `id`, as the names table it holds now reads
-(`namesTable`). -/
+/-- The names table the names directory, `names/` in `stateDir`, holds now, as
+`Session.Names.readable` reads what a read of it found (`namesRead`) through the names directory
+`names_one_to_one` states (`Linger.Session.names`): each file whose name holds a name
+(`entryName`), with its bytes, which hold its ID (`idOf`). A file removed or unreadable while this
+reads is left out, which a command's look at its name refuses (`Names.lookup`), and a names
+directory that is not there holds none, and is not made; one that cannot be listed throws, saying
+why. -/
+def namesTable : IO Linger.Session.Names.Table := do
+  match ← namesRead with
+  | .failed why =>
+    throw (IO.userError s!"the names directory could not be listed: {why}")
+  | read =>
+    return Linger.Session.Names.readable Linger.Session.names read
+
+/-- Whether an entry of the names directory may lead to `id`: one of the names table a read of it
+found whole does (`Session.Names.wholeOf`), and so may any entry of a read that is not whole, as
+one that could not be read, so that no lock file goes for an ID such an entry may name. -/
 private def entryLeadsTo (id : String) : IO Bool := do
-  return (← namesTable).any (·.2 == id)
+  match
+    Linger.Session.Names.wholeOf Linger.Session.names.entryName Linger.Session.names.idOf
+      (← namesRead) with
+  | .ok table =>
+    return table.any (·.2 == id)
+  | .error _ =>
+    return true
+
+/-- Whether a file may be at `path`, as linger reads a look at one of a session's files: none only
+where the system says that nothing is there, `ENOENT` (`Os.Shell.lookFound`), and one where the
+look failed otherwise, which tells nothing of what is there, so that nothing linger does for a file
+that is gone is done for one it could not look at. -/
+def thereAt (path : String) : IO Bool := do
+  return !((← Os.Shell.lookFound path) matches .missing)
 
 /-- Whether the lock files of an ID go as a process that holds them lets them go: whether no
-socket, checkpoint or end record has it, at the paths `socket`, `checkpoint` and `ending`, and no
-names entry leads to it, as `Locks.release` decides of the ID's lock file. -/
+socket, checkpoint or end record has it, at the paths `socket`, `checkpoint` and `ending`, a look
+that failed otherwise than ENOENT counting as one that found the file (`thereAt`), and no names
+entry leads to it, a read of the names directory that is not whole counting as one whose entry
+does (`entryLeadsTo`), as `Locks.release` decides of the ID's lock file. -/
 private def lockFilesGo (name socket notify checkpoint ending : String) : IO Bool := do
   let only := fun (present : Bool) => if present then [name] else []
   let records : Linger.Session.Records :=
-    { sockets := only (← System.FilePath.pathExists socket),
-      notifies := only (← System.FilePath.pathExists notify),
-      checkpoints := only (← System.FilePath.pathExists checkpoint),
-      endings := only (← System.FilePath.pathExists ending), entries := only (← entryLeadsTo name),
-      locks := [name] }
+    { sockets := only (← thereAt socket), notifies := only (← thereAt notify),
+      checkpoints := only (← thereAt checkpoint), endings := only (← thereAt ending),
+      entries := only (← entryLeadsTo name), locks := [name] }
   return !(Linger.Session.names.release records name).locks.contains name
 
 /-- Delete the daemon lock file at `path`, if there is one, as a holder of the session's checkpoint

@@ -22,7 +22,7 @@ code_grep '^[[:space:]]+Linger[.]Target[.]Remote[.]targetValid target = true ∧
 [ "$(code_count 'Names[.]claim' Linger/App/WorldCode/Api.lean)" -eq 1 ] \
   || fail "a session is given an ID outside withNew, which gives one only to a fresh name"
 for tie in \
-  'withTarget env request target fun name => do if [(]Linger[.]Target[.]Name[.]fresh name[)][.]isNone then match ← Names[.]find name with [|] some s => if ← present env s then localAction s else return [{] found := ← invalidTarget env [}] [|] none => return [{] found := ← invalidTarget env [}] else match ← Names[.]find name with [|] some s => localAction s [|] none => let s ← Names[.]claim name try localAction s finally if ← s[.]letGo then Names[.]dropOwn s[.]id' \
+  'withTarget env request target fun name => do if [(]Linger[.]Target[.]Name[.]fresh name[)][.]isNone then match ← findNamed env name with [|] [.]ok [(]some s[)] => if ← present env s then localAction s else return [{] found := ← invalidTarget env [}] [|] [.]ok none => return [{] found := ← invalidTarget env [}] [|] [.]error found => return [{] found [}] else match ← findNamed env name with [|] [.]ok [(]some s[)] => localAction s [|] [.]error found => return [{] found [}] [|] [.]ok none => let s ← Names[.]claim name try localAction s finally if ← s[.]letGo then Names[.]dropOwn s[.]id' \
   'let valid := [(]Linger[.]Target[.]Name[.]fresh new[)][.]isSome' \
   '[|] [.]attach _ target _, [.]attach mode command => if mode == [.]readOnly then withSession env request target fun s => reply [(]cmdAttach env s mode command[)] else withNew env request target fun s => reply [(]cmdAttach env s mode command[)]' \
   '[|] [.]start target _ _, [.]start program args => withNew env request target fun s => reply [(]cmdStart env s [(]program :: args[)][)]' \
@@ -38,6 +38,18 @@ for tie in \
   flat_has "$cli_code" "$tie" \
     || fail "session command bypassed the common exact target boundary: $tie"
 done
+# A command finds the session a local name leads to only through `findNamed`, which refuses a name
+# whose entry a read of the names directory tells nothing of, as every command refuses it: it says
+# which entry and why, in the words `Client.Policy.unresolved` gives (`unread_refused`,
+# `unloaded_told`), finds their answer and changes nothing, so that no command takes such a name
+# for one that leads nowhere; rename reads its names once, holding the names lock, and refuses
+# either name so. The identity suite refuses an empty entry and one whose read fails for every
+# command that takes a name, `attach` and `serve`'s screen among them.
+flat_has "$cli_code" 'private def findNamed [(]env : Env[)] [(]name : String[)] : IO [(]Except Found [(]Option Names[.]Ref[)][)] := do match ← Names[.]find name with [|] [.]ok found => return [.]ok found [|] [.]error why => return [.]error [(]← unresolvedFound env name why[)]' \
+  && flat_has "$cli_code" 'IO Found := do let [(]answer, text[)] := Linger[.]App[.]client[.]unresolved name [(]← Names[.]namesDir[)] why say env text return recoveryFound answer' \
+  && flat_has "$cli_code" 'if let some [(]name, why[)]← unresolved[.]get then return ← unresolvedFound env name why' \
+  && [ "$(code_count 'Names[.]find[[:space:]]' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*')" -eq 1 ] \
+  || fail "a command finds the session a name leads to other than through findNamed, which refuses a name whose entry a read of the names directory tells nothing of (unread_refused)"
 # A send, of text or of `session/send`'s bytes, and `send -` first ask the daemon its wire level, an
 # `info` request, on the connection they then write on, and write nothing until it said that it
 # speaks this linger's, as `reachOn` reaches it, having first handed an older daemon over to this
@@ -126,11 +138,22 @@ done
 # name another process holds is what `namedHeard` hands the bundle as held only once the listing,
 # asked again, still gives it no row. The program names the bundle's part only through the bundle.
 for tie in \
-  'let [(]heard, why[)] ← namedHeard env rows target[.]name match Linger[.]App[.]client[.]named target[.]name heard with [|] [.]lists row => shown := shown [+][+] [[]row[]] [|] [.]answer [.]missing =>' \
-  'let again ← localRows [(]reach := reachWord[)] [(]only := some [[]name[]][)] match again[.]find[?] [(]·[.]lookup "name" == some name[)] with [|] some row => return [(][.]listed row, ""[)] [|] none => return [(][.]held, why[)]'; do
+  'match ← namedHeard env rows target[.]name with [|] [.]error refusal => found := Linger[.]App[.]cli[.]worse found refusal [|] [.]ok [(]heard, why[)] => match Linger[.]App[.]client[.]named target[.]name heard with [|] [.]lists row => shown := shown [+][+] [[]row[]] [|] [.]answer [.]missing =>' \
+  'let again ← localRows [(]reach := reachWord[)] [(]only := some [[]name[]][)] match again[.]find[?] [(]·[.]lookup "name" == some name[)] with [|] some row => return [.]ok [(][.]listed row, ""[)] [|] none => return [.]ok [(][.]held, why[)]'; do
   flat_has "$cli_code" "$tie" \
     || fail "ls NAME shows a local name or answers for it other than as Linger.App.client.named decides, which named_as_listed states: $tie"
 done
+# A listing of every session tells what its sweep read (`Names.Told`), a line each, through its
+# command's `tell`: each session whose records it keeps though no name leads to it, in
+# `Recovery.orphaned`'s words, and each names entry it could not read, in the words a command that
+# names it says (`Client.Policy.unresolved`). Only the command line tells them, on its standard
+# error, and its answer stays as it is; `serve` tells none. The identity suite reads both lines and
+# a whole read's silence.
+flat_has "$cli_code" 'private def tellSwept [(]env : Env[)] [(]told : Names[.]Told[)] : IO Unit := do let state ← Paths[.]stateDir for id in told[.]orphans do env[.]tell [{] text := Linger[.]App[.]Recovery[.]orphaned id state [}] let dir ← Names[.]namesDir for [(]name, why[)] in told[.]unread do env[.]tell [{] text := [(]Linger[.]App[.]client[.]unresolved name dir why[)][.]2 [}]' \
+  && flat_has "$cli_code" 'tell := fun said => IO[.]eprint [(]Linger[.]App[.]cli[.]render said[)],' \
+  && [ "$(code_count 'tellSwept env' Linger/App/WorldCode/Api.lean)" -eq 2 ] \
+  && [ "$(code_count '(^|[^[:alnum:]_.])tell := ' Linger/App/WorldCode.lean)" -eq 2 ] \
+  || fail "a listing tells what its sweep read other than through its command's tell, in the words of Recovery.orphaned and Client.Policy.unresolved, or a command other than the command line's tells it"
 ! code_grep '(^|[^[:alnum:]_.])((Linger[.])?App[.])?Named[.]decide([^[:alnum:]_]|$)' \
     'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*.lean' \
   || fail "the program decides what ls NAME shows by the name the bundle is built of: call it through Linger.App.client.named, which named_as_listed states"
@@ -145,7 +168,7 @@ done
 # status with the reader `main` hands it, the bundle's, as roles.sh holds `main`, and the program
 # names the spec's `Api.Found.worse` and `Os.Answer.ofCode` only in the bundle.
 for tie in \
-  'found := Linger[.]App[.]cli[.]worse found remote[.]found else let [(]heard, why[)] ← namedHeard env rows target[.]name' \
+  'found := Linger[.]App[.]cli[.]worse found remote[.]found else match ← namedHeard env rows target[.]name with [|] [.]error refusal => found := Linger[.]App[.]cli[.]worse found refusal [|] [.]ok [(]heard, why[)] =>' \
   '[|] [.]answer [.]missing => found := Linger[.]App[.]cli[.]worse found [(]← noSession env target[.]name[)] [|] [.]answer answer => say env s!"no answer for .[{]target[.]name[}].: [{]why[}]" found := Linger[.]App[.]cli[.]worse found answer return [{] found, shown := [.]rows porcelain shown [}]' \
   'private def toldLine [(]env : Env[)] [(]line : List UInt8[)] [(]fallback : String[)] [(]found : Found[)] : IO Found := do say env [(]Client[.]replyText fallback line[)] return found' \
   'private def failedFound [(]status : UInt8[)] : Found := match Linger[.]App[.]cli[.]ofCode status[.]toUInt32 with [|] [.]notDone => [.]refused [|] [.]timedOut => [.]late [|] _ => [.]unstarted status' \
@@ -186,7 +209,7 @@ for tie in \
   'let bridged ← match env[.]tty[.]bind [(]·[.]looks[)] with [|] some looks => Linger[.]App[.]Remote[.]tableBridge transport remote[.]terminal env[.]client host name readOnly looks [(]env[.]tty[.]bind [(]·[.]asks[)][)] [|] none => Linger[.]App[.]Remote[.]bridge transport remote[.]terminal env[.]client host name readOnly command [(]env[.]tty[.]bind [(]·[.]asks[)][)] match bridged with' \
   'match env[.]tty with [|] some tty => tty[.]attach target bridge[.]fd mode none [|] none => Client[.]attach target bridge[.]fd [(]attentionSample target[)] readOnly catch err => discard bridge[.]join throw err let asked ← bridge[.]join' \
   'remote := some [{] config := remoteConfig, terminal := true [}],' \
-  'let served := [{] env with remote := some [{] config := remoteConfig [}], argv := none [}] let env := [{] env with serve := some [(]server served[)], table := some [(]peer served[)] [}]' \
+  'let served := [{] env with remote := some [{] config := remoteConfig [}], argv := none, tell := fun _ => pure [(][)] [}] let env := [{] env with serve := some [(]server served[)], table := some [(]peer served[)] [}]' \
   '[|] [.]serveTable _ target, [.]table mode => match env[.]table with [|] some peer => reply [(]peer target [(]mode == [.]readOnly[)][)]'; do
   flat_has "$cli_code" "$tie" \
     || fail "command transport lost exact targets, its call, stdin or terminal ownership: $tie"

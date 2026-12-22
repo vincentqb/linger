@@ -4523,6 +4523,22 @@ theorem records_named_rejects_replaced :
 theorem records_named_rejects_entries_only :
     ¬Names.RecordsNamed (Names.Directory.entriesOnly Session.names) := by sorry
 
+@[kills records_named]
+theorem records_named_rejects_unread :
+    ¬Names.RecordsNamed (Names.Directory.sweepsUnread Session.names) := by sorry
+
+@[kills records_named]
+theorem records_named_rejects_unlisted :
+    ¬Names.RecordsNamed (Names.Directory.sweepsUnlisted Session.names) := by sorry
+
+@[kills records_named]
+theorem records_named_rejects_orphans :
+    ¬Names.RecordsNamed (Names.Directory.sweepsOrphans Session.names) := by sorry
+
+@[kills records_named]
+theorem records_named_rejects_untold :
+    ¬Names.RecordsNamed (Names.Directory.tellsNoOrphans Session.names) := by sorry
+
 theorem entries_recorded : Names.EntriesRecorded Session.names := by sorry
 
 @[kills entries_recorded]
@@ -4545,6 +4561,47 @@ theorem entries_recorded_rejects_files :
 theorem entries_recorded_rejects_by_name :
     ¬Names.EntriesRecorded (Names.Directory.prunesByName Session.names) := by sorry
 
+@[kills entries_recorded]
+theorem entries_recorded_rejects_unread :
+    ¬Names.EntriesRecorded (Names.Directory.prunesUnread Session.names) := by sorry
+
+@[kills entries_recorded]
+theorem entries_recorded_rejects_unlisted :
+    ¬Names.EntriesRecorded (Names.Directory.prunesUnlisted Session.names) := by sorry
+
+theorem entries_durable
+    (afterCrash : Os.Place.Flushes → Option ByteArray → Option ByteArray → Option ByteArray)
+    (durable : Os.Place.Durable afterCrash) : Names.EntriesDurable Session.names afterCrash := by
+  sorry
+
+@[kills entries_durable]
+theorem entries_durable_rejects_unflushed :
+    ¬∀ (afterCrash : Os.Place.Flushes → Option ByteArray → Option ByteArray → Option ByteArray),
+        Os.Place.Durable afterCrash →
+          Names.EntriesDurable (Names.Directory.linksUnflushed Session.names) afterCrash := by
+  sorry
+
+@[kills entries_durable]
+theorem entries_durable_rejects_dir_unflushed :
+    ¬∀ (afterCrash : Os.Place.Flushes → Option ByteArray → Option ByteArray → Option ByteArray),
+        Os.Place.Durable afterCrash →
+          Names.EntriesDurable (Names.Directory.dirUnflushed Session.names) afterCrash := by
+  sorry
+
+theorem unread_refused : Names.UnreadRefused Session.names := by sorry
+
+@[kills unread_refused]
+theorem unread_refused_rejects_absent :
+    ¬Names.UnreadRefused (Names.Directory.unreadAsAbsent Session.names) := by sorry
+
+@[kills unread_refused]
+theorem unread_refused_rejects_unlisted :
+    ¬Names.UnreadRefused (Names.Directory.unlistedAsMissing Session.names) := by sorry
+
+@[kills unread_refused]
+theorem unread_refused_rejects_untold :
+    ¬Names.UnreadRefused (Names.Directory.tellsNoUnread Session.names) := by sorry
+
 theorem told_once : Start.ToldOnce Session.process := by sorry
 
 @[kills told_once]
@@ -4553,6 +4610,24 @@ theorem told_once_rejects_untold : ¬Start.ToldOnce (Process.prunesUntold Sessio
 
 @[kills told_once]
 theorem told_once_rejects_told : ¬Start.ToldOnce (Process.keepsTold Session.process) := by sorry
+
+theorem start_keeps_saved
+    (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat))
+    (noReplace : Os.Place.NoReplace placed) : Start.KeepsSaved Session.process placed := by sorry
+
+@[kills start_keeps_saved]
+theorem start_keeps_saved_rejects_unread :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          Start.KeepsSaved (Process.unreadAsUnsaved Session.process) placed := by
+  sorry
+
+@[kills start_keeps_saved]
+theorem start_keeps_saved_rejects_replacing :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          Start.KeepsSaved (Process.firstReplaces Session.process) placed := by
+  sorry
 
 theorem runs_what_was_asked : Start.RunsWhatWasAsked Session.process := by sorry
 
@@ -5849,6 +5924,18 @@ theorem resume_restores_rejects_missing :
   sorry
 
 @[kills resume_restores]
+theorem resume_restores_rejects_unread :
+    ¬App.ResumeRestores.of (App.Client.unreadAsMissing App.client) Session.store Vt.Vt.init
+        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl Import.impl := by
+  sorry
+
+@[kills resume_restores]
+theorem resume_restores_rejects_unread_capture :
+    ¬App.ResumeRestores.of (App.Client.unreadAsNoCheckpoint App.client) Session.store Vt.Vt.init
+        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl Import.impl := by
+  sorry
+
+@[kills resume_restores]
 theorem resume_restores_rejects_blank :
     ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
         Vt.Vt.Decodable Session.impl (Import.Importer.blank Import.impl (Vt.Vt.init 1 1)) := by
@@ -5913,6 +6000,20 @@ theorem resume_restores_rejects_unlabelled :
     ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
         Vt.Vt.Decodable Session.impl (Import.Importer.unlabelled Import.impl) := by
   sorry
+
+theorem unloaded_told : App.UnloadedTold App.client := by sorry
+
+@[kills unloaded_told]
+theorem unloaded_told_rejects_kill : ¬App.UnloadedTold (App.Client.suggestsKill App.client) := by
+  sorry
+
+@[kills unloaded_told]
+theorem unloaded_told_rejects_newer_as_damaged :
+    ¬App.UnloadedTold (App.Client.newerAsDamaged App.client) := by sorry
+
+@[kills unloaded_told]
+theorem unloaded_told_rejects_unresolved_missing :
+    ¬App.UnloadedTold (App.Client.unresolvedAsMissing App.client) := by sorry
 
 theorem writes_clean :
     App.WritesClean.of Display.listing App.Serve.json Session.impl Selector.impl Terminal.Title.ansi

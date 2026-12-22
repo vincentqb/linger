@@ -32,7 +32,7 @@ whether it runs the image of a daemon it can neither hand over nor take over
 namespace Linger.App
 
 /-- What linger's commands decide as a daemon answers them, the bundle `answers_true`,
-`starts_once`, `bounded`, `patient`, `upgrade_continues`, `resume_restores`,
+`starts_once`, `bounded`, `patient`, `upgrade_continues`, `resume_restores`, `unloaded_told`,
 `crash_costs_last_save`, `named_as_listed` and `kept_alike` state: each field is the function of
 its name, `wait`'s given `heldNameMs`, which the pure code calls by that name and the `WorldCode`
 modules through the bundle. -/
@@ -49,6 +49,8 @@ def client : Client.Policy Terminal.Vt.Vt where
   capture := Capture.plan
   phases := Capture.phases
   shows := Capture.shows
+  unloaded := Recovery.says
+  unresolved := Recovery.unresolved
   handover := Handover.plan
   reach := Handover.Reach.of
   refusal := Handover.Refusal.says

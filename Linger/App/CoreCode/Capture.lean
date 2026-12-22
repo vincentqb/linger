@@ -42,20 +42,24 @@ def phasesFrom : Option (List Step) → List Step → List Phase
 (`locks_to_read_holds`). -/
 def phases (steps : List Step) : List Phase := phasesFrom none steps
 
-/-- What a capture of a name no live session holds shows (`resume_restores`), from the bytes it
-read of the name's checkpoint and, when it has none, of its final screen, `none` for no file: the
-terminal a checkpoint that loads holds (`Checkpoint.loadBytes`), and with no checkpoint the one a
-final screen that loads holds. A file that does not load is damaged, never taken for no file, so
-a damaged checkpoint is never passed over for the final screen; and a name with neither has no
-session. -/
-def shows (saved final : Option ByteArray) : Shown Terminal.Vt.Vt :=
-  match saved, final with
-  | some bytes, _ =>
+/-- What a capture of a name no live session holds shows (`resume_restores`), from what its reads
+of the name's checkpoint and, when it has none, of its final screen found: the terminal a
+checkpoint that loads holds (`Checkpoint.loadBytes`), and with no checkpoint, which ENOENT alone
+says, the one a final screen that loads holds. A file that does not load is damaged, and one whose
+read failed could not be read, each never taken for no file, so that neither is passed over for
+the final screen; and a name with neither has no session. -/
+def shows (saved final : Os.Found ByteArray) : Shown Terminal.Vt.Vt :=
+  match saved with
+  | .found bytes =>
     ((Linger.Session.Checkpoint.loadBytes bytes).map fun ck => .screen ck.vt).getD
       (.damaged .checkpoint)
-  | none, some bytes =>
-    ((Linger.Session.Checkpoint.loadBytes bytes).map fun ck => .screen ck.vt).getD
-      (.damaged .finalScreen)
-  | none, none => .missing
+  | .failed why => .unread .checkpoint why
+  | .missing =>
+    match final with
+    | .found bytes =>
+      ((Linger.Session.Checkpoint.loadBytes bytes).map fun ck => .screen ck.vt).getD
+        (.damaged .finalScreen)
+    | .failed why => .unread .finalScreen why
+    | .missing => .missing
 
 end Linger.App.Capture

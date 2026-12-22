@@ -2,6 +2,7 @@ module
 
 import Linger.Os.CoreCode.Env
 import Linger.Session.CoreCode.Checkpoint
+import Linger.Session.CoreCode.Process
 public import Linger.Session.CoreSpec
 public import Terminal.CoreCode.Vt
 import Linger.Session.WorldCode.Paths
@@ -12,7 +13,8 @@ public section
 /-! # Linger.Session.Shell.Resume — checkpoint hooks
 
 The daemon decides *when*; this module serializes with the proven codec and replaces the file
-whole and durably (`Os.Shell.replaceFile`, the world claim `Disk.Durable`), reads the file's
+whole and durably (`Os.Shell.replaceFile`, the world claim `Disk.Durable`), but for a new
+session's first save, which creates it and never replaces one (`saveFirst`), reads the file's
 bytes for `Linger.App.Recovery.decide` to judge, and surfaces save, read and delete errors for
 the daemon to log without exiting.
 -/
@@ -28,13 +30,11 @@ checkpoint or this one, and this one once the hook returns. The directory is the
 program its metadata names, as the daemon reads it itself, running nothing (`Os.Shell.dirOf`),
 when readable; else the last one this hook read, as for the save after the program has ended,
 whose directory can no longer be read; else the snapshot's, the start directory the daemon
-recorded, which is always the one on a host without `/proc` (`Os.Lack.directory`). Each save
-asks the check it is given right before its commit (`Os.Shell.replaceFile`), and one the check
-refuses throws and leaves the checkpoint as it was. -/
-def saverIf {Plan : Type} (M : Session.Machine Terminal.Vt.Vt Plan) (name : String) :
-    IO (IO Bool → M.State → IO Unit) := do
+recorded, which is always the one on a host without `/proc` (`Os.Lack.directory`). -/
+def saver {Plan : Type} (M : Session.Machine Terminal.Vt.Vt Plan) (name : String) :
+    IO (M.State → IO Unit) := do
   let lastDir ← IO.mkRef ""
-  return fun commit st => do
+  return fun st => do
     let path ← Paths.ckptPath name
     -- live cwd beats the recorded start_dir: resume should reopen where
     -- the user actually was
@@ -50,31 +50,54 @@ def saverIf {Plan : Type} (M : Session.Machine Terminal.Vt.Vt Plan) (name : Stri
     let snap := M.snapshot st
     let ck : Ckpt Terminal.Vt.Vt := { snap with cwd := if known.isEmpty then snap.cwd else known }
     let bytes := Linger.Session.store.save ck
-    Os.Shell.replaceFile Linger.Os.Env.fileMode path bytes commit
+    Os.Shell.replaceFile Linger.Os.Env.fileMode path bytes
 
-/-- The checkpoint hook of one daemon, which runs the session machine `M`, whose saves always
-commit (`saverIf`). -/
-def saver {Plan : Type} (M : Session.Machine Terminal.Vt.Vt Plan) (name : String) :
-    IO (M.State → IO Unit) := do
-  return (← saverIf M name) (pure true)
+/-- The first save of a new session of the machine `M`, `st`, to its checkpoint, whole and durably,
+placed as the session's process says (`Process.firstSave`): by a link, which the file system
+refuses where a file is there (`Os.Shell.createFile`), so that a checkpoint a start's look missed,
+or one that came since, stays as it is, and the save then throws, saying so
+(`start_keeps_saved`). Its bytes go first to the sibling every save of the checkpoint writes,
+`<id>.ckpt.tmp`, as `saver`'s do, which only the daemon that holds the session's locks writes. It
+asks `commit` right before the link, and one it refuses throws and leaves the checkpoint as it
+was. -/
+def saveFirst {Plan : Type} (M : Session.Machine Terminal.Vt.Vt Plan) (name : String)
+    (commit : IO Bool) (st : M.State) : IO Unit := do
+  let path ← Paths.ckptPath name
+  match Linger.Session.process.firstSave with
+  | .link =>
+    unless
+      ←
+        Os.Shell.createFile Linger.Os.Env.fileMode path (Linger.Session.store.save (M.snapshot st))
+            commit (sibling := some (path ++ ".tmp")) do
+      throw (IO.userError s!"a checkpoint is already at {path}, which stays as it is")
+  | .renameNew | .replace =>
+    throw (IO.userError "linger places a new session's first checkpoint only by a link")
 
-/-- Delete the session's checkpoint if it exists; a missing file is not an error. -/
+/-- Delete the session's checkpoint; no file, which `ENOENT` alone says, is not an error, and any
+other failure throws. -/
 def dropCkpt (name : String) : IO Unit := do
-  let path ← Paths.ckptPath name
-  if ← System.FilePath.pathExists path then
-    IO.FS.removeFile path
+  match ← (IO.FS.removeFile (← Paths.ckptPath name)).toBaseIO with
+  | .ok () | .error (.noFileOrDirectory ..) =>
+    pure ()
+  | .error err =>
+    throw err
 
-/-- The bytes of the session's checkpoint, `none` when there is no file; a file that exists
-and cannot be read throws. Whether the bytes decode is `Linger.App.Recovery.decide`'s to say:
-bytes that do not are never taken for no file. -/
+/-- What a read of the session's checkpoint found (`Os.Shell.readFound`): its bytes; no file, which
+`ENOENT` alone says; or why the read failed, which never reads as no file. Whether the bytes decode
+is `Linger.App.Recovery.decide`'s to say: bytes that do not are never taken for no file. -/
+def lookCkpt (name : String) : IO (Os.Found ByteArray) := do
+  Os.Shell.readFound (← Paths.ckptPath name)
+
+/-- The bytes of the session's checkpoint, `none` when there is no file, which `ENOENT` alone says;
+any other failure of its read throws (`lookCkpt`). -/
 def readCkpt (name : String) : IO (Option ByteArray) := do
-  let path ← Paths.ckptPath name
-  if !(← System.FilePath.pathExists path) then
+  match ← lookCkpt name with
+  | .found bytes =>
+    return some bytes
+  | .missing =>
     return none
-  try
-    return some (← IO.FS.readBinFile path)
-  catch err =>
-    throw (IO.userError s!"checkpoint read failed: {err}")
+  | .failed why =>
+    throw (IO.userError s!"checkpoint read failed: {why}")
 
 /-! ## The name's final screen
 
@@ -93,16 +116,21 @@ def saveFinal {Plan : Type} (M : Session.Machine Terminal.Vt.Vt Plan) (name : St
   Os.Shell.replaceFile Linger.Os.Env.fileMode (← Paths.finalPath name)
       (Linger.Session.store.save (M.snapshot st))
 
-/-- The bytes of the name's final screen, `none` when there is none; one that exists and cannot be
-read throws. -/
+/-- What a read of the name's final screen found (`Os.Shell.readFound`): its bytes; no file, which
+`ENOENT` alone says; or why the read failed, which never reads as no file. -/
+def lookFinal (name : String) : IO (Os.Found ByteArray) := do
+  Os.Shell.readFound (← Paths.finalPath name)
+
+/-- The bytes of the name's final screen, `none` when there is none, which `ENOENT` alone says;
+any other failure of its read throws (`lookFinal`). -/
 def readFinal (name : String) : IO (Option ByteArray) := do
-  match ← (IO.FS.readBinFile (← Paths.finalPath name)).toBaseIO with
-  | .ok bytes =>
+  match ← lookFinal name with
+  | .found bytes =>
     return some bytes
-  | .error (.noFileOrDirectory ..) =>
+  | .missing =>
     return none
-  | .error err =>
-    throw (IO.userError s!"final screen read failed: {err}")
+  | .failed why =>
+    throw (IO.userError s!"final screen read failed: {why}")
 
 /-- Remove the name's final screen: whether there was one. -/
 def dropFinal (name : String) : IO Bool := do

@@ -37,7 +37,7 @@ for tie in \
   'def Listed[.]withLockBy [{]α : Type[}] [(]n : Listed[)] [(]deadline : Nat[)] [(]action : IO α[)] : IO α := do let path ← pathIn [(]← socketDir[)] n[.]name "[.]lock" true withLockRetrying path [(]heldRetry [(]← n[.]socketPath[)] [(]← n[.]daemonLockPath[)] deadline[)] action [(]listed := true[)]' \
   'def notifyPath [(]name : String[)] : IO String := socketIn name false false' \
   'def Listed[.]notifyPath [(]n : Listed[)] : IO String := socketIn n[.]name false true' \
-  'def lockFilesGo [(]name socket notify checkpoint ending : String[)] : IO Bool := do let only := fun [(]present : Bool[)] => if present then [[]name[]] else [[][]] let records : Linger[.]Session[.]Records := [{] sockets := only [(]← System[.]FilePath[.]pathExists socket[)], notifies := only [(]← System[.]FilePath[.]pathExists notify[)], checkpoints := only [(]← System[.]FilePath[.]pathExists checkpoint[)], endings := only [(]← System[.]FilePath[.]pathExists ending[)], entries := only [(]← entryLeadsTo name[)], locks := [[]name[]] [}] return ![(]Linger[.]Session[.]names[.]release records name[)][.]locks[.]contains name' \
+  'def lockFilesGo [(]name socket notify checkpoint ending : String[)] : IO Bool := do let only := fun [(]present : Bool[)] => if present then [[]name[]] else [[][]] let records : Linger[.]Session[.]Records := [{] sockets := only [(]← thereAt socket[)], notifies := only [(]← thereAt notify[)], checkpoints := only [(]← thereAt checkpoint[)], endings := only [(]← thereAt ending[)], entries := only [(]← entryLeadsTo name[)], locks := [[]name[]] [}] return ![(]Linger[.]Session[.]names[.]release records name[)][.]locks[.]contains name' \
   'def withLock [{]α : Type[}] [(]path : String[)] [(]action : IO α[)] : IO α := withLockRetrying path [(]pure false[)] action' \
   'def withSessionLockRetrying [{]α : Type[}] [(]name : String[)] [(]retry : IO Bool[)] [(]action : IO α[)] : IO α := do withOwnership [(]← lockPath name[)] [(]stateLockPath name[)] [(]daemonLockPath name[)] retry false [(]release name[)] fun _ => action' \
   'def withSessionLockHeld [{]α : Type[}] [(]name : String[)] [(]retry : IO Bool[)] [(]action : List UInt32 → IO α[)] : IO α := do withOwnership [(]← lockPath name[)] [(]stateLockPath name[)] [(]daemonLockPath name[)] retry false [(]release name[)] action' \
@@ -158,8 +158,8 @@ migrate_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Mig
 # through the descriptor; `Paths.ensurePlace` judges a place's base where the person named it and
 # then each name linger chose below it, and `Paths.placeOf` keeps a directory of the environment's
 # chosen where a named namespace is the environment's, as the command line's is. No other program
-# module opens a directory so or judges one, and the names table judges its directory, if there is
-# one, before it reads it. The move of an older linger's sessions opens each directory of the place
+# module opens a directory so or judges one, and the names table judges the state directory and
+# then its own, if there is one, before it reads it. The move of an older linger's sessions opens each directory of the place
 # that linger kept them in through no link (`Shell.Migrate.entryAt`) and judges it before it reads
 # it or makes anything there, outermost first (`Migrate.judge`, `Shell.Migrate.run`): it reads none
 # that is not a directory of the user's own that no one else may write in, and makes none there.
@@ -168,7 +168,7 @@ for tie in \
   'let first ← Os[.]Shell[.]openDir path false let decided := Linger[.]Os[.]Env[.]dirUse uid named [(]entryOf false first[)] if decided == [.]make then makeAbove path discard <[|] Os[.]Shell[.]makeDir Linger[.]Os[.]Env[.]dirMode path let follow := decided == [.]follow let found ← if decided == [.]make [|][|] follow then Os[.]Shell[.]openDir path follow else pure first try match Linger[.]Os[.]Env[.]dirUse uid named [(]entryOf follow found[)], found with [|] [.]use, _ => pure [(][)] [|] [.]close, [.]directory fd _ _ => Os[.]Shell[.]fchmod fd Linger[.]Os[.]Env[.]dirMode [|] [.]refuse why, _ => throw [(]IO[.]userError s!"refusing the directory [{]path[}]: [{]why[.]words[}]"[)] [|] _, _ => throw [(]IO[.]userError s!"refusing the directory [{]path[}]: it changed as linger made it"[)] finally if let [.]directory fd _ _ := found then Os[.]Shell[.]close fd' \
   'def ensurePlace [(]p : Place[)] : IO Unit := do let uid ← Os[.]Shell[.]getuid if p[.]named then settle uid true p[.]base let mut dir := p[.]base for name in p[.]chosen do dir := s!"[{]dir[}]/[{]name[}]" settle uid false dir' \
   'if let some p := environment[.]bind fun [(]sockets, state[)] => within sockets state then return p if let some n := given then if let some p := within [(][.]ofNamed n[.]sockets[)] [(][.]ofNamed n[.]state[)] then return p throw' \
-  'if ![(]← System[.]FilePath[.]isDir dir[)] then return [[][]] ensureDir dir let mut files := [[][]]'; do
+  'def namesRead : IO Linger[.]Session[.]Names[.]Read := do let state ← stateDir ensureDir state let dir := state [+][+] "/names" match ← Os[.]Shell[.]lookFound dir with [|] [.]missing => return [.]missing [|] [.]failed why => return [.]failed why [|] [.]found [(][)] => ensureDir dir match ← Os[.]Shell[.]listFound dir with'; do
   flat_has "$paths_code" "$tie" \
     || fail "a directory linger keeps sockets or state in is used other than as Linger.Os.Env.dirUse judges it (user_alone): $tie"
 done
@@ -311,19 +311,22 @@ done
     ':!Linger/*/WorldCode/Checks.lean')" -eq 0 ] \
   && flat_has "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode.lean)" '[|] [.]request request, _ => refusing Paths[.]dirs fun dirs => do Linger[.]Session[.]Shell[.]Migrate[.]atStart let env : Linger[.]App[.]Api[.]Env :=' \
   || fail "an older linger's sessions are planned elsewhere than as the move holds the old place's locks, its names locks are taken another way, or the move begins elsewhere than as a command starts (state_moves_whole)"
-# The names directory reads as `names_one_to_one` states it (`NamesReadAsWritten`): its files as
-# `Session.Names.readOf` reads them through the names directory `Linger.Session.names`, each
-# entry's file by its `entryName` and its bytes by its `idOf`, both where `load` reads the table
-# and where a release asks whether an entry leads to an ID; and an entry is written with its
+# The names directory reads as `names_one_to_one` states it (`NamesReadAsWritten`): each file whose
+# name holds a name (`entryName`), with what a read of its bytes found (`Os.Shell.readFound`), its
+# table as `Session.Names.readable` reads the files through the names directory
+# `Linger.Session.names`, each ID by its `idOf`, where `load` reads it, a listing that failed
+# throwing, and as `Session.Names.wholeOf` reads them where a release asks whether an entry leads to
+# an ID, an entry it could not read leading to every ID; and an entry is written with its
 # `entryBytes`.
 for tie in \
-  'if [(]Linger[.]Session[.]names[.]entryName entry[.]fileName[)][.]isSome then if let [.]ok bytes← [(]IO[.]FS[.]readBinFile entry[.]path[)][.]toBaseIO then files := files [+][+] [[][(]entry[.]fileName, bytes[.]data[.]toList[)][]] return Linger[.]Session[.]Names[.]readOf Linger[.]Session[.]names files' \
-  'private def entryLeadsTo [(]id : String[)] : IO Bool := do return [(]← namesTable[)][.]any [(]·[.]2 == id[)]'; do
+  'if [(]Linger[.]Session[.]names[.]entryName name[)][.]isSome then let found : Os[.]Found [(]List UInt8[)] := match ← Os[.]Shell[.]readFound s!"[{]dir[}]/[{]name[}]" with [|] [.]found bytes => [.]found bytes[.]data[.]toList [|] [.]missing => [.]missing [|] [.]failed why => [.]failed why files := files[.]push [(]name, found[)] return [.]found files[.]toList' \
+  'def namesTable : IO Linger[.]Session[.]Names[.]Table := do match ← namesRead with [|] [.]failed why => throw [(]IO[.]userError s!"the names directory could not be listed: [{]why[}]"[)] [|] read => return Linger[.]Session[.]Names[.]readable Linger[.]Session[.]names read' \
+  'private def entryLeadsTo [(]id : String[)] : IO Bool := do match Linger[.]Session[.]Names[.]wholeOf Linger[.]Session[.]names[.]entryName Linger[.]Session[.]names[.]idOf [(]← namesRead[)] with [|] [.]ok table => return table[.]any [(]·[.]2 == id[)] [|] [.]error _ => return true'; do
   flat_has "$paths_code" "$tie" \
-    || fail "the names directory is read other than as Session.Names.readOf reads it through Linger.Session.names (names_one_to_one): $tie"
+    || fail "the names directory is read other than as Session.Names.readable and wholeOf read it through Linger.Session.names (names_one_to_one): $tie"
 done
 flat_has "$names_code" 'def read : IO Table := Paths[.]namesTable' \
-  || fail "the names table is read other than by Paths.namesTable, which reads it as Session.Names.readOf does (names_one_to_one)"
+  || fail "the names table is read other than by Paths.namesTable, which reads it as Session.Names.readable does (names_one_to_one)"
 # A command's load moves the entries whose names hold a bidirectional control as the names
 # directory's `migrate` says (`names_one_to_one`), one by one with `move`, holding the names lock
 # it takes at one attempt, and rename's load, which holds it, moves them first.
@@ -336,7 +339,24 @@ for tie in \
 done
 flat_has "$names_code" 'Os[.]Shell[.]writeFile Linger[.]Os[.]Env[.]fileMode tmp [(]ByteArray[.]mk [(]Linger[.]Session[.]names[.]entryBytes id[)][.]toArray[)]' \
   || fail "a names entry is written other than with Linger.Session.names.entryBytes (names_one_to_one)"
-flat_has "$cli_code" 'let outcome ← Names[.]withLock do let table ← Names[.]loadHeld let oldId := Linger[.]Session[.]names[.]resolve table old let newId := if valid then Linger[.]Session[.]names[.]resolve table new else none' \
+# Each change of a names entry reaches the device as `Names.flushes` says (`entries_durable`): the
+# file it places flushed before it places it, the names directory after the change returned, and
+# the state directory once it made the names directory, so that a crash leaves no entry or the
+# whole one, never one that holds no ID. The one other placement claims a fresh ID's lock file.
+for tie in \
+  'private def flushesFile : Bool := match Linger[.]Session[.]names[.]flushes with [|] ⟨placed, _⟩ => placed' \
+  'private def flushNames : IO Unit := do if Linger[.]Session[.]names[.]flushes[.]directory then discard <[|] Os[.]Shell[.]fsyncPath [(]← namesDir[)] [(]directory := true[)]' \
+  'let placed ← try if flushesFile then discard <[|] Os[.]Shell[.]fsyncPath tmp place [.]create tmp path' \
+  'if placed then flushNames return placed' \
+  'if flushesFile then discard <[|] Os[.]Shell[.]fsyncPath src let moved ← place [.]move src dst if moved then flushNames' \
+  'def remove [(]name : String[)] : IO Unit := do IO[.]FS[.]removeFile [(]← entryPath name[)] flushNames' \
+  'if made && Linger[.]Session[.]names[.]flushes[.]directory then discard <[|] Os[.]Shell[.]fsyncPath [(]← Paths[.]stateDir[)] [(]directory := true[)]'; do
+  flat_has "$names_code" "$tie" \
+    || fail "a change of a names entry reaches the device other than as Linger.Session.names.flushes says (entries_durable): $tie"
+done
+[ "$(code_count '(^|[^[:alnum:]_])place [.](create|move) ' Linger/Session/WorldCode/Names.lean)" -eq 3 ] \
+  || fail "a name is placed other than by create and move, which flush it, and the claim of a fresh ID's lock, which no crash needs kept (entries_durable)"
+flat_has "$cli_code" 'let outcome ← Names[.]withLock do let table ← Names[.]loadHeld let read ← Names[.]readAll let unread := [(]if valid then [[]old, new[]] else [[]old[]][)][.]findSome[?] fun name => match Linger[.]Session[.]names[.]lookup read name with [|] [.]unread why => some [(]name, why[)] [|] [.]leads _ => none if let some named := unread then unresolved[.]set [(]some named[)] return [.]refuse [.]missing let oldId := Linger[.]Session[.]names[.]resolve table old let newId := if valid then Linger[.]Session[.]names[.]resolve table new else none' \
   || fail "rename reads the names other than holding the names lock"
 flat_has "$cli_code" 'match Linger[.]Session[.]names[.]renamePlan valid oldHeld [(]older[.]getD false[)] newHeld, oldId with' \
   || fail "rename decides other than by Linger.Session.names.renamePlan"
@@ -354,8 +374,12 @@ flat_has "$names_code" 'let mut fd ← Os[.]Shell[.]flock Linger[.]Os[.]Env[.]fi
   && flat_has "$names_code" 'def withLock [{]α : Type[}] [(]action : IO α[)] : IO α := do match ← withLockBy [(][(]← Os[.]Shell[.]monotonicMs[)] [+] Linger[.]Session[.]names[.]lockWaitMs[)] action with' \
   || fail "a rename waits for the names lock other than for Linger.Session.names.lockWaitMs"
 # A sweep removes the files of the state directory as the names directory's `sweep` says
-# (`records_named`), of the names table and the files it reads holding the names lock, once a
-# first look without it found a file to sweep: each ID's, holding the ID's locks and counting a
+# (`records_named`), of the listings of the state directory and the names directory it reads in
+# that order holding the names lock, once a first look without it found a file to sweep, and
+# nothing unless both are whole; it tells the sessions it keeps whole though no name leads to them,
+# of which no process holds a lock, as a probe that creates nothing finds, and no command waits for
+# a report, and the entries it could not read (`Names.Told`): each ID's files
+# go, holding the ID's locks and counting a
 # command that waits for one of its reports as a holder, but its lock files, which go only as the
 # locks are let go (`Locks.release`), and its sockets once it removed any, only where the look
 # proves that nothing listens on them (`Paths.unheardAt`): a daemon of another state directory
@@ -366,10 +390,10 @@ flat_has "$names_code" 'let mut fd ← Os[.]Shell[.]flock Linger[.]Os[.]Env[.]fi
 # sweeps such files, held and not, the attach suite renames sessions over ended ones' names, and
 # the robust suite keeps the socket of such a daemon, its queue of connections full and with room.
 for tie in \
-  'let mine := files[.]filter [(]·[.]id == some id[)] let waits := mine[.]filter [(]·[.]name[.]endsWith "[.]wait"[)] let waited ← waits[.]anyM fun f => Os[.]Shell[.]lockHeld [(]pathOf state f[)] let gone := Linger[.]Session[.]names[.]sweep table [(]if waited then [[]id[]] else [[][]][)] replaced mine for f in gone[.]filter [(]·[.]dir != "[.]locks"[)] do' \
+  'let mine := listingFor listing id let waits := [(]filesIn mine[)][.]filter [(]·[.]name[.]endsWith "[.]wait"[)] let waited ← waits[.]anyM fun f => probedHeld [(]pathOf state f[)] let gone := Linger[.]Session[.]names[.]sweep read [(]if waited then [[]id[]] else [[][]][)] replaced mine for f in gone[.]filter [(]·[.]dir != "[.]locks"[)] do' \
   'unless gone[.]isEmpty do if ← Paths[.]unheardAt id then for path in [[]← Paths[.]socketPath id, ← Paths[.]notifyPath id[]] do' \
-  'def sweepReplaced [(]id : String[)] : IO Unit := do try let files ← stateFiles sweepId [(]← read[)] [[]id[]] files id catch _ => pure [(][)]' \
-  'if [(]Linger[.]Session[.]names[.]sweep [(]← read[)] [[][]] [[][]] [(]← stateFiles[)][)][.]isEmpty then return discard <[|] withLockBy [(]← Os[.]Shell[.]monotonicMs[)] do let files ← stateFiles let table ← read between for id in [(][(]Linger[.]Session[.]names[.]sweep table [[][]] [[][]] files[)][.]filterMap [(]·[.]id[)][)][.]eraseDups do discard <[|] [(]Paths[.]withSessionLock id [(]sweepId table [[][]] files id[)][)][.]toBaseIO' \
+  'def sweepReplaced [(]id : String[)] : IO Unit := do try let listing ← stateListing sweepId [(]← readAll[)] [[]id[]] listing id catch _ => pure [(][)]' \
+  'def sweep [(]between : IO Unit := pure [(][)][)] : IO Told := do try let listing ← stateListing let read ← readAll unless [(]Linger[.]Session[.]names[.]sweep read [[][]] [[][]] listing[)][.]isEmpty do discard <[|] withLockBy [(]← Os[.]Shell[.]monotonicMs[)] do let listing ← stateListing let read ← readAll between for id in [(][(]Linger[.]Session[.]names[.]sweep read [[][]] [[][]] listing[)][.]filterMap [(]·[.]id[)][)][.]eraseDups do discard <[|] [(]Paths[.]withSessionLock id [(]sweepId read [[][]] listing id[)][)][.]toBaseIO let mut orphans := [[][]] for id in Linger[.]Session[.]names[.]orphans read [[][]] [[][]] listing do let locks := [[]← Paths[.]lockPath id, ← Paths[.]stateLockPath id[]] unless [(]← locks[.]anyM probedHeld[)] [|][|] [(]← waitedFor listing id[)] do orphans := orphans [+][+] [[]id[]] return [{] orphans, unread := Linger[.]Session[.]names[.]unread read [}] catch _ => return [{][}]' \
   'let moved ← move old new if moved then sweepReplaced new return moved'; do
   flat_has "$names_code" "$tie" \
     || fail "a sweep removes the files of the state directory other than as Linger.Session.names.sweep says, holding the names lock and each ID's locks (records_named): $tie"
@@ -377,7 +401,8 @@ done
 # A listing of every session also prunes, holding the names lock, which it takes at one attempt,
 # once a first look without it found an entry whose ID has neither a checkpoint nor an end record,
 # each entry whose session is not there, as the names directory's `prune` says
-# (`entries_recorded`), holding the ID's locks, taken at one attempt, a command that waits for one
+# (`entries_recorded`), none unless the read of the names directory and the listings of the state
+# directory are whole, holding the ID's locks, taken at one attempt, a command that waits for one
 # of the ID's reports counting as a holder, and then the ID's files; a request that started nothing
 # drops its own ID so once who told how it ended is decided (`Names.dropOwn`, `Process.keeps`). A
 # fresh ID's claim, its checkpoint lock, is held from before its entry is placed until the command
@@ -386,8 +411,8 @@ done
 # (`Names.recheck`, `Names.reclaim`). The overview suite prunes such entries, held and not, and the
 # agent suite starts a session of a fresh ID that leaves nothing once it answers.
 for tie in \
-  'let files ← stateFiles let table ← read let held := if ← waitedFor files id then [[]id[]] else [[][]] let kept := Linger[.]Session[.]names[.]prune table held files let gone := table[.]filter fun e => e[.]2 == id && !kept[.]contains e for e in gone do remove e[.]1 if [(]own [|][|] !gone[.]isEmpty[)] && !thereOf held files id then sweepId [(]← read[)] [[]id[]] [(]← stateFiles[)] id' \
-  'let kept := Linger[.]Session[.]names[.]prune table [[][]] files [(][(]table[.]filter [(]!kept[.]contains ·[)][)][.]map [(]·[.]2[)][)][.]eraseDups if [(]unrecorded [(]← read[)] [(]← stateFiles[)][)][.]isEmpty then return discard <[|] withLockBy [(]← Os[.]Shell[.]monotonicMs[)] do let table ← read for id in unrecorded table [(]← stateFiles[)] do discard <[|] [(]Paths[.]withSessionLock id [(]pruneId id false[)][)][.]toBaseIO' \
+  'let listing ← stateListing let read ← readAll let held := if ← waitedFor listing id then [[]id[]] else [[][]] let gone := [(]Linger[.]Session[.]names[.]prune read held listing[)][.]filter [(]·[.]2 == id[)] for e in gone do remove e[.]1 if [(]own [|][|] !gone[.]isEmpty[)] && !thereOf held listing id then let listing ← stateListing sweepId [(]← readAll[)] [[]id[]] listing id' \
+  'def prune : IO Unit := do try let unrecorded [(]read : Linger[.]Session[.]Names[.]Read[)] [(]listing : Linger[.]Session[.]Names[.]Listing[)] : List String := [(][(]Linger[.]Session[.]names[.]prune read [[][]] listing[)][.]map [(]·[.]2[)][)][.]eraseDups if [(]unrecorded [(]← readAll[)] [(]← stateListing[)][)][.]isEmpty then return discard <[|] withLockBy [(]← Os[.]Shell[.]monotonicMs[)] do let read ← readAll for id in unrecorded read [(]← stateListing[)] do discard <[|] [(]Paths[.]withSessionLock id [(]pruneId id false[)][)][.]toBaseIO catch _ => pure [(][)]' \
   'withLockBy [(][(]← Os[.]Shell[.]monotonicMs[)] [+] Linger[.]Session[.]names[.]lockWaitMs[)] do discard <[|] [(]Paths[.]withSessionLock id [(]pruneId id true[)][)][.]toBaseIO' \
   'let fd ← Os[.]Shell[.]flock Linger[.]Os[.]Env[.]fileMode tmp if fd < 0 then throw' \
   'return [{] name, id, claim := some [(]← IO[.]mkRef [(]some held[)][)] [}]' \
@@ -395,7 +420,7 @@ for tie in \
   flat_has "$names_code" "$tie" \
     || fail "a prune removes an entry other than as Linger.Session.names.prune says, holding the names lock and the ID's locks, or a fresh ID's claim goes before its request's wait lock holds the ID (entries_recorded): $tie"
 done
-flat_has "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Inventory.lean)" 'if only[.]isNone && !statusOnly then Names[.]prune Names[.]sweep let kept := [(]← Paths[.]listSocketNames[)] [+][+] [(]← Paths[.]listCkptNames[)] [+][+] [(]← Paths[.]listRecordNames[)] sweepLocks' \
+flat_has "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Inventory.lean)" 'if only[.]isNone && !statusOnly then Names[.]prune told [(]← Names[.]sweep[)] let kept := [(]← Paths[.]listSocketNames[)] [+][+] [(]← Paths[.]listCkptNames[)] [+][+] [(]← Paths[.]listRecordNames[)] sweepLocks' \
   || fail "a listing of every session prunes the entries of the sessions that are not there and sweeps the files no name leads to other than before it lets go of the locks of every ID nothing names (records_named, entries_recorded)"
 # A start takes a name only by the process's `result` (`start_one_owner`), a held name kept by
 # the session `Start.planOf` names, decided before the program's start, by the command and again
@@ -409,7 +434,7 @@ flat_has "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Invento
 # it of the file's bytes. Linger.Session.Suites.Resume writes damaged checkpoints at a saved
 # session's path.
 for tie in \
-  'if let some req := start then let saved ← System[.]FilePath[.]pathExists [(]← Paths[.]ckptPath id[)] if resume then match Linger[.]Session[.]process[.]resumes heard saved with' \
+  'if let some req := start then let saved := [(]Linger[.]Session[.]process[.]saved [(]← Os[.]Shell[.]lookFound [(]← Paths[.]ckptPath id[)][)][)][.]getD true if resume then match Linger[.]Session[.]process[.]resumes heard saved with' \
   '[|] [.]resume => pure [(][)] else if let [.]held plan := Linger[.]Session[.]process[.]result heard saved none then match plan with [|] [.]saved =>' \
   'match ← recover false with [|] [.]error [(]status, why[)] => req[.]tell [(][.]failed status why[.]toUTF8[.]toList[)] [|] [.]ok _ => let line := savedLine name [(]← record[.]load[.]toBaseIO[)][.]toOption[.]join req[.]tell [(][.]saved line[.]toUTF8[.]toList[)] [|] [.]ending => req[.]tell [(][.]failed Linger[.]Os[.]Answer[.]notDone[.]code[.]toUInt8 [(]endingLine name[)][.]toUTF8[.]toList[)] [|] _ => req[.]tell [.]running return' \
   'if heard != [.]nobody then discard <[|] asks[.]take return' \
@@ -426,8 +451,8 @@ flat_has "$cli_code" 'return [(]Linger[.]Session[.]process[.]heard look[)][.]map
 [ "$(code_count '(process|Start)[.](resumes|resumePlan)([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/Suites/*' ':!Linger/*/CoreSpec.lean' ':!Linger/Session/CoreCode/Start.lean' ':!Linger/Session/CoreCode/Process.lean')" -eq 2 ] \
   || fail "a resume is decided outside the command's and the daemon's Session.process.resumes"
 for tie in \
-  'private def recoverFor [(]s : Names[.]Ref[)] [(]create : Bool[)] : IO Daemon[.]Recovered := do match Linger[.]App[.]client[.]recover create [(]← Resume[.]readCkpt s[.]id[)] with [|] [.]fresh => return [.]ok none [|] [.]resume ck => return [.]ok [(]some [(]ck[.]vt, ck[.]cwd, ck[.]fields[)][)] [|] [.]refuse answer => return [.]error [(][(]Linger[.]App[.]cli[.]code answer[)][.]toUInt8, ← refusalText s answer[)]' \
-  'match Linger[.]App[.]client[.]recover true file with [|] [.]refuse answer => return some answer'; do
+  'private def recoverFor [(]s : Names[.]Ref[)] [(]create : Bool[)] : IO Daemon[.]Recovered := do let read ← Resume[.]lookCkpt s[.]id match Linger[.]App[.]client[.]recover create read with [|] [.]fresh => return [.]ok none [|] [.]resume ck => return [.]ok [(]some [(]ck[.]vt, ck[.]cwd, ck[.]fields[)][)] [|] [.]refuse answer => return [.]error [(][(]Linger[.]App[.]cli[.]code answer[)][.]toUInt8, ← refusalText s read[)]' \
+  'let read ← Resume[.]lookCkpt name match Linger[.]App[.]client[.]recover true read with [|] [.]refuse answer => return some [(]answer, read[)]'; do
   flat_has "$cli_code" "$tie" \
     || fail "a command started from a checkpoint other than as Linger.App.client.recover says: $tie"
 done
@@ -505,7 +530,8 @@ done
   || fail "a daemon takes its request's ticket and listens only at its one commit point"
 # A session is saved before anything tells that it runs (`start_saved`). Past the commit point,
 # the daemon's first writes, the previous final screen's removal, the record that says its program
-# runs and a new session's save of its boot through its checkpoint hook, wait at the begin fence
+# runs and a new session's save of its boot by a link that never replaces a checkpoint
+# (`Resume.saveFirst`), wait at the begin fence
 # (`beginFence`), each on a thread of its own and asking right before its commit whether the fence
 # gave it up, which it does from the round its deadline passed, before it hears that round's clock,
 # and as it hears a write fail; the fence hears each write's end and the clock as the process's
@@ -523,7 +549,7 @@ done
 # starts, and Linger.App.Suites.Manager that a session the chooser creates is saved before its
 # shell starts.
 for tie in \
-  'let some landed ← beginFence [(][[][(][.]final, record[.]dropFinalIf[)], [(][.]record, [(]record[.]saveIf · [(][.]running none[)][)][)][]] [+][+] if restore[.]isSome then [[][]] else [[][(][.]checkpoint, [(]saveCkpt · [(]M[.]boot vt0 fields [(]metadata ""[)][)][)][)][]][)] decided undo [|] return unless Linger[.]Session[.]process[.]begins [(]restore[.]isSome [|][|] landed[.]contains [.]checkpoint[)] do let why := "no save holds it" tell [(][.]failed [(]Linger[.]Session[.]process[.]unsaved false[)][.]code[.]toUInt8 [(]didNot resumes why[)][.]toUTF8[.]toList[)] if start[.]isNone then report s!"linger: [{]didNot resumes why[}]" putBack return let started ← IO[.]mkRef false' \
+  'let some landed ← beginFence [(][[][(][.]final, record[.]dropFinalIf[)], [(][.]record, [(]record[.]saveIf · [(][.]running none[)][)][)][]] [+][+] if restore[.]isSome then [[][]] else [[][(][.]checkpoint, [(]saveFirst · [(]M[.]boot vt0 fields [(]metadata ""[)][)][)][)][]][)] decided undo [|] return unless Linger[.]Session[.]process[.]begins [(]restore[.]isSome [|][|] landed[.]contains [.]checkpoint[)] do let why := "no save holds it" tell [(][.]failed [(]Linger[.]Session[.]process[.]unsaved false[)][.]code[.]toUInt8 [(]didNot resumes why[)][.]toUTF8[.]toList[)] if start[.]isNone then report s!"linger: [{]didNot resumes why[}]" putBack return let started ← IO[.]mkRef false' \
   'let told : Start[.]Report := [.]failed [(]Linger[.]Session[.]process[.]unsaved failed[.]isNone[)][.]code[.]toUInt8 [(]didNot resumes why[)][.]toUTF8[.]toList if failed[.]isNone then try [(]start[.]getD asks[)][.]tellNow told catch err => report s!"linger: telling that the start.s first writes are late failed: [{]err[}]" else tell told if start[.]isNone then report s!"linger: [{]didNot resumes why[}]"' \
   'let waited := Linger[.]Session[.]process[.]diskWaitMs / 1000 let why := match failed with [|] some [(][.]checkpoint, err[)] => s!"its first checkpoint could not be saved: [{]err[}]" [|] some [(]_, err[)] => toString err [|] none => s!"its first writes did not reach the disk within [{]waited[}] s"' \
   'let commit : IO Bool := do return ![(]← gaveUp[.]get[)] let writer ← IO[.]asTask [(]do for [(]k, write[)] in writes do let failed := [(]← ended[.]get[)][.]any fun [(]_, result[)] => result matches [.]error _ let result ← if failed [|][|] [(]← gaveUp[.]get[)] then pure [(][.]error [(]IO[.]userError "the begin fence gave it up"[)][)] else [(]write commit[)][.]toBaseIO ended[.]modify [(]·[.]push [(]k, result[)][)][)] Task[.]Priority[.]dedicated let mut gate := Linger[.]Session[.]process[.]gateOf [.]begin [(]writes[.]map [(]·[.]1[)][)] since' \
@@ -533,6 +559,15 @@ for tie in \
   flat_has "$daemon_code" "$tie" \
     || fail "a session starts before a save holds it, past a begin fence other than the process's, or its daemon says it runs before it does: $tie"
 done
+# A new session's first checkpoint is placed by a link, which the file system refuses where a file
+# is there (`start_keeps_saved`): `Resume.saveFirst` creates it through `Os.Shell.createFile`,
+# which links a flushed temporary sibling at the path, the one every save of the checkpoint
+# writes, finds `false` where a file is and leaves it as it was, and the begin fence saves a new
+# session's boot through it alone.
+flat_has "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Resume.lean)" 'match Linger[.]Session[.]process[.]firstSave with [|] [.]link => unless ← Os[.]Shell[.]createFile Linger[.]Os[.]Env[.]fileMode path [(]Linger[.]Session[.]store[.]save [(]M[.]snapshot st[)][)] commit [(]sibling := some [(]path [+][+] "[.]tmp"[)][)] do throw' \
+  && flat_has "$os_shell_code" 'match ← [(]IO[.]FS[.]hardLink tmp path[)][.]toBaseIO with [|] [.]ok [(][)] => pure true [|] [.]error [(][.]alreadyExists [.][.][)] => pure false [|] [.]error error => throw error' \
+  && [ "$(code_count 'saveFirst · ' Linger/Session/WorldCode/Daemon.lean)" -eq 1 ] \
+  || fail "a new session's first checkpoint is placed other than by a link that never replaces a file there (start_keeps_saved)"
 [ "$(code_count 'process[.]begins' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*')" -eq 1 ] \
   && [ "$(code_count 'tell [.]started' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*')" -eq 1 ] \
   || fail "a session's program starts other than as the process's begins decides, or a daemon says it runs elsewhere"
@@ -768,7 +803,7 @@ flat_has "$cli_code" "$tie" \
 # session over serves it with the machine and the record file it is handed (`Takeover.run`), the
 # one other mention. Each part is `name:mentions:handed`.
 takeover_flat="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Takeover.lean)"
-for part in 'Daemon[.](serve|adopt|RecordFile):6:5' 'Resume[.](saver|saverIf|saveFinal):6:6' \
+for part in 'Daemon[.](serve|adopt|RecordFile):6:5' 'Resume[.](saver|saveFirst|saveFinal):9:9' \
     'Takeover[.]run:1:1'; do
   re="${part%%:*}" counts="${part#*:}"
   [ "$(code_count "(^|[^[:alnum:]_])$re([^[:alnum:]_]|\$)" 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*')" -eq "${counts%%:*}" ] \
@@ -789,7 +824,7 @@ done
 # it placed the name (`Names.sweepReplaced`). The attach suite kills a session whose daemon took the
 # kill as its program ended, and renames sessions over ended ones' names.
 for tie in \
-  'private def dropSaved [(]name : String[)] : IO Bool := do let final ← Resume[.]dropFinal name if ← System[.]FilePath[.]pathExists [(]← Paths[.]ckptPath name[)] then Resume[.]dropCkpt name return true return final' \
+  'private def dropSaved [(]name : String[)] : IO Bool := do let final ← Resume[.]dropFinal name if ← Paths[.]thereAt [(]← Paths[.]ckptPath name[)] then Resume[.]dropCkpt name return true return final' \
   'discard <[|] discardSaved s[.]id return found' \
   'let placed ← place Names[.]sweepReplaced free return placed'; do
   flat_has "$cli_code" "$tie" \
@@ -818,12 +853,12 @@ done
 # keeps as `kept` answers it, and a kill discards what the client's `discard` says, holding the
 # name, its files before its end record. The program names the parts only through the bundle.
 for tie in \
-  'private def keptOf [(]env : Env[)] [(]s : Names[.]Ref[)] [(]record : Option [(]List UInt8[)][)] : IO Linger[.]App[.]Kept := do let checkpoint ← System[.]FilePath[.]pathExists [(]← Paths[.]ckptPath s[.]id[)] let final ← System[.]FilePath[.]pathExists [(]← Paths[.]finalPath s[.]id[)] match Linger[.]App[.]client[.]kept record checkpoint final false with [|] [.]nothing false => return Linger[.]App[.]client[.]kept record checkpoint final [(]← env[.]source[.]row s[.]name[)][.]isSome [|] kept => return kept' \
+  'private def keptOf [(]env : Env[)] [(]s : Names[.]Ref[)] [(]record : Option [(]List UInt8[)][)] : IO Linger[.]App[.]Kept := do let checkpoint ← Paths[.]thereAt [(]← Paths[.]ckptPath s[.]id[)] let final ← Paths[.]thereAt [(]← Paths[.]finalPath s[.]id[)] match Linger[.]App[.]client[.]kept record checkpoint final false with [|] [.]nothing false => return Linger[.]App[.]client[.]kept record checkpoint final [(]← env[.]source[.]row s[.]name[)][.]isSome [|] kept => return kept' \
   'let record ← Record[.]load s[.]id if [(]Linger[.]Session[.]Record[.]settled record[)][.]isSome then return [.]kept [(]← keptOf env s record[)]' \
   'let read : IO [(]Except IO[.]Error Linger[.]App[.]Kept[)] := [(]Record[.]load s[.]id >>= keptOf env s[)][.]toBaseIO' \
   'return [.]kept [(]← IO[.]ofExcept loaded[)]' \
   '[|] [.]kept kept => return [(][.]recorded kept[.]answer, [(]keptLine s[.]name kept[)][.]getD ""[)]' \
-  '[|] some [(][.]kept kept[)] => return [(][.]recorded kept[.]answer, ""[)]' \
+  '[|] some [(][.]kept kept[)] => return [.]ok [(][.]recorded kept[.]answer, ""[)]' \
   'private def dropKept [(]env : Env[)] [(]s : Names[.]Ref[)] : IO Kill[.]Discard := do let plan := Linger[.]App[.]client[.]discard [(]← keptOf env s [(]← Record[.]load s[.]id[)][)] match plan with [|] [.]save => discard <[|] dropSaved s[.]id Record[.]save s[.]id [.]dismissed [|] [.]screen => discard <[|] dropSaved s[.]id [|] [.]ending => Record[.]save s[.]id [.]dismissed [|] [.]pane [|] [.]nothing => pure [(][)] return plan' \
   'return ← [(]dropKept env s[)][.]toBaseIO' \
   '[|] none => match ← discardKept env s with [|] [.]ok [.]pane => if ← env[.]source[.]dismiss s[.]name [(][(]← monotonicMs[)] [+] Linger[.]App[.]client[.]heldNameMs[)] then return [.]done noSession env s[.]name [|] [.]ok [.]nothing => noSession env s[.]name [|] [.]ok plan => return plan[.]found'; do
@@ -860,7 +895,7 @@ for tie in \
   'def writeFile [(]mode : UInt32[)] [(]path : String[)] [(]bytes : ByteArray[)] [(]fresh : Bool := false[)] : IO Unit := do checkCString "writeFile path" path let fd ← Boundary[.]openFile path mode fresh try writeAll fd bytes finally close fd' \
   'def makeDir [(]mode : UInt32[)] [(]path : String[)] : IO Bool := do checkCString "makeDir path" path Boundary[.]makeDir path mode' \
   'unless ← System[.]FilePath[.]isDir above do unless ← makeDir mode above do unless ← System[.]FilePath[.]isDir above do throw [(]IO[.]userError s!"makeDirs: [{]above[}] is not a directory"[)] IO[.]Prim[.]setAccessRights path mode' \
-  'def createFile [(]mode : UInt32[)] [(]path : String[)] [(]bytes : ByteArray[)] : IO Bool := do let tmp := s!"[{]path[}][.][{]← IO[.]Process[.]getPID[}]-[{]← IO[.]rand 0 0xFFFFFFFF[}][.]new" writeFile mode tmp bytes [(]fresh := true[)]' \
+  'def createFile [(]mode : UInt32[)] [(]path : String[)] [(]bytes : ByteArray[)] [(]commit : IO Bool := pure true[)] [(]sibling : Option String := none[)] : IO Bool := do let unique := s!"[{]path[}][.][{]← IO[.]Process[.]getPID[}]-[{]← IO[.]rand 0 0xFFFFFFFF[}][.]new" let tmp := sibling[.]getD unique writeFile mode tmp bytes [(]fresh := sibling[.]isNone[)]' \
   'let fd ← Boundary[.]flock path mode' \
   'private def readyLog [(]mode : UInt32[)] [(]path : String[)] : IO Unit := do unless ← System[.]FilePath[.]pathExists path do try writeFile mode path ByteArray[.]empty [(]fresh := true[)] return catch err => unless ← System[.]FilePath[.]pathExists path do throw err if ← System[.]FilePath[.]isDir path then throw [(]IO[.]userError s!"spawnDetached: the log [{]path[}] is a directory"[)] IO[.]Prim[.]setAccessRights path mode' \
   'unless logPath[.]isEmpty do readyLog logMode logPath let log := if logPath[.]isEmpty then "/dev/null" else logPath let mask := String[.]ofList [(]Nat[.]toDigits 8 [(]0o777 - [(]logMode[.]toNat &&& 0o777[)][)][)]' \
@@ -868,6 +903,20 @@ for tie in \
   flat_has "$os_shell_code" "$tie" \
     || fail "an os writer makes a file or a directory other than with exactly the mode it is passed: $tie"
 done
+# Only ENOENT reads as nothing there: each of the os package's reads that says what it found
+# (`Os.Found`) finds `missing` only for `noFileOrDirectory`, which Lean's runtime reports for ENOENT
+# alone, and a failure in the system's words otherwise, and a session's file reads as gone only
+# where a look finds it `missing` (`Paths.thereAt`), so that nothing linger does for a file that is
+# gone is done for one it could not read, look at or list (`unread_refused`, `records_named`).
+for tie in \
+  'match ← [(]IO[.]FS[.]readBinFile path[)][.]toBaseIO with [|] [.]ok bytes => return [.]found bytes [|] [.]error [(][.]noFileOrDirectory [.][.][)] => return [.]missing [|] [.]error error => return [.]failed [(]failedWords error[)]' \
+  'match ← [(]System[.]FilePath[.]metadata path[)][.]toBaseIO with [|] [.]ok _ => return [.]found [(][)] [|] [.]error [(][.]noFileOrDirectory [.][.][)] => return [.]missing [|] [.]error error => return [.]failed [(]failedWords error[)]' \
+  'match ← [(]System[.]FilePath[.]readDir path[)][.]toBaseIO with [|] [.]ok entries => return [.]found [(]entries[.]toList[.]map [(]·[.]fileName[)][)] [|] [.]error [(][.]noFileOrDirectory [.][.][)] => return [.]missing [|] [.]error error => return [.]failed [(]failedWords error[)]'; do
+  flat_has "$os_shell_code" "$tie" \
+    || fail "an os read finds nothing there other than where the system says ENOENT: $tie"
+done
+flat_has "$paths_code" 'def thereAt [(]path : String[)] : IO Bool := do return ![(][(]← Os[.]Shell[.]lookFound path[)] matches [.]missing[)]' \
+  || fail "a session's file reads as gone other than where a look says ENOENT (Paths.thereAt)"
 [ "$(code_count 'IO[.]FS[.]rename' 'Linger/Session/WorldCode/*')" -eq 0 ] \
   || fail "a session file is renamed into place outside Os.Shell.replaceFile, which flushes it"
 # `capture` of a saved session takes the steps of `Capture.plan` (`bounded`) in the phases
@@ -888,7 +937,7 @@ done
 # and which no other process takes while it stays.
 for tie in \
   'private def runHolding [(]s : Names[.]Ref[)] [(]plan : List Linger[.]App[.]Capture[.]Step[)] [(]run : Linger[.]App[.]Capture[.]Step → IO Unit[)] : IO Unit := do for phase in Linger[.]App[.]client[.]phases plan do match phase with [|] [.]locked inside => Paths[.]withSessionLock s[.]id [(]inside[.]forM run[)] [|] [.]unlocked step => run step' \
-  'try runHolding s Linger[.]App[.]client[.]capture fun step => do entered[.]set true match step with [|] [.]load => match ← Resume[.]readCkpt s[.]id with [|] some bytes => files[.]set [(]some bytes, none[)] [|] none => files[.]set [(]none, ← Resume[.]readFinal s[.]id[)] [|] [.]render =>' \
+  'try runHolding s Linger[.]App[.]client[.]capture fun step => do entered[.]set true match step with [|] [.]load => match ← Resume[.]lookCkpt s[.]id with [|] [.]missing => files[.]set [(][.]missing, ← Resume[.]lookFinal s[.]id[)] [|] saved => files[.]set [(]saved, [.]missing[)] [|] [.]render =>' \
   '[|] [.]write => match ← shown[.]get with [|] [.]session bytes => sink [(]ByteArray[.]mk bytes[.]toArray[)] found[.]set [.]done [|] [.]refusal [.]missing why => say env [(]if [(]← env[.]source[.]row s[.]name[)][.]isSome then paneLine s[.]name else why[)] found[.]set [.]missing [|] [.]refusal said why => say env why found[.]set said [|] [.]acquire [|] [.]release => pure [(][)] catch err => if ← entered[.]get then throw err return [.]held err[.]toString return [.]read [(]← found[.]get[)]' \
   'private def answers [(]id : String[)] : IO Bool := do match ← queryInfo id [(]some [(][(]← monotonicMs[)] [+] Client[.]replySilenceMs[.]toNatClampNeg[)][)] [(]retainUnavailable := false[)] with [|] some [(][.]ok _[)] => return true [|] _ => return false' \
   'match ← Client[.]oneShot s[.]id m sink with [|] some [(][.]lost why[)] => if ← answers s[.]id then if cut then say env' \
@@ -898,7 +947,7 @@ for tie in \
   'heldSince := some first unless ← heldWaits s [(]first [+] Linger[.]App[.]client[.]heldNameMs[)] do say env s!"no answer for .[{]s[.]name[}].: [{]why[}]" return [{] found := [.]unknown, shown := [.]bytes ByteArray[.]empty [}]' \
   'private def heldWaits [(]s : Names[.]Ref[)] [(]deadline : Nat[)] : IO Bool := do match ← Paths[.]heldMove [(]← Paths[.]socketPath s[.]id[)] [(]← Paths[.]daemonLockPath s[.]id[)] deadline with [|] [.]wait => discard <[|] nap deadline 20 return true [|] _ => match ← Client[.]connect s[.]id with [|] some fd => close fd return true [|] none => return false' \
   'if mode == [.]readOnly then match ← Client[.]connect s[.]id with [|] some fd => attachSpoken env s fd mode cmd [|] none => match ← visitOffline env s true with' \
-  'Option ByteArray[)] ← try let visit := do entered[.]set true let record ← [(]Record[.]load s[.]id[)][.]toBaseIO let steps := Linger[.]App[.]client[.]visit readOnly record[.]toOption[.]join if steps == [[][.]resume[]] then return [.]ok [(]steps, record, none[)] return [.]ok [(]steps, record, ← Resume[.]readCkpt s[.]id[)]' \
+  'Os[.]Found ByteArray[)] ← try let visit := do entered[.]set true let record ← [(]Record[.]load s[.]id[)][.]toBaseIO let steps := Linger[.]App[.]client[.]visit readOnly record[.]toOption[.]join if steps == [[][.]resume[]] then return [.]ok [(]steps, record, [.]missing[)] return [.]ok [(]steps, record, ← Resume[.]lookCkpt s[.]id[)]' \
   'if ← s[.]holdsClaim then visit else Paths[.]withSessionLock s[.]id visit catch err => if ← entered[.]get then throw err pure [(][.]error err[.]toString[)]' \
   '[|] none => match ← visitOffline env s true with [|] [.]error why => pure [(][.]error why[)]' \
   'adoptPane env s[.]name cmd match ← [(]visitOffline env s false[)][.]toBaseIO with [|] [.]ok [(][.]error why[)] => pure [(][.]error why[)]' \
@@ -910,9 +959,10 @@ tie='let record ← try listed[.]withSessionLockBy deadline [(]some <[$]> [(]Rec
 flat_has "$inventory_code" "$tie" \
   || fail "offline reading or listing bypassed ownership: $tie"
 # What a capture of a saved session shows is `Capture.shows`'s to decide (`resume_restores`): the
-# render step hands it the bytes the load step read, renders the terminal it names and says why
-# there is none as it says, and the attach and agent suites capture ended sessions.
-tie='[|] [.]render => let [(]saved, final[)] ← files[.]get match Linger[.]App[.]client[.]shows saved final with [|] [.]screen vt => shown[.]set [(][.]session [(]render vt[)][)] [|] [.]missing => shown[.]set [(][.]refusal [.]missing [(]← refusalText s [.]notFound[)][)] [|] [.]damaged [.]checkpoint => shown[.]set [(][.]refusal [.]refused [(]← refusalText s [.]notDone[)][)] [|] [.]damaged [.]finalScreen => shown[.]set [(][.]refusal [.]refused s!"session'
+# render step hands it what the load step's reads found, renders the terminal it names and says why
+# there is none in `Recovery.says`'s words (`unloaded_told`), and the attach and agent suites
+# capture ended sessions.
+tie='[|] [.]render => let [(]saved, final[)] ← files[.]get let says [(]file : Linger[.]App[.]Capture[.]File[)] : IO String := do match file with [|] [.]checkpoint => refusalText s saved [|] [.]finalScreen => return Linger[.]App[.]client[.]unloaded [.]finalScreen s[.]name [(]← Paths[.]finalPath s[.]id[)] final match Linger[.]App[.]client[.]shows saved final with [|] [.]screen vt => shown[.]set [(][.]session [(]render vt[)][)] [|] [.]missing => shown[.]set [(][.]refusal [.]missing [(]← refusalText s [.]missing[)][)] [|] [.]damaged file => shown[.]set [(][.]refusal [.]refused [(]← says file[)][)] [|] [.]unread file _ => shown[.]set [(][.]refusal [.]unknown [(]← says file[)][)]'
 flat_has "$cli_code" "$tie" \
   || fail "an offline capture shows other than what Linger.App.client.shows decides of what it read: $tie"
 # Saved viewing consumes the bounded, faithful replay cursor. The original
@@ -1065,7 +1115,7 @@ resume_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Resu
 for tie in \
   'let live ← match [(][(]M[.]metadata st[)][.]lookup "pid"[)][.]bind String[.]toNat[?] with [|] some p => Os[.]Shell[.]dirOf [(]UInt32[.]ofNat p[)] [|] none => pure ""' \
   'let snap := M[.]snapshot st let ck : Ckpt Terminal[.]Vt[.]Vt := [{] snap with cwd := if known[.]isEmpty then snap[.]cwd else known [}] let bytes := Linger[.]Session[.]store[.]save ck Os[.]Shell[.]replaceFile Linger[.]Os[.]Env[.]fileMode path bytes' \
-  'if ![(]← System[.]FilePath[.]pathExists path[)] then return none try return some [(]← IO[.]FS[.]readBinFile path[)]' \
+  'def lookCkpt [(]name : String[)] : IO [(]Os[.]Found ByteArray[)] := do Os[.]Shell[.]readFound [(]← Paths[.]ckptPath name[)]' \
   'def saveFinal [{]Plan : Type[}] [(]M : Session[.]Machine Terminal[.]Vt[.]Vt Plan[)] [(]name : String[)] [(]st : M[.]State[)] : IO Unit := do Os[.]Shell[.]replaceFile Linger[.]Os[.]Env[.]fileMode [(]← Paths[.]finalPath name[)] [(]Linger[.]Session[.]store[.]save [(]M[.]snapshot st[)][)]'; do
   flat_has "$resume_code" "$tie" \
     || fail "checkpoint hooks bypassed the proved codec: $tie"

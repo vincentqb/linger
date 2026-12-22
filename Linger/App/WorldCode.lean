@@ -221,13 +221,15 @@ def main (source : Linger.App.Api.Source) (server : Linger.App.Api.Env → IO Li
           let env : Linger.App.Api.Env :=
             { dirs, client := "cli", exe := (← IO.appPath).toString, source,
               remote := some { config := remoteConfig, terminal := true },
-              say := fun said => IO.eprint (Linger.App.cli.render said), argv := some args }
+              say := fun said => IO.eprint (Linger.App.cli.render said),
+              tell := fun said => IO.eprint (Linger.App.cli.render said), argv := some args }
           -- `serve` and `serve-table` perform requests in this namespace and reach the remote
           -- hosts, as this command line would, but no transport of theirs shares their terminal,
-          -- which is their client's, and none is a command line
+          -- which is their client's, none is a command line, and none tells what a listing's
+          -- sweep read (`Env.tell`)
           let served :=
             { env with
-              remote := some { config := remoteConfig }, argv := none }
+              remote := some { config := remoteConfig }, argv := none, tell := fun _ => pure () }
           let env :=
             { env with
               serve := some (server served), table := some (peer served) }

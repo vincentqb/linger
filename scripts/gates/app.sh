@@ -174,7 +174,7 @@ flat_has "$cli_code" "$tie" \
 # `serve-table` writes only the lines its peer's step gives (`Serve.peer`, `table_controls`), the
 # hello first, and hands its machine only the asks the step gives, until the peer's table
 # ended.
-tie='private def finalScreen [(]s : Names[.]Ref[)] : IO [(]Option Terminal[.]Vt[.]Vt[)] := do let file ← try Resume[.]readFinal s[.]id catch _ => pure none match Linger[.]App[.]client[.]recover false file with [|] [.]resume ck => return some ck[.]vt [|] _ => return none'
+tie='private def finalScreen [(]s : Names[.]Ref[)] : IO [(]Option Terminal[.]Vt[.]Vt[)] := do match Linger[.]App[.]client[.]recover false [(]← Resume[.]lookFinal s[.]id[)] with [|] [.]resume ck => return some ck[.]vt [|] _ => return none'
 flat_has "$cli_code" "$tie" \
   || fail "a table parts with a screen other than the name's final screen, which an ending daemon writes before it tells anyone, such as a checkpoint it deletes after: $tie"
 for tie in \

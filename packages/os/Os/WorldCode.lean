@@ -19,7 +19,8 @@ Every binding of `Os.WorldSpec`, in namespace `Os.Boundary`, is private, and eac
 under its own name, so this module is the program's only route to `packages/os/c/shim.c`. The
 wrappers check what the C side cannot represent and state the binding's contract. A few operations
 are thin wrappers over Lean core's own primitives rather than our shim — `getpid`, `chmod`,
-`monotonicMs`, `realtimeS`, `stdinIsTty`, `gethostname`, `linkNew`, `getuid` and `lockHeld` — so
+`monotonicMs`, `realtimeS`, `stdinIsTty`, `gethostname`, `linkNew`, `getuid`, `lockHeld` and the
+looks that read `ENOENT` alone as nothing there, `readFound`, `lookFound` and `listFound` — so
 the shim is smaller for them. The environment is the shim's (`environ`): Lean's own listing changes
 an entry that is not UTF-8. A process's words and directory are read from Linux's `/proc` in Lean
 (`cmdlineOf`, and `dirOf` through `readLink`); on a host without it, the
@@ -582,16 +583,30 @@ def replaceFile (mode : UInt32) (path : String) (bytes : ByteArray)
   let _ ← fsyncPath (if dir.isEmpty then "." else dir) (directory := true)
 
 /-- Create the file at `path` holding `bytes`, whole and durably, with exactly the mode `mode`,
-only where no file is: write them to a temporary sibling that names this process and a random
-number, made with that mode before a byte goes in (`writeFile`), flush it (`fsyncPath`), link it
-at `path`, which the file system refuses when a file is there, remove the sibling and flush the
-directory. `true` once created; `false` when a file was at `path`, which stays as it was. Any
-other failure throws and leaves `path` as it was. -/
-def createFile (mode : UInt32) (path : String) (bytes : ByteArray) : IO Bool := do
-  let tmp := s!"{path}.{← IO.Process.getPID}-{← IO.rand 0 0xFFFFFFFF}.new"
-  writeFile mode tmp bytes (fresh := true)
+only where no file is: write them to a temporary sibling, made with that mode before a byte goes
+in (`writeFile`), the one `sibling` names where it names one, which this empties first where a
+file is there and leaves where its flush fails, as `replaceFile` does its own, for a file whose
+writers take turns, and otherwise a fresh one that names this process and a random number, which
+goes where its flush fails; flush it (`fsyncPath`), link it at `path`, which the file system
+refuses when a file is there, remove the sibling and flush the directory. `true` once created;
+`false` when a file was at `path`, which stays as it was. Any other failure throws and leaves
+`path` as it was. `commit` is asked right before the link, the creation's commit: when it says
+no, the temporary sibling goes and this throws, leaving `path` as it was. -/
+def createFile (mode : UInt32) (path : String) (bytes : ByteArray) (commit : IO Bool := pure true)
+    (sibling : Option String := none) : IO Bool := do
+  let unique := s!"{path}.{← IO.Process.getPID}-{← IO.rand 0 0xFFFFFFFF}.new"
+  let tmp := sibling.getD unique
+  writeFile mode tmp bytes (fresh := sibling.isNone)
+  try
+    discard <| fsyncPath tmp
+  catch error =>
+    -- a named sibling stays for the next of its writers, as `replaceFile` leaves its own
+    if sibling.isNone then
+      discard <| (IO.FS.removeFile tmp).toBaseIO
+    throw error
   let link : IO Bool := do
-    let _ ← fsyncPath tmp
+    unless ← commit do
+      throw (IO.userError s!"{path} was not created: its writer gave the write up")
     match ← (IO.FS.hardLink tmp path).toBaseIO with
     | .ok () =>
       pure true
@@ -612,6 +627,55 @@ def createFile (mode : UInt32) (path : String) (bytes : ByteArray) : IO Bool := 
     let dir := ((System.FilePath.mk path).parent.map (·.toString)).getD ""
     let _ ← fsyncPath (if dir.isEmpty then "." else dir) (directory := true)
   return linked
+
+/-- What a failed call says, in the system's words, on one line: the first line of Lean's runtime's
+text of `error`, its kind, the system's code and words, without the line that names the path, which
+the words that tell of the failure name. -/
+private def failedWords (error : IO.Error) : String := ((toString error).splitOn "\n").headD ""
+
+/-- What a read of the whole file at `path` finds, through Lean's runtime (`IO.FS.readBinFile`):
+its bytes; nothing, only where the system says that no file is there, `ENOENT`, which Lean's
+runtime alone reports as `noFileOrDirectory`; and otherwise that the read failed, in the system's
+words on one line (`failedWords`), as where a permission is refused, a name on the way is no
+directory or the device fails, which tells nothing of what is there. -/
+def readFound (path : String) : IO (Os.Found ByteArray) := do
+  checkCString "readFound path" path
+  match ← (IO.FS.readBinFile path).toBaseIO with
+  | .ok bytes =>
+    return .found bytes
+  | .error (.noFileOrDirectory ..) =>
+    return .missing
+  | .error error =>
+    return .failed (failedWords error)
+
+/-- What a look at `path` finds, through Lean's runtime (`System.FilePath.metadata`, stat(2), which
+follows a link): something; nothing, only where the system says that nothing is there, `ENOENT`;
+and otherwise that the look failed, in the system's words on one line (`failedWords`), which tells
+nothing of what is there. -/
+def lookFound (path : String) : IO (Os.Found Unit) := do
+  checkCString "lookFound path" path
+  match ← (System.FilePath.metadata path).toBaseIO with
+  | .ok _ =>
+    return .found ()
+  | .error (.noFileOrDirectory ..) =>
+    return .missing
+  | .error error =>
+    return .failed (failedWords error)
+
+/-- What a listing of the directory at `path` finds, through Lean's runtime
+(`System.FilePath.readDir`): the name of each entry in it, in the order the system gives them;
+nothing, only where the system says that no directory is there, `ENOENT`; and otherwise that the
+listing failed, in the system's words on one line (`failedWords`), as where `path` names something
+that is no directory, which tells nothing of what is there. -/
+def listFound (path : String) : IO (Os.Found (List String)) := do
+  checkCString "listFound path" path
+  match ← (System.FilePath.readDir path).toBaseIO with
+  | .ok entries =>
+    return .found (entries.toList.map (·.fileName))
+  | .error (.noFileOrDirectory ..) =>
+    return .missing
+  | .error error =>
+    return .failed (failedWords error)
 
 /-- What `spawnDetached`'s `/bin/sh` runs, its words after it the log, a umask that leaves no
 permission the log's mode does not give and what the program holds on descriptor 3, `0` for the

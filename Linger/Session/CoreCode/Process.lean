@@ -36,11 +36,13 @@ an upgrade (`Disk`). -/
 namespace Linger.Session
 
 /-- **linger's session process**, the bundle `user_alone`, `one_owner`, `files_outlast_cleaners`,
-`told_once`, `runs_what_was_asked`, `environment_exact`, `stops_exactly`, `answers_true`,
-`bounded`, `handed_fits`, `patient`, `upgrade_continues`, `signals_standard`, `stop_heard`,
-`end_heard`, `disk_waits_bounded`, `late_disk_told` and `late_writes_undone` state: each field is
-the function of its name, `asks` the round's decision `asksOf`, `resumes` a resume's plan
-`Start.resumePlan`, `runs` the daemon's decision `Start.proceeds`, `begins` its decision
+`told_once`, `start_keeps_saved`, `runs_what_was_asked`, `environment_exact`, `stops_exactly`,
+`answers_true`, `bounded`, `handed_fits`, `patient`, `upgrade_continues`, `signals_standard`,
+`stop_heard`, `end_heard`, `disk_waits_bounded`, `late_disk_told` and `late_writes_undone` state:
+each field is the function of its name, `asks` the round's decision `asksOf`, `resumes` a resume's
+plan `Start.resumePlan`, `saved` a start's reading of its look at a checkpoint `Start.savedOf`,
+`firstSave` how its first checkpoint is placed `Start.firstSave`, `runs` the daemon's decision
+`Start.proceeds`, `begins` its decision
 `Start.begins`, `keeps` its decision `Start.keeps` and `programEnv` the environment
 `Start.programEnv` gives for this linger's version,
 which the pure code calls by those names and the `WorldCode` modules through the bundle. -/
@@ -58,6 +60,8 @@ def process : Process where
   unreached := Start.unreached
   result := Start.result
   resumes := Start.resumePlan
+  saved := Start.savedOf
+  firstSave := Start.firstSave
   programOf := Start.programOf
   runs := Start.proceeds
   begins := Start.begins

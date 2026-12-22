@@ -2310,19 +2310,20 @@ name's socket while this one holds the locks is read as one ask of its `info` te
 claim's wait, and one that tells nothing then owns the name as far as this daemon can tell, which
 says so. The name's end record says the program runs before it starts and how it ended before the
 locks are released. A session is saved before anything tells that it runs (`Process.begins`): a new
-one by its first save, of its boot, on disk before the daemon listens and its program starts, and a
-resumed one by the checkpoint it loaded. Its first writes, the previous final screen's removal, the
-record that says its program runs and a new session's first save, wait at the begin fence
-(`beginFence`): one that fails in time starts nothing, which its command hears as linger's own
-failure; writes that do not all land within the fence's wait start nothing, which its command hears
-at once as a time limit that ran out, 124 (`Process.unsaved`), while the daemon holds the name until
-they are over, putting back each that lands. A session that does not start, for that or because its
-program cannot, leaves no checkpoint of its own and the record and final screen as they were. The
-daemon tells the command that began it what it did, through its request, `start` or, for an attach,
-`asks`: that its program runs, `started`; for `start`, that a live or saved session holds the name,
-`running` or `saved`, with the line `savedLine` says of the end record it reads holding the locks,
-and for `resume`, that a live one does, `running`; for either, that one that ended holds it, its
-daemon until its last writes are over (`endingLine`), `failed` with `notDone`;
+one by its first save, of its boot, `saveFirst`, which creates its checkpoint and never replaces one
+(`start_keeps_saved`), on disk before the daemon listens and its program starts, and a resumed one
+by the checkpoint it loaded, whose later saves are `saveCkpt`'s. Its first writes, the previous
+final screen's removal, the record that says its program runs and a new session's first save, wait
+at the begin fence (`beginFence`): one that fails in time starts nothing, which its command hears as
+linger's own failure; writes that do not all land within the fence's wait start nothing, which its
+command hears at once as a time limit that ran out, 124 (`Process.unsaved`), while the daemon holds
+the name until they are over, putting back each that lands. A session that does not start, for that
+or because its program cannot, leaves no checkpoint of its own and the record and final screen as
+they were. The daemon tells the command that began it what it did, through its request, `start` or,
+for an attach, `asks`: that its program runs, `started`; for `start`, that a live or saved session
+holds the name, `running` or `saved`, with the line `savedLine` says of the end record it reads
+holding the locks, and for `resume`, that a live one does, `running`; for either, that one that
+ended holds it, its daemon until its last writes are over (`endingLine`), `failed` with `notDone`;
 that no session holds the name, `missing`; or else that nothing started, `failed`, with the status
 that command answers. `missing` and `failed` carry the whole line the command says, which names the
 session and says that it did not start, or, a saved one, resume, and why, but for a refusal it would
@@ -2337,15 +2338,16 @@ the name of `client`, the client whose request began the daemon, as its starter 
 resumed one keeps the fields it saved. With `start`, it takes the name only when no live, ended or
 saved session holds it, never resumes one, decided before the program's start by the result of one
 that goes, since a session that holds the name keeps it whatever the start would do
-(`Start.result`), runs the program in `cwd` or not at all, and tells `start` what it did. With
-`resume` as well, it runs only a saved session's program again, an ended one included, as `recover
-false` decides, and starts nothing for a live session or one whose daemon still holds its name as
-it ends, a name no session holds (`Start.resumeOf`) or a checkpoint that does not decode.
+(`Start.result`), a look at the name's checkpoint that fails otherwise than ENOENT reading as one
+that found it (`Process.saved`), runs the program in `cwd` or not at all, and tells `start` what it
+did. With `resume` as well, it runs only a saved session's program again, an ended one included, as
+`recover false` decides, and starts nothing for a live session or one whose daemon still holds its
+name as it ends, a name no session holds (`Start.resumeOf`) or a checkpoint that does not decode.
 Whichever command began it, it takes that command's ticket before the session is visible, and
 starts nothing when the command took it first (`Start.proceeds`). -/
 def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : String)
-    (argv : List String) (saveCkpt : IO Bool → M.State → IO Unit) (dropCkpt : IO Unit)
-    (recover : Bool → IO Recovered) (record : RecordFile M) (client : String)
+    (argv : List String) (saveFirst : IO Bool → M.State → IO Unit) (saveCkpt : M.State → IO Unit)
+    (dropCkpt : IO Unit) (recover : Bool → IO Recovered) (record : RecordFile M) (client : String)
     (start : Option Request := none) (resume : Bool := false)
     (asks : Request := { take := pure true, tell := fun _ => pure () })
     (handed : Option (List (List UInt8)) := none) : IO Unit := do
@@ -2383,8 +2385,13 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
           if start.isNone then
             throw (IO.userError why)
           return
+      -- of a start, a look at the checkpoint that fails otherwise than ENOENT tells nothing of a
+      -- saved session: it reads as one that found the checkpoint, whose read, holding the name's
+      -- locks, refuses as every command refuses it, so that the start starts nothing
+      -- (`start_keeps_saved`)
       if let some req := start then
-        let saved ← System.FilePath.pathExists (← Paths.ckptPath id)
+        let saved :=
+          (Linger.Session.process.saved (← Os.Shell.lookFound (← Paths.ckptPath id))).getD true
         if resume then
           match Linger.Session.process.resumes heard saved with
           | .running =>
@@ -2588,7 +2595,7 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
         beginFence
             ([(.final, record.dropFinalIf), (.record, (record.saveIf · (.running none)))] ++
               if restore.isSome then []
-              else [(.checkpoint, (saveCkpt · (M.boot vt0 fields (metadata ""))))])
+              else [(.checkpoint, (saveFirst · (M.boot vt0 fields (metadata ""))))])
             decided undo | return
       unless Linger.Session.process.begins (restore.isSome || landed.contains .checkpoint) do
         let why := "no save holds it"
@@ -2652,9 +2659,9 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
             IO.mkRef
                 ({ st, listenFd, ptyFd, childPid := pid, owned := ← IO.mkRef [],
                    signals := signals.map (·.1), signalWrite := signals.map (·.2), locks,
-                   daemonLock, notifyFd, saveCkpt := saveCkpt (pure true), dropCkpt,
-                   saveRecord := record.save, saveFinal := record.saveFinal,
-                   dropFinal := record.restoreFinal none, refreshFiles := refreshFiles id } :
+                   daemonLock, notifyFd, saveCkpt, dropCkpt, saveRecord := record.save,
+                   saveFinal := record.saveFinal, dropFinal := record.restoreFinal none,
+                   refreshFiles := refreshFiles id } :
                   Rt M)
           run id argv.isEmpty record latest
         finally

@@ -455,18 +455,73 @@ def Client.damagedAsMissing {V : Type} (K : Client.Policy V) (store : Session.Ch
     Client.Policy V :=
   { K with
     recover := fun create file =>
-      ((file.bind store.load).map Recovery.resume).getD
-        (if create then .fresh else .refuse .notFound) }
+      match file with
+      | .found bytes =>
+        ((store.load bytes).map Recovery.resume).getD (if create then .fresh else .refuse .notFound)
+      | file => K.recover create file }
+
+/-- A wrong client: one that takes a checkpoint it could not read for no checkpoint, as one that
+read every failure of a look as no file did, and so starts a new session over it when it may. -/
+@[expose]
+def Client.unreadAsMissing {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with
+    recover := fun create file =>
+      match file with
+      | .failed _ => K.recover create .missing
+      | file => K.recover create file }
+
+/-- A wrong client: one that says of every file of a name's it loads no session from that it is
+damaged and that `linger kill` discards it, as linger said of every checkpoint that did not decode,
+so that a person told to discard a checkpoint a newer linger wrote, or one a read could not read,
+loses a session another linger or a later read would resume. -/
+@[expose]
+def Client.suggestsKill {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with
+    unloaded := fun file name path _ =>
+      s!"session '{name}': its {file.noun} {path} is damaged and does not decode, so it stays as \
+        it is; linger kill {name} discards it" }
+
+/-- A wrong client: one that says of bytes a newer linger wrote what it says of damaged ones, so
+that a person is not told that the linger that wrote them reads them. -/
+@[expose]
+def Client.newerAsDamaged {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with
+    unloaded := fun file name path read =>
+      match read with
+      | .found _ => K.unloaded file name path (.found ByteArray.empty)
+      | read => K.unloaded file name path read }
 
 /-- A wrong client: one whose capture shows a final screen before the checkpoint it read. -/
 @[expose]
 def Client.finalFirst {V : Type} (K : Client.Policy V) : Client.Policy V :=
-  { K with shows := fun saved final => K.shows (final.or saved) none }
+  { K with
+    shows := fun saved final =>
+      match final with
+      | .missing => K.shows saved .missing
+      | final => K.shows final .missing }
 
 /-- A wrong client: one whose capture reads only a checkpoint, never a final screen. -/
 @[expose]
 def Client.checkpointOnly {V : Type} (K : Client.Policy V) : Client.Policy V :=
-  { K with shows := fun saved _ => K.shows saved none }
+  { K with shows := fun saved _ => K.shows saved .missing }
+
+/-- A wrong client: one whose capture takes a checkpoint it could not read for no checkpoint, as
+one that read every failure of a look as no file did, and so shows the final screen, or that no
+session holds the name, of a name whose checkpoint a later read would resume. -/
+@[expose]
+def Client.unreadAsNoCheckpoint {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with
+    shows := fun saved final =>
+      match saved with
+      | .failed _ => K.shows .missing final
+      | saved => K.shows saved final }
+
+/-- A wrong client: one that says of a name a read of the names directory tells nothing of that no
+session holds it, as one that took every entry it could not read for none did, so that a person
+told so starts a new session under a name whose entry a crash left without its ID. -/
+@[expose]
+def Client.unresolvedAsMissing {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with unresolved := fun name _ _ => (.notFound, s!"no session '{name}'") }
 
 /-- A wrong client: one that starts a new session over every name no live session holds, whatever
 its checkpoint holds. -/

@@ -930,29 +930,30 @@ namespace Linger.App
 (`K`), whose `recover` decides what a command does with the bytes at a name's checkpoint path and
 whose `shows` what a capture shows of the files it read, how linger writes a checkpoint and reads it
 (`store`), the terminal's operations and the states its decoder's door admits (`decodable`), how a
-session boots and steps, the terminal a boot starts from of what loads (`bootVt`), the terminal,
-the record fields and the directory a session's checkpoint holds (`cwd`), and linger's import
-(`I`), whose checkpoint of a tmux pane an adopted pane resumes: a checkpoint saved of a terminal a
-session can hold resumes, through the terminal `bootVt` chooses of what loads, to that terminal
-with its parser state forgotten and to the record fields it may keep, whatever metadata the resume
-gives it; a command resumes the checkpoint at the name's path whenever one loads there, refuses
-bytes that do not load as not done, and with no file starts a new session when it may and answers
-that there is none when it may not; an adopted tmux pane resumes in its directory, its record
-naming its command, its saved command and whether its screen was saved; a capture of a name no
-live session holds shows the terminal of its checkpoint whenever one loads, and with no checkpoint
-the terminal of the final screen its program left, a file there that does not load showing that it
-is damaged, never passed over for the other, and a name with neither showing that no session holds
-it; a boot starts from the terminal that loads, and with none from an 80-column, 24-row one, the
-size tmux gives a session started detached, until a client sizes it; at every state a boot's
-trace reaches, the directory its checkpoint saves, which a resumed session's program starts in, is
-the one the session started in, its metadata's `"start_dir"`; an adopted tmux pane resumes on the
-screen its capture draws on a fresh terminal of the pane's size, then the notice of its saved
-command (`Import.Resurrect.commandNotice`), each quiesced; a capture, as terminal input, is its
-first `I.captureLimit` bytes, the archive's final newline dropped and each other newline a carriage
-return and a line feed (`Import.Resurrect.captureInput`); and an adopted pane's record holds the
-fields that record it (`Import.Resurrect.paneLabels`), its source identity, title, commands, window
-title and whether its screen was saved, then the description its window's name gives it
-(`Session.Checkpoint.importDescription`), which `ls` shows as its caption. -/
+session boots and steps, the terminal a boot starts from of what loads (`bootVt`), the terminal, the
+record fields and the directory a session's checkpoint holds (`cwd`), and linger's import (`I`),
+whose checkpoint of a tmux pane an adopted pane resumes: a checkpoint saved of a terminal a session
+can hold resumes, through the terminal `bootVt` chooses of what loads, to that terminal with its
+parser state forgotten and to the record fields it may keep, whatever metadata the resume gives it;
+a command resumes the checkpoint at the name's path whenever one loads there, refuses bytes that do
+not load as not done, with no file, which ENOENT alone says, starts a new session when it may and
+answers that there is none when it may not, and of any other failed read starts nothing and answers
+that linger failed; an adopted tmux pane resumes in its directory, its record naming its command,
+its saved command and whether its screen was saved; a capture of a name no live session holds shows
+the terminal of its checkpoint whenever one loads, and with no checkpoint the terminal of the final
+screen its program left, a file there that does not load showing that it is damaged and one whose
+read failed that it could not be read, never passed over for the other, and a name with neither
+showing that no session holds it; a boot starts from the terminal that loads, and with none from an
+80-column, 24-row one, the size tmux gives a session started detached, until a client sizes it; at
+every state a boot's trace reaches, the directory its checkpoint saves, which a resumed session's
+program starts in, is the one the session started in, its metadata's `"start_dir"`; an adopted tmux
+pane resumes on the screen its capture draws on a fresh terminal of the pane's size, then the notice
+of its saved command (`Import.Resurrect.commandNotice`), each quiesced; a capture, as terminal
+input, is its first `I.captureLimit` bytes, the archive's final newline dropped and each other
+newline a carriage return and a line feed (`Import.Resurrect.captureInput`); and an adopted pane's
+record holds the fields that record it (`Import.Resurrect.paneLabels`), its source identity, title,
+commands, window title and whether its screen was saved, then the description its window's name
+gives it (`Session.Checkpoint.importDescription`), which `ls` shows as its caption. -/
 @[expose, reducible]
 def ResumeRestores {V S P : Type} (K : Client.Policy V) (store : Session.Checkpoint.Store V)
     (init : Nat → Nat → V) (feed : V → List UInt8 → V) (resize : V → Nat → Nat → V)
@@ -972,11 +973,12 @@ def ResumeRestores {V S P : Type} (K : Client.Policy V) (store : Session.Checkpo
                 (boot (bootVt ((store.load (store.save c)).map (·.vt)))
                   (((store.load (store.save c)).map (·.fields)).getD []) metaKv) =
               (c.fields.filter (Session.recordField ·.1)).take Session.maxFields) ∧
-    (∀ (create : Bool) (file : Option ByteArray),
+    (∀ (create : Bool) (file : Os.Found ByteArray),
       K.recover create file =
-        (file.map fun bytes =>
-              ((store.load bytes).map Recovery.resume).getD (.refuse .notDone)).getD
-          (if create then .fresh else .refuse .notFound)) ∧
+        match file with
+        | .missing => if create then .fresh else .refuse .notFound
+        | .found bytes => ((store.load bytes).map Recovery.resume).getD (.refuse .notDone)
+        | .failed _ => .refuse .failed) ∧
     (∀ (pane : Import.Resurrect.Pane) (contents : Option String),
       (I.checkpoint pane contents).cwd = pane.dir ∧
         (I.checkpoint pane contents).fields.lookup "tmux.command" = some pane.details.command ∧
@@ -984,15 +986,18 @@ def ResumeRestores {V S P : Type} (K : Client.Policy V) (store : Session.Checkpo
           some pane.details.savedCommand ∧
         (I.checkpoint pane contents).fields.lookup "tmux.capture" =
           some (if contents.isSome then "saved" else "none")) ∧
-    (∀ (saved final : Option ByteArray),
+    (∀ (saved final : Os.Found ByteArray),
       K.shows saved final =
-        (saved.map fun bytes =>
-              ((store.load bytes).map fun c => Capture.Shown.screen c.vt).getD
-                (.damaged .checkpoint)).getD
-          ((final.map fun bytes =>
-                ((store.load bytes).map fun c => Capture.Shown.screen c.vt).getD
-                  (.damaged .finalScreen)).getD
-            .missing)) ∧
+        match saved with
+        | .found bytes =>
+          ((store.load bytes).map fun c => Capture.Shown.screen c.vt).getD (.damaged .checkpoint)
+        | .failed why => .unread .checkpoint why
+        | .missing =>
+          match final with
+          | .found bytes =>
+            ((store.load bytes).map fun c => Capture.Shown.screen c.vt).getD (.damaged .finalScreen)
+          | .failed why => .unread .finalScreen why
+          | .missing => .missing) ∧
     (∀ (restored : Option V), bootVt restored = restored.getD (init 80 24)) ∧
     (∀ (vt : V) (fields metadata : List (String × String)) (evs : List Session.Event),
       cwd (Session.trace step (boot vt fields metadata) evs).1 =
@@ -1010,6 +1015,24 @@ def ResumeRestores {V S P : Type} (K : Client.Policy V) (store : Session.Checkpo
       (I.checkpoint pane contents).fields =
         Import.Resurrect.paneLabels pane contents ++
           Session.Checkpoint.importDescription (Import.Resurrect.paneLabels pane contents)
+
+/-! ## What a command says of a file it loads no session from -/
+
+/-- **A command says truly why it loads no session from a name's file** (`unloaded_told`), given
+linger's client (`K`): of a name's checkpoint or final screen it loads no session from, a command
+says what `Recovery.says` says of what its read found, each saying that the file stays as it is:
+that no session holds the name where no file is there; that the file could not be read, in the
+system's words, where the read failed for any other reason; that a newer linger wrote it, in a
+format this one does not read, where its header names a format past this linger's
+(`Session.Checkpoint.newer`); and otherwise that it is damaged and does not decode. Of a name a read
+of the names directory tells nothing of (`Session.Names.Unread`), a command answers and says what
+`Recovery.unresolved` says: which entry and why, never that no session holds the name. No words
+tell the person to discard such a file, which may hold a session the linger that wrote it, or a
+read that succeeds, resumes. -/
+@[expose, reducible]
+def UnloadedTold {V : Type} (K : Client.Policy V) : Prop :=
+  (∀ file name path read, K.unloaded file name path read = Recovery.says file name path read) ∧
+    ∀ name dir why, K.unresolved name dir why = Recovery.unresolved name dir why
 
 /-! ## What a crash costs -/
 
@@ -1045,7 +1068,8 @@ def CrashCostsLastSave {V S P : Type} (K : Client.Policy V) (store : Session.Che
       Terminal.Vt.Live init feed resize quiesce decodable old.vt →
         Terminal.Vt.Live init feed resize quiesce decodable new.vt →
         ∃ c,
-          K.recover create (afterCrash (some (store.save old)) (store.save new) synced) =
+          K.recover create
+                (Os.Found.ofOption (afterCrash (some (store.save old)) (store.save new) synced)) =
               .resume c ∧
             (c = { new with vt := quiesce new.vt } ∨
               synced = false ∧ c = { old with vt := quiesce old.vt })) ∧
@@ -2222,7 +2246,7 @@ def KeptAlike {V : Type} (K : Client.Policy V) (P : Session.Process) : Prop :=
         K.discard (K.kept record checkpoint final pane) = .save ∨
           ∃ outcome, K.kept record checkpoint final pane = .unseen outcome) ∧
     (∀ (record : Option (List UInt8)) (saved final : Option ByteArray) (pane : Bool),
-      K.shows saved final = .missing ↔
+      K.shows (Os.Found.ofOption saved) (Os.Found.ofOption final) = .missing ↔
         K.discard (K.kept record saved.isSome final.isSome pane) ≠ .save ∧
           K.discard (K.kept record saved.isSome final.isSome pane) ≠ .screen) ∧
     (∀ (record : Option (List UInt8)) (checkpoint final pane : Bool)

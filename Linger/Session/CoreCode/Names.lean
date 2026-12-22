@@ -118,6 +118,70 @@ def Rename.plan (valid oldHeld older newHeld : Bool) : Rename.Plan :=
     if !oldHeld then .refuse .missing
     else if newHeld then .refuse .taken else if older then .refuse .older else .move
 
+/-- What a sweep removes of the state directory's files, of what a read of the names directory
+and the listings of the state directory found: the files `swept` says of the names table and the
+files they found whole (`wholeOf`, `filesOf`), and none otherwise. -/
+def sweepOf (read : Read) (held replaced : List String) (listing : Listing) : List Migrate.File :=
+  ((wholeOf entryName idOf read).toOption.bind fun t =>
+        (filesOf listing).toOption.map (swept t held replaced)).getD
+    []
+
+/-- The sessions whose records a sweep keeps though no name leads to them, of what a read of the
+names directory and the listings of the state directory found: those `orphaned` says of the names
+table and the files they found whole (`wholeOf`, `filesOf`), and none otherwise. -/
+def orphansOf (read : Read) (held replaced : List String) (listing : Listing) : List String :=
+  ((wholeOf entryName idOf read).toOption.bind fun t =>
+        (filesOf listing).toOption.map (orphaned t held replaced)).getD
+    []
+
+/-- What a prune removes of the names table, of what a read of the names directory and the
+listings of the state directory found: each entry `pruned` does not keep of the names table and
+the files they found whole (`wholeOf`, `filesOf`), and none otherwise. -/
+def pruneOf (read : Read) (held : List String) (listing : Listing) : Table :=
+  ((wholeOf entryName idOf read).toOption.bind fun t =>
+        (filesOf listing).toOption.map fun files => t.removeAll (pruned t held files)).getD
+    []
+
+/-- What each change of an entry flushes to the device: the bytes it places, before placing them,
+and the directory, once the change returned. -/
+def flushes : Os.Place.Flushes := { bytes := true, directory := true }
+
+/-- The names table of the entries `files` holds whose bytes a read found, as `entryName` and
+`idOf` read them. -/
+def readTable (files : List (String × Os.Found (List UInt8))) : Table :=
+  (files.filterMap fun file =>
+        match file.2 with
+        | .found bytes => some (file.1, bytes)
+        | _ => none).filterMap
+    fun file => (entryName file.1).bind fun name => (idOf file.2).map (name, ·)
+
+/-- Where what a read of the names directory found leads `name`: nowhere it can tell where the
+names directory could not be listed, or where the name's entry holds no ID or could not be read;
+and otherwise where `resolve` leads it in the entries the read could read (`readTable`). -/
+def lookupIn (read : Read) (name : String) : Lookup :=
+  match read with
+  | .failed why => .unread (.unlisted why)
+  | .missing => .leads (resolve [] name)
+  | .found files =>
+    match files.find? fun file => entryName file.1 == some name with
+    | some (file, .found bytes) =>
+      if (idOf bytes).isSome then .leads (resolve (readTable files) name) else .unread (.empty file)
+    | some (file, .failed why) => .unread (.failed file why)
+    | _ => .leads (resolve (readTable files) name)
+
+/-- The entries a read of the names directory found but could not read, each name and why: each
+file of a listing whose name holds a name, its bytes holding no ID or its read having failed, and
+none otherwise. -/
+def unreadIn : Read → List (String × Unread)
+  | .found files =>
+    files.filterMap fun file =>
+      (entryName file.1).bind fun name =>
+        match file.2 with
+        | .found bytes => if (idOf bytes).isSome then none else some (name, .empty file.1)
+        | .failed why => some (name, .failed file.1 why)
+        | .missing => none
+  | _ => []
+
 end Linger.Session.Names
 
 namespace Linger.Session
@@ -126,11 +190,16 @@ namespace Linger.Session
 each field is the function of its name in `Linger.Session.Names`, `renamePlan` its `Rename.plan`,
 `enters`, `release` and `onLock` `Claim.enters`, `Locks.release` and `Claim.move`
 (`Linger/Session/CoreCode/Claim.lean`), which the pure code calls by those names and the runtime
-through the bundle, `migrate`, `sweep` and `prune` the specification's own (`Names.migrate`,
-`Names.swept`, `Names.pruned`), which a command's load, a sweep of the files no name leads to and a
-prune of the names no session holds plan by, and
-`relocate` `Migrate.plan` (`Linger/Session/CoreCode/Migrate.lean`), which a migration of an older
-linger's state plans by. -/
+through the bundle, `migrate` the specification's own (`Names.migrate`), which a command's load
+plans by, `sweep` and `prune` the specification's `Names.swept` and `Names.pruned` of reads found
+whole (`sweepOf`, `pruneOf`), which a sweep of the files no name leads to and a prune of the names
+no session holds plan by, `orphans` its `Names.orphaned` of such reads (`orphansOf`), which a sweep
+tells, `flushes` what each change of an entry flushes (`Names.flushes`),
+`lookup` where a read of the names directory leads a name (`Names.lookupIn`), which a command's
+resolution of a name goes by, `unread` the entries such a read could not read (`Names.unreadIn`),
+which a listing of every session tells, and `relocate` `Migrate.plan`
+(`Linger/Session/CoreCode/Migrate.lean`), which a migration of an older linger's state plans
+by. -/
 @[expose]
 def names : Names.Directory where
   resolve := Names.resolve
@@ -149,7 +218,11 @@ def names : Names.Directory where
   lockWaitMs := Names.lockWaitMs
   migrate := Names.migrate
   relocate := Migrate.plan
-  sweep := Names.swept
-  prune := Names.pruned
+  sweep := Names.sweepOf
+  orphans := Names.orphansOf
+  prune := Names.pruneOf
+  flushes := Names.flushes
+  lookup := Names.lookupIn
+  unread := Names.unreadIn
 
 end Linger.Session

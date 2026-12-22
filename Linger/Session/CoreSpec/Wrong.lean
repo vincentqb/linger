@@ -1273,6 +1273,36 @@ def sweptBy (named' : Table → String → Bool) (t : Table) (held replaced : Li
   files.filter fun f =>
     (Migrate.File.id f).any fun id => !held.contains id && (replaced.contains id || !named' t id)
 
+/-- A sweep of the names directory `N` that removes, of what a read of the names directory and the
+listings of the state directory found, what `sweep'` says of the names table and the files they
+found whole, and none otherwise: a wrong sweep's, where `sweep'` is wrong. -/
+@[expose]
+def sweepWhole (N : Directory)
+    (sweep' : Table → List String → List String → List Migrate.File → List Migrate.File)
+    (read : Read) (held replaced : List String) (listing : Listing) : List Migrate.File :=
+  ((wholeOf N.entryName N.idOf read).toOption.bind fun t =>
+        (filesOf listing).toOption.map (sweep' t held replaced)).getD
+    []
+
+/-- A prune of the names directory `N` that removes, of what a read of the names directory and the
+listings of the state directory found, each entry `prune'` does not keep of the names table and the
+files they found whole, and none otherwise: a wrong prune's, where `prune'` is wrong. -/
+@[expose]
+def pruneWhole (N : Directory) (prune' : Table → List String → List Migrate.File → Table)
+    (read : Read) (held : List String) (listing : Listing) : Table :=
+  ((wholeOf N.entryName N.idOf read).toOption.bind fun t =>
+        (filesOf listing).toOption.map fun files => t.removeAll (prune' t held files)).getD
+    []
+
+/-- The files the listings of the state directory found, taking a listing that failed for one that
+found no file, as a sweep's listing did. -/
+@[expose]
+def listed : Listing → List Migrate.File
+  | [] => []
+  | (dir, .found names) :: rest =>
+    names.map (fun name => ({ dir := dir, name := name } : Migrate.File)) ++ listed rest
+  | _ :: rest => listed rest
+
 /-- The `k`th name a migrated session may take, as `candidate` gives it, but cut at a character
 rather than between glyphs: the longest start of the name as a title shows it whose UTF-8 leaves
 room within `Target.Name.maxBytes` for `-` and the digits of `k`, so that the first half of a flag
@@ -1585,14 +1615,14 @@ name. The headline that no record outlives every name that leads to its session 
 reject it. -/
 @[expose]
 def sweepsHeld (N : Directory) : Directory :=
-  { N with sweep := fun t _ replaced files => swept t [] replaced files }
+  { N with sweep := sweepWhole N fun t _ replaced files => swept t [] replaced files }
 
 /-- A wrong directory: `N`, but a sweep takes an ID for named only where an entry leads to it, so
 that it removes the files of every session whose name is its ID, as a key's is. The headline that
 no record outlives every name that leads to its session is shown to reject it. -/
 @[expose]
 def sweepsKeys (N : Directory) : Directory :=
-  { N with sweep := sweptBy fun t id => t.any (·.2 == id) }
+  { N with sweep := sweepWhole N (sweptBy fun t id => t.any (·.2 == id)) }
 
 /-- A wrong directory: `N`, but a sweep takes every key for named, one an entry has taken as its
 name too, so that the records of a session whose name a rename gave another stay, and come back
@@ -1600,7 +1630,8 @@ under that name when the entry moves on. The headline that no record outlives ev
 leads to its session is shown to reject it. -/
 @[expose]
 def keepsShadowed (N : Directory) : Directory :=
-  { N with sweep := sweptBy fun t id => t.any (·.2 == id) || decide (Target.Name.Valid id) }
+  { N with
+    sweep := sweepWhole N (sweptBy fun t id => t.any (·.2 == id) || decide (Target.Name.Valid id)) }
 
 /-- A wrong directory: `N`, but a sweep takes an ID for named only where it is a key no entry has
 as its name, so that it removes the files of every session an entry leads to, a renamed one's and
@@ -1608,7 +1639,9 @@ a fresh ID's. The headline that no record outlives every name that leads to its 
 to reject it. -/
 @[expose]
 def sweepsEntered (N : Directory) : Directory :=
-  { N with sweep := sweptBy fun t id => decide (Target.Name.Valid id) && !t.any (·.1 == id) }
+  { N with
+    sweep :=
+      sweepWhole N (sweptBy fun t id => decide (Target.Name.Valid id) && !t.any (·.1 == id)) }
 
 /-- A wrong directory: `N`, but a sweep also removes every file it cannot tell the session of, such
 as one a person keeps among the logs. The headline that no record outlives every name that leads
@@ -1616,10 +1649,11 @@ to its session is shown to reject it. -/
 @[expose]
 def sweepsStrays (N : Directory) : Directory :=
   { N with
-    sweep := fun t held replaced files =>
-      files.filter fun f =>
-        (Migrate.File.id f).all fun id =>
-          !held.contains id && (replaced.contains id || !named t id) }
+    sweep :=
+      sweepWhole N fun t held replaced files =>
+        files.filter fun f =>
+          (Migrate.File.id f).all fun id =>
+            !held.contains id && (replaced.contains id || !named t id) }
 
 /-- A wrong directory: `N`, but a sweep leaves a session's log and reports, so that its log
 outlives it. The headline that no record outlives every name that leads to its session is shown
@@ -1627,7 +1661,9 @@ to reject it. -/
 @[expose]
 def keepsLogs (N : Directory) : Directory :=
   { N with
-    sweep := fun t held replaced files => (swept t held replaced files).filter (·.dir != "logs") }
+    sweep :=
+      sweepWhole N fun t held replaced files =>
+        (swept t held replaced files).filter (·.dir != "logs") }
 
 /-- A wrong directory: `N`, but a sweep takes no account of the sessions a rename replaced, so that
 a rename onto the name of an ended session whose ID is a key leaves its records, which the key
@@ -1635,26 +1671,27 @@ leads to again once the entry is gone. The headline that no record outlives ever
 to its session is shown to reject it. -/
 @[expose]
 def keepsReplaced (N : Directory) : Directory :=
-  { N with sweep := fun t held _ files => swept t held [] files }
+  { N with sweep := sweepWhole N fun t held _ files => swept t held [] files }
 
 /-- A wrong directory: `N`, but a prune removes nothing, as no command pruned before, so that the
 entry a start gave a fresh ID outlives the start that started nothing, and keeps that ID's lock
 files with it. The headline that no name outlives its session is shown to reject it. -/
 @[expose]
-def prunesNothing (N : Directory) : Directory := { N with prune := fun t _ _ => t }
+def prunesNothing (N : Directory) : Directory := { N with prune := fun _ _ _ => [] }
 
 /-- A wrong directory: `N`, but a prune takes no live process for a holder of a session's lock, so
 that it removes the entry of a session that a start is giving its name before its first save. The
 headline that no name outlives its session is shown to reject it. -/
 @[expose]
-def prunesHeld (N : Directory) : Directory := { N with prune := fun t _ files => pruned t [] files }
+def prunesHeld (N : Directory) : Directory :=
+  { N with prune := pruneWhole N fun t _ files => pruned t [] files }
 
 /-- A wrong directory: `N`, but a prune takes no record of the state directory for a session's, so
 that it removes the entry of a session that ended or was saved, and `wait` and `resume` lose its
 name. The headline that no name outlives its session is shown to reject it. -/
 @[expose]
 def prunesRecorded (N : Directory) : Directory :=
-  { N with prune := fun t held _ => pruned t held [] }
+  { N with prune := pruneWhole N fun t held _ => pruned t held [] }
 
 /-- A wrong directory: `N`, but a prune takes a session's lock files and its log for records, as
 well as its checkpoint and its end record: `<id>.lock` at the top of the state directory, as where
@@ -1664,19 +1701,120 @@ name outlives its session is shown to reject it. -/
 @[expose]
 def keepsOnFiles (N : Directory) : Directory :=
   { N with
-    prune := fun t held files =>
-      t.filter fun e =>
-        there held files e.2 ||
-          [(⟨"", e.2 ++ ".lock"⟩ : Migrate.File), ⟨".locks", e.2 ++ ".lock"⟩,
-                ⟨".locks", e.2 ++ ".daemon"⟩, ⟨"logs", e.2 ++ ".log"⟩].any
-            files.contains }
+    prune :=
+      pruneWhole N fun t held files =>
+        t.filter fun e =>
+          there held files e.2 ||
+            [(⟨"", e.2 ++ ".lock"⟩ : Migrate.File), ⟨".locks", e.2 ++ ".lock"⟩,
+                  ⟨".locks", e.2 ++ ".daemon"⟩, ⟨"logs", e.2 ++ ".log"⟩].any
+              files.contains }
 
 /-- A wrong directory: `N`, but a prune asks of an entry's name what it should ask of its ID, so
 that it removes the entry of a renamed session that runs. The headline that no name outlives its
 session is shown to reject it. -/
 @[expose]
 def prunesByName (N : Directory) : Directory :=
-  { N with prune := fun t held files => t.filter fun e => there held files e.1 }
+  { N with prune := pruneWhole N fun t held files => t.filter fun e => there held files e.1 }
+
+/-- A wrong directory: `N`, but a sweep reads the names table of the entries it could read, leaving
+out one it could not read or whose bytes hold no ID, and takes a names directory it could not list
+for one that holds none, so that a power cut that left an entry without its ID, or a failure to read
+one, takes the files of the session it led to. The headline that no record outlives every name that
+leads to its session is shown to reject it. -/
+@[expose]
+def sweepsUnread (N : Directory) : Directory :=
+  { N with
+    sweep := fun read held replaced listing =>
+      ((filesOf listing).toOption.map (swept (readable N read) held replaced)).getD [] }
+
+/-- A wrong directory: `N`, but a sweep takes a listing of the state directory that failed for one
+that found no file, and removes the files of the listings that did not fail. The headline that no
+record outlives every name that leads to its session is shown to reject it. -/
+@[expose]
+def sweepsUnlisted (N : Directory) : Directory :=
+  { N with
+    sweep := fun read held replaced listing =>
+      ((wholeOf N.entryName N.idOf read).toOption.map fun t =>
+            swept t held replaced (listed listing)).getD
+        [] }
+
+/-- A wrong directory: `N`, but a prune reads the names table of the entries it could read, leaving
+out one it could not read or whose bytes hold no ID, and prunes it. The headline that no name
+outlives its session is shown to reject it. -/
+@[expose]
+def prunesUnread (N : Directory) : Directory :=
+  { N with
+    prune := fun read held listing =>
+      ((filesOf listing).toOption.map fun files =>
+            (readable N read).filter fun e => !there held files e.2).getD
+        [] }
+
+/-- A wrong directory: `N`, but a prune takes a listing of the state directory that failed for one
+that found no file, as one that read every failure of a look as no file did, so that it removes the
+entry of every saved session no process holds a lock of. The headline that no name outlives its
+session is shown to reject it. -/
+@[expose]
+def prunesUnlisted (N : Directory) : Directory :=
+  { N with
+    prune := fun read held listing =>
+      ((wholeOf N.entryName N.idOf read).toOption.map fun t =>
+            t.filter fun e => !there held (listed listing) e.2).getD
+        [] }
+
+/-- A wrong directory: `N`, but a change places an entry before its bytes reach the device, as a
+start's creation did, so that a crash may leave the entry empty, leading its name nowhere. The
+headline that a name outlives a crash once its change returned is shown to reject it. -/
+@[expose]
+def linksUnflushed (N : Directory) : Directory :=
+  { N with flushes := { N.flushes with bytes := false } }
+
+/-- A wrong directory: `N`, but a change never flushes the directory, as a rename's move and a
+prune's removal did, so that a crash may take back the entry a change placed or the removal of
+one. The headline that a name outlives a crash once its change returned is shown to reject it. -/
+@[expose]
+def dirUnflushed (N : Directory) : Directory :=
+  { N with flushes := { N.flushes with directory := false } }
+
+/-- A wrong directory: `N`, but a sweep removes the records of every ID no name leads to, an
+orphan's included, as linger's sweep did, so that an entry a crash, a bug or a person lost costs
+its session its checkpoint and its end record. The headline that no record outlives every name that
+leads to its session, but an orphan's, is shown to reject it. -/
+@[expose]
+def sweepsOrphans (N : Directory) : Directory := { N with sweep := sweepWhole N (sweptBy named) }
+
+/-- A wrong directory: `N`, but a sweep tells no orphan whose records it keeps, so that an entry a
+crash, a bug or a person lost goes unseen. The headline that no record outlives every name that
+leads to its session, but an orphan's, is shown to reject it. -/
+@[expose]
+def tellsNoOrphans (N : Directory) : Directory := { N with orphans := fun _ _ _ _ => [] }
+
+/-- A wrong directory: `N`, but a read leads a name whose entry it could not read, or whose entry
+holds no ID, where it leads in the entries it could read, as a command's read of the names table
+did, so that a command takes a name a crash left without its ID for one that leads nowhere, or to
+the key it spells, and may start a new session under it. The headline that no command takes a name
+it cannot read for one that leads nowhere is shown to reject it. -/
+@[expose]
+def unreadAsAbsent (N : Directory) : Directory :=
+  { N with lookup := fun read name => .leads (N.resolve (readable N read) name) }
+
+/-- A wrong directory: `N`, but a read that could not list the names directory leads every name as
+one that found no names directory does, as one that took every failure of a look for no file did.
+The headline that no command takes a name it cannot read for one that leads nowhere is shown to
+reject it. -/
+@[expose]
+def unlistedAsMissing (N : Directory) : Directory :=
+  { N with
+    lookup := fun read name =>
+      match read with
+      | .failed _ => N.lookup .missing name
+      | read => N.lookup read name }
+
+/-- A wrong directory: `N`, but a listing of every session tells no entry of the names directory
+its read could not read, as linger's listing did, which left such an entry out, so that a person
+never learns that its name exists. The headline that no command takes a name it cannot read for
+one that leads nowhere, and no listing drops it unseen, is shown to reject it. -/
+@[expose]
+def tellsNoUnread (N : Directory) : Directory := { N with unread := fun _ => [] }
 
 end Directory
 
@@ -1966,6 +2104,20 @@ command took its report, so that nothing tells an ending no command told. The he
 ending is told once rejects it. -/
 @[expose]
 def prunesUntold (P : Process) : Process := { P with keeps := fun _ => false }
+
+/-- A wrong process: a start reads a look at a name's checkpoint that failed as no file, as one that
+took every failure of `stat` for no file did, so that a start whose look an error cut short starts
+a new session over the saved one. The headline that a start never replaces a saved session rejects
+it. -/
+@[expose]
+def unreadAsUnsaved (P : Process) : Process :=
+  { P with saved := fun found => some (decide (found = .found ())) }
+
+/-- A wrong process: its daemon places a new session's first checkpoint by a rename that replaces,
+as its begin fence did, so that a checkpoint a look missed is lost to the new session's. The
+headline that a start never replaces a saved session rejects it. -/
+@[expose]
+def firstReplaces (P : Process) : Process := { P with firstSave := .replace }
 
 /-- A wrong process: its daemon keeps the records of a request whose program did not run even once
 the command that asked took its report and told the ending, so that the name, its end record and its

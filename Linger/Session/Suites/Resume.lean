@@ -7,6 +7,7 @@ import Linger.Session.WorldCode.Daemon
 import Linger.Os.CoreCode.Answer
 import Linger.Os.CoreCode.Env
 import Linger.App.CoreCode.Client
+import Linger.App.CoreCode.Cli
 public import Linger.Session.CoreCode.Machine -- shake: keep (the compiler unfolds `impl.State` publicly)
 public import Linger.Session.CoreSpec
 
@@ -703,7 +704,7 @@ private def requestDaemon (a : Env) (verb name : String) : IO (Option UInt32) :=
 
 /-- What a command whose daemon took its request and then hung did, and what that daemon did once
 it could go on: the daemon's session's first save writes the temporary file of the name's
-checkpoint (`Os.Shell.replaceFile`), past the daemon's commit point, where a FIFO that nothing
+checkpoint (`Resume.saveFirst`), past the daemon's commit point, where a FIFO that nothing
 opens holds it in its open until `run`, which runs the command, has ended and this opens the FIFO
 itself, for reading and writing, which waits for no other end; the save then refuses the FIFO,
 which cannot be flushed, so that the daemon starts nothing, reports why, and ends, removing the
@@ -1744,14 +1745,24 @@ private def attachThrewChecks (e : Env) : IO Unit := do
         the daemon starts nothing once it could ({repr ending}, fed={fed}, daemon \
         ended={ended}, listened={listened}, left {left}: {told.quote})"
 
-/-- A checkpoint whose bytes do not decode is never taken for no checkpoint: `resume` and
-`attach` refuse it, say why, start nothing and leave the file as it is, `start` refuses the name,
-saying that the checkpoint is damaged and kept and that `linger kill` discards it, and `kill`
-still discards it. The damage is what a crash or a failing disk leaves at a saved session's path: an
-empty file, the session's own checkpoint cut short, and a body that runs off its end behind a
-valid tag. That last one is deterministic: written with `Checkpoint.magic`, it passes the version
-gate, 80 and 24 read back as the geometry, and the grid's length is an `rNat` over a run of 0xFF,
-all continuation bytes, which runs off the end. -/
+/-- What linger says on standard error of a checkpoint at `path` it loads no session of `name`
+from, of what its read found, as the command line renders the line (`Client.Policy.unloaded`,
+`Cli.render`). -/
+private def unloadedSaid (name path : String) (read : Os.Found ByteArray) : String :=
+  Linger.App.cli.render { text := Linger.App.client.unloaded .checkpoint name path read }
+
+/-- A checkpoint whose bytes do not decode is never taken for no checkpoint: `resume`, `start` and
+`attach` refuse it, start nothing, leave the file as it is and say why, on the one line
+`Client.Policy.unloaded` gives, which never tells the person to discard it: that it is damaged and
+does not decode, or, of one whose header names a format past this linger's, that a newer linger
+wrote it, which reads it; and `kill` still discards it. The damage is what a crash or a failing
+disk leaves at a saved session's path: an empty file, the session's own checkpoint cut short, and
+a body that runs off its end behind a valid tag. That last one is deterministic: written with
+`Checkpoint.magic`, it passes the version gate, 80 and 24 read back as the geometry, and the
+grid's length is an `rNat` over a run of 0xFF, all continuation bytes, which runs off the end. A
+checkpoint no read can read, a link to itself (`ELOOP`), is never taken for no checkpoint either:
+the three commands refuse it, answering `failed`, saying that it could not be read, in the
+system's words, and leave the link as it is (`unreadableChecks`). -/
 private def damagedChecks (e : Env) : IO Unit := do
   let name := "damaged"
   let path := s!"{e.dir}/{name}.ckpt"
@@ -1768,32 +1779,33 @@ private def damagedChecks (e : Env) : IO Unit := do
     throw (IO.userError s!"no saved session '{name}' to damage")
   let real ← IO.FS.readBinFile path
   let corrupt := Linger.Session.Checkpoint.magic ++ [80, 24] ++ List.replicate 198 (0xFF : UInt8)
+  let newer :=
+    Linger.Session.Checkpoint.header (Linger.Session.Checkpoint.version + 1) ++
+      real.data.toList.drop 5
   for (what, bytes) in
     [("an empty checkpoint", ByteArray.empty),
       ("a checkpoint cut short", real.extract 0 (real.size / 2)),
-      ("a checkpoint whose body runs off its end", ByteArray.mk corrupt.toArray)] do
+      ("a checkpoint whose body runs off its end", ByteArray.mk corrupt.toArray),
+      ("a checkpoint a newer linger wrote", ByteArray.mk newer.toArray)] do
     -- what a command that started nothing leaves: the file as it was, and no daemon answering;
     -- the crashed daemon's socket stays, as a crash leaves it
     let untouched : IO Bool := do
       let kept ← (IO.FS.readBinFile path).toBaseIO
       return kept.toOption.map (·.toList) == some bytes.toList && (← e.info name "pid").isNone
     IO.FS.writeBinFile path bytes
+    let said := unloadedSaid name path (.found bytes)
     let (rc, _, err) ← e.cli #["resume", name]
-    expect (rc == 1 && has err "does not decode" && (← untouched))
+    expect (rc == 1 && err == said && !has err "kill" && (← untouched))
         s!"resume refuses {what}, says why, starts nothing and keeps it (rc={rc}, {err})"
-    -- nothing resumes such a checkpoint, so `start` says that it is damaged and kept, and how to
-    -- discard it, never that an attach resumes it, on the line `resume` refuses it with
+    -- nothing resumes such a checkpoint, so `start` says why, on the line `resume` refuses it
+    -- with, never that an attach resumes it or that the file should go
     let (startRc, _, startErr) ← e.cli #["start", name, "/bin/sh"]
-    expect
-        (startRc == 1 && has startErr "is damaged" && has startErr s!"linger kill {name}" &&
-          !has startErr "attach" &&
-          startErr == err &&
-          (← untouched))
-        s!"start refuses {what}, says it is damaged and kept and that kill discards it, as \
-          resume says it (rc={startRc}, {startErr})"
+    expect (startRc == 1 && startErr == said && (← untouched))
+        s!"start refuses {what}, says why as resume says it, and keeps it (rc={startRc}, \
+          {startErr})"
     let client ← e.spawn #["attach", name]
-    let said ← IO.mkRef ByteArray.empty
-    let told ← client.awaitText said (hasText · "does not decode")
+    let shown ← IO.mkRef ByteArray.empty
+    let told ← client.awaitText shown (hasText · (said.dropPrefix "linger: ").copy.trimAscii.copy)
     let attachRc ← client.awaitExit
     client.bye (sendDetach := false)
     let kept ← untouched
@@ -1805,6 +1817,54 @@ private def damagedChecks (e : Env) : IO Unit := do
   let (killRc, _, _) ← e.cli #["kill", name]
   expect (killRc == 0 && !(← System.FilePath.pathExists path))
       s!"kill discards a checkpoint that does not decode (rc={killRc})"
+
+/-- A saved session's checkpoint that no read can read, a link to itself, at its path, which the
+system says is there (`ELOOP`): `resume`, `start` and `attach` refuse it, start nothing, answer
+`failed` and say, on one line, that it could not be read, in the system's words, in the words of
+`Client.Policy.unloaded`, and leave the link as it is. -/
+private def unreadableChecks (e : Env) : IO Unit := do
+  let name := "unreadable"
+  let path := s!"{e.dir}/{name}.ckpt"
+  let made ← IO.Process.output { cmd := "ln", args := #["-s", s!"{name}.ckpt", path] }
+  unless made.exitCode == 0 do
+    throw (IO.userError s!"ln -s {name}.ckpt {path}: {made.stderr}")
+  try
+    let (before, after) :=
+      match (unloadedSaid name path (.failed "@why@")).splitOn "@why@" with
+      | [before, after] => (before, after)
+      | _ => ("", "")
+    let saysOne (err : String) : Bool :=
+      !before.isEmpty && err.startsWith before && err.endsWith after &&
+        err.length > before.length + after.length &&
+        (err.splitOn "\n").length == 2
+    let untouched : IO Bool := do
+      let link ← IO.Process.output { cmd := "readlink", args := #[path] }
+      return link.stdout == s!"{name}.ckpt\n" && (← e.info name "pid").isNone
+    let failed := Linger.Os.Answer.code .failed
+    let (rc, _, err) ← e.cli #["resume", name]
+    expect (rc == failed && saysOne err && (← untouched))
+        s!"resume refuses a checkpoint no read can read, says why on one line, starts nothing and \
+          keeps it (rc={rc}, {escapedText err})"
+    let (startRc, _, startErr) ← e.cli #["start", name, "/bin/sh"]
+    expect (startRc == failed && startErr == err && (← untouched))
+        s!"start refuses a checkpoint no read can read as resume does, and keeps it \
+          (rc={startRc}, {escapedText startErr})"
+    let client ← e.spawn #["attach", name]
+    let shown ← IO.mkRef ByteArray.empty
+    let told ← client.awaitText shown (hasText · (before.dropPrefix "linger: ").copy)
+    let attachRc ← client.awaitExit
+    client.bye (sendDetach := false)
+    let kept ← untouched
+    if (← e.info name "pid").isSome then
+      e.killAll #[name]
+    expect (told && attachRc == Int64.ofNat failed.toNat && kept)
+        s!"attach refuses a checkpoint no read can read, says why, starts nothing and keeps it \
+          (rc={attachRc})"
+  finally
+    try
+      IO.FS.removeFile path
+    catch _ =>
+      pure ()
 
 /-- The last generation the screen of the checkpoint at `path` shows, a line `GEN-<n>` the
 session printed, or `none` when the file does not decode or shows none. -/
@@ -1843,10 +1903,15 @@ def readFailRun (e : Env) (cols rows : UInt32) : IO ReadFail := do
   let readStart ← Os.Shell.monotonicMs
   let reader ← e.spawn #["attach", "read-fail"] cols rows
   let readOut ← IO.mkRef ByteArray.empty
-  -- the line both say, but for the error's own text
-  let readLine := "linger: session 'read-fail' did not resume: checkpoint read failed: "
+  -- the line both say, `Client.Policy.unloaded`'s, but for the system's words, which a check
+  -- cannot know beforehand
+  let (before, after) :=
+    match (unloadedSaid "read-fail" readPath (.failed "@why@")).splitOn "@why@" with
+    | [before, after] => (before, after)
+    | _ => ("", "")
+  let shown := (before.dropPrefix "linger: ").copy
   let gaveUp ←
-    reader.awaitText readOut (hasText · readLine) (what := "the attach of read-fail to say why")
+    reader.awaitText readOut (hasText · shown) (what := "the attach of read-fail to say why")
   let ms := (← Os.Shell.monotonicMs) - readStart
   let readRc ← reader.awaitExit "the attach of read-fail to exit"
   reader.bye (sendDetach := false)
@@ -1855,9 +1920,13 @@ def readFailRun (e : Env) (cols rows : UInt32) : IO ReadFail := do
   e.killAll #["read-fail"]
   IO.FS.removeDirAll readPath
   let held :=
-    readResume.any (fun (rc, _, err) => rc == 125 && err.startsWith readLine) && gaveUp &&
+    readResume.any
+        (fun (rc, _, err) =>
+          rc == 125 && !shown.isEmpty && err.startsWith before && err.endsWith after &&
+            err.length > before.length + after.length) &&
+      gaveUp &&
       readRc == 125 &&
-      has readLog "checkpoint read failed" &&
+      has readLog shown &&
       !readSockets.contains "read-fail.sock"
   return { held, seen := s!"{readResume.map (·.1)}, {readRc}", ms }
 
@@ -2224,6 +2293,7 @@ private def mainChecks (e : Env) : IO Unit := do
           ended, which a second kill discards, leaving `dismissed`, and then nothing \
           (rc={finalRc}, {goneRc}, {afterRc}, {endedRc}, {againRc}, {lastRc}; {ckpts3})"
   damagedChecks e
+  unreadableChecks e
   durableChecks e
   -- ── the resumed pty is born at the CHECKPOINT's size, not a fixed 80x24 ────
   -- Measured with NO sizing attach: `resume` and `send` never send `.attach`,

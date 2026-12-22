@@ -107,21 +107,22 @@ theorem kept_alike_holds : KeptAlike client Session.process := by
   · intro record saved final pane
     rcases saved with _ | bytes
     · rcases final with _ | bytes
-      · have shown : Capture.shows none none = .missing := rfl
-        simp only [client_shows, Option.isSome_none, shown, true_iff]
+      · have shown : Capture.shows .missing .missing = .missing := rfl
+        simp only [client_shows, Os.Found.ofOption, Option.isSome_none, shown, true_iff]
         rcases Kept.of_bare record pane with ⟨_, kept⟩ | ⟨kept, _⟩ | ⟨_, kept⟩ <;>
           simp [kept, Kill.discard]
-      · have shown : Capture.shows none (some bytes) ≠ .missing := by
+      · have shown : Capture.shows .missing (.found bytes) ≠ .missing := by
           simp only [Capture.shows]
           cases Session.Checkpoint.loadBytes bytes <;> simp
         obtain ⟨_, kept⟩ := Kept.of_final record pane
-        simp [kept, Kill.discard, shown]
-    · have shown : Capture.shows (some bytes) final ≠ .missing := by
+        simp [kept, Kill.discard, shown, Os.Found.ofOption]
+    · have shown : ∀ final, Capture.shows (.found bytes) final ≠ .missing := by
+        intro final
         simp only [Capture.shows]
         cases Session.Checkpoint.loadBytes bytes <;> simp
       simp only [Option.isSome_some]
       rcases Kept.of_checkpoint record final.isSome pane with ⟨_, kept⟩ | ⟨_, kept⟩ <;>
-        simp [kept, Kill.discard, shown]
+        simp [kept, Kill.discard, shown, Os.Found.ofOption]
   · intro record checkpoint final pane deadline heldSince now
     have told :
       ∀ answer : Option Session.Ending,

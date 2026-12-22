@@ -70,6 +70,14 @@ theorem process_result : process.result = Start.result := rfl
 @[simp]
 theorem process_resumes : process.resumes = Start.resumePlan := rfl
 
+/-- linger's session process reads a start's look at a name's checkpoint as `Start.savedOf` does. -/
+@[simp]
+theorem process_saved : process.saved = Start.savedOf := rfl
+
+/-- linger's session process places a new session's first checkpoint as `Start.firstSave` says. -/
+@[simp]
+theorem process_firstSave : process.firstSave = Start.firstSave := rfl
+
 /-- linger's session process reads one ask of a daemon's `info` as `Start.heard` does. -/
 @[simp]
 theorem process_heard : process.heard = Start.heard := rfl

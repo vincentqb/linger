@@ -78,6 +78,16 @@ session, after which the name keeps nothing; the screen of an ended session, kee
 how a program ended, when that is all the name keeps; or a pane, which it hides. Once the name
 keeps nothing, a kill finds no session and exits 127.
 
+Only the system saying that no file is there (`ENOENT`) means that a name keeps nothing; a file
+linger cannot load is never taken for none, and stays as it is. A checkpoint whose bytes do not
+decode, or that a newer linger wrote, which the message names, is refused by `resume`, `start`,
+`attach` and `capture`, which start nothing and exit 1; one that could not be read is refused
+alike, in the system's words, with 125. So is a name whose entry in the state directory's
+`names/` holds no session ID, exit 1, or could not be read, 125, by every command that names it.
+`linger ls` says, a line each on standard error, which entries it could not read, lists no row
+for them and then removes nothing, and which sessions it keeps whole though no name leads to
+them; its exit status stays as the listing has it.
+
 Nobody hears that a session ended before its processes have. However it ends, by its program's
 own exit, a kill or a signal to its daemon, the session first ends every process of its program's
 process group and terminal session, with SIGHUP and, for one that outlives ten seconds' grace,

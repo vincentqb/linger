@@ -21,7 +21,9 @@ children and the descriptors it does not close, which an upgrade of a session's 
 what a command hands its daemon rests on, `Env.Lists` that a program lists the environment its
 exec was given, byte for byte, which a session's program's environment rests on
 (`Os.Shell.environ`), `Place.NoReplace` that a link or a rename that may not replace never
-replaces a name, which the names of sessions rest on, `Lock.Tells` that `fstat` and `stat` tell
+replaces a name, which the names of sessions rest on, `Place.Durable` that a directory keeps
+what linger placed in it, or removed, through a crash once linger flushed it, which a name's
+survival of a power cut rests on, `Lock.Tells` that `fstat` and `stat` tell
 the file a descriptor holds from the one a path names, which a lock that its holder may delete
 rests on (`Os.Shell.flock`), `Signal.Group` that a signal to a process group reaches every
 member, which a session's ending rests on (`Os.Shell.signalGroup`), `Signal.Piped` that the
@@ -258,6 +260,21 @@ def NoReplace
             after dst = names src ∧
             after src = (if rename then none else names src) ∧
             ∀ other, other ≠ src → other ≠ dst → after other = names other
+
+/-- The file system keeps what a directory names through a crash, power loss included, once linger
+flushed it. `afterCrash flushes old new` is what a reader finds at a path once the machine crashed
+after linger changed what the path names from `old` to `new`, each `none` for no file, and the
+change returned: placing a file there by a link or a rename that may not replace
+(`Os.Shell.linkNew`, `Os.Shell.renameNew`), its bytes flushed to the device before as
+`flushes.bytes` says, or removing the file there; and then flushing the directory as
+`flushes.directory` says (`Os.Shell.fsyncPath`). Once both flushes returned the path holds `new`.
+Without the first a crash may leave an empty file or part of one, as ext4's delayed allocation
+leaves a file linked before its bytes reached the device; without the second, `old`. A reader that
+finds anything but `new` at the path after a crash that came once both flushes returned falsifies
+it. No check cuts the power. -/
+@[expose, reducible]
+def Durable (afterCrash : Flushes → Option ByteArray → Option ByteArray → Option ByteArray) :
+    Prop := ∀ old new, afterCrash ⟨true, true⟩ old new = new
 
 end Os.Place
 

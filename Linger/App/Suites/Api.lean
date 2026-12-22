@@ -2,6 +2,7 @@ module
 
 public import Verify.Harness
 import Linger.App.WorldCode.Api
+import Linger.App.CoreCode.Client
 import Linger.Os.CoreCode.Env
 import Linger.Session.CoreCode.Sockets
 
@@ -98,6 +99,26 @@ def probe (args : List String) : IO UInt32 := do
   tell report "killed" (reprStr (← Linger.App.Api.wait env ["api2"]))
   tell report "ghost" (reprStr (← Linger.App.Api.detach env "ghost"))
   tell report "remote" (reprStr (← Linger.App.Api.detach env "x@far"))
+  -- a namespace whose names directory holds an entry that holds no session ID: a listing tells
+  -- what its sweep told only to a caller that takes it, through `tell`, and a watch refuses the
+  -- name, saying why to the caller
+  let toldDir := s!"{dir}/told"
+  for d in [toldDir, s!"{toldDir}/names"] do
+    IO.FS.createDirAll d
+    chmod d 0o700
+  IO.FS.writeFile s!"{toldDir}/names/blank" ""
+  let quiet : Linger.App.Api.Env := { env with dirs := { sockets := toldDir, state := toldDir } }
+  let heard ← IO.mkRef (#[] : Array String)
+  let before := (← said.get).size
+  tell report "untold" (reprStr (← Linger.App.Api.list quiet (.every true false)).found)
+  tell report "told"
+      (reprStr
+        (←
+            Linger.App.Api.list { quiet with tell := fun s => heard.modify (·.push s.text) }
+                (.every true false)).found)
+  tell report "listsSaid" (toString ((← said.get).size - before))
+  tell report "heard" (String.intercalate " | " (← heard.get).toList)
+  tell report "watch" (reprStr (← Linger.App.Api.watch quiet "blank" fun _ => pure .done))
   tell report "said" (String.intercalate " | " (← said.get).toList)
   return 0
 
@@ -175,6 +196,17 @@ private def apiChecks (e : Env) : IO Unit := do
       (said "remote" == some "Linger.App.Api.Found.refused" && !(← System.FilePath.pathExists ran))
       s!"a remote target with no transport passed is refused, and no transport runs \
         ({said "remote"})"
+  let blank := (Linger.App.client.unresolved "blank" s!"{e.dir}/told/names" (.empty "blank")).2
+  expect
+      (said "untold" == some "Linger.App.Api.Found.done" &&
+        said "told" == some "Linger.App.Api.Found.done" &&
+        said "listsSaid" == some "0" &&
+        said "heard" == some blank)
+      s!"what a listing's sweep tells goes to a caller that takes it, through tell, and to no one \
+        by default ({said "untold"}, {said "told"}, said {said "listsSaid"}, heard {said "heard"})"
+  expect (said "watch" == some "Linger.App.Api.Found.refused" && (said "said").any (has · blank))
+      s!"a watch of a name whose names entry holds no session ID refuses it, saying why to the \
+        caller ({said "watch"}, {said "said"})"
 
 /-- `mode` in octal digits, as `find -perm` reads a mode. -/
 private def octal (mode : UInt32) : String := String.ofList (Nat.toDigits 8 mode.toNat)

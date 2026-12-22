@@ -84,16 +84,17 @@ theorem crash_resumes (afterCrash : Option ByteArray → ByteArray → Bool → 
     (hnew : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable new.vt) :
     ∃ c,
       App.Recovery.decide create
-            (afterCrash (some (Checkpoint.saveBytes old)) (Checkpoint.saveBytes new) synced) =
+            (Os.Found.ofOption
+              (afterCrash (some (Checkpoint.saveBytes old)) (Checkpoint.saveBytes new) synced)) =
           .resume c ∧
         (c = { new with vt := new.vt.quiesce } ∨
           synced = false ∧ c = { old with vt := old.vt.quiesce }) := by
   have resumes (c : Checkpoint.Ckpt Vt.Vt)
     (h : Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable c.vt) :
-    App.Recovery.decide create (some (Checkpoint.saveBytes c)) =
+    App.Recovery.decide create (Os.Found.ofOption (some (Checkpoint.saveBytes c))) =
       .resume { c with vt := c.vt.quiesce } := by
     rw [App.Recovery.recovery_exact create _]
-    simp only [Option.map_some, Option.getD_some]
+    simp only [Os.Found.ofOption]
     rw [Checkpoint.loadBytes_saveBytes_live c h]
     rfl
   obtain ⟨kept, torn⟩ := durable (some (Checkpoint.saveBytes old)) (Checkpoint.saveBytes new)

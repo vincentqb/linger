@@ -1251,8 +1251,65 @@ inductive Shown (V : Type) where
   | missing
   /-- None: the file does not decode, and stays as it is for a kill to discard. -/
   | damaged (file : File)
+  /-- None: a read of the file failed, as `why` says, which tells nothing of it, and the file
+  stays as it is. -/
+  | unread (file : File) (why : String)
+
+/-- The words a command calls a file of a name's by. -/
+@[expose]
+def File.noun : File → String
+  | .checkpoint => "checkpoint"
+  | .finalScreen => "final screen"
 
 end Linger.App.Capture
+
+namespace Linger.App.Recovery
+
+/-- **What a command says of a file of a name's it loads no session from**, its checkpoint or its
+final screen, of the name, the file's path and what its read found, each saying that the file stays
+as it is: of no file there, that no session holds the name; of a read that failed for any other
+reason, that the file could not be read, in the system's words; of bytes whose header names a
+format past the one this linger writes (`Session.Checkpoint.newer`), that a newer linger wrote
+them, which reads them; and of any other bytes, that the file is damaged and does not decode. None
+tells the person to discard the file, which may hold a session the linger that wrote it, or a read
+that succeeds, resumes. -/
+@[expose]
+def says (file : Capture.File) (name path : String) : Os.Found ByteArray → String
+  | .missing => s!"no session '{name}'"
+  | .failed why =>
+    s!"session '{name}': its {file.noun} {path} could not be read, so it stays as it is: {why}"
+  | .found bytes =>
+    match Session.Checkpoint.newer bytes.data.toList with
+    | some format =>
+      s!"session '{name}': its {file.noun} {path} was written by a newer linger, in format \
+        {format}, which this one does not read, so it stays as it is; use that linger"
+    | none =>
+      s!"session '{name}': its {file.noun} {path} is damaged and does not decode, so it stays \
+        as it is"
+
+/-- **What a command answers and says of a name a read of the names directory tells nothing of**
+(`Session.Names.Unread`), of the name, the names directory's path and why, each saying which entry
+and why and that it stays as it is: of an entry that holds no session ID, that it holds none,
+answering that the command did not do it, as of a checkpoint that does not decode; of an entry
+whose read failed, that it could not be read, in the system's words; and of a names directory that
+could not be listed, that nothing changes, in the system's words, each of the last two answering
+that linger failed. None says that no session holds the name, or tells the person to discard
+anything. -/
+@[expose]
+def unresolved (name dir : String) : Session.Names.Unread → Os.Answer × String
+  | .empty file =>
+    (.notDone,
+      s!"session '{name}': its names entry {dir}/{file} holds no session ID, so it stays as it is")
+  | .failed file why =>
+    (.failed,
+      s!"session '{name}': its names entry {dir}/{file} could not be read, so it stays as it is: \
+        {why}")
+  | .unlisted why =>
+    (.failed,
+      s!"session '{name}': the names directory {dir} could not be listed, so nothing changes: \
+        {why}")
+
+end Linger.App.Recovery
 
 namespace Linger.App.Handover
 
@@ -1488,8 +1545,8 @@ structure Client.Policy (V : Type) where
   (`Kill.discard`). -/
   discard : Kept → Kill.Discard
   /-- What a command does with a name no live session holds, given whether it may start a new
-  session and the bytes of the name's checkpoint, `none` for no file (`Recovery.decide`). -/
-  recover : Bool → Option ByteArray → Recovery (Session.Checkpoint.Ckpt V)
+  session and what its read of the name's checkpoint found (`Recovery.decide`). -/
+  recover : Bool → Os.Found ByteArray → Recovery (Session.Checkpoint.Ckpt V)
   /-- What an attach does with a saved session, given whether it is read-only and the bytes of the
   name's end record, `none` for no record (`Recovery.visit`). -/
   visit : Bool → Option (List UInt8) → List Visit.Step
@@ -1500,9 +1557,15 @@ structure Client.Policy (V : Type) where
   capture : List Capture.Step
   /-- The phases the shell runs a plan's steps in (`Capture.phases`). -/
   phases : List Capture.Step → List Capture.Phase
-  /-- What a capture of a name no live session holds shows, given the bytes it read of the name's
-  checkpoint and of its final screen (`Capture.shows`). -/
-  shows : Option ByteArray → Option ByteArray → Capture.Shown V
+  /-- What a capture of a name no live session holds shows, given what its reads of the name's
+  checkpoint and of its final screen found (`Capture.shows`). -/
+  shows : Os.Found ByteArray → Os.Found ByteArray → Capture.Shown V
+  /-- What a command says of a file of a name's, its checkpoint or its final screen, that it loads
+  no session from, of the name, the file's path and what its read found (`Recovery.says`). -/
+  unloaded : Capture.File → String → String → Os.Found ByteArray → String
+  /-- What a command answers and says of a name a read of the names directory tells nothing of, of
+  the name, the names directory's path and why (`Recovery.unresolved`). -/
+  unresolved : String → String → Session.Names.Unread → Os.Answer × String
   /-- What a request's transition, by the binary of a build, does with the daemon whose `info`
   answer gave these fields before it speaks to it (`Handover.plan`). -/
   handover : Api.Act → Nat → List (String × String) → Handover.Plan

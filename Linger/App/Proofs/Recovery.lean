@@ -8,22 +8,26 @@ import Linger.App.CoreSpec
 /-! # What a command does with a saved session
 
 No checkpoint starts a new session when the command may start one, and is no session otherwise;
-bytes that decode resume the session they saved; and bytes that do not are never taken for no
-checkpoint: the command starts nothing and answers `notDone`. A resume and a crash, as
+bytes that decode resume the session they saved; bytes that do not are never taken for no
+checkpoint: the command starts nothing and answers `notDone`; and a read that failed for any
+reason but ENOENT is never taken for no checkpoint either: the command starts nothing and answers
+`failed`. A resume and a crash, as
 `resume_restores` and `crash_costs_last_save` state them over the terminals a session can hold,
 say as much of the terminals a session can hold where the decoder's door admits what `loadBytes`
 returns, the door the headlines they took the place of read. -/
 
 namespace Linger.App.Recovery
 
-/-- **A checkpoint that does not decode is not a missing one**: what a command does, from the
-bytes at the name's checkpoint path, or `none` for no file. -/
-theorem recovery_exact (create : Bool) (file : Option ByteArray) :
+/-- **A checkpoint that does not decode, or could not be read, is not a missing one**: what a
+command does, from what its read of the name's checkpoint path found: no file, which ENOENT alone
+says, the bytes there, or why the read failed. -/
+theorem recovery_exact (create : Bool) (file : Os.Found ByteArray) :
     decide create file =
-      (file.map fun bytes =>
-            ((Linger.Session.Checkpoint.loadBytes bytes).map Recovery.resume).getD
-              (.refuse .notDone)).getD
-        (if create then .fresh else .refuse .notFound) := by
+      match file with
+      | .missing => if create then .fresh else .refuse .notFound
+      | .found bytes =>
+        ((Linger.Session.Checkpoint.loadBytes bytes).map Recovery.resume).getD (.refuse .notDone)
+      | .failed _ => .refuse .failed := by
   cases file <;> rfl
 
 /-- **A result is shown once, then discarded**: an attach to a saved session whose end record says

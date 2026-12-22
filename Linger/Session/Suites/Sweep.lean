@@ -42,17 +42,22 @@ private def claimed (root : System.FilePath) : IO Unit := do
   for file in orphan do
     IO.FS.writeFile file ""
   let between ← IO.mkRef false
-  Linger.Session.Shell.Paths.withDirs dirs <|
-      Linger.Session.Shell.Names.sweep (between := do
-        IO.FS.writeBinFile entry (ByteArray.mk (Linger.Session.names.entryBytes claimedId).toArray)
-        between.set true)
+  let told ←
+    Linger.Session.Shell.Paths.withDirs dirs <|
+        Linger.Session.Shell.Names.sweep (between := do
+          IO.FS.writeBinFile entry
+              (ByteArray.mk (Linger.Session.names.entryBytes claimedId).toArray)
+          between.set true)
   let taken ← (root / "run" / s!"{claimedId}.lock").pathExists
   let left ← orphan.filterM (·.pathExists)
   expect
-      ((← between.get) && (← claimLock.pathExists) && (← entry.pathExists) && taken && left.isEmpty)
+      ((← between.get) && (← claimLock.pathExists) && (← entry.pathExists) && taken &&
+        left.isEmpty &&
+        told.orphans.isEmpty &&
+        told.unread.isEmpty)
       s!"a sweep keeps a claim lock whose entry a start placed once the sweep read the names \
-        table, and the entry, and removes the files no name leads to (took its locks {taken}, \
-        left {left})"
+        table, and the entry, removes the files no name leads to and tells nothing (took its \
+        locks {taken}, left {left}, told of {told.orphans} and {told.unread.map (·.1)})"
 
 /-- The checks of the sweep of the files no name leads to, each in a scratch directory of its
 own. -/

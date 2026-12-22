@@ -7,6 +7,8 @@ import Linger.Os.CoreCode.Env
 import Linger.Session.CoreCode.Checkpoint
 import Linger.Session.CoreCode.Names
 import Linger.Target.CoreCode.Name
+import Linger.App.CoreCode.Cli
+import Linger.App.CoreCode.Recovery
 
 public section
 
@@ -238,24 +240,29 @@ def columns (e : Env) : IO Unit := do
   e.killAll #["a-alt", "b-printed", "c-rang", "d-ended"]
 
 /-- A listing of every session sweeps the files of each session no name leads to, holding the
-names lock, which it takes at one attempt, and says nothing of it: a fresh ID that no entry leads
-to, and a key that an entry has taken as its name, lose every file, their sockets too; a session a
-name leads to, one whose lock another process holds, one whose report a command waits for, and a
-file of no session keep theirs. Each session's files are as linger names them, made by hand. -/
+names lock, which it takes at one attempt, and tells each orphan it keeps, a line on standard error
+(`Recovery.orphaned`), whether it took the lock or not: a fresh ID that no entry leads to and none
+of whose records is there, and a key that an entry has taken as its name, lose every file, their
+sockets too; an orphan, a fresh ID that no entry leads to whose end record is there, keeps every
+file, its sockets, its log and its lock files too; a session a name leads to, one whose lock
+another process holds, one whose report a command waits for, and a file of no session keep theirs,
+and the listing tells none of them. Each session's files are as linger names them, made by hand. -/
 def sweeps (e : Env) : IO Unit := do
   let orphan := ".00000000000000f1"
+  let stray := ".00000000000000f2"
   let entered := ".00000000000000a2"
   let locked := ".00000000000000e1"
   let waited := ".00000000000000d1"
   let entry := s!"names/{Linger.Session.names.entryFile "older"}"
   let gone :=
-    [s!"{orphan}.end", s!"{orphan}.sock", s!"{orphan}.notify", s!"logs/{orphan}.log",
-      s!"logs/{orphan}.start-1-2", s!"logs/{orphan}.start-1-2.wait", s!".locks/{orphan}.lock",
-      "older.end", "logs/older.log"]
+    [s!"{stray}.sock", s!"{stray}.notify", s!"logs/{stray}.log", s!"logs/{stray}.start-1-2",
+      s!"logs/{stray}.start-1-2.wait", s!".locks/{stray}.lock", "older.end", "logs/older.log"]
   let kept :=
     [entry, s!"{entered}.end", "kept.end", "logs/notes.txt", "logs/--.log", s!"{locked}.end",
       s!".locks/{locked}.lock", s!"{waited}.end", s!"logs/{waited}.start-3-4",
-      s!"logs/{waited}.start-3-4.wait"]
+      s!"logs/{waited}.start-3-4.wait", s!"{orphan}.end", s!"{orphan}.sock", s!"{orphan}.notify",
+      s!"logs/{orphan}.log", s!".locks/{orphan}.lock"]
+  let told := Linger.App.cli.render { text := Linger.App.Recovery.orphaned orphan e.dir }
   for file in gone ++ kept do
     let path := System.FilePath.mk s!"{e.dir}/{file}"
     if let some parent := path.parent then
@@ -276,7 +283,7 @@ def sweeps (e : Env) : IO Unit := do
     Os.Shell.unlinkHeld fd s!"{e.dir}/names/.lock"
     Os.Shell.close fd
   let (rc, _, err) ← e.cli #["ls"]
-  let socketLocks := [s!"{orphan}.lock", s!".locks/{orphan}.daemon"]
+  let socketLocks := [s!"{stray}.lock", s!".locks/{stray}.daemon", s!"{orphan}.lock"]
   let left ← present (gone ++ socketLocks)
   let stays ← present kept
   let lost := kept.filter (!stays.contains ·)
@@ -286,13 +293,14 @@ def sweeps (e : Env) : IO Unit := do
   for file in gone ++ socketLocks ++ kept do
     discard <| (IO.FS.removeFile s!"{e.dir}/{file}").toBaseIO
   expect
-      (held.all (·.isSome) && namesLock.isSome && busyRc == 0 && busyErr.isEmpty &&
+      (held.all (·.isSome) && namesLock.isSome && busyRc == 0 && busyErr == told &&
         busyLeft.length == (gone ++ kept).length)
-      s!"a listing that cannot take the names lock removes nothing (rc={busyRc}, \
-        {busyLeft.length} of {(gone ++ kept).length} left)"
-  expect (rc == 0 && err.isEmpty && left.isEmpty && lost.isEmpty)
-      s!"a listing of every session removes every file of each session no name leads to, and no \
-        other (rc={rc}: {err.trimAscii}; left {left}, lost {lost})"
+      s!"a listing that cannot take the names lock removes nothing and tells the orphan it keeps \
+        (rc={busyRc}, {busyLeft.length} of {(gone ++ kept).length} left: {busyErr.trimAscii})"
+  expect (rc == 0 && err == told && left.isEmpty && lost.isEmpty)
+      s!"a listing of every session removes every file of each session no name leads to but an \
+        orphan's, which it keeps whole and tells, and no other (rc={rc}: {err.trimAscii}; left \
+        {left}, lost {lost})"
 
 /-- A listing of every session prunes the names that lead to no session (`entries_recorded`),
 holding the names lock, which it takes at one attempt, and each such session's locks, which it

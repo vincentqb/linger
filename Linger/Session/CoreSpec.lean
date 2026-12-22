@@ -1151,6 +1151,13 @@ def header (v : Nat) : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, UInt8.ofNat v]
 @[expose]
 def headed (v : Nat) (bytes : List UInt8) : Bool := bytes.take (header v).length == header v
 
+/-- The format of a checkpoint a newer linger wrote, of its bytes: the number its header gives,
+past `version`, of bytes that begin with the header of that format (`headed`); `none` for bytes
+that begin with no such header. -/
+@[expose]
+def newer (bytes : List UInt8) : Option Nat :=
+  ((bytes.drop 4).head?.map (·.toNat)).filter fun v => decide (version < v) && headed v bytes
+
 /-- The bytes of `a` that `b` holds at the same place, in order: of two records of one length, what
 is left once each byte where they differ is taken out. -/
 @[expose]
@@ -2727,6 +2734,12 @@ structure Process where
   /-- What a resume of a name comes to, from what it heard of the daemon that answers for it and
   whether a saved session holds it. -/
   resumes : Start.Heard → Bool → Start.Resumption
+  /-- Whether a saved session holds a name, of what a start's look at the name's checkpoint found:
+  `none` when the look tells nothing of it, and the start then starts nothing. -/
+  saved : Os.Found Unit → Option Bool
+  /-- How a daemon places its new session's first checkpoint, the one its begin fence saves of the
+  session it boots (`Names.Call`). -/
+  firstSave : Names.Call
   /-- The program a daemon starts, and its arguments, from the session's shell and the words the
   start was given. -/
   programOf : String → List String → String × Array String
@@ -2960,6 +2973,23 @@ ending, since that command told it, and otherwise keeps the session's end record
 name that leads to it, which tell the ending nothing told until the name is reused or killed. -/
 @[expose, reducible]
 def ToldOnce (P : Process) : Prop := ∀ taken, P.keeps taken = !taken
+
+/-- **A start never replaces a saved session** (`start_keeps_saved`), of the session's process
+(`Process`), which tells what a start reads of its look at a name's checkpoint and how a daemon
+places the first checkpoint of a session it starts, when the operating system places names as
+`placed` says (`Os.Place.NoReplace`): a start reads a saved session where its look found the
+checkpoint, none only where the system said that no file is there, which ENOENT alone says, and
+nothing where the look failed otherwise, so that it then starts nothing; and a daemon places its
+new session's first checkpoint by a call that fails onto a name that names a file, changing
+nothing, so that a checkpoint a look missed, or one that came since, stays as it is. -/
+@[expose, reducible]
+def KeepsSaved (P : Process)
+    (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)) :
+    Prop :=
+  P.saved .missing = some false ∧
+    P.saved (.found ()) = some true ∧
+    (∀ why, P.saved (.failed why) = none) ∧
+    ∀ names tmp path, (names path).isSome → Names.Call.run placed P.firstSave names tmp path = none
 
 end Linger.Session.Start
 

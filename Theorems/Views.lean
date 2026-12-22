@@ -2572,7 +2572,8 @@ theorem kept_alike_rejects_checkpoint_only :
     ¬App.KeptAlike (App.Client.checkpointOnly App.client) Session.process := by
   intro h
   have shown := h.2.2.2.2.2.2.2.2.1 none none (some ByteArray.empty) false
-  simp [App.Client.checkpointOnly, App.Capture.shows_exact, App.Kept.of, App.Kill.discard] at shown
+  simp [App.Client.checkpointOnly, App.Capture.shows_exact, App.Kept.of, App.Kill.discard,
+    Os.Found.ofOption] at shown
 
 theorem kept_alike_rejects_waits_on_dismissed :
     ¬App.KeptAlike (App.Client.waitsOnDismissed App.client) Session.process := by

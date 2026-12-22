@@ -5,7 +5,7 @@ public import Linger.Session.CoreCode
 public import Linger.Session.CoreCode.Buf -- shake: keep (the compiler unfolds `queue.B` publicly)
 import Linger.Session.WorldCode.Client
 import Linger.Session.WorldCode.Paths
-import Linger.Session.WorldCode.Names
+public import Linger.Session.WorldCode.Names
 import Linger.Session.WorldCode.Record
 import Linger.Display.CoreCode.Alert
 import Linger.Display.CoreCode.Listing
@@ -335,12 +335,13 @@ daemon (`rowStatus_published`), with when its ask began, when the record dates i
 whose daemon answered carries `reach` only as the caller words it of that answer, how the caller
 reaches the daemon, never as the daemon gave it. A listing of every row also prunes the entries of
 the sessions that are not there (`Names.prune`), sweeps the files of each session no name leads to
-(`Names.sweep`), and then lets go of the locks of every ID nothing names, which deletes their lock
-files (`sweepLocks`). -/
+(`Names.sweep`), giving `told` what the sweep tells, the orphans whose records it keeps and the
+names entries it could not read, and then lets go of the locks of every ID nothing names, which
+deletes their lock files (`sweepLocks`). -/
 def localRows (stopAt : Option Nat := none) (statusOnly : Bool := false)
     (only : Option (List String) := none)
-    (reach : List (String × String) → Option String := fun _ => none) (waitMs : Nat := listingMs) :
-    IO (List (List (String × String))) := do
+    (reach : List (String × String) → Option String := fun _ => none) (waitMs : Nat := listingMs)
+    (told : Names.Told → IO Unit := fun _ => pure ()) : IO (List (List (String × String))) := do
   let deadline := stopAt.getD ((← monotonicMs) + waitMs)
   let table ← Names.load
   let named (ids : List Paths.Listed) : List (Paths.Listed × String) :=
@@ -418,7 +419,7 @@ def localRows (stopAt : Option Nat := none) (statusOnly : Bool := false)
               savedFields row ending]
   if only.isNone && !statusOnly then
     Names.prune
-    Names.sweep
+    told (← Names.sweep)
     let kept := (← Paths.listSocketNames) ++ (← Paths.listCkptNames) ++ (← Paths.listRecordNames)
     sweepLocks (kept.map (·.name) ++ table.map (·.2))
   return rows

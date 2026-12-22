@@ -66,6 +66,16 @@ theorem client_phases : client.phases = Capture.phases := rfl
 @[simp]
 theorem client_shows : client.shows = Capture.shows := rfl
 
+/-- linger's commands say what they found of a checkpoint or a final screen they could not load as
+`Recovery.says` does. -/
+@[simp]
+theorem client_unloaded : client.unloaded = Recovery.says := rfl
+
+/-- linger's commands answer and say what `Recovery.unresolved` does of a name a read of the names
+directory tells nothing of. -/
+@[simp]
+theorem client_unresolved : client.unresolved = Recovery.unresolved := rfl
+
 /-- linger's commands do with the session's daemon what `Handover.plan` does. -/
 @[simp]
 theorem client_handover : client.handover = Handover.plan := rfl

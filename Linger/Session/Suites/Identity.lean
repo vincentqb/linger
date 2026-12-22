@@ -8,6 +8,8 @@ import Linger.Session.WorldCode.Daemon
 import Linger.Target.CoreCode.Name
 import Linger.Os.CoreCode.Answer
 import Linger.App.CoreCode.Client
+import Linger.App.CoreCode.Cli
+import Linger.App.CoreCode.Recovery
 import Linger.Import.CoreCode.Resurrect
 import Linger.Session.CoreCode.Process
 import Linger.Session.WorldCode.Inventory
@@ -15,7 +17,9 @@ import Linger.App.WorldCode.Api
 
 public section
 
-/-! Exact command targets and exclusive ownership of sockets and saved state. -/
+/-! Exact command targets and exclusive ownership of sockets and saved state, a names entry a read
+could not read refused by every command that names it (`unreadChecks`), and what a listing of
+every session tells of its sweep (`toldChecks`). -/
 
 namespace Linger.Session.Suites.Identity
 
@@ -680,6 +684,220 @@ private def elsewhereChecks (e : Env) : IO Unit := do
     reapOrKill waiter 0
     let _ ← d.cliEnv (splitEnv d 1) #["kill", "far"]
 
+/-- A namespace of its own below the suite's, at `dir`: it, its names directory and its logs made,
+each `0o700`, as linger keeps them; the names directory's path. -/
+private def namespaceAt (dir : String) : IO String := do
+  let names := s!"{dir}/names"
+  for d in [dir, names, s!"{dir}/logs"] do
+    IO.FS.createDirAll d
+    chmod d 0o700
+  return names
+
+/-- Plant in the names directory `names` the two entries a crash or a failing disk may leave that
+a read cannot read: `blank`'s empty, which holds no session ID, and `loop`'s a link to itself,
+which no read can follow (`ELOOP`). -/
+private def plantUnread (names : String) : IO Unit := do
+  IO.FS.writeFile s!"{names}/blank" ""
+  let made ← IO.Process.output { cmd := "ln", args := #["-s", "loop", s!"{names}/loop"] }
+  unless made.exitCode == 0 do
+    throw (IO.userError s!"ln -s loop {names}/loop: {made.stderr}")
+
+/-- Every file of the namespace `dir`, by its path, type and size, as `find` lists them without
+following a link: what a command that changes nothing leaves as it was. -/
+private def filesOf (dir : String) : IO (List String) := do
+  let out ← IO.Process.output { cmd := "find", args := #[dir, "-printf", "%p %y %s\n"] }
+  return ((out.stdout.splitOn "\n").filter (!·.isEmpty)).mergeSort (· ≤ ·)
+
+/-- What linger answers of the names entry of `name` in the names directory `names` that a read
+could not read, as `why` says, and the line it says of it on standard error, as the command line
+renders it (`Client.Policy.unresolved`, `Cli.render`), split where the system's words go, which a
+check cannot know beforehand, given as `@why@`: the answer's code, and the line before and after
+them, all of it before them where it has none. -/
+private def unresolvedSaid (names name : String) (why : Linger.Session.Names.Unread) :
+    UInt32 × String × String :=
+  let (answer, text) := Linger.App.client.unresolved name names why
+  let line := Linger.App.cli.render { text }
+  match line.splitOn "@why@" with
+  | [before, after] => (Linger.Os.Answer.code answer, before, after)
+  | _ => (Linger.Os.Answer.code answer, line, "")
+
+/-- Whether `err` is the one line `said` gives: the line itself, where it holds no words of the
+system's, and otherwise with some in their place. -/
+private def saysOne (said : UInt32 × String × String) (err : String) : Bool :=
+  let (_, before, after) := said
+  if after.isEmpty then err == before
+  else
+    err.startsWith before && err.endsWith after && err.length > before.length + after.length &&
+      (err.splitOn "\n").length == 2
+
+/-- A line `said` gives, as `serve` says it: without the command line's `linger: ` and the line's
+end. -/
+private def plainSaid (line : String) : String :=
+  ((line.dropPrefix "linger: ").copy.dropSuffix "\n").copy
+
+/-- `linger serve` in the namespace `extra` names, given `lines` on its standard input, which then
+ends: its exit status and what it wrote, once it ended within a command's guard (`commandMs`), and
+137 and nothing once that guard killed it (`hung`). -/
+private def served (e : Env) (extra : Array (String × Option String)) (lines : List String) :
+    IO (UInt32 × String) := do
+  let child0 ←
+    launch
+        (spawnGuarded
+          { cmd := e.bin, args := #["serve"], cwd := some e.home, env := e.procEnv ++ extra,
+            stdin := .piped, stdout := .piped, stderr := .null })
+  let (input, child) ← child0.takeStdin
+  let held ← IO.mkRef (some input)
+  let out ← IO.asTask child.stdout.readToEnd Task.Priority.dedicated
+  if let some handle← held.get then
+    handle.putStr (String.join (lines.map (· ++ "\n")))
+    handle.flush
+  -- its input ends as the handle goes
+  held.set none
+  match ← waitOrKill child commandMs with
+  | some code =>
+    return (code, ← IO.ofExcept (← IO.wait out))
+  | none =>
+    hung "linger serve to end" commandMs
+    recordFailure
+    return (137, "")
+
+/-- Every command that names a session refuses a name whose names entry a read of the names
+directory could not read, as `unread_refused` states of `Names.lookup`, in a namespace of its own:
+of an entry that holds no session ID it says so and answers `notDone`, and of one whose read failed
+it says that it could not be read, in the system's words, and answers `failed`, on one line, in the
+words of `Client.Policy.unresolved`, each starting nothing and leaving every file as it was, the
+entry among them. Each path a command takes to the name is checked: `withSession`'s (resume, send,
+detach, kill, capture, resize and a read-only attach), `withNew`'s (start and an attach), `wait`'s,
+`rename`'s of its old name and of its new one, `ls NAME`'s and a watch's, `serve`'s
+`session/screen`. -/
+private def unreadChecks (e : Env) : IO Unit := do
+  let ns := s!"{e.dir}/unread"
+  let names ← namespaceAt ns
+  plantUnread names
+  let extra := #[("LINGER_DIR", some ns)]
+  let blank := unresolvedSaid names "blank" (.empty "blank")
+  let loop := unresolvedSaid names "loop" (.failed "loop" "@why@")
+  let before ← filesOf ns
+  let unchanged : IO Bool := do
+    return (← filesOf ns) == before
+  for (what, args) in
+    [("start", fun n => #["start", n, "/bin/sh"]), ("resume", fun n => #["resume", n]),
+      ("send", fun n => #["send", n, "x"]), ("detach", fun n => #["detach", n]),
+      ("kill", fun n => #["kill", n]), ("capture", fun n => #["capture", n]),
+      ("resize", fun n => #["resize", n, "80", "24"]), ("wait", fun n => #["wait", n]),
+      ("rename of its name", fun n => #["rename", n, "renamed"]),
+      ("rename to its name", fun n => #["rename", "nobody", n]),
+      ("ls of its name", fun n => #["ls", "--porcelain", n])] do
+    let (blankRc, blankOut, blankErr) ← e.cliEnv extra (args "blank")
+    let (loopRc, loopOut, loopErr) ← e.cliEnv extra (args "loop")
+    expect
+        (blankRc == blank.1 && blankOut.isEmpty && saysOne blank blankErr && loopRc == loop.1 &&
+          loopOut.isEmpty &&
+          saysOne loop loopErr &&
+          (← unchanged))
+        s!"{what} refuses a name whose names entry holds no session ID, answering {blank.1}, and \
+          one whose entry could not be read, answering {loop.1}, saying why on one line and \
+          changing nothing (rc {blankRc} and {loopRc}: {escapedText (blankErr ++ loopErr)})"
+  for (what, args) in
+    [("an attach", fun n => #["attach", n]),
+      ("a read-only attach", fun n => #["attach", "--read-only", n])] do
+    let mut found := #[]
+    for (n, said) in [("blank", blank), ("loop", loop)] do
+      let client ← e.spawnEnv #[s!"LINGER_DIR={ns}"] (args n)
+      let shown ← IO.mkRef ByteArray.empty
+      let told ← client.awaitText shown (hasText · (plainSaid said.2.1))
+      let rc ← client.awaitExit
+      client.bye (sendDetach := false)
+      found := found.push (told, rc == Int64.ofNat said.1.toNat)
+    expect (found.all (· == (true, true)) && (← unchanged))
+        s!"{what} on a terminal refuses a name whose names entry holds no session ID and one \
+          whose entry could not be read, saying why and answering as every command does, and \
+          changes nothing ({found})"
+  let rpc (id : Nat) (method params : String) : String :=
+    s!"\{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"{method}\",\"params\":{params}}"
+  let (rc, out) ←
+    served e extra
+        [rpc 1 "initialize"
+            ("{\"protocolVersion\":\"1\",\"clientInfo\":{\"name\":\"identity\"}," ++
+              "\"capabilities\":{}}"),
+          "{\"jsonrpc\":\"2.0\",\"method\":\"initialized\",\"params\":{}}",
+          rpc 2 "session/screen" "{\"name\":\"blank\"}",
+          rpc 3 "session/screen" "{\"name\":\"loop\"}"]
+  let answered (id : Nat) (answer : String) (said : UInt32 × String × String) : Bool :=
+    let opening :=
+      s!"\{\"id\":{id},\"jsonrpc\":\"2.0\",\"result\":\{\"answer\":\"{answer}\"," ++
+        s!"\"code\":{said.1},\"said\":[\"{plainSaid said.2.1}"
+    let closing := s!"{plainSaid said.2.2}\"],\"saidDropped\":0}}"
+    (lines out).any fun line =>
+      if said.2.2.isEmpty then line == opening ++ closing
+      else
+        line.startsWith opening && line.endsWith closing &&
+          line.length > opening.length + closing.length &&
+          !line.contains '\uFFFD'
+  expect (rc == 0 && answered 2 "notDone" blank && answered 3 "failed" loop && (← unchanged))
+      s!"a watch, serve's session/screen, refuses a name whose names entry holds no session ID and \
+        one whose entry could not be read, saying why, as every command does, and changes \
+        nothing (rc {rc}: {escapedText out})"
+
+/-- What a listing of every session tells on standard error of the sweep it makes (`Names.Told`),
+in a namespace of its own, each listing exiting 0 and listing the saved session there: nothing,
+where its read of the names directory is whole and finds no session no name leads to; a line for
+each session whose records the sweep keeps though no name leads to them, which stay as they are
+(`Recovery.orphaned`), as it prunes an entry no session holds and sweeps a log no name leads to;
+and, where an entry could not be read, a line for each such entry in the words a command that
+names it says (`Client.Policy.unresolved`) and no row for it, while the sweep and the prune remove
+nothing and tell no orphan, as `names_one_to_one` states of a read that is not whole. -/
+private def toldChecks (e : Env) : IO Unit := do
+  let ns := s!"{e.dir}/told"
+  let names ← namespaceAt ns
+  let extra := #[("LINGER_DIR", some ns)]
+  let kept := ".00000000000000a7"
+  let orphan := ".00000000000000c3"
+  let stale := ".00000000000000d4"
+  let swept := ".00000000000000e5"
+  let bytes :=
+    Linger.Session.Checkpoint.saveBytes ⟨(Terminal.Vt.Vt.init 20 2).feedBytes "kept".toUTF8, ns, []⟩
+  IO.FS.writeBinFile s!"{ns}/{kept}.ckpt" bytes
+  IO.FS.writeFile s!"{names}/kept" kept
+  let listed (out : String) : List String := (listingRecords out).filterMap (·.lookup "name")
+  let (wholeRc, wholeOut, wholeErr) ← e.cliEnv extra #["ls", "--porcelain"]
+  expect (wholeRc == 0 && wholeErr.isEmpty && listed wholeOut == ["kept"])
+      s!"a listing whose read of the names directory is whole, of no session no name leads to, \
+        says nothing on standard error (rc {wholeRc}, listed {listed wholeOut}: \
+        {escapedText wholeErr})"
+  let leftovers := [s!"{ns}/{orphan}.ckpt", s!"{names}/stale", s!"{ns}/logs/{swept}.log"]
+  let plantLeftovers : IO Unit := do
+    IO.FS.writeBinFile s!"{ns}/{orphan}.ckpt" bytes
+    IO.FS.writeFile s!"{names}/stale" stale
+    IO.FS.writeFile s!"{ns}/logs/{swept}.log" ""
+  plantLeftovers
+  let (orphanRc, orphanOut, orphanErr) ← e.cliEnv extra #["ls", "--porcelain"]
+  let there ← leftovers.mapM fun path => (System.FilePath.mk path).pathExists
+  expect
+      (orphanRc == 0 &&
+        orphanErr == Linger.App.cli.render { text := Linger.App.Recovery.orphaned orphan ns } &&
+        listed orphanOut == ["kept"] &&
+        there == [true, false, false])
+      s!"a listing whose sweep keeps the records of a session no name leads to says so, a line, \
+        and keeps them, as it prunes an entry no session holds and sweeps a log no name leads to \
+        (rc {orphanRc}, listed {listed orphanOut}, left {there}: {escapedText orphanErr})"
+  plantLeftovers
+  plantUnread names
+  let (unreadRc, unreadOut, unreadErr) ← e.cliEnv extra #["ls", "--porcelain"]
+  let saidLines := ((unreadErr.splitOn "\n").filter (!·.isEmpty)).map (· ++ "\n")
+  let blank := unresolvedSaid names "blank" (.empty "blank")
+  let loop := unresolvedSaid names "loop" (.failed "loop" "@why@")
+  let there ← leftovers.mapM fun path => (System.FilePath.mk path).pathExists
+  expect
+      (unreadRc == 0 && saidLines.length == 2 && saidLines.any (saysOne blank) &&
+        saidLines.any (saysOne loop) &&
+        listed unreadOut == ["kept"] &&
+        there == [true, true, true])
+      s!"a listing whose read of the names directory finds entries it could not read says so of \
+        each, a line each in the words a command that names it says, lists no row for them, \
+        tells no orphan and removes nothing (rc {unreadRc}, listed {listed unreadOut}, left \
+        {there}: {escapedText unreadErr})"
+
 /-- The identity suite: exact command targets and exclusive ownership of sockets and saved
 state. The checks that wait out a patience for an ending or for a held name run beside the rest,
 each on names of its own (`together`), once the lock checks, which listings of every name bear
@@ -691,7 +909,7 @@ def run : IO UInt32 :=
       let _ ← saveTerminal e "owned"
       together
           [killChecks e, targetChecks e, ownedChecks e "owned" s!"{e.dir}/.locks/owned.lock",
-            runtimeChecks e, elsewhereChecks e]
+            runtimeChecks e, elsewhereChecks e, unreadChecks e, toldChecks e]
     finally
       e.killAll #["a_b", "saved", "owned", "ended", "race0", "race1", "race2", "race3"]
       let _ ← e.cliEnv (splitEnv e 2) #["kill", "held-other"]

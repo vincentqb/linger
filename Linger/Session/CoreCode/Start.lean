@@ -70,6 +70,19 @@ def resumePlan (heard : Heard) (saved : Bool) : Resumption :=
   | .ended => .ending
   | .nobody => if saved then .resume else .missing
 
+/-- Whether a saved session holds a name, of what a start's look at its checkpoint found: one does
+where the look found the file, none does where the system said that no file is there, which ENOENT
+alone says, and a look that failed otherwise tells nothing, so that the start starts nothing. -/
+def savedOf : Os.Found Unit → Option Bool
+  | .missing => some false
+  | .found () => some true
+  | .failed _ => none
+
+/-- How a daemon places its new session's first checkpoint: by a link, which fails onto a name that
+names a file, changing nothing (`Os.Shell.linkNew`), so that the first save never replaces a
+checkpoint. -/
+def firstSave : Names.Call := .link
+
 /-- What a daemon a command began, for `start`, `resume` or `attach`, tells that command. -/
 inductive Report where
   /-- The program runs in the new session. -/
