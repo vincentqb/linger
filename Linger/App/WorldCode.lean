@@ -78,9 +78,8 @@ private def printRows (porcelain : Bool) (rows : List (List (String × String)))
     -- as `Paint.of` says of `Env.escapes` and `Env.withColor`: none where no escape sequence may
     -- go, its attributes alone under NO_COLOR, and whole in color. What asks for someone comes
     -- first, as in the selector (`View.sort`). A terminal's rows fit its width, and a directory
-    -- under the account's home shows as `~`. A host that did not answer has no session name, so
-    -- its row shows `@host`. A row is built only of the fields whose kind and owner the field
-    -- table gives (`Fields.table`), every field a row reads among them.
+    -- under the account's home shows as `~`. A row is built only of the fields whose kind and
+    -- owner the field table gives (`Fields.table`), every field a row reads among them.
     let terminal ← (← IO.getStdout).isTty
     let term ← IO.getEnv "TERM"
     let paint :=
@@ -88,10 +87,7 @@ private def printRows (porcelain : Bool) (rows : List (List (String × String)))
         (Linger.Os.Env.withColor terminal (← IO.getEnv "NO_COLOR") term)
     let named :=
       rows.map fun info =>
-        (match info.lookup "name", info.lookup "host" with
-            | none, some host => ("name", "@" ++ host) :: info
-            | _, _ => info).filter
-          fun kv => (Linger.App.cli.fields.map Linger.App.Fields.Field.key).contains kv.1
+        info.filter fun kv => (Linger.App.cli.fields.map Linger.App.Fields.Field.key).contains kv.1
     let ordered := Linger.Display.listing.sort Linger.Display.Listing.statusOf named
     let width ← humanWidth
     let home ← accountHome

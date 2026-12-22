@@ -85,10 +85,11 @@ def published (bytes : List UInt8) : Option Seen :=
   | some (.running seen) => seen
   | _ => none
 
-/-- What a reader learns from the record file without holding the name: `answer`'s answer when
-there is no file or the record says how the session ended, which stays true until the next
-session or a kill replaces the record (`settled_answer`); `none` for a running record, or bytes
-that are no record, whose answer depends on whether the session's daemon still holds the name. -/
+/-- What a reader learns from the record file without holding the name: that no session took the
+name when there is no file, and how the session ended when its record says so, the ending of the
+record the file decodes as, which stays true until the next session or a kill replaces the record
+(`settled_decode`); `none` for a running record, or bytes that are no record, whose reading depends
+on whether the session's daemon still holds the name. -/
 def settled : Option (List UInt8) → Option (Option Ending)
   | none => some none
   | some bytes =>

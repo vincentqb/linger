@@ -11,8 +11,13 @@
 # no timer of its own repaints it. Each listing shows a target whose daemon did not answer it as
 # the listing before it showed it, through the chooser's hold (views_stable), so that its mark
 # and its place in a sort are what it last answered.
+# A listing the chooser does not take (chooser_explicit), through its bundle's `takes`, ends the
+# visit: it takes one that answered done, and one that asked remote hosts and answered not done,
+# as `ls -r` does when a host listed nothing.
 # Linger.App.Suites.Manager drives the terminal lifetime, failure paths, cadence and handoff itself.
 for tie in \
+  'if !Linger[.]Selector[.]impl[.]takes full result[.]exitCode then' \
+  'return [.]failed result[.]exitCode result[.]stderr' \
   'let listed ← IO[.]ofExcept [(]Linger[.]Selector[.]impl[.]parseSnapshot result[.]stdout[)]' \
   'let arrived := if full then listed else listed[.]withRemote lastFull' \
   'let incoming := Linger[.]Selector[.]impl[.]hold held arrived [(][(]statusesOf arrived[)][.]getD · default[)]' \

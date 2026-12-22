@@ -99,7 +99,7 @@ theorem Explicit.exitAnsi_handback (h : Explicit Sel L) :
 
 /-- Of any chooser that does only what one asks of it, each key a person presses requests the
 action a line editor and fzf bind it to (`Key.ofInput`). -/
-theorem Explicit.keyOf_ofInput (h : Explicit Sel L) : Sel.keyOf = Key.ofInput := h.2.2.2.2
+theorem Explicit.keyOf_ofInput (h : Explicit Sel L) : Sel.keyOf = Key.ofInput := h.2.2.2.2.1
 
 end Linger.Selector.Picker
 
@@ -155,7 +155,7 @@ theorem explicit_holds : Explicit Linger.Selector.impl Linger.Display.listing :=
       obtain ⟨accept, row⟩ := step_create_row s key target created
       exact ⟨accept, row, absent, nonempty, valid⟩, step_deleteCharEof s, step_keeps_visit s,
       fun n k rows row => moves_cycle s n k rows row, ⟨rfl, matchCount_push s⟩, step_onKey s⟩,
-    Linger.Display.View.hidden_adds_up, enterAnsi_takeover, exitAnsi_handback, rfl⟩
+    Linger.Display.View.hidden_adds_up, enterAnsi_takeover, exitAnsi_handback, rfl, fun _ _ => rfl⟩
 
 /-- Of the two rows `a` and `b`, the second selected, a clamped down stays there, where the cycle
 selects the first: `clamped`'s moves do not cycle at this state. -/

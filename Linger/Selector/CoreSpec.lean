@@ -1,6 +1,7 @@
 module
 
 public import Linger.Display.CoreSpec
+public import Linger.Os.CoreSpec
 public import Linger.Target.CoreSpec
 public import Input.CoreSpec
 public import Fuzzy.CoreSpec
@@ -614,7 +615,8 @@ namespace Linger.Selector
 presses requests, enters with its first listing and lists its rows again, counts the rows its query
 matches, paints a frame and each of its rows and updates the rows one frame paints to another's,
 decides when a listing queries remote hosts, takes the terminal and gives it back, reads a listing
-and the fields of a listed target's row, and keeps the rows a listing found no answer for. -/
+and the fields of a listed target's row, keeps the rows a listing found no answer for, and takes a
+listing by how it answered. -/
 structure Machine where
   /-- What one action does to a visit's state: a next state, or a decision for the executor. -/
   step : Picker.State → Key → Picker.Outcome
@@ -660,6 +662,9 @@ structure Machine where
   read and each target's status as the one it read says: a live target it found no answer for,
   which the snapshot before it listed, shows that snapshot's row. -/
   hold : Picker.Snapshot → Picker.Snapshot → (String → Display.Status.Status) → Picker.Snapshot
+  /-- Whether the chooser takes a listing that ended with this exit status as a listing to show, of
+  whether the listing asked remote hosts. -/
+  takes : Bool → UInt32 → Bool
 
 end Linger.Selector
 
@@ -667,8 +672,8 @@ namespace Linger.Selector.Picker
 
 /-- **The chooser does only what one asks of it**, given its parts (`Selector.Machine`), how it
 steps on an action, which action each key a person presses requests, enters with its first listing,
-lists its rows again and counts the rows its query matches, and listings
-(`Linger.Display.Listings`), whose `hidden` counts the rows it leaves out: at
+lists its rows again, counts the rows its query matches and takes a listing by how it answered, and
+listings (`Linger.Display.Listings`), whose `hidden` counts the rows it leaves out: at
 every state a visit reaches (`Reached`), it attaches only to a listed target; it creates only on
 Enter with the cursor on its create row, the row past those its query matches, and only a target
 that is not listed, not empty, and a name a command takes (`Target.Name.Accepted`) before any `@`;
@@ -684,7 +689,10 @@ there, turn the left and right margins off, end a hyperlink there, make the whol
 region, designate ASCII in G0 and G1 and shift G0 in, hide the cursor and turn bracketed paste on
 (`takeover`), and gives it back with the standard sequences that turn every attribute and
 bracketed paste off, show the cursor and return to the main screen (`handback`); and each key a
-person presses requests the action a line editor and fzf bind it to (`Key.ofInput`). -/
+person presses requests the action a line editor and fzf bind it to (`Key.ofInput`); and it takes
+as a listing one that answered `done`, and one that asked remote hosts and answered `notDone`, as
+`ls -r` answers when a host listed nothing, so that it shows what the other hosts listed and never
+fails because one host sleeps, and fails on every other answer. -/
 @[expose, reducible]
 def Explicit (Sel : Machine) (L : Linger.Display.Listings) : Prop :=
   Reached Sel.step Sel.enter Sel.relist
@@ -714,7 +722,12 @@ def Explicit (Sel : Machine) (L : Linger.Display.Listings) : Prop :=
     (∀ targets,
       (L.hidden targets).2 = [] ∨ ((L.hidden targets).2.map (·.2)).sum = (L.hidden targets).1) ∧
     Sel.enterAnsi = takeover.flatMap Terminal.Render.Write.bytes ∧
-    Sel.exitAnsi = handback.flatMap Terminal.Render.Write.bytes ∧ Sel.keyOf = Key.ofInput
+    Sel.exitAnsi = handback.flatMap Terminal.Render.Write.bytes ∧
+    Sel.keyOf = Key.ofInput ∧
+    ∀ (remote : Bool) (status : UInt32),
+      Sel.takes remote status =
+        (status == Linger.Os.Answer.standard .done ||
+          remote && status == Linger.Os.Answer.standard .notDone)
 
 /-- **Each frame shows what the chooser's state says**, given its parts (`Selector.Machine`), which
 paint a frame and give the fields of a listed target's row, the terminals it draws on (`ready`),

@@ -663,10 +663,8 @@ private theorem answers_true_rejects_hangup_parts :
           App.AnswersTrue Session.store (Import.Importer.hangsUp Import.impl) App.client Session.process Session.outcomeFields Session.endingFields afterSave := by
   intro h
   -- a dismissal that leaves the record of a program a hangup killed
-  have read := ((h some (fun _ => rfl)).1 none none 0).1
-  simp only [Import.Importer.hangsUp] at read
-  rw [store_readRecord, store_writeRecord, Record.answer_ended] at read
-  cases read
+  have read := ((h some (fun _ => rfl)).1 none none 0 false).1
+  simp [Import.Importer.hangsUp, store_writeRecord, Record.decode_encode] at read
 
 theorem answers_true_rejects_hangup :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of Session.store (Import.Importer.hangsUp Import.impl) App.client Session.process Session.impl afterSave :=
@@ -688,13 +686,16 @@ theorem answers_true_rejects_resume :
 private theorem answers_true_rejects_unknown_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue (Checkpoint.Store.unknowing Session.store) Import.impl App.client Session.process Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue Session.store Import.impl (App.Client.unknowing App.client)
+            Session.process Session.outcomeFields Session.endingFields afterSave := by
   intro h
-  -- a reader that reads every record as an ending linger did not see, a dismissal's too
-  exact absurd ((h some (fun _ => rfl)).1 none none 0).1 (by simp [Checkpoint.Store.unknowing])
+  exact absurd ((h some (fun _ => rfl)).1 none none 0 false).2.1 (by simp [App.Client.unknowing])
 
 theorem answers_true_rejects_unknown :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of (Checkpoint.Store.unknowing Session.store) Import.impl App.client Session.process Session.impl afterSave :=
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.unknowing App.client)
+            Session.process Session.impl afterSave :=
   answers_true_rejects_unknown_parts
 
 private theorem answers_true_rejects_running_parts :
@@ -703,8 +704,8 @@ private theorem answers_true_rejects_running_parts :
           App.AnswersTrue (Checkpoint.Store.alwaysRunning Session.store) Import.impl App.client Session.process Session.outcomeFields Session.endingFields afterSave := by
   intro h
   -- a daemon whose end records all say its program still runs, a dismissal's too
-  have read := ((h some (fun _ => rfl)).1 none none 0).1
-  simp [Checkpoint.Store.alwaysRunning, Record.answer_running] at read
+  have read := ((h some (fun _ => rfl)).1 none none 0 false).1
+  simp [Checkpoint.Store.alwaysRunning, store_writeRecord, Record.decode_encode] at read
 
 theorem answers_true_rejects_running :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of (Checkpoint.Store.alwaysRunning Session.store) Import.impl App.client Session.process Session.impl afterSave :=
@@ -866,28 +867,24 @@ theorem answers_true_rejects_untold :
 theorem answers_true_rejects_saved_as_killed :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue.of Session.store Import.impl
-            (App.Client.savedAsKilled App.client Session.store) Session.process Session.impl
-            afterSave := by
+          App.AnswersTrue.of Session.store Import.impl (App.Client.savedAsKilled App.client)
+            Session.process Session.impl afterSave := by
   intro h
   -- an attach that tells a saved session as one its signal killed, and discards it
   have visit := ((h some (fun _ => rfl)).2.1 false .unknown 15 none).2.1
   simp only [App.Client.savedAsKilled] at visit
-  rw [store_readRecord, store_writeRecord, Record.answer_saved] at visit
-  simp at visit
+  simp [store_writeRecord, Record.decode_encode] at visit
 
 theorem answers_true_rejects_visits_as_waits :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue.of Session.store Import.impl
-            (App.Client.visitsAsWaits App.client Session.store) Session.process Session.impl
-            afterSave := by
+          App.AnswersTrue.of Session.store Import.impl (App.Client.visitsAsWaits App.client)
+            Session.process Session.impl afterSave := by
   intro h
   -- an attach that tells a running session's record as an ending linger did not see
   have visit := ((h some (fun _ => rfl)).2.1 false .unknown 15 none).2.2.1
-  simp only [App.Client.visitsAsWaits] at visit
-  rw [store_readRecord, store_writeRecord, Record.answer_running] at visit
-  simp at visit
+  simp only [App.Client.visitsAsWaits, App.client_kept] at visit
+  simp [store_writeRecord, Record.decode_encode, App.Kept.of, App.Kept.answer] at visit
 
 theorem answers_true_rejects_missing_ended :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),

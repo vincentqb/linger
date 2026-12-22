@@ -2939,14 +2939,14 @@ theorem chooser_explicit_rejects_unbound :
     ¬Selector.Picker.Explicit (Selector.Machine.unbound Selector.impl) Display.listing := by
   -- a chooser that binds no key requests nothing on Enter, which accepts the selected row
   intro h
-  have pressed : (none : Option Selector.Key) = some .accept := congrFun h.2.2.2.2 .enter
+  have pressed : (none : Option Selector.Key) = some .accept := congrFun h.2.2.2.2.1 .enter
   simp at pressed
 
 theorem chooser_explicit_rejects_ctrl_c_accepts :
     ¬Selector.Picker.Explicit (Selector.Machine.ctrlCAccepts Selector.impl) Display.listing := by
   -- a chooser whose Ctrl-C accepts attaches to the selected row, where fzf's Ctrl-C cancels
   intro h
-  have pressed : some Selector.Key.accept = some .cancel := congrFun h.2.2.2.2 (.control 3)
+  have pressed : some Selector.Key.accept = some .cancel := congrFun h.2.2.2.2.1 (.control 3)
   simp at pressed
 
 theorem chooser_explicit_rejects_ctrl_d_cancels :
@@ -2954,8 +2954,16 @@ theorem chooser_explicit_rejects_ctrl_d_cancels :
   -- a chooser whose Ctrl-D cancels ends a visit whatever the query holds, where Ctrl-D deletes the
   -- character under the cursor
   intro h
-  have pressed : some Selector.Key.cancel = some .deleteCharEof := congrFun h.2.2.2.2 (.control 4)
+  have pressed : some Selector.Key.cancel = some .deleteCharEof := congrFun h.2.2.2.2.1 (.control 4)
   simp at pressed
+
+theorem chooser_explicit_rejects_fails_partial :
+    ¬Selector.Picker.Explicit (Selector.Machine.failsPartial Selector.impl) Display.listing :=
+  fun h => absurd (h.2.2.2.2.2 true 1) (by decide +kernel)
+
+theorem chooser_explicit_rejects_takes_any :
+    ¬Selector.Picker.Explicit (Selector.Machine.takesAny Selector.impl) Display.listing :=
+  fun h => absurd (h.2.2.2.2.2 false 125) (by decide +kernel)
 
 theorem chooser_keys : Terminal.Keys.Quiets Selector.impl.enterAnsi := by
   -- the input quiet returns modifyOtherKeys to the person's own and pops the stack of the screen

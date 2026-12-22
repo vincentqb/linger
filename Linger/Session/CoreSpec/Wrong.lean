@@ -956,12 +956,6 @@ is shown to reject it. -/
 @[expose]
 def outOfBounds {V : Type} (S : Store V) : Store V := { S with within := fun _ => false }
 
-/-- A wrong store: `S`, reading every record file as an ending linger did not see. The headline
-that what linger says of an ending is what happened is shown to reject it. -/
-@[expose]
-def unknowing {V : Type} (S : Store V) : Store V :=
-  { S with readRecord := fun _ => some (.program .unknown) }
-
 /-- A wrong store: `S`, writing every end record as a running session's, as a session that never
 said how it ended would. The headline that what linger says of an ending is what happened is
 shown to reject it. -/
@@ -1009,12 +1003,6 @@ def presumesSuccess {V : Type} (S : Store V) : Store V :=
       | .running _ => S.writeRecord (.ended (.exited 0))
       | record => S.writeRecord record }
 
-/-- A wrong store: `S`, reading a missing record file as an ending linger did not see, as though a
-record had said so. The headline that every format reads back is shown to reject it. -/
-@[expose]
-def answersMissing {V : Type} (S : Store V) : Store V :=
-  { S with readRecord := fun file => (S.readRecord file).or (some (.program .unknown)) }
-
 /-- A wrong store: `S`, refusing every checkpoint of format 1 or 2, as a reader that dropped the
 formats before the first a handoff ever carried would. The headline that every format reads back
 is shown to reject it. -/
@@ -1033,15 +1021,6 @@ def blanksOld {V : Type} (S : Store V) (blank : V) : Store V :=
       if headed 1 b.data.toList || headed 2 b.data.toList then
         (S.load b).map fun c => { c with vt := blank }
       else S.load b }
-
-/-- A wrong store: `S`, reading every end record of format 2 as a dismissed pane's, as a reader
-that took the format's running record for one it does not know would. The headline that every
-format reads back is shown to reject it. -/
-@[expose]
-def misreadsTwo {V : Type} (S : Store V) : Store V :=
-  { S with
-    readRecord := fun file =>
-      if Record.headed 2 (file.getD []) then some .dismissed else S.readRecord file }
 
 /-- A wrong store: `S`, but an end record of format 2 publishes what its byte says read by the bits
 of format 3, as a reader that took format 2's byte, which said whether output was recent and
@@ -1086,32 +1065,17 @@ def asksIdleTwo {V : Type} (S : Store V) : Store V :=
         some { progress := none, running := false, unseen := false, asks := true }
       else S.published bytes }
 
-/-- A wrong store: `S`, but the end record of format 2 whose byte is 0 reads as a dismissed pane's,
-as a reader that took a quiet session's record for the one a kill leaves would. The headline that
-every format reads as it meant then is shown to reject it. -/
-@[expose]
-def readsIdleTwo {V : Type} (S : Store V) : Store V :=
-  { S with
-    readRecord := fun file =>
-      if file = some [0x4C, 0x4E, 0x47, 0x45, 2, 0, 0] then some .dismissed else S.readRecord file }
-
-/-- A wrong store: `S`, but a saved session's end record has a byte more, a 0, which its own reader
-drops, as a format that added a byte without raising its version would, so that a linger of any
-other build reads the record as none and answers that the session's ending is unknown. The headline
-that every format reads as it meant then is shown to reject it. -/
+/-- A wrong store: `S`, but a saved session's end record has a byte more, a 0, as a format that
+added a byte without raising its version would, so that every reader decodes it as no record
+(`Record.decode`) and answers that the session's ending is unknown. The headline that every format
+reads back is shown to reject it. -/
 @[expose]
 def padsSaved {V : Type} (S : Store V) : Store V :=
   { S with
     writeRecord := fun record =>
       match record with
       | .saved signal => S.writeRecord (.saved signal) ++ [0]
-      | record => S.writeRecord record
-    readRecord := fun file =>
-      S.readRecord
-        (file.map fun b =>
-          if b.length = 8 ∧ b.take 6 = [0x4C, 0x4E, 0x47, 0x45, 1, 2] ∧ b.getLast? = some 0 then
-            b.dropLast
-          else b) }
+      | record => S.writeRecord record }
 
 end Store
 

@@ -2211,13 +2211,13 @@ theorem older_uncounted
     pushes c.vt = 0 ∧ takes c.vt = 0 ∧ erases c.vt = 0 :=
   h.2.2.2.2.2.2.2.2.2.2.2.2.2.1 v known older rest c loaded
 
-/-- **`record_answer`, which `formats_round_trip` states**: of a machine whose formats read back, a
-name's end record reads back as its answer. -/
-theorem record_answer
+/-- **`record_reads_back`, which `formats_round_trip` states**: of a machine whose formats read
+back, a name's end record decodes back as the record it wrote. -/
+theorem record_reads_back
     (h :
       FormatsRoundTrip codec boot load step peers infoFields handoffSave screen store init vtFeed
         resize quiesce fit decodable shaped plain stashed pushes takes erases afterSave) :
-    Record.ReadsBack store.writeRecord store.readRecord afterSave := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+    Record.ReadsBack store.writeRecord afterSave := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2
 
 end FormatsRoundTrip
 

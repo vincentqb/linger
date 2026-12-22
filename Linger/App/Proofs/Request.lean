@@ -94,7 +94,7 @@ host's rows are what its `sessions/list` returns. -/
 theorem OneRequest.remote_rows_exact (h : OneRequest J C M R T S) (host : String)
     (messages : List Value) (status : UInt32) (records : List Record) :
     Remote.Rows R.heard R.rows T.accept C.code S T.scrub host messages status records :=
-  h.2.2.2.2.2.1 host messages status records
+  h.2.2.2.2.2.1.1 host messages status records
 
 /-- **`remote_exact`, which `one_request` replaced**: of any parts that name one request, a remote
 call is exact and runs `linger serve` after its transport's command, and so, under the world claim
@@ -437,9 +437,10 @@ theorem one_request_holds :
   -- linger's lines are rendered as ExactJSON's canonical text writes them (`ExactJSON.write`)
   have written : ExactJSON.Value.render = ExactJSON.write := funext ExactJSON.Value.render_eq_write
   rw [OneRequest, cli_parse, cli_answer, cli_code, json_request?, json_result, json_reader,
-    remote_call, remote_heard, remote_found, remote_said, remote_rows, remote_refusing,
-    remote_sendUncounted, remote_keysUncounted, remote_handshake, remote_request, remote_lines,
-    remote_up, remote_noted, remote_forwarded, remote_leave, remote_tabling, remote_keys, written]
+    remote_call, remote_heard, remote_found, remote_said, remote_rows, remote_unheard,
+    remote_listing, remote_refusing, remote_sendUncounted, remote_keysUncounted, remote_handshake,
+    remote_request, remote_lines, remote_up, remote_noted, remote_forwarded, remote_leave,
+    remote_tabling, remote_keys, written]
   exact
     ⟨Call.request?_eq, fun _ _ _ => Call.request?_op, result_eq, fun _ ev =>
       ⟨performs_client _ ev, client_named _ ev,
@@ -450,8 +451,8 @@ theorem one_request_holds :
       ⟨Remote.call_performed request name input,
         Remote.heard_answered messages status replied shows, Remote.heard_refused messages status,
         Remote.found_answer replied shows, Remote.said_eq host shows⟩,
-      Remote.rows_exact, Remote.refusing_iff, Remote.sendUncounted_iff, Remote.keysUncounted_iff,
-      Linger.Target.Remote.argv_eq, fun evs =>
+      ⟨Remote.rows_exact, Remote.unheard_eq, Remote.listing_eq⟩, Remote.refusing_iff,
+      Remote.sendUncounted_iff, Remote.keysUncounted_iff, Linger.Target.Remote.argv_eq, fun evs =>
       ⟨Keyed.bounded (keyed_reached evs), Awaits.bounded (awaits_bounded evs),
         fun version v id params m c req bytes ready asked read called parsed =>
         ready_request _ (keyed_reached evs) version v id params m c req bytes ready asked read

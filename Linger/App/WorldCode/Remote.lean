@@ -61,7 +61,7 @@ structure Asked where
   wrote : List ExactJSON.Value := []
 
 /-- The lines of what a transport wrote to its standard error, as clean text, empty ones left out. -/
-private def errorLines (text : String) : List String :=
+def errorLines (text : String) : List String :=
   ((text.splitOn "\n").map Linger.Target.Remote.scrub).filter fun line => !line.trimAscii.isEmpty
 
 /-- A conversation with a host's `serve`: its transport's talk (`Command.Talk`), and the line linger

@@ -293,27 +293,32 @@ stopped its daemon, which saved the session, as one whose program that signal ki
 that ending and discards the session, which a resume would run again. The headline that what
 linger says of an ending is what happened rejects it. -/
 @[expose]
-def Client.savedAsKilled {V : Type} (K : Client.Policy V) (store : Session.Checkpoint.Store V) :
-    Client.Policy V :=
+def Client.savedAsKilled {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with
     visit := fun readOnly record =>
-      match store.readRecord record with
+      match record.bind Session.Record.decode with
       | some (.saved signal) => [.show, .tell (.signaled signal), .discard]
       | _ => K.visit readOnly record }
 
-/-- A wrong client: one whose attach reads a name's end record as `wait` reads it
-(`store.readRecord`): it tells and discards a session whose record reads as its program's end, as
-linger's store reads the record of a session whose daemon died while its program ran, which a
-resume would run again from its last save. The headline that what linger says of an ending is
-what happened rejects it. -/
+/-- A wrong client: one whose attach reads what a name with a checkpoint keeps as `wait` answers
+it (`K.kept`, `Kept.answer`): it tells and discards a session whose record reads as its program's
+end, as `wait` reads a checkpoint whose record does not say how its program ended, that of a
+session whose daemon died while its program ran, which a resume would run again from its last
+save. The headline that what linger says of an ending is what happened rejects it. -/
 @[expose]
-def Client.visitsAsWaits {V : Type} (K : Client.Policy V) (store : Session.Checkpoint.Store V) :
-    Client.Policy V :=
+def Client.visitsAsWaits {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with
     visit := fun readOnly record =>
-      match store.readRecord record with
+      match (K.kept record true false false).answer with
       | some (.program outcome) => [.show, .tell outcome, .discard]
       | _ => if readOnly then [.show] else [.resume] }
+
+/-- A wrong client: one that reads whatever a name keeps as an end record alone of an ending linger
+did not see, as a reader that never decoded the record would. The headline that what linger says
+of an ending is what happened rejects it. -/
+@[expose]
+def Client.unknowing {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with kept := fun _ _ _ _ => .ending .unknown }
 
 /-- A wrong client: one whose attach takes a saved session whose name has no end record for one
 that ended in a way linger did not see: it tells that ending and discards the session, which a

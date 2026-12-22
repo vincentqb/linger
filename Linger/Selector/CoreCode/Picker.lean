@@ -89,12 +89,9 @@ def Snapshot.atHome (home : String) (snapshot : Snapshot) : Snapshot :=
         record.map fun (key, value) =>
           if key == "fgdir" then (key, Linger.Display.Listing.tilde home value) else (key, value) }
 
-/-- Whether a record is a remote host's: a row named `name@host`, or a host's own row, which names
-no session. -/
+/-- Whether a record is a remote host's: a row named `name@host`. -/
 private def remoteRecord (record : List (String × String)) : Bool :=
-  match record.lookup "name" with
-  | some target => remoteTarget target
-  | none => (record.lookup "host").isSome
+  (record.lookup "name").any remoteTarget
 
 /-- Local rows from `latest` and remote rows from `full`, the latest listing that
 queried remote hosts, so a local-only listing refreshes local rows without
@@ -507,6 +504,14 @@ def exitAnsi : List UInt8 :=
     Terminal.Render.modeSet 25 true ++
     Terminal.Render.modeSet 1049 false
 
+/-- **Whether the chooser takes a listing**, of whether it asked remote hosts and the status it
+exited with: one that answered `done`, and one that asked remote hosts and answered `notDone`, as
+`ls -r` answers when a host listed nothing, so that the chooser shows what the other hosts
+listed. -/
+def takes (remote : Bool) (status : UInt32) : Bool :=
+  status == Linger.Os.Answer.standard .done ||
+    remote && status == Linger.Os.Answer.standard .notDone
+
 end Linger.Selector.Picker
 
 namespace Linger.Selector
@@ -532,5 +537,6 @@ def impl : Machine where
   parseSnapshot := Picker.parseSnapshot
   row := Picker.rowOf
   hold := Picker.hold
+  takes := Picker.takes
 
 end Linger.Selector

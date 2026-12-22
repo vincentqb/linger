@@ -722,7 +722,7 @@ theorem one_request_rejects_unqualified :
         (App.Serve.RemoteClient.unqualified App.Serve.remote) Target.impl Display.status := by
   intro h
   -- a host's record with no name, which no target takes, would be listed
-  have := congrArg List.length (h.2.2.2.2.2.1 "far" [] 0 [∅]).2.2
+  have := congrArg List.length (h.2.2.2.2.2.1.1 "far" [] 0 [∅]).2.2
   simp [App.Serve.RemoteClient.unqualified, App.Serve.Record.key, Linger.Display.Listing.Record.key,
     Linger.Display.Listing.Record.text?] at this
   have refused : Target.impl.accept "" = none := by decide
@@ -1019,7 +1019,7 @@ theorem one_request_rejects_name_only :
         (App.Serve.RemoteClient.nameOnly App.Serve.remote) Target.impl Display.status := by
   intro h
   -- a host's live session `a` would be listed by its name alone, its state gone
-  have rows := (h.2.2.2.2.2.1 "far" [] 0 [Display.Listing.Record.ofRow [("name", "a")]]).2.1
+  have rows := (h.2.2.2.2.2.1.1 "far" [] 0 [Display.Listing.Record.ofRow [("name", "a")]]).2.1
   have states := congrArg (List.map fun row => Display.Listing.Record.text? row "state") rows
   revert states
   decide +kernel
@@ -1463,6 +1463,27 @@ theorem one_request_rejects_hoarding :
     congrArg Prod.snd (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 [[1, 2, 3, 10]]).2
   rw [hoarding_run, hoarding_fresh] at held
   simp [App.Serve.Received.heldAt, App.Serve.Received.heldAfter] at held
+
+theorem one_request_rejects_mutes :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.mutes App.Serve.remote) Target.impl Display.status := by
+  intro h
+  have said := congrArg List.length (h.2.2.2.2.2.1.2.1 "far" ["x"])
+  simp [App.Serve.RemoteClient.mutes, App.Serve.Remote.unheard] at said
+
+theorem one_request_rejects_rows_silent :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.rowsSilent App.Serve.remote) Target.impl Display.status := by
+  intro h
+  have listed := congrArg (fun l => l.1.length) (h.2.2.2.2.2.1.2.2 [("far", none)])
+  simp [App.Serve.RemoteClient.rowsSilent] at listed
+
+theorem one_request_rejects_lists_done :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.listsDone App.Serve.remote) Target.impl Display.status := by
+  intro h
+  have found := congrArg Prod.snd (h.2.2.2.2.2.1.2.2 [("far", none)])
+  simp [App.Serve.RemoteClient.listsDone] at found
 
 theorem one_request_rejects_keys_unforwarded :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl

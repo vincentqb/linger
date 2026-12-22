@@ -2485,8 +2485,9 @@ def importDescription (labels : List (String × String)) : List (String × Strin
 
 /-- **What linger keeps of a session on disk**, given the terminal type: how a checkpoint is
 written (`save`) and read (`load`), and the terminals whose checkpoints it keeps (`within`), and
-how a name's end record is written (`writeRecord`), the file at its path read (`readRecord`), and
-what a summary reads from it of what the session's daemon saw (`published`). -/
+how a name's end record is written (`writeRecord`) and what a summary reads from it of what the
+session's daemon saw (`published`); every reader of the file at a name's end record path reads it
+as the spec decodes it (`Record.decode`). -/
 structure Store (V : Type) where
   /-- The bytes a checkpoint is saved as. -/
   save : Ckpt V → ByteArray
@@ -2498,9 +2499,6 @@ structure Store (V : Type) where
   within : V → Bool
   /-- The bytes a name's end record is written as. -/
   writeRecord : Record → List UInt8
-  /-- What a reader holding the name learns from the file at its end record's path: with no file,
-  `none`. -/
-  readRecord : Option (List UInt8) → Option Ending
   /-- What a summary reads from an end record's bytes of what the session's daemon saw, which it
   would otherwise ask the daemon: `none` for a record that publishes nothing, or bytes that are no
   record, so that the summary asks. -/

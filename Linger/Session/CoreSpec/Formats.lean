@@ -16,19 +16,15 @@ namespace Linger.Session
 
 /-! ## What every format linger writes reads back -/
 
-/-- **A name's end record reads back as its answer**, given how linger writes a record
-(`encode`) and reads the file at a record's path (`answer`), where `afterSave` is what a reader
-finds once linger saved a record, as `Record.Kept` speaks of it: an ended program's record reads
-as its outcome, a saved session's as the signal that stopped its daemon, and a running session's
-as an ending linger did not see; and a file reads as some answer exactly when there is one. -/
+/-- **A name's end record reads back as linger wrote it**, given how linger writes a record
+(`encode`), where `afterSave` is what a reader finds once linger saved a record, as `Record.Kept`
+speaks of it: every record, once saved, decodes as itself (`Record.decode`), as every reader of a
+name's end record reads it: an ended program's as its outcome, a saved session's as the signal that
+stopped its daemon, a running session's with what its daemon saw, and a kill's as one. -/
 @[expose, reducible]
-def Record.ReadsBack (encode : Record → List UInt8) (answer : Option (List UInt8) → Option Ending)
+def Record.ReadsBack (encode : Record → List UInt8)
     (afterSave : List UInt8 → Option (List UInt8)) : Prop :=
-  ∀ (o : Outcome) (n : UInt8) (seen : Option Seen) (file : Option (List UInt8)),
-    answer (afterSave (encode (.ended o))) = some (.program o) ∧
-      answer (afterSave (encode (.saved n))) = some (.saved n) ∧
-      answer (afterSave (encode (.running seen))) = some (.program .unknown) ∧
-      (answer file).isSome = file.isSome
+  ∀ (r : Record), (afterSave (encode r)).bind Record.decode = some r
 
 /-- **Every format linger writes reads back to what it wrote, and names its version**, given a codec
 (`codec`): how a session's messages are framed (`encode`) and read from a stream (`feed`), how typed
@@ -42,8 +38,8 @@ how a terminal's cells read as the emulator holds them (`fit`), the states its d
 admits (`decodable`), the terminal with its cursor's shape set (`shaped`) and with both its saved
 cursors plain, their origin mode set (`plain`), what DECSC saved for a stashed main screen
 (`stashed`) and its history's counts, of rows pushed onto it (`pushes`), of rows taken back
-(`takes`) and of erasures (`erases`), and how a name's end record is written and read, where
-`afterSave` is what a reader finds once linger saved one. Messages that fit their frames read back
+(`takes`) and of erasures (`erases`), and how a name's end record is written, where `afterSave`
+is what a reader finds once linger saved one. Messages that fit their frames read back
 exactly, however the stream is cut into chunks, from a decoder that read nothing (`start`), which
 has not failed (`failed`), and leave it as it started; a decoder that read any chunks is the one
 that read only what a decoder holds of their bytes (`Wire.held`), so that it keeps nothing of a
@@ -74,7 +70,7 @@ screen stashed and else one, and the record of format 2 or 1 reads as the record
 the first terminal does, with its labels as they meant then; every record of an older format that
 loads holds a terminal with no counts; so that a record of any format loads laid out under this
 version's widths, as the door lays out a terminal, whatever columns its glyphs took when it was
-written; and a name's end record reads back as its answer (`Record.ReadsBack`). -/
+written; and a name's end record decodes back as the record linger wrote (`Record.ReadsBack`). -/
 @[expose, reducible]
 def FormatsRoundTrip {V S W Plan : Type} (codec : Wire.Codec)
     (boot : V → List (String × String) → List (String × String) → S)
@@ -168,7 +164,7 @@ def FormatsRoundTrip {V S W Plan : Type} (codec : Wire.Codec)
         ∀ (rest : List UInt8) (c : Checkpoint.Ckpt V),
           store.load ⟨(Checkpoint.header v ++ rest).toArray⟩ = some c →
             pushes c.vt = 0 ∧ takes c.vt = 0 ∧ erases c.vt = 0) ∧
-    Record.ReadsBack store.writeRecord store.readRecord afterSave
+    Record.ReadsBack store.writeRecord afterSave
 
 /-- **Every format an older linger wrote reads as it meant then**, given a codec (`codec`), what a
 session machine shows of the state a handoff's bytes load (`loaded`, `Machine.loaded`), what
@@ -186,11 +182,11 @@ otherwise, less each byte where they differ
 writers wrote, and every checkpoint this version saves names this version's format; every format
 of an end record,
 from the first to the newest this version writes, has a frozen record (`Record.references`), each
-reads as its reference answers and publishes what its reference says its daemon saw, every record
-this version writes names one of them, and each publishes what it says its daemon saw
-(`Record.seenOf`); and every file at a name's end record reads as `Record.answer` answers it, and
-any bytes publish what the record `Record.decode` reads in them says its daemon saw, nothing of
-bytes that hold none, so that the bytes of a format no reference holds read as it meant too. A
+decodes as the record its reference states (`Record.decode`) and publishes what its reference says
+its daemon saw, every record this version writes names one of them, and each publishes what it says
+its daemon saw (`Record.seenOf`); and any bytes publish what the record `Record.decode` reads in
+them says its daemon saw, nothing of bytes that hold none, so that the bytes of a format no
+reference holds read as it meant too. A
 checkpoint's bytes are held to the references alone: this version's format is what its save and
 load agree on, as the round trip states (`FormatsRoundTrip`), and a later version's reference of it
 is taken from this version, so a save that differs from linger's away from the references changes
@@ -230,10 +226,9 @@ def FormatsFrozen {V : Type} (codec : Wire.Codec) (loaded : List UInt8 → Optio
       Checkpoint.headed Checkpoint.version (store.save c).data.toList = true) ∧
     (∀ v ∈ Record.formats, ∃ r ∈ Record.references, r.format = v ∧ Record.headed v r.bytes = true) ∧
     (∀ r ∈ Record.references,
-      store.readRecord (some r.bytes) = some r.answer ∧ store.published r.bytes = r.seen) ∧
+      Record.decode r.bytes = r.record ∧ store.published r.bytes = r.seen) ∧
     (∀ (record : Record), ∃ v ∈ Record.formats, Record.headed v (store.writeRecord record) = true) ∧
     (∀ (record : Record), store.published (store.writeRecord record) = Record.seenOf record) ∧
-    (∀ (file : Option (List UInt8)), store.readRecord file = Record.answer file) ∧
     ∀ (bytes : List UInt8), store.published bytes = (Record.decode bytes).bind Record.seenOf
 
 /-- **Every format linger writes reads back to what it wrote, and names its version, and every

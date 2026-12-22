@@ -31,6 +31,14 @@ theorem remote_said : remote.said = Remote.said := rfl
 @[simp]
 theorem remote_rows : remote.rows = Remote.rows := rfl
 
+/-- linger says of a host that gave no answer it reads the lines `Remote.unheard` gives. -/
+@[simp]
+theorem remote_unheard : remote.unheard = Remote.unheard := rfl
+
+/-- `ls -r` lists of its hosts what `Remote.listing` lists, and finds what it finds. -/
+@[simp]
+theorem remote_listing : remote.listing = Remote.listing := rfl
+
 /-- linger relays a host's attach as `Remote.relay` relays it. -/
 @[simp]
 theorem remote_relay : remote.relay = Remote.relay := rfl

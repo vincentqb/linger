@@ -4240,6 +4240,28 @@ def RemoteClient.tableOnly (R : RemoteClient) : RemoteClient :=
         R.tableRelay id grid message
       else (none, []) }
 
+/-- A wrong remote client: one that says of a host that gave no answer only that its `serve` gave
+none, dropping what its transport wrote on standard error, which says why. -/
+@[expose]
+def RemoteClient.mutes (R : RemoteClient) : RemoteClient :=
+  { R with unheard := fun host _ => R.unheard host [] }
+
+/-- A wrong remote client: one whose `ls -r` lists a host that listed nothing as a row of its own,
+which names no session, as linger once listed it as `?`. -/
+@[expose]
+def RemoteClient.rowsSilent (R : RemoteClient) : RemoteClient :=
+  { R with
+    listing := fun hosts =>
+      (hosts.flatMap fun host =>
+          (host.2.map (R.rows host.1)).getD [Linger.Display.Listing.Record.ofRow [("host", host.1)]],
+        (R.listing hosts).2) }
+
+/-- A wrong remote client: one whose `ls -r` finds `done` whatever its hosts listed, as linger
+once found a listing a host was missing from, which exited 0. -/
+@[expose]
+def RemoteClient.listsDone (R : RemoteClient) : RemoteClient :=
+  { R with listing := fun hosts => ((R.listing hosts).1, .done) }
+
 /-- A wrong remote client: one that takes of each frame of a host's table the grid alone, as if
 nothing passed. -/
 @[expose]

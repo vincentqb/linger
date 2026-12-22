@@ -366,30 +366,30 @@ theorem trace_record_of (s : State) (evs : List Event) (r : Record)
     · obtain ⟨ev', member, e, ends, rfl⟩ := rest _ later
       exact ⟨ev', List.mem_cons_of_mem _ member, e, ends, rfl⟩
 
-/-- **Every record a daemon writes reads as its ending, or as unknown**: along a trace whose
-events before the last end nothing, as a daemon's do, since it stops at its first ending, each
-record the daemon writes, a `running` one, as it writes before the program starts and while it
-runs, or an end record the trace's effects ask for, reads back, through a save that keeps what it
-wrote (`Record.Kept`), as the ending of the trace's last event, or as a program whose ending
-linger did not see. -/
+/-- **Every record a daemon writes reads back as a running session's, or as its ending**: along a
+trace whose events before the last end nothing, as a daemon's do, since it stops at its first
+ending, each record the daemon writes, a `running` one, as it writes before the program starts and
+while it runs, or an end record the trace's effects ask for, decodes back, through a save that
+keeps what it wrote (`Record.Kept`), as a running session's, whose ending a reader that holds the
+name did not see, or as the record of the ending of the trace's last event. -/
 public theorem records_kept_or_unknown (afterSave : List UInt8 → Option (List UInt8))
     (kept : Record.Kept afterSave) (s : State) (evs : List Event)
     (quiet : ∀ e ∈ evs, (e.ends true).isNone) (ev : Event) (r : Record)
     (written : (∃ seen, r = .running seen) ∨ Effect.record r ∈ (trace step s (evs ++ [ev])).2) :
-    Record.answer (afterSave (Record.encode r)) = some (.program .unknown) ∨
+    (∃ seen, (afterSave (Record.encode r)).bind Record.decode = some (.running seen)) ∨
       ∃ e,
         (ev.ends true).map (·.1) = some e ∧
-          Record.answer (afterSave (Record.encode r)) = some e := by
+          (afterSave (Record.encode r)).bind Record.decode = some e.record := by
   rw [kept]
   rcases written with ⟨seen, rfl⟩ | written
-  · exact .inl (Record.answer_running seen)
+  · exact .inl ⟨seen, by simp [Record.decode_encode]⟩
   · obtain ⟨ev', member, e, ends, rfl⟩ := trace_record_of s _ r written
     rcases List.mem_append.mp member with early | last
     · have none := quiet ev' early
       rw [Option.isNone_iff_eq_none] at none
       simp [none] at ends
     · rw [List.mem_singleton.mp last] at ends
-      exact .inr ⟨e, ends, Record.answer_record e⟩
+      exact .inr ⟨e, ends, by simp [Record.decode_encode]⟩
 
 /-- Before the session ended, an event that ends it asks first of all that the session's processes
 end, unless it is the stopped program's end (`step_ending_order`). -/

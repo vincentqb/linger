@@ -8,9 +8,9 @@ import Linger.Session.WorldSpec
 
 /-! # A name's end record
 
-The record reads back as written, and a reader's answer is exactly what the record says: no
-record means no session took the name, a session that took it always leaves an answer, and a
-session a signal to its daemon saved answers as saved, never as an ending of its program. -/
+The record reads back as written, a summary reads from it what its daemon published, and a reader
+that does not hold the name reads what one that holds it would whenever the record says how its
+session ended. -/
 
 namespace Linger.Session.Record
 
@@ -95,68 +95,45 @@ theorem published_ended (outcome : Outcome) : published (encode (.ended outcome)
 theorem published_saved (signal : UInt8) : published (encode (.saved signal)) = none := by
   simp only [published, decode_encode]
 
-/-- With no record file, no session has taken the name. -/
-theorem answer_none : answer none = none := rfl
+/-- A saved session's record with a byte after it is no record. -/
+theorem decode_saved_append (signal extra : UInt8) :
+    decode (encode (.saved signal) ++ [extra]) = none := rfl
 
-/-- An ended record answers with how its program ended. -/
-theorem answer_ended (outcome : Outcome) :
-    answer (some (encode (.ended outcome))) = some (.program outcome) := by
-  simp [answer, decode_encode]
-
-/-- A saved record answers that a signal stopped its daemon, which saved the session: neither an
-ending of its program nor an unknown one. -/
-theorem answer_saved (signal : UInt8) :
-    answer (some (encode (.saved signal))) = some (.saved signal) := by simp [answer, decode_encode]
-
-/-- A running record found by a reader holding the name, whose session therefore gave the name
-up without saying how it ended, answers that its program's ending is unknown. -/
-theorem answer_running (seen : Option Seen) :
-    answer (some (encode (.running seen))) = some (.program .unknown) := by
-  simp [answer, decode_encode]
-
-/-- The record a session leaves when it ends answers with how it ended. -/
-theorem answer_record (ending : Ending) : answer (some (encode ending.record)) = some ending := by
-  cases ending with
-  | program outcome => exact answer_ended outcome
-  | saved signal => exact answer_saved signal
-  | dismissed => rfl
-
-/-- Any record file answers, even one that is no record: once a session has taken the name, a
-reader always hears something. -/
-theorem answer_isSome (file : Option (List UInt8)) : (answer file).isSome = file.isSome := by
-  cases file with
-  | none => rfl
-  | some bytes =>
-    simp only [answer]
-    split <;> rfl
-
-/-- **A name's end record reads back as its answer** (`ReadsBack`) on a file system that keeps
-what linger saves whole (`Kept`): an ended program's record as its outcome, a saved session's as
-its signal, a running session's as an ending linger did not see, and any file as some answer. -/
+/-- **A name's end record reads back as linger wrote it** (`ReadsBack`) on a file system that keeps
+what linger saves whole (`Kept`): every record decodes as itself (`decode_encode`). -/
 theorem reads_back {afterSave : List UInt8 → Option (List UInt8)} (kept : Kept afterSave) :
-    ReadsBack encode answer afterSave := fun o n seen file => by
-  rw [kept, kept, kept]
-  exact ⟨answer_ended o, answer_saved n, answer_running seen, answer_isSome file⟩
+    ReadsBack encode afterSave := fun r => by
+  rw [kept]
+  exact decode_encode r
 
-/-- A reader that does not hold the name hears what one that holds it would, whenever it hears
-anything. -/
-theorem settled_answer {file : Option (List UInt8)} {known : Option Ending}
-    (h : settled file = some known) : answer file = known := by
+/-- A reader that does not hold the name reads what one that holds it would, whenever it reads
+anything: no file, of a name no session took, or the record of the ending it reads. -/
+theorem settled_decode {file : Option (List UInt8)} {known : Option Ending}
+    (h : settled file = some known) : file.bind decode = known.map Ending.record := by
   cases file with
   | none =>
     simp only [settled, Option.some.injEq] at h
-    exact h ▸ rfl
+    subst h
+    rfl
   | some bytes =>
     simp only [settled] at h
-    simp only [answer]
     cases hd : decode bytes with
     | none => simp [hd] at h
     | some r =>
       cases r with
       | running seen => simp [hd] at h
-      | ended outcome => simp_all
-      | saved signal => simp_all
-      | dismissed => simp_all
+      | ended outcome =>
+        simp only [hd, Option.some.injEq] at h
+        subst h
+        simp [hd, Ending.record]
+      | saved signal =>
+        simp only [hd, Option.some.injEq] at h
+        subst h
+        simp [hd, Ending.record]
+      | dismissed =>
+        simp only [hd, Option.some.injEq] at h
+        subst h
+        simp [hd, Ending.record]
 
 /-- Only a running record, or bytes that are no record, needs the name held to read. -/
 theorem settled_eq_none {file : Option (List UInt8)} (h : settled file = none) :

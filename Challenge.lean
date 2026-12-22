@@ -1596,6 +1596,24 @@ theorem one_request_rejects_hoarding :
   sorry
 
 @[kills one_request]
+theorem one_request_rejects_mutes :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.mutes App.Serve.remote) Target.impl Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_rows_silent :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.rowsSilent App.Serve.remote) Target.impl Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_lists_done :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.listsDone App.Serve.remote) Target.impl Display.status := by
+  sorry
+
+@[kills one_request]
 theorem one_request_rejects_keys_unforwarded :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.keysUnforwarded App.Serve.remote) Target.impl Display.status := by
@@ -3911,16 +3929,6 @@ theorem formats_round_trip_rejects_presumes_success :
   sorry
 
 @[kills formats_round_trip]
-theorem formats_round_trip_rejects_answers_missing :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
-        Record.Kept afterSave →
-          Session.FormatsRoundTrip.of Session.wire Session.impl
-            (Checkpoint.Store.answersMissing Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
-            Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes Vt.Vt.erases afterSave := by
-  sorry
-
-@[kills formats_round_trip]
 theorem formats_round_trip_rejects_newest_only :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
@@ -3982,16 +3990,6 @@ theorem formats_round_trip_rejects_blanks_old_checkpoint :
   sorry
 
 @[kills formats_round_trip]
-theorem formats_round_trip_rejects_misreads_two :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
-        Record.Kept afterSave →
-          Session.FormatsRoundTrip.of Session.wire Session.impl
-            (Checkpoint.Store.misreadsTwo Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
-            Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes Vt.Vt.erases afterSave := by
-  sorry
-
-@[kills formats_round_trip]
 theorem formats_round_trip_rejects_publishes_two :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
@@ -4029,16 +4027,6 @@ theorem formats_round_trip_rejects_hoarding :
             Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
             Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes
             Vt.Vt.erases afterSave := by
-  sorry
-
-@[kills formats_round_trip]
-theorem formats_round_trip_rejects_reads_idle_two :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
-        Record.Kept afterSave →
-          Session.FormatsRoundTrip.of Session.wire Session.impl
-            (Checkpoint.Store.readsIdleTwo Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
-            Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes Vt.Vt.erases afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -4888,7 +4876,7 @@ theorem answers_true_rejects_resume :
 theorem answers_true_rejects_unknown :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue.of (Checkpoint.Store.unknowing Session.store) Import.impl App.client
+          App.AnswersTrue.of Session.store Import.impl (App.Client.unknowing App.client)
             Session.process Session.impl afterSave := by
   sorry
 
@@ -4994,18 +4982,16 @@ theorem answers_true_rejects_untold :
 theorem answers_true_rejects_saved_as_killed :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue.of Session.store Import.impl
-            (App.Client.savedAsKilled App.client Session.store) Session.process Session.impl
-            afterSave := by
+          App.AnswersTrue.of Session.store Import.impl (App.Client.savedAsKilled App.client)
+            Session.process Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
 theorem answers_true_rejects_visits_as_waits :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue.of Session.store Import.impl
-            (App.Client.visitsAsWaits App.client Session.store) Session.process Session.impl
-            afterSave := by
+          App.AnswersTrue.of Session.store Import.impl (App.Client.visitsAsWaits App.client)
+            Session.process Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
@@ -7381,6 +7367,15 @@ theorem chooser_explicit_rejects_ctrl_c_accepts :
 theorem chooser_explicit_rejects_ctrl_d_cancels :
     ¬Selector.Picker.Explicit (Selector.Machine.ctrlDCancels Selector.impl) Display.listing := by
   sorry
+
+@[kills chooser_explicit]
+theorem chooser_explicit_rejects_fails_partial :
+    ¬Selector.Picker.Explicit (Selector.Machine.failsPartial Selector.impl) Display.listing := by
+  sorry
+
+@[kills chooser_explicit]
+theorem chooser_explicit_rejects_takes_any :
+    ¬Selector.Picker.Explicit (Selector.Machine.takesAny Selector.impl) Display.listing := by sorry
 
 theorem chooser_keys : Terminal.Keys.Quiets Selector.impl.enterAnsi := by sorry
 

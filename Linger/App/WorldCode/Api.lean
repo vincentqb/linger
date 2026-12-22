@@ -1311,8 +1311,9 @@ private def resolveRemotes (env : Env) (remote : Bool) :
   | some remote =>
     return some (← remote.config)
 
-/-- What a host answered `ls -r`: the records its `serve` listed (`Serve.Remote.heard`), or that it
-refused `serve`, as a linger without it does. -/
+/-- What a host answered `ls -r`: the records its `serve` listed (`Serve.Remote.heard`), that it
+refused `serve`, as a linger without it does, that it welcomed as another build does, or that it
+gave no answer linger reads. -/
 private inductive Listed where
   /-- The records the host's `sessions/list` returned. -/
   | records (records : List Serve.Record)
@@ -1320,16 +1321,21 @@ private inductive Listed where
   | refused
   /-- It answered `initialize` with a welcome this linger does not read, as another build does. -/
   | unwelcomed
+  /-- It gave no answer linger reads: the last lines its transport wrote to its standard error, or
+  why the transport could not start, as clean text (`Remote.errorLines`). -/
+  | silent (errors : List String)
 
 /-- What a host's command wrote, read as `ls -r` reads it, of the messages linger kept of what its
 `serve` wrote (`Remote.kept`): the records its `sessions/list` returned, its refusal of `serve`, a
-welcome this linger does not read, or nothing linger reads. -/
-private def listedOf (output : Command.Fed (List ExactJSON.Value)) : Option Listed :=
+welcome this linger does not read, or nothing linger reads, with what its transport wrote on
+standard error. -/
+private def listedOf (output : Command.Fed (List ExactJSON.Value)) : Listed :=
   let messages := output.stdout
+  let silent := Listed.silent (Remote.errorLines output.stderr)
   match Linger.App.Serve.remote.heard messages output.exitCode with
-  | .answered .done shows => shows.records?.map .records
-  | .refused => some .refused
-  | _ => if Serve.Remote.unwelcomed messages then some .unwelcomed else none
+  | .answered .done shows => (shows.records?.map .records).getD silent
+  | .refused => .refused
+  | _ => if Serve.Remote.unwelcomed messages then .unwelcomed else silent
 
 /-- Four transport commands at most share a three-second command deadline, the bounded wait
 linger keeps whatever the transport: a transport's own keepalives alone cannot bound a remote
@@ -1340,13 +1346,15 @@ it comes, a line at a time up to `hostLineCap`, keeping only what linger reads o
 returned, or a refusal of `serve`. The deadline ends the wait, not the answers: once it passes,
 each remaining group is retired, and a command that had ended by itself before then answers as a
 polled one does (`Command.Feeding.finish`), so that how late linger looks changes when it lists,
-never what. Each host's answer, in host order, is the records, the refusal, or `none`; stop and
-join every remaining group. Signal waiters let a cancelled chooser's listing retire the transports'
-isolated groups: a watched signal that comes before the waiters stop, even while the groups are
-retired, ends the listing, which answers with the first that came (`Watched.came`). -/
+never what. Each host's answer, in host order, is the records, the refusal, the welcome of
+another build, or no answer, with what its transport wrote on standard error, or why it could not
+start; stop and join every remaining group. Signal waiters let a cancelled chooser's listing
+retire the transports' isolated groups: a watched signal that comes before the waiters stop, even
+while the groups are retired, ends the listing, which answers with the first that came
+(`Watched.came`). -/
 private def listRemotes (client : String)
-    (hosts : Array (String × Linger.Target.Remote.Transport)) :
-    IO (Except UInt8 (Array (Option Listed))) := do
+    (hosts : Array (String × Linger.Target.Remote.Transport)) : IO (Except UInt8 (Array Listed)) :=
+  do
   let signals ← IO.mkRef (#[] : Array (Std.Async.Signal.Waiter × Std.Async.AsyncTask Int))
   let jobs ← IO.mkRef (#[] : Array (Nat × IO.Ref (Option (Command.Feeding (List ExactJSON.Value)))))
   let listed ←
@@ -1360,7 +1368,7 @@ private def listRemotes (client : String)
           waiter.stop
           throw e
       let deadline := (← monotonicMs) + remoteQueryTimeoutMs
-      let mut outputs : Array (Option Listed) := Array.replicate hosts.size none
+      let mut outputs : Array Listed := Array.replicate hosts.size (.silent [])
       let mut next := 0
       while next < hosts.size || !(← jobs.get).isEmpty do
         if let some signal← ({ waiters := ← signals.get } : Os.Shell.Watched).came then
@@ -1382,14 +1390,13 @@ private def listRemotes (client : String)
                           (Linger.App.Serve.remote.lines client "sessions/list"
                               (Serve.Listed.json { names? := none })).toUTF8
                           Remote.kept))
-          catch _ =>
-            pure ()
+          catch err =>
+            outputs := outputs.set! index (.silent (Remote.errorLines (toString err)))
         let mut running := #[]
         for (index, pending) in ← jobs.get do
           try
             if let some output← Command.Feeding.poll pending then
-              if let some answer := listedOf output then
-                outputs := outputs.set! index (some answer)
+              outputs := outputs.set! index (listedOf output)
           catch _ =>
             pure ()
           if (← pending.get).isSome then
@@ -1403,8 +1410,7 @@ private def listRemotes (client : String)
       for (index, pending) in ← jobs.get do
         try
           if let some output← Command.Feeding.finish pending then
-            if let some answer := listedOf output then
-              outputs := outputs.set! index (some answer)
+            outputs := outputs.set! index (listedOf output)
         catch _ =>
           pure ()
       pure outputs
@@ -2215,16 +2221,17 @@ private def reachWord (info : List (String × String)) : Option String :=
 it (`reachWord`), then each remote host's rows named `name@host`, then the rows of
 the latest tmux-resurrect save's panes no record names (`Source.rows`). A host's rows are the
 records its `sessions/list` returned (`Serve.Remote.rows`); they keep only name, command, state and
-status, as the host's linger reports them. A host that does not answer within the bounded wait is
-one record, its `host` with the status `?` no answer gives, which the terminal listing names
-`@host`, and one that refused `serve`, wrote other JSON or welcomed as another build does is that
-record with its `reason`, which linger also says. Finds `stopped`, with the signal, when a signal
-stops it while it queries remote hosts. -/
+status, as the host's linger reports them. A host that listed nothing has no row, since a row is a
+session's: of one that refused `serve` or welcomed as another build does, linger says the one
+refusal, and of one that gave no answer within the bounded wait, what a command at a session of
+the host says (`Serve.Remote.unheard`); and it finds what `ls -r` finds of its hosts
+(`Serve.Remote.listing`), `refused` when a host listed nothing, which exits 1. Finds `stopped`,
+with the signal, when a signal stops it while it queries remote hosts. -/
 private def cmdList (env : Env) (porcelain : Bool)
     (remotes : List (String × Linger.Target.Remote.Transport)) : IO Reply := do
   let (locals, remote) ←
     if remotes.isEmpty then
-      pure (← localRows (reach := reachWord), (.ok #[] : Except UInt8 (Array (Option Listed))))
+      pure (← localRows (reach := reachWord), (.ok #[] : Except UInt8 (Array Listed)))
     else
       do
         let task ← IO.asTask (localRows (reach := reachWord)) Task.Priority.dedicated
@@ -2240,42 +2247,32 @@ private def cmdList (env : Env) (porcelain : Bool)
       pure outputs
     | .error signal =>
       return { found := .stopped signal }
-  let mut rows := locals
-  -- a host's rows: the records its `sessions/list` returned, each named `name@host`
-  -- (`one_request`)
+  -- each host with the records its `sessions/list` returned, none for one that listed nothing, of
+  -- which linger says why (`one_request`)
+  let mut hosts : List (String × Option (List Serve.Record)) := []
   for ((host, _), output) in remotes.zip remote.toList do
     match output with
-    | none =>
-      rows :=
-        rows ++
-          [("host", host) ::
-              Linger.Display.Listing.statusFields
-                (Linger.Display.status.classify { known := false })]
-    | some (.records records) =>
-      rows :=
-        rows ++ (Linger.App.Serve.remote.rows host records).map Linger.Display.Listing.Record.fields
-    | some .refused =>
+    | .records records =>
+      hosts := hosts ++ [(host, some records)]
+    | .refused =>
       say env (remoteRefusal host)
-      rows :=
-        rows ++
-          [("host", host) ::
-                Linger.Display.Listing.statusFields
-                  (Linger.Display.status.classify { known := false }) ++
-              [("reason", remoteRefusal host)]]
-    | some .unwelcomed =>
+      hosts := hosts ++ [(host, none)]
+    | .unwelcomed =>
       say env (remoteUnwelcomed host)
-      rows :=
-        rows ++
-          [("host", host) ::
-                Linger.Display.Listing.statusFields
-                  (Linger.Display.status.classify { known := false }) ++
-              [("reason", remoteUnwelcomed host)]]
+      hosts := hosts ++ [(host, none)]
+    | .silent errors =>
+      for line in Linger.App.Serve.remote.unheard host errors do
+        say env line
+      hosts := hosts ++ [(host, none)]
+  -- the hosts' rows, each named `name@host`, and whether every host listed (`one_request`)
+  let (listed, found) := Linger.App.Serve.remote.listing hosts
+  let rows := locals ++ listed.map Linger.Display.Listing.Record.fields
   let records : Linger.Session.Records :=
     { sockets := (← Paths.listSocketNames).map (·.name),
       checkpoints := (← Paths.listCkptNames).map (·.name),
       endings := (← Paths.listRecordNames).map (·.name),
       entries := (← Names.load).flatMap fun (name, id) => [name, id] }
-  return { found := .done, shown := .rows porcelain (rows ++ (← env.source.rows records)) }
+  return { found, shown := .rows porcelain (rows ++ (← env.source.rows records)) }
 
 /-- What a request shows of a host's answer, of what its result shows: a capture's bytes, and a
 listing's records, every field the host gave, each named `name@host` (`Serve.Remote.record`). -/
@@ -2302,7 +2299,7 @@ refused `serve` or welcomed as another build does is refused with the one refusa
 to do (`remoteRefusal`, `remoteUnwelcomed`), as is a writable attach or table of `serve`'s on a
 host whose `serve` is of a build before `Serve.Remote.fencedBuild`, naming that build
 (`Serve.Remote.staleRefusal`), and one that answered nothing linger reads is refused, saying what
-its transport wrote. -/
+its transport wrote and that its `serve` gave no answer (`Serve.Remote.unheard`). -/
 private def remoteReply (env : Env) (request : Request) (host : String)
     (asked : Linger.App.Remote.Asked) : IO Reply := do
   if let some build := asked.stale then
@@ -2324,9 +2321,8 @@ private def remoteReply (env : Env) (request : Request) (host : String)
     if asked.unwelcomed then
       say env (remoteUnwelcomed host)
       return { found := .refused }
-    for line in asked.errors do
-      say env s!"{Linger.Target.Remote.scrub host}: {line}"
-    say env (Linger.App.Serve.noAnswer (Linger.Target.Remote.scrub host)).message
+    for line in Linger.App.Serve.remote.unheard host asked.errors do
+      say env line
     return { found := .refused }
 
 /-- **An attach to a remote session**, the session `name` of `host`, starting it with `command`

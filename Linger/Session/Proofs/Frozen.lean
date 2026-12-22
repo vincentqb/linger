@@ -497,11 +497,12 @@ theorem records_covered :
       ∃ r ∈ Record.references, r.format = v ∧ Record.headed v r.bytes = true := by
   decide +kernel
 
-/-- **Every end record reference reads as it says**, and publishes what it says its daemon saw. -/
+/-- **Every end record reference decodes as the record it states**, and publishes what it says its
+daemon saw. -/
 theorem records_read :
     ∀ r ∈ Record.references,
-      store.readRecord (some r.bytes) = some r.answer ∧ store.published r.bytes = r.seen := by
-  simp only [store_readRecord, store_published]
+      Record.decode r.bytes = r.record ∧ store.published r.bytes = r.seen := by
+  simp only [store_published]
   decide +kernel
 
 /-- **Every end record this version writes is headed as a format it reads.** -/
@@ -531,10 +532,6 @@ theorem writes_published (record : Record) :
   | ended outcome => exact Record.published_ended outcome
   | saved signal => exact Record.published_saved signal
   | dismissed => simp only [Record.published, Record.decode_encode, Record.seenOf]
-
-/-- **linger's store reads every file at a name's end record as `Record.answer` answers it.** -/
-theorem reads_answered (file : Option (List UInt8)) :
-    store.readRecord file = Record.answer file := by rw [store_readRecord]
 
 /-- **linger's store publishes, of any bytes, what the record `Record.decode` reads in them says
 its daemon saw**, and nothing of bytes that hold none. -/
@@ -610,13 +607,6 @@ theorem rejects_blanksOld_checkpoint :
     Checkpoint.saveBytes_eq]
   decide +kernel
 
-/-- **A store that misreads end record format 2** answers its running record as a dismissed
-pane's. -/
-theorem rejects_misreadsTwo :
-    ¬FormatsFrozen wire (impl.loaded (Checkpoint.Store.misreadsTwo store))
-        (Checkpoint.Store.misreadsTwo store) Vt.Vt.withShape Vt.Vt.withSavedOrigin :=
-  fun h => absurd (h.2.2.2.2.2.2.2.2.2.1 _ (record_mem 1 (by decide))).1 (by decide +kernel)
-
 /-- **A store that reads end record format 2's byte by the bits of format 3** publishes the running
 record of format 2, which publishes nothing, as one whose command runs. -/
 theorem rejects_publishesTwo :
@@ -639,39 +629,20 @@ theorem rejects_publishesWorking :
         (Checkpoint.Store.publishesWorking store) Vt.Vt.withShape Vt.Vt.withSavedOrigin :=
   fun h => absurd (h.2.2.2.2.2.2.2.2.2.1 _ (record_mem 4 (by decide))).2 (by decide +kernel)
 
-/-- **A store that reads format 2's quiet record as a dismissed pane's** answers it so, where
-`Record.answer`, which reads no record of format 2, answers that the ending is unknown. -/
-theorem rejects_readsIdleTwo :
-    ¬FormatsFrozen wire (impl.loaded (Checkpoint.Store.readsIdleTwo store))
-        (Checkpoint.Store.readsIdleTwo store) Vt.Vt.withShape Vt.Vt.withSavedOrigin :=
-  fun h =>
-  absurd (h.2.2.2.2.2.2.2.2.2.2.2.2.1 (some [0x4C, 0x4E, 0x47, 0x45, 2, 0, 0])) (by decide +kernel)
-
-/-- **A store that pads a saved session's record by a byte** answers the padded bytes as the
-saved session's, where `Record.answer`, which reads no record in them, answers that the ending is
-unknown. -/
-theorem rejects_padsSaved :
-    ¬FormatsFrozen wire (impl.loaded (Checkpoint.Store.padsSaved store))
-        (Checkpoint.Store.padsSaved store) Vt.Vt.withShape Vt.Vt.withSavedOrigin :=
-  fun h =>
-  absurd (h.2.2.2.2.2.2.2.2.2.2.2.2.1 (some [0x4C, 0x4E, 0x47, 0x45, 1, 2, 15, 0]))
-    (by decide +kernel)
-
 /-- **A store that publishes an ask of format 2's quiet record** publishes one where the record
 `Record.decode` reads in its bytes, none, publishes nothing. -/
 theorem rejects_asksIdleTwo :
     ¬FormatsFrozen wire (impl.loaded (Checkpoint.Store.asksIdleTwo store))
         (Checkpoint.Store.asksIdleTwo store) Vt.Vt.withShape Vt.Vt.withSavedOrigin :=
-  fun h =>
-  absurd (h.2.2.2.2.2.2.2.2.2.2.2.2.2 [0x4C, 0x4E, 0x47, 0x45, 2, 0, 0]) (by decide +kernel)
+  fun h => absurd (h.2.2.2.2.2.2.2.2.2.2.2.2 [0x4C, 0x4E, 0x47, 0x45, 2, 0, 0]) (by decide +kernel)
 
 end Linger.Session.FormatsFrozen
 
 namespace Linger.Session
 
 /-- **linger reads every format an older linger wrote**, as `formats_round_trip` states: its
-frames, handoffs, checkpoints and end records, and every end record's file and bytes as the spec
-reads them. -/
+frames, handoffs, checkpoints and end records, and every end record's bytes as the spec decodes
+them. -/
 theorem formats_frozen :
     FormatsFrozen wire (impl.loaded store) store Terminal.Vt.Vt.withShape
       Terminal.Vt.Vt.withSavedOrigin :=
@@ -679,6 +650,6 @@ theorem formats_frozen :
     FormatsFrozen.checkpoints_covered, FormatsFrozen.checkpoints_load,
     FormatsFrozen.checkpoints_two, FormatsFrozen.checkpoints_one, FormatsFrozen.saves_headed,
     FormatsFrozen.records_covered, FormatsFrozen.records_read, FormatsFrozen.writes_headed,
-    FormatsFrozen.writes_published, FormatsFrozen.reads_answered, FormatsFrozen.publishes_decoded⟩
+    FormatsFrozen.writes_published, FormatsFrozen.publishes_decoded⟩
 
 end Linger.Session

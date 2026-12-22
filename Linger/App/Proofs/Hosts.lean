@@ -658,6 +658,16 @@ theorem Remote.said_eq (host : String) (shows : Shows) :
       (shows.said?.getD []).map fun text =>
         Linger.Target.Remote.scrub host ++ ": " ++ Linger.Target.Remote.scrub text := rfl
 
+/-- **What linger says of a host that gave no answer it reads is each line its transport wrote on
+standard error, as the host's, and then that its `serve` gave none.** -/
+theorem Remote.unheard_eq (host : String) (errors : List String) :
+    Remote.Unheard Remote.unheard Linger.Target.Remote.scrub host errors := rfl
+
+/-- **`ls -r` lists the rows of the hosts that listed, and finds `done` exactly when every host
+listed.** -/
+theorem Remote.listing_eq (hosts : List (String × Option (List Record))) :
+    Remote.Listing Remote.rows Remote.listing hosts := rfl
+
 /-! ## A remote attach -/
 
 /-- An attach client writes nothing of a message that ends the attach, nor of what follows it. -/

@@ -825,64 +825,58 @@ def seenOf : Record → Option Seen
   | .running seen => seen
   | _ => none
 
-/-- What a reader holding the name learns from the name's end record file: with no file, that no
-session has taken the name (`none`); from an ended record, how its program ended; from a saved
-record, that a signal stopped its daemon, which saved the session, and no outcome of its
-program; from a dismissed record, that a kill discarded what the name kept; and
-from a running record, whose session gave the name up without saying how it ended,
-or from bytes that are no record, that its program's ending is unknown. -/
-@[expose]
-def answer : Option (List UInt8) → Option Ending
-  | none => none
-  | some bytes =>
-    match decode bytes with
-    | some (.ended outcome) => some (.program outcome)
-    | some (.saved signal) => some (.saved signal)
-    | some .dismissed => some .dismissed
-    | _ => some (.program .unknown)
-
-/-- **An end record an older linger wrote**, frozen: the format its header names, its bytes, what
-a reader holding the name learns from them, and what a summary reads from them of what the
-session's daemon saw. -/
+/-- **An end record an older linger wrote**, frozen: the format its header names, its bytes, the
+record they decode as, and what a summary reads from them of what the session's daemon saw. -/
 structure Reference where
   /-- The format its header names. -/
   format : Nat
   /-- Its bytes, as a linger of that format wrote them. -/
   bytes : List UInt8
-  /-- What a reader holding the name learns from them. -/
-  answer : Ending
+  /-- The record they decode as (`decode`), `none` for bytes this version decodes as no record,
+  which every reader reads as a file whose session's ending it did not see. -/
+  record : Option Record
   /-- What a summary reads from them of what the session's daemon saw, which it would otherwise
   ask the daemon: `none` for a record that publishes nothing, so that the summary asks. -/
   seen : Option Seen
 
 /-- **An end record of each format**, from the first to the newest this version writes, as a
-daemon of a linger that writes it wrote it, or its encoder, compiled from its sources: what a
-reader holding the name learns from each, and what a summary reads from each of what the
-session's daemon saw. Of format 1, the record of a program SIGHUP ended, as the daemon of linger
-build 161 wrote it at a kill, which publishes nothing; of formats 2, 3 and 4, the records of
-running sessions, whose ending a reader does not learn, as the daemons of linger builds 198, 241
-and 439 wrote them: format 2's publishes nothing, so that a summary asks the daemon, as every
-reader since format 3 has; format 3's that its daemon saw nothing; and format 4's an ask, the bell
-the session rang, with the start its daemon gave it; and of format 3 again, the record of a
-running session whose program declared progress under way, as the encoder of linger build 215,
-compiled from its sources, wrote it of what its own machine saw: that build wrote 1 for a program
-working, as every later build writes it for a command running, so it publishes a command running
-and no progress, as a reader of every later build reads it. -/
+daemon of a linger that writes it wrote it, or its encoder, compiled from its sources: the record
+each decodes as, and what a summary reads from each of what the session's daemon saw. Of format 1,
+the record of a program SIGHUP ended, as the daemon of linger build 161 wrote it at a kill, which
+publishes nothing; of formats 2, 3 and 4, the records of running sessions, whose ending a reader
+does not learn, as the daemons of linger builds 198, 241 and 439 wrote them: format 2's decodes as
+no record and publishes nothing, so that a summary asks the daemon, as every reader since format 3
+has; format 3's publishes that its daemon saw nothing; and format 4's an ask, the bell the session
+rang, with the start its daemon gave it; and of format 3 again, the record of a running session
+whose program declared progress under way, as the encoder of linger build 215, compiled from its
+sources, wrote it of what its own machine saw: that build wrote 1 for a program working, as every
+later build writes it for a command running, so it publishes a command running and no progress, as
+a reader of every later build reads it. -/
 @[expose]
 def references : List Reference :=
-  [{ format := 1, bytes := [0x4C, 0x4E, 0x47, 0x45, 1, 1, 1, 1], answer := .program (.signaled 1),
-     seen := none },
-    { format := 2, bytes := [0x4C, 0x4E, 0x47, 0x45, 2, 0, 1], answer := .program .unknown,
-      seen := none },
-    { format := 3, bytes := [0x4C, 0x4E, 0x47, 0x45, 3, 0, 0], answer := .program .unknown,
+  [{ format := 1, bytes := [0x4C, 0x4E, 0x47, 0x45, 1, 1, 1, 1],
+     record := some (.ended (.signaled 1)), seen := none },
+    { format := 2, bytes := [0x4C, 0x4E, 0x47, 0x45, 2, 0, 1], record := none, seen := none },
+    { format := 3, bytes := [0x4C, 0x4E, 0x47, 0x45, 3, 0, 0],
+      record :=
+        some
+          (.running (some { progress := none, running := false, unseen := false, asks := false })),
       seen := some { progress := none, running := false, unseen := false, asks := false } },
     { format := 4, bytes := [0x4C, 0x4E, 0x47, 0x45, 4, 0, 4, 144, 154, 189, 242],
-      answer := .program .unknown,
+      record :=
+        some
+          (.running
+            (some
+              { progress := none, running := false, unseen := false, asks := true,
+                askedAt := some 2426060274 })),
       seen :=
         some
           { progress := none, running := false, unseen := false, asks := true,
             askedAt := some 2426060274 } },
-    { format := 3, bytes := [0x4C, 0x4E, 0x47, 0x45, 3, 0, 1], answer := .program .unknown,
+    { format := 3, bytes := [0x4C, 0x4E, 0x47, 0x45, 3, 0, 1],
+      record :=
+        some
+          (.running (some { progress := none, running := true, unseen := false, asks := false })),
       seen := some { progress := none, running := true, unseen := false, asks := false } }]
 
 end Linger.Session.Record

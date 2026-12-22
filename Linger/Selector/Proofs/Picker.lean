@@ -1212,4 +1212,7 @@ theorem impl_row : impl.row = Picker.rowOf := rfl
 /-- linger's chooser keeps the rows a listing found no answer for as `Picker.hold` does. -/
 theorem impl_hold : impl.hold = Picker.hold := rfl
 
+/-- linger's chooser takes a listing by how it answered as `Picker.takes` does. -/
+theorem impl_takes : impl.takes = Picker.takes := rfl
+
 end Linger.Selector

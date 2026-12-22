@@ -10,7 +10,9 @@ public section
 What linger does as the client of a remote host's `serve`, as the headlines state it: how it writes
 a remote call (`Remote.call`), reads what the host wrote and its command's exit status
 (`Remote.heard`), finds and says what the host answered (`Remote.found`, `Remote.said`) and makes
-the host's rows of the records it listed (`Remote.rows`), how it relays the host's attach
+the host's rows of the records it listed (`Remote.rows`), what it says of a host that gave no
+answer it reads (`Remote.unheard`), what `ls -r` lists of its hosts and what it finds
+(`Remote.listing`), how it relays the host's attach
 (`Remote.relay`) and writes the keys typed into it (`Remote.keys`), what it takes of the host's
 table (`Remote.tableRelay`), on which hosts it opens no writable attach or table
 (`Remote.refusing`), of which hosts it takes the answers of a send and of a control's keys as no
@@ -122,6 +124,8 @@ def remote : RemoteClient where
   found := Remote.found
   said := Remote.said
   rows := Remote.rows
+  unheard := Remote.unheard
+  listing := Remote.listing
   relay := Remote.relay
   tableRelay := Remote.tableRelay
   keys := Remote.keys

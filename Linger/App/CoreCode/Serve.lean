@@ -1523,6 +1523,22 @@ def Remote.said (host : String) (shows : Shows) : List String :=
   (shows.said?.getD []).map fun text =>
     Linger.Target.Remote.scrub host ++ ": " ++ Linger.Target.Remote.scrub text
 
+/-- **What linger says of a host that gave no answer it reads**: each line its transport wrote on
+standard error, in order, as the host's, `host: ` and the line, and then that its `serve` gave no
+answer (`noAnswer`), the host and each line as clean text. -/
+def Remote.unheard (host : String) (errors : List String) : List String :=
+  errors.map
+      (fun line => Linger.Target.Remote.scrub host ++ ": " ++ Linger.Target.Remote.scrub line) ++
+    [(noAnswer (Linger.Target.Remote.scrub host)).message]
+
+/-- **What `ls -r` lists of its hosts**, each with the records it listed, none for a host that
+listed nothing: the rows of each host that listed (`Remote.rows`), in host order, and nothing of a
+host that listed nothing; and what it finds, `done` exactly when every host listed, else
+`refused`. -/
+def Remote.listing (hosts : List (String × Option (List Record))) : List Record × Api.Found :=
+  (hosts.flatMap fun host => (host.2.map (Remote.rows host.1)).getD [],
+    if hosts.all fun host => host.2.isSome then .done else .refused)
+
 /-- How a session ended, of the record a host's answer gives of it (`Session.endingFields`): none
 for a record no ending gives. -/
 def Remote.endingOf (fields : Record) : Option Linger.Session.Ending :=

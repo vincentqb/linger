@@ -974,6 +974,18 @@ def summed (cells : List (String × String) → List String) (Sel : Machine) : M
                 (Display.Listing.layoutSummed cells (snapshot.candidates.map (Sel.row snapshot))
                   true)) } }
 
+/-- A wrong chooser: `Sel`, failing on a listing that asked remote hosts and answered that one
+listed nothing, as the chooser did when it took only a listing that answered `done`, so that one
+sleeping host ended it. -/
+@[expose]
+def failsPartial (Sel : Machine) : Machine :=
+  { Sel with takes := fun _ status => status == Linger.Os.Answer.standard .done }
+
+/-- A wrong chooser: `Sel`, taking a listing whatever it answered, so that it shows a local
+listing that failed as one that found no session. -/
+@[expose]
+def takesAny (Sel : Machine) : Machine := { Sel with takes := fun _ _ => true }
+
 end Machine
 
 end Linger.Selector

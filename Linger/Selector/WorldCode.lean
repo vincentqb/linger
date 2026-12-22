@@ -208,7 +208,7 @@ def choose (executable : String) (list : Bool → Array String) (readOnly : Bool
         | .cancel =>
           return .cancel
       if let some result← Os.Shell.Command.poll pending then
-        if result.exitCode != 0 then
+        if !Linger.Selector.impl.takes full result.exitCode then
           return .failed result.exitCode result.stderr
         let listed ← IO.ofExcept (Linger.Selector.impl.parseSnapshot result.stdout)
         if full then

@@ -235,14 +235,44 @@ def Remote.Rows (heard : List Value → UInt32 → Remote.Heard)
       (records.filter fun record => accept record.key == some record.key).map fun record =>
         record.key ++ "@" ++ host
 
+/-- **What linger says of a host that gave no answer it reads**, of how `unheard` says it and how
+`clean` makes a line clean text: each line the host's transport wrote on standard error, in order,
+as the host's, its name and then the line, and then that the host's `serve` gave no answer
+(`Serve.noAnswer`), the same lines whether a command asked a session of that host or `ls -r`
+listed nothing of it. -/
+@[expose]
+def Remote.Unheard (unheard : String → List String → List String) (clean : String → String)
+    (host : String) (errors : List String) : Prop :=
+  unheard host errors =
+    errors.map (fun line => clean host ++ ": " ++ clean line) ++
+      [(Serve.noAnswer (clean host)).message]
+
+/-- **`ls -r` lists the sessions of the hosts that listed, and finds whether every host did**, of
+how `rows` makes a host's rows of the records its `sessions/list` returned and how `listing` lists
+them, of each host with the records it listed, none for a host that listed nothing, as one that
+gave no answer linger reads, refused `serve` or welcomed as another build does: the rows of each
+host that listed, in host order, and nothing of a host that listed nothing, which no row stands
+for, since a row is a session's: linger says why on standard error instead, as a command at a
+session of the host says it (`Remote.Unheard`); and `done` exactly when every host listed, else
+`refused`, as that command finds, whose answer, not done, exits 1, as `ls` exits for a directory
+it cannot read among those it lists. -/
+@[expose]
+def Remote.Listing (rows : String → List Record → List Record)
+    (listing : List (String × Option (List Record)) → List Record × Api.Found)
+    (hosts : List (String × Option (List Record))) : Prop :=
+  listing hosts =
+    (hosts.flatMap fun host => (host.2.map (rows host.1)).getD [],
+      if hosts.all fun host => host.2.isSome then .done else .refused)
+
 /-! ## What linger does as a remote host's client -/
 
 /-- What linger does as the client of a remote host's `serve`: how it writes a remote call, reads
 what the host wrote and its command's exit status, finds and says what the host answered and
-makes the host's rows of the records it listed, how it relays the host's attach and writes the keys
-typed into it, what it takes of the host's table, on which hosts it opens no writable attach or
-table, the lines it writes the host's `serve`, and how it reads the lines the host's `serve` writes.
-linger's is `Linger.App.Serve.remote`. -/
+makes the host's rows of the records it listed, what it says of a host that gave no answer it
+reads, what `ls -r` lists of its hosts and what it finds, how it relays the host's attach and
+writes the keys typed into it, what it takes of the host's table, on which hosts it opens no
+writable attach or table, the lines it writes the host's `serve`, and how it reads the lines the
+host's `serve` writes. linger's is `Linger.App.Serve.remote`. -/
 structure RemoteClient where
   /-- The method and params of the call that asks a host a request, of the session it names and
   the input it carries, or none when the request takes no remote call (`Remote.call`). -/
@@ -257,6 +287,12 @@ structure RemoteClient where
   said : String → Shows → List String
   /-- A host's rows, made of the records its `sessions/list` returned (`Remote.rows`). -/
   rows : String → List Record → List Record
+  /-- The lines a command says of a host that gave no answer linger reads, of the lines its
+  transport wrote on standard error (`Remote.Unheard`). -/
+  unheard : String → List String → List String
+  /-- The remote rows of `ls -r` and what it finds, of each host with the records it listed, or
+  none for a host that listed nothing (`Remote.Listing`). -/
+  listing : List (String × Option (List Record)) → List Record × Api.Found
   /-- What linger relays to its attach client of a line a host's `serve` writes for an attach
   (`Remote.relay`). -/
   relay : Id → Value → List Session.Wire.Msg
@@ -329,9 +365,11 @@ whose `parse` reads its words, whose `answer` gives the answer of what a request
 (`RemoteClient`), whose `call` writes a remote call, whose `heard` reads what a host's `serve` wrote
 and its command's exit status, whose `found` gives what a command finds of a host's answer, whose
 `said` the lines a command says of what a host said, whose `rows` makes a host's rows of the
-records it listed, whose `refusing` names the build of a host it opens no attach or table on,
-whose `sendUncounted` and `keysUncounted` name the build of a host whose answers of a send and of
-a control's keys it takes as no confirmation, whose `keys` writes the keys typed into an attach,
+records it listed, whose `unheard` the lines a command says of a host that gave no answer it reads,
+whose `listing` gives the remote rows of `ls -r` and what it finds, whose `refusing` names the build
+of a host it opens no attach or table on, whose `sendUncounted` and `keysUncounted` name the build
+of a host whose answers of a send and of a control's keys it takes as no confirmation, whose `keys`
+writes the keys typed into an attach,
 whose `handshake`, `request`, `lines`, `up`, `noted`, `forwarded`, `leave` and `tabling` write the
 lines it writes a host's `serve` and whose `hostStart` and `hostFeed` read the lines a host's
 `serve` writes, and linger's targets, `T`, whose `scrub` makes a name
@@ -348,8 +386,12 @@ its client, whose name becomes what an `initialize` it takes gives (`Initialize.
 in a fresh connection in a version it speaks with a clean name, and stays the same at every other
 event, and an `initialize` with a name that is not clean is refused with invalid params and changes
 nothing; a remote call is exact (`Remote.Exact`) and a host's rows are what its `sessions/list`
-returns, each the host's row of its record (`Remote.Rows`); a writable attach or table is refused on
-exactly a host whose `serve` is of a build before `Remote.fencedBuild`, naming that build
+returns, each the host's row of its record (`Remote.Rows`); of a host that gave no answer linger
+reads, linger says what its transport wrote on standard error, as the host's, and that its `serve`
+gave no answer (`Remote.Unheard`); `ls -r` lists the rows of each host that listed, no row of one
+that listed nothing, and finds `done` exactly when every host listed (`Remote.Listing`); a
+writable attach or table is refused on exactly a host whose `serve` is of a build before
+`Remote.fencedBuild`, naming that build
 (`Remote.Stale`), and a read-only one on none; the answer `done` or not done of a send is taken as
 no confirmation of exactly a host whose `serve` is of a build before `Remote.sendCountBuild`, naming
 that build (`Remote.Before`), whose `send` answers `done` whatever its session's daemon dropped, and
@@ -416,8 +458,10 @@ def OneRequest {W : Session.Wire.Codec} (J : Json) (C : Cli) (M : Machine W) (R 
       (status : UInt32) (replied : Os.Answer) (shows : Shows) (host : String),
       Remote.Exact R.call J.reader J.request? R.heard C.code R.found C.answer R.said T.scrub request
         name input messages status replied shows host) ∧
-    (∀ (host : String) (messages : List Value) (status : UInt32) (records : List Record),
-      Remote.Rows R.heard R.rows T.accept C.code S T.scrub host messages status records) ∧
+    ((∀ (host : String) (messages : List Value) (status : UInt32) (records : List Record),
+        Remote.Rows R.heard R.rows T.accept C.code S T.scrub host messages status records) ∧
+      (∀ (host : String) (errors : List String), Remote.Unheard R.unheard T.scrub host errors) ∧
+      ∀ hosts : List (String × Option (List Record)), Remote.Listing R.rows R.listing hosts) ∧
     (∀ (readOnly : Bool) (messages : List Value) (build : Nat),
       R.refusing readOnly messages = some build ↔ readOnly = false ∧ Remote.Stale messages build) ∧
     (∀ (request : Api.Request) (messages : List Value) (answer : Os.Answer) (build : Nat),
@@ -1107,9 +1151,12 @@ tells the longest path to a name's release as its session ends, the signals its 
 their waits, the drain of its daemon's connections and the fences that wait for its writes
 (`Disk.path`); and the fields `info` and `ls` show of a program's outcome (`outcomeFields`) and of
 an ending (`endingFields`), where `afterSave` is what a reader finds once linger saved a record, as
-`Session.Record.Kept` speaks of it: a dismissal's record reads back as one, and a wait that reads it
-answers that no session has the name; a wait answers an ending it hears or reads as that ending,
-fails exactly on an ending linger did not see or on a name held with no daemon answering for
+`Session.Record.Kept` speaks of it: a dismissal's record decodes back as one
+(`Session.Record.decode`), a name that keeps it alone keeps nothing, since a kill discarded what it
+kept (`K.kept`), whether or not the latest tmux-resurrect save has a pane of the name, and a wait
+that reads what it keeps answers that no session has the name; a wait answers an ending it hears or
+reads as that ending, fails exactly on an ending linger did not see or on a name held with no daemon
+answering for
 `K.heldNameMs`, looks again on a held name while it may, never fails while the path to the name's
 release could still be running, and, until its deadline, looks again with no held time to keep at
 a name a daemon of another runtime directory holds, which it holds for as long as its session runs
@@ -1138,11 +1185,13 @@ def AnswersTrue {V W : Type} (store : Session.Checkpoint.Store V) (I : Import.Im
     (outcomeFields : Session.Outcome → List (String × String))
     (endingFields : Session.Ending → List (String × String))
     (afterSave : List UInt8 → Option (List UInt8)) : Prop :=
-  (∀ (deadline heldSince : Option Nat) (now : Nat),
-      store.readRecord (afterSave (store.writeRecord I.dismissal)) = some .dismissed ∧
+  (∀ (deadline heldSince : Option Nat) (now : Nat) (pane : Bool),
+      (afterSave (store.writeRecord I.dismissal)).bind Session.Record.decode = some .dismissed ∧
+        K.kept (afterSave (store.writeRecord I.dismissal)) false false pane = .nothing true ∧
         Wait.Next.told
             (K.wait deadline heldSince now
-              (.recorded (store.readRecord (afterSave (store.writeRecord I.dismissal))))) =
+              (.recorded
+                (K.kept (afterSave (store.writeRecord I.dismissal)) false false pane).answer)) =
           some .notFound) ∧
     (∀ (readOnly : Bool) (o : Session.Outcome) (n : UInt8) (seen : Option Session.Seen),
       K.visit readOnly (afterSave (store.writeRecord (.ended o))) = [.show, .tell o, .discard] ∧

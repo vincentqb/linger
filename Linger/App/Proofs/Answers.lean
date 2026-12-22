@@ -39,16 +39,19 @@ variable {V W : Type} {store : Session.Checkpoint.Store V} {I : Import.Importer 
   {afterSave : List UInt8 → Option (List UInt8)}
 
 /-- **`dismissal_happened`, which `answers_true` replaced**: of any parts whose answers are true, a
-dismissal's record reads back as one, and a wait that reads it answers that no session has the
+dismissal's record decodes back as one, a name that keeps it alone keeps nothing, since a kill
+discarded what it kept, and a wait that reads what it keeps answers that no session has the
 name. -/
 theorem AnswersTrue.dismissal_happened
     (h : AnswersTrue store I K P outcomeFields endingFields afterSave)
-    (deadline heldSince : Option Nat) (now : Nat) :
-    store.readRecord (afterSave (store.writeRecord I.dismissal)) = some .dismissed ∧
+    (deadline heldSince : Option Nat) (now : Nat) (pane : Bool) :
+    (afterSave (store.writeRecord I.dismissal)).bind Session.Record.decode = some .dismissed ∧
+      K.kept (afterSave (store.writeRecord I.dismissal)) false false pane = .nothing true ∧
       Wait.Next.told
           (K.wait deadline heldSince now
-            (.recorded (store.readRecord (afterSave (store.writeRecord I.dismissal))))) =
-        some .notFound := h.1 deadline heldSince now
+            (.recorded
+              (K.kept (afterSave (store.writeRecord I.dismissal)) false false pane).answer)) =
+        some .notFound := h.1 deadline heldSince now pane
 
 /-- **`visit_result`, which `answers_true` replaced**: of any parts whose answers are true, a visit
 shows, tells and discards an ended session's record, and resumes, or shows when read-only, a saved
@@ -129,25 +132,24 @@ namespace Linger.App
 
 /-! ## linger's answers -/
 
-/-- **A dismissal's record reads back as one, and a wait that reads it answers that no session has
-the name**, on a file system that keeps every record whole. -/
+/-- **A dismissal's record decodes back as one, a name that keeps it alone keeps nothing, and a
+wait that reads what it keeps answers that no session has the name**, whether or not the latest
+tmux-resurrect save has a pane of the name, on a file system that keeps every record whole. -/
 theorem dismissal_answer (afterSave : List UInt8 → Option (List UInt8))
-    (kept : Session.Record.Kept afterSave) (deadline heldSince : Option Nat) (now : Nat) :
-    Session.Record.answer (afterSave (Session.Record.encode Import.Resurrect.dismissal)) =
+    (kept : Session.Record.Kept afterSave) (deadline heldSince : Option Nat) (now : Nat)
+    (pane : Bool) :
+    (afterSave (Session.Record.encode Import.Resurrect.dismissal)).bind Session.Record.decode =
         some .dismissed ∧
+      Kept.of (afterSave (Session.Record.encode Import.Resurrect.dismissal)) false false pane =
+        .nothing true ∧
       Wait.Next.told
           (Wait.decide Wait.heldNameMs deadline heldSince now
             (.recorded
-              (Session.Record.answer
-                (afterSave (Session.Record.encode Import.Resurrect.dismissal))))) =
+              (Kept.of (afterSave (Session.Record.encode Import.Resurrect.dismissal)) false false
+                  pane).answer)) =
         some .notFound := by
-  have read :
-    Session.Record.answer (afterSave (Session.Record.encode Import.Resurrect.dismissal)) =
-      some .dismissed := by
-    rw [kept]; rfl
-  exact
-    ⟨read, by
-      rw [read]; rfl⟩
+  rw [kept]
+  exact ⟨rfl, rfl, rfl⟩
 
 /-- **An ending daemon's longest path to its name's release fits `wait`'s and `kill`'s patience**:
 the waits of its ending's signals, the fence that waits for its final screen, its drain and the
@@ -199,11 +201,11 @@ theorem answers_true_holds (afterSave : List UInt8 → Option (List UInt8))
     AnswersTrue Session.store Import.impl client Session.process Session.outcomeFields
       Session.endingFields afterSave := by
   rw [AnswersTrue, client_wait, client_heldNameMs, client_kill, client_send, client_sendSays,
-    client_visit]
+    client_visit, client_kept]
   exact
-    ⟨fun deadline heldSince now => by
+    ⟨fun deadline heldSince now pane => by
       rw [Import.impl_dismissal]
-      exact dismissal_answer afterSave kept deadline heldSince now, fun readOnly o n seen => by
+      exact dismissal_answer afterSave kept deadline heldSince now pane, fun readOnly o n seen => by
       rw [kept, kept, kept]
       exact
         ⟨Recovery.visit_ended readOnly o, Recovery.visit_saved readOnly n,

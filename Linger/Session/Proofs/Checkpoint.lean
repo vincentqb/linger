@@ -2987,10 +2987,6 @@ theorem store_within : store.within = Checkpoint.within := rfl
 @[simp]
 theorem store_writeRecord : store.writeRecord = Record.encode := rfl
 
-/-- linger's store reads an end record's file as `Record.answer` does. -/
-@[simp]
-theorem store_readRecord : store.readRecord = Record.answer := rfl
-
 /-- linger's store reads what an end record says its daemon saw as `Record.published` does. -/
 @[simp]
 theorem store_published : store.published = Record.published := rfl

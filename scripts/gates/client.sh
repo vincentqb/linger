@@ -217,9 +217,10 @@ chooser_frames="$(printf '%s\n' "$picker_code" \
 # runs its `serve` through its transport (`Remote.argv`), which takes the lines `Serve.remote`'s
 # lines writes for `sessions/list` and whose answer `Serve.remote`'s heard reads (`one_request`), of
 # what linger keeps of the lines its `serve` writes, read as they come, each up to `hostLineCap`
-# (`Remote.kept`); a host that refused `serve` lists as one that does not answer. The deadline ends
-# the wait, not the answers: once it passes, a command that ended by itself answers once its group
-# is retired (`Command.Feeding.finish`), as a polled one does.
+# (`Remote.kept`); a host that refused `serve` lists nothing, as one that does not answer, of which
+# linger keeps what its transport wrote on standard error, or why it could not start. The deadline
+# ends the wait, not the answers: once it passes, a command that ended by itself answers once its
+# group is retired (`Command.Feeding.finish`), as a polled one does.
 # Linger.Target.Suites.Remote checks output order, the job limit, shared deadlines, answers that
 # came before the deadline, descendant cleanup and the signal's ending, and the perf suite the
 # overlap, slot reuse and cancellation's speed.
@@ -228,9 +229,11 @@ for tie in \
   'while next < hosts[.]size [|][|] ![(]← jobs[.]get[)][.]isEmpty do if let some signal[[:space:]]*← [(][{] waiters := ← signals[.]get [}] : Os[.]Shell[.]Watched[)][.]came then return [.]error signal if [(]← monotonicMs[)] ≥ deadline then break' \
   'while next < hosts[.]size && [(]← jobs[.]get[)][.]size < remoteQueryLimit && [(]← monotonicMs[)] < deadline do' \
   'if let cmd :: args := Linger[.]Target[.]Remote[.]argv hosts[[]index[]]![.]2 then pending[.]set [(]some [(]← Command[.]startFeeding cmd args[.]toArray [(]Linger[.]App[.]Serve[.]remote[.]lines client "sessions/list" [(]Serve[.]Listed[.]json [{] names[?] := none [}][)][)][.]toUTF8 Remote[.]kept[)][)]' \
-  'let messages := output[.]stdout match Linger[.]App[.]Serve[.]remote[.]heard messages output[.]exitCode with [|] [.]answered [.]done shows => shows[.]records[?][.]map [.]records [|] [.]refused => some [.]refused' \
-  'if let some output[[:space:]]*← Command[.]Feeding[.]poll pending then if let some answer := listedOf output then outputs := outputs[.]set! index [(]some answer[)]' \
-  'for [(]index, pending[)] in ← jobs[.]get do try if let some output[[:space:]]*← Command[.]Feeding[.]finish pending then if let some answer := listedOf output then outputs := outputs[.]set! index [(]some answer[)] catch _ => pure [(][)] pure outputs' \
+  'let messages := output[.]stdout let silent := Listed[.]silent [(]Remote[.]errorLines output[.]stderr[)] match Linger[.]App[.]Serve[.]remote[.]heard messages output[.]exitCode with [|] [.]answered [.]done shows => [(]shows[.]records[?][.]map [.]records[)][.]getD silent [|] [.]refused => [.]refused [|] _ => if Serve[.]Remote[.]unwelcomed messages then [.]unwelcomed else silent' \
+  'let mut outputs : Array Listed := Array[.]replicate hosts[.]size [(][.]silent [[][]][)]' \
+  'catch err => outputs := outputs[.]set! index [(][.]silent [(]Remote[.]errorLines [(]toString err[)][)][)]' \
+  'if let some output[[:space:]]*← Command[.]Feeding[.]poll pending then outputs := outputs[.]set! index [(]listedOf output[)]' \
+  'for [(]index, pending[)] in ← jobs[.]get do try if let some output[[:space:]]*← Command[.]Feeding[.]finish pending then outputs := outputs[.]set! index [(]listedOf output[)] catch _ => pure [(][)] pure outputs' \
   'finally for [(]_, pending[)] in ← jobs[.]get do try Command[.]Feeding[.]stop pending catch _ => pure [(][)] for [(]waiter, _[)] in ← signals[.]get do waiter[.]stop if let some signal[[:space:]]*← [(][{] waiters := ← signals[.]get [}] : Os[.]Shell[.]Watched[)][.]came then return [.]error signal return [.]ok listed' \
   'let task ← IO[.]asTask [(]localRows [(]reach := reachWord[)][)] Task[.]Priority[.]dedicated try let remote ← listRemotes env[.]client remotes[.]toArray let locals ← IO[.]ofExcept [(]← IO[.]wait task[)] pure [(]locals, remote[)] finally discard <[|] IO[.]wait task'; do
   flat_has "$cli_code" "$tie" \
