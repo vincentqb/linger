@@ -54,10 +54,31 @@ role_imports_bad="$(module_imports '*/CoreSpec*.lean' '*/CoreCode*.lean' '*/Worl
 ! code_grep '(^|[^[:alnum:]_."])(IO|BaseIO|EIO|dbg_trace|dbgTrace|dbgTraceIfShared)([^[:alnum:]_"]|$)|^[[:space:]]*(@[[][^]]*[]][[:space:]]*)*((private|public|protected|noncomputable|unsafe)[[:space:]]+)*(builtin_)?initialize([^[:alnum:]_"]|$)' \
     '*/CoreSpec*.lean' '*/CoreCode*.lean' \
   || fail "pure code names IO, an initializer or dbg tracing: effects are data there, executed in WorldCode"
-[ "$(library_decl Challenge)" = "lean_lib Challenge where leanOptions := #[⟨\`warn.sorry, false⟩] " ] \
-  || fail "the Challenge library may silence only its sorry warnings: $(library_decl Challenge)"
-! grep -qE '^@[[]default_target[]][[:space:]]+lean_lib Challenge' lakefile.lean \
-  || fail "the Challenge library proves nothing; keep it out of the default targets"
+# Each challenge's library, linger's and each package's, is named for its package, as
+# `LingerChallenge` and `FuzzyChallenge` are, and has one root, the module `Challenge`, which the
+# statement step and the lint look for among a package's library roots: a workspace that requires
+# linger holds every package's libraries, and Lake takes two libraries of one name for one, so it
+# may build, load or link only one of them. A challenge's library silences only its sorry
+# warnings, and it proves nothing, so no default target builds it.
+for cl_dir in . $checkout_packages; do
+  if [ "$cl_dir" = . ]; then
+    cl_file=lakefile.lean; cl_lib=LingerChallenge
+  else
+    cl_file="packages/$cl_dir/lakefile.lean"
+    cl_lib="$(printf '%s' "$cl_dir" | awk '{ print toupper(substr($0, 1, 1)) substr($0, 2) }')Challenge"
+  fi
+  cl_got="$(library_decl "$cl_lib" "$cl_file")"
+  [ "$cl_got" = "lean_lib $cl_lib where roots := #[\`Challenge] leanOptions := #[⟨\`warn.sorry, false⟩] " ] \
+    || fail "$cl_file must declare its challenge's library as lean_lib $cl_lib, whose one root is the module Challenge and which silences only its sorry warnings: ${cl_got:-it declares no lean_lib $cl_lib}"
+  ! grep -qE "^@[[]default_target[]][[:space:]]+lean_lib $cl_lib([[:space:]]|$)" "$cl_file" \
+    || fail "$cl_file: the $cl_lib library proves nothing; keep it out of the default targets"
+done
+# Nor does any other library, linger's or a package's, share its name with another package's.
+cl_shared="$(code_grep '^[[:space:]]*(@[[][^]]*[]][[:space:]]*)?lean_lib[[:space:]]' lakefile.lean 'packages/*/lakefile.lean' \
+  | sed 's/^[^:]*:[0-9]*:[[:space:]]*//; s/^@[[][^]]*[]][[:space:]]*//; s/«//g; s/»//g' \
+  | awk '{ print $2 }' | LC_ALL=C sort | uniq -d | awk '{ printf "%s%s", (NR > 1 ? ", " : ""), $0 }')"
+[ -z "$cl_shared" ] \
+  || fail "two of the checkout's packages declare a lean_lib named $cl_shared: Lake takes them for one library, so it may build, load or link only one of them"
 
 # Pure route proofs do not observe terminal IO or inspect `main`'s call sites, so these ties
 # keep its dispatch on the proved route; Linger.App.Suites.Manager,

@@ -143,7 +143,10 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
 - `Challenge.lean`: the program parts headline theorems name, declared as holes, and the
   headline theorems and their kills, stated with `sorry`. It imports only `CoreSpec` and
   `WorldSpec` modules and the packages' modules, and the build writes `comparator.json` from it
-  for `lake comparator`. A bundle is a hole whose type is a structure, and
+  for `lake comparator`. Its library, `LingerChallenge`, and each package's, as `FuzzyChallenge`,
+  are named for their package, since a workspace that requires linger holds every package's
+  libraries and Lake takes two of one name for one; each has one root, the module `Challenge`,
+  which the challenge library looks for. A bundle is a hole whose type is a structure, and
   `scripts/gates/fields.sh` fails with each of its fields that no headline projects, in its
   statement or in a declaration the statement reaches; a kill or a witness that projects one
   states nothing of it.

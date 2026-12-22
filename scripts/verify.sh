@@ -219,8 +219,8 @@ say "2d. headline theorems (Challenge.lean against Theorems/Solution.lean)"
   || { grep -v '^Exporting' "$logs/comparator.log" | tail -20; fail "lake comparator rejected the headline theorems (see $logs/comparator.log)"; }
 [ "$(tail -1 "$logs/comparator.log")" = 'Your solution is okay!' ] \
   || fail "lake comparator did not accept the headline theorems (see $logs/comparator.log)"
-# The Challenge library silences only `sorry`, whose every use scripts/gates.sh checks in the
-# source, so building it warns about nothing.
+# The LingerChallenge library silences only `sorry`, whose every use scripts/gates.sh checks in
+# the source, so building it warns about nothing.
 if grep '^warning' "$logs/comparator.log"; then
   fail "Challenge.lean has warnings (see $logs/comparator.log)"
 fi

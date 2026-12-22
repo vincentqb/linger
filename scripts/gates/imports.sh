@@ -35,11 +35,11 @@ import_closure() {
 # Named targets must build the promised roots, not just happen to succeed.
 # Read declaration lines through code_grep, then compare their verbatim Name
 # literals: multiple backticks on a roots line are Lean syntax, not prose.
-library_decl() {                             # `lean_lib $1` with its indented fields
-  lake_decl lean_lib "$1"
+library_decl() {                             # `lean_lib $1` with its indented fields, in $2 or lakefile.lean
+  lake_decl lean_lib "$1" "${2:-lakefile.lean}"
 }
-lake_decl() {                                # `$1 $2` (`package linger`) with its indented fields
-  code_grep '.' lakefile.lean \
+lake_decl() {                                # `$1 $2` (`package linger`) with its indented fields, in $3 or lakefile.lean
+  code_grep '.' "${3:-lakefile.lean}" \
     | sed 's/^[^:]*:[0-9]*://' \
     | awk -v kind="$1" -v name="$2" '
         /^--/ { next }

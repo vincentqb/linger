@@ -65,7 +65,9 @@ lean_exe suites where root := `Verify.Main
 
 lean_exe checks where root := `Verify.Checks
 
-lean_lib Challenge where leanOptions := #[⟨`warn.sorry, false⟩]
+lean_lib LingerChallenge where
+  roots := #[`Challenge]
+  leanOptions := #[⟨`warn.sorry, false⟩]
 
 @[default_target] lean_exe linger where root := `Linger.App.WorldCode.Main
 

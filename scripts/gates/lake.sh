@@ -4,9 +4,9 @@
 # pinned to a commit; the others are this checkout's own packages, each required by path from
 # packages/<name>, and `first`, which linger requires first and whose build directory is linger's
 # own: a workspace looks for a module in its dependencies' builds, the first required last, before
-# its own, and each package names its challenge `Challenge`, as linger and ExactJSON do, so once a
-# package was built on its own, its `Challenge` would otherwise stand in for linger's in linger's
-# audit and comparator.
+# its own, and each package's challenge is the module `Challenge`, as linger's and ExactJSON's are,
+# whatever its library's name, so once a package was built on its own, its `Challenge` would
+# otherwise stand in for linger's in linger's audit and comparator.
 checkout_packages="$(git ls-files 'packages/*/lakefile.lean' | awk -F/ '{ print $2 }' | sort -u)"
 [ -n "$checkout_packages" ] || fail "no package under packages/"
 [ "$(code_grep '^[[:space:]]*require ' 'lakefile.lean' | sed 's/^[^:]*:[0-9]*:[[:space:]]*//' | sort)" \

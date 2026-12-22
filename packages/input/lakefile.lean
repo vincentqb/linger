@@ -32,7 +32,9 @@ roots are the modules no other imports, from which `lake lint` reaches every mod
 /-- The decoder's headline theorems and their kills, stated with `sorry` for `lake comparator`,
 which checks that `Input.Solution` proves the same statements. The build writes
 `comparator.json` from them. -/
-lean_lib Challenge where leanOptions := #[⟨`warn.sorry, false⟩]
+lean_lib InputChallenge where
+  roots := #[`Challenge]
+  leanOptions := #[⟨`warn.sorry, false⟩]
 
 /-- The Lean Software Challenge's statement step: it checks that every headline of `Challenge.lean`
 has its kill, and its witness where a hypothesis is about a hole, and writes `comparator.json`. -/
