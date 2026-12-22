@@ -686,4 +686,146 @@ def feed (v : Vt) (scan : Scan) : Bytes → Result Vt
         progress := rest.progress.or heard.progress, lines := addedLines v v' || rest.lines,
         clips := (scan.clip v b).toList ++ rest.clips }
 
+/-! ## Feeding in place
+
+`feed` reads the terminal before a byte after stepping it, and builds its result as its recursion
+unwinds, so each step copies what it changes of a terminal still held, a history's arrays among
+them for every row it pushes, and every state stays alive until the chunk ends. `feedLinear`, which
+compiled code runs in its place (`feed_eq_feedLinear`), reads what it needs of the terminal before
+each step and gathers its result as it goes: each byte's step consumes the terminal, which a
+terminal only the caller holds then updates in place. -/
+
+/-- Whether the scanner's step for `b` from `s` below a held C1 byte reads the terminal after the
+byte: at a final byte that ends a control sequence the terminal owns, which `csiEnd` answers from
+the terminal the byte leaves. -/
+private def Scan.lowReads (s : Scan) (b : UInt8) : Bool :=
+  match s with
+  | .csi rev => Stream.csiOwned (rev.reverse.drop 2) b
+  | _ => false
+
+/-- Whether the scanner's step for `b` from `s` reads the terminal after the byte (`Scan.lowReads`),
+`b` as the step meets it, folded within a sequence. -/
+private def Scan.readsAfter (s : Scan) (b : UInt8) : Bool :=
+  match s with
+  | .c1 inner => inner.lowReads b
+  | s => s.lowReads (fold b)
+
+/-- A low step that does not read the terminal after its byte is the same whatever that terminal. -/
+private theorem Scan.stepLow_after (s : Scan) (u v w : Vt) (b : UInt8) (h : s.lowReads b = false) :
+    s.stepLow u v b = s.stepLow u w b := by
+  cases s
+  case csi rev =>
+    simp only [Scan.lowReads] at h
+    simp only [Scan.stepLow, csiEnd, h, Bool.false_eq_true, ↓reduceIte]
+  all_goals rfl
+
+/-- A step that does not read the terminal after its byte (`Scan.readsAfter`) is the same whatever
+that terminal. -/
+private theorem Scan.advance_after (s : Scan) (u v w : Vt) (b : UInt8)
+    (h : s.readsAfter b = false) : s.advance u v b = s.advance u w b := by
+  have hstep : s.step u v b = s.step u w b := by
+    cases s
+    case c1 inner =>
+      simp only [Scan.readsAfter] at h
+      simp only [Scan.step, Scan.stepLow_after inner u v w b h]
+    case csi rev =>
+      simp only [Scan.readsAfter] at h
+      simp only [Scan.step, Scan.folds, ↓reduceIte, Scan.stepLow_after (.csi rev) u v w (fold b) h]
+    all_goals rfl
+  simp only [Scan.advance, hstep]
+
+/-- What `feedOnto` has gathered of the bytes it fed, each list newest first: the bytes released,
+the replies, the marks and the clipboard writes, whether they asked for someone, their last
+notification and progress report, and whether they added lines to the history. -/
+private structure Gathered where
+  /-- The bytes released, newest first. -/
+  visible : Bytes := []
+  /-- The replies, newest first. -/
+  replies : Bytes := []
+  /-- Whether a byte asked for someone. -/
+  asks : Bool := false
+  /-- The last notification. -/
+  notice : Option Bytes := none
+  /-- The marks, newest first. -/
+  marks : List Mark := []
+  /-- The last progress report. -/
+  progress : Option (Option Progress) := none
+  /-- Whether a byte added lines to the history. -/
+  lines : Bool := false
+  /-- The clipboard writes, newest first. -/
+  clips : List (Option Clip) := []
+
+/-- `g` and then one byte's: what its scanner step `out` released and replied, what it heard, its
+mark and clipboard write, and whether it added lines. -/
+private def Gathered.add (g : Gathered) (out : ScanStep) (heard : Heard) (mark : Option Mark)
+    (clip : Option (Option Clip)) (lines : Bool) : Gathered :=
+  { visible := out.visible.reverseAux g.visible, replies := out.replies.reverseAux g.replies,
+    asks := g.asks || heard.asks, notice := heard.notice.or g.notice,
+    marks := mark.toList.reverseAux g.marks, progress := heard.progress.or g.progress,
+    lines := g.lines || lines, clips := clip.toList.reverseAux g.clips }
+
+/-- Whether a step to `after` from a terminal whose history held `size` rows, its oldest at
+`start`, added rows to the history, as `addedLines` reads it. -/
+private def addedSince (size start : Nat) (after : Vt) : Bool :=
+  size < after.sb.data.size || (size == after.sb.data.size && start != after.sb.start)
+
+/-- `feed` from `v` and `scan`, after the bytes `g` gathered, in one pass: what the scanner, the
+mediator and the history's count read of the terminal before a byte is read before its step, which
+then consumes the terminal, but at the end of a control sequence the terminal owns
+(`Scan.readsAfter`), whose answer reads the terminal after it too. -/
+private def feedOnto (v : Vt) (scan : Scan) (g : Gathered) : Bytes → Result Vt
+  | [] =>
+    { vt := v, scan, visible := g.visible.reverse, replies := g.replies.reverse, asks := g.asks,
+      notice := g.notice, marks := g.marks.reverse, progress := g.progress, lines := g.lines,
+      clips := g.clips.reverse }
+  | b :: bs =>
+    let heard := scan.hears b
+    let mark := scan.mark b
+    let clip := scan.clip v b
+    let size := v.sb.data.size
+    let start := v.sb.start
+    if scan.readsAfter b then
+      let v' := v.step b
+      let out := scan.advance v v' b
+      feedOnto v' out.scan (g.add out heard mark clip (addedSince size start v')) bs
+    else
+      let out := scan.advance v v b
+      let v' := v.step b
+      feedOnto v' out.scan (g.add out heard mark clip (addedSince size start v')) bs
+
+/-- `feedOnto` after the bytes `g` gathered is `feed`, with what `g` gathered before. -/
+private theorem feedOnto_eq (v : Vt) (scan : Scan) (g : Gathered) (bs : Bytes) :
+    feedOnto v scan g bs =
+      { feed v scan bs with
+        visible := g.visible.reverse ++ (feed v scan bs).visible,
+        replies := g.replies.reverse ++ (feed v scan bs).replies,
+        asks := g.asks || (feed v scan bs).asks, notice := (feed v scan bs).notice.or g.notice,
+        marks := g.marks.reverse ++ (feed v scan bs).marks,
+        progress := (feed v scan bs).progress.or g.progress,
+        lines := g.lines || (feed v scan bs).lines,
+        clips := g.clips.reverse ++ (feed v scan bs).clips } := by
+  induction bs generalizing v scan g with
+  | nil => simp [feedOnto, feed]
+  | cons b bs ih =>
+    simp only [feedOnto]
+    split
+    · rw [ih]
+      simp [feed, Gathered.add, addedSince, addedLines, List.reverseAux_eq, Bool.or_assoc,
+        Option.or_assoc]
+    · rename_i hr
+      rw [Scan.advance_after scan v v (v.step b) b (by simpa using hr), ih]
+      simp [feed, Gathered.add, addedSince, addedLines, List.reverseAux_eq, Bool.or_assoc,
+        Option.or_assoc]
+
+/-- `feed` in one pass that consumes the terminal at each step (`feedOnto`), so that a terminal only
+the caller holds is updated in place and a chunk's states do not outlive their bytes. -/
+def feedLinear (v : Vt) (scan : Scan) (bytes : Bytes) : Result Vt := feedOnto v scan {} bytes
+
+/-- `feed` and `feedLinear` are the same function, so compiled code runs the latter. Global, so
+callers in other modules run it too; a `@[csimp]` theorem must then be public. -/
+@[csimp]
+theorem feed_eq_feedLinear : @feed = @feedLinear := by
+  funext v scan bytes
+  simp [feedLinear, feedOnto_eq]
+
 end Terminal.Mediation

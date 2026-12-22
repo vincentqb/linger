@@ -256,6 +256,32 @@ private def Ring.push (r : Ring) (row : Row) (e : End) : Ring :=
     { data := r.data.setIfInBounds start row, start := (start + 1) % sbCap,
       ends := r.endsArr.setIfInBounds start e }
 
+/-- `Ring.push` in place: the ring is taken apart before a row is added, so that arrays only the
+ring holds are updated in place, where `push`, which still reads the ring after adding the row,
+copies its rows, a history's `sbCap` of them, for every row it adds. -/
+private def Ring.pushFast (r : Ring) (row : Row) (e : End) : Ring :=
+  match r with
+  | { data, start, ends } =>
+    let ends := if ends.size = data.size then ends else Array.replicate data.size End.hard
+    if data.size < sbCap then
+      if start = 0 then { data := data.push row, start, ends := ends.push e }
+      else
+        { data := ((data.toList.drop start) ++ (data.toList.take start)).toArray.push row,
+          start := 0, ends := ((ends.toList.drop start ++ ends.toList.take start) ++ [e]).toArray }
+    else
+      let start := if start < data.size then start else 0
+      { data := data.setIfInBounds start row, start := (start + 1) % sbCap,
+        ends := ends.setIfInBounds start e }
+
+/-- `Ring.push` and `Ring.pushFast` are the same function, so compiled code runs the latter: local,
+as `push` is private, and before every caller. -/
+private theorem Ring.push_eq_pushFast : @Ring.push = @Ring.pushFast := by
+  funext r row e
+  cases r
+  rfl
+
+attribute [local csimp] Ring.push_eq_pushFast
+
 /-- Append rows, each with how it ends, oldest first. -/
 private def Ring.pushAll (r : Ring) (rows : List (Row × End)) : Ring :=
   rows.foldl (fun r p => r.push p.1 p.2) r
@@ -1052,6 +1078,41 @@ private def Vt.scrollUpPush (v : Vt) (top bot : Nat) (allowSb : Bool) (e : End) 
       sb := if top == 0 && v.altGrid.isNone && allowSb then v.sb.push evicted e else v.sb,
       pushed := if top == 0 && v.altGrid.isNone && allowSb then v.pushed + 1 else v.pushed }
   w.unpadAbove top (!(top == 0 && allowSb))
+
+/-- `scrollUpPush` in place: what it reads of `v` is read first, and the history is taken out of
+the state before the evicted row is pushed onto it, so that a state and a history only the caller
+holds are updated in place, where `scrollUpPush`, which still reads `v` as it pushes, copies the
+history's arrays for every row it pushes. -/
+private def Vt.scrollUpPushFast (v : Vt) (top bot : Nat) (allowSb : Bool) (e : End) : Vt :=
+  let evicted := v.getRow top
+  let g :=
+    (List.range (bot - top)).foldl (fun g i => g.setIfInBounds (top + i) (v.getRow (top + i + 1)))
+      v.grid
+  let g := g.setIfInBounds bot (blankRow v.cols v.pen)
+  let ends :=
+    endsBy v.rows fun y =>
+      if top ≤ y ∧ y < bot then
+        if y + 1 < bot then v.rowEnd (y + 1)
+        else if allowSb then Ref.unpadded (v.rowEnd bot) else .hard
+      else if y = bot then .hard else v.rowEnd y
+  let into := top == 0 && v.altGrid.isNone && allowSb
+  let sb := v.sb
+  let w : Vt :=
+    { v with
+      grid := g, ends, sb := {} }
+  let w : Vt :=
+    { w with
+      sb := if into then sb.push evicted e else sb,
+      pushed := if into then w.pushed + 1 else w.pushed }
+  w.unpadAbove top (!(top == 0 && allowSb))
+
+/-- `Vt.scrollUpPush` and `Vt.scrollUpPushFast` are the same function, so compiled code runs the
+latter: local, as `scrollUpPush` is private, and before every caller. -/
+private theorem Vt.scrollUpPush_eq_fast : @Vt.scrollUpPush = @Vt.scrollUpPushFast := by
+  funext v top bot allowSb e
+  rfl
+
+attribute [local csimp] Vt.scrollUpPush_eq_fast
 
 /-- `scrollUpPush` with the evicted row ending as it does. -/
 private def Vt.scrollUpIn (v : Vt) (top bot : Nat) (allowSb : Bool) : Vt :=

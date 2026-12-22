@@ -444,6 +444,60 @@ private def inputBurst (e : Env) : IO Unit := do
   expectMeasured b.writes.isSome (b.answered && b.writes.all (· < inputBurstWriteBudget))
       s!"eight reads of 10,922 input frames each cost the daemon fewer than {inputBurstWriteBudget} writes ({b.writes} writes)"
 
+/-- The daemon's peak resident set after `floodRun`'s output, in KiB: about four times the
+49,084 KiB measured when it was set, where a feed that kept every state of a read alive, and
+copied the history's arrays for every row it pushed, reached 544,476 KiB. -/
+def floodBudgetKb : Nat := 200000
+
+/-- What `floodRun` saw: whether the daemon kept up, how long it took and what it held. -/
+structure Flood where
+  /-- Whether the screen showed the marker the program prints after its output. -/
+  shown : Bool
+  /-- Milliseconds from typing the command to the marker on the screen. -/
+  floodMs : Nat
+  /-- The daemon's peak resident set in KiB, where `/proc` reports it. -/
+  peak : Option Nat
+
+/-- How many bytes each of `floodRun`'s two floods prints. -/
+def floodBytes : Nat := 200000
+
+/-- A program that prints `floodBytes` bare newlines, then `floodBytes` bytes of `y` lines, as fast
+as the daemon reads them: each newline past the first screen scrolls a row into the history, full
+after the first reads, and a read of the terminal, at most 4 KiB on Linux, holds up to 2,048 rows.
+The mediator steps each byte in place (`Terminal.Mediation.feed_eq_feedLinear`), so what the
+daemon holds does not grow with the rows a read pushes, where a feed that kept each byte's state
+alive to the read's end would hold a copy of the history's arrays for each row the read pushed.
+Each flood ends at its size (`head -c`), so the check signals nothing. Every wait is `hangMs`,
+which only a hang outlasts. -/
+def floodRun (e : Env) : IO Flood := do
+  let name := "flood"
+  try
+    let start ← Os.Shell.monotonicMs
+    e.typeIn name
+        #[s!"yes '' | head -c {floodBytes}; yes | head -c {floodBytes}; echo FLOOD-$((40+2))"]
+    let shown ←
+      await s!"a capture of {name} to show FLOOD-42"
+          (return has (← e.out #["capture", name]) "FLOOD-42")
+    let floodMs := (← Os.Shell.monotonicMs) - start
+    -- A daemon that did not keep up cannot be measured; the check fails on `shown`.
+    let peak ←
+      if shown then
+        e.daemonPeakKb name
+      else
+        pure none
+    return { shown, floodMs, peak }
+  finally
+    e.killAll #[name]
+
+/-- What `floodRun` produced: a daemon that kept up with its two floods, each row of them pushed
+into a full history, within its memory budget where `/proc` reports it. -/
+private def outputFlood (e : Env) : IO Unit := do
+  let f ← floodRun e
+  expect f.shown
+      "a session whose program floods bare newlines, then y lines, shows what it prints after them"
+  expectMeasured f.peak.isSome (f.shown && f.peak.all (· ≤ floodBudgetKb))
+      s!"after {2 * floodBytes} bytes of output, each row pushed into a full history, the daemon's peak resident set stays within {floodBudgetKb} KiB ({f.peak} KiB, {f.floodMs} ms)"
+
 /-- The messages a connection reads on `fd`, decoded as they come, until `dones` of them are
 `done`, one refuses (`err`) or the connection ends; reading past `deadline`, in monotonic ms,
 throws, which the hang guard reports. -/
@@ -1364,6 +1418,7 @@ private def mainChecks (e : Env) : IO Unit := do
   nonblockingReader e
   hostileInput e
   inputBurst e
+  outputFlood e
   pipelined e
   failedDiagnostics
   slowSave e
