@@ -9,7 +9,6 @@ public import Fuzzy.CoreCode
 import all Linger.Selector.CoreCode.Picker
 import all Linger.Selector.Proofs.Picker
 import all Linger.Selector.Proofs.Frame
--- The repaint's rungs are module-private, hence `import all`.
 import all Linger.Selector.Proofs.Repaint
 import all Linger.Display.CoreCode.Listing
 import all Linger.Display.CoreCode.View

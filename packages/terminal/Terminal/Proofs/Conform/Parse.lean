@@ -10,8 +10,6 @@ import all Terminal.Proofs.Render.Keeps
 import all Terminal.Proofs.Render.Quiet
 import all Terminal.Proofs.Render.Ends
 
--- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
-
 /-! # The reference's bytes, as the emulator parses them
 
 Each sequence of `Vt.Ref.Seq`, fed between control sequences and characters, is one emulator

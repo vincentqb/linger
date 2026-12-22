@@ -4,8 +4,6 @@ import all Terminal.CoreCode.Render
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Render.Pen
 
--- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
-
 /-! # Everything after the repaint leaves the screen alone
 
 `Fixes`, the stream predicate that preserves a projection, `Keeps`, its grid instance, and
@@ -139,7 +137,6 @@ theorem csi_param_run_inter : ∀ (bs : Bytes) {v : Vt} {s : CsiState}, v.pstate
   | [], v, s, hg, _, _ => ⟨s, by rw [feed_nil, ← hg], rfl⟩
   | x :: xs, v, s, hg, hu, hp => by
     obtain ⟨hx1, hx2⟩ := hp x (by simp)
-    -- one parameter byte: a digit accumulates, `;`/`:` closes — both keep `inter`
     have hstep : ∃ t, v.step x = { v with pstate := .csi t } ∧ t.inter = s.inter := by
       obtain ⟨hf, hc, hh⟩ := plain_of_bounds hx1 hx2
       rw [step_of_csi_quiet x hg hu]
@@ -157,7 +154,7 @@ theorem csi_param_run_inter : ∀ (bs : Bytes) {v : Vt} {s : CsiState}, v.pstate
           by_cases hcolon : (x == 0x3A) = true
           · rw [ite_eq_left hcolon]
             exact ⟨_, rfl, (CsiState.late_inter _).trans (inter_csiPush s true)⟩
-          · -- 0x30…0x3B with none of the above is impossible
+          ·
             grind
     obtain ⟨t, hxs, hti⟩ := hstep
     rw [feed_cons, hxs]
@@ -524,7 +521,6 @@ theorem keeps_shiftOut : Keeps [0x0E] := by
   unfold Vt.stepGround
   rw [ite_eq_right (by decide), ite_eq_left (by decide)]
   unfold Vt.ctl
-  -- `SO` leaves the parser exactly where it was, so the ground fact is `hg`
   exact ⟨hg, by simpa using hu, rfl⟩
 
 /-! ### The stages that need no digit bridge
@@ -579,7 +575,6 @@ theorem osc_accum_eq {v : Vt} {acc : Array UInt8} (b : UInt8)
     ∃ acc', v.step b = { v with pstate := .osc acc' false } := by
   rw [step_of_osc_quiet b hg hu]
   unfold Vt.stepOsc
-  -- the guards in order: CAN and SUB, the pending ESC (none), BEL, ESC, then the cap
   rw [ite_eq_right (by simp [h3, h4]), ite_eq_right (by simp), ite_eq_right (by simp [h2]),
     ite_eq_right (by simp [h1])]
   split

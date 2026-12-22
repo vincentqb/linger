@@ -4,8 +4,6 @@ public import Linger.Selector.CoreSpec.Ops
 public import Linger.Selector.CoreCode.Picker
 public import Terminal.CoreCode.Ops
 import all Linger.Selector.CoreCode.Picker
--- The repaint's rungs, the emulator's fields and what keeps them are module-private, hence
--- `import all`.
 import all Linger.Selector.Proofs.Repaint
 import Linger.Selector.Proofs.Draws
 import all Terminal.CoreCode.Vt

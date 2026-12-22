@@ -13,8 +13,6 @@ import all Terminal.Proofs.Mediation
 import all Terminal.Proofs.Sent
 import all Terminal.Proofs.Whole
 
--- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
-
 /-! # The clipboard writes an OSC asks for
 
 From ground, from any terminal, a stream of whole tokens asks for each token's clipboard write, in

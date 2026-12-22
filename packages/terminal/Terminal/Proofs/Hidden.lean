@@ -20,8 +20,6 @@ import all Terminal.Proofs.Conform.Parse
 import all Terminal.Proofs.Conform.Screen
 import all Terminal.Proofs.Reads
 
--- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
-
 /-! # What the terminal does with a token the mediator does not show as written
 
 From a boundary, a token the mediator withholds or owns (`Stream.Token.verdict`), or VS16 the

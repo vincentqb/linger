@@ -9,8 +9,6 @@ import all Terminal.Proofs.Vt.Unfinished
 import all Terminal.Proofs.Collect
 import all Terminal.Proofs.Sent
 
--- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
-
 /-! # The handback changes the title with its last byte
 
 `leaveFrom` hands a terminal of any width back from wherever a client's output left it, and no

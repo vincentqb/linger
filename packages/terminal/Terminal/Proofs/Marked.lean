@@ -8,8 +8,6 @@ import all Terminal.Proofs.Render.Pen
 import all Terminal.Proofs.Render.Keeps
 import all Terminal.Proofs.Conform.Parse
 
--- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
-
 /-! # The control sequences the emulator does not implement
 
 Between `ESC [` and its final byte, a sequence's parameter and private-marker bytes, `0` to `?`,

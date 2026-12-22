@@ -120,21 +120,18 @@ theorem cli_one_meaning_rejects_selector :
     ¬App.CliOneMeaning (App.Cli.noSelector App.cli) Target.impl
         Terminal.Mediation.versionNumber := by
   intro h
-  -- a selector-less route would hand `attach` alone to the session CLI
   have := congrFun h.1 ["attach"]
   simp [App.Cli.noSelector, App.Entry.Route.of] at this
 
 theorem cli_one_meaning_rejects_crossed :
     ¬App.CliOneMeaning (App.Cli.crossed App.cli) Target.impl Terminal.Mediation.versionNumber := by
   intro h
-  -- `detach x` would take `kill`'s transition
   have := congrFun h.2.2.1 (.detach "x")
   simp [App.Cli.crossed, App.Api.Request.crossed, App.Api.Request.act] at this
 
 theorem cli_one_meaning_rejects_outside :
     ¬App.CliOneMeaning (App.Cli.timesOut App.cli) Target.impl Terminal.Mediation.versionNumber := by
   intro h
-  -- a command that did what was asked would answer that its time ran out
   have := congrFun h.2.2.2.1 .done
   simp [App.Cli.timesOut, App.Api.Found.answer] at this
 
@@ -149,7 +146,6 @@ theorem cli_one_meaning_rejects_bare :
 theorem cli_one_meaning_rejects_raw :
     ¬App.CliOneMeaning (App.Cli.raw App.cli) Target.impl Terminal.Mediation.versionNumber := by
   intro h
-  -- a typed name's U+202E reaches the terminal as it is, where linger writes U+FFFD
   have := congrArg String.toList (h.2.2.2.2.1 { text := "\u202E" })
   simp [App.Cli.raw, String.toList_map, App.Api.Said.drawn, Target.Name.bidiControl] at this
 
@@ -165,14 +161,12 @@ theorem cli_one_meaning_rejects_hardcoded :
     ¬App.CliOneMeaning (App.Cli.hardcoded App.cli Terminal.Mediation.versionNumber) Target.impl
         Terminal.Mediation.versionNumber := by
   intro h
-  -- a line that writes its build by hand names build 241, which this binary is not
   exact App.Commands.hardcoded_ne h.2.2.2.2.2.2.2.2.2.1
 
 theorem cli_one_meaning_rejects_attach_by_name :
     ¬App.CliOneMeaning (App.Cli.attachByName App.cli) Target.impl
         Terminal.Mediation.versionNumber := by
   intro h
-  -- a first word no command has would attach the session of that name
   have := h.2.1 ["x"] ["x"] (.attach false "x" []) (by simp [App.Entry.Route.of]) (by decide)
   revert this
   decide
@@ -180,7 +174,6 @@ theorem cli_one_meaning_rejects_attach_by_name :
 theorem cli_one_meaning_rejects_hidden :
     ¬App.CliOneMeaning (App.Cli.hidden App.cli) Target.impl Terminal.Mediation.versionNumber := by
   intro h
-  -- the table would hold no row of the last command
   have := h.2.2.2.2.2.2.1
   revert this
   decide
@@ -189,7 +182,6 @@ theorem cli_one_meaning_rejects_stale_help :
     ¬App.CliOneMeaning (App.Cli.staleHelp App.cli) Target.impl
         Terminal.Mediation.versionNumber := by
   intro h
-  -- the help would hold a line fewer than the table holds commands
   have := congrArg List.length h.2.2.2.2.2.2.2.1
   revert this
   decide
@@ -197,7 +189,6 @@ theorem cli_one_meaning_rejects_stale_help :
 theorem cli_one_meaning_rejects_argless :
     ¬App.CliOneMeaning (App.Cli.argless App.cli) Target.impl Terminal.Mediation.versionNumber := by
   intro h
-  -- `attach`'s word would name it without the arguments its row gives it
   have := (h.2.2.2.2.2.2.2.2.1 _ (List.mem_cons_self ..)).1
   revert this
   decide
@@ -205,7 +196,6 @@ theorem cli_one_meaning_rejects_argless :
 theorem cli_one_meaning_rejects_indented :
     ¬App.CliOneMeaning (App.Cli.indented App.cli) Target.impl Terminal.Mediation.versionNumber := by
   intro h
-  -- a command's help line would begin with two spaces, not its word
   obtain ⟨rest, line⟩ := (h.2.2.2.2.2.2.2.2.1 _ (List.mem_cons_self ..)).2
   have := congrArg (fun s => s.toList.head?) line
   simp [App.Cli.indented, String.toList_append] at this
@@ -214,7 +204,6 @@ theorem cli_one_meaning_rejects_one_word :
     ¬App.CliOneMeaning (App.Cli.refusesOneWord App.cli) Target.impl
         Terminal.Mediation.versionNumber := by
   intro h
-  -- `linger ls`, which lists every session, would be a usage error
   have := h.2.2.2.2.2.2.2.2.2.2.1 (.list (.every false false)) trivial
   revert this
   decide
@@ -222,7 +211,6 @@ theorem cli_one_meaning_rejects_one_word :
 theorem cli_one_meaning_rejects_bare_help :
     ¬App.CliOneMeaning (App.Cli.bareHelp App.cli) Target.impl Terminal.Mediation.versionNumber := by
   intro h
-  -- a command's line in help would be its word and a space alone, with no summary
   have line := congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.1 ⟨"attach", .attach, [], .all, "", "s"⟩
   change "attach" ++ " " = App.Commands.helpLine ⟨"attach", .attach, [], .all, "", "s"⟩ at line
   unfold App.Commands.helpLine at line
@@ -235,7 +223,6 @@ theorem cli_one_meaning_rejects_summaryless :
     ¬App.CliOneMeaning (App.Cli.summaryless App.cli) Target.impl
         Terminal.Mediation.versionNumber := by
   intro h
-  -- the table's rows would give no arguments and no summary
   have table : App.cli.table.map App.Commands.Command.wordOnly = App.Commands.table :=
     h.2.2.2.2.2.2.2.2.2.2.2.1
   rw [App.cli_table] at table
@@ -246,7 +233,6 @@ theorem cli_one_meaning_rejects_bare_usage :
     ¬App.CliOneMeaning (App.Cli.bareUsage App.cli) Target.impl
         Terminal.Mediation.versionNumber := by
   intro h
-  -- a usage error would quote a command's word alone, without its arguments
   have line := congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ⟨"a", .attach, [], .all, "b", ""⟩
   change "usage: linger " ++ "a" = App.Commands.usageLine ⟨"a", .attach, [], .all, "b", ""⟩ at line
   have args : App.Commands.Command.args ⟨"a", .attach, [], .all, "b", ""⟩ = "b" := by
@@ -259,7 +245,6 @@ theorem cli_one_meaning_rejects_uncomplaining :
     ¬App.CliOneMeaning (App.Cli.uncomplaining App.cli) Target.impl
         Terminal.Mediation.versionNumber := by
   intro h
-  -- a read-only attach given a command would be told only its usage line
   have said :=
     congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 .attach) ["--read-only", "--", "a", "b"]
   simp [App.Cli.uncomplaining, App.Api.complaint, Linger.Target.Remote.impl_targetArgs,
@@ -269,14 +254,12 @@ theorem cli_one_meaning_rejects_first_found :
     ¬App.CliOneMeaning (App.Cli.firstFound App.cli) Target.impl
         Terminal.Mediation.versionNumber := by
   intro h
-  -- `ls a b` with `b` missing would answer the first finding, done, where the worse is missing
   exact absurd (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 .done) .missing) (by decide)
 
 theorem cli_one_meaning_rejects_last_found :
     ¬App.CliOneMeaning (App.Cli.lastFound App.cli) Target.impl
         Terminal.Mediation.versionNumber := by
   intro h
-  -- `ls a b` with `a` missing would answer the last finding, done, where the worse is missing
   exact absurd (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 .missing) .done) (by decide)
 
 theorem cli_orthogonal : App.CliOrthogonal App.cli Target.impl := App.cli_orthogonal_holds
@@ -284,7 +267,6 @@ theorem cli_orthogonal : App.CliOrthogonal App.cli Target.impl := App.cli_orthog
 theorem cli_orthogonal_rejects_dashless :
     ¬App.CliOrthogonal (App.Cli.dashless App.cli) Target.impl := by
   intro h
-  -- `kill -x` would kill the session `-x`, whose line writes `--` before it
   have parsed : (App.Cli.dashless App.cli).parse ["kill", "-x"] = some (.kill "-x") := by
     simp [App.Cli.dashless, App.Api.parse, App.Commands.lookup, App.Commands.table,
       App.Api.readLine, App.Api.readOptions, App.Api.endOptions, App.Api.splitNames, App.Api.ofLine]
@@ -297,7 +279,6 @@ theorem cli_orthogonal_rejects_dashless :
 theorem cli_orthogonal_rejects_padded :
     ¬App.CliOrthogonal (App.Cli.padded App.cli) Target.impl := by
   intro h
-  -- `resize x 080 24` would size `x` as `resize x 80 24` does
   have padded : "080".toNat? = some 80 := by
     rw [String.toNat?_eq_some_ofDigitChars (String.isNat_of_isDigit (by decide) (by decide))]
     simp [Nat.ofDigitChars_cons]
@@ -324,14 +305,12 @@ theorem cli_orthogonal_rejects_padded :
 theorem cli_orthogonal_rejects_unended :
     ¬App.CliOrthogonal (App.Cli.unended App.cli) Target.impl := by
   intro h
-  -- `kill -- x`, which POSIX lets every command line write, would make no request
   have := (h.1 ["kill", "--", "x"] (.kill "x")).mpr ⟨trivial, Or.inr rfl⟩
   simp [App.Cli.unended] at this
 
 theorem cli_orthogonal_rejects_repeats :
     ¬App.CliOrthogonal (App.Cli.repeats App.cli) Target.impl := by
   intro h
-  -- `ls --porcelain --porcelain` would list as `ls --porcelain` does
   have parsed :
     (App.Cli.repeats App.cli).parse ["ls", "--porcelain", "--porcelain"] =
       some (.list (.every true false)) := by
@@ -347,21 +326,18 @@ theorem cli_orthogonal_rejects_repeats :
 theorem cli_orthogonal_rejects_history_ignored :
     ¬App.CliOrthogonal (App.Cli.historyIgnored App.cli) Target.impl := by
   intro h
-  -- `capture --history x` would read the screen, as `capture x` does
   have := h.2.1 (.capture true "x") (.capture false "x") trivial trivial rfl rfl
   simp at this
 
 theorem cli_orthogonal_rejects_table_as_attach :
     ¬App.CliOrthogonal (App.Cli.tableAsAttach App.cli) Target.impl := by
   intro h
-  -- `serve-table x` would take `attach x`'s transition
   have := h.2.1 (.serveTable false "x") (.attach false "x" []) trivial (fun _ => rfl) rfl rfl
   simp at this
 
 theorem cli_orthogonal_rejects_dead_option :
     ¬App.CliOrthogonal (App.Cli.deadOption App.cli) Target.impl := by
   intro h
-  -- `kill`'s row would list `--force`, which no line of `kill` gives
   obtain ⟨request, -, op, given⟩ :=
     h.2.2.1 { App.Commands.table[6] with options := ["--force"] } (by decide) "--force" (by simp)
   cases request <;> simp_all [App.Api.Request.op, App.Api.Request.line, App.Commands.table]
@@ -369,7 +345,6 @@ theorem cli_orthogonal_rejects_dead_option :
 theorem cli_orthogonal_rejects_undocumented :
     ¬App.CliOrthogonal (App.Cli.undocumented App.cli) Target.impl := by
   intro h
-  -- `ls --resurrect`'s line would give an option its row does not list
   obtain ⟨command, member, op, -, sub, -⟩ := h.2.2.2.1 (.list .resurrect) trivial
   have unlisted :
     ∀ command ∈ (App.Cli.undocumented App.cli).table,
@@ -380,14 +355,12 @@ theorem cli_orthogonal_rejects_undocumented :
 theorem cli_orthogonal_rejects_help_as_usage :
     ¬App.CliOrthogonal (App.Cli.helpAsUsage App.cli) Target.impl := by
   intro h
-  -- `--help` would be a usage error, on standard error
   have := congrFun h.2.2.2.2.1 ["--help"]
   simp [App.Cli.helpAsUsage, App.Entry.top] at this
 
 theorem cli_orthogonal_rejects_unparsed_help :
     ¬App.CliOrthogonal (App.Cli.unparsedHelp App.cli) Target.impl := by
   intro h
-  -- `kill` with no name would print help, on standard output, and answer done
   have := congrFun h.2.2.2.2.1 ["kill"]
   revert this
   decide
@@ -395,7 +368,6 @@ theorem cli_orthogonal_rejects_unparsed_help :
 theorem cli_orthogonal_rejects_fresh_accepts :
     ¬App.CliOrthogonal App.cli (Target.freshAccepts Target.impl) := by
   intro h
-  -- a new session could take the name `-x`, a key an older linger kept, which starts with `-`
   have kept : (Target.freshAccepts Target.impl).fresh "-x" = some "-x" :=
     (Name.accept_eq_some_iff "-x" "-x").mpr
       ⟨rfl,
@@ -407,7 +379,6 @@ theorem cli_orthogonal_rejects_fresh_accepts :
 theorem cli_orthogonal_rejects_bidi_fresh :
     ¬App.CliOrthogonal App.cli (Target.bidiFresh Target.impl) := by
   intro h
-  -- a new session could take the name `a`, U+202E and `b`, whose override reorders what follows it
   have kept : (Target.bidiFresh Target.impl).fresh "a\u202Eb" = some "a\u202Eb" := by decide +kernel
   exact absurd ((h.2.2.2.2.2 "a\u202Eb" "a\u202Eb").mp kept).2 (by decide)
 
@@ -416,13 +387,11 @@ theorem help_exact : App.HelpExact App.cli Display.status := App.help_exact_hold
 theorem help_exact_rejects_exits_dropped :
     ¬App.HelpExact (App.Cli.exitsDropped App.cli) Display.status := by
   intro h
-  -- a help that stops before the exit statuses is eleven lines short
   exact absurd (congrArg List.length h) (by decide)
 
 theorem help_exact_rejects_glyph_added :
     ¬App.HelpExact (App.Cli.glyphAdded App.cli) Display.status := by
   intro h
-  -- titles and `ls --summary` do not count the icon of no answer
   exact absurd h (by decide)
 
 theorem one_request :
@@ -433,7 +402,6 @@ theorem one_request_rejects_crossed :
     ¬App.Serve.OneRequest (App.Serve.Json.crossedCalls App.Serve.json) App.cli App.Serve.impl
         App.Serve.remote Target.impl Display.status := by
   intro h
-  -- `session/detach x` would take `kill x`'s request
   have killed : App.Serve.Call.request? (.kill ⟨"x"⟩) = .ok (.kill "x", []) :=
     (App.Serve.Call.request?_iff _ _ _).mpr ⟨by decide, rfl⟩
   have crossed := (App.Serve.OneRequest.request?_iff h (.detach ⟨"x"⟩) (.kill "x") []).mp killed
@@ -444,7 +412,6 @@ theorem one_request_rejects_outside :
     ¬App.Serve.OneRequest (App.Serve.Json.outside App.Serve.json) App.cli App.Serve.impl
         App.Serve.remote Target.impl Display.status := by
   intro h
-  -- a request that found no session would answer that it did what was asked
   have := h.2.2.1 .missing {}
   simp [App.Serve.Json.outside, App.Serve.Result.json, App.Serve.answerName, App.Api.answer,
     App.Api.Found.answer] at this
@@ -453,7 +420,6 @@ theorem one_request_rejects_cli :
     ¬App.Serve.OneRequest App.Serve.json App.cli (App.Serve.Machine.asCli App.Serve.impl)
         App.Serve.remote Target.impl Display.status := by
   intro h
-  -- a connection whose client, leanvim, shook hands would subscribe as the command line
   have k :=
     (h.2.2.2.1 App.Serve.cleanHandshake
           (.received (.ok (App.Serve.request (.integer 1) "sessions/subscribe" (.table #[]))))).1
@@ -471,8 +437,6 @@ theorem one_request_rejects_unshaken :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.unshaken App.Serve.remote) Target.impl Display.status := by
   intro h
-  -- a reading that takes request 2's answer whatever request 1 got hears a host that never
-  -- shook hands answer
   have answered :=
     (h.2.2.2.2.1 (.detach "x") "x" []
         [.table
@@ -493,7 +457,6 @@ theorem one_request_rejects_remote_crossed :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.crossed App.Serve.remote) Target.impl Display.status := by
   intro h
-  -- a call that crosses `detach` to `kill` has the host kill the session it was to detach
   have crossed := (h.2.2.2.2.1 (.detach "x") "x" [] [] 0 .done {} "far").1
   simp only [App.Serve.RemoteClient.crossed, App.Api.Request.op, ↓reduceIte] at crossed
   rw [App.Serve.json_request?, App.Serve.json_reader, App.Serve.remote_call,
@@ -518,7 +481,6 @@ theorem one_request_rejects_lenient :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.lenient App.Serve.remote) Target.impl Display.status := by
   intro h
-  -- a client that refuses no open would open a writable attach on a host before the fence
   obtain ⟨messages, stale⟩ := stale_hello
   have refused :=
     (h.2.2.2.2.2.2.1 false messages (App.Serve.Remote.fencedBuild - 1)).mpr ⟨rfl, stale⟩
@@ -528,7 +490,6 @@ theorem one_request_rejects_modeless :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.modeless App.Serve.remote) Target.impl Display.status := by
   intro h
-  -- a client that refuses a read-only open as a writable one refuses one there too
   obtain ⟨messages, stale⟩ := stale_hello
   have refused :=
     (h.2.2.2.2.2.2.1 true messages (App.Serve.Remote.fencedBuild - 1)).mp
@@ -553,7 +514,6 @@ theorem one_request_rejects_trusting :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.trusting App.Serve.remote) Target.impl Display.status := by
   intro h
-  -- a client that takes every host's send as its own takes one of a host before the count so
   obtain ⟨messages, before⟩ := hello_before 0 App.Serve.Remote.sendCountBuild (by decide)
   have taken :=
     (h.2.2.2.2.2.2.2.1 (.send "x" (.text "")) messages .done 0).mpr ⟨rfl, .inl rfl, before⟩
@@ -563,7 +523,6 @@ theorem one_request_rejects_doubting :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.doubting App.Serve.remote) Target.impl Display.status := by
   intro h
-  -- a client that doubts every request of a host before the count doubts a `kill` there
   obtain ⟨messages, before⟩ := hello_before 0 App.Serve.Remote.sendCountBuild (by decide)
   have doubted :=
     (h.2.2.2.2.2.2.2.1 (.kill "x") messages .done 0).mp
@@ -576,7 +535,6 @@ theorem one_request_rejects_keys_trusting :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.keysTrusting App.Serve.remote) Target.impl Display.status := by
   intro h
-  -- a client that takes every host's answers of keys as its own takes one before the count so
   obtain ⟨messages, before⟩ :=
     hello_before (App.Serve.Remote.keyCountBuild - 1) App.Serve.Remote.keyCountBuild (by decide)
   have taken :=
@@ -587,7 +545,6 @@ theorem one_request_rejects_size_doubting :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.sizeDoubting App.Serve.remote) Target.impl Display.status := by
   intro h
-  -- a client that doubts a size as keys doubts one of a host before the count
   obtain ⟨messages, before⟩ :=
     hello_before (App.Serve.Remote.keyCountBuild - 1) App.Serve.Remote.keyCountBuild (by decide)
   have doubted :=
@@ -638,7 +595,6 @@ theorem one_request_rejects_reinitialized :
     ¬App.Serve.OneRequest App.Serve.json App.cli (App.Serve.Machine.reinitialized App.Serve.impl)
         App.Serve.remote Target.impl Display.status := by
   intro h
-  -- after leanvim's handshake, a second `initialize` would rename the connection's client
   have clean : App.Serve.cleanName "other" = true := by decide
   have spoken : App.Serve.protocolVersion ∈ App.Serve.versions := List.mem_singleton.mpr rfl
   have k :=
@@ -663,7 +619,6 @@ theorem one_request_rejects_miscoded :
         (App.Serve.Machine.miscoded App.Serve.impl App.Serve.json.reader) App.Serve.remote
         Target.impl Display.status := by
   intro h
-  -- a fresh connection would refuse a client's name that is not clean as an invalid request
   have dirty : ¬App.Serve.ClientName "\x07" := by
     simp [App.Serve.ClientName, Display.Printable, App.Serve.clientNameBytes]
   have k :=
@@ -690,7 +645,6 @@ theorem one_request_rejects_mute :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.mute App.Serve.remote) Target.impl Display.status := by
   intro h
-  -- a host that wrote nothing and exited 2, as a linger without `serve` does, would read as silent
   have refused := (h.2.2.2.2.1 .serve "x" [] [] 2 .done {} "far").2.2.1
   have usage : App.Serve.Remote.Usage [] 2 := by
     simp [App.Serve.Remote.Usage, App.Serve.Remote.Shook, App.Serve.Remote.answerOf]
@@ -703,7 +657,6 @@ theorem one_request_rejects_by_status :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.byStatus App.Serve.remote) Target.impl Display.status := by
   intro h
-  -- a host that found no session would answer as a program that exited 127
   have := (h.2.2.2.2.1 .serve "x" [] [] 0 .notFound {} "far").2.2.2.1
   revert this
   decide
@@ -712,7 +665,6 @@ theorem one_request_rejects_unscrubbed :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.unscrubbed App.Serve.remote) Target.impl Display.status := by
   intro h
-  -- a host that says an escape would have it written to the terminal
   have := (h.2.2.2.2.1 .serve "x" [] [] 0 .done { said? := some ["\x1bx"] } "far").2.2.2.2
   revert this
   decide
@@ -721,7 +673,6 @@ theorem one_request_rejects_unqualified :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.unqualified App.Serve.remote) Target.impl Display.status := by
   intro h
-  -- a host's record with no name, which no target takes, would be listed
   have := congrArg List.length (h.2.2.2.2.2.1.1 "far" [] 0 [∅]).2.2
   simp [App.Serve.RemoteClient.unqualified, App.Serve.Record.key, Linger.Display.Listing.Record.key,
     Linger.Display.Listing.Record.text?] at this
@@ -732,7 +683,6 @@ theorem one_request_rejects_one_word :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
         (Target.oneWord Target.impl) Display.status := by
   intro h
-  -- a transport that runs its words as given would look for a program named `linger serve`
   have := h.2.2.2.2.2.2.2.2.2.1 ⟨["ssh", "far"]⟩
   revert this
   decide
@@ -832,7 +782,6 @@ theorem one_request_rejects_asks_none :
         (App.Serve.Machine.asksNone App.Serve.impl App.Serve.json.reader) App.Serve.remote
         Target.impl Display.status := by
   intro h
-  -- once leanvim shook hands, its `sessions/list` would be refused, not performed
   obtain ⟨req, bytes, parsed⟩ :
     ∃ r b, App.Serve.Call.request? (.list { names? := none }) = .ok (r, b) := ⟨_, _, rfl⟩
   have reached :
@@ -877,7 +826,6 @@ theorem one_request_rejects_watches_none :
         (App.Serve.Machine.watchesNone App.Serve.impl App.Serve.json.result) App.Serve.remote
         Target.impl Display.status := by
   intro h
-  -- once leanvim shook hands, its watch of a session's history would be refused, never opened
   obtain ⟨req, bytes, parsed⟩ :
     ∃ r b, App.Serve.Call.request? (.history { name := "a" }) = .ok (r, b) := ⟨_, _, rfl⟩
   have reached :
@@ -1018,7 +966,6 @@ theorem one_request_rejects_name_only :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.nameOnly App.Serve.remote) Target.impl Display.status := by
   intro h
-  -- a host's live session `a` would be listed by its name alone, its state gone
   have rows := (h.2.2.2.2.2.1.1 "far" [] 0 [Display.Listing.Record.ofRow [("name", "a")]]).2.1
   have states := congrArg (List.map fun row => Display.Listing.Record.text? row "state") rows
   revert states
@@ -1028,21 +975,18 @@ theorem one_request_rejects_no_remotes :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
         (Target.noRemotes Target.impl) Display.status := by
   intro h
-  -- a remotes file that names `dev` would name no host
   exact Target.Remote.config_rejects_no_remotes (h.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ["dev"])
 
 theorem one_request_rejects_any_file :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
         (Target.anyFile Target.impl) Display.status := by
   intro h
-  -- a remotes file that lists `dev` twice would be taken
   exact Target.Remote.config_rejects_any_file (h.2.2.2.2.2.2.2.2.2.2.2.2.2.1 ["dev", "dev"])
 
 theorem one_request_rejects_fileless :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
         (Target.fileless Target.impl) Display.status := by
   intro h
-  -- a host the remotes file reaches with `docker exec` would be reached with ssh
   exact
     Target.Remote.transportFor_rejects_fileless
       (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [("box", { command := ["docker", "exec", "-i", "box"] })]
@@ -1052,7 +996,6 @@ theorem one_request_rejects_dashless :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
         (Target.dashless Target.impl) Display.status := by
   intro h
-  -- a host that starts with `-` would reach ssh as an option
   exact
     Target.Remote.transportFor_rejects_dashless
       (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [] "-oProxyCommand=x")
@@ -1061,15 +1004,12 @@ theorem one_request_rejects_terminal :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
         (Target.withTerminal Target.impl) Display.status := by
   intro h
-  -- ssh would ask for a terminal at the far end
   exact Target.Remote.transportFor_rejects_terminal (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [] "dev")
 
 theorem one_request_rejects_clean_first :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
         (Target.cleanFirst Target.impl) Display.status := by
   intro h
-  -- a list that lists `a` twice after a host with a control character would be
-  -- refused for the control character
   exact
     Target.Remote.checkHosts_rejects_clean_first (h.2.2.2.2.2.2.2.2.2.2.2.2.1 ["b\x01", "a", "a"])
 
@@ -1077,14 +1017,12 @@ theorem one_request_rejects_nameless :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
         (Target.nameless Target.impl) Display.status := by
   intro h
-  -- a list that lists `a` twice would be refused without naming `a`
   exact Target.Remote.checkHosts_rejects_nameless (h.2.2.2.2.2.2.2.2.2.2.2.2.1 ["a", "a"])
 
 theorem one_request_rejects_blank :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl App.Serve.remote
         (Target.blank Target.impl) Display.status := by
   intro h
-  -- a host's text `a` would be made empty
   exact Target.Remote.scrub_rejects_blank (h.2.2.2.2.2.2.2.2.2.2.2.1 "a")
 
 /-- `1` as an integer's text. -/
@@ -1103,7 +1041,6 @@ theorem one_request_rejects_silent :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.silent App.Serve.remote) Target.impl Display.status := by
   intro h
-  -- linger's handshake would be no text
   have written := congrArg String.length (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "c")
   simp [App.Serve.RemoteClient.silent, App.Serve.Remote.handshake, App.Serve.Remote.request,
     App.Serve.Remote.notification, String.length_append, String.length_push] at written
@@ -1112,7 +1049,6 @@ theorem one_request_rejects_reordered :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.reordered App.Serve.remote) Target.impl Display.status := by
   intro h
-  -- linger's handshake would write `initialized` first
   have written := congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "c"
   revert written
   simp [App.Serve.RemoteClient.reordered, App.Serve.Remote.reordered, App.Serve.Remote.handshake,
@@ -1126,7 +1062,6 @@ theorem one_request_rejects_unversioned :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.unversioned App.Serve.remote) Target.impl Display.status := by
   intro h
-  -- linger's `initialize` would name no protocol version
   have written := congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "c"
   revert written
   simp [App.Serve.RemoteClient.unversioned, App.Serve.Remote.unversioned,
@@ -1140,7 +1075,6 @@ theorem one_request_rejects_callless :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.callless App.Serve.remote) Target.impl Display.status := by
   intro h
-  -- a call's lines would end with the handshake
   have written :=
     congrArg String.length
       (congrFun (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "c") "m") .null)
@@ -1152,7 +1086,6 @@ theorem one_request_rejects_renumbered :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.renumbered App.Serve.remote) Target.impl Display.status := by
   intro h
-  -- request 1 would be written as request 2
   have written := congrFun (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 1) "m") .null
   revert written
   simp [App.Serve.RemoteClient.renumbered, App.Serve.Remote.request, App.Serve.request,
@@ -1164,7 +1097,6 @@ theorem one_request_rejects_sizeless :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.sizeless App.Serve.remote) Target.impl Display.status := by
   intro h
-  -- a writable attach's size would not follow its `session/attach`
   have written :=
     congrArg List.length
       (congrFun
@@ -1181,7 +1113,6 @@ theorem one_request_rejects_deaf :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.deaf App.Serve.remote) Target.impl Display.status := by
   intro h
-  -- a table's keys would be written as nothing
   have written :=
     congrFun
       (congrFun (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 (.integer 2)) true) 3)
@@ -1192,7 +1123,6 @@ theorem one_request_rejects_dropping :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.dropping App.Serve.remote) Target.impl Display.status := by
   intro h
-  -- a control's keys would be forwarded as nothing
   have written :=
     congrFun
       (congrFun (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 (.integer 2)) false)
@@ -1204,7 +1134,6 @@ theorem one_request_rejects_staying :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.staying App.Serve.remote) Target.impl Display.status := by
   intro h
-  -- an attach's leaving would write nothing
   have written :=
     congrArg String.length
       (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 (.integer 2)) 3)
@@ -1215,7 +1144,6 @@ theorem one_request_rejects_writable_table :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.writableTable App.Serve.remote) Target.impl Display.status := by
   intro h
-  -- a read-only table would be asked for as a writable one
   have written := congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "a") true
   revert written
   simp [App.Serve.RemoteClient.writableTable, App.Serve.Remote.tabling, App.Serve.Remote.request,
@@ -1227,7 +1155,6 @@ theorem one_request_rejects_padded :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.padded App.Serve.remote) Target.impl Display.status := by
   intro h
-  -- a writable attach's call would name `readOnly` false
   have written :=
     congrFun
       (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 (.attach false "a" []))
@@ -1239,7 +1166,6 @@ theorem one_request_rejects_whyless :
     ¬App.Serve.OneRequest (App.Serve.Json.whyless App.Serve.json) App.cli App.Serve.impl
         App.Serve.remote Target.impl Display.status := by
   intro h
-  -- `session/send` with data that is no base64 would be refused with no reason
   have refused :=
     congrArg
       (fun read : Except String (App.Api.Request × List UInt8) =>
@@ -1254,7 +1180,6 @@ theorem one_request_rejects_cli_named :
     ¬App.Serve.OneRequest App.Serve.json App.cli (App.Serve.Machine.cliNamed App.Serve.impl)
         App.Serve.remote Target.impl Display.status := by
   intro h
-  -- a fresh connection whose client names itself `leanvim` would hold `cli` as its client
   have k :
     "cli" =
       (App.Serve.Initialize.named? App.Serve.Method.reader .fresh
@@ -1292,8 +1217,6 @@ theorem one_request_rejects_methodless :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.methodless App.Serve.remote) Target.impl Display.status := by
   intro h
-  -- a reader that never looks for a method takes a request that holds a welcome for the answer
-  -- to `initialize`, of a host that refused `serve`
   let welcome := App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" 0
   refine
     misreads (messages :=
@@ -1312,8 +1235,6 @@ theorem one_request_rejects_stamped :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.stamped App.Serve.remote) Target.impl Display.status := by
   intro h
-  -- a reader that takes every message for JSON-RPC 2.0's takes a welcome with no `jsonrpc` for
-  -- the answer to `initialize`, of a host that refused `serve`
   let welcome := App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" 0
   refine
     misreads (messages := [.table #[("id", .integer 1), ("result", welcome.json)]]) (read :=
@@ -1329,8 +1250,6 @@ theorem one_request_rejects_errorless :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.errorless App.Serve.remote) Target.impl Display.status := by
   intro h
-  -- a reader that looks for a result first takes a message that holds both a welcome and an error
-  -- for the answer to `initialize`, of a host that refused `serve`
   let welcome := App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" 0
   refine
     misreads (messages :=
@@ -1350,8 +1269,6 @@ theorem one_request_rejects_takes_later :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.takesLater App.Serve.remote) Target.impl Display.status := by
   intro h
-  -- a reader that lets a later response override an error takes a welcome after `initialize`'s
-  -- error for its answer, of a host that refused `serve`
   let welcome := App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" 0
   let refusal := ExactJSON.RPC.response (.integer 1) (.error (ExactJSON.RPC.invalidParams "x"))
   let welcomed := ExactJSON.RPC.response (.integer 1) (.ok welcome.json)
@@ -1392,7 +1309,6 @@ theorem one_request_rejects_deaf_host :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.deafHost App.Serve.remote) Target.impl Display.status := by
   intro h
-  -- an empty object its newline ends is a line of a host's, which a reader of no line never reads
   have lines := (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 [[123, 125, 10]]).1
   rw [deafHost_run] at lines
   simp [App.Serve.Received.linesAt, App.Serve.Received.linesAfter] at lines
@@ -1423,8 +1339,6 @@ theorem one_request_rejects_serve_capped :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.serveCapped App.Serve.remote) Target.impl Display.status := by
   intro h
-  -- a host's line a byte longer than `lineCap`, as an answer that carries a screen may be, is its
-  -- bytes, which a reader with `serve`'s own cap reads as overlong
   have fits : App.Serve.lineCap + 1 ≤ App.Serve.hostLineCap := by decide
   have stream :
     App.Serve.Received.linesAt App.Serve.hostLineCap
@@ -1458,7 +1372,6 @@ theorem one_request_rejects_hoarding :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.hoarding App.Serve.remote) Target.impl Display.status := by
   intro h
-  -- of a line its newline ended, a reader holds nothing, where a hoarding one holds its bytes
   have held :=
     congrArg Prod.snd (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 [[1, 2, 3, 10]]).2
   rw [hoarding_run, hoarding_fresh] at held
@@ -1504,16 +1417,12 @@ theorem older_hosts_rejects_text_data :
     ¬App.Serve.Remote.Older (App.Serve.RemoteClient.textData App.Serve.remote).heard
         (App.Serve.RemoteClient.textData App.Serve.remote).relay
         (App.Serve.RemoteClient.textData App.Serve.remote).tableRelay := by
-  -- a reader that reads no error whose data is no text drops 243's refusal of a call, and so reads
-  -- no answer
   exact App.Serve.Remote.older_rejects_textData
 
 theorem older_hosts_rejects_drops_old_welcome :
     ¬App.Serve.Remote.Older (App.Serve.RemoteClient.dropsOldWelcome App.Serve.remote).heard
         (App.Serve.RemoteClient.dropsOldWelcome App.Serve.remote).relay
         (App.Serve.RemoteClient.dropsOldWelcome App.Serve.remote).tableRelay := by
-  -- a reader that requires today's methods of every host drops 243's welcome, and so reads its
-  -- listing as no handshake
   exact App.Serve.Remote.older_rejects_dropsOldWelcome
 
 theorem serve_is_jsonrpc :
@@ -1524,8 +1433,6 @@ theorem serve_is_jsonrpc_rejects_crossed :
     ¬App.Serve.IsJsonRpc (App.Serve.Json.crossedMethods App.Serve.json) ExactJSON.Value.read
         App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
   intro h
-  -- a reader that crosses `session/detach x` to `session/kill x` does not read detach's object as
-  -- detach
   have lawful := h.1.1
   have own :=
     (lawful.fromValue_iff (.«session/detach» (some "x") none)
@@ -1555,7 +1462,6 @@ theorem serve_is_jsonrpc_rejects_strict :
     ¬App.Serve.IsJsonRpc (App.Serve.Json.strict App.Serve.json) ExactJSON.Value.read App.Serve.impl
         Terminal.Mediation.versionNumber App.cli := by
   intro h
-  -- ` 1`, a space before the integer 1, is JSON that is not canonical: a strict reader refuses it
   have spelled :
     ExactJSON.Value.readCanonical Listing.depth " 1".toUTF8 =
       ExactJSON.Value.read Listing.depth " 1".toUTF8 :=
@@ -1568,7 +1474,6 @@ theorem serve_is_jsonrpc_rejects_dataless :
     ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
         (App.Serve.Machine.dataless App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
   intro h
-  -- a text that is no JSON gets the parse error with its data, where reading stopped and why
   have := h.2.2.2.1 [] (.error ⟨0, "x"⟩) (App.Serve.Calls_error _ _)
   simp only [App.Serve.Machine.dataless, App.Serve.impl, App.Serve.reach, List.foldl_nil] at this
   rw [App.Serve.respondIn_error] at this
@@ -1579,8 +1484,6 @@ theorem serve_is_jsonrpc_rejects_one_by_one :
     ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
         (App.Serve.Machine.oneByOne App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
   intro h
-  -- a batch of two values that are no requests gets one array of two errors, where answering
-  -- each as a line of its own writes two responses
   have unasked : ∀ n : Int, ExactJSON.RPC.request? (.integer n) = none := fun _ => rfl
   have single : ∀ (n : Int) items, (ExactJSON.Value.integer n) ≠ .array items := fun _ _ => by simp
   have one :
@@ -1630,7 +1533,6 @@ theorem serve_is_jsonrpc_rejects_eager :
     ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
         (App.Serve.Machine.eager App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
   intro h
-  -- a fresh connection would answer `sessions/list` before its handshake
   have heard :=
     h.2.2.2.2.2.1 [] (.received (.ok (App.Serve.request (.integer 1) "sessions/list" (.table #[]))))
   simp only [App.Serve.Machine.eager, App.Serve.impl, App.Serve.reach, List.foldl_nil] at heard
@@ -1646,7 +1548,6 @@ theorem serve_is_jsonrpc_rejects_chatty :
     ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
         (App.Serve.Machine.chatty App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
   intro h
-  -- a connection with no subscription open would notify when its writer is free
   have heard := h.2.2.2.2.2.1 [] .writable
   simp only [App.Serve.Machine.chatty, App.Serve.impl, App.Serve.reach, List.foldl_nil] at heard
   unfold App.Serve.Negotiated at heard
@@ -1660,7 +1561,6 @@ theorem serve_is_jsonrpc_rejects_defaulted :
     ¬App.Serve.IsJsonRpc (App.Serve.Json.defaulted App.Serve.json) ExactJSON.Value.read
         App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
   intro h
-  -- a reader that fills in `readOnly` for an attach that leaves it out sees what the call lacks
   have part := h.1.1.view_part (App.Serve.Method.json (.«session/attach» none "x" none))
   have seen :
     (App.Serve.Method.defaulted App.Serve.Method.reader).view
@@ -1696,7 +1596,6 @@ theorem serve_is_jsonrpc_rejects_blind_to_many :
     ¬App.Serve.IsJsonRpc (App.Serve.Json.blindToMany App.Serve.json) ExactJSON.Value.read
         App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
   intro h
-  -- a reader that sees nothing of an object naming two calls loses each call it holds
   have kept :=
     h.1.1.view_max (.«session/kill» "x")
       (.table
@@ -1759,7 +1658,6 @@ theorem serve_is_jsonrpc_rejects_handshakeless :
         (App.Serve.Machine.handshakeless App.Serve.impl) Terminal.Mediation.versionNumber
         App.cli := by
   intro h
-  -- a connection that starts ready, as if leanvim had shaken hands, starts past its handshake
   have heard := h.2.2.2.2.2.1 [] .writable
   unfold App.Serve.Negotiated at heard
   have first := heard.1
@@ -1775,7 +1673,6 @@ theorem serve_is_jsonrpc_rejects_self_ready :
     ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
         (App.Serve.Machine.selfReady App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
   intro h
-  -- a fresh connection would be ready on its own welcome, before the client's `initialized`
   have heard :=
     h.2.2.2.2.2.1 []
       (.received
@@ -1800,7 +1697,6 @@ theorem serve_is_jsonrpc_rejects_any_version :
           Terminal.Mediation.versionNumber App.cli.build)
         Terminal.Mediation.versionNumber App.cli := by
   intro h
-  -- a fresh connection would welcome a client in a version `serve` does not speak
   have heard :=
     h.2.2.2.2.2.1 []
       (.received
@@ -1824,7 +1720,6 @@ theorem serve_is_jsonrpc_rejects_own_version :
         (App.Serve.Machine.ownVersion App.Serve.impl App.Serve.json.reader)
         Terminal.Mediation.versionNumber App.cli := by
   intro h
-  -- a fresh connection would welcome a client asking for version 2 in version 1
   have heard :=
     h.2.2.2.2.2.1 []
       (.received
@@ -1856,8 +1751,6 @@ theorem serve_is_jsonrpc_rejects_misasked :
     ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
         (App.Serve.Machine.misasked App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
   intro h
-  -- a writable attach's size would await its daemon under the attach's id, so nothing would
-  -- answer its request
   have heard :=
     h.2.2.2.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.attachLine, .read (.integer 2) [] {}])
       (App.Serve.sizing (.integer 3) (.integer 2) 1 1)
@@ -1890,7 +1783,6 @@ theorem serve_is_jsonrpc_rejects_types_always :
         (App.Serve.Machine.typesAlways App.Serve.impl) Terminal.Mediation.versionNumber
         App.cli := by
   intro h
-  -- a read-only attach's keys would reach its session
   have heard :=
     h.2.2.2.2.2.1
       (App.Serve.cleanHandshake ++ [App.Serve.readOnlyAttachLine, .read (.integer 2) [] {}])
@@ -1937,7 +1829,6 @@ theorem serve_is_jsonrpc_rejects_null_subscribe :
         (App.Serve.Machine.nullId App.Serve.impl "sessions/subscribe")
         Terminal.Mediation.versionNumber App.cli := by
   intro h
-  -- a `sessions/subscribe` notification, which has no id, would subscribe under id null
   have heard :=
     h.2.2.2.2.2.1 App.Serve.cleanHandshake
       (.received (.ok (App.Serve.notification "sessions/subscribe" (.table #[]))))
@@ -1971,7 +1862,6 @@ theorem serve_is_jsonrpc_rejects_list_once :
     ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
         (App.Serve.Machine.listOnce App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
   intro h
-  -- a ready connection's `sessions/subscribe` would list the sessions once and open nothing
   have heard := h.2.2.2.2.2.1 App.Serve.cleanHandshake App.Serve.subscribeLine
   simp only [App.Serve.Machine.listOnce, App.Serve.impl] at heard
   rw [reach_agree _ _ listOnce_handshake, App.Serve.reach_cleanHandshake] at heard
@@ -2009,7 +1899,6 @@ theorem serve_is_jsonrpc_rejects_unclosed :
         (App.Serve.Machine.unclosed App.Serve.impl App.Serve.json.result)
         Terminal.Mediation.versionNumber App.cli := by
   intro h
-  -- `sessions/unsubscribe` of the subscription to the sessions would be answered, it left open
   have heard :=
     h.2.2.2.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.subscribeLine, .opened (.integer 2) []])
       (.received
@@ -2030,7 +1919,6 @@ theorem serve_is_jsonrpc_rejects_null_watch :
         (App.Serve.Machine.nullId App.Serve.impl "session/history") Terminal.Mediation.versionNumber
         App.cli := by
   intro h
-  -- a `session/history` notification, which has no id, would open a watch under id null
   have heard :=
     h.2.2.2.2.2.1 App.Serve.cleanHandshake
       (.received (.ok (App.Serve.notification "session/history" (.table #[("name", .string "a")]))))
@@ -2075,7 +1963,6 @@ theorem serve_is_jsonrpc_rejects_kept :
         (App.Serve.Machine.kept App.Serve.impl App.Serve.json.result)
         Terminal.Mediation.versionNumber App.cli := by
   intro h
-  -- `sessions/unsubscribe` of an attach would be answered with the attach left open
   have heard :=
     h.2.2.2.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.attachLine])
       (.received
@@ -2096,7 +1983,6 @@ theorem serve_is_jsonrpc_rejects_off_build :
     ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read App.Serve.impl
         Terminal.Mediation.versionNumber (App.Cli.offBuild App.cli) := by
   intro h
-  -- the welcome names the build the binary was built at, not the command line's other one
   have k :=
     h.2.2.2.2.2.2.1 [] (.integer 1)
       { capabilities? := none, clientInfo := { name := "leanvim", version? := none },
@@ -2113,7 +1999,6 @@ theorem serve_is_jsonrpc_rejects_never_ready :
     ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
         (App.Serve.Machine.neverReady App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
   intro h
-  -- once leanvim's `initialize` negotiated a version, its `initialized` would leave it unready
   have init :
     App.Serve.reach App.Serve.State.init (App.Serve.neverReady App.Serve.State.phase App.Serve.step)
         [.received
@@ -2154,8 +2039,6 @@ theorem serve_is_jsonrpc_rejects_unanswered :
     ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
         (App.Serve.Machine.unanswered App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
   intro h
-  -- once leanvim shook hands and subscribed, the reply of its subscription's request, which the
-  -- connection waits on, would answer nothing
   have reached :
     App.Serve.reach App.Serve.State.init (App.Serve.unanswered App.Serve.step)
         (App.Serve.cleanHandshake ++ [App.Serve.subscribeLine]) =
@@ -2244,7 +2127,6 @@ theorem serve_is_jsonrpc_rejects_unlined :
     ¬App.Serve.IsJsonRpc (App.Serve.Json.unlined App.Serve.json) ExactJSON.Value.read App.Serve.impl
         Terminal.Mediation.versionNumber App.cli := by
   intro h
-  -- a newline ends an empty line, which a reader of no line never reads
   have lines : ([] : List App.Serve.Received) = [.text []] := (h.2.2.1 [[10]]).1
   simp at lines
 
@@ -2252,7 +2134,6 @@ theorem serve_is_jsonrpc_rejects_hasty :
     ¬App.Serve.IsJsonRpc (App.Serve.Json.hasty App.Serve.json) ExactJSON.Value.read App.Serve.impl
         Terminal.Mediation.versionNumber App.cli := by
   intro h
-  -- `1` and then a newline, in two chunks, are one line, not three
   have lines : [App.Serve.Received.text [0x31], .text [], .text []] = [.text [0x31]] :=
     (h.2.2.1 [[0x31], [10]]).1
   simp at lines
@@ -2261,7 +2142,6 @@ theorem serve_is_jsonrpc_rejects_forgetful :
     ¬App.Serve.IsJsonRpc (App.Serve.Json.forgetful App.Serve.json) ExactJSON.Value.read
         App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
   intro h
-  -- `1` and then a newline, in two chunks, are the line `1`, not an empty one
   have lines : [App.Serve.Received.text []] = [.text [0x31]] := (h.2.2.1 [[0x31], [10]]).1
   simp at lines
 
@@ -2269,7 +2149,6 @@ theorem serve_is_jsonrpc_rejects_with_newline :
     ¬App.Serve.IsJsonRpc (App.Serve.Json.withNewline App.Serve.json) ExactJSON.Value.read
         App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
   intro h
-  -- a newline ends an empty line, not a line of the newline
   have lines : [App.Serve.Received.text [10]] = [.text []] := (h.2.2.1 [[10]]).1
   simp at lines
 
@@ -2277,7 +2156,6 @@ theorem serve_is_jsonrpc_rejects_uncapped :
     ¬App.Serve.IsJsonRpc (App.Serve.Json.uncapped App.Serve.json) ExactJSON.Value.read
         App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
   intro h
-  -- a line of a byte more than `lineCap` is overlong, not its bytes
   have lines := (h.2.2.1 [List.replicate (App.Serve.lineCap + 1) 32 ++ [10]]).1
   simp only [App.Serve.Received.lines, App.Serve.Received.linesAt, List.flatten_cons,
     List.flatten_nil, List.append_nil] at lines
@@ -2292,7 +2170,6 @@ theorem serve_is_jsonrpc_rejects_cap_short :
     ¬App.Serve.IsJsonRpc (App.Serve.Json.capShort App.Serve.json) ExactJSON.Value.read
         App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
   intro h
-  -- a line of `lineCap` bytes is its bytes, not overlong
   have lines := (h.2.2.1 [List.replicate App.Serve.lineCap 32 ++ [10]]).1
   simp only [App.Serve.Received.lines, App.Serve.Received.linesAt, List.flatten_cons,
     List.flatten_nil, List.append_nil] at lines
@@ -2306,7 +2183,6 @@ theorem serve_is_jsonrpc_rejects_stuck_over :
     ¬App.Serve.IsJsonRpc (App.Serve.Json.stuckOver App.Serve.json) ExactJSON.Value.read
         App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
   intro h
-  -- after an overlong line, an empty line is empty, not overlong
   have lines := (h.2.2.1 [List.replicate (App.Serve.lineCap + 1) 32 ++ [10, 10]]).1
   simp only [App.Serve.Received.lines, App.Serve.Received.linesAt, List.flatten_cons,
     List.flatten_nil, List.append_nil] at lines
@@ -2345,8 +2221,6 @@ theorem serve_is_jsonrpc_rejects_hoarding :
     ¬App.Serve.IsJsonRpc (App.Serve.Json.hoarding App.Serve.json) ExactJSON.Value.read
         App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
   intro h
-  -- of an unended line two bytes longer than `lineCap`, a reader holds a byte more than `lineCap`,
-  -- where a hoarding one holds all its bytes
   have same := congrArg List.length (h.2.2.1 [List.replicate (App.Serve.lineCap + 2) 32]).2
   have kept :
     App.Serve.Received.held [List.replicate (App.Serve.lineCap + 2) (32 : UInt8)].flatten =
@@ -2363,7 +2237,6 @@ theorem serve_is_jsonrpc_rejects_exact_calls :
     ¬App.Serve.IsJsonRpc (App.Serve.Json.exactCalls App.Serve.json) ExactJSON.Value.read
         App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
   intro h
-  -- an exact codec sees all of a call, where `session/kill`'s params see its name alone
   have seen :=
     congrFun h.1.2.1
       (.table #[("session/kill", .table #[("name", .string "x"), ("zz", .integer 1)])])
@@ -2374,8 +2247,6 @@ theorem serve_is_jsonrpc_rejects_blind_to_arrays :
     ¬App.Serve.IsJsonRpc (App.Serve.Json.blindToArrays App.Serve.json) ExactJSON.Value.read
         App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
   intro h
-  -- a reader blind to a call by position sees nothing of `session/kill` called with an array,
-  -- where the methods' params see the call's method
   have seen := congrFun h.1.2.1 (.table #[("session/kill", .array #[])])
   revert seen
   decide
@@ -2384,8 +2255,6 @@ theorem serve_is_jsonrpc_rejects_forgiving :
     ¬App.Serve.IsJsonRpc (App.Serve.Json.forgiving App.Serve.json) ExactJSON.Value.read
         App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
   intro h
-  -- a forgiving reader leaves out an attach's `readOnly` that is no flag, where `session/attach`'s
-  -- params see it
   have seen :=
     congrFun h.1.2.1
       (.table #[("session/attach", .table #[("name", .string "x"), ("readOnly", .string "yes")])])
@@ -2396,16 +2265,12 @@ theorem serve_is_jsonrpc_rejects_reasonless :
     ¬App.Serve.IsJsonRpc (App.Serve.Json.saying "" App.Serve.json) ExactJSON.Value.read
         App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
   intro h
-  -- a reader that says nothing refuses `session/kill` without its name saying nothing, where the
-  -- method's params say its key `name` is missing
   exact absurd (h.1.2.2 "session/kill" (.table #[]) "" rfl (by decide) rfl) (by decide)
 
 theorem serve_is_jsonrpc_rejects_vague :
     ¬App.Serve.IsJsonRpc (App.Serve.Json.saying "Invalid params" App.Serve.json)
         ExactJSON.Value.read App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
   intro h
-  -- a reader that says only that params are invalid refuses `session/kill` without its name so,
-  -- where the method's params say its key `name` is missing
   exact
     absurd (h.1.2.2 "session/kill" (.table #[]) "Invalid params" rfl (by decide) rfl) (by decide)
 
@@ -2428,7 +2293,6 @@ theorem serve_is_jsonrpc_rejects_frozen :
     ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
         (App.Serve.Machine.frozen App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
   intro h
-  -- a connection that never leaves its first state negotiates no version
   have k :=
     (h.2.2.2.2.2.2.1 [] (.integer 1)
         { capabilities? := none, clientInfo := { name := "leanvim", version? := none },
@@ -2448,7 +2312,6 @@ theorem subscriptions_exact_rejects_untrimmed :
           (fun (v : Vt.Vt) => (List.range v.rowCount).map v.getRow))
         App.Serve.remote App.Serve.peer Session.impl := by
   intro h
-  -- a renderer that keeps a fresh cell's trailing blank prints it, where `capture` prints nothing
   have := (h.1 (Vt.Vt.init 1 1) #[] (.init 1 1)).1
   simp only [App.Serve.Screener.untrimmed] at this
   rw [App.Serve.untrimmed_init_one, App.Serve.screenText_init_one] at this
@@ -2458,7 +2321,6 @@ theorem subscriptions_exact_rejects_uncounted :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.uncounted App.Serve.impl)
         App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
   intro h
-  -- a connection that forgets how many lines a history's first look dropped reads no gap there
   have held := h.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.historyLine])
   simp only [App.Serve.Machine.uncounted, App.Serve.impl] at held
   rw [App.Serve.reach_heard (f := App.Serve.uncounted App.Serve.step) (g := App.Serve.step) _
@@ -2478,8 +2340,6 @@ theorem subscriptions_exact_rejects_unpainted :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.unpainted App.Serve.impl)
         App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
   intro h
-  -- a stream that drops its first read's bytes, which open the repaint, leaves its subscriber
-  -- waiting for none of them
   have painted :
     Wire.Decoder.feed {} (Wire.encode (.output [65])) =
       ({ buf := [], errored := false }, [.output [65]]) := by
@@ -2510,8 +2370,6 @@ theorem subscriptions_exact_rejects_unframed :
         (App.Serve.Screener.unframed App.Serve.screen) App.Serve.remote App.Serve.peer
         Session.impl := by
   intro h
-  -- a screen read as its bytes, unframed, is read as frames: the bytes of an input frame leave
-  -- nothing waiting for the subscriber, where the screen should
   have framed :
     Wire.Decoder.feed {} (Wire.encode (.input [66])) =
       ({ buf := [], errored := false }, [.input [66]]) := by
@@ -2536,7 +2394,6 @@ theorem subscriptions_exact_rejects_done_anyway :
         (App.Cli.doneAnyway App.cli) App.Serve.screen App.Serve.remote App.Serve.peer
         Session.impl := by
   intro h
-  -- the last update of an attach that found no session says `notFound`, not `done`
   have held :=
     h.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.attachLine, .read (.integer 2) [] {}])
   simp only [App.Serve.impl] at held
@@ -2560,7 +2417,6 @@ theorem subscriptions_exact_rejects_every_line :
         (App.Serve.Screener.everyLine App.Serve.screen) App.Serve.remote App.Serve.peer
         Session.impl := by
   intro h
-  -- an update of every line sends a line the subscriber holds already
   have held := h.2.2.1 App.Serve.cleanHandshake
   simp only [App.Serve.impl] at held
   rw [App.Serve.reach_cleanHandshake] at held
@@ -2578,7 +2434,6 @@ theorem subscriptions_exact_rejects_first_change :
         (App.Serve.Screener.firstChange App.Serve.screen) App.Serve.remote App.Serve.peer
         Session.impl := by
   intro h
-  -- an update of the first changed line alone leaves the second as the subscriber held it
   have held := h.2.2.1 App.Serve.cleanHandshake
   simp only [App.Serve.impl] at held
   rw [App.Serve.reach_cleanHandshake] at held
@@ -2596,7 +2451,6 @@ theorem subscriptions_exact_rejects_chatty :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.chatty App.Serve.impl)
         App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
   intro h
-  -- with nothing changed, a free writer would still send an update
   have held :=
     h.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.subscribeLine, .opened (.integer 2) []])
   simp only [App.Serve.Machine.chatty, App.Serve.impl] at held
@@ -2610,7 +2464,6 @@ theorem subscriptions_exact_rejects_queued :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.queued App.Serve.impl)
         App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
   intro h
-  -- a listing would be queued as an update as it comes
   have held :=
     h.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.subscribeLine, .opened (.integer 2) []])
   simp only [App.Serve.Machine.queued, App.Serve.impl] at held
@@ -2626,7 +2479,6 @@ theorem subscriptions_exact_rejects_keep_all :
         (App.Serve.Screener.keepAll App.Serve.screen) App.Serve.remote App.Serve.peer
         Session.impl := by
   intro h
-  -- a log that keeps every entry keeps one past a cap of none
   have := (h.2.2.2.2.2.2.2.1 (α := Unit) 0 [()]).1
   simp [App.Serve.Screener.keepAll, App.Serve.Log.keepAll] at this
 
@@ -2642,7 +2494,6 @@ theorem subscriptions_exact_rejects_output_request :
         App.Serve.screen (App.Serve.RemoteClient.outputRequest App.Serve.remote) App.Serve.peer
         Session.impl := by
   intro h
-  -- a request of `session/output`, which carries an id, would be relayed as an update
   exact App.Serve.Remote.relays_rejects_outputRequest h.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_unmarked :
@@ -2650,7 +2501,6 @@ theorem subscriptions_exact_rejects_unmarked :
         (App.Serve.Screener.unmarked App.Serve.screen) App.Serve.remote App.Serve.peer
         Session.impl := by
   intro h
-  -- a marked cell's runs drop its mark
   exact App.Serve.Table.rejects_unmarked h.2.1
 
 theorem subscriptions_exact_rejects_spelled_shadow :
@@ -2658,7 +2508,6 @@ theorem subscriptions_exact_rejects_spelled_shadow :
         (App.Serve.Screener.spelledShadow App.Serve.screen) App.Serve.remote App.Serve.peer
         Session.impl := by
   intro h
-  -- a wide character's right half is spelled with the blank it holds
   exact App.Serve.Table.rejects_spelledShadow h.2.1
 
 theorem subscriptions_exact_rejects_every_row :
@@ -2666,7 +2515,6 @@ theorem subscriptions_exact_rejects_every_row :
         (App.Serve.Screener.everyRow App.Serve.screen) App.Serve.remote App.Serve.peer
         Session.impl := by
   intro h
-  -- a frame of every row carries one the subscriber holds already
   have held := h.2.2.1 App.Serve.cleanHandshake
   simp only [App.Serve.impl] at held
   rw [App.Serve.reach_cleanHandshake] at held
@@ -2677,7 +2525,6 @@ theorem subscriptions_exact_rejects_first_row :
         (App.Serve.Screener.firstRow App.Serve.screen) App.Serve.remote App.Serve.peer
         Session.impl := by
   intro h
-  -- a frame of the first changed row alone leaves the second as the subscriber held it
   have held := h.2.2.1 App.Serve.cleanHandshake
   simp only [App.Serve.impl] at held
   rw [App.Serve.reach_cleanHandshake] at held
@@ -2688,7 +2535,6 @@ theorem subscriptions_exact_rejects_kept_rows :
         (App.Serve.Screener.keepsRows App.Serve.screen) App.Serve.remote App.Serve.peer
         Session.impl := by
   intro h
-  -- a frame of another size that keeps the grid's rows leaves a row of the new size blank
   have held := h.2.2.1 App.Serve.cleanHandshake
   simp only [App.Serve.impl] at held
   rw [App.Serve.reach_cleanHandshake] at held
@@ -2698,7 +2544,6 @@ theorem subscriptions_exact_rejects_gridless :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.gridless App.Serve.impl)
         App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
   intro h
-  -- a table its session left answers its request with no frame of the grid the program left
   have held := h.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.tableLine])
   simp only [App.Serve.Machine.gridless, App.Serve.impl] at held
   rw [App.Serve.reach_heard (f := App.Serve.Table.gridless App.Serve.step) (g := App.Serve.step) _
@@ -2712,7 +2557,6 @@ theorem subscriptions_exact_rejects_unrelayed :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.unrelayed App.Serve.impl)
         App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
   intro h
-  -- a writable attach's keys are answered `done` and never reach its session
   have held :=
     h.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.attachLine, .read (.integer 2) [] {}])
   simp only [App.Serve.Machine.unrelayed, App.Serve.impl] at held
@@ -2727,7 +2571,6 @@ theorem subscriptions_exact_rejects_types_always :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.typesAlways App.Serve.impl)
         App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
   intro h
-  -- a read-only attach's keys reach its session though they are refused
   have held :=
     h.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.readOnlyAttachLine, .read (.integer 2) [] {}])
   simp only [App.Serve.Machine.typesAlways, App.Serve.impl] at held
@@ -2744,7 +2587,6 @@ theorem subscriptions_exact_rejects_hasty :
         (App.Serve.Machine.hasty App.Serve.impl App.Serve.json.result) App.Serve.json App.cli
         App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
   intro h
-  -- the size of an attach of a host's session is answered `done` before its host answers it
   obtain ⟨host, named⟩ := App.Serve.targetHost_ah
   have held :=
     h.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.farAttachLine, .read (.integer 2) [] {}])
@@ -2762,7 +2604,6 @@ theorem subscriptions_exact_rejects_written :
         (App.Serve.Machine.written App.Serve.impl App.Serve.json.result) App.Serve.json App.cli
         App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
   intro h
-  -- a writable attach's size is answered `done` before its daemon confirmed it
   have held :=
     h.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.attachLine, .read (.integer 2) [] {}])
   simp only [App.Serve.Machine.written, App.Serve.impl] at held
@@ -2778,7 +2619,6 @@ theorem subscriptions_exact_rejects_early :
         (App.Serve.Machine.early App.Serve.impl App.Serve.json.result) App.Serve.json App.cli
         App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
   intro h
-  -- a read of nothing answers `done` a size its daemon has yet to confirm
   have held :=
     h.2.2.1
       (App.Serve.cleanHandshake ++
@@ -2800,8 +2640,6 @@ theorem subscriptions_exact_rejects_drops_confirmed :
         (App.Serve.Machine.dropsConfirmed App.Serve.impl App.Serve.json.result) App.Serve.json
         App.cli App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
   intro h
-  -- keys whose daemon told a byte of keys dropped before the `done` that confirms them are answered
-  -- `done`
   have held :=
     h.2.2.1
       (App.Serve.cleanHandshake ++
@@ -2823,8 +2661,6 @@ theorem subscriptions_exact_rejects_keyless_dropped :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops (App.Serve.Machine.keylessDropped App.Serve.impl)
         App.Serve.json App.cli App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
   intro h
-  -- a size whose daemon told a byte of keys dropped before the `done` that confirms it is answered
-  -- that its daemon dropped keys
   have held :=
     h.2.2.1
       (App.Serve.cleanHandshake ++
@@ -2846,7 +2682,6 @@ theorem subscriptions_exact_rejects_agreeable :
         (App.Serve.Machine.agreeable App.Serve.impl App.Serve.json.result) App.Serve.json App.cli
         App.Serve.screen App.Serve.remote App.Serve.peer Session.impl := by
   intro h
-  -- an error a host answers to a forwarded size is taken for `done`
   obtain ⟨host, named⟩ := App.Serve.targetHost_ah
   have held :=
     h.2.2.1
@@ -2866,7 +2701,6 @@ theorem subscriptions_exact_rejects_frames_first :
         App.Serve.screen App.Serve.remote (App.Serve.Table.Peer.Machine.framesFirst App.Serve.peer)
         Session.impl := by
   intro h
-  -- its first line is a frame, not the hello
   exact App.Serve.Table.Peer.rejects_framesFirst h.2.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_typist :
@@ -2874,7 +2708,6 @@ theorem subscriptions_exact_rejects_typist :
         App.Serve.screen App.Serve.remote (App.Serve.Table.Peer.Machine.typist App.Serve.peer)
         Session.impl := by
   intro h
-  -- a read-only peer hands `serve` the keys of a `ui/input` it refuses
   exact App.Serve.Table.Peer.rejects_typist h.2.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_eager :
@@ -2882,7 +2715,6 @@ theorem subscriptions_exact_rejects_eager :
         App.Serve.screen App.Serve.remote (App.Serve.Table.Peer.Machine.eager App.Serve.peer)
         Session.impl := by
   intro h
-  -- a writable peer answers `ui/input` before `serve` took its keys
   exact App.Serve.Table.Peer.rejects_eager h.2.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_late_parser :
@@ -2890,7 +2722,6 @@ theorem subscriptions_exact_rejects_late_parser :
         App.Serve.screen App.Serve.remote (App.Serve.Table.Peer.Machine.lateParser App.Serve.peer)
         Session.impl := by
   intro h
-  -- a peer whose table ended answers a line of the pane's
   exact App.Serve.Table.Peer.rejects_lateParser h.2.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_bottomless :

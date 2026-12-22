@@ -52,6 +52,7 @@ import all Linger.Session.Proofs.Handoff
 import all Linger.Session.Proofs.Claim
 import all Linger.Session.Proofs.Names
 import all Linger.Session.CoreSpec
+import all Linger.Session.CoreSpec.Events
 import all Linger.Session.CoreSpec.Values
 import all Linger.Session.Proofs.Driver
 import all Linger.Session.Proofs.Ending
@@ -116,7 +117,6 @@ private theorem ending_protocol_rejects_recorded_parts :
                     (fun s => (Session.recordsAlways Session.step s ev).2.all (!·.tells)) =
                   true)) := by
   intro h
-  -- the wrong daemon leaves an end record at a tick, which ends nothing
   have untouched := ((h (.boot (Vt.Vt.init 1 1) [] []) [] (.tick 0)).2 rfl).1
   simp [Session.reach_boot, Session.trace, Session.recordsAlways, Effect.final] at untouched
 
@@ -149,7 +149,6 @@ private theorem ending_protocol_rejects_told_parts :
                     (fun s => (Session.tellsAlways Session.step s ev).2.all (!·.tells)) =
                   true)) := by
   intro h
-  -- the wrong daemon tells connection 0 an exit at a tick, from a boot, before any ending
   have silent := ((h (.boot (Vt.Vt.init 1 1) [] []) [] (.tick 0)).2 rfl).2 (by simp)
   simp [Session.reach_boot, Session.trace, Session.tellsAlways, Effect.tells] at silent
 
@@ -189,7 +188,6 @@ private theorem ending_protocol_rejects_dropped_parts :
                       (Session.without Effect.isFinalScreen Session.step s ev).2.all (!·.tells)) =
                   true)) := by
   intro h
-  -- the wrong daemon keeps no final screen when the program ends by itself
   have effects :=
     Option.some.inj (((h (.boot (Vt.Vt.init 1 1) [] []) [] (.childExited .unknown)).1 rfl).1 rfl)
   have kept := congrArg (Effect.finalScreen ∈ ·) effects
@@ -229,7 +227,6 @@ private theorem ending_protocol_rejects_unstopped_parts :
                     (fun s => (Session.without Effect.stops Session.step s ev).2.all (!·.tells)) =
                   true)) := by
   intro h
-  -- the wrong daemon tells how a program ended by itself without ending what outlives it
   have effects :=
     Option.some.inj (((h (.boot (Vt.Vt.init 1 1) [] []) [] (.childExited .unknown)).1 rfl).1 rfl)
   have stopped := congrArg (Effect.stopProgram ∈ ·) effects
@@ -269,7 +266,6 @@ private theorem ending_protocol_rejects_unsaved_parts :
                     (fun s => (Session.without Effect.saves Session.step s ev).2.all (!·.tells)) =
                   true)) := by
   intro h
-  -- the wrong daemon keeps no checkpoint when a stop signal saves the session
   have effects := Option.some.inj (((h (.boot (Vt.Vt.init 1 1) [] []) [] (.signal 15)).1 rfl).1 rfl)
   have saved := congrArg (Effect.checkpoint ∈ ·) effects
   simp [Session.without, Effect.saves, Ending.effects, Event.ends, Event.stopsAt] at saved
@@ -308,7 +304,6 @@ private theorem ending_protocol_rejects_silent_parts :
                     (fun s => (Session.without Effect.tells Session.step s ev).2.all (!·.tells)) =
                   true)) := by
   intro h
-  -- the wrong daemon tells a connection attached to the session nothing of how its program ended
   have effects :=
     Option.some.inj
       (((h (.boot (Vt.Vt.init 1 1) [] []) [.connected 1, .msg 1 (.attach .writable 80 24)]
@@ -365,7 +360,6 @@ private theorem ending_protocol_rejects_hung_up_parts :
                     (fun s => (Session.closesFirst Session.step s ev).2.all (!·.tells)) =
                   true)) := by
   intro h
-  -- the wrong daemon hangs up on each connection before it tells how the session ended
   have effects :=
     Option.some.inj
       (((h (.boot (Vt.Vt.init 1 1) [] []) [.connected 1, .msg 1 (.attach .writable 80 24)]
@@ -438,8 +432,6 @@ private theorem ending_protocol_rejects_ended_on_load_parts :
                     (fun s => (Session.step s ev).2.all (!·.tells)) =
                   true)) := by
   intro h
-  -- a new image that takes the old image's exec for its program's exit resumes an ended session,
-  -- and tells a connection that waits how it ended, though no event it stepped ended it
   obtain ⟨s, w, loaded, told⟩ := Handoff.ended_after_load
   have silent := ((h (.handed (Handoff.encode s w)) [] (.msg 1 .wait)).2 rfl).2 (by simp)
   simp only [Session.reach, Origin.start, Session.endsOnLoad, loaded, Option.map_some,
@@ -455,8 +447,6 @@ theorem ending_protocol_rejects_ended_on_load :
 theorem ending_protocol_rejects_noted :
     ¬EndingProtocol.of (Session.Machine.notesEnd Session.impl) := by
   intro h
-  -- the wrong daemon writes `[exited]` on the screen as the program ends by itself, which moves
-  -- the cursor
   have kept :=
     congrArg (Option.map Vt.Vt.cursorPos)
       ((h.1 (.boot (Vt.Vt.init 20 1) [] []) [] (.childExited .unknown)).1 rfl).2
@@ -466,8 +456,6 @@ theorem ending_protocol_rejects_noted :
 theorem ending_protocol_rejects_deaf_wait :
     ¬EndingProtocol.of (Session.Machine.waitDeaf Session.impl) := by
   intro h
-  -- a fresh session's first connection waits for its end: the wrong daemon takes no note, so the
-  -- ending would tell it nothing
   have marked := h.2 (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] 1 (by simp [Event.ends])
   revert marked
   decide +kernel
@@ -487,7 +475,6 @@ theorem stops_exactly_rejects_exits :
             Os.Signal.Group member reaches →
               StopsExactly.of (Session.Machine.killExits Session.impl) Session.process o pre ev id m
                 gone member reaches := by
-  -- the wrong daemon takes a writer's kill for its own end: it exits, leaving the program running
   intro h
   exact
     absurd
@@ -503,7 +490,6 @@ theorem stops_exactly_rejects_closed :
             Os.Signal.Group member reaches →
               StopsExactly.of (Session.Machine.stopsOnClose Session.impl) Session.process o pre ev
                 id m gone member reaches := by
-  -- the wrong daemon stops the program when a connection closes, which no ending or kill asked
   intro h
   exact
     absurd
@@ -519,8 +505,6 @@ theorem stops_exactly_rejects_exits_on_close :
             Os.Signal.Group member reaches →
               StopsExactly.of (Session.Machine.exitsOnClose Session.impl) Session.process o pre ev
                 id m gone member reaches := by
-  -- the wrong daemon exits as a connection closes, which asks no more than a save and the report
-  -- that the program lost focus
   intro h
   exact
     absurd
@@ -537,8 +521,6 @@ theorem stops_exactly_rejects_pid :
             Os.Signal.Group member reaches →
               StopsExactly.of Session.impl (Process.pidOnly Session.process) o pre ev id m gone
                 member reaches := by
-  -- a group of two, the program 0 and its job 1, where every signal ends what it reaches: the
-  -- job, which no signal to the program alone reaches, outlives the stop
   intro h
   have ends : Signal.Ends fun _ _ _ => true := fun _ _ _ => rfl
   have group : Os.Signal.Group (fun _ _ => true) fun _ _ => true := fun _ _ _ => rfl
@@ -563,7 +545,6 @@ theorem stops_exactly_rejects_saves_on_output :
               StopsExactly.of (Session.Machine.savesOnOutput Session.impl) Session.process o pre ev
                 id m gone member reaches := by
   intro h
-  -- the wrong daemon saves at a chunk of output, which is no tick, no leaving and no ending
   have saves :=
     (h (.boot (Vt.Vt.init 1 1) [] []) [] (.ptyOut [0x41]) 0 .info (fun _ _ _ => true)
         (fun _ _ _ => rfl) (fun _ _ => true) (fun _ _ => true) (fun _ _ _ => rfl) 0 [] rfl).2.1
@@ -578,7 +559,6 @@ theorem stops_exactly_rejects_drops_on_failure :
               StopsExactly.of (Session.Machine.dropsOnFailure Session.impl) Session.process o pre ev
                 id m gone member reaches := by
   intro h
-  -- the wrong daemon drops the checkpoint as a save fails, which ends nothing
   have drops :=
     (h (.boot (Vt.Vt.init 1 1) [] []) [] .checkpointFailed 0 .info (fun _ _ _ => true)
         (fun _ _ _ => rfl) (fun _ _ => true) (fun _ _ => true) (fun _ _ _ => rfl) 0 [] rfl).2.1
@@ -593,8 +573,6 @@ theorem stops_exactly_rejects_noted_kill :
               StopsExactly.of (Session.Machine.notesKill Session.impl) Session.process o pre ev id m
                 gone member reaches := by
   intro h
-  -- the wrong daemon writes `[killed]` on the screen as it heeds a writer's kill, which moves the
-  -- cursor
   have kept :=
     congrArg (Option.map Vt.Vt.cursorPos)
       (h (.boot (Vt.Vt.init 20 1) [] []) [.connected 1] (.tick 0) 1 .kill (fun _ _ _ => true)
@@ -612,8 +590,6 @@ theorem stops_exactly_rejects_noted_close :
               StopsExactly.of (Session.Machine.notesClose Session.impl) Session.process o pre ev id
                 m gone member reaches := by
   intro h
-  -- the wrong daemon writes `[detached]` on the screen as a connection closes, which moves the
-  -- cursor
   have kept :=
     congrArg (Option.map Vt.Vt.cursorPos)
       (h (.boot (Vt.Vt.init 20 1) [] []) [] (.tick 0) 0 .info (fun _ _ _ => true) (fun _ _ _ => rfl)
@@ -630,7 +606,6 @@ theorem stops_exactly_rejects_term_first :
               StopsExactly.of Session.impl (Process.termFirst Session.process) o pre ev id m gone
                 member reaches := by
   intro h
-  -- the wrong stop's sequence is not linger's: its first signal is SIGTERM
   have sequence :=
     (h (.boot (Vt.Vt.init 1 1) [] []) [] (.tick 0) 0 .info (fun _ _ _ => true) (fun _ _ _ => rfl)
         (fun _ _ => true) (fun _ _ => true) (fun _ _ _ => rfl) 0 [] rfl).2.2.2.2.2.2.1
@@ -645,8 +620,6 @@ theorem stops_exactly_rejects_hup_program :
               StopsExactly.of Session.impl (Process.hupProgram Session.process) o pre ev id m gone
                 member reaches := by
   intro h
-  -- the program 0 and a job 1 of its group: the wrong stop's SIGHUP reaches the program alone,
-  -- where linger's reaches the job too, and its SIGKILL reaches both, as linger's does
   have sequence :=
     (h (.boot (Vt.Vt.init 1 1) [] []) [] (.tick 0) 0 .info (fun _ _ _ => true) (fun _ _ _ => rfl)
         (fun _ _ => true) (fun _ _ => true) (fun _ _ _ => rfl) 0 [] rfl).2.2.2.2.2.2.1
@@ -662,7 +635,6 @@ private theorem answers_true_rejects_hangup_parts :
         Record.Kept afterSave →
           App.AnswersTrue Session.store (Import.Importer.hangsUp Import.impl) App.client Session.process Session.outcomeFields Session.endingFields afterSave := by
   intro h
-  -- a dismissal that leaves the record of a program a hangup killed
   have read := ((h some (fun _ => rfl)).1 none none 0 false).1
   simp [Import.Importer.hangsUp, store_writeRecord, Record.decode_encode] at read
 
@@ -675,7 +647,6 @@ private theorem answers_true_rejects_resume_parts :
         Record.Kept afterSave →
           App.AnswersTrue Session.store Import.impl (App.Client.alwaysResumes App.client) Session.process Session.outcomeFields Session.endingFields afterSave := by
   intro h
-  -- a visit that resumes an ended session, whose record says how it ended
   have shown := ((h some (fun _ => rfl)).2.1 false .unknown 0 none).1
   simp [App.Client.alwaysResumes] at shown
 
@@ -703,7 +674,6 @@ private theorem answers_true_rejects_running_parts :
         Record.Kept afterSave →
           App.AnswersTrue (Checkpoint.Store.alwaysRunning Session.store) Import.impl App.client Session.process Session.outcomeFields Session.endingFields afterSave := by
   intro h
-  -- a daemon whose end records all say its program still runs, a dismissal's too
   have read := ((h some (fun _ => rfl)).1 none none 0 false).1
   simp [Checkpoint.Store.alwaysRunning, store_writeRecord, Record.decode_encode] at read
 
@@ -716,7 +686,6 @@ private theorem answers_true_rejects_failed_parts :
         Record.Kept afterSave →
           App.AnswersTrue Session.store Import.impl (App.Client.waitFails App.client) Session.process Session.outcomeFields Session.endingFields afterSave := by
   intro h
-  -- a wait that answers every look as an ending it did not see
   have told := ((h some (fun _ => rfl)).2.2.1 none none 0 (.program (.exited 0))).1
   simp [App.Client.waitFails] at told
 
@@ -729,8 +698,6 @@ private theorem answers_true_rejects_drain_parts :
         Record.Kept afterSave →
           App.AnswersTrue Session.store Import.impl (App.Client.drainOnly App.client Session.process.drainTimeoutMs) Session.process Session.outcomeFields Session.endingFields afterSave := by
   intro h
-  -- a wait that gives up on a held name once a drain has passed, while the ending's signals may
-  -- still run
   have k := (h some (fun _ => rfl)).2.2.2.1 none (some 0) Session.process.drainTimeoutMs .held
   exact k.2.2.1 rfl 0 rfl (by decide) (by decide)
 
@@ -743,7 +710,6 @@ private theorem answers_true_rejects_unread_patience_parts :
         Record.Kept afterSave →
           App.AnswersTrue Session.store Import.impl (App.Client.unreadPatience App.client Session.process.drainTimeoutMs) Session.process Session.outcomeFields Session.endingFields afterSave := by
   intro h
-  -- a declared patience of a drain, while the wait looks on at a held name until its own passed
   have k := (h some (fun _ => rfl)).2.2.2.1 none (some 0) Session.process.drainTimeoutMs .held
   exact
     absurd (k.1.mpr (.inr (.inr ⟨rfl, 0, rfl, by simp [App.Client.unreadPatience]⟩)))
@@ -758,8 +724,6 @@ private theorem answers_true_rejects_slow_drain_parts :
         Record.Kept afterSave →
           App.AnswersTrue Session.store Import.impl App.client (Process.slowDrain Session.process) Session.outcomeFields Session.endingFields afterSave := by
   intro h
-  -- a kill that gives up on a held name once its patience passed, while a longer drain and the
-  -- ending's signals may still run
   have k := (h some (fun _ => rfl)).2.2.2.2.1 0 App.client.heldNameMs .held
   have still := k.2.2.2.2 (by decide)
   revert still
@@ -774,7 +738,6 @@ private theorem answers_true_rejects_lock_parts :
         Record.Kept afterSave →
           App.AnswersTrue Session.store Import.impl (App.Client.byLock App.client) Session.process Session.outcomeFields Session.endingFields afterSave := by
   intro h
-  -- a name a newer session took, which the rule before this one never reads as an ending
   have done := (((h some (fun _ => rfl)).2.2.2.2.1 0 0 .newer).1).mpr (.inr (.inl rfl))
   simp only [App.Client.byLock, App.client_heldNameMs] at done
   exact App.Kill.byLock_newer 0 0 done
@@ -788,7 +751,6 @@ private theorem answers_true_rejects_saved_unknown_parts :
         Record.Kept afterSave →
           App.AnswersTrue Session.store Import.impl App.client Session.process Session.outcomeFields (fun (e : Ending) => Session.endingFields (if e = .saved 15 then .program .unknown else e)) afterSave := by
   intro h
-  -- a reader that hears a saved session as one whose program's ending is unknown
   have same := (h some (fun _ => rfl)).2.2.2.2.2.2.2.1 (.saved 15) (.program .unknown)
     (by simp)
   cases same
@@ -802,7 +764,6 @@ private theorem answers_true_rejects_silence_parts :
         Record.Kept afterSave →
           App.AnswersTrue Session.store Import.impl App.client Session.process (fun (_ : Outcome) => ([] : List (String × String))) Session.endingFields afterSave := by
   intro h
-  -- a listing of end records that reports no ending at all
   exact
     Session.outcomeFields_ne_nil (.exited 0)
       ((Session.endingFields_program _).symm.trans ((h some (fun _ => rfl)).2.2.2.2.2.2.1 _))
@@ -816,7 +777,6 @@ private theorem answers_true_rejects_unconfirmed_parts :
         Record.Kept afterSave →
           App.AnswersTrue Session.store Import.impl (App.Client.unconfirmed App.client) Session.process Session.outcomeFields Session.endingFields afterSave := by
   intro h
-  -- a send that answers done of a daemon that never answered the `info` after its frames
   have told := (h some (fun _ => rfl)).2.2.2.2.2.1.2.2.2.1 0 ""
   simp [App.Client.unconfirmed] at told
 
@@ -829,7 +789,6 @@ private theorem answers_true_rejects_confirms_drops_parts :
         Record.Kept afterSave →
           App.AnswersTrue Session.store Import.impl (App.Client.confirmsDrops App.client) Session.process Session.outcomeFields Session.endingFields afterSave := by
   intro h
-  -- a send that answers done of a daemon that told it that it dropped a byte of what it wrote
   have told := (h some (fun _ => rfl)).2.2.2.2.2.1.1 1
   simp [App.Client.confirmsDrops] at told
 
@@ -842,8 +801,6 @@ private theorem answers_true_rejects_unsent_unknown_parts :
         Record.Kept afterSave →
           App.AnswersTrue Session.store Import.impl (App.Client.unsentUnknown App.client) Session.process Session.outcomeFields Session.endingFields afterSave := by
   intro h
-  -- a send that answers that it could not find out of a daemon that answered nothing in time, so
-  -- that it sent nothing
   have told := (h some (fun _ => rfl)).2.2.2.2.2.1.2.1
   simp [App.Client.unsentUnknown] at told
 
@@ -856,7 +813,6 @@ private theorem answers_true_rejects_untold_parts :
         Record.Kept afterSave →
           App.AnswersTrue Session.store Import.impl (App.Client.untold App.client) Session.process Session.outcomeFields Session.endingFields afterSave := by
   intro h
-  -- a send that says nothing of the byte its daemon told it that it dropped
   have told := (h some (fun _ => rfl)).2.2.2.2.2.1.2.2.2.2.2.2 "" 1 (.confirmed 1)
   simp [App.Client.untold, App.Send.says, App.Send.dropped] at told
 
@@ -870,7 +826,6 @@ theorem answers_true_rejects_saved_as_killed :
           App.AnswersTrue.of Session.store Import.impl (App.Client.savedAsKilled App.client)
             Session.process Session.impl afterSave := by
   intro h
-  -- an attach that tells a saved session as one its signal killed, and discards it
   have visit := ((h some (fun _ => rfl)).2.1 false .unknown 15 none).2.1
   simp only [App.Client.savedAsKilled] at visit
   simp [store_writeRecord, Record.decode_encode] at visit
@@ -881,7 +836,6 @@ theorem answers_true_rejects_visits_as_waits :
           App.AnswersTrue.of Session.store Import.impl (App.Client.visitsAsWaits App.client)
             Session.process Session.impl afterSave := by
   intro h
-  -- an attach that tells a running session's record as an ending linger did not see
   have visit := ((h some (fun _ => rfl)).2.1 false .unknown 15 none).2.2.1
   simp only [App.Client.visitsAsWaits, App.client_kept] at visit
   simp [store_writeRecord, Record.decode_encode, App.Kept.of, App.Kept.answer] at visit
@@ -892,7 +846,6 @@ theorem answers_true_rejects_missing_ended :
           App.AnswersTrue.of Session.store Import.impl (App.Client.missingEnded App.client)
             Session.process Session.impl afterSave := by
   intro h
-  -- an attach that tells a name with no record as an ending linger did not see
   have visit := ((h some (fun _ => rfl)).2.1 false .unknown 15 none).2.2.2
   simp [App.Client.missingEnded] at visit
 
@@ -902,7 +855,6 @@ theorem answers_true_rejects_waits_on_saved :
           App.AnswersTrue.of Session.store Import.impl (App.Client.waitsOnSaved App.client)
             Session.process Session.impl afterSave := by
   intro h
-  -- a wait that looks again at a saved session's record
   have told := ((h some (fun _ => rfl)).2.2.1 none none 0 (.saved 15)).2
   simp [App.Client.waitsOnSaved] at told
 
@@ -912,7 +864,6 @@ theorem answers_true_rejects_restarted_hold :
           App.AnswersTrue.of Session.store Import.impl (App.Client.restartsHold App.client)
             Session.process Session.impl afterSave := by
   intro h
-  -- a wait that counts a name held since 0 from its look at 1
   have again :=
     ((h some (fun _ => rfl)).2.2.2.1 none (some 0) 1 .held).2.1 rfl (fun _ due => nomatch due)
       (fun _ since => by cases since; decide +kernel)
@@ -925,7 +876,6 @@ theorem answers_true_rejects_late_asked :
           App.AnswersTrue.of Session.store Import.impl (App.Client.killsLate App.client .asked)
             Session.process Session.impl afterSave := by
   intro h
-  -- a kill that says it timed out of a daemon that still answers as itself past its patience
   have k := ((h some (fun _ => rfl)).2.2.2.2.1 0 App.client.heldNameMs .asked).2.1
   exact absurd (k.mpr ⟨rfl, by decide +kernel⟩) (by decide +kernel)
 
@@ -935,7 +885,6 @@ theorem answers_true_rejects_late_held :
           App.AnswersTrue.of Session.store Import.impl (App.Client.killsLate App.client .held)
             Session.process Session.impl afterSave := by
   intro h
-  -- a kill that says it timed out of a name held past its patience
   have k := ((h some (fun _ => rfl)).2.2.2.2.1 0 App.client.heldNameMs .held).2.2.1
   exact absurd (k.mpr ⟨rfl, by decide +kernel⟩) (by decide +kernel)
 
@@ -945,7 +894,6 @@ theorem answers_true_rejects_looks_once :
           App.AnswersTrue.of Session.store Import.impl (App.Client.looksOnce App.client)
             Session.process Session.impl afterSave := by
   intro h
-  -- a kill that answers at its first look, as the daemon it asked takes its request
   have k := ((h some (fun _ => rfl)).2.2.2.2.1 0 0 .asked).2.2.2.1
   exact absurd (k.mpr ⟨.inl rfl, by decide +kernel⟩) (by decide +kernel)
 
@@ -955,9 +903,6 @@ theorem answers_true_rejects_daemon_as_held :
           App.AnswersTrue.of Session.store Import.impl (App.Client.daemonAsHeld App.client)
             Session.process Session.impl afterSave := by
   intro h
-  -- a wait before its deadline on a name a daemon of another runtime directory holds looks
-  -- again keeping no held time, where the wrong one keeps the time of its first look, as on a
-  -- name a daemon holds while it starts or ends
   have k := ((h some (fun _ => rfl)).2.2.2.1 none none 0 .elsewhere).2.2.2 rfl
     (fun _ d => nomatch d)
   revert k
@@ -969,7 +914,6 @@ theorem answers_true_rejects_looks_on :
           App.AnswersTrue.of Session.store Import.impl (App.Client.looksOn App.client)
             Session.process Session.impl afterSave := by
   intro h
-  -- a wait on a name no session took looks again, where the spec's answers that none has it
   have k := (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.1 none none 0 (.recorded none)
   revert k
   decide +kernel
@@ -980,8 +924,6 @@ theorem answers_true_rejects_visits_known :
           App.AnswersTrue.of Session.store Import.impl (App.Client.visitsKnown App.client)
             Session.process Session.impl afterSave := by
   intro h
-  -- a writable attach at a name whose end record holds bytes no record has, as a damaged one's,
-  -- resumes the session, where the wrong one takes no step
   have k := (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2 false (some [])
   revert k
   decide +kernel
@@ -1002,13 +944,11 @@ theorem starts_once : App.StartsOnce App.client := by
 
 theorem starts_once_rejects_restarts : ¬App.StartsOnce (App.Client.restarts App.client) := by
   intro h
-  -- two looks that find no session, as an attach whose daemon hung up makes, begin two daemons
   have twice := h [true, true]
   simp [App.Attach.begun, App.Client.restarts] at twice
 
 theorem starts_once_rejects_never : ¬App.StartsOnce (App.Client.neverStarts App.client) := by
   intro h
-  -- a look that finds no session begins no daemon
   have none := h [true]
   simp [App.Attach.begun, App.Client.neverStarts] at none
 
@@ -1033,21 +973,18 @@ theorem ended_answers : Session.EndedAnswers.of Session.impl :=
 theorem ended_answers_rejects_stopped :
     ¬Session.EndedAnswers.of (Session.Machine.stopsAfterEnd Session.impl) := by
   intro h
-  -- a kill of a session whose program ended asks the stop of a group that may be another's
   exact absurd (h.1 (.boot (Vt.Vt.init 1 1) [] []) [.childExited .unknown] (.msg 0 .kill) rfl)
     (by decide +kernel)
 
 theorem ended_answers_rejects_saved :
     ¬Session.EndedAnswers.of (Session.Machine.savesAfterEnd Session.impl) := by
   intro h
-  -- a tick of a session that ended saves the checkpoint its ending discarded
   exact absurd (h.1 (.boot (Vt.Vt.init 1 1) [] []) [.childExited .unknown] (.tick 0) rfl)
     (by decide +kernel)
 
 theorem ended_answers_rejects_untold :
     ¬Session.EndedAnswers.of (Session.Machine.untoldAfterEnd Session.impl) := by
   intro h
-  -- a wait on a name its ended session holds hears nothing
   exact absurd
     (h.2 (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] [] (.childExited .unknown)
       (.program .unknown) 1 .wait rfl rfl)
@@ -1056,7 +993,6 @@ theorem ended_answers_rejects_untold :
 theorem ended_answers_rejects_upgraded :
     ¬Session.EndedAnswers.of (Session.Machine.upgradesAfterEnd Session.impl) := by
   intro h
-  -- an upgrade of a session that ended replaces its daemon's image
   exact absurd
     (h.1 (.boot (Vt.Vt.init 1 1) [] []) [.childExited .unknown] (.msg 0 (.upgrade [])) rfl)
     (by decide +kernel)
@@ -1064,7 +1000,6 @@ theorem ended_answers_rejects_upgraded :
 theorem ended_answers_rejects_ended_twice :
     ¬Session.EndedAnswers.of (Session.Machine.exitsAgain Session.impl) := by
   intro h
-  -- a second end of the program, heard while a late write holds the name, ends the hold
   exact absurd
     (h.1 (.boot (Vt.Vt.init 1 1) [] []) [.childExited .unknown] (.childExited .unknown) rfl)
     (by decide +kernel)
@@ -1072,7 +1007,6 @@ theorem ended_answers_rejects_ended_twice :
 theorem ended_answers_rejects_typed :
     ¬Session.EndedAnswers.of (Session.Machine.typesAfterEnd Session.impl) := by
   intro h
-  -- keys sent to a session that ended are typed into a terminal no program reads
   exact absurd
     (h.1 (.boot (Vt.Vt.init 1 1) [] []) [.childExited .unknown] (.msg 0 (.input [1])) rfl)
     (by decide +kernel)
@@ -1080,7 +1014,6 @@ theorem ended_answers_rejects_typed :
 theorem ended_answers_rejects_focused :
     ¬Session.EndedAnswers.of (Session.Machine.focusesAfterEnd Session.impl) := by
   intro h
-  -- an attach to a session that ended tells a terminal no program reads that it gained focus
   exact absurd
     (h.1 (.boot (Vt.Vt.init 1 1) [] []) [.childExited .unknown] (.msg 0 (.attach .writable 1 1))
       rfl)
@@ -1089,7 +1022,6 @@ theorem ended_answers_rejects_focused :
 theorem ended_answers_rejects_resized :
     ¬Session.EndedAnswers.of (Session.Machine.resizesAfterEnd Session.impl) := by
   intro h
-  -- an attach to a session that ended sizes a terminal no program reads
   exact absurd
     (h.1 (.boot (Vt.Vt.init 1 1) [] []) [.childExited .unknown] (.msg 0 (.attach .writable 1 1))
       rfl)
@@ -1098,7 +1030,6 @@ theorem ended_answers_rejects_resized :
 theorem ended_answers_rejects_silent :
     ¬Session.EndedAnswers.of (Session.Machine.silentAfterEnd Session.impl) := by
   intro h
-  -- an `info` of a session that ended, as `ls` and `rename` ask, hears nothing
   exact absurd
     (h.2 (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] [] (.childExited .unknown)
       (.program .unknown) 1 .info rfl rfl)
@@ -1107,7 +1038,6 @@ theorem ended_answers_rejects_silent :
 theorem ended_answers_rejects_kill_untold :
     ¬Session.EndedAnswers.of (Session.Machine.killsUntold Session.impl) := by
   intro h
-  -- a kill of a session that ended hears nothing of how it ended
   exact absurd
     (h.2 (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] [] (.childExited .unknown)
       (.program .unknown) 1 .kill rfl rfl)
@@ -1116,8 +1046,6 @@ theorem ended_answers_rejects_kill_untold :
 theorem ended_answers_rejects_kept_unseen :
     ¬Session.EndedAnswers.of (Session.Machine.keepsUnseen Session.impl) := by
   intro h
-  -- an attach to a session whose program ended unseen shows and tells its ending, and keeps the
-  -- checkpoint that shows it
   exact absurd
     (h.2 (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] [] (.childExited .unknown)
       (.program .unknown) 1 (.attach .writable 1 1) rfl rfl)
@@ -1126,7 +1054,6 @@ theorem ended_answers_rejects_kept_unseen :
 theorem ended_answers_rejects_resize_refused :
     ¬Session.EndedAnswers.of (Session.Machine.refusesResize Session.impl) := by
   intro h
-  -- a size sent to a session that ended hears a second word for its ending
   exact absurd
     (h.2 (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] [] (.childExited .unknown)
       (.program .unknown) 1 (.resize 1 1) rfl rfl)
@@ -1135,7 +1062,6 @@ theorem ended_answers_rejects_resize_refused :
 theorem ended_answers_rejects_upgrade_refused :
     ¬Session.EndedAnswers.of (Session.Machine.refusesUpgrade Session.impl) := by
   intro h
-  -- an upgrade of a session that ended hears a second word for its ending
   exact absurd
     (h.2 (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] [] (.childExited .unknown)
       (.program .unknown) 1 (.upgrade []) rfl rfl)
@@ -1147,8 +1073,6 @@ theorem answers_true_rejects_kill_unended :
           App.AnswersTrue.of Session.store Import.impl (App.Client.killsUnended App.client)
             Session.process Session.impl afterSave := by
   intro h
-  -- a kill whose daemon says that its session ended looks again, as at a session that runs,
-  -- where linger's answers that it is done
   have k := ((h some (fun _ => rfl)).2.2.2.2.1 0 0 .ended).1
   exact absurd (k.mpr (.inr (.inr rfl))) (by decide +kernel)
 
@@ -1158,8 +1082,6 @@ theorem answers_true_rejects_ended_cut :
           App.AnswersTrue.of Session.store Import.impl (App.Client.sendsEndedAsCut App.client)
             Session.process Session.impl afterSave := by
   intro h
-  -- a send whose daemon says that its session ended answers that it was refused, where linger's
-  -- answers that no session has the name, as with no daemon
   have same := (h some (fun _ => rfl)).2.2.2.2.2.1.2.2.2.2.2.1
   revert same
   decide +kernel
@@ -1170,7 +1092,6 @@ theorem answers_true_rejects_ended_done :
           App.AnswersTrue.of Session.store Import.impl (App.Client.sendsEndedAsDone App.client)
             Session.process Session.impl afterSave := by
   intro h
-  -- a send whose daemon says that its session ended answers that all it sent was delivered
   have same := (h some (fun _ => rfl)).2.2.2.2.2.1.2.2.2.2.2.1
   revert same
   decide +kernel
@@ -1181,8 +1102,6 @@ theorem answers_true_rejects_ended_said_sent :
           App.AnswersTrue.of Session.store Import.impl (App.Client.saysEndedAsSent App.client)
             Session.process Session.impl afterSave := by
   intro h
-  -- a send whose daemon says that its session ended says nothing, as of one that confirmed all
-  -- it was sent
   have told := (h some (fun _ => rfl)).2.2.2.2.2.1.2.2.2.2.2.2 "" 1 .ended
   simp [App.Client.saysEndedAsSent, App.Send.says, App.Send.dropped] at told
 

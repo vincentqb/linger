@@ -11,8 +11,6 @@ import all Terminal.Proofs.Render.Keeps
 import all Terminal.Proofs.Render.Pen
 import all Terminal.Proofs.Render.Modes
 
--- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
-
 /-! # What DECRQM reports of a synchronized update
 
 A program's DECRQM for private mode 2026 (`Render.syncAsk`) changes nothing it asks about, from

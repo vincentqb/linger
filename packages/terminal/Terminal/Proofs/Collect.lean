@@ -12,8 +12,6 @@ import all Terminal.Proofs.Conform.Parse
 public import Terminal.CoreSpec
 public import Terminal.CoreSpec.Classes
 
--- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
-
 /-! # A control sequence as the terminal collects it
 
 Fed the bytes between `CSI` and the final byte, from space to `?`, the terminal's collector

@@ -2167,7 +2167,6 @@ theorem PadsOk.csiDispatch {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderabl
   split
   · exact h
   · split
-    -- ICH, then the moves CUU, CUD, CUF, CUB, CNL, CPL, CHA and CUP
     next => exact (h.insertChars hg hr _).clearPending
     next => exact h.of_view rfl
     next => exact h.of_view rfl
@@ -2177,9 +2176,7 @@ theorem PadsOk.csiDispatch {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderabl
     next => exact h.of_view rfl
     next => exact h.of_view rfl
     next => exact h.of_view rfl
-    -- CHT
     next => exact invariant_foldl PadsOk _ (fun _ _ hu => hu.tab) _ _ h
-    -- ED and EL
     next =>
       split
       · exact (h.eraseScreen hg hr _).clearPending
@@ -2188,42 +2185,33 @@ theorem PadsOk.csiDispatch {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderabl
       split
       · exact (h.eraseLine hg hr _).clearPending
       · exact h.eraseLine hg hr _
-    -- IL, DL and DCH
     next => exact h.insertLines hg hr _
     next => exact h.deleteLines hg hr _
     next => exact (h.deleteChars hg hr _).clearPending
-    -- SU and SD
     next => exact PadsInv.pads (invariant_foldl PadsInv _ (fun _ _ hu => hu.scrollUp) _ _ hi)
     next =>
       split
       · exact PadsInv.pads (invariant_foldl PadsInv _ (fun _ _ hu => hu.scrollDown) _ _ hi)
       · exact h
-    -- ECH and CBT
     next => exact (h.eraseChars hg hr _).clearPending
     next => exact invariant_foldl PadsOk _ (fun _ _ hu => hu.backTab) _ _ h
-    -- HPA and HPR
     next => exact h.of_view rfl
     next => exact h.of_view rfl
-    -- REP
     next =>
       split
       · exact PadsInv.pads (invariant_foldl PadsInv _ (fun _ _ hu => hu.print _) _ _ hi)
       · exact h
-    -- VPA, VPR and HVP
     next => exact h.of_view rfl
     next => exact h.of_view rfl
     next => exact h.of_view rfl
-    -- TBC
     next =>
       split
       · exact h.of_view rfl
       · exact h.of_view rfl
       · exact h
-    -- SM, RM and SGR
     next => exact h.setModes _ _ _
     next => exact h.setModes _ _ _
     next => exact h.of_view rfl
-    -- XTRESTORE or DECSTBM
     next =>
       dsimp only
       split
@@ -2231,7 +2219,6 @@ theorem PadsOk.csiDispatch {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderabl
       · split
         · exact h.of_view rfl
         · exact h
-    -- XTSAVE or SCOSC
     next =>
       dsimp only
       split
@@ -2239,7 +2226,6 @@ theorem PadsOk.csiDispatch {v : Vt} (h : PadsOk v) (hg : Good v) (hr : Renderabl
       · split
         · exact h.of_view rfl
         · exact h
-    -- SCORC, and every other final byte
     next => exact h.of_view rfl
     next => exact h
 

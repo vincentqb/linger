@@ -209,7 +209,6 @@ private theorem crash_costs_last_save_rejects_fresh_parts :
             Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.step State.boot
             State.terminal State.fieldList State.nextTick afterCrash := by
   intro h
-  -- a command that starts a new session whatever the checkpoint's path holds
   obtain ⟨_, fresh, -⟩ :=
     (h _ keeps_new).1 true true ⟨Vt.Vt.init 1 1, "", []⟩ ⟨Vt.Vt.init 1 1, "", []⟩ (.init 1 1)
       (.init 1 1)
@@ -247,7 +246,6 @@ private theorem crash_costs_last_save_rejects_unsaved_parts :
             Vt.Vt.quiesce Vt.Vt.Decodable (Session.without Effect.saves Session.step) State.boot
             State.terminal State.fieldList State.nextTick afterCrash := by
   intro h
-  -- a daemon that saves no checkpoint, so a printed screen is never saved
   obtain ⟨due, -, -, saved⟩ :=
     (h _ keeps_new).2.2.1 (Vt.Vt.init 2 1) [] [] [] [] (.ptyOut [0x41]) rfl (.inl printed_moves)
       (by simp [Session.trace, Session.without, Effect.saves])
@@ -265,7 +263,6 @@ private theorem crash_costs_last_save_rejects_never_parts :
             Vt.Vt.quiesce Vt.Vt.Decodable Session.step State.boot State.terminal State.fieldList
             (fun _ => none) afterCrash := by
   intro h
-  -- a session that never asks to be woken, so the tick that saves a printed screen never comes
   have quiet :
     Effect.checkpoint ∉ (Session.step (State.boot (Vt.Vt.init 2 1) [] []) (.ptyOut [0x41])).2 := by
     rw [Session.step_ptyOut_effects]
@@ -285,8 +282,6 @@ theorem crash_costs_last_save_rejects_clean_boot :
           App.CrashCostsLastSave.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
             Vt.Vt.quiesce Vt.Vt.Decodable (Session.Machine.cleanBoot Session.impl) afterCrash := by
   intro h
-  -- a boot that asks for no tick, so the tick that saves a session whose program never writes
-  -- never comes
   obtain ⟨_, -, ⟨_, asleep, -⟩, -⟩ :=
     (h _ keeps_new).2.1 (Vt.Vt.init 1 1) [] [] [] rfl (by simp [Session.trace])
   cases asleep
@@ -298,8 +293,6 @@ private theorem crash_costs_last_save_rejects_unretried_parts :
             Vt.Vt.quiesce Vt.Vt.Decodable (Session.failDeaf Session.step) State.boot
             State.terminal State.fieldList State.nextTick afterCrash := by
   intro h
-  -- the save a fresh session's tick a minute in asks fails: the wrong daemon takes no note, and
-  -- its session, clean since that save, never asks to be woken for the save it lost
   obtain ⟨_, -, ⟨_, asleep, -⟩, -⟩ :=
     (h _ keeps_new).2.2.2 (Vt.Vt.init 1 1) [] [] [.tick ckptIntervalMs] [] rfl
       (by simp [Session.trace, Session.failDeaf])
@@ -317,7 +310,6 @@ theorem late_disk_told : Session.Disk.Told Session.process := Session.Disk.told_
 theorem late_disk_told_rejects_silent :
     ¬Session.Disk.Told (Process.proceedsSilently Session.process) := by
   intro h
-  -- an ending told as if its final screen had landed, when it missed its deadline
   have told := (h .tell [.final] 0 [.tick Session.Disk.waitMs] fun k => by
     cases k <;> decide +kernel).1
   exact absurd told (by decide +kernel)
@@ -325,7 +317,6 @@ theorem late_disk_told_rejects_silent :
 theorem late_disk_told_rejects_waiting :
     ¬Session.Disk.Told (Process.waitsOnDisk Session.process) := by
   intro h
-  -- a fence that never tells, since it never hears its deadline pass
   have told := (h .tell [.final] 0 [.tick Session.Disk.waitMs] fun k => by
     cases k <;> decide +kernel).1
   exact absurd told (by decide +kernel)
@@ -333,7 +324,6 @@ theorem late_disk_told_rejects_waiting :
 theorem late_disk_told_rejects_failure_ignored :
     ¬Session.Disk.Told (Process.ignoresFailures Session.process) := by
   intro h
-  -- a start that runs its program after its first save failed
   have told := (h .begin [.checkpoint] 0 [.fails .checkpoint] fun k => by
     cases k <;> decide +kernel).1
   exact absurd told (by decide +kernel)
@@ -341,7 +331,6 @@ theorem late_disk_told_rejects_failure_ignored :
 theorem late_disk_told_rejects_given_up :
     ¬Session.Disk.Told (Process.givesUpName Session.process) := by
   intro h
-  -- a release that gives the name up while its end record is still in flight
   have released := (h .release [.record] 0 [.tick Session.Disk.waitMs] fun k => by
     cases k <;> decide +kernel).2.2.1
   exact absurd released (by decide +kernel)
@@ -349,7 +338,6 @@ theorem late_disk_told_rejects_given_up :
 theorem late_disk_told_rejects_kept :
     ¬Session.Disk.Told (Process.keepsLateWrites Session.process) := by
   intro h
-  -- a refused upgrade that keeps the handoff that landed after its deadline
   have undone := (h .replace [.handoff] 0 [.tick Session.Disk.waitMs, .lands .handoff] fun k => by
     cases k <;> decide +kernel).2.1 .handoff
   exact absurd undone (by decide +kernel)
@@ -357,7 +345,6 @@ theorem late_disk_told_rejects_kept :
 theorem late_disk_told_rejects_early :
     ¬Session.Disk.Told (Process.undoesEarly Session.process) := by
   intro h
-  -- a failed start that undoes its first save before it landed
   have undone := (h .begin [.checkpoint] 0 [.tick Session.Disk.waitMs] fun k => by
     cases k <;> decide +kernel).2.1 .checkpoint
   exact absurd undone (by decide +kernel)
@@ -365,7 +352,6 @@ theorem late_disk_told_rejects_early :
 theorem late_disk_told_rejects_unbarred :
     ¬Session.Disk.Told (Process.barsNothing Session.process) := by
   intro h
-  -- a fence that decided late and lets an upgrade through while its write is in flight
   have barred := (h .tell [.final] 0 [.tick Session.Disk.waitMs] fun k => by
     cases k <;> decide +kernel).2.2.2.2
   exact absurd barred (by decide +kernel)
@@ -375,7 +361,6 @@ theorem late_writes_undone : Session.Disk.Undone Session.process := Session.Disk
 theorem late_writes_undone_rejects_kept :
     ¬Session.Disk.Undone (Process.keepsLateWrites Session.process) := by
   intro h
-  -- a refused upgrade whose handoff, landed late, stays on disk
   have kept :=
     h .replace [.handoff] 0 [.tick Session.Disk.waitMs, .lands .handoff] (fun _ => none)
       (fun _ => some [1]) (by decide +kernel) (fun k => by cases k <;> decide +kernel) .handoff
@@ -385,7 +370,6 @@ theorem late_writes_undone_rejects_kept :
 theorem late_writes_undone_rejects_always :
     ¬Session.Disk.Undone (Process.undoesAlways Session.process) := by
   intro h
-  -- a final screen that landed in time and is undone all the same
   have undone :=
     h .tell [.final] 0 [.lands .final] (fun _ => none) (fun _ => some [1]) (by decide +kernel)
       (fun k => by cases k <;> decide +kernel) .final (by decide +kernel)

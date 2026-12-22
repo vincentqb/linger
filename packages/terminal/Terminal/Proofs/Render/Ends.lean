@@ -4,8 +4,6 @@ import all Terminal.CoreCode.Render
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Vt
 
--- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
-
 /-! # A restore stream leaves the parser in ground
 
 The replay's target is
@@ -111,15 +109,11 @@ theorem utf8_no_ctl (c : Char) (h : c.toNat ≥ 0x20) (h7 : c.toNat ≠ 0x7F) :
   intro b hb
   unfold utf8 at hb
   dsimp only at hb
-  -- the clamp makes every branch's arithmetic omega-visible; the branch
-  -- conditions land as inaccessible hypotheses, which omega still reads
   have hm1 : min c.toNat 0x10FFFF % 64 < 64 := Nat.mod_lt _ (by omega)
   have hm2 : min c.toNat 0x10FFFF / 64 % 64 < 64 := Nat.mod_lt _ (by omega)
   have hm3 : min c.toNat 0x10FFFF / 4096 % 64 < 64 := Nat.mod_lt _ (by omega)
   repeat' split at hb
   all_goals simp only [List.mem_cons] at hb
-  -- rcases substitutes `b` itself in the multi-byte cases; the 1-byte
-  -- case is a bare equality, so the subst there is the `try`
   all_goals repeat' rcases hb with hb | hb
   all_goals try subst hb
   all_goals exact ofNat_no_ctl _ (by omega) (by omega) (by omega)
@@ -612,7 +606,6 @@ is plumbing; a whole-stream claim is their composition.
 /-- A single non-ESC byte from a ground parser leaves it ground. -/
 theorem ground_step {v : Vt} (b : UInt8) (hg : v.pstate = .ground) (hb : b ≠ 0x1B) :
     (v.step b).pstate = .ground := by
-  -- `abortUtf8` touches only u8need/u8acc, so the parser is still ground after it
   have hw : (v.abortUtf8 b).pstate = PState.ground := by
     rw [Terminal.Vt.ps_abortUtf8]; exact hg
   rw [Terminal.Vt.step_of_ground b hg, Terminal.Vt.ps_stepGround _ b hb]
@@ -643,7 +636,6 @@ theorem csi_open_step {v : Vt} (hg : v.pstate = .esc) :
   rfl
 
 /-- `UInt8` comparisons, in `Nat` where `omega` can see them. -/
--- not `private`: the Quiet rung uses it too.
 theorem u8_bounds {b : UInt8} {lo hi : UInt8} (h1 : lo ≤ b) (h2 : b ≤ hi) :
     lo.toNat ≤ b.toNat ∧ b.toNat ≤ hi.toNat :=
   ⟨UInt8.le_iff_toNat_le.mp h1, UInt8.le_iff_toNat_le.mp h2⟩
@@ -678,7 +670,6 @@ theorem csi_param_step {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi
   unfold Vt.stepCsi
   dsimp only
   rw [hf, hc, ite_eq_right Bool.false_ne_true, ite_eq_right hh]
-  -- digit? separator? private marker? — every case stays in `.csi`
   by_cases hd : (b ≥ 0x30 && b ≤ 0x39) = true
   · rw [ite_eq_left hd]; exact ⟨_, rfl⟩
   by_cases hsemi : (b == 0x3B) = true
@@ -686,7 +677,7 @@ theorem csi_param_step {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi
   by_cases hcolon : (b == 0x3A) = true
   · rw [ite_eq_right (by simp [hd]), ite_eq_right (by simp [hsemi]), ite_eq_left hcolon]
     exact ⟨_, rfl⟩
-  · -- what remains is 0x3C…0x3F
+  ·
     rw [ite_eq_right (by simp [hd]), ite_eq_right (by simp [hsemi]), ite_eq_right (by simp [hcolon]),
         ite_eq_left (by grind)]
     exact ⟨_, rfl⟩
@@ -724,7 +715,6 @@ theorem csi_final_step {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi
   rw [hf, hc, ite_eq_right Bool.false_ne_true, ite_eq_right hh]
   rw [ite_eq_right (by simp [g1]), ite_eq_right (by simp [g2]), ite_eq_right (by simp [g3]),
       ite_eq_right (by simp [g4]), ite_eq_right (by simp [g5]), ite_eq_left g6]
-  -- both remaining branches assign `.ground`
   split
   · show (Vt.csiInterEnd _ s b).pstate = .ground
     unfold Vt.csiInterEnd Vt.softReset
@@ -1027,8 +1017,6 @@ theorem osc_accum_step {v : Vt} {acc : Array UInt8} (b : UInt8)
     (h4 : b ≠ 0x1A) : ∃ acc', (v.step b).pstate = .osc acc' false := by
   rw [Terminal.Vt.step_of_osc b hg]
   unfold Vt.stepOsc
-  -- CAN, SUB, BEL and ESC are excluded and the esc flag is false; both the cap branch and the
-  -- accumulate branch stay `.osc … false`
   rw [ite_eq_right (by simp [h3, h4]), ite_eq_right (by simp), ite_eq_right (by simp [h2]),
     ite_eq_right (by simp [h1])]
   split

@@ -6,8 +6,6 @@ import all Terminal.Proofs.Render.Tabs
 import all Terminal.Proofs.Vt.History
 import all Terminal.Proofs.Vt.Rows
 
--- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
-
 /-! # The scrollback stage
 
 What `Render.scrollbackAnsi` sends is built from three pieces, and this file
@@ -2082,18 +2080,14 @@ theorem ed3_entry {u v : Vt} (hgood : Good u) (hcols : u.cols = v.cols) (hrows :
       y.modes.origin = false ∧
       y.g0Line = false ∧ y.g1Line = false ∧ y.altGrid = none ∧ y.sb = ({} : Ring) := by
   intro y
-  -- the ring, the parser and the pending-byte count: the `ED 3` walk itself
   obtain ⟨hsb, hyg, hyun⟩ := ed3_empties u hg hun
-  -- region, charsets, which screen
   have hstick : stick y = stick u := by
     show stick (u.feed (csiNum 3 0x4A)) = stick u
     rw [(smap_id_ed 3 u hg).2, id_eq]
-  -- IRM, autowrap, DECOM
   have hmodes : y.modes = u.modes := by
     show (u.feed (csiNum 3 0x4A)).modes = u.modes
     rw [(mmap_id_ed 3 u hg hun).2.2, id_eq]
   have hd : dims y = dims u := dims_feed _ hgood
-  -- the decoder's accumulator: four ASCII bytes cannot arm one
   have hyua : y.u8acc = 0 := (uaz_feed (csiNum 3 0x4A) (ascii_csiNum 3 0x4A (by decide)) hun hua).2
   have hyins : y.modes.insert = false := by
     rw [hmodes]; exact hins

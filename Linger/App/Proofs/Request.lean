@@ -434,7 +434,6 @@ theorem client_named (s : State) (ev : Event) :
 /-- linger's calls name one request and get one answer. -/
 theorem one_request_holds :
     OneRequest json cli impl remote Linger.Target.impl Linger.Display.status := by
-  -- linger's lines are rendered as ExactJSON's canonical text writes them (`ExactJSON.write`)
   have written : ExactJSON.Value.render = ExactJSON.write := funext ExactJSON.Value.render_eq_write
   rw [OneRequest, cli_parse, cli_answer, cli_code, json_request?, json_result, json_reader,
     remote_call, remote_heard, remote_found, remote_said, remote_rows, remote_unheard,

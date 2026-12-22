@@ -4,8 +4,6 @@ import all Terminal.CoreCode.Render
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Render.Modes
 
--- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
-
 /-! # The sticky bundle, and the cursor
 
 `SMap` and `Vt.stick`: the scroll region, both charset designations, the shift
@@ -1218,8 +1216,6 @@ theorem restore_sticky_placed (v w : Vt) (hrows : w.rows = v.rows) (hlt : v.top 
           penSgr v.pen ++
           cursorAnsi v
       from by simp only [restoreBody, prologueAnsi, lead_eq]]
-  -- the lead-in leaves an unknown sticky state, and `?1049l` the stash's character sets; only
-  -- the height is known, and the prologue overwrites every other field absolutely
   have h00 :
     (w.feed (escSeq 0x5C)).pstate = .ground ∧
       stick (w.feed (escSeq 0x5C)) = stick (w.feed (escSeq 0x5C)) :=
@@ -1227,8 +1223,6 @@ theorem restore_sticky_placed (v w : Vt) (hrows : w.rows = v.rows) (hlt : v.top 
   have h0 :=
     sput_congr (sput_step h00 (smap_modeSet 69 false (by decide) (by decide)))
       (stSetMode_of_not_screen false _)
-  -- the prologue: `?1049l`, the end of a hyperlink, keyboard quiet, IRM, DECOM, DECAWM, DECSTBM,
-  -- both charsets, SI
   obtain ⟨c0, c1, cso, h1''⟩ := sput_leave1049 h0
   obtain ⟨A, hA⟩ :
     ∃ y : Sticky,
@@ -1285,13 +1279,11 @@ theorem restore_sticky_placed (v w : Vt) (hrows : w.rows = v.rows) (hlt : v.top 
         ({ (⟨v.rows, 0, v.rows - 1, false, false, Aso, false⟩ : Sticky) with so := false }) =
           ⟨v.rows, 0, v.rows - 1, false, false, false, false⟩
         from rfl)
-  -- the repaint and the alt switch
   have h9 := sput_congr (sput_step h8 (smap_id_sgrNum 0)) (id_eq _)
   have h10 := sput_congr (sput_step h9 smap_id_cleanAnsi) (id_eq _)
   have h11 :=
     sput_congr (sput_step h10 (smap_screensAnsi v))
       (stScreens_canonical v.altGrid v.altSaved v.rows)
-  -- the DECSC slot, then the scroll region
   have h11s := sput_congr (sput_step h11 (smap_savedAnsi v)) (stAscii_of rfl rfl rfl)
   have h12 :=
     sput_congr (sput_step h11s (smap_regionAnsi v (by omega) (by omega)))
@@ -1321,7 +1313,6 @@ theorem restore_sticky_placed (v w : Vt) (hrows : w.rows = v.rows) (hlt : v.top 
   have h13 := sput_congr (sput_step h12 (smap_id_tabsAnsi v)) (id_eq _)
   have h15 := sput_congr (sput_step h13 (smap_id_titleAnsi v)) (id_eq _)
   have h16 := sput_congr (sput_step h15 (smap_id_modesAnsi v)) (id_eq _)
-  -- the charsets and the shift state
   have h17 :=
     sput_congr (sput_step h16 (smap_charsetAnsi v))
       (show
@@ -1458,7 +1449,6 @@ theorem leave_canonical_all (w : Vt) (h2 : 2 ≤ w.rows) (width : Nat) :
     (w.feed (escSeq 0x5C)).pstate = .ground ∧
       stick (w.feed (escSeq 0x5C)) = stick (w.feed (escSeq 0x5C)) :=
     ⟨(st_grounds w).1, rfl⟩
-  -- the margins off, then the visit to the alternate screen: `?1049h`, DECST8C and `?1049l`
   have la :=
     sput_congr (sput_step l0' (smap_modeSet 69 false (by decide) (by decide)))
       (stSetMode_of_not_screen false _)
@@ -1466,7 +1456,6 @@ theorem leave_canonical_all (w : Vt) (h2 : 2 ≤ w.rows) (width : Nat) :
     sput_congr (sput_step la (smap_modeSet 1049 true (by decide) (by decide)))
       (stSetMode_of_screen true _)
   have l0 := sput_congr (sput_step lb smap_id_decst8c) (id_eq _)
-  -- kitty's keyboard flags popped on the alternate screen, which writes no sticky field
   have lp := sput_congr (sput_step l0 smap_id_pop) (id_eq _)
   obtain ⟨c0, c1, cso, l1'⟩ := sput_leave1049 lp
   obtain ⟨B, hB⟩ :
@@ -1483,7 +1472,6 @@ theorem leave_canonical_all (w : Vt) (h2 : 2 ≤ w.rows) (width : Nat) :
   simp only at hBrows hBalt
   subst hBrows hBalt
   have l1 := sput_congr l1' hB
-  -- the end of a hyperlink, the four colours and the tab stops
   have lu := sput_congr (sput_step l1 smap_id_unlink) (id_eq _)
   have lc1 := sput_congr (sput_step lu (smap_id_colourReset (c := 104) (by decide))) (id_eq _)
   have lc2 := sput_congr (sput_step lc1 (smap_id_colourReset (c := 110) (by decide))) (id_eq _)
@@ -1536,7 +1524,6 @@ theorem leave_canonical_all (w : Vt) (h2 : 2 ≤ w.rows) (width : Nat) :
     sput_congr (sput_step l16 (smap_modeSet 1 false (by decide) (by decide)))
       (stSetMode_of_not_screen false _)
   have l19 := sput_congr (sput_step l18 (smap_id_escSeq 0x3E (by decide))) (id_eq _)
-  -- keyboard quiet on the main screen, which writes no sticky field
   have lq1 := sput_congr (sput_step l19 smap_id_reset) (id_eq _)
   have lq2 := sput_congr (sput_step lq1 smap_id_pop) (id_eq _)
   have l20 :=
@@ -1586,7 +1573,6 @@ theorem leave_canonical_all (w : Vt) (h2 : 2 ≤ w.rows) (width : Nat) :
   have l28 := sput_congr (sput_step l27 (smap_id_cup 999 1)) (id_eq _)
   have l29 := sput_congr (sput_step l28 (smap_id_sgrNum 0)) (id_eq _)
   have l30 := sput_congr (sput_step l29 smap_id_defaultTitleAnsi) (id_eq _)
-  -- the pen reset is `penSgr {}`; the final title leaves that pen untouched
   have hps : penSgr ({} : Pen) = csiNum 0 0x6D := by
     show csiNum 0 0x6D ++ [] ++ [] = csiNum 0 0x6D
     simp
@@ -1726,15 +1712,12 @@ theorem restoreBody_origin (v w : Vt) (ho : v.modes.origin = false) :
     exact
       (quiet_modeSet 7 true (by decide) (by decide)).append
         (quiet_csiNum2 1 v.rows 0x72 (by decide) (by decide) (by decide) (by decide))
-  -- `?1049l` restores whatever origin mode the receiver's stash held; `4l ?6l` then turn
-  -- insert mode and DECOM off, whatever they were
   have hm : MMap _ (csiNum 4 0x6C ++ modeSet 6 false) := (mmap_irm false).comp (mmap_origin false)
   obtain ⟨g1, u1⟩ := st_grounds w
   obtain ⟨g1', u1', -⟩ := mmap_modeSet 69 false (by decide) (by decide) (by decide) _ g1 u1
   obtain ⟨g2, u2, -⟩ := leave1049_modes g1' u1'
   obtain ⟨g2', u2'⟩ :=
     unlink_grounds ((((w.feed (escSeq 0x5C)).feed (modeSet 69 false))).feed (modeSet 1049 false))
-  -- keyboard quiet after it keeps the receiver grounded
   obtain ⟨g2q, u2q⟩ := quiet_grounds g2' u2'
   obtain ⟨g3, -, m3⟩ := hm _ g2q u2q
   rw [show

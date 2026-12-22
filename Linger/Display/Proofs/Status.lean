@@ -1,6 +1,5 @@
 module
 
--- The proofs unfold the status definitions, whose bodies only `import all` exposes.
 import all Linger.Display.CoreCode.Status
 
 /-! # The statuses partition the observation space, each column by its own sources

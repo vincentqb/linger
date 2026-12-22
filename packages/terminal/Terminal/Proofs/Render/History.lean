@@ -4,8 +4,6 @@ import all Terminal.CoreCode.Render
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Render.Sticky
 
--- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
-
 /-! # Row integrity for `linger capture --history` — a cell cannot inject a line break
 
 `history`'s framing: every byte is a line terminator or printable content, and the

@@ -55,7 +55,6 @@ theorem pendingAnsi_ne_nil {cols rows : Nat} {grid : Array Row} {cur : Cursor} (
   unfold pendingAnsi
   dsimp only
   generalize grid.getD cur.y #[] = cells at hrow ⊢
-  -- the margin glyph: a shadow's base one column left, or a narrow glyph in the margin
   obtain ⟨x, hxd, hw, hm⟩ :
     ∃ x,
       (if ((cells.at cur.x).width == 0) = true then cur.x - 1 else cur.x) = x ∧
@@ -135,7 +134,6 @@ theorem parkAnsi_eq (w : Vt) (sv : Saved) (hg : Good w) (hr : Renderable w) (h0 
         { w with
           cursor := c1, modes := M, last := l1 })
         sv.pen hps hun]
-  -- the address: the region is the whole screen, so it is absolute under either origin mode
   have e3 :
     w.feed
         ((if sv.origin then modeSet 6 true else []) ++ penSgr sv.pen ++
@@ -1580,7 +1578,6 @@ theorem screens_stash (v w : Vt) (hgood : Good w) (hren : Renderable w) (hcols :
         simp
     have hUj := unjoined_rearms v.cols mainGrid ms
     generalize hU : unjoined v.cols mainGrid ms = U at hUx hUy hUpen hUo hUp hUs hUj hUa
-    -- the park, exactly but for how the rows end
     obtain ⟨es, se, hpark⟩ :
       ∃ es se : Array End,
         s.feed (parkAnsi v.cols mainGrid U) =
@@ -1631,7 +1628,6 @@ theorem screens_stash (v w : Vt) (hgood : Good w) (hren : Renderable w) (hcols :
                 Saved)) =
           some (mainGrid, U)
       rw [sgrid, hor, hUpen, hUo, hUs]
-    -- the rest of the paint keeps it
     generalize hzv :
       (s.feed (parkAnsi v.cols mainGrid U)).feed
         (charsetsAround ms (csiPriv 1049 0x68 ++ Keys.pop.bytes)) =
@@ -1753,7 +1749,6 @@ theorem tail_shows (v u : Vt) (hgv : Good v) (hvren : Renderable v) (hg : Good u
           ⟨by
             have := hgv.topLe; have := hgv.botLt; omega, by
             have := hgv.botLt; omega⟩
-  -- the sticky fields after everything but the deferred wrap
   have hst :
     stick
         (u.feed
@@ -1803,7 +1798,6 @@ theorem tail_shows (v u : Vt) (hgv : Good v) (hvren : Renderable v) (hg : Good u
       rw [hrows, ht, hb, h0, h1, hso, halt, unjoin_altGrid, Option.isSome_map]
     rw [hsu]
     cases v.shiftOut <;> rfl
-  -- the DECSC slot
   obtain ⟨c1, p1, l1, e1, se1, hsa⟩ :=
     savedAnsi_eq v u hgv hg hr hcols hrows hgrid h0 h1 hso hins hwrap ho ht
       (hb.trans (by rw [hrows])) hp hn ha
@@ -1853,7 +1847,6 @@ theorem tail_shows (v u : Vt) (hgv : Good v) (hvren : Renderable v) (hg : Good u
     rw [hsa]; exact hp
   have an : a.u8need = 0 := by
     rw [hsa]; exact hn
-  -- the metadata stages keep the grid and the stash and leave origin mode as the session's
   have hk :=
     (((((stays_regionAnsi v).append (stays_tabsAnsi v)).append (stays_titleAnsi v)).append
               (stays_modesAnsi v)).append
@@ -1896,7 +1889,6 @@ theorem tail_shows (v u : Vt) (hgv : Good v) (hvren : Renderable v) (hg : Good u
     exact hgrid
   have bcols : b.cols = v.cols := by rw [← dims_fst, hdims, dims_fst, hcols]
   have brows : b.rows = v.rows := by rw [← dims_snd, hdims, dims_snd, hrows]
-  -- the final address writes only the cursor
   obtain ⟨cc, hcc⟩ :
     ∃ cc,
       b.feed (cursorAnsi v) =
@@ -2299,7 +2291,6 @@ theorem restore_bare_quiesce (v w : Vt) (hv : LiveReachableVt v) (hw : LiveReach
   have hgv := good_of_liveReachable hv
   have hvren := renderable_of_liveReachable hv
   have hvtabs := tabsOk_of_liveReachable hv
-  -- the paint
   obtain ⟨ups, un, ugrid, uins, uwrap, -⟩ := screens_paint v w0 hgood hren hc0 hr0 hua hun hvren
   obtain ⟨uc, ur, ut, ub, u0, u1, uo⟩ := restore_paint_canonical v w0 hgood hren hc0 hr0 hua hun
   obtain ⟨ualt, ukept, uks⟩ := screens_stash v w0 hgood hren hc0 hr0 hua hun hgv hvren

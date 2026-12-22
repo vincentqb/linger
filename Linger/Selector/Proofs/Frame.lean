@@ -11,7 +11,6 @@ import Linger.Display.Proofs.Clean
 import Input.Proofs
 import all Terminal.CoreCode.Render
 import all Terminal.CoreCode.Vt
--- The proof layer is module-private, so `safeChar_eq_self` arrives through `import all`.
 import all Terminal.Proofs.Render
 import all Terminal.Proofs.Vt
 

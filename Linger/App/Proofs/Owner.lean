@@ -139,8 +139,6 @@ theorem OneOwner.runs_pinned (h : OneOwner grant N P I) (took : Bool) : P.runs t
   cases took with
   | true => exact runs
   | false =>
-    -- the command takes the ticket and answers, and the daemon then decides with a save on disk
-    -- and a program that could start
     have taken : Session.Start.Reachable P.runs P.begins P.answer _ :=
       .step .init (.commandTakes {} rfl rfl)
     have decided := Session.Start.Reachable.step taken (.daemonDecides _ rfl rfl true true)
@@ -165,8 +163,6 @@ theorem OneOwner.begins_pinned (h : OneOwner grant N P I) (saved : Bool) :
   cases saved with
   | true => exact begins
   | false =>
-    -- the daemon takes the ticket and decides with no save on disk and a program that could
-    -- start, and the command then answers
     have taken : Session.Start.Reachable P.runs P.begins P.answer _ :=
       .step .init (.daemonTakes {} rfl)
     have decided := Session.Start.Reachable.step taken (.daemonDecides _ rfl rfl false true)

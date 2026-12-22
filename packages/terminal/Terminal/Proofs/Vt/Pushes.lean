@@ -1039,8 +1039,6 @@ theorem csiDispatch {v : Vt} (h : Good v) (s : CsiState) (final : UInt8)
       have hi' : s.ignore = false := (CsiState.of_gate hi).1
       dsimp only
       split
-      -- `ED`, the eleventh final, is the one dispatch that may erase the history, and `SU`, the
-      -- sixteenth, and `REP`, the twenty-second, the ones that push
       case h_11 =>
         split <;>
           exact
@@ -1055,7 +1053,6 @@ theorem csiDispatch {v : Vt} (h : Good v) (s : CsiState) (final : UInt8)
         split
         · exact (rep h _ _).mono (by omega) r t bl m c
         · exact Pushed.none rfl rfl rfl
-      -- ICH, DCH and ECH, the first, fifteenth and eighteenth, keep the history's rows
       case h_1 =>
         exact
           Pushed.like ((Ring.Like.of_eq (sb_clearPending _)).trans (like_insertChars _ _))
@@ -1159,7 +1156,6 @@ theorem stepGround (v : Vt) (b : UInt8) : Pushes (·.stepGround b) 2 v := by
   intro r t bl m c
   unfold Vt.stepGround
   dsimp only
-  -- ESC, a C0 control, DEL and ASCII
   by_cases h1 : (b == 0x1B) = true
   · rw [ite_eq_left h1, ite_eq_left h1]
     exact Pushed.none rfl rfl rfl
@@ -1176,7 +1172,6 @@ theorem stepGround (v : Vt) (b : UInt8) : Pushes (·.stepGround b) 2 v := by
   · rw [ite_eq_left h4, ite_eq_left h4]
     exact acceptChar v _ r t bl m c
   rw [ite_eq_right h4, ite_eq_right h4]
-  -- a continuation byte, the last one
   by_cases h5 : (v.u8need != 0) = true
   · rw [ite_eq_left h5, ite_eq_left h5]
     by_cases h6 : (v.u8need == 1) = true
@@ -1189,7 +1184,6 @@ theorem stepGround (v : Vt) (b : UInt8) : Pushes (·.stepGround b) 2 v := by
     · rw [ite_eq_right h6, ite_eq_right h6]
       exact Pushed.none rfl rfl rfl
   rw [ite_eq_right h5, ite_eq_right h5]
-  -- a byte that begins no character, which prints U+FFFD, and a lead byte
   by_cases h7 : b < 0xC2
   · rw [ite_eq_left h7, ite_eq_left h7]
     exact print v _ r t bl m c
@@ -1241,8 +1235,6 @@ theorem stepEscInter (v : Vt) (i b : UInt8) : Pushes (·.stepEscInter i b) 2 v :
 theorem stepCsi {v : Vt} (h : Good v) (s : CsiState) (b : UInt8)
     (hsafe : fold b = 0x4A → ¬Grows.Dangerous s) : Pushes (·.stepCsi s b) 4002 v := by
   intro r t bl m cs
-  -- the terminal alike stays a variable while `split` runs, which a goal of both terminals'
-  -- fields written out takes `simp` past its step limit
   generalize hw : alike v r t bl m cs = w
   unfold Vt.stepCsi
   dsimp only

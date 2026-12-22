@@ -518,7 +518,6 @@ theorem blind_acceptChar (n : Nat) : Blind (·.acceptChar n) := by
 theorem blind_stepGround (b : UInt8) : Blind (·.stepGround b) := by
   intro v
   show unrep (v.stepGround b) = unrep ((unrep v).stepGround b)
-  -- one test at a time: `split` simplifies both whole sides at each step, past `simp`'s budget
   unfold Vt.stepGround
   by_cases h1 : (b == 0x1B) = true
   · rw [ite_eq_left h1, ite_eq_left h1]
@@ -1675,12 +1674,10 @@ theorem feed_unrep :
     have hfc := fold_cases b
     have hbnd := toNat_lt_256 b
     rw [feed_cons, feed_cons]
-    -- the byte clears REP's character from both, which then agree
     have sync :
       x.step b = (unrep x).step b →
         y.step b = (unrep y).step b → unrep ((x.step b).feed bs) = unrep ((y.step b).feed bs) :=
       fun ex ey => by rw [ex, ey, h]
-    -- the byte ends a sequence or a string, back in ground
     have ends :
       x.pstate ≠ .ground →
         (∀ p, x.pstate ≠ .c1 p) →
@@ -1692,14 +1689,12 @@ theorem feed_unrep :
         (forgets_off (RepInert.of_unrep h hr) (fun e => hn (hp.trans e))
           (fun p e => hc p (hp.trans e)) (hq.symm.trans hu)
           ((ps_of_unrep (step_congr h b hr)).symm.trans hg))
-    -- the byte reads no character REP holds and keeps the scan going, and both step alike
     have go :
       ∀ scan',
         RepTracks scan' (x.step b) →
           scan'.finds bs = false →
           RepInert x b → unrep ((x.step b).feed bs) = unrep ((y.step b).feed bs) :=
       fun scan' ht' hf' hr => ih scan' _ _ ht' (step_congr h b hr) hf'
-    -- the byte is a C1 byte both hold, which the byte after it meets
     have held :
       ∀ σ : RepScan,
         RepTracks σ x →

@@ -64,6 +64,7 @@ import Linger.Session.Proofs.Machine
 import all Linger.Session.Proofs.Start
 import all Linger.Session.Proofs.Wire
 import all Linger.Session.CoreSpec
+import all Linger.Session.CoreSpec.Events
 public import Linger.Session.CoreCode.Handoff
 public import Linger.Session.CoreCode.Record
 public import Linger.Session.CoreCode.Wire
@@ -113,7 +114,6 @@ private theorem fields_from_owners_rejects_named_twice_parts :
                     State.seen State.terminal State.scanner State.peers State.client?
                     Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
                     reportedEcho setEcho received := by
-  -- a table that gives the description to the rename too gives its command two fields
   intro h
   have shared :=
     ((App.FieldsFromOwners.quiet h).2.2.2.1
@@ -136,7 +136,6 @@ private theorem fields_from_owners_rejects_reset_parts :
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
                   App.FieldsFromOwners App.cli State.boot Handoff.load (fun (s : State) (_ : Event) => (State.boot s.terminal [] [], ([] : List (Effect Replay.Plan)))) State.fieldList Session.infoFields State.metadata State.owned State.seen State.terminal State.scanner State.peers State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
-  -- a transition that boots afresh at every event loses the fields the session started with
   intro h
   obtain ⟨-, -, -, -, labelled, -⟩ :=
     Session.boot_observed (Vt.Vt.init 1 1) [("description", "b")] []
@@ -161,7 +160,6 @@ private theorem fields_from_owners_rejects_reboot_parts :
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
                   App.FieldsFromOwners App.cli State.boot Handoff.load (fun (_ : State) (_ : Event) => (State.boot (Vt.Vt.init 1 1) [] [], ([] : List (Effect Replay.Plan)))) State.fieldList Session.infoFields State.metadata State.owned State.seen State.terminal State.scanner State.peers State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
-  -- a transition that boots afresh at every event loses the metadata the record began with
   intro h
   obtain ⟨rest, named⟩ := (App.FieldsFromOwners.quiet h).2.2.2.2.2.1 (Vt.Vt.init 1 1) [] [("name", "a")] [.tick 0]
   obtain ⟨tail, counted⟩ := Session.infoFields_metaKv (State.boot (Vt.Vt.init 1 1) [] [])
@@ -187,7 +185,6 @@ private theorem fields_from_owners_rejects_rung_parts :
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
                   App.FieldsFromOwners App.cli State.boot Handoff.load (fun (s : State) (_ : Event) => Session.step s (.ptyOut [0x07])) State.fieldList Session.infoFields State.metadata State.owned State.seen State.terminal State.scanner State.peers State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
-  -- a session that rings the bell on a client's message asks, with no output and no look
   intro h
   rcases
     (((App.FieldsFromOwners.quiet h).2.2.2.2.2.2.1 (.boot (Vt.Vt.init 80 24) [] []) []
@@ -212,7 +209,6 @@ private theorem fields_from_owners_rejects_output_parts :
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
                   App.FieldsFromOwners App.cli State.boot Handoff.load (Session.outputNotifies Session.step) State.fieldList Session.infoFields State.metadata State.owned State.seen State.terminal State.scanner State.peers State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
-  -- a session that reads its program's output as notifications is ready once it prints `READY=1`
   intro h
   have :=
     ((App.FieldsFromOwners.quiet h).2.2.2.2.2.2.2.1 (Vt.Vt.init 1 1) [] []
@@ -232,7 +228,6 @@ private theorem fields_from_owners_rejects_forgotten_parts :
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
                   App.FieldsFromOwners App.cli State.boot Handoff.load (Session.forgetsProgress Session.step) State.fieldList Session.infoFields State.metadata State.owned State.seen State.terminal State.scanner State.peers State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
-  -- an error the program never removed is lost at its next output
   intro h
   have reached :
       Session.reach State.boot Handoff.load (Session.forgetsProgress Session.step)
@@ -266,7 +261,6 @@ private theorem fields_from_owners_rejects_rewritten_parts :
                     State.fieldList Session.infoFields State.metadata State.owned State.seen State.terminal
                     State.scanner State.peers State.client? Mediation.feed
                     Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
-  -- a client's message, as an attach is, would make the session's starter `attach`
   intro h
   have kept :=
     App.FieldsFromOwners.step_fields_kept (App.FieldsFromOwners.quiet h)
@@ -287,7 +281,6 @@ private theorem fields_from_owners_rejects_unreported_parts :
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
                   App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList (fun (_ : State) => ([] : List (String × String))) State.metadata State.owned State.seen State.terminal State.scanner State.peers State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
-  -- a report that leaves the foreground out
   intro h
   have shell : Foreground := ⟨1, ["sh"], "/"⟩
   obtain ⟨_, -, missing, -⟩ :=
@@ -310,7 +303,6 @@ private theorem fields_from_owners_rejects_counted_parts :
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
                   App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList (fun (s : State) => [("title", toString s.peers.length)]) State.metadata State.owned State.seen State.terminal State.scanner State.peers State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
-  -- a title read from the clients changes with a connection, which no source of it is
   intro h
   have owned :
     (Session.trace Session.step (State.boot (Vt.Vt.init 1 1) [] []) []).1.owned =
@@ -336,7 +328,6 @@ private theorem fields_from_owners_rejects_window_parts :
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
                   App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList Session.infoFields State.metadata State.owned (Seen.windowed Session.infoFields State.seen) State.terminal State.scanner State.peers State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
-  -- a program that wrote a moment ago, and declared nothing, reads working by the window
   intro h
   have reached :
       Session.reach State.boot Handoff.load Session.step (.boot (Vt.Vt.init 2 1) [] [])
@@ -360,7 +351,6 @@ private theorem fields_from_owners_rejects_error_working_parts :
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
                   App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList Session.infoFields State.metadata State.owned (Seen.errorWorks State.seen) State.terminal State.scanner State.peers State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
-  -- an error read as progress under way is not the error the program declared
   intro h
   exact Session.errorWorks_declaredError
     ((App.FieldsFromOwners.quiet h).2.2.2.2.2.2.1 (.boot (Vt.Vt.init 2 1) [] [])
@@ -378,7 +368,6 @@ private theorem fields_from_owners_rejects_pause_working_parts :
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
                   App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList Session.infoFields State.metadata State.owned (Seen.pauseWorks State.seen) State.terminal State.scanner State.peers State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
-  -- a pause read as progress under way is not the pause the program declared
   intro h
   exact Session.pauseWorks_declaredPause
     ((App.FieldsFromOwners.quiet h).2.2.2.2.2.2.1 (.boot (Vt.Vt.init 2 1) [] [])
@@ -396,7 +385,6 @@ private theorem fields_from_owners_rejects_any_output_parts :
               ∀ (received : Nat → List (List UInt8) → List (List UInt8)),
                 Os.Dgram.Whole received →
                   App.FieldsFromOwners App.cli State.boot Handoff.load Session.step State.fieldList Session.infoFields State.metadata State.owned (Seen.anyOutput Session.infoFields State.seen) State.terminal State.scanner State.peers State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
-  -- output that adds no line to the history, here none at all, is unseen by any output
   intro h
   have :=
     (((App.FieldsFromOwners.quiet h).2.2.2.2.2.2.1 (.boot (Vt.Vt.init 2 1) [] []) []
@@ -420,7 +408,6 @@ private theorem fields_from_owners_rejects_unlisted_parts :
                     State.seen State.terminal State.scanner State.peers State.client?
                     Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
                     reportedEcho setEcho received := by
-  -- a table without `status` lists one of the keys a listing reads under no row
   intro h
   obtain ⟨f, kept, named⟩ := List.mem_map.mp ((App.FieldsFromOwners.quiet h).2.1 "status" (by decide))
   have := (List.mem_filter.mp kept).2
@@ -442,7 +429,6 @@ private theorem fields_from_owners_rejects_detach_owns_parts :
                     State.owned State.seen State.terminal State.scanner State.peers State.client?
                     Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
                     reportedEcho setEcho received := by
-  -- a table that gives who watches the session to `detach`, whose command writes no field
   intro h
   have writes :=
     ((App.FieldsFromOwners.quiet h).2.2.2.1
@@ -467,8 +453,6 @@ private theorem fields_from_owners_rejects_kept_parts :
                     State.metadata State.owned State.seen State.terminal State.scanner State.peers
                     State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
                     reportedEcho setEcho received := by
-  -- a line typed into a session nobody watches reaches its screen as output, whose new line
-  -- raises what is unseen with no output
   intro h
   have raised :=
     (((App.FieldsFromOwners.quiet h).2.2.2.2.2.2.1 (.boot (Vt.Vt.init 1 1) [] []) []
@@ -493,7 +477,6 @@ private theorem fields_from_owners_rejects_listed_twice_parts :
                     Session.step State.fieldList Session.infoFields State.metadata State.owned
                     State.seen State.terminal State.scanner State.peers State.client? Mediation.feed
                     Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
-  -- a table that lists `pid` twice lists a key twice
   intro h
   have nodup := (App.FieldsFromOwners.quiet h).1
   revert nodup
@@ -514,7 +497,6 @@ private theorem fields_from_owners_rejects_human_pid_parts :
                     Session.step State.fieldList Session.infoFields State.metadata State.owned
                     State.seen State.terminal State.scanner State.peers State.client? Mediation.feed
                     Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
-  -- a table that marks `pid` human marks human a field no human row prints
   intro h
   have shown :=
     ((App.FieldsFromOwners.quiet h).2.2.1 ⟨"pid", .human, .linger, "the program's process"⟩
@@ -537,7 +519,6 @@ private theorem fields_from_owners_rejects_machine_status_parts :
                     Session.step State.fieldList Session.infoFields State.metadata State.owned
                     State.seen State.terminal State.scanner State.peers State.client? Mediation.feed
                     Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
-  -- a table that marks `status` a machine field does not mark human a field a human row prints
   intro h
   have human :=
     ((App.FieldsFromOwners.quiet h).2.2.1 ⟨"status", .machine, .linger, "what the session is"⟩
@@ -561,7 +542,6 @@ private theorem fields_from_owners_rejects_forgotten_fields_parts :
                     State.owned State.seen State.terminal State.scanner State.peers State.client?
                     Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
                     received := by
-  -- a boot with a description holds no field of its own
   intro h
   have kept := (App.FieldsFromOwners.quiet h).2.2.2.2.1 (Vt.Vt.init 1 1) [("description", "d")] []
   rw [(Session.boot_observed _ _ _).2.2.2.2.1] at kept
@@ -583,7 +563,6 @@ private theorem fields_from_owners_rejects_hidden_fields_parts :
                     State.metadata State.owned State.seen State.terminal State.scanner State.peers
                     State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho
                     setEcho received := by
-  -- a boot with a description lists it under no key of the record's own
   intro h
   obtain ⟨rest, prefixed, own⟩ :=
     (App.FieldsFromOwners.quiet h).2.2.2.2.2.1 (Vt.Vt.init 1 1) [("description", "d")] [] []
@@ -609,7 +588,6 @@ private theorem fields_from_owners_rejects_never_asks_parts :
                     (Session.Seen.neverAsks State.seen) State.terminal State.scanner State.peers
                     State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho
                     setEcho received := by
-  -- a program that rang the bell asks, though the wrong reading says it does not
   intro h
   have asks :=
     ((App.FieldsFromOwners.quiet h).2.2.2.2.2.2.1 (.boot (Vt.Vt.init 80 24) [] []) [.ptyOut [0x07]]
@@ -634,7 +612,6 @@ private theorem fields_from_owners_rejects_no_fgpid_parts :
                     State.owned State.seen State.terminal State.scanner State.peers State.client?
                     Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
                     received := by
-  -- a reading of a terminal whose foreground is a shell lists no `fgpid`
   intro h
   obtain ⟨_, -, -, missing, -⟩ :=
     ((h (fun _ => some ⟨1, ["sh"], "/"⟩) (fun _ => some ⟨1, ["sh"], "/"⟩) (fun _ _ found => found)
@@ -661,7 +638,6 @@ private theorem fields_from_owners_rejects_no_fgdir_parts :
                     State.owned State.seen State.terminal State.scanner State.peers State.client?
                     Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
                     received := by
-  -- a reading of a terminal whose foreground is a shell lists no `fgdir`
   intro h
   obtain ⟨_, -, -, -, missing⟩ :=
     ((h (fun _ => some ⟨1, ["sh"], "/"⟩) (fun _ => some ⟨1, ["sh"], "/"⟩) (fun _ _ found => found)
@@ -688,7 +664,6 @@ private theorem fields_from_owners_rejects_no_echo_parts :
                     State.owned State.seen State.terminal State.scanner State.peers State.client?
                     Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
                     received := by
-  -- a reading of a terminal that echoes lists no `echo`
   intro h
   obtain ⟨_, -, missing⟩ :=
     ((h (fun _ => none) (fun _ => none) (fun _ _ found => found) (fun _ => some true)
@@ -714,7 +689,6 @@ private theorem fields_from_owners_rejects_unobserved_parts :
                     State.metadata State.owned State.seen State.terminal State.scanner State.peers
                     State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho
                     setEcho received := by
-  -- a reading of the world leaves what the program owns unread
   intro h
   have kept :=
     (((App.FieldsFromOwners.quiet h).2.2.2.2.2.2.1 (.boot (Vt.Vt.init 1 1) [] []) []
@@ -741,7 +715,6 @@ private theorem fields_from_owners_rejects_unnotified_parts :
                     State.metadata State.owned State.seen State.terminal State.scanner State.peers
                     State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho
                     setEcho received := by
-  -- a notification `READY=1` leaves the program unready
   intro h
   have kept :=
     (((App.FieldsFromOwners.quiet h).2.2.2.2.2.2.1 (.boot (Vt.Vt.init 1 1) [] []) []
@@ -767,7 +740,6 @@ private theorem fields_from_owners_rejects_peek_parts :
                     State.fieldList Session.infoFields State.metadata State.owned State.seen
                     State.terminal State.scanner State.peers State.client? Mediation.feed
                     Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
-  -- a capture from a connection not yet attached, after a bell, leaves the session asking
   intro h
   have looked :=
     (((App.FieldsFromOwners.quiet h).2.2.2.2.2.2.1 (.boot (Vt.Vt.init 1 1) [] [])
@@ -793,7 +765,6 @@ private theorem fields_from_owners_rejects_noted_capture_parts :
                     State.fieldList Session.infoFields State.metadata State.owned State.seen
                     State.terminal State.scanner State.peers State.client? Mediation.feed
                     Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
-  -- a capture from a connection not yet attached writes a line nobody sees
   intro h
   have looked :=
     (((App.FieldsFromOwners.quiet h).2.2.2.2.2.2.1 (.boot (Vt.Vt.init 20 1) [] [])
@@ -818,7 +789,6 @@ private theorem fields_from_owners_rejects_rung_on_close_parts :
                     State.fieldList Session.infoFields State.metadata State.owned State.seen
                     State.terminal State.scanner State.peers State.client? Mediation.feed
                     Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
-  -- a connection's close, no signal of the program's, makes the session ask
   intro h
   have kept :=
     (((App.FieldsFromOwners.quiet h).2.2.2.2.2.2.1 (.boot (Vt.Vt.init 1 1) [] [])
@@ -848,7 +818,6 @@ private theorem fields_from_owners_rejects_starting_parts :
                     State.owned State.seen State.terminal State.scanner State.peers State.client?
                     Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho
                     received := by
-  -- a program that sent nothing has no status, though the wrong boot says `starting`
   intro h
   have said :=
     ((App.FieldsFromOwners.quiet h).2.2.2.2.2.2.2.1 (Vt.Vt.init 1 1) [] [] [] [] (by simp) rfl).2
@@ -870,7 +839,6 @@ private theorem fields_from_owners_rejects_dropped_metadata_parts :
                     State.fieldList Session.infoFields (fun _ => []) State.owned State.seen
                     State.terminal State.scanner State.peers State.client? Mediation.feed
                     Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
-  -- a boot with a name holds no metadata
   intro h
   cases (App.FieldsFromOwners.quiet h).2.2.2.2.2.2.2.2.2.1 (Vt.Vt.init 1 1) [] [("name", "a")]
 
@@ -889,7 +857,6 @@ private theorem fields_from_owners_rejects_fields_first_parts :
                     (fun s => State.fieldList s ++ Session.infoFields s) State.metadata State.owned
                     State.seen State.terminal State.scanner State.peers State.client? Mediation.feed
                     Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
-  -- a boot with a description and a name lists the description first
   intro h
   obtain ⟨rest, first, -⟩ :=
     ((App.FieldsFromOwners.quiet h).2.2.2.2.2.2.2.2.2.2.1
@@ -917,7 +884,6 @@ private theorem fields_from_owners_rejects_hidden_metadata_parts :
                     (fun s => if seenBy (State.peers s) then [] else State.metadata s) State.owned
                     State.seen State.terminal State.scanner State.peers State.client? Mediation.feed
                     Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received := by
-  -- an attach to a session with a name changes its metadata
   intro h
   have kept :=
     ((App.FieldsFromOwners.quiet h).2.2.2.2.2.2.2.2.2.2.1
@@ -942,7 +908,6 @@ private theorem fields_from_owners_rejects_no_owners_parts :
                     State.seen State.terminal State.scanner State.peers State.client?
                     Mediation.feed Vt.Vt.windowTitle reportedFg seenFg
                     reportedEcho setEcho received := by
-  -- a table that gives every field to linger is not the spec's, which gives the user the name
   intro h
   have table :
       App.cli.fields.map (fun f => { f with owner := .linger, role := "" }) = App.Fields.table :=
@@ -972,7 +937,6 @@ private theorem fields_from_owners_rejects_status_untold_parts :
                     State.metadata State.owned State.seen State.terminal State.scanner State.peers
                     State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho
                     setEcho received := by
-  -- a program that gives the status text `x` has its record give none
   intro h
   obtain ⟨⟨rest, info, texts⟩, -⟩ :=
     (App.FieldsFromOwners.quiet h).2.2.2.2.2.2.2.2.2.2.1 (.boot (Vt.Vt.init 1 1) [] [])
@@ -1045,7 +1009,6 @@ private theorem fields_from_owners_rejects_texts_scrubbed_parts :
                     State.metadata State.owned State.seen State.terminal State.scanner State.peers
                     State.client? Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho
                     setEcho received := by
-  -- a status text that holds a start-of-heading is given as U+FFFD, which the program never sent
   intro h
   obtain ⟨⟨rest, info, texts⟩, -⟩ :=
     (App.FieldsFromOwners.quiet h).2.2.2.2.2.2.2.2.2.2.1 (.boot (Vt.Vt.init 1 1) [] [])

@@ -2,21 +2,10 @@ module
 
 import all Linger.Session.CoreCode.Checkpoint
 import all Terminal.CoreCode.Vt
--- `Terminal.Proofs.Vt` for `Good`, and for the three claims about the decoder's door
--- (`ofDecoded_good`, `ofDecoded_of_good`, `decodable_of_ofDecoded`) — the codec's
--- theorems are stated in terms of it, since `rVt` validates through `Vt.ofDecoded` rather
--- than forging a `Vt`. `import all` because those declarations are
--- module-private, as the `Vt` seal forces. `Terminal.Proofs.Vt.HistoryLaid` for the history
--- every live terminal holds, laid out and no wider than a screen, which the door asks of it.
 import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.HistoryLaid
 import Linger.Session.Proofs.Machine
 import Linger.Session.CoreSpec.Wrong
-
--- A `module` with no `public section`, so every declaration here is module-private, as it
--- must be: a public statement may not mention a private field, `load_save_exact` mentions
--- three (`pstate`, `u8need`, `u8acc`), and `cases vt` needs the constructor.
--- `Linger/Session/Proofs/Resume.lean` reaches in with `import all`.
 
 /-! # The reboot-resume codec theorems
 
@@ -323,7 +312,6 @@ theorem expand_runs {α : Type} [DecidableEq α] (l : List α) : expand (runs l)
     | nil =>
       rw [hrt] at ih
       simp only [expand] at ih
-      -- ih : [] = t, so t is empty and the run is just [a]
       simp only [← ih, expand, List.replicate, List.append_nil]
     | cons hd tl =>
       obtain ⟨n, b⟩ := hd

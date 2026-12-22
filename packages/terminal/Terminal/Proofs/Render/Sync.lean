@@ -6,8 +6,6 @@ import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Render.Ends
 import all Terminal.Proofs.Render.Grid
 
--- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
-
 /-! # A repaint is one synchronized update
 
 `Replay.start` streams `restore` between `syncBegin` and `syncEnd`. This module shows the repaint

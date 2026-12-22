@@ -69,7 +69,6 @@ private theorem formats_round_trip_rejects_silence_parts :
             Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
             Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes Vt.Vt.erases afterSave := by
   intro h
-  -- a file system that keeps every record whole, as the claim says, and a message sent as nothing
   have read :=
     (h some (fun _ => rfl)).1.1 [.done] (by simp [Wire.Msg.Fits]) [] (by simp [Wire.Codec.silent])
   exact absurd (congrArg Prod.snd read.1) (by simp [Wire.feedAll])
@@ -92,7 +91,6 @@ private theorem formats_round_trip_rejects_one_parts :
             Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
             Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes Vt.Vt.erases afterSave := by
   intro h
-  -- typed bytes one frame over the cap, sent as one frame
   obtain ⟨_, _, _, fits⟩ := (h some (fun _ => rfl)).2.1 (List.replicate (Wire.maxPayload + 1) 0)
   have whole := fits _ (List.mem_singleton_self _)
   simp only [Wire.Msg.Fits, List.length_replicate] at whole
@@ -146,7 +144,6 @@ private theorem formats_round_trip_rejects_any_parts :
             Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
             Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes Vt.Vt.erases afterSave := by
   intro h
-  -- an attach that names no protocol level
   cases ((h some (fun _ => rfl)).2.2.2.1 none).1 rfl
 
 theorem formats_round_trip_rejects_any :
@@ -167,7 +164,6 @@ private theorem formats_round_trip_rejects_unread_parts :
             Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
             Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes Vt.Vt.erases afterSave := by
   intro h
-  -- a reader that leaves an older daemon's field as it was still reads `protocol`
   have k := ((h some (fun _ => rfl)).2.2.2.2.1 [("protocol", "4")]).1
   simp [Wire.Codec.asSent] at k
 
@@ -189,7 +185,6 @@ private theorem formats_round_trip_rejects_dropped_parts :
             Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
             Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes Vt.Vt.erases afterSave := by
   intro h
-  -- a reader that drops an older daemon's `protocol` reads no `wire` from it
   have k := ((h some (fun _ => rfl)).2.2.2.2.1 [("protocol", "4")]).2.1
   simp [Wire.Codec.dropsProtocol] at k
 
@@ -211,7 +206,6 @@ private theorem formats_round_trip_rejects_broken_parts :
             Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
             Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes Vt.Vt.erases afterSave := by
   intro h
-  -- no message, cut into no chunk: the decoder of a connection that brought nothing has failed
   have fresh := ((h some (fun _ => rfl)).1.1 [] (by simp) [] rfl).2
   simp [Wire.Codec.broken] at fresh
 
@@ -234,7 +228,6 @@ private theorem formats_round_trip_rejects_empty_parts :
             Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes
             Vt.Vt.erases afterSave := by
   intro h
-  -- a daemon just booted, whose `info` answer lists nothing
   exact
     absurd
       ((h some (fun _ => rfl)).2.2.2.2.2.1 (.boot (Vt.Vt.init 1 1) [] []) []
@@ -264,7 +257,6 @@ private theorem formats_round_trip_rejects_unversioned_parts :
             Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes
             Vt.Vt.erases afterSave := by
   intro h
-  -- a reader that ignores the version a handoff names reads one of format 200
   let s := State.boot (Vt.Vt.init 1 1) [] []
   let rest := (Handoff.encode s Handoff.someWorld).drop (Handoff.header Handoff.version).length
   have refused := (h some (fun _ => rfl)).2.2.2.2.2.2.1 200 rest (by decide) (by decide)
@@ -299,7 +291,6 @@ private theorem formats_round_trip_rejects_refusal_parts :
             Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
             Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes Vt.Vt.erases afterSave := by
   intro h
-  -- a reader that refuses every checkpoint, a fresh screen's among them
   cases
     ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.1 ⟨Vt.Vt.init 1 1, "", []⟩).1
       (Checkpoint.within_of_liveReachable (.init 1 1)) (live_fit (.init 1 1))
@@ -323,7 +314,6 @@ private theorem formats_round_trip_rejects_fixed_parts :
             Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes Vt.Vt.erases
             afterSave := by
   intro h
-  -- a writer that saves one checkpoint whatever it is given, so another saved one reads as it
   have empty := Checkpoint.loadBytes_saveBytes_live ⟨Vt.Vt.init 1 1, "", []⟩ (.init 1 1)
   have other := Checkpoint.loadBytes_saveBytes_live ⟨Vt.Vt.init 1 1, "x", []⟩ (.init 1 1)
   have same := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.1 _ _ empty).2.symm.trans other
@@ -348,7 +338,6 @@ private theorem formats_round_trip_rejects_stored_parts :
             Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
             Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes Vt.Vt.erases afterSave := by
   intro h
-  -- a reader that drops the description an older record reads with
   have k :=
     (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.1 3
       ⟨Vt.Vt.init 1 1, "", [("tmux.window-title", "w")]⟩
@@ -616,7 +605,6 @@ private theorem formats_round_trip_rejects_forgets_repeat_parts :
             Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes Vt.Vt.erases
             afterSave := by
   intro h
-  -- a writer with no place for the character REP repeats, which a printed character leaves
   have k :=
     ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.1 ⟨Vt.Vt.feed (Vt.Vt.init 1 1) [0x61], "", []⟩).1
       (Checkpoint.within_of_liveReachable (.feed (.init 1 1) [0x61]))
@@ -649,8 +637,6 @@ private theorem formats_round_trip_rejects_exacting_parts :
             Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
             Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes Vt.Vt.erases afterSave := by
   intro h
-  -- a record whose cell this emulator holds otherwise reads as the screen it holds, whose record
-  -- is not the bytes read
   have hw : Checkpoint.within nelScreen = true := by decide +kernel
   have live : Vt.LiveReachableVt nelScreen.fit :=
     Checkpoint.liveReachable_fit_of_ofDecoded (by decide +kernel) rfl rfl rfl rfl
@@ -692,7 +678,6 @@ private theorem formats_round_trip_rejects_unbounded_parts :
             Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
             Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes Vt.Vt.erases afterSave := by
   intro h
-  -- a record of more rows than its screen, whose fit a session can hold, which the store refuses
   have outside : Checkpoint.within tallScreen = false := by decide +kernel
   have live : Vt.LiveReachableVt tallScreen.fit :=
     Checkpoint.liveReachable_fit_of_ofDecoded (by decide +kernel) rfl rfl rfl rfl
@@ -725,7 +710,6 @@ private theorem formats_round_trip_rejects_out_of_bounds_parts :
             Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
             Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes Vt.Vt.erases afterSave := by
   intro h
-  -- a fresh screen's record, which the store reads back
   have k := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.1 ⟨Vt.Vt.init 1 1, "", []⟩).2 rfl
   simp only [Checkpoint.Store.outOfBounds, store_load, store_save] at k
   rw [Checkpoint.loadBytes_saveBytes_live _ (.init 1 1)] at k
@@ -749,7 +733,6 @@ private theorem formats_round_trip_rejects_level_only_parts :
             Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
             Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes Vt.Vt.erases afterSave := by
   intro h
-  -- a reader that keeps only the protocol level would lose a daemon's pid
   have k := ((h some (fun _ => rfl)).2.2.2.2.1 [("pid", "1")]).2.2 "pid" (by decide) (by decide)
   revert k
   decide
@@ -776,7 +759,6 @@ private theorem formats_round_trip_rejects_stale_header_parts :
             Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes
             Vt.Vt.erases afterSave := by
   intro h
-  -- a handoff of a daemon just booted, headed as format 3
   have k :=
     (((h some (fun _ => rfl)).2.2.2.2.2.1 (.boot (Vt.Vt.init 1 1) [] []) []
             (State.boot (Vt.Vt.init 1 1) [] []) rfl).2
@@ -809,7 +791,6 @@ private theorem formats_round_trip_rejects_falls_back_parts :
             Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes
             Vt.Vt.erases afterSave := by
   intro h
-  -- no bytes, which no checkpoint is, would load as a screen caught in an escape
   have refused : Checkpoint.loadBytes ByteArray.empty = none := rfl
   have loaded :
     (Checkpoint.Store.fallsBack Session.store ⟨Vt.Vt.feed (Vt.Vt.init 1 1) [0x1B], "", []⟩).load
@@ -989,8 +970,6 @@ private theorem formats_round_trip_rejects_hoarding_parts :
             Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
             Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes Vt.Vt.erases afterSave := by
   intro h
-  -- one chunk of an `info` frame and the first byte of the next: a decoder holds that byte, and
-  -- the hoarding one the whole chunk
   have five : Wire.held [5] = [5] := by rw [Wire.held, Wire.frames_short [5] (by simp)]
   have one : Wire.held [6, 0, 0, 0, 0, 5] = [5] := by
     rw [Wire.held, Wire.frames_cons5]

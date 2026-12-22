@@ -22,8 +22,6 @@ import all Terminal.Proofs.Controls
 import all Terminal.Proofs.Collect
 import all Terminal.Proofs.Decode
 
--- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
-
 /-! # What a terminal holds of unfinished output
 
 Output that leaves a sequence or a character unfinished moves the terminal only as what it holds

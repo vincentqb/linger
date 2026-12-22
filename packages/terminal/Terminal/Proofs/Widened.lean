@@ -4,8 +4,6 @@ import all Terminal.CoreSpec
 import all Terminal.Proofs.Collect
 import all Terminal.Proofs.Sent
 
--- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
-
 /-! # The tokens the old `Stream.Token.Ok` admitted
 
 `Stream.Token.Ok` admits a control sequence written by its bytes of any length, REP and parameter

@@ -121,7 +121,6 @@ theorem screenText_rows_rejects_blank :
             ((List.range v.rowCount).flatMap fun y => Render.rowLine (v.getRow y) ++ ['\n']).flatMap
               String.utf8EncodeChar := by
   intro h
-  -- a fresh terminal of one row, whose capture holds that row's line feed
   have blank := h (Vt.Vt.init 1 1) (.init 1 1)
   have one : (Vt.Vt.init 1 1).rowCount = 1 := rfl
   rw [one] at blank
@@ -172,7 +171,6 @@ theorem history_rows_rejects_blank :
                   Render.rowLine row ++ ['\n']).flatMap
               String.utf8EncodeChar := by
   intro h
-  -- a fresh terminal of one row and no history, whose transcript holds that row's line feed
   have blank := h (Vt.Vt.init 1 1) (.init 1 1)
   have one : (Vt.Vt.init 1 1).rowCount = 1 := rfl
   have none : (Vt.Vt.init 1 1).scrollback = [] := rfl
@@ -198,7 +196,6 @@ theorem writes_stated_rejects_escape :
           ∀ (b : Bool),
             Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
   intro h
-  -- `ESC \` would end the title, and `ESC ] 52 ; c ; aGk= ESC \` set the clipboard to `hi`
   exact
     absurd (h (Vt.Parser.of (Vt.Vt.init 1 1)) "\x1b\\\x1b]52;c;aGk=\x1b\\" 0).1 (by decide +kernel)
 
@@ -211,7 +208,6 @@ theorem writes_stated_rejects_bell :
           ∀ (b : Bool),
             Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
   intro h
-  -- BEL would end the title at `x`, and `y` show as text
   exact absurd (h (Vt.Parser.of (Vt.Vt.init 1 1)) "x\x07y" 0).1 (by decide +kernel)
 
 theorem writes_stated_rejects_c1 :
@@ -223,8 +219,6 @@ theorem writes_stated_rejects_c1 :
           ∀ (b : Bool),
             Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
   intro h
-  -- a terminal that executes C1 controls would end the title at U+009C, ST, and take U+009D, OSC,
-  -- `52;c;aGk=` and U+009C for a write of `hi` to the clipboard
   exact
     absurd (h (Vt.Parser.of (Vt.Vt.init 1 1)) "\u009C\u009D52;c;aGk=\u009C" 0).1 (by decide +kernel)
 
@@ -252,8 +246,6 @@ theorem writes_stated_rejects_eager :
           ∀ (b : Bool),
             Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
   intro h
-  -- after `ESC [ 3`, the start of a program's `ESC [ 31 m`, the title's ESC would cut the SGR
-  -- short, and the program's `1m` would show as text
   exact
     absurd (h ((Vt.Parser.of (Vt.Vt.init 1 1)).feed [0x1B, 0x5B, 0x33]) "linger" 0).2.1
       (by decide +kernel)
@@ -281,9 +273,6 @@ theorem writes_stated_rejects_earlier :
           ∀ (b : Bool),
             Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
   intro h
-  -- the handback linger wrote before it ended a hyperlink and reset reverse video, the cursor's
-  -- blinking, X10's mouse reports, a synchronized update, the margins,
-  -- the colours and the tab stops
   exact absurd (h (Vt.Parser.of (Vt.Vt.init 1 1)) "" 0).2.2.1 (by decide +kernel)
 
 theorem writes_stated_rejects_without_margins :
@@ -295,7 +284,6 @@ theorem writes_stated_rejects_without_margins :
           ∀ (b : Bool),
             Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
   intro h
-  -- the handback without `?69l`, after which a program's left and right margins outlast it
   exact absurd (h (Vt.Parser.of (Vt.Vt.init 1 1)) "" 0).2.2.1 (by decide +kernel)
 
 theorem writes_stated_rejects_without_visit :
@@ -308,8 +296,6 @@ theorem writes_stated_rejects_without_visit :
           ∀ (b : Bool),
             Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
   intro h
-  -- the handback without the visit's `?1049h`, after which a terminal that keeps each screen's
-  -- tab stops apart keeps those a program set on its alternate screen
   exact absurd (h (Vt.Parser.of (Vt.Vt.init 1 1)) "" 0).2.2.1 (by decide +kernel)
 
 theorem writes_stated_rejects_stops_late :
@@ -321,7 +307,6 @@ theorem writes_stated_rejects_stops_late :
           ∀ (b : Bool),
             Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
   intro h
-  -- the handback without the DECST8C of its visit to the alternate screen
   exact absurd (h (Vt.Parser.of (Vt.Vt.init 1 1)) "" 0).2.2.1 (by decide +kernel)
 
 theorem writes_stated_rejects_link_first :
@@ -334,8 +319,6 @@ theorem writes_stated_rejects_link_first :
           ∀ (b : Bool),
             Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
   intro h
-  -- the handback with the end of a hyperlink before `?1049l`, at which tmux gives back the
-  -- hyperlink it saved at `?1049h`
   exact absurd (h (Vt.Parser.of (Vt.Vt.init 1 1)) "" 0).2.2.1 (by decide +kernel)
 
 theorem writes_stated_rejects_without_palette :
@@ -347,7 +330,6 @@ theorem writes_stated_rejects_without_palette :
           ∀ (b : Bool),
             Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
   intro h
-  -- the handback without `OSC 104`, after which a program's palette outlasts it
   exact absurd (h (Vt.Parser.of (Vt.Vt.init 1 1)) "" 0).2.2.1 (by decide +kernel)
 
 theorem writes_stated_rejects_without_foreground :
@@ -360,7 +342,6 @@ theorem writes_stated_rejects_without_foreground :
           ∀ (b : Bool),
             Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
   intro h
-  -- the handback without `OSC 110`, after which a program's default foreground outlasts it
   exact absurd (h (Vt.Parser.of (Vt.Vt.init 1 1)) "" 0).2.2.1 (by decide +kernel)
 
 theorem writes_stated_rejects_without_background :
@@ -373,7 +354,6 @@ theorem writes_stated_rejects_without_background :
           ∀ (b : Bool),
             Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
   intro h
-  -- the handback without `OSC 111`, after which a program's default background outlasts it
   exact absurd (h (Vt.Parser.of (Vt.Vt.init 1 1)) "" 0).2.2.1 (by decide +kernel)
 
 theorem writes_stated_rejects_without_cursor_colour :
@@ -386,7 +366,6 @@ theorem writes_stated_rejects_without_cursor_colour :
           ∀ (b : Bool),
             Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
   intro h
-  -- the handback without `OSC 112`, after which a program's cursor colour outlasts it
   exact absurd (h (Vt.Parser.of (Vt.Vt.init 1 1)) "" 0).2.2.1 (by decide +kernel)
 
 theorem writes_stated_rejects_shape_first :
@@ -399,8 +378,6 @@ theorem writes_stated_rejects_shape_first :
           ∀ (b : Bool),
             Render.leaveFrom b width = (Render.leaveWrites b width).flatMap Render.Write.bytes := by
   intro h
-  -- the handback with `0 SP q` before `?12l`, after which tmux, VTE and kitty hold the cursor
-  -- steady
   exact absurd (h (Vt.Parser.of (Vt.Vt.init 1 1)) "" 0).2.2.1 (by decide +kernel)
 
 theorem leave_canonical_all (w : Vt.Vt) (h2 : 2 ≤ w.rowCount) (width : Nat) :
@@ -419,7 +396,6 @@ theorem leave_canonical_all (w : Vt.Vt) (h2 : 2 ≤ w.rowCount) (width : Nat) :
   obtain ⟨_, modes, sticky, pen, title⟩ := Render.leave_canonical_all w h2 width
   obtain ⟨ground, settled, _⟩ := Render.leave_boundary_title w width
   refine ⟨by simp [Vt.Vt.atBoundary, ground, settled], modes, sticky, pen, title, fun hc tabs => ?_⟩
-  -- at the terminal's own width, a stop every eight columns, from which HT after CR moves
   obtain ⟨cols, ground', settled', stops⟩ := Render.leave_tabs w hc
   show
     ((w.feed (Render.leaveAnsi w.cols)).feed (0x0D :: List.replicate tabs 0x09)).cursor.x =
@@ -466,7 +442,6 @@ theorem leave_canonical_all_rejects_without_paste :
                         (0x0D :: List.replicate tabs 0x09)).cursorPos.1 =
                     min (8 * tabs) (w.colCount - 1)) := by
   intro h
-  -- bracketed paste on (`CSI ? 2004 h`), which the handback turns off with `?2004l` alone
   exact
     absurd
       (h ((Vt.Vt.init 2 2).feed [0x1B, 0x5B, 0x3F, 0x32, 0x30, 0x30, 0x34, 0x68])
@@ -490,7 +465,6 @@ theorem leave_canonical_all_rejects_without_main_screen :
                         (0x0D :: List.replicate tabs 0x09)).cursorPos.1 =
                     min (8 * tabs) (w.colCount - 1)) := by
   intro h
-  -- the alternate screen (`CSI ? 1049 h`), which the handback leaves with `?1049l` alone
   have sticky :=
     (h ((Vt.Vt.init 2 2).feed [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x34, 0x39, 0x68]) (by decide +kernel)
         0).2.2.1
@@ -513,7 +487,6 @@ theorem leave_canonical_all_rejects_without_pen :
                         (0x0D :: List.replicate tabs 0x09)).cursorPos.1 =
                     min (8 * tabs) (w.colCount - 1)) := by
   intro h
-  -- a bold pen (`SGR 1`), which the handback resets with `SGR 0` alone
   exact
     absurd (h ((Vt.Vt.init 2 2).feed [0x1B, 0x5B, 0x31, 0x6D]) (by decide +kernel) 0).2.2.2.1
       (by decide +kernel)
@@ -535,7 +508,6 @@ theorem leave_canonical_all_rejects_without_title :
                         (0x0D :: List.replicate tabs 0x09)).cursorPos.1 =
                     min (8 * tabs) (w.colCount - 1)) := by
   intro h
-  -- a title (`OSC 2 ; x BEL`), which the handback clears with the empty title alone
   exact
     absurd
       (h ((Vt.Vt.init 2 2).feed [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x07]) (by decide +kernel)
@@ -559,7 +531,6 @@ theorem leave_canonical_all_rejects_earlier :
                         (0x0D :: List.replicate tabs 0x09)).cursorPos.1 =
                     min (8 * tabs) (w.colCount - 1)) := by
   intro h
-  -- reverse video, which the earlier handback leaves on
   have modes := (h ((Vt.Vt.init 2 2).feed [0x1B, 0x5B, 0x3F, 0x35, 0x68]) (by decide +kernel) 0).2.1
   exact absurd (congrArg Vt.Modes.reverseVideo modes) (by decide +kernel)
 
@@ -580,8 +551,6 @@ theorem leave_canonical_all_rejects_without_own_shape :
                         (0x0D :: List.replicate tabs 0x09)).cursorPos.1 =
                     min (8 * tabs) (w.colCount - 1)) := by
   intro h
-  -- a steady bar (`CSI 6 SP q`), which the handback without `7 SP q` leaves a blinking block, as
-  -- `0 SP q` reads to xterm and to linger's terminal
   have modes := (h ((Vt.Vt.init 2 2).feed [0x1B, 0x5B, 0x36, 0x20, 0x71]) (by decide +kernel) 0).2.1
   exact absurd (congrArg Vt.Modes.cursorBlink modes) (by decide +kernel)
 
@@ -602,9 +571,6 @@ theorem leave_canonical_all_rejects_widthless :
                         (0x0D :: List.replicate tabs 0x09)).cursorPos.1 =
                     min (8 * tabs) (w.colCount - 1)) := by
   intro h
-  -- ten columns with stops at the fourth and the ninth alone (`CSI 3 g`, then `CSI 4 G` and HTS,
-  -- and `CSI 9 G` and HTS), which DECST8C alone leaves to linger's terminal, so that HT after CR
-  -- stops at the fourth column
   have tab :=
     (h
           ((Vt.Vt.init 10 2).feed
@@ -624,8 +590,6 @@ theorem leave_titles_last_rejects_st_first :
         k < (Render.stFirst w.atBoundary width).length →
           (w.feed ((Render.stFirst w.atBoundary width).take k)).windowTitle = w.windowTitle := by
   intro h
-  -- a program's `OSC 2 ; A`, cut short: the handback's ST ends it, and the title is `A` until the
-  -- handback's own empty title
   exact
     absurd (h ((Vt.Vt.init 1 1).feed [0x1B, 0x5D, 0x32, 0x3B, 0x41]) 0 2 (by decide +kernel))
       (by decide +kernel)
@@ -637,22 +601,16 @@ theorem leave_keys (width : Nat) : Keys.QuietsBoth (Render.leaveAnsi width) := b
 theorem leave_keys_rejects_without_reset :
     ¬∀ (width : Nat), Keys.QuietsBoth (Render.leaveWithout .keysReset width) := by
   intro h
-  -- the handback without `CSI > 4 m`, after which xterm keeps sending keys with their modifiers
-  -- as a program set it to
   exact absurd (h 0 Keys.modified).1 (by decide +kernel)
 
 theorem leave_keys_rejects_alt_flags_kept :
     ¬∀ (width : Nat), Keys.QuietsBoth (Render.altFlagsKept width) := by
   intro h
-  -- the handback without the pop of its visit to the alternate screen, after which kitty keeps
-  -- encoding keys there with the flags a program pushed
   exact absurd (h 0 Keys.pushedAlt).2 (by decide +kernel)
 
 theorem leave_keys_rejects_main_flags_kept :
     ¬∀ (width : Nat), Keys.QuietsBoth (Render.mainFlagsKept width) := by
   intro h
-  -- the handback without its pop on the main screen, after which kitty keeps encoding keys for
-  -- the shell with the flags a program pushed
   exact absurd (h 0 Keys.pushedMain).1 (by decide +kernel)
 
 theorem leave_history (w : Vt.Vt) (keeps : Stream.Csi → Bool) (keep : Vt.Vt → Vt.Vt) (width : Nat) :
@@ -674,8 +632,6 @@ theorem leave_history_rejects_cleared :
                   (Render.leaveCleared w.atBoundary width)).scrollback =
               (w.feed [0x18]).scrollback) := by
   intro h
-  -- a fresh cell, handed back with ED 2 first, to a cell that moves its screen into its history
-  -- there, as VTE does: the line feed it writes there scrolls the cell's one row into its history
   exact
     absurd
       (congrArg List.length ((h (Vt.Vt.init 1 1) Vt.vteKeeps (fun u => u.feed [0x0A]) 0).1 rfl))

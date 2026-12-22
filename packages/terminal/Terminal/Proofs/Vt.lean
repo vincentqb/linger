@@ -1293,8 +1293,7 @@ theorem stick_setMode (v : Vt) (n : Nat) (on : Bool) (hr : on = false → n ≠ 
       | exact stick_enterAlt v
       | exact stick_leaveAltClear v
       | exact absurd rfl (hr rfl).2
-  · -- every remaining arm writes `modes`, the cursor or the saved slot only
-    rw [ite_eq_right h]
+  · rw [ite_eq_right h]
     fun_cases Vt.setMode v true n on
     all_goals
       first
@@ -1790,7 +1789,6 @@ theorem step_c0_inert {v : Vt} {b : UInt8} (hc0 : b < 0x20) (hact : b < 0x07 ∨
     (hc1 : ∀ p, v.pstate ≠ .c1 p) : v.step b = Vt.settle false v := by
   have hab := abortUtf8_idle b hu
   have hpr : v.prints b = false := prints_ctl v (.inl hc0)
-  -- the stages' byte tests, read as numbers below 32 and not 24, 26 or 27
   have hn : b.toNat < 32 := UInt8.lt_iff_toNat_lt.mp hc0
   have h27 : b.toNat ≠ 27 := fun h => hesc (UInt8.toNat_inj.mp h)
   have h24 : b.toNat ≠ 24 := fun h => hcan (UInt8.toNat_inj.mp h)
@@ -1894,7 +1892,6 @@ rather than a ring of blanks. -/
 theorem csiDispatch_su_history (v : Vt) (s : CsiState) :
     ∃ rows : List (Row × End),
       rows.length ≤ v.bot - v.top + 1 ∧ (v.csiDispatch s 0x53).sb = v.sb.pushAll rows := by
-  -- each scroll pushes the evicted row, with how it ends, or nothing
   have one (w : Vt) : w.scrollUp.sb = w.sb ∨ ∃ r e, w.scrollUp.sb = w.sb.push r e := by
     have hsb :
       w.scrollUp.sb =

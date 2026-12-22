@@ -627,8 +627,8 @@ theorem Decoder.feedAll_flatten (d : Decoder) (chunks : List (List UInt8))
       simp only [Bool.not_eq_true] at he
       subst he
       simp [Decoder.feedAll, Decoder.feed, hq]
-  | cons c cs ih =>
-    -- the decoder after one feed is quiescent again
+  | cons c cs
+    ih =>
     have hq' : takeFrames (d.feed c).1.buf = ((d.feed c).1.buf, false, []) := by
       by_cases he : d.errored
       · rw [Decoder.feed_errored d c he]
@@ -702,7 +702,6 @@ theorem takeFrames_quiet_msgs_le (buf chunk : List UInt8)
   case cons.cons.cons.cons.cons =>
     have hlen := congrArg List.length hb
     simp only [List.length_append, List.length_cons] at hlen
-    -- the buffer is no longer than the first frame's header and payload, less one byte
     have hbuf :
       ∀ len, (readU32 [l0, l1, l2, l3]).toNat = len → len ≤ maxPayload → buf.length ≤ 4 + len := by
       intro len hl _
@@ -1592,8 +1591,7 @@ theorem Framer.run_pending (id : Nat) (f : Framer) (ops : List (Option (List UIn
       unfold Framer.pending at hrel
       rw [Framer.release_decoder] at hrel
       by_cases he : f.decoder.errored
-      · -- a failed decoder decodes nothing more
-        have hnil : ∀ cs, Wire.feedAll wire.feed f.decoder cs = (f.decoder, []) := by
+      · have hnil : ∀ cs, Wire.feedAll wire.feed f.decoder cs = (f.decoder, []) := by
           intro cs
           induction cs with
           | nil => rfl

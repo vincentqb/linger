@@ -12,8 +12,6 @@ import all Terminal.Proofs.Held
 import all Terminal.Proofs.Decode
 import all Terminal.Proofs.Replay
 
--- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
-
 /-! # A repaint joins every mark to its glyph
 
 `Render.MarksJoined` reads output as a terminal does, for whether a combining mark joins the

@@ -184,8 +184,7 @@ theorem halfPair_mendAt_lt (row : Row) (n j : Nat) (hj : j < n) (h : row.halfPai
   refine ⟨fun h2 => ?_, fun h0 => ?_⟩
   · rw [hj0] at h2
     by_cases hn : j + 1 = n
-    · -- the column being repaired is this base's shadow, so it is not blanked
-      subst hn
+    · subst hn
       have hshadow : row.halfPair (j + 1) = false := by
         rw [halfPair_eq_false_iff]
         have hw : (row.at (j + 1)).width = 0 := h.1 h2
@@ -267,8 +266,7 @@ than a hypothesis. -/
 theorem mend_pairOk (row : Row) (x : Nat) (hx : x < row.size) : PairOk (Row.mend row) x := by
   have hsz : (Row.mend row).size = row.size := size_mend row
   refine ⟨fun h2 => ?_, fun h0 => ?_⟩
-  · -- a base keeps its shadow, and that shadow is canonical
-    have hhp := (halfPair_eq_false_iff (Row.mend row) x).mp (mend_halfPair row x hx)
+  · have hhp := (halfPair_eq_false_iff (Row.mend row) x).mp (mend_halfPair row x hx)
     have hw : ((Row.mend row).at (x + 1)).width = 0 := hhp.1 h2
     have hb : x + 1 < (Row.mend row).size := by
       rcases Nat.lt_or_ge (x + 1) (Row.mend row).size with h | h
@@ -300,7 +298,6 @@ theorem setIfInBounds_getD_self {α : Type} (r : Array α) (x : Nat) (d : α) :
 /-- The shadow case: a canonical shadow is written back unchanged. -/
 theorem mendAt_of_pairOk {row : Row} {x : Nat} (h : ∀ j, PairOk row j) :
     Row.mendAt row x = row := by
-  -- `halfPair` wants the width form; `PairOk` gives the stronger cell equation
   have hhp : row.halfPair x = false :=
     (halfPair_eq_false_iff row x).mpr
       ⟨fun h2 => by
@@ -308,8 +305,7 @@ theorem mendAt_of_pairOk {row : Row} {x : Nat} (h : ∀ j, PairOk row j) :
   unfold Row.mendAt
   rw [hhp, ite_eq_right (by decide)]
   split
-  · -- a shadow: `PairOk` at `x - 1` says it is already `Cell.shadow` of its base
-    rename_i h0
+  · rename_i h0
     have hw0 : (row.at x).width = 0 := by
       simp only [beq_iff_eq] at h0; exact h0
     obtain ⟨hne, hbase⟩ := (h x).2 hw0
@@ -530,8 +526,7 @@ theorem pairOk_mendSpan (row : Row) (a n : Nat) (hn : 0 < n)
   have hsp := mendSpan_spec row a n
   have hne := mendSpan_ne row a n
   rcases Nat.lt_or_ge j a with hja | hja
-  · -- left of the window: only column `a` of the neighbourhood can move
-    by_cases hj1 : j + 1 < a
+  · by_cases hj1 : j + 1 < a
     · exact
         (pairOk_congr j (hne _ (by omega)) (hne _ (by omega)) (hne _ (by omega))).2
           (hout j (by omega))
@@ -540,7 +535,6 @@ theorem pairOk_mendSpan (row : Row) (a n : Nat) (hn : 0 < n)
       refine ⟨fun h2 => ?_, fun h0 => ?_⟩
       · rw [hne j (by omega)] at h2 ⊢
         have hsh := hpj.1 h2
-        -- column `a` is a whole pair's shadow, which its repair step rewrites to itself
         have hwa : (row.at a).width = 0 := by
           rw [← hjeq, hsh]; rfl
         have hhalf : row.halfPair a = false := by
@@ -560,8 +554,7 @@ theorem pairOk_mendSpan (row : Row) (a n : Nat) (hn : 0 < n)
         rw [hne (j - 1) (by omega)]
         exact hpj.2 h0
   · rcases Nat.lt_or_ge j (a + n) with hjn | hjn
-    · -- inside the window
-      obtain ⟨hhalf, hshadow⟩ := hsp j hja hjn
+    · obtain ⟨hhalf, hshadow⟩ := hsp j hja hjn
       have hhf := (halfPair_eq_false_iff _ j).mp hhalf
       refine ⟨fun h2 => ?_, hhf.2⟩
       have hw1 := hhf.1 h2
@@ -569,8 +562,7 @@ theorem pairOk_mendSpan (row : Row) (a n : Nat) (hn : 0 < n)
       · have := (hsp (j + 1) (by omega) hin).2 hw1
         rw [Nat.add_sub_cancel] at this
         exact this.2
-      · -- the window's last column: it kept its cell, so `hedge` applies
-        have hjl : j = a + n - 1 := by omega
+      · have hjl : j = a + n - 1 := by omega
         have hkeep : (Row.mendSpan row a n).at j = row.at j := by
           rw [mendSpan_at_self row a n j hja hjn] at h2 ⊢
           rw [mendAt_self_of_two _ _ h2, mendSpan_ne row a (j - a) j (by omega)]
@@ -579,8 +571,7 @@ theorem pairOk_mendSpan (row : Row) (a n : Nat) (hn : 0 < n)
         rw [hjl] at h2 ⊢
         rw [show a + n - 1 + 1 = a + n from by omega]
         exact hedge h2
-    · -- right of the window: only column `a + n - 1` of the neighbourhood can move
-      by_cases hjr : a + n < j
+    · by_cases hjr : a + n < j
       · exact
           (pairOk_congr j (hne _ (by omega)) (hne _ (by omega)) (hne _ (by omega))).2
             (hout j (by omega))
@@ -593,7 +584,6 @@ theorem pairOk_mendSpan (row : Row) (a n : Nat) (hn : 0 < n)
         · rw [hne j (by omega)] at h0
           obtain ⟨hj0, hb2⟩ := hpj.2 h0
           refine ⟨hj0, ?_⟩
-          -- the base keeps its width: its repair step sees a whole pair
           have hl : a ≤ j - 1 := by omega
           rw [mendSpan_at_self row a n (j - 1) hl (by omega)]
           have hcur : (Row.mendSpan row a (j - 1 - a)).at (j - 1) = row.at (j - 1) :=
@@ -2005,8 +1995,7 @@ theorem rowOk_mend {cols : Nat} {row : Row} (hsize : row.size = cols)
       rw [size_mend]; exact hsize, cells_mend hcells, fun x => ?_⟩
   by_cases hx : x < row.size
   · exact mend_pairOk row x hx
-  · -- past the end every read is a default width-1 cell
-    have hz : ∀ j, row.size ≤ j → (Row.mend row).at j = default := by
+  · have hz : ∀ j, row.size ≤ j → (Row.mend row).at j = default := by
       intro j hj
       exact
         at_of_size_le _ _
@@ -2066,7 +2055,6 @@ theorem gridOk_of_except {cols rows y : Nat} {g : Array Row} (h : GridOkExcept c
     · rw [getD_set_self _ _ _ _ hb]
       exact rowOk_mend hrsz hcells
     · rw [Array.setIfInBounds_eq_of_size_le (Nat.le_of_not_lt hb)]
-      -- out of range: the read is the default row, which is reproducible
       rw [show g.getD y' (blankRow cols {}) = blankRow cols {} from by simp [Array.getD, hb]]
       exact rowOk_blankRow cols {}
   · rw [getD_set_ne _ _ _ _ _ hy']
@@ -2600,7 +2588,7 @@ theorem renderable_eraseScreen {v : Vt} (h : Renderable v) (m : Nat) :
   · exact renderable_foldl (fun u i hu => renderable_eraseRowSpan hu _ _ _) _ _
       (renderable_eraseLine h _)
   · exact renderable_foldl (fun u i hu => renderable_eraseRowSpan hu _ _ _) _ _ h
-  · -- ED 3 drops only the scrollback, which `Renderable` does not watch
+  ·
     exact renderable_congr h rfl rfl rfl rfl rfl
   · exact h
 
@@ -2662,7 +2650,6 @@ theorem renderable_toAlt {v : Vt} (h : Renderable v) : Renderable v.toAlt := by
   · rename_i hn
     have hv : v.altGrid = none := Option.not_isSome_iff_eq_none.mp hn
     refine ⟨h.kept hv, fun g s hs => ?_, fun hs => (nomatch hs), fun _ _ _ => rfl⟩
-    -- the stash is the main grid just left
     simp only [Option.some.injEq, Prod.mk.injEq] at hs
     obtain ⟨rfl, -⟩ := hs
     exact h.main
@@ -2875,7 +2862,7 @@ theorem renderable_stepEsc {v : Vt} (h : Renderable v) (b : UInt8) :
     | exact renderable_congr (renderable_lineFeed h) rfl rfl rfl rfl rfl
     | exact renderable_congr (renderable_lineFeed (renderable_carriageReturn h)) rfl rfl rfl rfl rfl
     | exact renderable_congr (renderable_reverseIndex h) rfl rfl rfl rfl rfl
-    | -- RIS: a fresh screen of the same dimensions
+    |
       exact renderable_congr (renderable_init v.cols v.rows) rfl rfl rfl rfl rfl
     | (repeat' split
        all_goals first
@@ -3077,7 +3064,6 @@ row at the new width, or a blank. -/
 theorem gridOk_reshape {cols : Nat} {g : Array Row} (back : List Row) (k r c : Nat)
     (h : ∀ y, RowOk cols (g.getD y (blankRow cols {}))) (hb : ∀ row ∈ back, RowOk c row) :
     GridOk c r (reshape g back k r c) := by
-  -- a source row that exists is one of `g`'s, whatever default the read carries
   have hsrc : ∀ (j : Nat), j < g.size → ∀ x, CellOk (Row.at (g.getD j (#[] : Row)) x) := by
     intro j hj x
     have hc := (h j).cells x

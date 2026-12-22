@@ -1585,7 +1585,6 @@ theorem org_setMode (v : Vt) (priv : Bool) (n : Nat) (on : Bool)
     have h6 : n ≠ 6 := fun e => h ⟨hp, Or.inl e⟩
     have h48 : on = false → n ≠ 1048 := fun ho e => h ⟨hp, Or.inr ⟨ho, Or.inl e⟩⟩
     have h49 : on = false → n ≠ 1049 := fun ho e => h ⟨hp, Or.inr ⟨ho, Or.inr e⟩⟩
-    -- private modes: only 6 and the two cursor restores touch origin, and those are excluded
     split
     all_goals
       first
@@ -1601,8 +1600,7 @@ theorem org_setMode (v : Vt) (priv : Bool) (n : Nat) (on : Bool)
             | exact org_leaveAltClear _
             | (rename_i hon; exact absurd rfl (h48 (by simpa using hon)))
             | (rename_i hon; exact absurd rfl (h49 (by simpa using hon))))
-  · -- non-private: only IRM (4), which is a different flag
-    repeat' split
+  · repeat' split
     all_goals rfl
 
 /-- A mode batch preserves origin when none of its requested modes is DECOM or a cursor
@@ -1724,8 +1722,6 @@ theorem close_priv (s : CsiState) : s.close.priv = s.priv := by
 
 theorem org_csiFinish (v : Vt) (s : CsiState) (final : UInt8) (hu : final ≠ 0x75)
     (hp : (s.priv == 0x3F) = false) : (v.csiFinish s final).modes.origin = v.modes.origin := by
-  -- every record `csiFinish` builds keeps `priv`, so one hypothesis covers
-  -- every dispatch site
   have hnot :
     ∀ (t : CsiState),
       t.priv = s.priv → ∀ (q : Prop) (p : Nat × Bool), ¬((t.priv == 0x3F) = true ∧ q) := by

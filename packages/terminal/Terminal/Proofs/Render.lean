@@ -5,8 +5,6 @@ import all Terminal.CoreCode.Render
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Render.Scrollback
 
--- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
-
 /-! # The restore stream, proved (façade)
 
 `Render.restore` is the byte stream a re-attaching client's terminal is fed, in steps of any

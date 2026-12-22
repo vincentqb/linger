@@ -9,8 +9,6 @@ import all Terminal.Proofs.Conform.Parse
 import all Init.Data.String.Legacy
 import all Terminal.Proofs.Marked
 
--- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
-
 /-! # The modes, both directions: the hand-back and the restore
 
 The lead-in that grounds any receiver, the hand-back's canonical modes
@@ -865,7 +863,6 @@ theorem mmap_irm (on : Bool) :
   by
   rw [irm_feed_eq on hg hu]; exact ⟨hg, hu, rfl⟩
 
--- Application keypad: `ESC =` (on) / `ESC >` (off)
 theorem mmap_keypad (on : Bool) :
     MMap (fun m => { m with appKeypad := on }) (if on then escSeq 0x3D else escSeq 0x3E) := by
   intro v hg hu
@@ -883,7 +880,6 @@ theorem mmap_keypad (on : Bool) :
   · simpa using step 0x3E (Or.inr rfl)
   · simpa using step 0x3D (Or.inl rfl)
 
--- Charset designations `ESC ( B` / `ESC ) B` and Shift-In `SI`: modes untouched
 theorem mmap_id_charset (i x : UInt8) (hi : i = 0x28 ∨ i = 0x29) (hlo : 0x30 ≤ x) (hhi : x ≤ 0x7E) :
     MMap id (escCharset i x) := fun _ hg hu => by
   rw [charset_feed_eq i x hi hlo hhi hg hu]
@@ -1043,10 +1039,6 @@ lead-in grounds `w`, then each mode chunk sets its field absolutely and the non-
 chunks leave modes alone, so the composite is the default record regardless of what
 the session left behind. -/
 theorem leave_modes (w : Vt) (width : Nat) : (w.feed (leaveAnsi width)).modes = ({} : Modes) := by
-  -- after the `ESC \` lead-in, the margins, the visit to the alternate screen and `?1049l` each
-  -- mode chunk sets its field absolutely and every other chunk leaves the modes alone, so the
-  -- composite transform is constant, whatever origin mode leaving the alternate screen restored
-  -- and whatever encoding the four encoding resets met
   rw [leave_chunks]
   simp only [List.append_assoc]
   rw [feed_append, feed_append, feed_append, feed_append, feed_append, feed_append]
@@ -1682,7 +1674,6 @@ theorem restore_modes_placed (v w : Vt) :
         mouse := keptMouse v.modes.mouse,
         synchronized := (w.feed (restoreBody v ++ cursorAnsi v)).modes.synchronized } := by
   simp only [restoreBody, feed_append]
-  -- through the DECSC slot the parser is ground; the title's leading `ESC` clears `u8need`
   have hg :=
     ends_tabsAnsi v _
       (ends_regionAnsi v _
@@ -1739,7 +1730,6 @@ the body ends `… charsetAnsi ++ penSgr v.pen`, `penSgr_feed` sets the pen to e
 `moveTo`) preserves it. -/
 theorem restore_pen_placed (v w : Vt) : (w.feed (restoreBody v ++ cursorAnsi v)).pen = v.pen := by
   simp only [restoreBody, feed_append]
-  -- through `modesAnsi`: ground by the `Ends` ladder, nothing pending after its final CSI
   have hg :=
     ends_modesAnsi v _
       (ends_titleAnsi v _

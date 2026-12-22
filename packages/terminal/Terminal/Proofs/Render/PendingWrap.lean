@@ -1056,7 +1056,6 @@ theorem cursorPendingAnsi_feed_eq (v w : Vt) (hg : Good w) (hr : Renderable w)
             cursor := v.cursor, pen := v.pen, last := none, ends := es,
             sb := { a.sb with ends := se } } := by
       simpa only [← hcols, ← hgrid] using hp
-    -- the preparation, the repaint and the finish, each fed whole
     have hsplit :
       ∀ p f g h i j : Bytes,
         w.feed (p ++ f ++ g ++ h ++ i ++ j) = ((w.feed p).feed f).feed (g ++ h ++ i ++ j) := by
@@ -1192,7 +1191,6 @@ theorem parkAnsi_frame_pen (w : Vt) (sv : Saved) (hg : Good w) (hr : Renderable 
           modes := if sv.origin then { w.modes with origin := true } else w.modes, last := none,
           ends := es, sb := { w.sb with ends := se } } := by
   generalize hm : (if sv.origin then { w.modes with origin := true } else w.modes) = M
-  -- the origin set: DECOM on homes the cursor into the whole-screen region
   obtain ⟨c1, l1, hw1⟩ :
     ∃ c1 l1,
       w.feed (if sv.origin then modeSet 6 true else []) =

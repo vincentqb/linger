@@ -5,7 +5,6 @@ import all Linger.Display.CoreCode.Status
 import Linger.Display.CoreCode.View
 import Linger.Display.CoreCode.Title
 import Linger.Display.CoreCode.Alert
--- The proof layer is module-private, so `utf8s_no_ctl` arrives through `import all`.
 import all Terminal.Proofs.Render
 import all Linger.Display.Proofs.Status
 import all Terminal.CoreCode.Vt

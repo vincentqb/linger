@@ -12,8 +12,6 @@ import all Terminal.Proofs.Stream
 import all Terminal.Proofs.Repeat
 import all Terminal.Proofs.Mediation
 
--- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
-
 /-! # The scanner keeps step with the terminal
 
 The mediator's scanner reads the terminal's output as the terminal's parser reads it: each state

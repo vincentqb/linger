@@ -8,8 +8,6 @@ import all Terminal.Proofs.Vt.Renderable
 import all Terminal.Proofs.Vt.History
 import all Terminal.Proofs.Vt.Rows
 
--- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
-
 /-! # The emulator's operations, as the reference's
 
 The screen half of `vt_conforms`: `screenOf` reads a terminal as a `Vt.Ref.Screen`, and each

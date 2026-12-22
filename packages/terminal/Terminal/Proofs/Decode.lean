@@ -11,8 +11,6 @@ import all Terminal.Proofs.Vt.Parser
 import all Terminal.Proofs.Render.Pen
 import all Terminal.Proofs.Controls
 
--- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
-
 /-! # Bytes from 0x80 read as the characters they decode to
 
 Between characters, the emulator reads a run of bytes from 0x80 as the reference decoder

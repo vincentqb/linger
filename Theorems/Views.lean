@@ -113,13 +113,11 @@ theorem status_declared : App.StatusDeclared Display.status Display.listing :=
 
 theorem status_declared_rejects_idle :
     ¬App.StatusDeclared (Display.Statuses.allIdle Display.status) Display.listing := by
-  -- a classifier that reads every row idle reads one whose daemon did not answer as idle
   intro h
   exact absurd ((h.1 { known := false } ⟨.none, .unknown⟩).mpr ⟨⟨rfl, rfl⟩, rfl⟩) (by decide)
 
 theorem status_declared_rejects_lumped :
     ¬App.StatusDeclared (Display.Statuses.lumped Display.status) Display.listing := by
-  -- the rule before asks never reads a bell or a notification since the last look as asking
   intro h
   have := (App.StatusDeclared.attention_iff h { asks := true } .asked).mpr rfl
   revert this
@@ -127,7 +125,6 @@ theorem status_declared_rejects_lumped :
 
 theorem status_declared_rejects_single :
     ¬App.StatusDeclared (Display.Statuses.single Display.status) Display.listing := by
-  -- one glyph hides a running program's work behind its ask
   intro h
   exact
     absurd
@@ -137,19 +134,16 @@ theorem status_declared_rejects_single :
 
 theorem status_declared_rejects_unknown_icon :
     ¬App.StatusDeclared (Display.Statuses.unknownIcon Display.status) Display.listing := by
-  -- one icon for every state
   intro h
   cases (h.2.2.1 .unknown .idle).mp rfl
 
 theorem status_declared_rejects_count :
     ¬App.StatusDeclared (Display.Statuses.counting Display.status) Display.listing := by
-  -- a count of every attention, the blank among them, is no summary of the asks and the unread
   intro h
   exact absurd (h.2.2.2.2.2.2.2.2.2.1 []) (by simp [Display.Statuses.counting])
 
 theorem status_declared_rejects_unknown_rows :
     ¬App.StatusDeclared Display.status (Display.Listings.unknownRows Display.listing) := by
-  -- a listing that reads every row unknown reads a saved session's ending as nothing
   intro h
   exact
     absurd (h.2.2.2.2.2.2.2.2.2.2.1 0 default).1
@@ -157,19 +151,16 @@ theorem status_declared_rejects_unknown_rows :
 
 theorem status_declared_rejects_idle_rows :
     ¬App.StatusDeclared Display.status (Display.Listings.idleRows Display.listing) := by
-  -- a listing that reads every row idle reads a daemon that sent nothing as idle, not `?`
   intro h
   exact absurd h.2.2.2.2.2.2.2.2.2.2.2 (by simp [Display.Listings.idleRows])
 
 theorem status_declared_rejects_swapped_icons :
     ¬App.StatusDeclared (Display.Statuses.swappedIcons Display.status) Display.listing := by
-  -- a ballot X for a program that exited 0, under a legend that says so
   intro h
   exact absurd (h.2.2.2.1 .exitedOk '✓' (by decide)) (by decide)
 
 theorem status_declared_rejects_swapped_words :
     ¬App.StatusDeclared (Display.Statuses.swappedWords Display.status) Display.listing := by
-  -- a legend that tells the check mark with a failure's words
   intro h
   obtain ⟨marks, states, legend, -, -, one, -⟩ := (App.StatusDeclared.icon_glyphs h).2.2.2.2.2
   have mem :
@@ -189,43 +180,36 @@ theorem status_declared_rejects_swapped_words :
 
 theorem status_declared_rejects_legend_reordered :
     ¬App.StatusDeclared (Display.Statuses.legendReordered Display.status) Display.listing := by
-  -- a legend that lists no answer first and an error last
   intro h
   exact absurd h.2.2.2.2.2.2.2.2.1 (by decide)
 
 theorem status_declared_rejects_one_mark :
     ¬App.StatusDeclared (Display.Statuses.oneMark Display.status) Display.listing := by
-  -- a bell marked with the dot of new lines
   intro h
   exact absurd ((h.2.1 .asked .unread).mp rfl) (by decide)
 
 theorem status_declared_rejects_blank_idle :
     ¬App.StatusDeclared (Display.Statuses.blankIdle Display.status) Display.listing := by
-  -- a quiet session's blank state column, the blank of no news
   intro h
   exact h.2.2.2.2.1 .none .idle rfl
 
 theorem status_declared_rejects_dash :
     ¬App.StatusDeclared (Display.Statuses.dashNone Display.status) Display.listing := by
-  -- a dash for no news
   intro h
   exact absurd h.2.2.2.2.2.1 (by decide)
 
 theorem status_declared_rejects_paused_unknown :
     ¬App.StatusDeclared (Display.Statuses.pausedUnknown Display.status) Display.listing := by
-  -- `paused` read back as no answer
   intro h
   exact absurd (h.2.2.2.2.2.2.1 .paused) (by decide)
 
 theorem status_declared_rejects_unread_none :
     ¬App.StatusDeclared (Display.Statuses.unreadNone Display.status) Display.listing := by
-  -- `unread` read back as no news
   intro h
   exact absurd (h.2.2.2.2.2.2.2.1 .unread) (by decide)
 
 theorem status_declared_rejects_ended_ok :
     ¬App.StatusDeclared Display.status (Display.Listings.endedOk Display.listing) := by
-  -- a program that ended with status 1 read as one that exited 0
   intro h
   have failed := (h.2.2.2.2.2.2.2.2.2.2.1 1 default).1.2
   simp [Display.Listings.endedOk, Display.listing, Listing.rowStatus, Status.classify,
@@ -233,7 +217,6 @@ theorem status_declared_rejects_ended_ok :
 
 theorem status_declared_rejects_peer_live :
     ¬App.StatusDeclared Display.status (Display.Listings.peerLive Display.listing) := by
-  -- a session a host lists as saved read as idle, with a daemon
   intro h
   obtain ⟨o, -, down, is⟩ := (h.2.2.2.2.2.2.2.2.2.2.1 0 ⟨.none, .idle⟩).2.2.1
   simp [Display.Listings.peerLive, Display.listing, Listing.rowStatus, Display.status,
@@ -243,7 +226,6 @@ theorem status_declared_rejects_peer_live :
 
 theorem status_declared_rejects_remote_saved :
     ¬App.StatusDeclared Display.status (Display.Listings.remoteSaved Display.listing) := by
-  -- a program a host says exited 0 read as one a resume runs again
   intro h
   exact absurd ((h.2.2.2.2.2.2.2.2.2.2.1 0 ⟨.none, .exitedOk⟩).2.2.2 (Or.inl rfl)) (by decide)
 
@@ -267,7 +249,6 @@ private theorem views_stable_rejects_resort_parts :
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         Display.listing := by
-  -- a visit lists `a` and `b`, then lists them again as `b` and `a`, unsorted
   intro h
   have kept := (h.1 false [.relist false ["a", "b"] []] _ rfl false ["b", "a"] []).1
   exact absurd kept (by decide)
@@ -286,7 +267,6 @@ private theorem views_stable_rejects_top_parts :
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         Display.listing := by
-  -- a visit that returns to `b` among `a` and `b` would land on `a`
   intro h
   have chosen := (h.2.1 false [] _ rfl [] (some "b") ["a", "b"] []).2.2.2.2.1 "b" rfl rfl (by simp)
   exact absurd chosen (by decide)
@@ -305,7 +285,6 @@ private theorem views_stable_rejects_full_parts :
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         Display.listing := by
-  -- two equal frames would cost the full repaint's clear, where the update writes nothing
   intro h
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -338,7 +317,6 @@ private theorem views_stable_rejects_polling_parts :
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         Display.listing := by
-  -- a chooser that fetched remote rows for every listing would fetch them for its second
   intro h
   have second := (h.2.2.2.1 [.list]).mp rfl
   simp at second
@@ -357,8 +335,6 @@ private theorem views_stable_rejects_unheld_parts :
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         Display.listing := by
-  -- `s`, shown idle, then listed live with no answer, would show no answer for the idle row it
-  -- showed
   intro h
   have shown :=
     congrArg Selector.Picker.Snapshot.records
@@ -381,7 +357,6 @@ private theorem views_stable_rejects_window_parts :
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step
         (Seen.windowed Session.infoFields State.seen) Display.listing := by
-  -- by the window, a program that wrote reads working once a tick records when
   intro h
   have := congrArg Seen.running (h.2.2.2.2.1 Session.wroteUnticked [0])
   simp only [List.map_cons, List.map_nil, Session.trace] at this
@@ -419,7 +394,6 @@ private theorem views_stable_rejects_every_sample_parts :
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         (Display.Listings.everySample Display.listing) := by
-  -- `b`'s ask, known already, would be told again
   intro h
   have told :=
     ((h.2.2.2.2.2.2.1 0 [("b", 1)] [("b", some 1)] "a" "b").1).mp
@@ -463,7 +437,6 @@ private theorem views_stable_rejects_before_attach_parts :
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         (Display.Listings.beforeAttach Display.listing) := by
-  -- `b`'s ask, which began before the attach, would be told
   intro h
   have told :=
     ((h.2.2.2.2.2.2.1 1 [] [("b", some 0)] "a" "b").1).mp
@@ -617,7 +590,6 @@ private theorem views_stable_rejects_relist_clears_parts :
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         Display.listing := by
-  -- a visit with `a` typed would lose it when it lists again
   intro h
   have printable : Input.printable 'a' = true := (Input.printable_iff 'a').mpr (by decide)
   have typed :
@@ -646,7 +618,6 @@ private theorem views_stable_rejects_stale_descriptions_parts :
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         Display.listing := by
-  -- a visit that lists `a` again, now described as `x`, would keep no description
   intro h
   have taken := (h.1 false [] _ rfl false ["a"] [("a", "x")]).2.2.1
   exact absurd taken (by decide)
@@ -665,7 +636,6 @@ private theorem views_stable_rejects_listed_order_parts :
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         Display.listing := by
-  -- a view that showed `b` above `a` would enter with `a` above `b`, as listed
   intro h
   have kept := (h.2.1 false [] _ rfl ["b", "a"] none ["a", "b"] []).1
   exact absurd kept (by decide)
@@ -684,7 +654,6 @@ private theorem views_stable_rejects_enter_clears_parts :
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         Display.listing := by
-  -- `a` typed before the first listing would be lost when it comes
   intro h
   have printable : Input.printable 'a' = true := (Input.printable_iff 'a').mpr (by decide)
   have typed :
@@ -712,7 +681,6 @@ private theorem views_stable_rejects_focus_always_parts :
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         Display.listing := by
-  -- with `a` typed, a visit that returns to `b` among `a` and `b` would land on `b`
   intro h
   have printable : Input.printable 'a' = true := (Input.printable_iff 'a').mpr (by decide)
   have typed :
@@ -751,8 +719,6 @@ private theorem views_stable_rejects_self_update_parts :
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         Display.listing := by
-  -- over the frame of a listing still loading, an update to the loaded frame would leave the
-  -- terminal as it was
   intro h
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -783,7 +749,6 @@ private theorem views_stable_rejects_self_update_parts :
   simp only [Selector.Machine.selfUpdate, loading, loaded] at brought
   rw [show Selector.impl.update = Selector.Picker.update from rfl, Selector.Picker.update,
     same] at brought
-  -- the first cell stays faint, where the loaded frame draws it reversed
   exact absurd (congrArg (fun r => r[0]!.pen.reverse) brought) (by decide +kernel)
 
 theorem views_stable_rejects_self_update :
@@ -800,7 +765,6 @@ private theorem views_stable_rejects_forgets_frame_parts :
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         Display.listing := by
-  -- an update between two equal frames would paint their row again over a blank terminal
   intro h
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -836,7 +800,6 @@ private theorem views_stable_rejects_anew_twice_parts :
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         (Display.Listings.anewTwice Display.listing) := by
-  -- `a`, asking anew after an ask known, would be named twice
   intro h
   have once := (h.2.2.2.2.2.2.1 0 [("a", 1)] [("a", some 2)] "" "a").2.1 (by decide)
   exact absurd once (by decide)
@@ -855,7 +818,6 @@ private theorem views_stable_rejects_alerts_reversed_parts :
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         (Display.Listings.alertsReversed Display.listing) := by
-  -- `a` and `b`, both asking since the client attached, would be told `b` first
   intro h
   have ordered := (h.2.2.2.2.2.2.1 0 [] [("a", some 1), ("b", some 1)] "" "a").2.2
   exact absurd ordered (by decide)
@@ -875,7 +837,6 @@ private theorem views_stable_rejects_drops_unknown_parts :
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         (Display.Listings.dropsUnknown Display.listing) := by
-  -- a row with no answer would be dropped
   intro h
   have kept := (h.2.2.2.2.2.2.2.1 (α := Status.Status) id [⟨.none, .unknown⟩]).1
   exact absurd kept (by decide)
@@ -894,7 +855,6 @@ private theorem views_stable_rejects_reflexive_parts :
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         (Display.Listings.reflexiveBefore Display.listing) := by
-  -- `a` would come before itself
   intro h
   exact absurd (h.2.2.2.2.2.2.2.2.2.2.2.1 "a" "a" "a").1 (by decide)
 
@@ -912,7 +872,6 @@ private theorem views_stable_rejects_length_first_parts :
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         (Display.Listings.lengthFirst Display.listing) := by
-  -- `z` before `aa` by length and `aa` before `b` by name, but not `z` before `b`
   intro h
   have chained :=
     (h.2.2.2.2.2.2.2.2.2.2.2.1 "z" "aa" "b").2.1 (by decide +kernel) (by decide +kernel)
@@ -932,7 +891,6 @@ private theorem views_stable_rejects_relist_top_parts :
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         Display.listing := by
-  -- on the second of two rows, a listing of the same rows would put the cursor on the first
   intro h
   have kept :=
     (h.1 false [.enter [] none ["a", "b"] [], .key .down]
@@ -954,7 +912,6 @@ private theorem views_stable_rejects_silent_notice_parts :
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         (Display.Listings.silentNotice Display.listing) := by
-  -- a bell of `a` would reach no desktop
   intro h
   have told := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "a" ""
   revert told
@@ -974,7 +931,6 @@ private theorem views_stable_rejects_bidi_notice_parts :
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         (Display.Listings.bidiNotice Display.listing) := by
-  -- a notice of `a` that holds U+202E would reach a desktop with it, where linger writes U+FFFD
   intro h
   have told := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "a" "\u202E"
   revert told
@@ -994,7 +950,6 @@ private theorem views_stable_rejects_titleless_parts :
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         (Display.Listings.titleless Display.listing) := by
-  -- the title of a quiet session `a` would be empty
   intro h
   have titled := congrArg String.length (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "a" "" "" 10)
   revert titled
@@ -1016,8 +971,6 @@ private theorem views_stable_rejects_bidi_title_parts :
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         (Display.Listings.bidiTitle Display.listing) := by
-  -- the title of `a` whose program titles itself U+202E would be `a · ` and U+202E, where linger's
-  -- title is `a · ` and U+FFFD
   intro h
   have titled := congrArg String.toList (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "a" "\u202E" "" 10)
   revert titled
@@ -1098,7 +1051,6 @@ private theorem views_stable_rejects_relists_read_only_parts :
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         Display.listing := by
-  -- a visit that offers creation would stop offering it when it lists again
   intro h
   have kept := (h.1 true [] _ rfl false [] []).2.2.2.1
   exact absurd kept (by decide)
@@ -1117,7 +1069,6 @@ private theorem views_stable_rejects_undescribed_parts :
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         Display.listing := by
-  -- a visit whose first listing describes `a` as `x` would keep no description
   intro h
   have taken := (h.2.1 true [] _ rfl [] none ["a"] [("a", "x")]).2.2.1
   exact absurd taken (by decide)
@@ -1136,7 +1087,6 @@ private theorem views_stable_rejects_enters_read_only_parts :
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         Display.listing := by
-  -- a visit that offers creation would stop offering it when its first listing comes
   intro h
   have kept := (h.2.1 true [] _ rfl [] none [] []).2.2.2.1
   exact absurd kept (by decide)
@@ -1155,7 +1105,6 @@ private theorem views_stable_rejects_suffixed_parts :
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         (Display.Listings.suffixed Display.listing) := by
-  -- people read `w` before `w1`, which the suffixed order puts after it, as `wx` after `w1x`
   intro h
   have same := congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 "w") "w1"
   have suffixed : Display.View.before "wx" "w1x" = false := by decide +kernel
@@ -1194,8 +1143,6 @@ private theorem views_stable_rejects_framed_twice_parts :
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         Display.listing := by
-  -- the opening frame of one row two columns wide, written twice, is twice as long as an SGR 0,
-  -- the cursor's home and its row's paint
   intro h
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1237,8 +1184,6 @@ private theorem views_stable_rejects_padded_rows_parts :
             (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         Display.listing := by
-  -- the opening frame's row, as an update compares it, begins with two SGR 0s, where the frame
-  -- paints it after one
   intro h
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1279,8 +1224,6 @@ theorem chooser_shows :
 theorem chooser_shows_rejects_blank :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.blank Selector.impl) Display.status
         Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
-  -- before the first listing, a terminal four columns wide and one row tall would stay blank
-  -- where linger's frame shows `  L`, the start of `  Loading sessions…`
   rintro ⟨h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1296,8 +1239,6 @@ theorem chooser_shows_rejects_blank :
 theorem chooser_shows_rejects_hidden_query :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.hidesQuery Selector.impl)
         Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
-  -- with `a` typed, on a terminal eight columns wide and two rows tall, the query line would show
-  -- `  › Fin`, the start of an empty query's placeholder, where linger's frame shows `  › a 0`
   rintro ⟨h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1321,9 +1262,6 @@ theorem chooser_shows_rejects_hidden_query :
 theorem chooser_shows_rejects_bidi_shown :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.bidiShown Selector.impl) Display.status
         Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
-  -- with U+202E typed, on a terminal eight columns wide and two rows tall, the query line would
-  -- show U+2060, which takes no column, joined to the blank before it, where linger's frame shows
-  -- `?`
   rintro ⟨h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1351,9 +1289,6 @@ theorem chooser_shows_rejects_bidi_shown :
 theorem chooser_shows_rejects_fixed_cursor :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.fixedCursor Selector.impl)
         Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
-  -- with the cursor on the second of two rows, on a terminal four columns wide and eight rows
-  -- tall, that row would show `   `, as linger's frame does with the cursor on the first row,
-  -- where linger's frame marks it `  ▸`
   rintro ⟨h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1377,9 +1312,6 @@ theorem chooser_shows_rejects_fixed_cursor :
 theorem chooser_shows_rejects_always_colors :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.alwaysColors Selector.impl)
         Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
-  -- with `a` listed and color off, on a terminal eight columns wide and three rows tall, its row
-  -- would show its state's glyph in yellow, as linger's frame does in color, where linger's frame
-  -- shows it in the terminal's default color
   rintro ⟨h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1403,9 +1335,6 @@ theorem chooser_shows_rejects_always_colors :
 theorem chooser_shows_rejects_never_colors :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.neverColors Selector.impl)
         Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
-  -- with `a` listed and color on, on a terminal eight columns wide and three rows tall, its row
-  -- would show its state's glyph in the terminal's default color, as linger's frame does with
-  -- color off, where linger's frame shows it in yellow
   rintro ⟨h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1429,9 +1358,6 @@ theorem chooser_shows_rejects_never_colors :
 theorem chooser_shows_rejects_faintless :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.faintless Selector.impl) Display.status
         Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
-  -- with an idle `a` listed and color off, on a terminal eight columns wide and three rows tall,
-  -- its row would show its state's glyph in no faint, as linger's frame in the plain paint does,
-  -- where linger's frame under NO_COLOR shows it faint
   rintro ⟨h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1457,8 +1383,6 @@ theorem chooser_shows_rejects_faintless :
 theorem chooser_shows_rejects_unreversed :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.unreversed Selector.impl)
         Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
-  -- with `a` listed under the cursor, on a terminal eight columns wide and three rows tall, its
-  -- row would show in the terminal's default pen, where linger's frame shows it in reverse video
   rintro ⟨h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1475,9 +1399,6 @@ theorem chooser_shows_rejects_unreversed :
 theorem chooser_shows_rejects_ununderlined :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.ununderlined Selector.impl)
         Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
-  -- with `a` typed and `a` and `ba` listed, on a terminal twelve columns wide and four rows tall,
-  -- the row of `a`, under the cursor, would show the `a` the query matches in reverse video alone,
-  -- where linger's frame also underlines it
   rintro ⟨h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1494,9 +1415,6 @@ theorem chooser_shows_rejects_ununderlined :
 theorem chooser_shows_rejects_underlines_all :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.underlinesAll Selector.impl)
         Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
-  -- with `a` typed and `a` and `ba` listed, on a terminal twelve columns wide and four rows tall,
-  -- the query line would show `  › a` underlined, where linger's frame underlines only the
-  -- characters of a name the query matches
   rintro ⟨h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1513,8 +1431,6 @@ theorem chooser_shows_rejects_underlines_all :
 theorem chooser_shows_rejects_shaped :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.shaped Selector.impl) Display.status
         Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
-  -- over a terminal four columns wide and one row tall whose cursor a program made a steady block
-  -- (DECSCUSR 2), a frame would leave the terminal's default shape, where linger's keeps the block
   rintro ⟨-, h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1532,8 +1448,6 @@ theorem chooser_shows_rejects_shaped :
 theorem chooser_shows_rejects_titled :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.titled Selector.impl) Display.status
         Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
-  -- over an untitled terminal four columns wide and one row tall, a frame would title the window
-  -- `linger`, where linger's leaves it untitled
   rintro ⟨-, h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1549,8 +1463,6 @@ theorem chooser_shows_rejects_titled :
 theorem chooser_shows_rejects_unpasted :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.unpasted Selector.impl) Display.status
         Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
-  -- over a terminal four columns wide and one row tall with bracketed paste on, a frame would
-  -- turn it off, where linger's leaves it on
   rintro ⟨-, h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1568,8 +1480,6 @@ theorem chooser_shows_rejects_unpasted :
 theorem chooser_shows_rejects_cursor_shown :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.cursorShown Selector.impl)
         Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
-  -- over a terminal four columns wide and one row tall with its cursor hidden, a frame would show
-  -- it, where linger's leaves it hidden
   rintro ⟨-, h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1587,8 +1497,6 @@ theorem chooser_shows_rejects_cursor_shown :
 theorem chooser_shows_rejects_rows_unpasted :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.rowsUnpasted Selector.impl)
         Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
-  -- over a terminal four columns wide and one row tall with bracketed paste on, an update that
-  -- paints every row would turn it off, where linger's leaves it on
   rintro ⟨-, h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1607,8 +1515,6 @@ theorem chooser_shows_rejects_rows_unpasted :
 theorem chooser_shows_rejects_notified :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.notified Selector.impl) Display.status
         Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
-  -- over a terminal four columns wide and one row tall, a frame would begin by posting a desktop
-  -- notification (OSC 9), which draws nothing, where linger's frame only draws
   rintro ⟨-, h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1622,8 +1528,6 @@ theorem chooser_shows_rejects_notified :
 theorem chooser_shows_rejects_unblinked :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.unblinked Selector.impl) Display.status
         Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
-  -- over a terminal four columns wide and one row tall, a frame would begin by stopping the
-  -- cursor's blinking (DECRST 12), which draws nothing, where linger's frame only draws
   rintro ⟨-, h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1637,8 +1541,6 @@ theorem chooser_shows_rejects_unblinked :
 theorem chooser_shows_rejects_synced :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.synced Selector.impl) Display.status
         Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
-  -- over a terminal four columns wide and one row tall, a frame would begin a synchronized update
-  -- (DECSET 2026), which draws nothing, where linger's frame only draws
   rintro ⟨-, h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1652,8 +1554,6 @@ theorem chooser_shows_rejects_synced :
 theorem chooser_shows_rejects_belled :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.belled Selector.impl) Display.status
         Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
-  -- over a terminal four columns wide and one row tall, a frame would begin by ringing the bell,
-  -- which draws nothing, where linger's frame only draws
   rintro ⟨-, h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1667,8 +1567,6 @@ theorem chooser_shows_rejects_belled :
 theorem chooser_shows_rejects_saved :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.saved Selector.impl) Display.status
         Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
-  -- over a terminal four columns wide and one row tall, a frame would begin by saving the cursor
-  -- (DECSC), which draws nothing, where linger's frame only draws
   rintro ⟨-, h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1682,9 +1580,6 @@ theorem chooser_shows_rejects_saved :
 theorem chooser_shows_rejects_rows_notified :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.rowsNotified Selector.impl)
         Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
-  -- over a terminal four columns wide and one row tall, an update that paints every row would
-  -- post a desktop notification (OSC 9) after the first, which draws nothing, where linger's
-  -- update only draws
   rintro ⟨-, h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1700,9 +1595,6 @@ theorem chooser_shows_rejects_rows_notified :
 theorem chooser_shows_rejects_underline_coloured :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.underlineColoured Selector.impl)
         Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
-  -- over a terminal four columns wide and one row tall, an update that paints every row would
-  -- set the underline's colour (SGR 58) after the first row's pen reset, which the model does not
-  -- state, where linger's update only draws
   rintro ⟨-, h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1718,9 +1610,6 @@ theorem chooser_shows_rejects_underline_coloured :
 theorem chooser_shows_rejects_rows_marked :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.rowsMarked Selector.impl)
         Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
-  -- over a terminal four columns wide and one row tall, an update that paints every row would
-  -- write a combining acute accent (U+0301) right after the CUP to the first row, with no
-  -- character before it in the row to carry it, where linger's update only draws
   rintro ⟨-, h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1736,9 +1625,6 @@ theorem chooser_shows_rejects_rows_marked :
 theorem chooser_shows_rejects_rows_overridden :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.rowsOverridden Selector.impl)
         Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
-  -- over a terminal four columns wide and one row tall, an update that paints every row would
-  -- write RIGHT-TO-LEFT OVERRIDE (U+202E), which takes no column, right after the CUP to the first
-  -- row, where linger's update only draws
   rintro ⟨-, h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1754,9 +1640,6 @@ theorem chooser_shows_rejects_rows_overridden :
 theorem chooser_shows_rejects_marks_overflowed :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.marksOverflowed Selector.impl)
         Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
-  -- with `e` and eight combining acute accents typed, on a terminal eight columns wide and two
-  -- rows tall, an update that paints every row would write nine accents on the query's `e`, where
-  -- linger's update writes the eight a cell holds
   rintro ⟨-, h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1772,9 +1655,6 @@ theorem chooser_shows_rejects_marks_overflowed :
 theorem chooser_shows_rejects_charsets_kept :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.charsetsKept Selector.impl)
         Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
-  -- a terminal four columns wide and one row tall whose G0 a program set to DEC Special Graphics
-  -- (`ESC ( 0`) is one the chooser takes, and the takeover as linger wrote it until now leaves G0
-  -- there, where a frame's `q` draws a line of a box
   rintro ⟨-, -, h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1787,10 +1667,6 @@ theorem chooser_shows_rejects_charsets_kept :
 theorem chooser_shows_rejects_region_kept :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.regionKept Selector.impl)
         Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
-  -- a terminal one column wide and three rows tall, on the alternate screen with the scroll region
-  -- a program set to its first two rows (`CSI ? 1049 h`, `CSI 1 ; 2 r`), is one the chooser takes,
-  -- and the takeover as linger wrote it until now keeps that region, where a frame's last row
-  -- scrolls the rows above it away
   rintro ⟨-, -, h, -⟩
   have init :=
     Vt.Live.init (init := Vt.Vt.init) (feed := Vt.Vt.feed) (resize := Vt.Vt.resize) (quiesce :=
@@ -1805,8 +1681,6 @@ theorem chooser_shows_rejects_region_kept :
 theorem chooser_shows_rejects_padded_paints :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.paddedPaints Selector.impl)
         Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
-  -- on a terminal two columns wide and one row tall, the opening frame's row would be its paint
-  -- after two SGR 0, where the renderer's paint of the row it shows comes after one
   rintro ⟨-, -, -, h, -⟩
   have padded :=
     (h (Selector.Picker.opening true) {} (fun _ => default) false .attributes false none 2 1).trans
@@ -1825,8 +1699,6 @@ theorem chooser_shows_rejects_padded_paints :
 theorem chooser_shows_rejects_unsized :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.unsized Selector.impl) Display.status
         Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
-  -- on a terminal 1001 columns wide and one row tall, a size a terminal may report and the
-  -- emulator never has, the opening frame would write nothing, where linger's begins with an SGR 0
   rintro ⟨-, -, -, -, h, -⟩
   have framed :=
     h (Selector.Picker.opening true) {} (fun _ => default) false .attributes false none 1001 1
@@ -1843,9 +1715,6 @@ theorem chooser_shows_rejects_unsized :
 theorem chooser_shows_rejects_leaves_alt :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.leavesAlt Selector.impl) Display.status
         Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
-  -- on a terminal 1001 columns wide and one row tall, the opening frame would first leave the
-  -- alternate screen, `CSI ? 1049 l`, and paint over the screen the chooser took, where linger's
-  -- frame is its rows' paints alone
   rintro ⟨-, -, -, -, h, -⟩
   have framed :=
     (h (Selector.Picker.opening true) {} (fun _ => default) false .attributes false none 1001
@@ -1868,8 +1737,6 @@ theorem chooser_shows_rejects_leaves_alt :
 theorem chooser_shows_rejects_cup_short :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.cupShort Selector.impl) Display.status
         Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
-  -- over a terminal that shows nothing, an update to a row `A` would move to it with `CSI 1 H`,
-  -- where linger's moves with `CSI 1 ; 1 H`
   rintro ⟨-, -, -, -, -, h, -⟩
   have updated := h [] [[0x41]]
   have short : Terminal.Vt.Ref.csi [1] 0x48 = [27, 91, 49, 72] := by cbv
@@ -1883,8 +1750,6 @@ theorem chooser_shows_rejects_cup_short :
 theorem chooser_shows_rejects_tall_update :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.tallUpdate Selector.impl)
         Display.status Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
-  -- over a terminal that shows nothing, an update to 1001 rows, as many as a terminal may report
-  -- and more than the emulator ever has, would write nothing, where linger's writes each row
   rintro ⟨-, -, -, -, -, h, -⟩
   have quiet :
     (Selector.Machine.tallUpdate Selector.impl).update [] ([0x41] :: List.replicate 1000 [0x41]) =
@@ -1900,9 +1765,6 @@ theorem chooser_shows_rejects_tall_update :
 theorem chooser_shows_rejects_names_only :
     ¬Selector.Picker.Shows.on Terminal.ops (Selector.Machine.namesOnly Selector.impl) Display.status
         Display.listing Fuzzy.align Terminal.Render.rowAnsi := by
-  -- a listed target `a` whose record says it is idle would be drawn, in a snapshot laid out as
-  -- the chooser draws each, from its name alone, with an unknown status, where linger draws its
-  -- record
   rintro ⟨-, -, -, -, -, -, h⟩
   have row :=
     h { candidates := ["a"], records := [[("name", "a"), ("status", "idle")]], layout := some {} }
@@ -2124,7 +1986,6 @@ theorem listing_exact_rejects_tsv :
         App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
         Import.impl := by
   intro h
-  -- a session `a`'s porcelain opens with `{`, where the tab-separated block opens with `name`
   have same :=
     congrArg (fun text : String => text.toList.head?) (h.2.2.2.2.2.2.1 [[("name", "a")]]).2
   have opens :
@@ -2153,7 +2014,6 @@ theorem listing_exact_rejects_own :
         App.Serve.json ExactJSON.encodeLines (Selector.Machine.ownList Selector.impl) Target.impl
         Import.impl := by
   intro h
-  -- a chooser that read a list of its own would show a session `mine` where the listing shows none
   obtain ⟨snapshot, read, names, -⟩ :=
     h.2.2.2.2.2.2.2.1 []
       (by simp [App.Serve.json_records, App.Serve.records, Linger.Display.Listing.records])
@@ -2195,7 +2055,6 @@ theorem listing_exact_rejects_raw :
         (App.Serve.Json.raw App.Serve.json) ExactJSON.encodeLines Selector.impl Target.impl
         Import.impl := by
   intro h
-  -- serve's record holds the control character a listing shows replaced
   have unkeyed : "".map Terminal.Render.textChar = "" := String.ext (by simp [String.toList_map])
   have same := (h.2.2.2.2.2.2.1 [[("", String.singleton '\x01')]]).1
   simp only [App.Serve.Json.raw, List.map_cons, List.map_nil, unkeyed, List.cons.injEq,
@@ -2217,7 +2076,6 @@ theorem listing_exact_rejects_unstatused :
     ¬App.ListingExact (Display.Listings.unstatused Display.listing) Display.status
         Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
-  -- a caption that skips the status text shows nothing of a program that gives only that
   intro h
   exact absurd (h.2.2.1 [("status_text", "s")]).1 (by decide)
 
@@ -2225,7 +2083,6 @@ theorem listing_exact_rejects_undescribed :
     ¬App.ListingExact (Display.Listings.undescribed Display.listing) Display.status
         Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
-  -- a caption that skips the description shows nothing of a session an older linger described
   intro h
   exact absurd (h.2.2.1 [("description", "d")]).1 (by decide)
 
@@ -2237,7 +2094,6 @@ theorem listing_exact_rejects_repeated_program :
     ¬App.ListingExact (Display.Listings.repeatsProgram Display.listing) Display.status
         Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
-  -- `vim` beside a caption that already names it
   intro h
   have repeated := (h.2.2.1 [("title", "vim"), ("fg", "vim")]).2
   have fg : Listing.foreground [("fg", "vim")] = "vim" := by decide
@@ -2255,7 +2111,6 @@ theorem listing_exact_rejects_cut_whole :
     ¬App.ListingExact (Display.Listings.cutWhole Display.listing)
         Display.status Terminal.Render.textChar App.Serve.json
         ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
-  -- `main` cut from its own row three columns wide
   intro h
   exact absurd (h.2.2.2.1 (some 3) {} [("name", "main")]).1 (by decide)
 
@@ -2263,7 +2118,6 @@ theorem listing_exact_rejects_cut_name :
     ¬App.ListingExact (Display.Listings.cutName Display.listing)
         Display.status Terminal.Render.textChar App.Serve.json
         ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
-  -- `main` cut to a name column two wide, while the row's text holds it whole
   intro h
   obtain ⟨blanks, -, laid⟩ := (h.2.2.2.2.1 { nameCol := 2 } [("name", "main")]).1
   have lengths := congrArg List.length laid
@@ -2284,7 +2138,6 @@ theorem listing_exact_rejects_drops_socket :
     ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar
         App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
         (Import.Importer.dropsSocket Import.impl) := by
-  -- the kill of the saved pane `a` removes the socket `a`
   intro h
   exact
     absurd
@@ -2296,7 +2149,6 @@ theorem listing_exact_rejects_drops_checkpoint :
     ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar
         App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
         (Import.Importer.dropsCheckpoint Import.impl) := by
-  -- the kill of the saved pane `a` deletes the checkpoint `a`
   intro h
   exact
     absurd
@@ -2308,7 +2160,6 @@ theorem listing_exact_rejects_drops_entry :
     ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar
         App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
         (Import.Importer.dropsEntry Import.impl) := by
-  -- the kill of the saved pane `a` frees the name `a`
   intro h
   exact
     absurd
@@ -2320,7 +2171,6 @@ theorem listing_exact_rejects_drops_notify :
     ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar
         App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
         (Import.Importer.dropsNotify Import.impl) := by
-  -- the kill of the saved pane `a` removes the notification socket `a`
   intro h
   exact
     absurd
@@ -2332,7 +2182,6 @@ theorem listing_exact_rejects_lists_all :
     ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar
         App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
         (Import.Importer.listsAll Import.impl) := by
-  -- the saved pane `a` listed after its kill recorded its end
   intro h
   exact
     (h.2.2.2.2.2.2.2.2.1 ⟨[], [], [], [], [], []⟩ ⟨[], [], ["a"], [], [], []⟩
@@ -2344,7 +2193,6 @@ theorem listing_exact_rejects_overflow_joined :
     ¬App.ListingExact (Display.Listings.overflowJoined Display.listing)
         Display.status Terminal.Render.textChar App.Serve.json
         ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
-  -- `main`, wider than a name column two wide, lays its row out as one column
   intro h
   have one := congrArg List.length (h.2.2.2.2.2.2.2.2.2.2.1 { nameCol := 2 } [("name", "main")])
   have joined :
@@ -2359,7 +2207,6 @@ theorem listing_exact_rejects_name_only :
     ¬App.ListingExact (Display.Listings.nameOnly Display.listing) Display.status
         Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
-  -- a row whose session answers a title holds it
   intro h
   have := h.1 "s" [("title", "t")]
   simp [Display.Listings.nameOnly] at this
@@ -2368,7 +2215,6 @@ theorem listing_exact_rejects_unknown_live :
     ¬App.ListingExact (Display.Listings.unknownLive Display.listing) Display.status
         Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
-  -- a live session whose daemon answered is not unknown
   intro h
   exact absurd (h.2.2.2.2.2.2.2.2.2.2.2.1 (.live [("pid", "1")])) (by decide +kernel)
 
@@ -2376,7 +2222,6 @@ theorem listing_exact_rejects_peer_unknown :
     ¬App.ListingExact (Display.Listings.peerUnknown Display.listing) Display.status
         Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
-  -- a live remote session its peer reports idle is not unknown
   intro h
   exact absurd (h.2.2.2.2.2.2.2.2.2.2.2.1 (.remote true "" "idle")) (by decide +kernel)
 
@@ -2384,7 +2229,6 @@ theorem listing_exact_rejects_silent :
     ¬App.ListingExact (Display.Listings.silent Display.listing) Display.status
         Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
-  -- with no row, `ls` prints `no sessions`
   intro h
   exact absurd (h.2.2.2.2.2.2.2.2.2.2.2.2.1 none []).1 (by decide +kernel)
 
@@ -2392,7 +2236,6 @@ theorem listing_exact_rejects_silent_in_color :
     ¬App.ListingExact (Display.Listings.silentInColor Display.listing) Display.status
         Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
-  -- with no row, `ls` in color prints `no sessions` too
   intro h
   have styled := (h.2.2.2.2.2.2.2.2.2.2.2.2.1 none []).2 .colors
   rw [(h.2.2.2.2.2.2.2.2.2.2.2.2.1 none []).1] at styled
@@ -2405,7 +2248,6 @@ theorem listing_exact_rejects_plain_in_color :
     ¬App.ListingExact (Display.Listings.plainInColor Display.listing) Display.status
         Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
-  -- a working row's icon, which a listing in color writes in cyan
   intro h
   have styled :=
     congrArg (List.take 3)
@@ -2418,7 +2260,6 @@ theorem listing_exact_rejects_faintless :
     ¬App.ListingExact (Display.Listings.faintless Display.listing) Display.status
         Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
-  -- an idle row's icon, which a listing under NO_COLOR writes faint
   intro h
   have styled :=
     congrArg (List.take 3)
@@ -2431,7 +2272,6 @@ theorem listing_exact_rejects_programless :
     ¬App.ListingExact (Display.Listings.programless Display.listing) Display.status
         Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
-  -- `vim` in the foreground, under no caption
   intro h
   have shown := h.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [("fg", "vim")]
   have fg : Listing.foreground [("fg", "vim")] = "vim" := by decide
@@ -2447,7 +2287,6 @@ theorem listing_exact_rejects_width_bare :
         (Display.Listings.widthBare Display.status Terminal.Render.textChar Display.listing)
         Display.status Terminal.Render.textChar App.Serve.json
         ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
-  -- a row `a` whose foreground program runs in `d`, eighty columns wide, would not show `d`
   intro h
   have within :=
     h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 80 { nameCol := 1, widths := [0, 0, 1] }
@@ -2459,7 +2298,6 @@ theorem listing_exact_rejects_blank_cells :
     ¬App.ListingExact (Display.Listings.blankCells Display.listing)
         Display.status Terminal.Render.textChar App.Serve.json
         ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
-  -- a row `a` whose foreground program runs in `d` would show `d` as a blank
   intro h
   have shown :=
     h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 { nameCol := 1, widths := [0, 0, 1] }
@@ -2471,7 +2309,6 @@ theorem listing_exact_rejects_unnoticed :
     ¬App.ListingExact (Display.Listings.unnoticed Display.listing) Display.status
         Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
-  -- a live session that asks with the notice `n` would not show it
   intro h
   have shown :=
     congrArg (fun cells => cells[0]?)
@@ -2485,8 +2322,6 @@ theorem listing_exact_rejects_unreached :
     ¬App.ListingExact (Display.Listings.unreached Display.listing) Display.status
         Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
-  -- a live session whose daemon this linger does not reach, as one an older linger started that
-  -- cannot hand its session over, would not say so
   intro h
   have shown :=
     congrArg (fun cells => cells[0]?)
@@ -2511,7 +2346,6 @@ theorem listing_exact_rejects_foregroundless :
     ¬App.ListingExact (Display.Listings.foregroundless Display.listing) Display.status
         Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
-  -- `vim` in the foreground of a live session would not show
   intro h
   have shown :=
     congrArg (fun cells => cells[1]?)
@@ -2534,7 +2368,6 @@ theorem listing_exact_rejects_dirless :
     ¬App.ListingExact (Display.Listings.dirless Display.listing) Display.status
         Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
-  -- a foreground program that runs in `d` would not show `d`
   intro h
   have shown :=
     congrArg (fun cells => cells[2]?) (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [("fgdir", "d")])
@@ -2548,7 +2381,6 @@ theorem listing_exact_rejects_ageless :
     ¬App.ListingExact (Display.Listings.ageless Display.listing) Display.status
         Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
-  -- a session that last printed five seconds ago would not show `5s`
   intro h
   have shown :=
     congrArg (fun cells => cells[3]?) (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [("idle", Nat.repr 5)])
@@ -2560,7 +2392,6 @@ theorem listing_exact_rejects_unwatched :
     ¬App.ListingExact (Display.Listings.unwatched Display.listing) Display.status
         Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
-  -- a session one client watches would not show `+1`
   intro h
   have shown :=
     congrArg (fun cells => cells[4]?) (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [("clients", "1")])
@@ -2571,7 +2402,6 @@ theorem listing_exact_rejects_extra_cell :
     ¬App.ListingExact (Display.Listings.extraCell Display.listing) Display.status
         Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
-  -- a sixth, empty cell after a row's five
   intro h
   have shown := congrArg List.length (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [])
   revert shown
@@ -2581,7 +2411,6 @@ theorem listing_exact_rejects_blank_after :
     ¬App.ListingExact (Display.Listings.blankAfter Display.listing)
         Display.status Terminal.Render.textChar App.Serve.json
         ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
-  -- a name `ab` wider than its column, with no column after it, would end in a blank
   intro h
   have shown := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 { nameCol := 1 } [("name", "ab")]
   revert shown
@@ -2591,7 +2420,6 @@ theorem listing_exact_rejects_padded :
     ¬App.ListingExact (Display.Listings.padded Display.listing) Display.status
         Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
         Selector.impl Target.impl Import.impl := by
-  -- a name `a` narrower than its column of three would end in the two blanks that pad it
   intro h
   have shown := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 { nameCol := 3 } [("name", "a")]
   revert shown
@@ -2767,7 +2595,6 @@ theorem chooser_explicit :
 theorem chooser_explicit_rejects_fixed :
     ¬Selector.Picker.Explicit (Selector.Machine.fixed Selector.impl) Display.listing := by
   intro h
-  -- the state a visit opens in lists nothing, so an attach is to no listed target
   exact absurd ((h.1 true [] _ rfl).1 .accept "s" rfl) (by simp [Selector.Picker.opening])
 
 theorem chooser_explicit_rejects_empty :
@@ -2777,24 +2604,20 @@ theorem chooser_explicit_rejects_empty :
 
 theorem chooser_explicit_rejects_any :
     ¬Selector.Picker.Explicit (Selector.Machine.createsAny Selector.impl) Display.listing :=
-  -- entered with one row, the cursor on it, an Enter that creates from any row creates `main`
   Selector.Picker.createsAny_not_explicit Display.listing
 
 theorem chooser_explicit_rejects_eof :
     ¬Selector.Picker.Explicit (Selector.Machine.eofCancels Selector.impl) Display.listing :=
-  -- a Ctrl-D that ended the visit whatever the query held would end one with a query typed
   Selector.Picker.eofCancels_not_explicit Display.listing
 
 theorem chooser_explicit_rejects_cancel :
     ¬Selector.Picker.Explicit (Selector.Machine.cancelling Selector.impl) Display.listing := by
-  -- a chooser that cancels on every key would end the visit it opens on an up
   intro h
   have up := (h.1 true [] _ rfl).2.2.2.1 .up
   simp [Selector.Machine.cancelling] at up
 
 theorem chooser_explicit_rejects_clamped :
     ¬Selector.Picker.Explicit (Selector.Machine.clamped Selector.impl) Display.listing :=
-  -- of two rows, the second selected, a clamped down stays there, where the cycle selects the first
   Selector.Picker.clamped_not_explicit Display.listing
 
 theorem chooser_explicit_rejects_length :
@@ -2806,7 +2629,6 @@ theorem chooser_explicit_rejects_length :
 
 theorem chooser_explicit_rejects_cursor_count :
     ¬Selector.Picker.Explicit (Selector.Machine.cursorCount Selector.impl) Display.listing :=
-  -- entered with one row, the cursor on it at 0, a count that is the cursor's place counts none
   Selector.Picker.cursorCount_not_explicit Display.listing
 
 theorem chooser_explicit_rejects_short :
@@ -2816,7 +2638,6 @@ theorem chooser_explicit_rejects_short :
 
 theorem chooser_explicit_rejects_cancel_accepts :
     ¬Selector.Picker.Explicit (Selector.Machine.cancelAccepts Selector.impl) Display.listing := by
-  -- on the create row of a visit that opens with nothing listed, Esc would create `main`
   intro h
   have created :
     (Selector.Machine.cancelAccepts Selector.impl).step (Selector.Picker.opening true) .cancel =
@@ -2826,7 +2647,6 @@ theorem chooser_explicit_rejects_cancel_accepts :
 
 theorem chooser_explicit_rejects_folded :
     ¬Selector.Picker.Explicit (Selector.Machine.createsFolded Selector.impl) Display.listing := by
-  -- with `a` listed and `A` typed, Enter on the create row would create `a`, which is listed
   intro h
   have reached :
     Selector.Picker.visit (Selector.Machine.createsFolded Selector.impl).step Selector.Picker.enter
@@ -2844,7 +2664,6 @@ theorem chooser_explicit_rejects_folded :
 theorem chooser_explicit_rejects_unmatched :
     ¬Selector.Picker.Explicit (Selector.Machine.createsUnmatched Selector.impl)
         Display.listing := by
-  -- with a space typed, which no command takes as a name, Enter would create it
   intro h
   have reached :
     Selector.Picker.visit (Selector.Machine.createsUnmatched Selector.impl).step
@@ -2866,7 +2685,6 @@ theorem chooser_explicit_rejects_unmatched :
 
 theorem chooser_explicit_rejects_up_stops :
     ¬Selector.Picker.Explicit (Selector.Machine.upStops Selector.impl) Display.listing := by
-  -- of two rows, the first selected, up would stay there, where the cycle selects the second
   intro h
   have two : (Selector.Picker.items ["a", "b"] "" false []).length = 2 := by
     simp [Selector.Picker.items_disabled, Selector.Picker.visible_empty_query]
@@ -2888,14 +2706,12 @@ theorem chooser_explicit_rejects_up_stops :
 
 theorem chooser_explicit_rejects_inert :
     ¬Selector.Picker.Explicit (Selector.Machine.inert Selector.impl) Display.listing := by
-  -- a chooser on which no key does anything keeps the visit going on the cancel key, which leaves
   intro h
   have cancel := (h.1 true [] _ rfl).2.2.2.2.2.2 .cancel
   simp [Selector.Machine.inert, Selector.Picker.inert, Selector.Picker.onKey] at cancel
 
 theorem chooser_explicit_rejects_deaf :
     ¬Selector.Picker.Explicit (Selector.Machine.deaf Selector.impl) Display.listing := by
-  -- a chooser that reads no character leaves the query empty when `a` is typed
   intro h
   have typed := (h.1 true [] _ rfl).2.2.2.2.2.2 (.text 'a')
   rw [← Selector.Picker.step_onKey] at typed
@@ -2910,49 +2726,39 @@ theorem chooser_explicit_rejects_deaf :
 
 theorem chooser_explicit_rejects_keeps_screen :
     ¬Selector.Picker.Explicit (Selector.Machine.keepsScreen Selector.impl) Display.listing :=
-  -- a chooser that writes nothing as it gives the terminal back leaves it on the alternate screen
   fun h => absurd h.2.2.2.1 (by decide +kernel)
 
 theorem chooser_explicit_rejects_draws_over :
     ¬Selector.Picker.Explicit (Selector.Machine.drawsOver Selector.impl) Display.listing :=
-  -- a chooser that writes nothing as it takes the terminal draws over the shell's screen
   fun h => absurd h.2.2.1 (by decide +kernel)
 
 theorem chooser_explicit_rejects_zero_region :
     ¬Selector.Picker.Explicit (Selector.Machine.zeroRegion Selector.impl) Display.listing :=
-  -- a chooser that writes the region as `CSI 0 ; 0 r` writes a bottom tmux reads as 1
   fun h => absurd h.2.2.1 (by decide +kernel)
 
 theorem chooser_explicit_rejects_without_unlink :
     ¬Selector.Picker.Explicit (Selector.Machine.takesWithout .link Selector.impl) Display.listing :=
-  -- a chooser that takes the terminal without ending a hyperlink links the rows it draws to the
-  -- hyperlink a program left open
   fun h => absurd h.2.2.1 (by decide +kernel)
 
 theorem chooser_explicit_rejects_without_margins :
     ¬Selector.Picker.Explicit (Selector.Machine.takesWithout .margins Selector.impl)
         Display.listing :=
-  -- a chooser that takes the terminal without the margins off draws within margins a program left
   fun h => absurd h.2.2.1 (by decide +kernel)
 
 theorem chooser_explicit_rejects_unbound :
     ¬Selector.Picker.Explicit (Selector.Machine.unbound Selector.impl) Display.listing := by
-  -- a chooser that binds no key requests nothing on Enter, which accepts the selected row
   intro h
   have pressed : (none : Option Selector.Key) = some .accept := congrFun h.2.2.2.2.1 .enter
   simp at pressed
 
 theorem chooser_explicit_rejects_ctrl_c_accepts :
     ¬Selector.Picker.Explicit (Selector.Machine.ctrlCAccepts Selector.impl) Display.listing := by
-  -- a chooser whose Ctrl-C accepts attaches to the selected row, where fzf's Ctrl-C cancels
   intro h
   have pressed : some Selector.Key.accept = some .cancel := congrFun h.2.2.2.2.1 (.control 3)
   simp at pressed
 
 theorem chooser_explicit_rejects_ctrl_d_cancels :
     ¬Selector.Picker.Explicit (Selector.Machine.ctrlDCancels Selector.impl) Display.listing := by
-  -- a chooser whose Ctrl-D cancels ends a visit whatever the query holds, where Ctrl-D deletes the
-  -- character under the cursor
   intro h
   have pressed : some Selector.Key.cancel = some .deleteCharEof := congrFun h.2.2.2.2.1 (.control 4)
   simp at pressed
@@ -2966,9 +2772,6 @@ theorem chooser_explicit_rejects_takes_any :
   fun h => absurd (h.2.2.2.2.2 false 125) (by decide +kernel)
 
 theorem chooser_keys : Terminal.Keys.Quiets Selector.impl.enterAnsi := by
-  -- the input quiet returns modifyOtherKeys to the person's own and pops the stack of the screen
-  -- the chooser took, DECSET 1049 shows the alternate screen, and the pop there empties its
-  -- stack, which the canvas after it leaves
   rw [Selector.Picker.explicit_holds.enterAnsi_takeover]
   intro k
   have shown :
@@ -2986,19 +2789,14 @@ theorem chooser_keys : Terminal.Keys.Quiets Selector.impl.enterAnsi := by
 
 theorem chooser_keys_rejects_modify_kept :
     ¬Terminal.Keys.Quiets (Selector.Machine.modifyKept Selector.impl).enterAnsi :=
-  -- modifyOtherKeys a program set stays set through a takeover that does not return it
   fun h => absurd (h ⟨.empty, .empty, false, 2, 0⟩).1.2 (by decide +kernel)
 
 theorem chooser_keys_rejects_taken_flags_kept :
     ¬Terminal.Keys.Quiets (Selector.Machine.takenFlagsKept Selector.impl).enterAnsi :=
-  -- flags a program pushed on the main screen stay there through a takeover from it that pops
-  -- only the alternate screen's
   fun h => absurd (h ⟨⟨[1], by decide⟩, .empty, false, 0, 0⟩).2.1 (by decide +kernel)
 
 theorem chooser_keys_rejects_shown_flags_kept :
     ¬Terminal.Keys.Quiets (Selector.Machine.shownFlagsKept Selector.impl).enterAnsi :=
-  -- flags a program left pushed on the alternate screen are in effect there once a takeover that
-  -- pops only the main screen's shows it
   fun h => absurd (h ⟨.empty, ⟨[1], by decide⟩, false, 0, 0⟩).1.1 (by decide +kernel)
 
 end Linger

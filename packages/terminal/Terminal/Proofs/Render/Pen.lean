@@ -5,8 +5,6 @@ import all Terminal.CoreCode.Render
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Render.Quiet
 
--- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
-
 /-! # The pen round trip, and one glyph placed
 
 The restore stream's value claims begin here: `applySgr` inverts `penSgr`'s encoding
@@ -311,27 +309,23 @@ theorem utf8_feed {v : Vt} (c : Char) (hc : Printable c) (hg : v.pstate = .groun
   have hle := char_le c
   have hsur := char_not_surrogate c
   have hn : min c.toNat 0x10FFFF = c.toNat := by omega
-  -- the two nested-division facts `omega` cannot see on its own
   have e2 : c.toNat / 64 / 64 = c.toNat / 4096 := by simp [Nat.div_div_eq_div_mul]
   have e1 : c.toNat / 4096 / 64 = c.toNat / 262144 := by simp [Nat.div_div_eq_div_mul]
   unfold utf8
   dsimp only
   rw [hn]
   by_cases h1 : c.toNat < 0x80
-  · -- one byte: an ASCII glyph
-    rw [ite_eq_left h1, feed1, step_ascii hg hu hc1 h1 hc2, acceptChar_toNat _ hc3]
+  · rw [ite_eq_left h1, feed1, step_ascii hg hu hc1 h1 hc2, acceptChar_toNat _ hc3]
   rw [ite_eq_right h1]
   by_cases h2 : c.toNat < 0x800
-  · -- two bytes: lead + final continuation
-    rw [ite_eq_left h2, feed2, step_lead2 hg hu (by omega),
+  · rw [ite_eq_left h2, feed2, step_lead2 hg hu (by omega),
       step_cont_last (acc := c.toNat / 64) (m := c.toNat % 64) (by rw [← hg]) rfl rfl (by omega)
         (by omega),
       reset_u8 hu ha, show c.toNat / 64 * 64 + c.toNat % 64 = c.toNat from by omega,
       acceptChar_toNat _ hc3]
   rw [ite_eq_right h2]
   by_cases h3 : c.toNat < 0x10000
-  · -- three bytes
-    rw [ite_eq_left h3, feed3, step_lead3 hg hu (by omega),
+  · rw [ite_eq_left h3, feed3, step_lead3 hg hu (by omega),
       step_cont_more (k := 0) (acc := c.toNat / 4096) (m := c.toNat / 64 % 64) (by rw [← hg]) rfl
         rfl (by omega) (by omega),
       show c.toNat / 4096 * 64 + c.toNat / 64 % 64 = c.toNat / 64 from by omega,
@@ -339,7 +333,6 @@ theorem utf8_feed {v : Vt} (c : Char) (hc : Printable c) (hg : v.pstate = .groun
         (by omega),
       reset_u8 hu ha, show c.toNat / 64 * 64 + c.toNat % 64 = c.toNat from by omega,
       acceptChar_toNat _ hc3]
-  -- four bytes
   rw [ite_eq_right h3, feed4, step_lead4 hg hu (by omega),
     step_cont_more (k := 1) (acc := c.toNat / 262144) (m := c.toNat / 4096 % 64) (by rw [← hg]) rfl
       rfl (by omega) (by omega),
@@ -354,7 +347,6 @@ theorem utf8_feed {v : Vt} (c : Char) (hc : Printable c) (hg : v.pstate = .groun
 
 /-- "Quiet" in the decoder's sense: ground parser, nothing half-decoded.
 Printing preserves it, which is what makes the run below an induction. -/
--- not `private`: the Row rung uses it too.
 theorem print_quiet {v : Vt} (c : Char) (hg : v.pstate = .ground) (hu : v.u8need = 0)
     (ha : v.u8acc = 0) :
     (v.print c).pstate = .ground ∧ (v.print c).u8need = 0 ∧ (v.print c).u8acc = 0 :=
@@ -560,8 +552,6 @@ theorem colorCodes_eq_nil_iff (c : Color) (isFg : Bool) :
   cases c with
   | default => simp [colorCodes]
   | idx i =>
-    -- resolve the range guards first: with a literal list as the scrutinee
-    -- the outer match reduces by iota
     unfold colorCodes
     dsimp only
     by_cases h8 : i.toNat < 8
@@ -582,8 +572,7 @@ theorem penAfterColor_eq (q : Pen) (c : Color) (isFg : Bool)
     penAfterColor q c isFg = (if isFg then { q with fg := c } else { q with bg := c }) := by
   unfold penAfterColor
   by_cases hc : c = .default
-  · -- nothing emitted, and the attribute reset already left it default
-    subst hc
+  · subst hc
     rw [ite_eq_left rfl]
     cases isFg <;> simp only [Bool.false_eq_true, ite_false, ite_true] at hdef ⊢ <;> rw [← hdef]
   · rw [ite_eq_right hc]
@@ -739,14 +728,12 @@ theorem sgrOf_feed {v : Vt} (codes : List Nat) (hne : codes ≠ []) (hcap : code
         pen := penAfter v.pen codes, last := none } := by
   rw [show sgrOf codes = 0x1B :: 0x5B :: (joinSemi codes ++ [0x6D]) from by simp [sgrOf, csiB]]
   rw [feed_cons, feed_cons, csi_open_feed hg hu, feed_append]
-  -- the run: only the parser state moves, and we know what it holds
   obtain ⟨s1, hframe⟩ :=
     csi_param_run_frame (joinSemi codes) (v := { v with pstate := .csi {} }) rfl hu
       (paramBytes_joinSemi codes)
   obtain ⟨s', hs', hhave, hsub, hpriv, hinter, hign, hsize, hpush⟩ :=
     csi_joinSemi_feed codes (v := { v with pstate := .csi {} }) rfl rfl rfl rfl hne
       (by simpa using hcap)
-  -- the two views agree, so the run's result is a record we can compute with
   have hid : s1 = s' := by
     rw [hframe] at hs'
     exact PState.csi.inj hs'
@@ -756,7 +743,6 @@ theorem sgrOf_feed {v : Vt} (codes : List Nat) (hne : codes ≠ []) (hcap : code
   suffices hstep :
     Vt.stepCsi { v with pstate := .csi s' } s' 0x6D = { v with pen := penAfter v.pen codes } by
     rw [hstep, settle_false (w := { v with pen := penAfter v.pen codes }) hg hu]
-  -- 0x6D is a final byte, with no intermediate, so it dispatches
   unfold Vt.stepCsi
   dsimp only
   rw [show fold (0x6D : UInt8) = 0x6D from rfl]
@@ -772,7 +758,6 @@ theorem sgrOf_feed {v : Vt} (codes : List Nat) (hne : codes ≠ []) (hcap : code
   unfold Vt.csiDispatch
   dsimp only
   rw [ite_eq_right (by simp [hign, CsiState.takes, hpriv])]
-  -- SGR: the parameters are the numbers the emitter chose
   have hparams : (s'.params.push (min s'.cur 65535, s'.curSub)).toList = sgrParamsOf codes := by
     rw [hpush]
     simp only [List.nil_append]
@@ -789,7 +774,6 @@ theorem sgrOf_feed {v : Vt} (codes : List Nat) (hne : codes ≠ []) (hcap : code
   unfold Vt.applySgr
   dsimp only
   rw [hparams, ite_eq_right hne']
-  -- everything above the pen is untouched, and the parser is back in ground
   unfold penAfter
   simp only [sgrParamsOf]
   rw [← hg]
@@ -825,8 +809,6 @@ theorem sgrColorSeq_eq (c : Color) (isFg : Bool) :
   cases c with
   | default => simp [colorCodes]
   | idx i =>
-    -- resolve the range guards first: with a literal list as the scrutinee
-    -- the outer match reduces by iota
     unfold colorCodes
     dsimp only
     by_cases h8 : i.toNat < 8
@@ -861,8 +843,6 @@ theorem penSgr_feed {v : Vt} (p : Pen) (hg : v.pstate = .ground) (hu : v.u8need 
     v.feed (penSgr p) =
       { v with
         pen := p, last := none } := by
-  -- each stage's starting state is the previous stage's result, so they are
-  -- pinned explicitly rather than left to unification
   have h1 :=
     sgrOf_feed (v := v) (penAttrCodes p) (penAttrCodes_ne_nil p)
       (by

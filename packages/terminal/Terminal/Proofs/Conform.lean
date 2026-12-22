@@ -15,8 +15,6 @@ import all Terminal.Proofs.Render.Sticky
 import all Terminal.Proofs.Conform.Parse
 import all Terminal.Proofs.Conform.Screen
 
--- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
-
 /-! # The emulator conforms to the reference
 
 Each sequence of `Vt.Ref.Seq`, fed to a live terminal between control sequences and characters,

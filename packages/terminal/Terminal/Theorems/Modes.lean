@@ -85,7 +85,6 @@ theorem vt_conforms_rejects_elWhole :
               s.Ok →
               Vt.Ref.Same (screen ((Vt.Ref.elWhole Vt.Vt.feed) v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- EL 0 at column 2 of `ab` leaves the `a` that a whole-line erase blanks
   rintro ⟨scr, hR, hS⟩
   have h :=
     hS _ (.el 0) (.feed (.init 3 1) [0x61, 0x62]) (by decide +kernel)
@@ -118,7 +117,6 @@ theorem vt_conforms_rejects_cupFromZero :
               s.Ok →
               Vt.Ref.Same (screen ((Vt.Ref.cupFromZero Vt.Vt.feed) v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- `CSI 1 ; 1 H` homes the cursor; read from 0 it lands on the second column
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ (.cup 1 1) (.init 3 3) (by decide +kernel)
@@ -144,8 +142,6 @@ theorem vt_conforms_rejects_stbmBeyondIgnored :
               s.Ok →
               Vt.Ref.Same (screen ((Vt.Ref.stbmBeyondIgnored Vt.Vt.feed Vt.Vt.rowCount) v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- on two rows with the cursor at the second column, `CSI 1 ; 3 r` makes the region the whole
-  -- screen and homes the cursor, where ignoring it leaves the cursor at the second column
   rintro ⟨scr, hR, hS⟩
   have hx : ∀ w, (scr w).x = w.cursorPos.1 := fun w => (hR w).2.2.2.1
   have hrows : ∀ w, (scr w).rows = w.rowCount := fun w => (hR w).2.1
@@ -175,7 +171,6 @@ theorem vt_conforms_rejects_eagerWrap :
               Vt.Ref.Same
                 (screen ((Vt.Ref.eagerWrap Vt.Vt.feed Vt.Vt.colCount Vt.Vt.cursorPos) v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- a print into the last column holds the cursor there; wrapping at once moves it
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ (.print 'b') (.feed (.init 2 2) [0x61]) (by decide +kernel)
@@ -207,8 +202,6 @@ theorem vt_conforms_rejects_bsHolds :
               s.Ok →
               Vt.Ref.Same (screen ((Vt.Ref.bsHolds Vt.Vt.feed Vt.Vt.cursorPos) v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- after `abc` on three columns a wrap is pending, and BS goes back a column, to the second,
-  -- where dropping the wrap alone leaves the cursor in the last
   rintro ⟨scr, hR, hS⟩
   have hx : ∀ w, (scr w).x = w.cursorPos.1 := fun w => (hR w).2.2.2.1
   have h :=
@@ -235,8 +228,6 @@ theorem vt_conforms_rejects_tabUnwraps :
               s.Ok →
               Vt.Ref.Same (screen ((Vt.Ref.tabUnwraps Vt.Vt.feed Vt.Vt.cursorPos) v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- after `ab` on two columns a wrap is pending, which HT keeps, so `X` wraps to the second row,
-  -- where dropping it leaves `X` on the first
   rintro ⟨scr, hR, hS⟩
   have hx : ∀ w, (scr w).x = w.cursorPos.1 := fun w => (hR w).2.2.2.1
   have hy : ∀ w, (scr w).y = w.cursorPos.2 := fun w => (hR w).2.2.2.2.1
@@ -312,8 +303,6 @@ theorem vt_conforms_rejects_erase_keeps_wrap :
                 (screen
                   ((Vt.Ref.wrapKept (.el 0) Vt.Vt.feed Vt.Vt.cursorPos Vt.Vt.getPen) v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- `A` in the last column arms a wrap, which EL drops, so `B` overwrites `A` on the first row,
-  -- where keeping it wraps `B` to the second
   rintro ⟨scr, hR, hS⟩
   have hy : ∀ w, (scr w).y = w.cursorPos.2 := fun w => (hR w).2.2.2.2.1
   have h2 :=
@@ -355,8 +344,6 @@ theorem vt_conforms_rejects_edit_keeps_wrap :
                 (screen
                   ((Vt.Ref.wrapKept (.dch 1) Vt.Vt.feed Vt.Vt.cursorPos Vt.Vt.getPen) v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- `A` in the last column arms a wrap, which DCH drops, so `B` overwrites the blank DCH left on
-  -- the first row, where keeping it wraps `B` to the second
   rintro ⟨scr, hR, hS⟩
   have hy : ∀ w, (scr w).y = w.cursorPos.2 := fun w => (hR w).2.2.2.2.1
   have h2 :=
@@ -766,7 +753,6 @@ theorem vt_conforms_rejects_resetKeepsBold :
               s.Ok →
               Vt.Ref.Same (screen ((Vt.Ref.resetKeepsBold Vt.Vt.feed Vt.Vt.getPen) v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- SGR 0 turns bold off
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ (.sgr [.reset]) (.feed (.init 1 1) (Vt.Ref.Seq.sgr [.bold]).bytes) (by decide +kernel)
@@ -792,7 +778,6 @@ theorem vt_conforms_rejects_ilKeepsColumn :
               s.Ok →
               Vt.Ref.Same (screen ((Vt.Ref.ilKeepsColumn Vt.Vt.feed Vt.Vt.cursorPos) v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- IL moves the cursor to the line home position
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ (.il 1) (.feed (.init 3 2) [0x61, 0x62]) (by decide +kernel)
@@ -823,7 +808,6 @@ theorem vt_conforms_rejects_rep_ignored :
               Vt.Ref.Same
                 (screen ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.rep 1)) [0x7F] Vt.Vt.feed) v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- `a` printed with autowrap off, which REP repeats a column on and DEL leaves where it is
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ (.rep 1) (.feed (.init 4 1) [0x1B, 0x5B, 0x3F, 0x37, 0x6C, 0x61]) (by decide +kernel)
@@ -863,7 +847,6 @@ theorem vt_conforms_rejects_rep_once :
                       Vt.Vt.feed)
                     v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- `a` printed with autowrap off, which REP 2 repeats twice and REP 1 once
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ (.rep 2) (.feed (.init 4 1) [0x1B, 0x5B, 0x3F, 0x37, 0x6C, 0x61]) (by decide +kernel)
@@ -904,8 +887,6 @@ theorem vt_conforms_rejects_rep_uncapped :
                       (Vt.Ref.Seq.bytes (.rep 2) ++ [0x61, 0x7F]) Vt.Vt.feed)
                     v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- `a` on a fresh row of two columns, which leaves no wrap pending: REP 3 prints it a screenful
-  -- of times, twice, wrapping once and leaving the second column blank, where three prints fill it
   rintro ⟨scr, hR, hS⟩
   have hp :=
     Vt.Conform.same_armed_eq
@@ -966,7 +947,6 @@ theorem vt_conforms_rejects_decstr_ignored :
               Vt.Ref.Same
                 (screen ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes .decstr) [0x7F] Vt.Vt.feed) v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- a bold pen, which DECSTR resets and DEL keeps
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ .decstr (.feed (.init 1 1) (Vt.Ref.Seq.sgr [.bold]).bytes) (by decide +kernel)
@@ -992,7 +972,6 @@ theorem vt_conforms_rejects_decstr_keeps_faint :
               s.Ok →
               Vt.Ref.Same (screen ((Vt.Ref.decstrKeepsFaint Vt.Vt.feed Vt.Vt.getPen) v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- a faint pen, which DECSTR resets
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ .decstr (.feed (.init 1 1) (Vt.Ref.Seq.sgr [.faint]).bytes) (by decide +kernel)
@@ -1024,7 +1003,6 @@ theorem vt_conforms_rejects_decstr_unwraps :
                       (Vt.Ref.Seq.bytes .decstr ++ Vt.Ref.Seq.bytes (.set .wrap false)) Vt.Vt.feed)
                     v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- DECSTR turns autowrap on, as the terminfo entry declares it
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ .decstr (.init 1 1) (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
@@ -1053,7 +1031,6 @@ theorem vt_conforms_rejects_conceal_ignored :
                   ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.sgr [.conceal])) [0x7F] Vt.Vt.feed) v
                     s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- SGR 8 conceals, where DEL changes nothing
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ (.sgr [.conceal]) (.init 1 1) (by decide +kernel)
@@ -1083,7 +1060,6 @@ theorem vt_conforms_rejects_reveal_ignored :
                   ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.sgr [.reveal])) [0x7F] Vt.Vt.feed) v
                     s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- SGR 28 reveals a concealed pen, where DEL keeps it concealed
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ (.sgr [.reveal]) (.feed (.init 1 1) (Vt.Ref.Seq.sgr [.conceal]).bytes) (by decide +kernel)
@@ -1115,7 +1091,6 @@ theorem vt_conforms_rejects_double_underline_unbolds :
                       (Vt.Ref.csi [22] 0x6D) Vt.Vt.feed)
                     v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- SGR 21 underlines doubly, which SGR 22 does not
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ (.sgr [.doubleUnderline]) (.init 1 1) (by decide +kernel)
@@ -1147,7 +1122,6 @@ theorem vt_conforms_rejects_sub_parameters :
                       Vt.Vt.feed)
                     v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- `4:2` underlines doubly, where `4;2` underlines singly and fades
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ (.underlineStyle 2) (.init 1 1) (by decide +kernel)
@@ -1179,8 +1153,6 @@ theorem vt_conforms_rejects_thirty_ignored :
                       [] Vt.Vt.feed)
                     v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- SGR 0 29 times and then 1, thirty parameters, which the terminal keeps, read as nothing, as
-  -- a terminal that keeps fewer reads it: the pen then stays as it was, not bold
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ (.sgr (List.replicate 29 .reset ++ [.bold])) (.init 1 1) (by decide +kernel)
@@ -1210,7 +1182,6 @@ theorem vt_conforms_rejects_graphics_block :
                   ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.print '0')) [0xE2, 0x96, 0x88] Vt.Vt.feed) v
                     s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- `0`, which DEC Special Graphics leaves as it is, where the wrong part draws a block
   rintro ⟨scr, hR, hS⟩
   have h :=
     Vt.Conform.Same.cell_at
@@ -1258,8 +1229,6 @@ theorem vt_conforms_rejects_scosc_parameter :
                       Vt.Vt.feed)
                     v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- after `a` and DECSTR, which saves nothing, `CSI 1 s` saves nothing either, so DECRC homes the
-  -- cursor; read as DECSC, it saves the cursor after `a`, where DECRC then leaves it
   rintro ⟨scr, hR, hS⟩
   have h1 :=
     (hS _ .decstr (.feed (.init 2 1) [0x61]) (by decide +kernel)
@@ -1333,8 +1302,6 @@ theorem vt_conforms_rejects_restore_keeps_charsets :
                 (screen
                   ((Vt.Ref.keepsCharsets (Vt.Ref.Seq.bytes .decrc) Vt.Vt.feed Vt.stick) v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- DECSC saves ASCII as G0, `ESC ( 0` designates DEC Special Graphics, and DECRC restores ASCII,
-  -- where restoring the cursor alone keeps the graphics
   rintro ⟨scr, hR, hS⟩
   have h1 :=
     (hS _ .decsc (.init 1 1) (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
@@ -1377,8 +1344,6 @@ theorem vt_conforms_rejects_leave_keeps_charsets :
                   ((Vt.Ref.keepsCharsets (Vt.Ref.Seq.bytes (.set .alt false)) Vt.Vt.feed Vt.stick) v
                     s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- entering the alternate screen stashes ASCII as G0, `ESC ( 0` designates DEC Special Graphics,
-  -- and leaving restores ASCII, where restoring the screen alone keeps the graphics
   rintro ⟨scr, hR, hS⟩
   have m0 : (scr (Vt.Vt.init 1 1)).main = none := by
     have h0 : (scr (Vt.Vt.init 1 1)).main.isSome = false := by
@@ -1521,7 +1486,6 @@ theorem vt_conforms_rejects_alt_idle :
               s.Ok →
               Vt.Ref.Same (screen ((Vt.Ref.altIdle Vt.Vt.feed Vt.stick) v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- `A` on the alternate screen 1049 shows, which a second 1049 clears
   rintro ⟨scr, hR, hS⟩
   have h :=
     hS _ (.set .alt true) (.feed (.init 1 1) [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x34, 0x39, 0x68, 0x41])
@@ -1558,8 +1522,6 @@ theorem vt_conforms_rejects_slot_shared :
               Vt.Ref.Same
                 (screen ((Vt.Ref.slotShared Vt.Vt.feed Vt.stick Vt.Vt.cursorPos) v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- DECSC on the alternate screen after `A` saves column 1 there, where 1049 saved column 0 for
-  -- the main screen, and DECRC restores column 1
   rintro ⟨scr, hR, hS⟩
   have h1 :=
     (hS _ .decsc (.feed (.init 2 1) [0x1B, 0x5B, 0x3F, 0x31, 0x30, 0x34, 0x39, 0x68, 0x41])
@@ -1594,7 +1556,6 @@ theorem vt_conforms_rejects_alt47_fresh :
               s.Ok →
               Vt.Ref.Same (screen ((Vt.Ref.alt47Fresh Vt.Vt.feed Vt.stick) v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- `A` leaves the cursor at column 1, where 47 keeps it
   rintro ⟨scr, hR, hS⟩
   have hx (s : Vt.Ref.Screen) : s.toAlt.x = s.x := by
     unfold Vt.Ref.Screen.toAlt
@@ -1628,8 +1589,6 @@ theorem vt_conforms_rejects_utf8_replaced :
                       Vt.Vt.feed)
                     v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- `é`, the character REP then repeats, where a terminal that read its bytes as U+FFFD would
-  -- repeat U+FFFD
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ (.print '\u00E9') (.init 2 1) (by decide +kernel)
@@ -1666,7 +1625,6 @@ theorem vt_conforms_rejects_sub_cancels :
               Vt.Ref.Same
                 (screen ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes .sub) [0x18] Vt.Vt.feed) v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- SUB, which the terminal draws as `␦`, where one that read it as CAN would leave the cell blank
   rintro ⟨scr, hR, hS⟩
   have h :=
     Vt.Conform.Same.cell_at
@@ -1713,7 +1671,6 @@ theorem vt_conforms_rejects_sub_replaced :
                   ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes .sub) [0xEF, 0xBF, 0xBD, 0x7F] Vt.Vt.feed) v
                     s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- SUB, which the terminal draws as `␦`, where one that printed U+FFFD for it would draw that
   rintro ⟨scr, hR, hS⟩
   have h :=
     Vt.Conform.Same.cell_at
@@ -1760,8 +1717,6 @@ theorem vt_conforms_rejects_sub_repeated :
                   ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes .sub) [0xE2, 0x90, 0xA6] Vt.Vt.feed) v
                     s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- SUB, a control, after which REP repeats nothing, where a terminal that printed `␦` for it as a
-  -- character would repeat that
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ .sub (.init 2 1) (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
@@ -1790,8 +1745,6 @@ theorem vt_conforms_rejects_format_dropped :
                   ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.format '\u200D')) [0x7F] Vt.Vt.feed) v
                     s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- `a`, then ZWJ, which attaches to the `a`, where a terminal that read ZWJ as DEL would leave
-  -- the `a` bare
   rintro ⟨scr, hR, hS⟩
   have ha :
     ∀ (s : Vt.Ref.Screen) (c : Char),
@@ -1857,8 +1810,6 @@ theorem vt_conforms_rejects_format_printed :
                   ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.format '\u200E')) [0x20] Vt.Vt.feed) v
                     s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- U+200E, which takes no column, where a terminal that printed it as a space would move the
-  -- cursor
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ (.format '\u200E') (.init 2 1) (by decide +kernel)
@@ -1891,8 +1842,6 @@ theorem vt_conforms_rejects_rep_ascii :
               s.Ok →
               Vt.Ref.Same (screen ((Vt.Ref.asciiRep Vt.Vt.feed Vt.Vt.repeats) v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- `é` printed with autowrap off, which REP repeats a column on, where a terminal that repeated
-  -- only ASCII would read REP as DEL and leave the cursor where it is
   rintro ⟨scr, hR, hS⟩
   have hp :
     Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats
@@ -1946,7 +1895,6 @@ theorem vt_conforms_rejects_x10_ignored :
                   ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.set (.mouse 9) true)) [0x7F] Vt.Vt.feed) v
                     s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- X10 mouse reports, which a terminal that reads their setting as DEL leaves off
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ (.set (.mouse 9) true) (.init 1 1) (by decide +kernel)
@@ -1976,7 +1924,6 @@ theorem vt_conforms_rejects_reset_keeps_mouse :
                   ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.set (.mouse 1000) false)) [0x7F] Vt.Vt.feed)
                     v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- normal mouse tracking on, which a terminal that reads its reset as DEL leaves on
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ (.set (.mouse 1000) false)
@@ -2009,8 +1956,6 @@ theorem vt_conforms_rejects_reset_any_encoding :
                       (Vt.Ref.encodingOff.flatMap Vt.Ref.Seq.bytes) Vt.Vt.feed)
                     v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- urxvt's encoding selected, which DECRST 1006 keeps, as xterm resets an
-  -- encoding only when it is the one selected, where a terminal that resets any encoding drops it
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ (.set (.encoding .sgr) false)
@@ -2039,7 +1984,6 @@ theorem vt_conforms_rejects_keypad_ignored :
                 (screen
                   ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.keypad true)) [0x7F] Vt.Vt.feed) v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- DECKPAM, which a terminal that reads it as DEL leaves numeric
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ (.keypad true) (.init 1 1) (by decide +kernel)
@@ -2072,7 +2016,6 @@ theorem vt_conforms_rejects_shape_keeps_blink :
                       Vt.Vt.feed)
                     v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- a blinking block, which a terminal that keeps the blinking it had draws steady
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ (.shape 1) (.init 1 1) (by decide +kernel)
@@ -2104,8 +2047,6 @@ theorem vt_conforms_rejects_decstr_keeps_blink :
                       (Vt.Ref.Seq.bytes .decstr ++ Vt.Ref.Seq.bytes (.set .blink true)) Vt.Vt.feed)
                     v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- DECSTR, which stops the cursor blinking, where a terminal that keeps it blinking
-  -- after DECSTR does not
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ .decstr (.init 1 1) (by decide +kernel) (Vt.Conform.plain_of_ascii _ (by decide +kernel))
@@ -2132,8 +2073,6 @@ theorem vt_conforms_rejects_save_ignored :
                 (screen
                   ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.save [1])) [0x7F] Vt.Vt.feed) v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- application cursor keys set, which XTSAVE saves, where a terminal that reads it as
-  -- DEL saves nothing
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ (.save [1]) (.feed (.init 1 1) [0x1B, 0x5B, 0x3F, 0x31, 0x68]) (by decide +kernel)
@@ -2166,8 +2105,6 @@ theorem vt_conforms_rejects_x10_saved_as_mouse :
                       Vt.Vt.feed)
                     v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- X10 mouse reports on, which XTSAVE 9 saves in X10's slot, where a terminal that
-  -- reads it as XTSAVE 1000 saves them in normal tracking's
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ (.save [9]) (.feed (.init 1 1) [0x1B, 0x5B, 0x3F, 0x39, 0x68]) (by decide +kernel)
@@ -2253,7 +2190,6 @@ theorem vt_conforms_rejects_reverse_ignored :
                   ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.set .reverse true)) [0x7F] Vt.Vt.feed) v
                     s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- reverse video, which a terminal that reads its setting as DEL leaves off
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ (.set .reverse true) (.init 1 1) (by decide +kernel)
@@ -2283,7 +2219,6 @@ theorem vt_conforms_rejects_sync_ignored :
                   ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.set .sync true)) [0x7F] Vt.Vt.feed) v
                     s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- a synchronized update, which a terminal that reads its start as DEL never opens
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ (.set .sync true) (.init 1 1) (by decide +kernel)
@@ -2311,7 +2246,6 @@ theorem vt_conforms_rejects_shape_dropped :
                 (screen
                   ((Vt.Ref.readsAs (Vt.Ref.Seq.bytes (.shape 2)) [0x7F] Vt.Vt.feed) v s.bytes))
                 (Vt.Ref.Seq.apply (screen v) s) := by
-  -- a steady block, which a terminal that reads DECSCUSR 2 as DEL leaves the default
   rintro ⟨scr, hR, hS⟩
   have h :=
     (hS _ (.shape 2) (.init 1 1) (by decide +kernel)
@@ -2398,9 +2332,6 @@ theorem vt_conforms_rejects_hard_history :
               Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
                 s →
               s.Ok → Vt.Ref.Same (screen (v.feed s.bytes)) (Vt.Ref.Seq.apply (screen v) s) := by
-  -- `abc` on two columns wraps `c` onto the second row, which ends the first soft, and a line feed
-  -- there pushes the first row into the history with how it ends, which reading every row of the
-  -- history hard reads hard
   rintro ⟨scr, hR, hS⟩
   have hv := hR (Vt.Vt.feed (.init 2 2) [0x61, 0x62, 0x63])
   have h1 :
@@ -2440,8 +2371,6 @@ theorem vt_conforms_rejects_dropped :
               Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
                 s →
               s.Ok → Vt.Ref.Same (screen (v.feed s.bytes)) (Vt.Ref.Seq.apply (screen v) s) := by
-  -- a line feed on a terminal of one row pushes its row into the history, which dropping the
-  -- history's newest row loses
   rintro ⟨scr, hR, hS⟩
   have hv := hR (Vt.Vt.init 1 1)
   have h1 : ((Vt.Ref.Seq.apply (scr (Vt.Vt.init 1 1)) .lf).history.map Prod.fst).length = 1 := by
@@ -2475,8 +2404,6 @@ theorem vt_conforms_rejects_newest_soft :
               Vt.Ref.Plain Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.getRow Vt.Vt.getModes Vt.Vt.repeats v
                 s →
               s.Ok → Vt.Ref.Same (screen (v.feed s.bytes)) (Vt.Ref.Seq.apply (screen v) s) := by
-  -- a line feed on a terminal of one row pushes its row into the history, ending hard, and blanks
-  -- the row, where reading the history's newest row soft reads it soft
   rintro ⟨scr, hR, hS⟩
   have hv := hR (Vt.Vt.init 1 1)
   have h1 :
@@ -2807,7 +2734,6 @@ theorem vt_keeps_rejects_unescaped :
             Vt.stick ((Vt.Ref.unescaped Vt.Vt.feed) v k.bytes) = Vt.stick v ∧
             ((Vt.Ref.unescaped Vt.Vt.feed) v k.bytes).windowTitle = v.windowTitle ∧
             ((Vt.Ref.unescaped Vt.Vt.feed) v k.bytes).atBoundary = true := by
-  -- a sixel image's data prints once its ESCs are gone
   intro h
   have row :=
     (h (Vt.Vt.init 4 1) (.sixel [0x41]) (by decide +kernel)
@@ -2830,7 +2756,6 @@ theorem vt_keeps_rejects_sixel_moves :
             ((Vt.Ref.unkept .sixelMoves Vt.Vt.feed) v k.bytes).windowTitle = v.windowTitle ∧
             ((Vt.Ref.unkept .sixelMoves Vt.Vt.feed) v k.bytes).atBoundary = true := by
   intro h
-  -- a sixel image, after which the wrong emulator moves the cursor to the next line
   have kept :=
     (h (Vt.Vt.init 4 2) (.sixel [0x41]) (by decide +kernel)
         (by
@@ -2851,7 +2776,6 @@ theorem vt_keeps_rejects_link_underlines :
             ((Vt.Ref.unkept .linkUnderlines Vt.Vt.feed) v k.bytes).windowTitle = v.windowTitle ∧
             ((Vt.Ref.unkept .linkUnderlines Vt.Vt.feed) v k.bytes).atBoundary = true := by
   intro h
-  -- a hyperlink, after which the wrong emulator underlines
   have kept :=
     (h (Vt.Vt.init 4 2) (.hyperlink [] [0x78]) (by decide +kernel)
         (by
@@ -2872,7 +2796,6 @@ theorem vt_keeps_rejects_data_runs :
             ((Vt.Ref.unkept .dataRuns Vt.Vt.feed) v k.bytes).windowTitle = v.windowTitle ∧
             ((Vt.Ref.unkept .dataRuns Vt.Vt.feed) v k.bytes).atBoundary = true := by
   intro h
-  -- an APC string holding SO, which the wrong emulator runs, shifting out
   have kept :=
     (h (Vt.Vt.init 4 2) (.apc [0x0E]) (by decide +kernel)
         (by
@@ -2893,7 +2816,6 @@ theorem vt_keeps_rejects_link_titles :
             ((Vt.Ref.unkept .linkTitles Vt.Vt.feed) v k.bytes).windowTitle = v.windowTitle ∧
             ((Vt.Ref.unkept .linkTitles Vt.Vt.feed) v k.bytes).atBoundary = true := by
   intro h
-  -- a hyperlink, which the wrong emulator reads as a title
   have kept :=
     (h (Vt.Vt.init 4 2) (.hyperlink [] [0x78]) (by decide +kernel)
         (by
@@ -2914,7 +2836,6 @@ theorem vt_keeps_rejects_end_unseen :
             ((Vt.Ref.unkept .endUnseen Vt.Vt.feed) v k.bytes).windowTitle = v.windowTitle ∧
             ((Vt.Ref.unkept .endUnseen Vt.Vt.feed) v k.bytes).atBoundary = true := by
   intro h
-  -- an empty APC string, whose ST the wrong emulator leaves without its backslash
   have kept :=
     (h (Vt.Vt.init 4 2) (.apc []) (by decide +kernel)
         (by
@@ -2960,8 +2881,6 @@ theorem wraps_early_rejects_hard :
             (v.feed
               (Vt.Ref.Seq.bytes (.cup (y + 1) v.colCount) ++ Vt.Ref.Seq.bytes (.print c))) := by
   intro h
-  -- a wide character at the last column of a screen two columns wide: the row it leaves ends
-  -- padded, where the wrong reading has every row end hard
   have h1 :=
     (h (Vt.Vt.init 2 2) '\u4E2D' 0 (.init 2 2) (by decide +kernel) (by decide +kernel)
         (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
@@ -3252,7 +3171,6 @@ theorem erase_saved_rejects_ignored :
                 ((Vt.Ref.ed3Ignored Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)).atBoundary =
                   ((Vt.Ref.ed3Ignored Vt.Vt.feed) v (0x7F :: later)).atBoundary := by
   intro h
-  -- a line feed on a terminal of one row keeps its row as history, which an ignored ED 3 keeps
   exact
     absurd (h ((Vt.Vt.init 1 1).feed [0x0A]) (by decide +kernel)).2.2.2.2.2.1 (by decide +kernel)
 
@@ -3279,7 +3197,6 @@ theorem erase_saved_rejects_blanking :
                 ((Vt.Ref.ed3Blanks Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)).atBoundary =
                   ((Vt.Ref.ed3Blanks Vt.Vt.feed) v (0x7F :: later)).atBoundary := by
   intro h
-  -- an `A` printed on a fresh terminal two columns wide, which an ED 3 that blanks erases
   exact
     absurd ((h ((Vt.Vt.init 2 1).feed [0x41]) (by decide +kernel)).1.2.2.1 0 (by decide +kernel))
       (by decide +kernel)
@@ -3307,8 +3224,6 @@ theorem erase_saved_rejects_tabless :
                 ((Vt.Ref.ed3Tabless Vt.Vt.feed) v (Vt.Ref.eraseSaved ++ later)).atBoundary =
                   ((Vt.Ref.ed3Tabless Vt.Vt.feed) v (0x7F :: later)).atBoundary := by
   intro h
-  -- a tab on a fresh terminal ten columns wide stops at column 8, and at the margin once an ED 3
-  -- has cleared the tab stops
   exact
     absurd ((h (Vt.Vt.init 10 1) (by decide +kernel)).2.2.2.2.2.2 [0x09]).1.2.2.2.1
       (by decide +kernel)
@@ -3327,7 +3242,6 @@ theorem reset_erases_rejects_kept :
                 [0x1B, 0x63]).scrollback =
             [] := by
   intro h
-  -- a line feed on a terminal of one row keeps its row as history, which a RIS read as ED 2 keeps
   exact absurd (h ((Vt.Vt.init 1 1).feed [0x0A]) (by decide +kernel)) (by decide +kernel)
 
 end Terminal

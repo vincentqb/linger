@@ -17,7 +17,6 @@ import all Linger.Display.Proofs.Alert
 import all Linger.Display.Proofs.Title
 import all Linger.Display.Proofs.Listing
 import all Linger.Session.Proofs.Session
--- The proof layer is module-private, so `utf8_eq_utf8EncodeChar` arrives through `import all`.
 import all Terminal.Proofs.Render
 import Linger.App.CoreCode.Json
 import all Linger.App.Proofs.Json

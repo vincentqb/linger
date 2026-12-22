@@ -223,7 +223,6 @@ theorem names_one_to_one_rejects_stale :
         Os.Place.NoReplace placed →
           App.NamesOneToOne placed (Names.Directory.stale Session.names) Target.impl := by
   intro h
-  -- `x` renamed `y`: the stale resolution still reaches it by `x`
   have wf : Names.Wf [("y", "x")] := by simp [Names.Wf]
   have :=
     ((h App.placeNew App.placeNew_noReplace).1 [("y", "x")] wf "x" "y" "x").1 (by decide)
@@ -256,7 +255,6 @@ theorem names_one_to_one_rejects_self :
         Os.Place.NoReplace placed →
           App.NamesOneToOne placed (Names.Directory.selfClaimed Session.names) Target.impl := by
   intro h
-  -- `n` renamed `x`, so `n` leads nowhere; a start that took `n` for the ID would share it
   have unnamed : Names.resolve [("x", "n")] "n" = none := by simp [Names.resolve, List.lookup_cons]
   have fresh : Names.Fresh ".a" := ⟨['a'], rfl, by simp, by decide⟩
   have :=
@@ -339,7 +337,6 @@ theorem names_one_to_one_rejects_unguarded :
         Os.Place.NoReplace placed →
           App.NamesOneToOne placed (Names.Directory.unguarded Session.names) Target.impl := by
   intro h
-  -- `a` leads to `.1`, the ID of the session a start named `a`, yet the ID `a` shows as `a`
   have valid : Name.check "a" = some "a" :=
     (Name.check_eq_some_iff "a" "a").mpr
       ⟨rfl, by
@@ -353,7 +350,6 @@ theorem names_one_to_one_rejects_entries_only :
         Os.Place.NoReplace placed →
           App.NamesOneToOne placed (Names.Directory.entriesOnly Session.names) Target.impl := by
   intro h
-  -- with no entries, the key `a`, which names the session whose ID it is, leads nowhere
   have valid : Name.check "a" = some "a" :=
     (Name.check_eq_some_iff "a" "a").mpr
       ⟨rfl, by
@@ -368,7 +364,6 @@ theorem names_one_to_one_rejects_kept_old :
         Os.Place.NoReplace placed →
           App.NamesOneToOne placed (Names.Directory.keepsOld Session.names) Target.impl := by
   intro h
-  -- `a`, the name of `.1`, renamed `b`: `.1` is in the table twice
   have kept :=
     ((h App.placeNew App.placeNew_noReplace).2.2.1 [("a", ".1")] (by simp [Names.Wf]) "a" "b" ".1"
         (by simp [Names.Directory.keepsOld, Session.names, Names.resolve]) (by decide)
@@ -380,8 +375,6 @@ theorem names_one_to_one_rejects_dropped_id :
         Os.Place.NoReplace placed →
           App.NamesOneToOne placed (Names.Directory.dropsId Session.names) Target.impl := by
   intro h
-  -- `z` leads to `a`, the ID of a session a rename named `z`; renaming `a`, the name of `.1`, to
-  -- `b` drops `z`'s entry too, so `z` leads to `z`
   have valid : Name.check "z" = some "z" :=
     (Name.check_eq_some_iff "z" "z").mpr
       ⟨rfl, by
@@ -398,7 +391,6 @@ theorem names_one_to_one_rejects_reserving :
         Os.Place.NoReplace placed →
           App.NamesOneToOne placed (Names.Directory.reserving Session.names) Target.impl := by
   intro h
-  -- `n` renamed `x`, so `n` leads nowhere; a start that names a session `n` holds `n` twice
   have unnamed : Names.resolve [("x", "n")] "n" = none := by simp [Names.resolve, List.lookup_cons]
   have fresh : Names.Fresh ".a" := ⟨['a'], rfl, by simp, by decide⟩
   have claimed :=
@@ -411,8 +403,6 @@ theorem names_one_to_one_rejects_evicting :
         Os.Place.NoReplace placed →
           App.NamesOneToOne placed (Names.Directory.evicting Session.names) Target.impl := by
   intro h
-  -- `x` leads to `n`, the ID of a session a rename named `x`; a start that names a session `n`
-  -- drops `x`'s entry, so `x` leads to `x`
   have valid : Name.check "x" = some "x" :=
     (Name.check_eq_some_iff "x" "x").mpr
       ⟨rfl, by
@@ -430,7 +420,6 @@ theorem names_one_to_one_rejects_no_separator :
         Os.Place.NoReplace placed →
           App.NamesOneToOne placed Session.names (Target.noSeparator Target.impl) := by
   intro h
-  -- the words `-- a`, whose `--` the wrong reader takes for an option
   have read :=
     (((h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.1 "a" "a").2
         ((Name.kept_iff _).mp (by decide))).1
@@ -441,7 +430,6 @@ theorem names_one_to_one_rejects_reversed_rest :
         Os.Place.NoReplace placed →
           App.NamesOneToOne placed Session.names (Target.reversedRest Target.impl) := by
   intro h
-  -- `a x y` would give the command `y x` after its target `a`
   have read := (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.1 ["a", "x", "y"]
   simp [Target.reversedRest, Target.impl, Target.Remote.operand] at read
 
@@ -450,7 +438,6 @@ theorem names_one_to_one_rejects_unspelled :
         Os.Place.NoReplace placed →
           App.NamesOneToOne placed (Names.Directory.unspelled Session.names) Target.impl := by
   intro h
-  -- `a b`, no key, whose entry the wrong directory puts in the file `a b`, which holds no name
   have invalid : (Name.check "a b").isSome = false := by
     cases hc : Name.check "a b" with
     | none => rfl
@@ -469,7 +456,6 @@ theorem names_one_to_one_rejects_local_only :
         Os.Place.NoReplace placed →
           App.NamesOneToOne placed Session.names (Target.localOnly Target.impl) := by
   intro h
-  -- `work@dev` would be read as the session `work@dev` here, not `work` on `dev`
   exact
     Target.Remote.parseTarget_rejects_local_only
       ((h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.1 "work@dev")
@@ -479,7 +465,6 @@ theorem names_one_to_one_rejects_unchecked :
         Os.Place.NoReplace placed →
           App.NamesOneToOne placed Session.names (Target.unchecked Target.impl) := by
   intro h
-  -- the empty word, which is no target, would be split into one
   exact
     Target.Remote.parseTarget_rejects_unchecked
       ((h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.1 "")
@@ -488,7 +473,6 @@ theorem names_one_to_one_rejects_dashless :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
         Os.Place.NoReplace placed →
           App.NamesOneToOne placed (Names.Directory.dashless Session.names) Target.impl :=
-  -- build 243's entry of `-s243`, in a file whose name begins with `-`, would lead nowhere
   fun h =>
   Names.dashless_misreads
     (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
@@ -497,7 +481,6 @@ theorem names_one_to_one_rejects_prefixed :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
         Os.Place.NoReplace placed →
           App.NamesOneToOne placed (Names.Directory.prefixed Session.names) Target.impl :=
-  -- build 189's entries, each in the file of a key, would lead nowhere
   fun h =>
   Names.prefixed_misreads
     (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
@@ -506,7 +489,6 @@ theorem names_one_to_one_rejects_fresh_only :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
         Os.Place.NoReplace placed →
           App.NamesOneToOne placed (Names.Directory.freshOnly Session.names) Target.impl :=
-  -- build 189's entry of `q189`, which leads to the key `p189`, would lead nowhere
   fun h =>
   Names.freshOnly_misreads
     (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
@@ -515,7 +497,6 @@ theorem names_one_to_one_rejects_newlined :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
         Os.Place.NoReplace placed →
           App.NamesOneToOne placed (Names.Directory.newlined Session.names) Target.impl :=
-  -- build 189's entries, whose bytes end in no newline, would lead nowhere
   fun h =>
   Names.newlined_misreads
     (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
@@ -524,7 +505,6 @@ theorem names_one_to_one_rejects_untrimmed :
     ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
         Os.Place.NoReplace placed →
           App.NamesOneToOne placed (Names.Directory.untrimmed Session.names) Target.impl :=
-  -- the entry `echo p1` writes, `p1` and a newline, would lead nowhere
   fun h =>
   Names.untrimmed_misreads (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
 
@@ -533,8 +513,6 @@ theorem names_one_to_one_rejects_keeps_bidi :
         Os.Place.NoReplace placed →
           App.NamesOneToOne placed (Names.Directory.keepsBidi Session.names) Target.impl := by
   intro h
-  -- `a`, U+202E and `b`, the name an older linger gave `.1`, would stay its name, where a load
-  -- moves it to `"a_b"`
   have kept :=
     (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 []
       [("a\u202Eb", ".1")]
@@ -546,8 +524,6 @@ theorem names_one_to_one_rejects_drops_migrated :
         Os.Place.NoReplace placed →
           App.NamesOneToOne placed (Names.Directory.dropsMigrated Session.names) Target.impl := by
   intro h
-  -- `.1`, which an older linger named `a`, U+202E and `b`, would be left with no name, where a load
-  -- names it `"a_b"`
   have dropped :=
     (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 []
       [("a\u202Eb", ".1")]
@@ -559,8 +535,6 @@ theorem names_one_to_one_rejects_takes_in_use :
         Os.Place.NoReplace placed →
           App.NamesOneToOne placed (Names.Directory.takesInUse Session.names) Target.impl := by
   intro h
-  -- `.1`, which an older linger named `a`, U+202E and `b`, would take `"a_b"`, the name of `.2`,
-  -- where a load names it `"a_b-2"`
   have taken :=
     (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 []
       [("a\u202Eb", ".1"), ("a_b", ".2")]
@@ -697,7 +671,6 @@ theorem one_owner_rejects_socket :
           App.OneOwner grant (Names.Directory.socketOnly Session.names) Session.process
             Import.impl := by
   intro h
-  -- process 1 takes socket 1 and acts on lease (1, 3); process 2 takes socket 2 and checkpoint 3
   let s1 : Claim.State := { Claim.initial with locks := Claim.put Claim.initial.locks 1 (some 1) }
   let s2 : Claim.State := { s1 with active := Claim.put s1.active 1 (some ⟨1, 3⟩) }
   let s3 : Claim.State := { s2 with locks := Claim.put s2.locks 2 (some 2) }
@@ -717,7 +690,6 @@ theorem one_owner_rejects_saved :
         Claim.Exclusive grant →
           App.OneOwner grant Session.names (Process.ignoresSaved Session.process) Import.impl := by
   intro h
-  -- the wrong start takes the name a saved session holds
   have taken := (h _ App.freeGrant_exclusive).2.1.2.1 .nobody true none
   simp [Process.ignoresSaved, App.result_expected, Start.expected, Start.planOf] at taken
 
@@ -726,7 +698,6 @@ theorem one_owner_rejects_takes_ending :
         Claim.Exclusive grant →
           App.OneOwner grant Session.names (Process.takesEnding Session.process) Import.impl := by
   intro h
-  -- the wrong start takes the name a daemon holds for its last writes
   have taken := (h _ App.freeGrant_exclusive).2.1.2.1 .ended false none
   simp [Process.takesEnding, App.result_expected, Start.expected, Start.planOf] at taken
 
@@ -735,7 +706,6 @@ theorem one_owner_rejects_ending_runs :
         Claim.Exclusive grant →
           App.OneOwner grant Session.names (Process.endingRuns Session.process) Import.impl := by
   intro h
-  -- the wrong start says that a session that ended runs
   have taken := (h _ App.freeGrant_exclusive).2.1.2.1 .ended false none
   simp [Process.endingRuns, App.result_expected, Start.expected, Start.planOf] at taken
 
@@ -744,7 +714,6 @@ theorem one_owner_rejects_lost_live :
         Claim.Exclusive grant →
           App.OneOwner grant Session.names (Process.lostIsLive Session.process) Import.impl := by
   intro h
-  -- the wrong ask reads a connection lost before the daemon answered as a live session
   have heard := (h _ App.freeGrant_exclusive).2.1.1.1 .lost
   simp [Process.lostIsLive, Start.heardOf] at heard
 
@@ -769,7 +738,6 @@ theorem one_owner_rejects_resumes_ending :
         Claim.Exclusive grant →
           App.OneOwner grant Session.names (Process.resumesEnding Session.process) Import.impl := by
   intro h
-  -- the wrong resume runs a saved session again while a daemon holds the name for its last writes
   have resumed := (h _ App.freeGrant_exclusive).2.1.2.2 .ended true
   simp [Process.resumesEnding, App.resumePlan_resumeOf, Start.resumeOf, Start.planOf] at resumed
 
@@ -778,7 +746,6 @@ theorem one_owner_rejects_resumes_live :
         Claim.Exclusive grant →
           App.OneOwner grant Session.names (Process.resumesLive Session.process) Import.impl := by
   intro h
-  -- the wrong resume runs a live session's program a second time
   have resumed := (h _ App.freeGrant_exclusive).2.1.2.2 .live true
   simp [Process.resumesLive, App.resumePlan_resumeOf, Start.resumeOf, Start.planOf] at resumed
 
@@ -787,7 +754,6 @@ theorem one_owner_rejects_resumes_fresh :
         Claim.Exclusive grant →
           App.OneOwner grant Session.names (Process.resumesFresh Session.process) Import.impl := by
   intro h
-  -- the wrong resume starts a session under a name no session holds
   have resumed := (h _ App.freeGrant_exclusive).2.1.2.2 .nobody false
   simp [Process.resumesFresh, App.resumePlan_resumeOf, Start.resumeOf, Start.planOf] at resumed
 
@@ -808,7 +774,6 @@ theorem one_owner_rejects_never_runs :
         Claim.Exclusive grant →
           App.OneOwner grant Session.names (Process.neverRuns Session.process) Import.impl := by
   intro h
-  -- the daemon takes the ticket, and none of its decisions runs the program
   have taken : Start.Reachable (fun _ => false) Start.begins Start.answer _ :=
     .step .init (.daemonTakes {} rfl)
   obtain ⟨_, step, -, runs⟩ := ((h _ App.freeGrant_exclusive).2.2.1 _ taken).2.2.2 rfl rfl
@@ -833,8 +798,6 @@ theorem one_owner_rejects_unsaved :
         Claim.Exclusive grant →
           App.OneOwner grant Session.names (Process.beginsUnsaved Session.process) Import.impl := by
   intro h
-  -- the daemon takes the ticket and runs the program though no save holds its session, and the
-  -- command then answers that it runs
   have taken : Start.Reachable Start.proceeds (fun _ => true) Start.answer _ :=
     .step .init (.daemonTakes {} rfl)
   have ran := Start.Reachable.step taken (.daemonDecides _ rfl rfl false true)
@@ -846,8 +809,6 @@ theorem one_owner_rejects_never_begins :
         Claim.Exclusive grant →
           App.OneOwner grant Session.names (Process.neverBegins Session.process) Import.impl := by
   intro h
-  -- the daemon takes the ticket, and none of its decisions begins the program, a save on disk
-  -- holding its session or not
   have taken : Start.Reachable Start.proceeds (fun _ => false) Start.answer _ :=
     .step .init (.daemonTakes {} rfl)
   obtain ⟨_, step, -, runs⟩ := ((h _ App.freeGrant_exclusive).2.2.1 _ taken).2.2.2 rfl rfl
@@ -863,8 +824,6 @@ theorem one_owner_rejects_denying_untold :
         Claim.Exclusive grant →
           App.OneOwner grant Session.names (Process.deniesUntold Session.process) Import.impl := by
   intro h
-  -- the daemon takes the ticket, the command gives up on it and answers that the program does not
-  -- run, and the daemon then runs it
   have taken :
     Start.Reachable Start.proceeds Start.begins (Process.deniesUntold Session.process).answer _ :=
     .step .init (.daemonTakes {} rfl)
@@ -877,7 +836,6 @@ theorem one_owner_rejects_never_tells :
         Claim.Exclusive grant →
           App.OneOwner grant Session.names (Process.neverTells Session.process) Import.impl := by
   intro h
-  -- a command that took the ticket, which knows the program does not run, says it cannot tell
   exact absurd ((h _ App.freeGrant_exclusive).2.2.2.1 true (some false) rfl).1 (by decide)
 
 theorem one_owner_rejects_never :
@@ -886,7 +844,6 @@ theorem one_owner_rejects_never :
           App.OneOwner grant Session.names Session.process
             (Import.Importer.listsNothing Import.impl) := by
   intro h
-  -- a pane no record holds, which a listing of nothing leaves out
   have offered :=
     (h _ App.freeGrant_exclusive).2.2.2.2.1 ⟨[], [], [], [], [], []⟩
       [{ name := "a", dir := "", line := 0 }]
@@ -898,7 +855,6 @@ theorem one_owner_rejects_overwrite :
           App.OneOwner grant Session.names Session.process
             (Import.Importer.overwrites Import.impl) := by
   intro h
-  -- a record that holds the pane's name, which the wrong adoption overwrites
   have written :=
     (h _ App.freeGrant_exclusive).2.2.2.2.2.1 ⟨["a"], [], [], [], [], []⟩
       { name := "a", dir := "", line := 0 } none
@@ -910,7 +866,6 @@ theorem one_owner_rejects_kept :
           App.OneOwner grant (Names.Directory.keepsLocks Session.names) Session.process
             Import.impl := by
   intro h
-  -- the lock of a name no record holds, which a release that keeps everything keeps
   have kept :=
     congrArg Session.Records.locks
       ((h _ App.freeGrant_exclusive).2.2.2.2.2.2.1
@@ -922,7 +877,6 @@ theorem one_owner_rejects_never_enters :
         Claim.Exclusive grant →
           App.OneOwner grant (Names.Directory.neverEnters Session.names) Session.process
             Import.impl := by
-  -- a process that holds both of a session's locks, which a directory that never enters keeps out
   intro h
   have entered := (h _ App.freeGrant_exclusive).2.2.2.2.2.2.2 true true
   simp [Names.Directory.neverEnters, Session.Claim.entersOf] at entered
@@ -1229,7 +1183,6 @@ theorem runs_what_was_asked : Start.RunsWhatWasAsked Session.process :=
 
 theorem runs_what_was_asked_rejects_inherited :
     ¬Start.RunsWhatWasAsked (Process.inheritsIgnored Session.process) := by
-  -- a start that leaves ignored the signals the command ignored
   intro h
   have reset := congrArg Spawn.Reset.dispositions h.2.1
   simp [Process.inheritsIgnored, Start.cleanReset] at reset
@@ -1242,28 +1195,24 @@ theorem runs_what_was_asked_rejects_huge_pages_off :
 
 theorem runs_what_was_asked_rejects_silent :
     ¬Start.RunsWhatWasAsked (Process.dirOnly Session.process) := by
-  -- metadata that names the directory alone
   intro h
   have said := congrArg List.length (h.2.2.1 "a" "1" "0" "sh" "/" none)
   simp [Process.dirOnly, Start.metadataOf] at said
 
 theorem runs_what_was_asked_rejects_through_shell :
     ¬Start.RunsWhatWasAsked (Process.throughShell Session.process) := by
-  -- `ls`, which the wrong start runs as `sh -c ls`
   intro h
   have ran := h.1 "sh" ["ls"]
   simp [Process.throughShell] at ran
 
 theorem runs_what_was_asked_rejects_cli_only :
     ¬Start.RunsWhatWasAsked (Process.cliOnly Session.process) := by
-  -- a session an editor's request started, whose record the wrong start says the command line did
   intro h
   have said := h.2.2.2.1 "editor"
   simp [Process.cliOnly] at said
 
 theorem runs_what_was_asked_rejects_hands_nothing :
     ¬Start.RunsWhatWasAsked (Process.handsNothing Session.process) := by
-  -- an empty environment, which a daemon reads from no bytes as none
   intro h
   have read := h.2.2.2.2.2.2.1 [] (fun _ mem => nomatch mem)
   simp only [Process.handsNothing, process_takeEnvironment, Start.takeEnvironment_empty] at read
@@ -1271,22 +1220,18 @@ theorem runs_what_was_asked_rejects_hands_nothing :
 
 theorem runs_what_was_asked_rejects_refuses_handed :
     ¬Start.RunsWhatWasAsked (Process.refusesHanded Session.process) := by
-  -- the handoff of an empty environment, which the wrong daemon refuses
   intro h
   have read := h.2.2.2.2.2.2.1 [] (fun _ mem => nomatch mem)
   simp [Process.refusesHanded] at read
 
 theorem runs_what_was_asked_rejects_empties_handed :
     ¬Start.RunsWhatWasAsked (Process.emptiesHanded Session.process) := by
-  -- the handoff of `A=1`, which the wrong daemon reads as no variable
   intro h
   have read := h.2.2.2.2.2.2.1 ["A=1".toUTF8.data.toList] (by decide)
   simp [Process.emptiesHanded] at read
 
 theorem runs_what_was_asked_rejects_headless :
     ¬Start.RunsWhatWasAsked (Process.headless Session.process) := by
-  -- a lone NUL, which the wrong daemon reads as no variable, though linger hands none as its
-  -- header and a NUL
   intro h
   have handed := congrArg ByteArray.size (h.2.2.2.2.2.2.2 [0].toByteArray [] Start.headless_nul)
   simp only [Process.headless, process_handEnvironment, Start.handEnvironment_size,
@@ -1303,7 +1248,6 @@ theorem environment_exact_rejects_keeps_lingers :
         Os.Env.Lists listed →
           Start.EnvironmentExact Mediation.versionNumber listed
             (Process.keepsLingers Session.process) := by
-  -- the command's `LINGER_DIR`, which the wrong start keeps beside the session's variables
   intro h
   have kept :=
     congrArg List.length
@@ -1319,7 +1263,6 @@ theorem environment_exact_rejects_keeps_term :
         Os.Env.Lists listed →
           Start.EnvironmentExact Mediation.versionNumber listed
             (Process.keepsTerm Session.process) := by
-  -- the command's `TERM=dumb`, which the wrong start keeps beside the session's own
   intro h
   have kept :=
     congrArg List.length
@@ -1335,7 +1278,6 @@ theorem environment_exact_rejects_drops_malformed :
         Os.Env.Lists listed →
           Start.EnvironmentExact Mediation.versionNumber listed
             (Process.dropsMalformed Session.process) := by
-  -- an entry with no `=`, which the wrong start drops
   intro h
   have kept :=
     congrArg List.length
@@ -1349,7 +1291,6 @@ theorem environment_exact_rejects_drops_unreadable :
         Os.Env.Lists listed →
           Start.EnvironmentExact Mediation.versionNumber listed
             (Process.dropsUnreadable Session.process) := by
-  -- an entry whose value is not UTF-8, which the wrong start drops
   intro h
   have kept :=
     congrArg List.length
@@ -1363,7 +1304,6 @@ theorem environment_exact_rejects_refuses_handed :
         Os.Env.Lists listed →
           Start.EnvironmentExact Mediation.versionNumber listed
             (Process.refusesHanded Session.process) := by
-  -- an empty environment handed to a daemon, which the wrong daemon starts no program with
   intro h
   have read := (h id fun _ _ => rfl).2.2 "" "" [] (fun _ mem => nomatch mem) (by decide) (by decide)
   simp [Process.refusesHanded] at read

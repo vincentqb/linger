@@ -7,8 +7,6 @@ import all Terminal.CoreCode.Render
 import all Terminal.Proofs.Render
 import all Terminal.Proofs.Conform.Parse
 
--- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
-
 /-! # Owned terminal queries without client dependence
 
 The mediator is a pure stream transducer. These theorems pin its replies, its full-result chunk

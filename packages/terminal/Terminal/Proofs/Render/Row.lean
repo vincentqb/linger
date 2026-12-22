@@ -4,8 +4,6 @@ import all Terminal.CoreCode.Render
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Render.History
 
--- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
-
 /-! # The row painter
 
 `PaintState` and `Matches` (the row induction's invariant), one step lemma per cell
@@ -90,10 +88,8 @@ theorem mend_keeps_prefix {u : Vt} {g : Row} {y k : Nat} (hrow : RowOk u.cols g)
     (hcells : ∀ j, j < k → u.getCell j y = g.at j) (hfront : k = 0 ∨ (g.at (k - 1)).width ≠ 2)
     (hy : y < u.grid.size) {x0 : Nat} : ∀ j, j < k → (u.mendRow x0 y).getCell j y = g.at j := by
   intro j hj
-  -- `getCell x y` *is* `(getRow y).at x`; ascribing once keeps every `rw` syntactic
   have hat : ∀ i, i < k → (u.getRow y).at i = g.at i := fun i hi => hcells i hi
   have hwj : (u.getRow y).at j = g.at j := hat j hj
-  -- a stored width is 0, 1 or 2: `CellOk` ties a non-zero one to `charWidth`
   have hw3 : (g.at j).width = 0 ∨ (g.at j).width = 1 ∨ (g.at j).width = 2 := by
     by_cases hz : (g.at j).width = 0
     · exact Or.inl hz
@@ -102,8 +98,7 @@ theorem mend_keeps_prefix {u : Vt} {g : Row} {y k : Nat} (hrow : RowOk u.cols g)
       omega
   rw [getCell_mendRow_same _ _ _ hy]
   rcases hw3 with hz | hz | hz
-  · -- a shadow: `PairOk` puts its base at `j-1`, so the whole pair is in the prefix
-    obtain ⟨hne0, hbase⟩ := (hrow.pairs j).2 hz
+  · obtain ⟨hne0, hbase⟩ := (hrow.pairs j).2 hz
     have hj1eq : j - 1 + 1 = j := by omega
     have hj1 : j - 1 < k := by omega
     obtain ⟨-, h1⟩ :=
@@ -116,8 +111,7 @@ theorem mend_keeps_prefix {u : Vt} {g : Row} {y k : Nat} (hrow : RowOk u.cols g)
     rw [hj1eq] at h1
     rw [h1]; exact hwj
   · rw [mend_keeps_narrow _ j (by rw [hwj, hz])]; exact hwj
-  · -- a base: `hfront` is what puts its shadow inside the prefix too
-    have hshIn : j + 1 < k := by
+  · have hshIn : j + 1 < k := by
       rcases hfront with h | h
       · omega
       · rcases Nat.lt_or_ge (j + 1) k with hh | hh
@@ -285,12 +279,10 @@ theorem step_narrow_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hrow :
     rw [hmk, glyphWidth_nil, hwid] at h
     exact h
   have harm : w.cursor.armed = false := by rw [hm.arm, hpend]
-  -- the bytes of one cell are one `print`
   have hfeed : w.feed (cellText (g.at k)) = w.print (g.at k).base := by
     rw [cellText_feed_of_width (g.at k) (by omega) hm.ground hm.u8need hm.u8acc, hmk,
       safeChar_of_emittable hem]
     rfl
-  -- …and one `print` is one write plus an advance
   have hx : w.cursor.x = k := by rw [hm.curX, hPx]
   have hwrite := print_narrow_eq hpc hcw hm.ins harm
   have hcur :
@@ -330,8 +322,7 @@ theorem step_narrow_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hrow :
   · rw [hfeed, wrap_print]; exact hm.wrap
   · rw [hfeed, g0_print]; exact hm.ascii0
   · rw [hfeed, g1_print]; exact hm.ascii1
-  · -- the painted row is still `cols` long: a write and a sweep resize nothing
-    rw [hy]
+  · rw [hy]
     show ((w.feed (cellText (g.at k))).getRow P.y).size = (w.feed (cellText (g.at k))).cols
     rw [hfeed, cols_print, hwrite, getRow_last, getRow_unpadAbove]
     obtain ⟨-, -, hrw⟩ :=
@@ -353,8 +344,7 @@ theorem step_narrow_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hrow :
       Or.inr
         (by
           rw [show k + 1 - 1 = k from by omega, hwid]; decide)
-  · -- the cells: the prefix by `mend_keeps_prefix`, column `k` by the write itself
-    intro j hj
+  · intro j hj
     rw [hy]
     show (w.feed (cellText (g.at k))).getCell j P.y = g.at j
     rw [hfeed, hwrite, getCell_last, getCell_unpadAbove, getCell_printAdvance,
@@ -390,7 +380,6 @@ theorem step_narrow_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hrow :
           hrow hcellsW hm.frontier hgsW j hjk
     · have hje : j = k := by omega
       subst hje
-      -- the write's index is the receiver's cursor; `hx` is what identifies it with `j`
       rw [hx] at hrl ⊢
       rw [getCell_write_mendRow_narrow _ _ _ _ rfl hgs hrl]
       exact Cell.ext rfl hmk.symm hwid.symm (hm.pen.trans hpen.symm)
@@ -510,8 +499,7 @@ theorem step_wide_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hrow : R
     rw [hgz]
     show P.y < w.grid.size
     exact hm.inGrid
-  · -- the frontier moves past the shadow, whose width is 0
-    refine Or.inr ?_
+  · refine Or.inr ?_
     rw [show k + 2 - 1 = k + 1 from by omega, hsh]
     show (0 : Nat) ≠ 2
     decide
@@ -521,8 +509,7 @@ theorem step_wide_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hrow : R
     rw [hfeed, hwrite, getCell_last, getCell_unpadAbove, getCell_printAdvance,
       show P.y = w.cursor.y from hm.curY.symm]
     rcases Nat.lt_or_ge j k with hjk | hjk
-    · -- the prefix: both writes are above it, then the sweep keeps it
-      have hcellsW :
+    · have hcellsW :
         ∀ i,
           i < k →
             ((w.clearPending.putCell w.cursor.x w.cursor.y
@@ -564,8 +551,7 @@ theorem step_wide_gen {w : Vt} {P P' : PaintState} {g : Row} {k : Nat} (hrow : R
             (w.cursor.x + 1) w.cursor.y
             (Cell.shadow { base := (g.at k).base, marks := [], width := 2, pen := w.pen }))
           hrow hcellsW hm.frontier hgsW j hjk
-    · -- the pair itself
-      rw [hx] at hrl ⊢
+    · rw [hx] at hrl ⊢
       obtain ⟨h0, h1⟩ :=
         getCell_write_mendRow_wide w.clearPending k w.cursor.y
           { base := (g.at k).base, marks := [], width := 2, pen := w.pen } rfl hgs hrl
@@ -602,8 +588,6 @@ theorem step_pen {w : Vt} {P : PaintState} {g : Row} {k : Nat} (hm : Matches w P
       { w with
         pen := p, last := none } :=
     penSgr_feed p hm.ground hm.u8need
-  -- the pen is in `getRow`'s *default* row, so a cell read only survives because the
-  -- invariant says the row index is in the grid
   have hcell :
     ∀ j,
       (Vt.getCell
@@ -725,7 +709,6 @@ theorem rowOk_withMarks {cols : Nat} {g : Row} {k : Nat} {ms : List Char} (hrow 
     · have h2' : (g.at x).width = 2 := by
         rw [← hw]; exact h2
       have hsh : g.at (x + 1) = Cell.shadow (g.at x) := (hrow.pairs x).1 h2'
-      -- column `k` is a glyph, so it is not this pair's shadow — hence untouched
       have hne : x + 1 ≠ k := by
         intro hc
         rw [← hc, hsh] at hwid
@@ -1875,11 +1858,8 @@ theorem rowSlot_fold_split :
     obtain ⟨hb, hpx⟩ := rowSlot_split B p c
     have h0 := rowSlot_fold_split cs (rowSlot (B, p) c).1 (rowSlot (B, p) c).2
     have h1 := rowSlot_fold_split cs (rowSlot ([], p) c).1 (rowSlot ([], p) c).2
-    -- the one-step output is its own components (product eta), so `h0`/`h1` are about the
-    -- same accumulators the goal folds over
     rw [show ((rowSlot (B, p) c).1, (rowSlot (B, p) c).2) = rowSlot (B, p) c from rfl] at h0
     rw [show ((rowSlot ([], p) c).1, (rowSlot ([], p) c).2) = rowSlot ([], p) c from rfl] at h1
-    -- the pens after one step agree, so the two tails fold the same
     rw [hpx] at h0
     refine ⟨?_, ?_⟩
     · rw [h0.1, h1.1, hb, List.append_assoc]

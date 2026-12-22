@@ -8,7 +8,6 @@ import all Linger.Selector.Proofs.Frame
 import Linger.Display.Proofs.Clean
 import all Terminal.CoreCode.Vt
 import all Terminal.CoreCode.Render
--- The receiver's fields and the repaint's rungs are module-private, hence `import all`.
 import all Terminal.Proofs.Render
 import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Conform.Parse

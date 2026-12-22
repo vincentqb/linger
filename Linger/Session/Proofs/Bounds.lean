@@ -4,7 +4,7 @@ import all Linger.Session.CoreCode
 import all Linger.Session.Proofs.Session
 import all Linger.Session.Proofs.Frames
 import all Linger.Session.Proofs.Wire
-public import Linger.Session.CoreSpec
+public import Linger.Session.CoreSpec.Events
 
 /-! # The session's bounds
 

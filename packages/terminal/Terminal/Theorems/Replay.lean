@@ -91,9 +91,6 @@ theorem replay_restores_rejects_resaved :
                     Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.atBoundary
                     Vt.Vt.repeats v w (w.feed bytes) := by
   intro h
-  -- DECSC at the start of a row, then `A`: a repaint that saves the cursor with DECSC itself, as
-  -- the repaint of the terminal after another DECSC does, shows the same row and cursor, and DECRC
-  -- then puts `B` over the `A` on the terminal but beside it on the receiver
   obtain ⟨bytes, emits, -, -, -, -, -, -, -, live⟩ :=
     h 1 Nat.one_pos ((Vt.Vt.init 2 1).feed [0x1B, 0x37, 0x41]) (Vt.Vt.init 2 1)
       (rearms_narrow (by decide +kernel))
@@ -129,7 +126,6 @@ theorem replay_restores_rejects_unreversed :
                     Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.atBoundary
                     Vt.Vt.repeats v w (w.feed bytes) := by
   intro h
-  -- reverse video on: a repaint of the terminal with it reset leaves the receiver's off
   obtain ⟨bytes, emits, -, modes, -⟩ :=
     h 1 Nat.one_pos ((Vt.Vt.init 1 1).feed [0x1B, 0x5B, 0x3F, 0x35, 0x68]) (Vt.Vt.init 1 1)
       (rearms_narrow (by decide +kernel))
@@ -164,7 +160,6 @@ theorem replay_restores_rejects_steady :
                     Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.atBoundary
                     Vt.Vt.repeats v w (w.feed bytes) := by
   intro h
-  -- the cursor blinking: a repaint of the terminal with it steady leaves the receiver's steady
   obtain ⟨bytes, emits, -, modes, -⟩ :=
     h 1 Nat.one_pos ((Vt.Vt.init 1 1).feed [0x1B, 0x5B, 0x3F, 0x31, 0x32, 0x68]) (Vt.Vt.init 1 1)
       (rearms_narrow (by decide +kernel))
@@ -198,7 +193,6 @@ theorem replay_restores_rejects_x10_dropped :
                     Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.atBoundary
                     Vt.Vt.repeats v w (w.feed bytes) := by
   intro h
-  -- X10's mouse reports on: a repaint of the terminal with them off leaves the receiver's off
   obtain ⟨bytes, emits, -, -, mouse, -⟩ :=
     h 1 Nat.one_pos ((Vt.Vt.init 1 1).feed [0x1B, 0x5B, 0x3F, 0x39, 0x68]) (Vt.Vt.init 1 1)
       (rearms_narrow (by decide +kernel))
@@ -231,8 +225,6 @@ theorem replay_restores_rejects_saving :
                     Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.atBoundary
                     Vt.Vt.repeats v w (w.feed bytes) := by
   intro h
-  -- autowrap on, as on a fresh screen, and saved off: a repaint that ends with XTSAVE of autowrap
-  -- saves it on in the receiver
   have trailedOf :
     ∀ {P : Type} {next : Nat → P → Option (Render.Bytes × P)} {B : Nat} {extra : Render.Bytes}
       {p : P} {raw : Render.Bytes},
@@ -294,10 +286,6 @@ theorem replay_restores_rejects_mid_character :
                     Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.atBoundary
                     Vt.Vt.repeats v w (w.feed bytes) := by
   intro h
-  -- the door judges a state by its DEL successor, so it admits one in the middle of a character
-  -- whose cursor stands past the margin, which no repaint can reproduce: `abc` on a row of three
-  -- with the cursor a column past the last, where the U+FFFD that ends the character at the DEL
-  -- draws nothing and leaves the cursor on the last column, as `abc` and a DEL leave it
   have ext :
     ∀ a b : Vt.Vt,
       a.cols = b.cols →
@@ -412,8 +400,6 @@ theorem replay_restores_rejects_kept_erased :
                     Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.atBoundary
                     Vt.Vt.repeats v w (w.feed bytes) := by
   intro h
-  -- `A` on the alternate screen 47 keeps: a repaint of the terminal with that screen erased leaves
-  -- the receiver's blank, and 47 then shows `A` on the terminal and a blank on the receiver
   obtain ⟨bytes, emits, -, -, -, -, -, -, -, live⟩ :=
     h 1 Nat.one_pos
       ((Vt.Vt.init 1 1).feed
@@ -464,10 +450,6 @@ theorem replay_restores_rejects_kept_resaved :
                     Vt.Vt.getPen Vt.Vt.getModes Vt.Vt.getSlots Vt.stick Vt.Vt.atBoundary
                     Vt.Vt.repeats v w (w.feed bytes) := by
   intro h
-  -- DECSC on the alternate screen 47 keeps saves its home there, and `A` moves the cursor on: a
-  -- repaint of the terminal with DECSC saving the cursor there again leaves the receiver's slot
-  -- after `A`, and DECRC after 47 then puts `B` over the `A` on the terminal but beside it on the
-  -- receiver
   obtain ⟨bytes, emits, -, -, -, -, -, -, -, live⟩ :=
     h 1 Nat.one_pos
       ((Vt.Vt.init 2 1).feed
@@ -640,9 +622,7 @@ theorem replay_history (budget : Nat) (positive : 0 < budget) (v w : Vt.Vt)
   refine ⟨Render.synced v, ?_, ?_, Render.Erases.altErases_synced v w hw hcols hrows retained⟩
   · rw [← Replay.start_faithful v]
     exact Replay.emits_remaining budget positive (Replay.start v)
-  · -- the repaint's erases, ED 1 and ED 3, move nothing into such a client's history, so it is
-    -- fed the repaint as linger's terminal is
-    rw [Render.keeping_synced v w keeps keep above (.inr saved)]
+  · rw [Render.keeping_synced v w keeps keep above (.inr saved)]
     have h :=
       Render.restore_sb_reachable v (w.feed Render.syncBegin) (hlive hw) hv (hc.trans hcols)
         (hr.trans hrows) retained
@@ -693,9 +673,6 @@ theorem replay_history_rejects_cleared :
                   (Vt.keeping keeps keep Vt.Vt.feed w bytes).scrollback = (Render.sbRows v).toList ∧
                   Vt.altErases (fun u => (Vt.stick u).alt) Vt.Vt.feed w bytes = false := by
   intro h
-  -- a session whose one line of history is `A`, repainted with ED 2 after its history, fed to a
-  -- cell that moves its screen into its history there, as VTE does: the line feed it writes there
-  -- scrolls a second row into the cell's history
   obtain ⟨bytes, emits, kept, -⟩ :=
     h 4096 (by decide) ((Vt.Vt.init 2 1).feed [0x41, 0x0A]) (Vt.Vt.init 2 1) Vt.vteKeeps
       (fun u => u.feed [0x0A]) (by decide +kernel) (by decide +kernel)
@@ -724,9 +701,6 @@ theorem replay_history_rejects_alt :
                   (Vt.keeping keeps keep Vt.Vt.feed w bytes).scrollback = (Render.sbRows v).toList ∧
                   Vt.altErases (fun u => (Vt.stick u).alt) Vt.Vt.feed w bytes = false := by
   intro h
-  -- a session whose one line of history is `A`, repainted with its ED 3 on the alternate screen:
-  -- the client's history ends as the session's, but the ED 3 comes with the alternate screen
-  -- shown, where Ghostty and kitty erase no history
   obtain ⟨bytes, emits, -, main⟩ :=
     h 4096 (by decide) ((Vt.Vt.init 2 1).feed [0x41, 0x0A]) (Vt.Vt.init 2 1) (fun _ => false) id rfl
       rfl (.feed (.init 2 1) [0x41, 0x0A]) (.init 2 1) (by decide +kernel) (by decide +kernel)
@@ -843,8 +817,7 @@ theorem replay_keeps (budget : Nat) (positive : 0 < budget) (v w : Vt.Vt)
     exact Replay.emits_remaining budget positive (Replay.start v)
   · rw [Render.keeping_synced v w keeps keep above (.inl empty), Vt.scrollback_eq, Vt.scrollback_eq]
     exact (Render.synced_sb_keeps v w hw hv between hcols hrows empty).toList
-  · -- from an empty history, the repaint scrolls nothing into linger's terminal's
-    have kept :=
+  · have kept :=
       Render.synced_sb_keeps v (w.feed Vt.Ref.eraseSaved) (.feed hw _) hv
         (by
           rw [erased]; exact between)
@@ -872,9 +845,6 @@ theorem replay_keeps_rejects_whole :
                   (Vt.keeping keeps keep Vt.Vt.feed w bytes).scrollback = w.scrollback ∧
                   (w.feed (Vt.Ref.eraseSaved ++ bytes)).scrollback = [] := by
   intro h
-  -- a fresh cell's repaint with its clean slate written as ED 2, fed to a cell that moves its
-  -- screen into its history there, as VTE does: the line feed it writes there scrolls the cell's
-  -- one row into its history
   obtain ⟨bytes, emits, kept, -⟩ :=
     h 4096 (by decide) (Vt.Vt.init 1 1) (Vt.Vt.init 1 1) Vt.vteKeeps (fun u => u.feed [0x0A])
       (by decide +kernel) (.init 1 1) (.init 1 1) (by decide +kernel) rfl rfl (by decide +kernel)
@@ -905,8 +875,6 @@ theorem replay_synchronized_rejects_bare :
                   bytes = Render.syncBegin ++ body ++ Render.syncEnd ∧
                     ¬Render.syncBegin <:+: body ∧ ¬Render.syncEnd <:+: body := by
   intro h
-  -- past its first step, the opening bracket, a repaint starts with the ST that grounds its
-  -- receiver, `ESC \`, where a synchronized update has `ESC [`
   obtain ⟨body, eq, -, -⟩ :=
     h 1 Nat.one_pos (Vt.Vt.init 1 1) _
       (Replay.emits_remaining 1 Nat.one_pos
@@ -939,7 +907,6 @@ theorem replay_leads_rejects_without_st :
                   (Replay.start v) bytes →
                 Render.syncBegin ++ Render.lead.flatMap Render.Write.bytes <+: bytes := by
   intro h
-  -- a repaint led without ST, which a receiver a program left in a string would take into it
   obtain ⟨bytes, emits⟩ :=
     Replay.emits_releading (Render.leadWithout .stringEnd) 4096 (by decide)
       (Replay.start (Vt.Vt.init 1 1))
@@ -958,8 +925,6 @@ theorem replay_leads_rejects_without_margins :
                   (Replay.start v) bytes →
                 Render.syncBegin ++ Render.lead.flatMap Render.Write.bytes <+: bytes := by
   intro h
-  -- a repaint led without `?69l`, after which a program's left and right margins would hold the
-  -- repaint's rows
   obtain ⟨bytes, emits⟩ :=
     Replay.emits_releading (Render.leadWithout .margins) 4096 (by decide)
       (Replay.start (Vt.Vt.init 1 1))
@@ -978,8 +943,6 @@ theorem replay_leads_rejects_without_main_screen :
                   (Replay.start v) bytes →
                 Render.syncBegin ++ Render.lead.flatMap Render.Write.bytes <+: bytes := by
   intro h
-  -- a repaint led without `?1049l`, which would paint the main screen on a program's alternate
-  -- screen
   obtain ⟨bytes, emits⟩ :=
     Replay.emits_releading (Render.leadWithout .mainScreen) 4096 (by decide)
       (Replay.start (Vt.Vt.init 1 1))
@@ -998,8 +961,6 @@ theorem replay_leads_rejects_without_unlink :
                   (Replay.start v) bytes →
                 Render.syncBegin ++ Render.lead.flatMap Render.Write.bytes <+: bytes := by
   intro h
-  -- a repaint led without the end of a hyperlink, which would link the repaint's text to a
-  -- program's target
   obtain ⟨bytes, emits⟩ :=
     Replay.emits_releading (Render.leadWithout .link) 4096 (by decide)
       (Replay.start (Vt.Vt.init 1 1))
@@ -1018,8 +979,6 @@ theorem replay_leads_rejects_link_first :
                   budget (Replay.start v) bytes →
                 Render.syncBegin ++ Render.lead.flatMap Render.Write.bytes <+: bytes := by
   intro h
-  -- a repaint led with the end of a hyperlink before `?1049l`, at which tmux gives back the
-  -- hyperlink it saved at `?1049h`
   obtain ⟨bytes, emits⟩ :=
     Replay.emits_releading (Render.leadMoved .link .mainScreen) 4096 (by decide)
       (Replay.start (Vt.Vt.init 1 1))
@@ -1047,8 +1006,6 @@ theorem replay_keys_rejects_without_reset :
                   (Replay.start v) bytes →
                 Keys.QuietsOn (Vt.stick v).alt bytes := by
   intro h
-  -- a repaint led without `CSI > 4 m`, after which xterm keeps sending keys with their modifiers
-  -- as a program set it to
   obtain ⟨bytes, emits⟩ :=
     Replay.emits_releading (Render.leadWithout .keysReset) 4096 (by decide)
       (Replay.start (Vt.Vt.init 1 1))
@@ -1067,8 +1024,6 @@ theorem replay_keys_rejects_without_pop :
                   (Replay.start v) bytes →
                 Keys.QuietsOn (Vt.stick v).alt bytes := by
   intro h
-  -- a repaint led without `CSI < 99 u`, after which kitty keeps encoding keys on the main screen
-  -- with the flags a program pushed
   obtain ⟨bytes, emits⟩ :=
     Replay.emits_releading (Render.leadWithout .keysPop) 4096 (by decide)
       (Replay.start (Vt.Vt.init 1 1))
@@ -1086,8 +1041,6 @@ theorem replay_keys_rejects_unpopped :
               Replay.Emits (Replay.unpopping Replay.next) budget (Replay.start v) bytes →
                 Keys.QuietsOn (Vt.stick v).alt bytes := by
   intro h
-  -- a repaint of a session on its alternate screen without the pop after its `?1049h`, after which
-  -- kitty keeps encoding keys there with the flags a program pushed
   obtain ⟨bytes, emits⟩ :=
     Replay.emits_refit Render.unpopped 4096 (by decide) (Replay.start Replay.altCell)
   rw [← Replay.unpopping_refit] at emits
@@ -1114,8 +1067,6 @@ theorem replay_marks_joined_rejects_cha :
               Replay.Emits (Replay.chaPaired Replay.next) budget (Replay.start v) bytes →
                 Render.MarksJoined bytes := by
   intro h
-  -- on a screen of three columns, a wide glyph and a combining mark: the wrong step writes the
-  -- mark after a CHA to the glyph's second column, where the reading joins it to nothing
   obtain ⟨bytes, emits⟩ := Replay.emits_chaPaired 4096 (by decide) (Replay.start Replay.wideMarked)
   exact
     Render.not_marksJoined_of_prefix (Replay.Emits.firstChunks_prefix 10 emits)
@@ -1128,7 +1079,6 @@ theorem rows_marks_joined_rejects_cha :
     ¬∀ (row : Vt.Row) (pen : Vt.Pen),
         Render.MarksJoined (Render.chaPair Render.rowAnsi row pen).1 := by
   intro h
-  -- a wide glyph with a combining mark, its shadow and a blank
   exact
     absurd
       (h #[{ base := '\u6F22', width := 2, marks := ['\u0301'] }, { base := ' ', width := 0 }, {}]
@@ -1182,7 +1132,6 @@ theorem history_kept_rejects_lost :
                       cols rows).cursorPos.1 =
                   if v.colCount < Vt.clampDim cols then v.colCount else Vt.clampDim cols - 1 := by
   intro h
-  -- a fresh terminal of one cell, whose resize to two columns the lost output leaves at column 0
   exact
     absurd
       ((h (Vt.Vt.init 1 1) (.init 1 1)).2.2 'A' 2 1 (by decide +kernel) (by decide +kernel)
@@ -1209,7 +1158,6 @@ theorem history_kept_rejects_resize_erases :
                       cols rows).cursorPos.1 =
                   if v.colCount < Vt.clampDim cols then v.colCount else Vt.clampDim cols - 1 := by
   intro h
-  -- a line feed on a terminal of one row keeps its row as history, which the erasing resize drops
   have kept := (h ((Vt.Vt.init 1 1).feed [0x0A]) (.feed (.init 1 1) [0x0A])).2.1 1 1
   dsimp only [Vt.Resized] at kept
   exact absurd (kept.2.2.2.1 (by decide +kernel)) (by decide +kernel)
@@ -1237,8 +1185,6 @@ theorem history_kept_rejects_bottom_kept :
                       cols rows).cursorPos.1 =
                   if v.colCount < Vt.clampDim cols then v.colCount else Vt.clampDim cols - 1 := by
   intro h
-  -- `A` on the top row of a terminal of two rows, whose shrink to one keeping the bottom row moves
-  -- the cursor's row into history
   have kept := (h ((Vt.Vt.init 1 2).feed [0x41]) (.feed (.init 1 2) [0x41])).2.1 1 1
   dsimp only [Vt.Resized] at kept
   exact absurd (kept.2.2.2.1 (by decide +kernel)) (by decide +kernel)
@@ -1266,8 +1212,6 @@ theorem history_kept_rejects_padded :
                       cols rows).cursorPos.1 =
                   if v.colCount < Vt.clampDim cols then v.colCount else Vt.clampDim cols - 1 := by
   intro h
-  -- `A` and a line feed on a terminal of one cell, whose grow to two rows takes the row of history
-  -- back above the cursor, which the padding grow leaves on the top row
   have kept := (h ((Vt.Vt.init 1 1).feed [0x41, 0x0A]) (.feed (.init 1 1) [0x41, 0x0A])).2.1 1 2
   dsimp only [Vt.Resized] at kept
   exact absurd kept.1 (by decide +kernel)
@@ -1293,8 +1237,6 @@ theorem history_kept_rejects_wrap_dropped :
                       cols rows).cursorPos.1 =
                   if v.colCount < Vt.clampDim cols then v.colCount else Vt.clampDim cols - 1 := by
   intro h
-  -- `A` in the last column of a terminal of two columns, whose grow to three moves the cursor past
-  -- it, where the wrap-dropping grow leaves it on the `A`
   exact
     absurd
       ((h (Vt.Vt.init 2 1) (.init 2 1)).2.2 'A' 3 1 (by decide +kernel) (by decide +kernel)
@@ -1501,7 +1443,6 @@ theorem live_shape_rejects_extra_column :
                 (Vt.Vt.init cols rows).cursorPos = (0, 0) ∧
                 (Vt.Vt.init cols rows).scrollback = [] := by
   intro h
-  -- a fresh terminal of 1000 columns, the most a terminal has, which one more passes
   exact absurd (h (Vt.Vt.init 1000 1) (.init 1000 1)).2.1 (by decide +kernel)
 
 theorem live_shape_rejects_extra_row :
@@ -1524,7 +1465,6 @@ theorem live_shape_rejects_extra_row :
                 (Vt.Vt.init cols rows).cursorPos = (0, 0) ∧
                 (Vt.Vt.init cols rows).scrollback = [] := by
   intro h
-  -- a fresh terminal of 1000 rows, the most a terminal has, which one more passes
   exact absurd (h (Vt.Vt.init 1 1000) (.init 1 1000)).2.2.2.1 (by decide +kernel)
 
 theorem live_shape_rejects_column_from_one :
@@ -1547,7 +1487,6 @@ theorem live_shape_rejects_column_from_one :
                 Vt.fromOne .column Vt.Vt.cursorPos (Vt.Vt.init cols rows) = (0, 0) ∧
                 (Vt.Vt.init cols rows).scrollback = [] := by
   intro h
-  -- a fresh terminal of one cell, whose cursor's column counted from 1 is past its one column
   exact absurd (h (Vt.Vt.init 1 1) (.init 1 1)).2.2.2.2.2.1 (by decide +kernel)
 
 theorem live_shape_rejects_row_from_one :
@@ -1570,7 +1509,6 @@ theorem live_shape_rejects_row_from_one :
                 Vt.fromOne .row Vt.Vt.cursorPos (Vt.Vt.init cols rows) = (0, 0) ∧
                 (Vt.Vt.init cols rows).scrollback = [] := by
   intro h
-  -- a fresh terminal of one cell, whose cursor's row counted from 1 is past its one row
   exact absurd (h (Vt.Vt.init 1 1) (.init 1 1)).2.2.2.2.2.2.1 (by decide +kernel)
 
 theorem live_shape_rejects_historyless :
@@ -1593,7 +1531,6 @@ theorem live_shape_rejects_historyless :
                 (Vt.Vt.init cols rows).cursorPos = (0, 0) ∧
                 (Vt.Vt.init cols rows).scrollback = [] := by
   intro h
-  -- a line feed on a terminal of one row leaves one row of history, which no history holds
   exact
     absurd (h ((Vt.Vt.init 1 1).feed [0x0A]) (.feed (.init 1 1) [0x0A])).2.2.2.2.2.2.2.1
       (by decide +kernel)
@@ -1620,7 +1557,6 @@ theorem live_shape_rejects_unresized :
                 (Vt.Vt.init cols rows).cursorPos = (0, 0) ∧
                 (Vt.Vt.init cols rows).scrollback = [] := by
   intro h
-  -- a fresh terminal of 80 columns, which a resize to 200 that keeps it leaves at 80
   exact absurd ((h (Vt.Vt.init 80 24) (.init 80 24)).2.2.2.2.2.2.2.2.1 200 50).1 (by decide +kernel)
 
 theorem live_shape_rejects_one_cell :
@@ -1645,7 +1581,6 @@ theorem live_shape_rejects_one_cell :
                 ((fun (_ : Nat) (_ : Nat) => Vt.Vt.init 1 1) cols rows).cursorPos = (0, 0) ∧
                 ((fun (_ : Nat) (_ : Nat) => Vt.Vt.init 1 1) cols rows).scrollback = [] := by
   intro h
-  -- a fresh terminal asked for 80 columns, which one of a single cell does not have
   exact absurd ((h (Vt.Vt.init 1 1) (.init 1 1)).2.2.2.2.2.2.2.2.2 80 24).1 (by decide +kernel)
 
 theorem live_mouse (v : Vt.Vt)
@@ -1888,7 +1823,6 @@ theorem quiesce_forgets_rejects_keeps :
             ((fun (w : Vt.Vt) => w) v).repeats = v.repeats ∧
             Vt.Vt.Decodable ((fun (w : Vt.Vt) => w) v) := by
   intro h
-  -- an ESC fed to a fresh terminal, which a quiesce that keeps it leaves inside a sequence
   exact absurd (h ((Vt.Vt.init 1 1).feed [0x1B]) (.feed (.init 1 1) [0x1B])).1 (by decide +kernel)
 
 theorem quiesce_forgets_rejects_undecodable :
@@ -1904,7 +1838,6 @@ theorem quiesce_forgets_rejects_undecodable :
             (Vt.Vt.quiesce v).repeats = v.repeats ∧
             (fun (_ : Vt.Vt) => False) (Vt.Vt.quiesce v) := by
   intro h
-  -- a fresh terminal, whose checkpoint a door that admits nothing refuses
   exact (h (Vt.Vt.init 1 1) (.init 1 1)).2.2.2.2.2.2.2
 
 theorem quiesce_forgets_rejects_repeatless :
@@ -1921,7 +1854,6 @@ theorem quiesce_forgets_rejects_repeatless :
             (Vt.Ref.repeatless Vt.Vt.feed Vt.Vt.quiesce v).repeats = v.repeats ∧
             Vt.Vt.Decodable (Vt.Ref.repeatless Vt.Vt.feed Vt.Vt.quiesce v) := by
   intro h
-  -- a printed `A`, the character REP repeats, which a quiesce followed by DEL forgets
   exact
     absurd (h ((Vt.Vt.init 2 1).feed [0x41]) (.feed (.init 2 1) [0x41])).2.2.2.2.2.2.1
       (by decide +kernel)
@@ -1936,7 +1868,6 @@ theorem quiesce_keeps_rejects_keeps :
         Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize (fun (w : Vt.Vt) => w) Vt.Vt.Decodable v →
           v.atBoundary = true → Vt.Unfinished pre → (fun (w : Vt.Vt) => w) (v.feed pre) = v := by
   intro h
-  -- an ESC fed to a fresh terminal, which a quiesce that keeps it leaves inside a sequence
   exact
     absurd
       (congrArg Vt.Vt.atBoundary
@@ -1950,8 +1881,6 @@ theorem quiesce_keeps_rejects_tabless :
           v.atBoundary = true →
           Vt.Unfinished pre → Vt.Ref.tabless Vt.Vt.feed Vt.Vt.quiesce (v.feed pre) = v := by
   intro h
-  -- a TAB on a fresh screen ten columns wide stops at column 8, and with the stops cleared it
-  -- runs to the margin
   exact
     absurd
       (congrArg (fun (w : Vt.Vt) => (w.feed [0x09]).cursorPos)
@@ -1965,8 +1894,6 @@ theorem quiesce_keeps_rejects_resaves :
           v.atBoundary = true →
           Vt.Unfinished pre → Vt.Ref.resaves Vt.Vt.feed Vt.Vt.quiesce (v.feed pre) = v := by
   intro h
-  -- after a printed `A` the cursor stands at column 1, which DECRC restores once DECSC saved it,
-  -- and a fresh screen's saved cursor is at the origin
   exact
     absurd
       (congrArg (fun (w : Vt.Vt) => (w.feed [0x1B, 0x38]).cursorPos)
@@ -1983,7 +1910,6 @@ theorem fit_keeps_rejects_resets :
         Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
           Vt.Ref.resets Vt.Vt.feed v = v := by
   intro h
-  -- RIS homes the cursor a printed `A` moved to column 1
   exact
     absurd (congrArg Vt.Vt.cursorPos (h ((Vt.Vt.init 2 1).feed [0x41]) (.feed (.init 2 1) [0x41])))
       (by decide +kernel)
@@ -2024,7 +1950,6 @@ theorem fit_relays_rejects_resets :
           (Vt.Ref.resets Vt.Vt.feed v).repeats = v.repeats ∧
           (Vt.Ref.resets Vt.Vt.feed v).atBoundary = v.atBoundary := by
   intro h
-  -- RIS blanks the `A` printed on row 0
   obtain ⟨⟨⟨-, -, -, hrow, -⟩, -⟩, -⟩ := h ((Vt.Vt.init 2 1).feed [0x41])
   exact absurd (hrow 0 (by decide +kernel)) (by decide +kernel)
 
@@ -2041,7 +1966,6 @@ theorem fit_relays_rejects_altKept :
           (Vt.Ref.altKept Vt.Vt.fit Vt.stick v).repeats = v.repeats ∧
           (Vt.Ref.altKept Vt.Vt.fit Vt.stick v).atBoundary = v.atBoundary := by
   intro h
-  -- the alternate screen shown, a shadow with no wide character before it kept
   obtain ⟨⟨⟨-, -, -, hrow, -⟩, -⟩, -⟩ :=
     h
       { Vt.Vt.init 2 1 with
@@ -2068,7 +1992,6 @@ theorem fit_relays_rejects_cramped :
           (Vt.Ref.cramped Vt.Vt.resize Vt.Vt.fit Vt.Vt.colCount Vt.Vt.rowCount v).atBoundary =
             v.atBoundary := by
   intro h
-  -- `abc` wraps on two columns; at four and back, row 0 ends hard
   have hk :
     Vt.Vt.fit
         (Vt.Vt.resize ((Vt.Vt.init 2 2).feed [0x61, 0x62, 0x63])
@@ -2109,7 +2032,6 @@ theorem fit_relays_rejects_unpends :
             v.atBoundary := by
   intro h
   rw [Vt.Relays.fit_list] at h
-  -- `ab` leaves the cursor waiting at the last column, and DECSC leaves REP nothing to repeat
   obtain ⟨⟨-, -, -, h4⟩, -⟩ := h ((Vt.Vt.init 2 1).feed [0x61, 0x62, 0x1B, 0x37])
   obtain ⟨h4a, -, -, -⟩ := h4 (by decide +kernel)
   exact absurd (h4a (by decide +kernel)).2 (by decide +kernel)
@@ -2142,7 +2064,6 @@ theorem fit_relays_rejects_keepsPending :
             v.atBoundary := by
   intro h
   rw [Vt.Relays.fit_list] at h
-  -- the cursor waits after `a`, which a shadow before it puts at column 0 once laid out
   obtain ⟨⟨-, -, -, h4⟩, -⟩ :=
     h
       { Vt.Vt.init 2 1 with
@@ -2165,7 +2086,6 @@ theorem fit_relays_rejects_resaves :
           (Vt.Ref.resaves Vt.Vt.feed Vt.Vt.fit v).atBoundary = v.atBoundary := by
   intro h
   rw [Vt.Relays.fit_list] at h
-  -- DECRC restores the cursor DECSC saved at column 0, not the one the `A` moved to column 1
   obtain ⟨⟨-, -, -, h4⟩, -⟩ := h ((Vt.Vt.init 2 1).feed [0x41])
   obtain ⟨-, -, h4c, -⟩ := h4 (by decide +kernel)
   exact absurd (h4c false (by decide +kernel)).1 (by decide +kernel)
@@ -2190,7 +2110,6 @@ theorem fit_relays_rejects_untabs :
             v.atBoundary := by
   intro h
   rw [Vt.Relays.fit_list] at h
-  -- HT from column 0 stops at column 8 of ten, and goes to the last with no tab stops
   obtain ⟨⟨-, -, -, h4⟩, -⟩ := h (Vt.Vt.init 10 1)
   obtain ⟨-, -, -, h4d⟩ := h4 (by decide +kernel)
   exact absurd (h4d 0) (by decide +kernel)
@@ -2209,7 +2128,6 @@ theorem cursorWaits_print_rejects_neverWaits :
           Vt.Ref.neverWaits v =
             Vt.Ref.pends Vt.Vt.feed Vt.Vt.colCount Vt.Vt.cursorPos Vt.Vt.getRow v := by
   intro h
-  -- `ab` leaves the cursor waiting at the last column
   exact
     absurd
       (h ((Vt.Vt.init 2 2).feed [0x61, 0x62]) (.feed (.init 2 2) _) (by decide +kernel)
@@ -2226,7 +2144,6 @@ theorem cursorWaits_last_rejects_alwaysWaits :
         Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
           Vt.Ref.alwaysWaits v = true → v.cursorPos.1 + 1 = v.colCount := by
   intro h
-  -- a fresh screen's cursor stands at column 0 of two
   exact absurd (h (Vt.Vt.init 2 2) (.init 2 2) rfl) (by decide +kernel)
 
 theorem cursorHolds_saved (v : Vt.Vt) (between : v.atBoundary = true) :

@@ -64,7 +64,6 @@ theorem title_source_rejects_icon :
               ts.foldl Stream.Token.retitle v.windowTitle ∧
             ((Stream.iconAsTitle Vt.Vt.feed) v (ts.flatMap Stream.Token.bytes)).atBoundary =
               true := by
-  -- OSC 1 names the icon; taken for the title, it sets one
   intro h
   have :=
     (h (Vt.Vt.init 2 1) [.osc [0x31, 0x3B, 0x78] false] (by decide +kernel)
@@ -81,7 +80,6 @@ theorem title_source_rejects_end_unseen :
             ((Vt.Ref.unkept .endUnseen Vt.Vt.feed) v (ts.flatMap Stream.Token.bytes)).atBoundary =
               true := by
   intro h
-  -- an empty APC string, whose ST the wrong emulator leaves without its backslash
   have boundary :=
     (h (Vt.Vt.init 2 1) [.str 0x5F []] (by decide +kernel)
         (by
@@ -100,7 +98,6 @@ theorem title_source_rejects_reset_clears :
                   v (ts.flatMap Stream.Token.bytes)).atBoundary =
               true := by
   intro h
-  -- a titled terminal, whose title RIS keeps and a RIS that also clears it loses
   have :=
     (h ((Vt.Vt.init 2 1).feed [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x07]) [.esc 0x63] (by decide +kernel)
         (by
@@ -243,7 +240,6 @@ theorem asks_exact_rejects_ending :
               ts.any Stream.Token.asks ∧
             ((Stream.endingRings Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).notice =
               Stream.notice ts := by
-  -- the BEL that ends a title rings no bell
   intro h
   have :=
     (h (Vt.Vt.init 2 1) [.osc [0x32, 0x3B, 0x78] false]
@@ -261,7 +257,6 @@ theorem asks_exact_rejects_progress :
             ((Stream.progressAsks Mediation.feed) v .ground
                   (ts.flatMap Stream.Token.bytes)).notice =
               Stream.notice ts := by
-  -- ConEmu's progress report posts no notification
   intro h
   have :=
     (h (Vt.Vt.init 2 1) [.osc [0x39, 0x3B, 0x34, 0x3B, 0x31] false]
@@ -279,7 +274,6 @@ theorem asks_exact_rejects_unfed :
             ((Stream.unfed Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).notice =
               Stream.notice ts := by
   intro h
-  -- a printed character, which moves the cursor of a terminal fed it
   have fed :=
     (h (Vt.Vt.init 2 1) [.text 'a']
         (by
@@ -296,7 +290,6 @@ theorem asks_exact_rejects_noticeless :
             ((Stream.noticeless Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).notice =
               Stream.notice ts := by
   intro h
-  -- a notification, OSC 9, whose text is `x`
   have notice :=
     (h (Vt.Vt.init 2 1) [.osc [0x39, 0x3B, 0x78] false]
         (by
@@ -436,7 +429,6 @@ theorem progress_source_rejects_title :
                       (ts.flatMap Stream.Token.bytes)).progress).getD
                 p =
               ts.foldl Stream.Token.reprogress p := by
-  -- a title declares nothing; heard as work, it would
   intro h
   have :=
     h (Vt.Vt.init 2 1) [.osc [0x32, 0x3B, 0x78] false]
@@ -469,7 +461,6 @@ theorem stream_exact_rejects_silent :
             ((Stream.silent Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).marks =
               ts.filterMap Stream.Token.mark := by
   intro h
-  -- a printed character, which a mediator that releases nothing keeps from every client
   have ok : ∀ t ∈ [Stream.Token.text 'A'], t.Ok := by
     intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide
   have := (h (Vt.Vt.init 2 1) _ ok).1 (Or.inl (by decide +kernel))
@@ -488,7 +479,6 @@ theorem stream_exact_rejects_mute :
             ((Stream.mute Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).marks =
               ts.filterMap Stream.Token.mark := by
   intro h
-  -- a primary device attributes request, which a mediator that answers nothing leaves unanswered
   have ok : ∀ t ∈ [Stream.Token.csi none [] 0x63], t.Ok := by
     intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide
   have := (h (Vt.Vt.init 2 1) _ ok).2.1
@@ -507,7 +497,6 @@ theorem stream_exact_rejects_unmarked :
             ((Stream.unmarked Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).marks =
               ts.filterMap Stream.Token.mark := by
   intro h
-  -- a shell's prompt mark, OSC 133 ; A, which a mediator that drops marks never hears
   have ok : ∀ t ∈ [Stream.Token.osc [0x31, 0x33, 0x33, 0x3B, 0x41] false], t.Ok := by
     intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide
   have := (h (Vt.Vt.init 2 1) _ ok).2.2
@@ -526,7 +515,6 @@ theorem stream_exact_rejects_unversioned :
             (Mediation.feed v .ground (ts.flatMap Stream.Token.bytes)).marks =
               ts.filterMap Stream.Token.mark := by
   intro h
-  -- xterm's version query, which the terminal answers with its version, not an empty one
   have ok : ∀ t ∈ [Stream.Token.csi (some 0x3E) [] 0x71], t.Ok := by
     intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide
   have := (h (Vt.Vt.init 2 1) _ ok).2.1
@@ -546,8 +534,6 @@ theorem stream_exact_rejects_unrepeated :
             ((Stream.unrepeated Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).marks =
               ts.filterMap Stream.Token.mark := by
   intro h
-  -- `A` and a REP, which the terminal shows as a second `A`, and which a mediator that passes
-  -- REP on raw would leave to a client that holds no character for it
   have ok : ∀ t ∈ [Stream.Token.text 'A', .csi none [] 0x62], t.Ok := by
     intro t ht
     simp only [List.mem_cons, List.not_mem_nil, or_false] at ht
@@ -571,9 +557,6 @@ theorem stream_exact_rejects_uncut :
                   .ground (ts.flatMap Stream.Token.bytes)).marks =
               ts.filterMap Stream.Token.mark := by
   intro h
-  -- `x` on a screen four columns wide, then a REP of 5, which the terminal prints three times to
-  -- the row's end and twice on the next, shown as the character and one REP of the other four,
-  -- which a client whose REP stops at the line's end prints twice
   have ok : ∀ t ∈ [Stream.Token.csi none [5] 0x62], t.Ok := by
     intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide
   have := (h ((Vt.Vt.init 4 2).feed [0x78]) _ ok).1 (Or.inl (by decide +kernel))
@@ -593,8 +576,6 @@ theorem stream_exact_rejects_sub_passed :
             ((Stream.subPassed Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).marks =
               ts.filterMap Stream.Token.mark := by
   intro h
-  -- SUB, which the mediator releases as CAN and the `␦` the terminal draws for it, where one that
-  -- passed SUB on would leave each client to draw it as it may
   have ok : ∀ t ∈ [Stream.Token.control 0x1A], t.Ok := by
     intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide
   have := (h (Vt.Vt.init 2 1) _ ok).1 (Or.inl (by decide +kernel))
@@ -613,9 +594,6 @@ theorem stream_exact_rejects_unfolded :
             ((Stream.unfolded Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).marks =
               ts.filterMap Stream.Token.mark := by
   intro h
-  -- SGR with its final byte written as 0xED, which the mediator releases folded, as the terminal
-  -- reads it, where one that released it as it came would leave a client that does not fold it
-  -- to read another sequence
   have ok : ∀ t ∈ [Stream.Token.raised (.csi none [] 0x6D) 2], t.Ok := by
     intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok Stream.Token.Raisable
     unfold Stream.Token.Ok; decide
@@ -635,8 +613,6 @@ theorem stream_exact_rejects_capped :
             ((Stream.capped Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).marks =
               ts.filterMap Stream.Token.mark := by
   intro h
-  -- SGR 1 padded with zeros past what the scanner holds, which the mediator shows as `CSI 1 m`,
-  -- what the terminal reads, where one that dropped such a sequence would show clients nothing
   have ok : ∀ t ∈ [Stream.Token.seq (List.replicate 200 0x30 ++ [0x31]) [] 0x6D], t.Ok := by
     intro t ht; rw [List.mem_singleton.1 ht]; unfold Stream.Token.Ok; decide +kernel
   have := (h (Vt.Vt.init 2 1) _ ok).1 (Or.inl (by decide +kernel))
@@ -656,9 +632,6 @@ theorem stream_exact_rejects_respelled :
             ((Stream.respelled Mediation.feed) v .ground (ts.flatMap Stream.Token.bytes)).marks =
               ts.filterMap Stream.Token.mark := by
   intro h
-  -- xterm's setting of its key modifiers, `CSI > 4 ; 2 m`, padded with zeros past what the
-  -- scanner holds, which the mediator withholds, where one that showed such a sequence written
-  -- short, as the terminal reads it, would let it reach every client
   have ok :
     ∀ t ∈ [Stream.Token.seq ([0x3E] ++ List.replicate 200 0x30 ++ [0x34, 0x3B, 0x32]) [] 0x6D],
       t.Ok := by
@@ -682,8 +655,6 @@ theorem stream_exact_rejects_mode_report_passed :
                   (ts.flatMap Stream.Token.bytes)).marks =
               ts.filterMap Stream.Token.mark := by
   intro h
-  -- DECRQM, which the terminal answers itself, where a mediator that passed it on would have each
-  -- client answer it too
   have ok : ∀ t ∈ [Stream.Token.seq [0x3F, 0x31] [0x24] 0x70], t.Ok := by
     intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide
   have := (h (Vt.Vt.init 2 1) _ ok).1 (Or.inl (by decide +kernel))
@@ -705,8 +676,6 @@ theorem stream_exact_rejects_restore_passed :
                   (ts.flatMap Stream.Token.bytes)).marks =
               ts.filterMap Stream.Token.mark := by
   intro h
-  -- XTRESTORE, which clients are shown as the modes it restores in the terminal, where a mediator
-  -- that passed it on would have each client restore what it saved itself
   have ok : ∀ t ∈ [Stream.Token.seq [0x3F, 0x31] [] 0x72], t.Ok := by
     intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide
   have := (h (Vt.Vt.init 2 1) _ ok).1 (Or.inl (by decide +kernel))
@@ -728,8 +697,6 @@ theorem stream_exact_rejects_encoding_reset_passed :
                   (ts.flatMap Stream.Token.bytes)).marks =
               ts.filterMap Stream.Token.mark := by
   intro h
-  -- DECRST 1006 with no encoding selected, which clients are shown as nothing, where a mediator
-  -- that passed it on would reset a client's own encoding
   have ok : ∀ t ∈ [Stream.Token.seq [0x3F, 0x31, 0x30, 0x30, 0x36] [] 0x6C], t.Ok := by
     intro t ht; simp at ht; subst ht; unfold Stream.Token.Ok; decide
   have := (h (Vt.Vt.init 2 1) _ ok).1 (Or.inl (by decide +kernel))
@@ -815,8 +782,6 @@ theorem resize_ends_update_rejects_holds :
                 .ground Render.syncAsk).replies =
             Render.syncReset := by
   intro h
-  -- a terminal of one cell with an update open, widened to two columns, whose update the wrong
-  -- resize opens again, so that it answers DECRQM with the mode set
   exact
     absurd (h ((Vt.Vt.init 1 1).feed Render.syncBegin) 2 1 (.inl (by decide +kernel)))
       (by decide +kernel)
@@ -1091,7 +1056,6 @@ theorem listed_passes_rejects_silent :
               t.passes = true →
               ((Stream.silent Mediation.feed) v .ground t.bytes).visible = t.bytes := by
   intro h
-  -- a printed character, which passes and which a mediator that releases nothing keeps
   have :=
     h (Vt.Vt.init 2 1) (by decide +kernel) (.text 'A')
       (by
@@ -1109,8 +1073,6 @@ theorem listed_passes_rejects_clipboard :
                     t.bytes).visible =
                 t.bytes := by
   intro h
-  -- a clipboard set, OSC 52 ; c ; YQ==, which passes and which a mediator that withholds OSC 52
-  -- keeps from its clients
   have :=
     h (Vt.Vt.init 2 1) (by decide +kernel)
       (.osc [0x35, 0x32, 0x3B, 0x63, 0x3B, 0x59, 0x51, 0x3D, 0x3D] false)
@@ -1139,8 +1101,6 @@ theorem vt_reads_rejects_erase_all :
                   (Vt.Ref.readsAs [0x1B, 0x5B, 0x4A] [0x1B, 0x5B, 0x32, 0x4A] Vt.Vt.feed) v
                     (ss.flatMap Vt.Ref.Seq.bytes) := by
   intro h
-  -- ED with no parameter, which erases below the cursor, read as ED 2: from a terminal that holds
-  -- `A` before its cursor
   have ok : (Stream.Token.csi none [] 0x4A).Ok := by
     unfold Stream.Token.Ok; decide
   have :=
@@ -1166,8 +1126,6 @@ theorem vt_reads_rejects_second_count :
                       Vt.Vt.feed)
                     v (ss.flatMap Vt.Ref.Seq.bytes) := by
   intro h
-  -- CUU counted by its second parameter instead of its first: from the bottom row of three, up two
-  -- rows instead of one, where a `B` then lands on the top row
   have ok : (Stream.Token.seq [0x31, 0x3B, 0x32] [] 0x41).Ok := by
     unfold Stream.Token.Ok; decide
   have :=
@@ -1192,7 +1150,6 @@ theorem vt_repeats_rejects_zero_none :
                   (Vt.Ref.readsAs [0x1B, 0x5B, 0x30, 0x62] [] Vt.Vt.feed) v
                     (Vt.Ref.Seq.rep t.repCount).bytes := by
   intro h
-  -- REP with a zero count, which repeats once, read as nothing: from a terminal that holds `A`
   have ok : (Stream.Token.csi none [0] 0x62).Ok := by
     unfold Stream.Token.Ok; decide
   have :=
@@ -1215,7 +1172,6 @@ theorem vt_repeats_rejects_last_count :
                       Vt.Vt.feed)
                     v (Vt.Ref.Seq.rep t.repCount).bytes := by
   intro h
-  -- REP counted by its last parameter instead of its first: twice instead of once
   have ok : (Stream.Token.csi none [1, 2] 0x62).Ok := by
     unfold Stream.Token.Ok; decide
   have :=
@@ -1246,8 +1202,6 @@ theorem rep_carries_rejects_written :
                 (v.feed t.bytes)
                 (y.feed ((Stream.unrepeated Mediation.feed) v .ground t.bytes).visible) := by
   intro h
-  -- `A`, then a REP, which the terminal shows as a second `A`, where a client that holds no
-  -- character for REP, as one may after a repaint, shown the REP as written, shows none
   have hb : ((Vt.Vt.init 2 1).feed [0x41]).atBoundary = true := by decide +kernel
   have hb' : (((Vt.Vt.init 2 1).feed [0x41]).feed [0x7F]).atBoundary = true := by decide +kernel
   obtain ⟨hg, hu⟩ := Vt.Conform.boundary hb
@@ -1292,8 +1246,6 @@ theorem rep_bounded_rejects_expanded :
                   (Stream.repRuns Vt.Vt.feed Vt.Vt.colCount Vt.Vt.cursorPos Vt.Vt.getModes v
                       v.repeats (min t.repCount (v.colCount * v.rowCount))).length := by
   intro h
-  -- `x` on a row fourteen columns wide, then a REP of 13, which the row takes whole, written out as
-  -- thirteen `x`s: thirteen bytes for one row, where twelve bound it
   have ok : (Stream.Token.csi none [13] 0x62).Ok := by
     unfold Stream.Token.Ok; decide
   have :=
@@ -1323,8 +1275,6 @@ theorem vt_rewrites_rejects_uk_graphics :
                   ((Vt.Ref.readsAs [0x1B, 0x28, 0x41] [0x1B, 0x28, 0x30] Vt.Vt.feed) v t.bytes)
                   [0x7F] := by
   intro h
-  -- `ESC ( A`, the United Kingdom set, which linger rewrites as `ESC ( B`, ASCII, read as
-  -- `ESC ( 0`, DEC's line drawing: a `q` then prints as a line instead of as itself
   have ok : (Stream.Token.escSeq [0x28] 0x41).Ok := by
     unfold Stream.Token.Ok; decide
   have :=
@@ -1345,7 +1295,6 @@ theorem vt_rewrites_rejects_sub_ignored :
                 (Vt.Ref.readsAs [0x1A] [] Vt.Vt.feed)
                   ((Vt.Ref.readsAs [0x1A] [] Vt.Vt.feed) v t.bytes) [0x7F] := by
   intro h
-  -- SUB, which linger rewrites as CAN then `␦`, read as nothing: the terminal then shows no `␦`
   have ok : (Stream.Token.control 0x1A).Ok := by
     unfold Stream.Token.Ok; decide
   have :=
@@ -1376,10 +1325,6 @@ theorem vt_rewrites_rejects_padding_dropped :
                     v t.bytes)
                   [0x7F] := by
   intro h
-  -- CUF 1 written with 190 leading zeros, longer than linger passes as written, which it rewrites
-  -- as `CSI 1 C`, read as nothing: an `A` then lands in the first column instead of the second.
-  -- The rewriting spells its count with `Vt.Ref.dec`, which recurses on a measure, so the kernel
-  -- computes the verdict.
   have ok : (Stream.Token.seq (List.replicate 190 0x30 ++ [0x31]) [] 0x43).Ok := by
     unfold Stream.Token.Ok; decide +kernel
   have hv :
@@ -1416,8 +1361,6 @@ theorem vt_rewrites_rejects_keypad_mode_ignored :
                     t.bytes)
                   [0x7F] := by
   intro h
-  -- DECNKM (`CSI ? 66 h`), which linger rewrites as DECKPAM (`ESC =`), read as DEL: the keypad
-  -- then stays numeric
   have ok : (Stream.Token.seq [0x3F, 0x36, 0x36] [] 0x68).Ok := by
     unfold Stream.Token.Ok; decide
   have :=
@@ -1440,10 +1383,6 @@ theorem vt_rewrites_rejects_shape_seven_ignored :
                   ((Vt.Ref.readsAs [0x1B, 0x5B, 0x37, 0x20, 0x71] [0x7F] Vt.Vt.feed) v t.bytes)
                   [0x7F] := by
   intro h
-  -- DECSCUSR 7, xterm's cursor as its resources set it, which linger rewrites as `0 SP q` then
-  -- `?12l`, read as DEL, as a terminal ignores a DECSCUSR it does not know: from a terminal that
-  -- holds a steady bar (`CSI 6 SP q`), which stays a bar instead of becoming the terminal's own
-  -- shape
   have ok : (Stream.Token.seq [0x37] [0x20] 0x71).Ok := by
     unfold Stream.Token.Ok; decide
   have :=
@@ -1522,9 +1461,6 @@ theorem vt_rewrites_rejects_bottom_zero_refused :
                     t.bytes)
                   [0x7F] := by
   intro h
-  -- DECSTBM from the second row with a bottom of 0, which the terminal reads as its last row and
-  -- linger rewrites as `CSI 2 r`, read as DEL, as VTE and tmux, which refuse the region, read it as
-  -- written: the scroll region then stays the whole screen instead of starting at the second row
   have ok : (Stream.Token.seq [0x32, 0x3B, 0x30] [] 0x72).Ok := by
     unfold Stream.Token.Ok; decide
   have hv :
@@ -1565,8 +1501,6 @@ theorem vt_rewrites_rejects_underline_short :
                     v t.bytes)
                   [0x7F] := by
   intro h
-  -- `58:5;1`, the underline's palette colour with too few sub-parameters, skipped with them, then
-  -- bold, which linger rewrites as bold, read as nothing: the pen then stays plain
   have ok : (Stream.Token.seq [0x35, 0x38, 0x3A, 0x35, 0x3B, 0x31] [] 0x6D).Ok := by
     unfold Stream.Token.Ok; decide
   have hv :
@@ -1610,8 +1544,6 @@ theorem vt_rewrites_rejects_index_short :
                     v t.bytes)
                   [0x7F] := by
   intro h
-  -- `38:5;1`, a palette colour with too few sub-parameters, skipped with them, then bold, which
-  -- linger rewrites as bold, read as `38;5;1`, the palette's colour 1: the pen then is not bold
   have ok : (Stream.Token.seq [0x33, 0x38, 0x3A, 0x35, 0x3B, 0x31] [] 0x6D).Ok := by
     unfold Stream.Token.Ok; decide
   have hv :
@@ -1656,8 +1588,6 @@ theorem vt_restates_rejects_restore_resets :
                     v t.bytes)
                   [0x7F] := by
   intro h
-  -- application cursor keys set and saved by XTSAVE: XTRESTORE keeps them set, where a terminal
-  -- that reads it as their reset clears them
   have ok : (Stream.Token.seq [0x3F, 0x31] [] 0x72).Ok := by
     unfold Stream.Token.Ok; decide
   have :=
@@ -1680,8 +1610,6 @@ theorem vt_restates_rejects_restore_ignored :
                   ((Vt.Ref.readsAs [0x1B, 0x5B, 0x3F, 0x31, 0x72] [0x7F] Vt.Vt.feed) v t.bytes)
                   [0x7F] := by
   intro h
-  -- application cursor keys set, saved by XTSAVE and reset: XTRESTORE sets them again, where a
-  -- terminal that ignores it leaves them reset
   have ok : (Stream.Token.seq [0x3F, 0x31] [] 0x72).Ok := by
     unfold Stream.Token.Ok; decide
   have :=
@@ -1712,8 +1640,6 @@ theorem vt_restates_rejects_reset_any_encoding :
                     v t.bytes)
                   [0x7F] := by
   intro h
-  -- urxvt's encoding (1015) selected: DECRST 1006 keeps it, as xterm resets an encoding only
-  -- when it is the one selected, where a terminal that resets any encoding drops it
   have ok : (Stream.Token.seq [0x3F, 0x31, 0x30, 0x30, 0x36] [] 0x6C).Ok := by
     unfold Stream.Token.Ok; decide
   have :=
@@ -1756,8 +1682,6 @@ theorem vt_ignores_rejects_erase_past :
                 (Vt.Ref.readsAs [0x1B, 0x5B, 0x34, 0x4A] [0x1B, 0x5B, 0x32, 0x4A] Vt.Vt.feed) v
                   [0x7F] := by
   intro h
-  -- ED 4, past ED's last kind, which the terminal ignores, read as ED 2: from a terminal that
-  -- holds `A`, which ED 2 erases
   have ok : (Stream.Token.seq [0x34] [] 0x4A).Ok := by
     unfold Stream.Token.Ok; decide
   have :=
@@ -1792,8 +1716,6 @@ theorem vt_ignores_rejects_thirty_one_parameters :
                     [0x1B, 0x5B, 0x21, 0x70] Vt.Vt.feed)
                   v [0x7F] := by
   intro h
-  -- DECSTR with thirty-one parameters, one more than the terminal keeps, so that it ignores the
-  -- sequence, read as DECSTR: from a terminal whose pen is bold, which DECSTR resets
   have ok : (Stream.Token.seq (List.replicate 30 0x3B) [0x21] 0x70).Ok := by
     unfold Stream.Token.Ok; decide
   have :=
@@ -1819,7 +1741,6 @@ theorem vt_ignores_rejects_decid_reset :
                   ((Vt.Ref.readsAs [0x1B, 0x5A] [0x1B, 0x63] Vt.Vt.feed) v t.bytes) [0x7F] =
                 (Vt.Ref.readsAs [0x1B, 0x5A] [0x1B, 0x63] Vt.Vt.feed) v [0x7F] := by
   intro h
-  -- DECID, which linger answers, read as RIS: from a terminal that holds `A`, which RIS erases
   have ok : (Stream.Token.esc 0x5A).Ok := by
     unfold Stream.Token.Ok; decide
   have :=

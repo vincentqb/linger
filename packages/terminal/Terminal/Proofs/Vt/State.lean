@@ -3,13 +3,6 @@ module
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Cut
 
--- No `public section`, and that is forced by the `Vt` seal. `import all` grants *access* to a
--- private field, but a **public** declaration's type may still not mention one — so
--- `structure Good` and every theorem stating `v.cols`/`v.cursor`/… must be
--- module-private. Default visibility in a `module` file is exactly that, so the
--- fix is the absence of one line rather than `private` on a hundred. Consumers
--- reach in with `import all Terminal.Proofs.Vt`, as `packages/terminal/Terminal/Proofs/Render/Ends.lean` does.
-
 /-! # The emulator theorems: re-chunking, bounds and a sane screen
 
 The three emulator guarantees:
@@ -1281,8 +1274,7 @@ theorem eraseScreen {v : Vt} (m : Nat) (h : Good v) : Good (v.eraseScreen m) := 
   · exact good_foldl (fun v' i hh => eraseRowSpan _ _ _ hh) _ (eraseLine _ h)
   · exact good_foldl (fun v' y hh => eraseRowSpan _ _ _ hh) _ (eraseLine _ h)
   · exact good_foldl (fun v' y hh => eraseRowSpan _ _ _ hh) _ h
-  · -- ED 3: drops only the scrollback; an empty ring is within any cap
-    exact { h with sbLe := by simp [Ring.size] }
+  · exact { h with sbLe := by simp [Ring.size] }
   · exact h
 
 theorem insertLines {v : Vt} (n : Nat) (h : Good v) : Good (v.insertLines n) := by
@@ -1846,8 +1838,6 @@ theorem set_sb {v : Vt} (r : Ring) (hr : r.size ≤ sbCap) (h : Good v) : Good {
 /-! ## Per-parser-state steps -/
 
 theorem stepGround {v : Vt} (b : UInt8) (h : Good v) : Good (v.stepGround b) := by
-  -- Follow the dispatch instead of trying every lemma on every goal: mismatched
-  -- applications unfold the print chain and used to require a raised recursion limit.
   unfold Vt.stepGround
   have u8 := h.u8Le
   split
@@ -1893,14 +1883,10 @@ theorem stepEsc {v : Vt} (b : UInt8) (h : Good v) : Good (v.stepEsc b) := by
       | exact set_ground (lineFeed h)
       | exact set_ground (lineFeed (carriageReturn h))
       | exact set_ground (reverseIndex h)
-      | -- DECSC: save cursor + ground
-        exact set_ground (saveCursor h)
-      | -- DECRC: restore cursor + ground
-        exact set_ground (restoreCursor h)
-      | -- HTS: tabs + ground
-        exact { set_ground h with }
-      | -- RIS: a fresh screen, its title and bell kept
-        exact { good_init v.cols v.rows with titleOk := h.titleOk }
+      | exact set_ground (saveCursor h)
+      | exact set_ground (restoreCursor h)
+      | exact { set_ground h with }
+      | exact { good_init v.cols v.rows with titleOk := h.titleOk }
       | ( repeat' split
           all_goals
             with_reducible
@@ -3240,8 +3226,6 @@ theorem ps_stepGround (v : Vt) (b : UInt8) (hb : b ≠ 0x1B) :
   unfold Vt.stepGround
   simp only [hesc, Bool.false_eq_true, ite_false]
   repeat' split
-  -- rewriting with the stage lemmas is *guided* (matches only the right
-  -- shape); a blind `exact` on the wrong branch whnf's the print chain
   all_goals try simp only [ps_ctl, ps_acceptChar, ps_print]
 
 /-- **A ruler as wide as the screen.** The invariant `Render.restore_tabs_any`

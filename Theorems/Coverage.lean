@@ -105,7 +105,6 @@ public meta def sourceDefNames (stx : Syntax) : Except String (Array Lean.Name) 
     let (scopes, names) ← get
     let ns := scopes.head!
     if node.isOfKind ``Parser.Command.namespace then
-      -- Lean opens one scope per component, even in `namespace A.B`.
       let scopes :=
         (node.getArg 1).getId.components.foldl (fun scopes part => (scopes.head! ++ part) :: scopes)
           scopes
@@ -129,7 +128,6 @@ public meta def sourceDefNames (stx : Syntax) : Except String (Array Lean.Name) 
           if (`_root_ : Lean.Name).isPrefixOf id then id.replacePrefix `_root_ .anonymous
           else ns ++ id
         set (scopes, names.push name)
-      -- Declaration bodies may quote commands without declaring them.
       return some node
     return none
   let (_, (_, names)) ← (stx.replaceM visit).run ([.anonymous], #[])
@@ -256,7 +254,6 @@ public meta def checkPureCode : CommandElabM (Array Lean.Name) := do
   let sourceEnv ← getEnv
   let logical ← liftIO (pureDefNames sourceEnv)
   let env ← liftIO (importModules sourceEnv.header.imports {})
-  -- The `@[csimp]` check reads only this import closure, so it must hold every pure module.
   let closure := (env.header.modules.map (·.module)).push sourceEnv.mainModule
   let outside :=
     (← liftIO (sourceModules pureModule)).filterMap fun (_, mod) =>
@@ -264,9 +261,6 @@ public meta def checkPureCode : CommandElabM (Array Lean.Name) := do
   unless outside.isEmpty do
     throwError m!"coverage: pure modules outside the import closure of Theorems.Coverage: \
       {outside}"
-  -- Compiled code reaches a `@[csimp]` replacement only through its specification, and the
-  -- compiler replaces a specification only in definitions declared after the theorem. A
-  -- constant without a range, such as a recursive definition's `_unary`, takes its owner's.
   let line (n : Lean.Name) :=
     (List.range n.getNumParts).findSome? fun up =>
       let owner := Nat.repeat Lean.Name.getPrefix up n
@@ -274,8 +268,6 @@ public meta def checkPureCode : CommandElabM (Array Lean.Name) := do
             declRangeExt.find? (level := .server) env owner).map
         (·.range.pos.line)
   let code := moduleConsts env pureModule
-  -- Read the global theorems from each module's entries: this environment loads no extension
-  -- state, and `Verify/Coverage.lean` elaborates in one that lacks Linger's.
   let csimps :=
     (List.range env.header.modules.size).foldl
       (fun acc idx =>
@@ -287,8 +279,6 @@ public meta def checkPureCode : CommandElabM (Array Lean.Name) := do
   for (idx, e) in csimps do
     unless (`Linger).isPrefixOf e.toDeclName do
       continue
-    -- Recorded in the specification's module, a replacement reaches every importer, and lines
-    -- order the theorem against that module's own callers.
     unless env.getModuleIdxFor? e.fromDeclName == some idx do
       throwError m!"coverage: `{e.thmName}` replaces `{e.fromDeclName}` outside its module, \
         so callers there run the specification"
@@ -306,12 +296,9 @@ public meta def checkPureCode : CommandElabM (Array Lean.Name) := do
         throwError m!"coverage: `{n}` precedes `{e.thmName}`, so it runs `{e.fromDeclName}`"
   return logical
 
--- These fixed fixtures run when the checker or its imports are rebuilt.
--- The standalone check in `Verify.Coverage` calls checkPureCode again for fresh source files.
 run_cmd
   let env ← getEnv
   let defs ← checkPureCode
-  -- This exact fixture must compile before its two inventories can pass.
   let fixture :=
     r#"module
 public import Lean.Elab.Command
@@ -379,8 +366,6 @@ namespace Linger.ReferenceProbe
 def privateShadow : List UInt8 := Terminal.Render.safeChar
 end Linger.ReferenceProbe
 "#
-        -- Code that runs the fit directly, by dot notation, point-free and under its gate's name
-        -- in another module, beside decoys: a namesake, a string and a theorem.
         let bypass :=
           r#"module
 public import Terminal.CoreCode.Vt

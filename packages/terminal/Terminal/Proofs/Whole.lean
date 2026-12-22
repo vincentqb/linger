@@ -10,8 +10,6 @@ import all Terminal.Proofs.Mediation
 import all Terminal.Proofs.Sent
 public import Terminal.CoreSpec.Classes
 
--- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
-
 /-! # An OSC clients are shown whole
 
 The scanner holds an OSC that clients are shown and that outgrows `oscCap` whole
@@ -952,7 +950,6 @@ theorem osc_whole_of (v : Vt) (p t : Bytes) (plain : Plain p)
       (feed v .ground ([ESC, 0x5D] ++ p ++ t)).visible = shownWhole p t := by
   have hopen := feed_open v
   have ht : 1 ≤ t.length := by rcases ends with rfl | rfl <;> simp
-  -- what the payload's first `j` bytes show and where they leave the scanner, after `ESC ]`
   have hpay :
     ∀ j,
       j ≤ p.length →

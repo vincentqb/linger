@@ -10,8 +10,6 @@ import all Terminal.Proofs.Render.Pen
 import all Terminal.Proofs.Render.Keeps
 import all Terminal.Proofs.Render.Shows
 
--- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
-
 /-! # Output that acts on nothing yet
 
 `Vt.Unfinished` (`packages/terminal/Terminal/CoreSpec.lean`) names the output that opens a

@@ -17,8 +17,6 @@ import all Terminal.Proofs.Conform.Parse
 import all Terminal.Proofs.Conform
 import all Terminal.Proofs.Conform.Screen
 
--- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
-
 /-! # How the terminal reads a token
 
 What the emulator does with whole tokens (`Stream.Token`) fed between control sequences and

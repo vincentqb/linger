@@ -5,8 +5,6 @@ import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Render.Row
 import all Terminal.Proofs.Render.PendingWrap
 
--- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
-
 /-! # The grid
 
 `OffRow` (a row's paint leaves the other rows alone), the row fold assembled
@@ -624,9 +622,9 @@ theorem paint_range {cols : Nat} {g : Row} {Y : Nat} (hrow : RowOk cols g) (hjl 
       (w.feed (if (g.at n).pen == pen then ([] : Bytes) else penSgr (g.at n).pen)).cols = cols := by
       rw [pen_prefix_cols (g.at n) pen hmatch.ground hmatch.u8need]; exact hcols
     by_cases hw1 : (g.at n).width = 1
-    · -- NARROW
+    ·
       by_cases hmar : n + 1 < cols
-      · -- interior narrow
+      ·
         obtain ⟨hs1, hs2⟩ :=
           rowSlot_fold_split ((List.range (m - 1)).map (fun i => g.at (n + 1 + i)))
             ((if (g.at n).pen == pen then [] else penSgr (g.at n).pen) ++ cellText (g.at n))
@@ -650,7 +648,7 @@ theorem paint_range {cols : Nat} {g : Row} {Y : Nat} (hrow : RowOk cols g) (hjl 
                       rw [hw1c]; exact hmar)
                     hw1 rfl)).trans
               hO⟩
-      · -- margin narrow (n + 1 = cols)
+      ·
         have hmeq : n + 1 = cols := by omega
         have hm2 : m = 1 := by omega
         subst hm2
@@ -677,7 +675,7 @@ theorem paint_range {cols : Nat} {g : Row} {Y : Nat} (hrow : RowOk cols g) (hjl 
             hw1 rfl
         rw [show cols - 1 = n from by omega, ← hmeq]
         exact hstep
-    · -- WIDE: (g.at n).width = 2
+    ·
       have hw2 : (g.at n).width = 2 := by omega
       have hshadow : g.at (n + 1) = Cell.shadow (g.at n) := (hrow.pairs n).1 hw2
       have hn1 : n + 1 < cols := by
@@ -696,7 +694,6 @@ theorem paint_range {cols : Nat} {g : Row} {Y : Nat} (hrow : RowOk cols g) (hjl 
       have hshw0 : (g.at (n + 1)).width = 0 := by
         rw [hshadow]; rfl
       have hj := joinsFlag_of_matches (hw1c ▸ hrow) hm1 rfl rfl hw0 fun _ => hjl _
-      -- peel the shadow cell too: it writes nothing
       rw [range_map_cons g (n + 1) (m - 1) (by omega), List.foldl_cons,
         rowSlot_eq_shadow (g.at (n + 1)) _ (g.at n).pen hshw0]
       obtain ⟨hs1, hs2⟩ :=
@@ -705,7 +702,7 @@ theorem paint_range {cols : Nat} {g : Row} {Y : Nat} (hrow : RowOk cols g) (hjl 
           (g.at n).pen
       rw [hs1, hs2, feed_append, feed_append]
       by_cases hmar2 : n + 2 < cols
-      · -- interior wide
+      ·
         have hstep :=
           step_two (hw1c ▸ hrow) hm1 rfl rfl
             (by
@@ -724,7 +721,7 @@ theorem paint_range {cols : Nat} {g : Row} {Y : Nat} (hrow : RowOk cols g) (hjl 
                       rw [hw1c]; exact hmar2)
                     hw2 rfl hj)).trans
               hO⟩
-      · -- margin wide (n + 2 = cols)
+      ·
         have hmeq2 : n + 2 = cols := by omega
         rw [show m - 1 - 1 = 0 from by omega]
         simp only [List.range_zero, List.map_nil, List.foldl_nil, feed_nil]
@@ -2010,7 +2007,6 @@ theorem paint_rows {cols rows : Nat} {tg : Array Row} (hpos : 0 < cols) (hcl : c
       have := hrstg 0 (by simp); simpa using this
     have hrok0 : RowOk cols r := by
       have := hrsok 0 (by simp); simpa using this
-    -- paint row Y
     have hgsY : Y < w.grid.size := by
       rw [hw.gsz]; exact hYrows
     have hm0 : Matches w { x := 0, y := Y, pen := p, pending := false } r 0 :=
@@ -2025,12 +2021,10 @@ theorem paint_rows {cols rows : Nat} {tg : Array Row} (hpos : 0 < cols) (hcl : c
         (by
           rw [hw.colsEq]; exact hcl)
         hm0
-    -- the painted row equals the source, hence the target
     have hrowY : (w.feed (rowPaint r p).1).getRow Y = r :=
       row_eq_of_paint (cols := w.cols) hO.cols hrow_w hM
     cases rest with
     | nil =>
-      -- last row: no trailing CRLF
       have hYlast : Y + 1 = rows := by simpa using hsum
       rw [show rowsAnsi [r] p = [(rowPaint r p).1] from rfl,
         show joinCRLF [(rowPaint r p).1] = (rowPaint r p).1 from rfl]
@@ -2048,7 +2042,6 @@ theorem paint_rows {cols rows : Nat} {tg : Array Row} (hpos : 0 < cols) (hcl : c
       · rw [hO.gridSize, hw.gsz]
       · intro y'; rw [hO.sizes y', hw.rlens y']
     | cons r' rest' =>
-      -- an interior row: paint, then CRLF, then recurse
       have hstick : stick (w.feed (rowPaint r p).1) = stick w :=
         (smap_id_rowPaint r p w hw.ground).2
       have hbot1 : (w.feed (rowPaint r p).1).bot = rows - 1 := by
@@ -2196,11 +2189,7 @@ theorem gridAnsi_writes_grid {u v : Vt} (hcols : u.cols = v.cols) (hrows : u.row
       (u.feed (gridAnsi v.grid)).u8acc = 0 ∧
       (u.feed (gridAnsi v.grid)).modes.insert = false ∧
       (u.feed (gridAnsi v.grid)).modes.wrap = true ∧ (u.feed (gridAnsi v.grid)).sb.Like u.sb := by
-  -- `insert`/`wrap` are `Walking` invariants the walk re-establishes, surfaced by
-  -- `paint_rows`. (origin rides the `Quiet` family instead — `quiet_gridAnsi` — since it is
-  -- about the whole `gridAnsi` term and would not survive `gridAnsi_eq`'s rewrite here.)
   rw [gridAnsi_eq]
-  -- reset the pen, then home the cursor: a known (0, 0, {}) entry state
   have hsgr :
     u.feed (csiNum 0 0x6D) =
       { u with
@@ -2360,7 +2349,6 @@ theorem prologue_sticky (v w : Vt) (hgood : Good w) (hrows : w.rows = v.rows) :
           escCharset 0x29 0x42 ++
           [0x0F]
       from by simp only [prologueAnsi, lead_eq]]
-  -- ST grounds the receiver, and `?69l` after it writes no sticky field
   have h00 :
     (w.feed (escSeq 0x5C)).pstate = .ground ∧
       stick (w.feed (escSeq 0x5C)) = stick (w.feed (escSeq 0x5C)) :=
@@ -2368,7 +2356,6 @@ theorem prologue_sticky (v w : Vt) (hgood : Good w) (hrows : w.rows = v.rows) :
   have h0 :=
     sput_congr (sput_step h00 (smap_modeSet 69 false (by decide) (by decide)))
       (stSetMode_of_not_screen false _)
-  -- `?1049l` restores the stash's character sets, which the prologue then overwrites
   obtain ⟨c0, c1, cso, h1''⟩ := sput_leave1049 h0
   obtain ⟨A, hA⟩ :
     ∃ y : Sticky,
@@ -2384,8 +2371,6 @@ theorem prologue_sticky (v w : Vt) (hgood : Good w) (hrows : w.rows = v.rows) :
   obtain ⟨Ar, At, Ab, Ag0, Ag1, Aso, Aal⟩ := A
   simp only at hArows hAalt
   subst hArows hAalt
-  -- For a one-row screen `DECSTBM 1;1r` is a no-op, so the region it leaves is whatever the
-  -- lead-in left — which `Good w` forces to be whole (`bot < rows = 1` ⟹ `bot = 0`, `top ≤ bot`).
   have hAtb : v.rows = 1 → At = 0 ∧ Ab = 0 := by
     intro hr1
     have hgoodE : Good (w.feed (escSeq 0x5C)) := Good.feed _ hgood
@@ -2402,7 +2387,6 @@ theorem prologue_sticky (v w : Vt) (hgood : Good w) (hrows : w.rows = v.rows) :
       exact ⟨ht0, hb0⟩
     exact ⟨(congrArg Sticky.top hA).symm.trans key.1, (congrArg Sticky.bot hA).symm.trans key.2⟩
   have h1' := sput_congr h1'' hA
-  -- the end of a hyperlink and keyboard quiet write no sticky field
   have h1 := sput_congr (sput_step h1' smap_id_unlink) (id_eq _)
   have hq1 := sput_congr (sput_step h1 smap_id_reset) (id_eq _)
   have hq2 := sput_congr (sput_step hq1 smap_id_pop) (id_eq _)
@@ -2475,9 +2459,6 @@ theorem prologue_modes (v w : Vt) :
     (w.feed (prologueAnsi v)).modes.insert = false ∧
       (w.feed (prologueAnsi v)).modes.wrap = true ∧
       (w.feed (prologueAnsi v)).modes.origin = false := by
-  -- `?1049l` restores whatever origin mode the receiver's stash held; the end of a hyperlink
-  -- after it grounds any receiver, keyboard quiet keeps it grounded, and the rest of the chain
-  -- sets the three paint modes absolutely
   obtain ⟨g2', u2'⟩ :=
     unlink_grounds (((w.feed (escSeq 0x5C)).feed (modeSet 69 false)).feed (modeSet 1049 false))
   obtain ⟨g2, u2⟩ := quiet_grounds g2' u2'
@@ -2666,16 +2647,13 @@ theorem paint_entry (v w : Vt) (hgood : Good w) (hren : Renderable w) (hcols : w
       (∀ y', (u.getRow y').size = v.cols) ∧
       u.altGrid = none ∧ stick u = ⟨v.rows, 0, v.rows - 1, false, false, false, false⟩ := by
   intro u
-  -- dimensions: no linger stream emits RIS, but `Good` is what `dims_feed` needs anyway
   have hd : dims u = dims w := dims_feed _ hgood
   have hucols : u.cols = v.cols := by
     rw [← dims_fst u, hd, dims_fst]; exact hcols
   have hurows : u.rows = v.rows := by
     rw [← dims_snd u, hd, dims_snd]; exact hrows
-  -- reproducible rows survive any stream
   have hurend : Renderable u := renderable_feed hren _
   obtain ⟨hgsz, hrok⟩ := hurend.main
-  -- the sticky bundle and the modes, from the prologue, then through `SGR 0` and the slate
   have hpro := prologue_sticky v w hgood hrows
   have hst :
     (u.pstate = .ground ∧ stick u = ⟨v.rows, 0, v.rows - 1, false, false, false, false⟩) := by
@@ -2701,7 +2679,6 @@ theorem paint_entry (v w : Vt) (hgood : Good w) (hren : Renderable w) (hcols : w
         feed_append, hmm, id_eq]
     rw [this]
     exact ⟨hi, hw, ho⟩
-  -- the decoder: the whole prefix is ASCII, so nothing is half-decoded
   obtain ⟨huun, huua⟩ := uaz_feed _ (ascii_paint_prefix v) hun hua
   refine
     ⟨hucols, hurows, ?_, ?_, hst.1, huun, huua, hmod.1, hmod.2.1, hmod.2.2, ?_, ?_, by
@@ -2764,20 +2741,16 @@ theorem scrollback_entry {u v : Vt} (hgood : Good u) (hren : Renderable u) (hcol
       (∀ y', (z.getRow y').size = v.cols) ∧
       z.altGrid = none ∧ stick z = ⟨v.rows, 0, v.rows - 1, false, false, false, false⟩ := by
   intro z
-  -- the sticky bundle, straight through
   obtain ⟨hzg, hzst⟩ := smap_id_scrollbackAnsi v u hg
   have hstz : stick z = ⟨v.rows, 0, v.rows - 1, false, false, false, false⟩ := by
     show stick (u.feed (scrollbackAnsi v)) = _
     rw [hzst, id_eq, hst]
-  -- dimensions
   have hd : dims z = dims u := dims_feed _ hgood
   have hzcols : z.cols = v.cols := by
     rw [← dims_fst z, hd, dims_fst]; exact hcols
   have hzrows : z.rows = v.rows := by
     rw [← dims_snd z, hd, dims_snd]; exact hrows
-  -- reproducible rows survive any stream
   obtain ⟨hgsz, hrok⟩ := (renderable_feed hren (scrollbackAnsi v)).main
-  -- the decoder and the three modes, through the ESC-leading mode tail
   have hsplit :
     scrollbackAnsi v =
       (if (sbRows v).isEmpty then []
@@ -3028,7 +3001,6 @@ theorem kept_paint {z v : Vt} (hgood : Good z) (hren : Renderable z) (hcols : z.
   have h0 : z.g0Line = false := by rw [← stick_g0, hst]
   have h1 : z.g1Line = false := by rw [← stick_g1, hst]
   have hso : z.shiftOut = false := by rw [← stick_so, hst]
-  -- `?47h`: the receiver's kept screen is shown, the main one stashed
   have e1 := show47_feed halt hg hun
   have g1 : Good (z.feed (csiPriv 47 0x68)) := Good.feed _ hgood
   have r1 : Renderable (z.feed (csiPriv 47 0x68)) := renderable_feed hren _
@@ -3046,7 +3018,6 @@ theorem kept_paint {z v : Vt} (hgood : Good z) (hren : Renderable z) (hcols : z.
   have z1sb : z1.sb = z.sb := by rw [e1]
   have z1st : stick z1 = { stick z with alt := true } := by
     subst e1; rfl
-  -- `SGR 0` and the slate, on the alternate screen
   have hF :=
     ((fixes_csiNum psBlind_sb 0 0x6D (by decide) (by decide) sb_csiDispatch_sgr).placed.append
         fixes_sb_cleanAnsi)
@@ -3082,7 +3053,6 @@ theorem kept_paint {z v : Vt} (hgood : Good z) (hren : Renderable z) (hcols : z.
     · rw [Array.getD, dite_eq_right hy]
       show (blankRow z2.cols z2.pen).size = v.cols
       rw [show (blankRow z2.cols z2.pen).size = z2.cols from by simp [blankRow]]; exact z2c
-  -- the paint: the session's kept screen
   obtain ⟨hAgrid, hAg, hAn, hAa, hAins, hAwrap, hAsb⟩ :=
     gridAnsi_writes_rows (u := z2) (tg := v.altKept) (cols := v.cols) (rows := v.rows) z2c z2r hpos
       (by have := hgood.colsLe; omega) z2t z2b z2g z2n (u2 z2n)
@@ -3147,7 +3117,6 @@ theorem kept_entry {z v : Vt} (hgood : Good z) (hren : Renderable z) (hcols : z.
       k.altGrid = none ∧
       stick k = ⟨v.rows, 0, v.rows - 1, false, false, false, false⟩ ∧ k.sb.Like z.sb := by
   intro k
-  -- the whole stage: the sticky bundle, origin mode, the dimensions and the rows
   obtain ⟨hkg, hks⟩ := smap_keptAnsi v z hg
   have hstk : stick k = ⟨v.rows, 0, v.rows - 1, false, false, false, false⟩ := by
     show stick (z.feed (keptAnsi v)) = _
@@ -3160,7 +3129,6 @@ theorem kept_entry {z v : Vt} (hgood : Good z) (hren : Renderable z) (hcols : z.
   have hkr : k.rows = v.rows := by
     rw [← dims_snd k, hd, dims_snd]; exact hrows
   have hkren : Renderable k := renderable_feed hren _
-  -- the paint, then the rest of the stage
   obtain ⟨Ac, -, At, Ab, Ag, An, Aa, Ains, Awrap, Aorg, A0, A1, -, Agrid, ⟨mg, ms, Aalt⟩, Asb⟩ :=
     kept_paint hgood hren hcols hrows hg hun hua hins hwrap horg halt hst hpos hkok hksz
   have gA := Good.feed (csiPriv 47 0x68 ++ csiNum 0 0x6D ++ cleanAnsi ++ gridAnsi v.altKept) hgood
@@ -3621,8 +3589,6 @@ theorem screens_paint_alt (v w : Vt) (hgood : Good w) (hren : Renderable w)
       (renderable_feed (renderable_feed hren (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi))
         (scrollbackAnsi v))
       (gridAnsi mainGrid)
-  -- an opaque name for the painted state: a `let` makes every hypothesis about it a defeq check
-  -- that unfolds `Vt.feed`
   generalize hs :
     ((w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi)).feed (scrollbackAnsi v)).feed
       (gridAnsi mainGrid) =
@@ -3633,7 +3599,6 @@ theorem screens_paint_alt (v w : Vt) (hgood : Good w) (hren : Renderable w)
   have hmj :
       mu.cur.pending = true → endsJoining (mainGrid.getD mu.cur.y #[]) v.cols = false := by
     rw [← hmu]; exact unjoined_rearms v.cols mainGrid ms
-  -- the park: cursor, pen, origin mode and how the rows end only
   obtain ⟨pc, pp, pes, pse, hpk⟩ :=
     parkAnsi_frame s mu hgs hrs s0 s1 sins swrap st (by rw [sbt, sr])
       (by
@@ -3646,7 +3611,6 @@ theorem screens_paint_alt (v w : Vt) (hgood : Good w) (hren : Renderable w)
         modes := if ms.origin then { s.modes with origin := true } else s.modes, last := none,
         ends := pes, sb := { s.sb with ends := pse } } := by
     rw [← sc, ← sgrid, ← hmo]; exact hpk
-  -- the switch: a blank grid of the receiver's shape, the region whole, ASCII around it
   obtain ⟨hZcols, hZrows, hZtop, hZbot, hZg, hZun, hZua, hZmodes, hZg0, hZg1, hZgrid, hZsb⟩ :=
     alt_switch_charsets (u := s.feed (parkAnsi v.cols mainGrid mu)) ms
       (by
@@ -3669,7 +3633,6 @@ theorem screens_paint_alt (v w : Vt) (hgood : Good w) (hren : Renderable w)
     (s.feed (parkAnsi v.cols mainGrid mu)).feed
       (charsetsAround ms (csiPriv 1049 0x68 ++ Keys.pop.bytes)) =
     z at hZcols hZrows hZtop hZbot hZg hZun hZua hZmodes hZg0 hZg1 hZgrid hZsb
-  -- DECOM off again
   obtain ⟨oc, ol, hoff⟩ :=
     originOffAnsi_frame z ms hZg
       (hZun.trans
@@ -3725,9 +3688,6 @@ theorem screens_paint_alt (v w : Vt) (hgood : Good w) (hren : Renderable w)
         rw [hoff]
         exact (getRow_size_replicate hZgrid hZcols y').trans hpc)
       hvren.main.2 hvren.main.1
-  -- `simp only [feed_append]`, not a hand-counted `rw` chain: `++` is left-associative, so a
-  -- `rw` takes the outermost append first and splits the park before it reaches the history
-  -- stage.
   have hpeel : u = ((z.feed (originOffAnsi ms)).feed (gridAnsi v.grid)) := by
     dsimp only [u]
     rw [show

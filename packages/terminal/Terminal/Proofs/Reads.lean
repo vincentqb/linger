@@ -16,8 +16,6 @@ import all Terminal.Proofs.Stream
 import all Terminal.Proofs.Conform
 import all Terminal.Proofs.Conform.Parse
 
--- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
-
 /-! # What the terminal does with a token the mediator shows as written
 
 From a boundary, a token the model reads (`Stream.Token.reads`) leaves the terminal as the sequences
@@ -1080,11 +1078,10 @@ theorem tab_x_eight (w : Vt)
   by_cases hA : 8 * k < w.cols - 1
   · have hx8 : w.cursor.x = 8 * k := by omega
     rw [hx8] at h1 h4
-    -- a stop before the last column is a multiple of eight
     have hstop : n < w.cols - 1 → n % 8 = 0 := fun hn =>
       (stop_iff.mp ((ht n (by omega)).symm.trans (h3.resolve_left (by omega)))).1
     by_cases hB : 8 * (k + 1) < w.cols - 1
-    · -- the stop eight columns on is the next one
+    ·
       have hle : n ≤ 8 * (k + 1) := by
         refine Nat.le_of_not_lt fun hlt => ?_
         have hf := h4 (8 * (k + 1)) (by omega) hlt
@@ -1095,7 +1092,7 @@ theorem tab_x_eight (w : Vt)
         exact Bool.false_ne_true htr
       have := hstop (by omega)
       omega
-    · -- no stop before the last column
+    ·
       by_cases hn : n < w.cols - 1
       · have := hstop hn
         omega
@@ -1473,37 +1470,37 @@ theorem plain_reads {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
   split at hr
   all_goals try (cases hr; done)
   all_goals try (split at hr <;> cases hr; done)
-  · -- ICH
+  ·
     cases hr
     exact seq_csi hb hbody h1 h2 rfl h0 (by simp) (le_one h0) (by decide) (by decide)
       fun t hp hi hl => by
         rw [d40 v (taken_plain hpc hic _), d40 v (taken_plain hp hi _), harg, arg_of hl]
         rfl
-  · -- CUU
+  ·
     cases hr
     exact seq_csi hb hbody h1 h2 rfl h0 (by simp) (le_one h0) (by decide) (by decide)
       fun t hp hi hl => by
         rw [d41 v (taken_plain hpc hic _), d41 v (taken_plain hp hi _), harg, arg_of hl]
         rfl
-  · -- CUD
+  ·
     cases hr
     exact seq_csi hb hbody h1 h2 rfl h0 (by simp) (le_one h0) (by decide) (by decide)
       fun t hp hi hl => by
         rw [d42 v (taken_plain hpc hic _), d42 v (taken_plain hp hi _), harg, arg_of hl]
         rfl
-  · -- CUF
+  ·
     cases hr
     exact seq_csi hb hbody h1 h2 rfl h0 (by simp) (le_one h0) (by decide) (by decide)
       fun t hp hi hl => by
         rw [d43 v (taken_plain hpc hic _), d43 v (taken_plain hp hi _), harg, arg_of hl]
         rfl
-  · -- CUB
+  ·
     cases hr
     exact seq_csi hb hbody h1 h2 rfl h0 (by simp) (le_one h0) (by decide) (by decide)
       fun t hp hi hl => by
         rw [d44 v (taken_plain hpc hic _), d44 v (taken_plain hp hi _), harg, arg_of hl]
         rfl
-  · -- CNL
+  ·
     cases hr
     refine ⟨fun s hs => ?_, ?_⟩
     · simp only [List.mem_cons, List.not_mem_nil, or_false] at hs
@@ -1520,7 +1517,7 @@ theorem plain_reads {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
           ((un_csiDispatch v t 0x42).trans hu),
         d42 v (taken_plain hp hi _), arg_of hl]
       rfl
-  · -- CPL
+  ·
     cases hr
     refine ⟨fun s hs => ?_, ?_⟩
     · simp only [List.mem_cons, List.not_mem_nil, or_false] at hs
@@ -1537,20 +1534,20 @@ theorem plain_reads {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
           ((un_csiDispatch v t 0x41).trans hu),
         d41 v (taken_plain hp hi _), arg_of hl]
       rfl
-  · -- CHA
+  ·
     cases hr
     exact seq_csi hb hbody h1 h2 rfl h0 (by simp) (le_one h0) (by decide) (by decide)
       fun t hp hi hl => by
         rw [d47 v (taken_plain hpc hic _), d47 v (taken_plain hp hi _), harg, arg_of hl]
         rfl
-  · -- CUP
+  ·
     cases hr
     exact seq_csi hb hbody h1 h2 rfl ⟨h0, h0'⟩ (by simp) (le_two h0 h0') (by decide) (by decide)
       fun t hp hi hl => by
         rw [d48 v (taken_plain hpc hic _), d48 v (taken_plain hp hi _), harg, harg, arg_of hl,
           arg_of hl]
         rfl
-  · -- CHT
+  ·
     cases hr
     refine ⟨fun s hs => by rw [List.eq_of_mem_replicate hs]; trivial, ?_⟩
     obtain ⟨k, hk⟩ : ∃ k, Ref.count (vs.getD 0 0) = k + 1 :=
@@ -1559,7 +1556,7 @@ theorem plain_reads {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
       hts_bytes, show dflt 1 (vs.getD 0 0) = Ref.count (vs.getD 0 0) from rfl, tabs_min v hcols,
       hk, feed_tabs hg hu k]
     exact calm_ground ((rep_tab_ps v (k + 1)).trans hg)
-  · -- ED
+  ·
     split at hr
     · cases hr
       exact seq_csi hb hbody h1 h2 rfl trivial (by simp) (le_one h0) (by decide) (by decide)
@@ -1569,7 +1566,7 @@ theorem plain_reads {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
     · split at hr
       · split at hr <;> cases hr
       · cases hr
-  · -- EL
+  ·
     split at hr
     · cases hr
       exact seq_csi hb hbody h1 h2 rfl trivial (by simp) (le_one h0) (by decide) (by decide)
@@ -1577,55 +1574,55 @@ theorem plain_reads {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
           rw [d4B v (taken_plain hpc hic _), d4B v (taken_plain hp hi _), harg, arg_of hl]
           rfl
     · cases hr
-  · -- IL
+  ·
     cases hr
     exact seq_csi hb hbody h1 h2 rfl h0 (by simp) (le_one h0) (by decide) (by decide)
       fun t hp hi hl => by
         rw [d4C v (taken_plain hpc hic _), d4C v (taken_plain hp hi _), harg, arg_of hl]
         rfl
-  · -- DL
+  ·
     cases hr
     exact seq_csi hb hbody h1 h2 rfl h0 (by simp) (le_one h0) (by decide) (by decide)
       fun t hp hi hl => by
         rw [d4D v (taken_plain hpc hic _), d4D v (taken_plain hp hi _), harg, arg_of hl]
         rfl
-  · -- DCH
+  ·
     cases hr
     exact seq_csi hb hbody h1 h2 rfl h0 (by simp) (le_one h0) (by decide) (by decide)
       fun t hp hi hl => by
         rw [d50 v (taken_plain hpc hic _), d50 v (taken_plain hp hi _), harg, arg_of hl]
         rfl
-  · -- ECH
+  ·
     cases hr
     exact seq_csi hb hbody h1 h2 rfl h0 (by simp) (le_one h0) (by decide) (by decide)
       fun t hp hi hl => by
         rw [d58 v (taken_plain hpc hic _), d58 v (taken_plain hp hi _), harg, arg_of hl]
         rfl
-  · -- HPA, as CHA
+  ·
     cases hr
     exact seq_csi hb hbody h1 h2 rfl h0 (by simp) (le_one h0) (by decide) (by decide)
       fun t hp hi hl => by
         rw [d60 v (taken_plain hpc hic _), d47 v (taken_plain hp hi _), harg, arg_of hl]
         rfl
-  · -- HPR, as CUF
+  ·
     cases hr
     exact seq_csi hb hbody h1 h2 rfl h0 (by simp) (le_one h0) (by decide) (by decide)
       fun t hp hi hl => by
         rw [d61 v (taken_plain hpc hic _), d43 v (taken_plain hp hi _), harg, arg_of hl]
         rfl
-  · -- VPA
+  ·
     cases hr
     exact seq_csi hb hbody h1 h2 rfl h0 (by simp) (le_one h0) (by decide) (by decide)
       fun t hp hi hl => by
         rw [d64 v (taken_plain hpc hic _), d64 v (taken_plain hp hi _), harg, arg_of hl]
         rfl
-  · -- VPR, as CUD
+  ·
     cases hr
     exact seq_csi hb hbody h1 h2 rfl h0 (by simp) (le_one h0) (by decide) (by decide)
       fun t hp hi hl => by
         rw [d65 v (taken_plain hpc hic _), d42 v (taken_plain hp hi _), harg, arg_of hl]
         rfl
-  · -- HVP, as CUP
+  ·
     cases hr
     exact seq_csi hb hbody h1 h2 rfl ⟨h0, h0'⟩ (by simp) (le_two h0 h0') (by decide) (by decide)
       fun t hp hi hl => by
@@ -1635,7 +1632,7 @@ theorem plain_reads {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
   · exact absurd hr ansi_never
   · exact absurd hr ansi_never
   · exact absurd rfl hf
-  · -- DECSTBM, written `CSI r` when both parameters are 0; with a bottom of 0 written, rewritten
+  ·
     split at hr
     · cases hr
     cases hr
@@ -1652,7 +1649,7 @@ theorem plain_reads {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
           rw [d72 v (taken_plain hpc hic _) hpc, d72 v (taken_plain hp hi _) hp, harg, harg,
             arg_of hl, arg_of hl]
           rfl
-  · -- SCOSC
+  ·
     split at hr
     · rename_i hvs0
       cases hr
@@ -1663,7 +1660,7 @@ theorem plain_reads {v : Vt} (hv : LiveReachableVt v) (hb : v.atBoundary = true)
               rw [col_params, hl, List.map_nil]
               exact List.map_eq_nil_iff.1 (hvs.trans hvs0))) _
     · cases hr
-  · -- SCORC
+  ·
     split at hr
     · rename_i hvs0
       cases hr

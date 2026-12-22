@@ -102,7 +102,6 @@ theorem Remote.refusing_iff (readOnly : Bool) (messages : List Value) (build : N
       | some welcome =>
         have written := (exactly_iff result welcome).mp read
         rw [toValue_welcome] at written
-        -- the host's one welcome is `welcome`
         have only : ∀ other : Welcome, result = other.json → other = welcome := by
           intro other same
           rw [same, (exactly_iff _ other).mpr (toValue_welcome other)] at read
@@ -140,7 +139,6 @@ theorem Remote.builtBefore_iff (threshold : Nat) (messages : List Value) (build 
     | some welcome =>
       have written := (exactly_iff result welcome).mp read
       rw [toValue_welcome] at written
-      -- the host's one welcome is `welcome`
       have only : ∀ other : Welcome, result = other.json → other = welcome := by
         intro other same
         rw [same, (exactly_iff _ other).mpr (toValue_welcome other)] at read

@@ -76,8 +76,6 @@ theorem controls_kept_rejects_dropped :
                 Vt.Ref.readsAs [0x1B, 0x0D, 0x37] [0x1B, 0x37] Vt.Vt.feed v
                   (c :: 0x1B :: 0x5B :: body ++ [f])) := by
   intro h
-  -- `a`, then ESC, CR and `7`: the terminal executes the CR within the escape sequence, returning
-  -- the cursor, where one that dropped it would leave the cursor after the `a`
   have same :=
     congrArg Vt.Vt.cursorPos
       ((h ((Vt.Vt.init 3 1).feed [0x61]) [] 0x0D 0x37 (by decide +kernel) (by decide)).1 (by simp)
@@ -105,8 +103,6 @@ theorem controls_kept_rejects_aborted :
                 Vt.Ref.readsAs [0x1B, 0x0D, 0x37] [0x0D, 0x37] Vt.Vt.feed v
                   (c :: 0x1B :: 0x5B :: body ++ [f])) := by
   intro h
-  -- ESC, CR and `7`: the terminal executes the CR and goes on to `ESC 7`, where one that
-  -- abandoned the escape sequence at CR would print the `7`
   have same :=
     congrArg Vt.Vt.cursorPos
       ((h (Vt.Vt.init 3 1) [] 0x0D 0x37 (by decide +kernel) (by decide)).1 (by simp) (by decide)
@@ -134,8 +130,6 @@ theorem controls_kept_rejects_lost_parameter :
                 Vt.Ref.whileHeld [0x1B, 0x5B, 0x32, 0x08, 0x43] [0x1B, 0x5B, 0x08, 0x43] Vt.Vt.feed
                   Vt.Vt.repeats v (c :: 0x1B :: 0x5B :: body ++ [f])) := by
   intro h
-  -- `a`, then BS within `CSI 2 C`: the terminal backs up a column and CUF moves two, as after a BS
-  -- before the sequence, where one that lost the parameter as REP held `a` would move one
   have same :=
     congrArg Vt.Vt.cursorPos
       ((h ((Vt.Vt.init 4 1).feed [0x61]) [0x32] 0x08 0x43 (by decide +kernel) (by decide)).2
@@ -161,8 +155,6 @@ theorem controls_kept_rejects_dropped_inside :
                 Vt.Ref.whileHeld [0x1B, 0x5B, 0x32, 0x08, 0x43] [0x1B, 0x5B, 0x32, 0x43] Vt.Vt.feed
                   Vt.Vt.repeats v (c :: 0x1B :: 0x5B :: body ++ [f])) := by
   intro h
-  -- `a`, then BS within `CSI 2 C`: the terminal backs up a column and CUF moves two, as after a BS
-  -- before the sequence, where one that dropped the BS as REP held `a` would end a column further
   have same :=
     congrArg Vt.Vt.cursorPos
       ((h ((Vt.Vt.init 4 1).feed [0x61]) [0x32] 0x08 0x43 (by decide +kernel) (by decide)).2
@@ -218,8 +210,6 @@ theorem string_controls_rejects_dropped :
                 Vt.Ref.readsAs [0x1B, 0x5F, 0x1B, 0x0D, 0x5C] [0x1B, 0x5F, 0x1B, 0x5C] Vt.Vt.feed v
                   (0x07 :: pre ++ data ++ [0x1B, 0x5C])) := by
   intro h
-  -- `a`, then `ESC _` and ESC, CR and `\`: the terminal executes the CR between the ESC and the
-  -- `\` of ST, returning the cursor, where one that dropped it would leave the cursor after the `a`
   have same :=
     congrArg Vt.Vt.cursorPos
       ((h ((Vt.Vt.init 3 1).feed [0x61]) [0x1B, 0x5F] [] 0x0D (by decide +kernel)).1
@@ -250,8 +240,6 @@ theorem string_controls_rejects_cancelled :
                   [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x18, 0x0D, 0x5C] Vt.Vt.feed v
                   (0x07 :: pre ++ data ++ [0x1B, 0x5C])) := by
   intro h
-  -- `OSC 2 ; x`, then ESC, CR and `\`: the OSC ends at ST and sets the title, where a terminal
-  -- that read the ESC as CAN would cancel it
   have same :=
     congrArg Vt.Vt.windowTitle
       ((h (Vt.Vt.init 3 1) [0x1B, 0x5D, 0x32, 0x3B, 0x78] [] 0x0D (by decide +kernel)).1
@@ -278,7 +266,6 @@ theorem string_controls_rejects_silent_bell :
                 Vt.Ref.readsAs [0x1B, 0x50, 0x07, 0x1B, 0x5C] [0x1B, 0x50, 0x1B, 0x5C] Vt.Vt.feed v
                   (0x07 :: pre ++ data ++ [0x1B, 0x5C])) := by
   intro h
-  -- `ESC P`, BEL and ST: the BEL rings the bell, where a terminal that dropped it would ring none
   have same :=
     congrArg (·.bell)
       ((h (Vt.Vt.init 2 1) [0x1B, 0x50] [] 0x0D (by decide +kernel)).2
@@ -298,8 +285,6 @@ theorem osc_escape_bell_rejects_open :
             Vt.Ref.readsAs [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x1B, 0x07]
               [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x1B] Vt.Vt.feed v (pre ++ [0x1B, 0x5C]) := by
   intro h
-  -- `OSC 2 ; x`, then ESC and BEL: BEL ends the OSC as ST would, where a terminal that left the
-  -- OSC open would still be in it
   have same :=
     congrArg Vt.Vt.atBoundary
       (h (Vt.Vt.init 2 1) [0x1B, 0x5D, 0x32, 0x3B, 0x78] (by decide +kernel)
@@ -316,8 +301,6 @@ theorem osc_escape_bell_rejects_rung :
               [0x1B, 0x5D, 0x32, 0x3B, 0x78, 0x1B, 0x5C, 0x07] Vt.Vt.feed v
               (pre ++ [0x1B, 0x5C]) := by
   intro h
-  -- `OSC 2 ; x`, then ESC and BEL: BEL ends the OSC and rings no bell, where a terminal that read
-  -- it after ST would ring it
   have same :=
     congrArg (·.bell)
       (h (Vt.Vt.init 2 1) [0x1B, 0x5D, 0x32, 0x3B, 0x78] (by decide +kernel)
@@ -342,8 +325,6 @@ theorem escape_inside_rejects_ignored :
                 Vt.Ref.readsAs [0x1B, 0x5B, 0x31, 0x1B] [0x1B, 0x5B, 0x31] Vt.Vt.feed v
                   (pre ++ [0x1B])) := by
   intro h
-  -- `ESC [ 1`, then ESC and `C`: the ESC abandons the sequence, and `ESC C` moves nothing, where
-  -- a terminal that ignored the ESC would read `CSI 1 C` and move the cursor
   have same :=
     congrArg (fun w => (Vt.Vt.feed w [0x43]).cursorPos)
       ((h (Vt.Vt.init 2 1) [0x1B, 0x5B, 0x31] (by decide +kernel)).1
@@ -360,8 +341,6 @@ theorem escape_inside_rejects_abandoned :
               Vt.Ref.readsAs [0x1B, 0x5D, 0x1B, 0x1B] [0x1B] Vt.Vt.feed v (pre ++ [0x1B, 0x1B]) =
                 Vt.Ref.readsAs [0x1B, 0x5D, 0x1B, 0x1B] [0x1B] Vt.Vt.feed v (pre ++ [0x1B])) := by
   intro h
-  -- `ESC ]`, its ESC and another ESC, then BEL: the OSC still waits on its ST, which BEL ends,
-  -- where a terminal that began an escape sequence at the second ESC would ring the bell
   have same :=
     congrArg (fun w => (Vt.Vt.feed w [0x07]).bell)
       ((h (Vt.Vt.init 2 1) [0x1B, 0x5D] (by decide +kernel)).2 (.inl ⟨[], rfl, by simp⟩))
@@ -378,8 +357,6 @@ theorem del_inside_rejects_ended :
           Vt.Ref.readsAs [0x1B, 0x5B, 0x7F] [0x7F] Vt.Vt.feed v (pre ++ [0x7F]) =
             Vt.Ref.readsAs [0x1B, 0x5B, 0x7F] [0x7F] Vt.Vt.feed v pre := by
   intro h
-  -- `ESC [`, then DEL: the terminal ignores DEL and stays in the sequence, where one that ended
-  -- the sequence there would be between sequences
   have same :=
     congrArg Vt.Vt.atBoundary
       (h (Vt.Vt.init 2 1) [0x1B, 0x5B] (by decide +kernel) (.inr (.inl ⟨[], rfl, by simp⟩)))
@@ -441,8 +418,6 @@ theorem controls_inside_rejects_dropped :
                     Vt.Ref.readsAs [0x1B, 0x5B, 0x07] [0x1B, 0x5B] Vt.Vt.feed v
                       (0x07 :: pre))) := by
   intro h
-  -- `ESC [`, then BEL: the terminal rings the bell within the sequence, as it would before it,
-  -- where one that dropped BEL there would not
   have same :=
     congrArg (·.bell)
       (((h (Vt.Vt.init 2 1) [0x1B, 0x5B] 0x07 (by decide +kernel)).1 (.inr ⟨[], rfl, by simp⟩)
@@ -490,8 +465,6 @@ theorem controls_inside_rejects_escape_dropped :
                     Vt.Ref.readsAs [0x1B, 0x50, 0x1B, 0x07] [0x1B, 0x50, 0x1B] Vt.Vt.feed v
                       (0x07 :: pre))) := by
   intro h
-  -- `ESC P` and an ESC, then BEL: the terminal rings the bell after the string's ESC, as it would
-  -- before the string, where one that dropped BEL there would not
   have same :=
     congrArg (·.bell)
       (((h (Vt.Vt.init 2 1) [0x1B, 0x50] 0x07 (by decide +kernel)).2.1
@@ -535,8 +508,6 @@ theorem controls_inside_rejects_silent_bell :
                     Vt.Ref.readsAs [0x1B, 0x50, 0x07] [0x1B, 0x50] Vt.Vt.feed v
                       (0x07 :: pre))) := by
   intro h
-  -- `ESC P`, then BEL: the terminal rings the bell within the string, as it would before it,
-  -- where one that kept the string silent would not
   have same :=
     congrArg (·.bell)
       (((h (Vt.Vt.init 2 1) [0x1B, 0x50] 0x07 (by decide +kernel)).2.2
@@ -584,8 +555,6 @@ theorem controls_inside_rejects_repeatless :
                     Vt.Ref.readsAs [0x1B, 0x5B, 0x0A] [0x7F, 0x1B, 0x5B, 0x0A] Vt.Vt.feed v
                       (0x07 :: pre))) := by
   intro h
-  -- `x`, then `ESC [` and a line feed within it: the line feed keeps the `x` that REP repeats,
-  -- as one before the sequence would, where a terminal that dropped it there would repeat nothing
   have same :=
     ((h ((Vt.Vt.init 2 1).feed [0x78]) [0x1B, 0x5B] 0x0A (by decide +kernel)).1
         (.inr ⟨[], rfl, by simp⟩) (by decide) (by decide) (by decide) (by decide)).1
@@ -674,9 +643,6 @@ theorem controls_between_rejects_dropped :
                   Vt.Ref.whileHeld [0x1B, 0x5B, 0x08] [0x1B, 0x5B] Vt.Vt.feed Vt.Vt.repeats v
                     (pre ++ [0x07])) := by
   intro h
-  -- `a`, then `ESC [` and BS: the terminal backs up a column within the sequence, as BS does
-  -- between sequences, where one that dropped the BS as REP held `a` would leave the cursor after
-  -- the `a`
   have same :=
     congrArg Vt.Vt.cursorPos
       ((h _ [0x1B, 0x5B] 0x08 (.feed (.init 3 1) [0x61]) (by decide +kernel)).1
@@ -747,9 +713,6 @@ theorem controls_between_rejects_lost_parameter :
                   Vt.Ref.whileHeld [0x1B, 0x5B, 0x32, 0x08] [0x1B, 0x5B, 0x08] Vt.Vt.feed
                     Vt.Vt.repeats v (pre ++ [0x07])) := by
   intro h
-  -- `a`, then `ESC [ 2` and BS: quiesced and fed `ESC [ 2` again, the terminal holds the parameter
-  -- that it held after the BS, by which CUF moves the cursor, where one that lost the parameter at
-  -- the BS as REP held `a` would move it one column
   have same :=
     congrArg (fun (w : Vt.Vt) => (w.feed [0x43]).cursorPos)
       ((h _ [0x1B, 0x5B, 0x32] 0x08 (.feed (.init 3 1) [0x61]) (by decide +kernel)).1
@@ -773,8 +736,6 @@ theorem feed_decodes_rejects_overlong :
             Vt.Ref.readsAs [0xC1, 0x81, 0x41] [0x41, 0x41] Vt.Vt.feed v
               ((Vt.Ref.decode bytes).flatMap String.utf8EncodeChar ++ [b]) := by
   intro h
-  -- C1 81, an overlong `A`, then `A`: C1 begins no character, so each byte reads as U+FFFD, where
-  -- a terminal that decoded the overlong form would print a second `A`
   have same :=
     congrArg Vt.Vt.cursorPos
       (h _ [0xC1, 0x81] 0x41 (.init 4 1) (by decide +kernel) (by decide) (by decide))
@@ -791,8 +752,6 @@ theorem feed_decodes_rejects_truncated_dropped :
             Vt.Ref.readsAs [0xE2, 0x82, 0x41] [0x41] Vt.Vt.feed v
               ((Vt.Ref.decode bytes).flatMap String.utf8EncodeChar ++ [b]) := by
   intro h
-  -- E2 82, the start of `€`, cut short by `A`: the two bytes read as one U+FFFD, where a terminal
-  -- that dropped them would print `A` alone
   have same :=
     congrArg Vt.Vt.cursorPos
       (h _ [0xE2, 0x82] 0x41 (.init 4 1) (by decide +kernel) (by decide) (by decide))
@@ -809,8 +768,6 @@ theorem feed_decodes_rejects_continuations_merged :
             Vt.Ref.readsAs [0x80, 0x80, 0x41] [0xEF, 0xBF, 0xBD, 0x41] Vt.Vt.feed v
               ((Vt.Ref.decode bytes).flatMap String.utf8EncodeChar ++ [b]) := by
   intro h
-  -- two continuation bytes alone, then `A`: each reads as a U+FFFD of its own, where a terminal
-  -- that merged them would print one
   have same :=
     congrArg Vt.Vt.cursorPos
       (h _ [0x80, 0x80] 0x41 (.init 4 1) (by decide +kernel) (by decide) (by decide))
@@ -829,8 +786,6 @@ theorem feed_decodes_rejects_surrogate_merged :
             Vt.Ref.readsAs [0xED, 0xA0, 0x80, 0x41] [0xEF, 0xBF, 0xBD, 0x41] Vt.Vt.feed v
               ((Vt.Ref.decode bytes).flatMap String.utf8EncodeChar ++ [b]) := by
   intro h
-  -- ED A0 80, a surrogate's UTF-8 form, then `A`: A0 cannot follow ED, so the three bytes read as
-  -- three U+FFFD, where a terminal that merged them would print one
   have same :=
     congrArg Vt.Vt.cursorPos
       (h _ [0xED, 0xA0, 0x80] 0x41 (.init 5 1) (by decide +kernel) (by decide) (by decide))
@@ -850,8 +805,6 @@ theorem char_cut_rejects_dropped :
           Vt.Ref.readsAs [0xC2, 0x41] [0x41] Vt.Vt.feed v (pre ++ [b]) =
             Vt.Ref.readsAs [0xC2, 0x41] [0x41] Vt.Vt.feed v [0xEF, 0xBF, 0xBD, b] := by
   intro h
-  -- C2, which begins a character of two bytes, then `A`: the terminal draws U+FFFD and then the
-  -- `A`, where one that dropped the C2 would draw the `A` alone
   have same :=
     congrArg Vt.Vt.cursorPos
       (h (Vt.Vt.init 3 1) [0xC2] 0x41 (by decide +kernel)
@@ -866,8 +819,6 @@ theorem char_cut_rejects_lead_dropped :
           Vt.Ref.readsAs [0xC2, 0xC2] [0xC2] Vt.Vt.feed v (pre ++ [b]) =
             Vt.Ref.readsAs [0xC2, 0xC2] [0xC2] Vt.Vt.feed v [0xEF, 0xBF, 0xBD, b] := by
   intro h
-  -- C2, then C2 again: the second cuts the first short, for which the terminal draws U+FFFD, where
-  -- one that dropped the first would draw nothing yet
   have same :=
     congrArg Vt.Vt.cursorPos
       (h (Vt.Vt.init 3 1) [0xC2] 0xC2 (by decide +kernel)
@@ -884,8 +835,6 @@ theorem vt_holds_rejects_newest :
           Vt.Unfinished pre →
           Vt.Ref.oscNewest Vt.Vt.feed v pre = Vt.Ref.oscNewest Vt.Vt.feed v (Vt.Ref.held pre) := by
   intro h
-  -- an OSC whose payload is `1` and then 2048 `0`s: the terminal keeps the first 2048 bytes, the
-  -- `1` among them, where one that kept the newest would hold only `0`s
   have hok :
     ∀ x ∈ (0x31 :: List.replicate 2048 0x30 : List UInt8),
       x ≠ 0x07 ∧ x ≠ 0x1B ∧ x ≠ 0x18 ∧ x ≠ 0x1A := by

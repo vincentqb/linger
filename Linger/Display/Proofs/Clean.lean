@@ -7,12 +7,10 @@ public import Terminal.CoreCode.Render
 public import Terminal.CoreCode.Title
 import all Linger.Display.CoreCode.Listing
 import all Terminal.CoreCode.Title
--- The proof layer is module-private, so `utf8_eq_utf8EncodeChar` arrives through `import all`.
 import all Terminal.Proofs.Render
 import Terminal.Proofs.Title
 import all Linger.Display.Proofs.Listing
 import Terminal.Theorems.Output
--- `dec_eq_digits`, which `params_digits` reads, is module-private.
 import all Terminal.Proofs.Conform.Parse
 
 public section
@@ -766,7 +764,6 @@ theorem not_clean_erase_line_prefix (rest : List UInt8) :
       | false =>
         cases params with
         | nil =>
-          -- with no parameter, `2` is the final byte
           simp only [List.flatMap_cons, Piece.bytes, Bool.false_eq_true, ↓reduceIte, List.map_nil,
             List.intersperse_nil, List.flatten_nil, List.nil_append, List.cons_append,
             List.cons.injEq, true_and] at eq
@@ -782,7 +779,6 @@ theorem not_clean_erase_line_prefix (rest : List UInt8) :
           rw [hd] at range
           cases ds with
           | cons d' ds' =>
-            -- the first parameter goes on with a digit
             have digit := (range d' (by simp)).2
             simp only [List.flatMap_cons, Piece.bytes, Bool.false_eq_true, ↓reduceIte,
               List.map_cons, hd, List.nil_append, List.cons_append] at eq
@@ -802,15 +798,14 @@ theorem not_clean_erase_line_prefix (rest : List UInt8) :
           | nil =>
             cases ns with
             | nil =>
-              -- the parameter `2` alone, then the final byte `K`
               simp only [List.flatMap_cons, Piece.bytes, Bool.false_eq_true, ↓reduceIte,
                 List.map_cons, List.map_nil, List.intersperse_singleton, List.flatten_cons,
                 List.flatten_nil, List.append_nil, hd, List.nil_append, List.cons_append,
                 List.cons.injEq, true_and] at eq
               obtain ⟨-, rfl, -⟩ := eq
               simp [Piece.Ok] at first
-            | cons m ms =>
-              -- the parameter `2`, then a separator
+            | cons m
+              ms =>
               simp only [List.flatMap_cons, Piece.bytes, Bool.false_eq_true, ↓reduceIte,
                 List.map_cons, List.intersperse_cons_cons, List.flatten_cons, hd, List.nil_append,
                 List.cons_append, List.cons.injEq, true_and] at eq
@@ -828,8 +823,8 @@ theorem not_clean_erase_line_prefix (rest : List UInt8) :
     | notify cs => simp [Piece.bytes] at eq
     | unlink => simp [Piece.bytes] at eq
     | colourReset code => simp [Piece.bytes] at eq
-    | marked marker params final =>
-      -- the third byte is the marker, `>` or `<`, not `2`
+    | marked marker params
+      final =>
       simp only [List.flatMap_cons, Piece.bytes, List.cons_append, List.cons.injEq, true_and] at eq
       simp only [Piece.Ok] at first
       rcases first with ⟨rfl, -⟩ | ⟨rfl, -⟩ <;> simp at eq

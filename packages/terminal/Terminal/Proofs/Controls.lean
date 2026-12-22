@@ -18,8 +18,6 @@ import all Terminal.Proofs.Stream
 import all Terminal.Proofs.Repeat
 public import Terminal.CoreSpec
 
--- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
-
 /-! # The controls a terminal reads inside sequences and strings
 
 CAN and SUB end any sequence or string that output still has open (`feed_cancels`). Within a

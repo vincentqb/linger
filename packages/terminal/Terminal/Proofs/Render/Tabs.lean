@@ -4,8 +4,6 @@ import all Terminal.CoreCode.Render
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Render.Grid
 
--- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
-
 /-! # The tab ruler, restored
 
 The tab-ruler ladder, built on the projection-preservation support in
@@ -243,7 +241,6 @@ theorem tabs_rebuilt {t : Array Bool} {cols : Nat} (hsz : t.size = cols) :
       rw [size_foldl_setTab, Array.size_replicate] at hj; exact hj
     have hjt : j < t.size := by
       rw [hsz]; exact hjc
-    -- both sides through `getD`, where the fold lemmas live
     rw [← getD_lt' _ j false hj, ← getD_lt' t j false hjt]
     by_cases hstop : t.getD j false = true
     · exact
@@ -530,13 +527,11 @@ theorem hts_run :
   | [], u, hg, hu, _ => ⟨rfl, rfl, hg, hu⟩
   | i :: is, u, hg, hu, hmem => by
     obtain ⟨hi, hlt⟩ : i < u.cols ∧ i + 1 < 65535 := hmem i (by simp)
-    -- `CHA (i+1)` parks the cursor on column `i`; only the cursor moves
     have hcha : u.feed (csiNum (i + 1) 0x47) = { u.setCol i with last := none } := by
       rw [cha_feed_eq (i + 1) hg hu (by omega) hlt, show i + 1 - 1 = i from by omega]
     have hx : ({ u.setCol i with last := none } : Vt).cursor.x = i := by
       show min i (u.cols - 1) = i
       omega
-    -- …then `HTS` sets the stop the cursor is on
     have hhts :
       Vt.feed { u.setCol i with last := none } (escSeq 0x48) =
         { u.setCol i with
@@ -597,7 +592,6 @@ theorem restore_tabs_any (v w : Vt) (hgood : Good w) (hcols : w.cols = v.cols)
   have hub : v.cols < 65535 := by
     have := hgood.colsLe; rw [hcols] at this; omega
   rw [restore_tabs_split, feed_append, feed_append, feed_append]
-  -- the head grounds any receiver and cannot change its width
   have hhg :
     (w.feed
           (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ screensAnsi v ++ savedAnsi v ++
@@ -611,7 +605,6 @@ theorem restore_tabs_any (v w : Vt) (hgood : Good w) (hcols : w.cols = v.cols)
             regionAnsi v)).cols =
       v.cols := by
     rw [← dims_fst, dims_feed _ hgood, dims_fst]; exact hcols
-  -- the clear, then the stops
   obtain ⟨hct, hcc, hcg, hcu⟩ := tbc3_clears hhg
   obtain ⟨hrt, -, hrg, hru⟩ :=
     hts_run ((List.range v.cols).filter (fun i => v.tabs.getD i false)) _ hcg hcu
@@ -619,10 +612,7 @@ theorem restore_tabs_any (v w : Vt) (hgood : Good w) (hcols : w.cols = v.cols)
         have := List.mem_range.mp (List.mem_filter.mp hi).1
         rw [hcc, hhc]
         exact ⟨this, by omega⟩)
-  -- the tail leaves the ruler alone, so the fold's value is the answer
   obtain ⟨-, -, htl⟩ := fixes_tabs_pending_tail v _ hrg hru
-  -- `Fixes` is parameterised by the projection, so destructuring it leaves a
-  -- beta-redex where the goal has the field applied; `dsimp` lines them up.
   dsimp only at htl
   rw [htl, hrt, hct, hhc]
   exact tabs_rebuilt hvtabs

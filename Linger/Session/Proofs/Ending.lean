@@ -1783,7 +1783,6 @@ theorem ending_clean (gone : UInt32 → Nat → Nat → Bool) (ends : Signal.End
     Stop.ending.foldl (Stop.survivors (Stop.reach program reaches) gone) alive = [] := by
   rw [ending_eq]
   refine List.filter_eq_nil_iff.mpr fun pid mem => ?_
-  -- SIGKILL to the group reaches each process of it that SIGHUP left, which then ends
   have inGroup := members pid (List.mem_filter.mp mem).1
   simp [Stop.reach, group program pid inGroup, ends pid Stop.grace (Nat.le_refl _)]
 

@@ -1,6 +1,6 @@
 module
 
-public import Linger.Session.CoreSpec
+public import Linger.Session.CoreSpec.Events
 import all Linger.Session.CoreCode
 import all Linger.Session.Proofs.Ending
 import all Linger.Session.Proofs.Handoff

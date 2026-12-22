@@ -4,8 +4,6 @@ import all Terminal.CoreCode.Render
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Render.Ends
 
--- Module-private by default: `Vt`'s fields are sealed (see `packages/terminal/Terminal/Proofs/Vt/State.lean`).
-
 /-! # The numbers survive the round trip
 
 `Quiet` and the digit bridge: what the emitted decimal parameters mean by the time
@@ -54,7 +52,6 @@ theorem accDigits_digits (n : Nat) : accDigits 0 (digits n) = min n 65535 := by
     have hlt : n % 10 < 10 := Nat.mod_lt _ (by omega)
     simp only [accDigits, List.foldl_cons, List.foldl_nil]
     rw [digitByte_toNat _ hlt]
-    -- both clamps agree: below the cap nothing clamps, above it both saturate
     have hd10 : n / 10 ≥ 6554 → n ≥ 65535 := by omega
     omega
 
@@ -321,7 +318,7 @@ theorem csi_plain_step {v : Vt} {s : CsiState} (b : UInt8) (hg : v.pstate = .csi
   by_cases hcolon : (b == 0x3A) = true
   · rw [ite_eq_right (by simp [hd]), ite_eq_right (by simp [hsemi]), ite_eq_left hcolon]
     exact ⟨_, rfl, (CsiState.late_priv _).trans (Terminal.Vt.priv_csiPush _ _)⟩
-  · -- 0x30…0x3B minus digits, `;` and `:` is empty
+  ·
     exfalso
     have hb39 : ¬ (b.toNat ≤ 57) := by
       intro hle
@@ -510,7 +507,6 @@ theorem quiet_csiPriv (n : Nat) (final : UInt8) (hn : n ≠ 6)
   rw [show ∀ (w : Vt), w.feed (digits n ++ [final]) = (w.feed (digits n)).feed [final] from
     fun w => by simp [Vt.feed, List.foldl_append]]
   obtain ⟨s', hs', hcur', hhave', hpar', -⟩ := csi_digits_value n hm rfl rfl
-  -- the digit run writes only the accumulator, so `origin` is carried by the frame
   have hmodes : ((((v.step 0x1B).step 0x5B).step 0x3F).feed (digits n)).modes
       = (((v.step 0x1B).step 0x5B).step 0x3F).modes :=
     congrArg (·.2.2) (frame_csi_digits_feed (digits n) hm (digits_range n))
@@ -721,9 +717,6 @@ theorem quiet_crlfRun (n : Nat) : Quiet ((List.replicate n crlfB).flatten) :=
 `Quiet`, and the trailing `4l ?6l ?7h` leave DECOM off. -/
 theorem quiet_scrollbackAnsi (v : Vt) : Quiet (scrollbackAnsi v) := by
   unfold scrollbackAnsi
-  -- `Quiet (modeSet 6 false)` cannot come from `quiet_modeSet`, which carries `n ≠ 6`
-  -- because mode 6 *is* DECOM: it is the one mode emit whose `Quiet` is about its value
-  -- rather than its number
   refine Quiet.append (Quiet.append (Quiet.append ?_
     (quiet_csiNum 4 0x6C (by decide) (by decide) (by decide) (by decide))) quiet_modeSet_decom_off)
     (quiet_modeSet 7 true (by decide) (by decide))

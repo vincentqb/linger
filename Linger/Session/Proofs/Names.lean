@@ -333,7 +333,6 @@ theorem rename_moves {t : Table} (wf : Wf t) {old new id : String} (found : reso
       ∀ n, n ≠ old → n ≠ new → resolve (rename t old new id) n = resolve t n := by
   obtain ⟨names, ids⟩ := wf
   have entries := old_entries names found
-  -- `old` has an entry, or else its ID is itself and no entry leads to it
   have implicit : t.lookup old = none → id = old ∧ ∀ x ∈ t, x.2 ≠ old := by
     intro hl
     unfold resolve at found
@@ -459,7 +458,6 @@ theorem claim_fresh {t : Table} (wf : Wf t) {name id : String} (unnamed : resolv
     | some j => rfl
     | none =>
       simp only
-      -- the fresh ID is no name, so no name's own ID is it
       have notName : (Linger.Target.Name.check n).isSome = true → id ≠ n := by
         intro hc hid
         subst hid

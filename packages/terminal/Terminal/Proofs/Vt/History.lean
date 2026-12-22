@@ -893,12 +893,10 @@ theorem csiDispatch {v : Vt} (h : Good v) (s : CsiState) (final : UInt8)
       have hi' : s.ignore = false := (CsiState.of_gate hi).1
       dsimp only
       split
-      -- `ED`, the eleventh final, is the one dispatch that may erase the history
       case h_11 =>
         split
         · exact (eraseScreen h _ (hsafe rfl hi')).trans (clearPending (Good.eraseScreen _ h))
         · exact eraseScreen h _ (hsafe rfl hi')
-      -- ICH, DCH and ECH, the first, fifteenth and eighteenth, drop a pending wrap
       case h_1 => exact (insertChars h _).trans (clearPending (Good.insertChars _ h))
       case h_15 => exact (deleteChars h _).trans (clearPending (Good.deleteChars _ h))
       case h_18 => exact (eraseChars h _).trans (clearPending (Good.eraseChars _ h))
@@ -1031,7 +1029,6 @@ theorem csiFinish {v : Vt} (h : Good v) (s : CsiState) (final : UInt8)
       exact dangerous_csiPush false (Or.inl h3')
 
 theorem stepGround {v : Vt} (h : Good v) (b : UInt8) : Grows v (v.stepGround b) := by
-  -- Follow the dispatch, as `Good.stepGround` does: a mismatched alternative unfolds `print`.
   unfold Vt.stepGround
   split
   · exact frame h rfl
