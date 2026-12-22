@@ -13,14 +13,17 @@ import all Terminal.Proofs.Render.Scrollback
 A wrong step that respells each chunk of the replay's, within the budget, and leaves its plans
 (`Replay.refit`), such as `Replay.releading` (`releading_refit`), `Replay.unpopping`
 (`unpopping_refit`), `Replay.erasingWhole` (`erasingWhole_refit`), `Replay.clearingHistory`
-(`clearingHistory_refit`) and `Replay.erasingOnAlt` (`erasingOnAlt_refit`), streams from a plan
-to its end (`emits_refit`). Its stream is its first chunks, which the kernel computes, then the
-replay's from the plan they leave (`Emits.peel`, `planAfter_refit`), which is the plan's remaining
-bytes when no chunk there is respelled (`refit_tail`): when they hold no pattern the respelling
-looks for (`relead_fixed`, `unpopped_fixed`, `wholeErased_fixed`, `historyCleared_fixed`,
-`altErased_fixed`). For a repaint of an empty title, that is its first chunks up to the title's
-text, then its last stage (`refit_stream`), as for a session with one line of history
-(`retained_plan`). -/
+(`clearingHistory_refit`), and those of its ED 3: `Replay.erasingOnAlt` (`erasingOnAlt_refit`),
+`Replay.erasingTwice` (`erasingTwice_refit`), `Replay.unerasing` (`unerasing_refit`),
+`Replay.doublingHistory` (`doublingHistory_refit`), `Replay.rewritingHistory`
+(`rewritingHistory_refit`) and `Replay.scrollingFirst` (`scrollingFirst_refit`), streams from a
+plan to its end (`emits_refit`). Its stream is its first chunks, which the kernel computes, then
+the replay's from the plan they leave (`Emits.peel`, `planAfter_refit`), which is the plan's
+remaining bytes when no chunk there is respelled (`refit_tail`): when they hold no pattern the
+respelling looks for (`relead_fixed`, `unpopped_fixed`, `wholeErased_fixed`,
+`historyCleared_fixed`, and no ED 3 for those of ED 3, `erase_fixed`). For a repaint of an empty
+title, that is its first chunks up to the title's text, then its last stage (`refit_stream`), as
+for a session with one line of history (`retained_plan`). -/
 
 namespace Terminal.Replay
 
@@ -223,24 +226,82 @@ is written after each. -/
 theorem historyCleared_fixed {bytes : Render.Bytes} (h : ¬Render.historyEnd <:+: bytes) :
     Render.historyCleared bytes = bytes := clearedFrom_fixed h (fun hc => absurd hc (by decide))
 
+/-- A respelling that keeps each byte where no ED 3 (`Render.historyErase`) begins keeps the bytes
+that hold none. -/
+theorem erase_fixed {g : Render.Bytes → Render.Bytes} (nil : g [] = [])
+    (cons :
+      ∀ {b : UInt8} {rest : Render.Bytes},
+        Render.historyErase.isPrefixOf (b :: rest) = false → g (b :: rest) = b :: g rest) :
+    ∀ {bytes : Render.Bytes}, ¬Render.historyErase <:+: bytes → g bytes = bytes
+  | [], _ => nil
+  | b :: rest, h => by
+    have hp : Render.historyErase.isPrefixOf (b :: rest) = false := by
+      cases hq : Render.historyErase.isPrefixOf (b :: rest)
+      · rfl
+      · exact absurd (List.isPrefixOf_iff_prefix.mp hq).isInfix h
+    rw [cons hp,
+      erase_fixed nil cons (bytes := rest) fun hi => h (hi.trans (List.suffix_cons b rest).isInfix)]
+
 /-- ED 3 written on the alternate screen is a respelling of each chunk (`Render.altErased`). -/
 theorem erasingOnAlt_refit : erasingOnAlt next = refit Render.altErased next := rfl
 
 /-- Bytes that hold no ED 3 (`Render.historyErase`) keep their bytes when each is written on the
 alternate screen. -/
 theorem altErased_fixed :
-    ∀ {bytes : Render.Bytes}, ¬Render.historyErase <:+: bytes → Render.altErased bytes = bytes
-  | [], _ => rfl
-  | b :: rest, h => by
-    have hp : Render.historyErase.isPrefixOf (b :: rest) = false := by
-      cases hq : Render.historyErase.isPrefixOf (b :: rest)
-      · rfl
-      · exact absurd (List.isPrefixOf_iff_prefix.mp hq).isInfix h
-    have hr : ¬Render.historyErase <:+: rest := fun hi =>
-      h (hi.trans (List.suffix_cons b rest).isInfix)
-    have ih := altErased_fixed hr
-    simp only [Render.altErased] at ih ⊢
-    simp only [Render.altFrom, hp, Bool.false_eq_true, ite_false, ih]
+    ∀ {bytes : Render.Bytes}, ¬Render.historyErase <:+: bytes → Render.altErased bytes = bytes :=
+  erase_fixed (g := Render.altErased) rfl fun hp => by
+    simp only [Render.altErased, Render.altFrom, hp, Bool.false_eq_true, ite_false]
+
+/-- ED 3 written twice is a respelling of each chunk (`Render.erasedTwice`). -/
+theorem erasingTwice_refit : erasingTwice next = refit Render.erasedTwice next := rfl
+
+/-- Bytes that hold no ED 3 keep their bytes when each is written twice. -/
+theorem erasedTwice_fixed :
+    ∀ {bytes : Render.Bytes}, ¬Render.historyErase <:+: bytes → Render.erasedTwice bytes = bytes :=
+  erase_fixed (g := Render.erasedTwice) rfl fun hp => by
+    simp only [Render.erasedTwice, Render.twiceFrom, hp, Bool.false_eq_true, ite_false]
+
+/-- A repaint without its ED 3 is a respelling of each chunk (`Render.unerased`). -/
+theorem unerasing_refit : unerasing next = refit Render.unerased next := rfl
+
+/-- Bytes that hold no ED 3 keep their bytes when each is left out. -/
+theorem unerased_fixed :
+    ∀ {bytes : Render.Bytes}, ¬Render.historyErase <:+: bytes → Render.unerased bytes = bytes :=
+  erase_fixed (g := Render.unerased) rfl fun hp => by
+    simp only [Render.unerased, Render.unerasedFrom, hp, Bool.false_eq_true, ite_false]
+
+/-- The history after each ED 3 written twice is a respelling of each chunk
+(`Render.historyDoubled`). -/
+theorem doublingHistory_refit : doublingHistory next = refit Render.historyDoubled next := rfl
+
+/-- Bytes that hold no ED 3 keep their bytes when the history after each is written twice. -/
+theorem historyDoubled_fixed :
+    ∀ {bytes : Render.Bytes},
+      ¬Render.historyErase <:+: bytes → Render.historyDoubled bytes = bytes :=
+  erase_fixed (g := Render.historyDoubled) rfl fun hp => by
+    simp only [Render.historyDoubled, Render.doubledFrom, hp, Bool.false_eq_true, ite_false]
+
+/-- Each ED 3 and the history after it written twice is a respelling of each chunk
+(`Render.historyRewritten`). -/
+theorem rewritingHistory_refit : rewritingHistory next = refit Render.historyRewritten next := rfl
+
+/-- Bytes that hold no ED 3 keep their bytes when each and the history after it are written
+twice. -/
+theorem historyRewritten_fixed :
+    ∀ {bytes : Render.Bytes},
+      ¬Render.historyErase <:+: bytes → Render.historyRewritten bytes = bytes :=
+  erase_fixed (g := Render.historyRewritten) rfl fun hp => by
+    simp only [Render.historyRewritten, Render.rewrittenFrom, hp, Bool.false_eq_true, ite_false]
+
+/-- A line feed before each ED 3 is a respelling of each chunk (`Render.scrolledFirst`). -/
+theorem scrollingFirst_refit : scrollingFirst next = refit Render.scrolledFirst next := rfl
+
+/-- Bytes that hold no ED 3 keep their bytes when a line feed is written before each. -/
+theorem scrolledFirst_fixed :
+    ∀ {bytes : Render.Bytes},
+      ¬Render.historyErase <:+: bytes → Render.scrolledFirst bytes = bytes :=
+  erase_fixed (g := Render.scrolledFirst) rfl fun hp => by
+    simp only [Render.scrolledFirst, Render.scrolledFrom, hp, Bool.false_eq_true, ite_false]
 
 /-- The first thirteen steps of the repaint of a session of two columns and one row whose one line
 of history is `A` reach its title's text. -/

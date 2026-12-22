@@ -6,6 +6,7 @@ import all Terminal.Proofs.Render.History
 import all Terminal.Proofs.Render.Row
 import all Terminal.Proofs.Render.PendingGlyph
 import all Terminal.Proofs.Render.PendingAccumulator
+import all Terminal.Proofs.Vt.Pushes
 
 namespace Terminal.Render
 
@@ -2622,12 +2623,13 @@ theorem pending_tail_frames (v u : Vt) (hg : Good u) (hr : Renderable u) (hcols 
       a.u8need = 0 ∧
       a.grid = u.grid ∧
       a.sb.Like u.sb ∧
+      counts a = counts u ∧
       c.pstate = .ground ∧
       c.u8need = 0 ∧
       ((outsideRegion v = true →
           Good v ∧
             c.altGrid.isSome = v.altGrid.isSome ∧ (anchorFrom v c).cur.y = (anchorSlot v).cur.y) →
-        d.grid = c.grid ∧ d.sb.Like c.sb) := by
+        d.grid = c.grid ∧ d.sb.Like c.sb ∧ counts d = counts c) := by
   intro a c d
   obtain ⟨c0, p0, s0, g0, g1, so0, l0, e0, se0, hsa⟩ :=
     savedAnsi_frame v u hg hr hcols hgrid h0 h1 hins hwrap ho ht (hb.trans (by rw [hrows])) hp hn ha
@@ -2640,6 +2642,9 @@ theorem pending_tail_frames (v u : Vt) (hg : Good u) (hr : Renderable u) (hcols 
   have ag : a.grid = u.grid := by simp only [a, hsa]
   have asb : a.sb.Like u.sb := by
     simp only [a, hsa]; exact Ring.like_ends u.sb se0
+  have acnt : counts a = counts u := by
+    show counts (u.feed (savedAnsi v)) = counts u
+    rw [hsa]
   have hpost :=
     ((((((keeps_regionAnsi v).append (keeps_tabsAnsi v)).append (keeps_titleAnsi v)).append
                   (keeps_modesAnsi v)).append
@@ -2690,21 +2695,21 @@ theorem pending_tail_frames (v u : Vt) (hg : Good u) (hr : Renderable u) (hcols 
     (outsideRegion v = true →
         Good v ∧
           c.altGrid.isSome = v.altGrid.isSome ∧ (anchorFrom v c).cur.y = (anchorSlot v).cur.y) →
-      d.grid = c.grid ∧ d.sb.Like c.sb := by
+      d.grid = c.grid ∧ d.sb.Like c.sb ∧ counts d = counts c := by
     intro hland
     dsimp only [d]
     rw [ce]
     split
-    · exact ⟨rfl, Ring.like_ends c.sb se⟩
+    · exact ⟨rfl, Ring.like_ends c.sb se, rfl⟩
     · cases hout : outsideRegion v
       · rw [outsideAnsi_nil hout]
-        exact ⟨rfl, .refl c.sb⟩
+        exact ⟨rfl, .refl c.sb, rfl⟩
       · obtain ⟨hgv, hal, hl⟩ := hland hout
         obtain ⟨ct, cb⟩ := creg (region_of_good hgv)
         obtain ⟨m, es', se', he⟩ :=
           outsideAnsi_feed_eq v c hgv cgood cren cc cr cgrid ct cb hal hl hout cp cn ca
         rw [he]
-        exact ⟨rfl, Ring.like_ends c.sb se'⟩
-  exact ⟨ap, an, ag, asb, cp, cn, dframe⟩
+        exact ⟨rfl, Ring.like_ends c.sb se', rfl⟩
+  exact ⟨ap, an, ag, asb, acnt, cp, cn, dframe⟩
 
 end Terminal.Render

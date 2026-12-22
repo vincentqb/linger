@@ -883,6 +883,94 @@ erased the client's history with its alternate screen shown would send them. -/
 @[expose]
 def altErased (bytes : Bytes) : Bytes := altFrom 0 bytes
 
+/-- The bytes `bytes`, `skip` of them dropped first, with each ED 3 (`historyErase`) written
+twice. -/
+@[expose]
+def twiceFrom : Nat → Bytes → Bytes
+  | _, [] => []
+  | skip + 1, _ :: rest => twiceFrom skip rest
+  | 0, b :: rest =>
+    if historyErase.isPrefixOf (b :: rest) then
+      historyErase ++ historyErase ++ twiceFrom (historyErase.length - 1) rest
+    else b :: twiceFrom 0 rest
+
+/-- The bytes `bytes` with each ED 3 written twice (`twiceFrom`), as a repaint that erased the
+client's history twice would send them. -/
+@[expose]
+def erasedTwice (bytes : Bytes) : Bytes := twiceFrom 0 bytes
+
+/-- The bytes `bytes`, `skip` of them dropped first, without each ED 3 (`historyErase`). -/
+@[expose]
+def unerasedFrom : Nat → Bytes → Bytes
+  | _, [] => []
+  | skip + 1, _ :: rest => unerasedFrom skip rest
+  | 0, b :: rest =>
+    if historyErase.isPrefixOf (b :: rest) then unerasedFrom (historyErase.length - 1) rest
+    else b :: unerasedFrom 0 rest
+
+/-- The bytes `bytes` without each ED 3 (`unerasedFrom`), as a repaint that wrote its history over
+the client's without erasing it would send them. -/
+@[expose]
+def unerased (bytes : Bytes) : Bytes := unerasedFrom 0 bytes
+
+/-- The bytes `bytes` up to the first end of a repaint's history (`historyEnd`), with the CRLF
+that end begins with: what a repaint writes of its history after its ED 3, the rows and the CRLFs
+that scroll them off the screen. -/
+@[expose]
+def historyBody : Bytes → Bytes
+  | [] => []
+  | b :: rest => if historyEnd.isPrefixOf (b :: rest) then [0x0D, 0x0A] else b :: historyBody rest
+
+/-- The bytes `bytes`, `skip` of them dropped first, with the history after each ED 3
+(`historyBody`) written twice. -/
+@[expose]
+def doubledFrom : Nat → Bytes → Bytes
+  | _, [] => []
+  | skip + 1, _ :: rest => doubledFrom skip rest
+  | 0, b :: rest =>
+    if historyErase.isPrefixOf (b :: rest) then
+      historyErase ++ historyBody (rest.drop (historyErase.length - 1)) ++
+        doubledFrom (historyErase.length - 1) rest
+    else b :: doubledFrom 0 rest
+
+/-- The bytes `bytes` with the history after each ED 3 written twice (`doubledFrom`), as a repaint
+that sent its history's rows twice after one ED 3 would send them. -/
+@[expose]
+def historyDoubled (bytes : Bytes) : Bytes := doubledFrom 0 bytes
+
+/-- The bytes `bytes`, `skip` of them dropped first, with each ED 3 (`historyErase`) and the
+history after it (`historyBody`) written once before themselves. -/
+@[expose]
+def rewrittenFrom : Nat → Bytes → Bytes
+  | _, [] => []
+  | skip + 1, _ :: rest => rewrittenFrom skip rest
+  | 0, b :: rest =>
+    if historyErase.isPrefixOf (b :: rest) then
+      historyErase ++ historyBody (rest.drop (historyErase.length - 1)) ++ historyErase ++
+        rewrittenFrom (historyErase.length - 1) rest
+    else b :: rewrittenFrom 0 rest
+
+/-- The bytes `bytes` with each ED 3 and the history after it written twice (`rewrittenFrom`), as a
+repaint that sent its ED 3 and its history a second time would send them. -/
+@[expose]
+def historyRewritten (bytes : Bytes) : Bytes := rewrittenFrom 0 bytes
+
+/-- The bytes `bytes`, `skip` of them dropped first, with a line feed written before each ED 3
+(`historyErase`). -/
+@[expose]
+def scrolledFrom : Nat → Bytes → Bytes
+  | _, [] => []
+  | skip + 1, _ :: rest => scrolledFrom skip rest
+  | 0, b :: rest =>
+    if historyErase.isPrefixOf (b :: rest) then
+      [0x0A] ++ historyErase ++ scrolledFrom (historyErase.length - 1) rest
+    else b :: scrolledFrom 0 rest
+
+/-- The bytes `bytes` with a line feed before each ED 3 (`scrolledFrom`), as a repaint that
+scrolled the client's screen before it erased the client's history would send them. -/
+@[expose]
+def scrolledFirst (bytes : Bytes) : Bytes := scrolledFrom 0 bytes
+
 /-- A wrong handback: the handback, which begins with ST, wherever what the client was shown left
 its terminal, so that a string the session's program had begun ends there and applies: the title
 of an OSC 2 cut short shows until the handback's own empty title. -/
@@ -1079,6 +1167,57 @@ def erasingOnAlt {P : Type} (next : Nat → P → Option (Render.Bytes × P)) (b
     Option (Render.Bytes × P) :=
   (next budget p).map fun r =>
     (if (Render.altErased r.1).length ≤ budget then Render.altErased r.1 else r.1, r.2)
+
+/-- A wrong step: `next`, with each ED 3 in a chunk written twice (`Render.erasedTwice`), when the
+chunk so written fits the budget. The second ED 3 finds the history the first left empty, so
+linger's terminal ends with the history it would without it; the headline that a repaint of a
+session with history erases the client's history once rejects it. -/
+@[expose]
+def erasingTwice {P : Type} (next : Nat → P → Option (Render.Bytes × P)) (budget : Nat) (p : P) :
+    Option (Render.Bytes × P) :=
+  (next budget p).map fun r =>
+    (if (Render.erasedTwice r.1).length ≤ budget then Render.erasedTwice r.1 else r.1, r.2)
+
+/-- A wrong step: `next`, with each chunk without its ED 3 (`Render.unerased`), when the chunk so
+written fits the budget. A client with no history of its own ends with the session's; the headline
+that a repaint of a session with history erases the client's history once rejects it. -/
+@[expose]
+def unerasing {P : Type} (next : Nat → P → Option (Render.Bytes × P)) (budget : Nat) (p : P) :
+    Option (Render.Bytes × P) :=
+  (next budget p).map fun r =>
+    (if (Render.unerased r.1).length ≤ budget then Render.unerased r.1 else r.1, r.2)
+
+/-- A wrong step: `next`, with the history after each ED 3 in a chunk written twice
+(`Render.historyDoubled`), when the chunk so written fits the budget. At the history's cap the
+second copy pushes the first out, so a client ends with the session's history; the headline that
+a repaint of a session with history pushes each of its rows once rejects it. -/
+@[expose]
+def doublingHistory {P : Type} (next : Nat → P → Option (Render.Bytes × P)) (budget : Nat) (p : P) :
+    Option (Render.Bytes × P) :=
+  (next budget p).map fun r =>
+    (if (Render.historyDoubled r.1).length ≤ budget then Render.historyDoubled r.1 else r.1, r.2)
+
+/-- A wrong step: `next`, with each ED 3 in a chunk and the history after it written twice
+(`Render.historyRewritten`), when the chunk so written fits the budget. The second ED 3 erases the
+first copy, so a client ends with the session's history; the headline that a repaint of a session
+with history erases the client's history once and pushes each of its rows once rejects it. -/
+@[expose]
+def rewritingHistory {P : Type} (next : Nat → P → Option (Render.Bytes × P)) (budget : Nat)
+    (p : P) : Option (Render.Bytes × P) :=
+  (next budget p).map fun r =>
+    (if (Render.historyRewritten r.1).length ≤ budget then Render.historyRewritten r.1 else r.1,
+      r.2)
+
+/-- A wrong step: `next`, with a line feed before each ED 3 in a chunk (`Render.scrolledFirst`),
+when the chunk so written fits the budget. With the cursor on the screen's bottom row the line feed
+pushes a row into the client's history, which the ED 3 then erases, so a client ends with the
+session's history and one push too many; the headline that a repaint of a session with history
+pushes each of its rows once rejects it. -/
+@[expose]
+def scrollingFirst {P : Type} (next : Nat → P → Option (Render.Bytes × P)) (budget : Nat) (p : P) :
+    Option (Render.Bytes × P) :=
+  (next budget p).map fun r =>
+    (if (Render.scrolledFirst r.1).length ≤ budget then Render.scrolledFirst r.1 else r.1, r.2)
 
 end Terminal.Replay
 

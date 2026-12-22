@@ -356,7 +356,11 @@ theorem replay_history (budget : Nat) (positive : 0 < budget) (v w : Vt.Vt)
     ∃ bytes,
       Replay.Emits Replay.next budget (Replay.start v) bytes ∧
         (Vt.keeping keeps keep Vt.Vt.feed w bytes).scrollback = (Render.sbRows v).toList ∧
-        Vt.altErases (fun u => (Vt.stick u).alt) Vt.Vt.feed w bytes = false := by
+        Vt.altErases (fun u => (Vt.stick u).alt) Vt.Vt.feed w bytes = false ∧
+        (w.atBoundary = true →
+          (Vt.keeping keeps keep Vt.Vt.feed w bytes).erases = w.erases + 1 ∧
+            (Vt.keeping keeps keep Vt.Vt.feed w bytes).pushes =
+              w.pushes + (Render.sbRows v).size) := by
   sorry
 
 @[kills replay_history]
@@ -374,7 +378,11 @@ theorem replay_history_rejects_silence :
               ∃ bytes,
                 Replay.Emits (fun _ _ => none) budget (Replay.start v) bytes ∧
                   (Vt.keeping keeps keep Vt.Vt.feed w bytes).scrollback = (Render.sbRows v).toList ∧
-                  Vt.altErases (fun u => (Vt.stick u).alt) Vt.Vt.feed w bytes = false := by
+                  Vt.altErases (fun u => (Vt.stick u).alt) Vt.Vt.feed w bytes = false ∧
+                  (w.atBoundary = true →
+                    (Vt.keeping keeps keep Vt.Vt.feed w bytes).erases = w.erases + 1 ∧
+                      (Vt.keeping keeps keep Vt.Vt.feed w bytes).pushes =
+                        w.pushes + (Render.sbRows v).size) := by
   sorry
 
 @[kills replay_history]
@@ -392,7 +400,11 @@ theorem replay_history_rejects_cleared :
               ∃ bytes,
                 Replay.Emits (Replay.clearingHistory Replay.next) budget (Replay.start v) bytes ∧
                   (Vt.keeping keeps keep Vt.Vt.feed w bytes).scrollback = (Render.sbRows v).toList ∧
-                  Vt.altErases (fun u => (Vt.stick u).alt) Vt.Vt.feed w bytes = false := by
+                  Vt.altErases (fun u => (Vt.stick u).alt) Vt.Vt.feed w bytes = false ∧
+                  (w.atBoundary = true →
+                    (Vt.keeping keeps keep Vt.Vt.feed w bytes).erases = w.erases + 1 ∧
+                      (Vt.keeping keeps keep Vt.Vt.feed w bytes).pushes =
+                        w.pushes + (Render.sbRows v).size) := by
   sorry
 
 @[kills replay_history]
@@ -410,7 +422,121 @@ theorem replay_history_rejects_alt :
               ∃ bytes,
                 Replay.Emits (Replay.erasingOnAlt Replay.next) budget (Replay.start v) bytes ∧
                   (Vt.keeping keeps keep Vt.Vt.feed w bytes).scrollback = (Render.sbRows v).toList ∧
-                  Vt.altErases (fun u => (Vt.stick u).alt) Vt.Vt.feed w bytes = false := by
+                  Vt.altErases (fun u => (Vt.stick u).alt) Vt.Vt.feed w bytes = false ∧
+                  (w.atBoundary = true →
+                    (Vt.keeping keeps keep Vt.Vt.feed w bytes).erases = w.erases + 1 ∧
+                      (Vt.keeping keeps keep Vt.Vt.feed w bytes).pushes =
+                        w.pushes + (Render.sbRows v).size) := by
+  sorry
+
+@[kills replay_history]
+theorem replay_history_rejects_erased_twice :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v w : Vt.Vt) (keeps : Stream.Csi → Bool) (keep : Vt.Vt → Vt.Vt),
+            keeps (Stream.Csi.read [0x31]) = false →
+              keeps (Stream.Csi.read [0x33]) = false →
+              Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable w →
+              w.colCount = v.colCount →
+              w.rowCount = v.rowCount →
+              (Render.sbRows v).isEmpty = false →
+              ∃ bytes,
+                Replay.Emits (Replay.erasingTwice Replay.next) budget (Replay.start v) bytes ∧
+                  (Vt.keeping keeps keep Vt.Vt.feed w bytes).scrollback = (Render.sbRows v).toList ∧
+                  Vt.altErases (fun u => (Vt.stick u).alt) Vt.Vt.feed w bytes = false ∧
+                  (w.atBoundary = true →
+                    (Vt.keeping keeps keep Vt.Vt.feed w bytes).erases = w.erases + 1 ∧
+                      (Vt.keeping keeps keep Vt.Vt.feed w bytes).pushes =
+                        w.pushes + (Render.sbRows v).size) := by
+  sorry
+
+@[kills replay_history]
+theorem replay_history_rejects_unerased :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v w : Vt.Vt) (keeps : Stream.Csi → Bool) (keep : Vt.Vt → Vt.Vt),
+            keeps (Stream.Csi.read [0x31]) = false →
+              keeps (Stream.Csi.read [0x33]) = false →
+              Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable w →
+              w.colCount = v.colCount →
+              w.rowCount = v.rowCount →
+              (Render.sbRows v).isEmpty = false →
+              ∃ bytes,
+                Replay.Emits (Replay.unerasing Replay.next) budget (Replay.start v) bytes ∧
+                  (Vt.keeping keeps keep Vt.Vt.feed w bytes).scrollback = (Render.sbRows v).toList ∧
+                  Vt.altErases (fun u => (Vt.stick u).alt) Vt.Vt.feed w bytes = false ∧
+                  (w.atBoundary = true →
+                    (Vt.keeping keeps keep Vt.Vt.feed w bytes).erases = w.erases + 1 ∧
+                      (Vt.keeping keeps keep Vt.Vt.feed w bytes).pushes =
+                        w.pushes + (Render.sbRows v).size) := by
+  sorry
+
+@[kills replay_history]
+theorem replay_history_rejects_doubled :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v w : Vt.Vt) (keeps : Stream.Csi → Bool) (keep : Vt.Vt → Vt.Vt),
+            keeps (Stream.Csi.read [0x31]) = false →
+              keeps (Stream.Csi.read [0x33]) = false →
+              Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable w →
+              w.colCount = v.colCount →
+              w.rowCount = v.rowCount →
+              (Render.sbRows v).isEmpty = false →
+              ∃ bytes,
+                Replay.Emits (Replay.doublingHistory Replay.next) budget (Replay.start v) bytes ∧
+                  (Vt.keeping keeps keep Vt.Vt.feed w bytes).scrollback = (Render.sbRows v).toList ∧
+                  Vt.altErases (fun u => (Vt.stick u).alt) Vt.Vt.feed w bytes = false ∧
+                  (w.atBoundary = true →
+                    (Vt.keeping keeps keep Vt.Vt.feed w bytes).erases = w.erases + 1 ∧
+                      (Vt.keeping keeps keep Vt.Vt.feed w bytes).pushes =
+                        w.pushes + (Render.sbRows v).size) := by
+  sorry
+
+@[kills replay_history]
+theorem replay_history_rejects_rewritten :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v w : Vt.Vt) (keeps : Stream.Csi → Bool) (keep : Vt.Vt → Vt.Vt),
+            keeps (Stream.Csi.read [0x31]) = false →
+              keeps (Stream.Csi.read [0x33]) = false →
+              Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable w →
+              w.colCount = v.colCount →
+              w.rowCount = v.rowCount →
+              (Render.sbRows v).isEmpty = false →
+              ∃ bytes,
+                Replay.Emits (Replay.rewritingHistory Replay.next) budget (Replay.start v) bytes ∧
+                  (Vt.keeping keeps keep Vt.Vt.feed w bytes).scrollback = (Render.sbRows v).toList ∧
+                  Vt.altErases (fun u => (Vt.stick u).alt) Vt.Vt.feed w bytes = false ∧
+                  (w.atBoundary = true →
+                    (Vt.keeping keeps keep Vt.Vt.feed w bytes).erases = w.erases + 1 ∧
+                      (Vt.keeping keeps keep Vt.Vt.feed w bytes).pushes =
+                        w.pushes + (Render.sbRows v).size) := by
+  sorry
+
+@[kills replay_history]
+theorem replay_history_rejects_scrolled :
+    ¬∀ (budget : Nat),
+        0 < budget →
+          ∀ (v w : Vt.Vt) (keeps : Stream.Csi → Bool) (keep : Vt.Vt → Vt.Vt),
+            keeps (Stream.Csi.read [0x31]) = false →
+              keeps (Stream.Csi.read [0x33]) = false →
+              Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v →
+              Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable w →
+              w.colCount = v.colCount →
+              w.rowCount = v.rowCount →
+              (Render.sbRows v).isEmpty = false →
+              ∃ bytes,
+                Replay.Emits (Replay.scrollingFirst Replay.next) budget (Replay.start v) bytes ∧
+                  (Vt.keeping keeps keep Vt.Vt.feed w bytes).scrollback = (Render.sbRows v).toList ∧
+                  Vt.altErases (fun u => (Vt.stick u).alt) Vt.Vt.feed w bytes = false ∧
+                  (w.atBoundary = true →
+                    (Vt.keeping keeps keep Vt.Vt.feed w bytes).erases = w.erases + 1 ∧
+                      (Vt.keeping keeps keep Vt.Vt.feed w bytes).pushes =
+                        w.pushes + (Render.sbRows v).size) := by
   sorry
 
 @[witness replay_history]

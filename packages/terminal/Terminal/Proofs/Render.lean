@@ -50,8 +50,8 @@ The rungs, in dependency order:
 * `Terminal.Proofs.Render.Scrollback` — the history stage: the unconditional row
   fit (`rowOk_fitRow`, `fitRow_id_of_rowOk`), the complete byte budget
   (`sbTake_budget`, `sbLines_budget`, `sbTake_prefix`, `scrollbackAnsi_le`) and the ring the
-  rest of the repaint leaves (`restore_sb_of_paint`). `scrollback_entry`, which carries the
-  paint's entry state across the stage, is in `Grid` beside `paint_entry`.
+  rest of the repaint leaves, with its counts (`restore_sb_of_paint`). `scrollback_entry`, which
+  carries the paint's entry state across the stage, is in `Grid` beside `paint_entry`.
 
 `Terminal.Proofs.Render.Shows`, above the rungs, composes the grid and the history into any
-receiver (`restore_grid_any`, `restore_sb_any`). -/
+receiver (`restore_grid_any`, `restore_sb_any`, `restore_counts_any`). -/

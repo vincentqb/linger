@@ -2121,7 +2121,8 @@ theorem restore_grid_reachable (v w : Vt) (hw : LiveReachableVt w) (hv : LiveRea
 slot, the title, the modes, the charsets, the pen and the final cursor address — leaves the
 receiver's scrollback's rows exactly where the history stage left them. With `push_walk` this is
 the whole of what `restore` does to the ring's rows: the walk says what goes in, and this says
-nothing else moves them.
+nothing else moves them, nor counts a push or an erasure, so that `restore`'s counts are the
+stage's.
 
 `Renderable v` is the load-bearing hypothesis: its `.1` pins `v.grid.size = v.rows`, and a
 target taller than the receiver keeps emitting separators past the last row, each of which
@@ -2134,11 +2135,13 @@ theorem restore_sb_of_stage (v w : Vt) (hgood : Good w) (hren : Renderable w)
     (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hua : w.u8acc = 0) (hun : w.u8need = 0)
     (hgv : Good v) (hvren : Renderable v) :
     (w.feed (restore v)).sb.Like
-      (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ scrollbackAnsi v)).sb := by
-  obtain ⟨hps, hn, hgrid, hins, hwrap, hsb⟩ :=
+        (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ scrollbackAnsi v)).sb ∧
+      counts (w.feed (restore v)) =
+        counts (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ scrollbackAnsi v)) := by
+  obtain ⟨hps, hn, hgrid, hins, hwrap, hsb, hcnt⟩ :=
     screens_paint v w hgood hren hcols hrows hua hun hvren
   exact
-    restore_sb_of_paint v w hgood hren hcols hrows hua hun hps hn hsb hgrid hins hwrap
+    restore_sb_of_paint v w hgood hren hcols hrows hua hun hps hn hsb hcnt hgrid hins hwrap
       (restore_lands v w hgood hren hcols hrows hua hun hgv hvren)
 
 /-! ### The history claim, and the two branches the guarded `ED 3` forces -/
@@ -2160,8 +2163,19 @@ theorem restore_sb_any (v w : Vt) (hgood : Good w) (hren : Renderable w) (hgv : 
     (hvren : Renderable v) (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hua : w.u8acc = 0)
     (hun : w.u8need = 0) (hne : (sbRows v).isEmpty = false) :
     (w.feed (restore v)).sb.toList = (sbRows v).toList := by
-  rw [(restore_sb_of_stage v w hgood hren hcols hrows hua hun hgv hvren).toList]
+  rw [(restore_sb_of_stage v w hgood hren hcols hrows hua hun hgv hvren).1.toList]
   exact restore_sb_stage v w hgood hren hgv hcols hrows hua hun hne
+
+/-- **The history, restored once.** Fed `restore v` between sequences, any `Good`/`Renderable`
+receiver of the session's dimensions erases its history once, with the `ED 3`, and pushes each row
+of the session's replayed history once, as the walk evicts it: nothing else in the stream counts
+an erasure or a push. -/
+theorem restore_counts_any (v w : Vt) (hgood : Good w) (hren : Renderable w) (hgv : Good v)
+    (hvren : Renderable v) (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hua : w.u8acc = 0)
+    (hun : w.u8need = 0) (hg : w.pstate = .ground) (hne : (sbRows v).isEmpty = false) :
+    counts (w.feed (restore v)) = (w.pushed + (sbRows v).size, w.taken, w.erased + 1) := by
+  rw [(restore_sb_of_stage v w hgood hren hcols hrows hua hun hgv hvren).2]
+  exact restore_counts_stage v w hgood hren hgv hcols hrows hua hun hg hne
 
 /-- **The other branch, hypothesis-free in the receiver's parser state.** With no history to
 replay there is no `ED 3`, so nothing from the establishing prefix onward touches the ring.
@@ -2174,7 +2188,7 @@ theorem restore_sb_of_empty (v w : Vt) (hgood : Good w) (hren : Renderable w) (h
     (hvren : Renderable v) (hcols : w.cols = v.cols) (hrows : w.rows = v.rows) (hua : w.u8acc = 0)
     (hun : w.u8need = 0) (hne : (sbRows v).isEmpty = true) :
     (w.feed (restore v)).sb.Like (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi)).sb := by
-  refine (restore_sb_of_stage v w hgood hren hcols hrows hua hun hgv hvren).trans (.of_eq ?_)
+  refine (restore_sb_of_stage v w hgood hren hcols hrows hua hun hgv hvren).1.trans (.of_eq ?_)
   rw [show
       w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi ++ scrollbackAnsi v) =
         (w.feed (prologueAnsi v ++ csiNum 0 0x6D ++ cleanAnsi)).feed (scrollbackAnsi v)

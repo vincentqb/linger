@@ -25,8 +25,9 @@ slates' ED 1 and, for a session with history, one ED 3 (`Erases.silent_synced`),
 is fed the repaint as linger's terminal is (`keeping_synced`): a repaint of a session with no
 history keeps its history, from a history of its own or from an empty one (`synced_sb_keeps`),
 and one of a session with history writes its ED 3 with the client's main screen shown
-(`Erases.altErases_synced`). The handback ends no erase (`Erases.silent_leaveFrom`) and keeps the
-client's history but for what the CAN before it moves (`leave_history_holds`).
+(`Erases.altErases_synced`), erases the client's history once and pushes each of the session's
+history rows once (`synced_counts`). The handback ends no erase (`Erases.silent_leaveFrom`) and
+keeps the client's history but for what the CAN before it moves (`leave_history_holds`).
 
 The repaint is assembled from one lemma per construct over `Erases.Silent`, as `Fine` is in
 `packages/terminal/Terminal/Proofs/Joined.lean`. -/
@@ -984,6 +985,34 @@ theorem synced_sb_keeps (v w : Vt) (hw : LiveReachableVt w) (hv : LiveReachableV
   rw [feed_synced]
   generalize (w.feed syncBegin).feed (restore v) = U at h ⊢
   exact h.trans (.of_eq hsb)
+
+/-- The opening bracket of a synchronized update counts nothing, between sequences. -/
+theorem fixes_counts_syncBegin : Fixes counts syncBegin := by
+  rw [show syncBegin = modeSet 2026 true by decide +kernel]
+  exact fixes_counts_modeSet 2026 true
+
+/-- **A repaint of a session with history erases a live receiver's history once and pushes each of
+the session's history rows once**, when the receiver is of the session's size and reads the repaint
+from between sequences and characters. -/
+theorem synced_counts (v w : Vt) (hw : LiveReachableVt w) (hv : LiveReachableVt v)
+    (hb : w.atBoundary = true) (hcols : w.cols = v.cols) (hrows : w.rows = v.rows)
+    (hne : (sbRows v).isEmpty = false) :
+    (w.feed (synced v)).erases = w.erases + 1 ∧
+      (w.feed (synced v)).pushes = w.pushes + (sbRows v).size := by
+  obtain ⟨hc, hr, hlive⟩ := syncBegin_keeps w
+  obtain ⟨hg, hu⟩ := (atBoundary_iff w).mp hb
+  obtain ⟨hg', hu', hcnt⟩ := fixes_counts_syncBegin w hg hu
+  have hw' := hlive hw
+  obtain ⟨h1, -, h3⟩ :=
+    counts_eq
+      (restore_counts_any v (w.feed syncBegin) (good_of_liveReachable hw')
+        (renderable_of_liveReachable hw') (good_of_liveReachable hv)
+        (renderable_of_liveReachable hv) (hc.trans hcols) (hr.trans hrows)
+        (u8Ok_of_liveReachable hw' hu') hu' hg' hne)
+  obtain ⟨c1, -, c3⟩ := counts_eq hcnt
+  rw [feed_synced]
+  generalize (w.feed syncBegin).feed (restore v) = U at h1 h3 ⊢
+  exact ⟨h3.trans (congrArg (· + 1) c3), h1.trans (congrArg (· + (sbRows v).size) c1)⟩
 
 /-! ## The handback keeps the client's history -/
 
