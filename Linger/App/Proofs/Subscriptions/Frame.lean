@@ -306,7 +306,7 @@ theorem SubscriptionsExact.rejects_screensFree :
     h.untold_owns (cleanHandshake ++ [screenLine, .watched (.integer 2) blankScreen {}]) .writable
   rw [reach_shown] at owned
   obtain ⟨_, -, ⟨flushed | ⟨_, _, ended⟩, -⟩ | ⟨⟨_, _, read⟩, -⟩⟩ :=
-    (owned _ (List.mem_singleton_self _)).2 (by decide)
+    (owned _ (List.mem_singleton_self _)).2.2 (by decide) (by decide)
   · cases flushed
   · cases ended
   · cases read
@@ -452,7 +452,8 @@ theorem SubscriptionsExact.rejects_notifiesRead :
     exact List.mem_singleton_self _
   have owns := owned _ (List.mem_append_right _ written)
   rw [reach_historyShown] at owns
-  obtain ⟨id, names, ⟨heard, -⟩ | ⟨⟨_, _, read⟩, w, held, attach⟩⟩ := owns.2 (by decide)
+  obtain ⟨id, names, ⟨heard, -⟩ | ⟨⟨_, _, read⟩, w, held, attach⟩⟩ :=
+    owns.2.2 (by decide) (by decide)
   · rcases heard with flushed | ⟨_, _, ended⟩
     · cases flushed
     · cases ended

@@ -812,6 +812,18 @@ theorem writable_counted (s : State) :
         exact .inr ⟨_, _, rfl⟩
     · cases held
 
+/-- A clock's tick writes at most that the connection still works on its requests, a
+notification of no subscription. -/
+theorem ticked_counted (s : State) :
+    EffectsCounted Method.reader Call.request? State.watching step s .ticked := by
+  refine counted_short ?_ fun e held => ?_
+  · simp only [step]
+    split
+    · split <;> simp
+    · simp
+  · obtain rfl := step_ticked_mem held
+    exact .inr ⟨_, _, rfl⟩
+
 /-- A watch's look writes at most the answer to its request. -/
 theorem watched_counted (s : State) (id : Id) (screen : Screen) (left : Log Line) :
     EffectsCounted Method.reader Call.request? State.watching step s (.watched id screen left) := by
@@ -1056,6 +1068,7 @@ theorem count_step (s : State) (ev : Event) :
   | read id bytes said => exact read_counted s id bytes said
   | parted id last => exact parted_counted s id last
   | replied id answer => exact replied_counted s id answer
+  | ticked => exact ticked_counted s
 
 /-- **linger's connection meets the effects' counts** at every state it holds. -/
 theorem count_reached :

@@ -2316,6 +2316,22 @@ theorem Keyed.replied {s : State} (keyed : Keyed s) (id : Id)
     · exact keyed
   · exact keyed
 
+/-- **A connection's clock's tick changes nothing.** -/
+theorem step_ticked_state (s : State) : (step s .ticked).1 = s := by
+  simp only [step]
+  split <;> rfl
+
+/-- **A connection's clock's tick writes at most that it still works on its requests**
+(`Effect.pending`). -/
+theorem step_ticked_mem {s : State} {e : Effect} (held : e ∈ (step s .ticked).2) :
+    e = Effect.pending := by
+  simp only [step] at held
+  split at held
+  · split at held
+    · cases held
+    · exact List.mem_singleton.mp held
+  · cases held
+
 /-- **Every event keeps no two watches under one id.** -/
 theorem Keyed.step {s : State} (keyed : Keyed s) (ev : Event) : Keyed (Serve.step s ev).1 := by
   cases ev with
@@ -2343,6 +2359,9 @@ theorem Keyed.step {s : State} (keyed : Keyed s) (ev : Event) : Keyed (Serve.ste
   | read id bytes said => exact keyed.readAttach id bytes said
   | parted id last => exact keyed.parted id last
   | replied id answer => exact keyed.replied id answer
+  | ticked =>
+    rw [step_ticked_state]
+    exact keyed
 
 /-- **At every state a connection reaches, no two of its watches share an id**: a watch is asked
 for only under an id it holds none under. -/
@@ -2828,6 +2847,9 @@ theorem other_state (s : State) (ev : Event) (notLine : ∀ read, ev ≠ .receiv
       rw [h]
     · rw [← replied_watching s id answer key]
       exact held
+  | ticked =>
+    rw [step_ticked_state]
+    exact ⟨rfl, rfl, rfl, fun _ h => h⟩
 
 /-- What an event `ev` other than a line or a performed request's answer may write. -/
 def Told (ev : Event) (e : Effect) : Prop :=
@@ -2923,6 +2945,9 @@ theorem other_effects (s : State) (ev : Event) (notLine : ∀ read, ev ≠ .rece
     · exact .inl ⟨_, _, rfl⟩
     · exact .inr (.inr (.inl replies))
   | replied id answer => exact .inr (.inr (.inl (replied_effects s id answer e held)))
+  | ticked =>
+    obtain rfl := step_ticked_mem held
+    exact .inr (.inl ⟨_, _, rfl⟩)
 
 /-- **Before it is ready, an event other than a line does nothing.** -/
 theorem others_unready (s : State) (ev : Event) (unready : ∀ version, s.phase ≠ .ready version)
@@ -2981,6 +3006,7 @@ theorem others_unready (s : State) (ev : Event) (unready : ∀ version, s.phase 
       first
       | rfl
       | (exfalso; apply unready; assumption)
+  | ticked => simp only [step]
 
 /-! ## How many responses an event writes -/
 
@@ -3295,10 +3321,11 @@ theorem request_answered (s : State) (v : Value) (id : Id) (method : String) (pa
     · rw [respondIn_request Method.reader asked]
       exact ⟨_, List.mem_append_right _ (List.mem_singleton.mpr rfl), _, rfl⟩
 
-/-- **A connection's notifications name a subscription open**, of their kind: `sessions/changed`
-the sessions table's, `session/screen/changed` a screen's, `session/history/changed` a history's,
-`session/output` an attach's and `session/table/changed` a table's. -/
-theorem notify_open (s : State) (ev : Event) :
+/-- **A connection's notifications name a subscription open**, but at its clock's tick, of their
+kind: `sessions/changed` the sessions table's, `session/screen/changed` a screen's,
+`session/history/changed` a history's, `session/output` an attach's and `session/table/changed` a
+table's. -/
+theorem notify_open (s : State) (ev : Event) (notTick : ev ≠ .ticked) :
     ∀ e ∈ (step s ev).2,
       ∀ method params,
         e = .notify method params →
@@ -3454,6 +3481,7 @@ theorem notify_open (s : State) (ev : Event) :
   | replied id answer =>
     obtain ⟨_, _, same⟩ := replied_effects s id answer _ held
     cases same
+  | ticked => exact absurd rfl notTick
 
 /-- **A connection relays or forwards messages only to an attach or a table it holds open and
 writable**, its links within (`Awaits`). -/
@@ -3790,6 +3818,9 @@ theorem other_table (s : State) (ev : Event) (notLine : ∀ read, ev ≠ .receiv
     have h' : (step s (.replied id answer)).1 = { s with watches := ws } := h
     rw [h']
     exact .inl ⟨rfl, rfl, rfl⟩
+  | ticked =>
+    rw [step_ticked_state]
+    exact .inl ⟨rfl, rfl, rfl⟩
 
 /-- A connection that told its subscriber records holds the latest, and keeps doing so on every
 event. -/
@@ -4021,7 +4052,13 @@ theorem negotiated (s : State) (awaits : Awaits s) (ev : Event) :
   ⟨init_phase, unready_negotiating s ev, ready_after s ev, fun id version linger build held =>
     welcome_from s ev id version linger build held, fun v id method params happened asked => by
     subst happened
-    exact request_answered s v id method params asked, notify_open s ev, relay_streams s awaits ev,
+    exact request_answered s v id method params asked, fun e held method params notified => by
+    by_cases tick : ev = .ticked
+    · subst tick
+      obtain rfl := step_ticked_mem held
+      simp only [Effect.pending, Effect.notify.injEq] at notified
+      exact .inl ⟨notified.1.symm, rfl⟩
+    · exact .inr (notify_open s ev tick e held method params notified), relay_streams s awaits ev,
     opens_subscription s ev, fun id version ready unopened unwatched happened => by
     subst happened
     exact subscribe_opens s id version ready unopened unwatched,

@@ -63,7 +63,10 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #   App/WorldCode/Serve: standard input, with no timeout: `serve` wakes only for input, and
 #     `serve-table` for its pane's input once its table opened, a closed standard output, and its
 #     table's opening and end; while a subscription is open, its sampler's next
-#     listing, sampleMs (1 s) after the last one ended, looking at most once a second; its writer
+#     listing, sampleMs (1 s) after the last one ended, looking at most once a second; `serve`'s
+#     clock, noticeMs (30 s) after the connection last wrote a message or the clock last ticked,
+#     ticking then, which writes only while a line it read has yet to be answered, until the
+#     connection drained or failed, and woken at once when `serve` ends (`ticker`); its writer
 #     waits for a message, with no timeout; a watch, its daemon's connection, with no timeout: it
 #     wakes only for the output, the `info` answers and the ending the daemon sends it, and an
 #     `info` the step's closing of the watch asks for wakes it to let the connection go; an
@@ -183,6 +186,7 @@ Linger/App/WorldCode/Serve.lean: let revents ← poll #[fd] #[POLLIN] 0
 Linger/App/WorldCode/Serve.lean: let revents ← poll #[stdoutFd] #[POLLOUT] 200
 Linger/App/WorldCode/Serve.lean: discard <| nap deadline silence
 Linger/App/WorldCode/Serve.lean: let _ ← poll fds (fds.map fun _ => POLLIN) (-1)
+Linger/App/WorldCode/Serve.lean: let revents ← poll #[stop.woken] #[POLLIN] (Int32.ofNat left)
 Linger/App/WorldCode/Serve.lean: let revents ← poll fds (if now.opened then #[POLLIN, 0, POLLIN] else #[POLLIN, 0]) (-1)
 Linger/Import/WorldCode.lean: unless ← Os.Shell.nap deadline 10 do
 Linger/Selector/WorldCode.lean: let ready ← poll fds events 50

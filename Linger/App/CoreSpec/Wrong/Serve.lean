@@ -2716,6 +2716,7 @@ def Machine.flagged (M : Machine W) (emptyTold emptyLatest : Bool) : Machine W w
   client s := M.client s.1
   lines s := M.lines s.1
   listings s := M.listings s.1
+  noticeMs := M.noticeMs
   step s ev :=
     (((M.step s.1 ev).1, s.2 && decide (M.subscription (M.step s.1 ev).1 = M.subscription s.1)),
       (M.step s.1 ev).2)
@@ -3003,6 +3004,7 @@ def Machine.forgetful (M : Machine W) : Machine W where
   client s := M.client s.1
   lines s := if s.2 then [] else M.lines s.1
   listings s := M.listings s.1
+  noticeMs := M.noticeMs
   step s ev :=
     (((M.step s.1 ev).1,
         s.2 ||
@@ -3026,6 +3028,7 @@ def Machine.forgetfulAtEnd (M : Machine W) : Machine W where
   client s := M.client s.1
   lines s := if s.2 then [] else M.lines s.1
   listings s := M.listings s.1
+  noticeMs := M.noticeMs
   step s ev :=
     (((M.step s.1 ev).1,
         s.2 ||
@@ -3049,6 +3052,7 @@ def Machine.exitsAtEnd (M : Machine W) : Machine W where
   client s := M.client s.1
   lines s := M.lines s.1
   listings s := M.listings s.1
+  noticeMs := M.noticeMs
   step s ev :=
     (((M.step s.1 ev).1,
         s.2 ||
@@ -3097,6 +3101,7 @@ def Machine.forgetsAmid (M : Machine W) : Machine W where
   client s := M.client s.1
   lines s := M.lines s.1
   listings s := M.listings s.1
+  noticeMs := M.noticeMs
   step s ev :=
     (((M.step s.1 ev).1,
         match ev with
@@ -3123,6 +3128,7 @@ def Machine.unpipelined (M : Machine W) : Machine W where
   client s := M.client s.1
   lines s := M.lines s.1
   listings s := M.listings s.1
+  noticeMs := M.noticeMs
   step s ev :=
     (((M.step s.1 ev).1,
         match ev with
@@ -3132,6 +3138,55 @@ def Machine.unpipelined (M : Machine W) : Machine W where
       match ev with
       | .answered (.call ticket) .. => if ticket ∈ s.2 then (M.step s.1 ev).2 else []
       | _ => (M.step s.1 ev).2)
+
+/-- A wrong connection: one that writes nothing at its clock's tick, so that a client that awaits an
+answer that may take hours hears nothing of a live host, and cannot tell its link from a lost
+one. -/
+@[expose]
+def Machine.unnoticing (M : Machine W) : Machine W :=
+  { M with
+    step := fun s ev =>
+      match ev with
+      | .ticked => (s, [])
+      | _ => M.step s ev }
+
+/-- A wrong connection: one that writes that it still works on its requests at each tick once it
+is ready, though it has none to answer, so that its notice tells nothing. -/
+@[expose]
+def Machine.noticingIdle (M : Machine W) : Machine W :=
+  { M with
+    step := fun s ev =>
+      match ev, M.phase s with
+      | .ticked, .ready _ => (s, [Effect.pending])
+      | _, _ => M.step s ev }
+
+/-- A wrong connection: one that writes that it still works on its requests at its clock's tick
+before it is ready, when it may write nothing but `initialize`'s answer. -/
+@[expose]
+def Machine.noticingEarly (M : Machine W) : Machine W :=
+  { M with
+    step := fun s ev =>
+      match ev, M.phase s with
+      | .ticked, .ready _ => M.step s ev
+      | .ticked, _ => (s, [Effect.pending])
+      | _, _ => M.step s ev }
+
+/-- A wrong connection: one whose clock's tick takes it back to its first state, forgetting its
+handshake and the requests it has yet to answer, as an executor that starts afresh once it told its
+client it still works on them would. -/
+@[expose]
+def Machine.tickForgets (M : Machine W) : Machine W :=
+  { M with
+    step := fun s ev =>
+      match ev with
+      | .ticked => (M.init, (M.step s ev).2)
+      | _ => M.step s ev }
+
+/-- A wrong connection: one whose clock ticks only as often as linger waits for a silent host,
+`Patience.remoteWaitMs`, so that a live host's notice comes no sooner than its client takes the
+silence for a lost link. -/
+@[expose]
+def Machine.sparse (M : Machine W) : Machine W := { M with noticeMs := Patience.remoteWaitMs }
 
 end
 

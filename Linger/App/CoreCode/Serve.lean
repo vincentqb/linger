@@ -1235,8 +1235,10 @@ and send nothing, and each time the writer is free it sends the records that dif
 last told the subscriber, and the keys that went, when any do (`subscriptions_exact`); a read of an
 attach's connection keeps what an attach client would write of it for the attach's subscriber
 (`subscriptions_exact`); a table's look replaces its latest grid, which the writer sends as the next
-frame when it is free (`table_follows`); and the writer takes the updates in their turn, first come,
-first served (`updates_in_turn`). -/
+frame when it is free (`table_follows`); the writer takes the updates in their turn, first come,
+first served (`updates_in_turn`); and the clock's tick changes nothing, and writes, once the
+connection is ready and has yet to answer a request, that it still works on its requests
+(`pending_noticed`). -/
 def step (s : State) : Event → State × List Effect
   | .received read => received s read
   | .ended => (s, [])
@@ -1286,6 +1288,10 @@ def step (s : State) : Event → State × List Effect
   | .read id bytes said => readAttach s id bytes said
   | .parted id last => parted s id last
   | .replied id answer => replied s id answer
+  | .ticked =>
+    match s.phase with
+    | .ready _ => (s, if awaiting State.lines State.listings s = 0 then [] else [Effect.pending])
+    | _ => (s, [])
 
 /-! ## Lines -/
 
@@ -1656,10 +1662,10 @@ def Remote.relay (id : Id) (message : ExactJSON.Value) : List Linger.Session.Wir
     | none => []
 
 /-- `serve`'s connection, the bundle `one_request`, `serve_is_jsonrpc`, `subscriptions_exact`,
-`updates_in_turn` and `lines_bounded` state: its states are `State`, and each other field is the
-function of its name, which the pure code calls by that name and the `WorldCode` modules through the
-bundle; exposed, as the peer is, so that a `WorldCode` module reads a state the bundle gives as a
-`State`. -/
+`updates_in_turn`, `lines_bounded` and `pending_noticed` state: its states are `State`, its clock
+ticks after `Patience.noticeMs`, and each other field is the function of its name, which the pure
+code calls by that name and the `WorldCode` modules through the bundle; exposed, as the peer is, so
+that a `WorldCode` module reads a state the bundle gives as a `State`. -/
 @[expose]
 def impl : Machine Session.wire where
   State := State
@@ -1674,5 +1680,6 @@ def impl : Machine Session.wire where
   lines := State.lines
   listings := State.listings
   step := step
+  noticeMs := Patience.noticeMs
 
 end Linger.App.Serve

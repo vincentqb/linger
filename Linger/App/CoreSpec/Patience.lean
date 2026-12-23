@@ -21,7 +21,8 @@ margin, as long as one that begins a daemon to take its session over waits for t
 serve it or give up. Each of these two is the sum of the waits on its path and a margin, which
 `disk_waits_bounded` holds it to. A command on a `name@host` session waits for each answer it
 awaits of its host's `serve` `remoteWaitMs`, longer than any of these, which `one_request` holds
-linger's remote client to. -/
+linger's remote client to. A host's `serve` that has yet to answer a client and has written it
+nothing for `noticeMs` writes it that it still works on its requests (`pending_noticed`). -/
 
 namespace Linger.App.Patience
 
@@ -86,5 +87,13 @@ ends, and the conversation of an attach or a table, which a person leaves with t
 wait for none (`Serve.Remote.unawaited`). -/
 @[expose]
 def remoteWaitMs : Nat := 300000
+
+/-- How long a host's `serve` that has yet to answer a request of its client's writes the client
+nothing before it writes that it still works on its requests (`Serve.Effect.pending`): thirty
+seconds, so that a client that awaits an answer that may take hours, as `wait`'s, hears from a
+live host at least that often. A later build may lower it but never raise it, since a client that
+awaits such an answer may judge a host of this build or a later one by it. -/
+@[expose]
+def noticeMs : Nat := 30000
 
 end Linger.App.Patience

@@ -4,8 +4,9 @@ import Linger.App.CoreCode.Serve
 
 /-! # `serve`'s connection
 
-Each field of `serve`'s connection, `Linger.App.Serve.impl`, is the function of its name, by which
-simp and the proofs of the headlines that state it read the bundle.
+Each field of `serve`'s connection, `Linger.App.Serve.impl`, is the function of its name, and its
+clock's interval is `Patience.noticeMs`, by which simp and the proofs of the headlines that state it
+read the bundle.
 -/
 
 namespace Linger.App.Serve
@@ -56,5 +57,9 @@ theorem impl_lines : impl.lines = State.lines := rfl
 /-- The listings the connection's subscriptions wait on are those `State.listings` gives. -/
 @[simp]
 theorem impl_listings : impl.listings = State.listings := rfl
+
+/-- The connection's clock ticks once it wrote nothing for `Patience.noticeMs`. -/
+@[simp]
+theorem impl_noticeMs : impl.noticeMs = Patience.noticeMs := rfl
 
 end Linger.App.Serve

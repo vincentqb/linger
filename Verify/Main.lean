@@ -135,6 +135,8 @@ def main (args : List String) : IO UInt32 := do
     Linger.App.Suites.Serve.previousDaemon socketPath readyPath stopPath
   | ["--fence-daemon", base] =>
     Linger.App.Suites.Serve.fenceDaemon base
+  | ["--notice-probe", dir, bin, ms] =>
+    Linger.App.Suites.Serve.noticeProbe dir bin ms
   | "--discovery-ssh" :: root :: rest =>
     Linger.Target.Suites.Remote.discoverySsh root rest
   | ["--discovery-leaf", root, host] =>

@@ -2326,6 +2326,9 @@ theorem Awaits.step {s : State} (awaits : Awaits s) (ev : Event) : Awaits (Serve
   | writable =>
     simp only [Serve.step]
     split <;> exact Awaits.of rfl awaits
+  | ticked =>
+    rw [step_ticked_state]
+    exact awaits
   | watched id screen left =>
     show Awaits (Serve.watched s id screen left).1
     unfold Serve.watched

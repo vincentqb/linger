@@ -391,6 +391,9 @@ theorem other_kept (s : State) (ev : Event) (notLine : ∀ read, ev ≠ .receive
   cases ev with
   | received read => exact absurd rfl (notLine read)
   | ended => exact ⟨rfl, rfl, rfl, rfl⟩
+  | ticked =>
+    rw [step_ticked_state]
+    exact ⟨rfl, rfl, rfl, rfl⟩
   | answered asker found shows => exact absurd rfl (notAnswer asker found shows)
   | opened id records =>
     simp only [step]

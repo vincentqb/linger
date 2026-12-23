@@ -75,7 +75,10 @@ and a screen watch asked for again after `sessions/unsubscribe` answers with eve
 connection holds one subscription to the sessions table at a time, never under a watch's id: while
 one is open, another `sessions/subscribe` is answered `notDone` and changes nothing. A client
 that reads slowly, while the session of the older of two screen watches prints without end, gets
-the younger watch's update once it is due within the writer's next turns. Once its standard input
+the younger watch's update once it is due within the writer's next turns. While a line it read has
+yet to be answered, `serve` writes `serve/pending` each time it wrote nothing for its interval,
+never more often, and none once every line was answered, which a probe whose interval is short
+shows, and `initialize` lists it among the notifications `serve` may send. Once its standard input
 ends, `serve` ends its watches and writes the response of every line it read, an attach's that
 waited on its stopped daemon among them, and the end of every watch, then exits 0, or 1 when its
 output closed first. -/
@@ -298,6 +301,13 @@ private def handshake (e : Env) (p : Peer) : IO Unit := do
         methods.contains "sessions/list" &&
         methods.contains "session/wait")
       s!"initialize answers the version asked for, the server linger and its methods ({methods})"
+  let notes :=
+    match welcome.bind (at? · ["result", "capabilities", "notifications"]) with
+    | some (.arr items) => items.filterMap Json.text?
+    | _ => []
+  let welcomed := Welcome.of "1" Terminal.Mediation.versionNumber Linger.Session.Build.number
+  expect (notes == welcomed.capabilities.notifications && notes.contains "serve/pending")
+      s!"initialize lists the notifications serve may send, serve/pending, that it still works on a request, among them ({notes})"
   let server := welcome.bind (at? · ["result", "serverInfo"])
   let build :=
     match server.bind (at? · ["build"]) with
@@ -2498,6 +2508,80 @@ private def owedChecks (e : Env) : IO Unit := do
     e.killAll #["owed"]
     reapOrKill q.child 1000
 
+/-- How long the clock's probe writes nothing before its clock ticks (`noticeProbe`): short, so
+that a check sees the clock tick without waiting `Patience.noticeMs` for each tick. -/
+private def probeQuietMs : Nat := 200
+
+/-- The clock's probe: `serve` on the probe's standard streams, as `Shell.run` serves, in the
+namespace `dir` with the linger executable `bin`, but with a clock that ticks once the connection
+wrote nothing for `ms` (`run`'s `noticeMs`) rather than `Patience.noticeMs`; it exits with the
+code of what serving found. -/
+def noticeProbe (dir bin ms : String) : IO UInt32 := do
+  let some ms := ms.toNat? | return 98
+  let env : Linger.App.Api.Env :=
+    { dirs := { sockets := dir, state := dir }, client := "notice-probe", exe := bin }
+  return Linger.App.cli.code (Linger.App.cli.answer (← Linger.App.Serve.Shell.run env ms))
+
+/-- `serve`'s clock, in the probe whose clock ticks once its connection wrote nothing for
+`probeQuietMs` (`noticeProbe`), as the program's does for `Patience.noticeMs` (`Shell.run`): while
+the lines it read have yet to be answered, a session's start and then a wait for the session,
+which ends once the suite sends it a line, the connection writes the notice `Effect.pending`
+writes, again and again but never twice within the probe's interval, then the wait's answer
+(`pending_noticed`); once every line it read was answered it writes none, over five of the probe's
+intervals; and once its input ends it exits 0, its clock ended with it. -/
+private def noticeChecks (e : Env) : IO Unit := do
+  let child0 ←
+    spawnGuarded
+        { cmd := (← IO.appPath).toString,
+          args := #["--notice-probe", e.dir, e.bin, toString probeQuietMs], cwd := some e.home,
+          env := e.procEnv, stdin := .piped, stdout := .piped, stderr := .piped }
+  let (handle, child) ← child0.takeStdin
+  let q ← Peer.of child handle
+  let notice := (Effect.line? Effect.pending).map ExactJSON.Value.render
+  -- the numbers of the probe's lines that are the notice, so far
+  let notices : IO (List Nat) := do
+    return (← q.lines.get).toList.zipIdx.filterMap fun (line, n) =>
+        if some line == notice then some n else none
+  try
+    q.greet "notice-suite"
+    let began ← Os.Shell.monotonicMs
+    q.say
+        (request 2 "session/start"
+          (.obj
+            [("name", .str "noticed"), ("program", .str "/bin/sh"),
+              ("args", .arr [.str "-c", .str "read line; exit 5"])]))
+    let started ← q.answer 2
+    q.say (request 3 "session/wait" (named "noticed"))
+    let heard ←
+      await "two serve/pending notices while a wait awaits its answer" do
+          return (← notices).length ≥ 2
+    let (sent, _, _) ← e.cli #["send", "noticed", "go\n"]
+    let waited ← q.answer 3
+    let took := (← Os.Shell.monotonicMs) - began
+    let answers (line : String) : Bool :=
+      match Json.parse line with
+      | .ok message => textAt? message ["id"] == some "3"
+      | .error _ => false
+    let answeredAt := ((← q.lines.get).toList.findIdx? answers).getD 0
+    let before := (← notices).length
+    expect
+        (answerOf started == some ("done", "0") && heard && sent == 0 &&
+          answerOf waited == some ("program", "5") &&
+          before ≤ took / probeQuietMs + 1)
+        s!"while a wait awaits its answer, serve writes serve/pending each time it wrote nothing for its interval, never more often, then the wait's answer ({answerOf started}, {heard}, {sent}, {answerOf waited}, {before} notices in {took} ms)"
+    -- kept as a window: once every line was answered, nothing marks the tick that would write a
+    -- notice, and the window lasts five of the probe's intervals, so load can only make it miss one
+    let late ←
+      waitFor (5 * probeQuietMs) do
+          return (← notices).any (· > answeredAt)
+    expect (!late) s!"once every line serve read was answered, it writes no serve/pending ({late})"
+    q.input.set none
+    let rc ← waitOrKill child hangMs
+    expect (rc == some 0) s!"once its standard input ends, serve with its clock exits 0 ({rc})"
+  finally
+    e.killAll #["noticed"]
+    reapOrKill child 1000
+
 /-- Once its input ends, `serve` ends its watches and writes the response of every line it read and
 the end of every watch, then exits. In the check, input ends while an attach waits on its stopped
 daemon for its answer, and while a screen and a history are open on another session. Once the
@@ -2692,6 +2776,7 @@ private def peerChecks (e : Env) : IO Unit := do
     resizedWatch e
     sizedTypists e
     owedChecks e
+    noticeChecks e
     endedChecks e
     closedChecks e
     unreadableChecks e

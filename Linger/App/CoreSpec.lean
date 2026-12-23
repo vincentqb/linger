@@ -991,6 +991,26 @@ def LinesBounded {W : Session.Wire.Codec} (M : Machine W) : Prop :=
         (∃ version, M.phase (reach M.init M.step evs) = .ready version) ∧
         tickets (M.step (reach M.init M.step evs) (.received read)).2 ≠ []
 
+/-- **A connection tells a client it has yet to answer that it still works on its requests**, of
+the connection `M` (`Machine W`), whose clock ticks once it wrote nothing for `M.noticeMs`
+(`Event.ticked`): it ticks once the connection wrote nothing for `Patience.noticeMs`; and at every
+state the connection holds (`Reached`), a tick changes nothing, and writes, once the connection is
+ready, that it still works on its requests (`Effect.pending`) exactly when it has yet to answer one
+(`awaiting`), and nothing before. So a client that awaits an answer that may take hours, as
+`session/wait`'s, hears from a live connection at least that often, and what the connection writes
+at its other events is what it would write had its clock not ticked. -/
+@[expose, reducible]
+def PendingNoticed {W : Session.Wire.Codec} (M : Machine W) : Prop :=
+  M.noticeMs = Patience.noticeMs ∧
+    Reached M.init M.step
+      (fun s =>
+        (M.step s .ticked).1 = s ∧
+          (∀ version,
+            M.phase s = .ready version →
+              (M.step s .ticked).2 =
+                if awaiting M.lines M.listings s = 0 then [] else [Effect.pending]) ∧
+          ((∀ version, M.phase s ≠ .ready version) → (M.step s .ticked).2 = []))
+
 end Linger.App.Serve
 
 namespace Linger.App

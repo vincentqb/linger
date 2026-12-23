@@ -702,26 +702,28 @@ theorem replied_other (s : State) (id : Id) (answer : Except ExactJSON.RPC.Error
     · rfl
   · rfl
 
-/-- A notification of a method other than `sessions/changed`, naming an open watch, at its flush
-or its end, is owned. -/
+/-- A notification of a method other than `sessions/changed` and `serve/pending`, naming an open
+watch, at its flush or its end, is owned. -/
 theorem owns_notify_open {D : Type} {told latest : Option (List Record)}
     {watching : Id → Option (Watch D)} {ev : Event} {method : String} {params : Value} {id : Id}
-    {w : Watch D} (other : method ≠ "sessions/changed")
+    {w : Watch D} (other : method ≠ "sessions/changed") (unpending : method ≠ "serve/pending")
     (names : member? "subscription" params = some id.value)
     (heard : ev = .flush id ∨ ∃ found said, ev = .unwatched id found said)
     (held : watching id = some w) (opened : w.Open) :
     Event.Owns Method.reader told latest watching ev (.notify method params) :=
-  ⟨fun same => absurd same other, fun _ => ⟨id, names, .inl ⟨heard, w, held, opened⟩⟩⟩
+  ⟨fun same => absurd same other, fun same => absurd same unpending, fun _ _ =>
+    ⟨id, names, .inl ⟨heard, w, held, opened⟩⟩⟩
 
-/-- A notification of a method other than `sessions/changed`, naming an attach, at a read of its
-connection, is owned. -/
+/-- A notification of a method other than `sessions/changed` and `serve/pending`, naming an
+attach, at a read of its connection, is owned. -/
 theorem owns_notify_attach {D : Type} {told latest : Option (List Record)}
     {watching : Id → Option (Watch D)} {method : String} {params : Value} {id : Id}
     {bytes : List UInt8} {said : Log String} {w : Watch D} (other : method ≠ "sessions/changed")
-    (names : member? "subscription" params = some id.value) (held : watching id = some w)
-    (attach : w.Attach) :
+    (unpending : method ≠ "serve/pending") (names : member? "subscription" params = some id.value)
+    (held : watching id = some w) (attach : w.Attach) :
     Event.Owns Method.reader told latest watching (.read id bytes said) (.notify method params) :=
-  ⟨fun same => absurd same other, fun _ => ⟨id, names, .inr ⟨⟨bytes, said, rfl⟩, w, held, attach⟩⟩⟩
+  ⟨fun same => absurd same other, fun same => absurd same unpending, fun _ _ =>
+    ⟨id, names, .inr ⟨⟨bytes, said, rfl⟩, w, held, attach⟩⟩⟩
 
 /-- What a read of an attach's connection writes: the stream's updates, each naming the attach,
 the answers of controls its link awaited, and an `info` relayed to the attach. -/
@@ -835,7 +837,9 @@ theorem writable_frame (s : State) :
         split at held
         · cases held
         · rw [List.mem_singleton.mp held]
-          refine ⟨fun _ => ⟨rfl, ?_, ?_⟩, fun other => absurd rfl other⟩
+          refine
+            ⟨fun _ => ⟨rfl, ?_, ?_⟩, fun same => absurd same (by decide), fun other =>
+              absurd rfl other⟩
           · show s.told.isSome = true
             rw [ht]
             rfl
@@ -906,7 +910,7 @@ theorem flush_frame (s : State) (id : Id) :
           split at held
           · cases held
           · rw [List.mem_singleton.mp held]
-            refine owns_notify_open (by decide) ?_ (.inl rfl) hw trivial
+            refine owns_notify_open (by decide) (by decide) ?_ (.inl rfl) hw trivial
             first
             | exact screen_update_names _ _ _
             | exact log_update_names _ _ _
@@ -935,7 +939,7 @@ theorem unwatched_frame (s : State) (id : Id) (found : Api.Found) (said : Log St
           exact .inr (.inr (.inr (.inr (.inl ⟨⟨_, _, rfl⟩, _, hw, trivial⟩)))))
       | ( rename_i hw
           rw [List.mem_singleton.mp held]
-          refine owns_notify_open (by decide) ?_ (.inr ⟨_, _, rfl⟩) hw trivial
+          refine owns_notify_open (by decide) (by decide) ?_ (.inr ⟨_, _, rfl⟩) hw trivial
           first
           | exact screen_update_names _ _ _
           | exact log_update_names _ _ _)
@@ -944,7 +948,7 @@ theorem unwatched_frame (s : State) (id : Id) (found : Api.Found) (said : Log St
           · obtain ⟨n, answer, rfl, within⟩ := settle_awaits _ e settled
             exact ⟨id, _, _, hw, rfl, within, .inr (.inr (.inr (.inl ⟨_, _, rfl⟩)))⟩
           · rw [List.mem_singleton.mp sent]
-            refine owns_notify_open (by decide) ?_ (.inr ⟨_, _, rfl⟩) hw trivial
+            refine owns_notify_open (by decide) (by decide) ?_ (.inr ⟨_, _, rfl⟩) hw trivial
             first
             | exact table_update_names _ _ _
             | exact output_update_names _ _ _)
@@ -973,14 +977,14 @@ theorem read_frame (s : State) (id : Id) (bytes : List UInt8) (said : Log String
       · exact .inr (.inr (.inr (.inr (.inr (.inl ⟨bytes, said, rfl, _, _, hw⟩)))))
       · rcases streamed_owns s id readOnly _ {} [] bytes said e sent with ⟨params, rfl, names⟩ |
           ⟨n, answer, rfl, within⟩ | rfl
-        · exact owns_notify_attach (by decide) names hw trivial
+        · exact owns_notify_attach (by decide) (by decide) names hw trivial
         · rw [fresh_awaits] at within
           cases within
         · exact relayed
     · rename_i readOnly dec pending link _ hw
       rcases streamed_owns s id readOnly link dec pending bytes said e held with
         ⟨params, rfl, names⟩ | ⟨n, answer, rfl, within⟩ | rfl
-      · exact owns_notify_attach (by decide) names hw trivial
+      · exact owns_notify_attach (by decide) (by decide) names hw trivial
       · exact ⟨id, _, link, hw, rfl, within, .inr (.inl ⟨bytes, said, rfl⟩)⟩
       · exact relayed
     · cases held
@@ -1045,6 +1049,18 @@ theorem replied_frame (s : State) (id : Id) (answer : Except ExactJSON.RPC.Error
       · cases held
     · cases held
 
+/-- What a clock's tick does: it keeps every watch, and writes at most that the connection still
+works on its requests, which only a tick owns. -/
+theorem ticked_frame (s : State) :
+    WatchesKept Method.reader State.watching step s .ticked ∧
+      EffectsNamed Method.reader State.told State.latest State.watching step s .ticked := by
+  refine ⟨fun id => .inl (by rw [step_ticked_state]), fun e held => ?_⟩
+  obtain rfl := step_ticked_mem held
+  show
+    Event.Owns Method.reader (State.told s) (State.latest s) (State.watching s) .ticked
+      (.notify "serve/pending" (.table #[]))
+  exact ⟨fun same => absurd same (by decide), fun _ => rfl, fun _ unpending => absurd rfl unpending⟩
+
 /-- **linger's connection keeps every watch but those an event names, and writes only effects the
 event owns**, at every state. -/
 theorem frame_step (s : State) (ev : Event) :
@@ -1064,6 +1080,7 @@ theorem frame_step (s : State) (ev : Event) :
   | read id bytes said => exact read_frame s id bytes said
   | parted id last => exact parted_frame s id last
   | replied id answer => exact replied_frame s id answer
+  | ticked => exact ticked_frame s
 
 /-- **linger's connection meets the watches' and the effects' frame** at every state it holds. -/
 theorem frame_reached :

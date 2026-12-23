@@ -89,6 +89,18 @@ for tie in \
 done
 [ "$(code_count 'Linger[.]App[.]Serve[.]impl[.](watching|subscription) ' Linger/App/WorldCode/Serve.lean)" -eq 5 ] \
   || fail "serve's executor reads its connection's watches or subscription other than through Serve.impl"
+# serve's clock ticks once its connection wrote nothing for the interval `pending_noticed` holds to
+# `Patience.noticeMs` (`impl.noticeMs`), by which a remote client judges its host's link: `run`
+# starts the clock once, with the interval its caller gives, `impl.noticeMs` unless it gives
+# another, nothing else starts it, and the program's one call of `run`, `main`'s, gives none, so
+# that only the serve suite's probe, which checks the clock without waiting 30 s for each tick,
+# makes it tick sooner.
+flat_has "$serve_code" 'def run [(]env : Api[.]Env[)] [(]noticeMs : Nat := Linger[.]App[.]Serve[.]impl[.]noticeMs[)] : IO Api[.]Found := do' \
+  && flat_has "$serve_code" 'let ticking ← IO[.]asTask [(]ticker noticeMs m[.]conn m[.]wake stop[)] [.]dedicated' \
+  && [ "$(code_count '(^|[^[:alnum:]_.])ticker ' Linger/App/WorldCode/Serve.lean)" -eq 2 ] \
+  && [ "$(code_count 'Serve[.]Shell[.]run([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Suites/*')" -eq 1 ] \
+  && code_grep '^[[:space:]]+Linger[.]App[.]Serve[.]Shell[.]run env[)]$' Linger/App/WorldCode/Main.lean >/dev/null \
+  || fail "serve's clock ticks other than after impl.noticeMs, the interval pending_noticed holds to Patience.noticeMs"
 # serve's executor follows a watch, an attach or a table as the watch the step opened is
 # (`Machine.watching`), the watch `one_request` states the call opens (`Call.watch?`), and never by
 # its method's name; it performs each request the step performs on a thread of its own, once, and

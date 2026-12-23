@@ -3730,6 +3730,28 @@ theorem lines_bounded_rejects_relisting :
 theorem lines_bounded_rejects_unlisted :
     ¬App.Serve.LinesBounded (App.Serve.Machine.unlisted App.Serve.impl) := by sorry
 
+theorem pending_noticed : App.Serve.PendingNoticed App.Serve.impl := by sorry
+
+@[kills pending_noticed]
+theorem pending_noticed_rejects_unnoticing :
+    ¬App.Serve.PendingNoticed (App.Serve.Machine.unnoticing App.Serve.impl) := by sorry
+
+@[kills pending_noticed]
+theorem pending_noticed_rejects_noticing_idle :
+    ¬App.Serve.PendingNoticed (App.Serve.Machine.noticingIdle App.Serve.impl) := by sorry
+
+@[kills pending_noticed]
+theorem pending_noticed_rejects_noticing_early :
+    ¬App.Serve.PendingNoticed (App.Serve.Machine.noticingEarly App.Serve.impl) := by sorry
+
+@[kills pending_noticed]
+theorem pending_noticed_rejects_tick_forgets :
+    ¬App.Serve.PendingNoticed (App.Serve.Machine.tickForgets App.Serve.impl) := by sorry
+
+@[kills pending_noticed]
+theorem pending_noticed_rejects_sparse :
+    ¬App.Serve.PendingNoticed (App.Serve.Machine.sparse App.Serve.impl) := by sorry
+
 theorem formats_round_trip (afterSave : List UInt8 → Option (List UInt8))
     (kept : Record.Kept afterSave) :
     Session.FormatsRoundTrip.of Session.wire Session.impl Session.store Vt.Vt.init Vt.Vt.feed

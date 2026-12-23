@@ -186,6 +186,9 @@ theorem Queue.step {s : State} (q : Queue s) (ev : Event) : Queue (Serve.step s 
   cases ev with
   | received read => exact (received_turned s read).2 q
   | ended => exact q
+  | ticked =>
+    rw [step_ticked_state]
+    exact q
   | answered asker found shows =>
     cases asker <;> simp only [Serve.step] <;> split <;> (try split) <;>
       exact q.of rfl rfl (fun _ h => h) rfl rfl rfl
@@ -343,6 +346,9 @@ theorem grows_step (s : State) (ev : Event) (other : ev.writer = false) :
   cases ev with
   | received read => exact Grows.sublist (received_turned s read).1
   | ended => exact Grows.refl _
+  | ticked =>
+    rw [step_ticked_state]
+    exact Grows.refl _
   | answered asker found shows =>
     cases asker <;> simp only [step] <;> split <;> (try split) <;> exact Grows.refl _
   | opened id records =>

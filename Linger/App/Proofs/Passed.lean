@@ -805,7 +805,11 @@ theorem changed_quiet (s : State) (ev : Event) (key : Id)
       exfalso
       obtain ⟨method_eq, sub⟩ := named
       subst method_eq
-      obtain ⟨id, names, kinds⟩ := notify_open s ev _ held _ params rfl
+      by_cases tick : ev = .ticked
+      · subst tick
+        have pending := step_ticked_mem held
+        simp [Effect.pending] at pending
+      obtain ⟨id, names, kinds⟩ := notify_open s ev tick _ held _ params rfl
       have same : id = key := Id.value_inj (Option.some.inj (names.symm.trans sub))
       subst same
       obtain ⟨ro, ver, told, latest, P, dec, link, tab⟩ :
@@ -818,8 +822,8 @@ theorem changed_quiet (s : State) (ev : Event) (key : Id)
         · exact absurd m (by decide)
         · exact absurd m (by decide)
         · exact tab
-      obtain ⟨-, other⟩ := (frame_step s ev).2 _ held
-      obtain ⟨id', names', ways⟩ := other (by decide)
+      obtain ⟨-, -, other⟩ := (frame_step s ev).2 _ held
+      obtain ⟨id', names', ways⟩ := other (by decide) (by decide)
       have same' : id' = id := Id.value_inj (Option.some.inj (names'.symm.trans names))
       subst same'
       rcases ways with ⟨heard, -⟩ | ⟨⟨bytes, said, rfl⟩, w, attached, attach⟩
@@ -959,6 +963,7 @@ theorem tabledAt_step (s : State) (ev : Event) (key : Id) (unlooked : ev.look? k
   | opened id records => exact TabledAt.of_unnamed s _ key fun h => h
   | sampled records => exact TabledAt.of_unnamed s _ key id
   | writable => exact TabledAt.of_unnamed s _ key id
+  | ticked => exact TabledAt.of_unnamed s _ key id
   | watched id screen left =>
     by_cases same : id = key
     · subst same

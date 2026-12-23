@@ -29,13 +29,15 @@ does a watch whose session prints without end hold back another's update past it
 line only while the tickets and the listings its lines wait on (`awaiting`) and the messages and
 relays waiting are fewer than `maxInFlight` together, so that each line it hears has room, as in a
 run with room (`Roomy`): past them `serve` reads no more input until one has answered or been
-written. It waits only for input, its requests, its writer and, while a subscription is open, its
-sampler's deadline: once standard input ends (`Event.ended`), it ends its watches and writes the
-response of every line it read, each once its requests answer, and the end of every watch, then
-exits, finding `done`; only a failed or closed output ends it first, finding `refused`, or one that
-takes nothing for `Client.replySilenceMs` once input ended or its writer hung up (`emitBy`), and a
-client that reads slowly is never cut while its input is open. An input that cannot be read ends
-as one that ended does, and `serve` then finds `refused`, saying why.
+written. It waits only for input, its requests, its writer, its clock, which ticks each time the
+connection wrote nothing for `Patience.noticeMs` and then writes, while a line it read has yet to
+be answered, that it still works on its requests (`ticker`, `pending_noticed`), and, while a
+subscription is open, its sampler's deadline: once standard input ends (`Event.ended`), it ends its
+watches and writes the response of every line it read, each once its requests answer, and the end
+of every watch, then exits, finding `done`; only a failed or closed output ends it first, finding
+`refused`, or one that takes nothing for `Client.replySilenceMs` once input ended or its writer
+hung up (`emitBy`), and a client that reads slowly is never cut while its input is open. An input
+that cannot be read ends as one that ended does, and `serve` then finds `refused`, saying why.
 
 A watch, an attach or a table a line opens is followed as the watch the step opened is
 (`Machine.watching`), the one its call opens (`Call.watch?`), never by its method's name. A watch of
@@ -186,6 +188,9 @@ private structure Shared where
   followed : List (Id × Nat × IO.Ref (List Bool)) := []
   /-- How many watches, attaches and tables have been followed, the number of the next. -/
   follows : Nat := 0
+  /-- Since when, on the monotonic clock, the connection wrote nothing: since it started, since
+  its writer last wrote a message or since its clock last ticked (`ticker`). -/
+  quiet : Nat := 0
 
 /-- Whether there is room for another line, at the connection's shared state `s`: writing failed,
 after which a line is dropped, or the tickets and the listings the state's lines wait on
@@ -334,6 +339,8 @@ private def writer (emit : ExactJSON.Value → IO Unit) (conn : Std.Mutex Shared
     | some out =>
       try
         emit out
+        let wrote ← monotonicMs
+        conn.atomically (modify fun s => { s with quiet := wrote })
       catch _ =>
         conn.atomically (reroom wake (·.failed))
         writing := false
@@ -1037,9 +1044,10 @@ private structure Machine where
   /-- The writer. -/
   writing : Task (Except IO.Error Unit)
 
-/-- Start a connection's machine, whose writer writes each message through `emit`. -/
+/-- Start a connection's machine, whose writer writes each message through `emit`, quiet since
+now. -/
 private def Machine.start (emit : ExactJSON.Value → IO Unit) : IO Machine := do
-  let conn ← Std.Mutex.new ({} : Shared)
+  let conn ← Std.Mutex.new ({ quiet := ← monotonicMs } : Shared)
   let wake ← Std.Condvar.new
   let writing ← IO.asTask (writer emit conn wake) .dedicated
   return { conn, wake, writing }
@@ -1227,25 +1235,6 @@ private def readLines (woken : Option UInt32) (stop : IO Bool)
         hear (Received.read Linger.App.Serve.json.readLine line)
   return false
 
-/-- **Serve one connection** on standard input and output until standard input ends, performing
-its requests in `env`'s namespace: once input ends, it ends its watches and writes the response of
-every line it read, each once its requests answer, and the end of every watch, then exits, `done`;
-only a failed or closed output ends it first, `refused`, or one that takes nothing for
-`Client.replySilenceMs` once input ended or hung up (`emitBy`). An input that cannot be read ends
-as one that ended does, and the connection then finds `refused`, saying why. -/
-def run (env : Api.Env) : IO Api.Found := do
-  let ended ← IO.mkRef false
-  let m ← Machine.start (emitBy (return (← ended.get) || (← hungUp stdinFd)))
-  let read ← (readLines none m.broken (m.hear env)).toBaseIO
-  ended.set true
-  let found ← m.finish
-  match read with
-  | .error err =>
-    env.say { text := s!"standard input could not be read: {err}" }
-    return .refused
-  | .ok _ =>
-    return found
-
 /-- A wake of a loop that polls: a pair of sockets, `woken`, which the loop polls and reads, and
 `waking`, which any thread writes a byte to without waiting, and whether the pair is open, which
 every wake and the close read under one lock: a thread that wakes the loop once the pair has
@@ -1287,6 +1276,65 @@ def Waker.close (w : Waker) : IO Unit :=
       set false
       Os.Shell.close w.woken
       Os.Shell.close w.waking
+
+/-- The connection's clock: each time the connection wrote nothing for `noticeMs`, since it
+started, since its writer last wrote a message or since the clock last ticked, the step hears the
+clock's tick (`Event.ticked`), which writes, while a line the connection read has yet to be
+answered, that it still works on its requests (`pending_noticed`), unless a message waits to be
+written already, so that a client that reads nothing is owed no notice that piles up. The clock
+ends once the connection drained or its writing failed, or once `stop` wakes it. -/
+private def ticker (noticeMs : Nat) (conn : Std.Mutex Shared) (wake : Std.Condvar) (stop : Waker) :
+    IO Unit := do
+  let mut ticking := true
+  while ticking do
+    let now ← monotonicMs
+    let left? ←
+      conn.atomically do
+          let s ← get
+          if s.drained || s.room.broken then
+            return none
+          if s.quiet + noticeMs ≤ now then
+            if s.room.outbox.isEmpty then
+              discard <| stepShared wake .ticked
+            modify fun s => { s with quiet := now }
+            return some noticeMs
+          return some (s.quiet + noticeMs - now)
+    match left? with
+    | none =>
+      ticking := false
+    | some left =>
+      let revents ← poll #[stop.woken] #[POLLIN] (Int32.ofNat left)
+      if (revents[0]?.getD 0) != 0 then
+        ticking := false
+
+/-- **Serve one connection** on standard input and output until standard input ends, performing
+its requests in `env`'s namespace: once input ends, it ends its watches and writes the response of
+every line it read, each once its requests answer, and the end of every watch, then exits, `done`;
+only a failed or closed output ends it first, `refused`, or one that takes nothing for
+`Client.replySilenceMs` once input ended or hung up (`emitBy`). An input that cannot be read ends
+as one that ended does, and the connection then finds `refused`, saying why. While a line it read
+has yet to be answered, its clock writes, each time it wrote nothing for `noticeMs`, the
+production's `impl.noticeMs` unless a check gives its own, that it still works on its requests
+(`ticker`), until it ends. -/
+def run (env : Api.Env) (noticeMs : Nat := Linger.App.Serve.impl.noticeMs) : IO Api.Found := do
+  let ended ← IO.mkRef false
+  let m ← Machine.start (emitBy (return (← ended.get) || (← hungUp stdinFd)))
+  let stop ← Waker.new
+  let ticking ← IO.asTask (ticker noticeMs m.conn m.wake stop) .dedicated
+  try
+    let read ← (readLines none m.broken (m.hear env)).toBaseIO
+    ended.set true
+    let found ← m.finish
+    match read with
+    | .error err =>
+      env.say { text := s!"standard input could not be read: {err}" }
+      return .refused
+    | .ok _ =>
+      return found
+  finally
+    stop.wake
+    discard <| IO.wait ticking
+    stop.close
 
 /-- **serve-table 2's peer**, `serve-table`, for the session `target`, read-only on request: write
 the hello, then run a connection's machine of its own, as `serve` does, and speak between the pane,

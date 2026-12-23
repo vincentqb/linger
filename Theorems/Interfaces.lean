@@ -21,6 +21,7 @@ import all Linger.App.Proofs.Api
 import all Linger.App.Proofs.Cli
 import all Linger.App.Proofs.JsonRpc
 import all Linger.App.Proofs.JsonRpc.Lines
+import all Linger.App.Proofs.Pending
 import all Linger.App.Proofs.Request
 import all Linger.App.Proofs.HostLines
 import all Linger.App.Proofs.Request.Counts
@@ -1621,8 +1622,9 @@ theorem serve_is_jsonrpc_rejects_chatty :
   have :=
     heard.2.2.2.2.2.1 (.notify "sessions/changed" (.table #[])) (by simp [App.Serve.chatty])
       "sessions/changed" (.table #[]) rfl
-  obtain ⟨id, names, -⟩ := this
-  simp [App.Serve.member?] at names
+  rcases this with ⟨same, -⟩ | ⟨id, names, -⟩
+  · exact absurd same (by decide)
+  · simp [App.Serve.member?] at names
 
 theorem serve_is_jsonrpc_rejects_defaulted :
     ¬App.Serve.IsJsonRpc (App.Serve.Json.defaulted App.Serve.json) ExactJSON.Value.read
@@ -4262,5 +4264,27 @@ theorem lines_bounded_rejects_relisting :
 theorem lines_bounded_rejects_unlisted :
     ¬App.Serve.LinesBounded (App.Serve.Machine.unlisted App.Serve.impl) :=
   App.Serve.LinesBounded.rejects_unlisted
+
+theorem pending_noticed : App.Serve.PendingNoticed App.Serve.impl := App.Serve.pending_noticed_holds
+
+theorem pending_noticed_rejects_unnoticing :
+    ¬App.Serve.PendingNoticed (App.Serve.Machine.unnoticing App.Serve.impl) :=
+  App.Serve.PendingNoticed.rejects_unnoticing
+
+theorem pending_noticed_rejects_noticing_idle :
+    ¬App.Serve.PendingNoticed (App.Serve.Machine.noticingIdle App.Serve.impl) :=
+  App.Serve.PendingNoticed.rejects_noticingIdle
+
+theorem pending_noticed_rejects_noticing_early :
+    ¬App.Serve.PendingNoticed (App.Serve.Machine.noticingEarly App.Serve.impl) :=
+  App.Serve.PendingNoticed.rejects_noticingEarly
+
+theorem pending_noticed_rejects_tick_forgets :
+    ¬App.Serve.PendingNoticed (App.Serve.Machine.tickForgets App.Serve.impl) :=
+  App.Serve.PendingNoticed.rejects_tickForgets
+
+theorem pending_noticed_rejects_sparse :
+    ¬App.Serve.PendingNoticed (App.Serve.Machine.sparse App.Serve.impl) :=
+  App.Serve.PendingNoticed.rejects_sparse
 
 end Linger

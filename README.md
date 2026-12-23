@@ -228,7 +228,11 @@ array of the responses to its members, in order, and none when they are all noti
 response waits for each request it holds, whatever other lines and updates come between, and a line
 performs at most 64 requests; `serve` reads a line only while the requests its lines performed that
 are unanswered, but the at most 16 that open a watch, an attach or a table, and the messages waiting
-to be written, to its client or to an attach's daemon, are fewer than 64 together.
+to be written, to its client or to an attach's daemon, are fewer than 64 together. While a line it
+read has yet to be answered, `serve` writes the notification `serve/pending`, its params `{}`, each
+time it wrote nothing for 30 s, since the connection began, since its last line or since its last
+notice, so that a client awaiting an answer that may take hours, as a `session/wait`'s, tells a
+live connection from a lost one.
 
 Each error is JSON-RPC's object, its `code`, its `message` and, when it says why, its `data`, and
 changes nothing. A line that is no JSON text, such as
@@ -247,7 +251,7 @@ most 64 requests`.
 
 The client sends `initialize`
 with the `protocolVersion` it speaks (`"1"`) and `clientInfo`, its `name` and optional `version`,
-gets the version, the methods in `capabilities` and `serverInfo`,
+gets the version, the methods and the notifications it may send in `capabilities` and `serverInfo`,
 `{"build":N,"name":"linger","version":"0.1.0"}`, N this binary's build, a JSON integer, as
 `linger --version` prints it, and sends the `initialized` notification; before that every other
 request gets error -32002, `not initialized`, with no `data`. An `initialize` in a version `serve`

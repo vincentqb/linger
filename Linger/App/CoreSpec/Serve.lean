@@ -1495,6 +1495,9 @@ inductive Event where
   /-- The host of the attach or the table with this id answered the oldest of the requests its
   controls became that it had yet to answer, as the host gave it: its result, or its error. -/
   | replied (id : Id) (answer : Except ExactJSON.RPC.Error Value)
+  /-- The connection's clock ticked: it wrote nothing for `Machine.noticeMs`, since it began, since
+  the last line it wrote or since its clock last ticked. -/
+  | ticked
 
 /-- The look an event carries at the table `key`, with whether a parting carries it: a `tabled`
 event's, and a `parted` event's when it carries one; none at any other event. -/
@@ -1563,6 +1566,14 @@ def Effect.line? : Effect → Option Value
   | .reply id heard => some (ExactJSON.RPC.response id heard)
   | .notify method params => some (notification method params)
   | .perform .. | .relay .. | .forward .. => none
+
+/-- **The notice that a connection still works on its requests**: the notification `serve/pending`,
+with empty params, which a connection writes at its clock's tick while it has yet to answer a
+request (`awaiting`), so that a client that awaits an answer that may take hours, as
+`session/wait`'s, hears from it at least every `Machine.noticeMs`, and tells a live link from a
+lost one by its silence. -/
+@[expose]
+def Effect.pending : Effect := .notify "serve/pending" (.table #[])
 
 /-- What a host's answer to one of a control's requests says of the control, `done` the result of
 `done`: nothing for `done`, its error for an error, and that the host gave no answer linger reads
@@ -1751,9 +1762,9 @@ def Reached {σ : Type} (init : σ) (step : σ → Event → σ × List Effect) 
 /-- **`serve`'s connection, a machine**: its states, its first state, how a state reads as where its
 handshake stands, the subscription open, the records its subscriber was last told, the latest a
 listing found, the watches it holds, the updates its writer takes in turn, the name its client
-gave, the tickets its lines wait on and the listings its subscriptions wait on, and its
-transition. linger's is `Linger.App.Serve.impl`. An attach decodes its connection's frames with the
-codec `W`. -/
+gave, the tickets its lines wait on and the listings its subscriptions wait on, its transition,
+and how often its clock ticks. linger's is `Linger.App.Serve.impl`. An attach decodes its
+connection's frames with the codec `W`. -/
 structure Machine (W : Session.Wire.Codec) where
   /-- The connection's states (`State`). -/
   State : Type
@@ -1783,6 +1794,10 @@ structure Machine (W : Session.Wire.Codec) where
   listings : State → List Id
   /-- How a connection steps on an event (`step`). -/
   step : State → Event → State × List Effect
+  /-- How long, in milliseconds, the connection writes nothing before its clock ticks
+  (`Event.ticked`), at which a connection that has yet to answer a request writes that it still
+  works on its requests (`Effect.pending`) (`Patience.noticeMs`). -/
+  noticeMs : Nat
 
 /-- What `serve` can do, as `initialize`'s result says: the methods it answers and the
 notifications it may send. -/
@@ -1843,7 +1858,7 @@ def Welcome.of (version linger : String) (build : Nat) : Welcome :=
             ["sessions/unsubscribe", "session/input", "session/keys"]
         notifications :=
           ["sessions/changed", "session/screen/changed", "session/history/changed",
-            "session/output", "session/table/changed"] }
+            "session/output", "session/table/changed", "serve/pending"] }
     protocolVersion := version, serverInfo := { build, name := "linger", version := linger } }
 
 /-- **The result of `initialize`**: the protocol version chosen, the server, `linger` at its
@@ -1881,11 +1896,11 @@ its handshake; until it is ready it writes nothing but responses whose only resu
 notification of its own, after `initialize` was answered; `initialize`'s result goes only to
 `initialize`, a request of its own, with the version the client asked for, one it speaks; it
 answers or performs every request of its own; each notification names a subscription open, of its
-kind; it relays or forwards messages only to an attach or a table open and writable, so that a
-read-only one types nothing; the sessions table opens only by its
-`sessions/subscribe`, a request of its own, which opens it in a ready connection that holds no
-subscription and no watch under its id, and a watch only by its request of its own; and
-`sessions/unsubscribe` closes the subscription it names. -/
+kind, but `serve/pending`, which only its clock's tick writes (`Event.ticked`); it relays or
+forwards messages only to an attach or a table open and writable, so that a read-only one types
+nothing; the sessions table opens only by its `sessions/subscribe`, a request of its own, which
+opens it in a ready connection that holds no subscription and no watch under its id, and a watch
+only by its request of its own; and `sessions/unsubscribe` closes the subscription it names. -/
 @[expose]
 def Negotiated {σ D : Type} (reader : FromValue Method) (init : σ) (phase : σ → Phase)
     (subscription : σ → Option Id) (watching : σ → Id → Option (Watch D))
@@ -1915,21 +1930,22 @@ def Negotiated {σ D : Type} (reader : FromValue Method) (init : σ) (phase : σ
     (∀ e ∈ (step s ev).2,
       ∀ method params,
         e = .notify method params →
-          ∃ id,
-            member? "subscription" params = some id.value ∧
-              (method = "sessions/changed" ∧ subscription s = some id ∨
-                method = "session/screen/changed" ∧
-                  (∃ told latest, watching s id = some (.screen told latest)) ∨
-                method = "session/history/changed" ∧
-                  (∃ pending, watching s id = some (.history pending)) ∨
-                method = "session/output" ∧
-                  ((∃ readOnly host, watching s id = some (.attaching readOnly host)) ∨
-                    ∃ readOnly decoder pending link,
-                      watching s id = some (.stream readOnly decoder pending link)) ∨
-                method = "session/table/changed" ∧
-                  ∃ readOnly version told latest pending decoder link,
-                    watching s id =
-                      some (.table readOnly version told latest pending decoder link))) ∧
+          method = "serve/pending" ∧ ev = .ticked ∨
+            ∃ id,
+              member? "subscription" params = some id.value ∧
+                (method = "sessions/changed" ∧ subscription s = some id ∨
+                  method = "session/screen/changed" ∧
+                    (∃ told latest, watching s id = some (.screen told latest)) ∨
+                  method = "session/history/changed" ∧
+                    (∃ pending, watching s id = some (.history pending)) ∨
+                  method = "session/output" ∧
+                    ((∃ readOnly host, watching s id = some (.attaching readOnly host)) ∨
+                      ∃ readOnly decoder pending link,
+                        watching s id = some (.stream readOnly decoder pending link)) ∨
+                  method = "session/table/changed" ∧
+                    ∃ readOnly version told latest pending decoder link,
+                      watching s id =
+                        some (.table readOnly version told latest pending decoder link))) ∧
     (∀ e ∈ (step s ev).2,
       ∀ id asker messages,
         (e = .relay id asker messages ∨ e = .forward id asker messages) →
@@ -3550,8 +3566,8 @@ def Link.Bounded : Link → Prop
 watch a request of its own asks for under its id, `session/screen`, `session/history`,
 `session/attach` or `session/table`, and the one each of its calls ends (`Method.ends?`) or is a
 control of (`Method.control?`); a watch's look, flush, end, read, parting and host's answer name
-that watch; the input's end, a request's answer, a listing's opening, a later listing and the
-writer's being free name none. -/
+that watch; the input's end, a request's answer, a listing's opening, a later listing, the
+writer's being free and the clock's tick name none. -/
 @[expose]
 def Event.Names (reader : FromValue Method) (id : Id) : Event → Prop
   | .received heard =>
@@ -3564,7 +3580,7 @@ def Event.Names (reader : FromValue Method) (id : Id) : Event → Prop
       ∃ m ∈ Calls reader heard, m.ends? = some id ∨ m.control? = some id
   | .watched key _ _ | .tabled key _ | .flush key | .unwatched key _ _ | .read key _ _ |
     .parted key _ | .replied key _ => key = id
-  | .ended | .answered .. | .opened .. | .sampled _ | .writable => False
+  | .ended | .answered .. | .opened .. | .sampled _ | .writable | .ticked => False
 
 /-- **The effects an event owns**, of a connection whose calls `reader` reads, which told its
 subscriber `told`, holds `latest` as the latest records and holds `watching`, hearing `ev`: a
@@ -3573,9 +3589,10 @@ that request's answer, or, of a watch it holds not answered yet (`Watch.Unanswer
 calls `sessions/unsubscribe` of it, or `session/detach` of it when it is an attach's or a table's,
 of a screen's or a history's look, a table's look, its end, a read of an attach's connection or a
 table's parting; `sessions/changed` only when the writer is free, once it told records and holds the
-latest, and any other notification only of the watch its params name, an open one (`Watch.Open`) at
-its flush or its end, or an attach (`Watch.Attach`) at a read of its connection; a request performed
-for a line's call only at a line, and a subscription's only at a request of its own with its id;
+latest, `serve/pending` only at the clock's tick, and any other notification only of the watch its
+params name, an open one (`Watch.Open`) at its flush or its end, or an attach (`Watch.Attach`) at a
+read of its connection; a request performed for a line's call only at a line, and a subscription's
+only at a request of its own with its id;
 messages relayed or forwarded to an attach or a table only at a line that is a control of it
 (`Method.control?`) or at a read of its connection; and the answer of a control only of one a
 watch's link awaits (`Link.awaits`), at a line that ends the watch, a read, a parting, the watch's
@@ -3607,7 +3624,9 @@ def Event.Owns {D : Type} (reader : FromValue Method) (told latest : Option (Lis
           ∃ readOnly host decoder, watching id = some (.tabling readOnly host decoder)
   | .notify method params =>
     (method = "sessions/changed" → ev = .writable ∧ told.isSome ∧ latest.isSome) ∧
+      (method = "serve/pending" → ev = .ticked) ∧
       (method ≠ "sessions/changed" →
+        method ≠ "serve/pending" →
         ∃ id,
           member? "subscription" params = some id.value ∧
             (((ev = .flush id ∨ ∃ found said, ev = .unwatched id found said) ∧
