@@ -117,11 +117,12 @@ for tie in \
   'if let some deadline := stopAt then if [(]← monotonicMs[)] ≥ deadline then return some [(][.]error [(]IO[.]userError "overview deadline reached"[)][)] match ← connect with [|] [.]error failure => let heard := Linger[.]Session[.]process[.]heard [(]Linger[.]Session[.]process[.]unreached failure[)] if stopAt[.]isSome && retainUnavailable [|][|] heard != some [.]nobody then return some [(][.]error [(]IO[.]userError "overview connection unavailable"[)][)] return none [|] [.]ok fd => try let info ← [(]readInfo fd stopAt[)][.]toBaseIO return some info finally close fd' \
   'try Client[.]sendMsg fd [.]info catch err => return [.]error [(][.]lost, toString err[)] let deadline := stopAt[.]getD [(][(]← monotonicMs[)] [+] Linger[.]Session[.]process[.]replyMs[)]' \
   '[(]waitMs : Nat := listingMs[)] [(]told : Names[.]Told → IO Unit := fun _ => pure [(][)][)] : IO [(]List [(]List [(]String × String[)][)][)] := do let deadline := stopAt[.]getD [(][(]← monotonicMs[)] [+] waitMs[)]' \
-  'while go do let now ← monotonicMs let late := now ≥ deadline if late && lateBytes > infoReplyCap [+] Linger[.]Session[.]Wire[.]maxPayload then break let revs ← poll #[[]fd[]] #[[]POLLIN[]] [(]Int32[.]ofNat [(]min 100 [(]deadline - now[)][)][)] if revs[[]0[]]! == 0 then if late then break continue' \
+  'repeat let now ← monotonicMs let late := now ≥ deadline if late && reading[.]lateBytes > infoReplyCap [+] Linger[.]Session[.]Wire[.]maxPayload then break let revs ← poll #[[]fd[]] #[[]POLLIN[]] [(]Int32[.]ofNat [(]min 100 [(]deadline - now[)][)][)] if revs[[]0[]]! == 0 then if late then break continue match ← reading[.]look fd late with' \
+  'if late && a[.]reading[.]lateBytes > infoReplyCap [+] Linger[.]Session[.]Wire[.]maxPayload then heard := some [(][.]finished [(][.]error [(][.]silent, infoSilent[)][)][)] else if ready == 0 then if late then heard := some [(][.]finished [(][.]error [(][.]silent, infoSilent[)][)][)] else match ← a[.]reading[.]look a[.]fd late with' \
   'queryWith [(]Client[.]reach name[)] stopAt retainUnavailable' \
   'let sockets := [(]Linger[.]Display[.]View[.]byName Linger[.]Display[.]listing[.]before [(]·[.]2[)] [(]named [(]← Paths[.]listSocketNames[)][)][)][.]toArray' \
   'let ckpts := Linger[.]Display[.]View[.]byName Linger[.]Display[.]listing[.]before [(]·[.]2[)] [(]named [(]← Paths[.]listCkptNames[)][)]' \
-  'IO[.]asTask [(]queryWith [(]connectListed listed[)] [(]some deadline[)] retainUnavailable[)]' \
+  'match ← connectListed listed with [|] [.]error failure => let heard := Linger[.]Session[.]process[.]heard [(]Linger[.]Session[.]process[.]unreached failure[)] results := results[.]set! index [(]if retainUnavailable [|][|] heard != some [.]nobody then some [(][.]error [(]IO[.]userError "overview connection unavailable"[)][)] else none[)]' \
   'let infos ← queryInfos [(]asked[.]map [(]·[.]1[)][)] deadline stopAt[.]isSome' \
   'let free ← try listed[.]withLockBy deadline [(]pure true[)] catch _ => pure false return if free then none else some seen' \
   'match ← publishedSeen listed deadline with' \
@@ -221,7 +222,11 @@ chooser_frames="$(printf '%s\n' "$picker_code" \
 # group is retired (`Command.Feeding.finish`), as a polled one does.
 # Linger.Target.Suites.Remote checks output order, the job limit, shared deadlines, answers that
 # came before the deadline, descendant cleanup and the signal's ending, and the perf suite the
-# overlap, slot reuse and cancellation's speed.
+# overlap, slot reuse and cancellation's speed. `ls` lists its local rows on a thread of its own,
+# beside its hosts', once one can start, and else first (`Os.Shell.dedicated`); a listing's local
+# info conversations run in the listing's own thread, `localQueryLimit` at a time, polled together
+# with the set frozen for each round, each read as one conversation reads it (`Reading.look`), and
+# every connection opened is closed, even on error (`queryInfos`).
 for tie in \
   'for signal in [[]Std[.]Async[.]Signal[.]sigterm, [.]sigint, [.]sighup[]] do let waiter ← Std[.]Async[.]Signal[.]Waiter[.]mk signal true try let task ← waiter[.]wait signals[.]modify [(]·[.]push [(]waiter, task[)][)] catch e => waiter[.]stop throw e let deadline := [(]← monotonicMs[)] [+] remoteQueryTimeoutMs' \
   'while next < hosts[.]size [|][|] ![(]← jobs[.]get[)][.]isEmpty do if let some signal[[:space:]]*← [(][{] waiters := ← signals[.]get [}] : Os[.]Shell[.]Watched[)][.]came then return [.]error signal if [(]← monotonicMs[)] ≥ deadline then break' \
@@ -233,14 +238,14 @@ for tie in \
   'if let some output[[:space:]]*← Command[.]Feeding[.]poll pending then outputs := outputs[.]set! index [(]listedOf output[)]' \
   'for [(]index, pending[)] in ← jobs[.]get do try if let some output[[:space:]]*← Command[.]Feeding[.]finish pending then outputs := outputs[.]set! index [(]listedOf output[)] catch _ => pure [(][)] pure outputs' \
   'finally for [(]_, pending[)] in ← jobs[.]get do try Command[.]Feeding[.]stop pending catch _ => pure [(][)] for [(]waiter, _[)] in ← signals[.]get do waiter[.]stop if let some signal[[:space:]]*← [(][{] waiters := ← signals[.]get [}] : Os[.]Shell[.]Watched[)][.]came then return [.]error signal return [.]ok listed' \
-  'let task ← IO[.]asTask [(]localRows [(]reach := reachWord[)] [(]told := tellSwept env[)][)] Task[.]Priority[.]dedicated try let remote ← listRemotes env[.]client remotes[.]toArray let locals ← IO[.]ofExcept [(]← IO[.]wait task[)] pure [(]locals, remote[)] finally discard <[|] IO[.]wait task'; do
+  'let listing := localRows [(]reach := reachWord[)] [(]told := tellSwept env[)] match ← [(]Os[.]Shell[.]dedicated "the listing of local sessions" listing[)][.]toBaseIO with [|] [.]error _ => let locals ← listing pure [(]locals, ← listRemotes env[.]client remotes[.]toArray[)] [|] [.]ok task => try let remote ← listRemotes env[.]client remotes[.]toArray let locals ← IO[.]ofExcept [(]← IO[.]wait task[)] pure [(]locals, remote[)] finally discard <[|] IO[.]wait task'; do
   flat_has "$cli_code" "$tie" \
     || fail "discovery lost its bounded task or process ownership: $tie"
 done
 for tie in \
-  'while next < names[.]size && [(]← pending[.]get[)][.]size < localQueryLimit && [(]← monotonicMs[)] < deadline do' \
-  'let some listed := names[[]index[]][?] [|] break let task ← IO[.]asTask [(]queryWith [(]connectListed listed[)] [(]some deadline[)] retainUnavailable[)] Task[.]Priority[.]dedicated' \
-  'finally for [(]_, task[)] in ← pending[.]get do discard <[|] IO[.]wait task'; do
+  'while next < names[.]size && asking[.]size < localQueryLimit && [(]← monotonicMs[)] < deadline do' \
+  'let fds := asking[.]map [(]·[.]fd[)] let revs ← poll fds [(]fds[.]map fun _ => POLLIN[)] [(]Int32[.]ofNat [(]min 100 [(]deadline - now[)][)][)]' \
+  'asking := still held[.]set [(]still[.]map [(]·[.]fd[)][)] for fd in ended do close fd return results finally for fd in ← held[.]get do close fd'; do
   flat_has "$inventory_code" "$tie" \
     || fail "discovery lost its bounded task or process ownership: $tie"
 done
@@ -251,8 +256,9 @@ code_grep '^[[:space:]]+let connected ← unixConnect path true$' Linger/Session
 # (`Terminal.Vt.Parser`, `parser_agrees`). Observe raw application bytes only, reassert
 # repeated OSC titles, and defer every injected title until the parser and UTF-8 decoder are
 # idle.
-# Attention is sampled in the client's process, one task at a time, and an
-# outstanding sample is joined after the socket closes; a sample's notifications are written
+# Attention is sampled in the client's process, on the attach's one sampler, a thread it starts
+# before its terminal is raw (`Sampler.start`), one sample at a time, and the sampler is joined
+# after the socket closes; a sample's notifications are written
 # only between the program's sequences, and tell only of an ask that began after the client asked
 # to attach, by the time it took just before it asked (`views_stable`), of the clock the daemon
 # that dated the ask read too (`before_attach_untold`, over the world claim `Clock.Shared`, which
@@ -267,7 +273,7 @@ code_grep '^[[:space:]]+let connected ← unixConnect path true$' Linger/Session
 client_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Client.lean)"
 for tie in \
   'let mut observer := Terminal[.]Vt[.]Parser[.]of [(]Terminal[.]Vt[.]Vt[.]init 1 1[)]' \
-  'while !leaving do if let some task[[:space:]]*← pending[.]get then if ← IO[.]hasFinished task then pending[.]set none let fresh ← match ← IO[.]wait task with [|] [.]ok sampled => previous := some sampled[.]statuses known := sampled[.]known alerts := [(]alerts [+][+] sampled[.]alerts[)][.]take alertCap pure sampled[.]summary [|] [.]error _ => pure [(]String[.]singleton [(]Linger[.]Display[.]status[.]icon [.]unknown[)][)] titleDirty := titleDirty [|][|] fresh != summary summary := fresh nextSummary := [(]← monotonicMs[)] [+] 1000 if [(]← pending[.]get[)][.]isNone && [(]← monotonicMs[)] ≥ nextSummary then pending[.]set [(]some [(]← IO[.]asTask [(]sample since previous known[)] Task[.]Priority[.]dedicated[)][)] let room := Linger[.]Session[.]process[.]attachRoom outbox[.]held if room == 0 then heldBack[.]set true let reads := if room == 0 then 0 else POLLIN let writes := if outbox[.]frames[.]isEmpty then POLLIN else POLLIN [|][|][|] POLLOUT let revs ← poll #[[]stdinFd, fd[]] #[[]reads, writes[]] 200' \
+  'while !leaving do if let some s := sampler then if outstanding then if let some made[[:space:]]*← s[.]take then outstanding := false let fresh ← match made with [|] [.]ok sampled => previous := some sampled[.]statuses known := sampled[.]known alerts := [(]alerts [+][+] sampled[.]alerts[)][.]take alertCap pure sampled[.]summary [|] [.]error _ => pure [(]String[.]singleton [(]Linger[.]Display[.]status[.]icon [.]unknown[)][)] titleDirty := titleDirty [|][|] fresh != summary summary := fresh nextSummary := [(]← monotonicMs[)] [+] 1000 if !outstanding && [(]← monotonicMs[)] ≥ nextSummary then s[.]ask since previous known outstanding := true let room := Linger[.]Session[.]process[.]attachRoom outbox[.]held if room == 0 then heldBack[.]set true let reads := if room == 0 then 0 else POLLIN let writes := if outbox[.]frames[.]isEmpty then POLLIN else POLLIN [|][|][|] POLLOUT let revs ← poll #[[]stdinFd, fd[]] #[[]reads, writes[]] 200' \
   'writeAll stdoutFd [(]ByteArray[.]mk shown[.]toArray[)] observer := observer[.]feed shown atEdge[.]set observer[.]atBoundary receivedOutput := true' \
   'let atEdge ← IO[.]mkRef true try' \
   'let lastWidth ← IO[.]mkRef cols[.]toNat let saved ← termRaw stdinFd' \
@@ -276,7 +282,8 @@ for tie in \
   'try let leave := Terminal[.]Render[.]leaveFrom [(]← atEdge[.]get[)] [(]← lastWidth[.]get[)] writeAll stdoutFd [(]ByteArray[.]mk leave[.]toArray[)] finally try if ← heldBack[.]get then let held ← drained [(][(]← monotonicMs[)] [+] Linger[.]Session[.]process[.]replyMs[)] untaken[.]modify [(]· [+] held[)] finally termRestore stdinFd saved let told ← untaken[.]get if told > 0 then unsent told return result finally close fd' \
   'if !alerts[.]isEmpty && observer[.]atBoundary && !leaving then for alert in alerts do writeAll stdoutFd [(]ByteArray[.]mk alert[.]toArray[)] alerts := [[][]]' \
   'let since ← monotonicMs sendMsg fd [(][.]attach mode cols rows[)] while !leaving do' \
-  'def attach [(]name : String[)] [(]fd : UInt32[)] [(]sample : Nat → Option [(]List [(]String × Linger[.]Display[.]Status[.]Attention[)][)] → List [(]String × Nat[)] → IO Sample[)] [(]readOnly : Bool := false[)] [(]unsent : Nat → IO Unit := fun _ => pure [(][)][)] : IO Outcome := do let pending ← IO[.]mkRef [(]none : Option [(]Task [(]Except IO[.]Error Sample[)][)][)] try converse name fd sample readOnly pending unsent finally if let some task[[:space:]]*← pending[.]get then discard <[|] IO[.]wait task'; do
+  'def attach [(]name : String[)] [(]fd : UInt32[)] [(]sample : Nat → Option [(]List [(]String × Linger[.]Display[.]Status[.]Attention[)][)] → List [(]String × Nat[)] → IO Sample[)] [(]readOnly : Bool := false[)] [(]unsent : Nat → IO Unit := fun _ => pure [(][)][)] : IO Outcome := do let sampler ← Sampler[.]start sample try converse name fd sampler readOnly unsent finally if let some s := sampler then s[.]stop' \
+  'let loop : IO Unit := do repeat let asked ← state[.]atomicallyOnce wake [(]do return [(]← get[)][.]done [|][|] [(]← get[)][.]asked[.]isSome[)] do let now ← get set [{] now with asked := none [}] return if now[.]done then none else now[.]asked let some [(]since, previous, known[)] := asked [|] return let made ← [(]sample since previous known[)][.]toBaseIO state[.]atomically [(]modify fun now => [{] now with given := some made [}][)] match ← [(]Os[.]Shell[.]dedicated "the attach'\''s sampler" loop[)][.]toBaseIO with'; do
   flat_has "$client_code" "$tie" \
     || fail "attached title lost its observer, sampler or handback contract: $tie"
 done
@@ -292,9 +299,34 @@ for tie in \
   flat_has "$client_code" "$tie" \
     || fail "an attached client ends on a signal other than as a detach does: $tie"
 done
-# The attach client starts no process but its terminal's `/bin/stty`, through `Os.Shell.termRaw`
-# and `Os.Shell.termRestore`, at its start and its end: it samples title attention in its own
-# process.
+# The attach client starts no process but its terminal's `/bin/stty`, through `Os.Shell.termRaw`,
+# at its start, before its terminal is raw, and hands its terminal back through tcsetattr(3)
+# (`Os.Shell.termRestore`), which starts no process and no thread: it samples title attention in
+# its own process. Once its terminal is raw, the attach starts no thread either: `converse` starts
+# none, its sampler's thread having started before it (`Sampler.start`), so that an attach whose
+# process can start none, as under a limit of processes, still detaches and hands its terminal back
+# (Linger.Session.Suites.Attach), where a task's thread that cannot start would end the process
+# with the terminal raw. A view of a saved session starts none either.
+converse_code="$(printf '%s\n' "$client_code" | sed -n 's/.*private def converse \(.*\)[/]-- Interactive attach[.].*/\1/p')"
+view_code="$(printf '%s\n' "$client_code" | sed -n 's/.*\(def viewSaved .*\)[/]-- What one attention sample tells.*/\1/p')"
+[ -n "$converse_code" ] && [ -n "$view_code" ] \
+  || fail "the attach's conversation (converse) or a saved view (viewSaved) is not where the gate reads it"
+! printf '%s\n' "$converse_code" "$view_code" \
+    | grep -Eq 'IO[.]asTask|Task[.]spawn|dedicated|Sampler[.]start|Tool[.]run|IO[.]Process' \
+  || fail "an attach or a saved view starts a thread or a process once its terminal is raw"
+# Every thread a command starts it starts once one can (`Os.Shell.dedicated`), since Lean's
+# runtime ends the process when a task's thread cannot start; the daemon's threads, which no
+# terminal waits on, and `serve`'s, which sets no terminal raw, are their own.
+starts="$(code_grep 'IO[.]asTask|Task[.]spawn' 'Linger/*.lean' 'packages/*.lean' \
+    ':!Linger/*/Suites/*' ':!packages/*/Suites/*' ':!Linger/*/WorldCode/Checks.lean' \
+    ':!packages/*/WorldCode/Checks.lean' ':!packages/*/WorldCode/Checks/*' \
+    ':!Linger/Session/WorldCode/Daemon.lean' ':!Linger/App/WorldCode/Serve.lean' \
+  | sed -E 's/^([^:]+):[0-9]+:[[:space:]]*/\1: /')"
+[ "$starts" = 'packages/os/Os/WorldCode.lean: IO.asTask act Task.Priority.dedicated' ] \
+  || fail "a command starts a thread other than once one can (Os.Shell.dedicated): $starts"
+# Only an attach, a view of a saved session and the chooser set a terminal raw.
+[ "$(code_count 'termRaw stdinFd' 'Linger/*.lean' ':!Linger/*/Suites/*')" -eq 3 ] \
+  || fail "a terminal is set raw other than by an attach, a saved view or the chooser"
 ! code_grep 'IO[.]Process|Command[.]|spawnDetached|spawnPty|appPath' Linger/Session/WorldCode/Client.lean \
   || fail "the attach client starts a process other than its terminal's stty; it samples title attention in its own process"
 [ "$(code_count 'observer := observer[.]feed' Linger/Session/WorldCode/Client.lean)" -eq 1 ] \

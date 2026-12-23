@@ -1578,11 +1578,15 @@ in the terminal, and once a signal ends it, it gives its daemon `replyMs` to tak
 reads what its terminal still holds, says how many bytes of both its daemon did not take
 (`Linger.App.client.unsentSays`) and answers as a signal's end answers, so that no byte typed for
 the session reaches the shell that ran the attach, which reads what its terminal holds once the
-attach is gone. The shell writes what it found to a file of its own by rename, so a file that
-exists is complete. -/
+attach is gone. What it says is exact: once the daemon runs again, the session's program, which
+writes what it reads to a file, raw, has read every byte of the paste the attach's terminal took
+but those it said its daemon did not take. The shell writes what it found to a file of its own by
+rename, so a file that exists is complete; a marker sent once the attach's connection is gone ends
+what the program reads of it. -/
 private def heldPasteChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   let name := "held-paste"
-  e.typeIn name #["sleep", "600"]
+  let gotPath := s!"{e.dir}/{name}.got"
+  e.typeIn name #[s!"stty raw -echo && exec cat > {gotPath}"]
   let ttyPath := s!"{e.dir}/{name}.tty"
   let pidPath := s!"{e.dir}/{name}.pid"
   let errPath := s!"{e.dir}/{name}.err"
@@ -1599,6 +1603,8 @@ private def heldPasteChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   let some held ← e.daemon name | throw (IO.userError s!"no daemon answered for '{name}'")
   let paste := ByteArray.mk (Array.replicate (4 * Linger.Session.Attach.holdCap) 0x61)
   try
+    let reading ←
+      await s!"the program of {name} to read its terminal raw" (System.FilePath.pathExists gotPath)
     let attached ← e.awaitClients name 1
     let raw ←
       await s!"the attach of {name} to make its terminal raw" do
@@ -1628,21 +1634,100 @@ private def heldPasteChecks (e : Env) (cols rows : UInt32) : IO Unit := do
       (err.splitOn "linger: ").findSome? fun said =>
         ((said.splitOn " ").head?.bind String.toNat?).filter fun n =>
           has said (Linger.App.client.unsentSays name n)
+    -- the daemon runs again and reads what the attach's connection took, to its end, and then the
+    -- marker, which the program reads after all of it
+    let continued ← held.signal Os.Shell.sigcont
+    let gone ← e.awaitClients name 0
+    let (sentRc, _, _) ← e.cli #["send", name, "Z"]
+    let marked ←
+      await s!"the program of {name} to read the marker" do
+          return (← IO.FS.readBinFile gotPath).data.contains 0x5A
+    let taken :=
+      (← IO.FS.readBinFile gotPath).data.foldl (fun n b => if b == 0x61 then n + 1 else n) 0
     expect
-        (attached && raw && signalled && Linger.Session.Attach.holdCap ≤ took &&
+        (reading && attached && raw && signalled && Linger.Session.Attach.holdCap ≤ took &&
           took < paste.size &&
           left == "143 0" &&
-          told.any fun n =>
-            Linger.Session.Attach.holdCap - Linger.Session.Attach.readCap ≤ n && n ≤ took)
+          told.any (fun n => Linger.Session.Attach.holdCap - Linger.Session.Attach.readCap ≤ n) &&
+          continued &&
+          gone &&
+          sentRc == 0 &&
+          marked &&
+          some (took - taken) == told &&
+          taken ≤ took)
         s!"an attach whose daemon takes nothing holds a paste back past its hold, and a signal's \
-          end reads what its terminal holds and says how much its daemon did not take, so that \
-          the shell that ran it reads none (took {took} of {paste.size}, rc and left {left.quote}, \
-          said {err.trimAscii.toString.quote})"
+          end reads what its terminal holds and says exactly how much its daemon did not take, so \
+          that the shell that ran it reads none and the program all the rest (took {took} of \
+          {paste.size}, the program read {taken}, rc and left {left.quote}, said \
+          {err.trimAscii.toString.quote})"
   finally
     discard <| held.signal Os.Shell.sigcont
     pty.bye (sendDetach := false)
     e.killAll #[name]
     held.close
+
+/-- An attach whose process can start no thread once its terminal is raw, as a limit of processes
+(RLIMIT_NPROC) below what the user runs leaves it, starts none: its sampler's thread started before
+its terminal was raw, so that it lives on, answers the detach key, exits 0 and hands its terminal
+back as it found it, through tcsetattr(3), which starts neither a process nor a thread. Linux's
+`prlimit` sets the limit of the running attach; a host without it measures no limit and skips the
+check where the rest holds. The shell writes how the attach ended to a file of its own by rename,
+so a file that exists is complete. -/
+private def threadlessChecks (e : Env) (cols rows : UInt32) : IO Unit := do
+  let prlimit := "/usr/bin/prlimit"
+  let limits ← System.FilePath.pathExists prlimit
+  let name := "threadless"
+  e.typeIn name #["sleep 600"]
+  let ttyPath := s!"{e.dir}/{name}.tty"
+  let pidPath := s!"{e.dir}/{name}.pid"
+  let donePath := s!"{e.dir}/{name}.done"
+  let script :=
+    s!"tty > {ttyPath}.tmp && mv {ttyPath}.tmp {ttyPath}; before=$(stty -g); \
+       sh -c 'echo $$ > {pidPath}.tmp && mv {pidPath}.tmp {pidPath} && \
+       exec {e.bin} attach {name}' 2>/dev/null; rc=$?; after=$(stty -g); \
+       if [ \"$before\" = \"$after\" ]; then kept=same; else kept=changed; fi; \
+       printf '%s %s\\n' \"$rc\" \"$kept\" > {donePath}.tmp && mv {donePath}.tmp {donePath}; \
+       sleep 600"
+  let (pid, fd) ←
+    launch (spawnPtyGuarded cols rows e.home "sh" #["-c", script] (env := some (← e.ptyEnvWith)))
+  let pty : Verify.Harness.Client := { pid, fd }
+  try
+    let attached ← e.awaitClients name 1
+    let raw ←
+      await s!"the attach of {name} to make its terminal raw" do
+          let tty := (← readText ttyPath).trimAscii.toString
+          if !tty.startsWith "/dev/" then
+            return false
+          let now ← IO.Process.output { cmd := "/bin/sh", args := #["-c", s!"stty -a < {tty}"] }
+          return now.exitCode == 0 && has now.stdout "-icanon"
+    let some client := (← readText pidPath).trimAscii.toString.toNat?
+      | throw (IO.userError s!"the attach of '{name}' wrote no pid")
+    let limited ←
+      if limits then
+        let out ←
+          IO.Process.output { cmd := prlimit, args := #["--pid", toString client, "--nproc=1:1"] }
+        pure (out.exitCode == 0)
+      else
+        pure true
+    -- a window in which the attach must not end: it asks its sampler for a sample every second,
+    -- and an attach that started a thread for each, under the limit, would have ended in it
+    let lived := !(← waitFor 3000 (System.FilePath.pathExists donePath))
+    let alive := lived && (← e.info name "clients") == some "1"
+    pty.detach
+    let said ←
+      if
+          ←
+            await s!"the shell that ran the attach of {name} to say how it ended"
+                (System.FilePath.pathExists donePath) then
+        pure (← readText donePath).trimAscii.toString
+      else
+        pure ""
+    expectMeasured limits (attached && raw && limited && alive && said == "0 same")
+        s!"an attach that can start no thread once its terminal is raw lives on, detaches and \
+          hands its terminal back as it found it (alive {alive}, said {said.quote})"
+  finally
+    pty.bye (sendDetach := false)
+    e.killAll #[name]
 
 /-- An empty chooser offers the default name and creates it only on an accepted Create. -/
 private def chooserChecks (e : Env) (cols rows : UInt32) : IO Unit := do
@@ -2321,12 +2406,13 @@ private def mainChecks (e : Env) (cols rows : UInt32) : IO Unit := do
 /-- The attach suite: attach, detach, reattach, mirroring, waiting, hand-back and scrollback, a
 client's death, that input reaches no record, the alerts of another session's ask, the refusal of
 a daemon an older linger started, the look again at a daemon that closes the attach before it lets
-it in, and that nothing of an ended session's terminal session outlives it. The checks that wait
-out an alert's window, a stop's grace, an older daemon's silence or a wait's patience run beside
-the rest, each on sessions of its own (`together`), once the secret checks, which read every file
-of the state directory, have run: the alerts, which every ask of their directory bears on, the
-older daemons, which serve one connection, and the patience's attached client, which samples every
-daemon of its directory, each in a directory of its own (`Env.apart`). -/
+it in, an attach that can start no thread, and that nothing of an ended session's terminal session
+outlives it. The checks that wait out an alert's window, a stop's grace, an older daemon's silence
+or a wait's patience, and the attach that can start no thread, run beside the rest, each on
+sessions of its own (`together`), once the secret checks, which read every file of the state
+directory, have run: the alerts, which every ask of their directory bears on, the older daemons,
+which serve one connection, and the patience's attached client, which samples every daemon of its
+directory, each in a directory of its own (`Env.apart`). -/
 def run : IO UInt32 :=
   Env.suite "attach" fun e => do
     secretChecks e
@@ -2338,7 +2424,8 @@ def run : IO UInt32 :=
           olderSendChecks (← e.apart "sent"), stubbornKillChecks e, stubbornEndChecks e,
           groupKillChecks e, groupExitChecks e, groupWaitChecks e,
           patienceChecks (← e.apart "patience") cols rows,
-          heldPasteChecks (← e.apart "held-paste") cols rows, mainChecks e cols rows]
+          heldPasteChecks (← e.apart "held-paste") cols rows,
+          threadlessChecks (← e.apart "threadless") cols rows, mainChecks e cols rows]
     e.killAll #["sb", "w2"]
 
 end Linger.Session.Suites.Attach

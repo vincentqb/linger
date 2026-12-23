@@ -579,11 +579,13 @@ def typedText (bytes : List UInt8) : String := ",".intercalate (bytes.map (toStr
 
 /-- The child of `testTermRaw` and `testTermBackground`, on a pty: put the terminal in raw mode,
 say so, read what is typed then, put the terminal back, and say what came, whether `stty -g` then
-prints what `termRaw` found, whether that is what it printed before, and whether `termRaw` of
-standard output and `termRestore` of settings `stty -g` does not print both throw. -/
+prints what it printed before, whether `termRaw` found the settings tcgetattr(3) read before
+(`termGet`), and whether `termRaw` of standard output and `termRestore` of bytes that are no
+terminal's settings both throw. -/
 def termRawProbe : IO UInt32 := do
   try
     let before ← sttySettings
+    let found ← termGet stdinFd
     let state ← termRaw stdinFd
     writeAll stdoutFd "RAW-READY\n".toUTF8
     let mut got : List UInt8 := []
@@ -596,10 +598,11 @@ def termRawProbe : IO UInt32 := do
     termRestore stdinFd state
     let after ← sttySettings
     let refused :=
-      (← throws (termRaw stdoutFd)) && (← throws (termRestore stdinFd { saved := "-echo" }))
+      (← throws (termRaw stdoutFd)) &&
+        (← throws (termRestore stdinFd { saved := ByteArray.mk #[0] }))
     let said :=
-      s!"GOT:{typedText got}\nRESTORED:{after == state.saved}\nSAVED:{before == state.saved}\n" ++
-        s!"REFUSED:{refused}\n"
+      s!"GOT:{typedText got}\nRESTORED:{!before.isEmpty && after == before}\n" ++
+        s!"SAVED:{found.data == state.saved.data}\nREFUSED:{refused}\n"
     writeAll stdoutFd said.toUTF8
     return 0
   catch err =>
@@ -608,8 +611,9 @@ def termRawProbe : IO UInt32 := do
 
 /-- A terminal `termRaw` sets is raw as cfmakeraw(3) makes one: what is typed reaches the program
 byte by byte as it was typed, unechoed, and what the program writes reaches the terminal as it was
-written; `termRestore` puts back the settings `termRaw` found, which `stty -g` printed before; and
-neither sets a descriptor other than standard input, or settings `stty -g` does not print. -/
+written; `termRestore` puts back the settings `termRaw` found, tcgetattr(3)'s, so that `stty -g`
+prints what it printed before; and neither sets a descriptor other than standard input, or bytes
+that are no terminal's settings. -/
 def testTermRaw : IO Unit := do
   let (pid, master) ← spawnPty 80 24 "/" (← IO.appPath).toString #["--term-raw"]
   let deadline := (← monotonicMs) + hangMs
@@ -623,9 +627,10 @@ def testTermRaw : IO Unit := do
       (text.contains "RAW-READY\nGOT:")
   check "raw mode passes each byte typed as typed: CR, NL, ^C, ^Z, ^\\, ^S and a high byte"
       (lineAfter text "GOT:" == some (typedText rawTyped))
-  check "termRestore puts back what termRaw found, what stty -g printed before"
+  check "termRestore puts back what termRaw found, so that stty -g prints what it printed before"
       (lineAfter text "RESTORED:" == some "true" && lineAfter text "SAVED:" == some "true")
-  check "termRaw sets standard input alone, and termRestore no settings stty -g does not print"
+  check
+      "termRaw sets standard input alone, and termRestore no bytes that are no terminal's settings"
       (lineAfter text "REFUSED:" == some "true")
 
 /-- The state `ps` shows of the process `pid`, by its first letter, `T` while it is stopped: a
@@ -680,14 +685,16 @@ def testTermBackground : IO Unit := do
   let _ ← reap pid
 
 /-- The child of `testTermIgnored`: put the terminal in raw mode and back, and say whether `stty -g`
-printed other settings between and what `termRaw` found after. -/
+printed other settings between and what it printed before after. -/
 def termSetProbe : IO UInt32 := do
   try
+    let before ← sttySettings
     let state ← termRaw stdinFd
     let raw ← sttySettings
     termRestore stdinFd state
     let after ← sttySettings
-    let said := s!"SET:{!raw.isEmpty && raw != state.saved}\nRESTORED:{after == state.saved}\n"
+    let said :=
+      s!"SET:{!raw.isEmpty && raw != before}\nRESTORED:{!before.isEmpty && after == before}\n"
     writeAll stdoutFd (said ++ "PROBE-END\n").toUTF8
     return 0
   catch err =>

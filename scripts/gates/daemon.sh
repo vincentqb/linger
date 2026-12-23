@@ -456,7 +456,8 @@ tool_bad="$(code_grep '(^|[^[:alnum:]_])(getcwdOf|Tool[.]run)([^[:alnum:]_]|$)' 
 [ "$(code_count '(^|[^[:alnum:]_])(getcwdOf|Tool[.]run)([^[:alnum:]_]|$)' Linger/Import/WorldCode.lean)" -eq 1 ] \
   && code_grep '^[[:space:]]+Os[.]Shell[.]getcwdOf pid[.]toUInt32$' Linger/Import/WorldCode.lean > /dev/null \
   || fail "the export asks getcwdOf for a live session's directory once, and runs no tool itself"
-# `termRaw` and `termRestore` run `/bin/stty`, so only what runs on a person's terminal sets one:
+# `termRaw` runs `/bin/stty` and `termRestore` sets a terminal at once (tcsetattr(3)), so only what
+# runs on a person's terminal sets one:
 # the attach client (`Linger/Session/WorldCode/Client.lean`) and the chooser
 # (`Linger/Selector/WorldCode.lean`), never a daemon, `serve` or the Lean API.
 stty_bad="$(code_grep '(^|[^[:alnum:]_])(termRaw|termRestore)([^[:alnum:]_]|$)' 'Linger/*.lean' \
@@ -465,4 +466,4 @@ stty_bad="$(code_grep '(^|[^[:alnum:]_])(termRaw|termRestore)([^[:alnum:]_]|$)' 
     ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' || true)"
 [ -z "$stty_bad" ] || {
   printf '%s\n' "$stty_bad" >&2
-  fail "a module other than the attach client and the chooser sets a terminal (termRaw, termRestore), which runs stty"; }
+  fail "a module other than the attach client and the chooser sets a terminal (termRaw, termRestore)"; }

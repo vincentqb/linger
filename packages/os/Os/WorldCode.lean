@@ -31,7 +31,9 @@ read from Linux's `/proc` in Lean too (`procStat`, `threadStates`, `userIds`, `d
 it holds does once taken (`Pidfd.takeFd`). A detached start runs `/bin/sh` through Lean's spawn
 (`spawnDetached`), and a fresh daemon closes what it was left open reading `/proc`
 (`closeInherited`). A terminal's raw mode is `/bin/stty`'s, which runs once the process is in the
-terminal's foreground (`termRaw`).
+terminal's foreground (`termRaw`), and its handback tcsetattr(3)'s, which starts no process and no
+thread (`termRestore`). A thread linger starts it starts once it found that one can start
+(`dedicated`), since Lean's runtime ends the process when one cannot.
 
 Strings passed to the shim are checked for NUL before conversion to C strings.
 Rejecting an unrepresentable value prevents a path or argument from silently
@@ -677,6 +679,20 @@ def listFound (path : String) : IO (Os.Found (List String)) := do
   | .error error =>
     return .failed (failedWords error)
 
+/-- Whether this process can start a thread now: one that returns at once, started and joined. -/
+def threadRoom : IO Bool := Boundary.threadRoom
+
+/-- Run `act` on a thread of its own, as `IO.asTask` does with `Task.Priority.dedicated`, once this
+process found that it can start one (`threadRoom`), and otherwise throw, saying that `what` could
+not start, having started nothing: Lean's runtime ends the whole process when a task's thread
+cannot start, as under a limit of processes (RLIMIT_NPROC) that the user's others reach, which
+would leave a terminal raw. A thread that starts elsewhere between the two can still take the room
+found. -/
+def dedicated {α : Type} (what : String) (act : IO α) : IO (Task (Except IO.Error α)) := do
+  unless ← threadRoom do
+    throw (IO.userError s!"{what}: no thread can start now")
+  IO.asTask act Task.Priority.dedicated
+
 /-- What `spawnDetached`'s `/bin/sh` runs, its words after it the log, a umask that leaves no
 permission the log's mode does not give and what the program holds on descriptor 3, `0` for the
 shell's input and `-` for nothing, then the program and the program's words. It exits 127,
@@ -766,7 +782,9 @@ is exec'd. A program that is no executable file throws, its shell's 127, and sta
 does one whose name begins with `-`, which a shell reads as an option; a shell that ends with
 another status but 0, or writes no pid, throws with what it wrote on its errors, which a shell
 that writes a pid may also have written to, as bash warns of a locale it lacks; an exec that fails
-after the shell looked reaches the log alone. -/
+after the shell looked reaches the log alone. It throws, starting nothing, when no thread can start
+(`dedicated`), and, once its shell is reaped, when one could before the shell started and not
+after. -/
 def spawnDetached (logMode : UInt32) (prog : String) (args : Array String) (logPath : String)
     (handed : Option ByteArray := none) : IO UInt32 := do
   checkCommand "spawnDetached" prog args
@@ -777,6 +795,8 @@ def spawnDetached (logMode : UInt32) (prog : String) (args : Array String) (logP
     readyLog logMode logPath
   let log := if logPath.isEmpty then "/dev/null" else logPath
   let mask := String.ofList (Nat.toDigits 8 (0o777 - (logMode.toNat &&& 0o777)))
+  unless ← threadRoom do
+    throw (IO.userError s!"spawnDetached: no thread can start now to start {prog}")
   let child ←
     holdingStdio <|
         IO.Process.spawn
@@ -788,14 +808,25 @@ def spawnDetached (logMode : UInt32) (prog : String) (args : Array String) (logP
   -- the write holds the pipe's one writing end, which closes once it has written all it hands, and
   -- here at once when it hands nothing
   let (input, child) ← child.takeStdin
-  if let some bytes := handed then
-    discard <|
-        IO.asTask
-          (do
-            input.write bytes
-            input.flush)
-          Task.Priority.dedicated
-  let errors ← IO.asTask child.stderr.readBinToEnd Task.Priority.dedicated
+  let started ←
+    (do
+          if let some bytes := handed then
+            discard <|
+                dedicated "spawnDetached"
+                  (do
+                    input.write bytes
+                    input.flush)
+          dedicated "spawnDetached" child.stderr.readBinToEnd).toBaseIO
+  let errors ←
+    match started with
+    | .ok errors =>
+      pure errors
+    | .error failure =>
+      -- a thread could start before the shell did and not after: the shell, which ends once it has
+      -- started the program, is reaped, and a program handed something reads its input's end
+      discard <| child.stdout.readBinToEnd.toBaseIO
+      discard <| child.wait.toBaseIO
+      throw failure
   let out ← child.stdout.readBinToEnd
   let status ← child.wait
   let errors ← IO.ofExcept (← IO.wait errors)
@@ -1010,7 +1041,8 @@ On Linux it is the first number of the `Uid:` line of `/proc/self/status`. Where
 it, as on macOS, it is the id of the account database's entry for the process's effective user id,
 as Lean's runtime reads it (`Std.Async.System.getCurrentUser`, which asks libuv for the entry of
 geteuid(2)), the real user id unless linger runs set-user-ID. For an effective user the database
-has no entry for, it is what `/usr/bin/id -ru` prints. Throws when none tells it. -/
+has no entry for, it is what `/usr/bin/id -ru` prints, which Lean's runtime reads on a thread of its
+own, once one can start (`threadRoom`). Throws when none tells it. -/
 def getuid : IO UInt32 := do
   if let some uid← realUid.get then
     return uid
@@ -1032,6 +1064,8 @@ def getuid : IO UInt32 := do
     | some uid =>
       pure uid
     | none =>
+      unless ← threadRoom do
+        throw (IO.userError "getuid: no thread can start now to read /usr/bin/id -ru")
       let out ← IO.Process.output { cmd := "/usr/bin/id", args := #["-ru"] }
       match out.exitCode, out.stdout.trimAscii.toString.toNat? with
       | 0, some uid =>
@@ -1121,6 +1155,10 @@ flag as the program last set it on its own end (`tcgetattr`): `none` when `fd` i
 def echoOf (fd : UInt32) : IO (Option Bool) := do
   let flag ← Boundary.ttyEcho fd
   return if flag < 0 then none else some (flag == 1)
+
+/-- The settings of the terminal open on `fd`, the bytes of its `struct termios` as tcgetattr(3)
+reads them, which `termRestore` puts back. Throws when `fd` is no terminal. -/
+def termGet (fd : UInt32) : IO ByteArray := Boundary.termGet fd
 
 /-- What the symbolic link at `path` names, as readlink(2) reads it: `none` when no link is there,
 as for a descriptor's link under `/proc` once the descriptor has closed, or when what it names is
@@ -1305,18 +1343,37 @@ what it gave, once it has ended and both its outputs have closed within `patienc
 running then is killed (SIGKILL) while it is unreaped, so the kill reaches no other process, and
 reaped, so that nothing it was asked happens after linger gave it up, and the call gives `none`,
 as it does when its outputs stay open past the deadline; a tool that SIGKILL leaves running for a
-second more, as one stuck in the kernel, is left to a task that reaps it. -/
+second more, as one stuck in the kernel, is left to a task that reaps it, where one can start. It
+throws, starting nothing, when no thread can start to read its outputs (`dedicated`), and, once the
+tool is killed and reaped, when one could before it started and not after. -/
 def Tool.run (exe : String) (args : Array String) (env : Array (String × Option String) := #[])
     (patienceMs : Nat := Os.Tool.patienceMs) (terminal : Bool := false) : IO (Option Tool.Ran) := do
   unless exe.startsWith "/" do
     throw (IO.userError s!"Tool.run: {exe} is not an absolute path")
   checkCommand "Tool.run" exe args
+  unless ← threadRoom do
+    throw (IO.userError s!"Tool.run: no thread can start now to read {exe}'s outputs")
   let child ←
     IO.Process.spawn
         { cmd := exe, args, cwd := some (System.FilePath.mk "/"), env,
           stdin := if terminal then .inherit else .null, stdout := .piped, stderr := .piped }
-  let out ← IO.asTask (Tool.drain child.stdout Tool.cap) Task.Priority.dedicated
-  let err ← IO.asTask (Tool.drain child.stderr Tool.cap) Task.Priority.dedicated
+  let drains ←
+    (do
+          let out ← dedicated "Tool.run" (Tool.drain child.stdout Tool.cap)
+          let err ← dedicated "Tool.run" (Tool.drain child.stderr Tool.cap)
+          return (out, err)).toBaseIO
+  let (out, err) ←
+    match drains with
+    | .ok both =>
+      pure both
+    | .error failure =>
+      -- no thread reads one of its outputs: the tool is killed while it is unreaped, then reaped
+      try
+        child.kill
+      catch _ =>
+        pure ()
+      discard <| child.wait.toBaseIO
+      throw failure
   let deadline := (← monotonicMs) + patienceMs
   let mut exited ← child.tryWait
   while exited.isNone do
@@ -1336,7 +1393,7 @@ def Tool.run (exe : String) (args : Array String) (env : Array (String × Option
           break
         gone := (← child.tryWait).isSome
       unless gone do
-        discard <| IO.asTask child.wait Task.Priority.dedicated
+        discard <| (dedicated "Tool.run" child.wait).toBaseIO
       return none
   while !((← IO.hasFinished out) && (← IO.hasFinished err)) do
     unless ← nap deadline 5 do
@@ -1991,16 +2048,11 @@ private def stty (args : Array String) : IO String := do
     throw (IO.userError s!"stty exited {ran.status}: {said}")
   return (String.fromUTF8? ran.out).getD ""
 
-/-- A terminal's settings as `termRaw` found them, which `termRestore` puts back: what `stty -g`
-printed of them, one word that `stty` reads back. -/
+/-- A terminal's settings as `termRaw` found them, which `termRestore` puts back: the bytes of its
+`struct termios` (`termGet`). -/
 structure TermState where
-  /-- What `stty -g` printed, without its newline. -/
-  saved : String
-
-/-- Whether `text` is one word that `stty` reads as settings, as `stty -g` prints them: printable
-ASCII without a blank, and no option. -/
-private def settingsWord (text : String) : Bool :=
-  !text.isEmpty && !text.startsWith "-" && text.all fun c => '!' ≤ c && c ≤ '~'
+  /-- The bytes of its `struct termios`, as tcgetattr(3) read them. -/
+  saved : ByteArray
 
 /-- The operands that put a terminal in raw mode as cfmakeraw(3) does, its reads returning once a
 byte has come: on macOS `raw`, which calls it (Apple's adv_cmds, `f_raw`); elsewhere the flags
@@ -2012,38 +2064,38 @@ private def rawOperands : Array String :=
       "-echo", "-echonl", "-icanon", "-isig", "-iexten", "-parenb", "cs8", "min", "1", "time", "0"]
 
 /-- Put the terminal open on standard input, `fd`, in raw mode as cfmakeraw(3) does
-(`rawOperands`), and return what its settings were: `/bin/stty -g`, then `/bin/stty` with the raw
-operands, each once this process may set the terminal (`holdForeground`), so that in the
-terminal's background it stops, as tcsetattr(3) would have stopped it, until it is brought to the
-foreground. Linux's `stty` sets a terminal once it has written what it was given (TCSADRAIN),
-macOS's at once. Throws when `fd` is not standard input, which `stty` sets, and when `stty` fails,
-as on a descriptor that is no terminal, or does not end within `Tool.patienceMs`; when the raw
-operands fail, the settings it found are put back first, as far as `stty` can. -/
+(`rawOperands`), and return what its settings were: tcgetattr(3)'s (`termGet`), then `/bin/stty`
+with the raw operands, each once this process may set the terminal (`holdForeground`), so that in
+the terminal's background it stops, as tcsetattr(3) would have stopped it, until it is brought to
+the foreground. Linux's `stty` sets a terminal once it has written what it was given (TCSADRAIN),
+macOS's at once. Throws when `fd` is not standard input, which `stty` sets, when `fd` is no
+terminal (`termGet`), and when `stty` fails or does not end within `Tool.patienceMs`, having then
+put back the settings it found as `termRestore` puts them back, as far as they can be. -/
 def termRaw (fd : UInt32) : IO TermState := do
   unless fd == stdinFd do
     throw (IO.userError s!"termRaw: {fd} is not standard input, which stty sets")
-  let saved := (← stty #["-g"]).trimAscii.toString
-  unless settingsWord saved do
-    throw (IO.userError s!"termRaw: stty -g printed no settings: {saved}")
+  holdForeground fd
+  let saved ← termGet fd
   try
     discard <| stty rawOperands
   catch err =>
     try
-      discard <| stty #[saved]
+      Boundary.termSet fd saved
     catch _ =>
       pure ()
     throw err
   return { saved }
 
-/-- Put back the settings `termRaw` found on the terminal open on standard input, `fd`: `/bin/stty`
-with them, once this process may set the terminal (`holdForeground`). Throws when `fd` is not
-standard input, when `state` holds no settings as `stty -g` prints them, and when `stty` fails or
-does not end within `Tool.patienceMs`. -/
+/-- Put back the settings `termRaw` found on the terminal open on standard input, `fd`, at once, as
+tcsetattr(3) with TCSANOW sets them in this process: no process and no thread, so that a process
+that can start neither hands its terminal back. In the terminal's background the kernel stops this
+process as it stops any that sets its terminal there (SIGTTOU), until it is in the foreground,
+unless it ignores or blocks the signal, and fails the setting with EIO in an orphaned group, which
+no shell can continue. Throws when `fd` is not standard input, when `state` holds no terminal's
+settings, and when tcsetattr fails. -/
 def termRestore (fd : UInt32) (state : TermState) : IO Unit := do
   unless fd == stdinFd do
-    throw (IO.userError s!"termRestore: {fd} is not standard input, which stty sets")
-  unless settingsWord state.saved do
-    throw (IO.userError "termRestore: no settings as stty -g prints them")
-  discard <| stty #[state.saved]
+    throw (IO.userError s!"termRestore: {fd} is not standard input, which termRaw sets")
+  Boundary.termSet fd state.saved
 
 end Os.Shell

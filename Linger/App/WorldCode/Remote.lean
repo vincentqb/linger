@@ -569,7 +569,9 @@ whose `serve` answers keys `done` whatever its session's daemon dropped (`Serve.
 `Serve.Remote.keysUncounted`); or, when the host did not shake hands, what it told linger, and
 when `serve` asks for a writable attach or table (`readOnly` false) on a host whose `serve`
 answers a control `done` once it wrote it, what it told linger and that host's build, nothing
-written past the handshake (`Serve.Remote.refusing`). -/
+written past the handshake (`Serve.Remote.refusing`). It throws, the transport stopped and both ends
+of the connection closed, when no thread can start for a relay (`Os.Shell.dedicated`): once the
+transport is stopped and the client's end closed, the relay down, which then ends, is joined. -/
 private def bridgeWith (transport : Linger.Target.Remote.Transport) (terminal : Bool)
     (client host method : String) (opening : List String) (updates : String)
     (down : ExactJSON.Value → IO (List Linger.Session.Wire.Msg))
@@ -616,10 +618,23 @@ private def bridgeWith (transport : Linger.Target.Remote.Transport) (terminal : 
     let hear (keys : Bool) :=
       Serve.Remote.taken host (Linger.App.Serve.remote.keysUncounted keys [hello])
     let down ←
-      IO.asTask (relayDown talk lock ours id updates down final asks awaited hear) .dedicated
+      try
+        Os.Shell.dedicated "the relay from the host"
+            (relayDown talk lock ours id updates down final asks awaited hear)
+      catch err =>
+        close ours
+        close theirs
+        throw err
     let up ←
-      IO.asTask (relayUp talk lock ours id (up (Serve.Remote.fenced [hello])) asks awaited)
-          .dedicated
+      try
+        Os.Shell.dedicated "the relay to the host"
+            (relayUp talk lock ours id (up (Serve.Remote.fenced [hello])) asks awaited)
+      catch err =>
+        talk.stop
+        close theirs
+        discard <| IO.wait down
+        close ours
+        throw err
     let join : IO Asked := do
       -- the client let its end go, which ends the relay up at once, unless a write of its waits
       -- on a transport that takes nothing: once `endMs` passed, the transport is stopped, which

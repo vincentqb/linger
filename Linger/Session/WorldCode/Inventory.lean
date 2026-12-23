@@ -37,6 +37,91 @@ abbrev infoReplyCap : Nat := Linger.Session.infoReplyCap
 a caller may tell from every other failure, each of which the daemon's answer brought about. -/
 def infoSilent : String := "no reply completed within the info deadline"
 
+/-- An info conversation's reading so far: the decoder of what its daemon wrote, the bytes of the
+answer it gathered, and how many bytes it read once its window had passed. -/
+private structure Reading where
+  /-- The decoder of what the daemon wrote. -/
+  dec : Linger.Session.Wire.Decoder := Linger.Session.wire.start
+  /-- The bytes of the answer gathered so far. -/
+  acc : Linger.Session.Buf.Buf := Linger.Session.queue.empty
+  /-- How many bytes it read once its window had passed. -/
+  lateBytes : Nat := 0
+
+/-- What an info conversation came to so far: more to read, as it now stands, or what it came to
+(`askInfo`). -/
+private inductive Heard where
+  /-- No answer yet: what it read so far. -/
+  | more (reading : Reading)
+  /-- The answer's fields, or why it gave none, with what that tells of the daemon. -/
+  | finished (answer : Except (Linger.Session.Start.Look × String) (List (String × String)))
+
+/-- The fields of an info answer's bytes once its daemon said `done`, as this linger names them
+(`Wire.named`), or why they are none. -/
+private def answerOf (acc : Linger.Session.Buf.Buf) :
+    Except (Linger.Session.Start.Look × String) (List (String × String)) :=
+  Id.run do
+    let some txt :=
+      String.fromUTF8?
+        (Linger.Session.queue.pending acc) | return .error (.refused, "invalid UTF-8 in info reply")
+    let fields? : Option (List (String × String)) :=
+      (txt.splitOn "\n").filter (· != "") |>.mapM fun line =>
+        match line.splitOn "\t" with
+        | [k, v] => some (k, v)
+        | _ => none
+    let some fields := fields? | return .error (.refused, "invalid info record")
+    return .ok (Linger.Session.wire.named fields)
+
+/-- What `bytes`, read of an info conversation as `r` stands, bring to it: more to read, or what it
+came to, read up to the message that ends it, the daemon's `done` for its answer; `late` says that
+its window had passed, so that what it reads then counts towards the reply's cap. -/
+private def Reading.feed (r : Reading) (bytes : ByteArray) (late : Bool) : Heard :=
+  Id.run do
+    let lateBytes := if late then r.lateBytes + bytes.size else r.lateBytes
+    let (dec, msgs) := Linger.Session.wire.feed r.dec bytes.toList
+    if Linger.Session.wire.failed dec then
+      return .finished (.error (.refused, "invalid response from daemon"))
+    let mut acc := r.acc
+    for m in msgs do
+      match m with
+      | .infoReply payload =>
+        let (next, dropped) :=
+          Linger.Session.queue.offer infoReplyCap acc (ByteArray.mk payload.toArray)
+        if dropped then
+          return .finished (.error (.refused, "info reply exceeds the byte limit"))
+        acc := next
+      | .done =>
+        return .finished (answerOf acc)
+      | .err payload =>
+        return .finished (.error (.refused, Client.replyText "info request refused" payload))
+      | .ended outcome =>
+        let ending := Client.Ending.outcome outcome
+        return .finished
+            (.error (.ending, s!"session ended before info completed ({ending.describe})"))
+      | .saved signal =>
+        let ending := Client.Ending.saved signal
+        return .finished
+            (.error (.ending, s!"session ended before info completed ({ending.describe})"))
+      | .exited status =>
+        return .finished
+            (.error (.ending, s!"session ended before info completed (status {status})"))
+      | _ =>
+        return .finished (.error (.refused, "unexpected response to info"))
+    return .more { dec, acc, lateBytes }
+
+/-- Read what waits on the info conversation `fd`, as `r` stands, once a poll of it said that
+something does: what that brings (`Reading.feed`), `none` when the read found nothing, and a
+connection lost, `lost`, when the read fails or finds the connection closed. -/
+private def Reading.look (r : Reading) (fd : UInt32) (late : Bool) : IO (Option Heard) := do
+  match ← (read fd 65536).toBaseIO with
+  | .error err =>
+    return some (.finished (.error (.lost, toString err)))
+  | .ok none =>
+    return some (.finished (.error (.lost, "connection lost before info completed")))
+  | .ok (some bs) =>
+    if bs.isEmpty then
+      return none
+    return some (r.feed bs late)
+
 /-- One connected info conversation, bounded by an absolute request window, which ends the wait
 and not the reading: once it has passed, the reader reads what waits, however many reads that
 takes, and waits for nothing more, so that how late it looks changes when it answers, never what.
@@ -58,75 +143,26 @@ def askInfo (fd : UInt32) (stopAt : Option Nat := none) :
   catch err =>
     return .error (.lost, toString err)
   let deadline := stopAt.getD ((← monotonicMs) + Linger.Session.process.replyMs)
-  let mut dec : Linger.Session.Wire.Decoder := Linger.Session.wire.start
-  let mut acc : Linger.Session.Buf.Buf := Linger.Session.queue.empty
-  let mut go := true
-  -- what the reader has read since the window passed
-  let mut lateBytes := 0
-  while go do
+  let mut reading : Reading := {}
+  repeat
     let now ← monotonicMs
     let late := now ≥ deadline
-    if late && lateBytes > infoReplyCap + Linger.Session.Wire.maxPayload then
+    if late && reading.lateBytes > infoReplyCap + Linger.Session.Wire.maxPayload then
       break
     let revs ← poll #[fd] #[POLLIN] (Int32.ofNat (min 100 (deadline - now)))
     if revs[0]! == 0 then
       if late then
         break
       continue
-    let read? ← (read fd 65536).toBaseIO
-    match read? with
-    | .error err =>
-      return .error (.lost, toString err)
-    | .ok none =>
-      return .error (.lost, "connection lost before info completed")
-    | .ok (some bs) =>
-      if bs.isEmpty then
-        if late then
-          break
-        continue
+    match ← reading.look fd late with
+    | none =>
       if late then
-        lateBytes := lateBytes + bs.size
-      let (dec', msgs) := Linger.Session.wire.feed dec bs.toList
-      dec := dec'
-      if Linger.Session.wire.failed dec then
-        return .error (.refused, "invalid response from daemon")
-      else
-        for m in msgs do
-          if !go then
-            continue
-          match m with
-          | .infoReply payload =>
-            let (next, dropped) :=
-              Linger.Session.queue.offer infoReplyCap acc (ByteArray.mk payload.toArray)
-            if dropped then
-              return .error (.refused, "info reply exceeds the byte limit")
-            acc := next
-          | .done =>
-            go := false
-          | .err payload =>
-            return .error (.refused, Client.replyText "info request refused" payload)
-          | .ended outcome =>
-            let ending := Client.Ending.outcome outcome
-            return .error (.ending, s!"session ended before info completed ({ending.describe})")
-          | .saved signal =>
-            let ending := Client.Ending.saved signal
-            return .error (.ending, s!"session ended before info completed ({ending.describe})")
-          | .exited status =>
-            return .error (.ending, s!"session ended before info completed (status {status})")
-          | _ =>
-            return .error (.refused, "unexpected response to info")
-  if go then
-    return .error (.silent, infoSilent)
-  let some txt :=
-    String.fromUTF8?
-      (Linger.Session.queue.pending acc) | return .error (.refused, "invalid UTF-8 in info reply")
-  let fields? : Option (List (String × String)) :=
-    (txt.splitOn "\n").filter (· != "") |>.mapM fun line =>
-      match line.splitOn "\t" with
-      | [k, v] => some (k, v)
-      | _ => none
-  let some fields := fields? | return .error (.refused, "invalid info record")
-  return .ok (Linger.Session.wire.named fields)
+        break
+    | some (.more next) =>
+      reading := next
+    | some (.finished answer) =>
+      return answer
+  return .error (.silent, infoSilent)
 
 /-- `askInfo`'s answer, or, when it gave none, a failure that says why. -/
 def readInfo (fd : UInt32) (stopAt : Option Nat := none) : IO (List (String × String)) := do
@@ -197,52 +233,103 @@ private def connectListed (n : Paths.Listed) : IO (Except Os.Connect.Failure UIn
 /-- Maximum simultaneous local overview queries. -/
 private abbrev localQueryLimit : Nat := 32
 
-/-- Bounded socket conversations run against the same deadline, and the caller sleeps until one
-ends. Results retain their input positions; every started task is joined, even on error. -/
+/-- One info conversation of a listing under way: its session's position in the listing, its
+connection and what it read so far. -/
+private structure Asking where
+  /-- Its session's position in the listing. -/
+  index : Nat
+  /-- Its connection. -/
+  fd : UInt32
+  /-- What it read so far. -/
+  reading : Reading := {}
+
+/-- What a listing's info conversation that came to `answer` gives, as `queryWith` gives it: the
+answer's fields, or a failure that says why it gave none. -/
+private def given (answer : Except (Linger.Session.Start.Look × String) (List (String × String))) :
+    Option (Except IO.Error (List (String × String))) :=
+  match answer with
+  | .ok fields => some (.ok fields)
+  | .error (_, why) => some (.error (IO.userError why))
+
+/-- The info conversations of a listing's sessions against one deadline, `localQueryLimit` at a
+time, all in this thread, which starts none: each round opens connections, one nonblocking try
+each, while there is room and time, as `queryWith` does, and asks each its daemon's `info`; then it
+polls every conversation under way, the set frozen for the round, until something waits on one or
+a tenth of a second passes, and reads what waits on each as one conversation reads it (`askInfo`),
+ending those that came to something. Results keep their positions in `names`; every connection is
+closed, even on error. -/
 private def queryInfos (names : Array Paths.Listed) (deadline : Nat) (retainUnavailable : Bool) :
     IO (Array (Option (Except IO.Error (List (String × String))))) := do
   let unknown := some (.error (IO.userError "overview deadline reached"))
   let mut results := Array.replicate names.size unknown
-  let pending ←
-    IO.mkRef
-        (#[] :
-          Array (Nat × Task (Except IO.Error (Option (Except IO.Error (List (String × String)))))))
+  -- the connections open, which a `finally` closes, and which sees no `let mut` the loop changes
+  let held ← IO.mkRef (#[] : Array UInt32)
+  let mut asking : Array Asking := #[]
   let mut next := 0
   try
-    while next < names.size || !(← pending.get).isEmpty do
-      while
-        next < names.size && (← pending.get).size < localQueryLimit && (← monotonicMs) < deadline do
+    while next < names.size || !asking.isEmpty do
+      while next < names.size && asking.size < localQueryLimit && (← monotonicMs) < deadline do
         let index := next
-        let some listed := names[index]? | break
-        let task ←
-          IO.asTask (queryWith (connectListed listed) (some deadline) retainUnavailable)
-              Task.Priority.dedicated
-        pending.modify (·.push (index, task))
         next := next + 1
-      let mut running := #[]
-      for (index, task) in ← pending.get do
-        if ← IO.hasFinished task then
-          let result ← IO.wait task
+        let some listed := names[index]? | break
+        match ← connectListed listed with
+        | .error failure =>
+          let heard := Linger.Session.process.heard (Linger.Session.process.unreached failure)
           results :=
             results.set! index
-              (match result with
-              | .ok info => info
-              | .error e => some (.error e))
-        else
-          running := running.push (index, task)
-      pending.set running
-      if running.isEmpty && (← monotonicMs) ≥ deadline then
+              (if retainUnavailable || heard != some .nobody then
+                some (.error (IO.userError "overview connection unavailable"))
+              else none)
+        | .ok fd =>
+          held.modify (·.push fd)
+          match ← (Client.sendMsg fd .info).toBaseIO with
+          | .error err =>
+            results := results.set! index (given (.error (.lost, toString err)))
+            held.modify (·.filter (· != fd))
+            close fd
+          | .ok () =>
+            asking := asking.push { index, fd }
+      -- none under way: every session was asked, or the deadline passed first
+      if asking.isEmpty then
         break
-      -- sleep until a query ends: each ends by the shared deadline
-      match running.toList.map (·.2) with
-      | [] =>
-        pure ()
-      | first :: rest =>
-        discard <| IO.waitAny (first :: rest)
+      let now ← monotonicMs
+      let late := now ≥ deadline
+      let fds := asking.map (·.fd)
+      let revs ← poll fds (fds.map fun _ => POLLIN) (Int32.ofNat (min 100 (deadline - now)))
+      let mut still : Array Asking := #[]
+      let mut ended : Array UInt32 := #[]
+      for i in [0:asking.size] do
+        let some a := asking[i]? | continue
+        let ready := revs[i]?.getD 0
+        let mut heard : Option Heard := none
+        if late && a.reading.lateBytes > infoReplyCap + Linger.Session.Wire.maxPayload then
+          heard := some (.finished (.error (.silent, infoSilent)))
+        else if ready == 0 then
+          if late then
+            heard := some (.finished (.error (.silent, infoSilent)))
+        else
+          match ← a.reading.look a.fd late with
+          | none =>
+            if late then
+              heard := some (.finished (.error (.silent, infoSilent)))
+          | some told =>
+            heard := some told
+        match heard with
+        | some (.finished answer) =>
+          results := results.set! a.index (given answer)
+          ended := ended.push a.fd
+        | some (.more reading) =>
+          still := still.push { a with reading }
+        | none =>
+          still := still.push a
+      asking := still
+      held.set (still.map (·.fd))
+      for fd in ended do
+        close fd
     return results
   finally
-    for (_, task) in ← pending.get do
-      discard <| IO.wait task
+    for fd in ← held.get do
+      close fd
 
 /-- Remove a failed-connect socket, and the notification socket beside it, only while holding its
 name lock, which another process may hold while it reads, so it is tried again until `deadline`,

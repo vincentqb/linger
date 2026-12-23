@@ -80,9 +80,9 @@ done
 # that a write waits on the disk, after a second, a cadence, since it is a notice and decides
 # nothing; its look for the end of a program
 # whose terminal is open, once a second, and the doubling of reapWaitMs up to a second, cadences;
-# the daemon's final drain and an info reply's read, each a poll of at most 100 ms toward the
-# deadline it waits for, cadences; and the reap of a tool killed once its patience ran out, for at
-# most a second, cleanup after the verdict.
+# the daemon's final drain and an info reply's read, one conversation's or a listing's, all in one
+# poll, each a poll of at most 100 ms toward the deadline it waits for, cadences; and the reap of a
+# tool killed once its patience ran out, for at most a second, cleanup after the verdict.
 dl_sites="$(code_grep '(monotonicMs[)]|[^[:alnum:]_.]now) [+] (if [^[:space:]]+ then )?[0-9]|[[:alnum:]]Ms := min [0-9]|- [[:alnum:]_.]+ ≥ [0-9]|[.]stop [[:alnum:]_]+ [0-9]|(^|[^[:alnum:]_.])within [0-9]|← poll .* [1-9][0-9]*$|min [0-9]+ [(]deadline - now[)]|let [[:alnum:]_]*Ms( : [[:alnum:]]+)? := [0-9]' 'Linger/*.lean' \
     ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
     'packages/*.lean' ':!packages/*/Suites/*' ':!packages/*/Proofs/*' ':!packages/*/Tests/*' \
@@ -103,6 +103,7 @@ Linger/Session/WorldCode/Daemon.lean: deadlines := (now + if rt.ptyOpen then 100
 Linger/Session/WorldCode/Daemon.lean: rt := { rt with reapWaitMs := min 1000 (2 * rt.reapWaitMs) }
 Linger/Session/WorldCode/Daemon.lean: let revs ← poll fds (Array.replicate fds.size POLLOUT) (Int32.ofNat (min 100 (deadline - now)))
 Linger/Session/WorldCode/Inventory.lean: let revs ← poll #[fd] #[POLLIN] (Int32.ofNat (min 100 (deadline - now)))
+Linger/Session/WorldCode/Inventory.lean: let revs ← poll fds (fds.map fun _ => POLLIN) (Int32.ofNat (min 100 (deadline - now)))
 packages/os/Os/WorldCode.lean: let reaped := (← monotonicMs) + 1000'
 [ "$dl_sites" = "$expected_sites" ] \
   || fail "the waits the program spells as a number changed; a verdict waits the hang bound, \`Os.hangMs\`, and a cadence or cleanup after a verdict joins the list in scripts/gates/deadlines.sh with its reason:

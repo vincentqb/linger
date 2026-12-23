@@ -93,7 +93,14 @@
 # absolute path, as bash, ssh, glib and Python's `expanduser` find a home (`Env.homeOf`), and which
 # every read of the account's home shares; Lean core reads no account entry, and Std's
 # `getCurrentUser` asks libuv for the effective user id's.
-SHIM_CAP=46
+# 47, 48: a terminal's settings, read and set at once (tcgetattr(3), tcsetattr(3) with TCSANOW), so
+# that an attach hands its terminal back with no process and no thread, which a process at its limit
+# of processes cannot start (`Os.Shell.termRestore`); `stty` sets nothing at once on Linux, and
+# Lean core sets no terminal.
+# 49: whether a thread can start (pthread_create(3) of one that returns, then pthread_join(3)), so
+# that linger starts one only once it can (`Os.Shell.dedicated`): Lean's runtime ends the process
+# when a task's thread cannot start, which would leave a raw terminal raw.
+SHIM_CAP=49
 shim_n="$(code_count 'LEAN_EXPORT' 'packages/os/c/shim.c')"
 [ "$shim_n" -le "$SHIM_CAP" ] \
   || fail "shim grew to $shim_n wrappers (cap $SHIM_CAP); justify the new syscall and bump the cap"

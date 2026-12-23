@@ -146,6 +146,15 @@ private opaque tcgetpgrp (fd : UInt32) : IO Int64
 @[extern "linger_tty_echo"]
 private opaque ttyEcho (fd : UInt32) : IO Int64
 
+@[extern "linger_term_get"]
+private opaque termGet (fd : UInt32) : IO ByteArray
+
+@[extern "linger_term_set"]
+private opaque termSet (fd : UInt32) (settings : @& ByteArray) : IO Unit
+
+@[extern "linger_thread_room"]
+private opaque threadRoom : IO Bool
+
 @[extern "linger_dgram_bind"]
 private opaque dgramBind (path : @& String) : IO UInt32
 

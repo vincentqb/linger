@@ -381,7 +381,11 @@ thp_skips=0
 if [ ! -d /proc/self ] || [ ! -d /sys/kernel/mm/transparent_hugepage ]; then
   thp_skips=1
 fi
-attach_skips=$((2 * thp_skips))
+# The attach suite's check of an attach that can start no thread sets its limit with Linux's
+# prlimit, and says SKIP where there is none.
+prlimit_skips=0
+[ -x /usr/bin/prlimit ] || prlimit_skips=1
+attach_skips=$((2 * thp_skips + prlimit_skips))
 agent_skips=$((agent_skips + thp_skips))
 remote_skips=$((remote_skips + thp_skips))
 # Linux alone tells a listener whose queue of connections is full from a socket nothing listens on:
@@ -405,7 +409,7 @@ else
 fi
 # shellcheck disable=SC2086  # each skip count is a number
 ./.lake/build/bin/suites --suites \
-  manager:173 delivery:62 attach:146:$attach_skips agent:92:$agent_skips \
+  manager:173 delivery:62 attach:147:$attach_skips agent:92:$agent_skips \
   resume:83:$resume_skips watch:53 title:19:$title_skips graphics:9 robust:69:$robust_skips \
   interop:78:$interop_skips recipes:35 status:51 terminal:41 overview:80:$overview_skips \
   remote:98:$remote_skips shells:3 identity:59 \

@@ -2,6 +2,7 @@ module
 
 import Os.CoreCode.Write
 import Os.WorldCode
+import Std.Sync.Mutex
 public import Linger.Session.CoreCode.Wire -- shake: keep (the compiler unfolds `wire.D` publicly)
 public import Linger.Session.CoreSpec
 public import Terminal.CoreCode.Vt
@@ -399,6 +400,79 @@ structure Sample where
 own, which a notification must not interrupt: one sample's worth of sessions is rarely more. -/
 def alertCap : Nat := 16
 
+/-- What an attach asked of its sampler and what the sampler gave: the sample asked for and not yet
+begun, of since when the attach is, the attention the last sample read and when the latest ask of
+each session the client knows of began; the result of the last sample made, until the attach takes
+it; and whether the attach is over, which ends the sampler. -/
+private structure Sampling where
+  /-- The sample asked for and not yet begun. -/
+  asked :
+    Option (Nat × Option (List (String × Linger.Display.Status.Attention)) × List (String × Nat)) :=
+    none
+  /-- The result of the last sample made, until the attach takes it. -/
+  given : Option (Except IO.Error Sample) := none
+  /-- Whether the attach is over. -/
+  done : Bool := false
+
+/-- An attach's sampler: one thread, started before the attach makes its terminal raw, that makes
+each sample the attach asks for, one at a time, so that the attach starts no thread once its
+terminal is raw, where a thread that cannot start would end the process and leave the terminal
+raw. -/
+private structure Sampler where
+  /-- What the attach asked and what the sampler gave. -/
+  state : Std.Mutex Sampling
+  /-- Wakes the sampler once the attach asked for a sample or is over. -/
+  wake : Std.Condvar
+  /-- The sampler's thread, which ends once the attach is over. -/
+  thread : Task (Except IO.Error Unit)
+
+/-- Start a sampler that makes each sample with `sample`, on a thread of its own, once one can
+start (`Os.Shell.dedicated`): `none` when none can, and the attach then shows no sample. -/
+private def Sampler.start
+    (sample :
+      Nat →
+        Option (List (String × Linger.Display.Status.Attention)) →
+        List (String × Nat) → IO Sample) :
+    IO (Option Sampler) := do
+  let state ← Std.Mutex.new ({} : Sampling)
+  let wake ← Std.Condvar.new
+  let loop : IO Unit := do
+    repeat
+      let asked ←
+        state.atomicallyOnce wake
+            (do
+              return (← get).done || (← get).asked.isSome)
+            do
+            let now ← get
+            set { now with asked := none }
+            return if now.done then none else now.asked
+      let some (since, previous, known) := asked | return
+      let made ← (sample since previous known).toBaseIO
+      state.atomically (modify fun now => { now with given := some made })
+  match ← (Os.Shell.dedicated "the attach's sampler" loop).toBaseIO with
+  | .ok thread =>
+    return some { state, wake, thread }
+  | .error _ =>
+    return none
+
+/-- Ask `s` for a sample of since when the attach is, the attention the last sample read and when
+the latest ask of each session the client knows of began. -/
+private def Sampler.ask (s : Sampler) (since : Nat)
+    (previous : Option (List (String × Linger.Display.Status.Attention)))
+    (known : List (String × Nat)) : IO Unit := do
+  s.state.atomically (modify fun now => { now with asked := some (since, previous, known) })
+  s.wake.notifyAll
+
+/-- The sample `s` made since the attach last took one, without waiting for one. -/
+private def Sampler.take (s : Sampler) : IO (Option (Except IO.Error Sample)) :=
+  s.state.atomically (modifyGet fun now => (now.given, { now with given := none }))
+
+/-- End `s`, once the sample it makes, if any, is made: the attach is over. -/
+private def Sampler.stop (s : Sampler) : IO Unit := do
+  s.state.atomically (modify fun now => { now with done := true })
+  s.wake.notifyAll
+  discard <| IO.wait s.thread
+
 /-- The frames an attach client made that its connection has not yet taken, in the order it made
 them, each with how many bytes typed for the session it carries, and how many bytes of the first
 the connection took. -/
@@ -498,11 +572,7 @@ it; leaving, it gives its daemon `replySilenceMs` of silence to take what it hol
 terminal still holds while it is raw, for at most `replyMs`, when it held it back, so that the
 shell that ran the attach reads nothing typed for the session, and tells `unsent` how many bytes of
 both its daemon did not take, once the terminal is handed back, when there are any. -/
-private def converse (name : String) (fd : UInt32)
-    (sample :
-      Nat →
-        Option (List (String × Linger.Display.Status.Attention)) → List (String × Nat) → IO Sample)
-    (readOnly : Bool) (pending : IO.Ref (Option (Task (Except IO.Error Sample))))
+private def converse (name : String) (fd : UInt32) (sampler : Option Sampler) (readOnly : Bool)
     (unsent : Nat → IO Unit) : IO Outcome := do
   try
     watching handbackSignals Outcome.stopped fun stops => do
@@ -521,6 +591,8 @@ private def converse (name : String) (fd : UInt32)
         let mut result : Outcome := .detached
         let mut leaving := false
         let mut nextSummary : Nat := 0
+        -- whether the sampler was asked for a sample the client has not yet taken
+        let mut outstanding := false
         let mut summary := ""
         let mut observer := Terminal.Vt.Parser.of (Terminal.Vt.Vt.init 1 1)
         let mut receivedOutput := false
@@ -549,23 +621,25 @@ private def converse (name : String) (fd : UInt32)
           let since ← monotonicMs
           sendMsg fd (.attach mode cols rows)
           while !leaving do
-            if let some task← pending.get then
-              if ← IO.hasFinished task then
-                pending.set none
-                let fresh ←
-                  match ← IO.wait task with
-                  | .ok sampled =>
-                    previous := some sampled.statuses
-                    known := sampled.known
-                    alerts := (alerts ++ sampled.alerts).take alertCap
-                    pure sampled.summary
-                  | .error _ =>
-                    pure (String.singleton (Linger.Display.status.icon .unknown))
-                titleDirty := titleDirty || fresh != summary
-                summary := fresh
-                nextSummary := (← monotonicMs) + 1000
-            if (← pending.get).isNone && (← monotonicMs) ≥ nextSummary then
-              pending.set (some (← IO.asTask (sample since previous known) Task.Priority.dedicated))
+            if let some s := sampler then
+              if outstanding then
+                if let some made← s.take then
+                  outstanding := false
+                  let fresh ←
+                    match made with
+                    | .ok sampled =>
+                      previous := some sampled.statuses
+                      known := sampled.known
+                      alerts := (alerts ++ sampled.alerts).take alertCap
+                      pure sampled.summary
+                    | .error _ =>
+                      pure (String.singleton (Linger.Display.status.icon .unknown))
+                  titleDirty := titleDirty || fresh != summary
+                  summary := fresh
+                  nextSummary := (← monotonicMs) + 1000
+              if !outstanding && (← monotonicMs) ≥ nextSummary then
+                s.ask since previous known
+                outstanding := true
             let room := Linger.Session.process.attachRoom outbox.held
             if room == 0 then
               heldBack.set true
@@ -673,20 +747,22 @@ private def converse (name : String) (fd : UInt32)
 
 /-- Interactive attach. `readOnly` attaches read-only: output mirrors, keyboard is not
 forwarded, detach key still works. The title appends
-`sample`'s attention summary, and the terminal hears its notifications. An outstanding sample is
-joined after the socket closes, so the daemon sees a detach at once and no sample outlives the
-attachment. Once the terminal is handed back, `unsent` hears how many bytes typed for the session
-its daemon did not take, when it did not take some (`converse`). -/
+`sample`'s attention summary, and the terminal hears its notifications: each sample is made on the
+attach's one sampler, a thread started before the terminal is raw (`Sampler.start`), so that the
+attach starts no thread while it is, and an attach whose process can start none shows no sample.
+The sampler is joined after the socket closes, so the daemon sees a detach at once and no sample
+outlives the attachment. Once the terminal is handed back, `unsent` hears how many bytes typed for
+the session its daemon did not take, when it did not take some (`converse`). -/
 def attach (name : String) (fd : UInt32)
     (sample :
       Nat →
         Option (List (String × Linger.Display.Status.Attention)) → List (String × Nat) → IO Sample)
     (readOnly : Bool := false) (unsent : Nat → IO Unit := fun _ => pure ()) : IO Outcome := do
-  let pending ← IO.mkRef (none : Option (Task (Except IO.Error Sample)))
+  let sampler ← Sampler.start sample
   try
-    converse name fd sample readOnly pending unsent
+    converse name fd sampler readOnly unsent
   finally
-    if let some task← pending.get then
-      discard <| IO.wait task
+    if let some s := sampler then
+      s.stop
 
 end Linger.Session.Shell.Client

@@ -28,6 +28,10 @@ such a paste waits with it, and a signal still ends the client. As it leaves, th
 daemon 10 s to take what it holds and, once it held that much, reads what its terminal still
 holds, so that none of it reaches the shell that ran the attach, and says `N bytes typed for 'NAME'
 were not sent: its daemon did not take them in time`.
+An attach starts no thread once its terminal is raw, and hands the terminal back without starting
+a process or a thread, so that an attach whose process can start no more, at its limit of
+processes, still detaches and leaves the terminal as it found it; any other command that cannot
+start a thread it needs fails, saying so, rather than ending abruptly.
 `linger --help` lists commands, the statuses a session shows and the exit codes.
 A command takes its options before its operands, each at most once and none with an argument, and
 `--` ends them, so a session name that starts with `-` follows it, as `linger kill -- -x`; a new

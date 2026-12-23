@@ -1837,6 +1837,44 @@ LEAN_EXPORT lean_obj_res linger_tty_echo(uint32_t fd) {
     return lean_io_result_mk_ok(lean_box_uint64((uint64_t)r));
 }
 
+/* linger_term_get : UInt32 -> IO ByteArray
+ * The terminal settings of fd as tcgetattr(3) reads them, the bytes of its
+ * struct termios, which linger_term_set puts back as they were. */
+LEAN_EXPORT lean_obj_res linger_term_get(uint32_t fd) {
+    struct termios t;
+    memset(&t, 0, sizeof t);
+    if (tcgetattr((int)fd, &t) < 0) return io_err("tcgetattr");
+    lean_object *bytes = lean_alloc_sarray(1, sizeof t, sizeof t);
+    memcpy(lean_sarray_cptr(bytes), &t, sizeof t);
+    return lean_io_result_mk_ok(bytes);
+}
+
+/* linger_term_set : UInt32 -> @& ByteArray -> IO Unit
+ * Put back on fd the settings linger_term_get read, at once (TCSANOW): what
+ * a program hands its terminal back with, which starts no process and no
+ * thread. Bytes that are not one struct termios are refused (EINVAL). */
+LEAN_EXPORT lean_obj_res linger_term_set(uint32_t fd, b_lean_obj_arg settings) {
+    struct termios t;
+    if (lean_sarray_size(settings) != sizeof t) return io_err_code("tcsetattr", EINVAL);
+    memcpy(&t, lean_sarray_cptr(settings), sizeof t);
+    if (tcsetattr((int)fd, TCSANOW, &t) < 0) return io_err("tcsetattr");
+    return io_ok_unit();
+}
+
+static void *thread_room_probe(void *arg) { return arg; }
+
+/* linger_thread_room : IO Bool
+ * Whether this process can start a thread now: one that returns at once,
+ * started and joined. Lean's runtime aborts the process when a task's thread
+ * cannot start, so a caller asks first and gives up as an error instead. */
+LEAN_EXPORT lean_obj_res linger_thread_room(void) {
+    pthread_t thread;
+    if (pthread_create(&thread, NULL, thread_room_probe, NULL) != 0)
+        return lean_io_result_mk_ok(lean_box(0));
+    pthread_join(thread, NULL);
+    return lean_io_result_mk_ok(lean_box(1));
+}
+
 /* linger_read_link : @& String -> IO String
  * What the symbolic link at path names, whole, as readlink(2) reads it, or
  * "" when there is none to read: no link there (ENOENT, ENOTDIR, EINVAL), as

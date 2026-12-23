@@ -2312,7 +2312,8 @@ refusal, and of one that gave no answer within the bounded wait, what a command 
 the host says (`Serve.Remote.unheard`); and it finds what `ls -r` finds of its hosts
 (`Serve.Remote.listing`), `refused` when a host listed nothing, which exits 1. Finds `stopped`,
 with the signal, when a signal stops it while it queries remote hosts. What the sweep of its local
-rows tells, it tells as it lists them (`tellSwept`). -/
+rows tells, it tells as it lists them (`tellSwept`). With hosts, it lists its local rows on a thread
+of their own while it asks the hosts, and, where none can start (`Os.Shell.dedicated`), first. -/
 private def cmdList (env : Env) (porcelain : Bool)
     (remotes : List (String × Linger.Target.Remote.Transport)) : IO Reply := do
   let (locals, remote) ←
@@ -2322,14 +2323,18 @@ private def cmdList (env : Env) (porcelain : Bool)
             (.ok #[] : Except UInt8 (Array Listed)))
     else
       do
-        let task ←
-          IO.asTask (localRows (reach := reachWord) (told := tellSwept env)) Task.Priority.dedicated
-        try
-          let remote ← listRemotes env.client remotes.toArray
-          let locals ← IO.ofExcept (← IO.wait task)
-          pure (locals, remote)
-        finally
-          discard <| IO.wait task
+        let listing := localRows (reach := reachWord) (told := tellSwept env)
+        match ← (Os.Shell.dedicated "the listing of local sessions" listing).toBaseIO with
+        | .error _ =>
+          let locals ← listing
+          pure (locals, ← listRemotes env.client remotes.toArray)
+        | .ok task =>
+          try
+            let remote ← listRemotes env.client remotes.toArray
+            let locals ← IO.ofExcept (← IO.wait task)
+            pure (locals, remote)
+          finally
+            discard <| IO.wait task
   let remote ←
     match remote with
     | .ok outputs =>

@@ -272,8 +272,8 @@ for tie in \
   'awaited[.]modifyGet fun waiting => match waiting, answering with [|] [(]next, keys[)] :: rest, [.]integer n => if n = [(]next : Int[)] then [(]some [(]hear keys answer[)], rest[)] else [(]none, waiting[)] [|] _, _ => [(]none, waiting[)] match taken with [|] some answer => asks[.]replied answer [|] none => strayed := true' \
   'for line in opening do discard <[|] talk[.]say line let [(]ours, theirs[)] ← socketPair' \
   'if asks[.]isSome then if let some build := Linger[.]App[.]Serve[.]remote[.]refusing readOnly [[]hello[]] then return [.]error [{] [(]← finish talk [[]hello[]][)] with stale := some build [}] for line in opening do' \
-  'IO[.]asTask [(]relayUp talk lock ours id [(]up [(]Serve[.]Remote[.]fenced [[]hello[]][)][)] asks awaited[)]' \
-  'let hear [(]keys : Bool[)] := Serve[.]Remote[.]taken host [(]Linger[.]App[.]Serve[.]remote[.]keysUncounted keys [[]hello[]][)] let down ← IO[.]asTask [(]relayDown talk lock ours id updates down final asks awaited hear[)] [.]dedicated' \
+  'Os[.]Shell[.]dedicated "the relay to the host" [(]relayUp talk lock ours id [(]up [(]Serve[.]Remote[.]fenced [[]hello[]][)][)] asks awaited[)] catch err => talk[.]stop close theirs discard <[|] IO[.]wait down close ours throw err' \
+  'let hear [(]keys : Bool[)] := Serve[.]Remote[.]taken host [(]Linger[.]App[.]Serve[.]remote[.]keysUncounted keys [[]hello[]][)] let down ← try Os[.]Shell[.]dedicated "the relay from the host" [(]relayDown talk lock ours id updates down final asks awaited hear[)] catch err => close ours close theirs throw err' \
   'return [{] asked with heard := Linger[.]App[.]Serve[.]remote[.]heard last 0, wrote := last [}]' \
   'return [{] heard := Linger[.]App[.]Serve[.]remote[.]heard answered status, errors := errorLines [(]← talk[.]errors[)], wrote := answered [}]' \
   'bridgeWith transport terminal client host "session/attach" [[][]] "session/output" [(]fun message => pure [(]Linger[.]App[.]Serve[.]remote[.]relay [(][.]integer 2[)] message[)][)] [(]Linger[.]App[.]Serve[.]remote[.]up [(][.]integer 2[)] name command[)] readOnly asks answerMs' \

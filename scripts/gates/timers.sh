@@ -96,10 +96,11 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     again after a pause that doubles from 1 ms to 50 ms; a talk's read of its output and its
 #     write of its input, in slices of sliceMs (200 ms), with no deadline but its caller's
 #     (`Talk.readBy`, `Talk.writeBy`), and the end of a talk that writes to its standard error, every
-#     10 ms until the deadline its caller gives (`Talk.errorsBy`); a talk's end until a deadline, as
-#     `Talk.wait` looks but each pause cut short at it (`Talk.waitBy`), for `Talk.finishBy`'s
-#     deadline and, for a talk that shares this process's terminal, the grace `Talk.endBy` gives it
-#     after SIGTERM.
+#     10 ms until the deadline its caller gives (`Talk.errorsBy`); the reap of a talk whose errors
+#     no thread could read, which it kills, every 10 ms for at most the hang bound (`Os.hangMs`,
+#     10 s) (`killStarted`); a talk's end until a deadline, as `Talk.wait` looks but each pause cut
+#     short at it (`Talk.waitBy`), for `Talk.finishBy`'s deadline and, for a talk that shares this
+#     process's terminal, the grace `Talk.endBy` gives it after SIGTERM.
 #   Selector/WorldCode: the picker, every 50 ms while it is open, for keys, the escape deadline and
 #     a listing each second.
 #   Session/CoreSpec: no timer: `Failures.nap` is how long the daemon's loop naps after a failed
@@ -132,7 +133,8 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     and the reap of one that has not answered, killed with its process group, as often and as
 #     long.
 #   Session/WorldCode/Inventory: an info reply, until the request's deadline, then reads of what
-#     waits, at most the reply's cap and a frame more: replySilenceMs (10 s) for the one an attach
+#     waits, at most the reply's cap and a frame more, of one conversation alone or of a listing's,
+#     all of them in one poll: replySilenceMs (10 s) for the one an attach
 #     asks for its daemon's protocol level, and replyMs (10 s) for one asked with no deadline; a
 #     listing's, all of them together, listingMs (2 s), a summary's summaryMs (10 s), an export's
 #     exportMs (10 s) and an attached title's sample titleSampleMs (1 s).
@@ -197,6 +199,7 @@ Linger/Session/WorldCode/Daemon.lean: nap deadline 10
 Linger/Session/WorldCode/Daemon.lean: unless ← nap deadline 10 do
 Linger/Session/WorldCode/Daemon.lean: discard <| nap deadline 10
 Linger/Session/WorldCode/Inventory.lean: let revs ← poll #[fd] #[POLLIN] (Int32.ofNat (min 100 (deadline - now)))
+Linger/Session/WorldCode/Inventory.lean: let revs ← poll fds (fds.map fun _ => POLLIN) (Int32.ofNat (min 100 (deadline - now)))
 Linger/Session/WorldCode/Migrate.lean: unless ← Os.Shell.nap deadline 10 do
 Linger/Session/WorldCode/Names.lean: unless ← Os.Shell.nap deadline 10 do
 Linger/Session/WorldCode/Paths.lean: acquire path (Os.Shell.nap deadline 10) listed
@@ -215,6 +218,7 @@ packages/os/Os/WorldCode.lean: unless ← nap deadline 10 do
 packages/os/Os/WorldCode.lean: pause 10
 packages/os/Os/WorldCode/Command.lean: unless ← Os.Shell.nap deadline 5 do
 packages/os/Os/WorldCode/Command.lean: let revents ← Os.Shell.poll #[fd] #[Os.Shell.POLLIN] (Int32.ofNat slice)
+packages/os/Os/WorldCode/Command.lean: unless ← Os.Shell.nap deadline 10 do
 packages/os/Os/WorldCode/Command.lean: discard <| t.input.use fun fd => Os.Shell.poll #[fd] #[Os.Shell.POLLOUT] (Int32.ofNat slice)
 packages/os/Os/WorldCode/Command.lean: unless ← Os.Shell.nap deadline 10 do
 packages/os/Os/WorldCode/Command.lean: Os.Shell.pause step

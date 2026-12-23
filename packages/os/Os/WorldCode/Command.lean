@@ -24,15 +24,38 @@ structure Job where
   stderr : Task (Except IO.Error String)
 
 /-- Spawn `executable` with `args` in a new session and process group, with stdin from
-`/dev/null` and both outputs piped, and start draining each pipe on its own task. -/
-def start (executable : String) (args : Array String) : IO Job := do
+`/dev/null` and both outputs piped, and read each output with `out` and `err` on a thread of its
+own (`Os.Shell.dedicated`), once this process found that one can start: otherwise it throws and
+starts nothing, and when the second cannot start, the process is killed and reaped first. -/
+private def reading (executable : String) (args : Array String)
+    (out err : IO.FS.Handle → IO String) : IO Job := do
+  unless ← Os.Shell.threadRoom do
+    throw (IO.userError s!"{executable}: no thread can start now to read its outputs")
   let child ←
     IO.Process.spawn
         { cmd := executable, args, stdin := .null, stdout := .piped, stderr := .piped,
           setsid := true }
-  let stdout ← IO.asTask child.stdout.readToEnd Task.Priority.dedicated
-  let stderr ← IO.asTask child.stderr.readToEnd Task.Priority.dedicated
-  return { child, stdout, stderr }
+  let readers ←
+    (do
+          let stdout ← Os.Shell.dedicated executable (out child.stdout)
+          let stderr ← Os.Shell.dedicated executable (err child.stderr)
+          return (stdout, stderr)).toBaseIO
+  match readers with
+  | .ok (stdout, stderr) =>
+    return { child, stdout, stderr }
+  | .error failure =>
+    try
+      child.kill
+    catch _ =>
+      pure ()
+    discard <| child.wait.toBaseIO
+    throw failure
+
+/-- Spawn `executable` with `args` in a new session and process group, with stdin from
+`/dev/null` and both outputs piped, and start draining each pipe on its own thread
+(`reading`). -/
+def start (executable : String) (args : Array String) : IO Job :=
+  reading executable args (·.readToEnd) (·.readToEnd)
 
 /-- Drain the whole pipe while retaining at most `limit` bytes. After overflow,
 keep draining so the child cannot block on a full pipe; refuse the result at EOF. -/
@@ -55,14 +78,8 @@ private def readLimited (handle : IO.FS.Handle) (limit : Nat) : IO String := do
 
 /-- A cancellable command with bounded retained output. Standard error retains at
 most 64 KiB; readers still drain both pipes after overflow until collection or cancellation. -/
-def startLimited (executable : String) (args : Array String) (limit : Nat) : IO Job := do
-  let child ←
-    IO.Process.spawn
-        { cmd := executable, args, stdin := .null, stdout := .piped, stderr := .piped,
-          setsid := true }
-  let stdout ← IO.asTask (readLimited child.stdout limit) Task.Priority.dedicated
-  let stderr ← IO.asTask (readLimited child.stderr (64 * 1024)) Task.Priority.dedicated
-  return { child, stdout, stderr }
+def startLimited (executable : String) (args : Array String) (limit : Nat) : IO Job :=
+  reading executable args (readLimited · limit) (readLimited · (64 * 1024))
 
 /-- Collect only a completed child with closed pipes. Clear ownership immediately
 after reaping, before a pipe error can throw: cleanup must never signal a reused PID. -/
@@ -326,16 +343,36 @@ structure Talk where
   not be reaped. -/
   ended : Std.Mutex (Option (Except IO.Error UInt32))
 
+/-- Kill the command `pid` that `talk` just started, which no talk holds yet, with signal 9, and its
+group when it leads one, `isolated`, and reap it, looking every 10 ms until `Os.hangMs` passes
+(`Os.Shell.nap`): a command whose errors no thread can read ends at once. -/
+private def killStarted (pid : UInt32) (isolated : Bool) : IO Unit := do
+  if isolated then
+    discard <| (Os.Shell.signalGroup pid 9).toBaseIO
+  discard <| (Os.Shell.kill pid 9).toBaseIO
+  let deadline := (← Os.Shell.monotonicMs) + Os.hangMs
+  repeat
+    match ← (Os.Shell.reapNohang pid).toBaseIO with
+    | .ok .running =>
+      unless ← Os.Shell.nap deadline 10 do
+        break
+    | _ =>
+      break
+
 /-- Start `executable` with `args`, its standard input and output on pipes its owner holds and its
 standard error read to the end on a dedicated task, of which its last lines are kept: the talk, or
-why the program could not start (`Os.Shell.trySpawnPiped`). Its standard input's end here does not
-block, which no other program sees, as it shares none of this process's ends. An `isolated` command
-leads a new session and process group, so that it reaches no terminal; any other shares this
-process's group and terminal, as a transport asking its user for a password does. Either starts
-with every signal at its default action, none blocked and no descriptor open but its standard
-three. -/
+why the program could not start (`Os.Shell.trySpawnPiped`); and a throw when no thread can start to
+read its errors (`Os.Shell.dedicated`), before the command starts, or once it is killed and reaped
+when the thread could start before it and not after (`killStarted`). Its standard input's end here
+does not block, which no other program sees, as it shares none of this process's ends. An
+`isolated` command leads a new session and process group, so that it reaches no terminal; any other
+shares this process's group and terminal, as a transport asking its user for a password does.
+Either starts with every signal at its default action, none blocked and no descriptor open but its
+standard three. -/
 def talk (executable : String) (args : Array String) (isolated : Bool) :
     IO (Except Os.Shell.SpawnFailure Talk) := do
+  unless ← Os.Shell.threadRoom do
+    throw (IO.userError s!"{executable}: no thread can start now to read its errors")
   match ← Os.Shell.trySpawnPiped executable args isolated with
   | .error failure =>
     return .error failure
@@ -344,7 +381,15 @@ def talk (executable : String) (args : Array String) (isolated : Bool) :
     -- (`Talk.writeBy`)
     Os.Shell.setNonblock piped.input
     let errors ← End.of piped.errors
-    let stderr ← IO.asTask (drainTail errors) Task.Priority.dedicated
+    let stderr ←
+      try
+        Os.Shell.dedicated executable (drainTail errors)
+      catch failure =>
+        killStarted piped.pid isolated
+        errors.close
+        Os.Shell.close piped.input
+        Os.Shell.close piped.output
+        throw failure
     return .ok
         { pid := piped.pid, input := ← End.of piped.input, output := ← End.of piped.output, stderr,
           errorEnd := errors, isolated, ended := ← Std.Mutex.new none }
@@ -573,7 +618,12 @@ def startFeeding {α : Type} (executable : String) (args : Array String) (input 
   | .error failure =>
     throw (IO.userError s!"could not execute '{executable}': {failure.why}")
   | .ok t =>
-    let stdout ← IO.asTask (consume t) Task.Priority.dedicated
+    let stdout ←
+      try
+        Os.Shell.dedicated executable (consume t)
+      catch failure =>
+        t.stop
+        throw failure
     discard <| t.write input
     t.hangUp
     return { talk := t, stdout }
