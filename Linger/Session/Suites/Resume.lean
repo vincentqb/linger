@@ -702,44 +702,120 @@ private def requestDaemon (a : Env) (verb name : String) : IO (Option UInt32) :=
   begunDaemon s!"the daemon of {verb} {name} to run" fun args =>
     args.contains verb && args.any (·.startsWith s!"{a.dir}/logs/{name}.start-")
 
+/-- Whether the pinned process `p` has ended: no longer reached by the pin, as once it is reaped,
+or a zombie, which keeps its id until it is reaped (`hasEnded`), as `signalEnds` asks. -/
+private def pinEnded (p : Os.Shell.Pin) : IO Bool := do
+  return !(← p.alive) || (← hasEnded p.pid)
+
+/-- The number by which Linux's `/proc/<pid>/task/<tid>/syscall` names openat(2) on this host's
+architecture: 257 on x86-64, and 56 on arm64, which numbers its calls by the generic table; `none`
+on any other. -/
+private def openatCall : Option String :=
+  if System.Platform.target.startsWith "x86_64" then some "257"
+  else if System.Platform.target.startsWith "aarch64" then some "56" else none
+
+/-- Whether a thread of the process `pid` waits in an open, asleep in openat(2), as a daemon's first
+save waits in its open of the FIFO at the name's checkpoint's temporary file until a reader opens it
+(`untoldRequest`): by Linux's `/proc/<pid>/task/<tid>/syscall`, which names the call each thread
+is in, and the state its `stat` gives that thread, `S`, a sleep that a signal ends, as the wait for
+a FIFO's reader is, where an open of a file on a local disk waits, if at all, in `D`. `none` where
+no thread's call can be read, as on a host without `/proc`, on an architecture `openatCall` does
+not know, or where the kernel withholds the calls of a process this user may not trace. -/
+private def waitsInOpen (pid : UInt32) : IO (Option Bool) := do
+  let some openat := openatCall | return none
+  let some threads := (← (System.FilePath.readDir s!"/proc/{pid}/task").toBaseIO).toOption
+    | return none
+  let mut read := false
+  for thread in threads do
+    let some call := (← (IO.FS.readFile (thread.path / "syscall")).toBaseIO).toOption | continue
+    let some stat := (← (IO.FS.readFile (thread.path / "stat")).toBaseIO).toOption | continue
+    read := true
+    -- the state is the first word after the thread's name, which the last `)` ends
+    let state := (((stat.splitOn ")").getLastD "").trimAscii.toString.splitOn " ").headD ""
+    if (call.splitOn " ").headD "" == openat && state == "S" then
+      return some true
+  return if read then some false else none
+
+/-- Whether the daemon of a request of the name `name` in `a` has told how the request ended, and
+no command took that report: the report is in the logs directory, beside the request's ticket, its
+wait lock and the temporary file each report is written through (`startFiles`). -/
+private def toldReport (a : Env) (name : String) : IO Bool := do
+  return (← startFiles a name).any fun file =>
+      !(file.endsWith ".ticket" || file.endsWith ".wait" || file.endsWith ".tmp")
+
+/-- What `untoldRequest` writes to the FIFO once its daemon has ended, before it reads as many bytes
+back: as many zeros as a checkpoint's magic has bytes, which no checkpoint begins with, so that
+the read finds a checkpoint's magic where the daemon's first save wrote one, and these where it
+wrote nothing, which no read then waits for. -/
+private def unwritten : ByteArray :=
+  ByteArray.mk (Array.replicate Linger.Session.Checkpoint.magic.length 0)
+
+/-- What a request whose daemon took it and then hung left, and what that daemon did once it could
+go on (`untoldRequest`). -/
+private structure Untold where
+  /-- How long `run` took, in ms. -/
+  waitedMs : Nat
+  /-- Whether the FIFO was made and the daemon, pinned, ended once the FIFO was open. -/
+  went : Bool
+  /-- Whether the daemon's first save wrote the session's checkpoint to the FIFO, which nothing but
+  `untoldRequest` opens, so that the save went through its open of the FIFO. -/
+  reached : Bool
+  /-- The files of the name the daemon left. -/
+  left : List String
+  /-- What `wait` then answers of the name. -/
+  waited : Option UInt32
+  /-- The lines of the name's log that say that it did not start, or `none` when no log is
+  left. -/
+  said : Option (List String)
+  /-- Whether, those files removed, none is left. -/
+  cleaned : Bool
+
 /-- What a command whose daemon took its request and then hung did, and what that daemon did once
 it could go on: the daemon's session's first save writes the temporary file of the name's
 checkpoint (`Resume.saveFirst`), past the daemon's commit point, where a FIFO that nothing
 opens holds it in its open until `run`, which runs the command, has ended and this opens the FIFO
 itself, for reading and writing, which waits for no other end; the save then refuses the FIFO,
 which cannot be flushed, so that the daemon starts nothing, reports why, and ends, removing the
-report, which nothing reads once its command's wait ended (`settle`). This starts no
-process to open the FIFO, and holds its end open until the daemon ended; should the suite be
+report, which nothing reads once its command's wait ended (`settle`). The daemon is pinned
+(`Os.Shell.pin`) once judged one of this suite's own (`Env.owns`): by `run`, into the reference it
+is given, as it finds the daemon while the command runs, or else once `run` has ended
+(`requestDaemon`), so that what this tells of the daemon's end is of that process, however soon it
+ends. This starts no process to open the FIFO, holds its end open until the daemon ended, and then
+reads back what the save wrote to it ahead of what this writes (`unwritten`); should the suite be
 killed while the daemon waits, the batch runner ends that daemon, whose words name the suite's
-directory (`Verify.Runner.endStarted`). What `run` gave and how long it took; whether the FIFO was
-made, the daemon found running once `run` had ended and then ended; the files of the name it left;
-what `wait` then answers of the name, which tells how the request ended from what the daemon kept
-of it (`keptStatus`); the lines of the name's log that say that it did not start, or `none` when no
-log is left; and, those files then removed, whether none is left. -/
-private def untoldRequest {α : Type} (a : Env) (verb name : String) (run : IO α) :
-    IO (α × Nat × Bool × List String × Option UInt32 × Option (List String) × Bool) := do
+directory (`Verify.Runner.endStarted`). What `run` gave, and what the request left (`Untold`): how
+long `run` took; whether the FIFO was made and the daemon, pinned, then ended; whether its first
+save wrote the session's checkpoint to the FIFO; the files of the name it left; what `wait` then
+answers of the name, which tells how the request ended from what the daemon kept of it
+(`keptStatus`); the lines of the name's log that say that it did not start, or `none` when no log
+is left; and, those files then removed, whether none is left. -/
+private def untoldRequest {α : Type} (a : Env) (verb name : String)
+    (run : IO.Ref (Option Os.Shell.Pin) → IO α) : IO (α × Untold) := do
   let fifo := s!"{a.dir}/{name}.ckpt.tmp"
   let made ← IO.Process.output { cmd := "mkfifo", args := #[fifo] }
   let begun ← Os.Shell.monotonicMs
-  let daemon ← IO.mkRef (none : Option UInt32)
+  let pinned ← IO.mkRef (none : Option Os.Shell.Pin)
   let ended ← IO.mkRef false
+  let wrote ← IO.mkRef false
   let (ran, waitedMs) ←
     try
-      let ran ← run
+      let ran ← run pinned
       pure (ran, (← Os.Shell.monotonicMs) - begun)
     finally
-      daemon.set (← requestDaemon a verb name)
+      if (← pinned.get).isNone then
+        if let some pid← requestDaemon a verb name then
+          pinned.set (← Os.Shell.pin pid (a.owns pid))
       if made.exitCode == 0 then
         -- the daemon, held in its first save's open of the FIFO, goes on once this end is open,
         -- and writes its save, far less than the FIFO holds, to it
         let held ← IO.FS.Handle.mk fifo .readWrite
-        match ← daemon.get with
-        | some pid =>
-          ended.set (← await s!"the daemon of {name} to end once its save failed" (hasEnded pid))
-        | none =>
-          pure ()
-        -- this end stays open until the daemon ended, so that its write finds a reader
+        if let some daemon← pinned.get then
+          ended.set (← await s!"the daemon of {name} to end once its save failed" (pinEnded daemon))
+        -- this end stays open until the daemon ended, so that its write finds a reader, and then
+        -- reads what the save wrote ahead of what this writes
+        held.write unwritten
         held.flush
+        wrote.set ((← held.read unwritten.size.toUSize).toList == Linger.Session.Checkpoint.magic)
   let left ← nameFiles a name
   let waited := (← a.cliTimeout #["wait", name]).map (·.1)
   let log := s!"{a.dir}/logs/{name}.log"
@@ -753,40 +829,105 @@ private def untoldRequest {α : Type} (a : Env) (verb name : String) (run : IO �
       IO.FS.removeFile file
     catch _ =>
       pure ()
-  let went := made.exitCode == 0 && (← daemon.get).isSome && (← ended.get)
-  return (ran, waitedMs, went, left, waited, said, (← nameFiles a name).isEmpty)
+  let went := made.exitCode == 0 && (← pinned.get).isSome && (← ended.get)
+  if let some daemon← pinned.get then
+    daemon.close
+  return (ran,
+      { waitedMs, went, reached := ← wrote.get, left, waited, said,
+        cleaned := (← nameFiles a name).isEmpty })
+
+/-- What `stoppedDaemon` saw of the command it ran and of the daemon it stopped. -/
+private structure Stopped where
+  /-- When the daemon was seen stopped, in ms from when the command began, or `none` when it was
+  not. -/
+  stop : Option Nat
+  /-- Whether the daemon was stopped once its first save was seen waiting in its open of the FIFO
+  (`waitsInOpen`), so that the try reached that open, which a host that does not tell what its
+  threads wait in never shows. -/
+  inOpen : Bool
+  /-- How long the command took, in ms. -/
+  tookMs : Nat
+  /-- Whether the daemon, once continued, told how the request ended and, still running, held the
+  name's locks from then on, for `heldMs`, as a daemon whose first writes are late does until they
+  are over (`Disk.releases`). -/
+  held : Bool
+
+/-- How long a try of an untold check watches that the daemon, once it told how its request ended,
+still runs and holds the name's locks, as one whose first save is not over does (`stoppedDaemon`):
+a daemon that lets the name go as it tells does so within it, and each such try pays it once. -/
+private def heldMs : Nat := 1000
 
 /-- Run `command` while the daemon it began for a request of the name `name` in `a`, which runs
 `verb` (`requestDaemon`), is stopped from once it has taken the request's ticket, at its commit
-point, where its session's first save waits at the begin fence (`Session.Disk.waitMs`), so that it
-tells nothing however long the command waits: SIGSTOP once the ticket has gone, which the command
-made before it began the daemon, and SIGCONT once the command has ended, whatever it did, each
-through a pin (`Env.signalOwn`). What the command gave, and when the daemon was seen stopped, in ms
-from when the command began, or `none` when it was not. -/
-private def stoppedDaemon {α : Type} (a : Env) (verb name : String) (command : IO α) :
-    IO (α × Option Nat) := do
+point, past which its session's first save waits at the begin fence (`Session.Disk.waitMs`), so
+that it tells nothing however long the command waits. The daemon is pinned once judged one of this
+suite's own (`Env.owns`), into `pinned`, and stopped and continued through that pin: SIGSTOP once
+the ticket has gone, which the command made before it began the daemon, and, where the host tells
+what its threads wait in (`waitsInOpen`), once its first save waits in its open of the FIFO
+(`untoldRequest`), within half the fence's wait, past which it is stopped wherever it is, so that
+the stop comes within that wait; and SIGCONT once the command has ended, whatever it did. Unless
+the command's answer says that the daemon told it how the request ended (`told`), this then waits,
+under the hang guard, for the daemon, continued, to tell it (`toldReport`), as one does at once
+whose fence's wait passed while it was stopped, or to let go of the name's locks (`lockFiles`,
+`Os.Shell.lockHeld`) or end, and then watches, for `heldMs`, that it still runs and holds them.
+What the command gave, and what this saw (`Stopped`): when the daemon was seen stopped, and whether
+in that open; how long the command took, which leaves out those waits; and whether the daemon told
+and, still running, held the name's locks from then on. -/
+private def stoppedDaemon {α : Type} (a : Env) (verb name : String)
+    (pinned : IO.Ref (Option Os.Shell.Pin)) (told : α → Bool) (command : IO α) : IO (α × Stopped) :=
+  do
   let begun ← Os.Shell.monotonicMs
   let task ← IO.asTask command Task.Priority.dedicated
-  let found ← IO.mkRef (none : Option UInt32)
-  try
-    let held ←
-      match ← requestDaemon a verb name with
-      | none =>
-        pure none
-      | some pid =>
-        found.set (some pid)
-        let taken ←
-          await s!"the daemon of {name} to take its request's ticket" do
-              return !(← startFiles a name).any (·.endsWith ".ticket")
-        let sent := taken && (← a.signalOwn pid Os.Shell.sigstop)
-        if sent && (← await s!"the daemon of {name} to stop" (stopped pid)) then
-          pure (some ((← Os.Shell.monotonicMs) - begun))
-        else
-          pure none
-    return (← IO.ofExcept (← IO.wait task), held)
-  finally
-    if let some pid← found.get then
-      discard <| a.signalOwn pid Os.Shell.sigcont
+  let (ran, (stop, inOpen), tookMs) ←
+    try
+      let stop ←
+        match ← requestDaemon a verb name with
+        | none =>
+          pure (none, false)
+        | some pid =>
+          pinned.set (← Os.Shell.pin pid (a.owns pid))
+          match ← pinned.get with
+          | none =>
+            pure (none, false)
+          | some daemon =>
+            let taken ←
+              await s!"the daemon of {name} to take its request's ticket" do
+                  return !(← startFiles a name).any (·.endsWith ".ticket")
+            -- a save in its open stays there until `untoldRequest` opens the FIFO, past the command
+            let inOpen ←
+              if taken && (← waitsInOpen pid).isSome then
+                waitFor (Linger.Session.Disk.waitMs / 2) (return (← waitsInOpen pid) == some true)
+              else
+                pure false
+            let sent := taken && (← daemon.signal Os.Shell.sigstop)
+            if sent && (← await s!"the daemon of {name} to stop" (stopped pid)) then
+              pure (some ((← Os.Shell.monotonicMs) - begun), inOpen)
+            else
+              pure (none, false)
+      let ran ← IO.ofExcept (← IO.wait task)
+      pure (ran, stop, (← Os.Shell.monotonicMs) - begun)
+    finally
+      if let some daemon← pinned.get then
+        discard <| daemon.signal Os.Shell.sigcont
+  let held ←
+    match ← pinned.get with
+    | some daemon =>
+      if told ran then
+        pure false
+      else
+        let holds : IO Bool := do
+          return !(← pinEnded daemon) && (← (lockFiles a name).allM Os.Shell.lockHeld)
+        let came ←
+          await
+              s!"the daemon of {name}, continued, to tell how its request ended, or to let go of \
+                the name"
+              (return (← toldReport a name) || !(← holds))
+        -- once it told, it holds the name until its first save is over, which only
+        -- `untoldRequest` ends
+        pure (came && (← holds) && !(← waitFor heldMs (return !(← holds))))
+    | none =>
+      pure false
+  return (ran, { stop, inOpen, tookMs, held })
 
 /-- When a try saw its daemon stopped (`stoppedDaemon`), as its check's line says it. -/
 private def stopText : Option Nat → String
@@ -835,87 +976,120 @@ private def untoldTries : Nat := 3
 
 /-- What one try of an untold check found (`untoldTried`). -/
 private structure UntoldTry where
-  /-- Whether the command said, before its waits had passed, that the session's first writes did
-  not reach the disk in time (`lateLine`): its daemon went on past the begin fence's wait from its
-  commit point, so that the stop came too late, or never. -/
-  late : Bool
+  /-- Why the try is not judged, or `none` when it is: as where its command said, before its waits
+  had passed, that the session's first writes did not reach the disk in time (`lateLine`), its
+  daemon having gone on past the begin fence's wait from its commit point, so that the stop came
+  too late, or never (`toldLate`); or where its daemon's first save never wrote to the FIFO
+  (`Untold.reached`) and was not seen waiting in its open when the daemon was stopped
+  (`Stopped.inOpen`), so that the stop came before that save began, which the fence then gave up
+  as the daemon went on past its wait, and the try never reached the path its check is about, a
+  first save the FIFO holds in its open (`unjudgedWhy`). A try whose daemon was stopped in that open
+  is judged, and fails where the save then never wrote. -/
+  unjudged : Option String
   /-- Whether the try found what its check claims. -/
   ok : Bool
   /-- What the try found, as its check's line says it. -/
   found : String
 
+/-- Why a try whose daemon told that its first writes did not reach the disk in time, before it was
+stopped, is not judged (`UntoldTry.unjudged`). -/
+private def toldLate : String :=
+  s!"its daemon told that its first writes did not reach the disk within \
+    {Linger.Session.Disk.waitMs / 1000} s before it was stopped"
+
+/-- Why a try of an untold check is not judged, of whether its command heard, before its waits had
+passed, that its daemon's first writes are late (`late`, `toldLate`), of what its request left
+(`Untold`) and of where its daemon was stopped (`Stopped`), as where its daemon's first save never
+wrote to the FIFO and was not seen in its open: `none` when it is judged (`UntoldTry.unjudged`). -/
+private def unjudgedWhy (late : Bool) (u : Untold) (s : Stopped) : Option String :=
+  if late then some toldLate
+  else
+    if u.reached || s.inOpen then none
+    else
+      some
+        "its daemon's first save never wrote to the FIFO: the stop came before that save \
+            began, which the begin fence then gave up"
+
 /-- Run an untold check, whose premise bounds time from above: its daemon, which a busy host may
 be slow to find among its processes, is stopped past its commit point within the begin fence's
-wait for its session's first save (`stoppedDaemon`). Each try runs `body` in a directory of its
-own, `<slug>-<try>` in `e`'s, beside the rest (`together`). A try whose daemon told that its first
-writes are late (`UntoldTry.late`) is not judged, whatever else it found, and the next one runs,
-up to `untoldTries`. The first try judged is the check's verdict, on the line `claim` and what the
-try found; when none was judged, the check fails, saying that the stop never came in time. It never
-passes on a try it did not judge, and it judges each other try on what its command answered, so
-that a wrong answer fails. -/
+wait for its session's first save (`stoppedDaemon`), which the FIFO is to hold in its open
+(`untoldRequest`). Each try runs `body` in a directory of its own, `<slug>-<try>` in `e`'s, beside
+the rest (`together`). A try that did not reach that path (`UntoldTry.unjudged`) is not judged,
+whatever else it found, and the next one runs, up to `untoldTries`. The first try judged is the
+check's verdict, on the line `claim` and what the try found; when none was judged, the check fails,
+saying why each was not. It never passes on a try it did not judge, and it judges each other try on
+what its command answered and its daemon did, so that a wrong answer fails. -/
 private def untoldTried (e : Env) (slug claim : String) (body : Env → IO UntoldTry) : IO Unit := do
+  let mut why : List String := []
   for attempt in List.range untoldTries do
     let tried ← body (← e.apart s!"{slug}-{attempt + 1}")
-    unless tried.late do
+    match tried.unjudged with
+    | none =>
       expect tried.ok s!"{claim} ({tried.found})"
       return
-    IO.println
-        s!"note: resume {slug}: try {attempt + 1} of {untoldTries} is not judged: its daemon told \
-        that its first writes did not reach the disk within {Linger.Session.Disk.waitMs / 1000} s \
-        before it was stopped ({tried.found})"
-  expect false
-      s!"{claim} (the stop never came in time: in each of {untoldTries} tries, the daemon told \
-      that its first writes did not reach the disk before it was stopped)"
+    | some reason =>
+      why := why ++ [s!"try {attempt + 1}: {reason}"]
+      IO.println
+          s!"note: resume {slug}: try {attempt + 1} of {untoldTries} is not judged: {reason} \
+          ({tried.found})"
+  expect false s!"{claim} (no try of {untoldTries} was judged: {"; ".intercalate why})"
 
 /-- A request's answer is true (`one_owner`): a start whose daemon took its request and is stopped
 past its commit point, within the begin fence's wait for its session's first save, which a FIFO
-holds, answers 124 once its wait and the wait for a daemon that took the request, `takenWaitMs`,
-have passed, saying that it cannot tell whether the program started, which that daemon decides,
-where it waited while the daemon lived (`stoppedDaemon`); the daemon, once it can go on, starts
+holds in its open, answers 124 once its wait and the wait for a daemon that took the request,
+`takenWaitMs`, have passed, saying that it cannot tell whether the program started, which that
+daemon decides, where it waited while the daemon lived (`stoppedDaemon`); the daemon, once it can
+go on, tells it at once and holds the name until that save is over (`Disk.releases`), starts
 nothing and, since nothing told how the request ended, keeps it (`told_once`): its log says it
 once, its end record holds the status it reported, which `wait` then tells, and its report goes
-(`untoldRequest`, `kept`). Each try runs in a directory of its own, and one whose daemon was
-stopped too late is not judged (`untoldTried`). -/
+(`untoldRequest`, `kept`). Each try runs in a directory of its own, and one that did not reach
+that save in its open is not judged (`untoldTried`). -/
 private def untoldStartChecks (e : Env) : IO Unit := do
   let name := "unts"
   let waits := Linger.App.client.startWaitMs + Linger.App.client.takenWaitMs
   let line :=
     s!"linger: session '{name}': its daemon has not said within {waits / 1000} s whether it \
       started (see "
+  let toldIt (started : Option (UInt32 × String × String)) : Bool :=
+    has ((started.map (·.2.2)).getD "") (lateLine name)
   untoldTried e "untold-start"
-      s!"a start whose daemon took its request and is stopped as it waits for its first save \
-        answers 124 once {waits / 1000} s have passed, saying that it cannot tell whether the \
-        program started, and the daemon starts nothing once it can go on and keeps how the \
-        request ended, which nothing told, in its log, once, and in its end record, which wait \
-        tells"
+      s!"a start whose daemon took its request and is stopped as its first save waits in its \
+        open answers 124 once {waits / 1000} s have passed, saying that it cannot tell whether \
+        the program started, and the daemon, once it can go on, holds the name until that save \
+        is over, starts nothing and keeps how the request ended, which nothing told, in its log, \
+        once, and in its end record, which wait tells"
       fun a => do
-      -- the command's waits, then only a hang
-      let run :=
-        stoppedDaemon a "__start" name (a.cliTimeout #["start", name, "/bin/cat"] (waits + hangMs))
-      let ((started, stop), waitedMs, went, left, waited, said, cleaned) ←
-        untoldRequest a "__start" name run
+      let ((started, s), u) ←
+        untoldRequest a "__start" name fun pinned =>
+            -- the command's waits, then only a hang
+            stoppedDaemon a "__start" name pinned toldIt
+              (a.cliTimeout #["start", name, "/bin/cat"] (waits + hangMs))
       a.endSessions
       let err := (started.map (·.2.2)).getD ""
       return {
-          late := has err (lateLine name) && waitedMs < waits
+          unjudged := unjudgedWhy (toldIt started && s.tookMs < waits) u s
           ok :=
-            stop.isSome && started.any (fun (rc, _, err) => rc == 124 && has err line) &&
-              waitedMs ≥ waits &&
-              went &&
-              kept a name left waited said &&
-              cleaned
+            s.stop.isSome && started.any (fun (rc, _, err) => rc == 124 && has err line) &&
+              s.tookMs ≥ waits &&
+              u.went &&
+              u.reached &&
+              s.held &&
+              kept a name u.left u.waited u.said &&
+              u.cleaned
           found :=
-            s!"{stopText stop}, {started.map (·.1)}, {waitedMs} ms, went={went}, left {left}, \
-              wait {waited}, said {said}, cleaned={cleaned}: {err.quote}" }
+            s!"{stopText s.stop}, inOpen={s.inOpen}, {started.map (·.1)}, {s.tookMs} ms, \
+              went={u.went}, reached={u.reached}, held={s.held}, left {u.left}, wait \
+              {u.waited}, said {u.said}, cleaned={u.cleaned}: {err.quote}" }
 
 /-- A request's answer is true (`one_owner`): an attach whose daemon took its request and is
 stopped past its commit point, within the begin fence's wait for its session's first save, which a
-FIFO holds, so that it never listens, answers 124 once its wait for the socket and the wait for a
-daemon that took the request, `takenWaitMs`, have passed, on `start`'s line, that it cannot tell
-whether the program started (`stoppedDaemon`); the daemon, once it can go on, starts nothing and,
-since nothing told how the request ended, keeps it, in its log, once, and in its end record, which
+FIFO holds in its open, so that it never listens, answers 124 once its wait for the socket and the
+wait for a daemon that took the request, `takenWaitMs`, have passed, on `start`'s line, that it
+cannot tell whether the program started (`stoppedDaemon`); the daemon, once it can go on, tells it
+at once and holds the name until that save is over (`Disk.releases`), starts nothing and, since
+nothing told how the request ended, keeps it, in its log, once, and in its end record, which
 `wait` then tells, and its report goes (`untoldRequest`, `kept`). Each try runs in a directory of
-its own, and one whose daemon was stopped too late is not judged (`untoldTried`). -/
+its own, and one that did not reach that save in its open is not judged (`untoldTried`). -/
 private def untoldAttachChecks (e : Env) : IO Unit := do
   let name := "unta"
   let waits := Linger.App.client.socketWaitCapMs + Linger.App.client.takenWaitMs
@@ -923,15 +1097,15 @@ private def untoldAttachChecks (e : Env) : IO Unit := do
     s!"linger: session '{name}': its daemon has not said within {waits / 1000} s whether it \
       started (see "
   untoldTried e "untold-attach"
-      s!"an attach whose daemon took its request and is stopped as it waits for its first save \
-        answers 124 once {waits / 1000} s have passed, on start's line, that it cannot tell \
-        whether the program started, and the daemon starts nothing once it can go on and keeps \
-        how the request ended, which nothing told, in its log, once, and in its end record, which \
-        wait tells"
+      s!"an attach whose daemon took its request and is stopped as its first save waits in its \
+        open answers 124 once {waits / 1000} s have passed, on start's line, that it cannot tell \
+        whether the program started, and the daemon, once it can go on, holds the name until that \
+        save is over, starts nothing and keeps how the request ended, which nothing told, in its \
+        log, once, and in its end record, which wait tells"
       fun a => do
-      let (((shown, ended), stop), waitedMs, went, left, waited, said, cleaned) ←
-        untoldRequest a "__daemon" name <|
-            stoppedDaemon a "__daemon" name do
+      let (((shown, ended), s), u) ←
+        untoldRequest a "__daemon" name fun pinned =>
+            stoppedDaemon a "__daemon" name pinned (fun (shown, _) => has shown (lateLine name)) do
               let client ← a.spawn #["attach", name]
               try
                 -- the attach's waits, then only a hang
@@ -944,15 +1118,18 @@ private def untoldAttachChecks (e : Env) : IO Unit := do
                 client.bye (sendDetach := false)
       a.endSessions
       return {
-          late := has shown (lateLine name) && waitedMs < waits
+          unjudged := unjudgedWhy (has shown (lateLine name) && s.tookMs < waits) u s
           ok :=
-            stop.isSome && has shown line && ended == some (.exited 124) && waitedMs ≥ waits &&
-              went &&
-              kept a name left waited said &&
-              cleaned
+            s.stop.isSome && has shown line && ended == some (.exited 124) && s.tookMs ≥ waits &&
+              u.went &&
+              u.reached &&
+              s.held &&
+              kept a name u.left u.waited u.said &&
+              u.cleaned
           found :=
-            s!"{stopText stop}, {repr ended}, {waitedMs} ms, went={went}, left {left}, wait \
-              {waited}, said {said}, cleaned={cleaned}: {shown.quote}" }
+            s!"{stopText s.stop}, inOpen={s.inOpen}, {repr ended}, {s.tookMs} ms, \
+              went={u.went}, reached={u.reached}, held={s.held}, left {u.left}, wait \
+              {u.waited}, said {u.said}, cleaned={u.cleaned}: {shown.quote}" }
 
 /-- A request's answer is true (`one_owner`): an attach whose daemon took its request and whose
 session's first save the disk holds up past the begin fence's wait, a FIFO at the checkpoint's
@@ -966,8 +1143,8 @@ private def lateFirstAttachChecks (e : Env) : IO Unit := do
   let a ← e.apart "late-first-attach"
   let name := "lfat"
   let line := lateLine name
-  let ((shown, ended), waitedMs, went, left, waited, said, cleaned) ←
-    untoldRequest a "__daemon" name do
+  let ((shown, ended), u) ←
+    untoldRequest a "__daemon" name fun _ => do
         let client ← a.spawn #["attach", name]
         try
           let shown ← drainToEnd client.fd s!"the attach of {name} to end its output"
@@ -978,46 +1155,50 @@ private def lateFirstAttachChecks (e : Env) : IO Unit := do
           client.bye (sendDetach := false)
   a.endSessions
   expect
-      (has shown line && ended == some (.exited 124) && waitedMs ≥ Linger.Session.Disk.waitMs &&
-        waitedMs < Linger.App.client.socketWaitCapMs &&
-        went &&
-        left.isEmpty &&
-        waited == some (Linger.Os.Answer.code .notFound) &&
-        said.isNone &&
-        cleaned)
+      (has shown line && ended == some (.exited 124) && u.waitedMs ≥ Linger.Session.Disk.waitMs &&
+        u.waitedMs < Linger.App.client.socketWaitCapMs &&
+        u.went &&
+        u.left.isEmpty &&
+        u.waited == some (Linger.Os.Answer.code .notFound) &&
+        u.said.isNone &&
+        u.cleaned)
       s!"an attach whose first save is not on disk within the begin fence's wait answers 124, on \
         start's line, that the session did not start, and its daemon starts nothing and, the \
         attach having told it, leaves nothing of the session, its log included ({repr ended}, \
-        {waitedMs} ms, went={went}, left {left}, wait {waited}, said {said}, \
-        cleaned={cleaned}: {shown.quote})"
+        {u.waitedMs} ms, went={u.went}, left {u.left}, wait {u.waited}, said {u.said}, \
+        cleaned={u.cleaned}: {shown.quote})"
 
 /-- A request's report goes as its command does (`one_owner`): a start killed as it waits for a
 daemon that took its request and hangs past its commit point, its session's first save held by a
 FIFO, leaves nothing of its request once that daemon can go on, which starts nothing and removes
 the report it wrote, which no command reads once its own is gone, and the request's wait lock,
 which the kernel let go with the command, and, since nothing told how the request ended, keeps it,
-in its log, once, and in its end record, which `wait` then tells (`untoldRequest`, `kept`). It
-runs in a directory of its own, beside the rest (`together`). -/
+in its log, once, and in its end record, which `wait` then tells (`untoldRequest`, `kept`). The
+daemon is pinned as the start waits for it. It runs in a directory of its own, beside the rest
+(`together`). -/
 private def killedStartChecks (e : Env) : IO Unit := do
   let a ← e.apart "killed-start"
   let name := "kils"
-  let ((killed, ended), _, went, left, waited, said, cleaned) ←
-    untoldRequest a "__start" name do
+  let ((killed, ended), u) ←
+    untoldRequest a "__start" name fun pinned => do
         let client ← a.spawn #["start", name, "/bin/cat"]
         try
           -- the command holds its request's wait lock once its daemon runs
-          let running := (← requestDaemon a "__start" name).isSome
-          let killed := running && (← Os.Shell.signalChild client.pid 9)
+          if let some pid← requestDaemon a "__start" name then
+            pinned.set (← Os.Shell.pin pid (a.owns pid))
+          let killed := (← pinned.get).isSome && (← Os.Shell.signalChild client.pid 9)
           pure (killed, ← client.awaitEnding s!"the start of {name} to end once killed")
         finally
           client.bye (sendDetach := false)
   a.endSessions
-  expect (killed && ended == some (.signaled 9) && went && kept a name left waited said && cleaned)
+  expect
+      (killed && ended == some (.signaled 9) && u.went && kept a name u.left u.waited u.said &&
+        u.cleaned)
       s!"a start killed as it waits for a daemon that took its request and hangs in its first save \
         leaves nothing of its request once the daemon can go on, which starts nothing and keeps \
         how the request ended, which nothing told, in its log, once, and in its end record, which \
-        wait tells (killed={killed}, {repr ended}, went={went}, left {left}, wait {waited}, said \
-        {said}, cleaned={cleaned})"
+        wait tells (killed={killed}, {repr ended}, went={u.went}, left {u.left}, wait {u.waited}, \
+        said {u.said}, cleaned={u.cleaned})"
 
 /-- A request's ending is told once (`told_once`): a start whose daemon ends before its commit
 point, killed as it waits for the name's lock in the state directory, which another process holds,
@@ -1171,7 +1352,7 @@ private def unsaidChecks (e : Env) : IO Unit := do
       a.endSessions
       let err := (started.map (·.2.2)).getD ""
       return {
-          late := has err (lateLine name)
+          unjudged := if has err (lateLine name) then some toldLate else none
           ok :=
             stopAt.isSome && unsaved &&
               started.any
@@ -1221,7 +1402,7 @@ private def unsaidAttachChecks (e : Env) : IO Unit := do
       let ((shown, ended), stopAt, unsaved, left, logged) ← unsaidRequest a "__daemon" name attach
       a.endSessions
       return {
-          late := has shown (lateLine name)
+          unjudged := if has shown (lateLine name) then some toldLate else none
           ok :=
             stopAt.isSome && unsaved &&
               ended == some (.exited (Linger.Os.Answer.code .failed).toUInt8) &&
@@ -2590,8 +2771,8 @@ private def silentChecks (e : Env) : IO Unit := do
 /-- The resume suite: checkpoint, crash and restore, and where a resume runs. The late resume and
 the late attach, which wait out their commands' 30 s, the start and the attach whose daemon is
 stopped past its commit point, which wait out their commands' waits and `takenWaitMs`, and try
-again when the stop came too late (`untoldTried`), the attach
-whose daemon's first save is late, the start killed as it waits for a daemon whose first save
+again when the stop came too late, or before their daemon's first save began (`untoldTried`), the
+attach whose daemon's first save is late, the start killed as it waits for a daemon whose first save
 hangs, the starts whose daemon ends before its commit point or after it without a word, the
 resume killed as it waits for a daemon short of its commit point,
 the attach that gives up on a held name, which waits out `Wait.heldNameMs`, the attaches whose
