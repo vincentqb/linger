@@ -105,7 +105,7 @@ printf '%s\n' "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode.lean)"
 # command that hands its daemon over its own, `upgradeWaitMs`, since the new image answers only
 # once it serves.
 printf '%s\n' "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Client.lean)" \
-  | CG_RE='(^|[[:space:]])def oneShot [(]name : String[)] [(]m : Msg[)] [(]sink : ByteArray → IO Unit[)] [(]untilDone : Bool := true[)] [(]silenceMs : Int32 := replySilenceMs[)] : IO [(]Option Drained[)] := do([[:space:]]|$)' \
+  | CG_RE='(^|[[:space:]])def oneShot [(]name : String[)] [(]m : Msg[)] [(]sink : ByteArray → IO Unit[)] [(]untilDone : Bool := true[)] [(]silenceMs : Int32 := replySilenceMs[)] : IO [(]Except Linger[.]Session[.]Start[.]Dial Drained[)] := do([[:space:]]|$)' \
     awk "$CODE_AWK" >/dev/null \
   || fail "a one-shot request must default to the reply silence budget"
 [ "$(code_count 'silenceMs := ' 'Linger/App/*.lean' 'Linger/Session/WorldCode/*.lean')" -eq 2 ] \
@@ -145,7 +145,7 @@ for tie in \
   'if Linger[.]App[.]client[.]runsImage stuck then let name := [(][(]← cmdlineOf [(]← getpid[)][)][.]head[?][)][.]getD "linger" say env [(]runsImageSaid s[.]name[)] try execFd image name argv[.]toArray' \
   'if takerEnded && marks[.]contains [.]stopped && !marks[.]contains [.]resumed then' \
   'if stopped && [(]← holds s d[)] then try discard <[|] d[.]signal sigcont' \
-  'let request := Msg[.]upgrade env[.]exe[.]toUTF8[.]toList match ← Client[.]oneShot s[.]id request unshown [(]silenceMs := upgradeWaitMs[)] with [|] some [.]done => return none' \
+  'let request := Msg[.]upgrade env[.]exe[.]toUTF8[.]toList match ← Client[.]oneShot s[.]id request unshown [(]silenceMs := upgradeWaitMs[)] with [|] [.]ok [.]done => return none' \
   'private def reachWord [(]info : List [(]String × String[)][)] : Option String := some [(]Linger[.]App[.]client[.]reach Linger[.]App[.]cli[.]build info[)][.]word'; do
   flat_has "$cli_code" "$tie" \
     || fail "a command reaches its daemon other than as Linger.App.client's handover, reach and refusal decide: $tie"

@@ -66,8 +66,11 @@ done
 # second, a cadence; the picker's poll, every 50 ms, a cadence; its listing each second, a cadence;
 # the stop of a listing command it no longer wants, a second after SIGTERM, cleanup after a
 # verdict; an attach's and a saved view's polls for a resize, every 200 ms, and an attach's title
-# sample once a second, cadences; the daemon's notice that a write waits on the disk, after a
-# second, a cadence, since it is a notice and decides nothing; its look for the end of a program
+# sample once a second, cadences; an attach's look, once its hold filled and it leaves, for more of
+# what its terminal holds, 100 ms after the last, a window that decides only how much of what the
+# person typed the attach reads before the shell that ran it reads the rest; the daemon's notice
+# that a write waits on the disk, after a second, a cadence, since it is a notice and decides
+# nothing; its look for the end of a program
 # whose terminal is open, once a second, and the doubling of reapWaitMs up to a second, cadences;
 # the daemon's final drain and an info reply's read, each a poll of at most 100 ms toward the
 # deadline it waits for, cadences; and the reap of a tool killed once its patience ran out, for at
@@ -83,8 +86,9 @@ Linger/Selector/WorldCode.lean: let ready ← poll fds events 50
 Linger/Selector/WorldCode.lean: nextListing := (← monotonicMs) + 1000
 Linger/Selector/WorldCode.lean: Os.Shell.Command.stop pending 1000
 Linger/Session/WorldCode/Client.lean: let ready ← poll fds events 200
+Linger/Session/WorldCode/Client.lean: let ready ← poll #[stdinFd] #[POLLIN] 100
 Linger/Session/WorldCode/Client.lean: nextSummary := (← monotonicMs) + 1000
-Linger/Session/WorldCode/Client.lean: let revs ← poll #[stdinFd, fd] #[POLLIN, POLLIN] 200
+Linger/Session/WorldCode/Client.lean: let revs ← poll #[stdinFd, fd] #[reads, writes] 200
 Linger/Session/WorldCode/Daemon.lean: let tellAt := (← monotonicMs) + 1000
 Linger/Session/WorldCode/Daemon.lean: deadlines := (now + if rt.ptyOpen then 1000 else rt.reapWaitMs) :: deadlines
 Linger/Session/WorldCode/Daemon.lean: rt := { rt with reapWaitMs := min 1000 (2 * rt.reapWaitMs) }

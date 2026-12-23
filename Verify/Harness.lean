@@ -991,7 +991,8 @@ so that a write never blocks, and while it is full the write waits for room, whi
 as it reads, until `ms` have passed since it last took some, when it is reported as the wait for
 `what` (`hung`): a client whose reader takes nothing more, as one whose `serve` reads no input,
 fails the check that wrote to it instead of holding the suite. Whether all of it went, a terminal
-whose reader is gone taking no more. Every write a suite makes to a client goes through it. -/
+whose reader is gone taking no more. Every write a suite makes to a client goes through it, or
+through `Client.fill`, which tells how much a client that reads no further took. -/
 def Client.put (c : Client) (bytes : ByteArray) (what : String) (ms := hangMs) : IO Bool := do
   setNonblock c.fd
   let mut off : Nat := 0
@@ -1020,6 +1021,30 @@ def Client.type (c : Client) (s : String) : IO Unit := do
 a buffer at a time (`Client.put`): whether all of it went. -/
 def Client.paste (c : Client) (s : String) (what := "the client to take a paste") (ms := hangMs) :
     IO Bool := c.put s.toUTF8 what ms
+
+/-- Write as much of `bytes` to a client's terminal as it takes, as `Client.put` writes, attempt
+after attempt, each from where the last one stopped, until it took all of them or none for
+`quietMs`: how many it took. A client that reads its terminal no further, as an attach whose
+daemon took nothing and whose hold filled reads it no further (`Session.Attach.room`), takes no
+more, which this tells, and is no hang. -/
+def Client.fill (c : Client) (bytes : ByteArray) (quietMs : Nat) : IO Nat := do
+  setNonblock c.fd
+  let mut off : Nat := 0
+  let mut deadline := (← monotonicMs) + quietMs
+  repeat
+    match Os.Write.next bytes.size off (← write c.fd bytes (USize.ofNat off)) with
+    | .write to =>
+      off := to
+      deadline := (← monotonicMs) + quietMs
+    | .await =>
+      if (← monotonicMs) ≥ deadline then
+        return off
+      let _ ← poll #[c.fd] #[POLLOUT] 50
+    | .done =>
+      return bytes.size
+    | .gone =>
+      return off
+  return off
 
 /-- Send the detach key (`Client.put`). Suites never touch `write` themselves. -/
 def Client.detach (c : Client) : IO Unit := do

@@ -74,7 +74,7 @@ theorem Bounded.answer_held {V S H Pl : Type}
     (h : Bounded boot load step peers fields nextTick Q K I) :
     (∀ held chunk next, Q.gather held chunk = some next → next.size ≤ Q.answerCap) ∧
       ∀ held : ByteArray, held.size ≤ Q.answerCap → held.size + Q.room held = Q.answerCap + 1 := by
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, answerCap, room, gather⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, answerCap, room, gather, -⟩ := h
   rw [answerCap, room, gather]
   exact ⟨Upgrade.gather_size, Upgrade.room_add⟩
 

@@ -1196,7 +1196,12 @@ daemon answered nothing in time, so that nothing was sent; that it could not fin
 what its daemon did not confirm, with no drop told; that no session holds the name, `missing`, as a
 shell answers for a command it cannot find, when no daemon answers for it, and the same when its
 daemon says that its session ended, whether it exited or holds the name for its last writes, one
-meaning for both; and what it says of each is `Send.says`; a visit shows, tells and discards an
+meaning for both; and what it says of each is `Send.says`; a command whose daemon took none of its
+connections for as long as it connects again (`Session.Start.Dial.late`), to which it sent nothing,
+answers late, as of a daemon that did not answer in time, and says so (`Connect.says`), never that
+no session holds the name of one whose daemon lives; an attach that left holding bytes typed for
+its session that its daemon did not take says how many (`Attach.says`); a visit shows, tells and
+discards an
 ended session's record, and resumes, or shows when read-only, a saved or running session, or a
 name with no record; and the fields of a program's ending are its outcome's, distinct endings
 showing distinct fields. A wait decides after each look as the spec's does (`Wait.decide`), giving
@@ -1264,6 +1269,8 @@ def AnswersTrue {V W : Type} (store : Session.Checkpoint.Store V) (I : Import.Im
       K.send .gone = .missing ∧
       K.send .ended = K.send .gone ∧
       ∀ name total heard, K.sendSays name total heard = Send.says name total heard) ∧
+    (K.unconnected = .late ∧ ∀ name, K.unconnectedSays name = Connect.says name) ∧
+    (∀ name unsent, K.unsentSays name unsent = Attach.says name unsent) ∧
     (∀ o, endingFields (.program o) = outcomeFields o) ∧
     (∀ e₁ e₂, endingFields e₁ = endingFields e₂ → e₁ = e₂) ∧
     (∀ (deadline heldSince : Option Nat) (now : Nat) (heard : Wait.Heard),
@@ -1457,9 +1464,13 @@ poll waits until its earliest deadline (`Session.Poll.timeoutOf`); a pane's capt
 `Import.Resurrect.captureLimit`, 8 MiB; the most a daemon reads of the environment a command handed
 it is `Session.Start.handedCap`, 8 MiB, which it reads as `Session.Start.handedStep` does, a wait of
 `Q.handedWaitMs` for each part, holding no more than that and so making at most one wait more than
-that many bytes, whatever the command hands or withholds; and a daemon reads a probe's answer a
+that many bytes, whatever the command hands or withholds; a daemon reads a probe's answer a
 read of `Session.Upgrade.room` at a time and holds it as `Session.Upgrade.gather` does, never more
-of it than `Session.Upgrade.answerCap`, 4096 bytes. -/
+of it than `Session.Upgrade.answerCap`, 4096 bytes; and an attach client reads its terminal as
+`Session.Attach.room` says, a whole read while the frames its connection has not taken are fewer
+than `Session.Attach.holdCap` bytes, 1 MiB, and none once they are as many, so that a daemon that
+reads nothing holds the terminal back, where what a person types waits, rather than the client,
+which drops none of it. -/
 @[expose, reducible]
 def Bounded {V S H P : Type} (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × H)) (step : S → Session.Event → S × List (Session.Effect P))
@@ -1478,7 +1489,8 @@ def Bounded {V S H P : Type} (boot : V → List (String × String) → List (Str
     (∀ held seen bytes, Q.handedStep held seen = .holds bytes → bytes.size ≤ Q.handedCap) ∧
     (∀ seen, Session.Start.Handed.polls Q.handedStep ByteArray.empty seen ≤ Q.handedCap + 1) ∧
     Q.answerCap = Session.Upgrade.answerCap ∧
-    Q.room = Session.Upgrade.room ∧ Q.gather = Session.Upgrade.gather
+    Q.room = Session.Upgrade.room ∧
+    Q.gather = Session.Upgrade.gather ∧ ∀ held, Q.attachRoom held = Session.Attach.room held
 
 /-- **What a command hands its daemon fits in what the daemon reads** (`handed_fits`), given whether
 an exec of a program with given words and environment starts it (`starts`, `Os.Exec.Within`) and
@@ -1502,8 +1514,9 @@ def HandedFits (starts : List (List UInt8) → List (List UInt8) → Bool) (P : 
 linger states, and no wait waits for a daemon** (`patient`), given the session's process (`P`),
 which tells how long a starting daemon waits for its name's locks, a daemon for each probe of the
 binary an upgrade names and for each part of the environment the command that begins it hands it, a
-command for a daemon's reply, a daemon for a connection it closes to take what it is owed, and an
-ending for the session's processes after each of its signals, the names directory (`N`), which
+command for a daemon's reply and how long and how it connects again to a daemon whose queue of
+connections is full, a daemon for a connection it closes to take what it is owed, and an ending
+for the session's processes after each of its signals, the names directory (`N`), which
 tells how long a rename waits for the names lock another rename holds and what a process does about
 a session's lock it tried, from who holds it, linger's client (`K`), which tells how long
 `ls --summary` waits for the daemons it asks, `start` and `resume` for their daemon's report, an
@@ -1516,10 +1529,14 @@ client's sample counts: each of those waits but an ending's is the one linger st
 `Session.claimWaitMs`, `Session.probeMs`, `Session.handedWaitMs`, `Session.replyMs`,
 `Session.drainTimeoutMs`, `Session.Names.lockWaitMs`, `Patience.summaryMs`, `Patience.startWaitMs`,
 `Patience.socketWaitCapMs`, `Patience.takenWaitMs`, `Patience.upgradeWaitMs`, `Patience.heldNameMs`,
-`Import.Resurrect.exportMs` and `Import.Resurrect.commandMs`, so that
+`Import.Resurrect.exportMs`, `Import.Resurrect.commandMs` and `Session.connectWaitMs`, so that
 linger takes a silent peer as hung when it says it does, and
 each of those waits is at least the hang bound, `Os.hangMs`, past which a silent peer is taken as
-hung, since a loaded host slows an answer and never changes it; a process that finds a session's
+hung, since a loaded host slows an answer and never changes it; a command that finds its daemon's
+queue of connections full connects again until it has been full for `Session.connectWaitMs` since
+its first try, and then gives up on the daemon, to which it sent nothing, and goes on with any
+other failed connect as with no daemon (`Session.Start.dialOf`), so that no command waits on a
+stopped or stuck daemon past it, and takes no live daemon for none; a process that finds a session's
 lock held tries it again only while a process that lets it go holds it, as an offline reader does
 once it has read, until the deadline of the read that waits, and gives up at once on a lock a daemon
 holds, in whichever runtime directory, since a daemon holds its name for its life and no wait would
@@ -1543,6 +1560,9 @@ def Patient {V : Type} (P : Session.Process) (N : Session.Names.Directory) (K : 
     I.exportMs = Import.Resurrect.exportMs ∧
     I.commandMs = Import.Resurrect.commandMs ∧
     P.drainTimeoutMs = Session.drainTimeoutMs ∧
+    P.connectWaitMs = Session.connectWaitMs ∧
+    (∀ since now failure,
+      P.dial since now failure = Session.Start.dialOf P.connectWaitMs since now failure) ∧
     (∀ send ∈ P.ending, Os.hangMs ≤ send.wait) ∧
     (∀ holder expired, N.onLock holder expired = Session.Claim.moveOf holder expired) ∧
     ∀ (status : List (String × String) → Display.Status.Status)

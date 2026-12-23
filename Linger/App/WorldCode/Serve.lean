@@ -688,10 +688,13 @@ private def endingIn (messages : List Linger.Session.Wire.Msg) :
 `info` requests that wake it, in the order they were queued (`Room.relays`), one message after
 another, until the connection is let go and nothing waits for it. What it takes leaves room, which
 wakes a reader that waits for some (`reroom`), so that it reads on though the daemon sends nothing
-back. A write that fails, its daemon having closed the connection as the keys came, loses them:
-what waits for the connection is dropped, and the attach or the table, while the connection is
-still its own, parts, so that every control its link awaits is answered that its daemon did not
-confirm it (`Link.settle`) and a later one is refused. -/
+back. Each write waits for the daemon to take it with no deadline (`Client.relayMsg`), on this
+thread alone: a daemon that reads nothing, as a stopped one, holds back what waits for its
+connection, which the room then holds back, losing none of it. A write that fails, its daemon
+having closed the connection as the keys came, loses them: what waits for the connection is
+dropped, and the attach or the table, while the connection is still its own, parts, so that every
+control its link awaits is answered that its daemon did not confirm it (`Link.settle`) and a later
+one is refused. -/
 private def relayer (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (fd : UInt32) :
     IO Unit := do
   repeat
@@ -707,7 +710,7 @@ private def relayer (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (fd
     let some messages := next | break
     try
       for message in messages do
-        Linger.Session.Shell.Client.sendMsg fd message
+        Linger.Session.Shell.Client.relayMsg fd message
     catch _ =>
       conn.atomically do
           reroom wake (·.lost fd)

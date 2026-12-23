@@ -2264,17 +2264,43 @@ private def queueContext (e : Env) (state : String) : Array (String × Option St
   #[("LINGER_DIR", none), ("XDG_RUNTIME_DIR", some s!"{e.dir}/run"),
     ("XDG_STATE_HOME", some s!"{e.dir}/{state}")]
 
+/-- What one command of `fullQueue`'s that asks the daemon of the session `full` answered, run in
+the context `context`: its exit status, what it said on standard error and how long it took. -/
+private def askedFull (e : Env) (context : Array (String × Option String)) (args : Array String) :
+    IO (UInt32 × String × Nat) := do
+  let began ← Os.Shell.monotonicMs
+  let (code, _, err) ← e.cliEnv context args
+  return (code, err, (← Os.Shell.monotonicMs) - began)
+
+/-- The commands that ask the daemon of the session `full` something in `fullQueue`, each with what
+it answers, as linger's client answers it, once the daemon took none of its connections for
+`connectWaitMs`: its exit status and what it says on standard error. A send says it as it says of
+any daemon that answered nothing in time (`sendAnswer`); every other command says that the daemon
+took no connection (`Linger.App.client.unconnectedSays`), and finds what the client finds of such a
+daemon (`Linger.App.client.unconnected`). -/
+private def unconnectedAsks : List (Array String × UInt32 × String) :=
+  let told :=
+    (Linger.App.cli.code (Linger.App.cli.answer Linger.App.client.unconnected),
+      Linger.App.cli.render { text := Linger.App.client.unconnectedSays "full" })
+  [(#["kill", "full"], told), (#["rename", "full", "renamed"], told), (#["capture", "full"], told),
+    (#["resize", "full", "80", "24"], told), (#["detach", "full"], told),
+    (#["send", "full", "x"], sendAnswer "full" 0 .unanswered),
+    (#["send", "full", "-"], sendAnswer "full" 0 .unanswered)]
+
 /-- A daemon whose queue of connections is full, as a stopped daemon's fills, keeps its name once
 its socket lock file is gone, as a cleaner that ages the files of its directory takes it: `ls`
 keeps its socket and lists it, its status unknown, a start of its name from a context that shares
 its runtime directory and keeps a state directory of its own refuses, saying that another process
 owns the session, and the daemon answers with its program once it runs again, the start's daemon
-having found the queue full as it dropped the ID (`Paths.unheardAt`). Stopped once more, its queue
-drained, the daemon queues the connections it does not answer, and another such start refuses
-so too, its daemon's connect to the socket accepted as it drops the ID, and the daemon answers
-with its program once it runs again. A nonblocking connect to a full queue fails at once, which
-Linux tells apart (`Os.Connect.Failure.busy`) and macOS refuses as it refuses a socket nothing
-listens on, so the checks, the last of which follows the first two, are skipped there. -/
+having found the queue full as it dropped the ID (`Paths.unheardAt`). While the queue is full,
+each command that asks the daemon something, run at once, connects again for `connectWaitMs` and
+then answers as linger's client answers a daemon that took no connection, saying so
+(`unconnectedAsks`). Stopped once more, its queue drained, the daemon queues the connections it
+does not answer, and another such start refuses so too, its daemon's connect to the socket
+accepted as it drops the ID, and the daemon answers with its program once it runs again. A
+nonblocking connect to a full queue fails at once, which Linux tells apart
+(`Os.Connect.Failure.busy`) and macOS refuses as it refuses a socket nothing listens on, so the
+checks, the last of which follows the first three, are skipped there. -/
 private def fullQueue (e : Env) : IO Unit := do
   let listed :=
     "ls keeps the socket of a daemon whose queue of connections is full, its socket lock file \
@@ -2287,8 +2313,13 @@ private def fullQueue (e : Env) : IO Unit := do
     "a start of the name of a daemon stopped with room in its queue of connections, its socket \
       lock file gone, from a context that shares its runtime directory and keeps a state \
       directory of its own, refuses, and the daemon answers with its program once it runs again"
+  let unconnected :=
+    "each command that asks a daemon whose queue of connections is full something connects again \
+      for as long as the process connects, and then answers as linger's client answers a daemon \
+      that took no connection, saying so"
   if System.Platform.isOSX then
     expectMeasured false true listed
+    expectMeasured false true unconnected
     expectMeasured false true refused
     expectMeasured false true queued
     return
@@ -2322,6 +2353,19 @@ private def fullQueue (e : Env) : IO Unit := do
         ((← System.FilePath.pathExists socket) && recs.contains ("name", "full") &&
           recs.contains ("status", Linger.Display.Status.name .unknown))
         s!"{listed} ({listing.trimAscii.toString.replace "\n" "; "})"
+    let asks ←
+      unconnectedAsks.mapM fun (args, _) =>
+          IO.asTask (askedFull e home args) Task.Priority.dedicated
+    let mut answered : Array (Array String × Bool × UInt32 × String × Nat) := #[]
+    for ((args, code, said), ask) in unconnectedAsks.zip asks do
+      let (rc, err, ms) ← IO.ofExcept (← IO.wait ask)
+      answered :=
+        answered.push
+          (args, rc == code && err == said && ms ≥ Linger.Session.process.connectWaitMs, rc,
+            err.trimAscii.toString, ms)
+    expect (answered.all (·.2.1))
+        s!"{unconnected} ({answered.toList.filterMap fun (args, ok, rc, err, ms) =>
+            if ok then none else some s!"{" ".intercalate args.toList}: {rc} {err.quote} {ms} ms"})"
     let (startRc, _, startErr) ← e.cliEnv other #["start", "full", "/bin/sh"]
     for fd in ← fillers.get do
       Os.Shell.close fd

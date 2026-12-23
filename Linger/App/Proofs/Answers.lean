@@ -122,7 +122,8 @@ fields. -/
 theorem AnswersTrue.endingFields_injective
     (h : AnswersTrue store I K P outcomeFields endingFields afterSave) :
     (∀ o, endingFields (.program o) = outcomeFields o) ∧
-      ∀ e₁ e₂, endingFields e₁ = endingFields e₂ → e₁ = e₂ := ⟨h.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.1⟩
+      ∀ e₁ e₂, endingFields e₁ = endingFields e₂ → e₁ = e₂ :=
+  ⟨h.2.2.2.2.2.2.2.2.1, h.2.2.2.2.2.2.2.2.2.1⟩
 
 end Linger.App
 
@@ -201,7 +202,7 @@ theorem answers_true_holds (afterSave : List UInt8 → Option (List UInt8))
     AnswersTrue Session.store Import.impl client Session.process Session.outcomeFields
       Session.endingFields afterSave := by
   rw [AnswersTrue, client_wait, client_heldNameMs, client_kill, client_send, client_sendSays,
-    client_visit, client_kept]
+    client_unconnected, client_unconnectedSays, client_unsentSays, client_visit, client_kept]
   exact
     ⟨fun deadline heldSince now pane => by
       rw [Import.impl_dismissal]
@@ -217,7 +218,7 @@ theorem answers_true_holds (afterSave : List UInt8 → Option (List UInt8))
       ⟨Send.decide_answers.1, Send.decide_answers.2.1, Send.decide_answers.2.2.1,
         Send.decide_answers.2.2.2.1, Send.decide_answers.2.2.2.2.1, Send.decide_answers.2.2.2.2.2,
         fun _ _ _ => rfl⟩,
-      Session.endingFields_program, fun _ _ h => Session.endingFields_injective h, fun _ _ _ _ =>
-      rfl, fun _ _ => rfl⟩
+      ⟨rfl, fun _ => rfl⟩, fun _ _ => rfl, Session.endingFields_program, fun _ _ h =>
+      Session.endingFields_injective h, fun _ _ _ _ => rfl, fun _ _ => rfl⟩
 
 end Linger.App

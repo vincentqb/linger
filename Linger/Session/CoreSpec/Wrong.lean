@@ -2033,6 +2033,37 @@ and its name, an hour. The headline that each wait is the one linger states reje
 @[expose]
 def drainsForAnHour (P : Process) : Process := { P with drainTimeoutMs := 3600000 }
 
+/-- A wrong process: a command gives up on a daemon whose queue of connections has stayed full for
+a second, though a daemon a loaded host slows takes longer to take a connection. The headline that
+no verdict rests on a wait shorter than the hang bound rejects it. -/
+@[expose]
+def connectsBriefly (P : Process) : Process := { P with connectWaitMs := 1000 }
+
+/-- A wrong process: a command connects again for an hour to a daemon whose queue of connections
+is full, so that a command to a stopped daemon says so an hour later. The headline that each wait
+is the one linger states rejects it. -/
+@[expose]
+def connectsForAnHour (P : Process) : Process := { P with connectWaitMs := 3600000 }
+
+/-- A wrong process: a command connects again to a daemon whose queue of connections is full for
+as long as it stays full, as a blocking connect waits on Linux, so that a command to a stopped
+daemon never answers. The headline that each wait is the one linger states rejects it. -/
+@[expose]
+def dialsForever (P : Process) : Process :=
+  { P with dial := fun _ _ failure => if failure = .busy then .again else .absent }
+
+/-- A wrong process: a command reads a full queue of connections as a socket no daemon listens on,
+as one nonblocking connect read alone would, so that `kill` and an attach take a live session's
+daemon for none. The headline that each wait is the one linger states rejects it. -/
+@[expose]
+def dialsAbsent (P : Process) : Process := { P with dial := fun _ _ _ => .absent }
+
+/-- A wrong process: an attach client reads a whole read of its terminal however much it holds that
+its connection has not taken, so that a daemon that reads nothing leaves it holding all a person
+types, without bound. The headline that linger bounds what it holds rejects it. -/
+@[expose]
+def readsAhead (P : Process) : Process := { P with attachRoom := fun _ => Attach.readCap }
+
 /-- A wrong process: its daemon listens on what `P`'s lists, and TCP port 8080 besides
 (`Session.listensTcp`). The headline that linger listens on no IP port rejects it. -/
 @[expose]

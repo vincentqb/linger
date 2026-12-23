@@ -152,7 +152,7 @@ fails, the look its failure comes to (`Process.unreached`): `busy` when a proces
 socket with its queue of connections full, as a stopped daemon's fills, and `absent` when no daemon
 takes the connection. -/
 def lookFor (id : String) (stopAt : Nat) : IO Linger.Session.Start.Look := do
-  match ← Client.reach id true with
+  match ← Client.reach id with
   | .error failure =>
     return Linger.Session.process.unreached failure
   | .ok fd =>
@@ -161,17 +161,17 @@ def lookFor (id : String) (stopAt : Nat) : IO Linger.Session.Start.Look := do
     finally
       close fd
 
-/-- One info conversation over a connection `connect` opens; `none` when it opens none and the look
-its failure comes to (`Process.unreached`) is heard as no daemon's (`Process.heard`), so that its
-caller may take the socket for a dead session's. A failure heard otherwise, as a busy listener's,
-whose queue of connections is full, is an unavailable connection, as every failure is when
-`retainUnavailable`. -/
-private def queryWith (connect : Bool → IO (Except Os.Connect.Failure UInt32)) (stopAt : Option Nat)
+/-- One info conversation over a connection `connect` opens, nonblocking, with one try; `none` when
+it opens none and the look its failure comes to (`Process.unreached`) is heard as no daemon's
+(`Process.heard`), so that its caller may take the socket for a dead session's. A failure heard
+otherwise, as a busy listener's, whose queue of connections is full, is an unavailable connection,
+as every failure is when `retainUnavailable` and the conversation has a deadline. -/
+private def queryWith (connect : IO (Except Os.Connect.Failure UInt32)) (stopAt : Option Nat)
     (retainUnavailable : Bool) : IO (Option (Except IO.Error (List (String × String)))) := do
   if let some deadline := stopAt then
     if (← monotonicMs) ≥ deadline then
       return some (.error (IO.userError "overview deadline reached"))
-  match ← connect stopAt.isSome with
+  match ← connect with
   | .error failure =>
     let heard := Linger.Session.process.heard (Linger.Session.process.unreached failure)
     if stopAt.isSome && retainUnavailable || heard != some .nobody then
@@ -188,12 +188,11 @@ private def queryWith (connect : Bool → IO (Except Os.Connect.Failure UInt32))
 a connected peer, while `get` must report its unanswered request. -/
 def queryInfo (name : String) (stopAt : Option Nat := none) (retainUnavailable : Bool := true) :
     IO (Option (Except IO.Error (List (String × String)))) :=
-  queryWith (Client.reach name ·) stopAt retainUnavailable
+  queryWith (Client.reach name) stopAt retainUnavailable
 
 /-- `Client.reach` to a session a listing named, whose spelling needs no check. -/
-private def connectListed (n : Paths.Listed) (nonblocking : Bool) :
-    IO (Except Os.Connect.Failure UInt32) := do
-  unixConnect (← n.socketPath) nonblocking
+private def connectListed (n : Paths.Listed) : IO (Except Os.Connect.Failure UInt32) := do
+  unixConnect (← n.socketPath) true
 
 /-- Maximum simultaneous local overview queries. -/
 private abbrev localQueryLimit : Nat := 32
@@ -216,7 +215,7 @@ private def queryInfos (names : Array Paths.Listed) (deadline : Nat) (retainUnav
         let index := next
         let some listed := names[index]? | break
         let task ←
-          IO.asTask (queryWith (connectListed listed ·) (some deadline) retainUnavailable)
+          IO.asTask (queryWith (connectListed listed) (some deadline) retainUnavailable)
               Task.Priority.dedicated
         pending.modify (·.push (index, task))
         next := next + 1

@@ -304,7 +304,10 @@ done
 # that follows it starts, so a control the step relays finds it and goes after the attach; one
 # relayer writes on that connection what the steps relay on it, and the `info` a closing watch
 # asks for, in the order they were queued, so the `info` after a control's frames, whose `done`
-# confirms it, reaches the daemon after them (`Link.heard`), and nothing else writes on it; it
+# confirms it, reaches the daemon after them (`Link.heard`), and nothing else writes on it, each
+# write waiting for the daemon to take it with no deadline (`Client.relayMsg`), on the relayer's
+# own thread, so that a daemon that reads nothing holds back the keys, which the room then holds
+# back from the lines (`Shared.free`), and none of them is dropped, as no other writer waits so; it
 # parts once that connection ends, and lets it go once its relayer wrote what waits, and a saved
 # screen's view parts as it is shown, so nothing is relayed that no connection takes
 # (`Event.parted`); one whose daemon hung up on its connection, as a daemon does on a client that
@@ -330,7 +333,7 @@ for tie in \
   'let some messages := [(]← get[)][.]room[.]next fd [|] return none reroom wake [(]·[.]relayed fd[)] return some messages[)]' \
   'private def Room[.]next [(]r : Room[)] [(]fd : UInt32[)] : Option [(]List Linger[.]Session[.]Wire[.]Msg[)] := match r[.]relays[.]span [(]·[.]1 != fd[)] with [|] [(]_, [(]_, messages[)] :: _[)] => some messages [|] _ => none' \
   'private def Room[.]relayed [(]r : Room[)] [(]fd : UInt32[)] : Room := match r[.]relays[.]span [(]·[.]1 != fd[)] with [|] [(]before, _ :: after[)] => [{] r with relays := before [+][+] after [}] [|] _ => r' \
-  'try for message in messages do Linger[.]Session[.]Shell[.]Client[.]sendMsg fd message catch _ => conn[.]atomically do reroom wake [(]·[.]lost fd[)] if [(]← get[)][.]attached[.]contains [(]id, fd[)] then discard <[|] stepShared wake [(][.]parted id none[)] wake[.]notifyAll' \
+  'try for message in messages do Linger[.]Session[.]Shell[.]Client[.]relayMsg fd message catch _ => conn[.]atomically do reroom wake [(]·[.]lost fd[)] if [(]← get[)][.]attached[.]contains [(]id, fd[)] then discard <[|] stepShared wake [(][.]parted id none[)] wake[.]notifyAll' \
   'private def Room[.]lost [(]r : Room[)] [(]fd : UInt32[)] : Room := [{] r with relays := r[.]relays[.]filter [(]·[.]1 != fd[)] [}]' \
   'conn[.]atomically do if ← holds id number then discard <[|] stepShared wake [(][.]parted id none[)] modify fun s => [{] s with attached := s[.]attached[.]filter [(]· != [(]id, fd[)][)] [}] wake[.]notifyAll discard <[|] IO[.]wait relaying close fd' \
   'discard <[|] stepShared wake [(][.]read id shown [(]← said[.]get[)][)] discard <[|] stepShared wake [(][.]parted id none[)]' \
@@ -347,11 +350,13 @@ for tie in \
 done
 [ "$(code_count 'stepShared (m[.])?wake [(][.]parted' Linger/App/WorldCode/Serve.lean)" -eq 6 ] \
   && [ "$(code_count 'converseOn conn wake id number said fd mode' Linger/App/WorldCode/Serve.lean)" -eq 2 ] \
-  && [ "$(code_count 'Client[.]sendMsg fd' Linger/App/WorldCode/Serve.lean)" -eq 3 ] \
+  && [ "$(code_count 'Client[.]sendMsg fd' Linger/App/WorldCode/Serve.lean)" -eq 2 ] \
+  && [ "$(code_count 'relayMsg' 'Linger/*.lean')" -eq 2 ] \
+  && [ "$(code_count 'Client[.]relayMsg fd message' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
   && [ "$(code_count 'stepShared m[.]wake [.]ended' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
   && [ "$(code_count '(^|[^[:alnum:]_.])(ended|drained) :=' Linger/App/WorldCode/Serve.lean)" -eq 2 ] \
   && ! code_grep '(^|[^[:alnum:]_])inFlight([^[:alnum:]_]|$)' Linger/App/WorldCode/Serve.lean >/dev/null \
-  || fail "an attach or a table parts other than as its connection ends, its saved screen is shown, its daemon hung up on it, a relay on it fails or input ended, its connection is written other than by its relayer, or serve ends other than once its input ended as the step hears it"
+  || fail "an attach or a table parts other than as its connection ends, its saved screen is shown, its daemon hung up on it, a relay on it fails or input ended, its connection is written other than by its relayer, a write waits with no deadline other than the relayer's, or serve ends other than once its input ended as the step hears it"
 # A line waits for room (`Shared.free`: the tickets and the listings its lines wait on and the
 # messages and relays waiting fewer than `maxInFlight` together, or writing failed) and hears each
 # change that makes some: the room changes only through `reroom`, which wakes every thread that

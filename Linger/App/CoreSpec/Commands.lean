@@ -432,6 +432,15 @@ def begun (starts : Bool → Bool) : List Bool → Bool → Nat
   | found :: looks, began =>
     if found && starts began then begun starts looks true + 1 else begun starts looks began
 
+/-- **What an attach says once it left holding `unsent` bytes typed for the session `name` that its
+daemon did not take**: those it held that its daemon took none of within the reply wait
+(`Session.replyMs`), and, once its hold filled (`Session.Attach.holdCap`), those its terminal still
+held, which it read so that the shell that ran the attach reads none of them. The attach answers as
+its leave does, 0 for a detach and 128 + N for signal N. -/
+@[expose]
+def says (name : String) (unsent : Nat) : String :=
+  s!"{unsent} bytes typed for '{name}' were not sent: its daemon did not take them in time"
+
 end Linger.App.Attach
 
 namespace Linger.App.Api
@@ -661,8 +670,9 @@ inductive Found where
   emulator's. -/
   | invalid
   /-- Its deadline passed first, or a daemon did not answer in time, so that nothing was done: the
-  daemon it began, which started nothing, or the one it was to send keys to, which it sent
-  nothing. -/
+  daemon it began, which started nothing, the one it was to send keys to, which it sent nothing,
+  or the one it asked, whose queue of connections stayed full, as the queue of a daemon that takes
+  no connection stays, so that it took none of the command's (`Session.connectWaitMs`). -/
   | late
   /-- The daemon it began took its request and did not say, within the waits linger states
   (`Patience.takenWaitMs`), whether the program started: that daemon decides it, and the command
@@ -1118,9 +1128,10 @@ inductive Heard where
   many bytes of what it wrote, the most it told, 0 when it told none; for `send -`, standard input
   then ended with no byte more. -/
   | confirmed (dropped : Nat)
-  /-- The daemon answered nothing in time, so that `send` sent nothing: it did not answer the
-  request for its wire level within the reply budget, or, once it did, took none of what `send` then
-  had to send within it. -/
+  /-- The daemon answered nothing in time, so that `send` sent nothing: its queue of connections
+  stayed full for as long as a command connects again (`Session.connectWaitMs`), it did not answer
+  the request for its wire level within the reply budget, or, once it did, took none of what `send`
+  then had to send within it. -/
   | unanswered
   /-- `send` knows what it sent, and it is not all it was to send, as `why` says: before `send`
   sent anything, the daemon said that it speaks another wire level, or none, or it refused or hung
@@ -1168,6 +1179,22 @@ def says (name : String) (total : Nat) : Heard → List String
   | .gone | .ended => [s!"no session '{name}'"]
 
 end Linger.App.Send
+
+namespace Linger.App.Connect
+
+/-- **What a command says once the daemon of the session `name` took none of its connections**, its
+queue of connections full for as long as a command connects again (`Session.connectWaitMs`), as the
+queue of a daemon that takes no connection stays, stopped, stuck or holding as many clients as it
+takes (`Session.maxClients`): that the daemon did not answer, and that nothing was done, since
+the command sent it nothing, which it answers as a daemon that did not answer in time
+(`Api.Found.late`). `send` says it as it says of any daemon that answered nothing in time
+(`Send.says`), and `wait` looks again, as at a daemon that said nothing in time
+(`Wait.Heard.silent`), until its deadline. -/
+@[expose]
+def says (name : String) : String :=
+  s!"no answer from '{name}': its daemon took no connection, so nothing was done"
+
+end Linger.App.Connect
 
 namespace Linger.App.Capture
 
@@ -1522,7 +1549,9 @@ saved session, whether an attach that found no session begins a daemon, the step
 a saved session, the phases it runs them in and what it shows, what a command does with the
 session's daemon before it speaks to it, how it reaches the daemon, what it says when it refuses it
 and whether it runs the daemon's image in its place, what `send` answers and says of what it
-heard, and how long its commands wait for a daemon. linger's is `Linger.App.client`. -/
+heard, what a command answers and says once its daemon took none of its connections, what an
+attach says of what it typed that its daemon did not take, and how long its commands wait for a
+daemon. linger's is `Linger.App.client`. -/
 structure Client.Policy (V : Type) where
   /-- How long a command looks at a name another process holds while no daemon answers on it:
   `wait` and `kill`, which look again after each look, and every command whose answer rests on the
@@ -1583,6 +1612,14 @@ structure Client.Policy (V : Type) where
   /-- What `send` says of what it heard of the daemon of the session of a name, of the bytes it
   sent (`Send.says`). -/
   sendSays : String → Nat → Send.Heard → List String
+  /-- What a command answers once its session's daemon took none of its connections for as long
+  as a command connects again (`Session.Start.Dial.late`). -/
+  unconnected : Api.Found
+  /-- What a command says then of the session of a name (`Connect.says`). -/
+  unconnectedSays : String → String
+  /-- What an attach says once it left holding bytes typed for the session of a name that its
+  daemon did not take, of how many (`Attach.says`). -/
+  unsentSays : String → Nat → String
   /-- How long, in milliseconds, `ls --summary` waits for the daemons it asks, all of them
   together, before it counts what they answered (`Patience.summaryMs`). -/
   summaryMs : Nat

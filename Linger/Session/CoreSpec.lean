@@ -2800,6 +2800,16 @@ loaded host is silent while it works. `patient` holds a process's `replyMs` to i
 @[expose]
 def replyMs : Nat := Os.hangMs
 
+/-- How long a command connects again to a daemon whose queue of connections is full, as the queue
+of a daemon that takes no connection fills, stopped, stuck or holding `maxClients` clients, before
+it gives up on it (`Start.dialOf`): the hang bound, since a loaded host slows a daemon's accepts
+and never changes them. A command sends a
+daemon nothing before one of its connections is taken, so that past this wait it answers that the
+daemon did not answer in time and that nothing was done. `patient` holds a process's
+`connectWaitMs` to it. -/
+@[expose]
+def connectWaitMs : Nat := Os.hangMs
+
 /-- How long a daemon waits for each part of the environment the command that begins it hands it:
 the hang bound, past which it takes the command as stopped, as one SIGSTOP stopped is, and starts
 nothing. `patient` holds a process's `handedWaitMs` to it. -/
@@ -2812,6 +2822,37 @@ reads nothing as hung, since a loaded host slows a client's reads and never chan
 `patient` holds a process's `drainTimeoutMs` to it. -/
 @[expose]
 def drainTimeoutMs : Nat := Os.hangMs
+
+namespace Attach
+
+/-- How many bytes of its terminal an attach client reads at once: one read, 64 KiB, the most a
+read of the os package takes. -/
+@[expose]
+def readCap : Nat := 65536
+
+/-- How many bytes of frames an attach client holds that its connection has not taken before it
+reads its terminal no further: 1 MiB, so that it hears the detach key through all but the longest
+paste into a daemon that reads nothing. -/
+@[expose]
+def holdCap : Nat := 1048576
+
+/-- **How many bytes an attach client reads next of its terminal**, holding `held` bytes of the
+frames it made of what it read before that its connection has not yet taken: a whole read,
+`readCap` bytes, while it holds less than `holdCap`, so that no read of its own splits a key the
+terminal wrote at once, the detach key among them, and none once it holds as much, so that it holds
+less than `holdCap` and one read's frame. A daemon that reads nothing, as a stopped or stuck one
+reads nothing, fills the connection and then the client's hold, and then holds the terminal back,
+where what a person types waits, as it waits for any program that reads slowly: the client drops
+none of it, hears every key in what it reads, and hears its daemon and the signals that end it in
+every round, writing to its connection only what the connection takes at once. A client that
+leaves holding bytes gives its daemon `replyMs` of silence to take them, as a command gives it its
+request; one whose hold filled then reads what its terminal still holds, until it holds nothing,
+so that nothing typed for the session reaches the shell that ran the attach, and the attach tells
+how many bytes of both its daemon did not take. -/
+@[expose]
+def room (held : Nat) : Nat := if held < holdCap then readCap else 0
+
+end Attach
 
 namespace Disk
 
@@ -3140,6 +3181,15 @@ structure Process where
   /-- How long, in milliseconds, a command waits in silence for a daemon's reply, its `info`
   answer or a request's, before it takes the daemon as hung. -/
   replyMs : Nat
+  /-- How long, in milliseconds, a command connects again to a daemon whose queue of connections
+  is full before it gives up on it. -/
+  connectWaitMs : Nat
+  /-- What a command that asks a daemon does after a connect to its socket failed, of when it first
+  tried, the time now and how the connect failed (`Start.dialOf`). -/
+  dial : Nat → Nat → Os.Connect.Failure → Start.Dial
+  /-- How many bytes an attach client reads next of its terminal, of how many bytes of frames it
+  holds that its connection has not yet taken (`Attach.room`). -/
+  attachRoom : Nat → Nat
   /-- What a daemon that takes a session over from one that hands nothing over does next, of
   whether each step it ran passed, in order (`Takeover.next`). -/
   takeover : List Bool → Takeover.Next

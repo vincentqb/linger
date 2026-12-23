@@ -1572,6 +1572,78 @@ private def patienceChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   expect (viewing && viewerTold && viewerCode == 137)
       s!"an attached client hears how the killed program ended (rc={viewerCode})"
 
+/-- A paste into an attach whose daemon takes nothing, as a stopped one takes nothing, past what the
+attach holds (`Attach.holdCap`): the attach reads its terminal no further, so that the paste waits
+in the terminal, and once a signal ends it, it gives its daemon `replyMs` to take what it holds,
+reads what its terminal still holds, says how many bytes of both its daemon did not take
+(`Linger.App.client.unsentSays`) and answers as a signal's end answers, so that no byte typed for
+the session reaches the shell that ran the attach, which reads what its terminal holds once the
+attach is gone. The shell writes what it found to a file of its own by rename, so a file that
+exists is complete. -/
+private def heldPasteChecks (e : Env) (cols rows : UInt32) : IO Unit := do
+  let name := "held-paste"
+  e.typeIn name #["sleep", "600"]
+  let ttyPath := s!"{e.dir}/{name}.tty"
+  let pidPath := s!"{e.dir}/{name}.pid"
+  let errPath := s!"{e.dir}/{name}.err"
+  let leftPath := s!"{e.dir}/{name}.left"
+  let script :=
+    s!"tty > {ttyPath}.tmp && mv {ttyPath}.tmp {ttyPath}; \
+       sh -c 'echo $$ > {pidPath}.tmp && mv {pidPath}.tmp {pidPath} && \
+       exec {e.bin} attach {name}' 2>{errPath}; rc=$?; \
+       stty -icanon -echo min 0 time 10; left=$(head -c 67108864 | wc -c); \
+       printf '%s %s\\n' \"$rc\" $left > {leftPath}.tmp && mv {leftPath}.tmp {leftPath}"
+  let (pid, fd) ←
+    launch (spawnPtyGuarded cols rows e.home "sh" #["-c", script] (env := some (← e.ptyEnvWith)))
+  let pty : Verify.Harness.Client := { pid, fd }
+  let some held ← e.daemon name | throw (IO.userError s!"no daemon answered for '{name}'")
+  let paste := ByteArray.mk (Array.replicate (4 * Linger.Session.Attach.holdCap) 0x61)
+  try
+    let attached ← e.awaitClients name 1
+    let raw ←
+      await s!"the attach of {name} to make its terminal raw" do
+          let tty := (← readText ttyPath).trimAscii.toString
+          if !tty.startsWith "/dev/" then
+            return false
+          let now ← IO.Process.output { cmd := "/bin/sh", args := #["-c", s!"stty -a < {tty}"] }
+          return now.exitCode == 0 && has now.stdout "-icanon"
+    unless ← held.signal Os.Shell.sigstop do
+      throw (IO.userError s!"the daemon of '{name}' had ended before it could be stopped")
+    unless ← await s!"the daemon of '{name}' to stop" (stopped held.pid) do
+      throw (IO.userError s!"the daemon of '{name}' did not stop")
+    let took ← pty.fill paste (hangMs / 2)
+    let some client := (← readText pidPath).trimAscii.toString.toNat?.map (·.toUInt32)
+      | throw (IO.userError s!"the attach of '{name}' wrote no pid")
+    let signalled ← e.signalOwn client 15
+    let left ←
+      if
+          ←
+            await s!"the shell that ran the attach of {name} to read what is left" (ms :=
+                hangMs + Linger.Session.process.replyMs) (System.FilePath.pathExists leftPath) then
+        pure (← readText leftPath).trimAscii.toString
+      else
+        pure ""
+    let err ← readText errPath
+    let told :=
+      (err.splitOn "linger: ").findSome? fun said =>
+        ((said.splitOn " ").head?.bind String.toNat?).filter fun n =>
+          has said (Linger.App.client.unsentSays name n)
+    expect
+        (attached && raw && signalled && Linger.Session.Attach.holdCap ≤ took &&
+          took < paste.size &&
+          left == "143 0" &&
+          told.any fun n =>
+            Linger.Session.Attach.holdCap - Linger.Session.Attach.readCap ≤ n && n ≤ took)
+        s!"an attach whose daemon takes nothing holds a paste back past its hold, and a signal's \
+          end reads what its terminal holds and says how much its daemon did not take, so that \
+          the shell that ran it reads none (took {took} of {paste.size}, rc and left {left.quote}, \
+          said {err.trimAscii.toString.quote})"
+  finally
+    discard <| held.signal Os.Shell.sigcont
+    pty.bye (sendDetach := false)
+    e.killAll #[name]
+    held.close
+
 /-- An empty chooser offers the default name and creates it only on an accepted Create. -/
 private def chooserChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   -- 8. An empty chooser offers the default name without creating it on entry.
@@ -2265,7 +2337,8 @@ def run : IO UInt32 :=
         [alertChecks (← e.apart "alerts"), olderDaemonChecks (← e.apart "older"),
           olderSendChecks (← e.apart "sent"), stubbornKillChecks e, stubbornEndChecks e,
           groupKillChecks e, groupExitChecks e, groupWaitChecks e,
-          patienceChecks (← e.apart "patience") cols rows, mainChecks e cols rows]
+          patienceChecks (← e.apart "patience") cols rows,
+          heldPasteChecks (← e.apart "held-paste") cols rows, mainChecks e cols rows]
     e.killAll #["sb", "w2"]
 
 end Linger.Session.Suites.Attach

@@ -101,6 +101,18 @@ theorem client_send : client.send = Send.decide := rfl
 @[simp]
 theorem client_sendSays : client.sendSays = Send.says := rfl
 
+/-- linger's commands answer `late` once their daemon took none of their connections. -/
+@[simp]
+theorem client_unconnected : client.unconnected = .late := rfl
+
+/-- linger's commands say then what `Connect.says` does. -/
+@[simp]
+theorem client_unconnectedSays : client.unconnectedSays = Connect.says := rfl
+
+/-- linger's attach says of what it typed that its daemon did not take what `Attach.says` does. -/
+@[simp]
+theorem client_unsentSays : client.unsentSays = Attach.says := rfl
+
 /-- linger's `ls --summary` waits for its daemons `Patience.summaryMs`. -/
 @[simp]
 theorem client_summaryMs : client.summaryMs = Patience.summaryMs := rfl

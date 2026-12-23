@@ -18,6 +18,16 @@ An attached terminal that stops reading, one stopped or behind a slow link, is n
 its daemon would owe it more than 4 MiB of output, the daemon drops the output it has not written,
 and when the terminal reads again repaints the session as it then stands, its history included, as
 an attach does; it never drops the session's ending.
+No command waits forever on a daemon that takes no connection, stopped, stuck or holding as many
+clients as it takes: it connects again for 10 s, then exits 124, `no answer from 'NAME': its
+daemon took no connection, so nothing was done`, and a send says `no answer from 'NAME': nothing
+was sent`, while `wait` looks again until the session ends. An attached client whose daemon takes
+nothing holds up to 1 MiB of what is typed and then reads its terminal no further, so that a paste
+waits there, as it waits on any slow program, and none of it is dropped; a detach key typed behind
+such a paste waits with it, and a signal still ends the client. As it leaves, the client gives its
+daemon 10 s to take what it holds and, once it held that much, reads what its terminal still
+holds, so that none of it reaches the shell that ran the attach, and says `N bytes typed for 'NAME'
+were not sent: its daemon did not take them in time`.
 `linger --help` lists commands, the statuses a session shows and the exit codes.
 A command takes its options before its operands, each at most once and none with an argument, and
 `--` ends them, so a session name that starts with `-` follows it, as `linger kill -- -x`; a new

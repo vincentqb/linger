@@ -5219,6 +5219,38 @@ theorem answers_true_rejects_ended_said_sent :
             Session.process Session.impl afterSave := by
   sorry
 
+@[kills answers_true]
+theorem answers_true_rejects_unconnected_missing :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.unconnectedMissing App.client)
+            Session.process Session.impl afterSave := by
+  sorry
+
+@[kills answers_true]
+theorem answers_true_rejects_unconnected_untold :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.unconnectedUntold App.client)
+            Session.process Session.impl afterSave := by
+  sorry
+
+@[kills answers_true]
+theorem answers_true_rejects_unsent_untold :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.unsentUntold App.client)
+            Session.process Session.impl afterSave := by
+  sorry
+
+@[kills answers_true]
+theorem answers_true_rejects_unsent_uncounted :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.unsentUncounted App.client)
+            Session.process Session.impl afterSave := by
+  sorry
+
 theorem starts_once : App.StartsOnce App.client := by sorry
 
 @[kills starts_once]
@@ -5370,6 +5402,11 @@ theorem bounded_rejects_takes_all_handed :
         Import.impl := by
   sorry
 
+@[kills bounded]
+theorem bounded_rejects_reads_ahead :
+    ¬App.Bounded.of Session.impl (Process.readsAhead Session.process) App.client Import.impl := by
+  sorry
+
 theorem handed_fits (starts : List (List UInt8) → List (List UInt8) → Bool)
     (within : Os.Exec.Within Os.Exec.argCap starts) : App.HandedFits starts Session.process := by
   sorry
@@ -5489,6 +5526,12 @@ theorem patient_rejects_brief_stop :
   sorry
 
 @[kills patient]
+theorem patient_rejects_brief_connect :
+    ¬App.Patient (Process.connectsBriefly Session.process) Session.names App.client Import.impl
+        Display.listing := by
+  sorry
+
+@[kills patient]
 theorem patient_rejects_waits_out_owner :
     ¬App.Patient Session.process (Names.Directory.waitsOutOwner Session.names) App.client
         Import.impl Display.listing := by
@@ -5581,6 +5624,24 @@ theorem patient_rejects_hour_command :
 @[kills patient]
 theorem patient_rejects_hour_drain :
     ¬App.Patient (Process.drainsForAnHour Session.process) Session.names App.client Import.impl
+        Display.listing := by
+  sorry
+
+@[kills patient]
+theorem patient_rejects_hour_connect :
+    ¬App.Patient (Process.connectsForAnHour Session.process) Session.names App.client Import.impl
+        Display.listing := by
+  sorry
+
+@[kills patient]
+theorem patient_rejects_dials_forever :
+    ¬App.Patient (Process.dialsForever Session.process) Session.names App.client Import.impl
+        Display.listing := by
+  sorry
+
+@[kills patient]
+theorem patient_rejects_dials_absent :
+    ¬App.Patient (Process.dialsAbsent Session.process) Session.names App.client Import.impl
         Display.listing := by
   sorry
 

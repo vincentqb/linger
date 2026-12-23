@@ -90,9 +90,15 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     again after a pause that doubles from 1 ms to 50 ms.
 #   Selector/WorldCode: the picker, every 50 ms while it is open, for keys, the escape deadline and
 #     a listing each second.
-#   Session/WorldCode/Client: a one-shot reply, until replySilenceMs (10 s) of silence, and each
-#     frame `send` writes, until its daemon took no byte for replySilenceMs; a saved view and an
-#     attach, every 200 ms for a resize, and an attach's title sample once a second.
+#   Session/WorldCode/Client: a connect to a daemon whose queue of connections is full, as a
+#     stopped daemon's fills, every 10 ms for at most connectWaitMs (10 s) from the first
+#     (`dial`); a one-shot reply, until replySilenceMs (10 s) of silence, and each frame a command
+#     writes, `send`'s and an attach's first among them, until its daemon took no byte for
+#     replySilenceMs; a saved view and an attach, every 200 ms for a resize, and an attach's title
+#     sample once a second; an attach's leave, for the frames it holds, until its daemon took no
+#     byte of them for replySilenceMs (`Outbox.flush`), and, once its hold filled, what its
+#     terminal still holds, until it held nothing for 100 ms, for at most replyMs (10 s)
+#     (`drained`).
 #   Session/WorldCode/Daemon: a write waiting on the disk says so after a second, looking every
 #     10 ms; a fence's wait for the daemon's off-loop writes, stepping no event, every 10 ms for
 #     at most Disk.waitMs (5 s) (`await`); the loop, until an event or a deadline, at the latest
@@ -154,10 +160,13 @@ Linger/App/WorldCode/Serve.lean: let _ ← poll fds (fds.map fun _ => POLLIN) (-
 Linger/App/WorldCode/Serve.lean: let revents ← poll fds (if now.opened then #[POLLIN, 0, POLLIN] else #[POLLIN, 0]) (-1)
 Linger/Import/WorldCode.lean: unless ← Os.Shell.nap deadline 10 do
 Linger/Selector/WorldCode.lean: let ready ← poll fds events 50
+Linger/Session/WorldCode/Client.lean: discard <| nap (since + Linger.Session.process.connectWaitMs) 10
 Linger/Session/WorldCode/Client.lean: let revs ← poll #[fd] #[POLLIN] silenceMs
 Linger/Session/WorldCode/Client.lean: let revs ← poll #[fd] #[POLLOUT] silenceMs
 Linger/Session/WorldCode/Client.lean: let ready ← poll fds events 200
-Linger/Session/WorldCode/Client.lean: let revs ← poll #[stdinFd, fd] #[POLLIN, POLLIN] 200
+Linger/Session/WorldCode/Client.lean: let revs ← poll #[fd] #[POLLOUT] replySilenceMs
+Linger/Session/WorldCode/Client.lean: let ready ← poll #[stdinFd] #[POLLIN] 100
+Linger/Session/WorldCode/Client.lean: let revs ← poll #[stdinFd, fd] #[reads, writes] 200
 Linger/Session/WorldCode/Daemon.lean: unless ← nap tellAt 10 do
 Linger/Session/WorldCode/Daemon.lean: discard <| nap deadline 10
 Linger/Session/WorldCode/Daemon.lean: unless ← nap deadline step do

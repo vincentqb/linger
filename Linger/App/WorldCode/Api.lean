@@ -232,6 +232,26 @@ private def noSession (env : Env) (name : String) : IO Found := do
   say env s!"no session '{name}'"
   return .missing
 
+/-- A command whose daemon of the session `name` took no connection within the process's
+`connectWaitMs` (`Client.dial`), as the full queue of a stopped or stuck daemon takes none: say
+that no answer came, so that nothing was done, as linger's client says it
+(`Linger.App.client.unconnectedSays`); it found what the client finds of such a daemon
+(`Linger.App.client.unconnected`), `late`, as `timeout` reports a command that ran out of time. -/
+private def unconnected (env : Env) (name : String) : IO Found := do
+  say env (Linger.App.client.unconnectedSays name)
+  return Linger.App.client.unconnected
+
+/-- Whether a daemon listens for the session `s` here, as one connect tells (`Client.reach`): one
+that takes the connection, which is closed at once, or one whose queue of connections is full, as
+a stopped daemon's fills, which a command then dials (`Client.dial`). -/
+private def listens (s : Names.Ref) : IO Bool := do
+  match ← Client.reach s.id with
+  | .ok fd =>
+    close fd
+    return true
+  | .error failure =>
+    return failure == .busy
+
 /-- The line a command that finds no session of the name `name` says when the latest tmux-resurrect
 save has a pane of that name that no record names: that no session has it, and that the save has
 the pane, which `linger resume NAME` runs. -/
@@ -1261,10 +1281,12 @@ private def connectUpsert (env : Env) (s : Names.Ref) (cmd : List String)
     (began : IO.Ref (Option (UInt32 × String × Option UInt32)))
     (lookAgain : IO (Option Client.Outcome)) : IO (Except (Except Found Client.Outcome) UInt32) :=
   do
-  match ← Client.connect s.id with
-  | some fd =>
+  match ← Client.dial s.id with
+  | .ok fd =>
     return .ok fd
-  | none =>
+  | .error .late =>
+    return .error (.error (← unconnected env s.name))
+  | .error _ =>
     -- Recovery, including its saved cwd, happens only after the daemon owns
     -- both resources. A parent-side load would race another runtime namespace.
     let cwd := (← IO.Process.getCurrentDir).toString
@@ -1279,7 +1301,11 @@ private def connectUpsert (env : Env) (s : Names.Ref) (cmd : List String)
     -- a daemon that answers on the socket, or what the daemon this attach began reported, which it
     -- wrote once it let go of the name, before it ended, read as `start` reads its own; a daemon
     -- that ended without reporting leaves a checkpoint that does not decode as it is
-    match ← awaitReport pid report socketWaitCapMs (Client.connect s.id) with
+    match
+      ←
+        awaitReport pid report socketWaitCapMs
+            (do
+              return (← Client.reach s.id).toOption) with
     | .answered fd =>
       sayMoved env s
       return .ok fd
@@ -1459,6 +1485,16 @@ daemon has not answered within it counts what the sample before counted for it
 time. -/
 private def titleSampleMs : Nat := 1000
 
+/-- What the attach client says once it handed its terminal back, of the session `name`, when its
+daemon did not take `unsent` bytes typed for it, those it held and those it read of its terminal as
+it left (`Client.attach`): how many, as linger's client says it (`Linger.App.client.unsentSays`),
+on a terminal just handed back, which a hung-up one cannot show. -/
+private def unsentSaid (env : Env) (name : String) (unsent : Nat) : IO Unit := do
+  try
+    sayFresh env (Linger.App.client.unsentSays name unsent)
+  catch _ =>
+    pure ()
+
 /-- One attention sample for a client attached to `own` since `since`: each local session's
 attention, which counts a live session whose daemon did not answer within `titleSampleMs` as
 `previous`, the sample before, did (`Linger.Display.listing.held`), its summary, what the client
@@ -1518,17 +1554,19 @@ why the daemon kept its own image. -/
 private def handOver (env : Env) (s : Names.Ref) : IO (Option String) := do
   let request := Msg.upgrade env.exe.toUTF8.toList
   match ← Client.oneShot s.id request unshown (silenceMs := upgradeWaitMs) with
-  | some .done =>
+  | .ok .done =>
     return none
-  | some (.refused why) =>
+  | .ok (.refused why) =>
     return some why
-  | some (.lost why) =>
+  | .ok (.lost why) =>
     return some why
-  | some (.exited ending) =>
+  | .ok (.exited ending) =>
     return some s!"the session ended ({ending.describe})"
-  | some .silent =>
+  | .ok .silent =>
     return some "it did not answer"
-  | none =>
+  | .error .late =>
+    return some "it took no connection"
+  | .error _ =>
     return some "no daemon answers"
 
 /-- What a command that must speak a session's wire found of the session's daemon (`reachOn`). -/
@@ -1546,6 +1584,9 @@ private inductive Reached where
   /-- No daemon answered for the session once the command handed it over or took it over: the
   session ended. -/
   | gone
+  /-- The daemon took no connection within the process's `connectWaitMs` once the command handed it
+  over or took it over (`Client.dial`), so that the command asked it nothing more. -/
+  | unconnected
 
 /-- The process at the other end of a connection to a session's socket, as a command pins it before
 the daemon answers there (`pinPeer`). -/
@@ -1672,10 +1713,16 @@ private def pinnedHear (fd : UInt32) (k : List (String × String) → Pin → IO
       p.close
 
 /-- Hear the daemon of `s` anew, on a new connection, once a handover or a takeover is over
-(`spokenOn`): `gone` when none answers for the session. -/
+(`spokenOn`): `gone` when none answers for the session, and `unconnected` when its daemon took no
+connection in time (`Client.dial`). -/
 private def reconnect (env : Env) (s : Names.Ref) : IO Reached := do
-  let some fd ← Client.connect s.id | return .gone
-  pinnedHear fd fun fields pin => spokenOn env s fd fields pin
+  match ← Client.dial s.id with
+  | .ok fd =>
+    pinnedHear fd fun fields pin => spokenOn env s fd fields pin
+  | .error .late =>
+    return .unconnected
+  | .error _ =>
+    return .gone
 
 /-- The marks the daemon this command began to take a session over told at `report`
 (`Takeover.Mark`), looked for every 10 ms until it serves the session or gives up, ends, or
@@ -1819,8 +1866,14 @@ daemon answers for the session, or it does not say which level it speaks, or thi
 reach it. -/
 private def watchConnect (env : Env) (s : Names.Ref) :
     IO (Option (UInt32 × List (String × String))) := do
-  let some fd ← Client.connect s.id |
-    do
+  let fd ←
+    match ← Client.dial s.id with
+    | .ok fd =>
+      pure fd
+    | .error .late =>
+      say env (Linger.App.client.unconnectedSays s.name)
+      return none
+    | .error _ =>
       say env s!"session '{s.name}' has no running daemon to watch"
       return none
   match ← reachOn env s (.attach .readOnly []) fd with
@@ -1830,6 +1883,8 @@ private def watchConnect (env : Env) (s : Names.Ref) :
     say env (Linger.App.client.refusal s.name fields)
   | .unheard why _ =>
     say env s!"session '{s.name}' did not say which wire level it speaks ({why})"
+  | .unconnected =>
+    say env (Linger.App.client.unconnectedSays s.name)
   | .gone =>
     say env s!"session '{s.name}' has no running daemon to watch"
   return none
@@ -1865,7 +1920,7 @@ private def attachReached (env : Env) (name : String) (mode : Linger.Session.Mod
       | some tty =>
         tty.attach name fd mode (some mirror)
       | none =>
-        Client.attach name fd (attentionSample name) (mode == .readOnly)
+        Client.attach name fd (attentionSample name) (mode == .readOnly) (unsentSaid env name)
     if let .unanswered := outcome then
       return .error s!"session '{name}' closed the attach before it let it in"
     return .ok (.ok outcome)
@@ -1880,6 +1935,8 @@ private def attachReached (env : Env) (name : String) (mode : Linger.Session.Mod
       return .error unsaid
     say env unsaid
     return .ok (.error .refused)
+  | .unconnected => do
+    return .ok (.error (← unconnected env name))
   | .gone => do
     return .ok (.error (← noSession env name))
 
@@ -2087,12 +2144,7 @@ private def heldWaits (s : Names.Ref) (deadline : Nat) : IO Bool := do
     discard <| nap deadline 20
     return true
   | _ =>
-    match ← Client.connect s.id with
-    | some fd =>
-      close fd
-      return true
-    | none =>
-      return false
+    listens s
 
 /-- The looks of an attach to the session `s` in `mode` (`cmdAttach`), `began` holding the daemon
 it began, if any, where that daemon reports and the request's wait lock while the attach waits for
@@ -2103,10 +2155,12 @@ private def attachLooks (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode)
   repeat
     let attached : Except String (Except Found Client.Outcome) ←
       if mode == .readOnly then
-        match ← Client.connect s.id with
-        | some fd =>
+        match ← Client.dial s.id with
+        | .ok fd =>
           attachSpoken env s fd mode cmd
-        | none =>
+        | .error .late =>
+          pure (.ok (.error (← unconnected env s.name)))
+        | .error _ =>
           match ← visitOffline env s true with
           | .error why =>
             pure (.error why)
@@ -2120,10 +2174,12 @@ private def attachLooks (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode)
       else
         -- a result is shown, not resumed: only a saved session that is no result, or none, takes
         -- the create/resume path; a name another process holds is looked at again
-        match ← Client.connect s.id with
-        | some fd =>
+        match ← Client.dial s.id with
+        | .ok fd =>
           attachSpoken env s fd mode cmd (spoke := endBegan began)
-        | none =>
+        | .error .late =>
+          pure (.ok (.error (← unconnected env s.name)))
+        | .error _ =>
           adoptPane env s.name cmd
           match ← (visitOffline env s false).toBaseIO with
           | .ok (.error why) =>
@@ -2162,15 +2218,12 @@ private def attachLooks (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode)
           return ← attachEnded env s.name (.error .refused)
         if ← nameFree s then
           looking := false
+        else if ← listens s then
+          looking := false
         else
-          match ← Client.connect s.id with
-          | some fd =>
-            close fd
-            looking := false
-          | none =>
-            unless ← heldWaits s (first + Linger.App.client.heldNameMs) do
-              say env why
-              return ← attachEnded env s.name (.error .refused)
+          unless ← heldWaits s (first + Linger.App.client.heldNameMs) do
+            say env why
+            return ← attachEnded env s.name (.error .refused)
   return .refused
 
 /-- A live connection is authoritative, once its daemon says it speaks this version's protocol
@@ -2387,7 +2440,7 @@ private def remoteAttach (env : Env) (remote : Remote) (transport : Linger.Targe
         | some tty =>
           tty.attach target bridge.fd mode none
         | none =>
-          Client.attach target bridge.fd (attentionSample target) readOnly
+          Client.attach target bridge.fd (attentionSample target) readOnly (unsentSaid env target)
       catch err =>
         discard bridge.join
         throw err
@@ -2480,8 +2533,7 @@ private def withSession (env : Env) (request : Request) (target : String)
 or a final screen, or the latest tmux-resurrect save has a pane of its name that no record names
 (`Source.row`). -/
 private def present (env : Env) (s : Names.Ref) : IO Bool := do
-  if let some fd← Client.connect s.id then
-    close fd
+  if ← listens s then
     return true
   for path in [← Paths.ckptPath s.id, ← Paths.recordPath s.id, ← Paths.finalPath s.id] do
     if ← Paths.thereAt path then
@@ -2570,7 +2622,14 @@ reply budget or its connection lost before it answered, is asked `m` on a connec
 one whose answer fails otherwise, as an answer that is no frame does, is refused, saying why, as
 the conversation of `m` would be. -/
 private def requireLive (env : Env) (s : Names.Ref) (m : Msg) : IO Found := do
-  let some fd ← Client.connect s.id | noSession env s.name
+  let fd ←
+    match ← Client.dial s.id with
+    | .ok fd =>
+      pure fd
+    | .error .late =>
+      return ← unconnected env s.name
+    | .error _ =>
+      return ← noSession env s.name
   try
     match ← askedOn fd with
     | (some .ended, _) =>
@@ -2585,10 +2644,12 @@ private def requireLive (env : Env) (s : Names.Ref) (m : Msg) : IO Found := do
   finally
     close fd
   match ← Client.oneShot s.id m unshown with
-  | none =>
-    noSession env s.name
-  | some result =>
+  | .ok result =>
     requestStatus env s.name result
+  | .error .late =>
+    unconnected env s.name
+  | .error _ =>
+    noSession env s.name
 
 /-- Why `send` heard no confirmation from the daemon of the session `name`, which did not answer
 within `Client.replySilenceMs`: that no answer came, which `send` says with what that means of what
@@ -2619,6 +2680,7 @@ private def unreached (name : String) : Reached → Linger.App.Send.Heard
     if silent then .unanswered
     else .cut 0 s!"session '{name}' did not say which wire level it speaks ({why})"
   | .spoken .. => .unanswered
+  | .unconnected => .unanswered
   | .gone => .gone
 
 /-- What `send` heard of the daemon of the session `name` once a write of what it sends stopped as
@@ -2666,10 +2728,12 @@ a daemon whose `info` says that its session ended, that it ended (`Send.Heard.en
 nothing, which linger's client answers alike (`answers_true`). -/
 private def requireLiveSend (env : Env) (s : Names.Ref) (act : Act) (bytes : List UInt8) :
     IO Found := do
-  match ← Client.connect s.id with
-  | none =>
+  match ← Client.dial s.id with
+  | .error .late =>
+    sent env s.name bytes.length .unanswered
+  | .error _ =>
     sent env s.name bytes.length .gone
-  | some fd =>
+  | .ok fd =>
     match ← reachOn env s act fd with
     | .spoken fd fields =>
       try
@@ -2812,22 +2876,24 @@ private def cmdRead (env : Env) (s : Names.Ref) (m : Msg) (render : Terminal.Vt.
     let mut offline := true
     let mut silent := false
     match ← Client.oneShot s.id m sink with
-    | some (.lost why) =>
+    | .ok (.lost why) =>
       if ← answers s.id then
         if cut then
           say env s!"{why} for '{s.name}'"
           return { found := .refused, shown := .bytes ByteArray.empty }
         cut := true
         offline := false
-    | some .silent =>
+    | .ok .silent =>
       silent := true
-    | some (.exited _) =>
+    | .ok (.exited _) =>
       -- the session ended before its daemon answered
       pure ()
-    | some result =>
+    | .ok result =>
       let found ← requestStatus env s.name result
       return { found, shown := .bytes (← out.get) }
-    | none =>
+    | .error .late =>
+      return { found := ← unconnected env s.name, shown := .bytes ByteArray.empty }
+    | .error _ =>
       pure ()
     if offline then
       out.set ByteArray.empty
@@ -2893,7 +2959,14 @@ and a missing session `missing`, as is one whose daemon's `info` says that its s
 which it writes nothing (`Send.Heard.ended`). Nothing accumulates (each chunk is sent and
 dropped), so no `Buf` is involved. -/
 private def cmdSendStdin (env : Env) (s : Names.Ref) : IO Found := do
-  let some fd ← Client.connect s.id | sent env s.name 0 .gone
+  let fd ←
+    match ← Client.dial s.id with
+    | .ok fd =>
+      pure fd
+    | .error .late =>
+      return ← sent env s.name 0 .unanswered
+    | .error _ =>
+      return ← sent env s.name 0 .gone
   match ← reachOn env s .pipe fd with
   | .spoken fd fields =>
     if endedIn fields then
@@ -3071,19 +3144,19 @@ it; with what to say: why, for a refusal or a held name, and of what the name ke
 private def hear (env : Env) (s : Names.Ref) (m : Msg) (silenceMs : Int32) :
     IO (Wait.Heard × String) := do
   match ← Client.oneShot s.id m unshown (untilDone := false) (silenceMs := silenceMs) with
-  | some (.exited (.outcome outcome)) =>
+  | .ok (.exited (.outcome outcome)) =>
     return (.ended (.program outcome), "")
-  | some (.exited (.saved signal)) =>
+  | .ok (.exited (.saved signal)) =>
     return (.ended (.saved signal), "")
-  | some (.exited (.status status)) =>
+  | .ok (.exited (.status status)) =>
     return (.status status, "")
-  | some .silent =>
+  | .ok .silent | .error .late =>
     return (.silent, "")
-  | some (.refused why) =>
+  | .ok (.refused why) =>
     return (.refused, why)
-  | some .done =>
+  | .ok .done =>
     return (.refused, s!"no exit status from '{s.name}'")
-  | some (.lost _) | none =>
+  | .ok (.lost _) | .error _ =>
     match ← unanswered env s none with
     | .kept kept =>
       return (.recorded kept.answer, (keptLine s.name kept).getD "")
@@ -3238,6 +3311,9 @@ private inductive Taken where
   /-- It took the request; `asked` is the start its `info` answer reported (`startOf`), or `none`
   when it reported none `kill` can tell it by. -/
   | took (asked : Option (String × String))
+  /-- It took no connection within the process's `connectWaitMs` (`Client.dial`), so that it was
+  asked nothing. -/
+  | unconnected
 
 /-- The start a daemon's `info` answer reports, its program's pid and when it started, which tell
 its session from every other session's, even one under the same name: `none` without a pid. -/
@@ -3252,13 +3328,21 @@ private def tookOf (asked : Option (String × String)) : Client.Drained → Take
 
 /-- Ask the daemon of the session `s` which session it serves, `Wire.Msg.info`, and then to end
 it, `m`, on one connection, so that what `kill` learns is of the daemon that takes `m`; `none` when
-no daemon answers. A daemon whose `info` tells nothing (`askedOn`), silent within the one-shot
-reply budget or its connection lost before it answered, as one that lets the name go as `kill`
-asks does, is asked `m` on a connection of its own, and is then one `kill` cannot tell from
-another; one whose answer fails otherwise, as an answer that is no frame does, refuses it, saying
-why, as the conversation of `m` would. -/
+no daemon answers, and `unconnected` when it took no connection in time (`Client.dial`). A daemon
+whose `info` tells nothing (`askedOn`), silent within the one-shot reply budget or its connection
+lost before it answered, as one that lets the name go as `kill` asks does, is asked `m` on a
+connection of its own, and is then one `kill` cannot tell from another; one whose answer fails
+otherwise, as an answer that is no frame does, refuses it, saying why, as the conversation of `m`
+would. -/
 private def askEnd (s : Names.Ref) (m : Msg) : IO (Option Taken) := do
-  let some fd ← Client.connect s.id | return none
+  let fd ←
+    match ← Client.dial s.id with
+    | .ok fd =>
+      pure fd
+    | .error .late =>
+      return some .unconnected
+    | .error _ =>
+      return none
   try
     match ← askedOn fd with
     | (_, .ok info) =>
@@ -3269,7 +3353,13 @@ private def askEnd (s : Names.Ref) (m : Msg) : IO (Option Taken) := do
       pure ()
   finally
     close fd
-  return (← Client.oneShot s.id m unshown).map (tookOf none)
+  match ← Client.oneShot s.id m unshown with
+  | .ok ended =>
+    return some (tookOf none ended)
+  | .error .late =>
+    return some .unconnected
+  | .error _ =>
+    return none
 
 /-- One look at the session `id`'s name for `kill`, once its daemon has taken the request to end
 the session (`Kill.Heard`), with why another process holds the name: no process holds it; the
@@ -3318,6 +3408,8 @@ private def cmdKill (env : Env) (m : Msg) (s : Names.Ref) : IO Found := do
   | some (.refused why) =>
     say env why
     return .refused
+  | some .unconnected =>
+    unconnected env s.name
   | some (.took asked) =>
     let taken ← monotonicMs
     repeat
@@ -3378,17 +3470,29 @@ once `reachOn` reached the daemon for the rename, handing it over first to this 
 this linger does not reach, as one an older linger started, which keeps no name but its ID, or
 one a newer linger started; `none` for a session with no daemon, as a saved one, and for one whose
 daemon speaks this linger's wire level, which keeps the session's ID apart from its name, as every
-daemon that speaks it does. A daemon that does not answer throws. -/
-private def unrenamable (env : Env) (s : Names.Ref) (new : String) : IO (Option String) := do
-  let some fd ← Client.connect s.id | return none
+daemon that speaks it does. Each refusal comes with what the rename finds of it, `refused`, but of a
+daemon that took no connection in time (`Client.dial`), which linger's client says and finds as it
+does every such daemon (`unconnected`). A daemon that does not answer throws. -/
+private def unrenamable (env : Env) (s : Names.Ref) (new : String) : IO (Option (String × Found)) :=
+  do
+  let fd ←
+    match ← Client.dial s.id with
+    | .ok fd =>
+      pure fd
+    | .error .late =>
+      return some (Linger.App.client.unconnectedSays s.name, Linger.App.client.unconnected)
+    | .error _ =>
+      return none
   match ← reachOn env s (.rename new) fd with
   | .spoken fd _ =>
     close fd
     return none
   | .refused fields =>
-    return some (Linger.App.client.refusal s.name fields)
+    return some (Linger.App.client.refusal s.name fields, .refused)
   | .unheard why _ =>
     throw (IO.userError s!"{why}, so the session cannot be renamed")
+  | .unconnected =>
+    return some (Linger.App.client.unconnectedSays s.name, Linger.App.client.unconnected)
   | .gone =>
     return none
 
@@ -3417,8 +3521,8 @@ private def cmdRename (env : Env) (new old : String) : IO Found := do
   -- a new name is clean text (`cli_orthogonal`); an older key that starts with `-` stays
   -- reachable, but is no new name
   let valid := (Linger.Target.Name.fresh new).isSome
-  -- what the rename says when it refuses the session's daemon for its wire level
-  let refusal ← IO.mkRef (none : Option String)
+  -- what the rename says when it refuses the session's daemon for its wire level, and what it finds
+  let refusal ← IO.mkRef (none : Option (String × Found))
   -- the name a read of the names directory told nothing of, and why
   let unresolved ← IO.mkRef (none : Option (String × Linger.Session.Names.Unread))
   let outcome ←
@@ -3506,9 +3610,9 @@ private def cmdRename (env : Env) (new old : String) : IO Found := do
     say env s!"session '{new}' exists, and rename replaces no session"
     return .refused
   | .refuse .older =>
-    if let some said := ← refusal.get then
-      say env said
-    return .refused
+    let some (said, found) := ← refusal.get | return .refused
+    say env said
+    return found
 
 /-- What `ls NAME` found of the local name `name` (`Named.Heard`), given the rows the listing of
 every session gave the names it lists, `rows`: the row it gives the name, of its live or saved
@@ -3729,7 +3833,7 @@ def listening (env : Env) : IO (List Os.Listen.Endpoint) :=
   Paths.withDirs env.dirs do
     let mut pids := [← getpid]
     for listed in ← Paths.listSocketNames do
-      let some fd ← Client.connect listed.name | continue
+      let .ok fd ← Client.reach listed.name | continue
       let daemon ←
         try
           peerPid fd

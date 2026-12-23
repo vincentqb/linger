@@ -379,7 +379,14 @@ def run (M : Session.Machine Terminal.Vt.Vt Plan) (id report : String) (dpid : U
     Daemon.report s!"linger: session '{← Names.said id}' was not taken over: {why}"
     discard <| tell (.refused why)
   let sockPath ← Paths.socketPath id
-  let some fd ← Client.connect id | return ← refuse "no daemon answers at the session's socket"
+  let fd ←
+    match ← Client.dial id with
+    | .ok fd =>
+      pure fd
+    | .error .late =>
+      return ← refuse "its daemon took no connection in time"
+    | .error _ =>
+      return ← refuse "no daemon answers at the session's socket"
   let identified ← identify fd dpid older
   close fd
   let (d, fields) ←

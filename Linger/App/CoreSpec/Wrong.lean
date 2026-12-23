@@ -560,6 +560,35 @@ dropped nor why it sent nothing, or not all. -/
 def Client.untold {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with sendSays := fun _ _ _ => [] }
 
+/-- A wrong client: one that answers that no session holds the name of a session whose daemon took
+none of its connections, its queue full, as one that took a full queue for a socket no daemon
+listens on would, though that daemon lives and its session runs. The headline that what linger says
+is what happened rejects it. -/
+@[expose]
+def Client.unconnectedMissing {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with unconnected := .missing }
+
+/-- A wrong client: one that says nothing of a daemon that took none of its connections, so that a
+command answers late with no word of why. The headline that what linger says is what happened
+rejects it. -/
+@[expose]
+def Client.unconnectedUntold {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with unconnectedSays := fun _ => "" }
+
+/-- A wrong client: one that says nothing of the bytes typed for a session that an attach left
+holding and its daemon did not take, so that a person who leaves a daemon that reads nothing is
+not told that what they typed was not sent. The headline that what linger says is what happened
+rejects it. -/
+@[expose]
+def Client.unsentUntold {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with unsentSays := fun _ _ => "" }
+
+/-- A wrong client: one that tells of the bytes an attach left holding as none, whatever their
+number. The headline that what linger says is what happened rejects it. -/
+@[expose]
+def Client.unsentUncounted {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with unsentSays := fun name _ => Attach.says name 0 }
+
 /-- A wrong client: `K`, but `ls --summary` waits a quarter of a second for the daemons it asks,
 as it did, and counts nothing of one a loaded host made later. The headline that no verdict rests
 on a wait shorter than the hang bound rejects it. -/

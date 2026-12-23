@@ -96,6 +96,9 @@ def process : Process where
   claimWaitMs := claimWaitMs
   probeMs := probeMs
   replyMs := replyMs
+  connectWaitMs := connectWaitMs
+  dial := Start.dialOf connectWaitMs
+  attachRoom := Attach.room
   takeover := Takeover.next
   diskWaitMs := Disk.waitMs
   Gate := Disk.Gate

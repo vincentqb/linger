@@ -227,6 +227,18 @@ theorem process_probeMs : process.probeMs = probeMs := rfl
 @[simp]
 theorem process_replyMs : process.replyMs = replyMs := rfl
 
+/-- linger's session process connects again to a full queue of connections for `connectWaitMs`. -/
+@[simp]
+theorem process_connectWaitMs : process.connectWaitMs = connectWaitMs := rfl
+
+/-- linger's session process decides after a failed connect as `Start.dialOf` does. -/
+@[simp]
+theorem process_dial : process.dial = Start.dialOf connectWaitMs := rfl
+
+/-- linger's attach client reads its terminal as `Attach.room` says. -/
+@[simp]
+theorem process_attachRoom : process.attachRoom = Attach.room := rfl
+
 /-- linger's session process takes a session over as `Takeover.next` orders it. -/
 @[simp]
 theorem process_takeover : process.takeover = Takeover.next := rfl

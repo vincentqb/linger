@@ -57,6 +57,9 @@ def client : Client.Policy Terminal.Vt.Vt where
   runsImage := Handover.runsImage
   send := Send.decide
   sendSays := Send.says
+  unconnected := .late
+  unconnectedSays := Connect.says
+  unsentSays := Attach.says
   summaryMs := Patience.summaryMs
   startWaitMs := Patience.startWaitMs
   socketWaitCapMs := Patience.socketWaitCapMs

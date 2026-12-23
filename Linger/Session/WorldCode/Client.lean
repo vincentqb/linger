@@ -37,14 +37,14 @@ namespace Linger.Session.Shell.Client
 open Os.Shell
 open Linger.Session.Wire (Msg Decoder)
 
-/-- Connect to the socket of the session `name`, nonblocking when `nonblocking`: the connected
-descriptor, or why none connected (`Os.Connect.Failure`), which a nonblocking attempt reports at
-once while a live listener's queue of connections is full, so a caller reads a failure as the
-process reads a look whose connect failed (`Process.unreached`), never as proof of absence. -/
-def reach (name : String) (nonblocking : Bool := false) : IO (Except Os.Connect.Failure UInt32) :=
-  do
+/-- Connect once to the socket of the session `name`, nonblocking: the connected descriptor, which
+stays nonblocking, its caller owning each wait on it, or why none connected (`Os.Connect.Failure`),
+which the attempt reports at once while a live listener's queue of connections is full, so a
+caller reads a failure as the process reads a look whose connect failed (`Process.unreached`),
+never as proof of absence. -/
+def reach (name : String) : IO (Except Os.Connect.Failure UInt32) := do
   let path ← Paths.socketPath name
-  let connected ← unixConnect path nonblocking
+  let connected ← unixConnect path true
   if let .ok fd := connected then
     try
       Paths.checkSpelling path
@@ -53,14 +53,26 @@ def reach (name : String) (nonblocking : Bool := false) : IO (Except Os.Connect.
       throw err
   return connected
 
-/-- The descriptor `reach` connected, `none` when it connected none. -/
-def connect (name : String) (nonblocking : Bool := false) : IO (Option UInt32) := do
-  return (← reach name nonblocking).toOption
-
-/-- Write `m`'s complete frame to `fd` with `writeAll`, which waits while a nonblocking `fd` is
-full. Throws when the peer is gone or when the write fails. -/
-def sendMsg (fd : UInt32) (m : Msg) : IO Unit :=
-  writeAll fd (ByteArray.mk (Linger.Session.wire.encode m).toArray)
+/-- **Connect to the daemon of the session `name`** to ask it something, as the process decides
+after each connect that failed (`Process.dial`): connect again every 10 ms while a process listens
+on its socket whose queue of connections is full, for at most the process's `connectWaitMs` from
+the first try. The connected descriptor (`reach`), nonblocking, or how the dial ended, having sent
+the daemon nothing: `late` once the queue stayed full that long, as the queue of a daemon that
+takes no connection stays, stopped, stuck or holding as many clients as it takes, and `absent` once
+no daemon takes the connection. -/
+def dial (name : String) : IO (Except Linger.Session.Start.Dial UInt32) := do
+  let since ← monotonicMs
+  repeat
+    match ← reach name with
+    | .ok fd =>
+      return .ok fd
+    | .error failure =>
+      match Linger.Session.process.dial since (← monotonicMs) failure with
+      | .again =>
+        discard <| nap (since + Linger.Session.process.connectWaitMs) 10
+      | ended =>
+        return .error ended
+  return .error .late
 
 /-- How a session ended, as its daemon reported it. -/
 inductive Ending where
@@ -193,6 +205,26 @@ def writeWithin (fd : UInt32) (bytes : ByteArray) (silenceMs : Int32 := replySil
       return some (.lost "connection lost", off > 0)
   return none
 
+/-- Write `m`'s complete frame on the nonblocking connection `fd` as `writeWithin` writes it,
+waiting at most `replySilenceMs` each time the connection is full. Throws when the peer is gone,
+when it took no byte for that long, as a stopped daemon takes none once the connection's buffer is
+full, and when the write fails. -/
+def sendMsg (fd : UInt32) (m : Msg) : IO Unit := do
+  if let some (ended, _)← writeWithin fd (ByteArray.mk (Linger.Session.wire.encode m).toArray) then
+    match ended with
+    | .lost why =>
+      throw (IO.userError why)
+    | _ =>
+      throw (IO.userError "the daemon took nothing written to it in time")
+
+/-- Write `m`'s complete frame to `fd` with `writeAll`, which waits while a nonblocking `fd` is
+full with no deadline, as a blocking write waits for its reader: the backpressure of a writer on a
+thread of its own, whose wait holds up nothing but what it writes, as `serve`'s relayer of an
+attach's keys is, which drops none of them (`scripts/gates.sh`). Throws when the peer is gone or
+when the write fails. -/
+def relayMsg (fd : UInt32) (m : Msg) : IO Unit :=
+  writeAll fd (ByteArray.mk (Linger.Session.wire.encode m).toArray)
+
 /-- The frames of `ms` and then their fence, an `info` request, as one run of bytes: a daemon
 answers the `info`, ending its answer with `done`, only once it stepped every frame before it, as
 its framing releases a connection's messages in order (`framing_exact`). Written at once, the
@@ -218,30 +250,29 @@ def confirmed (fd : UInt32) (dec : Decoder) (fences : Nat) (silenceMs : Int32 :=
         told.modify (max · bytes.toNat)
   return (ended, ← told.get)
 
-/-- Send `m` on the connection `fd` and read its replies, given up after `silenceMs` of silence,
-the output a reply carries going to `sink`: how the conversation ended. The caller keeps the
-connection and closes it. -/
+/-- Send `m` on the nonblocking connection `fd`, the write waiting at most `replySilenceMs` each
+time the connection is full (`writeWithin`), and read its replies, given up after `silenceMs` of
+silence, the output a reply carries going to `sink`: how the conversation ended, `silent` when the
+daemon took the request in neither time. The caller keeps the connection and closes it. -/
 def oneShotOn (fd : UInt32) (m : Msg) (sink : ByteArray → IO Unit) (untilDone : Bool := true)
     (silenceMs : Int32 := replySilenceMs) : IO Drained := do
-  -- a daemon that stopped accepting resets the connection, so the request cannot be sent
-  try
-    sendMsg fd m
-  catch _ =>
-    return .lost "connection lost"
+  if let some (ended, _)← writeWithin fd (ByteArray.mk (Linger.Session.wire.encode m).toArray) then
+    return ended
   drainReplies fd untilDone sink silenceMs
 
-/-- One-shot request/reply, given up after `silenceMs` of silence (`replySilenceMs` unless the
-caller passes a negative budget, as a wait for a program's end does), the output a reply carries
-going to `sink`. `none` means no live daemon; every connected conversation preserves its actual
-outcome. -/
+/-- One-shot request/reply over a connection of its own (`dial`), given up after `silenceMs` of
+silence (`replySilenceMs` unless the caller passes a negative budget, as a wait for a program's end
+does), the output a reply carries going to `sink`. How the dial ended when it connected none, `late`
+for a daemon that took no connection in time and `absent` for no live daemon; every connected
+conversation preserves its actual outcome. -/
 def oneShot (name : String) (m : Msg) (sink : ByteArray → IO Unit) (untilDone : Bool := true)
-    (silenceMs : Int32 := replySilenceMs) : IO (Option Drained) := do
-  match ← connect name with
-  | none =>
-    return none
-  | some fd =>
+    (silenceMs : Int32 := replySilenceMs) : IO (Except Linger.Session.Start.Dial Drained) := do
+  match ← dial name with
+  | .error ended =>
+    return .error ended
+  | .ok fd =>
     try
-      return some (← oneShotOn fd m sink untilDone silenceMs)
+      return .ok (← oneShotOn fd m sink untilDone silenceMs)
     finally
       close fd
 
@@ -368,15 +399,111 @@ structure Sample where
 own, which a notification must not interrupt: one sample's worth of sessions is rarely more. -/
 def alertCap : Nat := 16
 
+/-- The frames an attach client made that its connection has not yet taken, in the order it made
+them, each with how many bytes typed for the session it carries, and how many bytes of the first
+the connection took. -/
+private structure Outbox where
+  /-- The frames, each whole, with the bytes typed for the session each carries. -/
+  frames : List (ByteArray × Nat) := []
+  /-- How many bytes of the first frame the connection took. -/
+  taken : Nat := 0
+
+/-- How many bytes of `o`'s frames the connection has not taken: what the client holds
+(`Attach.room`). -/
+private def Outbox.held (o : Outbox) : Nat :=
+  o.frames.foldl (fun n frame => n + frame.1.size) 0 - o.taken
+
+/-- How many bytes typed for the session `o`'s frames carry, none of which reached the daemon in a
+whole frame. -/
+private def Outbox.typed (o : Outbox) : Nat := o.frames.foldl (fun n frame => n + frame.2) 0
+
+/-- `o` with `m`'s frame after its others, carrying `typed` bytes typed for the session. -/
+private def Outbox.add (o : Outbox) (m : Msg) (typed : Nat) : Outbox :=
+  { o with frames := o.frames ++ [(ByteArray.mk (Linger.Session.wire.encode m).toArray, typed)] }
+
+/-- Write what of `o` the nonblocking connection `fd` takes at once, frame after frame, each from
+where the last attempt stopped, as `Os.Write.next` decides after each, never waiting: what `o`
+holds then, and whether the connection's reader is gone. -/
+private def Outbox.push (o : Outbox) (fd : UInt32) : IO (Outbox × Bool) := do
+  let mut frames := o.frames
+  let mut taken := o.taken
+  repeat
+    match frames with
+    | [] =>
+      return ({}, false)
+    | (bytes, _) :: rest =>
+      -- a daemon that stopped accepting resets the connection, so the bytes cannot be sent
+      let wrote ←
+        try
+          write fd bytes (USize.ofNat taken)
+        catch _ =>
+          pure .gone
+      match Os.Write.next bytes.size taken wrote with
+      | .write to =>
+        taken := to
+      | .done =>
+        frames := rest
+        taken := 0
+      | .await =>
+        return ({ frames, taken }, false)
+      | .gone =>
+        return ({ frames, taken }, true)
+  return ({ frames, taken }, false)
+
+/-- Write what `o` holds as the nonblocking connection `fd` takes it (`Outbox.push`), waiting at
+most `replySilenceMs` each time the connection is full: what `o` still holds once the connection
+took nothing for that long, as a stopped daemon's takes nothing, or its reader is gone, and nothing
+once it took every frame. -/
+private def Outbox.flush (o : Outbox) (fd : UInt32) : IO Outbox := do
+  let mut left := o
+  repeat
+    let (rest, gone) ← left.push fd
+    left := rest
+    if gone || left.frames.isEmpty then
+      break
+    let revs ← poll #[fd] #[POLLOUT] replySilenceMs
+    if revs[0]! == 0 then
+      break
+  return left
+
+/-- Read what the terminal on standard input, raw, still holds, until it has held nothing for
+100 ms, as the kernel hands a reader what waits behind a full terminal a moment after it read the
+rest, it hung up or failed, or the time `deadline` passed, as a terminal that never stops writing
+would not let it: how many bytes it held. A read follows only a look that found a byte waiting, so
+that no read waits, and the terminal stays blocking, as the shell that shares it reads it. -/
+private def drained (deadline : Nat) : IO Nat := do
+  let mut count := 0
+  repeat
+    if deadline ≤ (← monotonicMs) then
+      break
+    let ready ← poll #[stdinFd] #[POLLIN] 100
+    if ready[0]! &&& POLLIN == 0 then
+      break
+    match ← (read stdinFd 65536).toBaseIO with
+    | .ok (some bytes) =>
+      if bytes.isEmpty then
+        break
+      count := count + bytes.size
+    | _ =>
+      break
+  return count
+
 /-- One attach over the socket `fd`, which it owns: the terminal's keys and size go to the daemon,
 and the session's output, its title and other sessions' notifications to the terminal. It ends at
 a detach, the session's end, a lost connection or a signal of `handbackSignals`, and hands the
-terminal back. -/
+terminal back. It holds the frames of what it read that its connection has not taken, writing
+them as the connection takes them, and reads its terminal only while what it holds leaves room
+(`Attach.room`), so that a daemon that reads nothing holds the terminal back and loses nothing of
+it; leaving, it gives its daemon `replySilenceMs` of silence to take what it holds, reads what its
+terminal still holds while it is raw, for at most `replyMs`, when it held it back, so that the
+shell that ran the attach reads nothing typed for the session, and tells `unsent` how many bytes of
+both its daemon did not take, once the terminal is handed back, when there are any. -/
 private def converse (name : String) (fd : UInt32)
     (sample :
       Nat →
         Option (List (String × Linger.Display.Status.Attention)) → List (String × Nat) → IO Sample)
-    (readOnly : Bool) (pending : IO.Ref (Option (Task (Except IO.Error Sample)))) : IO Outcome := do
+    (readOnly : Bool) (pending : IO.Ref (Option (Task (Except IO.Error Sample))))
+    (unsent : Nat → IO Unit) : IO Outcome := do
   try
     watching handbackSignals Outcome.stopped fun stops => do
         let detachEnabled :=
@@ -403,6 +530,12 @@ private def converse (name : String) (fd : UInt32)
         let mut previous : Option (List (String × Linger.Display.Status.Attention)) := none
         let mut known : List (String × Nat) := []
         let mut alerts : List (List UInt8) := []
+        -- the frames the connection has not taken, which the client writes as it takes them
+        let mut outbox : Outbox := {}
+        -- whether the client held its terminal back, its hold full, and how many bytes typed for
+        -- the session its daemon did not take, for the leave, which a `finally` ends
+        let heldBack ← IO.mkRef false
+        let untaken ← IO.mkRef 0
         -- whether the terminal sits between the program's sequences and characters, as the
         -- observer last saw it, for the handback, which a `finally` writes and which sees no
         -- `let mut` the loop changes (`leave_titles_last`)
@@ -433,27 +566,35 @@ private def converse (name : String) (fd : UInt32)
                 nextSummary := (← monotonicMs) + 1000
             if (← pending.get).isNone && (← monotonicMs) ≥ nextSummary then
               pending.set (some (← IO.asTask (sample since previous known) Task.Priority.dedicated))
-            let revs ← poll #[stdinFd, fd] #[POLLIN, POLLIN] 200
+            let room := Linger.Session.process.attachRoom outbox.held
+            if room == 0 then
+              heldBack.set true
+            let reads := if room == 0 then 0 else POLLIN
+            let writes := if outbox.frames.isEmpty then POLLIN else POLLIN ||| POLLOUT
+            let revs ← poll #[stdinFd, fd] #[reads, writes] 200
             if let some signal← stops.came then
               result := .stopped signal
               leaving := true
               continue
             let size ← winsizeGet stdinFd
             lastWidth.set size.1.toNat
-            if size != lastSize && !readOnly then
+            if size != lastSize && !readOnly && room != 0 then
               lastSize := size
-              sendMsg fd (.resize size.1 size.2)
-            if revs[0]! &&& (POLLIN ||| POLLHUP ||| POLLERR) != 0 then
-              match ← read stdinFd 65536 with
+              outbox := outbox.add (.resize size.1 size.2) 0
+            if room == 0 && revs[0]! &&& (POLLHUP ||| POLLERR) != 0 then
+              leaving := true
+            else if room != 0 && revs[0]! &&& (POLLIN ||| POLLHUP ||| POLLERR) != 0 then
+              match ← read stdinFd (USize.ofNat room) with
               | none =>
                 leaving := true
               | some bs =>
                 if !bs.isEmpty then
                   let (out, detach) := splitDetach bs detachEnabled
                   if !out.isEmpty && !readOnly then
-                    sendMsg fd (.input out.toList)
+                    outbox := outbox.add (.input out.toList) out.size
                   if detach then
                     leaving := true
+            outbox := (← outbox.push fd).1
             if revs[1]! &&& (POLLIN ||| POLLHUP ||| POLLERR) != 0 then
               match ← read fd 65536 with
               | none =>
@@ -505,6 +646,11 @@ private def converse (name : String) (fd : UInt32)
               for alert in alerts do
                 writeAll stdoutFd (ByteArray.mk alert.toArray)
               alerts := []
+          -- a client that leaves holding frames gives its daemon `replySilenceMs` of silence to
+          -- take them, unless the daemon ended the session, refused the attach or is gone
+          if result matches .detached | .stopped _ then
+            outbox ← outbox.flush fd
+          untaken.set outbox.typed
         finally
           -- These cleanups are nested, not sequential: a broken stdout must not
           -- prevent termios restoration, and neither failure may leak the socket.
@@ -512,7 +658,15 @@ private def converse (name : String) (fd : UInt32)
             let leave := Terminal.Render.leaveFrom (← atEdge.get) (← lastWidth.get)
             writeAll stdoutFd (ByteArray.mk leave.toArray)
           finally
-            termRestore stdinFd saved
+            try
+              if ← heldBack.get then
+                let held ← drained ((← monotonicMs) + Linger.Session.process.replyMs)
+                untaken.modify (· + held)
+            finally
+              termRestore stdinFd saved
+        let told ← untaken.get
+        if told > 0 then
+          unsent told
         return result
   finally
     close fd
@@ -521,15 +675,16 @@ private def converse (name : String) (fd : UInt32)
 forwarded, detach key still works. The title appends
 `sample`'s attention summary, and the terminal hears its notifications. An outstanding sample is
 joined after the socket closes, so the daemon sees a detach at once and no sample outlives the
-attachment. -/
+attachment. Once the terminal is handed back, `unsent` hears how many bytes typed for the session
+its daemon did not take, when it did not take some (`converse`). -/
 def attach (name : String) (fd : UInt32)
     (sample :
       Nat →
         Option (List (String × Linger.Display.Status.Attention)) → List (String × Nat) → IO Sample)
-    (readOnly : Bool := false) : IO Outcome := do
+    (readOnly : Bool := false) (unsent : Nat → IO Unit := fun _ => pure ()) : IO Outcome := do
   let pending ← IO.mkRef (none : Option (Task (Except IO.Error Sample)))
   try
-    converse name fd sample readOnly pending
+    converse name fd sample readOnly pending unsent
   finally
     if let some task← pending.get then
       discard <| IO.wait task
