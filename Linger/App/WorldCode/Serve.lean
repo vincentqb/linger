@@ -54,9 +54,10 @@ that is its subscriber (`Api.Tty`); the saved screen an attach shows, an ended s
 read-only attach's of a saved one, is the stream's first read, its repaint (`showOn`). It hands the
 step each read of the daemon's connection, which decodes it as the attach client does and keeps
 what the client would write for the writer to send (`Event.read`), and reads no further while
-`attachHold` bytes wait, so that a subscriber that does not read holds back the daemon, which cuts
-the connection off past its own cap, as it cuts off any client that does not read. The keys and the
-size the subscriber sends, the step relays (`Effect.relay`), followed by an `info` whose answer,
+`attachHold` bytes wait, so that a subscriber that does not read holds back the daemon, which never
+cuts the connection: past its own cap it drops the output it has not written and repaints the
+session as it then stands, as it does for any client that falls behind. The keys and the size the
+subscriber sends, the step relays (`Effect.relay`), followed by an `info` whose answer,
 which the daemon sends once it stepped them, confirms them, or, when the daemon tells more of the
 connection's keys dropped than at the answer before, answers those of keys that it dropped them
 (`Link.heard`), and the attach's relayer
@@ -454,9 +455,12 @@ private def Mirror.start (kind : Mirror) (cols rows : Nat) : IO Terminal.Vt.Vt :
 at the terminal's size, mirror the repaint and the output that follows it as `kind` keeps them,
 and, after a read that brought output, ask for `info` and take a look where its answer confirms the
 mirror's size, which `onLook` hands the step: the mirror, the lines that left it since the last
-look, for a history, and the clipboard writes its program asked for since, for a table. The
-connection is the watch's while the follow numbered `number` holds the watch (`holds`): it is
-registered only then, and one that holds it no more leaves it closed. -/
+look, for a history, and the clipboard writes its program asked for since, for a table. Once the
+daemon tells it that it fell behind (`Wire.Msg.missed`), it takes the repaint that follows as it
+takes the first, and a history's watch then keeps the rows the daemon said entered the history
+meanwhile (`Screener.resumed`). The connection is the watch's while the follow numbered `number`
+holds the watch (`holds`): it is registered only then, and one that holds it no more leaves it
+closed. -/
 private def followOn (conn : Std.Mutex Shared) (id : Id) (number : Nat) (kind : Mirror)
     (onLook : Terminal.Vt.Vt → Log Line → List (Option Terminal.Mediation.Clip) → IO Unit)
     (fd : UInt32) (fields : List (String × String)) : IO Heard := do
@@ -481,6 +485,9 @@ private def followOn (conn : Std.Mutex Shared) (id : Id) (number : Nat) (kind : 
   let mut info := ByteArray.empty
   let mut ending : Option Api.Found := none
   let mut dec : Linger.Session.Wire.Decoder := Linger.Session.wire.start
+  -- a restart's mirror before its repaint and the counts its daemon told, and the repaint so far
+  let mut restart : Option (Terminal.Vt.Vt × Nat × Nat) := none
+  let mut repaint : Array UInt8 := #[]
   repeat
     let _ ← poll #[fd] #[POLLIN] (-1)
     let chunk ←
@@ -514,6 +521,15 @@ private def followOn (conn : Std.Mutex Shared) (id : Id) (number : Nat) (kind : 
             pure (paint, live)
           else
             pure ([], payload)
+        -- a history's watch keeps, once a restart's repaint ends, the rows its daemon said entered
+        -- the history while the watch fell behind (`Screener.resumed`), before the output after it
+        if let some (before, entered, kept) := restart then
+          repaint := repaint ++ paint.toArray
+          if !painting then
+            if kind matches .history then
+              left := Linger.App.Serve.screen.resumed before repaint.toList entered kept left
+            restart := none
+            repaint := #[]
         match kind with
         | .screen =>
           mirror := mirror.observe (paint ++ live)
@@ -529,6 +545,15 @@ private def followOn (conn : Std.Mutex Shared) (id : Id) (number : Nat) (kind : 
           told := told ++ heard.clips
         if !live.isEmpty then
           dirty := true
+      | .missed entered kept =>
+        -- the daemon dropped the output this watch fell behind on and repaints its session's
+        -- terminal as it stands, outside any string its program writes: the watch looks again
+        -- once that repaint ends
+        painting := true
+        matched := 0
+        scan := .ground
+        restart := some (mirror, entered, kept)
+        repaint := #[]
       | .infoReply payload =>
         if info.size + payload.length > Linger.Session.infoReplyCap then
           return .over .refused
@@ -643,8 +668,8 @@ private def followWatch (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Co
 
 /-- How many bytes may wait for an attach's subscriber before `serve` reads the attach's connection
 no further (`State.holdsBack`): one read's worth, so that a subscriber that does not read holds back
-the daemon, which cuts the connection off past its own cap, as it cuts off any client that does not
-read. -/
+the daemon, which never cuts the connection: past its own cap it drops the output it has not written
+and repaints the session as it then stands, as it does for any client that falls behind. -/
 def attachHold : Nat := 65536
 
 /-- How a read's messages end an attach, as an attach client reads them: the first that ends it
@@ -1063,8 +1088,8 @@ private def Machine.start (emit : ExactJSON.Value → IO Unit) : IO Machine := d
   let writing ← IO.asTask (writer emit conn wake) .dedicated
   return { conn, wake, writing }
 
-/-- Whether the daemon at the other end of a connection hung up on it, as one does that cuts off a
-client that does not read: nothing written on it reaches the session any more. -/
+/-- Whether the daemon at the other end of a connection hung up on it, as one does once its session
+ended: nothing written on it reaches the session any more. -/
 private def hungUp (fd : UInt32) : IO Bool := do
   let revents ← poll #[fd] #[POLLIN] 0
   return (revents[0]?.getD 0) &&& (POLLHUP ||| POLLERR) != 0

@@ -14,6 +14,10 @@ linger attach work
 ```
 
 Press **Ctrl-\\** to detach; run the same command to reattach.
+An attached terminal that stops reading, one stopped or behind a slow link, is never cut off: once
+its daemon would owe it more than 4 MiB of output, the daemon drops the output it has not written,
+and when the terminal reads again repaints the session as it then stands, its history included, as
+an attach does; it never drops the session's ending.
 `linger --help` lists commands, the statuses a session shows and the exit codes.
 A command takes its options before its operands, each at most once and none with an argument, and
 `--` ends them, so a session name that starts with `-` follows it, as `linger kill -- -x`; a new
@@ -264,14 +268,17 @@ the numbers of the lines `removed` when the screen shrinks, and the `cursor` and
 changed, the latest when the client reads late, never a backlog. `session/history` (`name`) sends
 `session/history/changed` with the `lines` that scrolled off the top of the screen since its last
 update, in the same form, and how many it `dropped` before them, at most 1000 between two
-updates. Each update names its subscription, the id of the request that opened it, and the last,
-when the session ends, carries `closed`, the result of the watch's request: the answer its ending
-gives, how the session ended as `ending`, and what the request said as `said`; a watch whose session
-ends before its first look answers its request with that result. `sessions/unsubscribe` closes
-either. A connection holds at most 16 watches, attaches and tables, each under an id no other
-subscription holds: one past them, or under such an id, gets the answer `notDone` and changes
-nothing. Updates go first come, first served: one that comes due waits behind at most one update of
-each other subscription, however much their sessions print and however slowly the client reads.
+updates. A watch that falls behind its session, whose daemon then drops the output it would owe
+the watch past its cap, reports the lines that left meanwhile that the daemon's repaint still holds
+and counts the others in `dropped`, never a line twice. Each update names its subscription, the id
+of the request that opened it, and the last, when the session ends, carries `closed`, the result of
+the watch's request: the answer its ending gives, how the session ended as `ending`, and what the
+request said as `said`; a watch whose session ends before its first look answers its request with
+that result. `sessions/unsubscribe` closes either. A connection holds at most 16 watches, attaches
+and tables, each under an id no other subscription holds: one past them, or under such an id, gets
+the answer `notDone` and changes nothing. Updates go first come, first served: one that comes due
+waits behind at most one update of each other subscription, however much their sessions print and
+however slowly the client reads.
 
 A client that is a terminal attaches to a session as `linger attach` does. `session/attach`
 (`name`, optional `readOnly` and `command`) attaches, writable unless `readOnly`, starting the
@@ -308,7 +315,7 @@ answered with it: its program left unread all the input its daemon holds for it`
 does not say whose keys it dropped, and each
 `session/resize` `done`, since the daemon drops no size. So `done` says the daemon took all of a
 request's keys, not that the program read them. A control the daemon never confirms, as when it
-lets the client go at a detach, a kill, a cut-off or the session's end and reads nothing more, is
+lets the client go at a detach, a kill or the session's end and reads nothing more, is
 answered -32803, `no answer from the session's daemon`, when the attach ends: its keys or size may
 or may not have reached the session. At most 64 controls await their daemon; one more gets -32803 at
 once, saying that nothing was typed. A `name@host` attach's controls go to its host's `serve`, and
@@ -335,10 +342,10 @@ and keeps it saved; and a `name@host` session streams from its host's `session/a
 attach or table of a `name@host` session whose host's `serve` is of a build before 335, which
 answers a control once it wrote it, is refused, `HOST runs build N of linger, whose serve answers
 a key before its session's daemon takes it; upgrade it, or attach read-only`; a read-only one opens
-as before. A client that stops reading is cut off as an attach client is: `serve` stops reading the
-daemon while 64 KiB wait for the client, the daemon closes the connection once it owes the client
-its cap, the attach refuses the client's keys and size with -32001 from then on, and the last
-update carries `closed`.
+as before. A client that stops reading falls behind as an attach client does, and is never cut off:
+`serve` stops reading the daemon while 64 KiB wait for the client, the daemon drops the output it
+would owe the attach past its cap, and once the client reads again the stream carries a repaint of
+the session as it then stands, then its output as it comes.
 
 A client that draws a grid follows a session's terminal as serve-table 2's table, a protocol with
 no text of its own: the statements of `Linger/App/CoreSpec/Screen.lean` and

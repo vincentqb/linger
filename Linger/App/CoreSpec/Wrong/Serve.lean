@@ -4304,6 +4304,21 @@ def Screener.firstChange {V : Type} (Sc : Screener V) : Screener V :=
 @[expose]
 def Screener.keepAll {V : Type} (Sc : Screener V) : Screener V := { Sc with push := Log.keepAll }
 
+/-- A wrong screener: one whose history's watch takes a restart's repaint as it takes the first one
+it reads, so that it keeps none of the rows that entered the history while it fell behind and
+counts none of them. -/
+@[expose]
+def Screener.skipsMissed {V : Type} (Sc : Screener V) : Screener V :=
+  { Sc with resumed := fun _ _ _ _ left => left }
+
+/-- A wrong screener over a terminal's operations `T`: one whose history's watch keeps every row of
+the history a restart's repaint holds, the rows it kept before the restart among them. -/
+@[expose]
+def Screener.rereports {V : Type} (T : Terminal.Ops V) (Sc : Screener V) : Screener V :=
+  { Sc with
+    resumed := fun m paint _ _ left =>
+      ((T.scrollback (T.feed m paint)).map Sc.line).foldl (Sc.push historyCap) left }
+
 /-- A wrong screener: one that shows a screen as its bytes, unframed (`unframed`). -/
 @[expose]
 def Screener.unframed {V : Type} (Sc : Screener V) : Screener V :=
@@ -4510,6 +4525,7 @@ def Screener.reference {V : Type} (T : Terminal.Ops V) : Screener V where
       title := g.title, modes := g.modes }
   history := Table.Edit.of Table.cellRuns T.scrollback T.pushes T.takes T.erases
   clips := Table.clipLog
+  resumed _ _ _ _ left := left
 
 /-- A wrong screener over a terminal's operations `T`: the reference screener
 (`Screener.reference`), but that its edit of a look with no look before (`prev = none`), the

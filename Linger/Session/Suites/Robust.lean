@@ -1338,7 +1338,7 @@ private def mainChecks (e : Env) : IO Unit := do
     IO.FS.removeFile acceptPath
   catch _ =>
     pure ()
-  -- ── 7. the slow-client output cut is wired into the real runtime ──────────
+  -- ── 7. the real runtime cuts no client past the output cap ────────────────
   let cutPath := s!"{e.dir}/output-cut.sock"
   let cutListen ← Os.Shell.unixListen cutPath
   let cutPeer ← connectedOr "the cut peer" (← Os.Shell.unixConnect cutPath)
@@ -1349,24 +1349,22 @@ private def mainChecks (e : Env) : IO Unit := do
   let st0 := Linger.Session.State.boot (Terminal.Vt.Vt.init 80 24) [] []
   let st := (Linger.Session.step st0 (.connected id)).1
   let full := ByteArray.mk (Array.replicate outbufCap (0 : UInt8))
-  let q := (Linger.Session.Buf.bufEnqueue outbufCap .empty full).1
   let cutRt : Linger.Session.Shell.Daemon.Rt Linger.Session.impl :=
     { st, listenFd := cutListen, ptyFd := cutFd, childPid := 1,
-      conns := [{ fd := cutFd, out := q }], owned := ← IO.mkRef [cutFd],
-      saveCkpt := fun _ => pure (), dropCkpt := pure () }
+      conns := [{ fd := cutFd, box := Linger.Session.outbox.owing full false }],
+      owned := ← IO.mkRef [cutFd], saveCkpt := fun _ => pure (), dropCkpt := pure () }
   let (cutRt', follow) ← Linger.Session.Shell.Daemon.runEffect cutRt (.send id .done)
-  let peerEof ← Os.Shell.read cutPeer 1
+  let peerByte ← Os.Shell.read cutPeer 1
   let pumped ← Linger.Session.Shell.Daemon.pump cutRt' follow
-  let attached := (Linger.Session.infoFields pumped.st).find? (·.1 == "clients") |>.map (·.2)
-  let closed :=
-    match follow with
-    | [.closed got] => got == id
-    | _ => false
+  let held :=
+    (cutRt'.conn? cutFd).any fun c =>
+      match Linger.Session.outbox.held c.box with
+      | [.frame bytes false] => bytes.toList == Linger.Session.wire.encode .done
+      | _ => false
   expect
-      (Linger.Session.Buf.owedLen q == outbufCap && (cutRt'.conn? cutFd).isNone && closed &&
-        peerEof.isNone &&
-        attached == some "0")
-      "crossing outbufCap closes the peer and feeds .closed into the session"
+      (held && follow.isEmpty && peerByte.any (·.size == 1) && (pumped.conn? cutFd).isSome &&
+        (pumped.st.client? id).isSome)
+      "a reply past outbufCap keeps its peer and holds the reply after the debt"
   Os.Shell.close cutPeer
   Os.Shell.close cutListen
   try

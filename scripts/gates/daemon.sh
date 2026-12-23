@@ -1,32 +1,47 @@
+# The daemon's module flattened to one line, for the ties that span its lines (`flat_has`).
+daemon_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Daemon.lean)"
 # The cursor proofs describe pure values. These ties keep the runtime on the
-# captured snapshot, bounded advances and shared byte allowance. The delivery
+# captured snapshot, bounded advances and one outbox a connection, the outbox
+# `outbox_exact` states, which holds what the daemon owes its client. The delivery
 # suite separately observes framing, prior/replay/live ordering and exit tails.
 code_grep '^[[:space:]]+[(]s, effs [+][+] focusEffects typist before s [+][+] [[][.]replay c[.]id [(]Replay[.]start s[.]vt[)][]][)]$' 'Linger/Session/CoreCode.lean' > /dev/null \
   && code_grep '^[[:space:]]+[.]replay c[.]id [(]Replay[.]start s[.]vt[)] :: ending[.]told[.]map [(]Effect[.]send c[.]id[)] [+][+]$' 'Linger/Session/CoreCode.lean' > /dev/null \
   || fail "attach no longer captures its resulting snapshot"
-code_grep '^[[:space:]]+replay : Option Replay[.]Plan := none$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
-  || fail "each connection must retain one optional replay cursor"
-code_grep '^[[:space:]]+after : Buf := Session[.]queue[.]empty$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
-  || fail "following output bypasses the proved byte buffer"
+code_grep '^[[:space:]]+box : Outbox[.]Box := Session[.]outbox[.]owing [.]empty false$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  || fail "each connection must keep what the daemon owes it in one outbox, through linger's outbox"
+code_grep '^[[:space:]]+let some box := Session[.]outbox[.]send outbufCap c[.]box m [|] return [(]← rt[.]closeConn c[.]fd, true[)]$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  || fail "a message the daemon sends a connection must go to its outbox, under outbufCap"
 code_grep '^[[:space:]]+[|] [.]replay id plan => do$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
   || fail "the runtime no longer receives the captured replay plan"
-code_grep '^[[:space:]]+match ← flushConn paint [{] c with replay := some plan [}] with$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
-  || fail "the runtime no longer executes the captured replay plan"
+code_grep '^[[:space:]]+match ← flushConn paint none [{] c with box := Session[.]outbox[.]repaint c[.]box plan [}] with$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  || fail "the runtime no longer hands the captured replay plan to the connection's outbox"
 code_grep '^[[:space:]]+let paint := paint[.]fill [(]M[.]screen st[)]$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
   && code_grep '^[[:space:]]+st, exiting, paint := paint[.]follow [(]M[.]screen st[)] [}]$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
   || fail "a replay or a pump no longer brings the history's paints up to date"
 ! code_grep 'Replay[.]start|Render[.]restore' 'Linger/Session/WorldCode/Daemon.lean' \
   || fail "the daemon must consume the captured cursor without constructing another repaint"
-code_grep '^[[:space:]]+match Replay[.]nextWith paint Linger[.]Session[.]outputChunk plan with$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+code_grep '^[[:space:]]+match Session[.]outbox[.]fill at[?] [(]Replay[.]nextWith paint Linger[.]Session[.]outputChunk[)] c[.]box with$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
   || fail "replay advancement no longer uses the proved output chunk"
 ! code_grep 'Replay[.]next ' 'Linger/Session/WorldCode/Daemon.lean' \
   || fail "the daemon steps a replay without the history's paints"
-code_grep '^def replayFrameCap : Nat := Linger[.]Session[.]outputChunk [+] [(]Session[.]wire[.]encode [(][.]output [[][]][)][)][.]length$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
-  || fail "replay reservation no longer includes the wire encoder's frame overhead"
-code_grep '^[[:space:]]+let cap := followingCap outbufCap replayFrameCap [(]Session[.]queue[.]owed c[.]out[)]$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
-  || fail "following output no longer shares the front buffer allowance"
-code_grep '^[[:space:]]+Session[.]queue[.]enqueue [(]outbufCap - Session[.]queue[.]owed c[.]after[)] Session[.]queue[.]empty$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
-  || fail "replay frames no longer account for following output debt"
+# A restart's repaint shows the session's terminal as it stands once its scanner passes no
+# string (`Rt.standing`): a flush the poll or the drain makes passes it, and one an effect makes,
+# while the events at hand run, passes none, so that no restart begins then.
+flat_has "$daemon_code" 'def Rt[.]standing [(]rt : Rt M[)] : Option Terminal[.]Vt[.]Vt := if Linger[.]Session[.]Output[.]passes [(]M[.]scan rt[.]st[)] then none else some [(]M[.]screen rt[.]st[)]' \
+  && [ "$(code_count 'flushConn rt[.]paint rt[.]standing' 'Linger/Session/WorldCode/Daemon.lean')" -eq 2 ] \
+  && [ "$(code_count 'flushConn (rt[.])?paint none' 'Linger/Session/WorldCode/Daemon.lean')" -eq 2 ] \
+  && [ "$(code_count '(^|[^[:alnum:]_])flushConn ' 'Linger/Session/WorldCode/*.lean')" -eq 5 ] \
+  || fail "a restart repaints the session's terminal other than as it stands between strings, or begins while the events at hand run"
+# A pump's output is what the round read of the program's terminal: one read of at most
+# `outputChunk` bytes a round, and in the round the program ends at most `finalReads` more, so
+# that the output an outbox holds past its first mark, `burst` (`outbox_exact`), is at most that
+# many reads' output and its frames.
+[ "$(code_count 'read rt[.]ptyFd' 'Linger/Session/WorldCode/*.lean')" -eq 2 ] \
+  && [ "$(code_count '^[[:space:]]+match ← read rt[.]ptyFd [(]USize[.]ofNat Linger[.]Session[.]outputChunk[)] with$' 'Linger/Session/WorldCode/Daemon.lean')" -eq 2 ] \
+  && code_grep '^private def finalReads : Nat := 16$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  && flat_has "$daemon_code" 'for _ in List[.]range finalReads do match ← read rt[.]ptyFd' \
+  && [ "$(code_count '[.]ptyOut bs[.]toList' 'Linger/Session/WorldCode/*.lean')" -eq 2 ] \
+  || fail "a round reads the program's terminal other than once, at most outputChunk bytes, and at most finalReads more as the program ends"
 
 # A logically closed peer still owns its transport until it drains or expires.
 # It therefore counts towards admission, and ordinary polls must retire it
@@ -38,7 +53,6 @@ code_grep '^[[:space:]]+closeBy : Option Nat := none$' 'Linger/Session/WorldCode
   || fail "ordinary close and shutdown must share the Nat drain deadline"
 code_grep '^[[:space:]]+if c[.]closeBy[.]any [(]now ≥ ·[)] then$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
   || fail "retired transport expiry no longer checks its fixed deadline"
-daemon_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Daemon.lean)"
 flat_has "$daemon_code" 'return [(]rt[.]setConn [{] c with closeBy := some deadline, framer := Session[.]framer[.]start [}], true[)]' \
   || fail "logical close no longer reports removal while retaining accepted bytes, or keeps what its framer holds"
 awk '
@@ -123,8 +137,11 @@ code_grep '^[[:space:]]+rt ← drainConns rt$' 'Linger/Session/WorldCode/Daemon.
 # of fences give the ending's round two reads and no more.
 flat_has "$daemon_code" 'if r &&& [(]POLLIN [|][|][|] POLLHUP [|][|][|] POLLERR[)] != 0 && !Session[.]framer[.]holds current[.]framer && !waiting then let received ← try read c[.]fd 65536 catch _ => pure none match received with [|] some bs => if bs[.]size > 0 then rt := rt[.]setConn [{] current with framer := Session[.]framer[.]take current[.]framer bs[.]toList [}] [|] none => rt ← rt[.]closeConn c[.]fd events := events [+][+] [[][.]closed c[.]fd[.]toNat[]]' \
   || fail "client read errors must close only that peer through the proved transition, and a read must reach the session through its framer, only while it holds nothing and no upgrade waits"
-flat_has "$daemon_code" 'if let some current := rt[.]conn[?] c[.]fd then let [(]framer, released[)] := Session[.]framer[.]release current[.]framer c[.]fd[.]toNat rt := rt[.]setConn [{] current with framer [}] events := events [+][+] released' \
-  || fail "a connection's events must reach the session one release of its framer a round, through Linger.Session.framer"
+flat_has "$daemon_code" 'if let some current := [(]rt[.]conn[?] c[.]fd[)][.]filter [(]·[.]reads[)] then let [(]framer, released[)] := Session[.]framer[.]release current[.]framer c[.]fd[.]toNat rt := rt[.]setConn [{] current with framer [}] events := events [+][+] released' \
+  || fail "a connection's events must reach the session one release of its framer a round, through Linger.Session.framer, and none while the replies and notices its outbox holds pass outbufCap"
+code_grep '^def Conn[.]reads [(]c : Conn[)] : Bool := Session[.]outbox[.]reads outbufCap c[.]box$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  && code_grep '^def Conn[.]pending [(]c : Conn[)] : Bool := Session[.]outbox[.]busy c[.]box$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+  || fail "whether the daemon reads a connection, or owes it output, is other than its outbox says under outbufCap"
 [ "$(code_count 'framer[.](take|release)([^[:alnum:]_]|$)' 'Linger/Session/WorldCode/*.lean')" -eq 2 ] \
   || fail "the daemon feeds or releases a connection's framer outside its one read and its one release a round"
 flat_has "$daemon_code" 'if fenced then for c in rt[.]conns do if !c[.]closing then let received ← try read c[.]fd 65536 catch _ => pure none let [(]framer, fences[)] := Session[.]framer[.]fences c[.]framer c[.]fd[.]toNat [[][(]received[.]getD ByteArray[.]empty[)][.]toList[]] rt := rt[.]setConn [{] c with framer [}] events := events [+][+] fences events := events [+][+] told' \
@@ -133,12 +150,12 @@ flat_has "$daemon_code" 'if fenced then for c in rt[.]conns do if !c[.]closing t
   || fail "the daemon releases a connection's fences outside the round that raises the session's ending"
 [ "$(code_count 'read c[.]fd([^[:alnum:]_]|$)' 'Linger/Session/WorldCode/*.lean')" -eq 2 ] \
   || fail "the daemon reads a connection outside its round's one read and the ending's one more"
-flat_has "$daemon_code" 'if rt[.]conns[.]any [(]Session[.]framer[.]holds ·[.]framer[)] then deadlines := now :: deadlines deadlines := [(]rt[.]refreshedAt[.]getD now [+] Linger[.]Session[.]process[.]refreshMs[)] :: deadlines let timeout := Linger[.]Session[.]process[.]pollTimeout now deadlines' \
-  || fail "the poll must not wait while a connection's framer holds a message"
-flat_has "$daemon_code" 'evts := evts[.]push [(][(]if c[.]closing [|][|] Session[.]framer[.]holds c[.]framer [|][|] waiting then 0 else POLLIN[)] [|][|][|] [(]if c[.]pending then POLLOUT else 0[)][)]' \
-  || fail "a connection whose framer holds a message, or any while an upgrade waits, must not be polled for input"
-flat_has "$daemon_code" 'let mut rt := [{] rt with upgrades := [[][(]asker, exe[)][]] [}] for [(]other, _[)] in others do rt ← refuse rt other "another upgrade is under way" if !rt[.]exiting && rt[.]conns[.]any [(]Session[.]framer[.]holds ·[.]framer[)] then return rt rt := [{] rt with upgrades := [[][]] [}]' \
-  || fail "an upgrade must wait, without refusing, while a connection's framer holds a message, which the handoff does not carry"
+flat_has "$daemon_code" 'if rt[.]conns[.]any fun c => Session[.]framer[.]holds c[.]framer && c[.]reads then deadlines := now :: deadlines deadlines := [(]rt[.]refreshedAt[.]getD now [+] Linger[.]Session[.]process[.]refreshMs[)] :: deadlines let timeout := Linger[.]Session[.]process[.]pollTimeout now deadlines' \
+  || fail "the poll must not wait while a connection the daemon reads holds a message in its framer"
+flat_has "$daemon_code" 'evts := evts[.]push [(][(]if c[.]closing [|][|] Session[.]framer[.]holds c[.]framer [|][|] waiting [|][|] !c[.]reads then 0 else POLLIN[)] [|][|][|] [(]if c[.]pending then POLLOUT else 0[)][)]' \
+  || fail "a connection whose framer holds a message, or whose outbox holds replies and notices past outbufCap, or any while an upgrade waits, must not be polled for input"
+flat_has "$daemon_code" 'let mut rt := [{] rt with upgrades := [[][(]asker, exe[)][]] [}] for [(]other, _[)] in others do rt ← refuse rt other "another upgrade is under way" if !rt[.]exiting && rt[.]conns[.]any fun c => Session[.]framer[.]holds c[.]framer && c[.]reads then return rt rt := [{] rt with upgrades := [[][]] [}]' \
+  || fail "an upgrade waits, without refusing, while a connection the daemon reads holds a message in its framer, and for no other"
 [ "$(code_count '[.](bytes|msg|malformed)([^[:alnum:]_]|$)' 'Linger/Session/WorldCode/*.lean')" -eq 1 ] \
   || fail "the daemon makes a read, message or malformed event outside its connections' framer"
 flat_has "$daemon_code" 'def Rt[.]closeConn [(]rt : Rt M[)] [(]fd : UInt32[)] : IO [(]Rt M[)] := do if ← rt[.]owned[.]modifyGet fun fds => [(]fds[.]contains fd, fds[.]erase fd[)] then close fd return [{] rt with conns := rt[.]conns[.]filter [(]·[.]fd != fd[)] [}]' \
@@ -345,8 +362,8 @@ flat_has "$daemon_code" 'def report [(]message : String[)] : IO Unit := do try I
 
 # The shared driver proves feedback order, termination and invariant preservation.
 # Its IO adapter must forward the actual state and retain the returned state/exit.
-printf '%s\n' "$daemon_code" | CG_RE='(^|[[:space:]])def pump [(]rt : Rt M[)] [(]evs : List Event[)] : BaseIO [(]Rt M[)] := do let ⟨st, world, exiting⟩ ← Session[.]drive[.]run M[.]step executeEffect [{] st := rt[.]st, world := rt, exiting := rt[.]exiting [}] evs let paint := world[.]paint let world := [{] world with paint := Replay[.]Cache[.]empty [}] return [{] world with st, exiting, paint := paint[.]follow [(]M[.]screen st[)] [}]' awk "$CODE_AWK" >/dev/null \
-  || fail "daemon pump must use the proved driver with its actual state and exit flag"
+printf '%s\n' "$daemon_code" | CG_RE='(^|[[:space:]])def pump [(]rt : Rt M[)] [(]evs : List Event[)] : BaseIO [(]Rt M[)] := do let ⟨st, world, exiting⟩ ← Session[.]drive[.]run M[.]step executeEffect [{] st := rt[.]st, world := rt, exiting := rt[.]exiting [}] evs let paint := world[.]paint let world := [{] world with paint := Replay[.]Cache[.]empty [}] let marked [(]c : Conn[)] : Conn := [{] c with box := Session[.]outbox[.]mark outbufCap c[.]box [(]M[.]screen st[)] [}] let world := [{] world with conns := world[.]conns[.]map marked [}] return [{] world with st, exiting, paint := paint[.]follow [(]M[.]screen st[)] [}]' awk "$CODE_AWK" >/dev/null \
+  || fail "daemon pump must use the proved driver with its actual state and exit flag, and mark every connection's outbox with the session's terminal under outbufCap"
 code_grep '^private def perform [(]st : M[.]State[)] [(]rt : Rt M[)] : [(]eff : Effect Plan[)] → IO [(]Rt M × Driver[.]Reply eff[)]$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
   || fail "effect interpreter must implement the driver's dependent reply type"
 # The executor the driver runs answers every effect and raises nothing (`run_total_safe`, over

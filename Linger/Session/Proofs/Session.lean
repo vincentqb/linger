@@ -824,29 +824,30 @@ theorem unseen_ptyOut (s : State) (chunk : List UInt8) :
         (unseen s || (Terminal.Mediation.feed s.vt s.scan chunk).lines)) := by
   simp only [unseen, step]
 
-/-- **A capture is a look.** The exact shape: the reply
+/-- **A capture is a look**, from a connection that did not attach. The exact shape: the reply
 is `Render.screenText` — the grid, never the ring — chunked and closed with
 `.done`, and the ONLY state change is the read mark catching up, with what a look
 clears. An exact equation, so any smuggled side effect (a vt touch, a label
 change) breaks it. -/
-theorem onMsg_screen (s : State) (c : Peer) :
+theorem onMsg_screen (s : State) (c : Peer) (free : c.attached = false) :
     onMsg s c .screen =
       ({ s with
           lookSeq := s.outSeq, asking := false, notice := none, finished := none,
           unseenLines := false },
-        outputMsgs c.id (Render.screenText s.vt) ++ [.send c.id .done]) := rfl
+        outputMsgs c.id (Render.screenText s.vt) ++ [.send c.id .done]) := by
+  simp only [onMsg, free, Bool.false_eq_true, ↓reduceIte]
 
 /-- …so after a capture nothing is unseen: "output arrived while nobody was
 watching" is false of a session whose screen was just delivered. `.info`
 deliberately has no such effect (`ls` polls every daemon), and `.history`
 stays an export — the line is drawn at verbs that show the current screen. -/
-theorem screen_marks_seen (s : State) (c : Peer) : unseen (onMsg s c .screen).1 = false := by
-  simp [onMsg_screen s c, unseen]
+theorem screen_marks_seen (s : State) (c : Peer) (free : c.attached = false) :
+    unseen (onMsg s c .screen).1 = false := by simp [onMsg_screen s c free, unseen]
 
 /-- …and `behind` counts from the capture: zero at the moment of the look, so
 what an agent reads later really is "output events since I captured". -/
-theorem screen_behind_zero (s : State) (c : Peer) : behind (onMsg s c .screen).1 = 0 := by
-  simp [onMsg_screen s c, behind]
+theorem screen_behind_zero (s : State) (c : Peer) (free : c.attached = false) :
+    behind (onMsg s c .screen).1 = 0 := by simp [onMsg_screen s c free, behind]
 
 /-- **No client message moves the output counter.** `outSeq` advances only on
 `.ptyOut` — real child output — so no connection, whatever it sends, can
@@ -2330,7 +2331,7 @@ theorem onMsg_watcher_own (s : State) (c : Peer) (m : Msg) (ha : c.attached = tr
     unfold onMsg freshen resizeOwned resize controlResize infoMsgs Effect.dropsTold
     dsimp only
     repeat' split
-  all_goals simp_all [watcherEffect, outputMsgs, Peer.sizes]
+  all_goals simp_all [watcherEffect, Peer.sizes]
 
 /-- A message from a watcher leaves the terminal alone. -/
 theorem onMsg_watcher_vt (s : State) (c : Peer) (m : Msg) (ha : c.attached = true)
@@ -2698,10 +2699,16 @@ theorem onMsg_rendered_run (s : State) (c : Peer) (m : Msg) :
       split <;> simp [Effect.rendered]
   case history =>
     unfold onMsg freshen outputMsgs
-    exact Or.inr ⟨[], _, rfl, rfl, by simp [Effect.rendered]⟩
+    dsimp only
+    split
+    · exact Or.inl (by simp [Effect.rendered])
+    · exact Or.inr ⟨[], _, rfl, rfl, by simp [Effect.rendered]⟩
   case screen =>
     unfold onMsg freshen outputMsgs
-    exact Or.inr ⟨[], _, rfl, rfl, by simp [Effect.rendered]⟩
+    dsimp only
+    split
+    · exact Or.inl (by simp [Effect.rendered])
+    · exact Or.inr ⟨[], _, rfl, rfl, by simp [Effect.rendered]⟩
   all_goals
     left
     unfold onMsg freshen controlResize resizeOwned resize focusEffects
@@ -4311,7 +4318,7 @@ theorem onMsg_owned_kept (s : State) (c : Peer) (m : Msg) (h : ¬m.Looks) :
   simp only [State.owned, State.commands, ha, hn, hr, hf, onMsg_title, onMsg_observed,
     (onMsg_notified s c m).1, (onMsg_notified s c m).2, onMsg_progress]
 
-/-- An attach from a connection not yet attached, and a capture, are looks; every other message
+/-- An attach or a capture from a connection not yet attached is a look; every other message
 keeps what the program owns. -/
 theorem onMsg_owned (s : State) (c : Peer) (m : Msg) :
     (onMsg s c m).1.owned = s.owned ∨ ((onMsg s c m).1.owned = s.owned.look ∧ m.Looks) := by
@@ -4328,9 +4335,13 @@ theorem onMsg_owned (s : State) (c : Peer) (m : Msg) :
         split
         · rfl
         · exact (resizeOwned_owned _ _).trans rfl
-    · right
-      rw [onMsg_screen]
-      exact ⟨rfl, trivial⟩
+    · by_cases ha : c.attached = true
+      · left
+        unfold onMsg
+        simp only [ha, ↓reduceIte]
+      · right
+        rw [onMsg_screen s c (by simpa using ha)]
+        exact ⟨rfl, trivial⟩
   · exact .inl (onMsg_owned_kept s c m hl)
 
 /-- A look twice is a look once. -/
@@ -4374,7 +4385,7 @@ theorem step_msg_look_owned (s : State) (id : Nat) {m : Msg} {c : Peer} (hc : s.
     split
     · rfl
     · exact (resizeOwned_owned _ _).trans rfl
-  · rw [onMsg_screen]
+  · rw [onMsg_screen s c fresh]
     rfl
 
 /-- Output tells what the program owns as the mediator heard it. -/

@@ -1,0 +1,214 @@
+module
+
+public import Linger.Session.CoreSpec
+public import Terminal.CoreCode.Replay
+public import Terminal.CoreCode.Vt
+import Linger.Session.CoreCode.Wire
+import Terminal.CoreCode.Render
+
+public section
+
+/-! # Linger.Session.Outbox — what the daemon owes a client, as a value
+
+The daemon keeps what it owes each client in one outbox, linger's (`Linger.Session.outbox`), which
+`outbox_exact` (`Challenge.lean`) states: the bytes it committed to write, then the messages,
+repaints, restarts and marks it holds, in order. A client that falls behind is never cut: at the
+end of the events at hand, an outbox that owes more than the cap drops the output it holds after
+its first mark, and a restart takes its place, which becomes a repaint of the session's terminal
+as it stands once the outbox comes to write it.
+
+The outbox holds its items as a queue of two lists, the front oldest first and the back newest
+first, so that a send and a fill each cost a constant, and it keeps what the daemon asks of it
+every round, how many bytes it holds, how many of them are replies and notices, and whether it
+holds a restart, as counts beside the items, which `Linger/Session/Proofs/Outbox.lean` shows
+equal what the items hold. Its fields are `private`, so no other module makes or changes one but
+through these operations. -/
+
+namespace Linger.Session.Outbox
+
+open Terminal
+
+/-- One item an outbox holds after what it committed. -/
+abbrev Item : Type := Held Replay.Plan
+
+/-- An outbox: the bytes it committed to write, the items it holds after them, the front oldest
+first and the back newest first, how many bytes those items owe and how many of them are
+replies and notices, whether one of them is a restart, and whether its client is shown output. -/
+structure Box where
+  private committed : ByteArray := .empty
+  private front : List Item := []
+  private back : List Item := []
+  private weight : Nat := 0
+  private kept : Nat := 0
+  private restarting : Bool := false
+  private showing : Bool := false
+  deriving Inhabited
+
+namespace Box
+
+/-- The bytes the outbox committed to write. -/
+def pending (b : Box) : ByteArray := b.committed
+
+/-- Whether the outbox's client is shown output. -/
+def shows (b : Box) : Bool := b.showing
+
+/-- What the outbox holds after what it committed, in order. -/
+def held (b : Box) : List Item := b.front ++ b.back.reverse
+
+/-- An outbox that committed `pending`, holds `held` after it and shows its client output when
+`shows` says so, its counts those of `held`. -/
+def ofHeld (pending : ByteArray) (held : List Item) (shows : Bool) : Box where
+  committed := pending
+  front := held
+  weight := (held.map Held.weight).sum
+  kept := (held.map Held.keptWeight).sum
+  restarting := held.any Held.restarts
+  showing := shows
+
+/-- An outbox that owes `debt` whole and holds nothing after it, its client shown output when
+`shows` says so. -/
+def owing (debt : ByteArray) (shows : Bool) : Box := { committed := debt, showing := shows }
+
+/-- The outbox once it takes the message `m`, as `Outbox.hold` says: output its client is shown
+while it holds a restart is dropped, and any other message joins the end, encoded. -/
+def send (b : Box) (m : Wire.Msg) : Box :=
+  let shown := b.showing && Outbox.output m
+  if shown && b.restarting then b
+  else
+    let frame := ByteArray.mk (Linger.Session.wire.encode m).toArray
+    { b with
+      back := .frame frame shown :: b.back
+      weight := b.weight + frame.size
+      kept := if shown then b.kept else b.kept + frame.size }
+
+/-- The outbox once the repaint `plan` takes the place of what a restart drops
+(`Held.place`), its client shown output. -/
+def repaint (b : Box) (plan : Replay.Plan) : Box :=
+  ofHeld b.committed (Held.place (.repaint plan false) b.held) true
+
+/-- The counts of the terminal `v` a mark holds (`Outbox.count`). -/
+def count (v : Vt.Vt) : Nat × Nat := Outbox.count Vt.Vt.pushes Vt.Vt.takes v
+
+/-- Whether a mark ends what the outbox holds. -/
+def endsMarked (b : Box) : Bool :=
+  match b.back with
+  | x :: _ => x.marks
+  | [] => b.front.getLast?.any Held.marks
+
+/-- The outbox once the events at hand end with the session's terminal at `v`, under the cap
+`cap`, as `Outbox.marked` says: nothing changes while its client is shown no output or it holds
+a restart; past the cap, a restart takes the place of its first mark, or of the mark of these
+events at the end, and of the output after it; and else the mark joins the end, unless a mark
+ends what it holds already. -/
+def mark (cap : Nat) (b : Box) (v : Vt.Vt) : Box :=
+  if !b.showing || b.restarting then b
+  else
+    if cap < b.committed.size + b.weight then
+      ofHeld b.committed (Outbox.restartAt (b.held ++ [.mark (count v)])) b.showing
+    else if b.endsMarked then b else { b with back := .mark (count v) :: b.back }
+
+/-- The front and back of the outbox past the marks that lead what it holds. -/
+def skipMarks (front back : List Item) : List Item × List Item :=
+  match front.dropWhile Held.marks with
+  | [] => (back.reverse.dropWhile Held.marks, [])
+  | x :: rest => (x :: rest, back)
+
+/-- The outbox once it committed the next frame, as `Outbox.commit` says, with the session's
+terminal at `at?`, none while the events at hand run, a repaint streamed as `step` streams it;
+none while it has bytes committed, or when it commits nothing. Past the marks that lead what it
+holds: the first message whole; the next chunk of a repaint, as one output message; and of a
+restart, once the terminal stands at `v`, what its client missed of the history and the first
+chunk of the repaint of `v`, with the mark of `v` after it. -/
+def fill (at? : Option Vt.Vt) (step : Replay.Plan → Option (List UInt8 × Replay.Plan)) (b : Box) :
+    Option Box :=
+  if !b.committed.isEmpty then none
+  else
+    match skipMarks b.front b.back with
+    | ([], _) => none
+    | (.mark _ :: _, _) => none
+    | (.frame bytes shown :: rest, back) =>
+      some
+        { b with
+          committed := bytes
+          front := rest
+          back
+          weight := b.weight - bytes.size
+          kept := if shown then b.kept else b.kept - bytes.size }
+    | (.repaint plan _ :: rest, back) =>
+      match step plan with
+      | none =>
+        some
+          { b with
+            committed := .empty, front := rest, back }
+      | some (chunk, next) =>
+        some
+          { b with
+            committed :=
+              if chunk.isEmpty then .empty
+              else ByteArray.mk (Linger.Session.wire.encode (.output chunk)).toArray
+            front := .repaint next true :: rest
+            back }
+    | (.restart since :: rest, back) =>
+      match at? with
+      | none => none
+      | some v =>
+        let told :=
+          Outbox.told Linger.Session.wire (Outbox.missed Vt.Vt.pushes Vt.Vt.takes Render.sbRows)
+            since v
+        let restarting := rest.any Held.restarts || back.any Held.restarts
+        match step (Replay.start v) with
+        | none =>
+          some
+            { b with
+              committed := ByteArray.mk told.toArray
+              front := .mark (count v) :: rest
+              back
+              restarting }
+        | some (chunk, next) =>
+          some
+            { b with
+              committed :=
+                ByteArray.mk
+                  (told ++
+                      if chunk.isEmpty then []
+                      else Linger.Session.wire.encode (.output chunk)).toArray
+              front := .repaint next true :: .mark (count v) :: rest
+              back
+              restarting }
+
+/-- The outbox once the first `n` bytes it committed are written. -/
+def advance (b : Box) (n : Nat) : Box :=
+  { b with committed := b.committed.extract n b.committed.size }
+
+/-- Whether the outbox has anything to write: bytes committed, or an item that is not a mark. -/
+def busy (b : Box) : Bool := !b.committed.isEmpty || b.front.any (!·.marks) || b.back.any (!·.marks)
+
+/-- Whether the daemon reads the client's requests under the cap `cap`: while the replies and
+notices the outbox holds come to at most the cap. -/
+def reads (cap : Nat) (b : Box) : Bool := decide (b.kept ≤ cap)
+
+end Box
+
+end Linger.Session.Outbox
+
+namespace Linger.Session
+
+/-- **linger's outbox**, the one the daemon keeps what it owes each client in: this module's
+`Outbox.Box`, which takes every message it is sent, and its operations, each the function of its
+field's name. -/
+@[expose]
+def outbox : Outbox Terminal.Vt.Vt Terminal.Replay.Plan where
+  O := Outbox.Box
+  owing := Outbox.Box.owing
+  send := fun _ b m => some (b.send m)
+  repaint := Outbox.Box.repaint
+  mark := Outbox.Box.mark
+  fill := Outbox.Box.fill
+  advance := Outbox.Box.advance
+  pending := Outbox.Box.pending
+  busy := Outbox.Box.busy
+  reads := Outbox.Box.reads
+  held := Outbox.Box.held
+  shows := Outbox.Box.shows
+
+end Linger.Session

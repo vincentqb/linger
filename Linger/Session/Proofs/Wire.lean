@@ -368,6 +368,25 @@ theorem decodeKeys_payload_le (p : List UInt8) (hp : p.length ≤ maxPayload) :
     · exact hp
   · exact hp
 
+/-- A `missed` message reads back from its payload. -/
+theorem decodeMissed_natBytes (entered kept : Nat) :
+    decodeMissed (natBytes entered ++ natBytes kept) = .missed entered kept := by
+  have h := readNat_natBytes kept []
+  rw [List.append_nil] at h
+  simp [decodeMissed, readNat_natBytes, h]
+
+/-- What a tag-24 payload reads as carries the payload it read. -/
+theorem decodeMissed_payload (p : List UInt8) : (decodeMissed p).payload = p := by
+  unfold decodeMissed
+  split
+  · split
+    · split
+      · rename_i same
+        exact same
+      · rfl
+    · rfl
+  · rfl
+
 /-- Re-interpreting a well-formed message's own tag and payload yields
 the message back. `WF` is load-bearing in the `unknown` case: an
 `unknown` wearing a known tag would decode as the known message, which
@@ -376,6 +395,7 @@ theorem decodeMsg_roundtrip (m : Msg) (hm : m.WF) : decodeMsg m.tag m.payload = 
   cases m with
   | unknown t p => exact decodeMsg_unknown_of_not_knownTag t p hm.2
   | keys ks => simp [decodeMsg, Msg.tag, Msg.payload, decodeKeys_keysBytes ks hm.2]
+  | missed entered kept => simp [decodeMsg, Msg.tag, Msg.payload, decodeMissed_natBytes]
   | _ => simp [decodeMsg, Msg.tag, Msg.payload]
 
 /-! ## takeFrames, frame by frame -/
@@ -541,10 +561,14 @@ theorem decodeMsg_payload_le (t : UInt8) (p : List UInt8) (hp : p.length ≤ max
     split <;> simp only [Msg.payload, List.length_cons, List.length_append, writeU32_length] <;>
       omega
   have keys := decodeKeys_payload_le p hp
+  have missed : (decodeMissed p).payload.length ≤ maxPayload := by
+    rw [decodeMissed_payload]
+    exact hp
   fun_cases decodeMsg t p <;>
     first
     | exact attach
     | exact keys
+    | exact missed
     |
       (simp only [Msg.payload, List.length_append, writeU32_length, outcomeBytes_length,
          List.length_nil, List.length_cons];
@@ -786,8 +810,19 @@ theorem fits_wf (m : Msg) (h : m.Fits) : m.WF := by
         intro same
         subst same
         simp at above
-      simp [knownTag, high, other, keys]
+      have missed : t ≠ 24 := by
+        intro same
+        subst same
+        simp at above
+      simp [knownTag, high, other, keys, missed]
   | keys ks => exact ⟨Nat.le_trans (keysBytes_length ks h) h, h⟩
+  | missed entered kept =>
+    refine ⟨?_, trivial⟩
+    have e := natBytes_length_le entered
+    have k := natBytes_length_le kept
+    simp only [Msg.Fits] at h
+    simp only [Msg.payload, List.length_append]
+    omega
   | input
   | output
   | infoReply

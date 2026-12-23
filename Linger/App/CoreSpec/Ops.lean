@@ -13,8 +13,9 @@ Each predicate here passes one of `Linger.App.CoreSpec` or `Linger.App.CoreSpec.
 fields of an emulator's operations and its renderer's as one bundle (`Terminal.Ops`), so that a
 headline names the bundle once: what `serve`'s subscriptions show of the terminals it serves
 (`Serve.SubscriptionsExact.of`), the looks an executor tells a table (`Serve.Table.Told.of`) and
-what the table sends of them (`Serve.Table.Sent.of`), and the chooser's views, over the terminals it
-draws on (`ViewsStable.on`). -/
+what the table sends of them (`Serve.Table.Sent.of`), what a history's watch keeps of a restart
+(`Serve.Resumes.of`), and the chooser's views, over the terminals it draws on
+(`ViewsStable.on`). -/
 
 namespace Linger.App.Serve
 
@@ -53,6 +54,13 @@ def Table.Sent.of {V : Type} {W : Session.Wire.Codec} (T : Terminal.Ops V) (Sc :
     (told : List (List (Option Terminal.Mediation.Clip))) : Prop :=
   Table.Sent T.scrollback T.pushes T.takes T.erases Sc.runs M.watching M.step key none {} [] [] []
     M.init evs states told
+
+/-- **A history's watch keeps what a restart missed** (`Resumes`), of an emulator's operations `T`
+(`Terminal.Ops`), which feed its mirror the repaint and give the history it then holds, and of what
+`serve` shows of a terminal `Sc`. -/
+@[expose, reducible]
+def Resumes.of {V : Type} (T : Terminal.Ops V) (Sc : Screener V) : Prop :=
+  Resumes T.feed T.scrollback Sc
 
 end Linger.App.Serve
 

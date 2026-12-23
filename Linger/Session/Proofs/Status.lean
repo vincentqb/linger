@@ -155,7 +155,7 @@ theorem step_msg_look_unseen (s : State) (id : Nat) {m : Msg} {c : Peer}
     simp only [fresh, Bool.false_eq_true, ↓reduceIte]
     repeat' split
     all_goals rfl
-  · rw [onMsg_screen]
+  · rw [onMsg_screen s c fresh]
 
 /-- What a session sees of its program's asks is what the program owns. -/
 theorem seen_asks (s : State) : s.seen.asks = s.owned.asks := rfl

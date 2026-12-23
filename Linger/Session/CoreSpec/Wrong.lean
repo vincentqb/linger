@@ -715,6 +715,22 @@ def redrawsResizes {S V Plan : Type} (client? : S → Nat → Option Peer) (scre
         else []
       | _ => []))
 
+/-- A wrong transition: `step`, which answers a capture of the screen from a connection attached,
+as `client?` finds its record, with the bytes `capture` gives of the screen `screen` observes, in
+an output frame, before what `step` answers, as a daemon that answered an attached connection's
+capture as any other's would, whose output frame the connection then takes for the session's
+output. The headline that clients see the screen is shown to reject it. -/
+@[expose]
+def capturesAttached {S V Plan : Type} (client? : S → Nat → Option Peer) (screen : S → V)
+    (capture : V → List UInt8) (step : S → Event → S × List (Effect Plan)) (s : S) (ev : Event) :
+    S × List (Effect Plan) :=
+  ((step s ev).1,
+    (match ev with
+      | .msg id .screen =>
+        if (client? s id).any (·.attached) then [.send id (.output (capture (screen s)))] else []
+      | _ => []) ++
+      (step s ev).2)
+
 /-- A wrong load: `load`, as a new image that takes the old image's exec for its program's exit
 would run it: it loads a handoff as the state that exit, of an outcome it does not know
 (`.childExited .unknown`), leaves under `step`, so that it resumes a session that ended. The
@@ -1210,25 +1226,6 @@ exactly the input its queue accepted is shown to reject it. -/
 @[expose]
 def refusesAll (Q : Queue) : Queue := { Q with offer := fun _ b _ => (b, true) }
 
-/-- A wrong queue: `Q`, whose appends never report the cap passed, as a queue that never cut a slow
-client would. The headline that the program reads exactly the input its queue accepted is shown
-to reject it. -/
-@[expose]
-def uncut (Q : Queue) : Queue :=
-  { Q with enqueue := fun cap b frame => ((Q.enqueue cap b frame).1, false) }
-
-/-- A wrong queue: `Q`, whose appends keep nothing of a frame and never cut its client, so that an
-attached client is sent no output and no command hears its daemon's answer. The headline that the
-program reads exactly the input its queue accepted is shown to reject it. -/
-@[expose]
-def dropsAll (Q : Queue) : Queue := { Q with enqueue := fun _ b _ => (b, false) }
-
-/-- A wrong queue: `Q`, whose every append cuts its client, so that each client is cut at its
-daemon's first message. The headline that the program reads exactly the input its queue accepted
-is shown to reject it. -/
-@[expose]
-def cutsAll (Q : Queue) : Queue := { Q with enqueue := fun _ b _ => (b, true) }
-
 /-- A wrong queue: `Q`, which says it owes nothing whatever it holds, and so weighs each frame it is
 offered alone against the cap, as a queue whose count of what it owes never moved would: it holds
 input past the cap, and a daemon, which writes a queue only while it owes something, writes the
@@ -1242,6 +1239,77 @@ def uncounted (Q : Queue) : Queue :=
 end Queue
 
 end Linger.Session.Buf
+
+namespace Linger.Session.Outbox
+
+variable {V Plan : Type}
+
+/-- A wrong outbox: `X`, which cuts a client as the daemon did before it repainted one that falls
+behind: a send of a message that would pass the cap cuts the client. The headline that a client
+that falls behind is never cut is shown to reject it. -/
+@[expose]
+def cutsPast (codec : Wire.Codec) (X : Outbox V Plan) : Outbox V Plan :=
+  { X with
+    send := fun cap o m =>
+      if cap < Outbox.owed X o + (codec.encode m).length then none else X.send cap o m }
+
+/-- A wrong outbox: `X`, which, at the end of the events at hand, drops all it holds when it owes
+more than the cap, the replies and notices among it, how the session ended among them, and holds
+no restart after what it committed. The headline that a client that falls behind is never cut is
+shown to reject it. -/
+@[expose]
+def dropsHeld (X : Outbox V Plan) : Outbox V Plan :=
+  { X with
+    mark := fun cap o v =>
+      if X.shows o && decide (cap < Outbox.owed X o) then X.owing (X.pending o) (X.shows o)
+      else X.mark cap o v }
+
+/-- A wrong outbox: `X`, which drops output that would pass the cap and nothing else, and marks
+nothing at the end of the events at hand, so that it goes on with the output after what it
+dropped as though its client had been written it, and never repaints. The headline that a client
+that falls behind is never cut is shown to reject it. -/
+@[expose]
+def resumes (codec : Wire.Codec) (X : Outbox V Plan) : Outbox V Plan :=
+  { X with
+    send := fun cap o m =>
+      if
+          X.shows o && Outbox.output m &&
+            decide (cap < Outbox.owed X o + (codec.encode m).length) then
+        some o
+      else X.send cap o m
+    mark := fun _ o _ => o }
+
+/-- A wrong outbox: `X`, which marks the end of the events at hand under a cap as large as what it
+owes, so that it drops no output and what it owes a client that does not read grows without bound.
+The headline that a client that falls behind is never cut is shown to reject it. -/
+@[expose]
+def hoards (X : Outbox V Plan) : Outbox V Plan :=
+  { X with mark := fun _ o v => X.mark (Outbox.owed X o) o v }
+
+/-- A wrong outbox: `X`, under which the daemon reads a client's requests however many replies it
+holds for it, so that a client that writes requests and reads no reply has it hold replies without
+bound. The headline that a client that falls behind is never cut is shown to reject it. -/
+@[expose]
+def readsAll (X : Outbox V Plan) : Outbox V Plan := { X with reads := fun _ _ => true }
+
+/-- A wrong outbox: `X`, which tells a restart's client nothing of what it missed: once it commits
+a restart's first frame, it drops the message that tells what the client missed of the history
+(`Outbox.missed`) of the terminal's counts (`pushes`, `takes`) and its replay's history
+(`history`), so that a client that mirrors the history cannot tell which rows of the repaint
+entered it while the client fell behind. The headline that a client that falls behind is never cut
+is shown to reject it. -/
+@[expose]
+def uncounted {R : Type} (codec : Wire.Codec) (pushes takes : V → Nat) (history : V → Array R)
+    (X : Outbox V Plan) : Outbox V Plan :=
+  { X with
+    fill := fun at? step o =>
+      (X.fill at? step o).map fun o' =>
+        match at?, (X.held o).head? with
+        | some v, some (.restart (some counts)) =>
+          X.advance o' (codec.encode (Outbox.missed pushes takes history counts v)).length
+        | _, _ => o' }
+
+end Linger.Session.Outbox
 
 namespace Linger.Session.Names
 
@@ -2974,6 +3042,13 @@ headline that clients see the screen rejects it. -/
 @[expose]
 def redrawsResizes {V Plan : Type} (redraw : V → List UInt8) (M : Machine V Plan) :
     Machine V Plan := { M with step := Session.redrawsResizes M.client? M.screen redraw M.step }
+
+/-- A wrong machine: `M`, which also answers a capture of the screen from a connection attached
+with the bytes `capture` gives of the screen, in an output frame (`Session.capturesAttached`). The
+headline that clients see the screen rejects it. -/
+@[expose]
+def capturesAttached {V Plan : Type} (capture : V → List UInt8) (M : Machine V Plan) :
+    Machine V Plan := { M with step := Session.capturesAttached M.client? M.screen capture M.step }
 
 /-- A wrong machine: `M`, which asks for its closes before every other effect
 (`Session.closesFirst`). The headline that an ending is told as the protocol says rejects it. -/

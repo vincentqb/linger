@@ -246,10 +246,14 @@ theorem onMsg_fits (s : State) (c : Peer) (m : Msg) : ∀ e ∈ (onMsg s c m).2,
     exact infoMsgs_fits _ _ _
   | history =>
     simp only [onMsg]
-    exact fits_append (outputMsgs_fits _ _) (fits_single trivial)
+    split
+    · exact fits_single (err_fits _ _ (by decide))
+    · exact fits_append (outputMsgs_fits _ _) (fits_single trivial)
   | screen =>
     simp only [onMsg]
-    exact fits_append (outputMsgs_fits _ _) (fits_single trivial)
+    split
+    · exact fits_single (err_fits _ _ (by decide))
+    · exact fits_append (outputMsgs_fits _ _) (fits_single trivial)
   | wait =>
     simp only [onMsg]
     split
@@ -274,7 +278,8 @@ theorem onMsg_fits (s : State) (c : Peer) (m : Msg) : ∀ e ∈ (onMsg s c m).2,
   | infoReply _
   | done
   | err _
-  | dropped _ =>
+  | dropped _
+  | missed _ _ =>
     simp only [onMsg]
     exact fits_nil
 

@@ -47,11 +47,12 @@ none read-only. It is retired, so this version reads it as a message it does not
 refuses it, as an older daemon refuses tag 18, the attach that carries a mode. Tags 11 to 13 set,
 removed and cleared labels before the session record had fields of its own, and tag 21 described
 the session before its name said what it is; they are retired too. Tag 22, of protocol level 5,
-counts the bytes of a connection's input the daemon dropped, and tag 23, of protocol level 6,
-carries a client's key events. -/
+counts the bytes of a connection's input the daemon dropped, tag 23, of protocol level 6,
+carries a client's key events, and tag 24, of protocol level 7, tells a connection that fell
+behind what it missed of the history. -/
 
-/-- A message's frame tag: 0 to 20, 22 and 23 for the assigned messages, but 3 and 11 to 13, which
-are retired, and an `unknown` message's own tag. -/
+/-- A message's frame tag: 0 to 20 and 22 to 24 for the assigned messages, but 3 and 11 to 13,
+which are retired, and an `unknown` message's own tag. -/
 private def Msg.tag : Msg → UInt8
   | .input _ => 0
   | .output _ => 1
@@ -72,11 +73,12 @@ private def Msg.tag : Msg → UInt8
   | .upgrade _ => 20
   | .dropped _ => 22
   | .keys _ => 23
+  | .missed _ _ => 24
   | .unknown t _ => t
 
 /-- Tags with an assigned meaning in this version. -/
 private def knownTag (t : UInt8) : Bool :=
-  (t ≤ 20 || t == 22 || t == 23) && t != 3 && (t < 11 || 13 < t)
+  (t ≤ 20 || t == 22 || t == 23 || t == 24) && t != 3 && (t < 11 || 13 < t)
 
 /-- A mode as one byte: 0 writable, 1 read-only. `readMode` inverts it (`readMode_modeByte`). -/
 def modeByte : Mode → UInt8
@@ -429,8 +431,8 @@ private def keysBytes (ks : List Key) : List UInt8 := ks.flatMap keyBytes
 
 /-- A message's frame payload: the raw bytes it carries, its sizes, exit status or count through
 `writeU32`, after an attach's mode byte, an ending's two bytes, a signal's number, its keys
-(`keysBytes`), or nothing. `decodeMsg` recovers a well-formed message from its tag and payload
-(`decodeMsg_roundtrip`). -/
+(`keysBytes`), the two counts of a `missed` message (`natBytes`), or nothing. `decodeMsg`
+recovers a well-formed message from its tag and payload (`decodeMsg_roundtrip`). -/
 private def Msg.payload : Msg → List UInt8
   | .input b | .output b | .infoReply b | .err b | .upgrade b => b
   | .resize c r => writeU32 c ++ writeU32 r
@@ -439,6 +441,7 @@ private def Msg.payload : Msg → List UInt8
   | .ended o => outcomeBytes o
   | .saved signal => [signal]
   | .keys ks => keysBytes ks
+  | .missed entered kept => natBytes entered ++ natBytes kept
   | .detachAll | .kill | .info | .history | .wait | .done | .screen => []
   | .unknown _ p => p
 
@@ -456,6 +459,18 @@ private def decodeKeys (p : List UInt8) : Msg :=
   match readKeys p with
   | some ks => if (ks.map Key.weight).sum ≤ maxPayload then .keys ks else .unknown 23 p
   | none => .unknown 23 p
+
+/-- The `missed` message a tag-24 payload carries: its two counts, one after the other, as
+`natBytes` writes each, or `unknown` when the payload holds anything else, so that what it reads
+carries the payload it read. -/
+private def decodeMissed (p : List UInt8) : Msg :=
+  match readNat p with
+  | some (entered, rest) =>
+    match readNat rest with
+    | some (kept, []) =>
+      if natBytes entered ++ natBytes kept = p then .missed entered kept else .unknown 24 p
+    | _ => .unknown 24 p
+  | none => .unknown 24 p
 
 /-- Interpret one frame. Total: every (tag, payload) is some `Msg`; a saved session's payload
 reads its first byte as the signal, 0 when there is none. An if-chain rather than a literal match
@@ -497,7 +512,9 @@ private def decodeMsg (tag : UInt8) (p : List UInt8) : Msg :=
                                   if tag = 20 then .upgrade p
                                   else
                                     if tag = 22 then .dropped (readU32 p)
-                                    else if tag = 23 then decodeKeys p else .unknown tag p
+                                    else
+                                      if tag = 23 then decodeKeys p
+                                      else if tag = 24 then decodeMissed p else .unknown tag p
 
 /-- A message the encoder may legally emit: payload within `maxPayload`, the keys of a `keys`
 message weighing at most a payload, and `unknown` only for genuinely unassigned tags (an `unknown`

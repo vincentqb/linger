@@ -2,6 +2,8 @@ module
 
 import all Linger.App.CoreCode.Screener
 import Linger.App.CoreCode.Serve
+import Linger.App.CoreSpec.Ops
+import Terminal.CoreCode.Ops
 
 /-! # What `serve` shows of a screen
 
@@ -47,5 +49,15 @@ theorem screen_frames : screen.frames = Table.changes := rfl
 /-- `serve` keeps of what a table's mediator told the clipboard writes `Table.clipLog` keeps. -/
 @[simp]
 theorem screen_clips : screen.clips = Table.clipLog := rfl
+
+/-- `serve` keeps of a restart the lines `Log.resumed` keeps, over linger's terminal. -/
+@[simp]
+theorem screen_resumed :
+    screen.resumed =
+      Log.resumed Terminal.Vt.Vt.feed Terminal.Vt.Vt.scrollback Line.of (Log.push historyCap) := rfl
+
+/-- **A history's watch keeps what a restart missed** (`history_resumes`): what `serve` shows of a
+screen meets `Resumes`, over linger's terminal. -/
+theorem history_resumes_holds : Resumes.of Terminal.ops screen := fun _ _ _ _ _ => rfl
 
 end Linger.App.Serve

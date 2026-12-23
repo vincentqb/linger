@@ -77,11 +77,12 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   the spec's `Machine` (`CoreCode/Machine.lean`), its effect `Driver`, one bundle,
   `Linger.Session.drive`, the `Wire` format, whose codec is one bundle, `Linger.Session.wire`,
   and a connection's `Framer`, whose framing is one bundle, `Linger.Session.framer`, of the spec's
-  `Framing`, `Buf` queues, one bundle, `Linger.Session.queue`, `Checkpoint`s and end `Record`s,
-  whose store is one bundle, `Linger.Session.store`, the `Handoff` an upgrade carries to the
-  daemon's new image, the `Names` that lead to sessions' IDs, the `Claim`s of their locks and the
-  plan that moves an older linger's sessions into this one's state (`Migrate`), whose directory is
-  one bundle, `Linger.Session.names`, the `Sockets` a daemon listens on, and how a
+  `Framing`, `Buf` queues, one bundle, `Linger.Session.queue`, what the daemon owes a client, its
+  `Outbox`, one bundle, `Linger.Session.outbox`, of the spec's `Outbox`, `Checkpoint`s and end
+  `Record`s, whose store is one bundle, `Linger.Session.store`, the `Handoff` an upgrade carries to
+  the daemon's new image, the `Names` that lead to sessions' IDs, the `Claim`s of their locks and
+  the plan that moves an older linger's sessions into this one's state (`Migrate`), whose directory
+  is one bundle, `Linger.Session.names`, the `Sockets` a daemon listens on, and how a
   daemon runs its program and itself, its `Start`, its ending, its polls, its off-loop writes and
   its upgrade, one bundle, `Linger.Session.process` (`CoreCode/`);
   `WorldCode/` holds the daemon, the attach client, checkpoint files, state paths, keyed by ID,

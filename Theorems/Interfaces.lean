@@ -4022,6 +4022,41 @@ theorem subscriptions_exact_rejects_keyless :
   intro h
   exact App.Serve.Table.Peer.rejects_keyless h.2.2.2.2.2.2.1
 
+theorem history_resumes : App.Serve.Resumes.of Terminal.ops App.Serve.screen :=
+  App.Serve.history_resumes_holds
+
+theorem history_resumes_rejects_skipping :
+    ¬App.Serve.Resumes.of Terminal.ops (App.Serve.Screener.skipsMissed App.Serve.screen) := by
+  intro h
+  have kept :
+    (App.Serve.Screener.skipsMissed App.Serve.screen).resumed (Vt.Vt.init 1 1) [] 1 0 {} = {} := rfl
+  have missed :
+    App.Serve.Log.resumed Terminal.ops.feed Terminal.ops.scrollback
+        (App.Serve.Screener.skipsMissed App.Serve.screen).line
+        ((App.Serve.Screener.skipsMissed App.Serve.screen).push App.Serve.historyCap)
+        (Vt.Vt.init 1 1) [] 1 0 {} =
+      { tail := [], dropped := 1 } :=
+    rfl
+  exact absurd (kept.symm.trans ((h (Vt.Vt.init 1 1) [] 1 0 {}).trans missed)) (by decide)
+
+theorem history_resumes_rejects_rereporting :
+    ¬App.Serve.Resumes.of Terminal.ops
+        (App.Serve.Screener.rereports Terminal.ops App.Serve.screen) := by
+  intro h
+  have kept :
+    (App.Serve.Screener.rereports Terminal.ops App.Serve.screen).resumed (Vt.Vt.init 1 1) [] 1 0
+        {} =
+      {} :=
+    rfl
+  have missed :
+    App.Serve.Log.resumed Terminal.ops.feed Terminal.ops.scrollback
+        (App.Serve.Screener.rereports Terminal.ops App.Serve.screen).line
+        ((App.Serve.Screener.rereports Terminal.ops App.Serve.screen).push App.Serve.historyCap)
+        (Vt.Vt.init 1 1) [] 1 0 {} =
+      { tail := [], dropped := 1 } :=
+    rfl
+  exact absurd (kept.symm.trans ((h (Vt.Vt.init 1 1) [] 1 0 {}).trans missed)) (by decide)
+
 theorem table_history (evs : List App.Serve.Event) (key : App.Serve.Id) (states : List Vt.Vt)
     (told : List (List (Option Terminal.Mediation.Clip)))
     (_seen : ∃ ev ∈ evs, (ev.look? key).isSome)

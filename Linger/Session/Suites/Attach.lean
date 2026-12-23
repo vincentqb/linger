@@ -2046,7 +2046,7 @@ private def scrollbackChecks (e : Env) (cols rows : UInt32) : IO Unit := do
       "scrollback: the repaint with its ED 3 on the alternate screen is told apart"
   expect (burst.size < outputChunk)
       s!"scrollback: the reattach burst fits one outputChunk ({burst.size} bytes, \
-      cap {outputChunk}; outbufCap is {outbufCap} and disconnects)"
+      cap {outputChunk}; outbufCap is {outbufCap})"
   s2.type "echo alive-$((20+22))\r"
   let alive ← IO.mkRef ByteArray.empty
   expect (← s2.awaitText alive (hasText · "alive-42"))

@@ -35,7 +35,9 @@ result carries the answer the command line exits with, by name and code. It watc
 terminal as rows: the screen's table, whose lines it keeps in a grid of its own and finds, after
 each step of the session's program, what `capture` prints, with the cursor `info` reports, each
 update carrying only lines that changed and the last one how the session ended; and the history's
-log, whose lines and drops are the lines that scrolled off, as `capture --history` prints them. It
+log, whose lines and drops are the lines that scrolled off, as `capture --history` prints them,
+though its `serve` stopped through a burst past what its daemon holds for it, each line it reports
+in its own place and none twice. It
 attaches to a session as a terminal client does: the stream's bytes, base64 in each update, open
 with the synchronized repaint, then carry what the session prints; it types into the session, sizes
 it, detaches, and hears the session's end in the stream's last update; an attach whose daemon
@@ -2253,6 +2255,79 @@ private def turnsChecks (e : Env) : IO Unit :=
       e.killAll #["busy", "quiet"]
       discard <| q.close
 
+/-- A history watch that falls behind its session through a burst past what its daemon holds for
+it, `outbufCap`, its `serve` stopped meanwhile, so that the daemon drops the output it owes the
+watch and repaints the session once `serve` reads again: its lines and its counted gaps, in order,
+are still each line that scrolled off, every line it reports in its own place and none twice. The
+watch is a `serve` of its own, which the check stops (SIGSTOP) before the session's program
+prints and continues (SIGCONT) once the session's screen shows the burst's last line. -/
+private def stoppedWatch (e : Env) : IO Unit := do
+  let name := "stopped-watch"
+  let count := 80000
+  -- each line of the burst is its number, zero-padded to 79 digits, a row of the 80-column screen
+  let line (k : Nat) : String :=
+    String.ofList (List.replicate (79 - (toString k).length) '0') ++ toString k
+  let q ← Peer.ready e "stopped-suite"
+  let halted ← IO.mkRef false
+  try
+    let (started, _, _) ←
+      e.cli #["start", name, "/bin/sh", "-c", s!"read a; seq -f '%079g' 1 {count}; read b"]
+    q.say (request 2 "session/history" (named name))
+    let opened ← q.answer 2
+    let held ←
+      if ← Os.Shell.signalChild q.child.pid Os.Shell.sigstop then
+        halted.set true
+        await "the watch's serve to stop" (stopped q.child.pid)
+      else
+        pure false
+    let (sent, _, _) ← e.cli #["send", name, "\r"]
+    let printed ←
+      await s!"the screen of {name} to show its burst's last line"
+          (return has (← e.out #["capture", name]) (line count))
+    if ← halted.get then
+      discard <| Os.Shell.signalChild q.child.pid Os.Shell.sigcont
+      halted.set false
+    -- the echo's empty line, then each line but the last 23, which the 24-row screen still shows
+    let places := count - 22
+    let judged ← IO.mkRef (0, true, 0, false)
+    let ended ←
+      await s!"every line of {name}'s history, or its watch's end" do
+          let notes :=
+            (← q.notes "session/history/changed").filter fun note =>
+              textAt? note ["params", "subscription"] == some "2"
+          let (place, inPlace, gaps) :=
+            notes.foldl
+              (fun (place, inPlace, gaps) note =>
+                let dropped := ((textAt? note ["params", "dropped"]).bind String.toNat?).getD 0
+                let lines :=
+                  match at? note ["params", "lines"] with
+                  | some (.arr lines) => lines.map (textAt? · ["text"])
+                  | _ => []
+                let (place, inPlace) :=
+                  lines.foldl
+                    (fun (p, ok) text =>
+                      (p + 1, ok && text == some (if p == 0 then "" else line p)))
+                    (place + dropped, inPlace)
+                (place, inPlace, gaps + dropped))
+              (0, true, 0)
+          let closed := notes.any fun note => (at? note ["params", "closed"]).isSome
+          judged.set (place, inPlace, gaps, closed)
+          return closed || place ≥ places
+    let (place, inPlace, gaps, closed) ← judged.get
+    expect
+        (started == 0 && answerOf opened == some ("done", "0") && held && sent == 0 && printed &&
+          ended &&
+          !closed &&
+          place == places &&
+          inPlace &&
+          gaps > 0)
+        s!"a history watch whose serve stopped through a burst past its daemon's cap still carries each line that scrolled off, every line it reports in its own place and none twice ({answerOf opened}, {held}, {sent}, {printed}, {place} places of {places}, {gaps} dropped, {inPlace}, {closed})"
+  finally
+    if ← halted.get then
+      discard <| Os.Shell.signalChild q.child.pid Os.Shell.sigcont
+    e.killAll #[name]
+    discard <| q.close
+
 /-- Once its input ends, `serve` writes the response of every line it read, each once its requests
 answer, then exits: two waits on a session that ends only once the suite types a line, input ending
 while both wait, each get the session's ending, program 4, and `serve` exits 0. -/
@@ -2440,6 +2515,7 @@ private def peerChecks (e : Env) : IO Unit := do
     roomChecks e
     dropChecks e p
     turnsChecks e
+    stoppedWatch e
     owedChecks e
     endedChecks e
     closedChecks e

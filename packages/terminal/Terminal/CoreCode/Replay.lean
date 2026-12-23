@@ -301,10 +301,12 @@ private def newestOf (r : Ring) (i : Nat) : Row :=
   let s := if r.start < r.data.size then r.start else 0
   r.data.getD ((s + r.data.size - 1 - i) % r.data.size) #[]
 
-/-- How the `i`-th newest row of the history `r` ends. -/
+/-- How the `i`-th newest row of the history `r` ends, as `Ring.endsArr` reads it, without building
+its array: every row of a history that holds no end for each row is hard. -/
 private def newestEndOf (r : Ring) (i : Nat) : End :=
   let s := if r.start < r.data.size then r.start else 0
-  r.endsArr.getD ((s + r.data.size - 1 - i) % r.data.size) .hard
+  if r.ends.size = r.data.size then r.ends.getD ((s + r.data.size - 1 - i) % r.data.size) .hard
+  else .hard
 
 /-- The entries at width `cols` of `count` rows of `r` from its `i`-th newest on, newest first, as
 many as `left` bytes of budget take, each consed onto `acc`, with their cost added to `total`. -/

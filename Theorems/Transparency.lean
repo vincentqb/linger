@@ -36,6 +36,7 @@ import all Os.Proofs.Wait
 import Linger.Target.Proofs.Name
 import Linger.Target.Proofs.Remote
 import all Linger.Session.Proofs.Buf
+import all Linger.Session.Proofs.Outbox
 import all Linger.Session.Proofs.Offloop
 import all Linger.Session.Proofs.Present
 import all Linger.Session.Proofs.Checkpoint
@@ -49,6 +50,7 @@ import all Linger.Session.Proofs.Session
 import all Linger.Session.Proofs.Start
 import all Linger.Session.Proofs.Wire
 public import Linger.Session.CoreCode.Handoff
+public import Linger.Session.CoreCode.Outbox
 public import Linger.Session.CoreCode.Record
 public import Linger.Session.CoreCode.Wire
 import all Terminal.CoreCode.Vt
@@ -143,6 +145,12 @@ theorem clients_see_screen_rejects_redraw :
         Vt.Vt.getModes Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish
         Replay.start Render.screenText Render.history :=
   Session.clients_see_screen_rejects_redraw_holds Handoff.load
+
+theorem clients_see_screen_rejects_attached_capture :
+    ¬ClientsSeeScreen.of (Session.Machine.capturesAttached Render.screenText Session.impl)
+        Vt.Vt.getModes Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish
+        Replay.start Render.screenText Render.history :=
+  Session.clients_see_screen_rejects_attached_capture_holds Handoff.load
 
 theorem screen_is_output : ScreenIsOutput.of Session.impl Vt.Vt.feed Vt.Vt.resize Mediation.feed :=
   Session.screen_is_output_holds Handoff.load
@@ -242,25 +250,47 @@ theorem queue_exact_rejects_refusing :
         Pty.Delivers reads → Buf.QueueExact (Buf.Queue.refusesAll Session.queue) reads :=
   Buf.queue_exact_rejects_refusing_holds
 
-theorem queue_exact_rejects_uncut :
-    ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
-        Pty.Delivers reads → Buf.QueueExact (Buf.Queue.uncut Session.queue) reads :=
-  Buf.queue_exact_rejects_uncut_holds
-
 theorem queue_exact_rejects_uncounted :
     ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
         Pty.Delivers reads → Buf.QueueExact (Buf.Queue.uncounted Session.queue) reads :=
   Buf.queue_exact_rejects_uncounted_holds
 
-theorem queue_exact_rejects_dropping :
-    ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
-        Pty.Delivers reads → Buf.QueueExact (Buf.Queue.dropsAll Session.queue) reads :=
-  Buf.queue_exact_rejects_dropping_holds
+theorem outbox_exact :
+    Session.Outbox.Exact Session.outbox Session.wire Replay.start Vt.Vt.pushes Vt.Vt.takes
+      Render.sbRows :=
+  Session.Outbox.outbox_exact_holds
 
-theorem queue_exact_rejects_cutting :
-    ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
-        Pty.Delivers reads → Buf.QueueExact (Buf.Queue.cutsAll Session.queue) reads :=
-  Buf.queue_exact_rejects_cutting_holds
+theorem outbox_exact_rejects_cutting :
+    ¬Session.Outbox.Exact (Session.Outbox.cutsPast Session.wire Session.outbox) Session.wire
+        Replay.start Vt.Vt.pushes Vt.Vt.takes Render.sbRows :=
+  Session.Outbox.outbox_exact_rejects_cutting_holds
+
+theorem outbox_exact_rejects_dropping_notices :
+    ¬Session.Outbox.Exact (Session.Outbox.dropsHeld Session.outbox) Session.wire Replay.start
+        Vt.Vt.pushes Vt.Vt.takes Render.sbRows :=
+  Session.Outbox.outbox_exact_rejects_dropping_notices_holds
+
+theorem outbox_exact_rejects_resuming :
+    ¬Session.Outbox.Exact (Session.Outbox.resumes Session.wire Session.outbox) Session.wire
+        Replay.start Vt.Vt.pushes Vt.Vt.takes Render.sbRows :=
+  Session.Outbox.outbox_exact_rejects_resuming_holds
+
+theorem outbox_exact_rejects_hoarding :
+    ¬Session.Outbox.Exact (Session.Outbox.hoards Session.outbox) Session.wire Replay.start
+        Vt.Vt.pushes Vt.Vt.takes Render.sbRows :=
+  Session.Outbox.outbox_exact_rejects_hoarding_holds
+
+theorem outbox_exact_rejects_reading :
+    ¬Session.Outbox.Exact (Session.Outbox.readsAll Session.outbox) Session.wire Replay.start
+        Vt.Vt.pushes Vt.Vt.takes Render.sbRows :=
+  Session.Outbox.outbox_exact_rejects_reading_holds
+
+theorem outbox_exact_rejects_uncounted :
+    ¬Session.Outbox.Exact
+        (Session.Outbox.uncounted Session.wire Vt.Vt.pushes Vt.Vt.takes Render.sbRows
+          Session.outbox)
+        Session.wire Replay.start Vt.Vt.pushes Vt.Vt.takes Render.sbRows :=
+  Session.Outbox.outbox_exact_rejects_uncounted_holds
 
 theorem framing_exact : Session.FramingExact Session.framer Session.wire :=
   Session.framing_exact_holds

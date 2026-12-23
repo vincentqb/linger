@@ -2957,10 +2957,11 @@ to it writable, as `attach` does, and each update of its stream, `session/output
 bytes its daemon sent the attach, its repaint, then its output as it comes, in order, every one,
 with nothing else. `session/input`, `session/resize` and `session/detach`, each naming the attach
 by its subscription, carry its keys, its terminal's size and its leaving to the daemon, as an
-attach client's terminal does. A reader that does not read is cut off as an attach client is:
-`serve` reads the attach's connection no further while what waits for its subscriber passes a
-bound, so the daemon, which owes a client no more than its cap, cuts the connection, and the
-stream's last update says so. -/
+attach client's terminal does. A reader that does not read falls behind as an attach client does,
+and is never cut: `serve` reads the attach's connection no further while what waits for its
+subscriber passes a bound, so the daemon, which holds a client no more output than its cap, drops
+the output it has not written and repaints the session as it stands (`Session.Outbox.Exact`), and
+the stream carries that repaint once its subscriber reads again. -/
 
 /-- **An update of an attach's stream carries `bytes`**: its params name the subscription `id`, and
 their `data` is text that decodes as base64 (`Base64.decode`) to exactly those bytes. -/
@@ -3410,8 +3411,8 @@ end Table
 
 /-- What `serve` shows of a terminal of type `V` and of what a request says: the screen it renders
 and the line it gives of each row, the updates it sends of a screen, the log it keeps, the frames
-of a screen an attach shows, and a table's runs, grids, frames, history and clipboard writes.
-linger's is `Linger.App.Serve.screen`. -/
+of a screen an attach shows, a table's runs, grids, frames, history and clipboard writes, and the
+lines a history's watch keeps of a restart. linger's is `Linger.App.Serve.screen`. -/
 structure Screener (V : Type) where
   /-- The screen `serve` renders of a terminal (`Screen.render`). -/
   render : V → Screen
@@ -3436,6 +3437,47 @@ structure Screener (V : Type) where
   /-- The clipboard writes a table's look keeps of what its mediator told, none for one too long
   to hold (`Table.clipLog`). -/
   clips : List (Option Terminal.Mediation.Clip) → Log (Option Terminal.Mediation.Clip)
+  /-- The lines a history's watch keeps once its session's daemon told it that it missed output,
+  that a number of rows entered the history since and that the repaint it then read holds the
+  newest of them, of its mirror, the repaint, the two counts and the lines it kept before
+  (`Log.resumed`). -/
+  resumed : V → List UInt8 → Nat → Nat → Log Line → Log Line
+
+/-- **What a history's watch keeps of a restart**: once the daemon told it, after the output it
+missed (`Session.Wire.Msg.missed`), that `entered` rows entered its session's history since the
+terminal it was shown and that the repaint `paint` that follows holds the newest `kept` of them,
+the lines it kept before, `left`, then, after a gap of the rows it cannot read, the newest rows of
+the history its mirror `m` holds once `feed` gives it the repaint (`scrollback`), as many as
+`kept` and `entered` at most, each as `line` gives it, as the log `push` keeps them: each row that
+entered the history while it fell behind is kept once, or counted, and the log, which can count no
+gap among its lines, counts with the gap the lines it kept before it. -/
+@[expose]
+def Log.resumed {V : Type} (feed : V → List UInt8 → V) (scrollback : V → List Terminal.Vt.Row)
+    (line : Terminal.Vt.Row → Line) (push : Log Line → Line → Log Line) (m : V) (paint : List UInt8)
+    (entered kept : Nat) (left : Log Line) : Log Line :=
+  (((scrollback (feed m paint)).drop ((scrollback (feed m paint)).length - min kept entered)).map
+        line).foldl
+    push
+    (if entered ≤ min (min kept entered) (scrollback (feed m paint)).length then left
+    else
+      { tail := [],
+        dropped :=
+          left.dropped + left.tail.length +
+            (entered - min (min kept entered) (scrollback (feed m paint)).length) })
+
+/-- **A history's watch keeps what a restart missed** (`history_resumes`), of what `serve` shows of
+a terminal, `Sc` (`Screener`), over terminals that `feed` feeds and whose history `scrollback`
+gives: the lines a history's watch keeps once its daemon told it what it missed and it read the
+repaint that follows are the newest rows of the history the repaint holds, as many as the daemon
+said are new, each as `Sc.line` gives it, after a gap of the rest, as a log of at most `historyCap`
+lines `Sc.push` keeps (`Log.resumed`): it reports no line twice and counts every one it does not
+report. -/
+@[expose, reducible]
+def Resumes {V : Type} (feed : V → List UInt8 → V) (scrollback : V → List Terminal.Vt.Row)
+    (Sc : Screener V) : Prop :=
+  ∀ (m : V) (paint : List UInt8) (entered kept : Nat) (left : Log Line),
+    Sc.resumed m paint entered kept left =
+      Log.resumed feed scrollback Sc.line (Sc.push historyCap) m paint entered kept left
 
 /-- **The sessions table's frame**, of the connection whose calls `reader` reads, whose states read
 as `phase`, `subscription`, the records it last told its subscriber, `told`, and the latest records

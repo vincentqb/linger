@@ -770,19 +770,25 @@ private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan)
             [.close c.id])
       | none => (s, [.stopProgram, .close c.id])
   | .info => (s, infoMsgs c.id (infoText s) c.dropped)
-  | .history => (s, outputMsgs c.id (Render.history s.vt) ++ [.send c.id .done])
+  -- a capture answers a connection that did not attach, and an attached one is refused, so that
+  -- every output frame an attached connection is sent is the session's output or its repaint
+  | .history =>
+    if c.attached then (s, [.send c.id (.err "attached".toUTF8.toList)])
+    else (s, outputMsgs c.id (Render.history s.vt) ++ [.send c.id .done])
   | .screen =>
-    -- `linger capture`: the grid only, plain text. Delivering the current
-    -- screen IS a look, so it catches the read mark up and clears an ask and an
-    -- ending — after a capture,
-    -- "output arrived while nobody was watching" is false and `behind` counts
-    -- from this moment. `.info` must never do this
-    -- (`ls` polls every daemon; a listing that marks everything read destroys
-    -- the status column) and `.history` stays an export, not an observation.
-    ({ s with
-        lookSeq := s.outSeq, asking := false, notice := none, finished := none,
-        unseenLines := false },
-      outputMsgs c.id (Render.screenText s.vt) ++ [.send c.id .done])
+    if c.attached then (s, [.send c.id (.err "attached".toUTF8.toList)])
+    else
+      -- `linger capture`: the grid only, plain text. Delivering the current
+      -- screen IS a look, so it catches the read mark up and clears an ask and an
+      -- ending — after a capture,
+      -- "output arrived while nobody was watching" is false and `behind` counts
+      -- from this moment. `.info` must never do this
+      -- (`ls` polls every daemon; a listing that marks everything read destroys
+      -- the status column) and `.history` stays an export, not an observation.
+      ({ s with
+          lookSeq := s.outSeq, asking := false, notice := none, finished := none,
+          unseenLines := false },
+        outputMsgs c.id (Render.screenText s.vt) ++ [.send c.id .done])
   | .wait =>
     match s.ended with
     | some ending => (s, ending.told.map (Effect.send c.id))
@@ -800,8 +806,8 @@ private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan)
         | none => (s, [.upgrade c.id exe])
   -- daemon-to-client vocabulary arriving at the daemon is no request and is dropped;
   -- a tag this version does not know is a request it cannot serve, and is refused
-  | .output _ | .exited _ | .ended _ | .saved _ | .infoReply _ | .done | .err _ | .dropped _ =>
-    (s, [])
+  | .output _ | .exited _ | .ended _ | .saved _ | .infoReply _ | .done | .err _ | .dropped _ |
+    .missed _ _ => (s, [])
   | .unknown _ _ => (s, [.send c.id (.err "unknown message".toUTF8.toList)])
 
 /-- How a session ends, whatever ended it: the scanner's pending bytes reach the attached clients,

@@ -141,6 +141,8 @@ def main (args : List String) : IO UInt32 := do
     Linger.Session.Suites.Delivery.childProbe trigger
   | ["--delivery-server", dir] =>
     Linger.Session.Suites.Delivery.serveProbe dir
+  | ["--delivery-flood", trigger, stop] =>
+    Linger.Session.Suites.Delivery.floodProbe trigger stop
   | ["--delivery-signals", dir] =>
     Linger.Session.Suites.Delivery.signalProbe dir
   | "--api-probe" :: rest =>

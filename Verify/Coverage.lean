@@ -58,6 +58,7 @@ def emitters : List (String × String) :=
     ("Render.savedAnsi", "component of Replay.start_faithful / drain_start"),
     ("Render.slotAnsi", "component of Replay.start_faithful / drain_start / replay_restores"),
     ("Render.sbReplayBytes", "sbLines_budget / Replay.walk_bytes / Replay.start_faithful"),
+    ("Render.sbRows", "outbox_exact / replay_history / history_resumes"),
     ("Render.tabsAnsi", "component of Replay.start_faithful / drain_start"),
     ("Render.unjoined", "component of Replay.start_faithful / drain_start / replay_restores"),
     ("Render.leaveFrom", "leave_titles_last / writes_stated / leave_canonical_all"),

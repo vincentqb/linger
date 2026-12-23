@@ -6,11 +6,11 @@ public section
 
 /-! # Linger.Session.Buf — a bounded byte queue, as a value
 
-The daemon's socket output buffers and pty input backlog share this value type.
+The daemon's pty input backlog and the CLI's info-reply accumulator share this value type.
 It carries the cap, the policy when it is reached, and the discipline that keeps
-the stored byte sequence equal to the unwritten debt. The queues' bounds are
-`reachableIn_bound` and `reachableOut_bound`, which `queue_exact` (`Challenge.lean`, part 1)
-states of the daemon's queues.
+the stored byte sequence equal to the unwritten debt. The queue's bound is
+`reachableIn_bound`, which `queue_exact` (`Challenge.lean`, part 1) states of the daemon's
+queue. What the daemon owes a client is its outbox's (`Linger.Session.outbox`).
 
 This module is the value; `Linger/Session/Proofs/Buf.lean` is the proof; the daemon is the
 interpreter. That is the same split `Session.step` already uses one layer up (the
@@ -75,11 +75,6 @@ def owedLen (b : Buf) : Nat := b.bytes.size
 (`bufSize_eq_owedLen`); allocator capacity and object overhead are not measured. -/
 private def bufSize (b : Buf) : Nat := b.bytes.size
 
-/-- Allowance for a following queue that shares a cap with the front queue.
-Reserve at least one complete frame, so a full following queue cannot prevent
-the front queue from accepting that frame. -/
-def followingCap (cap frame front : Nat) : Nat := cap - max frame front
-
 /-- Offer bytes, dropping the whole frame if it would breach the cap — the
 **child-input** discipline (`.writePty`). Measures *before* appending, so the bound
 is unconditional and no partial frame is ever queued: one `.input` frame is one
@@ -90,17 +85,6 @@ Dropping the newest is what a tty does when its own input buffer fills
 (`IMAXBEL`); there is nothing to disconnect, because the child *is* the session. -/
 def bufOffer (cap : Nat) (b : Buf) (more : ByteArray) : Buf × Bool :=
   if owedLen b + more.size > cap then (b, true) else ({ bytes := b.bytes ++ more }, false)
-
-/-- Append, then report whether the peer must be cut — the **client-output**
-discipline (`.send`). Appends *first* and measures after, which is the shipped
-behaviour: a client is disconnected once its backlog is past the cap, and the frame
-that crossed it is still queued at the moment of the decision. That is why
-`bufEnqueue_bound` is guarded by "the peer was not cut" rather than unconditional;
-the honest unconditional bound would be `cap` plus one wire frame. Collapsing this
-into `bufOffer` would force a theorem that is false of the client path as it ships. -/
-def bufEnqueue (cap : Nat) (b : Buf) (more : ByteArray) : Buf × Bool :=
-  let b := { bytes := b.bytes ++ more }
-  (b, owedLen b > cap)
 
 /-- Drop the `n` bytes the writer got out, clamped to what was owed. Called once
 per flush with the loop's total, so the written prefix is never retained. -/
@@ -114,23 +98,18 @@ queue's own operations. With `bytes` sealed it covers every queue an importer ca
 bound (`reachableIn_bound`) is a whole-lifetime fact about the daemon's queue. -/
 abbrev ReachableIn (cap : Nat) : Buf → Prop := InputReach Buf.empty bufOffer bufAdvance cap
 
-/-- The client-output queue's retained states: `OutputReach` over this queue's own operations,
-bounded by `reachableOut_bound`. -/
-abbrev ReachableOut (cap : Nat) : Buf → Prop := OutputReach Buf.empty bufEnqueue bufAdvance cap
-
 end Linger.Session.Buf
 
 namespace Linger.Session
 
-/-- **linger's queue**, the one the daemon keeps a session's input to its program and each
-client's output in, and the inventory an info answer: this module's byte queue, `Buf.Buf`, and
+/-- **linger's queue**, the one the daemon keeps a session's input to its program in, and the
+inventory an info answer: this module's byte queue, `Buf.Buf`, and
 its operations, each the function of its field's name. -/
 @[expose]
 def queue : Buf.Queue where
   B := Buf.Buf
   empty := Buf.Buf.empty
   offer := Buf.bufOffer
-  enqueue := Buf.bufEnqueue
   advance := Buf.bufAdvance
   owed := Buf.owedLen
   pending := Buf.writeFrom

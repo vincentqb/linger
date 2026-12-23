@@ -2863,35 +2863,61 @@ theorem step_msg_outputs_own (s : State) (id : Nat) (m : Msg) :
         · simp [closeClient_no_output s id e mem] at out
 
 /-- **A capture of the screen carries the screen's text**: from a connection the session holds a
-record of, its output frames' payloads, joined in order, are the screen's text. -/
-theorem step_screen_text (s : State) (id : Nat) (found : (State.client? s id).isSome = true) :
+record of that did not attach, its output frames' payloads, joined in order, are the screen's
+text. -/
+theorem step_screen_text (s : State) (id : Nat)
+    (free : (State.client? s id).any (!·.attached) = true) :
     ((step s (.msg id .screen)).2.filterMap Effect.outputPayload).flatten =
       Render.screenText (State.terminal s) := by
-  obtain ⟨c, hc⟩ := Option.isSome_iff_exists.mp found
-  rw [step_msg_some hc .screen, onMsg_screen s c]
-  unfold outputMsgs
-  rw [List.filterMap_append, List.filterMap_map]
-  have done : List.filterMap Effect.outputPayload [Effect.send (Plan := Plan) c.id Msg.done] = [] :=
-    rfl
-  rw [done]
-  simp [Function.comp_def, Effect.outputPayload, Frames.frames_flatten, State.terminal]
+  cases hc : State.client? s id with
+  | none => simp [hc] at free
+  | some c =>
+    rw [hc, Option.any_some, Bool.not_eq_true'] at free
+    rw [step_msg_some hc .screen, onMsg_screen s c free]
+    unfold outputMsgs
+    rw [List.filterMap_append, List.filterMap_map]
+    have done :
+      List.filterMap Effect.outputPayload [Effect.send (Plan := Plan) c.id Msg.done] = [] := rfl
+    rw [done]
+    simp [Function.comp_def, Effect.outputPayload, Frames.frames_flatten, State.terminal]
 
 /-- **A capture of the history carries the history's text**: from a connection the session holds
-a record of, its output frames' payloads, joined in order, are the history's text, the scrollback
-and then the screen. -/
-theorem step_history_text (s : State) (id : Nat) (found : (State.client? s id).isSome = true) :
+a record of that did not attach, its output frames' payloads, joined in order, are the history's
+text, the scrollback and then the screen. -/
+theorem step_history_text (s : State) (id : Nat)
+    (free : (State.client? s id).any (!·.attached) = true) :
     ((step s (.msg id .history)).2.filterMap Effect.outputPayload).flatten =
       Render.history (State.terminal s) := by
-  obtain ⟨c, hc⟩ := Option.isSome_iff_exists.mp found
-  have answer :
-    onMsg s c .history = (s, outputMsgs c.id (Render.history s.vt) ++ [.send c.id .done]) := rfl
-  rw [step_msg_some hc .history, answer]
-  unfold outputMsgs
-  rw [List.filterMap_append, List.filterMap_map]
-  have done : List.filterMap Effect.outputPayload [Effect.send (Plan := Plan) c.id Msg.done] = [] :=
-    rfl
-  rw [done]
-  simp [Function.comp_def, Effect.outputPayload, Frames.frames_flatten, State.terminal]
+  cases hc : State.client? s id with
+  | none => simp [hc] at free
+  | some c =>
+    rw [hc, Option.any_some, Bool.not_eq_true'] at free
+    have answer :
+      onMsg s c .history = (s, outputMsgs c.id (Render.history s.vt) ++ [.send c.id .done]) := by
+      simp only [onMsg, free, Bool.false_eq_true, ↓reduceIte]
+    rw [step_msg_some hc .history, answer]
+    unfold outputMsgs
+    rw [List.filterMap_append, List.filterMap_map]
+    have done :
+      List.filterMap Effect.outputPayload [Effect.send (Plan := Plan) c.id Msg.done] = [] := rfl
+    rw [done]
+    simp [Function.comp_def, Effect.outputPayload, Frames.frames_flatten, State.terminal]
+
+/-- **An attached connection's capture is refused**: a capture of the screen or of the history from
+a connection attached is answered with an error alone, so that every output frame an attached
+connection is sent is the session's output or its repaint. -/
+theorem step_capture_attached (s : State) (id : Nat)
+    (attached : (State.client? s id).any (·.attached) = true) :
+    (∃ why, (step s (.msg id .screen)).2 = [.send id (.err why)]) ∧
+      ∃ why, (step s (.msg id .history)).2 = [.send id (.err why)] := by
+  cases hc : State.client? s id with
+  | none => simp [hc] at attached
+  | some c =>
+    rw [hc, Option.any_some] at attached
+    have hid : c.id = id := client?_id hc
+    rw [step_msg_some hc, step_msg_some hc]
+    refine ⟨⟨"attached".toUTF8.toList, ?_⟩, ⟨"attached".toUTF8.toList, ?_⟩⟩ <;>
+      simp only [onMsg, attached, ↓reduceIte, hid]
 
 /-- **A resize from an attached connection asks nothing but the pty's resize**: neither an output
 frame nor a repaint, whether or not its connection sizes the session. -/
@@ -3166,7 +3192,8 @@ theorem clients_see_screen_holds {W : Type} (load : List UInt8 → Option (State
   refine
     ⟨?_, step_first_leads s id m, ptyOut_writes_frames s chunk, step_sent s ev,
       step_joined s held ev id, (step_msg_outputs_own s id m).1, (step_msg_outputs_own s id m).2,
-      step_screen_text s id, step_history_text s id, step_resize_attached s id⟩
+      step_screen_text s id, step_history_text s id, step_capture_attached s id,
+      step_resize_attached s id⟩
   cases fresh : Trace.unended pre
   · simp only [Bool.cond_false]
     exact step_ended_repaints s (reach_ended fresh reached) ev
@@ -3716,7 +3743,38 @@ theorem clients_see_screen_rejects_redraw_holds {W : Type}
         (·.attached) =
       true := by
     decide +kernel
-  have only := (h _ _ _ reached (.tick 0) 1 .info []).2.2.2.2.2.2.2.2.2 attached 100 30
+  have only := (h _ _ _ reached (.tick 0) 1 .info []).2.2.2.2.2.2.2.2.2.2 attached 100 30
   simp [redrawsResizes, attached, Effect.resizes] at only
+
+/-- A transition that answers an attached connection's capture of the screen with the screen's text
+in an output frame (`capturesAttached`) answers connection 1, attached to a fresh session, with
+more than an error. -/
+theorem clients_see_screen_rejects_attached_capture_holds {W : Type}
+    (load : List UInt8 → Option (State × W)) :
+    ¬ClientsSeeScreen State.boot load
+        (capturesAttached State.client? State.terminal Render.screenText step) State.client?
+        State.peers State.terminal State.scanner Vt.Vt.getModes Vt.Vt.colCount Vt.Vt.rowCount
+        Vt.Vt.resize Mediation.feed Mediation.finish Replay.start Render.screenText
+        Render.history := by
+  intro h
+  have reached :
+    reach State.boot load (capturesAttached State.client? State.terminal Render.screenText step)
+        (.boot (Vt.Vt.init 1 1) [] []) [.connected 1, .msg 1 (.attach .writable 80 24)] =
+      some
+        (trace step (State.boot (Vt.Vt.init 1 1) [] [])
+            [.connected 1, .msg 1 (.attach .writable 80 24)]).1 := by
+    rw [reach_boot,
+      trace_states step (capturesAttached State.client? State.terminal Render.screenText step)
+        fun _ _ => rfl]
+  have attached :
+    (State.client?
+            (trace step (State.boot (Vt.Vt.init 1 1) [] [])
+                [.connected 1, .msg 1 (.attach .writable 80 24)]).1
+            1).any
+        (·.attached) =
+      true := by
+    decide +kernel
+  obtain ⟨⟨why, refused⟩, -⟩ := (h _ _ _ reached (.tick 0) 1 .info []).2.2.2.2.2.2.2.2.2.1 attached
+  simp [capturesAttached, attached] at refused
 
 end Linger.Session

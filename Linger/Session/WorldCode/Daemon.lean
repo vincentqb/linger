@@ -3,6 +3,7 @@ module
 public import Os.WorldCode
 import Os.CoreCode.Write
 public import Linger.Session.CoreCode.Buf
+public import Linger.Session.CoreCode.Outbox
 import Linger.Session.CoreCode.Driver
 public import Linger.Session.CoreCode.Start
 public import Linger.Session.CoreCode.Wire
@@ -23,10 +24,14 @@ public section
 The session machine the daemon runs (`Session.Machine`), linger's (`Linger.Session.impl`) as the
 Lean API serves it, owns protocol and session decisions, and the daemon reads it through its fields
 alone. This file schedules fd readiness, executes effects, and drains accepted streams. Each client
-owns one immutable replay cursor and two `Buf` byte buffers sharing `outbufCap` in retained logical
-byte length: the front buffer precedes the cursor, and the following buffer holds later output and
-exit notifications. Replay advances by at most one new frame per flush. A client is cut if
-subsequent output exceeds the shared allowance. The child's separate input buffer drops new input at
+owns one outbox, which the daemon keeps through linger's outbox alone, `Linger.Session.outbox`, the
+outbox `outbox_exact` states: the bytes it committed to write, then the messages and repaints it
+holds, in order, a repaint advancing by at most one new frame per flush. A client that falls
+behind is never cut: at the end of each pump the daemon marks every outbox with the session's
+terminal, and one that owes more than `outbufCap` drops the output it holds after its first mark,
+a restart taking its place, which it writes, once the session passes no string, as what its client
+missed of the history and a repaint of the terminal as it then stands. No reply or notice, how the
+session ended among them, is dropped. The child's separate input buffer drops new input at
 `ptyInCap`, and the session counts each frame it drops for the connection that typed it, whose next
 `info` answer tells the count (`drops_counted`).
 
@@ -39,9 +44,10 @@ at most one request a connection, however many a read carried, and its poll does
 framer holds one. The releases give the session every message the connection's bytes decode, in
 order, each stepped once the effects of the one before have run, so that every request is
 answered, one reply each (`Session.Bounds`); a framer holds at most a fifth of one read's bytes in
-messages, and one more (`framing_exact`); and a client that writes many requests without reading
-its replies is cut at `outbufCap`, its framer and what it holds dropped with it, as the bytes its
-socket holds unread are.
+messages, and one more (`framing_exact`); and the daemon neither reads nor releases a connection's
+messages while the replies and notices its outbox holds pass `outbufCap` (`Outbox.reads`), so that
+a client that writes many requests without reading its replies waits for its own replies, and is
+never cut for it.
 
 The round that raises the session's ending, its program's end or a stop signal, reads each open
 connection once more, at most 64 KiB, without waiting, and gives the session, ahead of the
@@ -72,8 +78,9 @@ sleeps until the session's next tick (the machine's `wake`), so an idle session 
 once its boot, which counts as unsaved work, is saved, at its first tick, after the first save
 that came before its program started (`serve`).
 
-`Linger/Session/Proofs/Buf.lean` proves the byte-buffer caps, shared allowance and removal of
-written prefixes. `packages/terminal/Terminal/Proofs/Replay.lean` proves the cursor's exact stream,
+`Linger/Session/Proofs/Buf.lean` proves the input buffer's cap and removal of written prefixes, and
+`Linger/Session/Proofs/Outbox.lean` the outbox's. `packages/terminal/Terminal/Proofs/Replay.lean`
+proves the cursor's exact stream,
 progress and storage bound. Runtime scheduling and short-write handling are
 `IO`, so source gates tie these proved operations to their actual consumers.
 
@@ -98,7 +105,7 @@ namespace Linger.Session.Shell.Daemon
 
 open Os.Shell
 open Linger.Session (Event Effect Outcome maxClients)
-open Linger.Session.Buf (Buf followingCap)
+open Linger.Session.Buf (Buf)
 open Terminal
 open Terminal.Replay (Plan)
 
@@ -122,11 +129,16 @@ buffers of its own, the half privacy cannot see. -/
 private def writeBuf (fd : UInt32) (b : Buf) (sent : Nat) : IO Os.Write.Result :=
   write fd (Session.queue.pending b) (USize.ofNat sent)
 
-/-- A stopped-reading client is cut here (`Buf.reachableOut_bound`). -/
-def outbufCap : Nat := 4194304
+/-- One write attempt of the bytes a client's outbox committed (`Outbox.pending`), skipping the
+`sent` bytes the flush loop already got out, as `writeBuf` writes a queue's: the loop advances the
+outbox once when it stops (`Outbox.advance`). -/
+private def writeBox (fd : UInt32) (b : Outbox.Box) (sent : Nat) : IO Os.Write.Result :=
+  write fd (Session.outbox.pending b) (USize.ofNat sent)
 
-/-- Payload plus the wire encoder's own frame overhead. -/
-def replayFrameCap : Nat := Linger.Session.outputChunk + (Session.wire.encode (.output [])).length
+/-- The cap of a client's outbox (`outbox_exact`): one that owes more at the end of a pump drops the
+output it holds after its first mark and repaints its client, and the daemon reads no request of a
+client while the replies and notices its outbox holds pass it. -/
+def outbufCap : Nat := 4194304
 
 /-- Retry admission without spinning on a readable listener under resource pressure. -/
 def acceptRetryMs : Nat := 1000
@@ -177,17 +189,14 @@ structure Conn where
   /-- The connection's framer, which the daemon keeps through linger's framing (`framer`): the
   part of a frame its reads hold and the messages they completed that the session has not stepped,
   which a release gives it a round at a time, and the session's ending the fences ahead of the
-  rest. A connection that closes, or is cut at `outbufCap`, drops what its framer holds, as it
-  drops the bytes its socket holds unread. -/
+  rest. A connection that closes drops what its framer holds, as it drops the bytes its socket holds
+  unread. -/
   framer : Linger.Session.Framer := Session.framer.start
-  /-- The client's backlog. Starts empty and is sealed: every state this field
-  can reach is covered by `Buf.reachableOut_bound` — within `outbufCap` for the
-  connection's whole life, given the cut discipline below. -/
-  out : Buf := Session.queue.empty
-  /-- One immutable snapshot cursor, never a queue of rendered effects. -/
-  replay : Option Replay.Plan := none
-  /-- Bytes accepted after the replay. Shares `outbufCap` with `out`. -/
-  after : Buf := Session.queue.empty
+  /-- What the daemon owes the client, which it keeps through linger's outbox (`outbox`): the
+  bytes it committed to write, then the messages and repaints it holds, in order. It starts owing
+  nothing, its client shown no output, and is sealed: every state it reaches is one that
+  `outbox_exact` states, whose output stays within `outbufCap` and the output of one pump. -/
+  box : Outbox.Box := Session.outbox.owing .empty false
   /-- Logical removal has already been reported. Finish accepted bytes before
   this deadline; repeating a close never extends it. -/
   closeBy : Option Nat := none
@@ -197,9 +206,13 @@ structure Conn where
 reported, and the transport only drains owed output until `closeBy`. -/
 def Conn.closing (c : Conn) : Bool := c.closeBy.isSome
 
-/-- Whether output is still owed: bytes queued in either buffer, or an unfinished replay. -/
-def Conn.pending (c : Conn) : Bool :=
-  Session.queue.owed c.out != 0 || c.replay.isSome || Session.queue.owed c.after != 0
+/-- Whether output is still owed: bytes the client's outbox committed, or anything it holds but a
+mark (`Outbox.busy`). -/
+def Conn.pending (c : Conn) : Bool := Session.outbox.busy c.box
+
+/-- Whether the daemon reads the client's messages: while the replies and notices its outbox holds
+come to at most `outbufCap` (`Outbox.reads`). -/
+def Conn.reads (c : Conn) : Bool := Session.outbox.reads outbufCap c.box
 
 /-- A fence's gate as a daemon holds it while it waits, the session's process's `Gate`, with the
 kinds it waits on whose end it has not heard. -/
@@ -656,56 +669,43 @@ private def expireConns (rt : Rt M) (now : Nat) : IO (Rt M) := do
       rt ← rt.closeConn c.fd
   return rt
 
-/-- Try to flush one connection's queue; `none` = peer gone.
+/-- Try to flush one connection's outbox; `none` = peer gone. Once the outbox wrote all it
+committed, it commits its next frame (`Outbox.fill`), a restart's with the session's terminal at
+`at?`, none while the events at hand run or the session passes a string (`Rt.standing`), and a
+repaint's steps with the history's paints `paint`.
 
-The write offset is a **local** `Nat`, and the queue's `advance` is called once when the
-write loop stops: `Buf.bufSize` is the retained logical byte length and equals
-what is still owed in the queue's `pending` (`Buf.bufSize_eq_owedLen`,
-`Buf.bufAdvance_writeFrom`). Allocator capacity
-and physical heap footprint are outside that bound. Each attempt's outcome is decided as
-`Os.Write.next` says, and the two reactions to stopping are the reason this is not shared with
-`flushPty`: here a gone peer means the caller must close the fd and feed `.closed` back into the
-machine, while a full socket waits for the POLLOUT that resumes it. A write that fails for any
-other reason loses the peer the same way, reported: a client's broken transport costs that
-client alone, never the session. -/
-def flushConn (paint : Replay.Cache) (c : Conn) : IO (Option Conn) := do
+The write offset is a **local** `Nat`, and the outbox's `advance` is called once when the
+write loop stops. Each attempt's outcome is decided as `Os.Write.next` says, and the two reactions
+to stopping are the reason this is not shared with `flushPty`: here a gone peer means the caller
+must close the fd and feed `.closed` back into the machine, while a full socket waits for the
+POLLOUT that resumes it. A write that fails for any other reason loses the peer the same way,
+reported: a client's broken transport costs that client alone, never the session. -/
+def flushConn (paint : Replay.Cache) (at? : Option Terminal.Vt.Vt) (c : Conn) : IO (Option Conn) :=
+  do
   let mut c := c
-  let mut filled := false
+  -- the bytes of the frames this call committed
+  let mut fresh := 0
   while true do
-    if Session.queue.owed c.out == 0 then
-      if filled then
+    if (Session.outbox.pending c.box).isEmpty then
+      -- At most one frame past `outputChunk` bytes of new frames a call, so a writable repaint
+      -- cannot monopolize the poll loop. A repaint's empty step or end commits nothing to write,
+      -- and the outbox commits the next frame: each removes an item it holds or steps a repaint,
+      -- whose steps end.
+      if fresh ≥ Linger.Session.outputChunk then
         break
-      match c.replay with
-      | some plan =>
-        match Replay.nextWith paint Linger.Session.outputChunk plan with
-        | none =>
-          c := { c with replay := none }
-          continue
-        | some (bytes, plan) =>
-          c := { c with replay := some plan }
-          if bytes.isEmpty then
-            continue
-          let (q, cut) :=
-            Session.queue.enqueue (outbufCap - Session.queue.owed c.after) Session.queue.empty
-              (Session.wire.encode (.output bytes)).toByteArray
-          if cut then
-            return none
-          c := { c with out := q }
+      match Session.outbox.fill at? (Replay.nextWith paint Linger.Session.outputChunk) c.box with
       | none =>
-        if Session.queue.owed c.after == 0 then
-          break
-        c :=
-          { c with
-            out := c.after, after := Session.queue.empty }
-      -- At most one new frame per call, so a writable replay cannot monopolize
-      -- the poll loop. Empty cursor transitions have a proved progress measure.
-      filled := true
+        break
+      | some box =>
+        c := { c with box }
+        fresh := fresh + (Session.outbox.pending box).size
+      continue
     let mut wrote := 0
-    let owed := Session.queue.owed c.out
+    let owed := (Session.outbox.pending c.box).size
     while wrote < owed do
       let written ←
         try
-          writeBuf c.fd c.out wrote
+          writeBox c.fd c.box wrote
         catch err =>
           report s!"linger: writing to a client failed; dropping it: {err}"
           pure .gone
@@ -718,7 +718,7 @@ def flushConn (paint : Replay.Cache) (c : Conn) : IO (Option Conn) := do
         break
       | .gone =>
         return none
-    c := { c with out := Session.queue.advance c.out wrote }
+    c := { c with box := Session.outbox.advance c.box wrote }
     if wrote < owed then
       break
   return some c
@@ -926,19 +926,9 @@ private def perform (st : M.State) (rt : Rt M) : (eff : Effect Plan) → IO (Rt 
     | some c =>
       if c.closing then
         return (rt, false)
-      let bytes := ByteArray.mk (Linger.Session.wire.encode m).toArray
-      let (c, cut) :=
-        if c.replay.isSome || Session.queue.owed c.after != 0 then
-          let cap := followingCap outbufCap replayFrameCap (Session.queue.owed c.out)
-          let (q, cut) := Session.queue.enqueue cap c.after bytes
-          ({ c with after := q }, cut)
-        else
-          let (q, cut) := Session.queue.enqueue outbufCap c.out bytes
-          ({ c with out := q }, cut)
-      if cut then
-        -- `Buf.reachableOut_bound`: cut the slow client rather than grow
-        return (← rt.closeConn c.fd, true)
-      match ← flushConn rt.paint c with
+      -- the outbox takes every message (`outbox_exact`): a client that falls behind is never cut
+      let some box := Session.outbox.send outbufCap c.box m | return (← rt.closeConn c.fd, true)
+      match ← flushConn rt.paint none { c with box } with
       | none =>
         return (← rt.closeConn c.fd, true)
       | some c =>
@@ -950,13 +940,12 @@ private def perform (st : M.State) (rt : Rt M) : (eff : Effect Plan) → IO (Rt 
     | some c =>
       if c.closing then
         return (rt, false)
-      if c.replay.isSome then
-        return (← rt.closeConn c.fd, true)
       let paint := rt.paint
       let rt := { rt with paint := Replay.Cache.empty }
       let paint := paint.fill (M.screen st)
       let rt := { rt with paint }
-      match ← flushConn paint { c with replay := some plan } with
+      -- the repaint takes the place of what a restart drops, and its client is shown output
+      match ← flushConn paint none { c with box := Session.outbox.repaint c.box plan } with
       | none =>
         return (← rt.closeConn c.fd, true)
       | some c =>
@@ -1077,17 +1066,29 @@ def runEffect (rt : Rt M) (eff : Effect Plan) : BaseIO (Rt M × List Event) := d
 
 /-- Feed events through the machine until quiescent or exited. Events queued
 behind exit must not checkpoint a session whose recovery state was deleted.
-Effect feedback precedes the next queued event, in effect order: a close, a cut of a client
-that does not drain its replies among them, removes its client before the rest of what its
-framer released this round is stepped, and its framer, with what it holds, is gone with its
-transport. Nothing it runs raises, since its executor answers every effect. -/
+Effect feedback precedes the next queued event, in effect order: a close, or a client whose
+transport failed, removes its client before the rest of what its framer released this round is
+stepped, and its framer, with what it holds, is gone with its transport. Nothing it runs raises,
+since its executor answers every effect. At the end of the events, every connection's outbox
+marks the session's terminal as they left it, under `outbufCap` (`Outbox.mark`): one that then
+owes more drops the output it holds after its first mark, a restart taking its place, which a
+flush writes once the session passes no string (`Rt.standing`). -/
 def pump (rt : Rt M) (evs : List Event) : BaseIO (Rt M) := do
   let ⟨st, world, exiting⟩ ←
     Session.drive.run M.step executeEffect { st := rt.st, world := rt, exiting := rt.exiting } evs
   let paint := world.paint
   let world := { world with paint := Replay.Cache.empty }
+  let marked (c : Conn) : Conn :=
+    { c with box := Session.outbox.mark outbufCap c.box (M.screen st) }
+  let world := { world with conns := world.conns.map marked }
   return { world with
       st, exiting, paint := paint.follow (M.screen st) }
+
+/-- The session's terminal as a restart's repaint shows it: as it stands, once the session's
+scanner passes no string (`Output.passes`), so that the output after the repaint begins outside
+every string; none while it passes one, and the restart waits for the string's end. -/
+def Rt.standing (rt : Rt M) : Option Terminal.Vt.Vt :=
+  if Linger.Session.Output.passes (M.scan rt.st) then none else some (M.screen rt.st)
 
 /-- A round's events, after what the daemon reads of the world when a connection the session machine
 does not show as attached (`peers`) sent a message, as a request is: the clocks, whether the session's
@@ -1186,8 +1187,9 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
   if let some retryAt := rt.acceptAfter then
     if now < retryAt then
       deadlines := retryAt :: deadlines
-  -- a framer that holds a message releases one each round, which does not wait
-  if rt.conns.any (Session.framer.holds ·.framer) then
+  -- a framer that holds a message releases one each round, which does not wait, while the daemon
+  -- reads its connection
+  if rt.conns.any fun c => Session.framer.holds c.framer && c.reads then
     deadlines := now :: deadlines
   deadlines := (rt.refreshedAt.getD now + Linger.Session.process.refreshMs) :: deadlines
   let timeout := Linger.Session.process.pollTimeout now deadlines
@@ -1209,7 +1211,8 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
     fds := fds.push c.fd
     evts :=
       evts.push
-        ((if c.closing || Session.framer.holds c.framer || waiting then 0 else POLLIN) |||
+        ((if c.closing || Session.framer.holds c.framer || waiting || !c.reads then 0
+          else POLLIN) |||
           (if c.pending then POLLOUT else 0))
   let revs ← poll fds evts timeout
   let mut rt := rt
@@ -1246,7 +1249,7 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
   -- makes it read
   let mut closed := false
   if rt.ptyOpen && ptyRev &&& (POLLIN ||| POLLHUP ||| POLLERR) != 0 then
-    match ← read rt.ptyFd 65536 with
+    match ← read rt.ptyFd (USize.ofNat Linger.Session.outputChunk) with
     | some bs =>
       if bs.size > 0 then
         events := events ++ [.ptyOut bs.toList]
@@ -1279,7 +1282,7 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
     if (rt.conn? c.fd).isNone then
       continue
     if r &&& POLLOUT != 0 then
-      match ← flushConn rt.paint ((rt.conn? c.fd).getD c) with
+      match ← flushConn rt.paint rt.standing ((rt.conn? c.fd).getD c) with
       | none =>
         rt ← rt.closeConn c.fd
         if !c.closing then
@@ -1312,8 +1315,10 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
       | none =>
         rt ← rt.closeConn c.fd
         events := events ++ [.closed c.fd.toNat]
-    -- one release a round: the input before the framer's first request, and that request
-    if let some current := rt.conn? c.fd then
+    -- one release a round: the input before the framer's first request, and that request, while
+    -- the daemon reads the connection, whose replies and notices its outbox holds come to at most
+    -- `outbufCap`
+    if let some current := (rt.conn? c.fd).filter (·.reads) then
       let (framer, released) := Session.framer.release current.framer c.fd.toNat
       rt := rt.setConn { current with framer }
       events := events ++ released
@@ -1344,7 +1349,7 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
       if rt.ptyOpen then
         try
           for _ in List.range finalReads do
-            match ← read rt.ptyFd 65536 with
+            match ← read rt.ptyFd (USize.ofNat Linger.Session.outputChunk) with
             | some bs =>
               if bs.isEmpty then
                 break
@@ -1392,7 +1397,7 @@ def drainConns (rt : Rt M) : IO (Rt M) := do
     let revs ← poll fds (Array.replicate fds.size POLLOUT) (Int32.ofNat (min 100 (deadline - now)))
     for (c, i) in polled.zipIdx do
       if revs[i]! &&& (POLLOUT ||| POLLHUP ||| POLLERR) != 0 then
-        match ← flushConn rt.paint c with
+        match ← flushConn rt.paint rt.standing c with
         | some c =>
           if c.pending then
             rt := rt.setConn c
@@ -1580,28 +1585,30 @@ private def untaken (asked : Except String ByteArray) (taken : Option Bool) : St
   | .ok _, _ => "answers neither yes nor no whether it takes the session's handoff"
 
 /-- Every byte the daemon still owes connection `c`, in order and framed as it would send them:
-its backlog, the rest of its repaint, then what follows the repaint. -/
-private def owedOf (paint : Replay.Cache) (c : Conn) : IO (List UInt8) := do
-  let mut chunks : Array (List UInt8) := #[(Session.queue.pending c.out).toList]
-  let mut rest := c.replay
+each frame its outbox commits in turn, a repaint's steps with the history's paints `paint` and a
+restart's with the session's terminal `v`, until it holds nothing but marks. An upgrade hands the
+session over only while its terminal is quiet (`upgradeBlocked`), which leaves no string under way
+that a restart would wait for. -/
+private def owedOf (paint : Replay.Cache) (v : Terminal.Vt.Vt) (c : Conn) : IO (List UInt8) := do
+  let mut chunks : Array (List UInt8) := #[]
+  let mut box := c.box
   repeat
-    let some plan := rest | break
-    match Replay.nextWith paint Linger.Session.outputChunk plan with
+    chunks := chunks.push (Session.outbox.pending box).toList
+    box := Session.outbox.advance box (Session.outbox.pending box).size
+    match Session.outbox.fill (some v) (Replay.nextWith paint Linger.Session.outputChunk) box with
     | none =>
-      rest := none
-    | some (bytes, plan) =>
-      rest := some plan
-      unless bytes.isEmpty do
-        chunks := chunks.push (Session.wire.encode (.output bytes))
-  chunks := chunks.push (Session.queue.pending c.after).toList
+      break
+    | some next =>
+      box := next
   return chunks.toList.flatten
 
 /-- Why the daemon cannot hand its session over now, if it cannot: the session is ending, its
 program's terminal has closed, the program is partway through a control sequence or a
 character, which the handoff's terminal codec would forget (`Vt.quiet`), a connection's framer
 holds a message the session has not stepped, which the handoff does not carry and `upgradeAsked`
-waits for, or the daemon holds input a person typed, part of a frame a connection sent or bytes it
-still owes the program, which the handoff would record (`input_unrecorded`). -/
+waits for while the daemon reads that connection, or the daemon holds input a person typed, part of
+a frame a connection sent or bytes it still owes the program, which the handoff would record
+(`input_unrecorded`). -/
 private def upgradeBlocked (rt : Rt M) : Option String :=
   if rt.exiting || rt.ending.isSome then some "the session is ending"
   else
@@ -1670,7 +1677,9 @@ private def upgradeTo (id : String) (login : Bool) (rt : Rt M) (asker : Nat) (ex
     return (rt, why)
   let mut conns : List Linger.Session.Handoff.Conn := []
   for c in rt.conns do
-    conns := conns ++ [{ fd := c.fd.toNat, owed := ← owedOf rt.paint c, closeBy := c.closeBy }]
+    conns :=
+      conns ++
+        [{ fd := c.fd.toNat, owed := ← owedOf rt.paint (M.screen rt.st) c, closeBy := c.closeBy }]
   let world : Linger.Session.Handoff.World :=
     { listenFd := rt.listenFd.toNat, ptyFd := rt.ptyFd.toNat, childPid := rt.childPid.toNat,
       programFd := rt.programFd.map (·.fd.toNat), signals := (sigRead.toNat, sigWrite.toNat),
@@ -1736,13 +1745,17 @@ when it does not replace its image, and the connection that asked hears why. The
 no message a framer holds, so while a connection's framer holds one the upgrade waits, without
 refusing, and the rounds go on releasing them: they read from no connection and admit none, so the
 wait ends once the framers have released what they held, at most a read's messages each
-(`framing_exact`). A session that ends meanwhile refuses the upgrade. -/
+(`framing_exact`). The rounds release nothing of a connection whose client has yet to read the
+replies and notices its outbox holds past `outbufCap` (`Outbox.reads`), and the upgrade waits for
+no such framer: it is refused (`upgradeBlocked`), so that a client that does not read holds up
+neither the upgrade nor, with it, the reads of every other connection. A session that ends
+meanwhile refuses the upgrade. -/
 private def upgradeAsked (id : String) (login : Bool) (rt : Rt M) : IO (Rt M) := do
   let (asker, exe) :: others := rt.upgrades | return rt
   let mut rt := { rt with upgrades := [(asker, exe)] }
   for (other, _) in others do
     rt ← refuse rt other "another upgrade is under way"
-  if !rt.exiting && rt.conns.any (Session.framer.holds ·.framer) then
+  if !rt.exiting && rt.conns.any fun c => Session.framer.holds c.framer && c.reads then
     return rt
   rt := { rt with upgrades := [] }
   let (rt', why) ← upgradeTo id login rt asker exe
@@ -1979,8 +1992,9 @@ private def handedLocks (n : Paths.Listed) (handed : List UInt32) :
 `__upgraded` asks, and serve it as `serve` does: the session's whole state, and the listener, the
 pty, the signal pipe, the locks and every connection, open at the numbers the handoff names
 (`Handoff.load`), with what the old image still owed the program and each connection. The
-handoff is read and removed, and the connection that asked hears `done`. A connection whose debt
-no longer fits `outbufCap`, as one whose repaint was under way can, is cut, as a slow client is.
+handoff is read and removed, and the connection that asked hears `done`. Each connection's outbox
+owes its debt whole, its client shown output when the session holds it attached, and no
+connection is cut, whatever it owes: the first pump's end marks it, as every pump's end does.
 Once the handoff loads, a failure before the daemon serves the listener closes it
 (`Os.Shell.holdThen`).
 
@@ -2067,17 +2081,11 @@ def adopt (M : Session.Machine Terminal.Vt.Vt Plan) (id path : String) (pid : UI
                   s!"linger: waiting for the program's end on a timer, and a stop signal ends the \
                 daemon at once: {err}; {made}"
               pure none
-        let mut conns : List Conn := []
-        let mut cut : List Event := []
-        for c in w.conns do
-          let (out, over) :=
-            Session.queue.enqueue outbufCap Session.queue.empty (ByteArray.mk c.owed.toArray)
-          if over then
-            close (UInt32.ofNat c.fd)
-            if c.closeBy.isNone then
-              cut := cut ++ [.closed c.fd]
-          else
-            conns := conns ++ [{ fd := UInt32.ofNat c.fd, out, closeBy := c.closeBy }]
+        let shown (fd : Nat) : Bool := (M.peers st).any fun p => p.id == fd && p.attached
+        let conns : List Conn :=
+          w.conns.map fun c =>
+            { fd := UInt32.ofNat c.fd, closeBy := c.closeBy,
+              box := Session.outbox.owing (ByteArray.mk c.owed.toArray) (shown c.fd) }
         -- the handed locks hold the name, so its daemon lock is this image's to keep, or, from an
         -- image that held none, to take
         let (locks, daemonLock) ← handedLocks n (w.locks.map UInt32.ofNat)
@@ -2093,7 +2101,7 @@ def adopt (M : Session.Machine Terminal.Vt.Vt Plan) (id path : String) (pid : UI
             saveRecord := record.save, saveFinal := record.saveFinal,
             dropFinal := record.restoreFinal none, refreshFiles := refreshFiles id }
         let (rt, answered) ← runEffect rt (.send w.asker .done)
-        let latest ← IO.mkRef (← pump rt (cut ++ answered))
+        let latest ← IO.mkRef (← pump rt answered)
         return (notifyFd, latest)
   try
     run id w.login record latest

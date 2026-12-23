@@ -244,7 +244,7 @@ listen_want="$(printf '%s\n' \
   printf '  lines that name unixListen:\n%s\n' "$(printf '%s\n' "$listen_got" | sed 's/^/    /')" >&2
   fail "the program listens other than through Os.Shell.listenThen, which closes the listener when what runs before the daemon serves it throws"; }
 for tie in \
-  'let latest ← IO[.]mkRef [(]← pump rt [(]cut [+][+] answered[)][)] return [(]notifyFd, latest[)] try run id w[.]login record latest finally' \
+  'let latest ← IO[.]mkRef [(]← pump rt answered[)] return [(]notifyFd, latest[)] try run id w[.]login record latest finally' \
   '[(]record : RecordFile M[)] : IO Unit := do try setNonblock taken[.]listenFd'; do
   flat_has "$daemon_code" "$tie" \
     || fail "a listener a daemon was handed is held other than through Os.Shell.holdThen until the try that closes it once it serves, or one it took over is read before that try: $tie"

@@ -29,9 +29,11 @@ an answer holds (`Upgrade.answerCap`), asked which formats it reads or whether i
 handoff, which is killed with its group as soon as its output passes the cap; an upgrade asked
 while another connection's framer holds requests it read waits, without refusing, until the
 rounds have released them, and every request is answered, by the image that read it or by the one
-after it; and one asked while a connection has sent part of a frame, which its framer holds and
-the handoff does not carry, is refused, and the daemon keeps its image and the part, which the
-rest of the frame completes.
+after it; one asked while a connection that reads none of its answers holds requests past its cap,
+which the rounds do not release, is refused, an ordinary client's keys reaching the program then,
+and that connection, once it reads, hears every answer; and one asked while a connection has sent
+part of a frame, which its framer holds and the handoff does not carry, is refused, and the daemon
+keeps its image and the part, which the rest of the frame completes.
 
 An upgrade loses no session to what linger looks at once its exec is near or past: a handoff that
 cannot be written, in a logs directory linger refuses as it would a full disk, is refused, and the
@@ -319,6 +321,33 @@ private def hearUntil (fd : UInt32) (h : Heard) (dones deadline : Nat) : IO Hear
           | _ =>
             pure ()
   return h
+
+/-- The text of the `output` frames of the next answer `fd` reads, up to its `done`, before the
+monotonic clock passes `deadline`: none once the connection ends or the deadline passes first. -/
+private def answerOf (fd : UInt32) (deadline : Nat) : IO (Option ByteArray) := do
+  let mut decoder : Linger.Session.Wire.Decoder := {}
+  let mut text := ByteArray.empty
+  repeat
+    let now ← monotonicMs
+    if now ≥ deadline then
+      return none
+    let revs ← poll #[fd] #[POLLIN] (Int32.ofNat (min 100 (deadline - now)))
+    if revs[0]! &&& (POLLIN ||| POLLHUP ||| POLLERR) == 0 then
+      continue
+    let some bytes ← read fd 65536 | return none
+    if bytes.isEmpty then
+      return none
+    let (next, msgs) := Linger.Session.wire.feed decoder bytes.toList
+    decoder := next
+    for m in msgs do
+      match m with
+      | .output part =>
+        text := text ++ ByteArray.mk part.toArray
+      | .done =>
+        return some text
+      | _ =>
+        pure ()
+  return none
 
 /-- A send by a higher build to a session whose daemon is stopped for longer than a listing's
 provisional window, and well within the hang bound, hands the session over and delivers once its
@@ -1227,13 +1256,93 @@ private def refreshChecks (e : Env) (next : String) : IO Unit := do
   finally
     e.killAll #["refresh"]
 
+/-- An upgrade asked while a connection that reads none of its answers holds requests is refused,
+not left to wait: the daemon releases nothing of a connection while the replies and notices its
+outbox holds pass `outbufCap` (`Outbox.reads`), and the handoff carries no message a framer holds
+(`upgradeBlocked`). The connection writes, in one write, `history` requests whose answers come to
+twice the cap, and reads none until the upgrade is answered; an ordinary client's keys, sent then,
+reach the program, which writes them to a file; and once the connection reads it hears every
+answer, from the same daemon on the same image, its program running on. -/
+private def unreadUpgrade (e : Env) (next : String) : IO Unit := do
+  let keys := s!"{e.dir}/unread.keys"
+  let socket := s!"{e.dir}/unread.sock"
+  -- each answer holds the whole history, some fifty kilobytes of it
+  let script :=
+    "i=0; while [ $i -lt 1200 ]; do echo \"line $i of the history each request reads back\"; " ++
+      "i=$((i+1)); done; exec cat > \"$1\""
+  try
+    let (startRc, _, _) ← e.cli #["start", "unread", "/bin/sh", "-c", script, "sh", keys]
+    let pid ← e.info "unread" "pid"
+    let daemon ← e.daemonPid "unread"
+    let image ← imageOf (daemon.getD 0)
+    let request := Linger.Session.Wire.encode .history
+    let raw ← unixConnect socket
+    let mut size := 0
+    let mut asks := 0
+    let mut answer : Option String := some "not asked"
+    let mut tookMs := 0
+    let mut sendRc : UInt32 := 1
+    let mut typed := false
+    let mut heard : Heard := { ended := raw matches .error _ }
+    if let .ok fd := raw then
+      let deadline := (← monotonicMs) + hangMs
+      -- the program has printed its history once an answer holds its last line
+      let mut whole := false
+      while !whole && (← monotonicMs) < deadline do
+        writeAll fd (ByteArray.mk request.toArray)
+        let some text ← answerOf fd deadline | break
+        size := text.size
+        whole := has (String.fromUTF8? text |>.getD "") "line 1199 "
+      asks := 2 * Linger.Session.Shell.Daemon.outbufCap / max size 1 + 1
+      writeAll fd (ByteArray.mk (List.replicate asks request).flatten.toArray)
+      let askedAt ← monotonicMs
+      answer ← askUpgrade socket next
+      tookMs := (← monotonicMs) - askedAt
+      let (rc, _, _) ← e.cli #["send", "unread", "typed once the upgrade was answered\n"]
+      sendRc := rc
+      typed ←
+        await "the keys an ordinary client sent to reach the program" do
+            return has
+                (←
+                  (try
+                      IO.FS.readFile keys
+                    catch _ =>
+                      pure ""))
+                "typed once"
+      heard ← hearUntil fd {} asks ((← monotonicMs) + hangMs)
+      close fd
+    let said :=
+      match answer with
+      | none => "done"
+      | some why => why
+    expect
+        (startRc == 0 && size > 0 &&
+          answer == some "a connection's requests are still being answered; try again" &&
+          tookMs < hangMs &&
+          sendRc == 0 &&
+          typed &&
+          heard.dones == asks &&
+          heard.refusals.isEmpty &&
+          !heard.ended &&
+          (← e.info "unread" "pid") == pid &&
+          daemon.isSome &&
+          (← e.daemonPid "unread") == daemon &&
+          (← imageOf (daemon.getD 0)) == image)
+        s!"an upgrade asked while a connection that reads none of its answers holds requests is \
+          refused, an ordinary client's keys then reach the program, and once the connection \
+          reads it hears every answer, from the same daemon on the same image ({said}, after \
+          {tookMs} ms; keys {typed}; {heard.dones} of {asks} answers of {size} bytes)"
+  finally
+    e.killAll #["unread"]
+
 /-- The upgrade suite. The hand-overs and the hand-over of a stopped daemon, which wait out a daemon
 stopped for a while, run beside the upgrades of the suite's directory (`together`), each in a
 directory of its own (`Env.apart`), since a listing there asks every session of its directory, as
 do the upgrades into an image that cannot take over its signal pipe, the upgrades that lose no
 session to what they look at, which change their directory beneath its daemons, the upgrade whose
-handoff is late, which waits out the replace fence, and the upgrade whose new image refreshes its
-files' times, which sets them back first. -/
+handoff is late, which waits out the replace fence, the upgrade whose new image refreshes its
+files' times, which sets them back first, and the upgrade asked while a connection reads none of
+its answers, whose daemon refuses it. -/
 def run : IO UInt32 :=
   Env.suite "upgrade" fun e => do
     let next := s!"{e.dir}/linger-next"
@@ -1242,6 +1351,6 @@ def run : IO UInt32 :=
         [upgradeChecks e next, handoverChecks (← e.apart "handover"),
           stoppedHandover (← e.apart "stopped"), unpipedUpgrade (← e.apart "unpiped") next,
           keptChecks (← e.apart "kept") next, lateHandoff (← e.apart "late") next,
-          refreshChecks (← e.apart "refresh") next]
+          refreshChecks (← e.apart "refresh") next, unreadUpgrade (← e.apart "unread") next]
 
 end Linger.Session.Suites.Upgrade

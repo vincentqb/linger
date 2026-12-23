@@ -461,11 +461,15 @@ lost; level 5 also says, first in an `info` answer, how many bytes of the connec
 daemon dropped, when it dropped any (`Msg.dropped`, tag 22), which an older client that sent input
 reads as a message it does not know, and a connection that never typed never hears; level 6 also
 carries a client's key events (`Msg.keys`, tag 23), which the daemon encodes under its terminal's
-modes as it writes them, and which an older daemon reads as a message it does not know. A
+modes as it writes them, and which an older daemon reads as a message it does not know; level 7
+never cuts a client that falls behind: it drops the output it would owe past its cap, repaints the
+session's terminal as it then stands, and tells the client first how many rows entered the
+history meanwhile and how many of them the repaint holds (`Msg.missed`, tag 24), and it refuses a
+capture from an attached connection, whose output frames are then the session's alone. A
 daemon that reports no level predates the field and drops an unknown message silently. An attach
 refuses a daemon of any earlier level, as one that reports none. -/
 @[expose]
-def protocol : Nat := 6
+def protocol : Nat := 7
 
 /-- Largest payload a frame may carry. Reads from the OS are ≤ 64 KiB, so honest senders stay
 far below; a frame claiming more is either corruption or an attack, and the decoder turns it
@@ -552,6 +556,11 @@ inductive Msg where
   holds (`Input.Event.bytes`) and writes in one write, and pieces of a paste's text, which it holds
   until the paste's end and writes with it as one paste. -/
   | keys (keys : List Key)
+  /-- daemon → client: the daemon dropped output this connection fell behind on, and the repaint
+  that follows shows the session's terminal as it stands: since the terminal the connection was
+  shown, `entered` rows entered its history, and the repaint's history holds the newest `kept` of
+  them. -/
+  | missed (entered kept : Nat)
   /-- any tag this version does not know: skipped, never fatal. -/
   | unknown (tag : UInt8) (payload : List UInt8)
   deriving Repr, DecidableEq, Inhabited
@@ -592,18 +601,21 @@ def Key.joinFrom : String → List Key → List Input.Event
     (if held.isEmpty then [] else [Input.Event.paste held]) ++ e :: Key.joinFrom "" rest
 
 /-- A message the encoder may send: its bytes fit one frame's payload, the keys of a `keys` message
-weigh at most a payload (`Key.weight`), and an `unknown` message carries a tag this version
-leaves unassigned, 3, the attach of levels 1 and 2, 11 to 13, the label requests of versions
-before the session record had fields of its own, 21, the description request of versions before
-a session's name said what it is, or one above 23, so that it cannot read back as a known one. -/
+weigh at most a payload (`Key.weight`), the counts of a `missed` message take at most a payload in
+decimal digits, and an `unknown` message carries a tag this version leaves unassigned, 3, the
+attach of levels 1 and 2, 11 to 13, the label requests of versions before the session record had
+fields of its own, 21, the description request of versions before a session's name said what it
+is, or one above 24, so that it cannot read back as a known one. -/
 @[expose]
 def Msg.Fits : Msg → Prop
   | .input bytes | .output bytes | .infoReply bytes | .err bytes | .upgrade bytes =>
     bytes.length ≤ maxPayload
   | .keys ks => (ks.map Key.weight).sum ≤ maxPayload
+  | .missed entered kept =>
+    (Nat.toDigits 10 entered).length + (Nat.toDigits 10 kept).length ≤ maxPayload
   | .unknown tag payload =>
     payload.length ≤ maxPayload ∧
-      (tag = 3 ∨ (11 ≤ tag.toNat ∧ tag.toNat ≤ 13) ∨ tag.toNat = 21 ∨ 24 ≤ tag.toNat)
+      (tag = 3 ∨ (11 ≤ tag.toNat ∧ tag.toNat ≤ 13) ∨ tag.toNat = 21 ∨ 25 ≤ tag.toNat)
   | _ => True
 
 /-- A request that looks at the session: an attach, which shows its screen, or a capture of

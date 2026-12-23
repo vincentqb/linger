@@ -1252,6 +1252,11 @@ theorem onMsg_sized (s : State) (nodup : (s.clients.map (·.id)).Nodup) (unended
   | detachAll => exact onMsg_detachAll_sized s nodup hc
   | wait => exact onMsg_wait_sized s nodup unended hc
   | upgrade exe => exact onMsg_upgrade_sized s nodup hc exe
+  | history
+  | screen =>
+    refine sized_same nodup hc (.inl rfl) (onMsg_unsized s c _ ?_) ?_ ?_
+    · exact fun _ _ _ => ⟨nofun, nofun, fun _ => nofun, fun _ => nofun⟩
+    all_goals (unfold onMsg; dsimp only; split <;> rfl)
   | _ =>
     refine sized_same nodup hc (.inl rfl) (onMsg_unsized s c _ ?_) rfl rfl
     exact fun _ _ _ => ⟨nofun, nofun, fun _ => nofun, fun _ => nofun⟩

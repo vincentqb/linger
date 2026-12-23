@@ -17,8 +17,9 @@ build is their whole job, so module-private is their honest visibility. It also 
 proofs elaborate where the sealed definitions still reduce.
 
 `Session.run_wf` bounds the *machine*: no event trace grows a client roster, a
-label store or the screen. One layer below are the daemon's two byte queues, and these are
-their bounds, as theorems about `Linger.Session.Buf`.
+label store or the screen. One layer below is the daemon's byte queue of its program's input, and
+these are its bounds, as theorems about `Linger.Session.Buf`; what it owes a client is its
+outbox's (`Linger/Session/Proofs/Outbox.lean`).
 
 **What is proved here is the arithmetic, not the daemon.** The runtime shells are
 `IO`; no theorem can see that it calls these functions rather than open-coding the
@@ -77,12 +78,10 @@ of a paste, which a length bound alone would permit. -/
 theorem bufAdvance_writeFrom (b : Buf) (n : Nat) :
     writeFrom (bufAdvance b n) = (writeFrom b).extract n (writeFrom b).size := rfl
 
-/-! ## The two caps
+/-! ## The cap
 
-The disciplines genuinely differ, so they are two functions: `bufOffer` measures
-before appending, so its bound is unconditional and no partial frame is queued;
-`bufEnqueue` appends and then reports, which is the shipped `.send` behaviour, so
-its bound is guarded by "the peer was not cut". -/
+`bufOffer` measures before appending, so its bound is unconditional and no partial frame is
+queued. -/
 
 /-- **The child-input cap, unconditional.** A queue within the cap stays within the
 cap: an offer that would breach it is refused whole. -/
@@ -106,44 +105,10 @@ theorem bufOffer_rejected (cap : Nat) (b : Buf) (more : ByteArray)
   unfold bufOffer at h ⊢
   split at h <;> simp_all
 
-/-- **The client-output cap, guarded.** If the peer was not cut, its backlog is
-within the cap. The guard is not a weakening: `.send` appends and *then* decides,
-so at the moment of the decision the frame that crossed the cap is queued, and the
-honest unconditional bound is `cap` plus one wire frame. Changing that would change
-when a slow client is disconnected — a behaviour change, not a proof convenience. -/
-theorem bufEnqueue_bound (cap : Nat) (b : Buf) (more : ByteArray)
-    (h : (bufEnqueue cap b more).2 = false) : owedLen (bufEnqueue cap b more).1 ≤ cap := by
-  unfold bufEnqueue at h ⊢
-  simp only [decide_eq_false_iff_not, Nat.not_lt] at h
-  exact h
+/-! ## The bound over the queue's whole life
 
-/-- **The twin.** Enqueue really appends, cut or not — the client's frames are not
-dropped on the way to the decision to disconnect it. -/
-theorem bufEnqueue_writeFrom (cap : Nat) (b : Buf) (more : ByteArray) :
-    writeFrom (bufEnqueue cap b more).1 = writeFrom b ++ more := rfl
-
-/-- Both queues share the cap even when the front exceeds one frame. -/
-theorem followingCap_front {cap frame front : Nat} (h : front ≤ cap) :
-    front + followingCap cap frame front ≤ cap := by
-  unfold followingCap
-  omega
-
-/-- Reserving a complete frame prevents following output from starving it. -/
-theorem followingCap_frame {cap frame front : Nat} (h : frame ≤ cap) :
-    frame + followingCap cap frame front ≤ cap := by
-  unfold followingCap
-  omega
-
-/-- The allowance is exactly the largest debt satisfying both reservations. -/
-theorem followingCap_iff {cap frame front debt : Nat} (hf : frame ≤ cap) (hp : front ≤ cap) :
-    debt ≤ followingCap cap frame front ↔ frame + debt ≤ cap ∧ front + debt ≤ cap := by
-  unfold followingCap
-  omega
-
-/-! ## The bounds over the queue's whole life
-
-The per-step bounds above compose into lifetime invariants of the reachability
-predicates (`Linger/Session/CoreCode/Buf.lean`), and the composition is only meaningful
+The per-step bounds above compose into a lifetime invariant of the reachability
+predicate (`Linger/Session/CoreCode/Buf.lean`), and the composition is only meaningful
 because the representation is sealed: every `Buf` a plain importer can possess
 is `empty` moved forward by the API, so "reachable" is not a subset of the
 runtime's states — it IS them. Without the seal these theorems would be true of
@@ -161,34 +126,17 @@ theorem reachableIn_bound {cap : Nat} {b : Buf} (h : ReachableIn cap b) : owedLe
   | advance b n _ ih =>
     rw [bufAdvance_wf]; omega
 
-/-- **Every client backlog the daemon retains is bounded for its whole life.**
-The enqueue constructor's not-cut hypothesis is what carries it — exactly the
-guard `bufEnqueue_bound` is stated under, because `.send` appends before it
-decides and a cut client leaves the roster with its queue. -/
-theorem reachableOut_bound {cap : Nat} {b : Buf} (h : ReachableOut cap b) : owedLen b ≤ cap := by
-  induction h with
-  | empty =>
-    rw [owedLen_empty]; exact Nat.zero_le cap
-  | enqueue b more _ hcut _ => exact bufEnqueue_bound cap b more hcut
-  | advance b n _ ih =>
-    rw [bufAdvance_wf]; omega
-
 /-- What the queue operations owe: nothing at first; an offer drops a frame that would pass the
-cap and otherwise appends it; an append always appends and reports whether the backlog passed
-the cap; a flush removes the bytes written. -/
+cap and otherwise appends it; a flush removes the bytes written. -/
 theorem buf_observed (cap n : Nat) (b : Buf) (more : ByteArray) :
     owedLen Buf.empty = 0 ∧
       (bufOffer cap b more).2 = decide (owedLen b + more.size > cap) ∧
       owedLen (bufOffer cap b more).1 =
         (if owedLen b + more.size > cap then owedLen b else owedLen b + more.size) ∧
-      (bufEnqueue cap b more).2 = decide (owedLen b + more.size > cap) ∧
-      owedLen (bufEnqueue cap b more).1 = owedLen b + more.size ∧
       owedLen (bufAdvance b n) = owedLen b - n := by
-  refine ⟨rfl, ?_, ?_, ?_, ?_, bufAdvance_wf b n⟩
+  refine ⟨rfl, ?_, ?_, bufAdvance_wf b n⟩
   · unfold bufOffer; split <;> simp_all
   · unfold bufOffer; split <;> simp_all [owedLen, ByteArray.size_append]
-  · simp [bufEnqueue, owedLen, ByteArray.size_append]
-  · simp [bufEnqueue, owedLen, ByteArray.size_append]
 
 /-! ## The program reads what the queue accepted -/
 
@@ -197,12 +145,6 @@ theorem bufOffer_refuses_iff (cap : Nat) (b : Buf) (more : ByteArray) :
     (bufOffer cap b more).2 = true ↔ cap < owedLen b + more.size := by
   unfold bufOffer
   split <;> simp_all
-
-/-- An append cuts its client exactly when holding the frame would pass the cap. -/
-theorem bufEnqueue_cuts_iff (cap : Nat) (b : Buf) (more : ByteArray) :
-    (bufEnqueue cap b more).2 = true ↔ cap < owedLen b + more.size := by
-  rw [(buf_observed cap 0 b more).2.2.2.1]
-  simp
 
 /-- A byte array is its first `n` bytes followed by the rest. -/
 theorem extract_append_extract (a : ByteArray) (n : Nat) :
@@ -230,22 +172,12 @@ theorem inputLife_exact {cap : Nat} {accepted written : ByteArray} {b : Buf}
     rw [bufAdvance_writeFrom, ByteArray.append_assoc, extract_append_extract]
     exact ih
 
-/-- Every output queue the daemon keeps owes at most the cap. -/
-theorem kept_bound (cap : Nat) (ops : List Op) :
-    (kept Buf.empty bufEnqueue bufAdvance cap ops).all (owedLen · ≤ cap) = true := by
-  cases hk : kept Buf.empty bufEnqueue bufAdvance cap ops with
-  | none => rfl
-  | some b => simpa using reachableOut_bound (kept_reach ops b hk)
-
 /-- **The program reads exactly the input its queue accepted** (`QueueExact`), of the daemon's
 queue (`Linger.Session.queue`), to a program that reads as the kernel delivers. -/
 theorem queue_exact_holds (reads : Pty.Mode → ByteArray → ByteArray)
     (delivers : Pty.Delivers reads) : QueueExact queue reads := by
   intro cap ops frame
-  refine
-    ⟨?_, bufOffer_refuses_iff cap _ frame, rfl, reachableIn_bound (run_reach ops),
-      kept_bound cap ops, fun b _ =>
-      ⟨bufEnqueue_writeFrom cap b frame, bufEnqueue_cuts_iff cap b frame⟩⟩
+  refine ⟨?_, bufOffer_refuses_iff cap _ frame, rfl, reachableIn_bound (run_reach ops)⟩
   rw [delivers]
   exact inputLife_exact (run_life ops)
 
@@ -268,14 +200,6 @@ theorem queue_exact_rejects_refusing_holds :
   have refuses := (h (fun _ written => written) (fun _ => rfl) 1 [] ⟨#[0x61]⟩).2.1
   exact absurd (refuses.mp rfl) (by decide +kernel)
 
-/-- A queue whose appends never cut their client (`Queue.uncut`) keeps a queue past the cap. -/
-theorem queue_exact_rejects_uncut_holds :
-    ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
-        Pty.Delivers reads → QueueExact (Queue.uncut queue) reads := by
-  intro h
-  have kept := (h (fun _ written => written) (fun _ => rfl) 0 [.offer ⟨#[0x61]⟩] .empty).2.2.2.2.1
-  exact absurd kept (by decide +kernel)
-
 /-- A queue that says it owes nothing (`Queue.uncounted`) owes nothing after it accepted a byte,
 which it holds. -/
 theorem queue_exact_rejects_uncounted_holds :
@@ -284,26 +208,6 @@ theorem queue_exact_rejects_uncounted_holds :
   intro h
   have owes := (h (fun _ written => written) (fun _ => rfl) 1 [.offer ⟨#[0x61]⟩] .empty).2.2.1
   exact absurd owes (by decide +kernel)
-
-/-- A queue whose appends keep nothing (`Queue.dropsAll`) holds nothing of a byte appended to the
-empty queue. -/
-theorem queue_exact_rejects_dropping_holds :
-    ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
-        Pty.Delivers reads → QueueExact (Queue.dropsAll queue) reads := by
-  intro h
-  have held :=
-    congrArg ByteArray.size
-      ((h (fun _ written => written) (fun _ => rfl) 1 [] ⟨#[0x61]⟩).2.2.2.2.2 _ rfl).1
-  exact absurd held (by decide +kernel)
-
-/-- A queue whose appends all cut (`Queue.cutsAll`) cuts a client whose byte fits under the cap. -/
-theorem queue_exact_rejects_cutting_holds :
-    ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
-        Pty.Delivers reads → QueueExact (Queue.cutsAll queue) reads := by
-  intro h
-  have cut :=
-    ((h (fun _ written => written) (fun _ => rfl) 1 [] ⟨#[0x61]⟩).2.2.2.2.2 _ rfl).2.mp rfl
-  exact absurd cut (by decide +kernel)
 
 end Linger.Session.Buf
 
@@ -317,9 +221,6 @@ theorem queue_empty : queue.empty = Buf.Buf.empty := rfl
 
 /-- linger's queue offers a frame under the cap as `Buf.bufOffer` does. -/
 theorem queue_offer : queue.offer = Buf.bufOffer := rfl
-
-/-- linger's queue appends a frame under the cap as `Buf.bufEnqueue` does. -/
-theorem queue_enqueue : queue.enqueue = Buf.bufEnqueue := rfl
 
 /-- linger's queue drops the bytes written as `Buf.bufAdvance` does. -/
 theorem queue_advance : queue.advance = Buf.bufAdvance := rfl

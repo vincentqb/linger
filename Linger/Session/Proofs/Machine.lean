@@ -2246,8 +2246,8 @@ inductive InputLife {B : Type} (empty : B) (offer : Nat → B → ByteArray → 
       InputLife empty offer advance pending cap accepted (written ++ (pending b).extract 0 n)
         (advance b n)
 
-variable {B : Type} {empty : B} {offer enqueue : Nat → B → ByteArray → B × Bool}
-  {advance : B → Nat → B} {pending : B → ByteArray} {cap : Nat}
+variable {B : Type} {empty : B} {offer : Nat → B → ByteArray → B × Bool} {advance : B → Nat → B}
+  {pending : B → ByteArray} {cap : Nat}
 
 /-- One more offer moves the queue's history as `run` moves it at an offer. -/
 theorem run_offer (ops : List Op) (frame : ByteArray) :
@@ -2267,19 +2267,6 @@ theorem run_flush (ops : List Op) (n : Nat) :
         (run empty offer advance pending cap ops).2.2 ++
           (pending (run empty offer advance pending cap ops).1).extract 0 n) := by
   simp only [run, List.foldl_append, List.foldl_cons, List.foldl_nil]
-
-/-- One more offer moves a kept output queue as `kept` moves it at an offer. -/
-theorem kept_offer (ops : List Op) (frame : ByteArray) :
-    kept empty enqueue advance cap (ops ++ [.offer frame]) =
-      (kept empty enqueue advance cap ops).bind fun b =>
-        bif (enqueue cap b frame).2 then none else some (enqueue cap b frame).1 := by
-  simp only [kept, List.foldl_append, List.foldl_cons, List.foldl_nil]
-
-/-- …and at a flush. -/
-theorem kept_flush (ops : List Op) (n : Nat) :
-    kept empty enqueue advance cap (ops ++ [.flush n]) =
-      (kept empty enqueue advance cap ops).bind fun b => some (advance b n) := by
-  simp only [kept, List.foldl_append, List.foldl_cons, List.foldl_nil]
 
 /-- The run of any operations is a history of the queue. -/
 theorem run_life (ops : List Op) :
@@ -2337,41 +2324,6 @@ theorem run_reach (ops : List Op) :
       simp only [run_flush]
       exact .advance _ n ih
 
-/-- Every output queue the daemon keeps is one its appends that cut nobody and its flushes reach. -/
-theorem kept_reach (ops : List Op) :
-    ∀ b, kept empty enqueue advance cap ops = some b → OutputReach empty enqueue advance cap b := by
-  induction ops using snoc_induction with
-  | nil =>
-    intro b kept
-    cases kept
-    exact .empty
-  | snoc ops op ih =>
-    intro b hb
-    cases op with
-    | offer frame =>
-      rw [kept_offer] at hb
-      cases hk : kept empty enqueue advance cap ops with
-      | none =>
-        rw [hk] at hb
-        cases hb
-      | some q =>
-        rw [hk] at hb
-        cases cut : (enqueue cap q frame).2
-        · simp [cut] at hb
-          subst hb
-          exact .enqueue q frame (ih q hk) cut
-        · simp [cut] at hb
-    | flush n =>
-      rw [kept_flush] at hb
-      cases hk : kept empty enqueue advance cap ops with
-      | none =>
-        rw [hk] at hb
-        cases hb
-      | some q =>
-        rw [hk] at hb
-        cases hb
-        exact .advance q n (ih q hk)
-
 /-- **`input_exact`, which `queue_exact` replaced**: of any queue that meets `QueueExact` for a
 program that reads as the kernel delivers, every history hands the kernel bytes that, followed by
 those the queue holds, are the input it accepted, as the program reads them too, and the queue
@@ -2395,7 +2347,7 @@ theorem QueueExact.reachable_bound {Q : Queue} {reads : Pty.Mode → ByteArray �
     (h : QueueExact Q reads) {b : Q.B} (reached : InputReach Q.empty Q.offer Q.advance cap b) :
     Q.owed b ≤ cap := by
   obtain ⟨ops, hops⟩ := reached.runs (pending := Q.pending)
-  have bound := (h cap ops .empty).2.2.2.1
+  have bound := (h cap ops .empty).2.2.2
   rwa [hops] at bound
 
 end Linger.Session.Buf

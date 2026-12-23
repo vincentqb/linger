@@ -484,11 +484,14 @@ client that leaves between two frames leaves its terminal outside both, but to a
 attached while the scanner passed a string (`Output.passes`), which it never was inside, the bytes
 the event releases to a connection outside the string (`Output.outside`) until the string ends
 (`Output.joinedAfter`); the output frames of a message, and of bytes a framer cannot read, go to
-its connection alone; a capture of the screen, from a connection the state holds a record of,
-carries the screen's text, its output frames' payloads (`Effect.outputPayload`) joined in order;
-a capture of the history, from such a connection, carries the history's text likewise; and a
-resize from an attached connection asks nothing but the pty's resize, neither an output frame nor
-a repaint: a client keeps the screen it holds and lays it out at its new size itself. -/
+its connection alone; a capture of the screen, from a connection the state holds a record of that
+did not attach, carries the screen's text, its output frames' payloads (`Effect.outputPayload`)
+joined in order; a capture of the history, from such a connection, carries the history's text
+likewise; a capture from an attached connection is refused, with an error alone, so that every
+output frame an attached connection is sent is the session's output or its repaint, never an
+answer; and a resize from an attached connection asks nothing but the pty's resize, neither an
+output frame nor a repaint: a client keeps the screen it holds and lays it out at its new size
+itself. -/
 @[expose, reducible]
 def ClientsSeeScreen {V S W Plan : Type}
     (boot : V → List (String × String) → List (String × String) → S)
@@ -523,12 +526,15 @@ def ClientsSeeScreen {V S W Plan : Type}
               c'.joined = Output.joinedAfter mediate (screen s, scanner s) c ev) ∧
           ((step s (.msg id m)).2.filter Effect.isOutput).all (Effect.only id) = true ∧
           ((step s (.malformed id)).2.filter Effect.isOutput).all (Effect.only id) = true ∧
-          ((client? s id).isSome = true →
+          ((client? s id).any (!·.attached) = true →
             ((step s (.msg id .screen)).2.filterMap Effect.outputPayload).flatten =
               screenText (screen s)) ∧
-          ((client? s id).isSome = true →
+          ((client? s id).any (!·.attached) = true →
             ((step s (.msg id .history)).2.filterMap Effect.outputPayload).flatten =
               historyText (screen s)) ∧
+          ((client? s id).any (·.attached) = true →
+            (∃ why, (step s (.msg id .screen)).2 = [.send id (.err why)]) ∧
+              ∃ why, (step s (.msg id .history)).2 = [.send id (.err why)]) ∧
           ((client? s id).any (·.attached) = true →
             ∀ cols rows, (step s (.msg id (.resize cols rows))).2.all (·.resizes) = true)
 
@@ -2231,24 +2237,6 @@ inductive InputReach {B : Type} (empty : B) (offer : Nat → B → ByteArray →
   advance (b : B) (n : Nat) :
     InputReach empty offer advance cap b → InputReach empty offer advance cap (advance b n)
 
-/-- The client-output queue's **retained** states: it starts `empty`, and an `enqueue` that
-reports "cut" gets the client dropped from the roster — so a queue the daemon keeps holds only
-enqueues that reported `false`, plus flush advances. The not-cut hypothesis on the constructor
-IS the append-then-cut discipline. -/
-inductive OutputReach {B : Type} (empty : B) (enqueue : Nat → B → ByteArray → B × Bool)
-    (advance : B → Nat → B) (cap : Nat) : B → Prop where
-  /-- The queue every connection starts with. -/
-  | empty : OutputReach empty enqueue advance cap empty
-  /-- An append that left the client connected. -/
-  |
-  enqueue (b : B) (more : ByteArray) :
-    OutputReach empty enqueue advance cap b →
-      (enqueue cap b more).2 = false → OutputReach empty enqueue advance cap (enqueue cap b more).1
-  /-- A flush that removes the bytes written. -/
-  |
-  advance (b : B) (n : Nat) :
-    OutputReach empty enqueue advance cap b → OutputReach empty enqueue advance cap (advance b n)
-
 /-- One operation on a byte queue: an offer of a frame, or a flush of `n` bytes. -/
 inductive Op where
   /-- An offer of a frame, which a capped queue may refuse. -/
@@ -2272,25 +2260,10 @@ def run {B : Type} (empty : B) (offer : Nat → B → ByteArray → B × Bool) (
       | .flush n => (advance h.1 n, h.2.1, h.2.2 ++ (pending h.1).extract 0 n))
     (empty, .empty, .empty)
 
-/-- **A client's output queue after operations** `ops`, from `empty`, under the cap `cap`, while
-the daemon keeps it: an offer appends its frame as `enqueue` does, and one that reports the cap
-passed cuts the client, whose queue the daemon drops (none); a flush drops the bytes written
-(`advance`). -/
-@[expose]
-def kept {B : Type} (empty : B) (enqueue : Nat → B → ByteArray → B × Bool) (advance : B → Nat → B)
-    (cap : Nat) (ops : List Op) : Option B :=
-  ops.foldl
-    (fun q op =>
-      q.bind fun b =>
-        match op with
-        | .offer frame => bif (enqueue cap b frame).2 then none else some (enqueue cap b frame).1
-        | .flush n => some (advance b n))
-    (some empty)
-
-/-- **A byte queue**, as the daemon keeps a session's input to its program and each client's
-output: its states (`B`) and the empty one (`empty`), a capped offer (`offer`) and an append
-(`enqueue`) of a frame, each of which says whether the cap passed, a flush of the bytes written
-(`advance`), and the bytes it owes (`owed`) and holds (`pending`). -/
+/-- **A byte queue**, as the daemon keeps a session's input to its program: its states (`B`) and
+the empty one (`empty`), a capped offer of a frame (`offer`), which says whether the queue refused
+it, a flush of the bytes written (`advance`), and the bytes it owes (`owed`) and holds
+(`pending`). -/
 structure Queue where
   /-- The queue's states. -/
   B : Type
@@ -2298,8 +2271,6 @@ structure Queue where
   empty : B
   /-- The queue once a frame is offered under the cap, and whether it refused the frame. -/
   offer : Nat → B → ByteArray → B × Bool
-  /-- The queue once a frame is appended under the cap, and whether it passed the cap. -/
-  enqueue : Nat → B → ByteArray → B × Bool
   /-- The queue once the given number of bytes written are dropped. -/
   advance : B → Nat → B
   /-- How many bytes the queue owes. -/
@@ -2308,16 +2279,12 @@ structure Queue where
   pending : B → ByteArray
 
 /-- **The program reads exactly the input its queue accepted** (`queue_exact`), of a queue (`Q`)
-that a session's input and a client's output are kept in, which starts `empty`, takes capped
-offers (`offer`) and appends (`enqueue`), flushes (`advance`), and owes (`owed`) and holds
-(`pending`) bytes, to a program that reads the bytes it is written as `reads` delivers them: after
-any operations under any cap, the bytes the queue handed the kernel, as a raw program reads them,
-followed by those it holds, are the input it accepted (`run`), so it accepts or refuses each frame
-whole; it refuses a frame exactly when holding it would pass the cap; it owes what it holds, never
-more than the cap; an output queue the daemon keeps (`kept`) owes at most the cap; and an append to
-such a queue holds the frame after what the queue held, and cuts its client exactly when holding
-the frame would pass the cap, so that a client is sent every frame the daemon sends it, in order,
-until its backlog would pass the cap. -/
+that a session's input is kept in, which starts `empty`, takes capped offers (`offer`), flushes
+(`advance`), and owes (`owed`) and holds (`pending`) bytes, to a program that reads the bytes it is
+written as `reads` delivers them: after any operations under any cap, the bytes the queue handed
+the kernel, as a raw program reads them, followed by those it holds, are the input it accepted
+(`run`), so it accepts or refuses each frame whole; it refuses a frame exactly when holding it
+would pass the cap; and it owes what it holds, never more than the cap. -/
 @[expose, reducible]
 def QueueExact (Q : Queue) (reads : Pty.Mode → ByteArray → ByteArray) : Prop :=
   ∀ (cap : Nat) (ops : List Op) (frame : ByteArray),
@@ -2328,14 +2295,348 @@ def QueueExact (Q : Queue) (reads : Pty.Mode → ByteArray → ByteArray) : Prop
         cap < Q.owed (run Q.empty Q.offer Q.advance Q.pending cap ops).1 + frame.size) ∧
       Q.owed (run Q.empty Q.offer Q.advance Q.pending cap ops).1 =
         (Q.pending (run Q.empty Q.offer Q.advance Q.pending cap ops).1).size ∧
-      Q.owed (run Q.empty Q.offer Q.advance Q.pending cap ops).1 ≤ cap ∧
-      (kept Q.empty Q.enqueue Q.advance cap ops).all (Q.owed · ≤ cap) = true ∧
-      ∀ b,
-        kept Q.empty Q.enqueue Q.advance cap ops = some b →
-          Q.pending (Q.enqueue cap b frame).1 = Q.pending b ++ frame ∧
-            ((Q.enqueue cap b frame).2 = true ↔ cap < Q.owed b + frame.size)
+      Q.owed (run Q.empty Q.offer Q.advance Q.pending cap ops).1 ≤ cap
 
 end Linger.Session.Buf
+
+/-! ## What the daemon owes a client
+
+The daemon keeps what it owes each client in an outbox: the bytes it committed to write, then the
+messages, repaints and marks it holds, in order. A client that falls behind is never cut. At the
+end of the events at hand, the daemon marks each outbox whose client is shown output with the
+counts of the session's terminal as they left it. An outbox that then owes more than the cap drops
+the output it holds after its first mark, and a restart takes its place, which the outbox makes,
+once it comes to write it, a repaint of the session's terminal as it then stands, as an attach's
+repaint, after a message that tells the client what it missed of the history since the mark. A
+reply or a notice, how the session ended among them, is never dropped, and the daemon reads no
+request of a client while the replies and notices it holds for it pass the cap. -/
+
+namespace Linger.Session
+
+/-- What a client's outbox holds after what it committed to write. -/
+inductive Outbox.Held (Plan : Type) where
+  /-- A message, encoded, and whether it is output the client is shown, which a restart drops. -/
+  | frame (bytes : ByteArray) (shown : Bool)
+  /-- A repaint, and whether the outbox has streamed any of it. -/
+  | repaint (plan : Plan) (begun : Bool)
+  /-- A repaint of the session's terminal as it stands when the outbox writes it, in place of the
+  output the outbox dropped, and the counts of the terminal its client was shown before it, as a
+  mark holds them, none when it was shown none. -/
+  | restart (since : Option (Nat × Nat))
+  /-- The end of the events at hand, and the counts of the session's terminal as they left it: the
+  rows that entered its history and those that left it back to its screen, which the output held
+  before the mark shows. -/
+  | mark (counts : Nat × Nat)
+
+namespace Outbox.Held
+
+variable {Plan : Type}
+
+/-- Whether a restart drops the held item: output the client is shown, a repaint the outbox has
+not begun, a restart and a mark, each of which the restart's repaint shows anew. -/
+@[expose]
+def drops : Held Plan → Bool
+  | .frame _ shown => shown
+  | .repaint _ begun => !begun
+  | .restart _ | .mark _ => true
+
+/-- Whether a restart may take the held item's place: a repaint the outbox has not begun, a restart
+and a mark, up to which the client is shown the output held before it. -/
+@[expose]
+def starts : Held Plan → Bool
+  | .frame _ _ => false
+  | .repaint _ begun => !begun
+  | .restart _ | .mark _ => true
+
+/-- Whether the held item is a restart. -/
+@[expose]
+def restarts : Held Plan → Bool
+  | .restart _ => true
+  | _ => false
+
+/-- Whether the held item is a mark. -/
+@[expose]
+def marks : Held Plan → Bool
+  | .mark _ => true
+  | _ => false
+
+/-- The counts a restart in the held item's place starts from: a mark's and a restart's, and none
+of a repaint, which shows its client the session's terminal anew. -/
+@[expose]
+def since : Held Plan → Option (Nat × Nat)
+  | .mark counts => some counts
+  | .restart since => since
+  | _ => none
+
+/-- How many bytes the held item owes: a message's, and none of a repaint, which the outbox renders
+only as it streams it, of a restart or of a mark. -/
+@[expose]
+def weight : Held Plan → Nat
+  | .frame bytes _ => bytes.size
+  | _ => 0
+
+/-- How many bytes of output the client is shown the held item owes. -/
+@[expose]
+def shownWeight : Held Plan → Nat
+  | .frame bytes true => bytes.size
+  | _ => 0
+
+/-- How many bytes of a message the client is not shown, a reply or a notice, the held item
+owes. -/
+@[expose]
+def keptWeight : Held Plan → Nat
+  | .frame bytes false => bytes.size
+  | _ => 0
+
+/-- The held items once `x` takes the place of those a restart drops (`drops`): the items before
+the first of them, `x`, then the items after it that it keeps, in order. -/
+@[expose]
+def place (x : Held Plan) (held : List (Held Plan)) : List (Held Plan) :=
+  held.takeWhile (!·.drops) ++ x :: (held.dropWhile (!·.drops)).filter (!·.drops)
+
+end Outbox.Held
+
+/-- Whether the message is output, which a client that attached is shown. -/
+@[expose]
+def Outbox.output : Wire.Msg → Bool
+  | .output _ => true
+  | _ => false
+
+/-- What an outbox that holds `held` holds once it takes the message encoded as `frame`, output the
+client is shown when `shown`: output that comes while a restart is held is dropped, since the
+restart's repaint shows it, and any other message joins the end. -/
+@[expose]
+def Outbox.hold {Plan : Type} (frame : ByteArray) (shown : Bool) (held : List (Outbox.Held Plan)) :
+    List (Outbox.Held Plan) :=
+  if shown && held.any Outbox.Held.restarts then held else held ++ [.frame frame shown]
+
+/-- The held items once a restart takes the place of the first that it may (`Held.starts`): the
+items before it, whose output the client is shown to its end, the restart, from the counts of the
+item it replaces (`Held.since`), then the items after it that the restart keeps (`Held.drops`), in
+order. -/
+@[expose]
+def Outbox.restartAt {Plan : Type} (held : List (Outbox.Held Plan)) : List (Outbox.Held Plan) :=
+  held.takeWhile (!·.starts) ++
+    .restart ((held.dropWhile (!·.starts)).head?.bind Outbox.Held.since) ::
+      (held.dropWhile (!·.starts)).filter (!·.drops)
+
+/-- What an outbox that owes `owed` bytes under the cap `cap` and holds `held` holds once the events
+at hand end with the session's terminal at the counts `counts`: what it holds while it holds a
+restart; past the cap, a restart in place of the first mark and what it drops after it
+(`Outbox.restartAt`), the mark of these events at the end first; and else that mark at the end,
+unless a mark ends what it holds already. -/
+@[expose]
+def Outbox.marked {Plan : Type} (cap owed : Nat) (counts : Nat × Nat)
+    (held : List (Outbox.Held Plan)) : List (Outbox.Held Plan) :=
+  if held.any Outbox.Held.restarts then held
+  else
+    if cap < owed then Outbox.restartAt (held ++ [.mark counts])
+    else if held.getLast?.any Outbox.Held.marks then held else held ++ [.mark counts]
+
+/-- The counts of a terminal a mark holds: the rows that entered its history (`pushes`) and those
+that left it back to its screen (`takes`). -/
+@[expose]
+def Outbox.count {V : Type} (pushes takes : V → Nat) (v : V) : Nat × Nat := (pushes v, takes v)
+
+/-- What a restart tells its client of the history of the terminal `v` its repaint shows, since the
+counts `since` of the terminal it was shown (`Wire.Msg.missed`): how many rows entered the history
+since, and how many of the newest of them the repaint's history (`history`) holds, none when a row
+left the history back to the screen since, which leaves which of its rows are new unknown. -/
+@[expose]
+def Outbox.missed {V R : Type} (pushes takes : V → Nat) (history : V → Array R) (since : Nat × Nat)
+    (v : V) : Wire.Msg :=
+  .missed (pushes v - since.1)
+    (if takes v = since.2 then min (history v).size (pushes v - since.1) else 0)
+
+/-- The bytes a restart's client is told first, encoded as `codec` encodes them: what it missed
+(`missed`) since the counts `since`, when it was shown the terminal, and nothing when it was
+shown none. -/
+@[expose]
+def Outbox.told {V : Type} (codec : Wire.Codec) (missed : Nat × Nat → V → Wire.Msg)
+    (since : Option (Nat × Nat)) (v : V) : List UInt8 :=
+  since.elim [] fun counts => codec.encode (missed counts v)
+
+/-- What an outbox that holds `held` and wrote all it committed commits to write next, and what it
+holds after it, with the session's terminal at `at?`, none while the events at hand run: the first
+message whole; past a mark, what follows it; of a repaint first, the next chunk `step` streams as
+one output message, nothing of an empty chunk, and nothing once the repaint ends, which it then
+drops; of a restart first, once the session's terminal stands at `v`, what it tells the client it
+missed (`Outbox.told`) with the first chunk of the repaint of `v` (`start`), which it then holds as
+begun, and the mark of `v` (`count`) after it; none when it holds nothing, or a restart first
+while the events at hand run. -/
+@[expose]
+def Outbox.commit {V Plan : Type} (codec : Wire.Codec) (start : V → Plan) (count : V → Nat × Nat)
+    (missed : Nat × Nat → V → Wire.Msg) (step : Plan → Option (List UInt8 × Plan))
+    (at? : Option V) : List (Outbox.Held Plan) → Option (ByteArray × List (Outbox.Held Plan))
+  | [] => none
+  | .frame bytes _ :: rest => some (bytes, rest)
+  | .mark _ :: rest => Outbox.commit codec start count missed step at? rest
+  | .repaint plan _ :: rest =>
+    match step plan with
+    | none => some (.empty, rest)
+    | some (chunk, next) =>
+      some
+        (if chunk.isEmpty then .empty else ByteArray.mk (codec.encode (.output chunk)).toArray,
+          .repaint next true :: rest)
+  | .restart since :: rest =>
+    match at? with
+    | none => none
+    | some v =>
+      match step (start v) with
+      | none =>
+        some (ByteArray.mk (Outbox.told codec missed since v).toArray, .mark (count v) :: rest)
+      | some (chunk, next) =>
+        some
+          (ByteArray.mk
+              (Outbox.told codec missed since v ++
+                  if chunk.isEmpty then [] else codec.encode (.output chunk)).toArray,
+            .repaint next true :: .mark (count v) :: rest)
+
+/-- **A client's outbox**, as the daemon keeps what it owes a client: its states (`O`), one that
+owes a debt whole (`owing`), its client shown output or not; a message sent under a cap (`send`),
+none when it cuts the client; a repaint begun (`repaint`); the end of the events at hand, with the
+session's terminal as they left it, under a cap (`mark`); the next frame committed to write
+(`fill`), with the session's terminal as it stands, none while the events at hand run, a repaint
+streamed as a step function streams it, none when it commits nothing; the bytes written dropped
+(`advance`); the bytes it committed to write (`pending`); whether it has anything to write
+(`busy`); whether the daemon reads the client's requests under a cap (`reads`); and, of each
+state, what it holds after what it committed, in order (`held`), and whether its client is shown
+output (`shows`). -/
+structure Outbox (V Plan : Type) where
+  /-- The outbox's states. -/
+  O : Type
+  /-- An outbox that owes the debt whole, its client shown output when the flag says so. -/
+  owing : ByteArray → Bool → O
+  /-- The outbox once the message is sent under the cap; none when it cuts the client. -/
+  send : Nat → O → Wire.Msg → Option O
+  /-- The outbox once the repaint is begun. -/
+  repaint : O → Plan → O
+  /-- The outbox once the events at hand ended, the session's terminal as they left it, under the
+  cap. -/
+  mark : Nat → O → V → O
+  /-- The outbox once it committed the next frame, with the session's terminal as it stands, none
+  while the events at hand run, a repaint streamed as the step function streams it; none when it
+  commits nothing. -/
+  fill : Option V → (Plan → Option (List UInt8 × Plan)) → O → Option O
+  /-- The outbox once the given number of bytes written are dropped. -/
+  advance : O → Nat → O
+  /-- The bytes the outbox committed to write. -/
+  pending : O → ByteArray
+  /-- Whether the outbox has anything to write. -/
+  busy : O → Bool
+  /-- Whether the daemon reads the client's requests under the cap. -/
+  reads : Nat → O → Bool
+  /-- What the outbox holds after what it committed, in order. -/
+  held : O → List (Outbox.Held Plan)
+  /-- Whether the outbox's client is shown output. -/
+  shows : O → Bool
+
+/-- One operation the daemon performs on a client's outbox: a message sent, a repaint begun, the end
+of the events at hand, the next frame committed, and bytes written. -/
+inductive Outbox.Op (V Plan : Type) where
+  /-- A message sent. -/
+  | send (m : Wire.Msg)
+  /-- A repaint begun. -/
+  | repaint (plan : Plan)
+  /-- The end of the events at hand, the session's terminal as they left it. -/
+  | mark (v : V)
+  /-- The next frame committed, with the session's terminal as it stands, none while the events at
+  hand run, a repaint streamed as `step` streams it. -/
+  | fill (at? : Option V) (step : Plan → Option (List UInt8 × Plan))
+  /-- The first `n` bytes committed written. -/
+  | write (n : Nat)
+
+/-- **A client's outbox after operations** `ops` from `o` under the cap `cap`, while the daemon
+keeps it: a send it refuses cuts the client, whose outbox the daemon drops (none), and a fill that
+commits nothing leaves it as it is. -/
+@[expose]
+def Outbox.reach {V Plan : Type} (X : Outbox V Plan) (cap : Nat) :
+    X.O → List (Outbox.Op V Plan) → Option X.O
+  | o, [] => some o
+  | o, .send m :: ops => (X.send cap o m).bind fun o' => Outbox.reach X cap o' ops
+  | o, .repaint plan :: ops => Outbox.reach X cap (X.repaint o plan) ops
+  | o, .mark v :: ops => Outbox.reach X cap (X.mark cap o v) ops
+  | o, .fill at? step :: ops => Outbox.reach X cap ((X.fill at? step o).getD o) ops
+  | o, .write n :: ops => Outbox.reach X cap (X.advance o n) ops
+
+/-- How many bytes the outbox owes: those it committed and those of the messages it holds. -/
+@[expose]
+def Outbox.owed {V Plan : Type} (X : Outbox V Plan) (o : X.O) : Nat :=
+  (X.pending o).size + ((X.held o).map Outbox.Held.weight).sum
+
+/-- The most bytes of output, encoded as `codec` encodes it, that the operations send between two
+marks, before the first or after the last, `run` sent already: what the events at hand send a
+client at most. -/
+@[expose]
+def Outbox.burst {V Plan : Type} (codec : Wire.Codec) (run : Nat) : List (Outbox.Op V Plan) → Nat
+  | [] => run
+  | .send m :: ops =>
+    Outbox.burst codec (run + if Outbox.output m then (codec.encode m).length else 0) ops
+  | .mark _ :: ops => max run (Outbox.burst codec 0 ops)
+  | _ :: ops => Outbox.burst codec run ops
+
+/-- **A client that falls behind is never cut** (`outbox_exact`), of an outbox (`X`) that encodes
+messages as `codec` does, repaints a terminal as `start` captures it, and counts the rows that
+entered a terminal's history (`pushes`) and left it back to its screen (`takes`), whose replay
+holds `history` of it: an outbox that owes a debt holds it whole and nothing after it; and at
+every outbox the daemon keeps under a cap, from one that owes a debt, a send never cuts its client
+and holds the message after what it holds, but for output that comes while a restart is held,
+which it drops (`Outbox.hold`), so that no reply or notice, how the session ended among them, is
+ever dropped; a repaint takes the place of what a restart drops, and its client is shown output;
+at the end of the events at hand, an outbox whose client is shown output and that owes more than
+the cap drops the output it holds after its first mark, a restart taking their place, and else
+marks the counts of the session's terminal (`Outbox.marked`); once it wrote all it committed, a
+fill commits the next frame (`Outbox.commit`): the first message held, or the next chunk of the
+repaint first as one output message, or, of a restart first with the session's terminal as it
+stands, what its client missed of the history since the mark it replaced (`Outbox.missed`) and
+the first chunk of a repaint of the terminal (`start`), as an attach's, so that what the client is
+written after a restart is the session's replay (`Replay.Emits`), of which `replay_history` and
+`replay_trims` speak; a write drops the bytes written; it has something to write exactly when it
+committed or holds something but marks; the daemon reads the client's requests exactly while the
+replies and notices it holds come to at most the cap; and the output it holds never passes the
+cap by more than what the events at hand send at most (`Outbox.burst`). -/
+@[expose, reducible]
+def Outbox.Exact {V Plan R : Type} (X : Outbox V Plan) (codec : Wire.Codec) (start : V → Plan)
+    (pushes takes : V → Nat) (history : V → Array R) : Prop :=
+  (∀ (debt : ByteArray) (shows : Bool),
+      X.pending (X.owing debt shows) = debt ∧
+        X.held (X.owing debt shows) = [] ∧ X.shows (X.owing debt shows) = shows) ∧
+    ∀ (cap : Nat) (debt : ByteArray) (shows : Bool) (ops : List (Outbox.Op V Plan)) (o : X.O),
+      Outbox.reach X cap (X.owing debt shows) ops = some o →
+        (∀ m : Wire.Msg,
+            ∃ o',
+              X.send cap o m = some o' ∧
+                X.pending o' = X.pending o ∧
+                X.shows o' = X.shows o ∧
+                X.held o' =
+                  Outbox.hold (ByteArray.mk (codec.encode m).toArray) (X.shows o && Outbox.output m)
+                    (X.held o)) ∧
+          (∀ plan : Plan,
+            X.pending (X.repaint o plan) = X.pending o ∧
+              X.shows (X.repaint o plan) = true ∧
+              X.held (X.repaint o plan) = Outbox.Held.place (.repaint plan false) (X.held o)) ∧
+          (∀ v : V,
+            X.pending (X.mark cap o v) = X.pending o ∧
+              X.shows (X.mark cap o v) = X.shows o ∧
+              X.held (X.mark cap o v) =
+                if X.shows o = true then
+                  Outbox.marked cap (Outbox.owed X o) (Outbox.count pushes takes v) (X.held o)
+                else X.held o) ∧
+          (∀ (at? : Option V) (step : Plan → Option (List UInt8 × Plan)),
+            (X.fill at? step o).map (fun o' => (X.pending o', X.shows o', X.held o')) =
+              (if (X.pending o).isEmpty = true then
+                    Outbox.commit codec start (Outbox.count pushes takes)
+                      (Outbox.missed pushes takes history) step at? (X.held o)
+                  else none).map
+                fun c => (c.1, X.shows o, c.2)) ∧
+          (∀ n : Nat,
+            X.pending (X.advance o n) = (X.pending o).extract n (X.pending o).size ∧
+              X.shows (X.advance o n) = X.shows o ∧ X.held (X.advance o n) = X.held o) ∧
+          X.busy o = (!(X.pending o).isEmpty || (X.held o).any (!·.marks)) ∧
+          X.reads cap o = decide (((X.held o).map Outbox.Held.keptWeight).sum ≤ cap) ∧
+          ((X.held o).map Outbox.Held.shownWeight).sum ≤ cap + Outbox.burst codec 0 ops
+
+end Linger.Session
 
 namespace Linger.Session.Takeover
 

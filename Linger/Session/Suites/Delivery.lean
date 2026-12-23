@@ -16,7 +16,6 @@ open Verify.Harness
 open Os.Shell
 open Terminal
 open Linger.Session.Shell.Daemon
-open Linger.Session.Buf (owedLen)
 
 /-- What a peer has decoded from the real wire stream so far. -/
 structure Received where
@@ -36,6 +35,12 @@ structure Received where
   eof : Bool := false
   /-- How many `done`s came, each the end of an answer. -/
   dones : Nat := 0
+  /-- Each notice that the daemon dropped output it owed (`Wire.Msg.missed`): the count of output
+  bytes before it, and the rows it says entered the history meanwhile and how many of them the
+  repaint after it still holds. -/
+  missed : List (Nat × Nat × Nat) := []
+  /-- The bytes of `info` answers' text that came (`Wire.Msg.infoReply`). -/
+  answered : Nat := 0
 
 /-- Decode the real wire stream, recording exit's position among output bytes. -/
 def receive (peer : UInt32) (r : Received) : IO Received := do
@@ -64,8 +69,10 @@ def receive (peer : UInt32) (r : Received) : IO Received := do
           r := { r with errors := r.errors ++ [bytes] }
         | .done =>
           r := { r with dones := r.dones + 1 }
-        | .infoReply _ =>
-          pure ()
+        | .infoReply bytes =>
+          r := { r with answered := r.answered + bytes.length }
+        | .missed entered kept =>
+          r := { r with missed := r.missed ++ [(r.bytes.size, entered, kept)] }
         | _ =>
           r := { r with bounded := false }
   return r
@@ -79,7 +86,7 @@ def stall (rt : Rt Session.impl) (fd : UInt32) : IO (Rt Session.impl) := do
     let ready ← poll #[fd] #[POLLOUT] 0
     if ready[0]! &&& POLLOUT == 0 then
       break
-    match ← flushConn rt.paint c with
+    match ← flushConn rt.paint rt.standing c with
     | none =>
       rt ← rt.closeConn fd
       break
@@ -216,7 +223,7 @@ private def exitTail (dir : String) : IO Unit :=
       let (rt', feedback) ← runEffect rt (.send fd.toNat (.output bytes))
       rt ← pump rt' feedback
     rt ← stall rt fd
-    expect ((rt.conn? fd).any (fun c => owedLen c.out > 0)) "delivery/exit/actually-stalled"
+    expect ((rt.conn? fd).any (·.pending)) "delivery/exit/actually-stalled"
     rt ← pump rt [.childExited (.signaled 9)]
     let (_, got) ← collect rt peer expected.size true
     IO.println s!"delivery/exit: received {got.bytes.size} / {expected.size} output bytes"
@@ -275,23 +282,21 @@ private def repeatedAttach (dir : String) : IO Unit := do
             (rt.conn? fd).isSome)
           "delivery/repeat/one-replay-per-connection"
 
-/-- Even an invalid effect sequence is confined to its peer, rather than
-throwing out of the serving loop. Ordinary repeated attach never emits it. -/
+/-- A repaint asked of a connection that was repainted already follows the first: the outbox
+holds it after what it owes (`Outbox.Held.place`), and the connection stays, its peer shown both
+whole and in order. Ordinary repeated attach never asks for it. -/
 def duplicateEffect (dir : String) : IO Unit := do
   let vt := Terminal.Vt.Vt.init 20 5
-  withPair dir "duplicate-effect" vt fun rt _peer fd => do
+  let expected := ByteArray.mk (Render.synced vt).toArray
+  withPair dir "duplicate-effect" vt fun rt peer fd => do
       let rt ← deliver rt fd (Wire.encode (.attach .readOnly 0 0))
-      let cleaned ←
-        try
-          let (rt, feedback) ← runEffect rt (.replay fd.toNat (Replay.start vt))
-          let closed :=
-            match feedback with
-            | [.closed id] => id == fd.toNat
-            | _ => false
-          pure ((rt.conn? fd).isNone && closed)
-        catch _ =>
-          pure false
-      expect cleaned "delivery/repeat/invalid-effect-closes-peer"
+      let (rt, feedback) ← runEffect rt (.replay fd.toNat (Replay.start vt))
+      let (rt, got) ← collect rt peer (2 * expected.size)
+      expect
+          (feedback.isEmpty && (rt.conn? fd).isSome && got.bytes == expected ++ expected &&
+            !got.decoder.errored &&
+            got.bounded)
+          "delivery/repeat/second-replay-follows"
 
 /-- A queued reply may precede the attach message; its short-write remainder
 must precede the captured replay, just as later PTY output must follow it. -/
@@ -327,24 +332,211 @@ def titleChunks (dir : String) : IO Unit := do
           (if kept then "delivery/title/exact-sanitized-chunks"
           else "delivery/title: the fixture's loaded title lacks '\\n' or a four-byte character")
 
-/-- Replay is exempt from the live backlog cut, but following live bytes
-are not. Check retained debt on every offer, through the eventual real cut. -/
+/-- A repaint weighs nothing against the cap, and live output past it restarts a client that does
+not read rather than cutting it: at the end of every pump, its outbox owes at most `outbufCap`
+and the one output frame of the pump, and once it passed the cap it holds a restart, which drops
+the output after it. Check what it owes after every pump, through the restart. -/
 def liveBound (dir : String) : IO Unit := do
   let some vt := Linger.Session.Tests.Delivery.acceptedScreen false
     | throw (IO.userError "large delivery fixture was refused")
   withPair dir "bound" vt fun rt _peer fd => do
       let mut rt ← deliver rt fd (Wire.encode (.attach .readOnly 0 0))
       rt ← stall rt fd
+      let chunk := List.replicate Session.outputChunk 0x42
+      let frame := (Session.wire.encode (.output chunk)).length
       let mut bounded := true
-      let mut queued := false
+      let mut restarted := false
       for _ in [:outbufCap / Session.outputChunk + 2] do
         let some c := rt.conn? fd | break
-        bounded := bounded && owedLen c.out + owedLen c.after ≤ outbufCap
-        queued := queued || owedLen c.after > 0
-        let (rt', feedback) ←
-          runEffect rt (.send fd.toNat (.output (List.replicate Session.outputChunk 0x42)))
+        bounded := bounded && Session.Outbox.owed Session.outbox c.box ≤ outbufCap + frame
+        restarted := restarted || (Session.outbox.held c.box).any (·.restarts)
+        let (rt', feedback) ← runEffect rt (.send fd.toNat (.output chunk))
         rt ← pump rt' feedback
-      expect (bounded && queued && (rt.conn? fd).isNone) "delivery/bound/live-still-cuts"
+      expect (bounded && restarted && (rt.conn? fd).isSome) "delivery/bound/live-restarts"
+
+/-- The lines `stall`'s program prints, each of 63 `x`s and a newline: 6 MiB of them, half as
+much again as a client's cap, `outbufCap`. -/
+private def floodLines : Nat := 6 * 1024 * 1024 / 64
+
+/-- What `stall`'s program prints last, which its screen then shows. -/
+private def floodMark : String := "stall-marker"
+
+/-- A client that stops reading while its session's program prints far past its cap,
+`outbufCap`, is never cut: once it reads again it is still attached and shows the session's
+screen, its daemon having dropped the output it owed it past its cap, said so
+(`Wire.Msg.missed`) and repainted the session as it then stood. The program, `floodProbe`, prints
+under the daemon's real terminal, and the rounds, driven by hand, report the most output one round
+read, which is the most a client is owed past its cap between two of its daemon's looks at it. -/
+def stallFlood (dir : String) : IO Unit := do
+  let path := s!"{dir}/stall.sock"
+  let listener ← unixListen path
+  let silent ← unixListen s!"{path}.signals"
+  let trigger := s!"{dir}/stall.go"
+  let stop := s!"{dir}/stall.stop"
+  try
+    setNonblock listener
+    setNonblock silent
+    let peer ← connectedOr "the stalled client" (← unixConnect path)
+    let owned ← IO.mkRef ([] : List UInt32)
+    try
+      let accepted ← accept listener
+      if accepted < 0 then
+        throw (IO.userError "the stalled client was not accepted")
+      let fd := accepted.toUInt64.toUInt32
+      owned.set [fd]
+      setNonblock peer
+      setNonblock fd
+      let (pid, master) ←
+        spawnPty 80 24 "" (← IO.appPath).toString #["--delivery-flood", trigger, stop]
+      try
+        let st := (Session.step (.boot (Vt.Vt.init 80 24) [] []) (.connected fd.toNat)).1
+        let mut rt : Rt Session.impl :=
+          { st, listenFd := listener, ptyFd := master, childPid := pid, signals := some silent,
+            conns := [{ fd }], owned, saveCkpt := fun _ => pure (), dropCkpt := pure () }
+        rt ← deliver rt fd (Wire.encode (.attach .readOnly 0 0))
+        let marked (v : Vt.Vt) : Bool :=
+          has ((String.fromUTF8? (ByteArray.mk (Render.screenText v).toArray)).getD "") floodMark
+        -- the client reads nothing while the program prints
+        IO.FS.writeFile trigger ""
+        let mut largest := 0
+        let mut total := 0
+        let printedBy := (← IO.monoMsNow) + hangMs
+        while !marked rt.st.vt && (← IO.monoMsNow) < printedBy do
+          let (next, events) ← pollRound rt (limitMs := some 100)
+          let read :=
+            events.foldl
+              (fun n event =>
+                match event with
+                | .ptyOut bytes => n + bytes.length
+                | _ => n)
+              0
+          largest := max largest read
+          total := total + read
+          rt ← pump next events
+        unless marked rt.st.vt do
+          hung "the daemon to read the stall's last line"
+        let kept := (rt.conn? fd).any (!·.closing)
+        -- the client reads again, until it shows what the session shows
+        let mut got : Received := {}
+        let mut client := Vt.Vt.init 80 24
+        let mut same := false
+        let readBy := (← IO.monoMsNow) + hangMs
+        while !got.eof && !same && (← IO.monoMsNow) < readBy do
+          let fed := got.bytes.size
+          -- a cut with bytes unread resets the connection, which ends it as the end of file does
+          got ←
+            try
+              receive peer got
+            catch _ =>
+              pure { got with eof := true }
+          client := client.feed (got.bytes.extract fed got.bytes.size).toList
+          same := marked rt.st.vt && Render.screenText client == Render.screenText rt.st.vt
+          if !same && !got.eof then
+            let (next, events) ← pollRound rt (limitMs := some 100)
+            rt ← pump next events
+        unless same || got.eof do
+          hung "the stalled client to show the session's screen"
+        IO.println
+            s!"delivery/stall: the program printed {total} bytes, at most {largest} in one round; \
+            the client read {got.bytes.size} bytes of output and {got.missed.length} notices of \
+            output dropped"
+        expect (total > outbufCap) s!"delivery/stall/past-cap ({total} bytes)"
+        expect
+            (kept && (rt.conn? fd).any (!·.closing) && !got.eof && got.endings.isEmpty &&
+              got.errors.isEmpty)
+            "delivery/stall/still-attached"
+        expect same "delivery/stall/current-screen"
+        expect (!got.missed.isEmpty && !got.decoder.errored && got.bounded)
+            "delivery/stall/told-dropped"
+      finally
+        IO.FS.writeFile stop ""
+        unless ← waitFor hangMs (return (← peekNohang pid) != .running) do
+          discard <| signalChild pid 9
+          discard <| await "the stall's program to end" (return (← peekNohang pid) != .running)
+        discard (reapNohang pid)
+        close master
+    finally
+      close peer
+      for own in ← owned.modifyGet fun fds => (fds, []) do
+        close own
+  finally
+    close listener
+    close silent
+    IO.FS.removeFile path
+    IO.FS.removeFile s!"{path}.signals"
+
+/-- A client that writes requests and reads none of their answers is never cut: once the answers
+it is owed pass its cap, `outbufCap`, its daemon reads no more of what it writes, and once it
+reads again it gets the answer of every request it wrote, each ending `done`, over a connection
+still open. The client writes `info`s whose answers, as the session gives them, come to twice its
+cap. -/
+def infoFlood (dir : String) : IO Unit :=
+  withPair dir "info-flood" (Terminal.Vt.Vt.init 20 5) fun rt peer fd => do
+    let request := Wire.encode .info
+    let answer :=
+      (Session.step rt.st (.msg fd.toNat .info)).2.foldl
+        (fun n effect =>
+          match effect with
+          | .send _ m => n + (Wire.encode m).length
+          | _ => n)
+        0
+    let target := (2 * outbufCap / max answer 1 + 1) * request.length
+    let batch := ByteArray.mk (List.replicate 4096 request).flatten.toArray
+    let mut rt := rt
+    let mut written := 0
+    let mut stepped := 0
+    let mut idle := 0
+    let mut gone := false
+    -- until the session stepped them all, or 64 rounds in a row neither took what the client wrote
+    -- nor stepped one
+    while stepped < target / request.length && idle < 64 && !gone do
+      let mut wrote := 0
+      if written < target then
+        let left := min (target - written) (batch.size - written % batch.size)
+        let result ←
+          write peer (batch.extract 0 (written % batch.size + left))
+              (USize.ofNat (written % batch.size))
+        wrote :=
+          match result with
+          | .wrote n => n
+          | _ => 0
+        gone := gone || result matches .gone
+      written := written + wrote
+      let (next, events) ← pollRound rt (limitMs := some 0)
+      rt ← pump next events
+      let steps := (events.filter fun event => event matches .msg _ .info).length
+      stepped := stepped + steps
+      idle := if wrote > 0 || steps > 0 then 0 else idle + 1
+      gone := gone || !(rt.conn? fd).any (!·.closing)
+    let requests := written / request.length
+    -- the client reads again: each answer it gets puts off the hang guard
+    let mut got : Received := {}
+    let mut lastAt := ← IO.monoMsNow
+    let mut answered := 0
+    while !got.eof && got.dones < requests && (← IO.monoMsNow) < lastAt + hangMs do
+      -- a cut with bytes unread resets the connection, which ends it as the end of file does
+      got ←
+        try
+          receive peer got
+        catch _ =>
+          pure { got with eof := true }
+      if got.dones > answered then
+        answered := got.dones
+        lastAt ← IO.monoMsNow
+      if !got.eof && got.dones < requests then
+        let (next, events) ← pollRound rt (limitMs := some 100)
+        rt ← pump next events
+    unless got.eof || got.dones ≥ requests do
+      hung s!"the answers of {requests} infos"
+    IO.println
+        s!"delivery/info-flood: {requests} infos written of {target / request.length}, {stepped} \
+        stepped before the client read, {got.dones} answered, with {got.answered} bytes of text"
+    expect (got.answered > outbufCap) s!"delivery/info-flood/past-cap ({got.answered} bytes)"
+    expect (!gone && !got.eof && (rt.conn? fd).any (!·.closing)) "delivery/info-flood/kept"
+    expect
+        (written == target && got.dones == requests && got.errors.isEmpty && !got.decoder.errored &&
+          got.bounded)
+        "delivery/info-flood/every-answer"
 
 /-- A deferred logical close cannot retain a nonreading transport forever. -/
 def closeGrace (dir : String) (shutdown : Bool) : IO Unit := do
@@ -449,6 +641,24 @@ def childProbe (trigger : String) : IO UInt32 := do
   stdout.flush
   return 7
 
+/-- The program of `stall`'s session, under the daemon's real terminal: once `trigger` exists,
+`floodLines` lines, then `floodMark`, and then it waits for `stop` to exist. Its parent is slow
+only when it hangs, so it waits up to `outlastMs` for each, as `childProbe` does. Its status: 0
+once `stop` came, 2 when `trigger` never came, 3 when `stop` never came. -/
+def floodProbe (trigger stop : String) : IO UInt32 := do
+  if !(← waitFor outlastMs (System.FilePath.pathExists trigger)) then
+    return 2
+  let stdout ← IO.getStdout
+  let lines :=
+    ByteArray.mk (List.replicate 1024 (List.replicate 63 (0x78 : UInt8) ++ [0x0A])).flatten.toArray
+  for _ in [:floodLines / 1024] do
+    stdout.write lines
+  stdout.write floodMark.toUTF8
+  stdout.flush
+  if !(← waitFor outlastMs (System.FilePath.pathExists stop)) then
+    return 3
+  return 0
+
 /-- Run the actual serving loop in a separate process with a private state dir.
 The checkpoint hook signals child exit when it deletes the ended session's checkpoint, which the
 attached reader saw end, before normal transport cleanup. -/
@@ -537,7 +747,11 @@ def closeOrder (dir : String) : IO Unit := do
         let rt : Rt Session.impl :=
           { rt with
             st
-            conns := [{ fd, replay := some (Replay.start st.vt) }]
+            conns :=
+              [{ fd,
+                 box :=
+                   Session.outbox.repaint (Session.outbox.owing .empty false)
+                     (Replay.start st.vt) }]
             saveCkpt := fun s => saved.modify (· ++ [s.fields]) }
         let detach := Wire.encode .detachAll
         let later := Wire.encode (.resize 33 7)
@@ -1093,8 +1307,8 @@ def run (only : Option String := none) : IO UInt32 := do
     [("colours", fun dir => largeReplay dir false), ("marks", fun dir => largeReplay dir true),
       ("exit", exitTail), ("snapshot", snapshotOrder), ("pending-wrap", pendingWrap),
       ("repeat", repeatedAttach), ("duplicate", duplicateEffect), ("prefix", prefixOrder),
-      ("title", titleChunks), ("live-bound", liveBound),
-      ("close-grace", fun dir => closeGrace dir false),
+      ("title", titleChunks), ("live-bound", liveBound), ("stall", stallFlood),
+      ("info-flood", infoFlood), ("close-grace", fun dir => closeGrace dir false),
       ("shutdown-grace", fun dir => closeGrace dir true), ("slow-reader", slowReader),
       ("closing-bound", closingBound), ("close-order", closeOrder), ("large-batch", largeBatch),
       ("failure-feedback", failureFeedback), ("unwritable", unwritable),

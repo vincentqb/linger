@@ -1,6 +1,7 @@
-# The runtime keeps no byte queue of its own. `Linger/Session/CoreCode/Buf.lean` owns the two
-# kinds of long-lived queue -- their caps, their drop and cut policies, and the
-# removal of written prefixes (`Linger/Session/Proofs/Buf.lean`) -- and the runtime shells
+# The runtime keeps no byte queue of its own. `Linger/Session/CoreCode/Buf.lean` owns the
+# long-lived queue of a program's input -- its cap, its drop policy, and the removal of written
+# prefixes (`Linger/Session/Proofs/Buf.lean`) --, `Linger/Session/CoreCode/Outbox.lean` what the
+# daemon owes each client (`Linger/Session/Proofs/Outbox.lean`), and the runtime shells
 # (the session's, the CLI and command jobs) are `IO`,
 # so NO theorem can see that the daemon calls those functions rather than
 # open-coding the same sums. Without this grep the Buf theorems are arithmetic
@@ -19,8 +20,13 @@
   || fail "buffer arithmetic in a runtime shell (Buf.bufAdvance owns it, and is proved)"
 # The runtime keeps its queues through the bundle `queue_exact` states, `Linger.Session.queue`,
 # and calls none of its operations by the name the bundle is built of.
-! code_grep '(^|[^[:alnum:]_])(Buf[.]Buf[.]empty|Buf[.]empty|bufOffer|bufEnqueue|bufAdvance|owedLen|writeFrom)([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
+! code_grep '(^|[^[:alnum:]_])(Buf[.]Buf[.]empty|Buf[.]empty|bufOffer|bufAdvance|owedLen|writeFrom)([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
   || fail "a runtime shell calls a queue operation by its name: call it through Linger.Session.queue, the queue queue_exact states"
+# The runtime keeps what it owes each client through the bundle `outbox_exact` states,
+# `Linger.Session.outbox`, and calls none of its operations by the name the bundle is built of, nor
+# on a box, whose type reaches them by a dot: `Box.send` and `c.box.send` alike.
+! code_grep '(^|[^[:alnum:]_])(Box|box)[.](owing|send|repaint|count|endsMarked|mark|skipMarks|fill|advance|pending|busy|reads|held|ofHeld|shows)([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
+  || fail "a runtime shell calls a part of a client's outbox by its name or on a box: call it through Linger.Session.outbox, the outbox outbox_exact states"
 # The runtime keeps each connection's framer through the bundle `framing_exact` states,
 # `Linger.Session.framer`, and calls none of its operations by the name the bundle is built of, nor
 # on a framer, whose type reaches them by a dot: each call names the framing (`Session.framer.take`),

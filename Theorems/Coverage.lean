@@ -1,6 +1,7 @@
 module
 
 import all Linger.Session.Proofs.Buf
+import all Linger.Session.Proofs.Outbox
 import all Linger.Session.Proofs.Wire
 import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.History

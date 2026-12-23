@@ -76,6 +76,8 @@ def Linger.Session.names : Names.Directory := sorry
 
 def Linger.Session.queue : Buf.Queue := sorry
 
+def Linger.Session.outbox : Session.Outbox Vt.Vt Replay.Plan := sorry
+
 def Linger.Session.framer : Session.Framing := sorry
 
 def Linger.Selector.impl : Selector.Machine := sorry
@@ -169,6 +171,13 @@ theorem clients_see_screen_rejects_raw :
 @[kills clients_see_screen]
 theorem clients_see_screen_rejects_redraw :
     ¬ClientsSeeScreen.of (Session.Machine.redrawsResizes Render.screenText Session.impl)
+        Vt.Vt.getModes Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish
+        Replay.start Render.screenText Render.history := by
+  sorry
+
+@[kills clients_see_screen]
+theorem clients_see_screen_rejects_attached_capture :
+    ¬ClientsSeeScreen.of (Session.Machine.capturesAttached Render.screenText Session.impl)
         Vt.Vt.getModes Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.resize Mediation.feed Mediation.finish
         Replay.start Render.screenText Render.history := by
   sorry
@@ -288,27 +297,52 @@ theorem queue_exact_rejects_refusing :
   sorry
 
 @[kills queue_exact]
-theorem queue_exact_rejects_uncut :
-    ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
-        Pty.Delivers reads → Buf.QueueExact (Buf.Queue.uncut Session.queue) reads := by
-  sorry
-
-@[kills queue_exact]
 theorem queue_exact_rejects_uncounted :
     ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
         Pty.Delivers reads → Buf.QueueExact (Buf.Queue.uncounted Session.queue) reads := by
   sorry
 
-@[kills queue_exact]
-theorem queue_exact_rejects_dropping :
-    ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
-        Pty.Delivers reads → Buf.QueueExact (Buf.Queue.dropsAll Session.queue) reads := by
+theorem outbox_exact :
+    Session.Outbox.Exact Session.outbox Session.wire Replay.start Vt.Vt.pushes Vt.Vt.takes
+      Render.sbRows := by
   sorry
 
-@[kills queue_exact]
-theorem queue_exact_rejects_cutting :
-    ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
-        Pty.Delivers reads → Buf.QueueExact (Buf.Queue.cutsAll Session.queue) reads := by
+@[kills outbox_exact]
+theorem outbox_exact_rejects_cutting :
+    ¬Session.Outbox.Exact (Session.Outbox.cutsPast Session.wire Session.outbox) Session.wire
+        Replay.start Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
+  sorry
+
+@[kills outbox_exact]
+theorem outbox_exact_rejects_dropping_notices :
+    ¬Session.Outbox.Exact (Session.Outbox.dropsHeld Session.outbox) Session.wire Replay.start
+        Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
+  sorry
+
+@[kills outbox_exact]
+theorem outbox_exact_rejects_resuming :
+    ¬Session.Outbox.Exact (Session.Outbox.resumes Session.wire Session.outbox) Session.wire
+        Replay.start Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
+  sorry
+
+@[kills outbox_exact]
+theorem outbox_exact_rejects_hoarding :
+    ¬Session.Outbox.Exact (Session.Outbox.hoards Session.outbox) Session.wire Replay.start
+        Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
+  sorry
+
+@[kills outbox_exact]
+theorem outbox_exact_rejects_reading :
+    ¬Session.Outbox.Exact (Session.Outbox.readsAll Session.outbox) Session.wire Replay.start
+        Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
+  sorry
+
+@[kills outbox_exact]
+theorem outbox_exact_rejects_uncounted :
+    ¬Session.Outbox.Exact
+        (Session.Outbox.uncounted Session.wire Vt.Vt.pushes Vt.Vt.takes Render.sbRows
+          Session.outbox)
+        Session.wire Replay.start Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
   sorry
 
 theorem framing_exact : Session.FramingExact Session.framer Session.wire := by sorry
@@ -3422,6 +3456,18 @@ theorem subscriptions_exact_rejects_keyless :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         App.Serve.screen App.Serve.remote (Serve.Table.Peer.Machine.keyless App.Serve.peer)
         Session.impl := by
+  sorry
+
+theorem history_resumes : App.Serve.Resumes.of Terminal.ops App.Serve.screen := by sorry
+
+@[kills history_resumes]
+theorem history_resumes_rejects_skipping :
+    ¬App.Serve.Resumes.of Terminal.ops (App.Serve.Screener.skipsMissed App.Serve.screen) := by sorry
+
+@[kills history_resumes]
+theorem history_resumes_rejects_rereporting :
+    ¬App.Serve.Resumes.of Terminal.ops
+        (App.Serve.Screener.rereports Terminal.ops App.Serve.screen) := by
   sorry
 
 theorem table_history (evs : List App.Serve.Event) (key : App.Serve.Id) (states : List Vt.Vt)
