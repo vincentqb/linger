@@ -22,7 +22,10 @@ serve it or give up. Each of these two is the sum of the waits on its path and a
 `disk_waits_bounded` holds it to. A command on a `name@host` session waits for each answer it
 awaits of its host's `serve` `remoteWaitMs`, longer than any of these, which `one_request` holds
 linger's remote client to. A host's `serve` that has yet to answer a client and has written it
-nothing for `noticeMs` writes it that it still works on its requests (`pending_noticed`). -/
+nothing for `noticeMs` writes it that it still works on its requests (`pending_noticed`), so that
+a `wait` on a `name@host` session, whose answer comes when its session ends, finds a lost link once
+the host has written nothing for `remoteWaitMs`, a silence that a live link, which holds a line at
+most `lagMs`, never reaches (`dead_links_found`). -/
 
 namespace Linger.App.Patience
 
@@ -84,16 +87,28 @@ does a transport that first asks its user for a password; past it, linger takes 
 ends the transport, and says that the host gave no answer in time, so that no lost link holds a
 command for the hours a connection takes to fail. `wait`'s answer, which comes as its session
 ends, and the conversation of an attach or a table, which a person leaves with the detach key,
-wait for none (`Serve.Remote.unawaited`). -/
+wait for none (`Serve.Remote.unawaited`); but `wait` takes the link of a host that notices it
+(`Serve.Remote.noticed`) as lost once the host has written nothing for as long, ends the
+transport, and says that the host wrote nothing for that long. -/
 @[expose]
 def remoteWaitMs : Nat := 300000
 
 /-- How long a host's `serve` that has yet to answer a request of its client's writes the client
 nothing before it writes that it still works on its requests (`Serve.Effect.pending`): thirty
 seconds, so that a client that awaits an answer that may take hours, as `wait`'s, hears from a
-live host at least that often. A later build may lower it but never raise it, since a client that
-awaits such an answer may judge a host of this build or a later one by it. -/
+live host at least that often, and tells a live link from a lost one by its silence. A later build
+may lower it but never raise it: a client of this build or a later one takes the link of a host of
+`Serve.Remote.noticeBuild` or a later build as lost once the host was silent for longer than this
+and `lagMs` together (`dead_links_found`), and no host's build changes how long an earlier client
+waits. -/
 @[expose]
 def noticeMs : Nat := 30000
+
+/-- The longest a live link holds a line of a host's `serve` past when the host was to write it:
+four minutes, for a host so loaded that its notice is late, and for a transport that holds what it
+carries while its connection rides out a short outage. A notice reaches a client within `noticeMs`
+and this, less than `remoteWaitMs`, past which linger takes a silent host's link as lost. -/
+@[expose]
+def lagMs : Nat := 240000
 
 end Linger.App.Patience

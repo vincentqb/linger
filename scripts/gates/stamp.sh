@@ -44,12 +44,14 @@ for phrase in "a host of build $fenced_build or later" "a build before $fenced_b
   tr '\n' ' ' < README.md | grep -q "$phrase" \
     || fail "README.md must name the first build whose serve fences a control as \"$phrase\""
 done
-# The first build whose `send` tells what its session's daemon dropped (`Remote.sendCountBuild`) and
-# the first whose `serve` tells what a daemon dropped of keys (`Remote.keyCountBuild`), which linger
-# reads in a host's welcome, are the steps that brought them: the step of the oldest commit that
-# wrote the count (`Send.Heard`'s confirmed count, `Near.answer`), or this tree's while it writes it
-# first; README.md names each as the hosts whose answers linger takes as no confirmation. A shallow
-# clone checks only that each is no later than this build.
+# The first build whose `send` tells what its session's daemon dropped (`Remote.sendCountBuild`),
+# the first whose `serve` tells what a daemon dropped of keys (`Remote.keyCountBuild`) and the
+# first whose `serve` tells a client it has yet to answer that it still works on its requests
+# (`Remote.noticeBuild`), which linger reads in a host's welcome, are the steps that brought them:
+# the step of the oldest commit that wrote the count or the notice (`Send.Heard`'s confirmed count,
+# `Near.answer`, `Effect.pending`), or this tree's while it writes it first; README.md names each
+# as the hosts whose answers linger takes as no confirmation, or whose silence it never takes for a
+# lost link. A shallow clone checks only that each is no later than this build.
 counted_build() {                         # counted_build <name> <marker> <path> <what>
   counted="$(code_grep "^def Remote[.]$1 : Nat := [0-9]+\$" 'Linger/App/*.lean' \
     | sed -n 's/.*:= \([0-9][0-9]*\)$/\1/p')"
@@ -73,3 +75,5 @@ counted_build sendCountBuild '| confirmed (dropped : Nat)' Linger/App/CoreSpec/C
   "send tells what its session's daemon dropped"
 counted_build keyCountBuild 'def Near.answer' Linger/App/CoreSpec.lean \
   "serve tells what a daemon dropped of keys"
+counted_build noticeBuild 'def Effect.pending' Linger/App/CoreSpec/Serve.lean \
+  "serve tells a client it has yet to answer that it still works on its requests"

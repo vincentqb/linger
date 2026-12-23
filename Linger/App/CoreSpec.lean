@@ -129,6 +129,20 @@ def Remote.Before (messages : List Value) (build threshold : Nat) : Prop :=
     Remote.answerOf messages 1 "result" = some welcome.json ∧
       welcome.protocolVersion ∈ versions ∧ welcome.serverInfo.build = build ∧ build < threshold
 
+/-- The first build whose `serve` writes a client it has yet to answer and has written nothing for
+`Patience.noticeMs` that it still works on its requests (`Effect.pending`): the step that brought
+that, which `scripts/gates.sh` reads in the commit that first wrote `Effect.pending`. -/
+@[expose]
+def Remote.noticeBuild : Nat := 587
+
+/-- **A host's `serve` is of the build `threshold` or a later one**: it shook hands as such a
+build. -/
+@[expose]
+def Remote.Since (messages : List Value) (threshold : Nat) : Prop :=
+  ∃ welcome : Welcome,
+    Remote.answerOf messages 1 "result" = some welcome.json ∧
+      welcome.protocolVersion ∈ versions ∧ threshold ≤ welcome.serverInfo.build
+
 /-- **What a host answered the call**, request 2, of the answers whose codes `code` gives: its
 result, exactly a `Result` whose `answer` and `code` are the answer's name and code, and which shows
 `shows`; or, where no result answered it and an error did, as a method a `serve` does not answer or
@@ -291,6 +305,35 @@ def Remote.Overdue (says : String → Bool → List String → List String) (cle
     errors.map (fun line => clean host ++ ": " ++ clean line) ++
       [Remote.overdueWords (clean host) untold]
 
+/-- The methods of a host's `serve` whose answer linger awaits for no stated time, but whose link
+it takes as lost once a host that notices them has written nothing for `Patience.remoteWaitMs`:
+`session/wait`'s, during which such a host writes that it still works on its requests at least
+every `Patience.noticeMs` (`Effect.pending`). An attach's and a table's, which a person may leave
+quiet for hours, are not among them. -/
+@[expose]
+def Remote.noticed : List String := ["session/wait"]
+
+/-- What linger says last of a host, named as clean text, whose `serve` wrote nothing for
+`Patience.remoteWaitMs` while linger awaited its answer to a call it notices, once it has ended
+the host's transport: that the host wrote nothing for that many seconds, and that the command
+changed nothing there, as no method linger notices changes anything there (`Remote.reads`). -/
+@[expose]
+def Remote.deadWords (host : String) : String :=
+  "linger serve on '" ++ host ++ "' wrote nothing for " ++
+    toString (Patience.remoteWaitMs / 1000) ++
+    " s, so linger ended its transport: it changed nothing there"
+
+/-- **What linger says of a host whose link it found dead**, of how `says` says it, of what the
+host's transport wrote on standard error, and of how `clean` makes a line clean text: each line the
+transport wrote on standard error, in order, as the host's, its name and then the line, and then
+that the host's `serve` wrote nothing for `Patience.remoteWaitMs`, that linger ended its transport
+and that the command changed nothing there (`Remote.deadWords`). -/
+@[expose]
+def Remote.Dead (says : String → List String → List String) (clean : String → String)
+    (host : String) (errors : List String) : Prop :=
+  says host errors =
+    errors.map (fun line => clean host ++ ": " ++ clean line) ++ [Remote.deadWords (clean host)]
+
 /-- **`ls -r` lists the sessions of the hosts that listed, and finds whether every host did**, of
 how `rows` makes a host's rows of the records its `sessions/list` returned and how `listing` lists
 them, of each host with the records it listed, none for a host that listed nothing, as one that
@@ -314,10 +357,11 @@ def Remote.Listing (rows : String → List Record → List Record)
 what the host wrote and its command's exit status, finds and says what the host answered and
 makes the host's rows of the records it listed, what it says of a host that gave no answer it
 reads, how long it waits for each answer and what it finds and says of a host that gave none in
-that time, what `ls -r` lists of its hosts and what it finds, how it relays the host's attach and
-writes the keys typed into it, what it takes of the host's table, on which hosts it opens no
-writable attach or table, the lines it writes the host's `serve`, and how it reads the lines the
-host's `serve` writes. linger's is `Linger.App.Serve.remote`. -/
+that time, how long it waits for a host that notices a call to write something and what it says of
+one that wrote nothing in that time, what `ls -r` lists of its hosts and what it finds, how it
+relays the host's attach and writes the keys typed into it, what it takes of the host's table, on
+which hosts it opens no writable attach or table, the lines it writes the host's `serve`, and how
+it reads the lines the host's `serve` writes. linger's is `Linger.App.Serve.remote`. -/
 structure RemoteClient where
   /-- The method and params of the call that asks a host a request, of the session it names and
   the input it carries, or none when the request takes no remote call (`Remote.call`). -/
@@ -346,6 +390,15 @@ structure RemoteClient where
   /-- The lines a command says then of a host, of whether it can tell what was done there and of
   the lines its transport wrote on standard error (`Remote.Overdue`). -/
   overdueSays : String → Bool → List String → List String
+  /-- How long, in milliseconds, a command on a `name@host` session waits for its host's `serve` to
+  write something while it awaits the host's answer to a call of a method, from when it last did,
+  of what the host wrote and the method, past which it takes the link as lost, ends the transport,
+  and finds what it finds of a host that gave no answer in time to a call it wrote (`overdue`); none
+  where it waits for the answer alone, as long as `answerMs` says. -/
+  deadMs : List Value → String → Option Nat
+  /-- The lines a command says then of a host, of the lines its transport wrote on standard error
+  (`Remote.Dead`). -/
+  deadSays : String → List String → List String
   /-- The remote rows of `ls -r` and what it finds, of each host with the records it listed, or
   none for a host that listed nothing (`Remote.Listing`). -/
   listing : List (String × Option (List Record)) → List Record × Api.Found
@@ -609,6 +662,33 @@ def OneRequest {W : Session.Wire.Codec} (J : Json) (C : Cli) (M : Machine W) (R 
         (R.hostRun R.hostStart chunks).1 =
           (R.hostFeed R.hostStart
               (ByteArray.mk (Received.heldAt hostLineCap chunks.flatten).toArray)).1
+
+/-- **A remote wait finds a lost link, and never cuts a live one**, of a connection, `M`
+(`Machine`), whose clock ticks once it wrote nothing for `M.noticeMs` (`Event.ticked`), what linger
+does as a remote host's client, `R` (`RemoteClient`), whose `deadMs` gives how long it waits for a
+host's `serve` to write something while it awaits an answer and whose `deadSays` what it says of a
+host that wrote nothing in that time, and linger's targets, `T`, whose `scrub` makes a name or a
+line clean text: linger waits for a host's `serve` to write something, while it awaits the host's
+answer to a call of a method, `Patience.remoteWaitMs`, exactly when the method is one it notices
+(`Remote.noticed`), `session/wait`, and the host shook hands as `Remote.noticeBuild` or a later
+build (`Remote.Since`), whose `serve` writes that it still works on its requests once it wrote
+nothing for `M.noticeMs` (`PendingNoticed`), and else waits for the answer alone
+(`RemoteClient.answerMs`), for no stated time of `wait`'s, so that it never cuts the wait of a host
+of an earlier build, which writes no such notice; that wait is longer than the connection's
+silence before its notice and the longest a live link holds a line (`Patience.lagMs`) together, so
+that a live link's notice always comes first; and of a host that wrote nothing in that time, whose
+transport linger ends, linger says what the transport wrote on standard error, as the host's, and
+then that the host wrote nothing for that long (`Remote.Dead`). -/
+@[expose, reducible]
+def DeadLinksFound {W : Session.Wire.Codec} (M : Machine W) (R : RemoteClient)
+    (T : Linger.Target.Targets) : Prop :=
+  (∀ (messages : List Value) (method : String) (ms : Nat),
+      R.deadMs messages method = some ms ↔
+        method ∈ Remote.noticed ∧
+          ms = Patience.remoteWaitMs ∧ Remote.Since messages Remote.noticeBuild) ∧
+    (∀ (messages : List Value) (method : String) (ms : Nat),
+      R.deadMs messages method = some ms → M.noticeMs + Patience.lagMs < ms) ∧
+    ∀ (host : String) (errors : List String), Remote.Dead R.deadSays T.scrub host errors
 
 /-- The notification that carries an update of an attach's stream, `session/output`, with these
 params. -/

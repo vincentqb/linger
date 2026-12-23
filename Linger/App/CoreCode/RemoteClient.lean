@@ -11,13 +11,14 @@ What linger does as the client of a remote host's `serve`, as the headlines stat
 a remote call (`Remote.call`), reads what the host wrote and its command's exit status
 (`Remote.heard`), finds and says what the host answered (`Remote.found`, `Remote.said`) and makes
 the host's rows of the records it listed (`Remote.rows`), what it says of a host that gave no
-answer it reads (`Remote.unheard`), what `ls -r` lists of its hosts and what it finds
-(`Remote.listing`), how it relays the host's attach
-(`Remote.relay`) and writes the keys typed into it (`Remote.keys`), what it takes of the host's
-table (`Remote.tableRelay`), on which hosts it opens no writable attach or table
-(`Remote.refusing`), of which hosts it takes the answers of a send and of a control's keys as no
-confirmation (`Remote.sendUncounted`, `Remote.keysUncounted`), and the lines it writes the host's
-`serve`, the spec's, each written by ExactJSON's `Value.render`: its handshake
+answer it reads (`Remote.unheard`), how long it waits for a host that notices its call to write
+something and what it says of one that wrote nothing in that time (`Remote.deadMs`,
+`Remote.deadSays`), what `ls -r` lists of its hosts and what it finds (`Remote.listing`), how it
+relays the host's attach (`Remote.relay`) and writes the keys typed into it (`Remote.keys`), what
+it takes of the host's table (`Remote.tableRelay`), on which hosts it opens no writable attach or
+table (`Remote.refusing`), of which hosts it takes the answers of a send and of a control's keys as
+no confirmation (`Remote.sendUncounted`, `Remote.keysUncounted`), and the lines it writes the
+host's `serve`, the spec's, each written by ExactJSON's `Value.render`: its handshake
 (`Remote.handshake`), a request's line (`Remote.request`), a call's lines (`Remote.lines`), an
 attach's, a table's and a forwarded control's lines (`Remote.up`, `Remote.noted`,
 `Remote.forwarded`), its leaving (`Remote.leave`) and a table's request (`Remote.tabling`), and how
@@ -113,11 +114,12 @@ def Remote.carriesKeys : Session.Wire.Msg → Bool
   | .input _ | .keys _ => true
   | _ => false
 
-/-- What linger does as a remote host's client, the bundle `one_request`, `older_hosts` and
-`subscriptions_exact` state: each field is the function of its name, which the pure code calls by
-that name and the `WorldCode` modules through the bundle, each writer of the lines linger writes a
-host's `serve` with ExactJSON's `Value.render`, and those of keys with `Remote.keys`, and a host's
-lines read up to `hostLineCap`, from a reader that holds nothing (`Reader.feed`). -/
+/-- What linger does as a remote host's client, the bundle `one_request`, `dead_links_found`,
+`older_hosts` and `subscriptions_exact` state: each field is the function of its name, which the
+pure code calls by that name and the `WorldCode` modules through the bundle, each writer of the
+lines linger writes a host's `serve` with ExactJSON's `Value.render`, and those of keys with
+`Remote.keys`, and a host's lines read up to `hostLineCap`, from a reader that holds nothing
+(`Reader.feed`). -/
 def remote : RemoteClient where
   call := Remote.call
   heard := Remote.heard
@@ -128,6 +130,8 @@ def remote : RemoteClient where
   answerMs := Remote.answerMs
   overdue := Remote.overdue
   overdueSays := Remote.overdueSays
+  deadMs := Remote.deadMs
+  deadSays := Remote.deadSays
   listing := Remote.listing
   relay := Remote.relay
   tableRelay := Remote.tableRelay

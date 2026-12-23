@@ -59,7 +59,10 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     (10 s), after which its transport is stopped. A command's reads and writes of its host's
 #     `serve` wait as its talk's do, below, each answer it awaits until its method's
 #     `Serve.remote.answerMs` (`remoteWaitMs`, 5 min) from when it began to write the call, the
-#     handshake's among them and a bridge's, and its host's end once its answers came, endMs.
+#     handshake's among them and a bridge's, while awaiting the answer of a call that
+#     `Serve.remote.deadMs` names, its host's next bytes until deadMs (`remoteWaitMs`, 5 min) from
+#     its last, and once that passed, a look at what the host wrote that waits for nothing
+#     (`Talk.written`), and its host's end once its answers came, endMs.
 #   App/WorldCode/Serve: standard input, with no timeout: `serve` wakes only for input, and
 #     `serve-table` for its pane's input once its table opened, a closed standard output, and its
 #     table's opening and end; while a subscription is open, its sampler's next
@@ -176,6 +179,7 @@ Linger/App/WorldCode/Api.lean: let revs ← poll #[stdinFd, fd] #[POLLIN, POLLIN
 Linger/App/WorldCode/Api.lean: discard <| nap (first + Linger.App.client.heldNameMs) 20
 Linger/App/WorldCode/Api.lean: discard <| nap (deadline.elim next (min next)) 1000
 Linger/App/WorldCode/Api.lean: discard <| nap (taken + Linger.App.client.heldNameMs) 20
+Linger/App/WorldCode/Remote.lean: let revents ← poll #[fd] #[POLLIN] 0
 Linger/App/WorldCode/Remote.lean: let _ ← poll #[ours] #[POLLIN] (-1)
 Linger/App/WorldCode/Remote.lean: unless ← nap letGo 20 do
 Linger/App/WorldCode/Remote.lean: unless ← nap deadline 20 do

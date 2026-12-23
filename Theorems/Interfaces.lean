@@ -22,6 +22,7 @@ import all Linger.App.Proofs.Cli
 import all Linger.App.Proofs.JsonRpc
 import all Linger.App.Proofs.JsonRpc.Lines
 import all Linger.App.Proofs.Pending
+import all Linger.App.Proofs.Dead
 import all Linger.App.Proofs.Request
 import all Linger.App.Proofs.HostLines
 import all Linger.App.Proofs.Request.Counts
@@ -1476,6 +1477,88 @@ theorem one_request_rejects_keys_unforwarded :
         3)
       (.keys [])
   simp [App.Serve.RemoteClient.keysUnforwarded, App.Serve.Remote.forwarded] at written
+
+theorem dead_links_found : App.Serve.DeadLinksFound App.Serve.impl App.Serve.remote Target.impl :=
+  App.Serve.dead_links_found_holds
+
+/-- Some host's `serve` is of a build or a later one: one that welcomes as that build, request 1's
+answer. -/
+private theorem hello_since (build threshold : Nat) (since : threshold ≤ build) :
+    ∃ messages, App.Serve.Remote.Since messages threshold :=
+  ⟨[.table
+        #[("id", .integer 1), ("jsonrpc", .string "2.0"),
+          ("result", (App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" build).json)]],
+    App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" build, by
+    simp [App.Serve.Remote.answerOf, App.Serve.response?, App.Serve.member?,
+      ExactJSON.RPC.RequestId.of?, List.lookup],
+    List.mem_singleton.mpr rfl, since⟩
+
+/-- A host whose `serve` is of `Remote.noticeBuild` is one linger waits for, as it awaits its
+`wait`'s answer, as long as `Patience.remoteWaitMs`. -/
+private theorem waits_noticed :
+    ∃ messages,
+      App.Serve.Remote.Since messages App.Serve.Remote.noticeBuild ∧
+        App.Serve.Remote.deadMs messages "session/wait" = some App.Patience.remoteWaitMs := by
+  obtain ⟨messages, since⟩ := hello_since _ _ (Nat.le_refl App.Serve.Remote.noticeBuild)
+  exact
+    ⟨messages, since,
+      (App.Serve.Remote.deadMs_iff messages "session/wait" _).mpr
+        ⟨List.mem_singleton.mpr rfl, rfl, since⟩⟩
+
+theorem dead_links_found_rejects_sparse :
+    ¬App.Serve.DeadLinksFound (App.Serve.Machine.sparse App.Serve.impl) App.Serve.remote
+        Target.impl := by
+  intro h
+  obtain ⟨messages, _, waits⟩ := waits_noticed
+  have longer := h.2.1 messages "session/wait" App.Patience.remoteWaitMs (by simpa using waits)
+  simp only [App.Serve.Machine.sparse] at longer
+  exact absurd longer (by decide)
+
+theorem dead_links_found_rejects_waits_dead :
+    ¬App.Serve.DeadLinksFound App.Serve.impl (App.Serve.RemoteClient.waitsDead App.Serve.remote)
+        Target.impl := by
+  intro h
+  obtain ⟨messages, since, _⟩ := waits_noticed
+  have waits :=
+    (h.1 messages "session/wait" App.Patience.remoteWaitMs).mpr
+      ⟨List.mem_singleton.mpr rfl, rfl, since⟩
+  simp [App.Serve.RemoteClient.waitsDead] at waits
+
+theorem dead_links_found_rejects_impatient :
+    ¬App.Serve.DeadLinksFound App.Serve.impl (App.Serve.RemoteClient.impatient App.Serve.remote)
+        Target.impl := by
+  intro h
+  obtain ⟨messages, _, waits⟩ := waits_noticed
+  have impatient :=
+    (h.1 messages "session/wait" App.Patience.noticeMs).mp
+      (by simp [App.Serve.RemoteClient.impatient, waits])
+  exact absurd impatient.2.1 (by decide)
+
+theorem dead_links_found_rejects_unfenced :
+    ¬App.Serve.DeadLinksFound App.Serve.impl (App.Serve.RemoteClient.unfenced App.Serve.remote)
+        Target.impl := by
+  intro h
+  obtain ⟨_, _, welcome, answered, _⟩ :=
+    (h.1 [] "session/wait" App.Patience.remoteWaitMs).mp
+      (by simp [App.Serve.RemoteClient.unfenced, App.Serve.Remote.noticed])
+  simp [App.Serve.Remote.answerOf] at answered
+
+theorem dead_links_found_rejects_unscoped :
+    ¬App.Serve.DeadLinksFound App.Serve.impl (App.Serve.RemoteClient.unscoped App.Serve.remote)
+        Target.impl := by
+  intro h
+  obtain ⟨messages, _, waits⟩ := waits_noticed
+  have attached :=
+    (h.1 messages "session/attach" App.Patience.remoteWaitMs).mp
+      (by simp [App.Serve.RemoteClient.unscoped, waits])
+  simp [App.Serve.Remote.noticed] at attached
+
+theorem dead_links_found_rejects_dead_mutes :
+    ¬App.Serve.DeadLinksFound App.Serve.impl (App.Serve.RemoteClient.deadMutes App.Serve.remote)
+        Target.impl := by
+  intro h
+  have said := congrArg List.length (h.2.2 "far" ["x"])
+  simp [App.Serve.RemoteClient.deadMutes, App.Serve.Remote.deadSays] at said
 
 theorem older_hosts :
     App.Serve.Remote.Older App.Serve.remote.heard App.Serve.remote.relay

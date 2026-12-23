@@ -2395,15 +2395,15 @@ to do (`remoteRefusal`, `remoteUnwelcomed`), as is a writable attach or table of
 host whose `serve` is of a build before `Serve.Remote.fencedBuild`, naming that build
 (`Serve.Remote.staleRefusal`), and one that answered nothing linger reads is refused, saying what
 its transport wrote and that its `serve` gave no answer (`Serve.Remote.unheard`). A host whose
-`serve` gave no answer within the wait for it (`Serve.remote.answerMs`), whose transport linger
-ended, finds what `Serve.remote.overdue` finds of the method it awaited and of whether linger wrote
-any of its call, that it cannot tell what was done there or that nothing was, saying what its
-transport wrote and so (`Serve.remote.overdueSays`). -/
+`serve` gave no answer within the wait for it (`Serve.remote.answerMs`), or wrote nothing for as
+long as `Serve.remote.deadMs` says while linger awaited its answer, whose transport linger ended,
+finds what `Serve.remote.overdue` finds of the method it awaited and of whether linger wrote any of
+its call, that it cannot tell what was done there or that nothing was, saying what its transport
+wrote and so (`Linger.App.Remote.Asked.gaveUp`). -/
 private def remoteReply (env : Env) (request : Request) (host : String)
     (asked : Linger.App.Remote.Asked) : IO Reply := do
-  if let some (method, written) := asked.overdue then
-    let found := Linger.App.Serve.remote.overdue method written
-    for line in Linger.App.Serve.remote.overdueSays host (found == .untold) asked.errors do
+  if let some (found, says) := asked.gaveUp host then
+    for line in says do
       say env line
     return { found }
   if let some build := asked.stale then
@@ -2500,7 +2500,7 @@ private def remoteRequest (env : Env) (request : Request) (name host : String) :
       remoteReply env request host
           (←
             Linger.App.Remote.ask transport remote.terminal env.client method params
-                Linger.App.Serve.remote.answerMs)
+                Linger.App.Serve.remote.answerMs Linger.App.Serve.remote.deadMs)
     | none =>
       say env s!"no method of linger serve performs this on '{Linger.Target.Remote.scrub host}'"
       return { found := .invalid }

@@ -695,7 +695,8 @@ inductive Found where
   the one it asked, whose queue of connections stayed full, as the queue of a daemon that takes
   no connection stays, so that it took none of the command's (`Session.connectWaitMs`), or a
   host's `serve`, which gave no answer within `Patience.remoteWaitMs` to a command that asked it
-  nothing that changes anything there (`Serve.Remote.reads`). -/
+  nothing that changes anything there (`Serve.Remote.reads`), or wrote nothing for that long while
+  `wait` awaited its answer (`Serve.Remote.noticed`). -/
   | late
   /-- The daemon it began took its request and did not say, within the waits linger states
   (`Patience.takenWaitMs`), whether the program started: that daemon decides it, and the command

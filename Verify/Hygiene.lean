@@ -383,7 +383,7 @@ def run : IO UInt32 := do
         [("Linger/Session/CoreCode/Build.lean", "def stamp : String := \"linger-build:1\"\n"),
           ("Linger/App/Remote.lean",
             "def Remote.fencedBuild : Nat := 1\ndef Remote.sendCountBuild : Nat := 1\n\
-            def Remote.keyCountBuild : Nat := 1\n"),
+            def Remote.keyCountBuild : Nat := 1\ndef Remote.noticeBuild : Nat := 1\n"),
           ("README.md", "Fenced on a host of build 1 or later, and not on a build before 1.\n"),
           ("input.lean", "def value := 1\n")] do
         IO.FS.createDirAll (repo / path).parent.get!

@@ -1381,6 +1381,14 @@ def Remote.builtBefore (threshold : Nat) (messages : List ExactJSON.Value) : Opt
     else none
   | none => none
 
+/-- Whether a host's `serve` shook hands (`Remote.shook`) as the build `threshold` or a later one,
+as its welcome's `serverInfo` names its build (`Remote.Since`). -/
+def Remote.since (threshold : Nat) (messages : List ExactJSON.Value) : Bool :=
+  match (Remote.answerOf messages 1 "result").bind (Remote.exactly (α := Welcome)) with
+  | some welcome =>
+    versions.contains welcome.protocolVersion && threshold ≤ welcome.serverInfo.build
+  | none => false
+
 /-- **The build of a host's `serve` whose answer of a request linger takes as no confirmation**:
 the answer `done` or not done of a send, on a host that shook hands as a build before
 `Remote.sendCountBuild` (`Remote.builtBefore`), whose `send` answers `done` whatever its session's
@@ -1554,6 +1562,26 @@ def Remote.overdueSays (host : String) (untold : Bool) (errors : List String) : 
   errors.map
       (fun line => Linger.Target.Remote.scrub host ++ ": " ++ Linger.Target.Remote.scrub line) ++
     [Remote.overdueWords (Linger.Target.Remote.scrub host) untold]
+
+/-- **How long a command waits for its host's `serve` to write something while it awaits the
+host's answer to a call of `method`**, of what the host wrote: `Patience.remoteWaitMs` for a
+method linger notices (`Remote.noticed`), `session/wait`, on a host that shook hands as
+`Remote.noticeBuild` or a later build (`Remote.since`), whose `serve` writes that it still works on
+its requests at least every `Patience.noticeMs`; none otherwise, where the command waits for the
+answer alone (`Remote.answerMs`). -/
+def Remote.deadMs (messages : List ExactJSON.Value) (method : String) : Option Nat :=
+  if Remote.noticed.contains method && Remote.since Remote.noticeBuild messages then
+    some Patience.remoteWaitMs
+  else none
+
+/-- **What a command says of a host whose link it found dead**, of the lines its transport wrote on
+standard error: each of those lines as the host's, its name and then the line, each made clean
+text, then that the host's `serve` wrote nothing for `Patience.remoteWaitMs`, that linger ended its
+transport and that the command changed nothing there (`Remote.deadWords`). -/
+def Remote.deadSays (host : String) (errors : List String) : List String :=
+  errors.map
+      (fun line => Linger.Target.Remote.scrub host ++ ": " ++ Linger.Target.Remote.scrub line) ++
+    [Remote.deadWords (Linger.Target.Remote.scrub host)]
 
 /-- **What `ls -r` lists of its hosts**, each with the records it listed, none for a host that
 listed nothing: the rows of each host that listed (`Remote.rows`), in host order, and nothing of a

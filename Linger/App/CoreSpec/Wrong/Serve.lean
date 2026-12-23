@@ -4374,6 +4374,43 @@ came, dropping what its transport wrote on standard error, which says why. -/
 def RemoteClient.overdueMutes (R : RemoteClient) : RemoteClient :=
   { R with overdueSays := fun host untold _ => R.overdueSays host untold [] }
 
+/-- A wrong remote client: one that waits for `wait`'s answer for no stated time even of a host
+that notices it, as linger did, so that a lost link holds a remote `wait` for the hours its
+connection takes to fail. -/
+@[expose]
+def RemoteClient.waitsDead (R : RemoteClient) : RemoteClient :=
+  { R with deadMs := fun _ _ => none }
+
+/-- A wrong remote client: one that takes a host's link as lost once the host wrote nothing for as
+long as it waits between its notices, so that a notice that a loaded host or its transport holds
+back cuts a live `wait`. -/
+@[expose]
+def RemoteClient.impatient (R : RemoteClient) : RemoteClient :=
+  { R with
+    deadMs := fun messages method =>
+      (R.deadMs messages method).map fun _ => Patience.noticeMs }
+
+/-- A wrong remote client: one that takes any host that wrote nothing for a while for lost, though
+the `serve` of a build before `Remote.noticeBuild` writes no notice, and so cuts every `wait` on
+such a host that its session outlasts. -/
+@[expose]
+def RemoteClient.unfenced (R : RemoteClient) : RemoteClient :=
+  { R with
+    deadMs := fun _ method =>
+      if method ∈ Remote.noticed then some Patience.remoteWaitMs else none }
+
+/-- A wrong remote client: one that takes a host that wrote nothing for a while for lost whatever
+it awaits, and so cuts an attach or a table that a person leaves quiet, as it does a `wait`. -/
+@[expose]
+def RemoteClient.unscoped (R : RemoteClient) : RemoteClient :=
+  { R with deadMs := fun messages _ => R.deadMs messages "session/wait" }
+
+/-- A wrong remote client: one that says of a host whose link it found dead only that it wrote
+nothing, dropping what its transport wrote on standard error, which says why. -/
+@[expose]
+def RemoteClient.deadMutes (R : RemoteClient) : RemoteClient :=
+  { R with deadSays := fun host _ => R.deadSays host [] }
+
 /-- A wrong remote client: one that takes of each frame of a host's table the grid alone, as if
 nothing passed. -/
 @[expose]

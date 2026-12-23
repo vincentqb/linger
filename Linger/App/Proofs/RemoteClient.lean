@@ -51,6 +51,15 @@ theorem remote_overdue : remote.overdue = Remote.overdue := rfl
 @[simp]
 theorem remote_overdueSays : remote.overdueSays = Remote.overdueSays := rfl
 
+/-- linger waits for a host that notices its call to write something as long as `Remote.deadMs`
+says. -/
+@[simp]
+theorem remote_deadMs : remote.deadMs = Remote.deadMs := rfl
+
+/-- linger says of a host whose link it found dead the lines `Remote.deadSays` gives. -/
+@[simp]
+theorem remote_deadSays : remote.deadSays = Remote.deadSays := rfl
+
 /-- linger relays a host's attach as `Remote.relay` relays it. -/
 @[simp]
 theorem remote_relay : remote.relay = Remote.relay := rfl

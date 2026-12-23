@@ -1750,6 +1750,45 @@ theorem one_request_rejects_overdue_mutes :
         (App.Serve.RemoteClient.overdueMutes App.Serve.remote) Target.impl Display.status := by
   sorry
 
+theorem dead_links_found :
+    App.Serve.DeadLinksFound App.Serve.impl App.Serve.remote Target.impl := by sorry
+
+@[kills dead_links_found]
+theorem dead_links_found_rejects_sparse :
+    ¬App.Serve.DeadLinksFound (App.Serve.Machine.sparse App.Serve.impl) App.Serve.remote
+        Target.impl := by
+  sorry
+
+@[kills dead_links_found]
+theorem dead_links_found_rejects_waits_dead :
+    ¬App.Serve.DeadLinksFound App.Serve.impl (App.Serve.RemoteClient.waitsDead App.Serve.remote)
+        Target.impl := by
+  sorry
+
+@[kills dead_links_found]
+theorem dead_links_found_rejects_impatient :
+    ¬App.Serve.DeadLinksFound App.Serve.impl (App.Serve.RemoteClient.impatient App.Serve.remote)
+        Target.impl := by
+  sorry
+
+@[kills dead_links_found]
+theorem dead_links_found_rejects_unfenced :
+    ¬App.Serve.DeadLinksFound App.Serve.impl (App.Serve.RemoteClient.unfenced App.Serve.remote)
+        Target.impl := by
+  sorry
+
+@[kills dead_links_found]
+theorem dead_links_found_rejects_unscoped :
+    ¬App.Serve.DeadLinksFound App.Serve.impl (App.Serve.RemoteClient.unscoped App.Serve.remote)
+        Target.impl := by
+  sorry
+
+@[kills dead_links_found]
+theorem dead_links_found_rejects_dead_mutes :
+    ¬App.Serve.DeadLinksFound App.Serve.impl (App.Serve.RemoteClient.deadMutes App.Serve.remote)
+        Target.impl := by
+  sorry
+
 theorem older_hosts :
     App.Serve.Remote.Older App.Serve.remote.heard App.Serve.remote.relay
       App.Serve.remote.tableRelay := by

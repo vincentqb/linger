@@ -570,7 +570,13 @@ that, linger takes the link as lost: it ends the command's transport, with SIGTE
 transport shares the terminal, says each line the transport wrote on standard error, prefixed with
 the host, then `no answer from linger serve on 'HOST' within 300 s, so linger ended its transport:
 it changed nothing there`, or `it cannot tell what was done there` once it wrote some of a request
-that changes something, and exits 124. A host of a build before 396
+that changes something, and exits 124. While `wait` waits for its answer, a host of build 587
+or later writes that it still works on the wait every 30 s, so a `wait` there that hears nothing
+from the host for 5 minutes takes the link as lost in the same way: it ends the transport, says
+each line the transport wrote on standard error, prefixed with the host, then `linger serve on
+'HOST' wrote nothing for 300 s, so linger ended its transport: it changed nothing there`, and exits
+124; on a build before 587, which writes no such notice, `wait` waits for the answer alone. A host
+of a build before 396
 answers a send `done` whatever its session's daemon dropped, so a send there that the host
 answered 0 or 1 exits 125, saying `HOST runs build N of linger, whose send does not tell what its
 session's daemon drops, so what was sent may or may not have reached the session; upgrade it`.

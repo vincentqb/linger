@@ -185,6 +185,47 @@ theorem Remote.keysUncounted_iff (keys : Bool) (messages : List Value) (build : 
   | true => simp [Remote.builtBefore_iff]
   | false => simp
 
+/-- **Whether a host's `serve` is of a build or a later one is `Remote.Since`.** -/
+theorem Remote.since_iff (threshold : Nat) (messages : List Value) :
+    Remote.since threshold messages = true ↔ Remote.Since messages threshold := by
+  unfold Remote.since Remote.Since
+  cases answered : Remote.answerOf messages 1 "result" with
+  | none => simp
+  | some result =>
+    simp only [Option.bind_some, Option.some.injEq]
+    cases read : (exactly result : Option Welcome) with
+    | none =>
+      simp only [Bool.false_eq_true, false_iff, not_exists, not_and]
+      intro welcome same _ _
+      rw [same, (exactly_iff _ welcome).mpr (toValue_welcome welcome)] at read
+      cases read
+    | some welcome =>
+      have written := (exactly_iff result welcome).mp read
+      rw [toValue_welcome] at written
+      simp only [Bool.and_eq_true, decide_eq_true_eq]
+      constructor
+      · intro fits
+        exact ⟨welcome, written.symm, by simpa [versions] using fits.1, fits.2⟩
+      · rintro ⟨other, same, speaks, built⟩
+        have : other = welcome := by
+          rw [same, (exactly_iff _ other).mpr (toValue_welcome other)] at read
+          exact Option.some.inj read
+        subst this
+        exact ⟨by simpa [versions] using speaks, built⟩
+
+/-- **How long linger waits for a host to write something**: `Remote.deadMs` gives a wait exactly
+of a method linger notices, on a host whose `serve` is of `Remote.noticeBuild` or a later build, and
+that wait is `Patience.remoteWaitMs`. -/
+theorem Remote.deadMs_iff (messages : List Value) (method : String) (ms : Nat) :
+    Remote.deadMs messages method = some ms ↔
+      method ∈ Remote.noticed ∧
+        ms = Patience.remoteWaitMs ∧ Remote.Since messages Remote.noticeBuild := by
+  unfold Remote.deadMs
+  rw [← Remote.since_iff]
+  by_cases noticed : method ∈ Remote.noticed
+  · cases Remote.since Remote.noticeBuild messages <;> simp [noticed, eq_comm]
+  · simp [noticed]
+
 /-- **Whether a host refused `serve` with a usage answer is `Remote.Usage`.** -/
 theorem Remote.usage_iff (messages : List Value) (status : UInt32) :
     Remote.usage messages status = true ↔ Remote.Usage messages status := by
@@ -676,6 +717,11 @@ once it wrote any of a call that changes something there, and else that nothing 
 theorem Remote.overdue_written (method : String) :
     Remote.overdue method true = if method ∈ Remote.reads then .late else .untold := by
   by_cases h : method ∈ Remote.reads <;> simp [Remote.overdue, h]
+
+/-- **What linger says of a host whose link it found dead is each line its transport wrote on
+standard error, as the host's, and then that the host wrote nothing for that long.** -/
+theorem Remote.dead_eq (host : String) (errors : List String) :
+    Remote.Dead Remote.deadSays Linger.Target.Remote.scrub host errors := rfl
 
 /-! ## A remote attach -/
 
