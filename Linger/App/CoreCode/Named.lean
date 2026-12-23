@@ -2,7 +2,7 @@ module
 
 public import Linger.App.CoreSpec.Commands
 import Linger.Display.CoreCode.Listing
-import Linger.Session.CoreCode
+import Linger.Session.CoreCode.Record
 
 public section
 

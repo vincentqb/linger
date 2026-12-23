@@ -46,7 +46,7 @@ done
 # either name so. The identity suite refuses an empty entry and one whose read fails for every
 # command that takes a name, `attach` and `serve`'s screen among them.
 flat_has "$cli_code" 'private def findNamed [(]env : Env[)] [(]name : String[)] : IO [(]Except Found [(]Option Names[.]Ref[)][)] := do match ← Names[.]find name with [|] [.]ok found => return [.]ok found [|] [.]error why => return [.]error [(]← unresolvedFound env name why[)]' \
-  && flat_has "$cli_code" 'IO Found := do let [(]answer, text[)] := Linger[.]App[.]client[.]unresolved name [(]← Names[.]namesDir[)] why say env text return recoveryFound answer' \
+  && flat_has "$cli_code" 'IO Found := do let [(]answer, text[)] := Linger[.]App[.]client[.]unresolved name [(]← Paths[.]stateDir[)] why say env text return recoveryFound answer' \
   && flat_has "$cli_code" 'if let some [(]name, why[)]← unresolved[.]get then return ← unresolvedFound env name why' \
   && [ "$(code_count 'Names[.]find[[:space:]]' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*')" -eq 1 ] \
   || fail "a command finds the session a name leads to other than through findNamed, which refuses a name whose entry a read of the names directory tells nothing of (unread_refused)"
@@ -121,12 +121,15 @@ done
 # then its operands, after `--` or not (`Api.readLine`), and that line as its `Op`'s request
 # (`Api.ofLine`), `Api.perform` takes the transition `Api.plan` gives the request, and
 # the exit status is `Api.answer`'s, each through the command line's bundle, `Linger.App.cli`; no
-# pattern of its own names a command word, which would be a second spelling no headline sees.
+# pattern of its own names a command word, which would be a second spelling no headline sees. What
+# a reply does once it is shown (`Reply.after`), a listing of every session's sweep, runs once its
+# rows are rendered, in the namespace of its request wherever its caller runs it (`afterIn`).
 for tie in \
   'let top := Linger[.]App[.]cli[.]top args match top, top[.]told with [|] [.]request request, _ =>' \
-  'let reply ← Linger[.]App[.]Api[.]perform env request render request reply[.]shown return Linger[.]App[.]cli[.]answer reply[.]found' \
+  'let reply ← Linger[.]App[.]Api[.]perform env request render request reply[.]shown reply[.]after return Linger[.]App[.]cli[.]answer reply[.]found' \
   'def parse : List String → Option Request [|] word :: args => [(]Commands[.]lookup word[)][.]bind fun command => [(]readLine command args[)][.]bind fun line => ofLine command[.]op line [|] [[][]] => none' \
-  'Paths[.]withDirs env[.]dirs do try match request, Linger[.]App[.]cli[.]plan request with'; do
+  'afterIn env <[$]> Paths[.]withDirs env[.]dirs do try match request, Linger[.]App[.]cli[.]plan request with' \
+  'private def afterIn [(]env : Env[)] [(]reply : Reply[)] : Reply := [{] reply with after := Paths[.]withDirs env[.]dirs do try reply[.]after catch err => say env err[.]toString [}]'; do
   flat_has "$cli_code" "$tie" \
     || fail "the session CLI no longer reaches its operation through Linger.App.cli's parse and plan and Api.perform: $tie"
 done
@@ -143,17 +146,19 @@ for tie in \
   flat_has "$cli_code" "$tie" \
     || fail "ls NAME shows a local name or answers for it other than as Linger.App.client.named decides, which named_as_listed states: $tie"
 done
-# A listing of every session tells what its sweep read (`Names.Told`), a line each, through its
-# command's `tell`: each session whose records it keeps though no name leads to it, in
-# `Recovery.orphaned`'s words, and each names entry it could not read, in the words a command that
-# names it says (`Client.Policy.unresolved`). Only the command line tells them, on its standard
-# error, and its answer stays as it is; `serve` tells none. The identity suite reads both lines and
-# a whole read's silence.
-flat_has "$cli_code" 'private def tellSwept [(]env : Env[)] [(]told : Names[.]Told[)] : IO Unit := do let state ← Paths[.]stateDir for id in told[.]orphans do env[.]tell [{] text := Linger[.]App[.]Recovery[.]orphaned id state [}] let dir ← Names[.]namesDir for [(]name, why[)] in told[.]unread do env[.]tell [{] text := [(]Linger[.]App[.]client[.]unresolved name dir why[)][.]2 [}]' \
+# A listing of every session tells what its sweep read and did (`Names.Told`), a line each, through
+# its command's `tell`: each entry its re-links placed, in `Recovery.relinked`'s words; each session
+# whose records it keeps though no name leads to it and that it cannot re-link, in
+# `Recovery.orphaned`'s; each write that failed, in `Recovery.writeFailed`'s, and the writes it did
+# not start, in `Recovery.writesLeft`'s; and each names entry it could not read, in the words a
+# command that names it says (`Client.Policy.unresolved`). Only the command line tells them, on its
+# standard error, once its rows are shown, and its answer stays as it is; `serve` tells none. The
+# identity suite reads the lines and a whole read's silence.
+flat_has "$cli_code" 'private def tellSwept [(]env : Env[)] [(]told : Names[.]Told[)] : IO Unit := do let state ← Paths[.]stateDir for [(]name, id[)] in told[.]relinked do env[.]tell [{] text := Linger[.]App[.]Recovery[.]relinked name id state [}] for id in told[.]orphans do env[.]tell [{] text := Linger[.]App[.]Recovery[.]orphaned id state [}] for [(]write, why[)] in told[.]failed do env[.]tell [{] text := Linger[.]App[.]Recovery[.]writeFailed write state why [}] unless told[.]left[.]isEmpty do env[.]tell [{] text := Linger[.]App[.]Recovery[.]writesLeft told[.]left [}] for [(]name, why[)] in told[.]unread do env[.]tell [{] text := [(]Linger[.]App[.]client[.]unresolved name state why[)][.]2 [}]' \
   && flat_has "$cli_code" 'tell := fun said => IO[.]eprint [(]Linger[.]App[.]cli[.]render said[)],' \
-  && [ "$(code_count 'tellSwept env' Linger/App/WorldCode/Api.lean)" -eq 2 ] \
+  && [ "$(code_count 'tellSwept env' Linger/App/WorldCode/Api.lean)" -eq 1 ] \
   && [ "$(code_count '(^|[^[:alnum:]_.])tell := ' Linger/App/WorldCode.lean)" -eq 2 ] \
-  || fail "a listing tells what its sweep read other than through its command's tell, in the words of Recovery.orphaned and Client.Policy.unresolved, or a command other than the command line's tells it"
+  || fail "a listing tells what its sweep read and did other than through its command's tell, in the words of Recovery.relinked, Recovery.orphaned, Recovery.writeFailed, Recovery.writesLeft and Client.Policy.unresolved, or a command other than the command line's tells it"
 ! code_grep '(^|[^[:alnum:]_.])((Linger[.])?App[.])?Named[.]decide([^[:alnum:]_]|$)' \
     'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*.lean' \
   || fail "the program decides what ls NAME shows by the name the bundle is built of: call it through Linger.App.client.named, which named_as_listed states"

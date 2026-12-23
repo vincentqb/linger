@@ -157,10 +157,12 @@ structure Env where
   remote : Option Remote := none
   /-- What a command says as it goes. -/
   say : Said → IO Unit := fun _ => pure ()
-  /-- What a listing of every session tells of what its sweep read (`Names.sweep`): each session
-  whose records it keeps though no name leads to it, and each names entry it could not read, a
-  line each. Only the command line tells them, on its standard error: `serve`, the chooser, which
-  shows a listing's standard error only when it fails, and the Lean API tell none. -/
+  /-- What a listing of every session tells of what its sweep read and did (`Names.sweep`): each
+  session whose records it keeps though no name leads to it and that it cannot re-link, each entry
+  its re-links placed, each write that failed, the writes it did not start and each names entry it
+  could not read, a line each. Only the command line tells them, on its standard error: `serve`,
+  the chooser, which shows a listing's standard error only when it fails, and the Lean API tell
+  none. -/
   tell : Said → IO Unit := fun _ => pure ()
   /-- The bytes a `send -` delivers as its standard input's, when the caller gives them, as
   `serve` gives a request's `data`: none to read this process's standard input. -/
@@ -191,13 +193,17 @@ inductive Shown where
   /-- Text a listing gives as it is: the attention counts or a tmux-resurrect save. -/
   | text (text : String)
 
-/-- What a request gives back: what it found, whose answer is its exit status, and what it
-shows. -/
+/-- What a request gives back: what it found, whose answer is its exit status, what it shows, and
+what it does once its caller used them. -/
 structure Reply where
   /-- What it found. -/
   found : Found
   /-- What it shows. -/
   shown : Shown := .nothing
+  /-- What it does once its caller used what it found and shows, as a listing of every session
+  tidies the state directory once its rows are shown (`Inventory.tidy`), so that a listing prints
+  its rows before its sweep writes anything: nothing for every other request. -/
+  after : IO Unit := pure ()
 
 /-- Say `text`. -/
 private def say (env : Env) (text : String) : IO Unit := env.say { text }
@@ -285,7 +291,7 @@ say which entry and why, in the words every command says of it (`Recovery.unreso
 `unloaded_told`), and find the answer they come with, changing nothing (`unread_refused`). -/
 private def unresolvedFound (env : Env) (name : String) (why : Linger.Session.Names.Unread) :
     IO Found := do
-  let (answer, text) := Linger.App.client.unresolved name (← Names.namesDir) why
+  let (answer, text) := Linger.App.client.unresolved name (← Paths.stateDir) why
   say env text
   return recoveryFound answer
 
@@ -2290,41 +2296,50 @@ words it (`Handover.Reach.word`), as linger's client decides it (`Handover.Reach
 private def reachWord (info : List (String × String)) : Option String :=
   some (Linger.App.client.reach Linger.App.cli.build info).word
 
-/-- Tell, a line each (`Env.tell`), what a listing's sweep of every session told (`Names.Told`):
-each session whose records it keeps though no name leads to it, by its ID and the state directory
-that holds them, which stay as they are (`Recovery.orphaned`); and each names entry it could not
-read, in the words a command that names it says (`Client.Policy.unresolved`), which gets no row and
-stays as it is. -/
+/-- Tell, a line each (`Env.tell`), what a listing's sweep of every session told (`Names.Told`),
+each with the state directory that holds the session's records: each entry its re-links placed, the
+name and the session's ID, since the session is reached by that name from then on
+(`Recovery.relinked`); each session whose records it keeps though no name leads to it and that it
+cannot re-link, by its ID, which stay as they are (`Recovery.orphaned`); each write that failed,
+with why (`Recovery.writeFailed`), and the writes it did not start, which the next listing makes
+(`Recovery.writesLeft`); and each names entry it could not read, in the words a command that names
+it says (`Client.Policy.unresolved`), which gets no row and stays as it is. -/
 private def tellSwept (env : Env) (told : Names.Told) : IO Unit := do
   let state ← Paths.stateDir
+  for (name, id) in told.relinked do
+    env.tell { text := Linger.App.Recovery.relinked name id state }
   for id in told.orphans do
     env.tell { text := Linger.App.Recovery.orphaned id state }
-  let dir ← Names.namesDir
+  for (write, why) in told.failed do
+    env.tell { text := Linger.App.Recovery.writeFailed write state why }
+  unless told.left.isEmpty do
+    env.tell { text := Linger.App.Recovery.writesLeft told.left }
   for (name, why) in told.unread do
-    env.tell { text := (Linger.App.client.unresolved name dir why).2 }
+    env.tell { text := (Linger.App.client.unresolved name state why).2 }
 
 /-- The rows of `ls`: local rows, each live one whose daemon answered with how this linger reaches
-it (`reachWord`), then each remote host's rows named `name@host`, then the rows of
-the latest tmux-resurrect save's panes no record names (`Source.rows`). A host's rows are the
-records its `sessions/list` returned (`Serve.Remote.rows`); they keep only name, command, state and
-status, as the host's linger reports them. A host that listed nothing has no row, since a row is a
-session's: of one that refused `serve` or welcomed as another build does, linger says the one
-refusal, and of one that gave no answer within the bounded wait, what a command at a session of
-the host says (`Serve.Remote.unheard`); and it finds what `ls -r` finds of its hosts
-(`Serve.Remote.listing`), `refused` when a host listed nothing, which exits 1. Finds `stopped`,
-with the signal, when a signal stops it while it queries remote hosts. What the sweep of its local
-rows tells, it tells as it lists them (`tellSwept`). With hosts, it lists its local rows on a thread
-of their own while it asks the hosts, and, where none can start (`Os.Shell.dedicated`), first. -/
+it (`reachWord`), then each remote host's rows named `name@host`, then the rows of the latest
+tmux-resurrect save's panes no record names (`Source.rows`); once they are shown, it tidies the
+state directory (`Inventory.tidy`, `Reply.after`), so that a listing prints its rows before its
+sweep writes anything. A host's rows are the records its `sessions/list` returned
+(`Serve.Remote.rows`); they keep only name, command, state and status, as the host's linger reports
+them. A host that listed nothing has no row, since a row is a session's: of one that refused
+`serve` or welcomed as another build does, linger says the one refusal, and of one that gave no
+answer within the bounded wait, what a command at a session of the host says
+(`Serve.Remote.unheard`); and it finds what `ls -r` finds of its hosts (`Serve.Remote.listing`),
+`refused` when a host listed nothing, which exits 1. Finds `stopped`, with the signal, when a
+signal stops it while it queries remote hosts. What the sweep that tidies the state directory
+tells, it tells once the rows are shown (`tellSwept`). With hosts, it lists its local rows on a
+thread of their own while it asks the hosts, and, where none can start (`Os.Shell.dedicated`),
+first. -/
 private def cmdList (env : Env) (porcelain : Bool)
     (remotes : List (String × Linger.Target.Remote.Transport)) : IO Reply := do
   let (locals, remote) ←
     if remotes.isEmpty then
-      pure
-          (← localRows (reach := reachWord) (told := tellSwept env),
-            (.ok #[] : Except UInt8 (Array Listed)))
+      pure (← localRows (reach := reachWord), (.ok #[] : Except UInt8 (Array Listed)))
     else
       do
-        let listing := localRows (reach := reachWord) (told := tellSwept env)
+        let listing := localRows (reach := reachWord)
         match ← (Os.Shell.dedicated "the listing of local sessions" listing).toBaseIO with
         | .error _ =>
           let locals ← listing
@@ -2362,12 +2377,17 @@ private def cmdList (env : Env) (porcelain : Bool)
   -- the hosts' rows, each named `name@host`, and whether every host listed (`one_request`)
   let (listed, found) := Linger.App.Serve.remote.listing hosts
   let rows := locals ++ listed.map Linger.Display.Listing.Record.fields
+  let sockets ← Paths.listSocketNames
+  let checkpoints ← Paths.listCkptNames
+  let endings ← Paths.listRecordNames
+  -- the names table the records hold, whose IDs keep their locks once the rows are shown, which
+  -- need not be fresh (`Inventory.tidy`)
+  let table ← Names.load
   let records : Linger.Session.Records :=
-    { sockets := (← Paths.listSocketNames).map (·.name),
-      checkpoints := (← Paths.listCkptNames).map (·.name),
-      endings := (← Paths.listRecordNames).map (·.name),
-      entries := (← Names.load).flatMap fun (name, id) => [name, id] }
-  return { found, shown := .rows porcelain (rows ++ (← env.source.rows records)) }
+    { sockets := sockets.map (·.name), checkpoints := checkpoints.map (·.name),
+      endings := endings.map (·.name), entries := table.flatMap fun (name, id) => [name, id] }
+  let shown := Shown.rows porcelain (rows ++ (← env.source.rows records))
+  return { found, shown, after := tidy (table.map (·.2)) (told := tellSwept env) }
 
 /-- What a request shows of a host's answer, of what its result shows: a capture's bytes, and a
 listing's records, every field the host gave, each named `name@host` (`Serve.Remote.record`). -/
@@ -3542,11 +3562,16 @@ name has whose session is gone is removed first, holding that session's ID, as i
 its own free ID held, so that no start takes the new name meanwhile, an ID another process holds
 while it reads being tried again for up to `Wait.heldNameMs`; a start that places it first wins,
 and the rename then refuses. A rename that takes a name an ended session had replaces that
-session: every file of it goes, the final screen its program left, as a start that takes the name
-removes it, its end record, its log and its lock files (`Names.sweepReplaced`), whether or not the
-rename placed the name, so that neither that name nor the session's ID leads to it again. An old
-name, or a valid new one, that a read of the names directory tells nothing of is refused, as every
-command refuses it, changing nothing (`unread_refused`). -/
+session as the names directory says (`Names.replace`, `replaced_gone`): its end record goes first,
+so that no sweep re-links it, then the new name's entry, then the name is placed, and then every
+other file of it, the final screen its program left, as a start that takes the name removes it,
+its log and its lock files (`Names.sweepReplaced`), whether or not the rename placed the name, so
+that neither that name nor the session's ID leads to it again. Once the name is placed, the
+session's name record carries it (`Names.writeRecord`). Each name leads where a command reads it,
+a key no entry has only to the session whose name record lets it (`Names.lookupRead`), so that a
+rename never replaces a session a rename named otherwise. An old name, or a valid new one, that a
+read of the names directory tells nothing of is refused, as every command refuses it, changing
+nothing (`unread_refused`). -/
 private def cmdRename (env : Env) (new old : String) : IO Found := do
   -- a new name is clean text (`cli_orthogonal`); an older key that starts with `-` stays
   -- reachable, but is no new name
@@ -3561,9 +3586,21 @@ private def cmdRename (env : Env) (new old : String) : IO Found := do
     -- the daemons are asked before the names lock is taken, so that a rename that waits on one
     -- holds up no other command; under the lock the names are read again, and a rename whose
     -- names changed meanwhile is tried again
-    let seen ← Names.read
-    let oldId := Linger.Session.names.resolve seen old
-    let newId := if valid then Linger.Session.names.resolve seen new else none
+    -- each name leads where a command reads it, a key no entry has as its session's name record
+    -- lets it (`unread_refused`), so that no rename replaces a session a rename named otherwise
+    let seen ← Names.readAll
+    let leadsIn : String → IO (Option String) := fun name => do
+      match ← Names.lookupRead seen name with
+      | .leads id =>
+        return id
+      | .unread _ =>
+        return none
+    let oldId ← leadsIn old
+    let newId ←
+      if valid then
+        leadsIn new
+      else
+        pure none
     let oldHeld ←
       match oldId with
       | some id =>
@@ -3591,17 +3628,21 @@ private def cmdRename (env : Env) (new old : String) : IO Found := do
       Names.withLock do
           let table ← Names.loadHeld
           let read ← Names.readAll
+          let oldNow ← Names.lookupRead read old
+          let newNow ←
+            if valid then
+              Names.lookupRead read new
+            else
+              pure (.leads none)
           let unread :=
-            (if valid then [old, new] else [old]).findSome? fun name =>
-              match Linger.Session.names.lookup read name with
+            [(old, oldNow), (new, newNow)].findSome? fun (name, found) =>
+              match found with
               | .unread why => some (name, why)
               | .leads _ => none
           if let some named := unread then
             unresolved.set (some named)
             return some (.refuse .missing)
-          unless
-            Linger.Session.names.resolve table old == oldId &&
-              (if valid then Linger.Session.names.resolve table new else none) == newId do
+          unless oldNow == .leads oldId && newNow == .leads newId do
             return none
           match Linger.Session.names.renamePlan valid oldHeld (older.getD false) newHeld, oldId with
           | .move, some id =>
@@ -3613,14 +3654,11 @@ private def cmdRename (env : Env) (new old : String) : IO Found := do
                 Paths.withSessionLockBy free ((← monotonicMs) + Linger.App.client.heldNameMs) do
                     if ← held free then
                       return false
-                    if (table.lookup new).isSome then
-                      Names.remove new
-                    -- the name's next session is this one, so the session it replaced goes, its
-                    -- final screen as a start's does, and every other file of it, whether or not
-                    -- the name was placed, since the entry removed may have been its last name
-                    let placed ← place
-                    Names.sweepReplaced free
-                    return placed
+                    -- the name's next session is this one, so the session it replaced goes: its
+                    -- end record first, so that no sweep re-links it, then its entry, and then,
+                    -- once the name is placed or not, every other file of it, its final screen as
+                    -- a start's does, since the entry removed may have been its last name
+                    Names.replace new free (table.lookup new).isSome place
               | none =>
                 place
             unless placed do
@@ -3632,6 +3670,9 @@ private def cmdRename (env : Env) (new old : String) : IO Found := do
               Linger.Session.names.resolve (← Names.read) new ==
                 Linger.Session.names.resolve after new do
               throw (IO.userError s!"the names changed while '{old}' was renamed '{new}'")
+            -- the session's name record carries its new name, which a sweep writes again where
+            -- this write fails (`records_named`)
+            discard <| (Names.writeRecord id new).toBaseIO
             return some Linger.Session.Names.Rename.Plan.move
           | .move, none =>
             return some (.refuse .missing)
@@ -3757,75 +3798,91 @@ private def cmdView (env : Env) : View → IO Reply
       return { found := .refused }
   | .named porcelain names => cmdListNamed env porcelain names
 
+/-- `reply`, whose `after` runs in the namespace `Env.dirs` of the request that gave it, wherever
+its caller runs it, and says an error it throws, as `perform` says one its request throws. -/
+private def afterIn (env : Env) (reply : Reply) : Reply :=
+  { reply with
+    after :=
+      Paths.withDirs env.dirs do
+        try
+          reply.after
+        catch err =>
+          say env err.toString }
+
 /-- **Perform a request**: take the transition `plan` gives it (`cli_one_meaning`), in the namespace
 `Env.dirs`, through the one command of its operation, and give back what it found and what it
-shows. This is the one place a request reaches its operation. A `deadline` on the monotonic
-clock bounds a wait, for a Lean caller, which cannot run `timeout(1)` around a call. An error the
-operation throws is said, and found `refused`. -/
+shows, and what it does once its caller used them, which runs in that namespace too (`afterIn`).
+This is the one place a request reaches its operation. A `deadline` on the monotonic clock bounds a
+wait, for a Lean caller, which cannot run `timeout(1)` around a call. An error the operation throws
+is said, and found `refused`. -/
 def perform (env : Env) (request : Request) (deadline : Option Nat := none) : IO Reply :=
-  Paths.withDirs env.dirs do
-    try
-      match request, Linger.App.cli.plan request with
-      | .attach _ target _, .attach mode command =>
-        if mode == .readOnly then
-          withSession env request target fun s => reply (cmdAttach env s mode command)
-        else
-          withNew env request target fun s => reply (cmdAttach env s mode command)
-      | .list _, .list view =>
-        cmdView env view
-      | .start target _ _, .start program args =>
-        withNew env request target fun s => reply (cmdStart env s (program :: args))
-      | .resume target, .resume =>
-        withSession env request target fun s => reply (cmdResume env s)
-      | .send target (.text _), .deliver bytes =>
-        withSession env request target fun s => reply (requireLiveSend env s (.deliver bytes) bytes)
-      | .send target .stdin, .pipe =>
-        match env.input with
-        | some bytes =>
-          withSession env request target fun s => reply (requireLiveSend env s .pipe bytes.toList)
-        | none =>
-          withSession env request target fun s => reply (cmdSendStdin env s)
-      | .detach target, .ask m =>
-        withSession env request target fun s => reply (requireLive env s m)
-      | .kill target, .ask m =>
-        withSession env request target fun s => reply (cmdKill env m s)
-      | .rename target _, .rename new =>
-        withTarget env request target fun name => reply (cmdRename env new name)
-      | .capture history target, .ask m =>
-        withSession env request target fun s =>
-            cmdRead env s m
-              (if history then Terminal.Render.history else Terminal.Render.screenText)
-      | .resize target _ _, .ask m =>
-        withSession env request target fun s => reply (requireLive env s m)
-      | .wait targets, .ask m =>
-        reply (waitAll env m targets deadline)
-      | .serve, .serve =>
-        match env.serve with
-        | some server =>
-          reply server
-        | none =>
-          say env "serve needs its caller's server, which the command line passes"
-          return { found := .refused }
-      | .serveTable _ target, .table mode =>
-        match env.table with
-        | some peer =>
-          reply (peer target (mode == .readOnly))
-        | none =>
-          say env "serve-table needs its caller's peer, which the command line passes"
-          return { found := .refused }
-      | _, _ =>
-        -- `plan` gives each request its own operation's transition (`cli_one_meaning`)
-        return { found := .unknown }
-    catch err =>
-      say env err.toString
-      return { found := .refused }
+  afterIn env <$>
+    Paths.withDirs env.dirs do
+      try
+        match request, Linger.App.cli.plan request with
+        | .attach _ target _, .attach mode command =>
+          if mode == .readOnly then
+            withSession env request target fun s => reply (cmdAttach env s mode command)
+          else
+            withNew env request target fun s => reply (cmdAttach env s mode command)
+        | .list _, .list view =>
+          cmdView env view
+        | .start target _ _, .start program args =>
+          withNew env request target fun s => reply (cmdStart env s (program :: args))
+        | .resume target, .resume =>
+          withSession env request target fun s => reply (cmdResume env s)
+        | .send target (.text _), .deliver bytes =>
+          withSession env request target fun s =>
+              reply (requireLiveSend env s (.deliver bytes) bytes)
+        | .send target .stdin, .pipe =>
+          match env.input with
+          | some bytes =>
+            withSession env request target fun s => reply (requireLiveSend env s .pipe bytes.toList)
+          | none =>
+            withSession env request target fun s => reply (cmdSendStdin env s)
+        | .detach target, .ask m =>
+          withSession env request target fun s => reply (requireLive env s m)
+        | .kill target, .ask m =>
+          withSession env request target fun s => reply (cmdKill env m s)
+        | .rename target _, .rename new =>
+          withTarget env request target fun name => reply (cmdRename env new name)
+        | .capture history target, .ask m =>
+          withSession env request target fun s =>
+              cmdRead env s m
+                (if history then Terminal.Render.history else Terminal.Render.screenText)
+        | .resize target _ _, .ask m =>
+          withSession env request target fun s => reply (requireLive env s m)
+        | .wait targets, .ask m =>
+          reply (waitAll env m targets deadline)
+        | .serve, .serve =>
+          match env.serve with
+          | some server =>
+            reply server
+          | none =>
+            say env "serve needs its caller's server, which the command line passes"
+            return { found := .refused }
+        | .serveTable _ target, .table mode =>
+          match env.table with
+          | some peer =>
+            reply (peer target (mode == .readOnly))
+          | none =>
+            say env "serve-table needs its caller's peer, which the command line passes"
+            return { found := .refused }
+        | _, _ =>
+          -- `plan` gives each request its own operation's transition (`cli_one_meaning`)
+          return { found := .unknown }
+      catch err =>
+        say env err.toString
+        return { found := .refused }
 
 /-- `attach`: connect this process's terminal to the session `target`, read-only on request,
 starting it with `command`, or the shell, when none holds the name; how the attach ended. -/
 def attach (env : Env) (target : String) (readOnly : Bool := false) (command : List String := []) :
     IO Found := (·.found) <$> perform env (.attach readOnly target command)
 
-/-- `ls`: the sessions as `view` reports them, and what the listing found. -/
+/-- `ls`: the sessions as `view` reports them, and what the listing found; a listing of every
+session tidies the state directory, telling what its sweep read through `tell`, when its caller runs
+the reply's `after`, once it used the rows (`Reply.after`). -/
 def list (env : Env) (view : View) : IO Reply := perform env (.list view)
 
 /-- `start`: run `program` with `args`, exactly, in a new session `target`. -/

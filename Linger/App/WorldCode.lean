@@ -257,8 +257,10 @@ def main (source : Linger.App.Api.Source) (server : Linger.App.Api.Env → IO Li
           let env :=
             { env with
               serve := some (server served), table := some (peer served) }
+          -- the reply shown, a listing of every session tidies the state directory (`Reply.after`)
           let reply ← Linger.App.Api.perform env request
           render request reply.shown
+          reply.after
           return Linger.App.cli.answer reply.found
     | .help, some (stream, answer) =>
       tellOn stream (usage ++ "\n" ++ String.intercalate "\n" Linger.App.cli.helpFooter)

@@ -105,7 +105,9 @@ flat_has "$serve_code" 'let some bytes := chunk [|] return if heard then [.]lost
 # (`formats_round_trip`). An info answer asked with no window is given the process's `replyMs`,
 # which `patient` holds to the hang bound, and a listing's daemons, all together, `listingMs`
 # unless its caller gives it a window or a wait of its own. It takes sessions' sockets and
-# checkpoints in the listings' order of names (`views_stable`). A live
+# checkpoints in the listings' order of names (`views_stable`), each by the name a command reads
+# it by (`Names.shows`, `unread_refused`), its name record read only where no entry leads to it.
+# A live
 # row whose daemon answered carries `reach` only as the listing's caller words it, which `ls`
 # words as linger's client reaches the daemon (`Handover.Reach.of`), never as the daemon gave it.
 # A connect that fails it reads as the process reads the failure (`Process.unreached`): only one
@@ -116,12 +118,13 @@ for tie in \
   'let some fields := fields[?] [|] return [.]error [(][.]refused, "invalid info record"[)] return [.]ok [(]Linger[.]Session[.]wire[.]named fields[)]' \
   'if let some deadline := stopAt then if [(]← monotonicMs[)] ≥ deadline then return some [(][.]error [(]IO[.]userError "overview deadline reached"[)][)] match ← connect with [|] [.]error failure => let heard := Linger[.]Session[.]process[.]heard [(]Linger[.]Session[.]process[.]unreached failure[)] if stopAt[.]isSome && retainUnavailable [|][|] heard != some [.]nobody then return some [(][.]error [(]IO[.]userError "overview connection unavailable"[)][)] return none [|] [.]ok fd => try let info ← [(]readInfo fd stopAt[)][.]toBaseIO return some info finally close fd' \
   'try Client[.]sendMsg fd [.]info catch err => return [.]error [(][.]lost, toString err[)] let deadline := stopAt[.]getD [(][(]← monotonicMs[)] [+] Linger[.]Session[.]process[.]replyMs[)]' \
-  '[(]waitMs : Nat := listingMs[)] [(]told : Names[.]Told → IO Unit := fun _ => pure [(][)][)] : IO [(]List [(]List [(]String × String[)][)][)] := do let deadline := stopAt[.]getD [(][(]← monotonicMs[)] [+] waitMs[)]' \
+  '[(]waitMs : Nat := listingMs[)] : IO [(]List [(]List [(]String × String[)][)][)] := do let deadline := stopAt[.]getD [(][(]← monotonicMs[)] [+] waitMs[)]' \
   'repeat let now ← monotonicMs let late := now ≥ deadline if late && reading[.]lateBytes > infoReplyCap [+] Linger[.]Session[.]Wire[.]maxPayload then break let revs ← poll #[[]fd[]] #[[]POLLIN[]] [(]Int32[.]ofNat [(]min 100 [(]deadline - now[)][)][)] if revs[[]0[]]! == 0 then if late then break continue match ← reading[.]look fd late with' \
   'if late && a[.]reading[.]lateBytes > infoReplyCap [+] Linger[.]Session[.]Wire[.]maxPayload then heard := some [(][.]finished [(][.]error [(][.]silent, infoSilent[)][)][)] else if ready == 0 then if late then heard := some [(][.]finished [(][.]error [(][.]silent, infoSilent[)][)][)] else match ← a[.]reading[.]look a[.]fd late with' \
   'queryWith [(]Client[.]reach name[)] stopAt retainUnavailable' \
-  'let sockets := [(]Linger[.]Display[.]View[.]byName Linger[.]Display[.]listing[.]before [(]·[.]2[)] [(]named [(]← Paths[.]listSocketNames[)][)][)][.]toArray' \
-  'let ckpts := Linger[.]Display[.]View[.]byName Linger[.]Display[.]listing[.]before [(]·[.]2[)] [(]named [(]← Paths[.]listCkptNames[)][)]' \
+  'let sockets := [(]Linger[.]Display[.]View[.]byName Linger[.]Display[.]listing[.]before [(]·[.]2[)] [(]← named [(]← Paths[.]listSocketNames[)][)][)][.]toArray' \
+  'let ckpts := Linger[.]Display[.]View[.]byName Linger[.]Display[.]listing[.]before [(]·[.]2[)] [(]← named [(]← Paths[.]listCkptNames[)][)]' \
+  'let named [(]ids : List Paths[.]Listed[)] : IO [(]List [(]Paths[.]Listed × String[)][)] := ids[.]filterMapM fun listed => do let some name ← Names[.]shownOf table listed[.]name [(]recordListed listed[)] [|] return none return if only[.]all [(]·[.]contains name[)] then some [(]listed, name[)] else none' \
   'match ← connectListed listed with [|] [.]error failure => let heard := Linger[.]Session[.]process[.]heard [(]Linger[.]Session[.]process[.]unreached failure[)] results := results[.]set! index [(]if retainUnavailable [|][|] heard != some [.]nobody then some [(][.]error [(]IO[.]userError "overview connection unavailable"[)][)] else none[)]' \
   'let infos ← queryInfos [(]asked[.]map [(]·[.]1[)][)] deadline stopAt[.]isSome' \
   'let free ← try listed[.]withLockBy deadline [(]pure true[)] catch _ => pure false return if free then none else some seen' \
@@ -238,7 +241,7 @@ for tie in \
   'if let some output[[:space:]]*← Command[.]Feeding[.]poll pending then outputs := outputs[.]set! index [(]listedOf output[)]' \
   'for [(]index, pending[)] in ← jobs[.]get do try if let some output[[:space:]]*← Command[.]Feeding[.]finish pending then outputs := outputs[.]set! index [(]listedOf output[)] catch _ => pure [(][)] pure outputs' \
   'finally for [(]_, pending[)] in ← jobs[.]get do try Command[.]Feeding[.]stop pending catch _ => pure [(][)] for [(]waiter, _[)] in ← signals[.]get do waiter[.]stop if let some signal[[:space:]]*← [(][{] waiters := ← signals[.]get [}] : Os[.]Shell[.]Watched[)][.]came then return [.]error signal return [.]ok listed' \
-  'let listing := localRows [(]reach := reachWord[)] [(]told := tellSwept env[)] match ← [(]Os[.]Shell[.]dedicated "the listing of local sessions" listing[)][.]toBaseIO with [|] [.]error _ => let locals ← listing pure [(]locals, ← listRemotes env[.]client remotes[.]toArray[)] [|] [.]ok task => try let remote ← listRemotes env[.]client remotes[.]toArray let locals ← IO[.]ofExcept [(]← IO[.]wait task[)] pure [(]locals, remote[)] finally discard <[|] IO[.]wait task'; do
+  'let listing := localRows [(]reach := reachWord[)] match ← [(]Os[.]Shell[.]dedicated "the listing of local sessions" listing[)][.]toBaseIO with [|] [.]error _ => let locals ← listing pure [(]locals, ← listRemotes env[.]client remotes[.]toArray[)] [|] [.]ok task => try let remote ← listRemotes env[.]client remotes[.]toArray let locals ← IO[.]ofExcept [(]← IO[.]wait task[)] pure [(]locals, remote[)] finally discard <[|] IO[.]wait task'; do
   flat_has "$cli_code" "$tie" \
     || fail "discovery lost its bounded task or process ownership: $tie"
 done

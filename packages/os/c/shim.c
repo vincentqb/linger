@@ -15,6 +15,7 @@
 #define _GNU_SOURCE
 #include <lean/lean.h>
 
+#include <dirent.h>  /* linger_list_dir, and the /proc listing of linger_signal_session */
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -44,7 +45,6 @@
 #include <libproc.h>   /* proc_listallpids and PROC_PIDLISTFDS: the /proc-less reads of processes */
 #include <netinet/in.h>  /* IPPROTO_UDP: the /proc-less read of what a process is bound to */
 #else
-#include <dirent.h>       /* the /proc listing of linger_signal_session */
 #include <sys/syscall.h>  /* the pidfd calls and close_range, which glibc may not wrap */
 #ifndef SYS_pidfd_open
 #define SYS_pidfd_open 434 /* the same number on x86-64 and arm64 */
@@ -1233,6 +1233,53 @@ LEAN_EXPORT lean_obj_res linger_open_dir(b_lean_obj_arg path, uint8_t follow) {
     lean_ctor_set(opened, 1, found);
     lean_object *ok = lean_alloc_ctor(1, 1, 0);
     lean_ctor_set(ok, 0, opened);
+    return lean_io_result_mk_ok(ok);
+}
+
+/* linger_list_dir : @& String -> IO (Except (UInt8 × String) (Array String))
+ * The name of each entry of the directory at `path`, `.` and `..` aside, in the order readdir(3)
+ * gives them (Except.ok), or why this tells none (Except.error): 0 when nothing is at the path
+ * (ENOENT, of open(2)), and 1 for any other failure, of open(2), fdopendir(3) or a readdir(3)
+ * partway, each with the OS's words. readdir(3) returns NULL both at the end of the directory and
+ * on a failure, and sets errno only on a failure, as POSIX specifies, so errno is cleared before
+ * each call and read after one that returns NULL: a listing that failed partway, with EIO or
+ * ESTALE, is a failure, never the names it read before, as Lean's own listing reports it. A name
+ * that is not UTF-8 is read with U+FFFD for each byte that is not, as Lean's runtime makes every
+ * string, and names no session's file. The directory is opened close-on-exec, retried on EINTR. */
+LEAN_EXPORT lean_obj_res linger_list_dir(b_lean_obj_arg path) {
+    int fd;
+    do {
+        fd = open(lean_string_cstr(path), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    } while (fd < 0 && errno == EINTR);
+    if (fd < 0) {
+        int e = errno;
+        return dir_refused(e == ENOENT ? 0 : 1, e);
+    }
+    DIR *dir = fdopendir(fd);
+    if (dir == NULL) {
+        int e = errno;
+        close(fd);
+        return dir_refused(1, e);
+    }
+    lean_object *names = lean_mk_empty_array();
+    for (;;) {
+        errno = 0;
+        struct dirent *entry = readdir(dir);
+        if (entry == NULL) {
+            int e = errno;
+            if (e != 0) {
+                closedir(dir);
+                lean_dec(names);
+                return dir_refused(1, e);
+            }
+            break;
+        }
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;
+        names = lean_array_push(names, lean_mk_string(entry->d_name));
+    }
+    closedir(dir);
+    lean_object *ok = lean_alloc_ctor(1, 1, 0);
+    lean_ctor_set(ok, 0, names);
     return lean_io_result_mk_ok(ok);
 }
 

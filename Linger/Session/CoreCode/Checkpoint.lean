@@ -1552,10 +1552,31 @@ end Linger.Session.Checkpoint
 
 namespace Linger.Session
 
+/-- The row a listing shows a saved session with, no daemon answering for it, and the fields it
+adds, of what a read of its end record found: ended, with the status a shell reports and how its
+program ended (`outcomeFields`), where the record says that its program exited by itself;
+resumable, with how its program ended, where a signal linger did not send ended it or linger did
+not see how it ended (`Outcome.interrupts`), as an attach then resumes it; resumable, with the
+signal that stopped its daemon (`endingFields`), where a signal to its daemon saved it; resumable
+and no field, where there is no record, its bytes are no record, or it says the program had not
+ended or that a kill discarded what it kept; and unknown and no field where the read failed, which
+tells nothing of what is there. -/
+public def Record.savedRow :
+    Os.Found (List UInt8) → Linger.Display.Listing.Row × List (String × String)
+  | .failed _ => (.broken, [])
+  | .missing => (.stale, [])
+  | .found bytes =>
+    match Record.decode bytes with
+    | some (.ended outcome) =>
+      (if outcome.interrupts then .stale else .ended outcome.status.toNat, outcomeFields outcome)
+    | some (.saved signal) => (.stale, endingFields (.saved signal))
+    | _ => (.stale, [])
+
 /-- **linger's store**, what it keeps of a session on disk: a checkpoint saved by
 `Checkpoint.saveBytes` and loaded by `Checkpoint.loadBytes`, of a terminal within the bounds of
 `Checkpoint.within`, and a name's end record written by `Record.encode`, which every reader
-decodes as `Record.decode` does, and read for what its daemon saw by `Record.published`. -/
+decodes as `Record.decode` does, read for what its daemon saw by `Record.published` and listed as
+`Record.savedRow` says. -/
 @[expose]
 public def store : Checkpoint.Store Terminal.Vt.Vt where
   save := Checkpoint.saveBytes
@@ -1563,5 +1584,6 @@ public def store : Checkpoint.Store Terminal.Vt.Vt where
   within := Checkpoint.within
   writeRecord := Record.encode
   published := Record.published
+  savedRow := Record.savedRow
 
 end Linger.Session

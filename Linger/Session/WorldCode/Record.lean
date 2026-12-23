@@ -29,11 +29,28 @@ def saveIf (name : String) (commit : IO Bool) (record : Linger.Session.Record) :
 def save (name : String) (record : Linger.Session.Record) : IO Unit :=
   saveIf name (pure true) record
 
-/-- The bytes of the end record at `path`, or `none` when there is none. -/
+/-- What a read of the end record at `path` finds (`Os.Shell.readFound`): its bytes, nothing only
+where the system says that no file is there, ENOENT, or why the read failed otherwise, which tells
+nothing of what is there. -/
+private def foundAt (path : String) : IO (Os.Found (List UInt8)) := do
+  match ← Os.Shell.readFound path with
+  | .found bytes =>
+    return .found bytes.toList
+  | .missing =>
+    return .missing
+  | .failed why =>
+    return .failed why
+
+/-- The bytes of the end record at `path`, or `none` only where the system says that none is there
+(`foundAt`); a read that failed otherwise throws, saying why. -/
 private def loadAt (path : String) : IO (Option (List UInt8)) := do
-  if !(← System.FilePath.pathExists path) then
+  match ← foundAt path with
+  | .found bytes =>
+    return some bytes
+  | .missing =>
     return none
-  return some (← IO.FS.readBinFile path).toList
+  | .failed why =>
+    throw (IO.userError s!"the end record {path} could not be read: {why}")
 
 /-- The bytes of the name's end record, or `none` when there is none because no session has
 taken the name. A record that exists but cannot be read throws. -/
@@ -44,15 +61,23 @@ def load (name : String) : IO (Option (List UInt8)) := do
 def loadListed (n : Paths.Listed) : IO (Option (List UInt8)) := do
   loadAt (← n.recordPath)
 
-/-- Put back bytes `load` gave, whole, or remove the record when it gave none: what a session
-whose program never started leaves. -/
+/-- What a read of the end record of a session a listing named finds (`foundAt`), as a listing
+shows a saved session (`Session.Record.savedRow`): its bytes, no record, or why the read failed. -/
+def foundListed (n : Paths.Listed) : IO (Os.Found (List UInt8)) := do
+  foundAt (← n.recordPath)
+
+/-- Put back bytes `load` gave, whole, or remove the record when it gave none, one already gone
+counting as removed: what a session whose program never started leaves. -/
 def restore (name : String) (previous : Option (List UInt8)) : IO Unit := do
   let path ← Paths.recordPath name
   match previous with
   | some bytes =>
     Os.Shell.replaceFile Linger.Os.Env.fileMode path (ByteArray.mk bytes.toArray)
   | none =>
-    if ← System.FilePath.pathExists path then
-      IO.FS.removeFile path
+    match ← (IO.FS.removeFile path).toBaseIO with
+    | .ok () | .error (.noFileOrDirectory ..) =>
+      pure ()
+    | .error err =>
+      throw err
 
 end Linger.Session.Shell.Record

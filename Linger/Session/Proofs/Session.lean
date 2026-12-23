@@ -1,6 +1,7 @@
 module
 
 import all Linger.Session.CoreCode
+import all Linger.Session.CoreCode.Record
 import all Terminal.CoreCode.Vt
 import all Terminal.CoreCode.Mediation
 import all Linger.Session.CoreCode.Wire
@@ -2092,7 +2093,8 @@ closed connection leaves no record; pty output reaches the terminal byte for byt
 from the child puts an idle scanner inside an escape sequence. -/
 theorem events_observed (s : State) (id : Nat) (chunk : List UInt8) :
     (s.client? id = none →
-        s.peers.length < maxClients → (run s [.connected id]).1.peers = s.peers ++ [{ id }]) ∧
+        s.peers.length < maxClients →
+        (run s [.connected id]).1.peers = s.peers ++ [({ id } : Peer)]) ∧
       (s.client? id = none →
         maxClients ≤ s.peers.length →
         (run s [.connected id]).1.peers = s.peers ∧ Effect.close id ∈ (run s [.connected id]).2) ∧

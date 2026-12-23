@@ -2,6 +2,7 @@ module
 
 public import Verify.Harness
 import Linger.Session.CoreCode.Checkpoint
+import Linger.Session.CoreCode.Names
 import Linger.Session.CoreCode.Wire
 import Linger.Session.WorldCode.Client
 import Linger.Session.WorldCode.Daemon
@@ -18,8 +19,9 @@ import Linger.App.WorldCode.Api
 public section
 
 /-! Exact command targets and exclusive ownership of sockets and saved state, a names entry a read
-could not read refused by every command that names it (`unreadChecks`), and what a listing of
-every session tells of its sweep (`toldChecks`). -/
+could not read refused by every command that names it (`unreadChecks`), what a listing of every
+session tells of its sweep (`toldChecks`), and the name records a command reads a key against and
+a listing gives a session's name back from (`relinkChecks`). -/
 
 namespace Linger.Session.Suites.Identity
 
@@ -708,14 +710,14 @@ private def filesOf (dir : String) : IO (List String) := do
   let out ← IO.Process.output { cmd := "find", args := #[dir, "-printf", "%p %y %s\n"] }
   return ((out.stdout.splitOn "\n").filter (!·.isEmpty)).mergeSort (· ≤ ·)
 
-/-- What linger answers of the names entry of `name` in the names directory `names` that a read
-could not read, as `why` says, and the line it says of it on standard error, as the command line
-renders it (`Client.Policy.unresolved`, `Cli.render`), split where the system's words go, which a
-check cannot know beforehand, given as `@why@`: the answer's code, and the line before and after
-them, all of it before them where it has none. -/
-private def unresolvedSaid (names name : String) (why : Linger.Session.Names.Unread) :
+/-- What linger answers of the names entry of `name` in the names directory of the state directory
+`state` that a read could not read, as `why` says, and the line it says of it on standard error,
+as the command line renders it (`Client.Policy.unresolved`, `Cli.render`), split where the
+system's words go, which a check cannot know beforehand, given as `@why@`: the answer's code, and
+the line before and after them, all of it before them where it has none. -/
+private def unresolvedSaid (state name : String) (why : Linger.Session.Names.Unread) :
     UInt32 × String × String :=
-  let (answer, text) := Linger.App.client.unresolved name names why
+  let (answer, text) := Linger.App.client.unresolved name state why
   let line := Linger.App.cli.render { text }
   match line.splitOn "@why@" with
   | [before, after] => (Linger.Os.Answer.code answer, before, after)
@@ -775,8 +777,8 @@ private def unreadChecks (e : Env) : IO Unit := do
   let names ← namespaceAt ns
   plantUnread names
   let extra := #[("LINGER_DIR", some ns)]
-  let blank := unresolvedSaid names "blank" (.empty "blank")
-  let loop := unresolvedSaid names "loop" (.failed "loop" "@why@")
+  let blank := unresolvedSaid ns "blank" (.empty "blank")
+  let loop := unresolvedSaid ns "loop" (.failed "loop" "@why@")
   let before ← filesOf ns
   let unchanged : IO Bool := do
     return (← filesOf ns) == before
@@ -841,12 +843,16 @@ private def unreadChecks (e : Env) : IO Unit := do
 
 /-- What a listing of every session tells on standard error of the sweep it makes (`Names.Told`),
 in a namespace of its own, each listing exiting 0 and listing the saved session there: nothing,
-where its read of the names directory is whole and finds no session no name leads to; a line for
-each session whose records the sweep keeps though no name leads to them, which stay as they are
-(`Recovery.orphaned`), as it prunes an entry no session holds and sweeps a log no name leads to;
-and, where an entry could not be read, a line for each such entry in the words a command that
-names it says (`Client.Policy.unresolved`) and no row for it, while the sweep and the prune remove
-nothing and tell no orphan, as `names_one_to_one` states of a read that is not whole. -/
+where its read of the names directory is whole and finds no session no name leads to, as it writes
+the name record of the session whose entry an older linger wrote, carrying the entry's name; a line
+for each session whose entry went and that it gives a name back, the digits of its fresh ID where
+its records carry none (`Recovery.relinked`), whose entry and name record it writes, and a line for
+each session whose records it keeps though no name leads to them and that it cannot re-link, as one
+whose name record a newer linger wrote, which stay as they are, its log too (`Recovery.orphaned`),
+as it prunes an entry no session holds and sweeps a log no name leads to; and, where an entry
+could not be read, a line for each such entry in the words a command that names it says
+(`Client.Policy.unresolved`) and no row for it, while the sweep and the prune write nothing and
+tell no orphan, as `names_one_to_one` states of a read that is not whole. -/
 private def toldChecks (e : Env) : IO Unit := do
   let ns := s!"{e.dir}/told"
   let names ← namespaceAt ns
@@ -855,8 +861,14 @@ private def toldChecks (e : Env) : IO Unit := do
   let orphan := ".00000000000000c3"
   let stale := ".00000000000000d4"
   let swept := ".00000000000000e5"
+  let newer := ".00000000000000f6"
   let bytes :=
     Linger.Session.Checkpoint.saveBytes ⟨(Terminal.Vt.Vt.init 20 2).feedBytes "kept".toUTF8, ns, []⟩
+  let bytesAt (path : String) : IO (Option (List UInt8)) := do
+    try
+      return some (← IO.FS.readBinFile path).data.toList
+    catch _ =>
+      return none
   IO.FS.writeBinFile s!"{ns}/{kept}.ckpt" bytes
   IO.FS.writeFile s!"{names}/kept" kept
   let listed (out : String) : List String := (listingRecords out).filterMap (·.lookup "name")
@@ -865,38 +877,187 @@ private def toldChecks (e : Env) : IO Unit := do
       s!"a listing whose read of the names directory is whole, of no session no name leads to, \
         says nothing on standard error (rc {wholeRc}, listed {listed wholeOut}: \
         {escapedText wholeErr})"
+  let keptRecord ← bytesAt s!"{ns}/{kept}.name"
+  expect (keptRecord == some (Linger.Session.names.recordBytes "kept"))
+      s!"a listing writes the name record of a session whose entry an older linger wrote, \
+        carrying the entry's name ({keptRecord})"
   let leftovers := [s!"{ns}/{orphan}.ckpt", s!"{names}/stale", s!"{ns}/logs/{swept}.log"]
   let plantLeftovers : IO Unit := do
     IO.FS.writeBinFile s!"{ns}/{orphan}.ckpt" bytes
     IO.FS.writeFile s!"{names}/stale" stale
     IO.FS.writeFile s!"{ns}/logs/{swept}.log" ""
   plantLeftovers
+  -- a session whose name record a newer linger wrote, in format 2, which this one does not read,
+  -- and its log, with neither a checkpoint nor an end record
+  let newerRecord := Linger.Session.Names.NameRecord.header 2 ++ [0x6e]
+  IO.FS.writeBinFile s!"{ns}/{newer}.name" (ByteArray.mk newerRecord.toArray)
+  IO.FS.writeFile s!"{ns}/logs/{newer}.log" "newer\n"
   let (orphanRc, orphanOut, orphanErr) ← e.cliEnv extra #["ls", "--porcelain"]
   let there ← leftovers.mapM fun path => (System.FilePath.mk path).pathExists
+  let relinkedName := "00000000000000c3"
+  let entry ← bytesAt s!"{names}/{relinkedName}"
+  let record ← bytesAt s!"{ns}/{orphan}.name"
+  let newerKept := [← bytesAt s!"{ns}/{newer}.name", ← bytesAt s!"{ns}/logs/{newer}.log"]
   expect
       (orphanRc == 0 &&
-        orphanErr == Linger.App.cli.render { text := Linger.App.Recovery.orphaned orphan ns } &&
+        orphanErr ==
+          Linger.App.cli.render { text := Linger.App.Recovery.relinked relinkedName orphan ns } ++
+            Linger.App.cli.render { text := Linger.App.Recovery.orphaned newer ns } &&
         listed orphanOut == ["kept"] &&
-        there == [true, false, false])
-      s!"a listing whose sweep keeps the records of a session no name leads to says so, a line, \
-        and keeps them, as it prunes an entry no session holds and sweeps a log no name leads to \
-        (rc {orphanRc}, listed {listed orphanOut}, left {there}: {escapedText orphanErr})"
+        there == [true, false, false] &&
+        entry == some (Linger.Session.names.entryBytes orphan) &&
+        record == some (Linger.Session.names.recordBytes relinkedName) &&
+        newerKept == [some newerRecord, some "newer\n".toUTF8.data.toList])
+      s!"a listing whose sweep finds a session whose entry went gives it the digits of its fresh \
+        ID as its name, writing its entry and its name record, and says so, a line, and keeps the \
+        records of a session whose name record a newer linger wrote, saying so, a line, as it \
+        prunes an entry no session holds and sweeps a log no name leads to (rc {orphanRc}, listed \
+        {listed orphanOut}, left {there}, entry {entry}, record {record}, newer {newerKept}: \
+        {escapedText orphanErr})"
   plantLeftovers
   plantUnread names
   let (unreadRc, unreadOut, unreadErr) ← e.cliEnv extra #["ls", "--porcelain"]
   let saidLines := ((unreadErr.splitOn "\n").filter (!·.isEmpty)).map (· ++ "\n")
-  let blank := unresolvedSaid names "blank" (.empty "blank")
-  let loop := unresolvedSaid names "loop" (.failed "loop" "@why@")
+  let blank := unresolvedSaid ns "blank" (.empty "blank")
+  let loop := unresolvedSaid ns "loop" (.failed "loop" "@why@")
   let there ← leftovers.mapM fun path => (System.FilePath.mk path).pathExists
   expect
       (unreadRc == 0 && saidLines.length == 2 && saidLines.any (saysOne blank) &&
         saidLines.any (saysOne loop) &&
-        listed unreadOut == ["kept"] &&
+        listed unreadOut == [relinkedName, "kept"] &&
         there == [true, true, true])
       s!"a listing whose read of the names directory finds entries it could not read says so of \
         each, a line each in the words a command that names it says, lists no row for them, \
         tells no orphan and removes nothing (rc {unreadRc}, listed {listed unreadOut}, left \
         {there}: {escapedText unreadErr})"
+
+/-- **A command reads a key against its session's name record, and a listing of every session
+gives each session whose entry went its name back** (`unread_refused`, `records_named`), in a
+namespace of its own: a rename onto the key of a session that a rename named otherwise, whose
+entry went, replaces nothing and leaves that session's files as they were, and writes the renamed
+session's name record, carrying its new name; the listing that follows gives the session whose
+entry went the name its record carries, writing its entry and saying so, a line, writes the name
+record of a session whose entry an older linger wrote, removes every file of a session that holds
+only a dismissed end record, keeps the records of a session whose name record a newer linger
+wrote, saying so, a line, and lists a session whose end record could not be read as one whose
+state it cannot tell; a capture by the name given back shows that session's screen; one of the key
+whose record a newer linger wrote refuses it, saying why, in the words of
+`Client.Policy.unresolved`; a rename to `r ✓` writes the name record as the first build that wrote
+one wrote it (`Frozen.nameRecord1`); and a start under a key whose record carries another name
+gives its session a fresh ID, whose name record carries the key, leaving the session the key was
+as it was. -/
+private def relinkChecks (e : Env) : IO Unit := do
+  let ns := s!"{e.dir}/relink"
+  let names ← namespaceAt ns
+  let extra := #[("LINGER_DIR", some ns)]
+  let screen (text : String) : ByteArray :=
+    Linger.Session.Checkpoint.saveBytes ⟨(Terminal.Vt.Vt.init 20 2).feedBytes text.toUTF8, ns, []⟩
+  let bytesAt (path : String) : IO (Option (List UInt8)) := do
+    try
+      return some (← IO.FS.readBinFile path).data.toList
+    catch _ =>
+      return none
+  let recordOf (name : String) : ByteArray :=
+    ByteArray.mk (Linger.Session.names.recordBytes name).toArray
+  let listed (out : String) : List String := (listingRecords out).filterMap (·.lookup "name")
+  -- the session `k`, which a rename named `m` and whose entry went, and the session `old`
+  IO.FS.writeBinFile s!"{ns}/k.ckpt" (screen "k-screen")
+  IO.FS.writeBinFile s!"{ns}/k.name" (recordOf "m")
+  IO.FS.writeBinFile s!"{ns}/old.ckpt" (screen "old-screen")
+  let (renameRc, _, renameErr) ← e.cliEnv extra #["rename", "old", "k"]
+  let kept ← bytesAt s!"{ns}/k.ckpt"
+  let entry ← bytesAt s!"{names}/k"
+  let record ← bytesAt s!"{ns}/old.name"
+  expect
+      (renameRc == 0 && kept == some (screen "k-screen").data.toList &&
+        entry == some (Linger.Session.names.entryBytes "old") &&
+        record == some (Linger.Session.names.recordBytes "k"))
+      s!"a rename onto the key of a session a rename named otherwise, whose entry went, replaces \
+        nothing, and writes the renamed session's name record (rc {renameRc}, kept {kept.isSome}, \
+        entry {entry}, record {record}: {escapedText renameErr})"
+  -- an entry an older linger wrote, a session that holds only a dismissed end record, a session
+  -- whose name record a newer linger wrote, and one whose end record no read can read
+  IO.FS.writeFile s!"{names}/p" ".00000000000000f1"
+  IO.FS.writeBinFile s!"{ns}/.00000000000000f1.ckpt" (screen "p")
+  IO.FS.writeBinFile s!"{ns}/.00000000000000b8.end"
+      (ByteArray.mk (Linger.Session.Record.encode .dismissed).toArray)
+  let newerRecord := Linger.Session.Names.NameRecord.header 2 ++ [0x75]
+  IO.FS.writeBinFile s!"{ns}/u.ckpt" (screen "u")
+  IO.FS.writeBinFile s!"{ns}/u.name" (ByteArray.mk newerRecord.toArray)
+  IO.FS.writeBinFile s!"{ns}/b.ckpt" (screen "b")
+  let made ← IO.Process.output { cmd := "ln", args := #["-s", "b.end", s!"{ns}/b.end"] }
+  let (lsRc, lsOut, lsErr) ← e.cliEnv extra #["ls", "--porcelain"]
+  let given ← bytesAt s!"{names}/m"
+  let pRecord ← bytesAt s!"{ns}/.00000000000000f1.name"
+  let dismissed ← System.FilePath.pathExists s!"{ns}/.00000000000000b8.end"
+  let dismissedNamed ← System.FilePath.pathExists s!"{names}/00000000000000b8"
+  let newerKept := [← bytesAt s!"{ns}/u.ckpt", ← bytesAt s!"{ns}/u.name"]
+  let broken := (listingRecords lsOut).find? (·.lookup "name" == some "b")
+  expect
+      (lsRc == 0 &&
+        lsErr ==
+          Linger.App.cli.render { text := Linger.App.Recovery.relinked "m" "k" ns } ++
+            Linger.App.cli.render { text := Linger.App.Recovery.orphaned "u" ns } &&
+        listed lsOut == ["b", "k", "p"] &&
+        given == some (Linger.Session.names.entryBytes "k"))
+      s!"a listing gives a session whose entry went the name its record carries and says so, a \
+        line, and says, a line, that it keeps the records of a session whose name record a newer \
+        linger wrote (rc {lsRc}, listed {listed lsOut}, entry {given}: {escapedText lsErr})"
+  expect (pRecord == some (Linger.Session.names.recordBytes "p"))
+      s!"a listing writes the name record of a session whose entry an older linger wrote \
+        ({pRecord})"
+  expect (!dismissed && !dismissedNamed)
+      s!"a listing removes every file of a session that holds only a dismissed end record, and \
+        gives it no name (end record left {dismissed}, named {dismissedNamed})"
+  expect (newerKept == [some (screen "u").data.toList, some newerRecord])
+      s!"a listing keeps every file of a session whose name record a newer linger wrote \
+        ({newerKept})"
+  expect
+      (made.exitCode == 0 && (broken.bind (·.lookup "state")) == some "resumable" &&
+        (broken.bind (·.lookup "status")) == some (Linger.Display.Status.name .unknown))
+      s!"a listing lists a saved session whose end record could not be read as one whose state it \
+        cannot tell ({broken})"
+  let (mRc, mOut, mErr) ← e.cliEnv extra #["capture", "m"]
+  expect (mRc == 0 && mOut.contains "k-screen")
+      s!"a capture by the name a listing gave back shows that session's screen (rc {mRc}: \
+        {escapedText (mOut ++ mErr)})"
+  let refused := unresolvedSaid ns "u" (.recordNewer "u" 2)
+  let (uRc, uOut, uErr) ← e.cliEnv extra #["capture", "u"]
+  let uKept := [← bytesAt s!"{ns}/u.ckpt", ← bytesAt s!"{ns}/u.name"]
+  expect
+      (uRc == refused.1 && uOut.isEmpty && saysOne refused uErr &&
+        uKept == [some (screen "u").data.toList, some newerRecord])
+      s!"a capture of a key whose name record a newer linger wrote refuses it, saying why, and \
+        changes nothing (rc {uRc}: {escapedText uErr})"
+  let (markRc, _, markErr) ← e.cliEnv extra #["rename", "k", "r ✓"]
+  let marked ← bytesAt s!"{ns}/old.name"
+  expect (markRc == 0 && marked == some Linger.Session.Frozen.nameRecord1)
+      s!"a rename to 'r ✓' writes the name record as the first build that wrote one wrote it \
+        (rc {markRc}, record {marked}: {escapedText markErr})"
+  -- the session `j`, which a rename named `i`
+  IO.FS.writeBinFile s!"{ns}/j.ckpt" (screen "j")
+  IO.FS.writeBinFile s!"{ns}/j.name" (recordOf "i")
+  IO.FS.writeFile s!"{names}/i" "j"
+  let (startRc, _, startErr) ← e.cliEnv extra #["start", "j", "/bin/sh", "-c", "exit 0"]
+  let fresh := (← bytesAt s!"{names}/j").bind fun b => String.fromUTF8? (ByteArray.mk b.toArray)
+  let freshRecord ←
+    match fresh with
+    | some id =>
+      bytesAt s!"{ns}/{id}.name"
+    | none =>
+      pure none
+  let jKept := [← bytesAt s!"{ns}/j.ckpt", ← bytesAt s!"{ns}/j.name", ← bytesAt s!"{names}/i"]
+  let (waitRc, _, _) ← e.cliEnv extra #["wait", "j"]
+  expect
+      (startRc == 0 && (fresh.any (·.startsWith ".")) &&
+        freshRecord == some (Linger.Session.names.recordBytes "j") &&
+        jKept ==
+          [some (screen "j").data.toList, some (Linger.Session.names.recordBytes "i"),
+            some (Linger.Session.names.entryBytes "j")] &&
+        waitRc == 0)
+      s!"a start under a key whose name record carries another name gives its session a fresh ID, \
+        whose name record carries the key, and leaves the session the key was as it was (rc \
+        {startRc} and {waitRc}, ID {fresh}, record {freshRecord}: {escapedText startErr})"
 
 /-- The identity suite: exact command targets and exclusive ownership of sockets and saved
 state. The checks that wait out a patience for an ending or for a held name run beside the rest,
@@ -909,7 +1070,7 @@ def run : IO UInt32 :=
       let _ ← saveTerminal e "owned"
       together
           [killChecks e, targetChecks e, ownedChecks e "owned" s!"{e.dir}/.locks/owned.lock",
-            runtimeChecks e, elsewhereChecks e, unreadChecks e, toldChecks e]
+            runtimeChecks e, elsewhereChecks e, unreadChecks e, toldChecks e, relinkChecks e]
     finally
       e.killAll #["a_b", "saved", "owned", "ended", "race0", "race1", "race2", "race3"]
       let _ ← e.cliEnv (splitEnv e 2) #["kill", "held-other"]
@@ -917,6 +1078,7 @@ def run : IO UInt32 :=
         let _ ← e.cliEnv (splitEnv e runtime) #["kill", "work"]
         pure ()
       let _ ← e.cliEnv (isolatedEnv e) #["kill", "work"]
+      let _ ← e.cliEnv #[("LINGER_DIR", some s!"{e.dir}/relink")] #["kill", "j"]
       let _ ←
         await "the identity suite's sockets to go" do
             return !(← System.FilePath.pathExists s!"{e.dir}/a_b.sock") &&

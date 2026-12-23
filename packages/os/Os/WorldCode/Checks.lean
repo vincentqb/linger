@@ -14,8 +14,9 @@ an exec keeps the process, its children and the descriptors it does not close, `
 that an exec takes at most `Os.Exec.argCap` bytes of words and environment, `Os.Env.Lists`
 that a program lists the environment its exec was given, byte for byte, `Os.Place.NoReplace`
 that a link or a rename that may not replace never replaces a name, `Os.Place.Durable` that a
-directory keeps what linger placed in it, or removed, through a crash once linger flushed it, and
-`Os.Lock.Tells` that
+directory keeps what linger placed in it, or removed, through a crash once linger flushed it,
+`Os.Dir.Whole` that a listing that reports no error holds every name its directory holds throughout
+it, and `Os.Lock.Tells` that
 `fstat` and `stat` tell the file a descriptor holds from the one a path names, `Os.Signal.Group`
 that a signal to a process group reaches every member, `Os.Signal.Piped` that the signal pipe
 tells each kind of signal that came, none twice in a read, `Os.Dgram.Whole` that datagrams
@@ -27,6 +28,7 @@ sleep, by running a process that execs, by starting a shell with more environmen
 takes, by starting this driver with an environment no Lean string holds, which it lists back
 (`environHelper`), by placing names in a directory of their own, eight at once onto one, by
 flushing what it placed and removed there and reading it back from a process started after, by
+listing a directory of thousands of files while a task of its own adds and removes others, by
 locking, deleting and creating lock files, by signalling a process group whose members note the
 signal, by signalling this driver, which reads its signal pipe, and makes one and execs itself
 (`pipedHelper`, `pipedExec`, `pipedAdopted`), by sending datagrams to a socket of its own, and
@@ -178,6 +180,59 @@ public def checkPlaceDurable : IO Unit := do
       IO.FS.removeFile (at_ "b")
       flushed "the directory" dir.toString true
       finds "a removal took the name" [("b", none)]
+
+/-- A listing that reports no error holds every name its directory holds throughout it, as far as a
+check can see it, which makes no device fail: in a directory of its own, a listing of 5000 files,
+which takes readdir(3) many calls, reports each of them and nothing else, `.` and `..` aside; each
+of 20 listings made while a task of the check creates and removes 2000 other files there reports
+each of the 5000; a path where nothing is reports no directory; and a file, a path below a file
+and a directory this process may not read, unless it runs as root, which reads any, each report a
+failure, never names and never no directory. -/
+@[tests Os.Dir.Whole]
+public def checkDirWhole : IO Unit := do
+  IO.FS.withTempDir fun dir => do
+      let held := ((List.range 5000).map fun i => s!"f{i}").toArray.qsort (· < ·)
+      for name in held do
+        IO.FS.writeFile (dir / name) ""
+      let listed (what : String) : IO (Array String) := do
+        match ← Os.Shell.listFound dir.toString with
+        | .found names =>
+          return names.toArray.qsort (· < ·)
+        | found =>
+          throw (IO.userError s!"{what} of a directory of its own found {repr found}")
+      unless (← listed "a listing") == held do
+        throw (IO.userError "a listing of 5000 files did not report exactly those files")
+      let churn ←
+        IO.asTask
+            (do
+              for i in [0:2000] do
+                IO.FS.writeFile (dir / s!"g{i}") ""
+                IO.FS.removeFile (dir / s!"g{i}"))
+            Task.Priority.dedicated
+      for _ in [0:20] do
+        let names ← listed "a listing made as others came and went"
+        unless names.filter (·.startsWith "f") == held do
+          throw
+              (IO.userError
+                "a listing made while other files came and went missed a file held throughout it")
+      IO.ofExcept (← IO.wait churn)
+      match ← Os.Shell.listFound (dir / "absent").toString with
+      | .missing =>
+        pure ()
+      | found =>
+        throw (IO.userError s!"a listing of a path where nothing is found {repr found}")
+      for (what, path) in [("a file", dir / "f0"), ("a path below a file", dir / "f0" / "x")] do
+        unless (← Os.Shell.listFound path.toString) matches .failed _ do
+          throw (IO.userError s!"a listing of {what} did not fail")
+      let closed := dir / "closed"
+      IO.FS.createDir closed
+      IO.Prim.setAccessRights closed 0
+      try
+        let found ← Os.Shell.listFound closed.toString
+        unless (← Os.Shell.getuid) == 0 || found matches .failed _ do
+          throw (IO.userError s!"a listing of a directory it may not read found {repr found}")
+      finally
+        IO.Prim.setAccessRights closed 0o700
 
 /-- `fstat` and `stat` tell a held file from the one a path names, round after round: a locked file
 the path names reads true; once its holder deleted it the path names none, and once another file is

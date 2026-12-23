@@ -23,7 +23,9 @@ exec was given, byte for byte, which a session's program's environment rests on
 (`Os.Shell.environ`), `Place.NoReplace` that a link or a rename that may not replace never
 replaces a name, which the names of sessions rest on, `Place.Durable` that a directory keeps
 what linger placed in it, or removed, through a crash once linger flushed it, which a name's
-survival of a power cut rests on, `Lock.Tells` that `fstat` and `stat` tell
+survival of a power cut rests on, `Dir.Whole` that a listing that reports no error holds every
+name its directory holds throughout it, which what a sweep and a prune keep of a session rest on
+(`Os.Shell.listFound`), `Lock.Tells` that `fstat` and `stat` tell
 the file a descriptor holds from the one a path names, which a lock that its holder may delete
 rests on (`Os.Shell.flock`), `Signal.Group` that a signal to a process group reaches every
 member, which a session's ending rests on (`Os.Shell.signalGroup`), `Signal.Piped` that the
@@ -95,6 +97,9 @@ private opaque makeDir (path : @& String) (mode : UInt32) : IO Bool
 @[extern "linger_open_dir"]
 private opaque openDir (path : @& String) (follow : Bool) :
     IO (Except (UInt8 × String) (UInt32 × UInt32 × UInt32))
+
+@[extern "linger_list_dir"]
+private opaque listDir (path : @& String) : IO (Except (UInt8 × String) (Array String))
 
 @[extern "linger_fchmod"]
 private opaque fchmod (fd mode : UInt32) : IO Unit
@@ -274,18 +279,40 @@ def NoReplace
 flushed it. `afterCrash flushes old new` is what a reader finds at a path once the machine crashed
 after linger changed what the path names from `old` to `new`, each `none` for no file, and the
 change returned: placing a file there by a link or a rename that may not replace
-(`Os.Shell.linkNew`, `Os.Shell.renameNew`), its bytes flushed to the device before as
-`flushes.bytes` says, or removing the file there; and then flushing the directory as
-`flushes.directory` says (`Os.Shell.fsyncPath`). Once both flushes returned the path holds `new`.
-Without the first a crash may leave an empty file or part of one, as ext4's delayed allocation
-leaves a file linked before its bytes reached the device; without the second, `old`. A reader that
-finds anything but `new` at the path after a crash that came once both flushes returned falsifies
-it. No check cuts the power. -/
+(`Os.Shell.linkNew`, `Os.Shell.renameNew`), or by a rename that replaces what the path named, as
+rename(2) does, its bytes flushed to the device before as `flushes.bytes` says, or removing the file
+there; and then flushing the directory as `flushes.directory` says (`Os.Shell.fsyncPath`). Once
+both flushes returned the path holds `new`. Without the first a crash may leave an empty file or
+part of one, as ext4's delayed allocation leaves a file linked before its bytes reached the device;
+without the second, `old`. A reader that finds anything but `new` at the path after a crash that
+came once both flushes returned falsifies it. No check cuts the power. -/
 @[expose, reducible]
 def Durable (afterCrash : Flushes → Option ByteArray → Option ByteArray → Option ByteArray) :
     Prop := ∀ old new, afterCrash ⟨true, true⟩ old new = new
 
 end Os.Place
+
+namespace Os.Dir
+
+/-- A listing that reports no error holds every name its directory holds throughout it, as POSIX
+specifies readdir(3), which returns each entry that is neither added nor removed while it runs:
+`listed held` is what `Os.Shell.listFound` reports of a directory that holds each name of `held`,
+`.` and `..` aside, from before the listing began until it returned, beside any others that come or
+go as it runs, and of a path where no directory is, where `held` is empty. A report of names
+(`Os.Found.found`) holds each name of `held`, and a report that no directory is there
+(`Os.Found.missing`), which ENOENT alone says, comes only where `held` is empty. A report of names
+that misses one of `held` falsifies it, as Lean's own listing (`System.FilePath.readDir`) returns
+when readdir(3) fails partway, with EIO or ESTALE, since it reads no errno once readdir(3) returns
+NULL, and so does a report that no directory is there of one that holds a name throughout. Of the
+names that come or go as it runs it says nothing, nor of a report of why it failed
+(`Os.Found.failed`), which it always allows. -/
+@[expose, reducible]
+def Whole (listed : List String → Os.Found (List String)) : Prop :=
+  ∀ held,
+    (∀ names, listed held = .found names → ∀ name ∈ held, name ∈ names) ∧
+      (listed held = .missing → held = [])
+
+end Os.Dir
 
 namespace Os.Lock
 

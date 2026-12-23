@@ -20,8 +20,10 @@ under its own name, so this module is the program's only route to `packages/os/c
 wrappers check what the C side cannot represent and state the binding's contract. A few operations
 are thin wrappers over Lean core's own primitives rather than our shim — `getpid`, `chmod`,
 `monotonicMs`, `realtimeS`, `stdinIsTty`, `gethostname`, `linkNew`, `getuid`, `lockHeld` and the
-looks that read `ENOENT` alone as nothing there, `readFound`, `lookFound` and `listFound` — so
-the shim is smaller for them. The environment is the shim's (`environ`): Lean's own listing changes
+looks that read `ENOENT` alone as nothing there, `readFound` and `lookFound` — so the shim is
+smaller for them. A listing is the shim's (`listFound`): Lean's own reads no errno once readdir(3)
+returns NULL, so a listing that failed partway reads as the names it read before. The environment
+is the shim's (`environ`): Lean's own listing changes
 an entry that is not UTF-8. A process's words and directory are read from Linux's `/proc` in Lean
 (`cmdlineOf`, and `dirOf` through `readLink`); on a host without it, the
 command line asks a tool for a process's directory (`Tool.run`, `getcwdOf`), and a daemon, which
@@ -584,6 +586,26 @@ def replaceFile (mode : UInt32) (path : String) (bytes : ByteArray)
   let dir := ((System.FilePath.mk path).parent.map (·.toString)).getD ""
   let _ ← fsyncPath (if dir.isEmpty then "." else dir) (directory := true)
 
+/-- Replace the file at `path` with `bytes`, whole and durably, with exactly the mode `mode`, as
+`replaceFile` does, through a temporary sibling of this writer's own, which names this process and
+a random number and which it makes only where no file is (`writeFile` with `fresh`), so that no two
+writers of one file share a sibling and none writes over another's: written, flushed
+(`fsyncPath`), renamed over `path`, and the directory that holds them flushed. A crash leaves the
+old file or the new one at `path`, never part of either, and the new one once this returns, as far
+as the device keeps what it flushed. A failure throws and leaves `path` as it was; one of the
+sibling's flush or of the rename removes the sibling. -/
+def replaceFresh (mode : UInt32) (path : String) (bytes : ByteArray) : IO Unit := do
+  let tmp := s!"{path}.{← IO.Process.getPID}-{← IO.rand 0 0xFFFFFFFF}.new"
+  writeFile mode tmp bytes (fresh := true)
+  try
+    discard <| fsyncPath tmp
+    IO.FS.rename tmp path
+  catch error =>
+    discard <| (IO.FS.removeFile tmp).toBaseIO
+    throw error
+  let dir := ((System.FilePath.mk path).parent.map (·.toString)).getD ""
+  discard <| fsyncPath (if dir.isEmpty then "." else dir) (directory := true)
+
 /-- Create the file at `path` holding `bytes`, whole and durably, with exactly the mode `mode`,
 only where no file is: write them to a temporary sibling, made with that mode before a byte goes
 in (`writeFile`), the one `sibling` names where it names one, which this empties first where a
@@ -664,20 +686,21 @@ def lookFound (path : String) : IO (Os.Found Unit) := do
   | .error error =>
     return .failed (failedWords error)
 
-/-- What a listing of the directory at `path` finds, through Lean's runtime
-(`System.FilePath.readDir`): the name of each entry in it, in the order the system gives them;
-nothing, only where the system says that no directory is there, `ENOENT`; and otherwise that the
-listing failed, in the system's words on one line (`failedWords`), as where `path` names something
-that is no directory, which tells nothing of what is there. -/
+/-- What a listing of the directory at `path` finds (`Boundary.listDir`): the name of each entry in
+it, `.` and `..` aside, in the order the system gives them, which holds every name the directory
+holds throughout the listing (`Os.Dir.Whole`); nothing, only where the system says that no
+directory is there, `ENOENT`; and otherwise that the listing failed, in the system's words, as
+where `path` names something that is no directory, where the directory may not be read, or where
+readdir(3) failed partway, with EIO or ESTALE, which tells nothing of what is there. -/
 def listFound (path : String) : IO (Os.Found (List String)) := do
   checkCString "listFound path" path
-  match ← (System.FilePath.readDir path).toBaseIO with
-  | .ok entries =>
-    return .found (entries.toList.map (·.fileName))
-  | .error (.noFileOrDirectory ..) =>
+  match ← Boundary.listDir path with
+  | .ok names =>
+    return .found names.toList
+  | .error (0, _) =>
     return .missing
-  | .error error =>
-    return .failed (failedWords error)
+  | .error (_, words) =>
+    return .failed words
 
 /-- Whether this process can start a thread now: one that returns at once, started and joined. -/
 def threadRoom : IO Bool := Boundary.threadRoom

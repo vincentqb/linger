@@ -1,6 +1,7 @@
 module
 
 import all Linger.Session.CoreCode
+import all Linger.Session.CoreCode.Record
 import all Linger.Session.Proofs.Session
 public import Linger.App.CoreSpec.Commands
 import Std.Data.DTreeMap.Internal.Operations

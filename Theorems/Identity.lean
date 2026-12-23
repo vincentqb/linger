@@ -42,6 +42,7 @@ import Linger.Target.Proofs.Remote
 import all Linger.Session.CoreSpec
 import all Linger.Session.CoreSpec.Migrate
 import all Linger.Session.CoreSpec.Names
+import all Linger.Session.CoreSpec.Values
 import all Linger.Session.Proofs.Buf
 import all Linger.Session.Proofs.Offloop
 import all Linger.Session.Proofs.Present
@@ -52,6 +53,7 @@ import all Linger.Session.Proofs.Names
 import Linger.Session.Proofs.Migrate
 import Linger.Session.Proofs.Process
 import Linger.Session.Proofs.Refresh
+import Linger.Session.Proofs.Sweep
 import all Linger.Session.Proofs.Driver
 import all Linger.Session.Proofs.Record
 import all Linger.Session.Proofs.Session
@@ -515,7 +517,7 @@ theorem names_one_to_one_rejects_keeps_bidi :
           App.NamesOneToOne placed (Names.Directory.keepsBidi Session.names) Target.impl := by
   intro h
   have kept :=
-    (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 []
+    (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 []
       [("a\u202Eb", ".1")]
   revert kept
   decide +kernel
@@ -526,7 +528,7 @@ theorem names_one_to_one_rejects_drops_migrated :
           App.NamesOneToOne placed (Names.Directory.dropsMigrated Session.names) Target.impl := by
   intro h
   have dropped :=
-    (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 []
+    (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 []
       [("a\u202Eb", ".1")]
   revert dropped
   decide +kernel
@@ -537,7 +539,7 @@ theorem names_one_to_one_rejects_takes_in_use :
           App.NamesOneToOne placed (Names.Directory.takesInUse Session.names) Target.impl := by
   intro h
   have taken :=
-    (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 []
+    (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 []
       [("a\u202Eb", ".1"), ("a_b", ".2")]
   revert taken
   decide +kernel
@@ -656,11 +658,23 @@ theorem names_one_to_one_rejects_split :
           App.NamesOneToOne placed (Names.Directory.splitsMigrated Session.names) Target.impl := by
   intro h
   have split :=
-    (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 []
+    (h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 []
       [(bidiFlag, ".1"), (shownFlag, ".2")]
   simp only [Names.Directory.splitsMigrated, migrateSplitFrom_bidiFlag, migrate_bidiFlag] at split
   revert split
   decide +kernel
+
+theorem names_one_to_one_rejects_headless :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed (Names.Directory.recordsHeadless Session.names) Target.impl := by
+  intro h
+  have read :=
+    ((h App.placeNew App.placeNew_noReplace).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "a"
+        (Or.inr
+          (by
+            unfold Name.Valid; decide))).1
+  exact absurd read (by decide)
 
 theorem one_owner (grant : Claim.State → Nat → Nat → Bool) (exclusive : Claim.Exclusive grant) :
     App.OneOwner grant Session.names Session.process Import.impl :=
@@ -1049,7 +1063,11 @@ theorem state_moves_whole_rejects_split :
       (by decide +kernel)
 
 theorem records_named : Names.RecordsNamed Session.names := by
-  refine ⟨fun t wf id => ⟨fun h => ?_, fun ⟨name, h⟩ => ?_⟩, fun _ _ _ _ => rfl, fun _ _ _ _ => rfl⟩
+  refine
+    ⟨fun t wf id => ⟨fun h => ?_, fun ⟨name, h⟩ => ?_⟩, fun _ _ _ _ _ => rfl, fun _ _ _ _ => rfl,
+      fun _ _ _ _ => rfl, fun _ _ _ _ => rfl, fun _ held => by cases held <;> rfl, fun _ _ _ => rfl,
+      fun _ held _ => by cases held <;> rfl, fun _ => rfl, Names.writesOf_same,
+      Names.writesOf_after⟩
   · rw [names_resolve]
     by_cases entry : t.any (·.2 == id) = true
     · obtain ⟨⟨n, i⟩, mem, eq⟩ := List.any_eq_true.mp entry
@@ -1095,42 +1113,45 @@ theorem records_named : Names.RecordsNamed Session.names := by
 theorem records_named_rejects_kept :
     ¬Names.RecordsNamed (Names.Directory.sweepsNothing Session.names) := by
   intro h
-  exact absurd (h.2.1 (.found []) [] [] [("logs", .found [".0.log"])]) (by decide)
+  exact absurd (h.2.1 (.found []) [] [] [("logs", .found [".0.log"])] []) (by decide)
 
 theorem records_named_rejects_held :
     ¬Names.RecordsNamed (Names.Directory.sweepsHeld Session.names) := by
   intro h
-  exact absurd (h.2.1 (.found []) [".0"] [] [("logs", .found [".0.log"])]) (by decide)
+  exact absurd (h.2.1 (.found []) [".0"] [] [("logs", .found [".0.log"])] []) (by decide)
 
 theorem records_named_rejects_keys :
     ¬Names.RecordsNamed (Names.Directory.sweepsKeys Session.names) := by
   intro h
-  exact absurd (h.2.1 (.found []) [] [] [("", .found ["k.end"])]) (by decide)
+  exact absurd (h.2.1 (.found []) [] [] [("", .found ["k.end"])] []) (by decide)
 
 theorem records_named_rejects_shadowed :
     ¬Names.RecordsNamed (Names.Directory.keepsShadowed Session.names) := by
   intro h
-  exact absurd (h.2.1 (.found [("k", .found [46, 48])]) [] [] [("", .found ["k.end"])]) (by decide)
+  exact
+    absurd (h.2.1 (.found [("k", .found [46, 48])]) [] [] [("logs", .found ["k.log"])] [])
+      (by decide +kernel)
 
 theorem records_named_rejects_entered :
     ¬Names.RecordsNamed (Names.Directory.sweepsEntered Session.names) := by
   intro h
-  exact absurd (h.2.1 (.found [("a", .found [46, 48])]) [] [] [("", .found [".0.end"])]) (by decide)
+  exact
+    absurd (h.2.1 (.found [("a", .found [46, 48])]) [] [] [("", .found [".0.end"])] []) (by decide)
 
 theorem records_named_rejects_strays :
     ¬Names.RecordsNamed (Names.Directory.sweepsStrays Session.names) := by
   intro h
-  exact absurd (h.2.1 (.found []) [] [] [("logs", .found ["notes"])]) (by decide)
+  exact absurd (h.2.1 (.found []) [] [] [("logs", .found ["notes"])] []) (by decide)
 
 theorem records_named_rejects_logs :
     ¬Names.RecordsNamed (Names.Directory.keepsLogs Session.names) := by
   intro h
-  exact absurd (h.2.1 (.found []) [] [] [("logs", .found [".0.log"])]) (by decide)
+  exact absurd (h.2.1 (.found []) [] [] [("logs", .found [".0.log"])] []) (by decide)
 
 theorem records_named_rejects_replaced :
     ¬Names.RecordsNamed (Names.Directory.keepsReplaced Session.names) := by
   intro h
-  exact absurd (h.2.1 (.found []) [] ["k"] [("", .found ["k.end"])]) (by decide)
+  exact absurd (h.2.1 (.found []) [] ["k"] [("", .found ["k.end"])] []) (by decide)
 
 theorem records_named_rejects_entries_only :
     ¬Names.RecordsNamed (Names.Directory.entriesOnly Session.names) := by
@@ -1141,23 +1162,266 @@ theorem records_named_rejects_entries_only :
 theorem records_named_rejects_unread :
     ¬Names.RecordsNamed (Names.Directory.sweepsUnread Session.names) := by
   intro h
-  exact absurd (h.2.1 (.found [("k", .failed "")]) [] [] [("logs", .found [".0.log"])]) (by decide)
+  exact
+    absurd (h.2.1 (.found [("k", .failed "")]) [] [] [("logs", .found [".0.log"])] []) (by decide)
 
 theorem records_named_rejects_unlisted :
     ¬Names.RecordsNamed (Names.Directory.sweepsUnlisted Session.names) := by
   intro h
   exact
-    absurd (h.2.1 (.found []) [] [".0"] [("", .found [".0.end"]), ("logs", .failed "")]) (by decide)
+    absurd (h.2.1 (.found []) [] [".0"] [("", .found [".0.end"]), ("logs", .failed "")] [])
+      (by decide)
 
 theorem records_named_rejects_orphans :
     ¬Names.RecordsNamed (Names.Directory.sweepsOrphans Session.names) := by
   intro h
-  exact absurd (h.2.1 (.found []) [] [] [("", .found [".0.end"])]) (by decide)
+  exact absurd (h.2.1 (.found []) [] [] [("", .found [".0.end"])] []) (by decide)
 
 theorem records_named_rejects_untold :
     ¬Names.RecordsNamed (Names.Directory.tellsNoOrphans Session.names) := by
   intro h
-  exact absurd (h.2.2 (.found []) [] [] [("", .found [".0.end"])]) (by decide)
+  exact
+    absurd
+      (h.2.2.1 (.found []) [] [("", .found [".0.end", ".0.name"])] [(⟨"", ".0.name"⟩, .failed "")])
+      (by decide)
+
+theorem records_named_rejects_unlinked :
+    ¬Names.RecordsNamed (Names.Directory.relinksNothing Session.names) := by
+  intro h
+  exact absurd (h.2.2.2.1 (.found []) [] [("", .found [".0.end"])] []) (by decide +kernel)
+
+theorem records_named_rejects_relinked_taken :
+    ¬Names.RecordsNamed (Names.Directory.relinksTaken Session.names) := by
+  intro h
+  exact
+    absurd (h.2.2.2.1 (.found [("0", .found [46, 49])]) [] [("", .found [".0.end"])] [])
+      (by decide +kernel)
+
+theorem records_named_rejects_relinked_unkept :
+    ¬Names.RecordsNamed (Names.Directory.relinksUnkept Session.names) := by
+  intro h
+  exact absurd (h.2.2.2.1 (.found []) [] [(".locks", .found [".0.lock"])] []) (by decide +kernel)
+
+theorem records_named_rejects_dismissed :
+    ¬Names.RecordsNamed (Names.Directory.keepsDismissed Session.names) := by
+  intro h
+  exact
+    absurd
+      (h.2.1 (.found []) [] [] [("", .found [".0.end"])]
+        [(⟨"", ".0.end"⟩, .found [76, 78, 71, 69, 1, 3])])
+      (by decide +kernel)
+
+theorem records_named_rejects_ended :
+    ¬Names.RecordsNamed (Names.Directory.dropsEnded Session.names) := by
+  intro h
+  exact absurd (h.2.1 (.found []) [] [] [("", .found [".0.end"])] []) (by decide)
+
+theorem records_named_rejects_unrecorded :
+    ¬Names.RecordsNamed (Names.Directory.writesNoRecords Session.names) := by
+  intro h
+  exact
+    absurd (h.2.2.2.2.1 (.found [("k", .found [46, 48])]) [] [("", .found [".0.end"])] [])
+      (by decide +kernel)
+
+theorem records_named_rejects_carried :
+    ¬Names.RecordsNamed (Names.Directory.shadowsCarried Session.names) := by
+  intro h
+  exact
+    absurd
+      (h.2.1 (.found []) [] [] [("", .found ["k.name"]), ("logs", .found ["k.log"])]
+        [(⟨"", "k.name"⟩, .found [76, 78, 71, 78, 1, 97])])
+      (by decide +kernel)
+
+theorem records_named_rejects_unread_records :
+    ¬Names.RecordsNamed (Names.Directory.sweepsUnreadRecords Session.names) := by
+  intro h
+  exact
+    absurd (h.2.1 (.found []) [] [] [("", .found [".0.name"])] [(⟨"", ".0.name"⟩, .failed "")])
+      (by decide)
+
+theorem records_named_rejects_taken_keys :
+    ¬Names.RecordsNamed (Names.Directory.sweepsTakenKeys Session.names) := by
+  intro h
+  exact
+    absurd (h.2.1 (.found [("k", .found [46, 48])]) [] [] [("", .found ["k.end"])] []) (by decide)
+
+theorem records_named_rejects_digits :
+    ¬Names.RecordsNamed (Names.Directory.relinksDigits Session.names) := by
+  intro h
+  exact
+    absurd
+      (h.2.2.2.1 (.found []) [] [("", .found ["bar.end", "bar.name"])]
+        [(⟨"", "bar.name"⟩, .found [0])])
+      (by decide +kernel)
+
+theorem records_named_rejects_around_renamed :
+    ¬Names.RecordsNamed (Names.Directory.relinksAroundRenamed Session.names) := by
+  intro h
+  exact
+    absurd
+      (h.2.2.2.1 (.found []) [] [("", .found [".0.end", ".0.name", "k.name"])]
+        [(⟨"", ".0.name"⟩, .found [76, 78, 71, 78, 1, 107]),
+          (⟨"", "k.name"⟩, .found [76, 78, 71, 78, 1, 109])])
+      (by decide +kernel)
+
+/-- The name record of the fresh ID `.0` is a file whose name ends with `.name`. -/
+private theorem dot_name_ends : ".0.name".endsWith ".name" = true := by
+  rw [String.endsWith_eq_endsWith_toSlice]
+  exact
+    String.Slice.endsWith_string_iff.mpr
+      (by
+        rw [String.copy_toSlice]; exact ⟨['.', '0'], by decide +kernel⟩)
+
+/-- A wrong sweep's reads take a name record whose bytes hold no name for one whose read failed. -/
+private theorem undecodable_failed_name :
+    Names.undecodableFailed [(⟨"", ".0.name"⟩, .found [0])] = [(⟨"", ".0.name"⟩, .failed "")] := by
+  have hc : Names.Carried.of (.found [0]) = .undecodable := by decide +kernel
+  unfold Names.undecodableFailed
+  simp [dot_name_ends, hc]
+
+theorem records_named_rejects_undecodable :
+    ¬Names.RecordsNamed (Names.Directory.strandsUndecodable Session.names) := by
+  intro h
+  have e :=
+    h.2.2.2.1 (.found []) [] [("", .found [".0.end", ".0.name"])] [(⟨"", ".0.name"⟩, .found [0])]
+  change
+    Session.names.relinks (.found []) [] [("", .found [".0.end", ".0.name"])]
+        (Names.undecodableFailed [(⟨"", ".0.name"⟩, .found [0])]) =
+      _ at e
+  rw [undecodable_failed_name] at e
+  exact absurd e (by decide +kernel)
+
+theorem records_named_rejects_newer :
+    ¬Names.RecordsNamed (Names.Directory.relinksNewer Session.names) := by
+  intro h
+  exact
+    absurd
+      (h.2.2.2.1 (.found []) [] [("", .found [".0.end", ".0.name"])]
+        [(⟨"", ".0.name"⟩, .failed "")])
+      (by decide +kernel)
+
+theorem records_named_rejects_over_newer :
+    ¬Names.RecordsNamed (Names.Directory.recordsOverNewer Session.names) := by
+  intro h
+  exact
+    absurd
+      (h.2.2.2.2.1 (.found [("k", .found [46, 48])]) [] [("", .found [".0.end", ".0.name"])]
+        [(⟨"", ".0.name"⟩, .failed "")])
+      (by decide +kernel)
+
+theorem records_named_rejects_unmigrated :
+    ¬Names.RecordsNamed (Names.Directory.recordsUnmigrated Session.names) := by
+  intro h
+  exact
+    absurd
+      (h.2.2.2.2.1 (.found [(Names.entryFile "a\u202E", .found [46, 48])]) []
+        [("", .found [".0.end"])] [])
+      (by decide +kernel)
+
+theorem records_named_rejects_unlocked :
+    ¬Names.RecordsNamed (Names.Directory.writesUnlocked Session.names) := by
+  intro h
+  exact
+    absurd
+      (h.2.2.2.2.2.1 { read := .found [], listing := [("logs", .found [".0.log"])], contents := [] }
+        none)
+      (by decide +kernel)
+
+theorem records_named_rejects_past_deadline :
+    ¬Names.RecordsNamed (Names.Directory.writesPastDeadline Session.names) := by
+  intro h
+  exact absurd (h.2.2.2.2.2.2.1 0 Names.lockWaitMs [.remove ".0"]) (by decide)
+
+theorem records_named_rejects_lock_wait :
+    ¬Names.RecordsNamed (Names.Directory.writesToLockWait Session.names) := by
+  intro h
+  exact absurd (h.2.2.2.2.2.2.1 0 Names.sweepMs [.remove ".0"]) (by decide)
+
+theorem records_named_rejects_first_look :
+    ¬Names.RecordsNamed (Names.Directory.tellsFirstLook Session.names) := by
+  intro h
+  exact
+    absurd
+      (h.2.2.2.2.2.2.2.1 { read := .found [], listing := [("", .found [".0.end"])], contents := [] }
+        none [])
+      (by decide +kernel)
+
+theorem records_named_rejects_untold_failures :
+    ¬Names.RecordsNamed (Names.Directory.tellsNoFailures Session.names) := by
+  intro h
+  exact
+    absurd
+      (h.2.2.2.2.2.2.2.1
+        { read := .found [], listing := [("logs", .found [".0.log"])], contents := [] }
+        (some { read := .found [], listing := [("logs", .found [".0.log"])], contents := [] })
+        [.failed ""])
+      (by decide +kernel)
+
+theorem records_named_rejects_untold_left :
+    ¬Names.RecordsNamed (Names.Directory.tellsNoneLeft Session.names) := by
+  intro h
+  exact
+    absurd
+      (h.2.2.2.2.2.2.2.1
+        { read := .found [], listing := [("logs", .found [".0.log"])], contents := [] }
+        (some { read := .found [], listing := [("logs", .found [".0.log"])], contents := [] }) [])
+      (by decide +kernel)
+
+theorem records_named_rejects_told_yielded :
+    ¬Names.RecordsNamed (Names.Directory.tellsYielded Session.names) := by
+  intro h
+  exact
+    absurd
+      (h.2.2.2.2.2.2.2.1
+        { read := .found [], listing := [("logs", .found [".0.log"])], contents := [] }
+        (some { read := .found [], listing := [("logs", .found [".0.log"])], contents := [] })
+        [.yielded])
+      (by decide +kernel)
+
+theorem records_named_rejects_listing_order :
+    ¬Names.RecordsNamed (Names.Directory.relinksInListingOrder Session.names) := by
+  intro h
+  have same :
+    Names.Listing.Same [("", .found [".1.end", ".0.end"])] [("", .found [".0.end", ".1.end"])] :=
+    List.Perm.swap _ _ _
+  exact
+    absurd
+      (h.2.2.2.2.2.2.2.2.2.1
+        { read := .found [], listing := [("", .found [".1.end", ".0.end"])], contents := [] }
+        [("", .found [".0.end", ".1.end"])] same)
+      (by decide +kernel)
+
+theorem records_named_rejects_uncut :
+    ¬Names.RecordsNamed (Names.Directory.relinksUncut Session.names) := by
+  intro h
+  exact
+    absurd
+      (h.2.2.2.1 (.found []) []
+        [("", .found [String.ofList ('.' :: List.replicate 81 '0') ++ ".end"])] [])
+      (by decide +kernel)
+
+theorem records_named_rejects_each_entry :
+    ¬Names.RecordsNamed (Names.Directory.recordsEachEntry Session.names) := by
+  intro h
+  have h0 :
+    (Names.wholeOf Session.names.entryName Session.names.idOf
+          (.found [("a", .found [46, 48]), ("b", .found [46, 48])])).toOption =
+      some [("a", ".0"), ("b", ".0")] := by
+    decide +kernel
+  exact
+    absurd
+      (h.2.2.2.2.2.2.2.2.2.2
+        { read := .found [("a", .found [46, 48]), ("b", .found [46, 48])],
+          listing := [("", .found [".0.end"])], contents := [] }
+        fun t ht => by
+        cases (congrArg Except.toOption ht).symm.trans h0
+        decide +kernel)
+      (by decide +kernel)
+
+theorem records_named_rejects_record_ids :
+    ¬Names.RecordsNamed (Names.Directory.migratesOverRecords Session.names) := by
+  intro h
+  exact absurd (h.2.2.2.2.2.2.2.2.1 [⟨".locks", ".0.lock"⟩]) (by decide)
 
 theorem entries_recorded : Names.EntriesRecorded Session.names := fun _ _ _ => rfl
 
@@ -1204,7 +1468,7 @@ theorem entries_recorded_rejects_unlisted :
 theorem entries_durable
     (afterCrash : Os.Place.Flushes → Option ByteArray → Option ByteArray → Option ByteArray)
     (durable : Os.Place.Durable afterCrash) : Names.EntriesDurable Session.names afterCrash :=
-  durable
+  ⟨rfl, durable⟩
 
 /-- A crash that keeps a change only once its bytes and its directory both reached the device,
 which `Os.Place.Durable` allows: an entry's kill needs one. -/
@@ -1218,7 +1482,7 @@ theorem entries_durable_rejects_unflushed :
         Os.Place.Durable afterCrash →
           Names.EntriesDurable (Names.Directory.linksUnflushed Session.names) afterCrash := by
   intro h
-  have kept := h _ keeps_flushed none (some ByteArray.empty)
+  have kept := (h _ keeps_flushed).2 none (some ByteArray.empty)
   simp [Names.Directory.linksUnflushed] at kept
 
 theorem entries_durable_rejects_dir_unflushed :
@@ -1226,26 +1490,138 @@ theorem entries_durable_rejects_dir_unflushed :
         Os.Place.Durable afterCrash →
           Names.EntriesDurable (Names.Directory.dirUnflushed Session.names) afterCrash := by
   intro h
-  have kept := h _ keeps_flushed none (some ByteArray.empty)
+  have kept := (h _ keeps_flushed).2 none (some ByteArray.empty)
   simp [Names.Directory.dirUnflushed] at kept
 
+theorem entries_durable_rejects_unreplaced :
+    ¬∀ (afterCrash : Os.Place.Flushes → Option ByteArray → Option ByteArray → Option ByteArray),
+        Os.Place.Durable afterCrash →
+          Names.EntriesDurable (Names.Directory.recordsUnreplaced Session.names) afterCrash := by
+  intro h
+  exact absurd (h _ keeps_flushed).1 (by decide)
+
+theorem listings_keep (listed : List String → Os.Found (List String))
+    (whole : Os.Dir.Whole listed) : Names.ListingsKeep Session.names listed :=
+  Names.listings_keep_names whole
+
+/-- A listing that fails for the directory that holds `bad` and finds what every other holds,
+which `Os.Dir.Whole` allows: a listing's kill needs one. -/
+private theorem whole_failing (bad : List String) :
+    Os.Dir.Whole fun held => if held = bad then .failed "" else .found held := by
+  intro held
+  dsimp only
+  by_cases hb : held = bad
+  · rw [ite_eq_left hb]
+    exact ⟨fun _ h => (nomatch h), fun h => (nomatch h)⟩
+  · rw [ite_eq_right hb]
+    refine ⟨fun names h name hn => ?_, fun h => (nomatch h)⟩
+    cases h
+    exact hn
+
+theorem listings_keep_rejects_unlisted :
+    ¬∀ (listed : List String → Os.Found (List String)),
+        Os.Dir.Whole listed →
+          Names.ListingsKeep (Names.Directory.sweepsUnlisted Session.names) listed := by
+  intro h
+  exact
+    ((h _ (whole_failing [".0.end"])).1 [("", [".0.end"]), ("logs", [".0.log"])] []
+          (fun _ => .missing) [] [] [".0.end"] ".0" List.mem_cons_self
+          (.inr ⟨List.mem_cons_self, fun _ hb => by cases hb⟩)).1
+      ⟨"logs", ".0.log"⟩ (by decide) (by decide)
+
+theorem listings_keep_rejects_prune_unlisted :
+    ¬∀ (listed : List String → Os.Found (List String)),
+        Os.Dir.Whole listed →
+          Names.ListingsKeep (Names.Directory.prunesUnlisted Session.names) listed := by
+  intro h
+  exact
+    ((h _ (whole_failing [".0.end"])).1 [("", [".0.end"])] ["k"] (fun _ => .found [46, 48]) [] []
+          [".0.end"] ".0" List.mem_cons_self (.inr ⟨List.mem_cons_self, fun _ hb => by cases hb⟩)).2
+      ("k", ".0") (by decide) rfl
+
+theorem listings_keep_rejects_unread :
+    ¬∀ (listed : List String → Os.Found (List String)),
+        Os.Dir.Whole listed →
+          Names.ListingsKeep (Names.Directory.sweepsUnread Session.names) listed := by
+  intro h
+  exact
+    ((h _ (whole_failing ["k"])).2 [("logs", [".0.log"])] ["k"] (fun _ => .found [46, 48]) [] [] "k"
+          "k" [46, 48] ".0" List.mem_cons_self (by decide) rfl (by decide)).1
+      ⟨"logs", ".0.log"⟩ (by decide) (by decide)
+
+theorem listings_keep_rejects_relinks_unread :
+    ¬∀ (listed : List String → Os.Found (List String)),
+        Os.Dir.Whole listed →
+          Names.ListingsKeep (Names.Directory.relinksUnread Session.names) listed := by
+  intro h
+  exact
+    ((h _ (whole_failing ["k"])).2 [("", [".0.end"])] ["k"] (fun _ => .found [46, 48]) [] [] "k" "k"
+          [46, 48] ".0" List.mem_cons_self (by decide) rfl (by decide)).2
+      ("0", ".0") (by decide +kernel) rfl
+
+theorem listings_keep_rejects_orphans :
+    ¬∀ (listed : List String → Os.Found (List String)),
+        Os.Dir.Whole listed →
+          Names.ListingsKeep (Names.Directory.sweepsOrphans Session.names) listed := by
+  intro h
+  exact
+    ((h _ (whole_failing [".x"])).1 [("", [".0.end"])] [] (fun _ => .missing) [] [] [".0.end"] ".0"
+          List.mem_cons_self (.inr ⟨List.mem_cons_self, fun _ hb => by cases hb⟩)).1
+      ⟨"", ".0.end"⟩ (by decide) (by decide)
+
+theorem replaced_gone : Names.ReplacedGone Session.names := Names.replaced_gone_names
+
+theorem replaced_gone_rejects_unforgotten :
+    ¬Names.ReplacedGone (Names.Directory.replacesUnforgotten Session.names) := by
+  intro h
+  exact
+    absurd
+      (h.1 "a" "b" ".0" ".1" [("a", ".0"), ("b", ".1")] [⟨"", ".1.end"⟩] [⟨"", ".1.end"⟩] [] 2
+        (by decide) (by decide) fun _ hx => hx)
+      (by decide +kernel)
+
+theorem replaced_gone_rejects_unmoved :
+    ¬Names.ReplacedGone (Names.Directory.replacesUnmoved Session.names) := by
+  intro h
+  exact absurd (h.2.2 "a" "b" ".0" ".1" [] []) (by decide)
+
 theorem unread_refused : Names.UnreadRefused Session.names := by
-  refine ⟨fun read name => ?_, fun read => ?_⟩ <;> cases read <;> rfl
+  refine ⟨fun read record name => ?_, fun _ _ _ => rfl, fun read => ?_⟩ <;> cases read <;> rfl
 
 theorem unread_refused_rejects_absent :
     ¬Names.UnreadRefused (Names.Directory.unreadAsAbsent Session.names) := by
   intro h
-  exact absurd (h.1 (.found [("k", .found [])]) "k") (by decide)
+  exact absurd (h.1 (.found [("k", .found [])]) .missing "k") (by decide)
 
 theorem unread_refused_rejects_unlisted :
     ¬Names.UnreadRefused (Names.Directory.unlistedAsMissing Session.names) := by
   intro h
-  exact absurd (h.1 (.failed "") "k") (by decide)
+  exact absurd (h.1 (.failed "") .missing "k") (by decide)
 
 theorem unread_refused_rejects_untold :
     ¬Names.UnreadRefused (Names.Directory.tellsNoUnread Session.names) := by
   intro h
-  exact absurd (h.2 (.found [("k", .found [])])) (by decide)
+  exact absurd (h.2.2 (.found [("k", .found [])])) (by decide)
+
+theorem unread_refused_rejects_keys :
+    ¬Names.UnreadRefused (Names.Directory.keysUnchecked Session.names) := by
+  intro h
+  exact absurd (h.1 (.found []) (.found [76, 78, 71, 78, 1, 97]) "k") (by decide)
+
+theorem unread_refused_rejects_record_absent :
+    ¬Names.UnreadRefused (Names.Directory.recordUnreadAsAbsent Session.names) := by
+  intro h
+  exact absurd (h.1 (.found []) (.failed "") "k") (by decide)
+
+theorem unread_refused_rejects_shown :
+    ¬Names.UnreadRefused (Names.Directory.showsUnchecked Session.names) := by
+  intro h
+  exact absurd (h.2.1 [] (.found [76, 78, 71, 78, 1, 97]) "k") (by decide)
+
+theorem unread_refused_rejects_newer :
+    ¬Names.UnreadRefused (Names.Directory.newerAsDamaged Session.names) := by
+  intro h
+  exact absurd (h.1 (.found []) (.found [76, 78, 71, 78, 2]) "k") (by decide)
 
 theorem told_once : Start.ToldOnce Session.process := fun _ => rfl
 

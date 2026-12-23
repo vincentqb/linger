@@ -35,6 +35,24 @@ reads the record shows statuses alone, so what it reads is what asking would tel
 
 namespace Linger.Session
 
+/-- How `info` reports an ending: `exit` holds the status a shell would report, and a field
+only a signal or an unseen ending has says which those are, so two endings never read the
+same (`answers_true`). -/
+def outcomeFields : Outcome → List (String × String)
+  | .exited code => [("exit", toString code.toNat)]
+  | .signaled signal =>
+    [("exit", toString (Outcome.signaled signal).status.toNat), ("signal", toString signal.toNat)]
+  | .unknown => [("exit", toString Outcome.unknown.status.toNat), ("outcome", "unknown")]
+
+/-- How `info` reports how a session ended: its program's ending as `outcomeFields` reports it, or,
+for a session a signal to its daemon saved, `saved` with that signal's number and no `exit`,
+since its program has no status to report, so no saved session reads as an ending of its
+program (`answers_true`), and nothing for a name of which a kill discarded what it kept. -/
+def endingFields : Ending → List (String × String)
+  | .program outcome => outcomeFields outcome
+  | .saved signal => [("saved", toString signal.toNat)]
+  | .dismissed => []
+
 namespace Record
 
 /-- A declared progress state's number in ConEmu's report, 0 for none. -/

@@ -196,6 +196,24 @@ theorem idOf_entryBytes (id : String) (h : Fresh id ∨ Linger.Target.Name.Valid
   rw [show String.fromUTF8? (ByteArray.mk id.toUTF8.data) = some id from fromUTF8?_toUTF8 id]
   simp [validKey_of h]
 
+/-- **A name record holds the name it carries**: the bytes `recordBytes` gives every name a new
+session can have and every key begin with the header of the format this version writes and read
+back as that name (`NameRecord.decode`). -/
+theorem decode_recordBytes (name : String)
+    (named : Linger.Target.Name.Usable name ∨ Linger.Target.Name.Valid name) :
+    NameRecord.decode (recordBytes name) = some name ∧
+      NameRecord.headed NameRecord.version (recordBytes name) = true := by
+  have headed : NameRecord.headed 1 (NameRecord.header 1 ++ name.toUTF8.data.toList) = true := by
+    unfold NameRecord.headed
+    rw [List.take_left]
+    exact beq_self_eq_true _
+  refine ⟨?_, headed⟩
+  unfold NameRecord.decode recordBytes
+  rw [show NameRecord.version = 1 from rfl, ite_eq_left headed, List.drop_left,
+    Array.toArray_toList]
+  rw [show String.fromUTF8? (ByteArray.mk name.toUTF8.data) = some name from fromUTF8?_toUTF8 name]
+  simpa using named
+
 /-- With no entries, as in the old layout, every valid name leads to itself. -/
 theorem resolve_nil (a : String) : resolve [] a = Linger.Target.Name.check a := by
   unfold resolve
@@ -590,6 +608,10 @@ theorem names_entryBytes : names.entryBytes = Names.entryBytes := rfl
 @[simp]
 theorem names_idOf : names.idOf = Names.idOf := rfl
 
+/-- linger's names directory writes a session's name record as `Names.recordBytes` does. -/
+@[simp]
+theorem names_recordBytes : names.recordBytes = Names.recordBytes := rfl
+
 /-- linger's names directory lets a process act as a session's owner as `Claim.enters` does. -/
 @[simp]
 theorem names_enters : names.enters = Claim.enters := rfl
@@ -621,10 +643,20 @@ names table and a listing its reads found whole, and removes nothing otherwise. 
 theorem names_sweep : names.sweep = Names.sweepOf := rfl
 
 /-- linger's names directory tells the sessions whose records a sweep keeps though no name leads
-to them as `Names.orphaned` says of a names table and a listing its reads found whole, and tells
-none otherwise. -/
+to them and which it cannot re-link as `Names.orphaned` says of a names table and a listing its
+reads found whole, and tells none otherwise. -/
 @[simp]
 theorem names_orphans : names.orphans = Names.orphansOf := rfl
+
+/-- linger's names directory re-links the orphans a sweep finds as `Names.relinked` says of a names
+table and a listing its reads found whole, and re-links none otherwise. -/
+@[simp]
+theorem names_relinks : names.relinks = Names.relinksOf := rfl
+
+/-- linger's names directory writes the name records `Names.restored` says of a names table and a
+listing its reads found whole, and writes none otherwise. -/
+@[simp]
+theorem names_records : names.records = Names.recordsOf := rfl
 
 /-- linger's names directory prunes the names table as `Names.pruned` says of a names table and a
 listing its reads found whole, and removes no entry otherwise. -/
@@ -637,16 +669,49 @@ entry it places before placing them, and the directory once a change returned. -
 theorem names_flushes : names.flushes = Names.flushes := rfl
 
 /-- linger's names directory leads a name where `Names.lookupIn` says of what a read of the names
-directory found: nowhere it can tell where the name's entry holds no ID or could not be read, or
-the names directory could not be listed. -/
+directory found and of what a read of its key's name record found: nowhere it can tell where the
+name's entry holds no ID or could not be read, or the names directory could not be listed, and a
+key no entry has as its record lets it (`Names.keyed`). -/
 @[simp]
 theorem names_lookup : names.lookup = Names.lookupIn := rfl
+
+/-- linger's names directory shows a session in a listing by the name `Names.shownIn` gives. -/
+@[simp]
+theorem names_shows : names.shows = Names.shownIn := rfl
 
 /-- linger's names directory tells the entries a read of the names directory found but could not
 read as `Names.unreadIn` says: each whose bytes hold no ID or whose read failed, with its name and
 why. -/
 @[simp]
 theorem names_unread : names.unread = Names.unreadIn := rfl
+
+/-- linger's names directory makes a sweep's writes of what it read holding the names lock as
+`Names.writesFor` says, and none where it took no lock. -/
+@[simp]
+theorem names_writes : names.writes = Names.writesFor := rfl
+
+/-- linger's names directory starts a sweep's next write as `Names.writeNext` says. -/
+@[simp]
+theorem names_nextWrite : names.nextWrite = Names.writeNext := rfl
+
+/-- linger's names directory tells what a sweep did as `Names.toldIn` says. -/
+@[simp]
+theorem names_told : names.told = Names.toldIn := rfl
+
+/-- linger's names directory takes the IDs of the files of the state directory as `Names.idsIn`
+does. -/
+@[simp]
+theorem names_sessionIds : names.sessionIds = Names.idsIn := rfl
+
+/-- linger's names directory replaces a session in a rename in the steps `Names.replaceSteps`
+gives. -/
+@[simp]
+theorem names_replaces : names.replaces = Names.replaceSteps := rfl
+
+/-- linger's names directory writes a session's name record with the call `Names.recordCall`
+gives. -/
+@[simp]
+theorem names_recordCall : names.recordCall = Names.recordCall := rfl
 
 end Linger.Session
 

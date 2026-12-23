@@ -58,11 +58,19 @@ private def entryAt (path : String) : IO Linger.Os.Env.Entry := do
     Os.Shell.close fd
     return .directory owner mode
 
-/-- The names of the entries of the directory at `path`; none where no directory is. -/
+/-- The names of the entries of the directory at `path`, of a listing that reports a failure
+partway (`Os.Shell.listFound`); none where no directory is; and a listing that failed throws,
+saying why, so that a move reads no listing cut short as what the directory holds. -/
 private def namesIn (path : String) : IO (List String) := do
   if !(← System.FilePath.isDir path) then
     return []
-  return (← System.FilePath.readDir path).toList.map (·.fileName)
+  match ← Os.Shell.listFound path with
+  | .found names =>
+    return names
+  | .missing =>
+    return []
+  | .failed why =>
+    throw (IO.userError s!"the directory {path} could not be listed: {why}")
 
 /-- The path of the file `f` of the state directory `dir`. -/
 private def pathOf (dir : String) (f : File) : String :=

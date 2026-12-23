@@ -1057,6 +1057,40 @@ format reads as it meant then is shown to reject it. -/
 @[expose]
 def neverPublishes {V : Type} (S : Store V) : Store V := { S with published := fun _ => none }
 
+/-- A wrong store: `S`, but a saved session whose end record says a signal ended its program, or
+that linger did not see how it ended, is listed as ended, with the status of that outcome, as a
+listing that took every outcome for a result would, though an attach runs the session again. The
+headline that a listing shows a saved session as an attach finds it is shown to reject it. -/
+@[expose]
+def listsInterruptedEnded {V : Type} (S : Store V) : Store V :=
+  { S with
+    savedRow := fun found =>
+      match found with
+      | .found bytes =>
+        match Record.decode bytes with
+        | some (.ended outcome) => (.ended outcome.status.toNat, (S.savedRow found).2)
+        | _ => S.savedRow found
+      | _ => S.savedRow found }
+
+/-- A wrong store: `S`, but a saved session's row adds no field, so that a listing never says
+how its program ended or which signal saved it. The headline that a listing shows a saved
+session as an attach finds it is shown to reject it. -/
+@[expose]
+def listsBare {V : Type} (S : Store V) : Store V :=
+  { S with savedRow := fun found => ((S.savedRow found).1, []) }
+
+/-- A wrong store: `S`, but an end record whose read failed is listed as no record, resumable, as
+a reader that asked whether the file exists, and took every failure of that look for no file,
+would. The headline that a listing shows a saved session as an attach finds it is shown to reject
+it. -/
+@[expose]
+def listsFailedAsMissing {V : Type} (S : Store V) : Store V :=
+  { S with
+    savedRow := fun found =>
+      match found with
+      | .failed _ => S.savedRow .missing
+      | _ => S.savedRow found }
+
 /-- A wrong store: `S`, but the 1 in the byte of an end record of format 3 publishes progress
 under way, as linger build 215 meant it, and no command running, as every later build means it.
 The headline that every format reads as it meant then is shown to reject it. -/
@@ -1361,7 +1395,7 @@ def nameOfBare (_t : Table) (id : String) : Option String := some id
 `swept`: a wrong sweep's. -/
 @[expose]
 def sweptBy (named' : Table → String → Bool) (t : Table) (held replaced : List String)
-    (files : List Migrate.File) : List Migrate.File :=
+    (files : List Migrate.File) (_ : Contents) : List Migrate.File :=
   files.filter fun f =>
     (Migrate.File.id f).any fun id => !held.contains id && (replaced.contains id || !named' t id)
 
@@ -1370,10 +1404,11 @@ listings of the state directory found, what `sweep'` says of the names table and
 found whole, and none otherwise: a wrong sweep's, where `sweep'` is wrong. -/
 @[expose]
 def sweepWhole (N : Directory)
-    (sweep' : Table → List String → List String → List Migrate.File → List Migrate.File)
-    (read : Read) (held replaced : List String) (listing : Listing) : List Migrate.File :=
+    (sweep' : Table → List String → List String → List Migrate.File → Contents → List Migrate.File)
+    (read : Read) (held replaced : List String) (listing : Listing) (contents : Contents) :
+    List Migrate.File :=
   ((wholeOf N.entryName N.idOf read).toOption.bind fun t =>
-        (filesOf listing).toOption.map (sweep' t held replaced)).getD
+        (filesOf listing).toOption.map fun files => sweep' t held replaced files contents).getD
     []
 
 /-- A prune of the names directory `N` that removes, of what a read of the names directory and the
@@ -1429,6 +1464,62 @@ def migrateSplitFrom (ids : List String) (done : Table) : Table → Table
               e.2)])
         rest
     else migrateSplitFrom ids (done ++ [e]) rest
+
+/-- `relinkFrom`, but each orphan starts from what `base` says of what its record says and its ID,
+and takes the first of the names it may take that `taken'` does not take in the table and the
+entries before it: a wrong walk's, where `base` or `taken'` is wrong. -/
+@[expose]
+def relinkWalk (base : Carried → String → String) (taken' : Table → String → Bool)
+    (ids : List String) (carried : String → Carried) (t done : Table) : List String → Table
+  | [] => done
+  | id :: rest =>
+    relinkWalk base taken' ids carried t
+      (done ++
+        [((((List.range ((t ++ done).length + ids.length + 2)).map fun i =>
+                      relinkCandidate (base (carried id) id) (i + 1)).find?
+                  fun c => !taken' (t ++ done) c).getD
+              (base (carried id) id),
+            id)])
+      rest
+
+/-- The name a re-link starts from, as `relinkBase` gives it, but the digits of the ID without its
+first character for every record that carries no name, a key's too, so that a key `bar` becomes
+`ar`: a wrong re-link's. -/
+@[expose]
+def relinkBaseDigits (carried : Carried) (id : String) : String :=
+  match carried with
+  | .name name => name
+  | _ => String.ofList (id.toList.drop 1)
+
+/-- The name a re-link starts from, as `relinkBase` gives it, but every digit of a fresh ID, however
+many it has, uncut: a wrong re-link's. -/
+@[expose]
+def relinkBaseUncut (carried : Carried) (id : String) : String :=
+  match carried with
+  | .name name => name
+  | _ => if decide (Target.Name.Valid id) then id else String.ofList (id.toList.drop 1)
+
+/-- What a sweep read of the bytes of the files whose bytes it reads, but each name record, at the
+top of the state directory, whose bytes hold no name taken for one whose read failed, and every
+other file as it was read: a wrong sweep's reads. -/
+@[expose]
+def undecodableFailed (contents : Contents) : Contents :=
+  contents.map fun c =>
+    (c.1,
+      match c.2 with
+      | .found bytes =>
+        if
+            c.1.dir == "" && c.1.name.endsWith ".name" &&
+              Carried.of (.found bytes) == .undecodable then
+          .failed ""
+        else .found bytes
+      | found => found)
+
+/-- The least of the names that lead to the session with ID `id` by an entry of `entries`, if any:
+the name a wrong sweep writes its record with. -/
+@[expose]
+def leastOf (entries : Table) (id : String) : Option String :=
+  leastName (entries.filterMap fun e => if e.2 == id then some e.1 else none)
 
 namespace Directory
 
@@ -1699,7 +1790,7 @@ records of a session a rename replaced outlive it, and come back under a key tha
 that key is free. The headline that no record outlives every name that leads to its session is
 shown to reject it. -/
 @[expose]
-def sweepsNothing (N : Directory) : Directory := { N with sweep := fun _ _ _ _ => [] }
+def sweepsNothing (N : Directory) : Directory := { N with sweep := fun _ _ _ _ _ => [] }
 
 /-- A wrong directory: `N`, but a sweep takes no live process for a holder of a session's lock, so
 that it removes the files of a session whose daemon still runs, or that a start is giving its
@@ -1707,7 +1798,8 @@ name. The headline that no record outlives every name that leads to its session 
 reject it. -/
 @[expose]
 def sweepsHeld (N : Directory) : Directory :=
-  { N with sweep := sweepWhole N fun t _ replaced files => swept t [] replaced files }
+  { N with
+    sweep := sweepWhole N fun t _ replaced files contents => swept t [] replaced files contents }
 
 /-- A wrong directory: `N`, but a sweep takes an ID for named only where an entry leads to it, so
 that it removes the files of every session whose name is its ID, as a key's is. The headline that
@@ -1717,9 +1809,9 @@ def sweepsKeys (N : Directory) : Directory :=
   { N with sweep := sweepWhole N (sweptBy fun t id => t.any (·.2 == id)) }
 
 /-- A wrong directory: `N`, but a sweep takes every key for named, one an entry has taken as its
-name too, so that the records of a session whose name a rename gave another stay, and come back
-under that name when the entry moves on. The headline that no record outlives every name that
-leads to its session is shown to reject it. -/
+name too, so that the log and the lock files of a session that left no record stay under a key a
+start took, and come back under it when the entry moves on. The headline that no record outlives
+every name that leads to its session is shown to reject it. -/
 @[expose]
 def keepsShadowed (N : Directory) : Directory :=
   { N with
@@ -1742,7 +1834,7 @@ to its session is shown to reject it. -/
 def sweepsStrays (N : Directory) : Directory :=
   { N with
     sweep :=
-      sweepWhole N fun t held replaced files =>
+      sweepWhole N fun t held replaced files _ =>
         files.filter fun f =>
           (Migrate.File.id f).all fun id =>
             !held.contains id && (replaced.contains id || !named t id) }
@@ -1754,8 +1846,8 @@ to reject it. -/
 def keepsLogs (N : Directory) : Directory :=
   { N with
     sweep :=
-      sweepWhole N fun t held replaced files =>
-        (swept t held replaced files).filter (·.dir != "logs") }
+      sweepWhole N fun t held replaced files contents =>
+        (swept t held replaced files contents).filter (·.dir != "logs") }
 
 /-- A wrong directory: `N`, but a sweep takes no account of the sessions a rename replaced, so that
 a rename onto the name of an ended session whose ID is a key leaves its records, which the key
@@ -1763,7 +1855,7 @@ leads to again once the entry is gone. The headline that no record outlives ever
 to its session is shown to reject it. -/
 @[expose]
 def keepsReplaced (N : Directory) : Directory :=
-  { N with sweep := sweepWhole N fun t held _ files => swept t held [] files }
+  { N with sweep := sweepWhole N fun t held _ files contents => swept t held [] files contents }
 
 /-- A wrong directory: `N`, but a prune removes nothing, as no command pruned before, so that the
 entry a start gave a fresh ID outlives the start that started nothing, and keeps that ID's lock
@@ -1816,8 +1908,10 @@ leads to its session is shown to reject it. -/
 @[expose]
 def sweepsUnread (N : Directory) : Directory :=
   { N with
-    sweep := fun read held replaced listing =>
-      ((filesOf listing).toOption.map (swept (readable N read) held replaced)).getD [] }
+    sweep := fun read held replaced listing contents =>
+      ((filesOf listing).toOption.map fun files =>
+            swept (readable N read) held replaced files contents).getD
+        [] }
 
 /-- A wrong directory: `N`, but a sweep takes a listing of the state directory that failed for one
 that found no file, and removes the files of the listings that did not fail. The headline that no
@@ -1825,9 +1919,9 @@ record outlives every name that leads to its session is shown to reject it. -/
 @[expose]
 def sweepsUnlisted (N : Directory) : Directory :=
   { N with
-    sweep := fun read held replaced listing =>
+    sweep := fun read held replaced listing contents =>
       ((wholeOf N.entryName N.idOf read).toOption.map fun t =>
-            swept t held replaced (listed listing)).getD
+            swept t held replaced (listed listing) contents).getD
         [] }
 
 /-- A wrong directory: `N`, but a prune reads the names table of the entries it could read, leaving
@@ -1874,9 +1968,10 @@ leads to its session, but an orphan's, is shown to reject it. -/
 @[expose]
 def sweepsOrphans (N : Directory) : Directory := { N with sweep := sweepWhole N (sweptBy named) }
 
-/-- A wrong directory: `N`, but a sweep tells no orphan whose records it keeps, so that an entry a
-crash, a bug or a person lost goes unseen. The headline that no record outlives every name that
-leads to its session, but an orphan's, is shown to reject it. -/
+/-- A wrong directory: `N`, but a sweep tells no orphan whose records it keeps and cannot re-link,
+so that a session no name leads to whose name record a newer linger wrote, or a read could not
+read, goes unseen. The headline that a sweep tells exactly the orphans whose records it keeps and
+cannot re-link is shown to reject it. -/
 @[expose]
 def tellsNoOrphans (N : Directory) : Directory := { N with orphans := fun _ _ _ _ => [] }
 
@@ -1887,7 +1982,7 @@ the key it spells, and may start a new session under it. The headline that no co
 it cannot read for one that leads nowhere is shown to reject it. -/
 @[expose]
 def unreadAsAbsent (N : Directory) : Directory :=
-  { N with lookup := fun read name => .leads (N.resolve (readable N read) name) }
+  { N with lookup := fun read _ name => .leads (N.resolve (readable N read) name) }
 
 /-- A wrong directory: `N`, but a read that could not list the names directory leads every name as
 one that found no names directory does, as one that took every failure of a look for no file did.
@@ -1896,10 +1991,10 @@ reject it. -/
 @[expose]
 def unlistedAsMissing (N : Directory) : Directory :=
   { N with
-    lookup := fun read name =>
+    lookup := fun read record name =>
       match read with
-      | .failed _ => N.lookup .missing name
-      | read => N.lookup read name }
+      | .failed _ => N.lookup .missing record name
+      | read => N.lookup read record name }
 
 /-- A wrong directory: `N`, but a listing of every session tells no entry of the names directory
 its read could not read, as linger's listing did, which left such an entry out, so that a person
@@ -1907,6 +2002,443 @@ never learns that its name exists. The headline that no command takes a name it 
 one that leads nowhere, and no listing drops it unseen, is shown to reject it. -/
 @[expose]
 def tellsNoUnread (N : Directory) : Directory := { N with unread := fun _ => [] }
+
+/-- A wrong directory: `N`, but a sweep re-links no orphan, as linger's sweep did, which kept an
+orphan's records and told its ID, so that a session whose entry a crash, a bug or a person lost is
+reached by no name, though its records carry the one that led to it. The headline that each orphan
+is re-linked to the name its records carry is shown to reject it. -/
+@[expose]
+def relinksNothing (N : Directory) : Directory := { N with relinks := fun _ _ _ _ => [] }
+
+/-- A wrong directory: `N`, but a re-link gives an orphan the name its records carry even where
+another session holds that name now, so that two sessions go by one name, or the one that holds it
+loses it. The headline that each orphan is re-linked to the name its records carry, or to the first
+of its candidates no session holds, is shown to reject it. -/
+@[expose]
+def relinksTaken (N : Directory) : Directory :=
+  { N with
+    relinks := fun read replaced listing contents =>
+      ((wholeOf N.entryName N.idOf read).toOption.bind fun t =>
+            (filesOf listing).toOption.map fun files =>
+              (relinkable t replaced files contents).map fun id =>
+                (relinkCandidate (relinkBase (carriedIn files contents id) id) 1, id)).getD
+        [] }
+
+/-- A wrong directory: `N`, but a sweep re-links every orphan whose name record it may act on and
+that holds more than a dismissed end record, one whose records are not there too, as the ID a
+start claimed before it places its entry, which holds a lock file alone, so that the start's entry
+and the re-link's both lead to one ID. The headline that each orphan is re-linked, but none whose
+records are not there, is shown to reject it. -/
+@[expose]
+def relinksUnkept (N : Directory) : Directory :=
+  { N with
+    relinks := fun read replaced listing contents =>
+      ((wholeOf N.entryName N.idOf read).toOption.bind fun t =>
+            (filesOf listing).toOption.map fun files =>
+              relinkFrom (idsIn files) (carriedIn files contents) (Names.migrate (idsIn files) t) []
+                (relinkOrder files contents
+                  ((idsIn files).filter fun id =>
+                    orphan t (carriedIn files contents) replaced id &&
+                      !(carriedIn files contents id).unreadable &&
+                      !dismissedOnly files contents id))).getD
+        [] }
+
+/-- A wrong directory: `N`, but a sweep keeps every file of an orphan that holds only a dismissed
+end record, as linger's sweep did, so that what a kill discarded stays, under no name, until a
+person removes it. The headline that no record outlives every name that leads to its session, but
+an orphan's that holds more than a dismissed end record, is shown to reject it. -/
+@[expose]
+def keepsDismissed (N : Directory) : Directory :=
+  { N with
+    sweep :=
+      sweepWhole N fun t held replaced files contents =>
+        files.filter fun f =>
+          (Migrate.File.id f).any fun id =>
+            !held.contains id &&
+              (replaced.contains id || !linked t (carriedIn files contents) id) &&
+              !(orphan t (carriedIn files contents) replaced id &&
+                  ((carriedIn files contents id).unreadable || there [] files id)) }
+
+/-- A wrong directory: `N`, but a sweep drops every orphan that holds an end record and no
+checkpoint, whatever its end record says, so that the record and the final screen of a session
+whose program exited, which an attach shows, go with its lost entry. The headline that no record
+outlives every name that leads to its session, but an orphan's that holds more than a dismissed end
+record, is shown to reject it. -/
+@[expose]
+def dropsEnded (N : Directory) : Directory :=
+  { N with
+    sweep :=
+      sweepWhole N fun t held replaced files contents =>
+        files.filter fun f =>
+          (Migrate.File.id f).any fun id =>
+            !held.contains id &&
+              (replaced.contains id || !linked t (carriedIn files contents) id) &&
+              !(orphan t (carriedIn files contents) replaced id &&
+                  ((carriedIn files contents id).unreadable ||
+                    files.contains ⟨"", id ++ ".ckpt"⟩)) }
+
+/-- A wrong directory: `N`, but a sweep writes no name record, as linger's sweep did, so that a
+session an older linger started never carries its name, and one whose entry goes is reached by no
+name. The headline that a sweep writes the record of every entry whose ID's record does not carry
+its name is shown to reject it. -/
+@[expose]
+def writesNoRecords (N : Directory) : Directory := { N with records := fun _ _ _ _ => [] }
+
+/-- A wrong directory: `N`, but a sweep takes no account of the name a session's records carry, as
+linger's sweep did, so that the log, the lock files and the name record of a session whose ID is a
+key a rename gave another name stay once its other records went, and the key leads to them again.
+The headline that no record outlives every name that leads to its session, as its records carry
+it, is shown to reject it. -/
+@[expose]
+def shadowsCarried (N : Directory) : Directory :=
+  { N with
+    sweep :=
+      sweepWhole N fun t held replaced files contents =>
+        files.filter fun f =>
+          (Migrate.File.id f).any fun id =>
+            !held.contains id && (replaced.contains id || !named t id) &&
+              !(orphan t (fun _ => .absent) replaced id && keptWhole files contents id) }
+
+/-- A wrong directory: `N`, but a sweep takes a name record whose read failed for none, so that it
+removes every file of an orphan whose checkpoint and end record are not there, its log and its name
+record included, though that record may carry its name. The headline that no record outlives every
+name that leads to its session, and none goes for a name its read could not see, is shown to reject
+it. -/
+@[expose]
+def sweepsUnreadRecords (N : Directory) : Directory :=
+  { N with
+    sweep :=
+      sweepWhole N fun t held replaced files contents =>
+        swept t held replaced files
+          (contents.map fun c =>
+            (c.1,
+              match c.2 with
+              | .failed _ => .missing
+              | found => found)) }
+
+/-- A wrong directory: `N`, but a read leads a key no entry has to the session whose ID it is,
+whatever that session's name record carries, as a command's read did, so that a key a rename took
+from a session reaches it again once its new name's entry broke, and a kill of the key ends the
+session the person named otherwise, or a start of the key attaches to it. The headline that no
+command takes a key for a session a rename named otherwise is shown to reject it. -/
+@[expose]
+def keysUnchecked (N : Directory) : Directory :=
+  { N with lookup := fun read _ name => N.lookup read .missing name }
+
+/-- A wrong directory: `N`, but a read takes a name record it could not read for none, so that a
+key leads to the session whose ID it is though that record may carry another name. The headline
+that no command takes a key for a session a rename named otherwise is shown to reject it. -/
+@[expose]
+def recordUnreadAsAbsent (N : Directory) : Directory :=
+  { N with
+    lookup := fun read record name =>
+      N.lookup read
+        (match record with
+        | .failed _ => .missing
+        | found => found)
+        name }
+
+/-- A wrong directory: `N`, but a listing shows a session by the name it shows in the table,
+whatever its name record carries, as linger's listing did, so that it shows a session by a key that
+leads a command elsewhere. The headline that no listing shows a session by a key a rename took from
+it is shown to reject it. -/
+@[expose]
+def showsUnchecked (N : Directory) : Directory := { N with shows := fun t _ id => N.nameOf t id }
+
+/-- A wrong directory: `N`, but a name record holds the name's UTF-8 alone, with no header, as a
+names entry holds its ID, so that no reader can tell its format from a newer linger's, nor a
+record from a file a person wrote. The headline that the names directory reads as every linger
+that kept one wrote it is shown to reject it. -/
+@[expose]
+def recordsHeadless (N : Directory) : Directory :=
+  { N with recordBytes := fun name => name.toUTF8.data.toList }
+
+/-- A wrong directory: `N`, but a sweep takes a key whose record carries no other name for named
+though an entry took the key as its name, as the statements first sent took it, so that it removes
+every file of a session whose name a start took while its entry was lost, as where an older linger
+renamed it away and its entry went before this one wrote its record. The headline that no record
+outlives every name that leads to its session, but an orphan's, is shown to reject it. -/
+@[expose]
+def sweepsTakenKeys (N : Directory) : Directory :=
+  { N with
+    sweep :=
+      sweepWhole N fun t held replaced files contents =>
+        files.filter fun f =>
+          (Migrate.File.id f).any fun id =>
+            !held.contains id &&
+              (replaced.contains id || !linked t (carriedIn files contents) id) &&
+              !(!replaced.contains id &&
+                  !(decide (Target.Name.Valid id) && keeps (carriedIn files contents id) id) &&
+                  !t.any (·.2 == id) &&
+                  keptWhole files contents id) }
+
+/-- A wrong directory: `N`, but a re-link of a session whose record carries no name starts from the
+digits of its ID without its first character, a key's too (`relinkBaseDigits`), so that a session
+whose key is `bar` is re-linked as `ar`, a name it never had. The headline that each orphan is
+re-linked to the name its records carry, or to its key, is shown to reject it. -/
+@[expose]
+def relinksDigits (N : Directory) : Directory :=
+  { N with
+    relinks := fun read replaced listing contents =>
+      ((wholeOf N.entryName N.idOf read).toOption.bind fun t =>
+            (filesOf listing).toOption.map fun files =>
+              relinkWalk relinkBaseDigits (taken (idsIn files) (carriedIn files contents))
+                (idsIn files) (carriedIn files contents) (Names.migrate (idsIn files) t) []
+                (relinkable t replaced files contents)).getD
+        [] }
+
+/-- A wrong directory: `N`, but a re-link takes a name for taken as a load's migration does
+(`inUse`), every key whose session's files are there, one whose record carries another name and
+so leads nowhere too, so that a session re-linked to such a key takes it with `-2` for no session
+that holds it. The headline that each orphan is re-linked to the name its records carry, where no
+session holds it, is shown to reject it. -/
+@[expose]
+def relinksAroundRenamed (N : Directory) : Directory :=
+  { N with
+    relinks := fun read replaced listing contents =>
+      ((wholeOf N.entryName N.idOf read).toOption.bind fun t =>
+            (filesOf listing).toOption.map fun files =>
+              relinkWalk relinkBase (inUse (idsIn files)) (idsIn files) (carriedIn files contents)
+                (Names.migrate (idsIn files) t) [] (relinkable t replaced files contents)).getD
+        [] }
+
+/-- A wrong directory: `N`, but a re-link of a session whose name record holds no name re-links it
+not, taking that record for one it cannot read, so that a session whose record a failing disk or a
+person damaged, and whose entry went, has no way in. The
+headline that each orphan is re-linked to the name its records carry, or to its key or its ID's
+digits where they hold none, is shown to reject it. -/
+@[expose]
+def strandsUndecodable (N : Directory) : Directory :=
+  { N with
+    relinks := fun read replaced listing contents =>
+      N.relinks read replaced listing (undecodableFailed contents) }
+
+/-- A wrong directory: `N`, but a sweep re-links an orphan whose name record a newer linger wrote,
+or a read could not read, under its key or its ID's digits, so that the name that record may carry
+is lost to a name this linger made up. The headline that each orphan is re-linked, but none whose
+record it may not act on, is shown to reject it. -/
+@[expose]
+def relinksNewer (N : Directory) : Directory :=
+  { N with
+    relinks := fun read replaced listing contents =>
+      ((wholeOf N.entryName N.idOf read).toOption.bind fun t =>
+            (filesOf listing).toOption.map fun files =>
+              relinkFrom (idsIn files) (carriedIn files contents) (Names.migrate (idsIn files) t) []
+                (relinkOrder files contents
+                  ((idsIn files).filter fun id =>
+                    orphan t (carriedIn files contents) replaced id &&
+                      keptWhole files contents id))).getD
+        [] }
+
+/-- A wrong directory: `N`, but a sweep writes the name record of a session whose record a newer
+linger wrote, or a read could not read, so that this linger overwrites a record it cannot read.
+The headline that a sweep writes no record it may not act on is shown to reject it. -/
+@[expose]
+def recordsOverNewer (N : Directory) : Directory :=
+  { N with
+    records := fun read replaced listing contents =>
+      ((wholeOf N.entryName N.idOf read).toOption.bind fun t =>
+            (filesOf listing).toOption.map fun files =>
+              (sortIds (idsIn files)).filterMap fun id =>
+                (leastOf (Names.migrate (idsIn files) t ++ relinked t replaced files contents)
+                      id).bind
+                  fun name =>
+                  if carriedIn files contents id != .name name then some (id, name) else none).getD
+        [] }
+
+/-- A wrong directory: `N`, but a sweep writes each entry's name record with the name the names
+directory holds, not as a load migrates it, so that a name that holds a bidirectional control is
+copied into a new record, which no reader takes. The headline that a sweep writes each record with
+the name a load migrates is shown to reject it. -/
+@[expose]
+def recordsUnmigrated (N : Directory) : Directory :=
+  { N with
+    records := fun read replaced listing contents =>
+      ((wholeOf N.entryName N.idOf read).toOption.bind fun t =>
+            (filesOf listing).toOption.map fun files =>
+              (sortIds (idsIn files)).filterMap fun id =>
+                (leastOf (t ++ relinked t replaced files contents) id).bind fun name =>
+                  if
+                      carriedIn files contents id != .name name &&
+                        !(carriedIn files contents id).unreadable then
+                    some (id, name)
+                  else none).getD
+        [] }
+
+/-- A wrong directory: `N`, but a sweep makes the writes of what its first look found, without the
+names lock, whether or not it could take the lock, so that a read that missed an entry a rename was
+moving re-links its session under its old name, leaving two entries that lead to it, and a stale
+read writes back a name a rename replaced. The headline that a sweep makes only the writes of what
+it read holding the names lock is shown to reject it. -/
+@[expose]
+def writesUnlocked (N : Directory) : Directory :=
+  { N with writes := fun first _ => writesOf N first }
+
+/-- A wrong directory: `N`, but a sweep starts each write it has left, however long it has held the
+names lock, so that on a host whose writes stall a listing writes on for minutes after its rows and
+a rename that waits for the lock refuses. The headline that a sweep starts no write once `sweepMs`
+has passed since it took the lock is shown to reject it. -/
+@[expose]
+def writesPastDeadline (N : Directory) : Directory :=
+  { N with nextWrite := fun _ _ left => left.head?.map fun w => (w, left.tail) }
+
+/-- A wrong directory: `N`, but a name record is placed by a rename that may not replace, as an
+entry is, so that once a session has a record no write changes it, and a rename's record keeps the
+name it moved from. The headline that a name outlives a crash once its change returned, and a
+record is written whole, is shown to reject it. -/
+@[expose]
+def recordsUnreplaced (N : Directory) : Directory := { N with recordCall := .renameNew }
+
+/-- A wrong directory: `N`, but a read takes a name record a newer linger wrote for one that holds
+no name, so that a command says a record a newer linger reads is damaged, and a person may discard
+it. The headline that no command takes a key it cannot read for one that leads anywhere, and names
+a newer linger's record as newer, is shown to reject it. -/
+@[expose]
+def newerAsDamaged (N : Directory) : Directory :=
+  { N with
+    lookup := fun read record name =>
+      match N.lookup read record name with
+      | .unread (.recordNewer id _) => .unread (.recordUndecodable id)
+      | found => found }
+
+/-- A wrong directory: `N`, but a sweep starts writes until what a rename waits for the names lock
+has passed since it took the lock (`lockWaitMs`), not `sweepMs`, so that a rename that began to
+wait as the sweep took the lock refuses while the sweep still writes. The headline that a sweep
+starts no write once `sweepMs` has passed since it took the lock is shown to reject it. -/
+@[expose]
+def writesToLockWait (N : Directory) : Directory :=
+  { N with nextWrite := writeWithin Names.lockWaitMs }
+
+/-- A wrong directory: `N`, but a sweep tells the re-links of what its first look found, without
+the names lock, as linger's sweep did, whether or not it placed them, so that a sweep that could
+not take the lock, or whose re-link failed or gave way to a start, tells a name that leads nowhere,
+or elsewhere. The headline that a sweep tells each re-link it placed, of the reads it took holding
+the lock, and none it did not place, is shown to reject it. -/
+@[expose]
+def tellsFirstLook (N : Directory) : Directory :=
+  { N with
+    told := fun first held outcomes =>
+      { N.told first held outcomes with
+        relinked := N.relinks first.read [] first.listing first.contents } }
+
+/-- A wrong directory: `N`, but a sweep tells no write that failed, so that a re-link, a record or
+a removal a full disk or a failing one kept from being made goes unseen. The headline that each
+write a sweep planned is made, gives way to a start untold, or is told once is shown to reject
+it. -/
+@[expose]
+def tellsNoFailures (N : Directory) : Directory :=
+  { N with told := fun first held outcomes => { N.told first held outcomes with failed := [] } }
+
+/-- A wrong directory: `N`, but a sweep tells no write it did not start, as `sweepMs` had passed,
+so that a write a stalled host kept back goes unseen until a later sweep makes it, if one does. The
+headline that each write a sweep planned is made, gives way to a start untold, or is told once is
+shown to reject it. -/
+@[expose]
+def tellsNoneLeft (N : Directory) : Directory :=
+  { N with told := fun first held outcomes => { N.told first held outcomes with left := [] } }
+
+/-- A wrong directory: `N`, but a sweep tells a write that gave way to a start as one that failed,
+so that a start in progress, whose lock or entry a removal or a re-link met, is told as a failure.
+The headline that a write that gives way to a start is not told is shown to reject it. -/
+@[expose]
+def tellsYielded (N : Directory) : Directory :=
+  { N with
+    told := fun first held outcomes =>
+      N.told first held (outcomes.map fun o => if o == .yielded then .failed "" else o) }
+
+/-- A wrong directory: `N`, but a sweep re-links orphans in the order the listings of the state
+directory found their files, not in the order of re-links (`relinkOrder`), so that which of two
+sessions whose records carry one name takes it rests on the order a file system lists its files
+in. The headline that the order the listings found the files in changes none of a sweep's writes
+is shown to reject it. -/
+@[expose]
+def relinksInListingOrder (N : Directory) : Directory :=
+  { N with
+    relinks := fun read replaced listing contents =>
+      ((wholeOf N.entryName N.idOf read).toOption.bind fun t =>
+            (filesOf listing).toOption.map fun files =>
+              relinkFrom (idsIn files) (carriedIn files contents) (Names.migrate (idsIn files) t) []
+                ((idsIn files).filter fun id =>
+                  orphan t (carriedIn files contents) replaced id &&
+                    !(carriedIn files contents id).unreadable &&
+                    keptWhole files contents id)).getD
+        [] }
+
+/-- A wrong directory: `N`, but a re-link of a session whose record carries no name and whose ID is
+no key starts from every digit of its fresh ID (`relinkBaseUncut`), so that an ID of more digits
+than a key holds leads to a name no key spells, and one longer than a name may be. The headline
+that each orphan is re-linked to the name its records carry, or to its key or its ID's digits cut
+to a key's length, is shown to reject it. -/
+@[expose]
+def relinksUncut (N : Directory) : Directory :=
+  { N with
+    relinks := fun read replaced listing contents =>
+      ((wholeOf N.entryName N.idOf read).toOption.bind fun t =>
+            (filesOf listing).toOption.map fun files =>
+              relinkWalk relinkBaseUncut (taken (idsIn files) (carriedIn files contents))
+                (idsIn files) (carriedIn files contents) (Names.migrate (idsIn files) t) []
+                (relinkable t replaced files contents)).getD
+        [] }
+
+/-- A wrong directory: `N`, but a sweep writes the name record of each entry's session with that
+entry's name, so that of two entries that lead to one session, as a crash between a rename's steps
+may leave, each sweep writes the record with the name the last sweep did not, and no sweep writes
+nothing. The headline that a sweep over what a sweep's writes left writes nothing is shown to
+reject it. -/
+@[expose]
+def recordsEachEntry (N : Directory) : Directory :=
+  { N with
+    records := fun read replaced listing contents =>
+      ((wholeOf N.entryName N.idOf read).toOption.bind fun t =>
+            (filesOf listing).toOption.map fun files =>
+              (Names.migrate (idsIn files) t ++ relinked t replaced files contents).filterMap
+                fun e =>
+                if
+                    (idsIn files).contains e.2 && carriedIn files contents e.2 != .name e.1 &&
+                      !(carriedIn files contents e.2).unreadable then
+                  some (e.2, e.1)
+                else none).getD
+        [] }
+
+/-- A wrong directory: `N`, but a command's load migrates the names table over the IDs of the
+sessions whose checkpoint or end record the top of the state directory holds, not over the ID of
+every file the listings found, as a sweep does, so that the load may move a name that holds a
+bidirectional control to the key of a session that holds only its lock files, which the sweep
+takes as in use, and the two disagree on where the name leads. The headline that a load and a
+sweep migrate the names table over one set of IDs is shown to reject it. -/
+@[expose]
+def migratesOverRecords (N : Directory) : Directory :=
+  { N with sessionIds := fun files => (idsIn files).filter fun id => there [] files id }
+
+/-- A wrong directory: `N`, but a sweep re-links over a read of the names directory that failed as
+over one that found no entry, so that a listing a failing disk cut short gives every session a
+second name. The headline that no session gains a name or loses a file to a listing that missed
+what its directory holds is shown to reject it. -/
+@[expose]
+def relinksUnread (N : Directory) : Directory :=
+  { N with
+    relinks := fun read replaced listing contents =>
+      N.relinks
+        (match read with
+        | .failed _ => .found []
+        | read => read)
+        replaced listing contents }
+
+/-- A wrong directory: `N`, but a rename that replaces a session moves the entry before it forgets
+the session's end record, as linger's rename did, so that a crash between the move and the sweep
+leaves the session it replaced an orphan whose end record is there, which the next sweep re-links
+under its ID's digits, bringing back a session the rename replaced. The headline that a session a
+rename replaced never comes back, wherever the rename stopped, is shown to reject it. -/
+@[expose]
+def replacesUnforgotten (N : Directory) : Directory :=
+  { N with replaces := [.unname, .place, .sweep] }
+
+/-- A wrong directory: `N`, but a rename that replaces a session forgets it and sweeps it and moves
+no entry, so that the new name, its entry gone with the session, leads nowhere, and the old one
+still leads to the session it was to rename. The headline that a rename that replaced a session
+leaves the names table a rename leaves is shown to reject it. -/
+@[expose]
+def replacesUnmoved (N : Directory) : Directory := { N with replaces := [.forget, .sweep] }
 
 end Directory
 

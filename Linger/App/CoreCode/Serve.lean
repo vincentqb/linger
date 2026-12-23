@@ -4,7 +4,7 @@ public import Linger.App.CoreSpec
 import Linger.App.CoreCode.Codec
 import Linger.App.CoreCode.Api
 import Linger.Os.CoreCode.Answer
-import Linger.Session.CoreCode
+import Linger.Session.CoreCode.Record
 public import Linger.Session.CoreCode.Wire
 import Linger.Display.CoreCode.Listing
 import Linger.Target.CoreCode.Remote

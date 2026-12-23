@@ -7,6 +7,7 @@ import all Linger.App.Proofs.Client
 import all Linger.Display.Proofs.Listing
 import all Linger.Display.Proofs.Status
 import all Linger.Session.CoreCode
+import all Linger.Session.CoreCode.Record
 import Linger.Session.Proofs.Impl
 
 /-! # What `ls NAME` shows

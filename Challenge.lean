@@ -4478,6 +4478,13 @@ theorem names_one_to_one_rejects_split :
           App.NamesOneToOne placed (Names.Directory.splitsMigrated Session.names) Target.impl := by
   sorry
 
+@[kills names_one_to_one]
+theorem names_one_to_one_rejects_headless :
+    ¬∀ (placed : Bool → (String → Option Nat) → String → String → Option (String → Option Nat)),
+        Os.Place.NoReplace placed →
+          App.NamesOneToOne placed (Names.Directory.recordsHeadless Session.names) Target.impl := by
+  sorry
+
 theorem one_owner (grant : Claim.State → Nat → Nat → Bool) (exclusive : Claim.Exclusive grant) :
     App.OneOwner grant Session.names Session.process Import.impl := by sorry
 
@@ -4743,6 +4750,110 @@ theorem records_named_rejects_orphans :
 theorem records_named_rejects_untold :
     ¬Names.RecordsNamed (Names.Directory.tellsNoOrphans Session.names) := by sorry
 
+@[kills records_named]
+theorem records_named_rejects_unlinked :
+    ¬Names.RecordsNamed (Names.Directory.relinksNothing Session.names) := by sorry
+
+@[kills records_named]
+theorem records_named_rejects_relinked_taken :
+    ¬Names.RecordsNamed (Names.Directory.relinksTaken Session.names) := by sorry
+
+@[kills records_named]
+theorem records_named_rejects_relinked_unkept :
+    ¬Names.RecordsNamed (Names.Directory.relinksUnkept Session.names) := by sorry
+
+@[kills records_named]
+theorem records_named_rejects_dismissed :
+    ¬Names.RecordsNamed (Names.Directory.keepsDismissed Session.names) := by sorry
+
+@[kills records_named]
+theorem records_named_rejects_ended :
+    ¬Names.RecordsNamed (Names.Directory.dropsEnded Session.names) := by sorry
+
+@[kills records_named]
+theorem records_named_rejects_unrecorded :
+    ¬Names.RecordsNamed (Names.Directory.writesNoRecords Session.names) := by sorry
+
+@[kills records_named]
+theorem records_named_rejects_carried :
+    ¬Names.RecordsNamed (Names.Directory.shadowsCarried Session.names) := by sorry
+
+@[kills records_named]
+theorem records_named_rejects_unread_records :
+    ¬Names.RecordsNamed (Names.Directory.sweepsUnreadRecords Session.names) := by sorry
+
+@[kills records_named]
+theorem records_named_rejects_taken_keys :
+    ¬Names.RecordsNamed (Names.Directory.sweepsTakenKeys Session.names) := by sorry
+
+@[kills records_named]
+theorem records_named_rejects_digits :
+    ¬Names.RecordsNamed (Names.Directory.relinksDigits Session.names) := by sorry
+
+@[kills records_named]
+theorem records_named_rejects_around_renamed :
+    ¬Names.RecordsNamed (Names.Directory.relinksAroundRenamed Session.names) := by sorry
+
+@[kills records_named]
+theorem records_named_rejects_undecodable :
+    ¬Names.RecordsNamed (Names.Directory.strandsUndecodable Session.names) := by sorry
+
+@[kills records_named]
+theorem records_named_rejects_newer :
+    ¬Names.RecordsNamed (Names.Directory.relinksNewer Session.names) := by sorry
+
+@[kills records_named]
+theorem records_named_rejects_over_newer :
+    ¬Names.RecordsNamed (Names.Directory.recordsOverNewer Session.names) := by sorry
+
+@[kills records_named]
+theorem records_named_rejects_unmigrated :
+    ¬Names.RecordsNamed (Names.Directory.recordsUnmigrated Session.names) := by sorry
+
+@[kills records_named]
+theorem records_named_rejects_unlocked :
+    ¬Names.RecordsNamed (Names.Directory.writesUnlocked Session.names) := by sorry
+
+@[kills records_named]
+theorem records_named_rejects_past_deadline :
+    ¬Names.RecordsNamed (Names.Directory.writesPastDeadline Session.names) := by sorry
+
+@[kills records_named]
+theorem records_named_rejects_lock_wait :
+    ¬Names.RecordsNamed (Names.Directory.writesToLockWait Session.names) := by sorry
+
+@[kills records_named]
+theorem records_named_rejects_first_look :
+    ¬Names.RecordsNamed (Names.Directory.tellsFirstLook Session.names) := by sorry
+
+@[kills records_named]
+theorem records_named_rejects_untold_failures :
+    ¬Names.RecordsNamed (Names.Directory.tellsNoFailures Session.names) := by sorry
+
+@[kills records_named]
+theorem records_named_rejects_untold_left :
+    ¬Names.RecordsNamed (Names.Directory.tellsNoneLeft Session.names) := by sorry
+
+@[kills records_named]
+theorem records_named_rejects_told_yielded :
+    ¬Names.RecordsNamed (Names.Directory.tellsYielded Session.names) := by sorry
+
+@[kills records_named]
+theorem records_named_rejects_listing_order :
+    ¬Names.RecordsNamed (Names.Directory.relinksInListingOrder Session.names) := by sorry
+
+@[kills records_named]
+theorem records_named_rejects_uncut :
+    ¬Names.RecordsNamed (Names.Directory.relinksUncut Session.names) := by sorry
+
+@[kills records_named]
+theorem records_named_rejects_each_entry :
+    ¬Names.RecordsNamed (Names.Directory.recordsEachEntry Session.names) := by sorry
+
+@[kills records_named]
+theorem records_named_rejects_record_ids :
+    ¬Names.RecordsNamed (Names.Directory.migratesOverRecords Session.names) := by sorry
+
 theorem entries_recorded : Names.EntriesRecorded Session.names := by sorry
 
 @[kills entries_recorded]
@@ -4792,6 +4903,61 @@ theorem entries_durable_rejects_dir_unflushed :
           Names.EntriesDurable (Names.Directory.dirUnflushed Session.names) afterCrash := by
   sorry
 
+@[kills entries_durable]
+theorem entries_durable_rejects_unreplaced :
+    ¬∀ (afterCrash : Os.Place.Flushes → Option ByteArray → Option ByteArray → Option ByteArray),
+        Os.Place.Durable afterCrash →
+          Names.EntriesDurable (Names.Directory.recordsUnreplaced Session.names) afterCrash := by
+  sorry
+
+theorem listings_keep (listed : List String → Os.Found (List String))
+    (whole : Os.Dir.Whole listed) : Names.ListingsKeep Session.names listed := by sorry
+
+@[kills listings_keep]
+theorem listings_keep_rejects_unlisted :
+    ¬∀ (listed : List String → Os.Found (List String)),
+        Os.Dir.Whole listed →
+          Names.ListingsKeep (Names.Directory.sweepsUnlisted Session.names) listed := by
+  sorry
+
+@[kills listings_keep]
+theorem listings_keep_rejects_prune_unlisted :
+    ¬∀ (listed : List String → Os.Found (List String)),
+        Os.Dir.Whole listed →
+          Names.ListingsKeep (Names.Directory.prunesUnlisted Session.names) listed := by
+  sorry
+
+@[kills listings_keep]
+theorem listings_keep_rejects_unread :
+    ¬∀ (listed : List String → Os.Found (List String)),
+        Os.Dir.Whole listed →
+          Names.ListingsKeep (Names.Directory.sweepsUnread Session.names) listed := by
+  sorry
+
+@[kills listings_keep]
+theorem listings_keep_rejects_relinks_unread :
+    ¬∀ (listed : List String → Os.Found (List String)),
+        Os.Dir.Whole listed →
+          Names.ListingsKeep (Names.Directory.relinksUnread Session.names) listed := by
+  sorry
+
+@[kills listings_keep]
+theorem listings_keep_rejects_orphans :
+    ¬∀ (listed : List String → Os.Found (List String)),
+        Os.Dir.Whole listed →
+          Names.ListingsKeep (Names.Directory.sweepsOrphans Session.names) listed := by
+  sorry
+
+theorem replaced_gone : Names.ReplacedGone Session.names := by sorry
+
+@[kills replaced_gone]
+theorem replaced_gone_rejects_unforgotten :
+    ¬Names.ReplacedGone (Names.Directory.replacesUnforgotten Session.names) := by sorry
+
+@[kills replaced_gone]
+theorem replaced_gone_rejects_unmoved :
+    ¬Names.ReplacedGone (Names.Directory.replacesUnmoved Session.names) := by sorry
+
 theorem unread_refused : Names.UnreadRefused Session.names := by sorry
 
 @[kills unread_refused]
@@ -4805,6 +4971,22 @@ theorem unread_refused_rejects_unlisted :
 @[kills unread_refused]
 theorem unread_refused_rejects_untold :
     ¬Names.UnreadRefused (Names.Directory.tellsNoUnread Session.names) := by sorry
+
+@[kills unread_refused]
+theorem unread_refused_rejects_keys :
+    ¬Names.UnreadRefused (Names.Directory.keysUnchecked Session.names) := by sorry
+
+@[kills unread_refused]
+theorem unread_refused_rejects_record_absent :
+    ¬Names.UnreadRefused (Names.Directory.recordUnreadAsAbsent Session.names) := by sorry
+
+@[kills unread_refused]
+theorem unread_refused_rejects_shown :
+    ¬Names.UnreadRefused (Names.Directory.showsUnchecked Session.names) := by sorry
+
+@[kills unread_refused]
+theorem unread_refused_rejects_newer :
+    ¬Names.UnreadRefused (Names.Directory.newerAsDamaged Session.names) := by sorry
 
 theorem told_once : Start.ToldOnce Session.process := by sorry
 
@@ -7729,6 +7911,27 @@ theorem named_as_listed_rejects_held_missing :
 theorem named_as_listed_rejects_edited :
     ¬App.NamedAsListed (App.Client.editsListed App.client) Display.listing Display.status
         Session.impl.outcomeFields := by
+  sorry
+
+theorem saved_listed :
+    App.SavedListed Session.store Session.impl.outcomeFields Session.impl.endingFields := by sorry
+
+@[kills saved_listed]
+theorem saved_listed_rejects_interrupted :
+    ¬App.SavedListed (Checkpoint.Store.listsInterruptedEnded Session.store)
+        Session.impl.outcomeFields Session.impl.endingFields := by
+  sorry
+
+@[kills saved_listed]
+theorem saved_listed_rejects_bare :
+    ¬App.SavedListed (Checkpoint.Store.listsBare Session.store) Session.impl.outcomeFields
+        Session.impl.endingFields := by
+  sorry
+
+@[kills saved_listed]
+theorem saved_listed_rejects_failed :
+    ¬App.SavedListed (Checkpoint.Store.listsFailedAsMissing Session.store)
+        Session.impl.outcomeFields Session.impl.endingFields := by
   sorry
 
 theorem kept_alike : App.KeptAlike App.client Session.process := by sorry

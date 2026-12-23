@@ -56,6 +56,15 @@ awk '/^[[:space:]]*(private[[:space:]]+)?def[[:space:]]/ && prev != "@[expose, r
 # `code_grep` keeps, so the helper does not make it cheaper either.
 ! code_grep '(^|[^[:alnum:]_])(unsafe|implemented_by)' '*.lean' \
   || fail "unsafe / @[implemented_by] in Lean — the compiled program may then disagree with every theorem about it (see the comment on this gate)"
+# Every listing of a directory linger acts on reports a failure partway (`Os.Shell.listFound`, the
+# shim's `linger_list_dir`), as the world claim `Os.Dir.Whole` speaks of it: Lean's own listing
+# (`System.FilePath.readDir`, and `walkDir` over it) reads no errno once readdir(3) returns NULL, so
+# that one cut short by EIO or ESTALE reads as the names it read before, and a sweep, a prune or a
+# move would take a session's file for one it missed (`listings_keep`). The suites, the verifier
+# and the checks of world claims observe with it; no module of linger's program lists with it.
+! code_grep '(^|[^[:alnum:]_])(readDir|walkDir)([^[:alnum:]_]|$)' 'Linger/*.lean' 'packages/*.lean' \
+    ':!packages/os/*' ':!Linger/*/Suites/*' ':!*/WorldCode/Checks.lean' \
+  || fail "a module of linger's program lists a directory with Lean's own listing, which reads a failure partway as the names it read before: list with Os.Shell.listFound"
 [ "$(git ls-files '*.c' '*.h')" = packages/os/c/shim.c ] || fail "more than one C file"
 # The shim returns -errno and errno numbers differ by platform: 918c671's
 # `r == -111` meant ECONNREFUSED only on Linux.

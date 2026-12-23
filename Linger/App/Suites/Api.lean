@@ -110,12 +110,14 @@ def probe (args : List String) : IO UInt32 := do
   let quiet : Linger.App.Api.Env := { env with dirs := { sockets := toldDir, state := toldDir } }
   let heard ← IO.mkRef (#[] : Array String)
   let before := (← said.get).size
-  tell report "untold" (reprStr (← Linger.App.Api.list quiet (.every true false)).found)
-  tell report "told"
-      (reprStr
-        (←
-            Linger.App.Api.list { quiet with tell := fun s => heard.modify (·.push s.text) }
-                (.every true false)).found)
+  let untold ← Linger.App.Api.list quiet (.every true false)
+  untold.after
+  tell report "untold" (reprStr untold.found)
+  let told ←
+    Linger.App.Api.list { quiet with tell := fun s => heard.modify (·.push s.text) }
+        (.every true false)
+  told.after
+  tell report "told" (reprStr told.found)
   tell report "listsSaid" (toString ((← said.get).size - before))
   tell report "heard" (String.intercalate " | " (← heard.get).toList)
   tell report "watch" (reprStr (← Linger.App.Api.watch quiet "blank" fun _ => pure .done))
@@ -196,7 +198,7 @@ private def apiChecks (e : Env) : IO Unit := do
       (said "remote" == some "Linger.App.Api.Found.refused" && !(← System.FilePath.pathExists ran))
       s!"a remote target with no transport passed is refused, and no transport runs \
         ({said "remote"})"
-  let blank := (Linger.App.client.unresolved "blank" s!"{e.dir}/told/names" (.empty "blank")).2
+  let blank := (Linger.App.client.unresolved "blank" s!"{e.dir}/told" (.empty "blank")).2
   expect
       (said "untold" == some "Linger.App.Api.Found.done" &&
         said "told" == some "Linger.App.Api.Found.done" &&

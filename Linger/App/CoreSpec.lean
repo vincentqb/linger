@@ -1197,13 +1197,13 @@ system's words, where the read failed for any other reason; that a newer linger 
 format this one does not read, where its header names a format past this linger's
 (`Session.Checkpoint.newer`); and otherwise that it is damaged and does not decode. Of a name a read
 of the names directory tells nothing of (`Session.Names.Unread`), a command answers and says what
-`Recovery.unresolved` says: which entry and why, never that no session holds the name. No words
-tell the person to discard such a file, which may hold a session the linger that wrote it, or a
-read that succeeds, resumes. -/
+`Recovery.unresolved` says of the state directory that holds it: which entry or name record and
+why, never that no session holds the name. No words tell the person to discard such a file, which
+may hold a session the linger that wrote it, or a read that succeeds, resumes. -/
 @[expose, reducible]
 def UnloadedTold {V : Type} (K : Client.Policy V) : Prop :=
   (∀ file name path read, K.unloaded file name path read = Recovery.says file name path read) ∧
-    ∀ name dir why, K.unresolved name dir why = Recovery.unresolved name dir why
+    ∀ name state why, K.unresolved name state why = Recovery.unresolved name state why
 
 /-! ## What a crash costs -/
 
@@ -1475,18 +1475,32 @@ entry is in (`entryFile`, `entryName`); every ID a session may have, a fresh one
 back from the bytes its entry holds (`entryBytes`, `idOf`); any bytes hold the ID
 `Session.Names.idOf` reads in them, so that an entry a person wrote with a newline after its ID
 leads to it; each names directory an older linger left reads, as `Session.Names.readOf` reads
-its files, as the table its sessions had (`Session.Names.references`); and a command's load leaves
+its files, as the table its sessions had (`Session.Names.references`); a command's load leaves
 the table as `Session.Names.migrate` says, of the IDs some session's files have: each entry whose
 name holds a bidirectional control moved, in the table's order, to the first of its candidates, the
 name with each such character as `_` and then that name with `-2`, `-3` and so on, that no entry
-and no session's files hold, keeping its ID. -/
+and no session's files hold, keeping its ID; every name a session may have once a load migrated
+it, a name a new session can have or a key, reads back from the name record that carries it
+(`recordBytes`, `Session.Names.NameRecord.decode`), which begins with this version's header; and
+every format of a name record, from the first to this version's, has a
+frozen record (`Session.Names.NameRecord.references`), each holding the name its reference states,
+so that a later format reads the records this one wrote. -/
 @[expose, reducible]
 def NamesReadAsWritten (N : Session.Names.Directory) : Prop :=
   (∀ name, Target.Name.Accepted name → N.entryName (N.entryFile name) = some name) ∧
     (∀ id, Session.Names.Fresh id ∨ Target.Name.Valid id → N.idOf (N.entryBytes id) = some id) ∧
     (∀ bytes, N.idOf bytes = Session.Names.idOf bytes) ∧
     (∀ r ∈ Session.Names.references, Session.Names.readOf N r.files = r.table) ∧
-    ∀ ids t, N.migrate ids t = Session.Names.migrate ids t
+    (∀ ids t, N.migrate ids t = Session.Names.migrate ids t) ∧
+    (∀ name,
+      Target.Name.Usable name ∨ Target.Name.Valid name →
+        Session.Names.NameRecord.decode (N.recordBytes name) = some name ∧
+          Session.Names.NameRecord.headed Session.Names.NameRecord.version (N.recordBytes name) =
+            true) ∧
+    (∀ v ∈ Session.Names.NameRecord.formats,
+      ∃ r ∈ Session.Names.NameRecord.references,
+        r.format = v ∧ Session.Names.NameRecord.headed v r.bytes = true) ∧
+    ∀ r ∈ Session.Names.NameRecord.references, Session.Names.NameRecord.decode r.bytes = some r.name
 
 /-- **Names and sessions are one to one** (`names_one_to_one`), given how the operating system
 places a name (`placed`, which the world claim `Os.Place.NoReplace` constrains), a names directory
@@ -2411,6 +2425,34 @@ def NamedAsListed {V : Type} (K : Client.Policy V) (L : Display.Listings) (S : D
     (∀ name, K.named name (.recorded (some .dismissed)) = .answer .missing) ∧
     (∀ name, K.named name (.recorded none) = .answer .missing) ∧
     ∀ name, K.named name .held = .answer .refused
+
+/-- **A listing shows a saved session as an attach finds it** (`saved_listed`), given linger's
+store (`store`) and the fields a program's outcome (`outcomeFields`) and a session's ending
+(`endingFields`) give, of what a read of the name's end record found (`Os.Found`), no daemon
+answering for it: of a read that failed, which tells nothing of what is there, the row that says
+the saved session cannot be read (`Display.Listing.Row.broken`) and no field, never a row that
+says what an attach would do; and of no record or its bytes, a row that says what a typist's
+attach does (`Recovery.visit`): resumable exactly where the attach runs it again, ended with a
+status exactly where it shows the result of a program that exited with that status by itself, and
+no other row; with the fields of how its program ended or of the signal that saved it, as the
+record says (`Session.Record.listedFields`). -/
+@[expose, reducible]
+def SavedListed {V : Type} (store : Session.Checkpoint.Store V)
+    (outcomeFields : Session.Outcome → List (String × String))
+    (endingFields : Session.Ending → List (String × String)) : Prop :=
+  (∀ why, store.savedRow (.failed why) = (.broken, [])) ∧
+    ∀ record : Option (List UInt8),
+      ((store.savedRow (Os.Found.ofOption record)).1 = .stale ↔
+          Recovery.visit .typist record = [.resume]) ∧
+        (∀ status,
+          (store.savedRow (Os.Found.ofOption record)).1 = .ended status ↔
+            ∃ outcome : Session.Outcome,
+              Recovery.visit .typist record = [.show, .tell outcome, .discard] ∧
+                outcome.status.toNat = status) ∧
+        ((store.savedRow (Os.Found.ofOption record)).1 = .stale ∨
+          ∃ status, (store.savedRow (Os.Found.ofOption record)).1 = .ended status) ∧
+        (store.savedRow (Os.Found.ofOption record)).2 =
+          Session.Record.listedFields outcomeFields endingFields (record.bind Session.Record.decode)
 
 /-! ## What a name keeps, every command reads alike -/
 

@@ -118,21 +118,100 @@ def Rename.plan (valid oldHeld older newHeld : Bool) : Rename.Plan :=
     if !oldHeld then .refuse .missing
     else if newHeld then .refuse .taken else if older then .refuse .older else .move
 
+/-- The bytes a session's name record holds of the name `name`: the header of the format this
+version writes (`NameRecord.header`), then the name's UTF-8, which `NameRecord.decode` reads
+back. -/
+def recordBytes (name : String) : List UInt8 :=
+  NameRecord.header NameRecord.version ++ name.toUTF8.data.toList
+
 /-- What a sweep removes of the state directory's files, of what a read of the names directory
-and the listings of the state directory found: the files `swept` says of the names table and the
-files they found whole (`wholeOf`, `filesOf`), and none otherwise. -/
-def sweepOf (read : Read) (held replaced : List String) (listing : Listing) : List Migrate.File :=
+and the listings of the state directory found and of what it read of their bytes: the files
+`swept` says of the names table and the files they found whole (`wholeOf`, `filesOf`), and none
+otherwise. -/
+def sweepOf (read : Read) (held replaced : List String) (listing : Listing) (contents : Contents) :
+    List Migrate.File :=
   ((wholeOf entryName idOf read).toOption.bind fun t =>
-        (filesOf listing).toOption.map (swept t held replaced)).getD
+        (filesOf listing).toOption.map fun files => swept t held replaced files contents).getD
     []
 
-/-- The sessions whose records a sweep keeps though no name leads to them, of what a read of the
-names directory and the listings of the state directory found: those `orphaned` says of the names
-table and the files they found whole (`wholeOf`, `filesOf`), and none otherwise. -/
-def orphansOf (read : Read) (held replaced : List String) (listing : Listing) : List String :=
+/-- The sessions whose records a sweep keeps though no name leads to them and which it cannot
+re-link, of what a read of the names directory and the listings of the state directory found and
+of what it read of their bytes: those `orphaned` says of the names table and the files they found
+whole (`wholeOf`, `filesOf`), and none otherwise. -/
+def orphansOf (read : Read) (replaced : List String) (listing : Listing) (contents : Contents) :
+    List String :=
   ((wholeOf entryName idOf read).toOption.bind fun t =>
-        (filesOf listing).toOption.map (orphaned t held replaced)).getD
+        (filesOf listing).toOption.map fun files => orphaned t replaced files contents).getD
     []
+
+/-- The entries a sweep's re-links place, of what it reads as `orphansOf` does: those `relinked`
+says of the names table and the files the reads found whole (`wholeOf`, `filesOf`), and none
+otherwise. -/
+def relinksOf (read : Read) (replaced : List String) (listing : Listing) (contents : Contents) :
+    Table :=
+  ((wholeOf entryName idOf read).toOption.bind fun t =>
+        (filesOf listing).toOption.map fun files => relinked t replaced files contents).getD
+    []
+
+/-- The name records a sweep writes, of what it reads as `orphansOf` does: those `restored` says of
+the names table and the files the reads found whole (`wholeOf`, `filesOf`), and none otherwise. -/
+def recordsOf (read : Read) (replaced : List String) (listing : Listing) (contents : Contents) :
+    List (String × String) :=
+  ((wholeOf entryName idOf read).toOption.bind fun t =>
+        (filesOf listing).toOption.map fun files => restored t replaced files contents).getD
+    []
+
+/-- The writes a sweep makes of what it read holding the names lock (`held`): the entries its
+re-links place (`relinksOf`), then the name records it writes (`recordsOf`), and then the removal
+of the files of each ID it sweeps (`sweepOf`), each ID once, in order (`sortIds`). -/
+def writesIn (held : Reads) : List Write :=
+  (relinksOf held.read [] held.listing held.contents).map (fun e => Write.relink e.1 e.2) ++
+    (recordsOf held.read [] held.listing held.contents).map (fun r => Write.record r.1 r.2) ++
+    (sortIds
+          ((sweepOf held.read [] [] held.listing held.contents).filterMap
+              Migrate.File.id).eraseDups).map
+      Write.remove
+
+/-- The writes a sweep makes, of what its first look found without the names lock and of what it
+read holding it, `none` where it took none: those of what it read holding the lock (`writesIn`),
+and none where it took no lock, whatever its first look found. -/
+def writesFor (_first : Reads) (held : Option Reads) : List Write := (held.map writesIn).getD []
+
+/-- What a sweep tells, of what its first look found without the names lock (`first`), of what it
+read holding the lock, `none` where it took none, and of what came of each write it started, in
+order (`outcomes`): of the reads it took holding the lock, the sessions it keeps and cannot re-link
+(`orphansOf`), the entries of the re-links among its writes that were made, the writes that failed,
+each with why, and the writes it did not start; and, where it took no lock, the sessions its first
+look found it keeps and cannot re-link, and nothing else. -/
+def toldIn (first : Reads) : Option Reads → List Outcome → Told
+  | none, _ =>
+    { orphans := orphansOf first.read [] first.listing first.contents
+      relinked := []
+      failed := []
+      left := [] }
+  | some held, outcomes =>
+    { orphans := orphansOf held.read [] held.listing held.contents
+      relinked :=
+        ((writesIn held).zip outcomes).filterMap fun p =>
+          match p with
+          | (.relink name id, .made) => some (name, id)
+          | _ => none
+      failed :=
+        ((writesIn held).zip outcomes).filterMap fun p =>
+          match p.2 with
+          | .failed why => some (p.1, why)
+          | _ => none
+      left := (writesIn held).drop outcomes.length }
+
+/-- The steps a rename that replaces a session makes, in order: the replaced session's end record
+goes first, so that none of its records is there and no sweep re-links it, then the new name's
+entry, then the new name's entry is placed, and then every file of the replaced session goes. -/
+def replaceSteps : List Rename.Step := [.forget, .unname, .place, .sweep]
+
+/-- How a session's name record is placed on disk: a rename that replaces, as rename(2) does, of
+a temporary sibling of its writer's own that holds its bytes, so that no reader finds part of
+one. -/
+def recordCall : Call := .replace
 
 /-- What a prune removes of the names table, of what a read of the names directory and the
 listings of the state directory found: each entry `pruned` does not keep of the names table and
@@ -155,19 +234,29 @@ def readTable (files : List (String × Os.Found (List UInt8))) : Table :=
         | _ => none).filterMap
     fun file => (entryName file.1).bind fun name => (idOf file.2).map (name, ·)
 
-/-- Where what a read of the names directory found leads `name`: nowhere it can tell where the
-names directory could not be listed, or where the name's entry holds no ID or could not be read;
-and otherwise where `resolve` leads it in the entries the read could read (`readTable`). -/
-def lookupIn (read : Read) (name : String) : Lookup :=
+/-- Where what a read of the names directory found leads `name`, of what a read of the name record
+of the session whose ID is the name found (`record`): nowhere it can tell where the names directory
+could not be listed, or where the name's entry holds no ID or could not be read; where `resolve`
+leads it in the entries the read could read (`readTable`), where its entry holds an ID; and, for a
+name with no entry the read could read, where `resolve` leads it there, checked against its key's
+record (`keyed`). -/
+def lookupIn (read : Read) (record : Os.Found (List UInt8)) (name : String) : Lookup :=
   match read with
   | .failed why => .unread (.unlisted why)
-  | .missing => .leads (resolve [] name)
+  | .missing => keyed name record (resolve [] name)
   | .found files =>
     match files.find? fun file => entryName file.1 == some name with
     | some (file, .found bytes) =>
       if (idOf bytes).isSome then .leads (resolve (readTable files) name) else .unread (.empty file)
     | some (file, .failed why) => .unread (.failed file why)
-    | _ => .leads (resolve (readTable files) name)
+    | _ => keyed name record (resolve (readTable files) name)
+
+/-- The name a listing shows the session with ID `id` by, of the names table it read, `t`, and of
+what a read of the session's name record found, `record`: the name it shows in the table
+(`nameOf`), where an entry leads to it or its record lets its key lead to it (`keeps`), and none
+otherwise. -/
+def shownIn (t : Table) (record : Os.Found (List UInt8)) (id : String) : Option String :=
+  (nameOf t id).filter fun _ => t.any (·.2 == id) || keeps (Carried.of record) id
 
 /-- The entries a read of the names directory found but could not read, each name and why: each
 file of a listing whose name holds a name, its bytes holding no ID or its read having failed, and
@@ -191,13 +280,22 @@ each field is the function of its name in `Linger.Session.Names`, `renamePlan` i
 `enters`, `release` and `onLock` `Claim.enters`, `Locks.release` and `Claim.move`
 (`Linger/Session/CoreCode/Claim.lean`), which the pure code calls by those names and the runtime
 through the bundle, `migrate` the specification's own (`Names.migrate`), which a command's load
-plans by, `sweep` and `prune` the specification's `Names.swept` and `Names.pruned` of reads found
-whole (`sweepOf`, `pruneOf`), which a sweep of the files no name leads to and a prune of the names
-no session holds plan by, `orphans` its `Names.orphaned` of such reads (`orphansOf`), which a sweep
-tells, `flushes` what each change of an entry flushes (`Names.flushes`),
-`lookup` where a read of the names directory leads a name (`Names.lookupIn`), which a command's
-resolution of a name goes by, `unread` the entries such a read could not read (`Names.unreadIn`),
-which a listing of every session tells, and `relocate` `Migrate.plan`
+plans by, `recordBytes` the bytes of a session's name record (`Names.recordBytes`), placed as
+`recordCall` says (`Names.recordCall`), `sweep` and
+`prune` the specification's `Names.swept` and `Names.pruned` of reads found whole (`sweepOf`,
+`pruneOf`), which a sweep of the files no name leads to and a prune of the names no session holds
+plan by, `orphans`, `relinks` and `records` its `Names.orphaned`, `Names.relinked` and
+`Names.restored` of such reads (`orphansOf`, `relinksOf`, `recordsOf`), which a sweep tells,
+places and writes, `writes` and `told` the writes a sweep makes of what it read holding the names
+lock and what it tells of them (`Names.writesFor`, `Names.toldIn`), `nextWrite` the
+specification's `Names.writeNext`, which a sweep starts each write by, `sessionIds` its
+`Names.idsIn`, the IDs a load and a sweep migrate the table over, `replaces` the steps of a rename
+that replaces a session (`Names.replaceSteps`), `flushes` what each change of an entry flushes
+(`Names.flushes`), `lookup` where
+a read of the names directory leads a name, checked against its key's record (`Names.lookupIn`),
+which a command's resolution of a name goes by, `shows` the name a listing shows a session by
+(`Names.shownIn`), `unread` the entries such a read could not read (`Names.unreadIn`), which a
+listing of every session tells, and `relocate` `Migrate.plan`
 (`Linger/Session/CoreCode/Migrate.lean`), which a migration of an older linger's state plans
 by. -/
 @[expose]
@@ -212,6 +310,7 @@ def names : Names.Directory where
   entryName := Names.entryName
   entryBytes := Names.entryBytes
   idOf := Names.idOf
+  recordBytes := Names.recordBytes
   enters := Claim.enters
   release := Locks.release
   onLock := Claim.move
@@ -220,9 +319,18 @@ def names : Names.Directory where
   relocate := Migrate.plan
   sweep := Names.sweepOf
   orphans := Names.orphansOf
+  relinks := Names.relinksOf
+  records := Names.recordsOf
   prune := Names.pruneOf
   flushes := Names.flushes
   lookup := Names.lookupIn
+  writes := Names.writesFor
+  nextWrite := Names.writeNext
+  told := Names.toldIn
+  sessionIds := Names.idsIn
+  replaces := Names.replaceSteps
+  recordCall := Names.recordCall
+  shows := Names.shownIn
   unread := Names.unreadIn
 
 end Linger.Session

@@ -26,7 +26,8 @@ lays those records out so, and `snapshot9`, which this version's store wrote, as
 key's eighth bit. And the names directories older lingers left, each file's name and its bytes,
 as the daemons of the build that kept each wrote them: of build 189, the first that kept one,
 compiled from its sources, and of builds 198, 243 and 439, with a key that begins with `-` as the
-last two took one through `serve`. -/
+last two took one through `serve`. And a name record of each format, as the build that first wrote
+it wrote it (`nameRecord1`). -/
 
 namespace Linger.Session.Frozen
 
@@ -1692,5 +1693,10 @@ through its `serve` as build 243's was, each file's name and then its bytes. -/
 def names439Dash : List (String × List UInt8) :=
   [("-s439", [46, 54, 101, 52, 98, 56, 53, 100, 100, 98, 49, 55, 100, 98, 102, 48, 99]),
     ("t439", [45, 115, 52, 51, 57])]
+
+/-- A name record of format 1, the first, as the rename of the linger build that first wrote one
+wrote it of a session it named `r ✓`, a name that is no key: the header, then the name's UTF-8. -/
+@[expose]
+def nameRecord1 : List UInt8 := [76, 78, 71, 78, 1, 114, 32, 226, 156, 147]
 
 end Linger.Session.Frozen

@@ -160,6 +160,18 @@ def Ending.record : Ending → Record
   | .saved signal => .saved signal
   | .dismissed => .dismissed
 
+/-- The fields a listing adds to the row of a saved session whose end record says `record`, given
+those a program's outcome gives (`outcomeFields`) and those a session's ending gives
+(`endingFields`): how its program ended, of a record that says it ended; the signal that stopped
+its daemon, of one that says a signal saved the session; and none of no record, of bytes that are
+no record, and of one that says its program had not ended or that a kill discarded what it kept. -/
+@[expose]
+def Record.listedFields (outcomeFields : Outcome → List (String × String))
+    (endingFields : Ending → List (String × String)) : Option Record → List (String × String)
+  | some (.ended outcome) => outcomeFields outcome
+  | some (.saved signal) => endingFields (.saved signal)
+  | _ => []
+
 /-- The answer that tells how a session ended: its program's, as `Outcome.answer` gives it, or,
 for a session a signal to its daemon saved, `saved` with that signal, whose status says which
 signal, as a shell reports a job that signal stopped, and never a status of its program, which

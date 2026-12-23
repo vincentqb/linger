@@ -1341,26 +1341,48 @@ def says (file : Capture.File) (name path : String) : Os.Found ByteArray → Str
         as it is"
 
 /-- **What a command answers and says of a name a read of the names directory tells nothing of**
-(`Session.Names.Unread`), of the name, the names directory's path and why, each saying which entry
-and why and that it stays as it is: of an entry that holds no session ID, that it holds none,
-answering that the command did not do it, as of a checkpoint that does not decode; of an entry
-whose read failed, that it could not be read, in the system's words; and of a names directory that
-could not be listed, that nothing changes, in the system's words, each of the last two answering
-that linger failed. None says that no session holds the name, or tells the person to discard
-anything. -/
+(`Session.Names.Unread`), of the name, the state directory's path, which holds the names directory
+`names` and each session's name record, and why, each saying which file and why: of an entry that
+holds no session ID, that it holds none and stays as it is, answering that the command did not do
+it, as of a checkpoint that does not decode; of an entry whose read failed, that it could not be
+read and stays as it is, in the system's words; of a names directory that could not be listed, that
+nothing changes, in the system's words; of a key's name record a newer linger wrote, that it did,
+in a format this one does not read, which that linger reads, and that it stays as it is, answering
+that the command did not do it, as of a checkpoint a newer linger wrote; of one that holds no name,
+that it holds none and that a listing of every session writes it again with the name an entry
+leads to the session by, or re-links the session and tells under which name, or removes the
+session's files where it left no checkpoint or end record, answering that the command did not do
+it; and of one whose read failed, that it could not be read and stays as it is, in the system's
+words; each failed read answering that linger failed. None says that no session holds the name, or
+tells the person to discard anything. -/
 @[expose]
-def unresolved (name dir : String) : Session.Names.Unread → Os.Answer × String
+def unresolved (name state : String) : Session.Names.Unread → Os.Answer × String
   | .empty file =>
     (.notDone,
-      s!"session '{name}': its names entry {dir}/{file} holds no session ID, so it stays as it is")
+      s!"session '{name}': its names entry {state}/names/{file} holds no session ID, so it stays \
+        as it is")
   | .failed file why =>
     (.failed,
-      s!"session '{name}': its names entry {dir}/{file} could not be read, so it stays as it is: \
-        {why}")
+      s!"session '{name}': its names entry {state}/names/{file} could not be read, so it stays as \
+        it is: {why}")
   | .unlisted why =>
     (.failed,
-      s!"session '{name}': the names directory {dir} could not be listed, so nothing changes: \
-        {why}")
+      s!"session '{name}': the names directory {state}/names could not be listed, so nothing \
+        changes: {why}")
+  | .recordNewer id format =>
+    (.notDone,
+      s!"session '{name}': its name record {state}/{id}.name was written by a newer linger, in \
+        format {format}, which this one does not read, so it stays as it is; use that linger")
+  | .recordUndecodable id =>
+    (.notDone,
+      s!"session '{name}': its name record {state}/{id}.name holds no name; `linger ls` writes it \
+        again with the name an entry leads to the session by, or re-links the session and tells \
+        under which name, or removes the session's files where it left no checkpoint or end \
+        record")
+  | .recordFailed id why =>
+    (.failed,
+      s!"session '{name}': its name record {state}/{id}.name could not be read, so it stays as it \
+        is: {why}")
 
 end Linger.App.Recovery
 
@@ -1619,7 +1641,7 @@ structure Client.Policy (V : Type) where
   no session from, of the name, the file's path and what its read found (`Recovery.says`). -/
   unloaded : Capture.File → String → String → Os.Found ByteArray → String
   /-- What a command answers and says of a name a read of the names directory tells nothing of, of
-  the name, the names directory's path and why (`Recovery.unresolved`). -/
+  the name, the state directory's path and why (`Recovery.unresolved`). -/
   unresolved : String → String → Session.Names.Unread → Os.Answer × String
   /-- What a request's transition, by the binary of a build, does with the daemon whose `info`
   answer gave these fields before it speaks to it (`Handover.plan`). -/

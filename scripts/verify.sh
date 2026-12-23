@@ -412,7 +412,7 @@ fi
   manager:173 delivery:62 attach:147:$attach_skips agent:92:$agent_skips \
   resume:83:$resume_skips watch:53 title:19:$title_skips graphics:9 robust:71:$robust_skips \
   interop:78:$interop_skips recipes:35 status:51 terminal:41 overview:80:$overview_skips \
-  remote:102:$remote_skips shells:3 identity:59 \
+  remote:102:$remote_skips shells:3 identity:70 \
   quiet:7:$quiet_skips upgrade:45:$upgrade_skips rename:24 api:13 \
   serve:91 table:46 takeover:9:$takeover_skips \
   || fail "live suites (see $logs/linger-*.out)"

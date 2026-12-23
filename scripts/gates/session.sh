@@ -50,7 +50,7 @@ done
 # upgraded image does the ID it was handed (`handed`), whose paths it then derives as spelled.
 for tie in \
   'def handed [(]id : String[)] : IO Listed := do return ⟨← checkName id⟩' \
-  'private def listNames [(]dir suffix : String[)] : IO [(]List Listed[)] := do ensureDir dir return [(]← System[.]FilePath[.]readDir dir[)][.]toList[.]filterMap fun e => [(][(]e[.]fileName[.]dropSuffix[?] suffix[)][.]map [(]·[.]toString[)][)][.]bind fun key => if Linger[.]Session[.]Names[.]validKey key then some ⟨key⟩ else none' \
+  'private def listNames [(]dir suffix : String[)] : IO [(]List Listed[)] := do ensureDir dir match ← Os[.]Shell[.]listFound dir with [|] [.]found names => return names[.]filterMap fun name => [(][(]name[.]dropSuffix[?] suffix[)][.]map [(]·[.]toString[)][)][.]bind fun key => if Linger[.]Session[.]Names[.]validKey key then some ⟨key⟩ else none [|] [.]missing => return [[][]] [|] [.]failed why => throw [(]IO[.]userError s!"the directory [{]dir[}] could not be listed: [{]why[}]"[)]' \
   'def listSocketNames : IO [(]List Listed[)] := do listNames [(]← socketDir[)] Linger[.]Session[.]socketSuffix' \
   'def listCkptNames : IO [(]List Listed[)] := do listNames [(]← stateDir[)] "[.]ckpt"'; do
   flat_has "$paths_code" "$tie" \
@@ -126,7 +126,7 @@ path_vars='getEnv "(LINGER_DIR|HOME|SHELL|XDG_[A-Z_]+)"'
 # sockets `Paths` names by `Session.listenPath` of the process bundle's `listens`, which
 # `user_alone` states is `Session.listensOf`, whose names no other program module spells but the
 # reference itself.
-access_bad="$(code_grep '(^|[^[:alnum:]_])(replaceFile|createFile|writeFile|flock|spawnDetached|makeDirs?|fchmod)([^[:alnum:]_]|$)' \
+access_bad="$(code_grep '(^|[^[:alnum:]_])(replaceFile|replaceFresh|createFile|writeFile|flock|spawnDetached|makeDirs?|fchmod)([^[:alnum:]_]|$)' \
     'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' \
     ':!Linger/*/WorldCode/Checks.lean' \
   | awk '{ text = $0; sub(/^[^:]*:[0-9]*:/, "", text); code = ""
@@ -135,10 +135,10 @@ access_bad="$(code_grep '(^|[^[:alnum:]_])(replaceFile|createFile|writeFile|floc
         if (j == 0) break
         code = code substr(text, 1, i - 1) " "; text = substr(text, i + j + 1) }
       code = code text
-      gsub(/(Os[.]Shell[.])?(replaceFile|createFile|writeFile|flock|spawnDetached) Linger[.]Os[.]Env[.]fileMode([^[:alnum:]_]|$)/, " ", code)
+      gsub(/(Os[.]Shell[.])?(replaceFile|replaceFresh|createFile|writeFile|flock|spawnDetached) Linger[.]Os[.]Env[.]fileMode([^[:alnum:]_]|$)/, " ", code)
       gsub(/Os[.]Shell[.]makeDirs? Linger[.]Os[.]Env[.]dirMode([^[:alnum:]_]|$)/, " ", code)
       gsub(/Os[.]Shell[.]fchmod fd Linger[.]Os[.]Env[.]dirMode([^[:alnum:]_]|$)/, " ", code)
-      if (code ~ /(^|[^[:alnum:]_])(replaceFile|createFile|writeFile|flock|spawnDetached|makeDirs?|fchmod)([^[:alnum:]_]|$)/)
+      if (code ~ /(^|[^[:alnum:]_])(replaceFile|replaceFresh|createFile|writeFile|flock|spawnDetached|makeDirs?|fchmod)([^[:alnum:]_]|$)/)
         print "  " $0 }')"
 [ -z "$access_bad" ] || {
   printf '%s\n' "$access_bad" >&2
@@ -329,10 +329,12 @@ done
 flat_has "$names_code" 'def read : IO Table := Paths[.]namesTable' \
   || fail "the names table is read other than by Paths.namesTable, which reads it as Session.Names.readable does (names_one_to_one)"
 # A command's load moves the entries whose names hold a bidirectional control as the names
-# directory's `migrate` says (`names_one_to_one`), one by one with `move`, holding the names lock
-# it takes at one attempt, and rename's load, which holds it, moves them first.
+# directory's `migrate` says (`names_one_to_one`), over the IDs of the files the listings of the
+# state directory find, as a sweep's migration reads them (`Names.sessionIds`), and none where they
+# are not whole, one by one with `move`, holding the names lock it takes at one attempt, and
+# rename's load, which holds it, moves them first.
 for tie in \
-  'private def migrateHeld [(]table : Table[)] : IO Unit := do let after := Linger[.]Session[.]names[.]migrate [(]← filedIds[)] table for [(]entry, moved[)] in table[.]zip after do if entry[.]1 != moved[.]1 then unless ← migrateOne table entry[.]1 moved[.]1 do return' \
+  'private def migrateHeld [(]table : Table[)] : IO Unit := do let some files ← filesNow [|] return let after := Linger[.]Session[.]names[.]migrate [(]Linger[.]Session[.]names[.]sessionIds files[)] table for [(]entry, moved[)] in table[.]zip after do if entry[.]1 != moved[.]1 then unless ← migrateOne table entry[.]1 moved[.]1 do return' \
   'def load : IO Table := do let table ← read unless table[.]any [(]Linger[.]Session[.]Names[.]holdsBidi ·[.]1[)] do return table match ← withLockBy [(]← Os[.]Shell[.]monotonicMs[)] [(]do migrateHeld [(]← read[)][)] with' \
   'def loadHeld : IO Table := do let table ← read unless table[.]any [(]Linger[.]Session[.]Names[.]holdsBidi ·[.]1[)] do return table migrateHeld table read'; do
   flat_has "$names_code" "$tie" \
@@ -357,10 +359,37 @@ for tie in \
 done
 [ "$(code_count '(^|[^[:alnum:]_])place [.](create|move) ' Linger/Session/WorldCode/Names.lean)" -eq 3 ] \
   || fail "a name is placed other than by create and move, which flush it, and the claim of a fresh ID's lock, which no crash needs kept (entries_durable)"
-flat_has "$cli_code" 'outcome ← Names[.]withLock do let table ← Names[.]loadHeld let read ← Names[.]readAll let unread := [(]if valid then [[]old, new[]] else [[]old[]][)][.]findSome[?] fun name => match Linger[.]Session[.]names[.]lookup read name with [|] [.]unread why => some [(]name, why[)] [|] [.]leads _ => none if let some named := unread then unresolved[.]set [(]some named[)] return some [(][.]refuse [.]missing[)] unless Linger[.]Session[.]names[.]resolve table old == oldId && [(]if valid then Linger[.]Session[.]names[.]resolve table new else none[)] == newId do return none' \
-  || fail "rename decides on names other than those it read again holding the names lock"
+flat_has "$cli_code" 'outcome ← Names[.]withLock do let table ← Names[.]loadHeld let read ← Names[.]readAll let oldNow ← Names[.]lookupRead read old let newNow ← if valid then Names[.]lookupRead read new else pure [(][.]leads none[)] let unread := [[][(]old, oldNow[)], [(]new, newNow[)][]][.]findSome[?] fun [(]name, found[)] => match found with [|] [.]unread why => some [(]name, why[)] [|] [.]leads _ => none if let some named := unread then unresolved[.]set [(]some named[)] return some [(][.]refuse [.]missing[)] unless oldNow == [.]leads oldId && newNow == [.]leads newId do return none' \
+  || fail "rename decides on names other than those it read again holding the names lock, each as a command reads it (unread_refused)"
 flat_has "$cli_code" 'match Linger[.]Session[.]names[.]renamePlan valid oldHeld [(]older[.]getD false[)] newHeld, oldId with' \
   || fail "rename decides other than by Linger.Session.names.renamePlan"
+# A rename that placed its name checks it against `Names.rename` and then writes the session's
+# name record carrying the new name, which a sweep writes again where the write fails
+# (`records_named`).
+for tie in \
+  'let after := Linger[.]Session[.]names[.]rename table old new id unless Linger[.]Session[.]names[.]resolve [(]← Names[.]read[)] new == Linger[.]Session[.]names[.]resolve after new do throw [(]IO[.]userError s!"the names changed while .[{]old[}]. was renamed .[{]new[}]."[)]' \
+  'discard <[|] [(]Names[.]writeRecord id new[)][.]toBaseIO return some Linger[.]Session[.]Names[.]Rename[.]Plan[.]move'; do
+  flat_has "$cli_code" "$tie" \
+    || fail "a rename writes its session's name record other than once it placed the name it checked (records_named): $tie"
+done
+# A command reads where a name leads as the names directory's `lookup` says (`unread_refused`): of
+# what its read of the names directory found and of the name record of the session whose ID is
+# the name, which it reads only where the entries it could read lead the name to that ID by its
+# key; a listing shows each session by the name `shows` gives, its record read only where no entry
+# leads to it; and a name record is read as the system finds it and written whole, through a
+# temporary sibling of the writer's own (`Os.Shell.replaceFresh`), as `recordCall` says
+# (`entries_durable`).
+for tie in \
+  'def recordOf [(]id : String[)] : IO [(]Os[.]Found [(]List UInt8[)][)] := do return bytesOf [(]← Os[.]Shell[.]readFound [(]← Paths[.]namePath id[)][)]' \
+  'def writeRecord [(]id name : String[)] : IO Unit := do match Linger[.]Session[.]names[.]recordCall with [|] [.]replace => Os[.]Shell[.]replaceFresh Linger[.]Os[.]Env[.]fileMode [(]← Paths[.]namePath id[)] [(]ByteArray[.]mk [(]Linger[.]Session[.]names[.]recordBytes name[)][.]toArray[)]' \
+  'def lookupRead [(]read : Linger[.]Session[.]Names[.]Read[)] [(]name : String[)] : IO Linger[.]Session[.]Names[.]Lookup := do let record ← if Linger[.]Session[.]names[.]resolve [(]Linger[.]Session[.]Names[.]readable Linger[.]Session[.]names read[)] name == some name then recordOf name else pure [.]missing return Linger[.]Session[.]names[.]lookup read record name' \
+  'def lookup [(]name : String[)] : IO Linger[.]Session[.]Names[.]Lookup := do discard load lookupRead [(]← readAll[)] name' \
+  'def shownOf [(]t : Table[)] [(]id : String[)] [(]record : IO [(]Os[.]Found [(]List UInt8[)][)][)] : IO [(]Option String[)] := do let found ← if t[.]any [(]·[.]2 == id[)] [|][|] [(]Linger[.]Session[.]names[.]nameOf t id[)][.]isNone then pure [.]missing else record return Linger[.]Session[.]names[.]shows t found id'; do
+  flat_has "$names_code" "$tie" \
+    || fail "a name is looked up, shown, or its record read or written other than as Linger.Session.names says (unread_refused, entries_durable): $tie"
+done
+[ "$(code_count '(^|[^[:alnum:]_])replaceFresh([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Suites/*')" -eq 1 ] \
+  || fail "a file is placed through a temporary sibling of its writer's own other than as writeRecord places a name record (entries_durable)"
 # The runtime calls the names directory's parts through the bundle `names_one_to_one`,
 # `one_owner` and `records_named` state, `Linger.Session.names`, as the ties above and below pin,
 # and none by the name the bundle is built of: the `Names.resolve`, `Names.nameOf` and
@@ -374,30 +403,42 @@ flat_has "$cli_code" 'match Linger[.]Session[.]names[.]renamePlan valid oldHeld 
 flat_has "$names_code" 'let mut fd ← Os[.]Shell[.]flock Linger[.]Os[.]Env[.]fileMode path while fd < 0 do unless ← Os[.]Shell[.]nap deadline 10 do break' \
   && flat_has "$names_code" 'def withLock [{]α : Type[}] [(]action : IO α[)] : IO α := do match ← withLockBy [(][(]← Os[.]Shell[.]monotonicMs[)] [+] Linger[.]Session[.]names[.]lockWaitMs[)] action with' \
   || fail "a rename waits for the names lock other than for Linger.Session.names.lockWaitMs"
-# A sweep removes the files of the state directory as the names directory's `sweep` says
-# (`records_named`), of the listings of the state directory and the names directory it reads in
-# that order holding the names lock, once a first look without it found a file to sweep, and
-# nothing unless both are whole; it tells the sessions it keeps whole though no name leads to them,
-# of which no process holds a lock, as a probe that creates nothing finds, and no command waits for
-# a report, and the entries it could not read (`Names.Told`): each ID's files
-# go, holding the ID's locks and counting a
-# command that waits for one of its reports as a holder, but its lock files, which go only as the
-# locks are let go (`Locks.release`), and its sockets once it removed any, only where the look
-# proves that nothing listens on them (`Paths.unheardAt`): a daemon of another state directory
-# that shares the runtime directory listens there though this process holds the ID's locks, once a
-# cleaner took the socket's lock file. A rename and a load's move sweep the ID they replaced under
-# its name (`Names.sweepReplaced`), and a listing of every session sweeps every ID no name leads to
-# (`Names.sweep`) before it lets go of the locks of every ID nothing names. The overview suite
-# sweeps such files, held and not, the attach suite renames sessions over ended ones' names, and
-# the robust suite keeps the socket of such a daemon, its queue of connections full and with room.
+# A sweep makes the writes the names directory plans (`Names.writes`, `records_named`) of what it
+# read: the listings of the state directory, then the names directory, then the bytes of the name
+# records and end records the listings found, in that order (`readsNow`), holding the names lock,
+# which it takes at one attempt, once a first look without it found a write to make; each one after
+# another as `Names.nextWrite` starts it, none once `Names.sweepMs` passed since it took the lock;
+# and it tells what `Names.told` says of what it read and did (`Names.Told`). A re-link places its
+# entry only holding the key's locks, taken at one attempt, where a look holding them finds the key
+# free (`Names.taken`), of what that look read, its table as a load migrates it, the IDs of the
+# files its listings found but the key's lock file this process holds, and what each session's name
+# record says, so that no key a start is giving its session goes to another; a name record of a
+# re-link that gave way gives way with it. A removal holds the ID's locks, taken at one attempt, and
+# yields to a command that waits for one of the ID's reports; it removes each of the ID's files but
+# its lock files, which go only as the locks are let go (`Locks.release`), and its sockets once it
+# removed any, only where the look proves that nothing listens on them (`Paths.unheardAt`): a
+# daemon of another state directory that shares the runtime directory listens there though this
+# process holds the ID's locks, once a cleaner took the socket's lock file. A rename and a load's
+# move sweep the ID they replaced under its name (`Names.sweepReplaced`), and a listing of every
+# session sweeps every ID no name leads to (`Names.sweep`) once its rows are shown, before it lets
+# go of the locks of every ID nothing names. The identity suite re-links sessions whose entries
+# went, the overview suite sweeps such files, held and not, the attach suite renames sessions over
+# ended ones' names, and the robust suite keeps the socket of such a daemon, its queue of
+# connections full and with room.
 for tie in \
-  'let mine := listingFor listing id let waits := [(]filesIn mine[)][.]filter [(]·[.]name[.]endsWith "[.]wait"[)] let waited ← waits[.]anyM fun f => probedHeld [(]pathOf state f[)] let gone := Linger[.]Session[.]names[.]sweep read [(]if waited then [[]id[]] else [[][]][)] replaced mine for f in gone[.]filter [(]·[.]dir != "[.]locks"[)] do' \
+  'let waits := gone[.]filter [(]·[.]name[.]endsWith "[.]wait"[)] if ← waits[.]anyM fun f => probedHeld [(]pathOf state f[)] then return [.]yielded let mut failed : Option String := none for f in gone[.]filter [(]·[.]dir != "[.]locks"[)] do' \
   'unless gone[.]isEmpty do if ← Paths[.]unheardAt id then for path in [[]← Paths[.]socketPath id, ← Paths[.]notifyPath id[]] do' \
-  'def sweepReplaced [(]id : String[)] : IO Unit := do try let listing ← stateListing sweepId [(]← readAll[)] [[]id[]] listing id catch _ => pure [(][)]' \
-  'def sweep [(]between : IO Unit := pure [(][)][)] : IO Told := do try let listing ← stateListing let read ← readAll unless [(]Linger[.]Session[.]names[.]sweep read [[][]] [[][]] listing[)][.]isEmpty do discard <[|] withLockBy [(]← Os[.]Shell[.]monotonicMs[)] do let listing ← stateListing let read ← readAll between for id in [(][(]Linger[.]Session[.]names[.]sweep read [[][]] [[][]] listing[)][.]filterMap [(]·[.]id[)][)][.]eraseDups do discard <[|] [(]Paths[.]withSessionLock id [(]sweepId read [[][]] listing id[)][)][.]toBaseIO let mut orphans := [[][]] for id in Linger[.]Session[.]names[.]orphans read [[][]] [[][]] listing do let locks := [[]← Paths[.]lockPath id, ← Paths[.]stateLockPath id[]] unless [(]← locks[.]anyM probedHeld[)] [|][|] [(]← waitedFor listing id[)] do orphans := orphans [+][+] [[]id[]] return [{] orphans, unread := Linger[.]Session[.]names[.]unread read [}] catch _ => return [{][}]' \
+  'def sweepReplaced [(]id : String[)] : IO Unit := do try let listing ← stateListing let read ← readAll discard <[|] removeHeld id [(]Linger[.]Session[.]names[.]sweep read [[][]] [[]id[]] [(]listingFor listing id[)] [[][]][)] catch _ => pure [(][)]' \
+  'private def readsNow : IO Linger[.]Session[.]Names[.]Reads := do let listing ← stateListing let read ← readAll return [{] read, listing, contents := ← contentsOf listing [}]' \
+  'def sweep [(]between : IO Unit := pure [(][)][)] : IO Told := do try let first ← readsNow if [(]Linger[.]Session[.]names[.]writes first [(]some first[)][)][.]isEmpty then return toldBy [(]Linger[.]Session[.]names[.]told first none [[][]][)] first[.]read let made ← withLockBy [(]← Os[.]Shell[.]monotonicMs[)] do let since ← Os[.]Shell[.]monotonicMs let held ← readsNow between return [(]held, ← makeAll held since [(]Linger[.]Session[.]names[.]writes first [(]some held[)][)][)] match made with [|] some [(]held, outcomes[)] => return toldBy [(]Linger[.]Session[.]names[.]told first [(]some held[)] outcomes[)] held[.]read [|] none => return toldBy [(]Linger[.]Session[.]names[.]told first none [[][]][)] first[.]read catch _ => return [{][}]' \
+  'for _ in planned do match Linger[.]Session[.]names[.]nextWrite since [(]← Os[.]Shell[.]monotonicMs[)] left with [|] none => break [|] some [(]write, rest[)] => left := rest let outcome ← match write with [|] [.]relink name id => relinkOne name id [|] [.]record id name => if gaveWay[.]contains id then pure [.]yielded else recordOne id name [|] [.]remove id => removeOne id [(][(]Linger[.]Session[.]names[.]sweep held[.]read [[][]] [[][]] held[.]listing held[.]contents[)][.]filter [(]·[.]id == some id[)][)]' \
+  'if [(]Linger[.]Target[.]Name[.]check name[)][.]isSome && name != id then match ← Paths[.]withSessionLockIfFree name [(]relinkFree name id[)] with [|] some outcome => return outcome [|] none => return [.]yielded return if ← create name id then [.]made else [.]yielded' \
+  'private def relinkFree [(]name id : String[)] : IO Linger[.]Session[.]Names[.]Outcome := do let reads ← readsNow match Linger[.]Session[.]Names[.]wholeOf Linger[.]Session[.]names[.]entryName Linger[.]Session[.]names[.]idOf reads[.]read, Linger[.]Session[.]Names[.]filesOf reads[.]listing with [|] [.]ok t, [.]ok files => let files := besides name files let ids := Linger[.]Session[.]names[.]sessionIds files if Linger[.]Session[.]Names[.]taken ids [(]Linger[.]Session[.]Names[.]carriedIn files reads[.]contents[)] [(]Linger[.]Session[.]names[.]migrate ids t[)] name then return [.]yielded return if ← create name id then [.]made else [.]yielded' \
+  'match ← Paths[.]withSessionLockIfFree id [(]removeHeld id gone[)] with [|] some outcome => return outcome [|] none => return [.]yielded' \
+  'for step in Linger[.]Session[.]names[.]replaces do match step with [|] [.]forget => match ← [(]IO[.]FS[.]removeFile [(]← Paths[.]recordPath gone[)][)][.]toBaseIO with [|] [.]ok [(][)] [|] [.]error [(][.]noFileOrDirectory [.][.][)] => pure [(][)] [|] [.]error err => throw err [|] [.]unname => if named then remove new [|] [.]place => placed ← placeNew [|] [.]sweep => sweepReplaced gone return placed' \
   'let moved ← move old new if moved then sweepReplaced new return moved'; do
   flat_has "$names_code" "$tie" \
-    || fail "a sweep removes the files of the state directory other than as Linger.Session.names.sweep says, holding the names lock and each ID's locks (records_named): $tie"
+    || fail "a sweep writes the state directory or the names directory other than as Linger.Session.names.writes says, holding the names lock and each key's and ID's locks, or a rename replaces a session other than as Linger.Session.names.replaces says (records_named, replaced_gone): $tie"
 done
 # A listing of every session also prunes, holding the names lock, which it takes at one attempt,
 # once a first look without it found an entry whose ID has neither a checkpoint nor an end record,
@@ -412,7 +453,7 @@ done
 # (`Names.recheck`, `Names.reclaim`). The overview suite prunes such entries, held and not, and the
 # agent suite starts a session of a fresh ID that leaves nothing once it answers.
 for tie in \
-  'let listing ← stateListing let read ← readAll let held := if ← waitedFor listing id then [[]id[]] else [[][]] let gone := [(]Linger[.]Session[.]names[.]prune read held listing[)][.]filter [(]·[.]2 == id[)] for e in gone do remove e[.]1 if [(]own [|][|] !gone[.]isEmpty[)] && !thereOf held listing id then let listing ← stateListing sweepId [(]← readAll[)] [[]id[]] listing id' \
+  'let listing ← stateListing let read ← readAll let held := if ← waitedFor listing id then [[]id[]] else [[][]] let gone := [(]Linger[.]Session[.]names[.]prune read held listing[)][.]filter [(]·[.]2 == id[)] for e in gone do remove e[.]1 if [(]own [|][|] !gone[.]isEmpty[)] && !thereOf held listing id then sweepReplaced id' \
   'def prune : IO Unit := do try let unrecorded [(]read : Linger[.]Session[.]Names[.]Read[)] [(]listing : Linger[.]Session[.]Names[.]Listing[)] : List String := [(][(]Linger[.]Session[.]names[.]prune read [[][]] listing[)][.]map [(]·[.]2[)][)][.]eraseDups if [(]unrecorded [(]← readAll[)] [(]← stateListing[)][)][.]isEmpty then return discard <[|] withLockBy [(]← Os[.]Shell[.]monotonicMs[)] do let read ← readAll for id in unrecorded read [(]← stateListing[)] do discard <[|] [(]Paths[.]withSessionLock id [(]pruneId id false[)][)][.]toBaseIO catch _ => pure [(][)]' \
   'withLockBy [(][(]← Os[.]Shell[.]monotonicMs[)] [+] Linger[.]Session[.]names[.]lockWaitMs[)] do discard <[|] [(]Paths[.]withSessionLock id [(]pruneId id true[)][)][.]toBaseIO' \
   'let fd ← Os[.]Shell[.]flock Linger[.]Os[.]Env[.]fileMode tmp if fd < 0 then throw' \
@@ -421,8 +462,10 @@ for tie in \
   flat_has "$names_code" "$tie" \
     || fail "a prune removes an entry other than as Linger.Session.names.prune says, holding the names lock and the ID's locks, or a fresh ID's claim goes before its request's wait lock holds the ID (entries_recorded): $tie"
 done
-flat_has "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Inventory.lean)" 'if only[.]isNone && !statusOnly then Names[.]prune told [(]← Names[.]sweep[)] let kept := [(]← Paths[.]listSocketNames[)] [+][+] [(]← Paths[.]listCkptNames[)] [+][+] [(]← Paths[.]listRecordNames[)] sweepLocks' \
-  || fail "a listing of every session prunes the entries of the sessions that are not there and sweeps the files no name leads to other than before it lets go of the locks of every ID nothing names (records_named, entries_recorded)"
+flat_has "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Inventory.lean)" 'def tidy [(]named : List String[)] [(]told : Names[.]Told → IO Unit := fun _ => pure [(][)][)] : IO Unit := do try Names[.]prune told [(]← Names[.]sweep[)] let kept := [(]← Paths[.]listSocketNames[)] [+][+] [(]← Paths[.]listCkptNames[)] [+][+] [(]← Paths[.]listRecordNames[)] sweepLocks [(]kept[.]map [(]·[.]name[)] [+][+] named[)]' \
+  && [ "$(code_count '(^|[^[:alnum:]_.])Names[.](prune|sweep)([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*')" -eq 2 ] \
+  && [ "$(code_count '(^|[^[:alnum:]_.])tidy([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*')" -eq 2 ] \
+  || fail "a listing of every session prunes the entries of the sessions that are not there and sweeps the files no name leads to other than once its rows are shown (Inventory.tidy), before it lets go of the locks of every ID nothing names (records_named, entries_recorded)"
 # A start takes a name only by the process's `result` (`start_one_owner`), a held name kept by
 # the session `Start.planOf` names, decided before the program's start, by the command and again
 # by the daemon holding the name, which reads a saved session's checkpoint and end record only to
@@ -831,13 +874,14 @@ done
 # finds no session.
 # What a program that ended by itself as a kill came left is discarded once the name is free, so
 # what a kill leaves does not depend on which came first; and a rename that takes a name an ended
-# session had removes every file of that session, its final screen as a start does, whether or not
-# it placed the name (`Names.sweepReplaced`). The attach suite kills a session whose daemon took the
-# kill as its program ended, and renames sessions over ended ones' names.
+# session had replaces that session as the names directory says (`Names.replace`), removing every
+# file of it, its final screen as a start does, whether or not it placed the name
+# (`Names.sweepReplaced`). The attach suite kills a session whose daemon took the kill as its
+# program ended, and renames sessions over ended ones' names.
 for tie in \
   'private def dropSaved [(]name : String[)] : IO Bool := do let final ← Resume[.]dropFinal name if ← Paths[.]thereAt [(]← Paths[.]ckptPath name[)] then Resume[.]dropCkpt name return true return final' \
   'discard <[|] discardSaved s[.]id return found' \
-  'let placed ← place Names[.]sweepReplaced free return placed'; do
+  'Names[.]replace new free [(]table[.]lookup new[)][.]isSome place [|] none => place unless placed do'; do
   flat_has "$cli_code" "$tie" \
     || fail "a kill no longer discards the name's final screen, or a rename the session it replaced: $tie"
 done
@@ -916,13 +960,14 @@ for tie in \
 done
 # Only ENOENT reads as nothing there: each of the os package's reads that says what it found
 # (`Os.Found`) finds `missing` only for `noFileOrDirectory`, which Lean's runtime reports for ENOENT
-# alone, and a failure in the system's words otherwise, and a session's file reads as gone only
+# alone, or, of a listing, for the shim's kind 0, which it gives ENOENT alone (`linger_list_dir`),
+# and a failure in the system's words otherwise, and a session's file reads as gone only
 # where a look finds it `missing` (`Paths.thereAt`), so that nothing linger does for a file that is
 # gone is done for one it could not read, look at or list (`unread_refused`, `records_named`).
 for tie in \
   'match ← [(]IO[.]FS[.]readBinFile path[)][.]toBaseIO with [|] [.]ok bytes => return [.]found bytes [|] [.]error [(][.]noFileOrDirectory [.][.][)] => return [.]missing [|] [.]error error => return [.]failed [(]failedWords error[)]' \
   'match ← [(]System[.]FilePath[.]metadata path[)][.]toBaseIO with [|] [.]ok _ => return [.]found [(][)] [|] [.]error [(][.]noFileOrDirectory [.][.][)] => return [.]missing [|] [.]error error => return [.]failed [(]failedWords error[)]' \
-  'match ← [(]System[.]FilePath[.]readDir path[)][.]toBaseIO with [|] [.]ok entries => return [.]found [(]entries[.]toList[.]map [(]·[.]fileName[)][)] [|] [.]error [(][.]noFileOrDirectory [.][.][)] => return [.]missing [|] [.]error error => return [.]failed [(]failedWords error[)]'; do
+  'match ← Boundary[.]listDir path with [|] [.]ok names => return [.]found names[.]toList [|] [.]error [(]0, _[)] => return [.]missing [|] [.]error [(]_, words[)] => return [.]failed words'; do
   flat_has "$os_shell_code" "$tie" \
     || fail "an os read finds nothing there other than where the system says ENOENT: $tie"
 done
@@ -966,9 +1011,12 @@ for tie in \
   flat_has "$cli_code" "$tie" \
     || fail "offline reading or listing bypassed ownership: $tie"
 done
-tie='let record ← try listed[.]withSessionLockBy deadline [(]some <[$]> [(]Record[.]loadListed listed[)][.]toBaseIO[)] catch _ => pure none'
-flat_has "$inventory_code" "$tie" \
-  || fail "offline reading or listing bypassed ownership: $tie"
+for tie in \
+  'let found : IO [(]Os[.]Found [(]List UInt8[)][)] := do try Record[.]foundListed listed catch err => return [.]failed [(]toString err[)] let record ← try listed[.]withSessionLockBy deadline [(]some <[$]> found[)] catch _ => pure none' \
+  '[|] some loaded => let [(]row, ending[)] := Linger[.]Session[.]store[.]savedRow loaded savedFields row ending[]]'; do
+  flat_has "$inventory_code" "$tie" \
+    || fail "offline reading or listing bypassed ownership, or lists a saved session other than as Session.store.savedRow lists what its read found (saved_listed): $tie"
+done
 # What a capture of a saved session shows is `Capture.shows`'s to decide (`resume_restores`): the
 # render step hands it what the load step's reads found, renders the terminal it names and says why
 # there is none in `Recovery.says`'s words (`unloaded_told`), and the attach and agent suites

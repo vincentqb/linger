@@ -407,16 +407,22 @@ private def swapCase (s : String) : String :=
 existing session. Check again after creating/locking or connecting to a path. A directory
 that tells case apart has no entry under the swapped spelling, because linger writes only
 lower-case suffixes, so there the existing entry is the exact spelling and two lookups
-settle it; only a directory that finds the swapped spelling is listed. -/
+settle it; only a directory that finds the swapped spelling is listed (`Os.Shell.listFound`), and
+a listing that finds no directory or fails throws, saying why. -/
 def checkSpelling (path : String) : IO Unit := do
   let p := System.FilePath.mk path
   if ← p.pathExists then
     let dir := p.parent.getD "."
     let some file := p.fileName | return
     if ← (dir / swapCase file).pathExists then
-      let entries ← dir.readDir
-      unless entries.any (fun entry => entry.fileName == file) do
-        throw (IO.userError "session name differs from an existing filename's spelling")
+      match ← Os.Shell.listFound dir.toString with
+      | .found names =>
+        unless names.contains file do
+          throw (IO.userError "session name differs from an existing filename's spelling")
+      | .missing =>
+        throw (IO.userError s!"the directory {dir} went as {file} was looked up")
+      | .failed why =>
+        throw (IO.userError s!"the directory {dir} could not be listed: {why}")
 
 /-- A session ID as a directory listing spells it, which is the spelling on disk, or as an upgraded
 image was handed it, which the image it replaced spelled its paths with (`handed`), so its paths
@@ -488,6 +494,11 @@ last session's program ended by itself, beside the end record that says how. -/
 def finalPath (name : String) : IO String := do
   namedPath (← stateDir) name ".final"
 
+/-- The session's name record, `<id>.name` in `stateDir`: the name that leads to the session with
+ID `id`, which the command that gave it the name wrote (`Names.NameRecord`). -/
+def namePath (id : String) : IO String := do
+  namedPath (← stateDir) id ".name"
+
 /-- Name-ownership lock (see `Os.Shell.flock`). Lives beside the socket: same directory
 lifetime, same 0700 permissions. Its holder deletes it, holding it, once no record names the
 name (`Locks.release`); `Os.Shell.flock` checks that the path still names the file it locked. -/
@@ -536,6 +547,10 @@ def Listed.socketPath (n : Listed) : IO String := socketIn n.name true true
 /-- The end record of a session a listing named. -/
 def Listed.recordPath (n : Listed) : IO String := do
   pathIn (← stateDir) n.name ".end" true
+
+/-- The name record of a session a listing named (`namePath`). -/
+def Listed.namePath (n : Listed) : IO String := do
+  pathIn (← stateDir) n.name ".name" true
 
 /-- The daemon lock of a session a listing named (`daemonLockPath`). -/
 def Listed.daemonLockPath (n : Listed) : IO String := do
@@ -736,6 +751,25 @@ leaves the name as it is. -/
 def withSessionLock {α : Type} (name : String) (action : IO α) : IO α :=
   withSessionLockRetrying name (pure false) action
 
+/-- The words `withOwnership` and `withLockRetrying` refuse with, before the lock's path, where an
+attempt finds a lock of the session held, as `acquire` reads every failure of its attempt. -/
+private def heldWords : String := "session is owned by another process ("
+
+/-- `withSessionLock`, `none` where an attempt at one of the session's locks finds it held, one
+attempt each, so that the action does not run (`heldWords`), as where a start holds the claim of
+a fresh ID or a daemon holds its session: a write that gives way to whoever holds them. Any other
+failure throws, and so does one of the action, which ran. -/
+def withSessionLockIfFree {α : Type} (name : String) (action : IO α) : IO (Option α) := do
+  let entered ← IO.mkRef false
+  try
+    withSessionLock name do
+        entered.set true
+        some <$> action
+  catch err =>
+    if !(← entered.get) && (toString err).startsWith heldWords then
+      return none
+    throw err
+
 /-- Who holds a lock of a session, which an attempt found held: a daemon, which holds its name for
 its life, when one holds its daemon lock at `daemonPath`, as a daemon does exactly while it
 listens, in whichever runtime directory shares the state directory (`Os.Shell.lockHeld`), or, the
@@ -868,12 +902,21 @@ def Listed.withSessionLock {α : Type} (n : Listed) (action : IO α) : IO α :=
 def Listed.withSessionLockBy {α : Type} (n : Listed) (deadline : Nat) (action : IO α) : IO α := do
   n.withSessionLockRetrying (heldRetry (← n.socketPath) (← n.daemonLockPath) deadline) action
 
-/-- Valid session IDs among `dir`'s entries ending in `suffix`, as the directory spells them. -/
+/-- Valid session IDs among `dir`'s entries ending in `suffix`, as the directory spells them, of
+a listing that reports a failure partway (`Os.Shell.listFound`): a directory that is not there
+holds none, and a listing that failed throws, saying why, never reading as the names it listed
+before. -/
 private def listNames (dir suffix : String) : IO (List Listed) := do
   ensureDir dir
-  return (← System.FilePath.readDir dir).toList.filterMap fun e =>
-      ((e.fileName.dropSuffix? suffix).map (·.toString)).bind fun key =>
-        if Linger.Session.Names.validKey key then some ⟨key⟩ else none
+  match ← Os.Shell.listFound dir with
+  | .found names =>
+    return names.filterMap fun name =>
+        ((name.dropSuffix? suffix).map (·.toString)).bind fun key =>
+          if Linger.Session.Names.validKey key then some ⟨key⟩ else none
+  | .missing =>
+    return []
+  | .failed why =>
+    throw (IO.userError s!"the directory {dir} could not be listed: {why}")
 
 /-- Session IDs present as sockets, live or stale. -/
 def listSocketNames : IO (List Listed) := do

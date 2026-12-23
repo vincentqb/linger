@@ -2979,6 +2979,10 @@ theorem store_writeRecord : store.writeRecord = Record.encode := rfl
 @[simp]
 theorem store_published : store.published = Record.published := rfl
 
+/-- linger's store lists a saved session as `Record.savedRow` says. -/
+@[simp]
+theorem store_savedRow : store.savedRow = Record.savedRow := rfl
+
 /-- The bytes a wrong store writes of a count are those a checkpoint writes of it. -/
 theorem countBytes_eq (n : Nat) : Checkpoint.Store.countBytes n = Checkpoint.wNat n := by
   induction n using Nat.strongRecOn with

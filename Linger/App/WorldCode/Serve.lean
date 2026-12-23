@@ -370,6 +370,8 @@ private def sampler (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Condva
       if let .rows _ rows := reply.shown then
         discard <| conn.atomically (stepShared wake (.sampled (Linger.App.Serve.json.records rows)))
         wake.notifyAll
+      -- the listing tidies the state directory once its rows are handed on
+      reply.after
       next := (← monotonicMs) + sampleMs
 
 /-- The repaint a watcher reads, up to its closing `Render.syncEnd`, which no repaint holds inside
@@ -1031,6 +1033,8 @@ private def answer (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Condvar
             return true
         return false
   wake.notifyAll
+  -- a listing of every session tidies the state directory once its rows are handed on
+  reply.after
   if start then
     discard <| IO.asTask (sampler env conn wake) .dedicated
 

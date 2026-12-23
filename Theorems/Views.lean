@@ -2527,6 +2527,53 @@ theorem named_as_listed_rejects_edited :
   have row := h.1 "x" [("attention", "none")]
   simp [App.Client.editsListed] at row
 
+theorem saved_listed :
+    App.SavedListed Session.store Session.impl.outcomeFields Session.impl.endingFields := by
+  refine ⟨fun _ => rfl, fun record => ?_⟩
+  have row :
+      Session.store.savedRow (Os.Found.ofOption record) =
+        match record.bind Session.Record.decode with
+        | some (.ended outcome) =>
+          (if outcome.interrupts then .stale else .ended outcome.status.toNat,
+            Session.outcomeFields outcome)
+        | some (.saved signal) => (.stale, Session.endingFields (.saved signal))
+        | _ => (.stale, []) := by
+    cases record <;> rfl
+  rw [row]
+  unfold App.Recovery.visit Session.Record.listedFields
+  generalize record.bind Session.Record.decode = r
+  rcases r with _ | ((_ | outcome | _ | _))
+  · exact ⟨by simp, fun _ => by simp, by simp, rfl⟩
+  · exact ⟨by simp, fun _ => by simp, by simp, rfl⟩
+  · cases hi : outcome.interrupts
+    · exact ⟨by simp [hi], fun _ => by simp [hi], by simp [hi], rfl⟩
+    · exact ⟨by simp [hi], fun _ => by simp [hi], by simp [hi], rfl⟩
+  · exact ⟨by simp, fun _ => by simp, by simp, rfl⟩
+  · exact ⟨by simp, fun _ => by simp, by simp, rfl⟩
+
+theorem saved_listed_rejects_interrupted :
+    ¬App.SavedListed (Checkpoint.Store.listsInterruptedEnded Session.store)
+        Session.impl.outcomeFields Session.impl.endingFields := by
+  intro h
+  have stale := (h.2 (some (Session.Record.encode (.ended (.signaled 15))))).1
+  simp [Checkpoint.Store.listsInterruptedEnded, Session.Record.decode_encode, App.Recovery.visit,
+    Session.Outcome.interrupts, Os.Found.ofOption] at stale
+
+theorem saved_listed_rejects_bare :
+    ¬App.SavedListed (Checkpoint.Store.listsBare Session.store) Session.impl.outcomeFields
+        Session.impl.endingFields := by
+  intro h
+  have fields := (h.2 (some (Session.Record.encode (.ended (.exited 0))))).2.2.2
+  simp [Checkpoint.Store.listsBare, Session.Record.decode_encode, Session.Record.listedFields,
+    Os.Found.ofOption, Session.outcomeFields] at fields
+
+theorem saved_listed_rejects_failed :
+    ¬App.SavedListed (Checkpoint.Store.listsFailedAsMissing Session.store)
+        Session.impl.outcomeFields Session.impl.endingFields := by
+  intro h
+  have row := h.1 ""
+  simp [Checkpoint.Store.listsFailedAsMissing, Session.store, Session.Record.savedRow] at row
+
 theorem kept_alike : App.KeptAlike App.client Session.process := App.kept_alike_holds
 
 theorem kept_alike_rejects_saved_outlives_save :

@@ -11,8 +11,6 @@ import Linger.Display.CoreCode.Alert
 import Linger.Display.CoreCode.Listing
 public import Linger.Display.CoreSpec
 import Linger.Display.CoreCode.View
-import Linger.Session.CoreCode.Names
-import Linger.Session.CoreCode.Machine
 import Linger.Session.CoreCode.Process
 
 public section
@@ -367,25 +365,15 @@ private def sweepLocks (named : List String) : IO Unit := do
       catch _ =>
         pure ()
 
-/-- A saved session's listing row and the fields it adds, from reading its name's end record:
-ended, with the status a shell reports and how its program ended (`Session.outcomeFields`), when
-the record says that its program exited by itself; resumable, with how its program ended, when a
-signal linger did not send ended it or linger did not see how it ended
-(`Session.Outcome.interrupts`), as an attach then resumes it; unknown when the record cannot be
-read; resumable, with the signal that stopped its daemon (`Session.endingFields`), when a signal
-to its daemon saved it; otherwise resumable, as a session interrupted before its program ended,
-or saved before end records existed. -/
+/-- A saved session's listing row and the fields it adds, from reading its name's end record, as
+linger's store lists one (`Session.Record.savedRow`, `saved_listed`), of what `Record.load` gave: a
+read that threw, which tells nothing of what is there, lists it unknown. -/
 def savedRow (record : Except IO.Error (Option (List UInt8))) :
     Linger.Display.Listing.Row × List (String × String) :=
-  match record with
-  | .error _ => (.broken, [])
-  | .ok bytes =>
-    match bytes.bind Linger.Session.Record.decode with
-    | some (.ended outcome) =>
-      (if outcome.interrupts then .stale else .ended outcome.status.toNat,
-        Linger.Session.impl.outcomeFields outcome)
-    | some (.saved signal) => (.stale, Linger.Session.impl.endingFields (.saved signal))
-    | _ => (.stale, [])
+  Linger.Session.store.savedRow
+    (match record with
+    | .error err => .failed (toString err)
+    | .ok bytes => Os.Found.ofOption bytes)
 
 /-- What a session's end record says its daemon saw, while that daemon holds the name, so a
 summary need not wake it; `none` leaves the summary to ask. A name lock held by a daemon is one that
@@ -404,6 +392,18 @@ private def publishedSeen (listed : Paths.Listed) (deadline : Nat) :
       pure false
   return if free then none else some seen
 
+/-- What a read of the name record of a session a listing named finds now
+(`Os.Shell.readFound`, `Names.recordOf`): its bytes, no record only where the system says that none
+is there, or why the read failed. -/
+private def recordListed (n : Paths.Listed) : IO (Os.Found (List UInt8)) := do
+  match ← Os.Shell.readFound (← n.namePath) with
+  | .found bytes =>
+    return .found bytes.data.toList
+  | .missing =>
+    return .missing
+  | .failed why =>
+    return .failed why
+
 /-- How long a listing waits for the daemons it asks, all of them together: two seconds, after
 which a daemon that has not answered is listed live with its status unknown, a provisional view
 the next listing replaces, never a verdict. -/
@@ -412,37 +412,36 @@ def listingMs : Nat := 2000
 /-- Common local snapshot for the listing and prompt. Concurrent queries share one deadline,
 `stopAt`, or `waitMs` from now with none (`listingMs` for a listing); unqueried peers stay unknown.
 The IDs come from the directories, so no path here needs a spelling check, and each row is named as
-its ID shows in the names table, read once (`Names.nameOf`), never by the ID; an ID no name leads to
-is not listed. A saved session is listed as its end record says (`savedRow`), read while holding its
-ID, which another process may hold while it reads, so its locks are tried again until the deadline
-its daemons share (`Paths.Listed.withSessionLockBy`), and one still held then is listed live with
-its status unknown. A description an older linger saved shows only while the session's name is its
+its ID shows in the names table, read once, as a command reads its name (`Names.shownOf`), never by
+the ID; an ID no name leads to is not listed, nor one whose key its name record leads elsewhere. A
+saved session is listed as linger's store lists what a read of its end record found
+(`Session.Record.savedRow`, `saved_listed`), read while holding its ID, which another process may
+hold while it reads, so its locks are tried again until the deadline its daemons share
+(`Paths.Listed.withSessionLockBy`), and one still held then is listed live with its status
+unknown. A description an older linger saved shows only while the session's name is its
 ID, so a rename ends it. With `statusOnly`, as for a summary, a row carries only its status, and a
 live session whose end record says what its daemon saw is read from the record without waking the
 daemon (`rowStatus_published`), with when its ask began, when the record dates it
 (`Linger.Display.Alert.startFields`). With `only`, just the rows of the names it holds. A live row
 whose daemon answered carries `reach` only as the caller words it of that answer, how the caller
-reaches the daemon, never as the daemon gave it. A listing of every row also prunes the entries of
-the sessions that are not there (`Names.prune`), sweeps the files of each session no name leads to
-(`Names.sweep`), giving `told` what the sweep tells, the orphans whose records it keeps and the
-names entries it could not read, and then lets go of the locks of every ID nothing names, which
-deletes their lock files (`sweepLocks`). -/
+reaches the daemon, never as the daemon gave it. It writes nothing: a listing of every session
+tidies the state directory once its rows are shown (`tidy`). -/
 def localRows (stopAt : Option Nat := none) (statusOnly : Bool := false)
     (only : Option (List String) := none)
-    (reach : List (String × String) → Option String := fun _ => none) (waitMs : Nat := listingMs)
-    (told : Names.Told → IO Unit := fun _ => pure ()) : IO (List (List (String × String))) := do
+    (reach : List (String × String) → Option String := fun _ => none) (waitMs : Nat := listingMs) :
+    IO (List (List (String × String))) := do
   let deadline := stopAt.getD ((← monotonicMs) + waitMs)
   let table ← Names.load
-  let named (ids : List Paths.Listed) : List (Paths.Listed × String) :=
-    ids.filterMap fun listed =>
-      (Linger.Session.names.nameOf table listed.name).bind fun name =>
-        if only.all (·.contains name) then some (listed, name) else none
+  let named (ids : List Paths.Listed) : IO (List (Paths.Listed × String)) :=
+    ids.filterMapM fun listed => do
+      let some name ← Names.shownOf table listed.name (recordListed listed) | return none
+      return if only.all (·.contains name) then some (listed, name) else none
   -- names in the listings' order, as people read them, `w2` before `w10` (`Listings.before`)
   let sockets :=
     (Linger.Display.View.byName Linger.Display.listing.before (·.2)
-        (named (← Paths.listSocketNames))).toArray
+        (← named (← Paths.listSocketNames))).toArray
   let ckpts :=
-    Linger.Display.View.byName Linger.Display.listing.before (·.2) (named (← Paths.listCkptNames))
+    Linger.Display.View.byName Linger.Display.listing.before (·.2) (← named (← Paths.listCkptNames))
   -- a description an older linger saved says what the session was called until it was renamed:
   -- a session whose name is not its ID shows none
   let liveRow := fun (listed : Paths.Listed) name info =>
@@ -489,9 +488,14 @@ def localRows (stopAt : Option Nat := none) (statusOnly : Bool := false)
       -- Another runtime directory may share this checkpoint namespace.
       -- A busy or unreadable lock cannot establish that the session is offline: one another
       -- process holds is tried again until the listing's deadline, as its daemons are asked
+      let found : IO (Os.Found (List UInt8)) := do
+        try
+          Record.foundListed listed
+        catch err =>
+          return .failed (toString err)
       let record ←
         try
-          listed.withSessionLockBy deadline (some <$> (Record.loadListed listed).toBaseIO)
+          listed.withSessionLockBy deadline (some <$> found)
         catch _ =>
           pure none
       let savedFields := fun (row : Linger.Display.Listing.Row) extra =>
@@ -504,13 +508,28 @@ def localRows (stopAt : Option Nat := none) (statusOnly : Bool := false)
           [match record with
             | none => liveRow listed name []
             | some loaded =>
-              let (row, ending) := savedRow loaded
+              let (row, ending) := Linger.Session.store.savedRow loaded
               savedFields row ending]
-  if only.isNone && !statusOnly then
+  return rows
+
+/-- **Tidy the state directory**, as a listing of every session does once its rows are shown: prune
+the entries of the sessions that are not there (`Names.prune`), sweep the files of each session no
+name leads to and give each orphan whose records are there its name back (`Names.sweep`), giving
+`told` what the sweep tells, the orphans whose records it keeps and cannot re-link, the entries its
+re-links placed, the writes that failed or that it did not start and the names entries it could
+not read, and then let go of the locks of every ID with no socket, checkpoint or end record that
+is none of `named`, the IDs of the names table the listing loaded, which deletes their lock files
+(`sweepLocks`). That table may be older than a name made since, and is read no more for this: it
+only spares the IDs it names an attempt at their locks, since a lock file goes only where, holding
+the ID's locks, no record and no entry leads to the ID, as the release reads them then
+(`Locks.release`). It throws nothing. -/
+def tidy (named : List String) (told : Names.Told → IO Unit := fun _ => pure ()) : IO Unit := do
+  try
     Names.prune
     told (← Names.sweep)
     let kept := (← Paths.listSocketNames) ++ (← Paths.listCkptNames) ++ (← Paths.listRecordNames)
-    sweepLocks (kept.map (·.name) ++ table.map (·.2))
-  return rows
+    sweepLocks (kept.map (·.name) ++ named)
+  catch _ =>
+    pure ()
 
 end Linger.Session.Shell.Inventory

@@ -1,6 +1,7 @@
 module
 
 public import Input.CoreSpec
+public import Linger.Display.CoreSpec
 public import Linger.Os.CoreSpec
 public import Linger.Session.CoreSpec.Events
 public import Linger.Session.CoreSpec.Frozen
@@ -1173,9 +1174,10 @@ def importDescription (labels : List (String × String)) : List (String × Strin
 
 /-- **What linger keeps of a session on disk**, given the terminal type: how a checkpoint is
 written (`save`) and read (`load`), and the terminals whose checkpoints it keeps (`within`), and
-how a name's end record is written (`writeRecord`) and what a summary reads from it of what the
-session's daemon saw (`published`); every reader of the file at a name's end record path reads it
-as the spec decodes it (`Record.decode`). -/
+how a name's end record is written (`writeRecord`), what a summary reads from it of what the
+session's daemon saw (`published`) and the row a listing shows a saved session with
+(`savedRow`); every reader of the file at a name's end record path reads it as the spec decodes it
+(`Record.decode`). -/
 structure Store (V : Type) where
   /-- The bytes a checkpoint is saved as. -/
   save : Ckpt V → ByteArray
@@ -1191,6 +1193,10 @@ structure Store (V : Type) where
   would otherwise ask the daemon: `none` for a record that publishes nothing, or bytes that are no
   record, so that the summary asks. -/
   published : List UInt8 → Option Seen
+  /-- The row a listing shows a saved session with, no daemon answering for it, and the fields it
+  adds to the row, of what a read of its end record found: no record, its bytes, or a failure,
+  which tells nothing of what is there. -/
+  savedRow : Os.Found (List UInt8) → Linger.Display.Listing.Row × List (String × String)
 
 /-- The format of the checkpoints this version writes. -/
 @[expose]

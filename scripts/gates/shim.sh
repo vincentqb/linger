@@ -100,7 +100,12 @@
 # 49: whether a thread can start (pthread_create(3) of one that returns, then pthread_join(3)), so
 # that linger starts one only once it can (`Os.Shell.dedicated`): Lean's runtime ends the process
 # when a task's thread cannot start, which would leave a raw terminal raw.
-SHIM_CAP=49
+# 50: a directory's listing that reports a readdir(3) failure partway (errno cleared before each
+# call and read after one that returns NULL), so that a listing that failed with EIO or ESTALE is a
+# failure, never the names it read before (`Os.Shell.listFound`, `Os.Dir.Whole`), and no sweep,
+# prune or move takes a file for one a short listing missed; Lean core's listing reads no errno
+# once readdir(3) returns NULL.
+SHIM_CAP=50
 shim_n="$(code_count 'LEAN_EXPORT' 'packages/os/c/shim.c')"
 [ "$shim_n" -le "$SHIM_CAP" ] \
   || fail "shim grew to $shim_n wrappers (cap $SHIM_CAP); justify the new syscall and bump the cap"
@@ -180,3 +185,11 @@ ip_imports="$(module_imports '*.lean' ':!*/WorldCode/Checks.lean' | awk -F: "$IM
 # and end the image with SIGHUP.
 flat_has "$shim_code" 'static lean_obj_res signal_pipe_failed[(]lean_obj_res err[)] [{] struct sigaction dfl; memset[(]&dfl, 0, sizeof dfl[)]; dfl[.]sa_handler = SIG_DFL; sigemptyset[(]&dfl[.]sa_mask[)]; for [(]size_t i = 0; i < sizeof piped_signals / sizeof piped_signals[[]0[]]; i[+][+][)] sigaction[(]piped_signals[[]i[]], &dfl, NULL[)]; unblock_piped[(][)]; return err; [}]' \
   || fail "a process that cannot make its signal pipe keeps a signal it ignored: the shim gives the five their default actions before it unblocks them no longer"
+# A listing that failed partway is a failure, never the names it read before (`Os.Dir.Whole`,
+# `Os.Shell.listFound`): the shim clears errno before each readdir(3) and reads it after one that
+# returns NULL, which POSIX sets only on a failure, never at the end of the directory. The os
+# checks list a directory whole, as other files come and go, and find each failure a failure.
+flat_has "$shim_code" 'for [(];;[)] [{] errno = 0; struct dirent [*]entry = readdir[(]dir[)]; if [(]entry == NULL[)] [{] int e = errno; if [(]e != 0[)] [{] closedir[(]dir[)]; lean_dec[(]names[)]; return dir_refused[(]1, e[)]; [}] break; [}]' \
+  || fail "a directory's listing reads a readdir(3) failure partway as its end: the shim no longer clears errno before each call and reads it after one that returns NULL"
+flat_has "$shim_code" 'if [(]fd < 0[)] [{] int e = errno; return dir_refused[(]e == ENOENT [?] 0 : 1, e[)]; [}] DIR [*]dir = fdopendir[(]fd[)];' \
+  || fail "a directory's listing finds nothing there other than where open(2) says ENOENT"
