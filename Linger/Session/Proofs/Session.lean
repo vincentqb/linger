@@ -1234,12 +1234,15 @@ theorem resizeOwned_owner_only (s : State) (c : Peer) :
     exact h.2
   · exact (hne rfl).elim
 
-/-- A resize emits at most one effect, using the resulting emulator dimensions. -/
+/-- A resize emits nothing, or one pty resize, using the resulting emulator dimensions, then the
+restarts of the connections that follow the session's size, from the counts of the terminal before
+it. -/
 theorem resize_snd_eq_nil_or (s : State) (cols rows : UInt32) :
     (resize s cols rows).2 = [] ∨
       (resize s cols rows).2 =
-        [.resizePty (UInt32.ofNat (resize s cols rows).1.vt.colCount)
-            (UInt32.ofNat (resize s cols rows).1.vt.rowCount)] := by
+        .resizePty (UInt32.ofNat (resize s cols rows).1.vt.colCount)
+            (UInt32.ofNat (resize s cols rows).1.vt.rowCount) ::
+          (s.clients.filter Peer.follows).map fun c => .restart c.id (s.vt.pushes, s.vt.takes) := by
   unfold resize
   split
   · exact Or.inl rfl
@@ -1256,18 +1259,21 @@ theorem resize_agrees (s : State) (cols rows ec er : UInt32)
   split
   · simp
   · intro h
-    simp only [List.mem_singleton, Effect.resizePty.injEq] at h
-    obtain ⟨rfl, rfl⟩ := h
-    obtain ⟨hdc, hdr⟩ := Vt.resize_dims s.vt cols.toNat rows.toNat
-    change
-      (UInt32.ofNat (s.vt.resize cols.toNat rows.toNat).colCount).toNat =
-          (s.vt.resize cols.toNat rows.toNat).colCount ∧
-        (UInt32.ofNat (s.vt.resize cols.toNat rows.toNat).rowCount).toNat =
-          (s.vt.resize cols.toNat rows.toNat).rowCount
-    rw [hdc, hdr]
-    have hc := (Vt.clampDim_range cols.toNat).2.1
-    have hr := (Vt.clampDim_range rows.toNat).2.1
-    constructor <;> apply UInt32.toNat_ofNat_of_lt' <;> simp only [UInt32.size] <;> omega
+    rcases List.mem_cons.mp h with h | h
+    · simp only [Effect.resizePty.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      obtain ⟨hdc, hdr⟩ := Vt.resize_dims s.vt cols.toNat rows.toNat
+      change
+        (UInt32.ofNat (s.vt.resize cols.toNat rows.toNat).colCount).toNat =
+            (s.vt.resize cols.toNat rows.toNat).colCount ∧
+          (UInt32.ofNat (s.vt.resize cols.toNat rows.toNat).rowCount).toNat =
+            (s.vt.resize cols.toNat rows.toNat).rowCount
+      rw [hdc, hdr]
+      have hc := (Vt.clampDim_range cols.toNat).2.1
+      have hr := (Vt.clampDim_range rows.toNat).2.1
+      constructor <;> apply UInt32.toNat_ofNat_of_lt' <;> simp only [UInt32.size] <;> omega
+    · obtain ⟨_, _, h⟩ := List.mem_map.mp h
+      cases h
 
 /-- The actual message handler preserves the geometry correspondence on every
 path; restoration bytes and replies cannot introduce another resize effect. -/
@@ -1319,7 +1325,8 @@ theorem controlResize_never_overrides (s : State) (c : Peer) (cols rows : UInt32
   rw [ite_eq_left h]
 
 /-- With nobody to fight, a genuine new size applies: exactly one `resizePty`
-at the effective size, the emulator resized with it, then `.done`. -/
+at the effective size, the emulator resized with it, the restarts of the connections that follow
+the session's size, from the counts of the terminal before it, then `.done`. -/
 theorem controlResize_applies (s : State) (c : Peer) (cols rows : UInt32)
     (hown : (sizeOwner s).isSome = false) (hnz : (cols == 0 || rows == 0) = false)
     (hdiff :
@@ -1329,13 +1336,14 @@ theorem controlResize_applies (s : State) (c : Peer) (cols rows : UInt32)
     controlResize s c cols rows =
       ({ s with
           vt := s.vt.resize cols.toNat rows.toNat, dirty := true },
-        [.resizePty (UInt32.ofNat (s.vt.resize cols.toNat rows.toNat).colCount)
-            (UInt32.ofNat (s.vt.resize cols.toNat rows.toNat).rowCount),
-          .send c.id .done]) := by
+        .resizePty (UInt32.ofNat (s.vt.resize cols.toNat rows.toNat).colCount)
+              (UInt32.ofNat (s.vt.resize cols.toNat rows.toNat).rowCount) ::
+            ((s.clients.filter Peer.follows).map fun p =>
+              .restart p.id (s.vt.pushes, s.vt.takes)) ++
+          [.send c.id .done]) := by
   unfold controlResize
   rw [ite_eq_right (by simp [hown]), ite_eq_right (by simp [hnz])]
   simp only [resize, hdiff, Bool.false_eq_true, ite_false]
-  rfl
 
 /-- The same-size branch is inert on purpose: the emulator — scroll region and
 tab ruler included — is untouched, as `Vt.resize` leaves it at the same size, no pty
@@ -2424,12 +2432,15 @@ The headline theorems name `step`, not the handlers it calls. A message from a c
 session holds a record of is its answer from that record (`step_msg_some`), so the focus reports
 restate as `step` events. -/
 
-/-- A resize by the size owner asks the runtime for nothing but a pty resize. -/
+/-- A resize by the size owner asks the runtime for nothing but a pty resize and the restarts it
+owes the connections that follow the session's size. -/
 theorem resizeOwned_effects (s : State) (c : Peer) :
-    ∀ e ∈ (resizeOwned s c).2, e.resizes = true := by
+    ∀ e ∈ (resizeOwned s c).2, e.resizes = true ∨ e.restarts = true := by
   unfold resizeOwned resize
   repeat' split
-  all_goals simp [Effect.resizes]
+  all_goals intro e mem
+  all_goals simp only [List.mem_cons, List.mem_map, List.mem_filter, List.mem_nil_iff] at mem
+  all_goals rcases mem with rfl | ⟨_, _, rfl⟩ <;> simp [Effect.resizes, Effect.restarts]
 
 /-- Recording a connection that is not attached leaves someone able to type exactly when someone
 under another identifier could. -/
@@ -2487,10 +2498,10 @@ theorem onMsg_attach_writePty (t : State) (c : Peer) (mode : Mode) (cols rows : 
               focusEffects (mode == .writable) t.focused (resizeOwned t1 c').1 ++
               _ ↔
           _
-      simp only [List.mem_append, List.mem_singleton, reduceCtorEq, or_false]
+      simp only [List.mem_append, List.mem_cons, List.mem_nil_iff, reduceCtorEq, or_false]
       constructor
       · rintro (hm | hm)
-        · exact absurd (hro _ hm) (by simp [Effect.resizes])
+        · exact absurd (hro _ hm) (by simp [Effect.resizes, Effect.restarts])
         · exact hm
       · intro hm
         exact Or.inr hm
@@ -2522,8 +2533,7 @@ theorem step_closed_focus (s : State) (id : Nat) (bytes : List UInt8) (unended :
     simp only [step, unended, Option.isSome_none, Bool.false_eq_true, ↓reduceIte]
     obtain ⟨-, effects, resizes⟩ := closeClient_frame s id
     have heir : Effect.writePty bytes ∉ (inherit s (dropConnection s id).1 id).2 := fun h => by
-      obtain ⟨_, _, e⟩ := resizes _ h
-      cases e
+      rcases resizes _ h with ⟨_, _, e⟩ | ⟨_, _, e⟩ <;> cases e
     rw [effects, List.mem_append]
     simp only [heir, or_false]
     unfold dropConnection
@@ -2587,9 +2597,10 @@ theorem step_exit_ends (s : State) (ev : Event) (seen : Bool) :
     · simp at h
     · rcases List.mem_cons.mp h with h | h
       · cases h
-      · rcases closed_effects s id _ (by simpa only [step] using h) with h | h | ⟨_, _, h⟩ <;>
+      · rcases closed_effects s id _ (by simpa only [step] using h) with h | h | ⟨_, _, h⟩ |
+            ⟨_, _, h⟩ <;>
           cases h
-  | closed id => rcases closed_effects s id _ h with h | h | ⟨_, _, h⟩ <;> cases h
+  | closed id => rcases closed_effects s id _ h with h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
   | connected id =>
     simp only [step] at h
     split at h <;> (try split at h) <;> simp at h
@@ -2715,7 +2726,7 @@ theorem onMsg_rendered_run (s : State) (c : Peer) (m : Msg) :
     unfold onMsg freshen controlResize resizeOwned resize focusEffects
     dsimp only
     repeat' split
-  all_goals simp_all [Effect.rendered]
+  all_goals simp_all [Effect.rendered, Outbox.sized]
   all_goals
     intro m told
     rcases told_mem told with ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> rfl

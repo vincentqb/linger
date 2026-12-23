@@ -102,18 +102,16 @@ flat_has "$serve_code" 'let some bytes := chunk [|] return if heard then [.]lost
   || fail "Client.attach is called outside attachReached, whose daemon reachOn first asked its protocol level, and remoteAttach, on its bridge"
 # The session inventory the listing, the prompt summary and the importer share. Every info answer
 # it reads, an attach's, a watch's and a listing's, it reads as this linger names its fields
-# (`formats_round_trip`), as a watch's later answers are read. An info answer asked with no window
-# is given the process's `replyMs`, which `patient` holds to the hang bound, and a listing's
-# daemons, all together, `listingMs` unless its caller gives it a window or a wait of its own. It
-# takes sessions' sockets and checkpoints in the listings' order of names (`views_stable`). A live
+# (`formats_round_trip`). An info answer asked with no window is given the process's `replyMs`,
+# which `patient` holds to the hang bound, and a listing's daemons, all together, `listingMs`
+# unless its caller gives it a window or a wait of its own. It takes sessions' sockets and
+# checkpoints in the listings' order of names (`views_stable`). A live
 # row whose daemon answered carries `reach` only as the listing's caller words it, which `ls`
 # words as linger's client reaches the daemon (`Handover.Reach.of`), never as the daemon gave it.
 # A connect that fails it reads as the process reads the failure (`Process.unreached`): only one
 # heard as no daemon's leaves its socket to be removed, so a listener whose queue of connections is
 # full, as a stopped daemon's fills, keeps its socket and is listed, unavailable.
 inventory_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Inventory.lean)"
-flat_has "$serve_code" '[|] _ => none return Linger[.]Session[.]wire[.]named fields' \
-  || fail "a watch reads an info answer's fields otherwise than as wire.named names them"
 for tie in \
   'let some fields := fields[?] [|] return [.]error [(][.]refused, "invalid info record"[)] return [.]ok [(]Linger[.]Session[.]wire[.]named fields[)]' \
   'if let some deadline := stopAt then if [(]← monotonicMs[)] ≥ deadline then return some [(][.]error [(]IO[.]userError "overview deadline reached"[)][)] match ← connect with [|] [.]error failure => let heard := Linger[.]Session[.]process[.]heard [(]Linger[.]Session[.]process[.]unreached failure[)] if stopAt[.]isSome && retainUnavailable [|][|] heard != some [.]nobody then return some [(][.]error [(]IO[.]userError "overview connection unavailable"[)][)] return none [|] [.]ok fd => try let info ← [(]readInfo fd stopAt[)][.]toBaseIO return some info finally close fd' \

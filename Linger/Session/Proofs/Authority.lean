@@ -263,9 +263,19 @@ theorem resize_rule (r : State) (cols rows : UInt32) (id : Nat) :
       resize r cols rows =
         ({ r with
             vt := r.vt.resize cols.toNat rows.toNat, dirty := true },
-          [.resizePty (UInt32.ofNat (r.vt.resize cols.toNat rows.toNat).colCount)
-              (UInt32.ofNat (r.vt.resize cols.toNat rows.toNat).rowCount)]) :=
+          .resizePty (UInt32.ofNat (r.vt.resize cols.toNat rows.toNat).colCount)
+              (UInt32.ofNat (r.vt.resize cols.toNat rows.toNat).rowCount) ::
+            (r.clients.filter Peer.follows).map fun c => .restart c.id (r.vt.pushes, r.vt.takes)) :=
       ite_eq_right same
+    have quiet :
+      ((r.clients.filter Peer.follows).map fun c =>
+              (Effect.restart c.id (r.vt.pushes, r.vt.takes) : Effect Plan)).filterMap
+          Effect.ptySize =
+        [] := by
+      rw [List.filterMap_eq_nil_iff]
+      intro e mem
+      obtain ⟨_, _, rfl⟩ := List.mem_map.mp mem
+      rfl
     rw [hdc, hdr] at moved
     have unmet :
       Size.next (r.vt.colCount, r.vt.rowCount) cols rows =
@@ -285,7 +295,7 @@ theorem resize_rule (r : State) (cols rows : UInt32) (id : Nat) :
     refine
       ⟨?_, by
         simp only [Option.getD_some, Prod.mk.injEq]; exact ⟨hdc, hdr⟩, rfl, rfl, by simp, by simp⟩
-    simp only [List.filterMap_cons, List.filterMap_nil, Effect.ptySize, uc, ur, Option.toList_some]
+    simp only [List.filterMap_cons, quiet, Effect.ptySize, uc, ur, Option.toList_some]
 
 /-- What a resize the size rule decides leaves, from the session at `r`: the pty asked the size
 `next` gives, the terminal at that size, the records and the next attach's rank as they were, and
@@ -944,11 +954,9 @@ theorem onMsg_attach_fresh (s : State) (c : Peer) (mode : Mode) (cols rows : UIn
   rw [List.append_assoc]
   apply filterMap_append_quiet
   intro cols' rows' mem
-  simp only [List.mem_append, List.mem_singleton] at mem
-  rcases mem with mem | mem
-  · unfold focusEffects at mem
-    split at mem <;> simp at mem
-  · cases mem
+  simp only [List.mem_append, List.mem_cons, List.mem_nil_iff, reduceCtorEq, or_false] at mem
+  unfold focusEffects at mem
+  split at mem <;> simp at mem
 
 /-- Input from a writer, before the session ended, leaves the state its activity leaves with the
 record's held paste text gone, and asks the pty the sizes its activity asks. -/

@@ -543,8 +543,10 @@ private def sizeOwner (s : State) : Option Peer :=
 /-- One geometry transition for attach, attached resize and control resize.
 An exact or clamped same size changes nothing: `Vt.resize` is the identity
 there (`resize_same`), and the pty already has that size, so nothing is dirty or sent.
-A genuine change marks the screen dirty and sends the pty the emulator's
-effective dimensions, never an unclamped wire value. -/
+A genuine change marks the screen dirty, sends the pty the emulator's
+effective dimensions, never an unclamped wire value, and restarts each client that follows the
+session's size (`Peer.follows`), from the counts of the terminal before it, which the output the
+client was sent leaves (`clients_follow_size`). -/
 private def resize (s : State) (cols rows : UInt32) : State × List (Effect Plan) :=
   if
       (s.vt.colCount == cols.toNat && s.vt.rowCount == rows.toNat) ||
@@ -554,7 +556,8 @@ private def resize (s : State) (cols rows : UInt32) : State × List (Effect Plan
     let vt := s.vt.resize cols.toNat rows.toNat
     ({ s with
         vt, dirty := true },
-      [.resizePty (UInt32.ofNat vt.colCount) (UInt32.ofNat vt.rowCount)])
+      .resizePty (UInt32.ofNat vt.colCount) (UInt32.ofNat vt.rowCount) ::
+        (s.clients.filter Peer.follows).map fun c => .restart c.id (s.vt.pushes, s.vt.takes))
 
 /-- Only the size owner applies its size, and only a real one. -/
 private def resizeOwned (s : State) (c : Peer) : State × List (Effect Plan) :=
@@ -684,11 +687,16 @@ private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan)
         -- else, and nothing the ending kept is discarded: the daemon cannot tell a person's attach
         -- from a program's, and once the name is free a visit does with it what its viewer may
         -- (`ended_answers`)
-        (s, .replay c.id (Replay.start s.vt) :: ending.told.map (Effect.send c.id))
+        (s,
+          .send c.id (Outbox.sized Vt.Vt.colCount Vt.Vt.rowCount s.vt) ::
+            .replay c.id (Replay.start s.vt) :: ending.told.map (Effect.send c.id))
       | none =>
         let (s, effs) := resizeOwned s c
-        -- the repaint is of the screen as the attach's resize leaves it
-        (s, effs ++ focusEffects typist before s ++ [.replay c.id (Replay.start s.vt)])
+        -- the repaint is of the screen as the attach's resize leaves it, after its size
+        (s,
+          effs ++ focusEffects typist before s ++
+            [.send c.id (Outbox.sized Vt.Vt.colCount Vt.Vt.rowCount s.vt),
+              .replay c.id (Replay.start s.vt)])
   | .input bytes =>
     match s.ended with
     | some ending =>
@@ -806,7 +814,7 @@ private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan)
   -- daemon-to-client vocabulary arriving at the daemon is no request and is dropped;
   -- a tag this version does not know is a request it cannot serve, and is refused
   | .output _ | .exited _ | .ended _ | .saved _ | .infoReply _ | .done | .err _ | .dropped _ |
-    .missed _ _ => (s, [])
+    .missed _ _ | .sized _ _ => (s, [])
   | .unknown _ _ => (s, [.send c.id (.err "unknown message".toUTF8.toList)])
 
 /-- How a session ends, whatever ended it: the scanner's pending bytes reach the attached clients,
@@ -945,12 +953,14 @@ private theorem focused_dropClient (s : State) (id : Nat) (h : (s.dropClient id)
   exact ⟨c, hc, hf⟩
 
 /-- Disconnect feedback can request persistence, tell the program it lost focus and give the pty
-the size of the record that owns it once the owner left, but cannot create more transport work.
-Used by the driver's termination argument. -/
+the size of the record that owns it once the owner left, with the restarts that size owes the
+clients that follow it, but cannot create more transport work. Used by the driver's termination
+argument. -/
 theorem closed_effects (s : State) (id : Nat) :
     ∀ eff ∈ (step s (.closed id)).2,
       eff = .checkpoint ∨
-        eff = .writePty (focusReport false) ∨ ∃ cols rows, eff = .resizePty cols rows := by
+        eff = .writePty (focusReport false) ∨
+        (∃ cols rows, eff = .resizePty cols rows) ∨ ∃ to since, eff = .restart to since := by
   have hfocus :
     ∀ eff ∈ focusEffects ((s.client? id).any (·.mode == .writable)) s.focused (s.dropClient id),
       eff = .writePty (focusReport false) := by
@@ -965,7 +975,9 @@ theorem closed_effects (s : State) (id : Nat) :
       · simp [focused_dropClient s id hd, hd] at hc
     · simp at h
   have hinherit :
-    ∀ t : State, ∀ eff ∈ (inherit s t id).2, ∃ cols rows, eff = .resizePty cols rows := by
+    ∀ t : State,
+      ∀ eff ∈ (inherit s t id).2,
+        (∃ cols rows, eff = .resizePty cols rows) ∨ ∃ to since, eff = .restart to since := by
     intro t eff h
     unfold inherit at h
     split at h
@@ -974,8 +986,10 @@ theorem closed_effects (s : State) (id : Nat) :
         dsimp only at h
         split at h
         · simp at h
-        · simp only [List.mem_singleton] at h
-          exact ⟨_, _, h⟩
+        · rcases List.mem_cons.mp h with h | h
+          · exact .inl ⟨_, _, h⟩
+          · obtain ⟨c, _, rfl⟩ := List.mem_map.mp h
+            exact .inr ⟨_, _, rfl⟩
       · simp at h
     · simp at h
   intro eff h

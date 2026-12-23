@@ -39,6 +39,9 @@ structure Received where
   bytes before it, and the rows it says entered the history meanwhile and how many of them the
   repaint after it still holds. -/
   missed : List (Nat × Nat × Nat) := []
+  /-- Each size the daemon told of the screen the repaint after it shows (`Wire.Msg.sized`): the
+  count of output bytes before it, and the screen's columns and rows. -/
+  sizes : List (Nat × UInt32 × UInt32) := []
   /-- The bytes of `info` answers' text that came (`Wire.Msg.infoReply`). -/
   answered : Nat := 0
 
@@ -73,6 +76,8 @@ def receive (peer : UInt32) (r : Received) : IO Received := do
           r := { r with answered := r.answered + bytes.length }
         | .missed entered kept =>
           r := { r with missed := r.missed ++ [(r.bytes.size, entered, kept)] }
+        | .sized cols rows =>
+          r := { r with sizes := r.sizes ++ [(r.bytes.size, cols, rows)] }
         | _ =>
           r := { r with bounded := false }
   return r
@@ -210,7 +215,10 @@ private def largeReplay (dir : String) (marks : Bool) : IO Unit := do
           s!"delivery/{label}: received {got.bytes.size} / {expected.size} output bytes \
       in {(← IO.monoMsNow) - began} ms; pending={(rt.conn? fd).any (·.pending)}"
       expect (got.bytes == expected) s!"delivery/{label}/exact-replay-then-live"
-      expect (!got.eof && !got.decoder.errored && got.bounded) s!"delivery/{label}/live-framing"
+      expect
+          (!got.eof && !got.decoder.errored && got.bounded &&
+            got.sizes == [(0, UInt32.ofNat vt.colCount, UInt32.ofNat vt.rowCount)])
+          s!"delivery/{label}/live-framing"
 
 private def exitTail (dir : String) : IO Unit :=
   withPair dir "exit" (Terminal.Vt.Vt.init 20 5) fun rt peer fd => do

@@ -507,11 +507,14 @@ modes as it writes them, and which an older daemon reads as a message it does no
 never cuts a client that falls behind: it drops the output it would owe past its cap, repaints the
 session's terminal as it then stands, and tells the client first how many rows entered the
 history meanwhile and how many of them the repaint holds (`Msg.missed`, tag 24), and it refuses a
-capture from an attached connection, whose output frames are then the session's alone. A
-daemon that reports no level predates the field and drops an unknown message silently. An attach
-refuses a daemon of any earlier level, as one that reports none. -/
+capture from an attached connection, whose output frames are then the session's alone; level 8
+also tells a client, right before each repaint, the size of the terminal it shows (`Msg.sized`,
+tag 25), and restarts each client with no size of its own as that size changes, so that such a
+client, as a watch is, follows the session's terminal at its size. A daemon that reports no level
+predates the field and drops an unknown message silently. An attach refuses a daemon of any
+earlier level, as one that reports none. -/
 @[expose]
-def protocol : Nat := 7
+def protocol : Nat := 8
 
 /-- Largest payload a frame may carry. Reads from the OS are ≤ 64 KiB, so honest senders stay
 far below; a frame claiming more is either corruption or an attack, and the decoder turns it
@@ -598,11 +601,17 @@ inductive Msg where
   holds (`Input.Event.bytes`) and writes in one write, and pieces of a paste's text, which it holds
   until the paste's end and writes with it as one paste. -/
   | keys (keys : List Key)
-  /-- daemon → client: the daemon dropped output this connection fell behind on, and the repaint
-  that follows shows the session's terminal as it stands: since the terminal the connection was
-  shown, `entered` rows entered its history, and the repaint's history holds the newest `kept` of
-  them. -/
+  /-- daemon → client: the repaint that follows shows the session's terminal as it stands, in place
+  of the output the daemon dropped since the terminal the connection was shown, which it fell behind
+  on or which followed a change of the terminal's size: since that terminal, `entered` rows entered
+  its history, and the repaint's history holds the newest `kept` of them. -/
   | missed (entered kept : Nat)
+  /-- daemon → client: the next repaint shows the session's terminal `cols` wide and `rows` high,
+  unless another size comes before that repaint: sent right before each repaint, an attach's and a
+  restart's, so that a client with no size of its own lays each repaint out at the size it shows. A
+  restart that takes the place of an attach's repaint the client was not yet written follows that
+  attach's size with its own. -/
+  | sized (cols rows : UInt32)
   /-- any tag this version does not know: skipped, never fatal. -/
   | unknown (tag : UInt8) (payload : List UInt8)
   deriving Repr, DecidableEq, Inhabited
@@ -647,7 +656,7 @@ weigh at most a payload (`Key.weight`), the counts of a `missed` message take at
 decimal digits, and an `unknown` message carries a tag this version leaves unassigned, 3, the
 attach of levels 1 and 2, 11 to 13, the label requests of versions before the session record had
 fields of its own, 21, the description request of versions before a session's name said what it
-is, or one above 24, so that it cannot read back as a known one. -/
+is, or one above 25, so that it cannot read back as a known one. -/
 @[expose]
 def Msg.Fits : Msg → Prop
   | .input bytes | .output bytes | .infoReply bytes | .err bytes | .upgrade bytes =>
@@ -657,7 +666,7 @@ def Msg.Fits : Msg → Prop
     (Nat.toDigits 10 entered).length + (Nat.toDigits 10 kept).length ≤ maxPayload
   | .unknown tag payload =>
     payload.length ≤ maxPayload ∧
-      (tag = 3 ∨ (11 ≤ tag.toNat ∧ tag.toNat ≤ 13) ∨ tag.toNat = 21 ∨ 25 ≤ tag.toNat)
+      (tag = 3 ∨ (11 ≤ tag.toNat ∧ tag.toNat ≤ 13) ∨ tag.toNat = 21 ∨ 26 ≤ tag.toNat)
   | _ => True
 
 /-- A request that looks at the session: an attach, which shows its screen, or a capture of

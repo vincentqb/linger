@@ -283,7 +283,7 @@ theorem feedback_step_no_exit (st : State) (ev : Event) (h : eventDepth ev < 2) 
   cases ev with
   | closed id =>
     intro hexit
-    rcases Session.closed_effects st id .exit hexit with h | h | ⟨_, _, h⟩ <;> cases h
+    rcases Session.closed_effects st id .exit hexit with h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
   | checkpointFailed => simp [Session.checkpointFailed_effects]
   | dropped id bytes => simp [Session.dropped_effects]
   | _ => simp [eventDepth] at h

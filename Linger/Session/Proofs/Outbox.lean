@@ -400,19 +400,41 @@ theorem inv_mark (cap : Nat) (b : Box) (v : Vt.Vt) (hb : Inv b) : Inv (b.mark ca
       · exact hb
       · exact inv_snoc (x := .mark (Box.count v)) hb (by simp [Box.held]) rfl rfl (by simp)
 
+theorem committed_restart (b : Box) (since : Nat × Nat) :
+    (b.restart since).committed = b.committed := by
+  unfold Box.restart
+  split <;> rfl
+
+theorem showing_restart (b : Box) (since : Nat × Nat) : (b.restart since).showing = b.showing := by
+  unfold Box.restart
+  split <;> rfl
+
+theorem held_restart (b : Box) (since : Nat × Nat) (hb : Inv b) :
+    (b.restart since).held =
+      if b.showing = true then Outbox.restarted since b.held else b.held := by
+  unfold Box.restart Outbox.restarted
+  rw [← hb.restarting]
+  cases hs : b.showing <;> cases hr : b.restarting <;> simp [Box.held]
+
+theorem inv_restart (b : Box) (since : Nat × Nat) (hb : Inv b) : Inv (b.restart since) := by
+  unfold Box.restart
+  split
+  · exact hb
+  · exact inv_snoc (x := .restart (some since)) hb (by simp [Box.held]) rfl rfl (by simp)
+
 /-! ## A fill commits what `Outbox.commit` says -/
 
 /-- `Outbox.commit` passes the marks that lead what it is given. -/
 theorem commit_dropWhile {V Plan : Type} (codec : Wire.Codec) (start : V → Plan)
-    (count : V → Nat × Nat) (missed : Nat × Nat → V → Wire.Msg)
+    (count : V → Nat × Nat) (sized : V → Wire.Msg) (missed : Nat × Nat → V → Wire.Msg)
     (step : Plan → Option (List UInt8 × Plan)) (at? : Option V) :
     ∀ l : List (Held Plan),
-      Outbox.commit codec start count missed step at? l =
-        Outbox.commit codec start count missed step at? (l.dropWhile Held.marks)
+      Outbox.commit codec start count sized missed step at? l =
+        Outbox.commit codec start count sized missed step at? (l.dropWhile Held.marks)
   | [] => rfl
   | .mark _ :: l => by
     rw [List.dropWhile_cons_of_pos (marks_mark _)]
-    exact commit_dropWhile codec start count missed step at? l
+    exact commit_dropWhile codec start count sized missed step at? l
   | .frame _ _ :: _ => by simp
   | .repaint _ _ :: _ => by simp
   | .restart _ :: _ => by simp
@@ -433,6 +455,7 @@ theorem skipMarks_spec (f bk : List Item) :
 abbrev commits (step : Replay.Plan → Option (List UInt8 × Replay.Plan)) (at? : Option Vt.Vt) :
     List Item → Option (ByteArray × List Item) :=
   Outbox.commit Linger.Session.wire Replay.start (Outbox.count Vt.Vt.pushes Vt.Vt.takes)
+    (Outbox.sized Vt.Vt.colCount Vt.Vt.rowCount)
     (Outbox.missed Vt.Vt.pushes Vt.Vt.takes Render.sbRows) step at?
 
 theorem fill_eq (at? : Option Vt.Vt) (step : Replay.Plan → Option (List UInt8 × Replay.Plan))
@@ -454,7 +477,7 @@ theorem fill_eq (at? : Option Vt.Vt) (step : Replay.Plan → Option (List UInt8 
         commits step at?
           ((Box.skipMarks b.front b.back).1 ++ (Box.skipMarks b.front b.back).2.reverse) := by
       rw [hsk]
-      exact commit_dropWhile _ _ _ _ _ _ _
+      exact commit_dropWhile _ _ _ _ _ _ _ _
     have hW :
       b.weight =
         (((Box.skipMarks b.front b.back).1 ++ (Box.skipMarks b.front b.back).2.reverse).map
@@ -615,6 +638,8 @@ theorem reach_inv (cap : Nat) :
   | .repaint plan :: ops, b, b', hb, h =>
     reach_inv cap ops (b.repaint plan) b' (inv_repaint b plan) h
   | .mark v :: ops, b, b', hb, h => reach_inv cap ops (b.mark cap v) b' (inv_mark cap b v hb) h
+  | .restart since :: ops, b, b', hb, h =>
+    reach_inv cap ops (b.restart since) b' (inv_restart b since hb) h
   | .fill at? step :: ops, b, b', hb, h =>
     reach_inv cap ops ((b.fill at? step).getD b) b' (inv_fill at? step b hb) h
   | .write n :: ops, b, b', hb, h => reach_inv cap ops (b.advance n) b' (inv_advance b n hb) h
@@ -774,13 +799,67 @@ theorem shown_mark (cap : Nat) (b : Box) (v : Vt.Vt) (run P : Nat) (h : Shown ca
           rw [hheld, List.dropWhile_append, ite_eq_left hemp]
           simp
 
+theorem shown_restart (cap : Nat) (b : Box) (since : Nat × Nat) (run P : Nat)
+    (h : Shown cap b run P) : Shown cap (b.restart since) run (max P run) := by
+  obtain ⟨hi, hq, hh, hf, ha⟩ := h
+  by_cases hgate : (!b.showing || b.restarting) = true
+  · have he : b.restart since = b := by
+      unfold Box.restart
+      rw [ite_eq_left hgate]
+    rw [he]
+    refine ⟨hi, hq, fun hany => ?_, fun hnone => ?_, ha⟩
+    · have := hh hany
+      omega
+    · have := hf hnone
+      omega
+  · have hs : b.showing = true := by
+      cases hx : b.showing
+      · rw [hx] at hgate
+        simp at hgate
+      · rfl
+    have hr : b.restarting = false := by
+      cases hx : b.restarting
+      · rfl
+      · rw [hx] at hgate
+        simp at hgate
+    have hnone : b.held.any Held.restarts = false := by rw [← hi.restarting, hr]
+    have he :
+      b.restart since =
+        { b with
+          back := .restart (some since) :: b.back, restarting := true } := by
+      unfold Box.restart
+      rw [ite_eq_right hgate]
+    have hheld :
+      ({ b with
+              back := .restart (some since) :: b.back, restarting := true } :
+            Box).held =
+        b.held ++ [.restart (some since)] := by
+      simp [Box.held]
+    rw [he]
+    refine ⟨inv_snoc hi hheld rfl rfl (by simp), ?_, ?_, ?_, ?_⟩
+    · intro hs'
+      simp [hs] at hs'
+    · intro _
+      rw [hheld, sum_map_append]
+      simp only [List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, shownWeight_restart]
+      have := hf hnone
+      omega
+    · intro hn
+      rw [hheld] at hn
+      simp at hn
+    · have hemp : (b.held.dropWhile (!·.restarts)).isEmpty = true := by
+        rw [isEmpty_dropWhile_restarts, hnone]
+        rfl
+      rw [hheld, List.dropWhile_append, ite_eq_left hemp]
+      simp
+
 /-- What a commit leaves: the marks before the item it takes, which it then replaces with items
 that are no output and no restart. -/
 theorem commit_shape {V Plan : Type} (codec : Wire.Codec) (start : V → Plan) (count : V → Nat × Nat)
-    (missed : Nat × Nat → V → Wire.Msg) (step : Plan → Option (List UInt8 × Plan))
-    (at? : Option V) :
+    (sized : V → Wire.Msg) (missed : Nat × Nat → V → Wire.Msg)
+    (step : Plan → Option (List UInt8 × Plan)) (at? : Option V) :
     ∀ (l : List (Held Plan)) (c : ByteArray × List (Held Plan)),
-      Outbox.commit codec start count missed step at? l = some c →
+      Outbox.commit codec start count sized missed step at? l = some c →
         ∃ pre x tl repl,
           l = pre ++ x :: tl ∧
             (∀ y ∈ pre, y.marks = true) ∧
@@ -795,7 +874,7 @@ theorem commit_shape {V Plan : Type} (codec : Wire.Codec) (start : V → Plan) (
   | .mark k :: rest, c, h => by
     simp only [Outbox.commit] at h
     obtain ⟨pre, x, tl, repl, hl, hpre, hx, hc, hrepl⟩ :=
-      commit_shape codec start count missed step at? rest c h
+      commit_shape codec start count sized missed step at? rest c h
     refine ⟨.mark k :: pre, x, tl, repl, by simp [hl], ?_, hx, hc, hrepl⟩
     intro y hy
     rcases List.mem_cons.mp hy with rfl | hy
@@ -875,7 +954,7 @@ theorem shown_fill (cap : Nat) (at? : Option Vt.Vt)
         simp at heq
     obtain ⟨hcm, hshows⟩ := hc
     obtain ⟨pre, x, tl, repl, hl, hpre, hx, hl', hrepl⟩ :=
-      commit_shape _ _ _ _ step at? b.held _ hcm
+      commit_shape _ _ _ _ _ step at? b.held _ hcm
     simp only at hl'
     have hpre0 : (pre.map Held.shownWeight).sum = 0 :=
       sum_map_zero pre fun y hy => shownWeight_of_marks (hpre y hy)
@@ -950,6 +1029,21 @@ theorem shown_fill (cap : Nat) (at? : Option Vt.Vt)
 theorem shown_advance (cap : Nat) (b : Box) (n : Nat) (run P : Nat) (h : Shown cap b run P) :
     Shown cap (b.advance n) run P := ⟨inv_advance b n h.inv, h.quiet, h.held, h.free, h.after⟩
 
+theorem run_le_burst {V Plan : Type} (codec : Wire.Codec) :
+    ∀ (run : Nat) (ops : List (Outbox.Op V Plan)), run ≤ Outbox.burst codec run ops
+  | _, [] => Nat.le_refl _
+  | run, .send m :: ops => by
+    have := run_le_burst codec (run + if Outbox.output m then (codec.encode m).length else 0) ops
+    simp only [Outbox.burst]
+    omega
+  | run, .mark _ :: ops => by
+    simp only [Outbox.burst]
+    omega
+  | run, .repaint _ :: ops => by simpa [Outbox.burst] using run_le_burst codec run ops
+  | run, .restart _ :: ops => by simpa [Outbox.burst] using run_le_burst codec run ops
+  | run, .fill _ _ :: ops => by simpa [Outbox.burst] using run_le_burst codec run ops
+  | run, .write _ :: ops => by simpa [Outbox.burst] using run_le_burst codec run ops
+
 theorem reach_shown (cap : Nat) :
     ∀ (ops : List (Outbox.Op Vt.Vt Replay.Plan)) (b b' : Box) (run P : Nat),
       Shown cap b run P →
@@ -974,6 +1068,13 @@ theorem reach_shown (cap : Nat) :
     have := reach_shown cap ops (b.mark cap v) b' 0 (max P run) (shown_mark cap b v run P hs) h
     simp only [Outbox.burst]
     omega
+  | .restart since :: ops, b, b', run, P, hs, h => by
+    have :=
+      reach_shown cap ops (b.restart since) b' run (max P run) (shown_restart cap b since run P hs)
+        h
+    have hle := run_le_burst Linger.Session.wire run ops
+    simp only [Outbox.burst]
+    omega
   | .fill at? step :: ops, b, b', run, P, hs, h => by
     have :=
       reach_shown cap ops ((b.fill at? step).getD b) b' run P (shown_fill cap at? step b run P hs) h
@@ -987,15 +1088,16 @@ theorem reach_shown (cap : Nat) :
 /-- **A client that falls behind is never cut** (`outbox_exact`): linger's outbox meets
 `Outbox.Exact`. -/
 theorem outbox_exact_holds :
-    Outbox.Exact Linger.Session.outbox Linger.Session.wire Replay.start Vt.Vt.pushes Vt.Vt.takes
-      Render.sbRows := by
+    Outbox.Exact Linger.Session.outbox Linger.Session.wire Replay.start Vt.Vt.colCount
+      Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
   refine ⟨fun debt shows => ⟨rfl, rfl, rfl⟩, ?_⟩
   intro cap debt shows ops o h
   have hi : Inv o := reach_inv cap ops _ o (inv_owing debt shows) h
   refine
     ⟨fun m => ⟨o.send m, rfl, committed_send o m, showing_send o m, held_send o m hi⟩, fun plan =>
       ⟨rfl, rfl, held_ofHeld _ _ _⟩, fun v =>
-      ⟨committed_mark cap o v, showing_mark cap o v, held_mark cap o v hi⟩, fun at? step =>
+      ⟨committed_mark cap o v, showing_mark cap o v, held_mark cap o v hi⟩, fun since =>
+      ⟨committed_restart o since, showing_restart o since, held_restart o since hi⟩, fun at? step =>
       (fill_eq at? step o hi).1, fun n => ⟨rfl, rfl, rfl⟩, ?_, ?_, ?_⟩
   · simp only [Linger.Session.outbox, Box.busy, Box.pending, Box.held, List.any_append,
       List.any_reverse, Bool.or_assoc]
@@ -1013,7 +1115,7 @@ theorem outbox_exact_holds :
 is cut by the first message under a cap of none. -/
 theorem outbox_exact_rejects_cutting_holds :
     ¬Outbox.Exact (Outbox.cutsPast Linger.Session.wire Linger.Session.outbox) Linger.Session.wire
-        Replay.start Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
+        Replay.start Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
   intro h
   obtain ⟨o', hs, -⟩ := (h.2 0 .empty false [] (Box.owing .empty false) rfl).1 .done
   have hn :
@@ -1034,7 +1136,7 @@ theorem outbox_exact_rejects_cutting_holds :
 /-- An outbox that drops all it holds past the cap is not exact: it drops the notice it holds. -/
 theorem outbox_exact_rejects_dropping_notices_holds :
     ¬Outbox.Exact (Outbox.dropsHeld Linger.Session.outbox) Linger.Session.wire Replay.start
-        Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
+        Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
   intro h
   have hm :=
     ((h.2 0 .empty true [.send .done] ((Box.owing .empty true).send .done) rfl).2.2.1
@@ -1045,7 +1147,7 @@ theorem outbox_exact_rejects_dropping_notices_holds :
 nothing. -/
 theorem outbox_exact_rejects_resuming_holds :
     ¬Outbox.Exact (Outbox.resumes Linger.Session.wire Linger.Session.outbox) Linger.Session.wire
-        Replay.start Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
+        Replay.start Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
   intro h
   have hm := ((h.2 0 .empty true [] (Box.owing .empty true) rfl).2.2.1 (Vt.Vt.init 1 1)).2.2
   exact absurd (congrArg List.isEmpty hm) (by decide)
@@ -1054,7 +1156,7 @@ theorem outbox_exact_rejects_resuming_holds :
 holds a mark and no restart. -/
 theorem outbox_exact_rejects_hoarding_holds :
     ¬Outbox.Exact (Outbox.hoards Linger.Session.outbox) Linger.Session.wire Replay.start
-        Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
+        Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
   intro h
   have hm := ((h.2 0 ⟨#[0]⟩ true [] (Box.owing ⟨#[0]⟩ true) rfl).2.2.1 (Vt.Vt.init 1 1)).2.2
   exact absurd (congrArg (fun l => l.any Held.restarts) hm) (by decide)
@@ -1062,50 +1164,54 @@ theorem outbox_exact_rejects_hoarding_holds :
 /-- An outbox under which the daemon reads every request is not exact: it reads past the cap. -/
 theorem outbox_exact_rejects_reading_holds :
     ¬Outbox.Exact (Outbox.readsAll Linger.Session.outbox) Linger.Session.wire Replay.start
-        Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
+        Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
   intro h
   have hr :=
-    (h.2 0 .empty false [.send .done] ((Box.owing .empty false).send .done) rfl).2.2.2.2.2.2.1
+    (h.2 0 .empty false [.send .done] ((Box.owing .empty false).send .done) rfl).2.2.2.2.2.2.2.1
   exact absurd hr (by decide)
 
 /-- The outbox the uncounted kill reaches: its client shown output, a mark, output past a cap of
 none, and the mark that restarts it from the first mark's counts. -/
-abbrev restarted (v : Vt.Vt) : Box :=
+abbrev uncountedBox (v : Vt.Vt) : Box :=
   Box.mark 0 ((Box.mark 0 (Box.owing .empty true) v).send (.output [])) v
 
-theorem restarted_held (v : Vt.Vt) : (restarted v).held = [.restart (some (Box.count v))] := rfl
+theorem uncountedBox_held (v : Vt.Vt) :
+    (uncountedBox v).held = [.restart (some (Box.count v))] := rfl
 
 theorem uncounted_absurd (v : Vt.Vt)
     (h :
       Outbox.Exact
         (Outbox.uncounted Linger.Session.wire Vt.Vt.pushes Vt.Vt.takes Render.sbRows
           Linger.Session.outbox)
-        Linger.Session.wire Replay.start Vt.Vt.pushes Vt.Vt.takes Render.sbRows) :
+        Linger.Session.wire Replay.start Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes
+        Render.sbRows) :
     False := by
   have hf :=
-    (h.2 0 .empty true [.mark v, .send (.output []), .mark v] (restarted v) rfl).2.2.2.1 (some v)
-      (fun _ => none)
-  have hi : Inv (restarted v) :=
+    (h.2 0 .empty true [.mark v, .send (.output []), .mark v] (uncountedBox v) rfl).2.2.2.2.1
+      (some v) (fun _ => none)
+  have hi : Inv (uncountedBox v) :=
     reach_inv 0 [.mark v, .send (.output []), .mark v] _ _ (inv_owing .empty true) rfl
-  have hr := (fill_eq (some v) (fun _ => none) (restarted v) hi).1
+  have hr := (fill_eq (some v) (fun _ => none) (uncountedBox v) hi).1
   have key :
-    ((((restarted v).fill (some v) (fun _ => none)).map fun o' =>
+    ((((uncountedBox v).fill (some v) (fun _ => none)).map fun o' =>
             o'.advance
               (Linger.Session.wire.encode
                   (Outbox.missed Vt.Vt.pushes Vt.Vt.takes Render.sbRows (Box.count v)
                     v)).length).map
         fun o' => (o'.pending, o'.shows, o'.held)) =
-      ((restarted v).fill (some v) (fun _ => none)).map fun o' => (o'.pending, o'.shows, o'.held) :=
+      ((uncountedBox v).fill (some v) (fun _ => none)).map fun o' =>
+        (o'.pending, o'.shows, o'.held) :=
     hf.trans hr.symm
-  have hp : (restarted v).pending.isEmpty = true := rfl
-  rw [ite_eq_left hp, restarted_held] at hr
+  have hp : (uncountedBox v).pending.isEmpty = true := rfl
+  rw [ite_eq_left hp, uncountedBox_held] at hr
   simp only [Outbox.commit, Option.map_some] at hr
   obtain ⟨o', ho', hF⟩ := Option.map_eq_some_iff.mp hr
   have hP :
     o'.pending =
       ByteArray.mk
-        (Linger.Session.wire.encode
-            (Outbox.missed Vt.Vt.pushes Vt.Vt.takes Render.sbRows (Box.count v) v)).toArray :=
+        (Outbox.told Linger.Session.wire (Outbox.sized Vt.Vt.colCount Vt.Vt.rowCount)
+            (Outbox.missed Vt.Vt.pushes Vt.Vt.takes Render.sbRows) (some (Box.count v))
+            v).toArray :=
     congrArg Prod.fst hF
   rw [ho'] at key
   simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at key
@@ -1116,18 +1222,90 @@ theorem uncounted_absurd (v : Vt.Vt)
           o'.pending.size).size =
       o'.pending.size :=
     congrArg ByteArray.size key.1
-  rw [hP, ByteArray.size_extract, size_mk, Nat.min_self, Nat.sub_self] at hsz
+  rw [hP, ByteArray.size_extract, size_mk, Nat.min_self] at hsz
+  simp only [Outbox.told, Option.elim_some, List.length_append] at hsz
   have := encode_length_pos (Outbox.missed Vt.Vt.pushes Vt.Vt.takes Render.sbRows (Box.count v) v)
   omega
 
 /-- An outbox that tells a restart's client nothing of what it missed is not exact: once it
-commits a restart's first frame, it owes nothing. -/
+commits a restart's first frame, it owes no more than the terminal's size. -/
 theorem outbox_exact_rejects_uncounted_holds :
     ¬Outbox.Exact
         (Outbox.uncounted Linger.Session.wire Vt.Vt.pushes Vt.Vt.takes Render.sbRows
           Linger.Session.outbox)
-        Linger.Session.wire Replay.start Vt.Vt.pushes Vt.Vt.takes Render.sbRows :=
-  uncounted_absurd (Vt.Vt.init 1 1)
+        Linger.Session.wire Replay.start Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes
+        Render.sbRows := uncounted_absurd (Vt.Vt.init 1 1)
+
+/-- The outbox the unsized kill reaches: its client shown a repaint it has not begun, output past
+a cap of none, and the mark that restarts it with no counts, in the repaint's place. -/
+abbrev unsizedBox (v : Vt.Vt) : Box :=
+  Box.mark 0 (((Box.owing .empty true).repaint (Replay.start v)).send (.output [])) v
+
+theorem unsizedBox_held (v : Vt.Vt) : (unsizedBox v).held = [.restart none] := rfl
+
+theorem unsized_absurd (v : Vt.Vt)
+    (h :
+      Outbox.Exact
+        (Outbox.unsized Linger.Session.wire Vt.Vt.colCount Vt.Vt.rowCount Linger.Session.outbox)
+        Linger.Session.wire Replay.start Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes
+        Render.sbRows) :
+    False := by
+  have hf :=
+    (h.2 0 .empty true [.repaint (Replay.start v), .send (.output []), .mark v] (unsizedBox v)
+          rfl).2.2.2.2.1
+      (some v) (fun _ => none)
+  have hi : Inv (unsizedBox v) :=
+    reach_inv 0 [.repaint (Replay.start v), .send (.output []), .mark v] _ _ (inv_owing .empty true)
+      rfl
+  have hr := (fill_eq (some v) (fun _ => none) (unsizedBox v) hi).1
+  have key :
+    ((((unsizedBox v).fill (some v) (fun _ => none)).map fun o' =>
+            o'.advance
+              (Linger.Session.wire.encode
+                  (Outbox.sized Vt.Vt.colCount Vt.Vt.rowCount v)).length).map
+        fun o' => (o'.pending, o'.shows, o'.held)) =
+      ((unsizedBox v).fill (some v) (fun _ => none)).map fun o' =>
+        (o'.pending, o'.shows, o'.held) :=
+    hf.trans hr.symm
+  have hp : (unsizedBox v).pending.isEmpty = true := rfl
+  rw [ite_eq_left hp, unsizedBox_held] at hr
+  simp only [Outbox.commit, Option.map_some] at hr
+  obtain ⟨o', ho', hF⟩ := Option.map_eq_some_iff.mp hr
+  have hP :
+    o'.pending =
+      ByteArray.mk
+        (Outbox.told Linger.Session.wire (Outbox.sized Vt.Vt.colCount Vt.Vt.rowCount)
+            (Outbox.missed Vt.Vt.pushes Vt.Vt.takes Render.sbRows) none v).toArray :=
+    congrArg Prod.fst hF
+  rw [ho'] at key
+  simp only [Option.map_some, Option.some.injEq, Prod.mk.injEq] at key
+  have hsz :
+    (o'.pending.extract
+          (Linger.Session.wire.encode (Outbox.sized Vt.Vt.colCount Vt.Vt.rowCount v)).length
+          o'.pending.size).size =
+      o'.pending.size :=
+    congrArg ByteArray.size key.1
+  rw [hP, ByteArray.size_extract, size_mk, Nat.min_self] at hsz
+  simp only [Outbox.told, Option.elim_none, List.nil_append] at hsz
+  have := encode_length_pos (Outbox.sized Vt.Vt.colCount Vt.Vt.rowCount v)
+  omega
+
+/-- An outbox that tells a restart's client nothing of the terminal's size is not exact: once it
+commits the first frame of a restart in a repaint's place, it owes nothing. -/
+theorem outbox_exact_rejects_unsized_holds :
+    ¬Outbox.Exact
+        (Outbox.unsized Linger.Session.wire Vt.Vt.colCount Vt.Vt.rowCount Linger.Session.outbox)
+        Linger.Session.wire Replay.start Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes
+        Render.sbRows := unsized_absurd (Vt.Vt.init 1 1)
+
+/-- An outbox that a restart leaves as it is is not exact: a client shown output, owing nothing,
+holds no restart after one. -/
+theorem outbox_exact_rejects_unrestarting_holds :
+    ¬Outbox.Exact (Outbox.unrestarting Linger.Session.outbox) Linger.Session.wire Replay.start
+        Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
+  intro h
+  have hm := ((h.2 0 .empty true [] (Box.owing .empty true) rfl).2.2.2.1 (0, 0)).2.2
+  exact absurd (congrArg List.isEmpty hm) (by decide)
 
 /-- linger's outbox's states are `Outbox.Box`'s. -/
 theorem outbox_O : outbox.O = Outbox.Box := rfl
@@ -1140,6 +1318,9 @@ theorem outbox_repaint : outbox.repaint = Outbox.Box.repaint := rfl
 
 /-- linger's outbox marks the session's terminal as `Outbox.Box.mark` does. -/
 theorem outbox_mark : outbox.mark = Outbox.Box.mark := rfl
+
+/-- linger's outbox restarts a client as `Outbox.Box.restart` does. -/
+theorem outbox_restart : outbox.restart = Outbox.Box.restart := rfl
 
 /-- linger's outbox commits its next frame as `Outbox.Box.fill` does. -/
 theorem outbox_fill : outbox.fill = Outbox.Box.fill := rfl

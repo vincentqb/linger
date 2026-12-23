@@ -200,7 +200,8 @@ what `Hears.owed` gives, under the modes the screen holds as the event comes and
 size rule leaves it (`Size.after`), and nothing once an event ended the session
 (`Trace.unended`); a chunk of output asks those writes before any other effect
 (`Effect.ptyLeads`); before the session ended, an input or `keys` message asks nothing but the
-pty's resize the size rule owes it, first, and writes to the program's terminal of its
+pty's resize the size rule owes it, first, then the restarts that resize owes the connections that
+follow the session's size (`Effect.restarts`), and writes to the program's terminal of its
 connection's input (`Effect.types`), and each event leaves a connection the text of a paste's
 pieces `Hears.heldAt` gives it, and a new connection none; and no connection's record holds more
 than `Wire.pasteCap` bytes of it. -/
@@ -225,8 +226,12 @@ def HearsExactly {V S W Plan : Type}
           (fun s =>
             Effect.ptyLeads (step s (.ptyOut chunk)).2 &&
               (!Trace.unended pre ||
-                (((step s (.msg id (.input chunk))).2.dropWhile (·.resizes)).all (·.types id) &&
-                  ((step s (.msg id (.keys keys))).2.dropWhile (·.resizes)).all (·.types id))) &&
+                ((((step s (.msg id (.input chunk))).2.dropWhile (·.resizes)).dropWhile
+                        (·.restarts)).all
+                    (·.types id) &&
+                  (((step s (.msg id (.keys keys))).2.dropWhile (·.resizes)).dropWhile
+                        (·.restarts)).all
+                    (·.types id))) &&
               (!Trace.unended pre ||
                 (client? (step s ev).1 id).all fun c' =>
                   c'.held == (client? s id).elim "" fun c => Hears.heldAt id c ev) &&
@@ -358,11 +363,25 @@ def Repaint.first (c : Option Peer) : Wire.Msg → Bool
   | .attach .. => c.any (!·.attached)
   | _ => false
 
-/-- Whether effects ask nothing before their first repaint but the pty's resizes, then writes of
-the focus-in report (`focusIn`) to the program's terminal. -/
+/-- Whether effects ask nothing before their first repaint but the pty's resizes, then the restarts
+of the connections that follow the session's size (`Peer.follows`), then writes of the focus-in
+report (`focusIn`) to the program's terminal, then the size the repaint shows. -/
 @[expose]
 def Repaint.leads {Plan : Type} (effs : List (Effect Plan)) : Bool :=
-  ((effs.takeWhile (!·.replays)).dropWhile (·.resizes)).all (·.pty? == some focusIn)
+  ((((effs.takeWhile (!·.replays)).dropWhile (·.resizes)).dropWhile (·.restarts)).dropWhile
+        (·.pty? == some focusIn)).all
+    (·.sizes)
+
+/-- Whether each repaint among effects comes right after the size `size` of the screen it shows,
+told to its connection (`Wire.Msg.sized`), and a size is told only right before such a repaint. -/
+@[expose]
+def Repaint.sized {Plan : Type} (size : Nat × Nat) : List (Effect Plan) → Bool
+  | [] => true
+  | .send id (.sized cols rows) :: .replay to _ :: rest =>
+    id == to && cols == UInt32.ofNat size.1 && rows == UInt32.ofNat size.2 &&
+      Repaint.sized size rest
+  | .send _ (.sized ..) :: _ | .replay .. :: _ => false
+  | _ :: rest => Repaint.sized size rest
 
 /-- **The bytes an event releases to the attached connections**, from the screen and the scanner
 `m` before it: at a chunk of output, the visible bytes the mediation `mediate` gives of it; at an
@@ -475,23 +494,24 @@ event asks the pty's resizes and the repaints `Repaint.owed` gives, in order, so
 answered by a repaint of the screen as its size leaves it, to its connection alone, and, once an
 event ended the session (`Trace.unended`), no resize and a repaint of the screen as it is; an attach
 of a connection not yet attached (`Repaint.first`) asks nothing before its repaint but the pty's
-resize and the focus-in report, in that order (`Repaint.leads`); a chunk of output asks nothing but
-writes to the program's terminal and output frames; at every event but a connection's message or
-bytes its framer cannot read, the output frames are the bytes the event releases
-(`Output.released`), the same frames to each attached connection, in roster order, in frames that
-fit and that cut no UTF-8 character and no whole OSC that fits a frame (`Output.Sent`), so that a
-client that leaves between two frames leaves its terminal outside both, but to a connection that
-attached while the scanner passed a string (`Output.passes`), which it never was inside, the bytes
-the event releases to a connection outside the string (`Output.outside`) until the string ends
-(`Output.joinedAfter`); the output frames of a message, and of bytes a framer cannot read, go to
-its connection alone; a capture of the screen, from a connection the state holds a record of that
-did not attach, carries the screen's text, its output frames' payloads (`Effect.outputPayload`)
-joined in order; a capture of the history, from such a connection, carries the history's text
-likewise; a capture from an attached connection is refused, with an error alone, so that every
-output frame an attached connection is sent is the session's output or its repaint, never an
-answer; and a resize from an attached connection asks nothing but the pty's resize, neither an
-output frame nor a repaint: a client keeps the screen it holds and lays it out at its new size
-itself. -/
+resize, the restarts it owes, the focus-in report and the size the repaint shows, in that order
+(`Repaint.leads`); a chunk of output asks nothing but writes to the program's terminal and output
+frames; at every event but a connection's message or bytes its framer cannot read, the output
+frames are the bytes the event releases (`Output.released`), the same frames to each attached
+connection, in roster order, in frames that fit and that cut no UTF-8 character and no whole OSC
+that fits a frame (`Output.Sent`), so that a client that leaves between two frames leaves its
+terminal outside both, but to a connection that attached while the scanner passed a string
+(`Output.passes`), which it never was inside, the bytes the event releases to a connection outside
+the string (`Output.outside`) until the string ends (`Output.joinedAfter`); the output frames of a
+message, and of bytes a framer cannot read, go to its connection alone; a capture of the screen,
+from a connection the state holds a record of that did not attach, carries the screen's text, its
+output frames' payloads (`Effect.outputPayload`) joined in order; a capture of the history, from
+such a connection, carries the history's text likewise; a capture from an attached connection is
+refused, with an error alone, so that every output frame an attached connection is sent is the
+session's output or its repaint, never an answer; and a resize from an attached connection asks
+nothing but the pty's resize and the restarts it owes the connections that follow the session's
+size (`ClientsFollowSize`), neither an output frame nor a repaint: a client keeps the screen it
+holds and lays it out at its new size itself. -/
 @[expose, reducible]
 def ClientsSeeScreen {V S W Plan : Type}
     (boot : V → List (String × String) → List (String × String) → S)
@@ -536,7 +556,39 @@ def ClientsSeeScreen {V S W Plan : Type}
             (∃ why, (step s (.msg id .screen)).2 = [.send id (.err why)]) ∧
               ∃ why, (step s (.msg id .history)).2 = [.send id (.err why)]) ∧
           ((client? s id).any (·.attached) = true →
-            ∀ cols rows, (step s (.msg id (.resize cols rows))).2.all (·.resizes) = true)
+            ∀ cols rows,
+              (step s (.msg id (.resize cols rows))).2.all (fun e => e.resizes || e.restarts) =
+                true)
+
+/-- **A client with no size of its own follows the session's terminal at its size**
+(`clients_follow_size`), of a machine, how it boots, how it loads a handoff and its transition,
+whose connections are `roster`, whose screen `screen` observes, of `cols` columns and `rows` rows,
+which counts the rows that entered its history (`pushes`) and left it back to its screen
+(`takes`): at every state the machine reaches, each event tells a connection the size of the
+screen it leaves right before each repaint it asks, to the repaint's connection, and at no other
+place (`Repaint.sized`), so that a client lays each repaint out at the size it shows; and an event
+that resizes the session's terminal as the size rule owes (`Size.owed`), asking the pty's resize
+(`Effect.resizes`), which `WritersOnly` and `ClientsSeeScreen` tie to the screen's size, restarts
+each connection after it that follows the session's terminal at its size (`Peer.follows`), in
+roster order, from the counts of the screen before it, which the output the connection was sent
+leaves (`Effect.restart`), and any other event restarts none, so that such a client, as a watch
+is, is shown the screen anew at its new size, after what it missed of the history, and a client
+with a size of its own, whose terminal lays the screen out itself, is never restarted. -/
+@[expose, reducible]
+def ClientsFollowSize {V S W Plan : Type}
+    (boot : V → List (String × String) → List (String × String) → S)
+    (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
+    (roster : S → List Peer) (screen : S → V) (cols rows pushes takes : V → Nat) : Prop :=
+  ∀ (o : Origin V) (pre : List Event) (s : S),
+    reach boot load step o pre = some s →
+      ∀ ev : Event,
+        Repaint.sized (cols (screen (step s ev).1), rows (screen (step s ev).1)) (step s ev).2 =
+            true ∧
+          (step s ev).2.filter Effect.restarts =
+            bif (step s ev).2.any (·.resizes) then
+              ((roster (step s ev).1).filter Peer.follows).map fun c =>
+                Effect.restart c.id (pushes (screen s), takes (screen s))
+            else []
 
 /-- **The session's bounds**, at every state a daemon runs, given how it boots, how it loads a
 handoff and its transition, read through its connections as the protocol shows them, its fields and
@@ -929,8 +981,8 @@ way. -/
 def success {Plan : Type} (ending : Outcome) : (eff : Effect Plan) → Reply eff
   | .send .. | .replay .. | .close .. | .checkpoint | .typePty .. => false
   | .stopProgram => ending
-  | .writePty .. | .resizePty .. | .dropCheckpoint | .finalScreen | .dropFinalScreen | .record _ |
-    .exit | .upgrade .. => ()
+  | .restart .. | .writePty .. | .resizePty .. | .dropCheckpoint | .finalScreen | .dropFinalScreen |
+    .record _ | .exit | .upgrade .. => ()
 
 /-- What an effect that succeeded feeds back to the session: a stop's reply, how its program
 ended, as the event `stopped ending`, and nothing for any other effect, since its target stayed
@@ -989,8 +1041,8 @@ def feedback {Plan : Type} : (eff : Effect Plan) → Reply eff → List Event
   | .checkpoint, failed => if failed then [.checkpointFailed] else []
   | .typePty id bytes, dropped => if dropped then [.dropped id bytes.length] else []
   | .stopProgram, outcome => [.stopped outcome]
-  | .writePty _, _ | .resizePty .., _ | .dropCheckpoint, _ | .finalScreen, _ | .dropFinalScreen, _ |
-    .record _, _ | .exit, _ | .upgrade .., _ => []
+  | .restart .., _ | .writePty _, _ | .resizePty .., _ | .dropCheckpoint, _ | .finalScreen, _ |
+    .dropFinalScreen, _ | .record _, _ | .exit, _ | .upgrade .., _ => []
 
 /-- How deep an event is in the chain of feedback: an event from outside, which may stop the
 program; the program's end once the daemon stopped it; a connection's close; a failed save or a
@@ -2307,9 +2359,11 @@ end of the events at hand, the daemon marks each outbox whose client is shown ou
 counts of the session's terminal as they left it. An outbox that then owes more than the cap drops
 the output it holds after its first mark, and a restart takes its place, which the outbox makes,
 once it comes to write it, a repaint of the session's terminal as it then stands, as an attach's
-repaint, after a message that tells the client what it missed of the history since the mark. A
-reply or a notice, how the session ended among them, is never dropped, and the daemon reads no
-request of a client while the replies and notices it holds for it pass the cap. -/
+repaint, after a message that tells the client what it missed of the history since the mark and
+one that tells it the terminal's size. A client that follows the session's terminal at its size,
+having no size of its own, is restarted as that size changes, after the output it was sent. A reply
+or a notice, how the session ended among them, is never dropped, and the daemon reads no request
+of a client while the replies and notices it holds for it pass the cap. -/
 
 namespace Linger.Session
 
@@ -2433,6 +2487,17 @@ def Outbox.marked {Plan : Type} (cap owed : Nat) (counts : Nat × Nat)
     if cap < owed then Outbox.restartAt (held ++ [.mark counts])
     else if held.getLast?.any Outbox.Held.marks then held else held ++ [.mark counts]
 
+/-- What an outbox that holds `held` holds once its client, which follows the session's terminal at
+its size, is restarted as that size changes, from the counts `since` of the terminal as the output
+it was sent leaves it: what it holds while it holds a restart, whose repaint shows the terminal at
+its size when it is written; and else what it holds, then a restart from `since`, so that its
+client is written the output it was sent, at the size it was sent at, before the terminal anew at
+its new size. -/
+@[expose]
+def Outbox.restarted {Plan : Type} (since : Nat × Nat) (held : List (Outbox.Held Plan)) :
+    List (Outbox.Held Plan) :=
+  if held.any Outbox.Held.restarts then held else held ++ [.restart (some since)]
+
 /-- The counts of a terminal a mark holds: the rows that entered its history (`pushes`) and those
 that left it back to its screen (`takes`). -/
 @[expose]
@@ -2448,29 +2513,36 @@ def Outbox.missed {V R : Type} (pushes takes : V → Nat) (history : V → Array
   .missed (pushes v - since.1)
     (if takes v = since.2 then min (history v).size (pushes v - since.1) else 0)
 
+/-- The size a restart tells its client of the terminal `v` its repaint shows, `cols` columns wide
+and `rows` rows high (`Wire.Msg.sized`). -/
+@[expose]
+def Outbox.sized {V : Type} (cols rows : V → Nat) (v : V) : Wire.Msg :=
+  .sized (UInt32.ofNat (cols v)) (UInt32.ofNat (rows v))
+
 /-- The bytes a restart's client is told first, encoded as `codec` encodes them: what it missed
 (`missed`) since the counts `since`, when it was shown the terminal, and nothing when it was
-shown none. -/
+shown none; then the size of the terminal `v` the repaint shows (`sized`). -/
 @[expose]
-def Outbox.told {V : Type} (codec : Wire.Codec) (missed : Nat × Nat → V → Wire.Msg)
-    (since : Option (Nat × Nat)) (v : V) : List UInt8 :=
-  since.elim [] fun counts => codec.encode (missed counts v)
+def Outbox.told {V : Type} (codec : Wire.Codec) (sized : V → Wire.Msg)
+    (missed : Nat × Nat → V → Wire.Msg) (since : Option (Nat × Nat)) (v : V) : List UInt8 :=
+  since.elim [] (fun counts => codec.encode (missed counts v)) ++ codec.encode (sized v)
 
 /-- What an outbox that holds `held` and wrote all it committed commits to write next, and what it
 holds after it, with the session's terminal at `at?`, none while the events at hand run: the first
 message whole; past a mark, what follows it; of a repaint first, the next chunk `step` streams as
 one output message, nothing of an empty chunk, and nothing once the repaint ends, which it then
 drops; of a restart first, once the session's terminal stands at `v`, what it tells the client it
-missed (`Outbox.told`) with the first chunk of the repaint of `v` (`start`), which it then holds as
-begun, and the mark of `v` (`count`) after it; none when it holds nothing, or a restart first
-while the events at hand run. -/
+missed and the size of `v` (`Outbox.told`) with the first chunk of the repaint of `v` (`start`),
+which it then holds as begun, and the mark of `v` (`count`) after it; none when it holds nothing,
+or a restart first while the events at hand run. -/
 @[expose]
 def Outbox.commit {V Plan : Type} (codec : Wire.Codec) (start : V → Plan) (count : V → Nat × Nat)
-    (missed : Nat × Nat → V → Wire.Msg) (step : Plan → Option (List UInt8 × Plan))
-    (at? : Option V) : List (Outbox.Held Plan) → Option (ByteArray × List (Outbox.Held Plan))
+    (sized : V → Wire.Msg) (missed : Nat × Nat → V → Wire.Msg)
+    (step : Plan → Option (List UInt8 × Plan)) (at? : Option V) :
+    List (Outbox.Held Plan) → Option (ByteArray × List (Outbox.Held Plan))
   | [] => none
   | .frame bytes _ :: rest => some (bytes, rest)
-  | .mark _ :: rest => Outbox.commit codec start count missed step at? rest
+  | .mark _ :: rest => Outbox.commit codec start count sized missed step at? rest
   | .repaint plan _ :: rest =>
     match step plan with
     | none => some (.empty, rest)
@@ -2484,24 +2556,26 @@ def Outbox.commit {V Plan : Type} (codec : Wire.Codec) (start : V → Plan) (cou
     | some v =>
       match step (start v) with
       | none =>
-        some (ByteArray.mk (Outbox.told codec missed since v).toArray, .mark (count v) :: rest)
+        some
+          (ByteArray.mk (Outbox.told codec sized missed since v).toArray, .mark (count v) :: rest)
       | some (chunk, next) =>
         some
           (ByteArray.mk
-              (Outbox.told codec missed since v ++
+              (Outbox.told codec sized missed since v ++
                   if chunk.isEmpty then [] else codec.encode (.output chunk)).toArray,
             .repaint next true :: .mark (count v) :: rest)
 
 /-- **A client's outbox**, as the daemon keeps what it owes a client: its states (`O`), one that
 owes a debt whole (`owing`), its client shown output or not; a message sent under a cap (`send`),
 none when it cuts the client; a repaint begun (`repaint`); the end of the events at hand, with the
-session's terminal as they left it, under a cap (`mark`); the next frame committed to write
-(`fill`), with the session's terminal as it stands, none while the events at hand run, a repaint
-streamed as a step function streams it, none when it commits nothing; the bytes written dropped
-(`advance`); the bytes it committed to write (`pending`); whether it has anything to write
-(`busy`); whether the daemon reads the client's requests under a cap (`reads`); and, of each
-state, what it holds after what it committed, in order (`held`), and whether its client is shown
-output (`shows`). -/
+session's terminal as they left it, under a cap (`mark`); a restart of a client that follows the
+session's terminal at its size, as that size changes, from the counts of the terminal as the output
+it was sent leaves it (`restart`); the next frame committed to write (`fill`), with the session's
+terminal as it stands, none while the events at hand run, a repaint streamed as a step function
+streams it, none when it commits nothing; the bytes written dropped (`advance`); the bytes it
+committed to write (`pending`); whether it has anything to write (`busy`); whether the daemon reads
+the client's requests under a cap (`reads`); and, of each state, what it holds after what it
+committed, in order (`held`), and whether its client is shown output (`shows`). -/
 structure Outbox (V Plan : Type) where
   /-- The outbox's states. -/
   O : Type
@@ -2514,6 +2588,9 @@ structure Outbox (V Plan : Type) where
   /-- The outbox once the events at hand ended, the session's terminal as they left it, under the
   cap. -/
   mark : Nat → O → V → O
+  /-- The outbox once its client, which follows the session's terminal at its size, is restarted as
+  that size changes, from the counts of the terminal as the output it was sent leaves it. -/
+  restart : O → Nat × Nat → O
   /-- The outbox once it committed the next frame, with the session's terminal as it stands, none
   while the events at hand run, a repaint streamed as the step function streams it; none when it
   commits nothing. -/
@@ -2532,7 +2609,8 @@ structure Outbox (V Plan : Type) where
   shows : O → Bool
 
 /-- One operation the daemon performs on a client's outbox: a message sent, a repaint begun, the end
-of the events at hand, the next frame committed, and bytes written. -/
+of the events at hand, a restart as the session's size changes, the next frame committed, and bytes
+written. -/
 inductive Outbox.Op (V Plan : Type) where
   /-- A message sent. -/
   | send (m : Wire.Msg)
@@ -2540,6 +2618,9 @@ inductive Outbox.Op (V Plan : Type) where
   | repaint (plan : Plan)
   /-- The end of the events at hand, the session's terminal as they left it. -/
   | mark (v : V)
+  /-- A restart of a client that follows the session's terminal at its size, as that size changes,
+  from the counts of the terminal as the output it was sent leaves it. -/
+  | restart (since : Nat × Nat)
   /-- The next frame committed, with the session's terminal as it stands, none while the events at
   hand run, a repaint streamed as `step` streams it. -/
   | fill (at? : Option V) (step : Plan → Option (List UInt8 × Plan))
@@ -2556,6 +2637,7 @@ def Outbox.reach {V Plan : Type} (X : Outbox V Plan) (cap : Nat) :
   | o, .send m :: ops => (X.send cap o m).bind fun o' => Outbox.reach X cap o' ops
   | o, .repaint plan :: ops => Outbox.reach X cap (X.repaint o plan) ops
   | o, .mark v :: ops => Outbox.reach X cap (X.mark cap o v) ops
+  | o, .restart since :: ops => Outbox.reach X cap (X.restart o since) ops
   | o, .fill at? step :: ops => Outbox.reach X cap ((X.fill at? step o).getD o) ops
   | o, .write n :: ops => Outbox.reach X cap (X.advance o n) ops
 
@@ -2576,28 +2658,32 @@ def Outbox.burst {V Plan : Type} (codec : Wire.Codec) (run : Nat) : List (Outbox
   | _ :: ops => Outbox.burst codec run ops
 
 /-- **A client that falls behind is never cut** (`outbox_exact`), of an outbox (`X`) that encodes
-messages as `codec` does, repaints a terminal as `start` captures it, and counts the rows that
-entered a terminal's history (`pushes`) and left it back to its screen (`takes`), whose replay
-holds `history` of it: an outbox that owes a debt holds it whole and nothing after it; and at
-every outbox the daemon keeps under a cap, from one that owes a debt, a send never cuts its client
-and holds the message after what it holds, but for output that comes while a restart is held,
-which it drops (`Outbox.hold`), so that no reply or notice, how the session ended among them, is
-ever dropped; a repaint takes the place of what a restart drops, and its client is shown output;
-at the end of the events at hand, an outbox whose client is shown output and that owes more than
-the cap drops the output it holds after its first mark, a restart taking their place, and else
-marks the counts of the session's terminal (`Outbox.marked`); once it wrote all it committed, a
-fill commits the next frame (`Outbox.commit`): the first message held, or the next chunk of the
-repaint first as one output message, or, of a restart first with the session's terminal as it
-stands, what its client missed of the history since the mark it replaced (`Outbox.missed`) and
-the first chunk of a repaint of the terminal (`start`), as an attach's, so that what the client is
-written after a restart is the session's replay (`Replay.Emits`), of which `replay_history` and
-`replay_trims` speak; a write drops the bytes written; it has something to write exactly when it
-committed or holds something but marks; the daemon reads the client's requests exactly while the
-replies and notices it holds come to at most the cap; and the output it holds never passes the
-cap by more than what the events at hand send at most (`Outbox.burst`). -/
+messages as `codec` does, repaints a terminal as `start` captures it, whose size is `cols` columns
+by `rows` rows, and counts the rows that entered a terminal's history (`pushes`) and left it back
+to its screen (`takes`), whose replay holds `history` of it: an outbox that owes a debt holds it
+whole and nothing after it; and at every outbox the daemon keeps under a cap, from one that owes a
+debt, a send never cuts its client and holds the message after what it holds, but for output that
+comes while a restart is held, which it drops (`Outbox.hold`), so that no reply or notice, how the
+session ended among them, is ever dropped; a repaint takes the place of what a restart drops, and
+its client is shown output; at the end of the events at hand, an outbox whose client is shown
+output and that owes more than the cap drops the output it holds after its first mark, a restart
+taking their place, and else marks the counts of the session's terminal (`Outbox.marked`); a
+restart of a client that follows the session's terminal at its size, as that size changes, joins
+the end, from the counts of the terminal as the output the client was sent leaves it, while the
+outbox holds no restart (`Outbox.restarted`); once it wrote all it committed, a fill commits the
+next frame (`Outbox.commit`): the first message held, or the next chunk of the repaint first as
+one output message, or, of a restart first with the session's terminal as it stands, what its
+client missed of the history since the counts the restart holds (`Outbox.missed`), the terminal's
+size (`Outbox.sized`) and the first chunk of a repaint of the terminal (`start`), as an attach's,
+so that what the client is written after a restart is the session's replay (`Replay.Emits`), of
+which `replay_history` and `replay_trims` speak, at a size it is told; a write drops the bytes
+written; it has something to write exactly when it committed or holds something but marks; the
+daemon reads the client's requests exactly while the replies and notices it holds come to at most
+the cap; and the output it holds never passes the cap by more than what the events at hand send at
+most (`Outbox.burst`). -/
 @[expose, reducible]
 def Outbox.Exact {V Plan R : Type} (X : Outbox V Plan) (codec : Wire.Codec) (start : V → Plan)
-    (pushes takes : V → Nat) (history : V → Array R) : Prop :=
+    (cols rows pushes takes : V → Nat) (history : V → Array R) : Prop :=
   (∀ (debt : ByteArray) (shows : Bool),
       X.pending (X.owing debt shows) = debt ∧
         X.held (X.owing debt shows) = [] ∧ X.shows (X.owing debt shows) = shows) ∧
@@ -2622,10 +2708,15 @@ def Outbox.Exact {V Plan R : Type} (X : Outbox V Plan) (codec : Wire.Codec) (sta
                 if X.shows o = true then
                   Outbox.marked cap (Outbox.owed X o) (Outbox.count pushes takes v) (X.held o)
                 else X.held o) ∧
+          (∀ since : Nat × Nat,
+            X.pending (X.restart o since) = X.pending o ∧
+              X.shows (X.restart o since) = X.shows o ∧
+              X.held (X.restart o since) =
+                if X.shows o = true then Outbox.restarted since (X.held o) else X.held o) ∧
           (∀ (at? : Option V) (step : Plan → Option (List UInt8 × Plan)),
             (X.fill at? step o).map (fun o' => (X.pending o', X.shows o', X.held o')) =
               (if (X.pending o).isEmpty = true then
-                    Outbox.commit codec start (Outbox.count pushes takes)
+                    Outbox.commit codec start (Outbox.count pushes takes) (Outbox.sized cols rows)
                       (Outbox.missed pushes takes history) step at? (X.held o)
                   else none).map
                 fun c => (c.1, X.shows o, c.2)) ∧
@@ -3617,6 +3708,14 @@ def ClientsSeeScreen.of {V Plan : Type} (M : Machine V Plan) (modes : V → Term
     (screenText historyText : V → List UInt8) : Prop :=
   ClientsSeeScreen M.boot M.load M.step M.client? M.peers M.screen M.scan modes cols rows resize
     mediate finish start screenText historyText
+
+/-- **A client with no size of its own follows the session's terminal at its size**
+(`ClientsFollowSize`), of a session machine `M` whose terminal has `cols` columns and `rows` rows
+and counts the rows that entered its history (`pushes`) and left it back to its screen (`takes`):
+its connections and its screen. -/
+@[expose, reducible]
+def ClientsFollowSize.of {V Plan : Type} (M : Machine V Plan) (cols rows pushes takes : V → Nat) :
+    Prop := ClientsFollowSize M.boot M.load M.step M.peers M.screen cols rows pushes takes
 
 /-- **What a connection may do** (`WritersOnly`), of a session machine `M` whose terminal holds the
 modes `modes` and has `cols` columns and `rows` rows: the record an identifier finds among its

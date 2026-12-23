@@ -1018,6 +1018,16 @@ private def perform (st : M.State) (rt : Rt M) : (eff : Effect Plan) → IO (Rt 
         return (← rt.closeConn c.fd, true)
       | some c =>
         return (rt.setConn c, false)
+  -- a client that follows the session's terminal at its size is restarted as that size changes,
+  -- after the output it was sent; a flush writes the restart once the round ends (`pump`)
+  | .restart id since => do
+    match rt.conn? (UInt32.ofNat id) with
+    | none =>
+      return (rt, ())
+    | some c =>
+      if c.closing then
+        return (rt, ())
+      return (rt.setConn { c with box := Session.outbox.restart c.box since }, ())
   | .close id => do
     let fd := UInt32.ofNat id
     match rt.conn? fd with
@@ -1114,8 +1124,8 @@ private def failed (rt : Rt M) : (eff : Effect Plan) → BaseIO (Rt M × Driver.
     return (rt, true)
   | .stopProgram => do
     return ({ rt with ending := some .unknown }, .unknown)
-  | .writePty _ | .resizePty .. | .dropCheckpoint | .finalScreen | .dropFinalScreen | .record _ |
-    .exit | .upgrade .. => do
+  | .writePty _ | .resizePty .. | .restart .. | .dropCheckpoint | .finalScreen | .dropFinalScreen |
+    .record _ | .exit | .upgrade .. => do
     return (rt, ())
 
 /-- The executor the driver runs, which answers every effect and raises nothing

@@ -15,7 +15,8 @@ The daemon keeps what it owes each client in one outbox, linger's (`Linger.Sessi
 repaints, restarts and marks it holds, in order. A client that falls behind is never cut: at the
 end of the events at hand, an outbox that owes more than the cap drops the output it holds after
 its first mark, and a restart takes its place, which becomes a repaint of the session's terminal
-as it stands once the outbox comes to write it.
+as it stands once the outbox comes to write it. A client that follows the session's terminal at its
+size is restarted as that size changes, after the output it was sent.
 
 The outbox holds its items as a queue of two lists, the front oldest first and the back newest
 first, so that a send and a fill each cost a constant, and it keeps what the daemon asks of it
@@ -107,6 +108,16 @@ def mark (cap : Nat) (b : Box) (v : Vt.Vt) : Box :=
       ofHeld b.committed (Outbox.restartAt (b.held ++ [.mark (count v)])) b.showing
     else if b.endsMarked then b else { b with back := .mark (count v) :: b.back }
 
+/-- The outbox once its client, which follows the session's terminal at its size, is restarted as
+that size changes, from the counts `since` of the terminal as the output it was sent leaves it, as
+`Outbox.restarted` says: nothing changes while its client is shown no output or it holds a
+restart; and else the restart joins the end. -/
+def restart (b : Box) (since : Nat × Nat) : Box :=
+  if !b.showing || b.restarting then b
+  else
+    { b with
+      back := .restart (some since) :: b.back, restarting := true }
+
 /-- The front and back of the outbox past the marks that lead what it holds. -/
 def skipMarks (front back : List Item) : List Item × List Item :=
   match front.dropWhile Held.marks with
@@ -117,8 +128,8 @@ def skipMarks (front back : List Item) : List Item × List Item :=
 terminal at `at?`, none while the events at hand run, a repaint streamed as `step` streams it;
 none while it has bytes committed, or when it commits nothing. Past the marks that lead what it
 holds: the first message whole; the next chunk of a repaint, as one output message; and of a
-restart, once the terminal stands at `v`, what its client missed of the history and the first
-chunk of the repaint of `v`, with the mark of `v` after it. -/
+restart, once the terminal stands at `v`, what its client missed of the history, the size of `v`
+and the first chunk of the repaint of `v`, with the mark of `v` after it. -/
 def fill (at? : Option Vt.Vt) (step : Replay.Plan → Option (List UInt8 × Replay.Plan)) (b : Box) :
     Option Box :=
   if !b.committed.isEmpty then none
@@ -153,8 +164,8 @@ def fill (at? : Option Vt.Vt) (step : Replay.Plan → Option (List UInt8 × Repl
       | none => none
       | some v =>
         let told :=
-          Outbox.told Linger.Session.wire (Outbox.missed Vt.Vt.pushes Vt.Vt.takes Render.sbRows)
-            since v
+          Outbox.told Linger.Session.wire (Outbox.sized Vt.Vt.colCount Vt.Vt.rowCount)
+            (Outbox.missed Vt.Vt.pushes Vt.Vt.takes Render.sbRows) since v
         let restarting := rest.any Held.restarts || back.any Held.restarts
         match step (Replay.start v) with
         | none =>
@@ -203,6 +214,7 @@ def outbox : Outbox Terminal.Vt.Vt Terminal.Replay.Plan where
   send := fun _ b m => some (b.send m)
   repaint := Outbox.Box.repaint
   mark := Outbox.Box.mark
+  restart := Outbox.Box.restart
   fill := Outbox.Box.fill
   advance := Outbox.Box.advance
   pending := Outbox.Box.pending

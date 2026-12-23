@@ -814,7 +814,11 @@ theorem fits_wf (m : Msg) (h : m.Fits) : m.WF := by
         intro same
         subst same
         simp at above
-      simp [knownTag, high, other, keys, missed]
+      have sized : t ≠ 25 := by
+        intro same
+        subst same
+        simp at above
+      simp [knownTag, high, other, keys, missed, sized]
   | keys ks => exact ⟨Nat.le_trans (keysBytes_length ks h) h, h⟩
   | missed entered kept =>
     refine ⟨?_, trivial⟩

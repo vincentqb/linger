@@ -3,9 +3,11 @@ daemon_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Daem
 # The cursor proofs describe pure values. These ties keep the runtime on the
 # captured snapshot, bounded advances and one outbox a connection, the outbox
 # `outbox_exact` states, which holds what the daemon owes its client. The delivery
-# suite separately observes framing, prior/replay/live ordering and exit tails.
-code_grep '^[[:space:]]+[(]s, effs [+][+] focusEffects typist before s [+][+] [[][.]replay c[.]id [(]Replay[.]start s[.]vt[)][]][)]$' 'Linger/Session/CoreCode.lean' > /dev/null \
-  && code_grep '^[[:space:]]+[(]s, [.]replay c[.]id [(]Replay[.]start s[.]vt[)] :: ending[.]told[.]map [(]Effect[.]send c[.]id[)][)]$' 'Linger/Session/CoreCode.lean' > /dev/null \
+# suite separately observes framing, prior/replay/live ordering and exit tails. Each repaint, an
+# attach's, follows the size it shows (`clients_follow_size`).
+session_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/CoreCode.lean)"
+flat_has "$session_code" '[(]s, effs [+][+] focusEffects typist before s [+][+] [[][.]send c[.]id [(]Outbox[.]sized Vt[.]Vt[.]colCount Vt[.]Vt[.]rowCount s[.]vt[)], [.]replay c[.]id [(]Replay[.]start s[.]vt[)][]][)]' \
+  && flat_has "$session_code" '[(]s, [.]send c[.]id [(]Outbox[.]sized Vt[.]Vt[.]colCount Vt[.]Vt[.]rowCount s[.]vt[)] :: [.]replay c[.]id [(]Replay[.]start s[.]vt[)] :: ending[.]told[.]map [(]Effect[.]send c[.]id[)][)]' \
   || fail "attach no longer captures its resulting snapshot"
 code_grep '^[[:space:]]+box : Outbox[.]Box := Session[.]outbox[.]owing [.]empty false$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
   || fail "each connection must keep what the daemon owes it in one outbox, through linger's outbox"

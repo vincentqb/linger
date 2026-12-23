@@ -1621,12 +1621,15 @@ theorem at_unended
   rw [at_state h reached, unended, Bool.cond_true]
 
 /-- At every state the machine reaches before its session ended, an input message asks nothing
-but the pty's resizes, first, and writes to the program's terminal of its connection's input. -/
+but the pty's resizes, first, then the restarts they owe, and writes to the program's terminal of
+its connection's input. -/
 theorem typed_only
     (h : HearsExactly boot load step client? roster screen scanner modes size mediate)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
     (unended : Trace.unended pre = true) (id : Nat) (bytes : List UInt8) :
-    ((step s (.msg id (.input bytes))).2.dropWhile (·.resizes)).all (·.types id) = true := by
+    (((step s (.msg id (.input bytes))).2.dropWhile (·.resizes)).dropWhile (·.restarts)).all
+        (·.types id) =
+      true := by
   have k := (h o pre (.msg id (.input bytes)) id bytes []).2
   rw [reached] at k
   simp only [Option.all_some, Bool.and_eq_true, unended, Bool.not_true, Bool.false_or] at k
@@ -1635,25 +1638,30 @@ theorem typed_only
 /-- **Input is written exactly, as `program_hears_exactly` gives**: at every state the machine
 reaches before its session ended, an input message from a connection that can type and holds no
 text of a paste writes the program exactly that input, and asks nothing else but the pty's resizes,
-first. -/
+first, then the restarts they owe. -/
 theorem input_exact
     (h : HearsExactly boot load step client? roster screen scanner modes size mediate)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
     (unended : Trace.unended pre = true) {id : Nat} {bytes : List UInt8} {c : Peer}
     (hc : client? s id = some c) (typist : c.mode = .writable) (unheld : c.held = "") :
     (step s (.msg id (.input bytes))).2.filterMap Effect.pty? = [bytes] ∧
-      ((step s (.msg id (.input bytes))).2.dropWhile (·.resizes)).all (·.types id) = true := by
+      (((step s (.msg id (.input bytes))).2.dropWhile (·.resizes)).dropWhile (·.restarts)).all
+          (·.types id) =
+        true := by
   refine ⟨?_, typed_only h reached unended id bytes⟩
   rw [at_unended h reached unended]
   simp [Hears.owed, hc, Hears.msgs, Rights.of, typist, unheld]
 
 /-- At every state the machine reaches before its session ended, a `keys` message asks nothing
-but the pty's resizes, first, and writes to the program's terminal of its connection's input. -/
+but the pty's resizes, first, then the restarts they owe, and writes to the program's terminal of
+its connection's input. -/
 theorem keys_typed_only
     (h : HearsExactly boot load step client? roster screen scanner modes size mediate)
     {o : Origin V} {pre : List Event} {s : S} (reached : reach boot load step o pre = some s)
     (unended : Trace.unended pre = true) (id : Nat) (keys : List Wire.Key) :
-    ((step s (.msg id (.keys keys))).2.dropWhile (·.resizes)).all (·.types id) = true := by
+    (((step s (.msg id (.keys keys))).2.dropWhile (·.resizes)).dropWhile (·.restarts)).all
+        (·.types id) =
+      true := by
   have k := (h o pre (.msg id (.keys keys)) id [] keys).2
   rw [reached] at k
   simp only [Option.all_some, Bool.and_eq_true, unended, Bool.not_true, Bool.false_or] at k
@@ -1853,7 +1861,8 @@ variable {V S W Plan : Type} {boot : V → List (String × String) → List (Str
 
 /-- **An attach repaints, as `clients_see_screen` gives**: at every state the machine reaches before
 its session ended, an attach from a connection not yet attached streams it the repaint of the
-screen as the attach leaves it, and only the pty's resizes and writes to the program's terminal come
+screen as the attach leaves it, and only the pty's resizes, the restarts of the connections that
+follow the session's size, writes to the program's terminal and the size the repaint shows come
 first. -/
 theorem attach_repaint {vfeed : V → List UInt8 → V}
     (screened : ScreenIsOutput boot load step screen scanner vfeed resize mediate)
@@ -1867,7 +1876,9 @@ theorem attach_repaint {vfeed : V → List UInt8 → V}
       (step s (.msg id (.attach mode w h'))).2 =
           pty ++
             Effect.replay id (start (screen (step s (.msg id (.attach mode w h'))).1)) :: after ∧
-        ∀ eff ∈ pty, eff.pty?.isSome = true ∨ ∃ cols rows, eff = .resizePty cols rows := by
+        ∀ eff ∈ pty,
+          eff.pty?.isSome = true ∨
+            (∃ cols rows, eff = .resizePty cols rows) ∨ eff.restarts = true ∨ eff.sizes = true := by
   obtain ⟨owed, leads, -, -, -, -⟩ :=
     h o pre s reached (.msg id (.attach mode w h')) id (.attach mode w h') []
   have first : Repaint.first (client? s id) (.attach mode w h') = true := by
@@ -1920,17 +1931,27 @@ theorem attach_repaint {vfeed : V → List UInt8 → V}
       rw [split, List.takeWhile_append_of_pos fun x hx => List.all_eq_true.mp pq x hx]
       simp [Effect.replays]
     simp only [Repaint.leads, taken] at led
+    have drop :
+      ∀ {p : Effect Plan → Bool} {l : List (Effect Plan)} {x : Effect Plan},
+        x ∈ l → p x = false → x ∈ l.dropWhile p := by
+      intro p l x mem hp
+      rw [← List.takeWhile_append_dropWhile (p := p) (l := l), List.mem_append] at mem
+      refine mem.resolve_left fun m => ?_
+      have := List.all_eq_true.mp List.all_takeWhile x m
+      simp [hp] at this
     cases hs : eff.resizes
-    · left
-      have kept : eff ∈ pty.dropWhile (·.resizes) := by
-        rw [← List.takeWhile_append_dropWhile (p := (·.resizes)) (l := pty), List.mem_append] at mem
-        refine mem.resolve_left fun m => ?_
-        have := List.all_eq_true.mp List.all_takeWhile eff m
-        simp [hs] at this
-      have := List.all_eq_true.mp led eff kept
-      cases eff <;> simp_all [Effect.pty?]
+    · cases hr : eff.restarts
+      · cases hf : eff.pty? == some focusIn
+        · exact .inr (.inr (.inr (List.all_eq_true.mp led eff (drop (drop (drop mem hs) hr) hf))))
+        · left
+          simp only [beq_iff_eq] at hf
+          simp [hf]
+      · exact .inr (.inr (.inl rfl))
     · right
-      cases eff <;> simp_all [Effect.resizes]
+      left
+      cases eff with
+      | resizePty cols rows => exact ⟨cols, rows, rfl⟩
+      | _ => simp [Effect.resizes] at hs
 
 /-- **Output is delivered, the headline `clients_see_screen` replaced, which
 `step_ptyOut_delivered` proves of the session's machine**: at every state the machine reaches

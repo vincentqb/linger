@@ -29,7 +29,9 @@ with its pens and colours, its wide characters and marks, and the cursor and the
 set. The pane's `ui/input` types its text's UTF-8 into the session and its `ui/resize` sizes it, as
 `stty size` reads it, a size outside 1 to 1000 refused; a read-only table refuses both with -32001,
 `read-only: input refused`, and the session receives nothing; and a line that is no request gets
-JSON-RPC 2.0's own error, a notification nothing. A pane that comes late gets the latest screen in
+JSON-RPC 2.0's own error, a notification nothing. Through the session's resizes, its rows and its
+columns shrunk and grown, the history the pane holds once it applied each frame is the one
+`capture --history` prints, row for row. A pane that comes late gets the latest screen in
 one frame, not what led to it. When the session ends, the last frame shows its last screen, output
 that comes with the ending included, never an older screen a checkpoint holds, and the command
 exits as `attach` does of that ending, as it does when the session's daemon closes the table's
@@ -97,6 +99,11 @@ def gridText (g : Grid) : String := String.join (g.lines.map rowText)
 /-- The text the pane's grid shows, empty before its first frame. -/
 def shown (p : Peer) : IO String := do
   return ((← held p).map gridText).getD ""
+
+/-- The history a pane holds once it applied each frame it was written, by serve-table 2's rule
+(`Edit.apply`): each row's runs, oldest first, or none for a row it holds a gap for. -/
+def heldHistory (p : Peer) : IO (List (Option (List Span))) := do
+  return ((← frames p).filterMap id).foldl (fun copy f => Edit.apply copy f.passed.history) []
 
 /-- Wait, under the hang guard, for the pane's grid to show `text`. -/
 def awaitShown (p : Peer) (text : String) : IO Bool :=
@@ -279,6 +286,49 @@ private def controlChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
         (expected.all (·.isSome) && answers.all (errorOf · == some "-32602") &&
           answers.map errorText == expected)
         s!"a control's params that do not read get -32602 by its id, in the words serve's codec uses for its own methods, and a size outside 1 to 1000 serve's own refusal ({answers.map whyOf})"
+    discard <| p.close
+  finally
+    reapOrKill p.child 1000
+
+/-- A table through its session's resizes, its rows grown and shrunk, its columns shrunk and grown
+and its rows grown again, each by the pane's `ui/resize`, with 40 lines printed after each: the
+history the pane holds once it applied each frame (`Edit.apply`) is still the history
+`capture --history` prints, row for row, the rows a shrink pushed into it and those a grow took back
+to the screen included. The table's watch follows its session's terminal at its size, so that the
+daemon restarts it at each resize and repaints the session's terminal to it at that size. -/
+private def resizedChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
+  let name := "resized-table"
+  let script :=
+    "stty -echo; echo resized-ready; i=0; while read a; do j=0; " ++
+      "while [ $j -lt 40 ]; do i=$((i+1)); echo \"line $i\"; j=$((j+1)); done; done"
+  let ready ← started e name script "resized-ready"
+  let p ← Pane.start panes e #[name]
+  try
+    let appeared ← awaitShown p "resized-ready"
+    let mut kept := true
+    let mut copied := 0
+    for (rows, cols, k) in
+      ([(30, 80, 1), (20, 80, 2), (20, 50, 3), (20, 80, 4), (30, 80, 5)] :
+        List (Nat × Nat × Nat)) do
+      p.say (request (10 + k) "ui/resize" (sizing rows cols))
+      let resized ← p.answer (10 + k)
+      p.say (request (20 + k) "ui/input" (typing "\r"))
+      let typed ← p.answer (20 + k)
+      let printed ← e.awaitCapture name s!"line {40 * k}"
+      let held ←
+        await s!"the pane's history of {name} to be what capture --history prints, {rows} by {cols}"
+            do
+            let captured := (← e.out #["capture", "--history", name]).splitOn "\n"
+            -- the history is what `capture --history` prints before the screen's rows
+            let history := captured.take (captured.length - (rows + 1))
+            let copy ← heldHistory p
+            return copy.length == history.length &&
+                (copy.zip history).all fun (row, line) => row.any (rowText · == line ++ "\n")
+      if held then
+        copied := copied + 1
+      kept := kept && numbers resized && numbers typed && printed && held
+    expect (ready && appeared && kept)
+        s!"a table through its session's resizes, its rows and its columns shrunk and grown, holds the history capture --history prints, row for row ({copied} of 5 sizes, {(← heldHistory p).length} rows held)"
     discard <| p.close
   finally
     reapOrKill p.child 1000
@@ -1209,6 +1259,7 @@ def run : IO UInt32 :=
       helloChecks panes e
       penChecks panes e
       controlChecks panes e
+      resizedChecks panes e
       earlyChecks panes e
       readOnlyChecks panes e
       lateChecks panes e

@@ -36,11 +36,13 @@ terminal as rows: the screen's table, whose lines it keeps in a grid of its own 
 each step of the session's program, what `capture` prints, with the cursor `info` reports, each
 update carrying only lines that changed and the last one how the session ended; and the history's
 log, whose lines and drops are the lines that scrolled off, as `capture --history` prints them,
-though its `serve` stopped through a burst past what its daemon holds for it, each line it reports
-in its own place and none twice. It
+though its `serve` stopped through a burst past what its daemon holds for it, or through its
+session's resizes, its rows and its columns shrunk and grown, each line it reports in its own place
+and none twice. It
 attaches to a session as a terminal client does: the stream's bytes, base64 in each update, open
 with the synchronized repaint, then carry what the session prints; it types into the session, sizes
-it, detaches, and hears the session's end in the stream's last update; an attach whose daemon
+it, detaches, and hears the session's end in the stream's last update; an attach that sizes its
+session is sent no repaint when another attach resizes it; an attach whose daemon
 hung up on its connection while `serve` held it back, its client not reading, refuses the keys and
 the size sent after with -32001, never `done`, and a key sent while a killed session's daemon
 drains, reading nothing, never reaches its program and is never answered `done`; and a key or a
@@ -2330,6 +2332,136 @@ private def stoppedWatch (e : Env) : IO Unit := do
     e.killAll #[name]
     discard <| q.close
 
+/-- A history watch through its session's resizes, its rows grown, then shrunk, then its columns
+shrunk and grown, each by an attach that sizes the session, with 40 lines printed after each: its
+lines and its counted gaps, in order, are still each line that scrolled off, as `capture --history`
+prints them, every line it reports in its own place and none twice. The watch follows its session's
+terminal at its size, so that the daemon restarts it at each resize, from the counts of the output
+it was sent; the shrink pushes rows of the screen into the history that the watch was never sent as
+output, which its restart reports, and none that a look reported before. -/
+private def resizedWatch (e : Env) : IO Unit := do
+  let name := "resized-watch"
+  let script :=
+    "stty -echo; echo resized-ready; i=0; while read a; do j=0; " ++
+      "while [ $j -lt 40 ]; do i=$((i+1)); echo \"line $i\"; j=$((j+1)); done; done"
+  let q ← Peer.ready e "resized-suite"
+  try
+    let (started, _, _) ← e.cli #["start", name, "/bin/sh", "-c", script]
+    let ready ← e.awaitCapture name "resized-ready"
+    q.say (request 2 "session/history" (named name))
+    let opened ← q.answer 2
+    q.say (request 3 "session/attach" (named name))
+    let attached ← q.answer 3
+    let mut followed := true
+    for (cols, rows, k) in
+      ([(80, 30, 1), (80, 20, 2), (50, 20, 3), (80, 20, 4)] : List (Nat × Nat × Nat)) do
+      q.say
+          (request (10 + k) "session/resize"
+            (onAttach 3 [("cols", .int cols), ("rows", .int rows)]))
+      let resized ← q.answer (10 + k)
+      let sized ←
+        await s!"{name} to be {cols} by {rows}" do
+            return (← e.info name "cols") == some (toString cols) &&
+                (← e.info name "rows") == some (toString rows)
+      q.say
+          (request (20 + k) "session/send"
+            (named name [("data", .str (Base64.encode "\r".toUTF8.toList))]))
+      let sent ← q.answer (20 + k)
+      let printed ← e.awaitCapture name s!"line {40 * k}"
+      followed :=
+        followed && answerOf resized == some ("done", "0") && sized &&
+          answerOf sent == some ("done", "0") &&
+          printed
+    let places ← IO.mkRef ([] : List (Option String))
+    let wanted ← IO.mkRef ([] : List String)
+    let carried ←
+      await s!"the history watch of {name} to carry what capture --history prints" do
+          let read :=
+            ((← q.notes "session/history/changed").filter fun note =>
+                  textAt? note ["params", "subscription"] == some "2").flatMap
+              fun note =>
+              let gaps := ((textAt? note ["params", "dropped"]).bind String.toNat?).getD 0
+              let kept :=
+                match at? note ["params", "lines"] with
+                | some (.arr lines) => lines.map (textAt? · ["text"])
+                | _ => []
+              List.replicate gaps none ++ kept
+          places.set read
+          let captured := (← e.out #["capture", "--history", name]).splitOn "\n"
+          -- the history is what `capture --history` prints before the screen's 20 rows
+          let history := captured.take (captured.length - 21)
+          wanted.set history
+          return history.any (· == "line 120") && read.length == history.length &&
+              (read.zip history).all fun (place, line) => place.all (· == line)
+    let read ← places.get
+    let history ← wanted.get
+    expect
+        (started == 0 && ready && answerOf opened == some ("done", "0") &&
+          answerOf attached == some ("done", "0") &&
+          followed &&
+          carried)
+        s!"a history watch through its session's resizes, its rows grown and shrunk and its columns shrunk and grown, still carries each line that scrolled off, every line it reports in its own place and none twice ({answerOf opened}, {answerOf attached}, {followed}, {read.length} places of {history.length}, {(read.filter (·.isNone)).length} dropped)"
+  finally
+    e.killAll #[name]
+    discard <| q.close
+
+/-- An attach that sizes its session is sent no repaint when another attach resizes the session:
+no synchronized update and no erasure of the saved lines (`ED 3`), only the output that follows,
+since its own terminal lays the screen out and keeps its own history; nor is the attach whose size
+the session takes. -/
+private def sizedTypists (e : Env) : IO Unit := do
+  let name := "sized-typists"
+  let script := "seq -f 'row %g' 1 40; while read a; do echo \"typed $a\"; done"
+  let q ← Peer.ready e "typists-suite"
+  try
+    let (started, _, _) ← e.cli #["start", name, "/bin/sh", "-c", script]
+    let ready ← e.awaitCapture name "row 40"
+    q.say (request 2 "session/attach" (named name))
+    let first ← q.answer 2
+    q.say (request 3 "session/resize" (onAttach 2 [("cols", .int 80), ("rows", .int 24)]))
+    let ownSize ← q.answer 3
+    q.say (request 4 "session/attach" (named name))
+    let second ← q.answer 4
+    let painted ←
+      await "each attach's stream to hold its repaint" do
+          return hasBytes (← q.stream 2) Terminal.Render.syncEnd &&
+              hasBytes (← q.stream 4) Terminal.Render.syncEnd
+    let firstBefore := (← q.stream 2).size
+    let secondBefore := (← q.stream 4).size
+    q.say (request 5 "session/resize" (onAttach 4 [("cols", .int 100), ("rows", .int 30)]))
+    let resized ← q.answer 5
+    let sized ←
+      await s!"{name} to be 100 by 30" do
+          return (← e.info name "cols") == some "100" && (← e.info name "rows") == some "30"
+    q.say
+        (request 6 "session/input"
+          (onAttach 4 [("data", .str (Base64.encode "mark\r".toUTF8.toList))]))
+    let typed ← q.answer 6
+    let seen ←
+      await "each attach's stream to show typed mark" do
+          return hasText (← q.stream 2) "typed mark" && hasText (← q.stream 4) "typed mark"
+    let firstAll ← q.stream 2
+    let secondAll ← q.stream 4
+    let firstAfter := firstAll.extract firstBefore firstAll.size
+    let secondAfter := secondAll.extract secondBefore secondAll.size
+    let quiet (bytes : ByteArray) : Bool :=
+      !hasBytes bytes Terminal.Render.syncBegin && !hasBytes bytes (Terminal.Render.csiNum 3 0x4A)
+    expect
+        (started == 0 && ready && answerOf first == some ("done", "0") &&
+          answerOf ownSize == some ("done", "0") &&
+          answerOf second == some ("done", "0") &&
+          painted &&
+          answerOf resized == some ("done", "0") &&
+          sized &&
+          answerOf typed == some ("done", "0") &&
+          seen &&
+          quiet firstAfter &&
+          quiet secondAfter)
+        s!"an attach that sizes its session is sent no repaint and no erasure of the saved lines when another attach resizes the session, only the output after, and nor is the attach that resized ({answerOf ownSize}, {painted}, {answerOf resized}, {sized}, {seen}, {quiet firstAfter}, {quiet secondAfter})"
+  finally
+    e.killAll #[name]
+    discard <| q.close
+
 /-- Once its input ends, `serve` writes the response of every line it read, each once its requests
 answer, then exits: two waits on a session that ends only once the suite types a line, input ending
 while both wait, each get the session's ending, program 4, and `serve` exits 0. -/
@@ -2518,6 +2650,8 @@ private def peerChecks (e : Env) : IO Unit := do
     dropChecks e p
     turnsChecks e
     stoppedWatch e
+    resizedWatch e
+    sizedTypists e
     owedChecks e
     endedChecks e
     closedChecks e

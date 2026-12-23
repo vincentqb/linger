@@ -62,19 +62,25 @@ theorem inherit_none (s t : State) (id : Nat)
       cases h
 
 /-- What a leaving owes the pty changes the terminal and whether the session is unsaved alone, and
-asks the pty's resize alone. -/
+asks the pty's resize alone, with the restarts it owes the connections that follow the session's
+size. -/
 theorem inherit_frame (s t : State) (id : Nat) :
     (∃ vt dirty,
         (inherit s t id).1 =
           { t with
             vt, dirty }) ∧
-      ∀ e ∈ (inherit s t id).2, ∃ cols rows, e = .resizePty cols rows := by
+      ∀ e ∈ (inherit s t id).2,
+        (∃ cols rows, e = .resizePty cols rows) ∨ ∃ to since, e = .restart to since := by
   rcases inherit_eq s t id with e | ⟨-, -, o, -, e⟩ <;> rw [e]
   · exact ⟨⟨t.vt, t.dirty, rfl⟩, fun _ h => absurd h List.not_mem_nil⟩
   · unfold resize
     split
     · exact ⟨⟨t.vt, t.dirty, rfl⟩, fun _ h => absurd h List.not_mem_nil⟩
-    · exact ⟨⟨_, _, rfl⟩, fun _ h => ⟨_, _, List.mem_singleton.mp h⟩⟩
+    · refine ⟨⟨_, _, rfl⟩, fun _ h => ?_⟩
+      rcases List.mem_cons.mp h with h | h
+      · exact .inl ⟨_, _, h⟩
+      · obtain ⟨_, _, rfl⟩ := List.mem_map.mp h
+        exact .inr ⟨_, _, rfl⟩
 
 /-- What a leaving owes the pty is nothing, or, before the session ended, a resize of the terminal
 that marks the session unsaved and asks the pty that resize. -/
@@ -143,14 +149,16 @@ theorem sizeOwner_mem {t : State} {o : Peer} (h : sizeOwner t = some o) :
 
 /-- A disconnect is the record's removal and what it owes the program and the store
 (`dropConnection`), then what the leaving owes the pty (`inherit`), which changes the terminal and
-whether the session is unsaved alone and asks the pty's resize alone. -/
+whether the session is unsaved alone and asks the pty's resize alone, with the restarts it owes the
+connections that follow the session's size. -/
 theorem closeClient_frame (s : State) (id : Nat) :
     (∃ vt dirty,
         (closeClient s id).1 =
           { (dropConnection s id).1 with
             vt, dirty }) ∧
       (closeClient s id).2 = (dropConnection s id).2 ++ (inherit s (dropConnection s id).1 id).2 ∧
-      ∀ e ∈ (inherit s (dropConnection s id).1 id).2, ∃ cols rows, e = .resizePty cols rows :=
+      ∀ e ∈ (inherit s (dropConnection s id).1 id).2,
+        (∃ cols rows, e = .resizePty cols rows) ∨ ∃ to since, e = .restart to since :=
   ⟨(inherit_frame s (dropConnection s id).1 id).1, rfl, (inherit_frame s _ id).2⟩
 
 /-- A disconnect removes every record of the connection and changes nothing else but the terminal
@@ -220,11 +228,13 @@ theorem dropConnection_effects (s : State) (id : Nat) :
   · exact .inr (hfocus eff h)
 
 /-- Every effect of a disconnect is a checkpoint, the focus report that tells the program nobody
-can type into it any more, or the pty's resize its leaving owes. -/
+can type into it any more, or the pty's resize its leaving owes, with the restarts that resize owes
+the connections that follow the session's size. -/
 theorem closeClient_effects (s : State) (id : Nat) :
     ∀ e ∈ (closeClient s id).2,
       e = .checkpoint ∨
-        e = .writePty (focusReport false) ∨ ∃ cols rows, e = .resizePty cols rows := by
+        e = .writePty (focusReport false) ∨
+        (∃ cols rows, e = .resizePty cols rows) ∨ ∃ to since, e = .restart to since := by
   obtain ⟨-, effects, resizes⟩ := closeClient_frame s id
   intro eff h
   rw [effects] at h
@@ -486,15 +496,16 @@ theorem step_malformed_none (s : State) (id : Nat) (hc : s.client? id = none) :
 /-- Closing a client preserves every field except its roster entry, the terminal and the
 dirty flag. Before the session ended, its complete effect list is the focus report the leaver
 owes the program, if any, then possibly one checkpoint, then the pty's resize its leaving owes,
-if any. The runtime must deliver this event after intentional closes as well as after EOF; the IO
-consumer is checked in `Linger.Session.Suites.Attach`. -/
+if any, with the restarts it owes the connections that follow the session's size. The runtime
+must deliver this event after intentional closes as well as after EOF; the IO consumer is checked
+in `Linger.Session.Suites.Attach`. -/
 theorem step_closed_frame (s : State) (id : Nat) (unended : s.ended = none) :
     (step s (.closed id)).1 =
         { s with
           clients := s.clients.filter (·.id != id), vt := (step s (.closed id)).1.vt,
           dirty := (step s (.closed id)).1.dirty } ∧
       ∃ heir : List (Effect Plan),
-        (∀ e ∈ heir, ∃ cols rows, e = .resizePty cols rows) ∧
+        (∀ e ∈ heir, (∃ cols rows, e = .resizePty cols rows) ∨ ∃ to since, e = .restart to since) ∧
           ((step s (.closed id)).2 =
               focusEffects ((s.client? id).any (·.mode == .writable)) s.focused (s.dropClient id) ++
                 heir ∨

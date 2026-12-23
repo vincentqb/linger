@@ -182,6 +182,34 @@ theorem clients_see_screen_rejects_attached_capture :
         Replay.start Render.screenText Render.history := by
   sorry
 
+theorem clients_follow_size :
+    ClientsFollowSize.of Session.impl Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes := by
+  sorry
+
+@[kills clients_follow_size]
+theorem clients_follow_size_rejects_unrestarted :
+    ¬ClientsFollowSize.of (Session.Machine.without Effect.restarts Session.impl) Vt.Vt.colCount
+        Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes := by
+  sorry
+
+@[kills clients_follow_size]
+theorem clients_follow_size_rejects_unsized :
+    ¬ClientsFollowSize.of (Session.Machine.without Effect.sizes Session.impl) Vt.Vt.colCount
+        Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes := by
+  sorry
+
+@[kills clients_follow_size]
+theorem clients_follow_size_rejects_every :
+    ¬ClientsFollowSize.of (Session.Machine.restartsAttached Session.impl) Vt.Vt.colCount
+        Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes := by
+  sorry
+
+@[kills clients_follow_size]
+theorem clients_follow_size_rejects_late :
+    ¬ClientsFollowSize.of (Session.Machine.restartsLate Vt.Vt.pushes Vt.Vt.takes Session.impl)
+        Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes := by
+  sorry
+
 theorem screen_is_output :
     ScreenIsOutput.of Session.impl Vt.Vt.feed Vt.Vt.resize Mediation.feed := by sorry
 
@@ -303,38 +331,38 @@ theorem queue_exact_rejects_uncounted :
   sorry
 
 theorem outbox_exact :
-    Session.Outbox.Exact Session.outbox Session.wire Replay.start Vt.Vt.pushes Vt.Vt.takes
-      Render.sbRows := by
+    Session.Outbox.Exact Session.outbox Session.wire Replay.start Vt.Vt.colCount Vt.Vt.rowCount
+      Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
   sorry
 
 @[kills outbox_exact]
 theorem outbox_exact_rejects_cutting :
     ¬Session.Outbox.Exact (Session.Outbox.cutsPast Session.wire Session.outbox) Session.wire
-        Replay.start Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
+        Replay.start Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
   sorry
 
 @[kills outbox_exact]
 theorem outbox_exact_rejects_dropping_notices :
     ¬Session.Outbox.Exact (Session.Outbox.dropsHeld Session.outbox) Session.wire Replay.start
-        Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
+        Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
   sorry
 
 @[kills outbox_exact]
 theorem outbox_exact_rejects_resuming :
     ¬Session.Outbox.Exact (Session.Outbox.resumes Session.wire Session.outbox) Session.wire
-        Replay.start Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
+        Replay.start Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
   sorry
 
 @[kills outbox_exact]
 theorem outbox_exact_rejects_hoarding :
     ¬Session.Outbox.Exact (Session.Outbox.hoards Session.outbox) Session.wire Replay.start
-        Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
+        Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
   sorry
 
 @[kills outbox_exact]
 theorem outbox_exact_rejects_reading :
     ¬Session.Outbox.Exact (Session.Outbox.readsAll Session.outbox) Session.wire Replay.start
-        Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
+        Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
   sorry
 
 @[kills outbox_exact]
@@ -342,7 +370,22 @@ theorem outbox_exact_rejects_uncounted :
     ¬Session.Outbox.Exact
         (Session.Outbox.uncounted Session.wire Vt.Vt.pushes Vt.Vt.takes Render.sbRows
           Session.outbox)
-        Session.wire Replay.start Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
+        Session.wire Replay.start Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes
+        Render.sbRows := by
+  sorry
+
+@[kills outbox_exact]
+theorem outbox_exact_rejects_unsized :
+    ¬Session.Outbox.Exact
+        (Session.Outbox.unsized Session.wire Vt.Vt.colCount Vt.Vt.rowCount Session.outbox)
+        Session.wire Replay.start Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes
+        Render.sbRows := by
+  sorry
+
+@[kills outbox_exact]
+theorem outbox_exact_rejects_unrestarting :
+    ¬Session.Outbox.Exact (Session.Outbox.unrestarting Session.outbox) Session.wire Replay.start
+        Vt.Vt.colCount Vt.Vt.rowCount Vt.Vt.pushes Vt.Vt.takes Render.sbRows := by
   sorry
 
 theorem framing_exact : Session.FramingExact Session.framer Session.wire := by sorry

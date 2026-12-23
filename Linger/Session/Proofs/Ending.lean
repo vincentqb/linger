@@ -83,7 +83,9 @@ theorem step_malformed_no_record (s : State) (id : Nat) (r : Record) :
   · intro h
     rcases List.mem_cons.mp h with h | h
     · cases h
-    · rcases closed_effects s id _ (by simpa only [step] using h) with h | h | ⟨_, _, h⟩ <;> cases h
+    · rcases closed_effects s id _ (by simpa only [step] using h) with h | h | ⟨_, _, h⟩ |
+          ⟨_, _, h⟩ <;>
+        cases h
 
 /-- An event that does not end the session leaves no end record, whether the session ended before
 or not. -/
@@ -97,7 +99,7 @@ theorem step_quiet_no_record (s : State) (ev : Event) (quiet : (ev.ends true).is
   | malformed id => exact step_malformed_no_record s id r
   | closed id =>
     intro h
-    rcases closed_effects s id _ h with h | h | ⟨_, _, h⟩ <;> cases h
+    rcases closed_effects s id _ h with h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
   | connected id =>
     simp only [step]
     split <;> (try split) <;> simp
@@ -159,7 +161,7 @@ theorem step_record_iff_unended (s : State) (ev : Event) (r : Record) (unended :
   | closed id =>
     simp only [Event.ends, reduceCtorEq, false_and, exists_false, iff_false]
     intro h
-    rcases closed_effects s id _ h with h | h | ⟨_, _, h⟩ <;> cases h
+    rcases closed_effects s id _ h with h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
   | connected id =>
     simp only [step]
     split <;> (try split) <;> simp [Event.ends]
@@ -252,7 +254,9 @@ theorem step_malformed_no_final (s : State) (id : Nat) :
   · intro h
     rcases List.mem_cons.mp h with h | h
     · cases h
-    · rcases closed_effects s id _ (by simpa only [step] using h) with h | h | ⟨_, _, h⟩ <;> cases h
+    · rcases closed_effects s id _ (by simpa only [step] using h) with h | h | ⟨_, _, h⟩ |
+          ⟨_, _, h⟩ <;>
+        cases h
 
 /-- **A program's own end leaves its final screen, and nothing else does**: before the session
 ended, an event saves the session's terminal as the name's final screen exactly when it is the
@@ -284,7 +288,7 @@ theorem step_final_screen (s : State) (ev : Event) (unended : s.ended = none) :
   | closed id =>
     simp only [reduceCtorEq, exists_false, iff_false]
     intro h
-    rcases closed_effects s id _ h with h | h | ⟨_, _, h⟩ <;> cases h
+    rcases closed_effects s id _ h with h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
   | connected id =>
     simp only [reduceCtorEq, exists_false, iff_false, step]
     split <;> (try split) <;> simp
@@ -316,7 +320,7 @@ theorem step_quiet_no_final (s : State) (ev : Event) (quiet : (ev.ends true).isN
   | malformed id => exact step_malformed_no_final s id
   | closed id =>
     intro h
-    rcases closed_effects s id _ h with h | h | ⟨_, _, h⟩ <;> cases h
+    rcases closed_effects s id _ h with h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
   | connected id =>
     simp only [step]
     split <;> (try split) <;> simp
@@ -484,7 +488,7 @@ theorem onMsg_untold (s : State) (c : Peer) (m : Msg) (unended : s.ended = none)
         outputMsgs
       dsimp only
       repeat' split
-    all_goals simp_all [setClient_ended]
+    all_goals simp_all [setClient_ended, Outbox.sized]
 
 /-- Before the session ends, an event that does not end it tells nobody how it ended. -/
 theorem step_untold (s : State) (ev : Event) (unended : s.ended = none)
@@ -511,11 +515,12 @@ theorem step_untold (s : State) (ev : Event) (unended : s.ended = none)
     · intro h
       rcases List.mem_cons.mp h with h | h
       · cases h
-      · rcases closed_effects s cid _ (by simpa only [step] using h) with h | h | ⟨_, _, h⟩ <;>
+      · rcases closed_effects s cid _ (by simpa only [step] using h) with h | h | ⟨_, _, h⟩ |
+            ⟨_, _, h⟩ <;>
           cases h
   | closed cid =>
     intro h
-    rcases closed_effects s cid _ h with h | h | ⟨_, _, h⟩ <;> cases h
+    rcases closed_effects s cid _ h with h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
   | connected cid =>
     simp only [step]
     split
@@ -1565,10 +1570,10 @@ theorem step_stops_only (s : State) (ev : Event) (stops : (step s ev).2.any Effe
       rcases List.mem_cons.mp mem with rfl | mem
       · cases se
       · rcases closed_effects s id e (by simpa only [step] using mem) with
-          rfl | rfl | ⟨_, _, rfl⟩ <;> cases se
+           rfl | rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases se
   | closed id =>
     obtain ⟨e, mem, se⟩ := List.any_eq_true.mp stops
-    rcases closed_effects s id e mem with rfl | rfl | ⟨_, _, rfl⟩ <;> cases se
+    rcases closed_effects s id e mem with rfl | rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases se
   | connected id =>
     simp only [step] at stops
     split at stops
@@ -1639,7 +1644,7 @@ theorem step_saves_only (s : State) (ev : Event) :
   | closed id =>
     refine ⟨fun _ => .inr (.inl rfl), fun _ drops => ?_⟩
     obtain ⟨e, mem, de⟩ := List.any_eq_true.mp drops
-    rcases closed_effects s id e mem with rfl | rfl | ⟨_, _, rfl⟩ <;> cases de
+    rcases closed_effects s id e mem with rfl | rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases de
   | msg id m =>
     refine ⟨fun saves => ?_, fun unended drops => ?_⟩
     · cases hc : s.client? id with
@@ -1663,7 +1668,7 @@ theorem step_saves_only (s : State) (ev : Event) :
       rcases List.mem_cons.mp mem with rfl | mem
       · cases de
       · rcases closed_effects s id e (by simpa only [step] using mem) with
-          rfl | rfl | ⟨_, _, rfl⟩ <;> cases de
+           rfl | rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases de
   | connected id =>
     simp only [step]
     split
@@ -1700,7 +1705,7 @@ resize its leaving owes. -/
 theorem step_closed_closeOnly (s : State) (id : Nat) :
     (step s (.closed id)).2.all Effect.closeOnly = true :=
   List.all_eq_true.mpr fun e mem => by
-    rcases closed_effects s id e mem with rfl | rfl | ⟨_, _, rfl⟩ <;> rfl
+    rcases closed_effects s id e mem with rfl | rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> rfl
 
 /-- A connection's close leaves the terminal as it was, but for the resize its leaving owes the
 pty, which it asks. -/
@@ -1863,13 +1868,14 @@ session: each event asks only what answers a connection and the discards a kill 
 and each request from a connection the session holds a record of is answered as its ending is
 told (`Ending.told`). -/
 
-/-- Once the session ended, an attach of a connection not yet attached asks the repaint of the
-screen as it stands, then the messages that tell the ending, and discards nothing the ending
-kept. -/
+/-- Once the session ended, an attach of a connection not yet attached asks the size of the screen
+as it stands and its repaint, then the messages that tell the ending, and discards nothing the
+ending kept. -/
 theorem onMsg_attach_ended (s : State) (c : Peer) (mode : Mode) (cols rows : UInt32)
     (h : c.attached = false) (e : Ending) (he : s.ended = some e) :
     (onMsg s c (.attach mode cols rows)).2 =
-      .replay c.id (Replay.start s.vt) :: e.told.map (Effect.send c.id) := by
+      .send c.id (Outbox.sized Vt.Vt.colCount Vt.Vt.rowCount s.vt) ::
+        .replay c.id (Replay.start s.vt) :: e.told.map (Effect.send c.id) := by
   unfold onMsg
   dsimp only
   simp only [h, Bool.false_eq_true, ↓reduceIte, setClient_ended, he]
@@ -2048,7 +2054,7 @@ theorem ended_answers_holds {W : Type} (load : List UInt8 → Option (State × W
             cases ha : c.attached
             · rw [onMsg_attach_ended s c mode cols rows ha _ he]
               simp [Wire.Msg.asks, Wire.Msg.drives, Wire.Msg.isUpgrade, Wire.Msg.isAttach,
-                Ending.told, Effect.sendsTo, Effect.replaysTo]
+                Ending.told, Effect.sendsTo, Effect.replaysTo, Effect.sizes, Outbox.sized]
             · rw [onMsg_attach_already s c mode cols rows ha]
               simp [Wire.Msg.asks, Wire.Msg.drives, Wire.Msg.isAttach, Effect.sendsTo]
           | _ =>

@@ -106,9 +106,10 @@ theorem resize_fits (s : State) (cols rows : UInt32) : ∀ e ∈ (resize s cols 
   unfold resize at he
   split at he
   · simp at he
-  · simp only [List.mem_singleton] at he
-    subst he
-    trivial
+  · rcases List.mem_cons.mp he with rfl | he
+    · trivial
+    · obtain ⟨_, _, rfl⟩ := List.mem_map.mp he
+      trivial
 
 theorem resizeOwned_fits (s : State) (c : Peer) : ∀ e ∈ (resizeOwned s c).2, e.Fits := by
   intro e he
@@ -162,10 +163,16 @@ theorem onMsg_fits (s : State) (c : Peer) (m : Msg) : ∀ e ∈ (onMsg s c m).2,
       · intro e he
         rcases List.mem_cons.mp he with rfl | he
         · trivial
-        · exact told_fits _ _ e he
-      · exact
-          fits_append (fits_append (resizeOwned_fits _ _) (focusEffects_fits _ _ _))
-            (fits_single trivial)
+        · rcases List.mem_cons.mp he with rfl | he
+          · trivial
+          · exact told_fits _ _ e he
+      · refine fits_append (fits_append (resizeOwned_fits _ _) (focusEffects_fits _ _ _)) ?_
+        intro e he
+        rcases List.mem_cons.mp he with rfl | he
+        · trivial
+        · rw [List.mem_singleton] at he
+          subst he
+          trivial
   | input bytes =>
     simp only [onMsg]
     split
@@ -273,13 +280,14 @@ theorem onMsg_fits (s : State) (c : Peer) (m : Msg) : ∀ e ∈ (onMsg s c m).2,
   | done
   | err _
   | dropped _
-  | missed _ _ =>
+  | missed _ _
+  | sized _ _ =>
     simp only [onMsg]
     exact fits_nil
 
 theorem closeClient_fits (s : State) (id : Nat) : ∀ e ∈ (closeClient s id).2, e.Fits := by
   intro e he
-  rcases closeClient_effects s id e he with rfl | rfl | ⟨_, _, rfl⟩ <;> trivial
+  rcases closeClient_effects s id e he with rfl | rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> trivial
 
 theorem conclude_fits (s : State) (ending : Ending) (keep : Bool) :
     ∀ e ∈ (conclude s ending keep).2, e.Fits := by

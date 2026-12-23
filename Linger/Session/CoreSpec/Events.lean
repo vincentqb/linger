@@ -104,6 +104,12 @@ structure Peer where
 @[expose]
 def Peer.unheld (c : Peer) : Peer := { c with held := "" }
 
+/-- Whether a connection follows the session's terminal at its size: it attached, with a terminal
+that has no size of its own, 0 in either, as a watch has, and as a terminal has before it says its
+size, of either mode. -/
+@[expose]
+def Peer.follows (c : Peer) : Bool := c.attached && (c.cols == 0 || c.rows == 0)
+
 /-- Whether a message from a connection with the record `c` is a request that expects a reply: an
 attach, a kill, an `info`, as `ls` and `rename` ask, a capture (`screen`, `history`), a `wait`, an
 upgrade and a tag this version does not know; and keys, key events and a size from a connection
@@ -397,6 +403,12 @@ inductive Effect (Plan : Type) where
   | send (id : Nat) (m : Msg)
   /-- Stream a captured repaint to a connection ahead of its later output. -/
   | replay (id : Nat) (plan : Plan)
+  /-- Restart the connection `id`, which follows the session's terminal at its size, as that size
+  changes: after the output the connection was sent, the outbox repaints the terminal as it then
+  stands, after what the connection missed of its history since the counts `since` of the
+  terminal as that output leaves it, the rows that entered the history and those that left it back
+  to the screen, and the terminal's size (`Outbox.restarted`). -/
+  | restart (id : Nat) (since : Nat × Nat)
   /-- Close a connection. -/
   | close (id : Nat)
   /-- Write bytes to the child through the pty. -/
@@ -499,6 +511,18 @@ def Effect.resizes {Plan : Type} : Effect Plan → Bool
 @[expose]
 def Effect.replays {Plan : Type} : Effect Plan → Bool
   | .replay .. => true
+  | _ => false
+
+/-- Whether an effect restarts a connection. -/
+@[expose]
+def Effect.restarts {Plan : Type} : Effect Plan → Bool
+  | .restart .. => true
+  | _ => false
+
+/-- Whether an effect tells a connection the size of the terminal the repaint after it shows. -/
+@[expose]
+def Effect.sizes {Plan : Type} : Effect Plan → Bool
+  | .send _ (.sized ..) => true
   | _ => false
 
 /-- Whether an effect ends the session's processes. -/
@@ -627,12 +651,14 @@ def focusIn : List UInt8 := [0x1B, 0x5B, 0x49]
 /-- Whether an effect is one a connection's close may ask: a save of the checkpoint, the report
 that the terminal lost focus (`focusOut`), owed to a program that asked for focus reports once the
 last connection that could type is gone, or the pty's resize, owed when the connection owned the
-session's size (`Size.heir`). -/
+session's size (`Size.heir`), and the restarts that resize owes the connections that follow the
+session's size (`Peer.follows`). -/
 @[expose]
 def Effect.closeOnly {Plan : Type} : Effect Plan → Bool
   | .checkpoint => true
   | .writePty bytes => bytes == focusOut
   | .resizePty _ _ => true
+  | .restart .. => true
   | _ => false
 
 /-- Whether an event is a tick of the session's clock. -/
@@ -1289,13 +1315,13 @@ a save; before the session ended (`Trace.unended`), only an ending deletes the c
 writer's kill (`Event.kills` at `.msg`) asks exactly the stop and the close of its connection
 (`Kill.only`), what a kill of an ended session asks being in `EndedAnswers`; a writer's kill
 leaves the terminal as it was; and a connection's close asks at most a save, the report that the
-program lost focus and the pty's resize (`Effect.closeOnly`), and leaves the terminal as it was,
-but for that resize. The stop sequence is linger's ending (`Stop.ending`), its signals, their order,
-whom each reaches and how long the daemon then waits: SIGHUP to the program's group, then SIGKILL
-to it, each followed by the grace; and it leaves running no process of any list `alive` of members
-of the program's group. `stops_exactly` takes what this rests on of the host as hypotheses: that
-SIGKILL ends a process within the grace (`Signal.Ends gone`), and that a signal to a group reaches
-each of its members (`Os.Signal.Group member reaches`). -/
+program lost focus, the pty's resize and the restarts it owes (`Effect.closeOnly`), and leaves the
+terminal as it was, but for that resize. The stop sequence is linger's ending (`Stop.ending`), its
+signals, their order, whom each reaches and how long the daemon then waits: SIGHUP to the program's
+group, then SIGKILL to it, each followed by the grace; and it leaves running no process of any list
+`alive` of members of the program's group. `stops_exactly` takes what this rests on of the host as
+hypotheses: that SIGKILL ends a process within the grace (`Signal.Ends gone`), and that a signal to
+a group reaches each of its members (`Os.Signal.Group member reaches`). -/
 @[expose, reducible]
 def StopsExactly {V S W T Plan : Type}
     (boot : V → List (String × String) → List (String × String) → S)
@@ -1353,10 +1379,10 @@ and a size from a connection not attached, as `send` and `resize` open them, are
 typed and sized nowhere, and from an attached one ask nothing; a writer's upgrade, from a
 connection not attached, is told it and replaces nothing; a writer's kill discards the checkpoint
 and the final screen, as a kill with no daemon does, is told the ending and its connection closes;
-and an attach shows a screen, is told the ending and nothing else, and discards nothing: the daemon
-cannot tell a person's attach from a program's, nor an interrupted session from one a kill ended,
-and once the name is free a visit does with what the ending kept what its viewer may
-(`Linger.App.Recovery.visit`). -/
+and an attach shows a screen, after the size it shows (`Effect.sizes`), is told the ending and
+nothing else, and discards nothing: the daemon cannot tell a person's attach from a program's, nor
+an interrupted session from one a kill ended, and once the name is free a visit does with what the
+ending kept what its viewer may (`Linger.App.Recovery.visit`). -/
 @[expose, reducible]
 def EndedAnswers {V S W Plan : Type} [DecidableEq Plan]
     (boot : V → List (String × String) → List (String × String) → S)
@@ -1385,7 +1411,7 @@ def EndedAnswers {V S W Plan : Type} [DecidableEq Plan]
                         [Effect.close id]) &&
                   (!m.isAttach || c.attached ||
                     (step s (.msg id m)).2.any (Effect.replaysTo id) &&
-                      (step s (.msg id m)).2.filter (Effect.sendsTo id) ==
+                      (step s (.msg id m)).2.filter (fun f => f.sendsTo id && !f.sizes) ==
                         e.told.map (Effect.send id) &&
                       !(step s (.msg id m)).2.contains Effect.dropCheckpoint)) =
           true

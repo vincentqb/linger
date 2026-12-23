@@ -297,11 +297,14 @@ changed, the latest when the client reads late, never a backlog. `session/histor
 update, in the same form, and how many it `dropped` before them, at most 1000 between two
 updates. A watch that falls behind its session, whose daemon then drops the output it would owe
 the watch past its cap, reports the lines that left meanwhile that the daemon's repaint still holds
-and counts the others in `dropped`, never a line twice. Each update names its subscription, the id
-of the request that opened it, and the last, when the session ends, carries `closed`, the result of
-the watch's request: the answer its ending gives, how the session ended as `ending`, and what the
-request said as `said`; a watch whose session ends before its first look answers its request with
-that result. `sessions/unsubscribe` closes either. A connection holds at most 16 watches, attaches
+and counts the others in `dropped`, never a line twice. A watch follows its session's terminal at
+its size: when that size changes, the daemon repaints the terminal to it at the new size, after the
+output it was sent, and a history's watch reports the rows the change pushed into the history,
+which it was never sent as output. Each update names its subscription, the id of the request that
+opened it, and the last, when the session ends, carries `closed`, the result of the watch's
+request: the answer its ending gives, how the session ended as `ending`, and what the request said
+as `said`; a watch whose session ends before its first look answers its request with that result.
+`sessions/unsubscribe` closes either. A connection holds at most 16 watches, attaches
 and tables, each under an id no other subscription holds: one past them, or under such an id, gets
 the answer `notDone` and changes nothing. Updates go first come, first served: one that comes due
 waits behind at most one update of each other subscription, however much their sessions print and
@@ -315,7 +318,10 @@ own until the client gives one; it answers `done`, and from then on
 sends an attach client: the synchronized repaint, then the output as it comes. `session/input`
 (`subscription`, `data` in base64) types into the session, `session/keys` (`subscription`,
 `events`) types key events into it, `session/resize` (`subscription`, `cols`, `rows`) gives it the
-client's size, and `session/detach` (`subscription`) ends the attach; the session runs on. An event
+client's size, and `session/detach` (`subscription`) ends the attach; the session runs on. Until it
+gives a size, the attach follows the session's terminal at its size, and the daemon repaints the
+terminal to it whenever that size changes; once it gives one, its client's terminal lays the screen
+out itself and keeps its own history, and no other client's resize repaints it. An event
 is a key, `{"key":{"name":"enter"}}`, named as a character it types or as one of `enter`, `tab`,
 `backspace`, `escape`, `up`, `down`, `right`, `left`, `home`, `end`, `pageUp`, `pageDown`,
 `insert`, `delete` and `f1` to `f12`; a mouse event,

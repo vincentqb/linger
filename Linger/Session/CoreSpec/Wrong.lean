@@ -774,8 +774,9 @@ every input kept; a stop's reply, how the program ended, as it came. -/
 def unheard {Plan : Type} : (eff : Effect Plan) → Reply eff → Reply eff
   | .send .., _ | .replay .., _ | .close .., _ | .checkpoint, _ | .typePty .., _ => false
   | .stopProgram, outcome => outcome
-  | .writePty .., same | .resizePty .., same | .dropCheckpoint, same | .finalScreen, same |
-    .dropFinalScreen, same | .record _, same | .exit, same | .upgrade .., same => same
+  | .writePty .., same | .resizePty .., same | .restart .., same | .dropCheckpoint, same |
+    .finalScreen, same | .dropFinalScreen, same | .record _, same | .exit, same | .upgrade ..,
+    same => same
 
 /-- A wrong driver: `D`, which never hears that a connection went away or that a save failed
 (`unheard`), as a daemon that ignored a failed write would: it keeps the record of a connection
@@ -1308,6 +1309,29 @@ def uncounted {R : Type} (codec : Wire.Codec) (pushes takes : V → Nat) (histor
         | some v, some (.restart (some counts)) =>
           X.advance o' (codec.encode (Outbox.missed pushes takes history counts v)).length
         | _, _ => o' }
+
+/-- A wrong outbox: `X`, which tells a restart's client nothing of the terminal's size: once it
+commits the first frame of a restart that holds no counts, which took the place of a repaint, it
+drops the message that tells its client the size (`Outbox.sized`), `cols` columns by `rows` rows,
+of the terminal its repaint shows, so that a client with no size of its own lays the repaint out at
+a size it does not show. The headline that a client that falls behind is never cut is shown to
+reject it. -/
+@[expose]
+def unsized (codec : Wire.Codec) (cols rows : V → Nat) (X : Outbox V Plan) : Outbox V Plan :=
+  { X with
+    fill := fun at? step o =>
+      (X.fill at? step o).map fun o' =>
+        match at?, (X.held o).head? with
+        | some v, some (.restart none) =>
+          X.advance o' (codec.encode (Outbox.sized cols rows v)).length
+        | _, _ => o' }
+
+/-- A wrong outbox: `X`, which a restart of a client that follows the session's terminal at its
+size leaves as it is, so that the client lays the screen out at the size it was shown, after the
+terminal's size changed. The headline that a client that falls behind is never cut is shown to
+reject it. -/
+@[expose]
+def unrestarting (X : Outbox V Plan) : Outbox V Plan := { X with restart := fun o _ => o }
 
 end Linger.Session.Outbox
 
@@ -2799,12 +2823,44 @@ end Process
 namespace Machine
 
 /-- A wrong machine: `M` with each effect `drop` picks removed (`Session.without`). The headlines
-that clients see the screen, that a connection that cannot write asks only effects addressed to
-it, that an ending is told as the protocol says and that a crash costs only what came after the
-last save reject it, each for the effects it needs. -/
+that clients see the screen, that a client with no size of its own follows the session's terminal
+at its size, that a connection that cannot write asks only effects addressed to it, that an ending
+is told as the protocol says and that a crash costs only what came after the last save reject it,
+each for the effects it needs. -/
 @[expose]
 def without {V Plan : Type} (drop : Effect Plan → Bool) (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.without drop M.step }
+
+/-- A wrong machine: `M`, which, at an event that restarts a connection, restarts every attached
+connection instead, those with a size of their own among them, whose terminals lay the screen out
+themselves and are cleared by each repaint: in place of the restarts it asks, one for each attached
+connection the event leaves, from the counts of the first, after the other effects. The headline
+that a client with no size of its own follows the session's terminal at its size rejects it. -/
+@[expose]
+def restartsAttached {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    step := fun s ev =>
+      ((M.step s ev).1,
+        (M.step s ev).2.filter (!·.restarts) ++
+          match (M.step s ev).2.find? Effect.restarts with
+          | some (.restart _ since) =>
+            ((M.peers (M.step s ev).1).filter (·.attached)).map fun c => Effect.restart c.id since
+          | _ => []) }
+
+/-- A wrong machine: `M`, which restarts a connection from the counts of the screen an event leaves,
+those of the terminal (`pushes`, `takes`) as its new size leaves it, so that a client is told it
+missed none of the rows a shrink pushed into the history, which it was never shown. The headline
+that a client with no size of its own follows the session's terminal at its size rejects it. -/
+@[expose]
+def restartsLate {V Plan : Type} (pushes takes : V → Nat) (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    step := fun s ev =>
+      ((M.step s ev).1,
+        (M.step s ev).2.map fun e =>
+          match e with
+          | .restart id _ =>
+            .restart id (pushes (M.screen (M.step s ev).1), takes (M.screen (M.step s ev).1))
+          | e => e) }
 
 /-- A wrong machine: `M`, which on each chunk of output asks the effects it asks and keeps the
 state as it was (`Session.mutesScreen`). The headline that the screen is the program's output

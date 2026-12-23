@@ -141,8 +141,17 @@ theorem sizeOwner_blindHeld (s : State) :
 /-- A resize reads no held text. -/
 theorem resize_blindHeld (s : State) (cols rows : UInt32) :
     resize s.blindHeld cols rows = ((resize s cols rows).1.blindHeld, (resize s cols rows).2) := by
+  have hr :
+    (s.blindHeld.clients.filter Peer.follows).map
+        (fun c => (Effect.restart c.id (s.vt.pushes, s.vt.takes) : Effect Plan)) =
+      (s.clients.filter Peer.follows).map fun c => .restart c.id (s.vt.pushes, s.vt.takes) := by
+    show ((s.clients.map Peer.blindHeld).filter Peer.follows).map _ = _
+    rw [List.filter_map, List.map_map]
+    rfl
   unfold resize
-  split <;> rfl
+  split
+  · rfl
+  · exact Prod.ext rfl (congrArg (List.cons _) hr)
 
 /-- A resize for the record that sizes the session reads no held text. -/
 theorem resizeOwned_blindHeld (s : State) (c : Peer) :

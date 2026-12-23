@@ -37,11 +37,11 @@ runtime feeds back, up to `Peer.droppedCap`, keeps them through every other even
 answer tells them first (`drops_counted_holds`).
 At every state a daemon runs, each event asks the pty's resizes and the repaints `Repaint.owed`
 gives, in order; an attach of a connection not yet attached asks nothing before its repaint but
-the pty's resize and the focus-in report; a chunk of output asks only writes to the program's
-terminal and output frames; every event but a message and bytes a framer cannot read sends the
-attached connections the bytes it releases, in frames that fit; a message's output frames go to
-its own connection; and a resize from an attached connection asks only the pty's resize
-(`clients_see_screen_holds`).
+the pty's resize, the restarts it owes, the focus-in report and the size the repaint shows; a chunk
+of output asks only writes to the program's terminal and output frames; every event but a message
+and bytes a framer cannot read sends the attached connections the bytes it releases, in frames
+that fit; a message's output frames go to its own connection; and a resize from an attached
+connection asks only the pty's resize and the restarts it owes (`clients_see_screen_holds`).
 
 **Friend module**, as `Linger.Session.Proofs.Session` is: these statements read the session's
 private handlers and its records. -/
@@ -84,9 +84,19 @@ theorem resize_mediated (r : State) (cols rows : UInt32) :
       resize r cols rows =
         ({ r with
             vt := r.vt.resize cols.toNat rows.toNat, dirty := true },
-          [.resizePty (UInt32.ofNat (r.vt.resize cols.toNat rows.toNat).colCount)
-              (UInt32.ofNat (r.vt.resize cols.toNat rows.toNat).rowCount)]) :=
+          .resizePty (UInt32.ofNat (r.vt.resize cols.toNat rows.toNat).colCount)
+              (UInt32.ofNat (r.vt.resize cols.toNat rows.toNat).rowCount) ::
+            (r.clients.filter Peer.follows).map fun c => .restart c.id (r.vt.pushes, r.vt.takes)) :=
       ite_eq_right same
+    have quiet :
+      ((r.clients.filter Peer.follows).map fun c =>
+              (Effect.restart c.id (r.vt.pushes, r.vt.takes) : Effect Plan)).filterMap
+          Effect.ptySize =
+        [] := by
+      rw [List.filterMap_eq_nil_iff]
+      intro e mem
+      obtain ⟨_, _, rfl⟩ := List.mem_map.mp mem
+      rfl
     rw [hdc, hdr] at moved
     have lc := (Vt.clampDim_range cols.toNat).2.1
     have lr := (Vt.clampDim_range rows.toNat).2.1
@@ -100,8 +110,8 @@ theorem resize_mediated (r : State) (cols rows : UInt32) :
           simp only [UInt32.size]; omega)
     rw [moved]
     refine ⟨?_, rfl⟩
-    simp only [List.filterMap_cons, List.filterMap_nil, Effect.ptySize, uc, ur, resizedAt,
-      List.foldl_cons, List.foldl_nil, resize_clampDim]
+    simp only [List.filterMap_cons, quiet, Effect.ptySize, uc, ur, resizedAt, List.foldl_cons,
+      List.foldl_nil, resize_clampDim]
 
 /-- A resize on behalf of a record leaves the terminal resized at the size it asks the pty. -/
 theorem resizeOwned_mediated (r : State) (c : Peer) :
@@ -532,7 +542,7 @@ theorem onMsg_no_type (s : State) (c : Peer) (m : Msg) (input : ∀ bytes, m ≠
 theorem step_no_type (s : State) (ev : Event) (message : ∀ id m, ev ≠ .msg id m) (id : Nat)
     (bytes : List UInt8) : Effect.typePty id bytes ∉ (step s ev).2 := by
   have closing : ∀ i, Effect.typePty id bytes ∉ (closeClient s i).2 := fun i mem => by
-    rcases closeClient_effects s i _ mem with h | h | ⟨_, _, h⟩ <;> cases h
+    rcases closeClient_effects s i _ mem with h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
   cases ev
   case msg i m => exact absurd rfl (message i m)
   case malformed i =>
@@ -591,9 +601,11 @@ theorem onMsg_attach_pty (r : State) (c : Peer) (mode : Mode) (cols rows : UInt3
       (focusEffects (mode == .writable) r.focused (onMsg r c (.attach mode cols rows)).1).filterMap
         Effect.pty? := by
   have resized : ∀ (s : State) (c : Peer) bytes, Effect.writePty bytes ∉ (resizeOwned s c).2 :=
-    fun s c bytes mem => by simpa [Effect.resizes] using resizeOwned_effects s c _ mem
+    fun s c bytes mem => by
+    simpa [Effect.resizes, Effect.restarts] using resizeOwned_effects s c _ mem
   have untyped : ∀ (s : State) (c : Peer) id bytes, Effect.typePty id bytes ∉ (resizeOwned s c).2 :=
-    fun s c id bytes mem => by simpa [Effect.resizes] using resizeOwned_effects s c _ mem
+    fun s c id bytes mem => by
+    simpa [Effect.resizes, Effect.restarts] using resizeOwned_effects s c _ mem
   rw [(onMsg_attach_fresh r c mode cols rows h unended).1]
   unfold onMsg
   dsimp only
@@ -632,12 +644,55 @@ theorem keyModes_resize (v : Vt.Vt) (cols rows : Nat) :
   have h := congrArg keyModes (Vt.resize_observed v cols rows).2.2.1
   exact h
 
-/-- Making a connection the one active last asks the pty nothing but its resize. -/
-theorem freshen_resizes (s : State) (c : Peer) : ∀ e ∈ (freshen s c).2.2, e.resizes = true := by
-  unfold freshen resize
+/-- Whether effects are the pty's resizes, then restarts, as a resize asks them
+(`resize_resized`). -/
+def Resized (effs : List (Effect Plan)) : Prop :=
+  ∃ front rs, effs = front ++ rs ∧ (∀ e ∈ front, e.resizes = true) ∧ ∀ e ∈ rs, e.restarts = true
+
+/-- Nothing is the pty's resizes, then restarts: none of either. -/
+theorem resized_nil : Resized [] := ⟨[], [], rfl, nofun, nofun⟩
+
+/-- A resize asks the pty's resize, then the restarts it owes the connections that follow the
+session's size, or nothing. -/
+theorem resize_resized (s : State) (cols rows : UInt32) : Resized (resize s cols rows).2 := by
+  unfold resize
+  split
+  · exact resized_nil
+  · refine ⟨[_], _, rfl, ?_, ?_⟩
+    · intro e mem
+      rw [List.mem_singleton] at mem
+      subst mem
+      rfl
+    · intro e mem
+      obtain ⟨_, _, rfl⟩ := List.mem_map.mp mem
+      rfl
+
+/-- A resize on behalf of a record asks the pty's resize, then the restarts it owes, or
+nothing. -/
+theorem resizeOwned_resized (s : State) (c : Peer) : Resized (resizeOwned s c).2 := by
+  unfold resizeOwned
+  split
+  · exact resize_resized _ _ _
+  · exact resized_nil
+
+/-- Effects that are the pty's resizes, then restarts, each resize the pty or restart a
+connection. -/
+theorem Resized.quiet {effs : List (Effect Plan)} (h : Resized effs) :
+    ∀ e ∈ effs, (e.resizes || e.restarts) = true := by
+  obtain ⟨front, rs, rfl, hf, hrs⟩ := h
+  intro e mem
+  rcases List.mem_append.mp mem with mem | mem
+  · simp [hf e mem]
+  · simp [hrs e mem]
+
+/-- Making a connection the one active last asks nothing but the pty's resize, then the restarts
+it owes the connections that follow the session's size. -/
+theorem freshen_resizes (s : State) (c : Peer) : Resized (freshen s c).2.2 := by
+  unfold freshen
   dsimp only
-  repeat' split
-  all_goals simp [Effect.resizes]
+  split
+  · exact resize_resized _ _ _
+  · exact resized_nil
 
 /-- …and keeps the modes that decide the bytes of a key event. -/
 theorem freshen_keyModes (s : State) (c : Peer) :
@@ -651,24 +706,25 @@ theorem freshen_keyModes (s : State) (c : Peer) :
     | rfl
 
 /-- What a message's activity asks, whether or not it makes the connection the one active last, is
-the pty's resize alone, and it keeps the modes that decide the bytes of a key event. -/
+the pty's resize, then the restarts it owes, and it keeps the modes that decide the bytes of a key
+event. -/
 theorem active_quiet (s : State) (c : Peer) (b : Bool) :
-    (∀ e ∈ (if b then freshen s c else (s, c, [])).2.2, e.resizes = true) ∧
+    Resized (if b then freshen s c else (s, c, [])).2.2 ∧
       keyModes (if b then freshen s c else (s, c, [])).1.vt.getModes = keyModes s.vt.getModes := by
   cases b
-  · exact ⟨fun _ mem => by simp at mem, rfl⟩
+  · exact ⟨resized_nil, rfl⟩
   · exact ⟨freshen_resizes s c, freshen_keyModes s c⟩
 
-/-- Effects that ask the pty's resize alone write the program nothing. -/
-theorem resizes_unwritten {l : List (Effect Plan)} (h : ∀ e ∈ l, e.resizes = true) :
+/-- Effects that ask the pty's resizes, then restarts, write the program nothing. -/
+theorem resizes_unwritten {l : List (Effect Plan)} (h : Resized l) :
     l.filterMap Effect.pty? = [] := by
   rw [List.filterMap_eq_nil_iff]
   intro e mem
-  have r := h e mem
+  have r := h.quiet e mem
   cases e <;>
     first
     | rfl
-    | simp [Effect.resizes] at r
+    | simp [Effect.resizes, Effect.restarts] at r
 
 /-- Terminals whose modes decide a key event's bytes alike encode every event alike. -/
 theorem enc_of_keyModes {m m' : Vt.Modes} (h : keyModes m = keyModes m') (size : Nat × Nat) :
@@ -755,19 +811,38 @@ theorem onMsg_keys_readonly (s : State) (c : Peer) (ks : List Wire.Key) (hm : c.
   unfold onMsg
   simp [hm, unended]
 
-/-- Effects that ask no pty resize keep their head once the resizes that lead are dropped. -/
-theorem dropWhile_unresized {l : List (Effect Plan)} (h : ∀ e ∈ l, e.resizes = false) :
-    l.dropWhile (·.resizes) = l := by
+/-- Effects none of which `p` holds of keep their head once those that lead and `p` holds of are
+dropped. -/
+theorem dropWhile_kept {p : Effect Plan → Bool} {l : List (Effect Plan)}
+    (h : ∀ e ∈ l, p e = false) : l.dropWhile p = l := by
   cases l with
   | nil => rfl
   | cons e rest => exact List.dropWhile_cons_of_neg (by simp [h e List.mem_cons_self])
 
-/-- Effects that ask the pty's resizes, then a connection's typing alone, are that connection's
-typing once the resizes that lead are dropped. -/
-theorem typed_types {pre rest : List (Effect Plan)} {id : Nat} (hp : ∀ e ∈ pre, e.resizes = true)
+/-- Effects that ask the pty's resizes, then restarts, then a connection's typing alone, are that
+connection's typing once the resizes, then the restarts, that lead are dropped. -/
+theorem typed_types {pre rest : List (Effect Plan)} {id : Nat} (hp : Resized pre)
     (hr : ∀ e ∈ rest, e.resizes = false ∧ e.types id = true) :
-    ((pre ++ rest).dropWhile (·.resizes)).all (·.types id) = true := by
-  rw [List.dropWhile_append_of_pos hp, dropWhile_unresized fun e mem => (hr e mem).1]
+    (((pre ++ rest).dropWhile (·.resizes)).dropWhile (·.restarts)).all (·.types id) = true := by
+  obtain ⟨front, rs, rfl, hf, hrs⟩ := hp
+  have unresized : ∀ e ∈ rs ++ rest, e.resizes = false := by
+    intro e mem
+    rcases List.mem_append.mp mem with mem | mem
+    · have r := hrs e mem
+      cases e <;>
+        first
+        | rfl
+        | simp [Effect.restarts] at r
+    · exact (hr e mem).1
+  have unrestarted : ∀ e ∈ rest, e.restarts = false := by
+    intro e mem
+    have t := (hr e mem).2
+    cases e <;>
+      first
+      | rfl
+      | simp [Effect.types] at t
+  rw [List.append_assoc, List.dropWhile_append_of_pos hf, dropWhile_kept unresized,
+    List.dropWhile_append_of_pos hrs, dropWhile_kept unrestarted]
   exact List.all_eq_true.mpr fun e mem => (hr e mem).2
 
 /-- **Each message writes the program what `Hears.msgs` reads of it**, from the rights and the
@@ -871,8 +946,7 @@ theorem closeClient_hears (s : State) (id : Nat) (nodup : (s.clients.map (·.id)
   have quiet : (inherit s (dropConnection s id).1 id).2.filterMap Effect.pty? = [] := by
     rw [List.filterMap_eq_nil_iff]
     intro e mem
-    obtain ⟨_, _, rfl⟩ := resized e mem
-    rfl
+    rcases resized e mem with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> rfl
   have focus :
     (dropConnection s id).2.filterMap Effect.pty? =
       (focusEffects ((s.client? id).any (·.mode == .writable)) s.focused
@@ -977,8 +1051,10 @@ theorem step_ended_unheard (s : State) (ended : s.ended.isSome = true) (ev : Eve
           intro x mem
           rcases List.mem_cons.mp mem with rfl | mem
           · rfl
-          · obtain ⟨_, _, rfl⟩ := List.mem_map.mp mem
-            rfl
+          · rcases List.mem_cons.mp mem with rfl | mem
+            · rfl
+            · obtain ⟨_, _, rfl⟩ := List.mem_map.mp mem
+              rfl
         · rw [onMsg_attach_already s c mode cols rows ha]
           rfl
       | input bytes =>
@@ -1059,10 +1135,13 @@ theorem ptyOut_leads (s : State) (chunk : List UInt8) :
     obtain ⟨_, _, rfl⟩ := broadcast_sends s _ _ e mem
     rfl
 
-/-- **An input message asks nothing but the pty's resize it owes, first, and writes to the
-program's terminal of its connection's input**, before the session ended. -/
+/-- **An input message asks nothing but the pty's resize it owes, first, then the restarts that
+resize owes, and writes to the program's terminal of its connection's input**, before the session
+ended. -/
 theorem step_input_types (s : State) (unended : s.ended = none) (id : Nat) (bytes : List UInt8) :
-    ((step s (.msg id (.input bytes))).2.dropWhile (·.resizes)).all (·.types id) = true := by
+    (((step s (.msg id (.input bytes))).2.dropWhile (·.resizes)).dropWhile (·.restarts)).all
+        (·.types id) =
+      true := by
   cases hc : s.client? id with
   | none => simp [step, hc]
   | some c =>
@@ -1077,10 +1156,12 @@ theorem step_input_types (s : State) (unended : s.ended = none) (id : Nat) (byte
       exact
         typed_types (active_quiet s c c.attached).1 (by simp [Effect.resizes, Effect.types, hid])
 
-/-- **Keys ask nothing but the pty's resize they owe, first, and writes to the program's terminal
-of their connection's input**, before the session ended. -/
+/-- **Keys ask nothing but the pty's resize they owe, first, then the restarts that resize owes,
+and write to the program's terminal of their connection's input**, before the session ended. -/
 theorem step_keys_types (s : State) (unended : s.ended = none) (id : Nat) (ks : List Wire.Key) :
-    ((step s (.msg id (.keys ks))).2.dropWhile (·.resizes)).all (·.types id) = true := by
+    (((step s (.msg id (.keys ks))).2.dropWhile (·.resizes)).dropWhile (·.restarts)).all
+        (·.types id) =
+      true := by
   cases hc : s.client? id with
   | none => simp [step, hc]
   | some c =>
@@ -2297,17 +2378,16 @@ theorem onMsg_no_replay (s : State) (c : Peer) (m : Msg)
     repeat' split
   all_goals simp
 
-/-- Resizes, then effects that neither resize nor repaint, a repaint, then more such effects,
-resize and repaint as they resize, then that repaint. -/
+/-- Effects that ask no repaint, then effects that neither resize nor repaint, a repaint, then more
+such effects, resize and repaint as they resize, then that repaint. -/
 theorem repaint_shape {front quiet rest : List (Effect Plan)} {r : Effect Plan}
-    (hf : ∀ e ∈ front, e.resizes = true) (hq : ∀ e ∈ quiet, e.resizes = false ∧ e.replays = false)
+    (hf : ∀ e ∈ front, e.replays = false) (hq : ∀ e ∈ quiet, e.resizes = false ∧ e.replays = false)
     (hrest : ∀ e ∈ rest, e.resizes = false ∧ e.replays = false) (hr : r.replays = true)
     (hr' : r.resizes = false) :
     (front ++ quiet ++ [r] ++ rest).filter (fun e => e.resizes || e.replays) =
       (front ++ quiet ++ [r] ++ rest).filter (·.resizes) ++ [r] := by
-  have f1 : front.filter (fun e => e.resizes || e.replays) = front :=
-    List.filter_eq_self.mpr fun e mem => by simp [hf e mem]
-  have f2 : front.filter (·.resizes) = front := List.filter_eq_self.mpr hf
+  have f1 : front.filter (fun e => e.resizes || e.replays) = front.filter (·.resizes) :=
+    List.filter_congr fun e mem => by simp [hf e mem]
   have q1 : quiet.filter (fun e => e.resizes || e.replays) = [] :=
     List.filter_eq_nil_iff.mpr fun e mem => by simp [(hq e mem).1, (hq e mem).2]
   have q2 : quiet.filter (·.resizes) = [] :=
@@ -2316,24 +2396,43 @@ theorem repaint_shape {front quiet rest : List (Effect Plan)} {r : Effect Plan}
     List.filter_eq_nil_iff.mpr fun e mem => by simp [(hrest e mem).1, (hrest e mem).2]
   have r2 : rest.filter (·.resizes) = [] :=
     List.filter_eq_nil_iff.mpr fun e mem => by simp [(hrest e mem).1]
-  simp [List.filter_append, f1, f2, q1, q2, r1, r2, hr, hr']
+  simp [List.filter_append, f1, q1, q2, r1, r2, hr, hr']
 
-/-- Resizes, then effects that neither resize nor repaint, then a repaint, resize and repaint as
-they resize, then that repaint. -/
-theorem repaint_shape_end {front quiet : List (Effect Plan)} {r : Effect Plan}
-    (hf : ∀ e ∈ front, e.resizes = true) (hq : ∀ e ∈ quiet, e.resizes = false ∧ e.replays = false)
-    (hr : r.replays = true) (hr' : r.resizes = false) :
-    (front ++ quiet ++ [r]).filter (fun e => e.resizes || e.replays) =
-      (front ++ quiet ++ [r]).filter (·.resizes) ++ [r] := by
-  simpa only [List.append_nil] using repaint_shape (rest := []) hf hq nofun hr hr'
+/-- Effects that ask no repaint, then effects that neither resize nor repaint, then the size a
+repaint shows and that repaint, resize and repaint as they resize, then that repaint. -/
+theorem repaint_shape_end {front quiet : List (Effect Plan)} {sz r : Effect Plan}
+    (hf : ∀ e ∈ front, e.replays = false) (hq : ∀ e ∈ quiet, e.resizes = false ∧ e.replays = false)
+    (hsz : sz.resizes = false ∧ sz.replays = false) (hr : r.replays = true)
+    (hr' : r.resizes = false) :
+    (front ++ quiet ++ [sz, r]).filter (fun e => e.resizes || e.replays) =
+      (front ++ quiet ++ [sz, r]).filter (·.resizes) ++ [r] := by
+  have f1 : front.filter (fun e => e.resizes || e.replays) = front.filter (·.resizes) :=
+    List.filter_congr fun e mem => by simp [hf e mem]
+  have q1 : quiet.filter (fun e => e.resizes || e.replays) = [] :=
+    List.filter_eq_nil_iff.mpr fun e mem => by simp [(hq e mem).1, (hq e mem).2]
+  have q2 : quiet.filter (·.resizes) = [] :=
+    List.filter_eq_nil_iff.mpr fun e mem => by simp [(hq e mem).1]
+  simp [List.filter_append, f1, q1, q2, hsz.1, hsz.2, hr, hr']
 
-/-- A repaint, then effects that neither resize nor repaint, resize and repaint as they resize,
-then that repaint. -/
-theorem repaint_shape_head {rest : List (Effect Plan)} {r : Effect Plan}
+/-- The size a repaint shows, that repaint, then effects that neither resize nor repaint, resize
+and repaint as they resize, then that repaint. -/
+theorem repaint_shape_head {rest : List (Effect Plan)} {sz r : Effect Plan}
+    (hsz : sz.resizes = false ∧ sz.replays = false)
     (hrest : ∀ e ∈ rest, e.resizes = false ∧ e.replays = false) (hr : r.replays = true)
     (hr' : r.resizes = false) :
-    (r :: rest).filter (fun e => e.resizes || e.replays) = (r :: rest).filter (·.resizes) ++ [r] :=
-  repaint_shape (front := []) (quiet := []) nofun nofun hrest hr hr'
+    (sz :: r :: rest).filter (fun e => e.resizes || e.replays) =
+      (sz :: r :: rest).filter (·.resizes) ++ [r] :=
+  repaint_shape (front := []) (quiet := [sz]) nofun (by simpa using hsz) hrest hr hr'
+
+/-- A resize on behalf of a record asks no repaint. -/
+theorem resizeOwned_quiet (s : State) (c : Peer) :
+    ∀ e ∈ (resizeOwned s c).2, e.replays = false := by
+  intro e mem
+  have h := (resizeOwned_resized s c).quiet e mem
+  cases e <;>
+    first
+    | rfl
+    | simp [Effect.resizes, Effect.restarts] at h
 
 /-- **A message's resizes and repaints are its resizes, then, at an attach of a connection not
 yet attached, the repaint of the screen it leaves, to that connection.** -/
@@ -2350,12 +2449,13 @@ theorem onMsg_repaints (s : State) (c : Peer) (m : Msg) :
       simp only [ha, Bool.false_eq_true, ↓reduceIte]
       split
       · apply repaint_shape_head
+        · exact ⟨rfl, rfl⟩
         · intro e mem
           obtain ⟨m, -, rfl⟩ := List.mem_map.mp mem
           exact ⟨rfl, rfl⟩
         · rfl
         · rfl
-      · apply repaint_shape_end (resizeOwned_effects _ _)
+      · apply repaint_shape_end (resizeOwned_quiet _ _)
         · intro e mem
           unfold focusEffects at mem
           split at mem
@@ -2363,6 +2463,7 @@ theorem onMsg_repaints (s : State) (c : Peer) (m : Msg) :
             subst mem
             exact ⟨rfl, rfl⟩
           · cases mem
+        · exact ⟨rfl, rfl⟩
         · rfl
         · rfl
     · rw [onMsg_attach_already s c mode cols rows ha]
@@ -2397,7 +2498,7 @@ theorem onMsg_repaints_owed (s : State) (nodup : (s.clients.map (·.id)).Nodup)
 /-- A close asks no repaint. -/
 theorem closeClient_no_replay (s : State) (id : Nat) (to : Nat) (plan : Plan) :
     Effect.replay to plan ∉ (closeClient s id).2 := fun mem => by
-  rcases closeClient_effects s id _ mem with h | h | ⟨_, _, h⟩ <;> cases h
+  rcases closeClient_effects s id _ mem with h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
 
 /-- Only a message asks a repaint. -/
 theorem step_no_replay (s : State) (ev : Event) (message : ∀ id m, ev ≠ .msg id m) (to : Nat)
@@ -2522,44 +2623,71 @@ theorem Repaint.leads_append {front back : List (Effect Plan)} (h : ∃ e ∈ fr
   simp only [Repaint.leads]
   rw [takeWhile_append_stops back stops]
 
-/-- Pty resizes, then focus-in reports, then a repaint lead whatever follows. -/
-theorem leads_shape {front quiet rest : List (Effect Plan)} {r : Effect Plan}
-    (hf : ∀ e ∈ front, e.resizes = true)
-    (hq : ∀ e ∈ quiet, e.resizes = false ∧ e.replays = false ∧ e.pty? = some focusIn)
-    (hr : r.replays = true) :
-    Repaint.leads (front ++ quiet ++ [r] ++ rest) = true ∧
-      ∃ e ∈ front ++ quiet ++ [r] ++ rest, e.replays = true := by
-  refine ⟨?_, r, List.mem_append_left _ (List.mem_append_right _ (List.mem_singleton_self _)), hr⟩
-  rw [Repaint.leads_append ⟨r, List.mem_append_right _ (List.mem_singleton_self _), hr⟩]
-  simp only [Repaint.leads, List.append_assoc]
-  rw [List.takeWhile_append_of_pos fun e mem => by
-      have h := hf e mem
-      cases e <;>
-        first
-        | rfl
-        | simp [Effect.resizes] at h,
-    List.takeWhile_append_of_pos fun e mem => by simp [(hq e mem).2.1],
-    List.dropWhile_append_of_pos hf]
-  have kept : ∀ {l : List (Effect Plan)}, (∀ e ∈ l, e.resizes = false) → l.dropWhile (·.resizes) = l
-    | [], _ => rfl
-    | x :: _, h => List.dropWhile_cons_of_neg (by simp [h x List.mem_cons_self])
-  have taken : [r].takeWhile (!·.replays) = [] := by simp [hr]
-  rw [taken, List.append_nil, kept fun e mem => (hq e mem).1, List.all_eq_true]
-  intro e mem
-  simp [(hq e mem).2.2]
+/-- An effect that tells the size a repaint shows is no repaint, resize, restart or write to the
+program's terminal. -/
+theorem sizes_quiet {e : Effect Plan} (h : e.sizes = true) :
+    e.replays = false ∧ e.resizes = false ∧ e.restarts = false ∧ e.pty? = none := by
+  cases e with
+  | send id m =>
+    cases m <;>
+      simp_all [Effect.sizes, Effect.replays, Effect.resizes, Effect.restarts, Effect.pty?]
+  | _ => simp [Effect.sizes] at h
 
-/-- Pty resizes, then focus-in reports, then a repaint lead. -/
-theorem leads_shape_end {front quiet : List (Effect Plan)} {r : Effect Plan}
-    (hf : ∀ e ∈ front, e.resizes = true)
-    (hq : ∀ e ∈ quiet, e.resizes = false ∧ e.replays = false ∧ e.pty? = some focusIn)
-    (hr : r.replays = true) :
-    Repaint.leads (front ++ quiet ++ [r]) = true ∧
-      ∃ e ∈ front ++ quiet ++ [r], e.replays = true := by
-  simpa only [List.append_nil] using leads_shape (rest := []) hf hq hr
+/-- Pty resizes, then restarts, then focus-in reports, then the size a repaint shows and that
+repaint lead. -/
+theorem leads_shape {pre quiet : List (Effect Plan)} {sz r : Effect Plan} (hp : Resized pre)
+    (hq : ∀ e ∈ quiet, e.pty? = some focusIn) (hsz : sz.sizes = true) (hr : r.replays = true) :
+    Repaint.leads (pre ++ quiet ++ [sz, r]) = true ∧
+      ∃ e ∈ pre ++ quiet ++ [sz, r], e.replays = true := by
+  refine ⟨?_, r, by simp, hr⟩
+  obtain ⟨front, rs, rfl, hf, hrs⟩ := hp
+  obtain ⟨szr, szs, szt, szp⟩ := sizes_quiet hsz
+  have written : ∀ e ∈ quiet, e.replays = false ∧ e.resizes = false ∧ e.restarts = false := by
+    intro e mem
+    have h := hq e mem
+    cases e <;>
+      first
+      | exact ⟨rfl, rfl, rfl⟩
+      | simp [Effect.pty?] at h
+  have restarted : ∀ e ∈ rs, e.replays = false ∧ e.resizes = false := by
+    intro e mem
+    have h := hrs e mem
+    cases e <;>
+      first
+      | exact ⟨rfl, rfl⟩
+      | simp [Effect.restarts] at h
+  have resized : ∀ e ∈ front, e.replays = false := by
+    intro e mem
+    have h := hf e mem
+    cases e <;>
+      first
+      | rfl
+      | simp [Effect.resizes] at h
+  have unresized : ∀ e ∈ rs ++ (quiet ++ [sz]), e.resizes = false := by
+    intro e mem
+    simp only [List.mem_append, List.mem_singleton] at mem
+    rcases mem with mem | mem | rfl
+    · exact (restarted e mem).2
+    · exact (written e mem).2.1
+    · exact szs
+  have unrestarted : ∀ e ∈ quiet ++ [sz], e.restarts = false := by
+    intro e mem
+    simp only [List.mem_append, List.mem_singleton] at mem
+    rcases mem with mem | rfl
+    · exact (written e mem).2.2
+    · exact szt
+  simp only [Repaint.leads, List.append_assoc]
+  rw [List.takeWhile_append_of_pos fun e mem => by simp [resized e mem],
+    List.takeWhile_append_of_pos fun e mem => by simp [(restarted e mem).1],
+    List.takeWhile_append_of_pos fun e mem => by simp [(written e mem).1],
+    show [sz, r].takeWhile (!·.replays) = [sz] by simp [szr, hr], List.dropWhile_append_of_pos hf,
+    dropWhile_kept unresized, List.dropWhile_append_of_pos hrs, dropWhile_kept unrestarted,
+    List.dropWhile_append_of_pos fun e mem => by simp [hq e mem]]
+  simp [szp, hsz]
 
 /-- **An attach of a connection not yet attached asks nothing before its repaint but the pty's
-resize and the focus-in report**, before the session ended, from a connection the session holds
-a record of, and asks that repaint. -/
+resize, the restarts it owes, the focus-in report and the size the repaint shows**, before the
+session ended, from a connection the session holds a record of, and asks that repaint. -/
 theorem onMsg_attach_leads (s : State) (unended : s.ended = none) {c : Peer}
     (hc : s.client? c.id = some c) (mode : Mode) (cols rows : UInt32) (ha : c.attached = false) :
     Repaint.leads (onMsg s c (.attach mode cols rows)).2 = true ∧
@@ -2580,7 +2708,7 @@ theorem onMsg_attach_leads (s : State) (unended : s.ended = none) {c : Peer}
   unfold onMsg
   dsimp only
   simp only [ha, Bool.false_eq_true, ↓reduceIte, setClient_ended, unended]
-  apply leads_shape_end (resizeOwned_effects _ _)
+  apply leads_shape (resizeOwned_resized _ _)
   · intro e mem
     unfold focusEffects at mem
     split at mem
@@ -2591,12 +2719,14 @@ theorem onMsg_attach_leads (s : State) (unended : s.ended = none) {c : Peer}
       rw [List.mem_singleton] at mem
       subst mem
       rw [typed hm]
-      exact ⟨rfl, rfl, rfl⟩
+      rfl
     · cases mem
+  · rfl
   · rfl
 
 /-- **An attach of a connection not yet attached asks nothing before its repaint but the pty's
-resize and the focus-in report**; once the session ended, it asks its repaint first. -/
+resize, the restarts it owes, the focus-in report and the size the repaint shows**; once the
+session ended, it asks the size its repaint shows, then that repaint, first. -/
 theorem step_first_leads (s : State) (id : Nat) (m : Msg)
     (first : Repaint.first (s.client? id) m = true) :
     Repaint.leads (step s (.msg id m)).2 = true := by
@@ -2613,7 +2743,8 @@ theorem step_first_leads (s : State) (id : Nat) (m : Msg)
       | none => exact (onMsg_attach_leads s he hc mode cols rows fresh).1
       | some e =>
         rw [onMsg_attach_ended s c mode cols rows fresh e he]
-        simp [Repaint.leads, Effect.replays]
+        simp [Repaint.leads, Effect.replays, Effect.resizes, Effect.restarts, Effect.pty?,
+          Effect.sizes, Outbox.sized]
   | _ => simp [Repaint.first] at first
 
 /-- **A chunk of output asks nothing but writes to the program's terminal and output frames.** -/
@@ -2690,7 +2821,8 @@ theorem step_quiet_output (s : State) (ev : Event) (message : ∀ id m, ev ≠ .
     (stopped : ∀ o, ev ≠ .stopped o) (signal : ∀ n, ev ≠ .signal n) :
     (step s ev).2.filter Effect.isOutput = [] := by
   have closing : ∀ i, ∀ e ∈ (closeClient s i).2, ¬e.isOutput = true := fun i e mem => by
-    rcases closeClient_effects s i e mem with rfl | rfl | ⟨_, _, rfl⟩ <;> simp [Effect.isOutput]
+    rcases closeClient_effects s i e mem with rfl | rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;>
+      simp [Effect.isOutput]
   apply List.filter_eq_nil_iff.mpr
   cases ev
   case msg id m => exact absurd rfl (message id m)
@@ -2802,7 +2934,7 @@ theorem onMsg_frames_own (s : State) (c : Peer) (m : Msg) (to : Nat) (bytes : Li
       focusEffects
     dsimp only
     repeat' split
-  all_goals simp +contextual
+  all_goals simp +contextual [Outbox.sized]
 
 /-- Effects whose output frames all go to the connection `id` ask only effects addressed to it
 among their output frames. -/
@@ -2823,7 +2955,7 @@ theorem frames_only {id : Nat} {effs : List (Effect Plan)}
 /-- A close asks no output frame. -/
 theorem closeClient_no_output (s : State) (id : Nat) :
     ∀ e ∈ (closeClient s id).2, e.isOutput = false := fun e mem => by
-  rcases closeClient_effects s id e mem with rfl | rfl | ⟨_, _, rfl⟩ <;> rfl
+  rcases closeClient_effects s id e mem with rfl | rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> rfl
 
 /-- **A message's output frames, and those of bytes its connection's framer cannot read, go to its
 own connection alone.** -/
@@ -2907,11 +3039,11 @@ theorem step_capture_attached (s : State) (id : Nat)
     refine ⟨⟨"attached".toUTF8.toList, ?_⟩, ⟨"attached".toUTF8.toList, ?_⟩⟩ <;>
       simp only [onMsg, attached, ↓reduceIte, hid]
 
-/-- **A resize from an attached connection asks nothing but the pty's resize**: neither an output
-frame nor a repaint, whether or not its connection sizes the session. -/
+/-- **A resize from an attached connection asks nothing but the pty's resize and the restarts it
+owes**: neither an output frame nor a repaint, whether or not its connection sizes the session. -/
 theorem step_resize_attached (s : State) (id : Nat)
     (attached : (State.client? s id).any (·.attached) = true) (cols rows : UInt32) :
-    (step s (.msg id (.resize cols rows))).2.all (·.resizes) = true := by
+    (step s (.msg id (.resize cols rows))).2.all (fun e => e.resizes || e.restarts) = true := by
   cases hc : State.client? s id with
   | none => simp [hc] at attached
   | some c =>
@@ -2920,7 +3052,7 @@ theorem step_resize_attached (s : State) (id : Nat)
     simp only [onMsg, attached, ↓reduceIte]
     split
     · simp
-    · exact freshen_resizes _ _
+    · exact (freshen_resizes _ _).quiet
 
 /-! ## Whether a connection attached during a string -/
 
@@ -3732,7 +3864,7 @@ theorem clients_see_screen_rejects_redraw_holds {W : Type}
       true := by
     decide +kernel
   have only := (h _ _ _ reached (.tick 0) 1 .info []).2.2.2.2.2.2.2.2.2.2 attached 100 30
-  simp [redrawsResizes, attached, Effect.resizes] at only
+  simp [redrawsResizes, attached, Effect.resizes, Effect.restarts] at only
 
 /-- A transition that answers an attached connection's capture of the screen with the screen's text
 in an output frame (`capturesAttached`) answers connection 1, attached to a fresh session, with
