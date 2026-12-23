@@ -10,8 +10,9 @@
 # remoteQueryTimeoutMs (3 s); a cadence, which says only how often linger looks and decides
 # nothing: serve's sampler's next listing, sampleMs (1 s), a daemon's next try at a connection it
 # could not accept, acceptRetryMs (1 s), its look whether a checkpoint's save ended, saveCheckMs
-# (50 ms), and its look for the end of a program whose terminal closed, reapWaitMs (10 ms, doubling
-# up to a second); a key's wait, the chooser's for the rest of a key's sequence, escapeMs
+# (50 ms), its next round after a poll round that failed, napMs (100 ms, doubling up to napCapMs,
+# a second), and its look for the end of a program whose terminal closed, reapWaitMs (10 ms,
+# doubling up to a second); a key's wait, the chooser's for the rest of a key's sequence, escapeMs
 # (150 ms), as readline and fzf wait, which `Input.Seq.waits` says only whether a sequence takes;
 # or a fence's wait for the daemon's own off-loop writes, Disk.waitMs (5 s), after which it goes on
 # without them and says so, deciding nothing of them: a write that has not landed runs on, and a
@@ -23,7 +24,7 @@ dl_patient="$(sed -n '/^def Patient /,/^$/p' Linger/App/CoreSpec.lean \
   | sed -E 's/^Os[.]hangMs ≤ //; s/ = $//; s/^.*[.]//' | sort -u)"
 [ -n "$dl_patient" ] || fail "Linger/App/CoreSpec.lean's \`Patient\` holds no field to the hang bound or to a wait linger states"
 dl_windows='listingMs titleSampleMs remoteQueryTimeoutMs'
-dl_cadences='sampleMs acceptRetryMs saveCheckMs reapWaitMs'
+dl_cadences='sampleMs acceptRetryMs saveCheckMs napMs napCapMs reapWaitMs'
 dl_keys='escapeMs'
 dl_fences='waitMs'
 dl_defs="$(code_grep '^[[:space:]]*((private|protected) )?(def|abbrev) [[:alnum:]_.]*Ms : [[:alnum:]]+ :=|^[[:space:]]+[[:lower:]][[:alnum:]]*Ms : (Nat|Int32) :=' 'Linger/*.lean' \

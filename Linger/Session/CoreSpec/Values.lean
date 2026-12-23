@@ -44,6 +44,15 @@ def Outcome.answer : Outcome → Os.Answer
   | .unknown => .failed
   | outcome => .program outcome.status
 
+/-- Whether a program that ended this way leaves its session to resume: a signal ended it, as the
+system's stop at shutdown, the OOM killer, a crash or Ctrl-C at its terminal ends it, or linger did
+not see how it ended, as of a program it took over; an exit status is the program's own word, and
+its session ended. linger's kill ends its session however its program ends (`Event.ends`). -/
+@[expose]
+def Outcome.interrupts : Outcome → Bool
+  | .exited _ => false
+  | .signaled _ | .unknown => true
+
 /-- What a daemon last saw of its program: the progress it declared (`!`, `⣷`, `⣤`), whether its
 shell's marks say a command runs (`⣷`), whether new lines entered the session's history since it
 was last looked at (`∙`), and whether, since then, the program rang the bell or posted a desktop
@@ -115,7 +124,10 @@ inductive Record where
   /-- A session took the name, and its program had not ended when this was written; with
   `seen`, what its daemon then saw of the output. -/
   | running (seen : Option Seen)
-  /-- The program of the session that last held the name ended this way. -/
+  /-- The program of the session that last held the name ended this way: with a checkpoint
+  beside it, the session's result, which an attach shows, or, when a signal ended it or linger did
+  not see how (`Outcome.interrupts`), a session that an attach and `resume` run again; a kill leaves
+  no checkpoint. -/
   | ended (outcome : Outcome)
   /-- The daemon of the session that last held the name was stopped by this signal, as the system
   stops it at logout or shutdown, and saved the session first, as it stood when the signal came:
@@ -130,8 +142,9 @@ inductive Record where
 stopped by a signal first and saved it. A saved session's program has no outcome to report: its
 daemon ended it, and `resume` runs it again. -/
 inductive Ending where
-  /-- The program ended this way, by itself or once a kill stopped it; `unknown` when linger did
-  not see how. -/
+  /-- The program ended this way, by itself, by a signal or once a kill stopped it; `unknown` when
+  linger did not see how. One a signal ended, or whose end linger did not see, leaves its session to
+  resume, unless a kill stopped it (`Event.ends`). -/
   | program (outcome : Outcome)
   /-- The daemon was stopped by this signal, and saved the session. -/
   | saved (signal : UInt8)

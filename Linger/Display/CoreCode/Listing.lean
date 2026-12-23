@@ -57,14 +57,17 @@ private def answered (info : List (String × String)) : Bool :=
   info.any (fun kv => (kv.1 == "pid" || kv.1 == "cmd") && kv.2 != "")
 
 /-- The status a row displays. Only a live row consults the daemon's reply; a row whose program
-ended with nobody attached, the only ending a checkpoint is kept for, has news nobody saw; one with
-no checkpoint either has none, as no session is left to look at; and a remote row shows its peer's
-attention, and its peer's state while the peer reports it live, or once the peer says its program
-ended. -/
+exited by itself with nobody attached, the only exit a checkpoint is kept for, has news nobody saw;
+one with no checkpoint either has none, as no session is left to look at; and a remote row shows
+its peer's attention, and its peer's state while the peer reports it live, or once the peer says
+its program ended. -/
 def rowStatus : Row → Status
   | .live info =>
     classify
-      { known := answered info, daemonUp := true,
+      { known := answered info,
+        -- a daemon that a signal stopped, which saved the session, holds the name only for its
+        -- last writes, and an attach then resumes the session
+        daemonUp := (info.lookup "saved").isNone,
         -- a reply's exit status is read only here, for a live row: a socket-less row's
         -- comes from its end record (`ended`), so a reply can never make one look like a
         -- completed run

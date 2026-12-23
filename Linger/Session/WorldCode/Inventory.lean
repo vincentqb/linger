@@ -281,11 +281,13 @@ private def sweepLocks (named : List String) : IO Unit := do
         pure ()
 
 /-- A saved session's listing row and the fields it adds, from reading its name's end record:
-ended, with the status a shell reports and how its program ended (`Session.outcomeFields`),
-when the record says so; unknown when the record cannot be read; resumable, with the signal that
-stopped its daemon (`Session.endingFields`), when a signal to its daemon saved it; otherwise
-resumable, as a session interrupted before its program ended, or saved before end records
-existed. -/
+ended, with the status a shell reports and how its program ended (`Session.outcomeFields`), when
+the record says that its program exited by itself; resumable, with how its program ended, when a
+signal linger did not send ended it or linger did not see how it ended
+(`Session.Outcome.interrupts`), as an attach then resumes it; unknown when the record cannot be
+read; resumable, with the signal that stopped its daemon (`Session.endingFields`), when a signal
+to its daemon saved it; otherwise resumable, as a session interrupted before its program ended,
+or saved before end records existed. -/
 def savedRow (record : Except IO.Error (Option (List UInt8))) :
     Linger.Display.Listing.Row × List (String × String) :=
   match record with
@@ -293,7 +295,8 @@ def savedRow (record : Except IO.Error (Option (List UInt8))) :
   | .ok bytes =>
     match bytes.bind Linger.Session.Record.decode with
     | some (.ended outcome) =>
-      (.ended outcome.status.toNat, Linger.Session.impl.outcomeFields outcome)
+      (if outcome.interrupts then .stale else .ended outcome.status.toNat,
+        Linger.Session.impl.outcomeFields outcome)
     | some (.saved signal) => (.stale, Linger.Session.impl.endingFields (.saved signal))
     | _ => (.stale, [])
 

@@ -4803,6 +4803,14 @@ theorem ending_protocol_rejects_noted :
 theorem ending_protocol_rejects_deaf_wait :
     ¬EndingProtocol.of (Session.Machine.waitDeaf Session.impl) := by sorry
 
+@[kills ending_protocol]
+theorem ending_protocol_rejects_interrupted_dropped :
+    ¬EndingProtocol.of (Session.Machine.dropsInterrupted Session.impl) := by sorry
+
+@[kills ending_protocol]
+theorem ending_protocol_rejects_unknown_dropped :
+    ¬EndingProtocol.of (Session.Machine.dropsUnknown Session.impl) := by sorry
+
 theorem stops_exactly (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg)
     (gone : UInt32 → Nat → Nat → Bool) (ends : Signal.Ends gone) (member reaches : Nat → Nat → Bool)
     (group : Os.Signal.Group member reaches) :
@@ -4961,8 +4969,8 @@ theorem ended_answers_rejects_kill_untold :
     ¬Session.EndedAnswers.of (Session.Machine.killsUntold Session.impl) := by sorry
 
 @[kills ended_answers]
-theorem ended_answers_rejects_kept_unseen :
-    ¬Session.EndedAnswers.of (Session.Machine.keepsUnseen Session.impl) := by sorry
+theorem ended_answers_rejects_attach_drops :
+    ¬Session.EndedAnswers.of (Session.Machine.dropsAtAttach Session.impl) := by sorry
 
 @[kills ended_answers]
 theorem ended_answers_rejects_resize_refused :
@@ -5184,6 +5192,38 @@ theorem answers_true_rejects_visits_known :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.visitsKnown App.client)
+            Session.process Session.impl afterSave := by
+  sorry
+
+@[kills answers_true]
+theorem answers_true_rejects_watcher_discards :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.watcherDiscards App.client)
+            Session.process Session.impl afterSave := by
+  sorry
+
+@[kills answers_true]
+theorem answers_true_rejects_agent_discards :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.agentDiscards App.client)
+            Session.process Session.impl afterSave := by
+  sorry
+
+@[kills answers_true]
+theorem answers_true_rejects_interrupted_shown :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.interruptedShown App.client)
+            Session.process Session.impl afterSave := by
+  sorry
+
+@[kills answers_true]
+theorem answers_true_rejects_unknown_shown :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.unknownShown App.client)
             Session.process Session.impl afterSave := by
   sorry
 
@@ -6518,6 +6558,20 @@ theorem late_writes_undone_rejects_kept :
 theorem late_writes_undone_rejects_always :
     ¬Session.Disk.Undone (Process.undoesAlways Session.process) := by sorry
 
+theorem failures_survived : Session.Failures.Survived Session.process := by sorry
+
+@[kills failures_survived]
+theorem failures_survived_rejects_spins :
+    ¬Session.Failures.Survived (Process.spinsOnFailure Session.process) := by sorry
+
+@[kills failures_survived]
+theorem failures_survived_rejects_gives_up :
+    ¬Session.Failures.Survived (Process.givesUpOnFailure Session.process) := by sorry
+
+@[kills failures_survived]
+theorem failures_survived_rejects_floods_log :
+    ¬Session.Failures.Survived (Process.floodsLog Session.process) := by sorry
+
 theorem status_declared : App.StatusDeclared Display.status Display.listing := by sorry
 
 @[kills status_declared]
@@ -7265,6 +7319,20 @@ theorem listing_exact_rejects_faintless :
 @[kills listing_exact]
 theorem listing_exact_rejects_programless :
     ¬App.ListingExact (Display.Listings.programless Display.listing) Display.status
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_ending_untold :
+    ¬App.ListingExact (Display.Listings.endingUntold Display.listing) Display.status
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
+        Import.impl := by
+  sorry
+
+@[kills listing_exact]
+theorem listing_exact_rejects_saved_running :
+    ¬App.ListingExact (Display.Listings.savedRunning Display.listing) Display.status
         Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
         Import.impl := by
   sorry

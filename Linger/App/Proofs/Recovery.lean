@@ -30,36 +30,40 @@ theorem recovery_exact (create : Bool) (file : Os.Found ByteArray) :
       | .failed _ => .refuse .failed := by
   cases file <;> rfl
 
-/-- **A result is shown once, then discarded**: an attach to a saved session whose end record says
-its program ended this way, typist or watcher alike, shows its last screen, tells how the program
-ended and discards it. -/
-theorem visit_ended (readOnly : Bool) (o : Linger.Session.Outcome) :
-    visit readOnly (some (Linger.Session.Record.encode (.ended o))) =
-      [.show, .tell o, .discard] := by
-  simp [visit, Linger.Session.Record.decode_encode]
+/-- **A result is shown, and discarded only once a typist saw it**: an attach to a saved session
+whose end record says its program ended this way shows its last screen and tells how the program
+ended, to a watcher, and to a writer when the program exited by itself, discarding it only for a
+typist; a writer resumes a session whose program a signal linger did not send ended, or whose end
+linger did not see (`Session.Outcome.interrupts`). -/
+theorem visit_ended (viewer : Visit.Viewer) (o : Linger.Session.Outcome) :
+    visit viewer (some (Linger.Session.Record.encode (.ended o))) =
+      if viewer = .watcher then [.show, .tell o]
+      else
+        if o.interrupts = true then [.resume]
+        else if viewer = .typist then [.show, .tell o, .discard] else [.show, .tell o] := by
+  cases viewer <;> simp [visit, Linger.Session.Record.decode_encode]
 
 /-- **Any other saved session is resumed, or viewed**: one a signal to its daemon saved, or one
 whose daemon ended without saying how its program ended. -/
-theorem visit_saved (readOnly : Bool) (n : UInt8) :
-    visit readOnly (some (Linger.Session.Record.encode (.saved n))) =
-      if readOnly then [.show] else [.resume] := by
-  simp [visit, Linger.Session.Record.decode_encode]
+theorem visit_saved (viewer : Visit.Viewer) (n : UInt8) :
+    visit viewer (some (Linger.Session.Record.encode (.saved n))) =
+      if viewer = .watcher then [.show] else [.resume] := by
+  cases viewer <;> simp [visit, Linger.Session.Record.decode_encode]
 
 /-- …and so is one whose record its daemon left while the program still ran. -/
-theorem visit_running (readOnly : Bool) (seen : Option Linger.Session.Seen) :
-    visit readOnly (some (Linger.Session.Record.encode (.running seen))) =
-      if readOnly then [.show] else [.resume] := by
-  simp [visit, Linger.Session.Record.decode_encode]
+theorem visit_running (viewer : Visit.Viewer) (seen : Option Linger.Session.Seen) :
+    visit viewer (some (Linger.Session.Record.encode (.running seen))) =
+      if viewer = .watcher then [.show] else [.resume] := by
+  cases viewer <;> simp [visit, Linger.Session.Record.decode_encode]
 
 /-- …and one with no end record. -/
-theorem visit_none (readOnly : Bool) : visit readOnly none = if readOnly then [.show] else [.resume] :=
-  rfl
+theorem visit_none (viewer : Visit.Viewer) :
+    visit viewer none = if viewer = .watcher then [.show] else [.resume] := by cases viewer <;> rfl
 
 /-- **An attach begins one daemon at most**: at a look that found no session, it begins one only
 when it began none at an earlier look. -/
 @[simp]
-theorem starts_eq (began : Bool) : starts began = !began :=
-  rfl
+theorem starts_eq (began : Bool) : starts began = !began := rfl
 
 end Linger.App.Recovery
 
@@ -70,9 +74,9 @@ its store loads**, of a program whose resume restores (`resume_restores`), when 
 checkpoint that loads holds a terminal the door admits, as the formats' round trip states it
 (`Session.FormatsRoundTrip.decodable_of_loaded`). -/
 theorem ResumeRestores.resumes_decoded {V S P : Type} {K : Client.Policy V}
-    {store : Session.Checkpoint.Store V} {init : Nat → Nat → V}
-    {feed : V → List UInt8 → V} {resize : V → Nat → Nat → V} {quiesce : V → V}
-    {decodable : V → Prop} {boot : V → List (String × String) → List (String × String) → S}
+    {store : Session.Checkpoint.Store V} {init : Nat → Nat → V} {feed : V → List UInt8 → V}
+    {resize : V → Nat → Nat → V} {quiesce : V → V} {decodable : V → Prop}
+    {boot : V → List (String × String) → List (String × String) → S}
     {step : S → Session.Event → S × List (Session.Effect P)} {bootVt : Option V → V}
     {terminal : S → V} {fieldList : S → List (String × String)} {cwd : S → String}
     {I : Import.Importer V}
@@ -114,7 +118,7 @@ theorem CrashCostsLastSave.mono {V S P : Type} {K : Client.Policy V}
     CrashCostsLastSave K store init feed resize quiesce p step boot terminal fieldList nextTick
       afterCrash :=
   ⟨fun create synced old new hold hnew =>
-      h.1 create synced old new (Session.live_mono admitted hold) (Session.live_mono admitted hnew),
+    h.1 create synced old new (Session.live_mono admitted hold) (Session.live_mono admitted hnew),
     h.2⟩
 
 end Linger.App

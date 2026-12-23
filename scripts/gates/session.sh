@@ -244,7 +244,7 @@ listen_want="$(printf '%s\n' \
   printf '  lines that name unixListen:\n%s\n' "$(printf '%s\n' "$listen_got" | sed 's/^/    /')" >&2
   fail "the program listens other than through Os.Shell.listenThen, which closes the listener when what runs before the daemon serves it throws"; }
 for tie in \
-  'let latest ← IO[.]mkRef [(]← pump rt answered[)] return [(]notifyFd, latest[)] try run id w[.]login record latest finally' \
+  'let latest ← IO[.]mkRef [(]← pump rt answered[)] return [(]notifyFd, latest[)] try run id w[.]login latest finally' \
   '[(]record : RecordFile M[)] : IO Unit := do try setNonblock taken[.]listenFd'; do
   flat_has "$daemon_code" "$tie" \
     || fail "a listener a daemon was handed is held other than through Os.Shell.holdThen until the try that closes it once it serves, or one it took over is read before that try: $tie"
@@ -761,8 +761,7 @@ for tie in \
   'finally if let some fd := daemonLock then close fd close listenFd unbindNotify notifyPath notifyFd discard <[|] [(]IO[.]FS[.]removeFile sockPath[)][.]toBaseIO finally unless ← started[.]get do putBack[[:space:]]+end Linger[.]Session[.]Shell[.]Daemon' \
   'finally if let some fd := [(]← latest[.]get[)][.]daemonLock then close fd close listenFd unbindNotify notifyPath notifyFd' \
   'locks := [(]rt[.]locks [+][+] rt[.]daemonLock[.]toList[)][.]map [(]·[.]toNat[)], conns,' \
-  'finally let mut rt ← latest[.]get for fd in ← rt[.]owned[.]modifyGet fun fds => [(]fds, [[][]][)] do close fd let outcome ← stopProgram rt' \
-  'unless rt[.]recorded do rt ← settleRecord rt try record[.]save [(][.]ended outcome[)] catch err =>' \
+  'finally let mut rt ← latest[.]get for fd in ← rt[.]owned[.]modifyGet fun fds => [(]fds, [[][]][)] do close fd unless rt[.]recorded do report "[^"]*" let saves ← rt[.]saves[.]ask [(]rt[.]saveWrite rt[.]st[)] rt := [{] rt with saves [}] discard <[|] stopProgram rt' \
   'rt ← finishSaves rt for ended in ← rt[.]records[.]finish "the session.s record" do' \
   'let previous ← record[.]load let previousFinal ← try record[.]loadFinal catch err => report' \
   'let putFinalBack : IO Unit := do try record[.]restoreFinal previousFinal catch err => report' \
@@ -772,6 +771,14 @@ for tie in \
   flat_has "$daemon_code" "$tie" \
     || fail "daemon resource cleanup escaped its ownership lifetime: $tie"
 done
+# Nobody is told of an end nobody asked for (`ending_protocol`): the program writes an end record
+# that says how a session ended only as the session asks (`Effect.record`), so that a daemon whose
+# loop ends before its session did leaves the record saying that the session runs, with a last
+# checkpoint to resume, and a handoff the new image does not load leaves it as the replaced image
+# wrote it; Linger.Session.Suites.Upgrade reads a session whose handoff did not load as resumable.
+[ -z "$(code_grep '[.]save [(][.]ended' 'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' \
+    ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean')" ] \
+  || fail "the program writes an end record that says how a session ended other than as its session asks"
 # A program that ends by itself leaves the name its final screen (`step_final_screen`): the daemon
 # performs `.finalScreen` at once, before the effects after it tell anyone how the program ended,
 # asking the write of the state the step left, which the driver passes it, not `rt.st`, which the
@@ -947,7 +954,7 @@ for tie in \
   'heldSince := some first unless ← heldWaits s [(]first [+] Linger[.]App[.]client[.]heldNameMs[)] do say env s!"no answer for .[{]s[.]name[}].: [{]why[}]" return [{] found := [.]unknown, shown := [.]bytes ByteArray[.]empty [}]' \
   'private def heldWaits [(]s : Names[.]Ref[)] [(]deadline : Nat[)] : IO Bool := do match ← Paths[.]heldMove [(]← Paths[.]socketPath s[.]id[)] [(]← Paths[.]daemonLockPath s[.]id[)] deadline with [|] [.]wait => discard <[|] nap deadline 20 return true [|] _ => listens s' \
   'if mode == [.]readOnly then match ← Client[.]dial s[.]id with [|] [.]ok fd => attachSpoken env s fd mode cmd [|] [.]error [.]late => pure [(][.]ok [(][.]error [(]← unconnected env s[.]name[)][)][)] [|] [.]error _ => match ← visitOffline env s true with' \
-  'Os[.]Found ByteArray[)] ← try let visit := do entered[.]set true let record ← [(]Record[.]load s[.]id[)][.]toBaseIO let steps := Linger[.]App[.]client[.]visit readOnly record[.]toOption[.]join if steps == [[][.]resume[]] then return [.]ok [(]steps, record, [.]missing[)] return [.]ok [(]steps, record, ← Resume[.]lookCkpt s[.]id[)]' \
+  'Os[.]Found ByteArray[)] ← try let visit := do entered[.]set true let record ← [(]Record[.]load s[.]id[)][.]toBaseIO let viewer : Linger[.]App[.]Visit[.]Viewer := if readOnly then [.]watcher else if env[.]tty[.]isNone then [.]typist else [.]agent let steps := Linger[.]App[.]client[.]visit viewer record[.]toOption[.]join if steps == [[][.]resume[]] then return [.]ok [(]steps, record, [.]missing[)] return [.]ok [(]steps, record, ← Resume[.]lookCkpt s[.]id[)]' \
   'if ← s[.]holdsClaim then visit else Paths[.]withSessionLock s[.]id visit catch err => if ← entered[.]get then throw err pure [(][.]error err[.]toString[)]' \
   '[|] [.]error _ => match ← visitOffline env s true with [|] [.]error why => pure [(][.]error why[)]' \
   'adoptPane env s[.]name cmd match ← [(]visitOffline env s false[)][.]toBaseIO with [|] [.]ok [(][.]error why[)] => pure [(][.]error why[)]' \

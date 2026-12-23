@@ -1313,7 +1313,9 @@ private def attachChecks (e : Env) (h : Hosts) : IO Unit := do
   k.bye (sendDetach := false)
   expect (made && madeRc == 0)
       "an attach on name@host that starts the session runs exactly its command's words"
-  -- a far session that ended shows its final screen, then ends as its program did, and is gone
+  -- a far session that ended shows its final screen, then ends as its program did, and stays
+  -- there, as its host's `serve`, which attaches for the client, discards nothing
+  -- (`Recovery.visit`)
   let (overRc, _, _) ←
     e.cliEnv h.procPath #["start", "over@far", "/bin/sh", "-c", "echo FAR-FINAL-$((6*7)); exit 7"]
   let (overWaitRc, _, _) ← e.cliEnv h.procPath #["wait", "over@far"]
@@ -1324,10 +1326,11 @@ private def attachChecks (e : Env) (h : Hosts) : IO Unit := do
   let final ← o.awaitText oacc (fun out => hasText out "FAR-FINAL-42")
   let overAttachRc ← o.awaitExit
   o.bye (sendDetach := false)
-  let discarded ← await s!"{farCkpt} to go" (return !(← System.FilePath.pathExists farCkpt))
-  expect (overRc == 0 && overWaitRc == 7 && kept && final && overAttachRc == 7 && discarded)
+  let stays ← System.FilePath.pathExists farCkpt
+  expect (overRc == 0 && overWaitRc == 7 && kept && final && overAttachRc == 7 && stays)
       s!"an attach on name@host of a far session that ended shows its final screen, ends as its \
-        program did and is discarded there ({overWaitRc}, {overAttachRc})"
+        program did and stays saved there ({overWaitRc}, {overAttachRc})"
+  discard <| e.cliEnv h.procPath #["kill", "over@far"]
   IO.FS.writeFile h.sshLog ""
   let s ← e.spawnEnv h.ptyPath #["attach", s!"term@{devHost}"] 100 24
   let sacc ← IO.mkRef ByteArray.empty

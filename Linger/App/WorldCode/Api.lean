@@ -2005,8 +2005,8 @@ private def discardShown (env : Env) (s : Names.Ref) (shown : ByteArray) : IO Un
 /-- Take the steps `Recovery.visit` names for the saved session `name`, whose checkpoint held
 `shown`, decoding to the screen `vt`, under the status the listing shows for it: `none` when the
 session is to be resumed, and otherwise how the attach ended. A view a signal interrupts takes no
-later step, so a session it may not have shown is kept; a view the viewer leaves goes on to tell
-how the program ended and discard the session. -/
+later step, so a session it may not have shown is kept; a view the viewer leaves goes on to the
+steps after it, telling how the program ended and discarding the session when they say so. -/
 private def runVisit (env : Env) (s : Names.Ref) (shown : ByteArray) (vt : Terminal.Vt.Vt)
     (status : Linger.Display.Status.Status) (steps : List Linger.App.Visit.Step) :
     IO (Option Client.Outcome) := do
@@ -2035,13 +2035,15 @@ private def runVisit (env : Env) (s : Names.Ref) (shown : ByteArray) (vt : Termi
   return some result
 
 /-- What an attach does with `name` when no daemon answers for it, from its end record and then,
-unless the attach resumes it, its checkpoint, both read while holding the name: the result of a
-program that ended, shown and then discarded, or a saved session viewed or, `none`, resumed
-(`Recovery.visit`), or, when its checkpoint does not decode or there is none, the refusal
-`Recovery.decide` answers; or, `.error`, why the name could not be held, which another process
-holds, for the attach to look at again. The record alone decides a resume, so a resume leaves the
-checkpoint unread, to the daemon it starts. A fresh ID's claim, which the command holds until it
-begins a request of it (`Names.claim`), holds the name as its locks would (`Ref.holdsClaim`). -/
+unless the attach resumes it, its checkpoint, both read while holding the name, by who attaches:
+a watcher when `readOnly`, else a typist on this process's terminal, or an agent on the terminal
+`Env.tty` gives (`Visit.Viewer`): the result of a program that exited, shown, and then discarded
+for a typist, or a saved session viewed or, `none`, resumed (`Recovery.visit`), or, when its
+checkpoint does not decode or there is none, the refusal `Recovery.decide` answers; or, `.error`,
+why the name could not be held, which another process holds, for the attach to look at again. The
+record alone decides a resume, so a resume leaves the checkpoint unread, to the daemon it starts.
+A fresh ID's claim, which the command holds until it begins a request of it (`Names.claim`), holds
+the name as its locks would (`Ref.holdsClaim`). -/
 private def visitOffline (env : Env) (s : Names.Ref) (readOnly : Bool) :
     IO (Except String (Except (Answer × Os.Found ByteArray) (Option Client.Outcome))) := do
   let entered ← IO.mkRef false
@@ -2053,7 +2055,9 @@ private def visitOffline (env : Env) (s : Names.Ref) (readOnly : Bool) :
       let visit := do
         entered.set true
         let record ← (Record.load s.id).toBaseIO
-        let steps := Linger.App.client.visit readOnly record.toOption.join
+        let viewer : Linger.App.Visit.Viewer :=
+          if readOnly then .watcher else if env.tty.isNone then .typist else .agent
+        let steps := Linger.App.client.visit viewer record.toOption.join
         if steps == [.resume] then
           return .ok (steps, record, .missing)
         return .ok (steps, record, ← Resume.lookCkpt s.id)

@@ -90,7 +90,8 @@ structure Obs where
   /-- The session's socket is live. -/
   daemonUp : Bool := true
   /-- The status a shell reports for how the program ended, once it has: from the daemon while
-  it ends, then from the name's end record, which a socket-less row reads. -/
+  it ends, then from the name's end record, which a socket-less row reads of a session no attach
+  resumes. -/
   exit : Option Nat := none
   /-- The progress the program last declared, ConEmu's OSC `9;4`, `none` when it declared none
   or removed it. -/
@@ -225,12 +226,14 @@ inductive Row where
   /-- A socket accepted the connection; `info` is whatever it replied (possibly
   nothing, if it was too busy). -/
   | live (info : List (String × String))
-  /-- No socket, but a checkpoint file is there, and its end record does not say how its
-  program ended: the session was interrupted, as by a reboot. -/
+  /-- No socket, but a checkpoint file is there, and its program did not end by itself: a signal
+  to its daemon saved it, it was interrupted, as by a reboot, with no end record saying how its
+  program ended, or a signal that linger did not send ended its program, or linger did not see
+  how it ended (`Session.Outcome.interrupts`): an attach resumes it. -/
   | stale
-  /-- No socket, a checkpoint, and an end record saying its program ended with this status, as
-  a shell reports it: the session's result, nobody saw it end, until the first attach shows it
-  or `kill` discards it. -/
+  /-- No socket, a checkpoint, and an end record saying its program exited with this status by
+  itself: the session's result, nobody saw it end, until a typist's attach shows it or `kill`
+  discards it. -/
   | ended (status : Nat)
   /-- No socket and no checkpoint, and an end record saying its program ended with this status, as
   a shell reports it: no session is left to look at, so nothing of it is unread. The listing of
@@ -382,11 +385,13 @@ def endingText (info : List (String × String)) : Option String :=
 
 /-- What a row says of a session that is not running: that it ended, and how, or that it is
 resumable, and which signal stopped its daemon when one saved it (the `saved` field
-`Session.endingFields` writes), or, for a row of a source linger only reads, which source saved
-it, as `(saved by tmux)`; `(busy)` for a local daemon that did not answer, which carries no `pid`
-and no `cmd`; that it ended, and how, for a row no daemon answered either that carries no state
-and whose status is an ending's, as the row of a name that keeps only how its program ended; and
-nothing for a running session. Its state is the one `ofName` reads of its status. -/
+`Session.endingFields` writes), or, for a row of a source linger only reads, which source saved it,
+as `(saved by tmux)`, or else how its program ended, in the words a row that ended says it
+(`endingText`), as of one a signal ended that linger did not send; `(busy)` for a local daemon that
+did not answer, which carries no `pid` and no `cmd`; that it ended, and how, for a row no daemon
+answered either that carries no state and whose status is an ending's, as the row of a name that
+keeps only how its program ended; and nothing for a running session. Its state is the one `ofName`
+reads of its status. -/
 @[expose]
 def stateText (ofName : String → Status.State) (info : List (String × String)) : String :=
   let st := ofName (look info "status")
@@ -394,10 +399,11 @@ def stateText (ofName : String → Status.State) (info : List (String × String)
     if st == .exitedOk || st == .exitedBad then
       "ended" ++ ((endingText info).map (s!" ({·})")).getD ""
     else
-      match info.lookup "saved", info.lookup "source" with
-      | some signal, _ => s!"(resumable, saved by signal {signal})"
-      | none, some source => s!"(saved by {source})"
-      | none, none => "(resumable)"
+      match info.lookup "saved", info.lookup "source", endingText info with
+      | some signal, _, _ => s!"(resumable, saved by signal {signal})"
+      | none, some source, _ => s!"(saved by {source})"
+      | none, none, some ending => s!"(resumable, {ending})"
+      | none, none, none => "(resumable)"
   else
     if st == .unknown && (look info "pid").isEmpty && (look info "cmd").isEmpty then "(busy)"
     else
@@ -613,16 +619,18 @@ def progressNamed : String → Option Terminal.Mediation.Progress
 
 /-- **What a live session's answer says of it**, the observation its row is classified from: that
 its daemon answered, when the answer carries a `pid` or a `cmd` that is not empty, as every answer
-does; that its daemon is up, as the socket that answered is; the status its `exit` field gives in
-decimal, once its program ended; the progress its `progress` field names; that a command runs,
-when its `running` field is `true`; that new lines entered its history since the last look, when
-its `unseen` field is `true` and the answer carries `running`, since a daemon older than that field
-meant by `unseen` any output since the look; and an ask, when its `asks` field is `true`. A field
-that is missing or reads otherwise says no. -/
+does; that its daemon is up, as the socket that answered is, unless its `saved` field says that a
+signal to it saved the session, whose program it stopped, as it holds the name only for its last
+writes before an attach resumes the session; the status its `exit` field gives in decimal, once its
+program ended; the progress its `progress` field names; that a command runs, when its `running`
+field is `true`; that new lines entered its history since the last look, when its `unseen` field is
+`true` and the answer carries `running`, since a daemon older than that field meant by `unseen` any
+output since the look; and an ask, when its `asks` field is `true`. A field that is missing or reads
+otherwise says no. -/
 @[expose]
 def observe (info : List (String × String)) : Status.Obs where
   known := info.any fun field => (field.1 == "pid" || field.1 == "cmd") && field.2 != ""
-  daemonUp := true
+  daemonUp := (info.lookup "saved").isNone
   exit := (info.lookup "exit").bind String.toNat?
   progress := progressNamed ((info.lookup "progress").getD "")
   running := info.lookup "running" == some "true"
@@ -1045,12 +1053,12 @@ structure Statuses where
 
 /-- **The status a listing shows of a row**, by where the row came from (`Listing.Row`), as these
 statuses classify what linger observes and read a peer's words. Of a live session, they classify
-what its daemon's answer says (`Listing.observe`); of an interrupted one, no daemon and no ending;
-of an ended one, no daemon, the status its end record holds and news nobody saw; of one with no
-checkpoint either, the same with no news, as no session is left to look at; of an unreadable one,
-no answer; and of one whose end record speaks for its daemon, what the record says. A remote
-one shows its peer's attention, and its peer's state while the peer lists it live or says that its
-program ended, and resumable otherwise. -/
+what its daemon's answer says (`Listing.observe`); of one an attach resumes, no daemon and no
+ending; of an ended one, no daemon, the status its end record holds and news nobody saw; of one
+with no checkpoint either, the same with no news, as no session is left to look at; of an
+unreadable one, no answer; and of one whose end record speaks for its daemon, what the record
+says. A remote one shows its peer's attention, and its peer's state while the peer lists it live
+or says that its program ended, and resumable otherwise. -/
 @[expose]
 def Statuses.ofRow (S : Statuses) : Listing.Row → Status.Status
   | .live info => S.classify (Listing.observe info)

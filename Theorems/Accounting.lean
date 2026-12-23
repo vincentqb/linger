@@ -460,6 +460,30 @@ theorem ending_protocol_rejects_deaf_wait :
   revert marked
   decide +kernel
 
+theorem ending_protocol_rejects_interrupted_dropped :
+    ¬EndingProtocol.of (Session.Machine.dropsInterrupted Session.impl) := by
+  intro h
+  have effects :=
+    ((h.1 (.boot (Vt.Vt.init 1 1) [] []) [.connected 1, .msg 1 (.attach .writable 1 1)]
+              (.childExited (.signaled 9))).1
+          rfl).1
+      rfl
+  have kept := congrArg (Option.map (List.any · Effect.drops)) effects
+  revert kept
+  decide +kernel
+
+theorem ending_protocol_rejects_unknown_dropped :
+    ¬EndingProtocol.of (Session.Machine.dropsUnknown Session.impl) := by
+  intro h
+  have effects :=
+    ((h.1 (.boot (Vt.Vt.init 1 1) [] []) [.connected 1, .msg 1 (.attach .writable 1 1)]
+              (.childExited .unknown)).1
+          rfl).1
+      rfl
+  have kept := congrArg (Option.map (List.any · Effect.drops)) effects
+  revert kept
+  decide +kernel
+
 theorem stops_exactly (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg)
     (gone : UInt32 → Nat → Nat → Bool) (ends : Signal.Ends gone) (member reaches : Nat → Nat → Bool)
     (group : Os.Signal.Group member reaches) :
@@ -647,8 +671,8 @@ private theorem answers_true_rejects_resume_parts :
         Record.Kept afterSave →
           App.AnswersTrue Session.store Import.impl (App.Client.alwaysResumes App.client) Session.process Session.outcomeFields Session.endingFields afterSave := by
   intro h
-  have shown := ((h some (fun _ => rfl)).2.1 false .unknown 0 none).1
-  simp [App.Client.alwaysResumes] at shown
+  have shown := ((h some (fun _ => rfl)).2.1 .typist (.exited 0) 0 none).1
+  simp [App.Client.alwaysResumes, Outcome.interrupts] at shown
 
 theorem answers_true_rejects_resume :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of Session.store Import.impl (App.Client.alwaysResumes App.client) Session.process Session.impl afterSave :=
@@ -826,7 +850,7 @@ theorem answers_true_rejects_saved_as_killed :
           App.AnswersTrue.of Session.store Import.impl (App.Client.savedAsKilled App.client)
             Session.process Session.impl afterSave := by
   intro h
-  have visit := ((h some (fun _ => rfl)).2.1 false .unknown 15 none).2.1
+  have visit := ((h some (fun _ => rfl)).2.1 .typist .unknown 15 none).2.1
   simp only [App.Client.savedAsKilled] at visit
   simp [store_writeRecord, Record.decode_encode] at visit
 
@@ -836,7 +860,7 @@ theorem answers_true_rejects_visits_as_waits :
           App.AnswersTrue.of Session.store Import.impl (App.Client.visitsAsWaits App.client)
             Session.process Session.impl afterSave := by
   intro h
-  have visit := ((h some (fun _ => rfl)).2.1 false .unknown 15 none).2.2.1
+  have visit := ((h some (fun _ => rfl)).2.1 .typist .unknown 15 none).2.2.1
   simp only [App.Client.visitsAsWaits, App.client_kept] at visit
   simp [store_writeRecord, Record.decode_encode, App.Kept.of, App.Kept.answer] at visit
 
@@ -846,7 +870,7 @@ theorem answers_true_rejects_missing_ended :
           App.AnswersTrue.of Session.store Import.impl (App.Client.missingEnded App.client)
             Session.process Session.impl afterSave := by
   intro h
-  have visit := ((h some (fun _ => rfl)).2.1 false .unknown 15 none).2.2.2
+  have visit := ((h some (fun _ => rfl)).2.1 .typist .unknown 15 none).2.2.2
   simp [App.Client.missingEnded] at visit
 
 theorem answers_true_rejects_waits_on_saved :
@@ -924,9 +948,49 @@ theorem answers_true_rejects_visits_known :
           App.AnswersTrue.of Session.store Import.impl (App.Client.visitsKnown App.client)
             Session.process Session.impl afterSave := by
   intro h
-  have k := (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2 false (some [])
+  have k := (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2 .typist (some [])
   revert k
   decide +kernel
+
+theorem answers_true_rejects_watcher_discards :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.watcherDiscards App.client)
+            Session.process Session.impl afterSave := by
+  intro h
+  have visit := ((h some (fun _ => rfl)).2.1 .watcher (.exited 0) 0 none).1
+  simp only [App.Client.watcherDiscards] at visit
+  simp [store_writeRecord, Record.decode_encode] at visit
+
+theorem answers_true_rejects_agent_discards :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.agentDiscards App.client)
+            Session.process Session.impl afterSave := by
+  intro h
+  have visit := ((h some (fun _ => rfl)).2.1 .agent (.exited 0) 0 none).1
+  simp only [App.Client.agentDiscards] at visit
+  simp [store_writeRecord, Record.decode_encode, Outcome.interrupts] at visit
+
+theorem answers_true_rejects_interrupted_shown :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.interruptedShown App.client)
+            Session.process Session.impl afterSave := by
+  intro h
+  have visit := ((h some (fun _ => rfl)).2.1 .typist (.signaled 15) 0 none).1
+  simp only [App.Client.interruptedShown] at visit
+  simp [store_writeRecord, Record.decode_encode, Outcome.interrupts] at visit
+
+theorem answers_true_rejects_unknown_shown :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.unknownShown App.client)
+            Session.process Session.impl afterSave := by
+  intro h
+  have visit := ((h some (fun _ => rfl)).2.1 .typist .unknown 0 none).1
+  simp only [App.Client.unknownShown] at visit
+  simp [store_writeRecord, Record.decode_encode, Outcome.interrupts] at visit
 
 /-- An attach that began a daemon begins none at a later look. -/
 private theorem begun_after_began (looks : List Bool) :
@@ -1043,8 +1107,8 @@ theorem ended_answers_rejects_kill_untold :
       (.program .unknown) 1 .kill rfl rfl)
     (by decide +kernel)
 
-theorem ended_answers_rejects_kept_unseen :
-    ¬Session.EndedAnswers.of (Session.Machine.keepsUnseen Session.impl) := by
+theorem ended_answers_rejects_attach_drops :
+    ¬Session.EndedAnswers.of (Session.Machine.dropsAtAttach Session.impl) := by
   intro h
   exact absurd
     (h.2 (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] [] (.childExited .unknown)

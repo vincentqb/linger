@@ -15,11 +15,12 @@ What the headlines state of a session's daemon apart from its state machine
 (`Linger.Session.Process`): the signals its ending sends, how long it drains its connections, how
 long its poll waits, what it makes of the signals its signal pipe carried (`stopOf`), when a poll
 round asks after its program's end (`asksOf`), what it does at the end of a poll round
-(`endOfRound`) and how it decides its off-loop writes (`Linger.Session`); what a look at a name's
-socket whose connect failed comes to, what one ask of a daemon's `info` tells of it, what a start
-and a resume of a name come to, how a request's ticket and a save of its session decide whether its
-program runs and what the command that asked answers, whether the daemon keeps the records of a
-request whose program did not run, the program, environment, reset, metadata,
+(`endOfRound`), how it naps and tells its log after a poll round that failed, never giving its
+session up for that (`Failures`), and how it decides its off-loop writes (`Linger.Session`); what
+a look at a name's socket whose connect failed comes to, what one ask of a daemon's `info` tells of
+it, what a start and a resume of a name come to, how a request's ticket and a save of its session
+decide whether its program runs and what the command that asked answers, whether the daemon keeps
+the records of a request whose program did not run, the program, environment, reset, metadata,
 record fields and failure status a start gives, what one whose first writes did not reach the disk
 answers, and how a command hands its environment to the daemon it begins and how much of it, and
 how, the daemon reads, and what it reads there of SHELL and HOME (`Start`); the descriptors an
@@ -38,13 +39,12 @@ namespace Linger.Session
 /-- **linger's session process**, the bundle `user_alone`, `one_owner`, `files_outlast_cleaners`,
 `told_once`, `start_keeps_saved`, `runs_what_was_asked`, `environment_exact`, `stops_exactly`,
 `answers_true`, `bounded`, `handed_fits`, `patient`, `upgrade_continues`, `signals_standard`,
-`stop_heard`, `end_heard`, `disk_waits_bounded`, `late_disk_told` and `late_writes_undone` state:
-each field is the function of its name, `asks` the round's decision `asksOf`, `resumes` a resume's
-plan `Start.resumePlan`, `saved` a start's reading of its look at a checkpoint `Start.savedOf`,
-`firstSave` how its first checkpoint is placed `Start.firstSave`, `runs` the daemon's decision
-`Start.proceeds`, `begins` its decision
-`Start.begins`, `keeps` its decision `Start.keeps` and `programEnv` the environment
-`Start.programEnv` gives for this linger's version,
+`stop_heard`, `end_heard`, `disk_waits_bounded`, `late_disk_told`, `late_writes_undone` and
+`failures_survived` state: each field is the function of its name, `asks` the round's decision
+`asksOf`, `resumes` a resume's plan `Start.resumePlan`, `saved` a start's reading of its look at a
+checkpoint `Start.savedOf`, `firstSave` how its first checkpoint is placed `Start.firstSave`, `runs`
+the daemon's decision `Start.proceeds`, `begins` its decision `Start.begins`, `keeps` its decision
+`Start.keeps` and `programEnv` the environment `Start.programEnv` gives for this linger's version,
 which the pure code calls by those names and the `WorldCode` modules through the bundle. -/
 @[expose]
 def process : Process where
@@ -54,6 +54,10 @@ def process : Process where
   stopOf := stopOf
   asks := asksOf
   endOfRound := endOfRound
+  failedNapMs := Failures.napMs
+  failedNapCapMs := Failures.napCapMs
+  failedLogMs := Failures.logMs
+  failedForMs := none
   ask := Offloop.ask
   done := Offloop.done
   heard := Start.heard

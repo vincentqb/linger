@@ -1059,12 +1059,6 @@ def terminalClose (dir : String) : IO Unit := do
     IO.FS.removeFile path
     IO.FS.removeFile s!"{path}.signals"
 
-/-- What the daemon keeps of a session's end record and final screen in these checks: nothing. -/
-private def noRecord : RecordFile Session.impl :=
-  { load := pure none, save := fun _ => pure (), saveIf := fun _ _ => pure (),
-    restore := fun _ => pure (), loadFinal := pure none, saveFinal := fun _ => pure (),
-    restoreFinal := fun _ => pure (), dropFinalIf := fun _ => pure () }
-
 /-- Run the daemon's loop (`Daemon.run`) over a session of one connection, as `withPair` makes
 one, its client's end `peer` and the daemon's `fd`, beside a program that runs as the leader of a
 session of its own and whose terminal is a listener of its own at `path`'s `.term`, which no write
@@ -1103,7 +1097,7 @@ private def withRun (dir tag : String)
         ran.set true
         let raised ←
           try
-            Linger.Session.Shell.Daemon.run tag false noRecord latest
+            Linger.Session.Shell.Daemon.run tag false latest
             pure false
           catch _ =>
             pure true
@@ -1146,21 +1140,24 @@ private def takeNumber (dir tag : String) (fd : UInt32) (landed : IO.Ref (Option
       return
     spares.modify (lock :: ·)
 
-/-- A round that fails closes each of the session's connections once, as the runtime's record of
-its open transports says (`Rt.owned`), not as the copy of the runtime that an earlier step of the
-round left, which the loop's cleanup reads (`Daemon.run`) and which still lists a connection the
-round closed and lacks one it admitted. A client writes bytes its framer cannot read, and its
-connection closes; the program, which ended before the round, ends the session in the same round,
-after the client, and the session's process waits at the tell fence for the program's final screen
-(`late_disk_told`), whose write, off the loop as every write is, opens lock files until one takes
-the closed connection's number; and the round's write to the program then fails, its terminal
-refusing it. The fence holds the round until that write is over, so the lock file takes the number
-before the round fails. The lock file's descriptor stays open, where closing the connection again
-closed it. A round that admits a client and then fails to read the program's terminal, which a
-client waits on, closes the admitted client's connection, where the cleanup's copy left it open.
-The first takes another attempt, at most 8, when a descriptor another check opened meanwhile took
-the number. -/
+/-- A round that fails goes on with what it did, and the loop naps after it and tells it
+(`Rt.afterRound`); a loop that an error it has no answer for ends saves the session to resume
+(`Daemon.run`). A client writes bytes its framer cannot read, and its connection closes; the
+program, which ended before the round, ends the session in the same round, after the client, and
+the session's process waits at the tell fence for the program's final screen (`late_disk_told`),
+whose write, off the loop as every write is, opens lock files until one takes the closed
+connection's number; and the round's write to the program then fails, its terminal refusing it.
+The fence holds the round until that write is over, so the lock file takes the number before the
+round fails. The round fails, and the loop, which does not raise, ends with the session, the input
+it did not write still queued, and closes each connection once: the lock file's descriptor stays
+open. That takes another attempt, at most 8, when a descriptor another check opened meanwhile took
+the number. A round that admits a client and then fails to read the program's terminal, which a
+client waits on, keeps the client it admitted: every round fails to read the terminal, and the
+client's question is answered all the same, and its kill ends the session. A loop whose start
+fails, its terminal no descriptor, ends before its session asked for its end record: its cleanup
+saves a last checkpoint, writes no end record and closes the client's connection. -/
 def failedRound (dir : String) : IO Unit := do
+  let typed := "typed".toUTF8
   let mut verdict := none
   for attempt in [:8] do
     let landed ← IO.mkRef (none : Option (UInt32 × String))
@@ -1177,7 +1174,7 @@ def failedRound (dir : String) : IO Unit := do
           discard <| signalChild rt.childPid 9
           unless ← waitFor hangMs (return (← peekNohang rt.childPid) != .running) do
             throw (IO.userError "delivery/failed-round: the program did not end")
-          let ptyIn := (Session.queue.offer ptyInCap Session.queue.empty "typed".toUTF8).1
+          let ptyIn := (Session.queue.offer ptyInCap Session.queue.empty typed).1
           return { rt with
               ptyIn, saveFinal := fun _ => takeNumber dir tag fd landed spares })
         (fun after raised _ peer fd => do
@@ -1188,7 +1185,10 @@ def failedRound (dir : String) : IO Unit := do
               namesHeld lock path
             catch _ =>
               pure false
-          judged.set (some (raised && (after.conn? fd).isSome && got.eof, held))
+          -- the round that ended the session failed, and no round after it
+          let failed := after.streak.any (·.count == 1)
+          let kept := Session.queue.owed after.ptyIn == typed.size
+          judged.set (some (!raised && failed && kept && (after.conn? fd).isNone && got.eof, held))
           if held then
             close lock)
     for spare in ← spares.get do
@@ -1210,20 +1210,48 @@ def failedRound (dir : String) : IO Unit := do
           waiter.set (some w)
           late.set (some c)
           setNonblock c
+          -- a question, which the session answers, then a kill, which ends it
+          writeAll c (ByteArray.mk ([Wire.Msg.info, .kill].flatMap Wire.encode).toArray)
           return { rt with ptyOpen := true })
-        (fun after raised _ _ fd => do
+        (fun after raised _ _ _ => do
           let some c ← late.get | return
           let taken ← accept after.listenFd
           if taken ≥ 0 then
             close taken.toUInt64.toUInt32
-          expect (raised && after.conns.map (·.fd) == [fd] && taken < 0)
+          -- the rounds still failed as the loop ended, and the first took the late client
+          expect (!raised && after.streak.isSome && after.conns.isEmpty && taken < 0)
               "delivery/failed-round/admitted-reached"
-          expect ((← read c 1).isNone) "delivery/failed-round/admitted-closed")
+          -- a connection the daemon closed with the client's question unread resets
+          let got ←
+            try
+              receive c {}
+            catch _ =>
+              pure {}
+          expect (got.answered > 0 && got.dones == 1 && got.eof)
+              "delivery/failed-round/admitted-served")
   finally
     if let some c← late.get then
       close c
     if let some w← waiter.get then
       close w
+  let saved ← IO.mkRef false
+  let records ← IO.mkRef ([] : List Linger.Session.Record)
+  let term ← IO.mkRef (none : Option UInt32)
+  try
+    withRun dir "failed-start"
+        (fun rt _ _ _ => do
+          term.set (some rt.ptyFd)
+          -- no descriptor, which the loop's start fails to make nonblocking
+          return { rt with
+              ptyFd := 0xFFFFFFFF, saveCkpt := fun _ => saved.set true,
+              saveRecord := fun record => records.modify (· ++ [record]) })
+        (fun _ raised _ peer _ => do
+          let got ← receive peer {}
+          expect (raised && got.eof) "delivery/failed-round/start-reached"
+          expect ((← saved.get) && (← records.get).isEmpty) "delivery/failed-round/start-saved")
+  finally
+    if let some t← term.get then
+      close t
 
 /-- The probe of `signal-after`, in a process of its own, since a process makes its signal pipe
 once (`Os.Shell.signalPipe`): a daemon's loop that has ended, then a signal. It makes its signal
@@ -1249,7 +1277,7 @@ def signalProbe (dir : String) : IO UInt32 := do
       childPid := child.pid, ptyOpen := false, ending := some (.exited 0), exiting := true,
       owned := ← IO.mkRef [], signals := some sigRead, signalWrite := some sigWrite,
       saveCkpt := fun _ => pure (), dropCkpt := pure () }
-  Linger.Session.Shell.Daemon.run "signal" false noRecord (← IO.mkRef rt)
+  Linger.Session.Shell.Daemon.run "signal" false (← IO.mkRef rt)
   close listener
   let mut locks : List (UInt32 × String) := []
   for i in [:64] do

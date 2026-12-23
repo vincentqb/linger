@@ -2778,6 +2778,22 @@ refused one's, whose undo removes it. The headline that a late write is told rej
 @[expose]
 def barsNothing (P : Process) : Process := { P with bars := fun _ => false }
 
+/-- A wrong process: it naps for no time after a failed round, so that a failure that repeats at
+once spins the host's processor. The headline that a failed round ends no session rejects it. -/
+@[expose]
+def spinsOnFailure (P : Process) : Process := { P with failedNapMs := 0 }
+
+/-- A wrong process: it gives its session up once its rounds have failed for half a minute in a
+row, as linger's daemon did when its loop raised an error, so that the host's pressure ends a
+session whose program still runs. The headline that a failed round ends no session rejects it. -/
+@[expose]
+def givesUpOnFailure (P : Process) : Process := { P with failedForMs := some 30000 }
+
+/-- A wrong process: its log tells every failed round, so that a failure that persists fills the
+disk with a line a round. The headline that a failed round ends no session rejects it. -/
+@[expose]
+def floodsLog (P : Process) : Process := { P with failedLogMs := 0 }
+
 end Process
 
 namespace Machine
@@ -3739,16 +3755,46 @@ def killsUntold {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
       | .msg id .kill => ((M.step s ev).1, (M.step s ev).2.filter (!Effect.sendsTo id ·))
       | _ => M.step s ev }
 
-/-- A wrong machine: `M`, whose attach keeps the checkpoint, so that an attach to a session whose
-program ended unseen shows and tells its ending and leaves the checkpoint that shows it, unlike a
-visit once its daemon exited. The headline that an ended session answers every request and touches
-nothing rejects it. -/
+/-- A wrong machine: `M`, whose attach also drops the checkpoint, as linger's daemon did once its
+program ended, so that an attach between an ending and its daemon's exit discards a session the
+ending kept to resume. The headline that an ended session answers every request and touches nothing
+rejects it. -/
 @[expose]
-def keepsUnseen {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+def dropsAtAttach {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with
     step := fun s ev =>
       match ev with
-      | .msg _ (.attach ..) => ((M.step s ev).1, (M.step s ev).2.filter (!·.drops))
+      | .msg _ (.attach ..) => ((M.step s ev).1, (M.step s ev).2 ++ [.dropCheckpoint])
+      | _ => M.step s ev }
+
+/-- A wrong machine: `M`, which drops the checkpoint where it keeps one as a signal ends its program
+while a connection is attached, as linger's daemon did, taking an ending seen as it happens for the
+program's own word, so that the system's stop at shutdown discards a session somebody watched. The
+headline that an ending is told as the protocol says rejects it. -/
+@[expose]
+def dropsInterrupted {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    step := fun s ev =>
+      match ev with
+      | .childExited (.signaled _) =>
+        if (M.peers s).any (·.attached) then
+          ((M.step s ev).1, (M.step s ev).2.map fun e => if e.saves then .dropCheckpoint else e)
+        else M.step s ev
+      | _ => M.step s ev }
+
+/-- A wrong machine: `M`, which drops the checkpoint where it keeps one as its program ends in a way
+it did not see, as of a program it took over, while a connection is attached, as linger's daemon
+did, so that a session whose program's end nobody saw is discarded. The headline that an ending is
+told as the protocol says rejects it. -/
+@[expose]
+def dropsUnknown {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    step := fun s ev =>
+      match ev with
+      | .childExited .unknown =>
+        if (M.peers s).any (·.attached) then
+          ((M.step s ev).1, (M.step s ev).2.map fun e => if e.saves then .dropCheckpoint else e)
+        else M.step s ev
       | _ => M.step s ev }
 
 /-- A wrong machine: `M`, which refuses every size it is sent, saying that the session ended,

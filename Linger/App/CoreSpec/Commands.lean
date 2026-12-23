@@ -403,18 +403,39 @@ inductive Step where
   | discard
   deriving Repr, DecidableEq
 
+/-- Who attaches to a session no daemon answers for, as the attach's mode and terminal say: a
+person at the attach client's own terminal, whose keys reach the program (`typist`); a program that
+attaches writable on a terminal it gives, as `serve`'s `session/attach` and `session/table` and the
+Lean API with a terminal of its own do (`agent`); or any attach that is read-only (`watcher`). -/
+inductive Viewer where
+  /-- A writable attach on the attach client's own terminal. -/
+  | typist
+  /-- A writable attach on a terminal the program that attaches gives. -/
+  | agent
+  /-- A read-only attach. -/
+  | watcher
+  deriving Repr, DecidableEq
+
 end Linger.App.Visit
 
 namespace Linger.App.Recovery
 
-/-- What an attach does with a saved session, from the bytes of the name's end record, `none`
-when there is none: show the result of a program that ended, tell how it ended and discard it,
-in either mode; otherwise view the saved screen when `readOnly`, or resume the session. -/
+/-- What an attach does with a saved session, by who attaches (`Visit.Viewer`), from the bytes of
+the name's end record, `none` when there is none. A watcher views the saved screen, and tells how
+its program ended when the record says it did, discarding nothing. A writer resumes a session
+whose program did not end by itself: a saved or running one, one with no record, and one whose
+program a signal ended or whose end linger did not see (`Session.Outcome.interrupts`), which a
+kill would have left with no checkpoint to resume. Of a program that ended with an exit status, a
+writer shows the result and tells how it ended, and a typist, who has then seen it, discards it. -/
 @[expose]
-def visit (readOnly : Bool) (record : Option (List UInt8)) : List Visit.Step :=
+def visit (viewer : Visit.Viewer) (record : Option (List UInt8)) : List Visit.Step :=
   match record.bind Linger.Session.Record.decode with
-  | some (.ended outcome) => [.show, .tell outcome, .discard]
-  | _ => if readOnly then [.show] else [.resume]
+  | some (.ended outcome) =>
+    if viewer == .watcher then [.show, .tell outcome]
+    else
+      if outcome.interrupts then [.resume]
+      else if viewer == .typist then [.show, .tell outcome, .discard] else [.show, .tell outcome]
+  | _ => if viewer == .watcher then [.show] else [.resume]
 
 end Linger.App.Recovery
 
@@ -889,8 +910,10 @@ inductive Kept where
   its screen: by the signal that stopped its daemon, which saved it, or `none` when its end record
   does not say, as of a daemon that died while its program ran. -/
   | save (signal : Option UInt8)
-  /-- The checkpoint of a session whose program ended this way while nobody watched, which an
-  attach shows, telling how it ended, and `resume` runs again from its screen. -/
+  /-- The checkpoint of a session whose program ended this way: by itself, with an exit status,
+  while nobody watched, which a writer's attach shows, telling how it ended, or by a signal linger
+  did not send or as linger did not see (`Session.Outcome.interrupts`), seen or not, which a
+  writer's attach resumes; `resume` runs either again from its screen. -/
   | unseen (outcome : Linger.Session.Outcome)
   /-- The final screen a session's program left when it ended, which `capture` shows, and how it
   ended, `unknown` when its end record does not say; nothing runs it again. -/
@@ -1576,9 +1599,9 @@ structure Client.Policy (V : Type) where
   /-- What a command does with a name no live session holds, given whether it may start a new
   session and what its read of the name's checkpoint found (`Recovery.decide`). -/
   recover : Bool → Os.Found ByteArray → Recovery (Session.Checkpoint.Ckpt V)
-  /-- What an attach does with a saved session, given whether it is read-only and the bytes of the
-  name's end record, `none` for no record (`Recovery.visit`). -/
-  visit : Bool → Option (List UInt8) → List Visit.Step
+  /-- What an attach does with a saved session, given who attaches and the bytes of the name's end
+  record, `none` for no record (`Recovery.visit`). -/
+  visit : Visit.Viewer → Option (List UInt8) → List Visit.Step
   /-- Whether a writable attach whose look at a name found no session begins a daemon for it,
   given whether it began one at an earlier look (`Recovery.starts`). -/
   starts : Bool → Bool

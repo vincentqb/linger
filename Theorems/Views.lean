@@ -2282,6 +2282,28 @@ theorem listing_exact_rejects_programless :
   revert shown
   decide
 
+theorem listing_exact_rejects_ending_untold :
+    ¬App.ListingExact (Display.Listings.endingUntold Display.listing) Display.status
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  intro h
+  have shown :=
+    congrArg (fun cells => cells[0]?)
+      (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [("state", "resumable"), ("signal", "15")])
+  have text : ∀ s : String, toString s = s := fun _ => rfl
+  simp [Display.Listings.endingUntold, Listing.cells, Listing.captionCell, Listing.stateText,
+    Listing.endingText, Listing.reachText, Listing.caption, Listing.notice, Listing.lastText,
+    Listing.look, Listing.only, Listing.cellSources, List.lookup, Display.Status.ofName,
+    Display.Status.ofAttentionName, text] at shown
+
+theorem listing_exact_rejects_saved_running :
+    ¬App.ListingExact (Display.Listings.savedRunning Display.listing) Display.status
+        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
+        Selector.impl Target.impl Import.impl := by
+  intro h
+  exact absurd (h.2.2.2.2.2.2.2.2.2.2.2.1 (.live [("pid", "1"), ("saved", "15")]))
+    (by decide +kernel)
+
 theorem listing_exact_rejects_width_bare :
     ¬App.ListingExact
         (Display.Listings.widthBare Display.status Terminal.Render.textChar Display.listing)

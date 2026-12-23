@@ -328,6 +328,30 @@ def Listings.remoteSaved (L : Listings) : Listings :=
         { L.rowStatus (.remote false attention status) with state := .resumable }
       | row => L.rowStatus row }
 
+/-- Wrong listings: `L`, but a live row whose daemon says that a signal to it saved the session read
+as a running one, as a listing that takes every answer for a running daemon's does, so that a
+session its daemon stopped, to be resumed once the daemon exits, reads as live. The headline that a
+row's status is the one its statuses give it is shown to reject them. -/
+@[expose]
+def Listings.savedRunning (L : Listings) : Listings :=
+  { L with
+    rowStatus := fun row =>
+      match row with
+      | .live info => L.rowStatus (.live (info.filter fun field => field.1 != "saved"))
+      | row => L.rowStatus row }
+
+/-- Wrong listings: `L`, but the cells of a row an attach resumes read without how its program
+ended, as a listing that takes every such row for one a reboot interrupted does, so that a session
+whose program a signal ended reads `(resumable)` and nothing of the signal. The headline that a
+row's cells are those its fields give is shown to reject them. -/
+@[expose]
+def Listings.endingUntold (L : Listings) : Listings :=
+  { L with
+    cells := fun info =>
+      if info.lookup "state" == some "resumable" then
+        L.cells (info.filter fun field => !["signal", "outcome", "exit"].contains field.1)
+      else L.cells info }
+
 /-- Wrong listings: `L`, but a row's fields the session's answer as it came. The headline that a
 row's fields name its socket is shown to reject them. -/
 @[expose]

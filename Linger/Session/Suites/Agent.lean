@@ -848,7 +848,10 @@ private def cleanChecks (e : Env) : IO Unit := do
 
 /-- An ended session is a result: it stays listed with how its program ended and what it left on
 the screen, `start` refuses its name, and `kill` discards it, after which `wait` still answers
-from the name's end record. -/
+from the name's end record. A session whose program a signal from outside linger ended is no
+result but a session to resume (`Event.ends`): it stays listed, resumable, with the signal and
+nothing new to see, `start` refuses its name and runs nothing, and `kill` discards it, keeping its
+end record, so that `wait` answers 128 plus the signal. -/
 private def endedChecks (e : Env) : IO Unit := do
   let work := s!"{e.dir}/ended work"
   IO.FS.createDirAll work
@@ -857,15 +860,20 @@ private def endedChecks (e : Env) : IO Unit := do
   let (badRc, _) ← startIn e work #[] #["end-bad", "/bin/sh", "-c", "echo FAILED-$((6*7)); exit 3"]
   let (sigRc, _) ← startIn e work #[] #["end-sig", "/bin/sh", "-c", "kill -TERM $$"]
   let ended ←
-    await "end-ok, end-bad and end-sig to be listed as ended" do
+    await "end-ok and end-bad to be listed as ended, and end-sig as resumable" do
         return (← e.state "end-ok") == .exitedOk && (← e.state "end-bad") == .exitedBad &&
-            (← e.state "end-sig") == .exitedBad
+            (← e.state "end-sig") == .resumable
   expect
-      (okRc == 0 && badRc == 0 && sigRc == 0 && ended && (← e.field "end-ok" "exit") == some "0" &&
+      (okRc == 0 && badRc == 0 && ended && (← e.field "end-ok" "exit") == some "0" &&
         (← e.field "end-bad" "exit") == some "3" &&
-        (← e.field "end-sig" "signal") == some "15" &&
         (← e.field "end-ok" "state") == some "resumable")
       "an ended session stays listed, saved, with how its program ended"
+  expect
+      (sigRc == 0 && ended && (← e.field "end-sig" "signal") == some "15" &&
+        (← e.field "end-sig" "state") == some "resumable" &&
+        (← e.attention "end-sig") == .none)
+      "a session whose program a signal from outside linger ended stays listed, resumable, with \
+        the signal and nothing new to see"
   -- a reader of each name's end record reads the last record its daemon saved, whole
   let recordOf (name : String) : IO (Option (List UInt8)) := do
     return ((← (IO.FS.readBinFile s!"{e.dir}/{name}.end").toBaseIO).toOption.map (·.toList))
@@ -881,21 +889,22 @@ private def endedChecks (e : Env) : IO Unit := do
     human.any fun row => has row s!" {name} " && has row detail
   expect
       (says "end-ok" "ended (status 0)" && says "end-bad" "ended (status 3)" &&
-        says "end-sig" "ended (killed by signal 15)")
-      s!"the listing says how each ended session's program ended ({human})"
+        says "end-sig" "(resumable, killed by signal 15)")
+      s!"the listing says how each ended session's program ended, and that one a signal ended \
+        is resumable ({human})"
   -- every ending nobody saw is news, and the endings share one place, in name order
-  let order := human.filterMap fun row => ["end-bad", "end-ok", "end-sig"].find? (has row s!" {·} ")
+  let order := human.filterMap fun row => ["end-bad", "end-ok"].find? (has row s!" {·} ")
   expect
-      (order == ["end-bad", "end-ok", "end-sig"] &&
-        (human.filter fun row => ["end-bad", "end-ok", "end-sig"].any (has row s!" {·} ")).all
-          fun row => row.startsWith (String.singleton (Linger.Display.Status.mark .unread)))
+      (order == ["end-bad", "end-ok"] &&
+        (human.filter fun row => ["end-bad", "end-ok"].any (has row s!" {·} ")).all fun row =>
+          row.startsWith (String.singleton (Linger.Display.Status.mark .unread)))
       s!"the listing shows each ending nobody saw as news, the endings in name order ({order})"
   let (sumRc, summary, _) ← e.cli #["ls", "--summary"]
   let attentions :=
     (Verify.Harness.records (← e.out #["ls", "--porcelain"])).filterMap fun kv =>
       if kv.1 == "attention" then some (Linger.Display.Status.ofAttentionName kv.2) else none
   expect
-      (sumRc == 0 && attentions.count .unread ≥ 3 &&
+      (sumRc == 0 && attentions.count .unread ≥ 2 &&
         summary == Linger.Display.Status.summary attentions ++ "\n")
       s!"the attention summary counts every ending nobody saw ({summary})"
   let (capRc, capOut, _) ← e.cli #["capture", "end-bad"]
@@ -919,9 +928,123 @@ private def endedChecks (e : Env) : IO Unit := do
         (← e.state "end-ok") == .exitedOk)
       s!"kill discards an ended session, and wait still answers from its record \
         ({killRc}, {goneRc}, {waitRc})"
-  e.killAll #["end-ok", "end-sig"]
+  -- a session to resume runs its program again only at a writable attach or a resume: `start`
+  -- refuses its name, runs nothing and leaves its checkpoint as it was
+  let sigPath := s!"{e.dir}/end-sig.ckpt"
+  let sigSaved ← (IO.FS.readBinFile sigPath).toBaseIO
+  let marker := s!"{e.dir}/end-sig.started"
+  let (sigStartRc, sigStartErr) ←
+    startIn e work #[] #["end-sig", "/bin/sh", "-c", ": > \"$1\"", "sh", marker]
+  expect
+      (sigStartRc == 1 && has sigStartErr "session 'end-sig' is saved (killed by signal 15)" &&
+        has sigStartErr "attach to resume it" &&
+        !(← System.FilePath.pathExists marker) &&
+        sigSaved.isOk &&
+        (← (IO.FS.readBinFile sigPath).toBaseIO).toOption.map (·.toList) ==
+          sigSaved.toOption.map (·.toList) &&
+        (← e.state "end-sig") == .resumable)
+      s!"start refuses the name of a session to resume, saying how its program ended, and runs \
+        nothing ({sigStartErr})"
+  -- `kill` discards it and keeps its end record, from which `wait` answers 128 + 15
+  let (sigKillRc, _, _) ← e.cli #["kill", "end-sig"]
+  let (sigWaitRc, _, sigWaitErr) ← e.cli #["wait", "end-sig"]
+  expect
+      (sigKillRc == 0 && !(← System.FilePath.pathExists sigPath) &&
+        (← System.FilePath.pathExists s!"{e.dir}/end-sig.end") &&
+        !(← listed e).contains "end-sig" &&
+        sigWaitRc == 128 + 15 &&
+        has sigWaitErr "killed by signal 15")
+      s!"kill discards a session to resume, and wait answers 128 + 15 from its record \
+        ({sigKillRc}, {sigWaitRc}: {sigWaitErr.trimAscii})"
+  e.killAll #["end-ok"]
   expect ((← listed e).all fun name => !name.startsWith "end-")
       "kill discards every ended session it names"
+
+/-- A session whose program a signal from outside linger ended is saved to resume though a client
+saw it end (`Event.ends`). SIGKILL to the program of a session a client is attached to ends the
+client with 128 + 9, saying how the program ended, and within 3 s the session's daemon is gone and
+the session reads resumable, its program run once, as an ending its daemon saves with no more
+writes than one nobody saw; it lists the signal, with nothing new to see; a read-only attach shows
+it and tells how its program ended, keeping it saved; and a writable attach resumes it. -/
+private def interruptedChecks (e : Env) : IO Unit := do
+  let name := "int-kill"
+  let runs := s!"{e.dir}/{name}.runs"
+  let ckpt := s!"{e.dir}/{name}.ckpt"
+  -- each run of the program adds a line to `runs`
+  let runCount : IO Nat := do
+    let text := ((← (IO.FS.readFile runs).toBaseIO).toOption.getD "")
+    return ((text.splitOn "\n").filter (!·.isEmpty)).length
+  let (startRc, _, _) ←
+    e.cli
+        #["start", name, "/bin/sh", "-c", "echo run >> \"$1\"; echo INT-$((6*7)); exec sleep 600",
+          "sh", runs]
+  let ran ←
+    await s!"{name} to run once" do
+        return (← runCount) == 1 && (← e.info name "pid").isSome
+  let client ← e.spawn #["attach", name] 80 24
+  try
+    let shown ← client.awaitNeedle "INT-42"
+    let attached ← e.awaitClients name 1
+    let some daemon ← e.daemon name | throw (IO.userError s!"no daemon of {name} to pin")
+    let some program ← e.program name | throw (IO.userError s!"no program of {name} to pin")
+    let (killed, gone, took) ←
+      try
+        let t0 ← IO.monoMsNow
+        let killed ← program.signal Os.Shell.sigkill
+        let gone ←
+          await s!"the daemon of {name} to end" do
+              return !(← daemon.alive) || (← hasEnded daemon.pid)
+        pure (killed, gone, (← IO.monoMsNow) - t0)
+      finally
+        program.close
+        daemon.close
+    let told ← drainStr client.fd hangMs
+    let code ← client.awaitExit
+    expect
+        (startRc == 0 && ran && shown && attached && killed && has told "killed by signal 9" &&
+          code == 128 + 9)
+        s!"a client attached to a session whose program SIGKILL ended says how it ended and \
+          exits 128 + 9 ({code}: {told.trimAscii})"
+    expect
+        (gone && took ≤ 3000 && (← e.state name) == .resumable && (← runCount) == 1 &&
+          (← System.FilePath.pathExists ckpt))
+        s!"within 3 s of SIGKILL to its program the daemon of a session a client saw end is gone, \
+          and the session reads resumable, its program run once ({took} ms)"
+  finally
+    client.bye (sendDetach := false)
+  let row := (lines (← e.out #["ls"])).find? (has · s!" {name} ")
+  expect
+      ((← e.field name "signal") == some "9" && (← e.field name "state") == some "resumable" &&
+        (← e.attention name) == .none &&
+        row.any (has · "(resumable, killed by signal 9)"))
+      s!"a session a client saw a signal end lists the signal, resumable, with nothing new to see \
+        ({row})"
+  let viewer ← e.spawn #["attach", "--read-only", name] 80 24
+  try
+    let viewed ← viewer.awaitNeedle "INT-42"
+    viewer.detach
+    let told ← drainStr viewer.fd hangMs
+    let code ← viewer.awaitExit
+    expect
+        (viewed && has told "killed by signal 9" && code == 128 + 9 &&
+          (← System.FilePath.pathExists ckpt) &&
+          (← e.state name) == .resumable &&
+          (← runCount) == 1)
+        s!"a read-only attach shows a session to resume, says how its program ended and keeps it \
+          saved, running nothing ({code}: {told.trimAscii})"
+  finally
+    viewer.bye (sendDetach := false)
+  let typist ← e.spawn #["attach", name] 80 24
+  try
+    let resumedShown ← typist.awaitNeedle "INT-42"
+    let resumed ← await s!"{name} to run again" (return (← e.info name "pid").isSome)
+    expect (resumedShown && resumed)
+        "a writable attach resumes a session a signal from outside linger ended"
+    typist.detach
+    discard <| typist.awaitExit
+  finally
+    typist.bye (sendDetach := false)
+    e.killAll #[name]
 
 /-- A program whose terminal is in raw mode reads every byte linger writes to it, one for one and
 in order (`Pty.Delivers`): the program sets raw mode, says so, and copies each byte it reads to a
@@ -1006,6 +1129,7 @@ def run : IO UInt32 :=
     handedPathChecks e
     cleanChecks e
     endedChecks e
+    interruptedChecks e
     for mode in ["eof", "timeout", "refused", "malformed", "exited", "utf8", "record", "cap"] do
       checkInfo e mode true
     checkInfo e "complete" false

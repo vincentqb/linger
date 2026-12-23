@@ -386,9 +386,10 @@ agent_skips=$((agent_skips + thp_skips))
 remote_skips=$((remote_skips + thp_skips))
 # Linux alone tells a listener whose queue of connections is full from a socket nothing listens on:
 # XNU refuses a connection to either, so the robust suite's four checks of a full queue, and the
-# one that follows them with room in that queue, say SKIP on macOS.
+# one that follows them with room in that queue, say SKIP on macOS, as does its check of a daemon
+# whose rounds fail, which lowers a running daemon's descriptor limit with util-linux's prlimit.
 if [ "$(uname -s)" = Darwin ]; then
-  robust_skips=$((robust_skips + 5))
+  robust_skips=$((robust_skips + 6))
 fi
 # A takeover takes descriptors from a daemon that is not its own descendant, which Yama's
 # ptrace_scope of 1 or more forbids, as Ubuntu's default does, and a system without pidfds, as
@@ -404,8 +405,8 @@ else
 fi
 # shellcheck disable=SC2086  # each skip count is a number
 ./.lake/build/bin/suites --suites \
-  manager:173 delivery:60 attach:146:$attach_skips agent:84:$agent_skips \
-  resume:83:$resume_skips watch:53 title:19:$title_skips graphics:9 robust:68:$robust_skips \
+  manager:173 delivery:62 attach:146:$attach_skips agent:92:$agent_skips \
+  resume:83:$resume_skips watch:53 title:19:$title_skips graphics:9 robust:69:$robust_skips \
   interop:78:$interop_skips recipes:35 status:51 terminal:41 overview:80:$overview_skips \
   remote:94:$remote_skips shells:3 identity:59 \
   quiet:7:$quiet_skips upgrade:45:$upgrade_skips rename:23 api:13 \

@@ -160,15 +160,9 @@ theorem onMsg_fits (s : State) (c : Peer) (m : Msg) : ∀ e ∈ (onMsg s c m).2,
     · exact fits_single (err_fits _ _ (by decide))
     · split
       · intro e he
-        rcases List.mem_append.mp he with he | he
-        · rcases List.mem_cons.mp he with rfl | he
-          · trivial
-          · exact told_fits _ _ e he
-        · split at he
-          · simp only [List.mem_singleton] at he
-            subst he
-            trivial
-          · simp at he
+        rcases List.mem_cons.mp he with rfl | he
+        · trivial
+        · exact told_fits _ _ e he
       · exact
           fits_append (fits_append (resizeOwned_fits _ _) (focusEffects_fits _ _ _))
             (fits_single trivial)

@@ -817,7 +817,7 @@ private def endChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
 
 /-- A saved session resumes and is typed into; a read-only table shows a saved one's screen and
 keeps it saved; and an ended one shows its final screen, then ends the command with its ending and
-is discarded. -/
+stays saved, as a table, which speaks for its pane, discards nothing (`Recovery.visit`). -/
 private def everySessionChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
   let saved (name text : String) : IO Unit :=
     IO.FS.writeBinFile s!"{e.dir}/{name}.ckpt"
@@ -852,13 +852,12 @@ private def everySessionChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit 
   try
     let code ← awaitProcess r.child "serve-table of over to end"
     let final ← awaitShown r "final-42"
-    let discarded ←
-      await s!"{e.dir}/over.ckpt to go"
-          (return !(← System.FilePath.pathExists s!"{e.dir}/over.ckpt"))
-    expect (startRc == 0 && waitRc == 7 && code == some 7 && final && discarded)
-        s!"a table of an ended session shows its final screen, then ends with its ending, 7, and discards its checkpoint ({code})"
+    let kept ← System.FilePath.pathExists s!"{e.dir}/over.ckpt"
+    expect (startRc == 0 && waitRc == 7 && code == some 7 && final && kept)
+        s!"a table of an ended session shows its final screen, then ends with its ending, 7, and keeps its checkpoint ({code})"
   finally
     reapOrKill r.child 1000
+    e.killAll #["over"]
 
 /-- A host's transport for the remote checks, `fakeTransport`'s, whose `linger serve` reads what
 the bridge writes through a shell `case` of each line, `$line`, with `cases` before the one that

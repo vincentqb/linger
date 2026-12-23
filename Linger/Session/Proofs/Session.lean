@@ -2648,7 +2648,8 @@ theorem step_ended_reports (s : State) (ev : Event) (unended : s.ended = none) :
   | childExited o =>
     simp only [Event.ends, Option.some.injEq, Prod.mk.injEq] at ends
     obtain ⟨rfl, rfl⟩ := ends
-    obtain ⟨front, effects, only, heard⟩ := conclude_shape s (.program o) (!seenBy s.peers)
+    obtain ⟨front, effects, only, heard⟩ :=
+      conclude_shape s (.program o) (!seenBy s.peers || o.interrupts)
     refine ⟨.stopProgram :: .finalScreen :: front, ?_, ?_, ?_, fun c hc listening => ?_, rfl⟩
     · rw [step_childExited_effects s o unended, effects]
       rfl

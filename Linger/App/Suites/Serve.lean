@@ -1276,18 +1276,19 @@ private def everySession (e : Env) (p : Peer) : IO Unit := do
               textAt? params ["closed", "code"] == some "7"
   let saidOver :=
     ((← p.outputs 93).filter fun params => (at? params ["closed"]).isSome).flatMap closedSaid
-  let discarded ←
-    await s!"{e.dir}/over.ckpt to go" (return !(← System.FilePath.pathExists s!"{e.dir}/over.ckpt"))
+  -- an agent's attach discards nothing: a person at a terminal alone sees an ending as seen
+  -- (`Recovery.visit`)
+  let stillKept ← System.FilePath.pathExists s!"{e.dir}/over.ckpt"
   let (_, record, _) ← e.cli #["ls", "--porcelain", "over"]
   expect
       (startRc == 0 && waitRc == 7 && kept && answerOf opened == some ("done", "0") && final &&
         closed &&
         saidOver.any (has · "session 'over' ended") &&
-        discarded &&
+        stillKept &&
         has record "\"exit\":7")
-      s!"session/attach of an ended session shows its final screen, closes with how it ended and what its request said, and discards it ({answerOf opened}, {saidOver})"
+      s!"session/attach of an ended session shows its final screen, closes with how it ended and what its request said, and keeps it ({answerOf opened}, {saidOver})"
   -- a client learns how it ended from `sessions/list` of its name as from `ls --porcelain`: the
-  -- row of its ending, a failure with nothing unread and no state (`named_as_listed`)
+  -- row of its ending, a failure nobody saw, saved (`named_as_listed`)
   p.say (request 96 "sessions/list" (.obj [("names", .arr [.str "over"])]))
   let overListed ← p.answer 96
   let overRecords :=
@@ -1299,9 +1300,10 @@ private def everySession (e : Env) (p : Peer) : IO Unit := do
         overRecords.all fun record =>
           textAt? record ["name"] == some "over" &&
             textAt? record ["status"] == some (Linger.Display.Status.name .exitedBad) &&
-            textAt? record ["attention"] == some (Linger.Display.Status.attentionName .none) &&
-            (at? record ["state"]).isNone)
+            textAt? record ["attention"] == some (Linger.Display.Status.attentionName .unread) &&
+            textAt? record ["state"] == some "resumable")
       s!"sessions/list of an ended session's name lists the row of its ending, as ls --porcelain does ({answerOf overListed}, {overRecords.length} records)"
+  e.killAll #["over"]
   saved "glimpsed" "GLIMPSED-MARK"
   p.say (request 94 "session/attach" (named "glimpsed" [("readOnly", .bool true)]))
   let viewing ← p.answer 94

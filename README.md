@@ -110,6 +110,23 @@ would. So when a program exits leaving a job that ignores SIGHUP, a wait and an 
 hear how it ended up to ten seconds later, and `linger kill` of a program that ignores SIGHUP
 returns ten seconds after it asked, once SIGKILL ended it.
 
+A program that a signal from outside linger ended, Ctrl-C at its terminal included, or whose end
+linger did not see, leaves its session resumable, whether or not anyone saw it end: `ls` lists it
+as `(resumable, killed by signal 2)`, with nothing unread, and `wait` exits 128 plus the signal. An
+attach runs it again, a read-only one shows it and keeps it, `start` refuses its name, and
+`linger kill NAME` discards it, keeping how it ended. A program that exited by itself leaves its
+result, which an attach at a terminal shows and then discards; a read-only attach, an attach
+through `serve` and a table show it and keep it.
+
+A daemon that the host's pressure keeps from polling, or from reading or writing its program's
+terminal, ends no session: it keeps what it read and tries again after a nap of a tenth of a
+second, which doubles while the failures last, up to a second, so the program at worst pauses
+while its output goes unread. It still hears a stop signal and its program's end meanwhile. Its
+log tells the first failure, then a line a minute at most with how many failed since, and that
+its loop runs again once it does. A daemon whose loop ends before its session did, by an error it
+has no answer for, saves the session to resume and tells nobody that it ended: `ls` lists it as
+`(resumable)`, and `wait` exits 125.
+
 ## Capture
 
 `linger capture NAME` prints a session's screen, and `--history` its scrollback too. What it
@@ -346,13 +363,13 @@ and what the attach said as `said`, as of the daemon's last message when that en
 line that says how the session ended, which `ending` gives. Every session `linger attach` reaches,
 `session/attach` reaches as it does: a saved session is resumed and streams; an ended one whose
 ending nobody saw streams the repaint of the screen its program left, then `closed` with how its
-program ended, and its checkpoint is discarded, its ending kept for `wait` and `ls` and its final
-screen for `capture`; a read-only attach of a saved one shows its screen until the client detaches,
-and keeps it saved; and a `name@host` session streams from its host's `session/attach`. A writable
-attach or table of a `name@host` session whose host's `serve` is of a build before 335, which
-answers a control once it wrote it, is refused, `HOST runs build N of linger, whose serve answers
-a key before its session's daemon takes it; upgrade it, or attach read-only`; a read-only one opens
-as before. A client that stops reading falls behind as an attach client does, and is never cut off:
+program ended, and stays saved, as an attach through `serve` discards nothing; a read-only attach
+of a saved one shows its screen until the client detaches, and keeps it saved; and a `name@host`
+session streams from its host's `session/attach`. A writable attach or table of a `name@host`
+session whose host's `serve` is of a build before 335, which answers a control once it wrote it, is
+refused, `HOST runs build N of linger, whose serve answers a key before its session's daemon takes
+it; upgrade it, or attach read-only`; a read-only one opens as before. A client that stops reading
+falls behind as an attach client does, and is never cut off:
 `serve` stops reading the daemon while 64 KiB wait for the client, the daemon drops the output it
 would owe the attach past its cap, and once the client reads again the stream carries a repaint of
 the session as it then stands, then its output as it comes.
@@ -426,8 +443,8 @@ error what `attach` says. When its standard input ends first, the table
 lets the session go, which runs on, and it exits 0, as `serve` does; when the pane stops reading,
 its standard output closed, it lets the session go at once and exits 1. It reaches every session
 `attach` reaches: a saved one, which it resumes, or shows read-only and keeps saved; an ended one
-whose ending nobody saw, whose final screen it shows before it exits with that ending; and a
-`name@host` session, through its host's `serve`.
+whose ending nobody saw, whose final screen it shows before it exits with that ending, keeping it
+saved; and a `name@host` session, through its host's `serve`.
 
 ## Upgrades
 

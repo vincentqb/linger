@@ -1109,7 +1109,7 @@ theorem step_ending_effects (s : State) (ev : Event) (unended : s.ended = none)
   cases ev with
   | childExited o =>
     exact
-      split [.stopProgram, .finalScreen] rfl (.program o) (!seenBy s.peers)
+      split [.stopProgram, .finalScreen] rfl (.program o) (!seenBy s.peers || o.interrupts)
         rfl (step_childExited_effects s o unended)
   | stopped o => exact split [] rfl (.program o) false rfl (step_stopped_effects s o unended)
   | signal n =>
@@ -1859,18 +1859,17 @@ theorem stops_exactly_holds {W : Type} (load : List UInt8 → Option (State × W
 /-! ## An ended session answers every request and touches nothing
 
 What `ended_answers` (`Challenge.lean`) states at every state a daemon runs once an event ended its
-session: each event asks only what answers a connection and the discards a kill and an attach ask,
+session: each event asks only what answers a connection and the discards a kill asks,
 and each request from a connection the session holds a record of is answered as its ending is
 told (`Ending.told`). -/
 
 /-- Once the session ended, an attach of a connection not yet attached asks the repaint of the
-screen as it stands, then the messages that tell the ending, then, after the program's own ending,
-the discard of what the ending kept. -/
+screen as it stands, then the messages that tell the ending, and discards nothing the ending
+kept. -/
 theorem onMsg_attach_ended (s : State) (c : Peer) (mode : Mode) (cols rows : UInt32)
     (h : c.attached = false) (e : Ending) (he : s.ended = some e) :
     (onMsg s c (.attach mode cols rows)).2 =
-      .replay c.id (Replay.start s.vt) :: e.told.map (Effect.send c.id) ++
-        if e.isProgram then [.dropCheckpoint] else [] := by
+      .replay c.id (Replay.start s.vt) :: e.told.map (Effect.send c.id) := by
   unfold onMsg
   dsimp only
   simp only [h, Bool.false_eq_true, ↓reduceIte, setClient_ended, he]
@@ -2021,7 +2020,7 @@ theorem reach_ends_with {W : Type} {load : List UInt8 → Option (State × W)}
 /-- **A session that ended answers every request and touches nothing** (`EndedAnswers`), whatever
 a handoff loads, so long as it loads no ended session, as `Handoff.load` does not
 (`load_unended`): at every state the machine reaches once an event ended its session, each event
-asks only what answers a connection and the discards a kill and an attach ask; and each message
+asks only what answers a connection and the discards a kill asks; and each message
 from a connection the state holds a record of is answered as its ending is told. -/
 theorem ended_answers_holds {W : Type} (load : List UInt8 → Option (State × W))
     (unended : ∀ l s w, load l = some (s, w) → s.ended = none) :
@@ -2049,7 +2048,7 @@ theorem ended_answers_holds {W : Type} (load : List UInt8 → Option (State × W
             cases ha : c.attached
             · rw [onMsg_attach_ended s c mode cols rows ha _ he]
               simp [Wire.Msg.asks, Wire.Msg.drives, Wire.Msg.isUpgrade, Wire.Msg.isAttach,
-                Ending.told, Ending.isProgram, Effect.sendsTo, Effect.replaysTo]
+                Ending.told, Effect.sendsTo, Effect.replaysTo]
             · rw [onMsg_attach_already s c mode cols rows ha]
               simp [Wire.Msg.asks, Wire.Msg.drives, Wire.Msg.isAttach, Effect.sendsTo]
           | _ =>

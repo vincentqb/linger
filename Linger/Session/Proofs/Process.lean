@@ -259,6 +259,19 @@ theorem process_hear : process.hear = Disk.hear := rfl
 /-- …and bars an upgrade as `Disk.bars` says. -/
 theorem process_bars : process.bars = Disk.bars := rfl
 
+/-- linger's session process naps `Failures.napMs` after the first of the rounds that fail in a
+row. -/
+theorem process_failedNapMs : process.failedNapMs = Failures.napMs := rfl
+
+/-- linger's session process doubles that nap while its rounds fail, up to `Failures.napCapMs`. -/
+theorem process_failedNapCapMs : process.failedNapCapMs = Failures.napCapMs := rfl
+
+/-- linger's session process tells a failed round at most once every `Failures.logMs`. -/
+theorem process_failedLogMs : process.failedLogMs = Failures.logMs := rfl
+
+/-- linger's session process never gives its session up for rounds that fail. -/
+theorem process_failedForMs : process.failedForMs = none := rfl
+
 /-- A daemon's signal pipe stops it only when it carried one of `stopSignals`. -/
 theorem stopOf_none (bytes : List UInt8) : stopOf bytes = none ↔ ∀ b ∈ bytes, b ∉ stopSignals := by
   simp [stopOf, List.find?_eq_none]

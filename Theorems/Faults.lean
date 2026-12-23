@@ -376,4 +376,22 @@ theorem late_writes_undone_rejects_always :
       (fun k => by cases k <;> decide +kernel) .final (by decide +kernel)
   exact absurd undone (by decide +kernel)
 
+theorem failures_survived : Session.Failures.Survived Session.process :=
+  ⟨rfl, rfl, rfl, rfl⟩
+
+theorem failures_survived_rejects_spins :
+    ¬Session.Failures.Survived (Process.spinsOnFailure Session.process) := by
+  intro h
+  exact absurd h.1 (by decide)
+
+theorem failures_survived_rejects_gives_up :
+    ¬Session.Failures.Survived (Process.givesUpOnFailure Session.process) := by
+  intro h
+  exact absurd h.2.2.2 (by decide)
+
+theorem failures_survived_rejects_floods_log :
+    ¬Session.Failures.Survived (Process.floodsLog Session.process) := by
+  intro h
+  exact absurd h.2.2.1 (by decide)
+
 end Linger

@@ -681,11 +681,10 @@ private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan)
       match s.ended with
       | some ending =>
         -- an ended session's terminal keeps its size, the attach is told the ending and nothing
-        -- else, and what a program's own ending kept to show is discarded once shown, as a visit
-        -- discards it (`ended_answers`)
-        (s,
-          .replay c.id (Replay.start s.vt) :: ending.told.map (Effect.send c.id) ++
-            if ending.isProgram then [.dropCheckpoint] else [])
+        -- else, and nothing the ending kept is discarded: the daemon cannot tell a person's attach
+        -- from a program's, and once the name is free a visit does with it what its viewer may
+        -- (`ended_answers`)
+        (s, .replay c.id (Replay.start s.vt) :: ending.told.map (Effect.send c.id))
       | none =>
         let (s, effs) := resizeOwned s c
         -- the repaint is of the screen as the attach's resize leaves it
@@ -895,13 +894,14 @@ def step (s : State) (ev : Event) : State × List (Effect Plan) :=
         broadcast s r.visible outside.visible)
   | .childExited outcome =>
     -- what of the program's group and terminal session outlives it ends first, as a signal's
-    -- ending and a kill end them, so nobody hears the session ended before they have; an ended
-    -- session is then a result until someone sees it: told to an attached client, it is
-    -- discarded as a kill discards it; with nobody attached its last screen is saved, until the
-    -- first attach shows it; seen or not, the terminal it left is the name's final screen, saved
-    -- before anyone hears how it ended, so that whoever hears it can capture what it left; once
-    -- the session ended, the first ending stands (`flushOnly`)
-    let r := conclude s (s.ended.getD (.program outcome)) (!seenBy s.clients)
+    -- ending and a kill end them, so nobody hears the session ended before they have; a program
+    -- that exited by itself leaves a result until someone sees it: told to an attached client, it
+    -- is discarded as a kill discards it; with nobody attached its last screen is saved, until a
+    -- typist's attach shows it; a program a signal linger did not send ended, or whose end it did
+    -- not see, leaves its session saved to resume, seen or not; either way the terminal it left
+    -- is the name's final screen, saved before anyone hears how it ended, so that whoever hears it
+    -- can capture what it left; once the session ended, the first ending stands (`flushOnly`)
+    let r := conclude s (s.ended.getD (.program outcome)) (!seenBy s.clients || outcome.interrupts)
     (r.1, if s.ended.isSome then flushOnly s else .stopProgram :: .finalScreen :: r.2)
   | .stopped outcome =>
     -- a session the daemon stopped, as `kill` asks, ends the same way and is discarded, leaving

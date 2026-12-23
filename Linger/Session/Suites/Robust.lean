@@ -745,7 +745,7 @@ offline reader holds it while it reads, looks again for up to the hang bound (`p
 answers as it would have, had nothing held the name: this check holds the name's locks itself, as
 such a reader does, for longer than one attempt takes (`whileHeld`), while `ls` lists a name whose
 daemon crashed before any save held its session, a read-only and a writable attach visit a session
-whose program ended, a viewer leaves one and discards it, `kill` discards a saved session, and
+whose program ended, a typist leaves one and discards it, `kill` discards a saved session, and
 `resume` says that no session holds a name none holds. -/
 def heldReads (e : Env) : IO Unit := do
   let crash := "held-crash"
@@ -776,7 +776,8 @@ def heldReads (e : Env) : IO Unit := do
           its session ended ({listed.taken} {listed.released} {listed.outlasted} {listRc}: \
           {listErr.trimAscii})"
     -- a session whose program ended: either attach shows its screen and, once its viewer
-    -- leaves, says how it ended and discards it, and a writable one never runs it again
+    -- leaves, says how it ended; a writable one, a typist's, then discards it and never runs it
+    -- again, and a read-only one keeps it (`Recovery.visit`)
     for (name, options) in viewed do
       e.typeIn name #["echo held-$((6*7)); exec sh -c 'exit 5'"]
       let ended ← await s!"{name} to be listed as ended" (return (← e.state name) == .exitedBad)
@@ -791,19 +792,20 @@ def heldReads (e : Env) : IO Unit := do
             finally
               client.bye (sendDetach := false)
       let (shown, told) := visit.result
+      let watched := options.contains "--read-only"
       expect
           (ended && visit.taken && visit.released && visit.outlasted && shown &&
             has told "ended (status 5)" &&
-            !(← System.FilePath.pathExists s!"{e.dir}/{name}.ckpt") &&
+            (← System.FilePath.pathExists s!"{e.dir}/{name}.ckpt") == watched &&
             (← e.info name "pid").isNone)
           s!"an attach {options} of an ended session another process holds waits for the name, \
-            then tells how its program ended and discards it ({visit.taken} {visit.released} \
-            {visit.outlasted} {shown}: {told.trimAscii})"
-    -- a session whose program ended, seen: the discard once its viewer leaves waits for the
-    -- name, which another process took while it was shown
+            then tells how its program ended and {if watched then "keeps" else "discards"} it \
+            ({visit.taken} {visit.released} {visit.outlasted} {shown}: {told.trimAscii})"
+    -- a session whose program ended, seen by a typist: the discard once the typist leaves waits
+    -- for the name, which another process took while it was shown
     e.typeIn seen #["echo held-$((6*7)); exec sh -c 'exit 5'"]
     let ended ← await s!"{seen} to be listed as ended" (return (← e.state seen) == .exitedBad)
-    let client ← e.spawn #["attach", "--read-only", seen] 80 24
+    let client ← e.spawn #["attach", seen] 80 24
     let (shown, left) ←
       try
         let shown ← client.awaitNeedle "held-42"
@@ -819,7 +821,7 @@ def heldReads (e : Env) : IO Unit := do
         (ended && shown && left.taken && left.released && left.outlasted &&
           has left.result "ended (status 5)" &&
           !(← System.FilePath.pathExists s!"{e.dir}/{seen}.ckpt"))
-        s!"a viewer that leaves an ended session another process took meanwhile waits for the \
+        s!"a typist that leaves an ended session another process took meanwhile waits for the \
           name and discards the session ({left.taken} {left.released} {left.outlasted} {shown}: \
           {left.result.trimAscii})"
     -- a saved session: `kill` discards it once the name is let go
@@ -1737,16 +1739,17 @@ private def lateTwice (e : Env) : IO Unit := do
 
 /-- An attach to a session whose program ended by itself unseen, which its daemon holds while the
 disk holds its end record up (`stallRecord`), is shown the screen the program left and told how it
-ended, in either mode, and the checkpoint the ending kept is discarded, as a visit discards it,
-and a later attach is told it all the same (`ended_answers`): nothing starts, and once the record
-is on disk it says how the program ended and the daemon lets the name go. -/
+ended, in either mode, and a later attach is told it all the same, while the checkpoint the ending
+kept stays, since the daemon cannot tell who attaches, for a visit once the name is free
+(`ended_answers`): nothing starts, and once the record is on disk it says how the program ended,
+the daemon lets the name go and the checkpoint is still there. -/
 private def lateVisit (e : Env) : IO Unit := do
   let name := "late-visit"
   let fifo := s!"{e.dir}/{name}.end.tmp"
   let ckpt := s!"{e.dir}/{name}.ckpt"
   let what :=
     "an attach to an ended session its daemon holds for its end record shows its last screen, \
-      tells how it ended and discards what the ending kept, in either mode"
+      tells how it ended and keeps what the ending kept, in either mode"
   let stalled ← stallRecord e name "read y; echo visit-$((40+2)); exit 4"
   holding e name fifo what fun daemon => do
       let (sendRc, _, _) ← e.cli #["send", name, "end\n"]
@@ -1763,10 +1766,7 @@ private def lateVisit (e : Env) : IO Unit := do
             client.awaitText shown fun out =>
                 hasText out "visit-42" && hasText out "ended (status 4)"
           let code ← client.awaitExit
-          let discarded ←
-            await s!"the checkpoint of {name} to be discarded"
-                (return !(← System.FilePath.pathExists ckpt))
-          visits := visits ++ [(told, code, discarded)]
+          visits := visits ++ [(told, code, ← System.FilePath.pathExists ckpt)]
         finally
           client.bye (sendDetach := false)
       let still ← e.info name "exit"
@@ -1774,6 +1774,7 @@ private def lateVisit (e : Env) : IO Unit := do
       let read ← readFifo fifo s!"{e.dir}/{name}.read"
       let freed ← await s!"the daemon of {name} to let the name go" (gone daemon)
       let recorded ← recordEnded s!"{e.dir}/{name}.end" 4
+      let stays ← System.FilePath.pathExists ckpt
       expect
           (stalled && sendRc == 0 && ended && kept &&
             visits == [(true, 4, true), (true, 4, true)] &&
@@ -1781,9 +1782,10 @@ private def lateVisit (e : Env) : IO Unit := do
             held &&
             read == some 0 &&
             freed &&
-            recorded)
+            recorded &&
+            stays)
           s!"{what} (kept={kept}, visits {visits}, exit {still}, held={held}, read={read}, \
-          freed={freed}, recorded={recorded})"
+          freed={freed}, recorded={recorded}, stays={stays})"
 
 /-- An attach to a session a signal to its daemon saved, which its daemon holds while the disk
 holds its end record up (`stallRecord`), is shown the saved screen and told that the signal saved
@@ -2457,6 +2459,97 @@ private def busyHolder (e : Env) : IO Unit := do
     | .error err => toString err
   expect (full && told && holder matches .ok .daemon) s!"{what} ({said})"
 
+/-- A daemon whose rounds fail keeps its session (`failures_survived`): with its limit on open
+descriptors lowered below the number of descriptors its poll waits on, each round of its loop fails,
+as poll(2) takes no more descriptors than that limit, and the daemon naps and tries again, its
+program running on, and its log tells the failure, once; once the limit is back, the session runs
+as before, what is sent to it reaches its program, and the log says once that the loop runs again
+after the rounds that failed, two or more, which the one line told (`Failures.tells`). The program
+prints a line a second to its terminal, which wakes the poll the daemon sleeps in as the limit
+drops, and to a file, and the limit stays low until the log tells the failure, which the first
+failed round does, and the program then printed twice more, a second or more in which the rounds,
+each after a nap of at most a second, go on failing. Where `prlimit` is not there to lower the
+limit, as on macOS, the check says SKIP (`expectMeasured`). -/
+def failedRounds (e : Env) : IO Unit := do
+  let name := "failed-rounds"
+  let prlimit := "/usr/bin/prlimit"
+  let measured ← System.FilePath.pathExists prlimit
+  let ticks := s!"{e.dir}/failed-rounds.ticks"
+  let ticked : IO Nat := do
+    if ← System.FilePath.pathExists ticks then
+      return ((← IO.FS.readFile ticks).splitOn "\n").length - 1
+    return 0
+  let (startRc, _, _) ←
+    e.cli
+        #["start", name, "/bin/sh", "-c",
+          s!"while :; do echo tick; echo tick >> '{ticks}'; sleep 1; done & exec cat"]
+  try
+    let some daemon ← e.daemon name | throw (IO.userError s!"no daemon of {name} to pin")
+    let some program ← e.program name | throw (IO.userError s!"no program of {name} to pin")
+    try
+      let limitOf : IO String := do
+        let out ←
+          IO.Process.output
+              { cmd := prlimit,
+                args :=
+                  #["--pid", toString daemon.pid, "--nofile", "--raw", "--noheadings", "--output",
+                    "SOFT,HARD"] }
+        return out.stdout.trimAscii.toString
+      let setLimit (soft hard : String) : IO Bool := do
+        let out ←
+          IO.Process.output
+              { cmd := prlimit,
+                args := #["--pid", toString daemon.pid, s!"--nofile={soft}:{hard}"] }
+        return out.exitCode == 0
+      let (lowered, held, restored) ←
+        if measured then
+          match (← limitOf).splitOn " " |>.filter (!·.isEmpty) with
+          | [soft, hard] =>
+            let lowered ← setLimit "1" hard
+            -- the rounds fail while the limit stays low, and the first tells the log
+            let told ←
+              if lowered then
+                await "the daemon of failed-rounds to tell a failed round"
+                    (return has (← e.log name) "a round of the session's loop failed")
+              else
+                pure false
+            -- two more ticks, a second or more, in which the rounds go on failing untold
+            let before ← ticked
+            let failing ←
+              if told then
+                await "the program of failed-rounds to tick twice more"
+                    (return before + 2 ≤ (← ticked))
+              else
+                pure false
+            let held := told && failing && (← daemon.alive) && (← program.alive)
+            let restored ← setLimit soft hard
+            pure (lowered, held, restored)
+          | _ =>
+            pure (false, false, false)
+        else
+          pure (true, true, true)
+      let (sendRc, _, _) ← e.cli #["send", name, "after-rounds\n"]
+      let reached ← e.awaitCapture name "after-rounds"
+      let log ← e.log name
+      let failures := (log.splitOn "a round of the session's loop failed").length - 1
+      let recovered := (log.splitOn "the session's loop runs again after").length - 1
+      let after := ((log.splitOn "the session's loop runs again after ").drop 1).headD ""
+      let rounds := (String.ofList (after.toList.takeWhile Char.isDigit)).toNat?.getD 0
+      expectMeasured measured
+          (startRc == 0 && lowered && held && restored && sendRc == 0 && reached &&
+            (← program.alive) &&
+            (!measured || failures == 1 && recovered == 1 && 2 ≤ rounds))
+          s!"a daemon whose rounds fail while its descriptor limit is below its poll's keeps its \
+            session, naps and logs the failure once however many rounds fail, and runs on once \
+            the limit is back (lowered={lowered}, held={held}, restored={restored}, \
+            reached={reached}, {failures} failure lines, {recovered} recovery lines, {rounds} \
+            failed rounds)"
+    finally
+      program.close
+      daemon.close
+  finally
+    e.killAll #[name]
+
 /-- The robust suite: runtime boundaries under adverse timing. Concurrent starts of one name,
 and a resume while another process holds the name's locks, exercise the operating system's
 lock contract. The checks that wait out a stopped daemon, a held name, a daemon's descriptor
@@ -2474,6 +2567,7 @@ def run : IO UInt32 :=
           lostKill (← e.apart "lost-kill"), stalledKill (← e.apart "stalled-kill"),
           lateBegin (← e.apart "late-begin"), lateResumeBegin (← e.apart "late-begin-resume"),
           stoppedClaim (← e.apart "stopped-claim"), fullQueue (← e.apart "full"),
-          busyHolder (← e.apart "holder"), admissionPressure e, mainChecks e]
+          busyHolder (← e.apart "holder"), failedRounds (← e.apart "failed-rounds"),
+          admissionPressure e, mainChecks e]
 
 end Linger.Session.Suites.Robust

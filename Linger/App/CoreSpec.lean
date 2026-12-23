@@ -1199,15 +1199,17 @@ daemon says that its session ended, whether it exited or holds the name for its 
 meaning for both; and what it says of each is `Send.says`; a command whose daemon took none of its
 connections for as long as it connects again (`Session.Start.Dial.late`), to which it sent nothing,
 answers late, as of a daemon that did not answer in time, and says so (`Connect.says`), never that
-no session holds the name of one whose daemon lives; an attach that left holding bytes typed for
-its session that its daemon did not take says how many (`Attach.says`); a visit shows, tells and
-discards an
-ended session's record, and resumes, or shows when read-only, a saved or running session, or a
-name with no record; and the fields of a program's ending are its outcome's, distinct endings
-showing distinct fields. A wait decides after each look as the spec's does (`Wait.decide`), giving
-up on a held name once `K.heldNameMs` passed, and a visit does with a record's bytes what the
-spec's does (`Recovery.visit`), reading them as the spec reads them (`Session.Record.decode`),
-bytes no record has among them, as a damaged record's or a newer linger's. -/
+no session holds the name of one whose daemon lives; an attach that left holding bytes typed for its
+session that its daemon did not take says how many (`Attach.says`); a visit by a watcher shows a
+session, telling how its program ended when its record says, and discards nothing; a writer's visit
+resumes a saved or running session, a name with no record and a session whose program a signal ended
+or whose end linger did not see (`Session.Outcome.interrupts`), and shows a program's exit and tells
+it, which only a typist's then discards; and the fields of a program's ending are its outcome's,
+distinct endings showing distinct fields. A wait decides after each look as the spec's does
+(`Wait.decide`), giving up on a held name once `K.heldNameMs` passed, and a visit does with a
+record's bytes what the spec's does (`Recovery.visit`), reading them as the spec reads them
+(`Session.Record.decode`), bytes no record has among them, as a damaged record's or a newer
+linger's. -/
 @[expose, reducible]
 def AnswersTrue {V W : Type} (store : Session.Checkpoint.Store V) (I : Import.Importer W)
     (K : Client.Policy V) (P : Session.Process)
@@ -1222,13 +1224,17 @@ def AnswersTrue {V W : Type} (store : Session.Checkpoint.Store V) (I : Import.Im
               (.recorded
                 (K.kept (afterSave (store.writeRecord I.dismissal)) false false pane).answer)) =
           some .notFound) ∧
-    (∀ (readOnly : Bool) (o : Session.Outcome) (n : UInt8) (seen : Option Session.Seen),
-      K.visit readOnly (afterSave (store.writeRecord (.ended o))) = [.show, .tell o, .discard] ∧
-        K.visit readOnly (afterSave (store.writeRecord (.saved n))) =
-          (if readOnly then [.show] else [.resume]) ∧
-        K.visit readOnly (afterSave (store.writeRecord (.running seen))) =
-          (if readOnly then [.show] else [.resume]) ∧
-        K.visit readOnly none = (if readOnly then [.show] else [.resume])) ∧
+    (∀ (viewer : Visit.Viewer) (o : Session.Outcome) (n : UInt8) (seen : Option Session.Seen),
+      K.visit viewer (afterSave (store.writeRecord (.ended o))) =
+          (if viewer = .watcher then [.show, .tell o]
+          else
+            if o.interrupts = true then [.resume]
+            else if viewer = .typist then [.show, .tell o, .discard] else [.show, .tell o]) ∧
+        K.visit viewer (afterSave (store.writeRecord (.saved n))) =
+          (if viewer = .watcher then [.show] else [.resume]) ∧
+        K.visit viewer (afterSave (store.writeRecord (.running seen))) =
+          (if viewer = .watcher then [.show] else [.resume]) ∧
+        K.visit viewer none = (if viewer = .watcher then [.show] else [.resume])) ∧
     (∀ (deadline heldSince : Option Nat) (now : Nat) (e : Session.Ending),
       K.wait deadline heldSince now (.ended e) = .answer (.ended e) ∧
         K.wait deadline heldSince now (.recorded (some e)) = .answer (.ended e)) ∧
@@ -1275,8 +1281,8 @@ def AnswersTrue {V W : Type} (store : Session.Checkpoint.Store V) (I : Import.Im
     (∀ e₁ e₂, endingFields e₁ = endingFields e₂ → e₁ = e₂) ∧
     (∀ (deadline heldSince : Option Nat) (now : Nat) (heard : Wait.Heard),
       K.wait deadline heldSince now heard = Wait.decide K.heldNameMs deadline heldSince now heard) ∧
-    ∀ (readOnly : Bool) (record : Option (List UInt8)),
-      K.visit readOnly record = Recovery.visit readOnly record
+    ∀ (viewer : Visit.Viewer) (record : Option (List UInt8)),
+      K.visit viewer record = Recovery.visit viewer record
 
 /-! ## An attach begins one daemon at most -/
 

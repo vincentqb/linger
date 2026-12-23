@@ -1311,7 +1311,7 @@ theorem onMsg_ended_unsized (s : State) (c : Peer) (m : Msg) (ended : s.ended.is
     split at mem
     · simp at mem
     · simp only [setClient_ended, he] at mem
-      (try split at mem) <;> simp at mem
+      simp at mem
   · unfold onMsg at mem
     dsimp only at mem
     simp only [he] at mem

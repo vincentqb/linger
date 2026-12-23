@@ -3025,20 +3025,21 @@ end Disk
 /-- How a session's daemon runs its program and itself, apart from its state machine: the signals
 its ending sends and how long it drains its connections, how long its poll waits, what it makes of
 the signals its signal pipe carried, when a poll round asks after its program's end and what it does
-at the end of a poll round, and how it decides its off-loop writes; what a look at a name's socket
-whose connect failed comes to, what one ask of a daemon's `info` tells of it and what a start and a
-resume of a name come to, how a request's ticket decides whether its program runs and what the
-command that asked answers, and whether the daemon keeps the records of a request whose program did
-not run; the program, environment, reset, metadata and record fields a start
-gives and the status of a program that could not start and of a start whose first writes did not
-reach the disk; how a command hands its environment to the daemon it begins and how much of it the
-daemon reads, and how, and how long it waits for each part; the descriptors an upgrade's exec keeps,
+at the end of a poll round, how it naps and tells its log after a poll round that failed, and
+whether it ever gives its session up for that, and how it decides its off-loop writes; what a look
+at a name's socket whose connect failed comes to, what one ask of a daemon's `info` tells of it and
+what a start and a resume of a name come to, how a request's ticket decides whether its program runs
+and what the command that asked answers, and whether the daemon keeps the records of a request whose
+program did not run; the program, environment, reset, metadata and record fields a start gives and
+the status of a program that could not start and of a start whose first writes did not reach the
+disk; how a command hands its environment to the daemon it begins and how much of it the daemon
+reads, and how, and how long it waits for each part; the descriptors an upgrade's exec keeps,
 whether a binary takes a handoff and whether an upgrade proceeds, what a binary's probes print and
 how a daemon reads them, and how much of a probe's answer it reads and holds; what a session's
 daemon listens on, and which of its files' times it refreshes, and when; what a daemon that takes a
 session over from one that hands nothing over does next; and how long its fences wait for its
-writes, what it holds of a fence, how a fence opens and what it does with what it hears, and
-whether a fence bars an upgrade. -/
+writes, what it holds of a fence, how a fence opens and what it does with what it hears, and whether
+a fence bars an upgrade. -/
 structure Process where
   /-- The signals a session's ending sends its processes, in order, each to the program alone or
   to its whole group and with the time it then waits for them to end. -/
@@ -3060,6 +3061,18 @@ structure Process where
   once more, for the fences the session answers before it ends, and the events it then gives the
   session. -/
   endOfRound : Option (UInt8 × Bool) → List Event → Bool × List Event
+  /-- How long, in milliseconds, a daemon first naps after a poll round that failed, before its
+  next round. -/
+  failedNapMs : Nat
+  /-- The longest, in milliseconds, a daemon naps after a failed round, as its naps double from
+  `failedNapMs` while its rounds fail in a row. -/
+  failedNapCapMs : Nat
+  /-- How long, in milliseconds, a daemon's log lets pass between two lines that tell its failed
+  rounds. -/
+  failedLogMs : Nat
+  /-- How long, in milliseconds, a daemon's rounds may fail in a row before it gives its session
+  up, `none` for never. -/
+  failedForMs : Option Nat
   /-- What a daemon does with a write of one kind it asks for off its loop: whether the write
   waits, or which write starts now. -/
   ask : {R W : Type} → Offloop R W → W → Offloop R W × Option W
@@ -3205,6 +3218,60 @@ structure Process where
   hear : Gate → Disk.Op → Gate × List Disk.Act
   /-- Whether a fence bars every upgrade while it holds this gate. -/
   bars : Gate → Bool
+
+namespace Failures
+
+/-- How long a daemon first naps after a poll round that failed: a tenth of a second, so that the
+next round comes soon after a failure that passes, and one that repeats at once does not spin the
+host's processor. -/
+@[expose]
+def napMs : Nat := 100
+
+/-- The longest a daemon naps after a failed round: a second, so that a failure that persists costs
+it a round a second, and the first round after it passes comes within a second. -/
+@[expose]
+def napCapMs : Nat := 1000
+
+/-- How long a daemon's log lets pass between two lines that tell its failed rounds: a minute, so
+that a failure that persists adds a line a minute at most to a log that is never truncated. -/
+@[expose]
+def logMs : Nat := 60000
+
+/-- How long a daemon naps after a failed round, of how long it napped after the round before it,
+when that one failed too, and `none` when it did not: the process's first nap, then twice the nap
+before, up to its cap (`Process.failedNapCapMs`). -/
+@[expose]
+def nap (P : Process) : Option Nat → Nat
+  | none => P.failedNapMs
+  | some before => min P.failedNapCapMs (2 * before)
+
+/-- Whether a daemon's log tells a failed round at `now`, of the one time it keeps, when its log
+last told one, `none` before it told any: the first, and then one at most each
+`Process.failedLogMs`, saying how many failed since the line before, so that neither a failure
+that persists nor one that comes and goes fills the log, and a streak of failures holds one time
+and one count. -/
+@[expose]
+def tells (P : Process) (last : Option Nat) (now : Nat) : Bool := last.all (· + P.failedLogMs ≤ now)
+
+/-- Whether a daemon whose rounds have failed since `since`, with none between that did not, gives
+its session up at `now`, as `Process.failedForMs` says: never, when that is `none`. -/
+@[expose]
+def givesUp (P : Process) (since now : Nat) : Bool := P.failedForMs.any (since + · ≤ now)
+
+/-- **A failed round ends no session** (`failures_survived`), of a session's process (`P`): a poll
+round fails when its poll, a read or a write of the program's terminal, or a step after the poll
+raises an error the daemon has no answer for, as the host's pressure may bring; the daemon goes on,
+its program running and every input it read kept, once it naps, never for no time and at most
+`napCapMs`, its naps doubling from `napMs` while its rounds fail in a row (`nap`); its log tells the
+first failure and then a line at most each `logMs`, with how many failed since the line before
+(`tells`), so a failure that persists costs neither the host's processor nor its disk; and it never
+gives its session up for a failed round (`givesUp`): its program at worst pauses while its output
+goes unread. -/
+@[expose, reducible]
+def Survived (P : Process) : Prop :=
+  P.failedNapMs = napMs ∧ P.failedNapCapMs = napCapMs ∧ P.failedLogMs = logMs ∧ P.failedForMs = none
+
+end Failures
 
 namespace Disk
 

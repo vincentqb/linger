@@ -975,16 +975,10 @@ theorem step_ended_unheard (s : State) (ended : s.ended.isSome = true) (ev : Eve
         cases ha : c.attached
         · rw [onMsg_attach_ended s c mode cols rows ha e he, List.filterMap_eq_nil_iff]
           intro x mem
-          rcases List.mem_append.mp mem with mem | mem
-          · rcases List.mem_cons.mp mem with rfl | mem
-            · rfl
-            · obtain ⟨_, _, rfl⟩ := List.mem_map.mp mem
-              rfl
-          · split at mem
-            · rw [List.mem_singleton] at mem
-              subst mem
-              rfl
-            · cases mem
+          rcases List.mem_cons.mp mem with rfl | mem
+          · rfl
+          · obtain ⟨_, _, rfl⟩ := List.mem_map.mp mem
+            rfl
         · rw [onMsg_attach_already s c mode cols rows ha]
           rfl
       | input bytes =>
@@ -2357,14 +2351,8 @@ theorem onMsg_repaints (s : State) (c : Peer) (m : Msg) :
       split
       · apply repaint_shape_head
         · intro e mem
-          rcases List.mem_append.mp mem with mem | mem
-          · obtain ⟨m, -, rfl⟩ := List.mem_map.mp mem
-            exact ⟨rfl, rfl⟩
-          · split at mem
-            · rw [List.mem_singleton] at mem
-              subst mem
-              exact ⟨rfl, rfl⟩
-            · cases mem
+          obtain ⟨m, -, rfl⟩ := List.mem_map.mp mem
+          exact ⟨rfl, rfl⟩
         · rfl
         · rfl
       · apply repaint_shape_end (resizeOwned_effects _ _)

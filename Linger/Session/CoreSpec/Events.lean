@@ -56,13 +56,6 @@ def Ending.told : Ending → List Msg
   | .saved signal => [.saved signal]
   | .dismissed => []
 
-/-- Whether an ending is its program's, which a visit shows, tells and discards in either mode
-(`Linger.App.Recovery.visit`), as against a signal's, which saved the session to resume. -/
-@[expose]
-def Ending.isProgram : Ending → Bool
-  | .program _ => true
-  | _ => false
-
 /-- The most bytes of a connection's input a session counts as dropped: as many as a `UInt32`
 holds, so that its `info` answer tells the count exactly (`Wire.Msg.dropped`). -/
 @[expose]
@@ -460,14 +453,17 @@ def Effect.blind {Plan : Type} : Effect Plan → Effect Plan
   | e => e
 
 /-- How an event ends the session, if it does, when `seen` says whether its ending is seen as it
-happens (`seenBy`): how the session ended, and whether its last screen stays saved. A program's
-own end leaves the session as its result exactly while nobody has seen it: seen as it happens, it
-is discarded as a kill discards it, and with nobody attached its last screen is saved until the
-first attach shows it (`Linger.App.Recovery.visit`). A terminating signal to the daemon leaves it
-saved to resume, which is no ending, seen or not; a kill discards it. -/
+happens (`seenBy`): how the session ended, and whether its last screen stays saved. A program that
+ended by itself, with an exit status, leaves the session as its result exactly while nobody has
+seen it: seen as it happens, it is discarded as a kill discards it, and with nobody attached its
+last screen is saved until a typist's attach shows it (`Linger.App.Recovery.visit`). A program
+that a signal ended, which linger did not send, as the system's stop at shutdown, the OOM killer or
+a crash sends it, or whose end linger did not see (`Outcome.interrupts`), leaves its session saved
+to resume, seen or not, and so does a terminating signal to the daemon, which is no ending of its
+program; a kill discards the session however its program ends. -/
 @[expose]
 def Event.ends (seen : Bool) : Event → Option (Ending × Bool)
-  | .childExited outcome => some (.program outcome, !seen)
+  | .childExited outcome => some (.program outcome, !seen || outcome.interrupts)
   | .stopped outcome => some (.program outcome, false)
   | .signal number => some (.saved number, true)
   | _ => none
@@ -600,10 +596,9 @@ def Effect.exits {Plan : Type} : Effect Plan → Bool
 
 /-- Whether an effect is one a session may still ask once it has ended, while its daemon holds the
 name until its last write lands: one that answers a connection, a message, a repaint or a close,
-and the discards a kill asks, of the checkpoint and the final screen, and an attach, of the
-checkpoint. Nothing writes to, types into or resizes the program's terminal, which no program
-reads once the stop sequence ended its group, and nothing saves, stops, ends, exits or replaces
-the daemon's image. -/
+and the discards a kill asks, of the checkpoint and the final screen. Nothing writes to, types
+into or resizes the program's terminal, which no program reads once the stop sequence ended its
+group, and nothing saves, stops, ends, exits or replaces the daemon's image. -/
 @[expose]
 def Effect.afterEnd {Plan : Type} : Effect Plan → Bool
   | .send .. | .replay .. | .close _ | .dropCheckpoint | .dropFinalScreen => true
@@ -1347,7 +1342,7 @@ def StopsExactly {V S W T Plan : Type}
 machine, how it boots, how it loads a handoff and its transition, read through the record an
 identifier finds (`client?`): at every state the machine reaches after an event ended its session,
 as its daemon holds the name until its last write lands, each event asks only effects that answer
-a connection and the discards a kill and an attach ask (`Effect.afterEnd`): nothing writes to,
+a connection and the discards a kill asks (`Effect.afterEnd`): nothing writes to,
 types into or resizes the program's terminal, and no end record, final screen, save, stop, exit or
 upgrade, so nothing ends the session a second time, saves it again or replaces its image while a
 write of it is in flight. And there, of the ending (`e`), a message from a connection the state
@@ -1358,9 +1353,10 @@ and a size from a connection not attached, as `send` and `resize` open them, are
 typed and sized nowhere, and from an attached one ask nothing; a writer's upgrade, from a
 connection not attached, is told it and replaces nothing; a writer's kill discards the checkpoint
 and the final screen, as a kill with no daemon does, is told the ending and its connection closes;
-and an attach shows a screen, is told the ending and nothing else, and discards the checkpoint
-exactly after its program's ending, as a visit does in either mode (`Linger.App.Recovery.visit`),
-keeping a signal's saved session to resume once the name is free. -/
+and an attach shows a screen, is told the ending and nothing else, and discards nothing: the daemon
+cannot tell a person's attach from a program's, nor an interrupted session from one a kill ended,
+and once the name is free a visit does with what the ending kept what its viewer may
+(`Linger.App.Recovery.visit`). -/
 @[expose, reducible]
 def EndedAnswers {V S W Plan : Type} [DecidableEq Plan]
     (boot : V → List (String × String) → List (String × String) → S)
@@ -1391,7 +1387,7 @@ def EndedAnswers {V S W Plan : Type} [DecidableEq Plan]
                     (step s (.msg id m)).2.any (Effect.replaysTo id) &&
                       (step s (.msg id m)).2.filter (Effect.sendsTo id) ==
                         e.told.map (Effect.send id) &&
-                      (step s (.msg id m)).2.contains Effect.dropCheckpoint == e.isProgram)) =
+                      !(step s (.msg id m)).2.contains Effect.dropCheckpoint)) =
           true
 
 end Linger.Session

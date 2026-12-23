@@ -5,7 +5,7 @@ daemon_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Daem
 # `outbox_exact` states, which holds what the daemon owes its client. The delivery
 # suite separately observes framing, prior/replay/live ordering and exit tails.
 code_grep '^[[:space:]]+[(]s, effs [+][+] focusEffects typist before s [+][+] [[][.]replay c[.]id [(]Replay[.]start s[.]vt[)][]][)]$' 'Linger/Session/CoreCode.lean' > /dev/null \
-  && code_grep '^[[:space:]]+[.]replay c[.]id [(]Replay[.]start s[.]vt[)] :: ending[.]told[.]map [(]Effect[.]send c[.]id[)] [+][+]$' 'Linger/Session/CoreCode.lean' > /dev/null \
+  && code_grep '^[[:space:]]+[(]s, [.]replay c[.]id [(]Replay[.]start s[.]vt[)] :: ending[.]told[.]map [(]Effect[.]send c[.]id[)][)]$' 'Linger/Session/CoreCode.lean' > /dev/null \
   || fail "attach no longer captures its resulting snapshot"
 code_grep '^[[:space:]]+box : Outbox[.]Box := Session[.]outbox[.]owing [.]empty false$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
   || fail "each connection must keep what the daemon owes it in one outbox, through linger's outbox"
@@ -76,8 +76,37 @@ code_grep '^[[:space:]]+deadlines := deadline :: deadlines$' 'Linger/Session/Wor
 # the round's one poll waits the process's `pollTimeout` of the deadlines it gathered, the
 # refresh's added last.
 printf '%s\n' "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Daemon.lean)" \
-  | CG_RE='(^|[[:space:]])deadlines := [(]rt[.]refreshedAt[.]getD now [+] Linger[.]Session[.]process[.]refreshMs[)] :: deadlines let timeout := Linger[.]Session[.]process[.]pollTimeout now deadlines let accepting := .* let revs ← poll fds evts timeout([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
+  | CG_RE='(^|[[:space:]])deadlines := [(]rt[.]refreshedAt[.]getD now [+] Linger[.]Session[.]process[.]refreshMs[)] :: deadlines let timeout := Linger[.]Session[.]process[.]pollTimeout now deadlines let accepting := .* try revs ← poll fds evts timeout([[:space:]]|$)' awk "$CODE_AWK" >/dev/null \
   || fail "a daemon's poll waits other than Session.process.pollTimeout of its deadlines, the next refresh's among them"
+# A failed round ends no session (`failures_survived`): a round whose poll, read or write of the
+# program's terminal, or ask whether the program ended raises an error marks itself failed
+# (`Rt.fails`) and goes on with what it read, as does a round whose upgrade raises, which is over;
+# a poll that fails finds nothing ready but the signal pipe and the program's pidfd, so that the
+# round reads the pipe and asks after the program's end without waiting (`unpolled`). After every
+# round of the loop and of a release that holds the name, the daemon naps as the session's process
+# says (`Failures.nap`), its log tells the failure as the process says (`Failures.tells`), and it
+# gives the session up only as the process says (`Failures.givesUp`), which never does: no other
+# module reads those fields of the process. Linger.Session.Suites.Robust holds a daemon to one
+# descriptor, so that its polls fail, and checks that its session survives, its program running,
+# and that its log tells the failure once and the recovery once.
+for tie in \
+  'let mut revs := unpolled fds[.]size watchEnd watchTaken try revs ← poll fds evts timeout catch err => rt := rt[.]fails s!"[^"]*"' \
+  'private def unpolled [(]size : Nat[)] [(]watchEnd watchTaken : Bool[)] : Array UInt32 := [(][(]Array[.]replicate size 0[)][.]set! 2 [(]if watchEnd then POLLIN else 0[)][)][.]set! 4 [(]if watchTaken then POLLIN else 0[)]' \
+  'catch err => -- the terminal stays open, and the next round reads it again rt := rt[.]fails s!"[^"]*"' \
+  'match ← [(]programEnd rt[.]program[)][.]toBaseIO with [|] [.]error err => -- the program runs on, as far as the daemon knows, and a later round asks again rt := rt[.]fails s!"[^"]*"' \
+  'catch err => -- the round fails, and what it did not write waits for the next round.s write rt := rt[.]fails s!"[^"]*" pure [.]full' \
+  'catch err => -- the upgrade is over, and the round fails pure [(][(][{] rt with upgrades := [[][]] [}] : Rt M[)][.]fails s!"[^"]*"[)]' \
+  'if Linger[.]Session[.]Failures[.]givesUp P since now then throw' \
+  'let tell := Linger[.]Session[.]Failures[.]tells P rt[.]failTold now' \
+  'let napped := Linger[.]Session[.]Failures[.]nap P [(]rt[.]streak[.]map [(]·[.]napped[)][)] discard <[|] nap [(]now [+] napped[)] napped'; do
+  flat_has "$daemon_code" "$tie" \
+    || fail "a failed round ends a session, or the daemon naps, tells or gives up other than as Linger.Session.Failures says: $tie"
+done
+[ "$(code_count 'rt ← rt[.]afterRound$' 'Linger/Session/WorldCode/Daemon.lean')" -eq 2 ] \
+  && [ -z "$(code_grep '(^|[^[:alnum:]_])(failedNapMs|failedNapCapMs|failedLogMs|failedForMs)([^[:alnum:]_]|$)' \
+      'Linger/*/CoreCode.lean' 'Linger/*/CoreCode/*.lean' 'Linger/*/WorldCode.lean' \
+      'Linger/*/WorldCode/*.lean' ':!Linger/Session/CoreCode/Process.lean')" ] \
+  || fail "a round of the daemon's loop or release goes on without napping and telling as Linger.Session.Failures says, or the program reads the failure fields of the process outside its bundle"
 # Each poll round refreshes those files' times first, when the session's process says they are due
 # (`refreshDue`), the files the process lists (`refreshed`), in every runtime a daemon builds for its
 # session: a fresh start's, a takeover's and an upgraded image's, whose first round refreshes them.
@@ -246,7 +275,7 @@ for tie in \
   'try endAll program ended catch err => report s!"[^"]*"' \
   'private def endSession [(]program : Program[)] : IO Unit := endAll program [(]pure true[)]' \
   'private def stopProgram [(]rt : Rt M[)] : IO Outcome := do let outcome ← match rt[.]ending with [|] some outcome => pure outcome [|] none => stopChild rt[.]program try endSession rt[.]program catch err => report s!"[^"]*" return outcome' \
-  'try endSession [{] pid [}] catch err => report s!"[^"]*" try record[.]save [(][.]ended outcome[)]'; do
+  'discard <[|] stopChild [{] pid [}] try endSession [{] pid [}] catch err => report s!"[^"]*" discard <[|] reapNohang pid'; do
   flat_has "$daemon_code" "$tie" \
     || fail "a session's processes end other than by Session.process.ending: $tie"
 done

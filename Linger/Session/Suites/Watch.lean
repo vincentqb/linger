@@ -144,14 +144,14 @@ def checkpointChecks (e : Env) : IO Unit := do
           (← e.state "done") == .exitedBad)
         s!"a saved view of an ended session shows its ending in the title ({title})"
     done.detach
-    -- a watcher is shown the same ending, so it has seen it: once it leaves, the session is
-    -- discarded, and its end record stays
+    -- a watcher is shown the same ending, and a watcher discards nothing: once it leaves, the
+    -- session stays saved, its ending news still, for a typist to see (`Recovery.visit`)
     let told ← drainStr done.fd hangMs
     expect
-        (has told "ended (status 3)" && (← e.field "done" "status").isNone &&
-          !(← System.FilePath.pathExists s!"{e.dir}/done.ckpt") &&
+        (has told "ended (status 3)" && (← e.status "done") == ⟨.unread, .exitedBad⟩ &&
+          (← System.FilePath.pathExists s!"{e.dir}/done.ckpt") &&
           (← System.FilePath.pathExists s!"{e.dir}/done.end"))
-        s!"a watcher that leaves an ended session's view discards it, and its record stays \
+        s!"a watcher that leaves an ended session's view keeps it saved, its ending news still \
           ({told})"
   finally
     done.bye

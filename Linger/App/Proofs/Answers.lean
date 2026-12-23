@@ -53,17 +53,24 @@ theorem AnswersTrue.dismissal_happened
               (K.kept (afterSave (store.writeRecord I.dismissal)) false false pane).answer)) =
         some .notFound := h.1 deadline heldSince now pane
 
-/-- **`visit_result`, which `answers_true` replaced**: of any parts whose answers are true, a visit
-shows, tells and discards an ended session's record, and resumes, or shows when read-only, a saved
-or running session, or a name with no record. -/
+/-- **`visit_result`, which `answers_true` replaced**: of any parts whose answers are true, a
+watcher's visit shows a session, telling how its program ended when its record says, and discards
+nothing; a writer's resumes a saved or running session, a name with no record and a session whose
+program a signal ended or whose end linger did not see, and shows a program's exit and tells it,
+which only a typist's then discards. -/
 theorem AnswersTrue.visit_result (h : AnswersTrue store I K P outcomeFields endingFields afterSave)
-    (readOnly : Bool) (o : Session.Outcome) (n : UInt8) (seen : Option Session.Seen) :
-    K.visit readOnly (afterSave (store.writeRecord (.ended o))) = [.show, .tell o, .discard] ∧
-      K.visit readOnly (afterSave (store.writeRecord (.saved n))) =
-        (if readOnly then [.show] else [.resume]) ∧
-      K.visit readOnly (afterSave (store.writeRecord (.running seen))) =
-        (if readOnly then [.show] else [.resume]) ∧
-      K.visit readOnly none = (if readOnly then [.show] else [.resume]) := h.2.1 readOnly o n seen
+    (viewer : Visit.Viewer) (o : Session.Outcome) (n : UInt8) (seen : Option Session.Seen) :
+    K.visit viewer (afterSave (store.writeRecord (.ended o))) =
+        (if viewer = .watcher then [.show, .tell o]
+        else
+          if o.interrupts = true then [.resume]
+          else if viewer = .typist then [.show, .tell o, .discard] else [.show, .tell o]) ∧
+      K.visit viewer (afterSave (store.writeRecord (.saved n))) =
+        (if viewer = .watcher then [.show] else [.resume]) ∧
+      K.visit viewer (afterSave (store.writeRecord (.running seen))) =
+        (if viewer = .watcher then [.show] else [.resume]) ∧
+      K.visit viewer none = (if viewer = .watcher then [.show] else [.resume]) :=
+  h.2.1 viewer o n seen
 
 /-- **`wait_ending`, which `answers_true` replaced**: of any parts whose answers are true, a wait
 answers an ending it hears or reads as that ending. -/
@@ -206,11 +213,11 @@ theorem answers_true_holds (afterSave : List UInt8 → Option (List UInt8))
   exact
     ⟨fun deadline heldSince now pane => by
       rw [Import.impl_dismissal]
-      exact dismissal_answer afterSave kept deadline heldSince now pane, fun readOnly o n seen => by
+      exact dismissal_answer afterSave kept deadline heldSince now pane, fun viewer o n seen => by
       rw [kept, kept, kept]
       exact
-        ⟨Recovery.visit_ended readOnly o, Recovery.visit_saved readOnly n,
-          Recovery.visit_running readOnly seen, Recovery.visit_none readOnly⟩,
+        ⟨Recovery.visit_ended viewer o, Recovery.visit_saved viewer n,
+          Recovery.visit_running viewer seen, Recovery.visit_none viewer⟩,
       Wait.wait_ending, wait_patient, fun taken now heard =>
       ⟨(Kill.kill_answers taken now heard).1, (Kill.kill_answers taken now heard).2.1,
         (Kill.kill_answers taken now heard).2.2.1, (Kill.kill_answers taken now heard).2.2.2,

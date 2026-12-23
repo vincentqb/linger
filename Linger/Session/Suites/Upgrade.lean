@@ -39,8 +39,9 @@ An upgrade loses no session to what linger looks at once its exec is near or pas
 cannot be written, in a logs directory linger refuses as it would a full disk, is refused, and the
 daemon serves on; an upgraded image derives the session's paths with no second look at a directory
 that changed since, serves the session and removes its sockets' files as it ends; a handoff that
-does not load ends the session as a kill ends it, though the session's name cannot be read; and an
-image that cannot take the daemon lock serves without it, and a stop signal then saves the session.
+does not load stops the session's program and keeps the session to resume, though the session's
+name cannot be read; and an image that cannot take the daemon lock serves without it, and a stop
+signal then saves the session.
 An upgrade whose handoff the disk holds up past the replace fence's wait is refused once that wait
 has passed, and the daemon serves on, refusing every upgrade until the handoff lands, which it then
 removes.
@@ -1010,10 +1011,11 @@ handoff that cannot be written, in a logs directory linger refuses as it would a
 refused, and the daemon serves on; an upgraded image derives the session's paths as the image it
 replaced spelled them, so a state directory opened to others since, which linger refuses as it
 starts, keeps it from nothing, and the paths it derived are the session's, whose socket's file it
-removes as the session ends; a handoff that does not load, here emptied, ends the session as a
-kill ends it, saying so of a session whose name cannot be read, as when the names table is behind
-a link, its program stopped, its record saying how it ended, its sockets' files gone and its
-checkpoint kept; and an image that cannot take the daemon lock, here a directory where its file
+removes as the session ends; a handoff that does not load, here emptied, stops the session's
+program and keeps the session to resume, saying so of a session whose name cannot be read, as when
+the names table is behind a link, its record saying that it runs, never that it ended, its sockets'
+files gone and its checkpoint kept, so that it lists as resumable; and an image that cannot take
+the daemon lock, here a directory where its file
 was, serves without it, saying so, and a stop signal then saves the session as it saves any. -/
 private def keptChecks (e : Env) (next : String) : IO Unit := do
   try
@@ -1114,13 +1116,15 @@ private def keptChecks (e : Env) (next : String) : IO Unit := do
       | none =>
         pure false
     expect
-        (unloadedRc == 0 && unloadedGone && unloadedEnded matches some (.ended _) && socketsGone &&
+        (unloadedRc == 0 && unloadedGone && unloadedEnded matches some (.running _) &&
+          socketsGone &&
           told &&
           programStopped &&
-          (← System.FilePath.pathExists s!"{e.dir}/unloaded.ckpt"))
-        s!"a handoff that does not load ends the session as a kill ends it, though its name cannot \
-          be read, its record saying how it ended, its sockets' files gone and its checkpoint \
-          kept ({unloaded}, {repr unloadedEnded})"
+          (← System.FilePath.pathExists s!"{e.dir}/unloaded.ckpt") &&
+          (← e.state "unloaded") == .resumable)
+        s!"a handoff that does not load stops the session's program and keeps the session to \
+          resume, though its name cannot be read, its record saying that it runs, its sockets' \
+          files gone and its checkpoint kept ({unloaded}, {repr unloadedEnded})"
     -- an image that cannot take the daemon lock, a directory where its file was, serves without
     let (locklessRc, _, _) ← e.cli #["start", "lockless", "/bin/cat"]
     let locklessDaemon ← e.daemon "lockless"
