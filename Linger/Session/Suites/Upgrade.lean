@@ -6,7 +6,7 @@ import Linger.App.CoreCode.Client
 import Linger.Session.CoreCode.Build
 import Linger.Session.CoreCode.Process
 import Linger.Session.CoreCode.Wire
-import Linger.Session.WorldCode.Daemon
+import Linger.Session.WorldCode.Daemon.Loop
 
 public section
 

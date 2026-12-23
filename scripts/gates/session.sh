@@ -201,7 +201,7 @@ done
 [ "$(code_count '(^|[^[:alnum:]_])(listenThen|dgramBind)([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Suites/*' \
     ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean')" -eq 2 ] \
   || fail "the program binds a socket other than the two of a session's daemon, which Session.listens lists (user_alone)"
-[ "$(code_count '(^|[^[:alnum:]_])bindNotify([^[:alnum:]_]|$)' Linger/Session/WorldCode/Daemon.lean)" -eq 3 ] \
+[ "$(code_count '(^|[^[:alnum:]_])bindNotify([^[:alnum:]_]|$)' 'Linger/Session/WorldCode/Daemon*.lean')" -eq 3 ] \
   || fail "a session's daemon binds its notifications' socket other than at the path Paths gives it, Paths.notifyPath or, in an upgraded image, Paths.Listed.notifyPath (user_alone)"
 for tie in \
   'let sockPath ← Paths[.]socketPath id let some heard := Linger[.]Session[.]process[.]heard [(]← Inventory[.]lookFor id deadline[)] [|] do' \
@@ -244,7 +244,7 @@ listen_want="$(printf '%s\n' \
   printf '  lines that name unixListen:\n%s\n' "$(printf '%s\n' "$listen_got" | sed 's/^/    /')" >&2
   fail "the program listens other than through Os.Shell.listenThen, which closes the listener when what runs before the daemon serves it throws"; }
 for tie in \
-  'let latest ← IO[.]mkRef [(]← pump rt answered[)] return [(]notifyFd, latest[)] try run id w[.]login latest finally' \
+  'let latest ← IO[.]mkRef [(]← pump rt answered[)] return [(]notifyFd, latest[)] try serveLoop id w[.]login latest finally' \
   '[(]record : RecordFile M[)] : IO Unit := do try setNonblock taken[.]listenFd'; do
   flat_has "$daemon_code" "$tie" \
     || fail "a listener a daemon was handed is held other than through Os.Shell.holdThen until the try that closes it once it serves, or one it took over is read before that try: $tie"
@@ -467,7 +467,7 @@ done
 # the Lean API hands it, and no program module decodes a handoff itself by the codec's name; the
 # session machine has no field that decodes one, so its `load` is the only way in.
 # Linger.Session.Tests.Handoff refuses what no daemon hands over.
-code_grep '^[[:space:]]+let some [(]st, w[)] := bytes[.]bind [(]M[.]load ·[.]toList[)] [|]$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+code_grep '^[[:space:]]+let some [(]st, w[)] := bytes[.]bind [(]M[.]load ·[.]toList[)] [|]$' 'Linger/Session/WorldCode/Daemon*.lean' > /dev/null \
   || fail "an upgraded image takes its handoff other than through the session machine's load, Handoff.load"
 ! code_grep '(^|[^[:alnum:]_])Handoff[.]decode([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/Suites/*' \
   || fail "a program module decodes a handoff itself: take it through the session machine's load, Handoff.load, which refuses a session no daemon hands over"
@@ -481,33 +481,36 @@ code_grep '^[[:space:]]+let some [(]st, w[)] := bytes[.]bind [(]M[.]load ·[.]to
 # `readFormats` does and refuses before its writes as the process's `proceeds` does on them alone,
 # saves its checkpoint and writes the handoff off its loop, the handoff at a path it derives within
 # the write, so that a directory linger refuses keeps its image as a full disk does, and waits for
-# them and every other write in flight at the replace fence (`await`, `late_disk_told`), doing each
-# undo it asks; when they do not all land in time, or one fails, it keeps its image and holds the
-# fence's gate, which removes the handoff once it lands, every round looking at it, and bars every
-# upgrade until the last of them is over, as the process's `bars` says. Once they landed in time it
-# runs the binary as `__handoff-takes PATH`, reads its answer as the process's `readTakes` does,
-# decides by the process's `proceeds` on both probes' answers and, on any answer but yes, removes
-# the handoff and keeps its image, all before its one exec, which keeps the process's `kept`; the
-# routes print the process's `formatsText` and answer by the binary's own load (the process's
-# `takes`) in the process's `takesLine`. Linger.Session.Suites.Upgrade refuses a target that
-# declines, one that does not know the question, a handoff that cannot be written, in a logs
-# directory linger refuses, and one the disk holds up past the fence's wait, refusing every upgrade
-# until it lands, and then removing it.
+# them and every other write in flight, the log's lines among them, at the replace fence (`await`,
+# `late_disk_told`, `log_lines_told`), doing each undo it asks; when they do not all land in time,
+# or one fails, it keeps its image and holds the fence's gate, which removes the handoff once it
+# lands, every round looking at it, and bars every upgrade until the last of them is over, as the
+# process's `bars` says. Once they landed in time it runs the binary as `__handoff-takes PATH`,
+# reads its answer as the process's `readTakes` does, decides by the process's `proceeds` on both
+# probes' answers and, on any answer but yes, removes the handoff and keeps its image, all before
+# its one exec, which keeps the process's `kept`; the routes print the process's `formatsText` and
+# answer by the binary's own load (the process's `takes`) in the process's `takesLine`.
+# Linger.Session.Suites.Upgrade refuses a target that declines, one that does not know the
+# question, a handoff that cannot be written, in a logs directory linger refuses, and one the disk
+# holds up past the fence's wait, refusing every upgrade until it lands, and then removing it.
 for tie in \
   '[|] [.]ok answer => match Linger[.]Session[.]process[.]readFormats answer with [|] some formats => pure formats' \
   'unless Linger[.]Session[.]process[.]proceeds [(]some formats[)] [(]some true[)] do' \
   'if rt[.]replacing[.]any [(]Linger[.]Session[.]process[.]bars ·[.]gate[)] then return [(]rt, "the writes of an earlier upgrade are still on their way to the disk; try again"[)]' \
   'let handoff ← match M[.]save rt[.]st world with [|] some handoff => pure handoff [|] none => return [(]rt, "the handoff would lose part of the session, so the session keeps running"[)]' \
-  'let saves ← rt[.]saves[.]ask [(]rt[.]saveWrite rt[.]st[)] let write ← IO[.]asTask [(]do let path ← Paths[.]handoffPath id Os[.]Shell[.]writeFile Linger[.]Os[.]Env[.]fileMode path [(]ByteArray[.]mk handoff[.]toArray[)] pure path[)] Task[.]Priority[.]dedicated let rt := [{] rt with saves, handoff := some write, handedOff := none [}] let waits := rt[.]busy let [(]rt, w, acts, fedBack[)] ← await rt [.]replace waits let mut rt := rt for act in acts do if act == [.]undo [.]handoff then rt ← dropHandoff rt' \
+  'let saves ← rt[.]saves[.]ask [.]checkpoint [(]rt[.]saveWrite rt[.]st[)] let write ← Writers[.]handoff id [(]ByteArray[.]mk handoff[.]toArray[)] let rt := [{] rt with saves, handoff := some write, handedOff := none [}] -- the lines of the log are among the writes the exec waits for, and from here to the exec the -- daemon offers it none, so that the image it replaces loses none of them let rt := [{] rt with logInFlight := ← Writers[.]logBusy [}] let waits := rt[.]busyFor [.]replace let [(]rt, w, acts, fedBack[)] ← await rt [.]replace waits let mut rt := rt for act in acts do if act == [.]undo [.]handoff then rt ← dropHandoff rt' \
   'unless acts[.]contains [(][.]next [.]proceed[)] do let failed :=' \
-  'return [(]← kept [{] rt with replacing := if w[.]unheard[.]isEmpty then none else some w [}] why[)] let some [(][.]ok path[)] := rt[.]handedOff [|] return [(]← kept rt "the handoff.s path is not known"[)] let asked ← probe exe #[[]"__handoff-takes", path[]] let taken := asked[.]toOption[.]bind Linger[.]Session[.]process[.]readTakes unless Linger[.]Session[.]process[.]proceeds [(]some formats[)] taken do return [(]← kept [(]← dropHandoff rt[)] s!"[{]exe[}] [{]untaken asked taken[}]"[)] -- the exec keeps every descriptor the handoff names [(] [)] let keep := [(][(]Linger[.]Session[.]process[.]kept world[)][.]map UInt32[.]ofNat[)][.]toArray try execImage exe' \
+  'return [(]← kept [{] rt with replacing := if w[.]unheard[.]isEmpty then none else some w [}] why[)] let some [(][.]ok path[)] := rt[.]handedOff [|] return [(]← kept rt "the handoff.s path is not known"[)] let asked ← Writers[.]probe exe #[[]"__handoff-takes", path[]] let taken := asked[.]toOption[.]bind Linger[.]Session[.]process[.]readTakes unless Linger[.]Session[.]process[.]proceeds [(]some formats[)] taken do return [(]← kept [(]← dropHandoff rt[)] s!"[{]exe[}] [{]untaken asked taken[}]"[)] -- the exec keeps every descriptor the handoff names [(] [)] let keep := [(][(]Linger[.]Session[.]process[.]kept world[)][.]map UInt32[.]ofNat[)][.]toArray try execImage exe' \
   'private def lookReplacing [(]rt : Rt M[)] : IO [(]Rt M[)] := do let some w := rt[.]replacing [|] return rt let [(]w, acts[)] := w[.]ends rt let mut rt := rt for act in acts do if act == [.]undo [.]handoff then rt ← dropHandoff rt return [{] rt with replacing := if w[.]unheard[.]isEmpty then none else some w [}]' \
   'let rt ← collectFinal rt let rt ← collectHandoff rt let rt ← lookReplacing rt' \
   'rt ← collectHandoff rt [(]block := true[)] rt ← lookReplacing rt'; do
   flat_has "$daemon_code" "$tie" \
     || fail "a daemon execs a new image before that binary takes the handoff written for it, or past a replace fence other than the process's: $tie"
 done
-[ "$(code_count '(^|[^[:alnum:]_])execImage([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*')" -eq 1 ] \
+# The loop's module names `execImage` once more, in its list of the os package's calls
+# (`loop_off_disk`), which the count skips.
+[ "$(code_grep '(^|[^[:alnum:]_])execImage([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' \
+    | grep -vc '^Linger/Session/WorldCode/Daemon/Loop[.]lean:[0-9]*:  execImage[)]$')" -eq 1 ] \
   || fail "a program module execs an image other than where an upgrade asks the binary first"
 for tie in \
   '[|] [[]"__handoff-takes", path[]] => let bytes := [(]← IO[.]FS[.]readBinFile path[)][.]toList IO[.]print [(]Linger[.]Session[.]process[.]takesLine [(]Linger[.]Session[.]process[.]takes bytes[)][)] return [.]done' \
@@ -527,7 +530,7 @@ for tie in \
   flat_has "$daemon_code" "$tie" \
     || fail "a daemon reached its commit point without taking its request's ticket: $tie"
 done
-[ "$(code_count '[.]take[)]|process[.]runs|listenThen' Linger/Session/WorldCode/Daemon.lean)" -eq 2 ] \
+[ "$(code_count '[.]take[)]|process[.]runs|listenThen' 'Linger/Session/WorldCode/Daemon*.lean')" -eq 2 ] \
   || fail "a daemon takes its request's ticket and listens only at its one commit point"
 # A session is saved before anything tells that it runs (`start_saved`). Past the commit point,
 # the daemon's first writes, the previous final screen's removal, the record that says its program
@@ -567,7 +570,7 @@ done
 # session's boot through it alone.
 flat_has "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Resume.lean)" 'match Linger[.]Session[.]process[.]firstSave with [|] [.]link => unless ← Os[.]Shell[.]createFile Linger[.]Os[.]Env[.]fileMode path [(]Linger[.]Session[.]store[.]save [(]M[.]snapshot st[)][)] commit [(]sibling := some [(]path [+][+] "[.]tmp"[)][)] do throw' \
   && flat_has "$os_shell_code" 'match ← [(]IO[.]FS[.]hardLink tmp path[)][.]toBaseIO with [|] [.]ok [(][)] => pure true [|] [.]error [(][.]alreadyExists [.][.][)] => pure false [|] [.]error error => throw error' \
-  && [ "$(code_count 'saveFirst · ' Linger/Session/WorldCode/Daemon.lean)" -eq 1 ] \
+  && [ "$(code_count 'saveFirst · ' 'Linger/Session/WorldCode/Daemon*.lean')" -eq 1 ] \
   || fail "a new session's first checkpoint is placed other than by a link that never replaces a file there (start_keeps_saved)"
 [ "$(code_count 'process[.]begins' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*')" -eq 1 ] \
   && [ "$(code_count 'tell [.]started' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*')" -eq 1 ] \
@@ -691,7 +694,7 @@ for tie in \
   'beginRequest env s report [(]← Paths[.]logPath s[.]id[)] [(][[]"__daemon", report, s[.]id, s[.]name, cwd, env[.]client[]] [+][+] cmd[)]' \
   '[|] "__handed" :: rest => main source server peer rest [(]some [(]← Linger[.]Session[.]Shell[.]Daemon[.]handedEnvironment[)][)]' \
   '[|] "__dirs" :: sockets :: state :: rest => Paths[.]withDirs [{] sockets, state [}] [(]main source server peer rest handed[)]' \
-  '[|] "__daemon" :: report :: id :: name :: cwd :: client :: cmd => Linger[.]App[.]Api[.]serveDaemon report id name cwd client cmd handed [|] "__start" :: report :: id :: name :: cwd :: client :: argv => Linger[.]App[.]Api[.]serveStart report id name cwd client argv handed [|] [[]"__resume", report, id, name, cwd, client[]] => Linger[.]App[.]Api[.]serveResume report id name cwd client handed [|] [[]"__upgraded", id, path, pid[]] =>'; do
+  '[|] "__daemon" :: report :: id :: name :: cwd :: client :: cmd => daemonEntry [(]Linger[.]App[.]Api[.]serveDaemon report id name cwd client cmd handed[)] [|] "__start" :: report :: id :: name :: cwd :: client :: argv => daemonEntry [(]Linger[.]App[.]Api[.]serveStart report id name cwd client argv handed[)] [|] [[]"__resume", report, id, name, cwd, client[]] => daemonEntry [(]Linger[.]App[.]Api[.]serveResume report id name cwd client handed[)] [|] [[]"__upgraded", id, path, pid[]] =>'; do
   flat_has "$cli_code" "$tie" \
     || fail "a command begins a daemon without handing it its environment, or a daemon reads it unasked or drops it: $tie"
 done
@@ -762,12 +765,12 @@ for tie in \
   'finally if let some fd := daemonLock then close fd close listenFd unbindNotify notifyPath notifyFd discard <[|] [(]IO[.]FS[.]removeFile sockPath[)][.]toBaseIO finally unless ← started[.]get do putBack[[:space:]]+end Linger[.]Session[.]Shell[.]Daemon' \
   'finally if let some fd := [(]← latest[.]get[)][.]daemonLock then close fd close listenFd unbindNotify notifyPath notifyFd' \
   'locks := [(]rt[.]locks [+][+] rt[.]daemonLock[.]toList[)][.]map [(]·[.]toNat[)], conns,' \
-  'finally let mut rt ← latest[.]get for fd in ← rt[.]owned[.]modifyGet fun fds => [(]fds, [[][]][)] do close fd unless rt[.]recorded do report "[^"]*" let saves ← rt[.]saves[.]ask [(]rt[.]saveWrite rt[.]st[)] rt := [{] rt with saves [}] discard <[|] stopProgram rt' \
-  'rt ← finishSaves rt for ended in ← rt[.]records[.]finish "the session.s record" do' \
+  'finally let mut rt ← latest[.]get for fd in ← rt[.]owned[.]modifyGet fun fds => [(]fds, [[][]][)] do close fd unless rt[.]recorded do report "[^"]*" let saves ← rt[.]saves[.]ask [.]checkpoint [(]rt[.]saveWrite rt[.]st[)] rt := [{] rt with saves [}] discard <[|] stopProgram rt' \
+  'rt ← finishSaves rt for ended in ← rt[.]records[.]finish [.]record "the session.s record" do' \
   'let previous ← record[.]load let previousFinal ← try record[.]loadFinal catch err => report' \
   'let putFinalBack : IO Unit := do try record[.]restoreFinal previousFinal catch err => report' \
   'let putBack : IO Unit := do try if restore[.]isNone then dropCkpt finally try record[.]restore previous finally putFinalBack' \
-  'let undo : Linger[.]Session[.]Disk[.]Kind → IO Unit [|] [.]final => putFinalBack [|] [.]record => do try record[.]restore previous catch err => report s!"linger: putting the session.s record back failed: [{]err[}]" [|] [.]checkpoint => do try dropCkpt catch err => report s!"linger: removing the session.s first save failed: [{]err[}]" [|] [.]handoff => pure [(][)]' \
+  'let undo : Linger[.]Session[.]Disk[.]Kind → IO Unit [|] [.]final => putFinalBack [|] [.]record => do try record[.]restore previous catch err => report s!"linger: putting the session.s record back failed: [{]err[}]" [|] [.]checkpoint => do try dropCkpt catch err => report s!"linger: removing the session.s first save failed: [{]err[}]" [|] [.]handoff [|] [.]log => pure [(][)]' \
   '[(]resetOf Linger[.]Session[.]process[.]reset[)] [(]some [(][(]Linger[.]Session[.]process[.]programEnv id notifyPath entries[)][.]toArray[.]map List[.]toByteArray[)][)] if let [.]error reported := spawned then let failure := failureOf reported'; do
   flat_has "$daemon_code" "$tie" \
     || fail "daemon resource cleanup escaped its ownership lifetime: $tie"
@@ -789,11 +792,11 @@ done
 # command's final screen, and can remove it (`dropFinal`). The attach suite captures sessions as
 # their programs end and after a kill. A daemon gives its name up only once its last writes are
 # over, after its release fence (`release`), once it drained its connections.
-flat_has "$daemon_code" '[|] [.]finalScreen => do let finals ← rt[.]finals[.]ask [(]rt[.]finalWrite st[)] let [(]rt, _, acts, _[)] ← await [{] rt with finals, asked := withKind rt[.]asked [.]final [}] [.]tell [[][.]final[]]' \
+flat_has "$daemon_code" '[|] [.]finalScreen => do let finals ← rt[.]finals[.]ask [.]final [(]rt[.]finalWrite st[)] let rt := [{] rt with finals, asked := withKind rt[.]asked [.]final [}] let [(]rt, _, acts, _[)] ← await rt [.]tell [(]rt[.]busyFor [.]tell[)]' \
   && flat_has "$daemon_code" 'private def Rt[.]finalWrite [(]rt : Rt M[)] [(]st : M[.]State[)] : IO Unit := do try rt[.]saveFinal st catch err =>' \
   || fail "the daemon no longer saves the stepped state as the final screen when the step asks, at the tell fence"
-[ "$(code_count 'saveFinal := record[.]saveFinal' Linger/Session/WorldCode/Daemon.lean)" -eq 3 ] \
-  && [ "$(code_count 'dropFinal := record[.]restoreFinal none' Linger/Session/WorldCode/Daemon.lean)" -eq 3 ] \
+[ "$(code_count 'saveFinal := record[.]saveFinal' 'Linger/Session/WorldCode/Daemon*.lean')" -eq 3 ] \
+  && [ "$(code_count 'dropFinal := record[.]restoreFinal none' 'Linger/Session/WorldCode/Daemon*.lean')" -eq 3 ] \
   || fail "a daemon serves without the final screen of its record file"
 flat_has "$daemon_code" 'rt ← release id login rt latest rt ← drainConns rt latest[.]set rt' \
   || fail "the daemon gives its name up other than once its last writes are over, after its release fence (late_disk_told)"
@@ -990,24 +993,24 @@ printf '%s\n' "$import_code" | CG_RE='(^|[[:space:]])if row[.]lookup "state" == 
 # `onMsg_resizePty_agrees` connects every emitted pty size to the resulting
 # emulator's effective dimensions. IO is outside the theorem: keep the effect
 # interpreter forwarding those exact dimensions, in order.
-code_grep '^[[:space:]]+[|] [.]resizePty cols rows =>' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+code_grep '^[[:space:]]+[|] [.]resizePty cols rows =>' 'Linger/Session/WorldCode/Daemon*.lean' > /dev/null \
   || fail "review the pty effect interpreter against onMsg_resizePty_agrees"
-code_grep '^[[:space:]]+winsizeSet rt[.]ptyFd cols rows$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+code_grep '^[[:space:]]+winsizeSet rt[.]ptyFd cols rows$' 'Linger/Session/WorldCode/Daemon*.lean' > /dev/null \
   || fail "the pty interpreter no longer forwards the proved dimensions in order"
 
 # The elapsed-time theorems use Nat. Keep the actual monotonic source and the
 # daemon tick on that representation; narrowing here is invisible to the proofs.
 code_grep '^def monotonicMs : IO Nat := IO[.]monoMsNow$' 'packages/os/Os/WorldCode.lean' > /dev/null \
   || fail "the monotonic clock no longer forwards Lean's Nat clock directly"
-code_grep '^[[:space:]]+let now ← monotonicMs$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+code_grep '^[[:space:]]+let now ← monotonicMs$' 'Linger/Session/WorldCode/Daemon*.lean' > /dev/null \
   || fail "the daemon tick no longer reads the monotonic clock"
-code_grep "^[[:space:]]+rt ← pump rt' [(]events [+][+] [[][.]tick now[]][)]$" 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+code_grep "^[[:space:]]+rt ← pump rt' [(]events [+][+] [[][.]tick now[]][)]$" 'Linger/Session/WorldCode/Daemon*.lean' > /dev/null \
   || fail "the daemon no longer forwards the monotonic value to the proved tick"
 
 # The daemon boots from its session machine's `bootVt`, the term the resume theorems quantify
 # over: `resume_restores` (Challenge.lean, part 8) states the resume over `Session.impl`'s `bootVt`,
 # the machine the Lean API hands the daemon.
-code_grep '^[[:space:]]+let vt0 := M[.]bootVt [(]restore[.]map [(]·[.]1[)][)]$' 'Linger/Session/WorldCode/Daemon.lean' > /dev/null \
+code_grep '^[[:space:]]+let vt0 := M[.]bootVt [(]restore[.]map [(]·[.]1[)][)]$' 'Linger/Session/WorldCode/Daemon*.lean' > /dev/null \
   || fail "Daemon.serve no longer boots from its machine's bootVt, which resume_restores covers"
 
 # Read-only attachment's client-side guards. Read-only

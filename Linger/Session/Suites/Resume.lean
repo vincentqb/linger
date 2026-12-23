@@ -4,6 +4,7 @@ public import Verify.Harness
 import Linger.Session.CoreCode.Checkpoint
 import Terminal.CoreCode.Render
 import Linger.Session.WorldCode.Daemon
+import Linger.Session.WorldCode.Daemon.Loop
 import Linger.Os.CoreCode.Answer
 import Linger.Os.CoreCode.Env
 import Linger.App.CoreCode.Client
@@ -706,35 +707,6 @@ private def requestDaemon (a : Env) (verb name : String) : IO (Option UInt32) :=
 or a zombie, which keeps its id until it is reaped (`hasEnded`), as `signalEnds` asks. -/
 private def pinEnded (p : Os.Shell.Pin) : IO Bool := do
   return !(← p.alive) || (← hasEnded p.pid)
-
-/-- The number by which Linux's `/proc/<pid>/task/<tid>/syscall` names openat(2) on this host's
-architecture: 257 on x86-64, and 56 on arm64, which numbers its calls by the generic table; `none`
-on any other. -/
-private def openatCall : Option String :=
-  if System.Platform.target.startsWith "x86_64" then some "257"
-  else if System.Platform.target.startsWith "aarch64" then some "56" else none
-
-/-- Whether a thread of the process `pid` waits in an open, asleep in openat(2), as a daemon's first
-save waits in its open of the FIFO at the name's checkpoint's temporary file until a reader opens it
-(`untoldRequest`): by Linux's `/proc/<pid>/task/<tid>/syscall`, which names the call each thread
-is in, and the state its `stat` gives that thread, `S`, a sleep that a signal ends, as the wait for
-a FIFO's reader is, where an open of a file on a local disk waits, if at all, in `D`. `none` where
-no thread's call can be read, as on a host without `/proc`, on an architecture `openatCall` does
-not know, or where the kernel withholds the calls of a process this user may not trace. -/
-private def waitsInOpen (pid : UInt32) : IO (Option Bool) := do
-  let some openat := openatCall | return none
-  let some threads := (← (System.FilePath.readDir s!"/proc/{pid}/task").toBaseIO).toOption
-    | return none
-  let mut read := false
-  for thread in threads do
-    let some call := (← (IO.FS.readFile (thread.path / "syscall")).toBaseIO).toOption | continue
-    let some stat := (← (IO.FS.readFile (thread.path / "stat")).toBaseIO).toOption | continue
-    read := true
-    -- the state is the first word after the thread's name, which the last `)` ends
-    let state := (((stat.splitOn ")").getLastD "").trimAscii.toString.splitOn " ").headD ""
-    if (call.splitOn " ").headD "" == openat && state == "S" then
-      return some true
-  return if read then some false else none
 
 /-- Whether the daemon of a request of the name `name` in `a` has told how the request ended, and
 no command took that report: the report is in the logs directory, beside the request's ticket, its

@@ -6,6 +6,7 @@ public import Os.CoreSpec
 public import Linger.Session.WorldCode.Paths
 import Linger.Session.WorldCode.Names
 import Linger.Session.WorldCode.Daemon
+import Linger.Session.WorldCode.Daemon.Writers
 public import Linger.Session.WorldCode.Client
 import Linger.Session.WorldCode.Inventory
 import Linger.Session.WorldCode.Takeover

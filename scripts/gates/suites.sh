@@ -118,7 +118,7 @@ main_arms() {                                # main_arms FILE: the branches of F
       else { sub(/^  [|] /, "", line); sub(/[[:space:]]*=>.*$/, "", line); print line } }' \
   | tr '\n' ' '
 }
-suites_probes='--probe --winsize-probe --title-probe --title-attach-probe --paths-probe --poll-probe --malformed-server --env-probe --notify --info-server --stream-info-server --nonblocking-stdout --ancient-daemon send --older-daemon --cutting-daemon --held-daemon --previous-daemon --fence-daemon --discovery-ssh --discovery-leaf --discovery-info --delivery-child --delivery-server --delivery-flood --delivery-signals --api-probe --wait-probe --manager-probe --runner-probe'
+suites_probes='--probe --winsize-probe --title-probe --title-attach-probe --paths-probe --poll-probe --malformed-server --env-probe --notify --info-server --stream-info-server --nonblocking-stdout --fill-stdout --ancient-daemon send --older-daemon --cutting-daemon --held-daemon --previous-daemon --fence-daemon --discovery-ssh --discovery-leaf --discovery-info --delivery-child --delivery-server --delivery-flood --delivery-signals --api-probe --wait-probe --manager-probe --runner-probe'
 [ "$(main_arms Verify/Main.lean)" = "$suites_probes --suites words " ] \
   || fail "Verify/Main.lean's main has a branch that is neither a probe named in scripts/gates/suites.sh, the batch runner nor a suite run through Verify.Harness.onAllowlist: $(main_arms Verify/Main.lean)"
 [ "$(main_arms Verify/Checks.lean)" = "--clock-probe --holder _ " ] \

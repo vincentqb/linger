@@ -356,6 +356,36 @@ def hasEnded (pid : UInt32) : IO Bool := do
   let state := out.stdout.trimAscii.toString
   return state.isEmpty || state.startsWith "Z"
 
+/-- The number by which Linux's `/proc/<pid>/task/<tid>/syscall` names openat(2) on this host's
+architecture: 257 on x86-64, and 56 on arm64, which numbers its calls by the generic table; `none`
+on any other. -/
+def openatCall : Option String :=
+  if System.Platform.target.startsWith "x86_64" then some "257"
+  else if System.Platform.target.startsWith "aarch64" then some "56" else none
+
+/-- Whether a thread of the process `pid` waits in an open, asleep in openat(2), as a daemon's write
+waits in its open of a FIFO in the place of its file until a reader opens it, and its read in its
+open of one until a writer does: by Linux's `/proc/<pid>/task/<tid>/syscall`, which names the call
+each thread is in, and the state its `stat` gives that thread, `S`, a sleep that a signal ends, as
+the wait for a FIFO's other end is, where an open of a file on a local disk waits, if at all, in
+`D`. `none` where no thread's call can be read, as on a host without `/proc`, on an architecture
+`openatCall` does not know, or where the kernel withholds the calls of a process this user may not
+trace. -/
+def waitsInOpen (pid : UInt32) : IO (Option Bool) := do
+  let some openat := openatCall | return none
+  let some threads := (← (System.FilePath.readDir s!"/proc/{pid}/task").toBaseIO).toOption
+    | return none
+  let mut read := false
+  for thread in threads do
+    let some call := (← (IO.FS.readFile (thread.path / "syscall")).toBaseIO).toOption | continue
+    let some stat := (← (IO.FS.readFile (thread.path / "stat")).toBaseIO).toOption | continue
+    read := true
+    -- the state is the first word after the thread's name, which the last `)` ends
+    let state := (((stat.splitOn ")").getLastD "").trimAscii.toString.splitOn " ").headD ""
+    if (call.splitOn " ").headD "" == openat && state == "S" then
+      return some true
+  return if read then some false else none
+
 /-- How long a check holds what a patient wait waits on (`whileHeld`): longer than the two seconds
 a listing gave a live daemon, the longest deadline such a wait gave up after before it waited for
 the hang bound, and well within that bound, ten seconds. -/

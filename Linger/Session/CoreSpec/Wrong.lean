@@ -2818,6 +2818,148 @@ disk with a line a round. The headline that a failed round ends no session rejec
 @[expose]
 def floodsLog (P : Process) : Process := { P with failedLogMs := 0 }
 
+/-- A wrong process: its loop makes the call `c` itself, as linger's daemon made it before its
+writers, so that a disk or a process that stalls holds up its answers and the output it relays.
+The headline that no file system holds up a daemon's loop rejects each such process. -/
+@[expose]
+def callsOnLoop (c : Loop.Call) (P : Process) : Process :=
+  { P with callOn := fun c' => if c' = c then none else P.callOn c' }
+
+/-- A wrong process: its loop saves the session's checkpoint itself (`callsOnLoop`). -/
+@[expose]
+def savesOnLoop (P : Process) : Process := callsOnLoop (.write .checkpoint) P
+
+/-- A wrong process: its loop writes the name's end record itself (`callsOnLoop`). -/
+@[expose]
+def recordsOnLoop (P : Process) : Process := callsOnLoop (.write .record) P
+
+/-- A wrong process: its loop saves and removes the final screen itself (`callsOnLoop`). -/
+@[expose]
+def finalsOnLoop (P : Process) : Process := callsOnLoop (.write .final) P
+
+/-- A wrong process: its loop writes and removes an upgrade's handoff itself (`callsOnLoop`). -/
+@[expose]
+def handsOffOnLoop (P : Process) : Process := callsOnLoop (.write .handoff) P
+
+/-- A wrong process: its loop writes the lines of its log itself (`callsOnLoop`). -/
+@[expose]
+def logsOnLoop (P : Process) : Process := callsOnLoop (.write .log) P
+
+/-- A wrong process: its loop refreshes its files' times itself (`callsOnLoop`). -/
+@[expose]
+def refreshesOnLoop (P : Process) : Process := callsOnLoop .refresh P
+
+/-- A wrong process: its loop reads the names directory itself for the name a line of its log
+says (`callsOnLoop`). -/
+@[expose]
+def namesOnLoop (P : Process) : Process := callsOnLoop .name P
+
+/-- A wrong process: its loop reads its program's foreground in `/proc` itself (`callsOnLoop`). -/
+@[expose]
+def looksOnLoop (P : Process) : Process := callsOnLoop .look P
+
+/-- A wrong process: its loop runs an upgrade's probes itself (`callsOnLoop`). -/
+@[expose]
+def probesOnLoop (P : Process) : Process := callsOnLoop .probe P
+
+/-- A wrong process: it starts no thread as its image starts, so that each call it hands off has
+no thread to run it. The headline that no file system holds up a daemon's loop rejects it. -/
+@[expose]
+def startsNoWriters (P : Process) : Process := { P with writers := [] }
+
+/-- A wrong process: a look at its program's foreground runs on the thread of its saves, so that a
+foreground whose memory is held up holds its saves up behind it. The headline that no file system
+holds up a daemon's loop rejects it. -/
+@[expose]
+def looksBehindSaves (P : Process) : Process :=
+  { P with callOn := fun c => if c = .look then P.callOn (.write .checkpoint) else P.callOn c }
+
+/-- A wrong process: a look at its program's foreground runs on the thread of its log, so that a
+foreground whose memory is held up holds the log's lines up behind it. The headline that no file
+system holds up a daemon's loop rejects it. -/
+@[expose]
+def looksBehindLog (P : Process) : Process :=
+  { P with callOn := fun c => if c = .look then P.callOn (.write .log) else P.callOn c }
+
+/-- A wrong process: its loop waits for the lines of its log after each, so that a log that stalls
+holds up its answers. The headline that no file system holds up a daemon's loop rejects it. -/
+@[expose]
+def waitsOnLog (P : Process) : Process :=
+  { P with awaits := fun c => if c = .write .log then .upTo Loop.lookMs else P.awaits c }
+
+/-- A wrong process: its loop waits for a look at its program's foreground as long as the hang
+bound, so that a foreground whose memory is held up holds its answers up that long. The headline
+that no file system holds up a daemon's loop rejects it. -/
+@[expose]
+def looksLong (P : Process) : Process :=
+  { P with awaits := fun c => if c = .look then .upTo Os.hangMs else P.awaits c }
+
+/-- A wrong process: it holds every line its loop offers its log, however many, so that a log that
+stalls fills its memory. The headline that a log tells each line it drops rejects it. -/
+@[expose]
+def hoardsLines (P : Process) : Process :=
+  { P with offer := fun _ q l => { queue := q.queue ++ [(q.dropped, l)], dropped := 0 } }
+
+/-- A wrong process: it drops a line that does not fit and counts nothing, so that its log loses
+the line untold. The headline that a log tells each line it drops rejects it. -/
+@[expose]
+def dropsSilently (P : Process) : Process :=
+  { P with
+    offer := fun size q l => if q.bytes size + size l ≤ P.logCap then P.offer size q l else q }
+
+/-- A wrong process: it counts two lines for each line it drops, so that its log tells more lost
+than it lost. The headline that a log tells each line it drops rejects it. -/
+@[expose]
+def miscountsDrops (P : Process) : Process :=
+  { P with
+    offer := fun size q l =>
+      if q.bytes size + size l ≤ P.logCap then P.offer size q l
+      else { q with dropped := q.dropped + 2 } }
+
+/-- A wrong process: it drops a line that fits exactly beside the lines it holds. The headline that
+a log tells each line it drops rejects it. -/
+@[expose]
+def dropsWithRoom (P : Process) : Process :=
+  { P with
+    offer := fun size q l =>
+      if q.bytes size + size l < P.logCap then P.offer size q l
+      else { q with dropped := q.dropped + 1 } }
+
+/-- A wrong process: a line that does not fit takes the place of the oldest line held, so that a
+line that joined the queue is dropped later, and the log holds a line in place of an older one.
+The headline that a log tells each line it drops rejects it. -/
+@[expose]
+def evictsQueued (P : Process) : Process :=
+  { P with
+    offer := fun size q l =>
+      if q.bytes size + size l ≤ P.logCap then P.offer size q l
+      else { queue := q.queue.drop 1 ++ [(q.dropped + 1, l)], dropped := 0 } }
+
+/-- A wrong process: its log's writer writes a note of none dropped before what it writes, so that
+its log notes drops where there were none. The headline that a log tells each line it drops
+rejects it. -/
+@[expose]
+def notesNone (P : Process) : Process :=
+  { P with take := fun q => (P.take q).map fun r => (Loop.Entry.dropped 0 :: r.1, r.2) }
+
+/-- A wrong process: an upgrade's exec waits for no line of its log, so that the lines its log's
+writer had yet to write are lost with the image, untold. The headline that a log tells each line
+it drops rejects it. -/
+@[expose]
+def execsBeforeLog (P : Process) : Process :=
+  { P with fenceWaits := fun f k => if f = .replace ∧ k = .log then false else P.fenceWaits f k }
+
+/-- A wrong process: giving its name up waits for the lines of its log, so that a log that stalls
+holds the name up behind it. The headline that a log tells each line it drops rejects it. -/
+@[expose]
+def releasesAfterLog (P : Process) : Process :=
+  { P with fenceWaits := fun f k => if f = .release ∧ k = .log then true else P.fenceWaits f k }
+
+/-- A wrong process: its exit waits for no line of its log, so that the last lines its loop offered
+are lost with it. The headline that a log tells each line it drops rejects it. -/
+@[expose]
+def exitsUndrained (P : Process) : Process := { P with exitLogMs := 0 }
+
 end Process
 
 namespace Machine

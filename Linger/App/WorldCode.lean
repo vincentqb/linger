@@ -9,6 +9,7 @@ public import Linger.App.WorldCode.Api
 import Linger.App.CoreCode.Cli
 import Linger.Session.CoreCode.Process
 import Linger.Session.WorldCode.Daemon
+import Linger.Session.WorldCode.Daemon.Writers
 import Linger.Session.WorldCode.Migrate
 
 public section
@@ -151,6 +152,27 @@ def refusing {α : Type} (checks : IO α) (go : α → IO Answer) : IO Answer :=
       return Linger.App.cli.answer .refused
   go read
 
+/-- Run `act`, one of linger's own entries that runs a session's daemon in this process, with the
+threads its image starts before its daemon's first round (`Daemon.Writers.start`), which make the
+calls of its loop that can wait on a disk or on another process, and give its answer once they
+stopped (`Daemon.Writers.stop`). When one did not end in time, as a log that takes no more holds
+its thread, the process exits at once with the code of that answer, `cli.uncaught`'s for a failure
+`act` threw, and writes nothing more, since its log may take no more. -/
+private def daemonEntry (act : IO Answer) : IO Answer := do
+  Linger.Session.Shell.Daemon.Writers.start
+  let result ← act.toBaseIO
+  if ← Linger.Session.Shell.Daemon.Writers.stop then
+    match result with
+    | .ok answer =>
+      return answer
+    | .error err =>
+      throw err
+  let answer :=
+    match result with
+    | .ok answer => answer
+    | .error _ => Linger.App.cli.uncaught
+  IO.Process.exit (Linger.App.cli.code answer).toUInt8
+
 /-- Run one session command and give its answer, whose code is its exit status: a command line is
 what `cli.top` says (`Entry.top`, `cli_orthogonal`), and help, the version and a usage error write
 where `Entry.Top.told` says and answer what it says: the program's two options, `--help` and
@@ -166,11 +188,11 @@ bare invocation help (`Entry.Route.of`).
 `peer`, which `main` passes, with this command line's namespace and its remote hosts, whose
 transports reach no terminal: the one `serve` may have is its client's, and `serve-table`'s its
 pane's. `main` routes interactive selection and tmux interchange elsewhere; `__daemon` and its kin
-run a session's daemon in this process, in the namespace a leading `__dirs` names, with the
-environment of the command that began it, `handed`, each entry byte for byte, which that command
-handed it as a leading `__handed` says (`Daemon.handedEnvironment`), and its own otherwise, and
-answer what that daemon answers, `notDone` for a failure it threw, which it wrote to its log
-before it reported (`Api.serveDaemon`). -/
+run a session's daemon in this process, with the threads its image starts (`daemonEntry`), in
+the namespace a leading `__dirs` names, with the environment of the command that began it,
+`handed`, each entry byte for byte, which that command handed it as a leading `__handed` says
+(`Daemon.handedEnvironment`), and its own otherwise, and answer what that daemon answers, `notDone`
+for a failure it threw, which it wrote to its log before it reported (`Api.serveDaemon`). -/
 def main (source : Linger.App.Api.Source) (server : Linger.App.Api.Env → IO Linger.App.Api.Found)
     (peer : Linger.App.Api.Env → String → Bool → IO Linger.App.Api.Found) (args : List String)
     (handed : Option (List (List UInt8)) := none) : IO Answer := do
@@ -180,29 +202,31 @@ def main (source : Linger.App.Api.Source) (server : Linger.App.Api.Env → IO Li
   | "__dirs" :: sockets :: state :: rest =>
     Paths.withDirs { sockets, state } (main source server peer rest handed)
   | "__daemon" :: report :: id :: name :: cwd :: client :: cmd =>
-    Linger.App.Api.serveDaemon report id name cwd client cmd handed
+    daemonEntry (Linger.App.Api.serveDaemon report id name cwd client cmd handed)
   | "__start" :: report :: id :: name :: cwd :: client :: argv =>
-    Linger.App.Api.serveStart report id name cwd client argv handed
+    daemonEntry (Linger.App.Api.serveStart report id name cwd client argv handed)
   | ["__resume", report, id, name, cwd, client] =>
-    Linger.App.Api.serveResume report id name cwd client handed
+    daemonEntry (Linger.App.Api.serveResume report id name cwd client handed)
   | ["__upgraded", id, path, pid] =>
     -- an older image names the session's ID too: a name, which was every session's ID
     match pid.toNat? with
     | some pid =>
       let serve := Linger.App.Api.serveUpgraded id path (UInt32.ofNat pid)
-      match Paths.handedState id path with
-      | some state =>
-        Paths.withDirs { sockets := ← Paths.socketDir, state } serve
-      | none =>
-        serve
-      return .done
+      daemonEntry do
+          match Paths.handedState id path with
+          | some state =>
+            Paths.withDirs { sockets := ← Paths.socketDir, state } serve
+          | none =>
+            serve
+          return .done
     | none =>
       return .usage
   | ["__take-over", report, id, pid] =>
     match pid.toNat? with
     | some pid =>
-      Linger.App.Api.serveTakeover report id (UInt32.ofNat pid)
-      return .done
+      daemonEntry do
+          Linger.App.Api.serveTakeover report id (UInt32.ofNat pid)
+          return .done
     | none =>
       return .usage
   | ["__handoff-formats"] =>

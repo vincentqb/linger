@@ -272,6 +272,22 @@ theorem process_failedLogMs : process.failedLogMs = Failures.logMs := rfl
 /-- linger's session process never gives its session up for rounds that fail. -/
 theorem process_failedForMs : process.failedForMs = none := rfl
 
+/-- linger's session process waits at each fence for the kinds of writes `Disk.waitsFor` says. -/
+theorem process_fenceWaits : process.fenceWaits = Disk.waitsFor := rfl
+
+/-- linger's session process holds at most `Loop.logCap` bytes of lines for its log… -/
+theorem process_logCap : process.logCap = Loop.logCap := rfl
+
+/-- …offers its log a line as `Loop.offer` does… -/
+theorem process_offer {L : Type} (size : L → Nat) : process.offer size = Loop.offer size := rfl
+
+/-- …and has its log's writer take what it writes next as `Loop.take` does. -/
+theorem process_take {L : Type} (q : Loop.Lines L) : process.take q = Loop.take q := rfl
+
+/-- linger's session process waits `Disk.waitMs` at most, as its daemon exits, for the last lines
+of its log. -/
+theorem process_exitLogMs : process.exitLogMs = Disk.waitMs := rfl
+
 /-- A daemon's signal pipe stops it only when it carried one of `stopSignals`. -/
 theorem stopOf_none (bytes : List UInt8) : stopOf bytes = none ↔ ∀ b ∈ bytes, b ∉ stopSignals := by
   simp [stopOf, List.find?_eq_none]

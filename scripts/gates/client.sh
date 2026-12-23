@@ -159,7 +159,7 @@ for var in LINGER_NO_DETACH_KEY LINGER_SESSION; do
     || fail "$var is read more than once or not at all; read it once, into its Env policy"
 done
 [ "$(code_count 'getEnv "SHELL"' 'Linger/*' 'packages/*')" -eq 0 ] \
-  && [ "$(code_count 'pathVar "SHELL"' Linger/Session/WorldCode/Daemon.lean)" -eq 1 ] \
+  && [ "$(code_count 'pathVar "SHELL"' 'Linger/Session/WorldCode/Daemon*.lean')" -eq 1 ] \
   && [ "$(code_count 'pathVar "SHELL"' Linger/Import/WorldCode.lean)" -eq 1 ] \
   && [ "$(code_count 'pathVar "SHELL"' 'Linger/*' 'packages/*')" -eq 3 ] \
   && flat_has "$cli_code" 'private def refuseBeforeStart [(]s : Names[.]Ref[)] [(]cmd : List String[)] : IO Unit := do if let some dir← resumesHome s then discard <[|] IO[.]ofExcept [(]Linger[.]Os[.]Env[.]resumeIn s[.]name [(]← Paths[.]home[)] dir false[)] if cmd[.]isEmpty then discard <[|] Paths[.]pathVar "SHELL"' \
@@ -320,7 +320,8 @@ view_code="$(printf '%s\n' "$client_code" | sed -n 's/.*\(def viewSaved .*\)[/]-
 starts="$(code_grep 'IO[.]asTask|Task[.]spawn' 'Linger/*.lean' 'packages/*.lean' \
     ':!Linger/*/Suites/*' ':!packages/*/Suites/*' ':!Linger/*/WorldCode/Checks.lean' \
     ':!packages/*/WorldCode/Checks.lean' ':!packages/*/WorldCode/Checks/*' \
-    ':!Linger/Session/WorldCode/Daemon.lean' ':!Linger/App/WorldCode/Serve.lean' \
+    ':!Linger/Session/WorldCode/Daemon.lean' ':!Linger/Session/WorldCode/Daemon/Writers.lean' \
+    ':!Linger/App/WorldCode/Serve.lean' \
   | sed -E 's/^([^:]+):[0-9]+:[[:space:]]*/\1: /')"
 [ "$starts" = 'packages/os/Os/WorldCode.lean: IO.asTask act Task.Priority.dedicated' ] \
   || fail "a command starts a thread other than once one can (Os.Shell.dedicated): $starts"

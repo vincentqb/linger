@@ -6,28 +6,30 @@
 # definition of a field the headline `patient` holds to the hang bound or to the wait linger states
 # (`App.Patient`), or a value taken from such a field; a sample window, after which what has not
 # answered shows as `?`, a provisional view the next one replaces, never a verdict: a listing's,
-# listingMs (2 s), an attached title's, titleSampleMs (1 s), and a remote listing's,
-# remoteQueryTimeoutMs (3 s); a cadence, which says only how often linger looks and decides
-# nothing: serve's sampler's next listing, sampleMs (1 s), a daemon's next try at a connection it
-# could not accept, acceptRetryMs (1 s), its look whether a checkpoint's save ended, saveCheckMs
-# (50 ms), its next round after a poll round that failed, napMs (100 ms, doubling up to napCapMs,
-# a second), its look for the end of a program whose terminal closed, reapWaitMs (10 ms, doubling
-# up to a second), and a talk's look again at its deadline and at its end's close as it reads or
-# writes a host's `serve`, sliceMs (200 ms); a key's wait, the chooser's for the rest of a key's
-# sequence, escapeMs (150 ms), as readline and fzf wait, which `Input.Seq.waits` says only whether
-# a sequence takes; a fence's wait for the daemon's own off-loop writes, Disk.waitMs (5 s), after
-# which it goes on without them and says so, deciding nothing of them: a write that has not landed
-# runs on, and a name whose writes are late stays held until the last is over (`late_disk_told`);
-# or a cleanup's grace after a verdict, a transport's endGraceMs (1 s), which linger gives a
-# transport it ended, its answer overdue, to put its terminal back after SIGTERM before SIGKILL,
-# and which decides nothing of the verdict.
+# listingMs (2 s), an attached title's, titleSampleMs (1 s), a remote listing's,
+# remoteQueryTimeoutMs (3 s), and a daemon's look at its program's foreground, lookMs (100 ms),
+# after which its answer tells what a look that failed tells and the next answer looks again; a
+# cadence, which says only how often linger looks and decides nothing: serve's sampler's next
+# listing, sampleMs (1 s), a daemon's next try at a connection it could not accept, acceptRetryMs
+# (1 s), its look whether a checkpoint's save ended, saveCheckMs (50 ms), its next round after a
+# poll round that failed, napMs (100 ms, doubling up to napCapMs, a second), its look for the end of
+# a program whose terminal closed, reapWaitMs (10 ms, doubling up to a second), and a talk's look
+# again at its deadline and at its end's close as it reads or writes a host's `serve`, sliceMs
+# (200 ms); a key's wait, the chooser's for the rest of a key's sequence, escapeMs (150 ms), as
+# readline and fzf wait, which `Input.Seq.waits` says only whether a sequence takes; a fence's wait
+# for the daemon's own off-loop writes, Disk.waitMs (5 s), after which it goes on without them and
+# says so, deciding nothing of them: a write that has not landed runs on, and a name whose writes
+# are late stays held until the last is over (`late_disk_told`); or a cleanup's grace after a
+# verdict, a transport's endGraceMs (1 s), which linger gives a transport it ended, its answer
+# overdue, to put its terminal back after SIGTERM before SIGKILL, and which decides nothing of the
+# verdict.
 dl_hang="$(sed -n 's/^def hangMs : Nat := \([0-9][0-9]*\)$/\1/p' packages/os/Os/CoreSpec.lean)"
 [ -n "$dl_hang" ] || fail "packages/os/Os/CoreSpec.lean must define the hang bound as \`def hangMs : Nat := N\`"
 dl_patient="$(sed -n '/^def Patient /,/^$/p' Linger/App/CoreSpec.lean \
   | grep -oE 'Os[.]hangMs ≤ [A-Z][.][[:alnum:]]*|[A-Z][.][[:alnum:]]*Ms = ' \
   | sed -E 's/^Os[.]hangMs ≤ //; s/ = $//; s/^.*[.]//' | sort -u)"
 [ -n "$dl_patient" ] || fail "Linger/App/CoreSpec.lean's \`Patient\` holds no field to the hang bound or to a wait linger states"
-dl_windows='listingMs titleSampleMs remoteQueryTimeoutMs'
+dl_windows='listingMs titleSampleMs remoteQueryTimeoutMs lookMs'
 dl_cadences='sampleMs acceptRetryMs saveCheckMs napMs napCapMs reapWaitMs sliceMs'
 dl_keys='escapeMs'
 dl_fences='waitMs'
@@ -81,8 +83,10 @@ done
 # nothing; its look for the end of a program
 # whose terminal is open, once a second, and the doubling of reapWaitMs up to a second, cadences;
 # the daemon's final drain and an info reply's read, one conversation's or a listing's, all in one
-# poll, each a poll of at most 100 ms toward the deadline it waits for, cadences; and the reap of a
-# tool killed once its patience ran out, for at most a second, cleanup after the verdict.
+# poll, each a poll of at most 100 ms toward the deadline it waits for, cadences; the wait of a
+# daemon that ends for its writers' threads, at least 100 ms past its wait for its log, cleanup
+# after the verdict, since it ends either way; and the reap of a tool killed once its patience ran
+# out, for at most a second, cleanup after the verdict.
 dl_sites="$(code_grep '(monotonicMs[)]|[^[:alnum:]_.]now) [+] (if [^[:space:]]+ then )?[0-9]|[[:alnum:]]Ms := min [0-9]|- [[:alnum:]_.]+ ≥ [0-9]|[.]stop [[:alnum:]_]+ [0-9]|(^|[^[:alnum:]_.])within [0-9]|← poll .* [1-9][0-9]*$|min [0-9]+ [(]deadline - now[)]|let [[:alnum:]_]*Ms( : [[:alnum:]]+)? := [0-9]' 'Linger/*.lean' \
     ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
     'packages/*.lean' ':!packages/*/Suites/*' ':!packages/*/Proofs/*' ':!packages/*/Tests/*' \
@@ -98,10 +102,11 @@ Linger/Session/WorldCode/Client.lean: let ready ← poll fds events 200
 Linger/Session/WorldCode/Client.lean: let ready ← poll #[stdinFd] #[POLLIN] 100
 Linger/Session/WorldCode/Client.lean: nextSummary := (← monotonicMs) + 1000
 Linger/Session/WorldCode/Client.lean: let revs ← poll #[stdinFd, fd] #[reads, writes] 200
-Linger/Session/WorldCode/Daemon.lean: let tellAt := (← monotonicMs) + 1000
-Linger/Session/WorldCode/Daemon.lean: deadlines := (now + if rt.ptyOpen then 1000 else rt.reapWaitMs) :: deadlines
-Linger/Session/WorldCode/Daemon.lean: rt := { rt with reapWaitMs := min 1000 (2 * rt.reapWaitMs) }
-Linger/Session/WorldCode/Daemon.lean: let revs ← poll fds (Array.replicate fds.size POLLOUT) (Int32.ofNat (min 100 (deadline - now)))
+Linger/Session/WorldCode/Daemon/Loop.lean: let tellAt := (← monotonicMs) + 1000
+Linger/Session/WorldCode/Daemon/Loop.lean: deadlines := (now + if rt.ptyOpen then 1000 else rt.reapWaitMs) :: deadlines
+Linger/Session/WorldCode/Daemon/Loop.lean: rt := { rt with reapWaitMs := min 1000 (2 * rt.reapWaitMs) }
+Linger/Session/WorldCode/Daemon/Loop.lean: let revs ← poll fds (Array.replicate fds.size POLLOUT) (Int32.ofNat (min 100 (deadline - now)))
+Linger/Session/WorldCode/Daemon/Writers.lean: let ends := max deadline ((← monotonicMs) + 100)
 Linger/Session/WorldCode/Inventory.lean: let revs ← poll #[fd] #[POLLIN] (Int32.ofNat (min 100 (deadline - now)))
 Linger/Session/WorldCode/Inventory.lean: let revs ← poll fds (fds.map fun _ => POLLIN) (Int32.ofNat (min 100 (deadline - now)))
 packages/os/Os/WorldCode.lean: let reaped := (← monotonicMs) + 1000'

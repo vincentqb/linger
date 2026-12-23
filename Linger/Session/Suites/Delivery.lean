@@ -2,6 +2,7 @@ module
 
 import Verify.Harness
 public import Linger.Session.WorldCode.Daemon
+public import Linger.Session.WorldCode.Daemon.Loop
 public import Linger.Session.CoreCode.Machine
 import Linger.Session.Tests.Delivery
 import Linger.Session.Tests.Reads

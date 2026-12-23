@@ -48,7 +48,7 @@ def Gate.releasing (g : Gate) : Bool :=
     allDone g.waits g.heard
 
 /-- Every kind of a daemon's disk writes, each once. -/
-def kinds : List Kind := [.checkpoint, .record, .final, .handoff]
+def kinds : List Kind := [.checkpoint, .record, .final, .handoff, .log]
 
 /-- What a fence does with `op`: it holds it, and asks, in order, the decision it reached with it,
 the undo of each write it owes with it and owed before it not, and the name's release, once it

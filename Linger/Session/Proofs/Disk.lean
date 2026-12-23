@@ -253,6 +253,7 @@ theorem count_undos (p : Kind → Bool) (k : Kind) :
     cases p Kind.record <;>
     cases p Kind.final <;>
     cases p Kind.handoff <;>
+    cases p Kind.log <;>
     simp
 
 theorem count_undo_hear (f : Fence) (waits : List Kind) (dl : Nat) (l : List Op) (op : Op)

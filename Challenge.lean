@@ -6669,6 +6669,102 @@ theorem failures_survived_rejects_gives_up :
 theorem failures_survived_rejects_floods_log :
     ¬Session.Failures.Survived (Process.floodsLog Session.process) := by sorry
 
+theorem loop_off_disk : Session.Loop.OffDisk Session.process := by sorry
+
+@[kills loop_off_disk]
+theorem loop_off_disk_rejects_saves :
+    ¬Session.Loop.OffDisk (Process.savesOnLoop Session.process) := by sorry
+
+@[kills loop_off_disk]
+theorem loop_off_disk_rejects_records :
+    ¬Session.Loop.OffDisk (Process.recordsOnLoop Session.process) := by sorry
+
+@[kills loop_off_disk]
+theorem loop_off_disk_rejects_finals :
+    ¬Session.Loop.OffDisk (Process.finalsOnLoop Session.process) := by sorry
+
+@[kills loop_off_disk]
+theorem loop_off_disk_rejects_handoffs :
+    ¬Session.Loop.OffDisk (Process.handsOffOnLoop Session.process) := by sorry
+
+@[kills loop_off_disk]
+theorem loop_off_disk_rejects_logs :
+    ¬Session.Loop.OffDisk (Process.logsOnLoop Session.process) := by sorry
+
+@[kills loop_off_disk]
+theorem loop_off_disk_rejects_refreshes :
+    ¬Session.Loop.OffDisk (Process.refreshesOnLoop Session.process) := by sorry
+
+@[kills loop_off_disk]
+theorem loop_off_disk_rejects_names :
+    ¬Session.Loop.OffDisk (Process.namesOnLoop Session.process) := by sorry
+
+@[kills loop_off_disk]
+theorem loop_off_disk_rejects_looks :
+    ¬Session.Loop.OffDisk (Process.looksOnLoop Session.process) := by sorry
+
+@[kills loop_off_disk]
+theorem loop_off_disk_rejects_probes :
+    ¬Session.Loop.OffDisk (Process.probesOnLoop Session.process) := by sorry
+
+@[kills loop_off_disk]
+theorem loop_off_disk_rejects_no_writers :
+    ¬Session.Loop.OffDisk (Process.startsNoWriters Session.process) := by sorry
+
+@[kills loop_off_disk]
+theorem loop_off_disk_rejects_looks_behind_saves :
+    ¬Session.Loop.OffDisk (Process.looksBehindSaves Session.process) := by sorry
+
+@[kills loop_off_disk]
+theorem loop_off_disk_rejects_looks_behind_log :
+    ¬Session.Loop.OffDisk (Process.looksBehindLog Session.process) := by sorry
+
+@[kills loop_off_disk]
+theorem loop_off_disk_rejects_waits_on_log :
+    ¬Session.Loop.OffDisk (Process.waitsOnLog Session.process) := by sorry
+
+@[kills loop_off_disk]
+theorem loop_off_disk_rejects_looks_long :
+    ¬Session.Loop.OffDisk (Process.looksLong Session.process) := by sorry
+
+theorem log_lines_told : Session.Loop.LinesTold Session.process := by sorry
+
+@[kills log_lines_told]
+theorem log_lines_told_rejects_hoarding :
+    ¬Session.Loop.LinesTold (Process.hoardsLines Session.process) := by sorry
+
+@[kills log_lines_told]
+theorem log_lines_told_rejects_silent :
+    ¬Session.Loop.LinesTold (Process.dropsSilently Session.process) := by sorry
+
+@[kills log_lines_told]
+theorem log_lines_told_rejects_miscount :
+    ¬Session.Loop.LinesTold (Process.miscountsDrops Session.process) := by sorry
+
+@[kills log_lines_told]
+theorem log_lines_told_rejects_room :
+    ¬Session.Loop.LinesTold (Process.dropsWithRoom Session.process) := by sorry
+
+@[kills log_lines_told]
+theorem log_lines_told_rejects_eviction :
+    ¬Session.Loop.LinesTold (Process.evictsQueued Session.process) := by sorry
+
+@[kills log_lines_told]
+theorem log_lines_told_rejects_zero_note :
+    ¬Session.Loop.LinesTold (Process.notesNone Session.process) := by sorry
+
+@[kills log_lines_told]
+theorem log_lines_told_rejects_exec :
+    ¬Session.Loop.LinesTold (Process.execsBeforeLog Session.process) := by sorry
+
+@[kills log_lines_told]
+theorem log_lines_told_rejects_release :
+    ¬Session.Loop.LinesTold (Process.releasesAfterLog Session.process) := by sorry
+
+@[kills log_lines_told]
+theorem log_lines_told_rejects_exit :
+    ¬Session.Loop.LinesTold (Process.exitsUndrained Session.process) := by sorry
+
 theorem status_declared : App.StatusDeclared Display.status Display.listing := by sorry
 
 @[kills status_declared]

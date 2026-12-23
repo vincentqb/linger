@@ -5,7 +5,7 @@ import Linger.Os.CoreCode.Env
 import Linger.Session.CoreCode
 import Linger.Session.CoreCode.Process
 public import Linger.Session.CoreCode.Machine -- shake: keep (the compiler unfolds `impl.State` publicly)
-import Linger.Session.WorldCode.Daemon
+import Linger.Session.WorldCode.Daemon.Loop
 import Os.WorldCode
 import Os.WorldCode.Checks.Guard
 import Os.WorldSpec

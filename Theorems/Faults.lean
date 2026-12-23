@@ -48,6 +48,7 @@ import all Linger.Session.Proofs.Claim
 import all Linger.Session.Proofs.Names
 import all Linger.Session.CoreSpec
 import all Linger.Session.Proofs.Disk
+import all Linger.Session.Proofs.Lines
 import all Linger.Session.Proofs.Driver
 import all Linger.Session.Proofs.Record
 import all Linger.Session.Proofs.Session
@@ -393,5 +394,128 @@ theorem failures_survived_rejects_floods_log :
     ¬Session.Failures.Survived (Process.floodsLog Session.process) := by
   intro h
   exact absurd h.2.2.1 (by decide)
+
+theorem loop_off_disk : Session.Loop.OffDisk Session.process := Session.Loop.off_disk_holds
+
+/-- A process whose loop makes the call `c` itself has no writer for it. -/
+private theorem loop_off_disk_rejects_on_loop (c : Session.Loop.Call) :
+    ¬Session.Loop.OffDisk (Process.callsOnLoop c Session.process) := by
+  intro h
+  obtain ⟨w, _, e⟩ := h.1 c
+  simp [Process.callsOnLoop] at e
+
+theorem loop_off_disk_rejects_saves :
+    ¬Session.Loop.OffDisk (Process.savesOnLoop Session.process) :=
+  loop_off_disk_rejects_on_loop (.write .checkpoint)
+
+theorem loop_off_disk_rejects_records :
+    ¬Session.Loop.OffDisk (Process.recordsOnLoop Session.process) :=
+  loop_off_disk_rejects_on_loop (.write .record)
+
+theorem loop_off_disk_rejects_finals :
+    ¬Session.Loop.OffDisk (Process.finalsOnLoop Session.process) :=
+  loop_off_disk_rejects_on_loop (.write .final)
+
+theorem loop_off_disk_rejects_handoffs :
+    ¬Session.Loop.OffDisk (Process.handsOffOnLoop Session.process) :=
+  loop_off_disk_rejects_on_loop (.write .handoff)
+
+theorem loop_off_disk_rejects_logs :
+    ¬Session.Loop.OffDisk (Process.logsOnLoop Session.process) :=
+  loop_off_disk_rejects_on_loop (.write .log)
+
+theorem loop_off_disk_rejects_refreshes :
+    ¬Session.Loop.OffDisk (Process.refreshesOnLoop Session.process) :=
+  loop_off_disk_rejects_on_loop .refresh
+
+theorem loop_off_disk_rejects_names :
+    ¬Session.Loop.OffDisk (Process.namesOnLoop Session.process) :=
+  loop_off_disk_rejects_on_loop .name
+
+theorem loop_off_disk_rejects_looks :
+    ¬Session.Loop.OffDisk (Process.looksOnLoop Session.process) :=
+  loop_off_disk_rejects_on_loop .look
+
+theorem loop_off_disk_rejects_probes :
+    ¬Session.Loop.OffDisk (Process.probesOnLoop Session.process) :=
+  loop_off_disk_rejects_on_loop .probe
+
+theorem loop_off_disk_rejects_no_writers :
+    ¬Session.Loop.OffDisk (Process.startsNoWriters Session.process) := by
+  intro h
+  obtain ⟨w, mem, _⟩ := h.1 .refresh
+  simp [Process.startsNoWriters] at mem
+
+theorem loop_off_disk_rejects_looks_behind_saves :
+    ¬Session.Loop.OffDisk (Process.looksBehindSaves Session.process) := by
+  intro h
+  exact h.2.1 .look (.write .checkpoint) (by decide) rfl
+
+theorem loop_off_disk_rejects_looks_behind_log :
+    ¬Session.Loop.OffDisk (Process.looksBehindLog Session.process) := by
+  intro h
+  exact h.2.1 .look (.write .log) (by decide) rfl
+
+theorem loop_off_disk_rejects_waits_on_log :
+    ¬Session.Loop.OffDisk (Process.waitsOnLog Session.process) := by
+  intro h
+  exact absurd (h.2.2 (.write .log)) (by decide +kernel)
+
+theorem loop_off_disk_rejects_looks_long :
+    ¬Session.Loop.OffDisk (Process.looksLong Session.process) := by
+  intro h
+  exact absurd (h.2.2 .look) (by decide +kernel)
+
+theorem log_lines_told : Session.Loop.LinesTold Session.process := Session.Loop.lines_told_holds
+
+theorem log_lines_told_rejects_hoarding :
+    ¬Session.Loop.LinesTold (Process.hoardsLines Session.process) := by
+  intro h
+  exact absurd (h.2.1 (L := Unit) (fun _ => Session.Loop.logCap + 1) [.offer ()]).1
+    (by decide +kernel)
+
+theorem log_lines_told_rejects_silent :
+    ¬Session.Loop.LinesTold (Process.dropsSilently Session.process) := by
+  intro h
+  exact absurd (h.2.1 (L := Unit) (fun _ => Session.Loop.logCap + 1) [.offer ()]).2.2
+    (by decide +kernel)
+
+theorem log_lines_told_rejects_miscount :
+    ¬Session.Loop.LinesTold (Process.miscountsDrops Session.process) := by
+  intro h
+  exact absurd (h.2.1 (L := Unit) (fun _ => Session.Loop.logCap + 1) [.offer ()]).2.2
+    (by decide +kernel)
+
+theorem log_lines_told_rejects_room :
+    ¬Session.Loop.LinesTold (Process.dropsWithRoom Session.process) := by
+  intro h
+  exact absurd (h.2.1 (L := Unit) (fun _ => Session.Loop.logCap) [.offer ()]).2.2
+    (by decide +kernel)
+
+theorem log_lines_told_rejects_eviction :
+    ¬Session.Loop.LinesTold (Process.evictsQueued Session.process) := by
+  intro h
+  exact absurd (h.2.1 (L := Unit) (fun _ => Session.Loop.logCap) [.offer (), .offer ()]).2.2
+    (by decide +kernel)
+
+theorem log_lines_told_rejects_zero_note :
+    ¬Session.Loop.LinesTold (Process.notesNone Session.process) := by
+  intro h
+  exact absurd (h.2.1 (L := Unit) (fun _ => 1) [.offer (), .take]).2.1 (by decide +kernel)
+
+theorem log_lines_told_rejects_exec :
+    ¬Session.Loop.LinesTold (Process.execsBeforeLog Session.process) := by
+  intro h
+  exact absurd (congrFun (congrFun h.2.2.1 .replace) .log) (by decide)
+
+theorem log_lines_told_rejects_release :
+    ¬Session.Loop.LinesTold (Process.releasesAfterLog Session.process) := by
+  intro h
+  exact absurd (congrFun (congrFun h.2.2.1 .release) .log) (by decide)
+
+theorem log_lines_told_rejects_exit :
+    ¬Session.Loop.LinesTold (Process.exitsUndrained Session.process) := by
+  intro h
+  exact absurd h.2.2.2 (by decide)
 
 end Linger

@@ -74,7 +74,8 @@ def suites : List (String × IO UInt32) :=
 
 /-- The suite the words `words` name: one of `suites` by its name, or one of its variants, a single
 delivery check, the title suite against another binary, the remote suite's discovery checks, the
-perf suite strict, and the watch suite's checkpoint checks. `main` runs each through
+perf suite strict, the watch suite's checkpoint checks, and the robust suite's checks of a log and a
+names directory that would hold up the loop. `main` runs each through
 `Verify.Harness.onAllowlist`, and only there. -/
 def suiteRun : List String → Option (IO UInt32)
   | ["delivery", check] => some (Linger.Session.Suites.Delivery.run (some check))
@@ -82,6 +83,7 @@ def suiteRun : List String → Option (IO UInt32)
   | ["remote", "discovery"] => some Linger.Target.Suites.Remote.runDiscovery
   | ["perf", "strict"] => some (Linger.Session.Suites.Perf.run true)
   | ["watch", "checkpoint"] => some Linger.Session.Suites.Watch.runCheckpoint
+  | ["robust", "stalls"] => some Linger.Session.Suites.Robust.runStalls
   | [name] => (suites.find? (·.1 == name)).map (·.2)
   | _ => none
 
@@ -115,6 +117,8 @@ def main (args : List String) : IO UInt32 := do
     Linger.Session.Suites.Robust.streamInfoServer socketPath readyPath
   | "--nonblocking-stdout" :: full :: cmd :: args =>
     Linger.Session.Suites.Robust.nonblockingStdout full cmd args
+  | ["--fill-stdout"] =>
+    Linger.Session.Suites.Robust.fillStdout
   | ["--ancient-daemon", socketPath, readyPath, socketLock, stateLock, mode] =>
     Linger.Session.Suites.Takeover.ancientDaemon socketPath readyPath socketLock stateLock mode
   -- Not a suite: the image of the ancient daemon, which a command runs in its own place with the

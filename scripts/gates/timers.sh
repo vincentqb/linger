@@ -114,8 +114,9 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     byte of them for replySilenceMs (`Outbox.flush`), and, once its hold filled, what its
 #     terminal still holds, until it held nothing for 100 ms, for at most replyMs (10 s)
 #     (`drained`).
-#   Session/WorldCode/Daemon: a write waiting on the disk says so after a second, looking every
-#     10 ms; a fence's wait for the daemon's off-loop writes, stepping no event, every 10 ms for
+#   Session/WorldCode/Daemon, Daemon/Loop and Daemon/Writers: a write waiting on the disk says so
+#     after a second, looking every 10 ms; a fence's wait for the daemon's off-loop writes,
+#     stepping no event, every 10 ms for
 #     at most Disk.waitMs (5 s) (`await`); the loop, until an event or a deadline, at the latest
 #     the next refresh of the times of the files it keeps where a cleaner may clean, an hour after
 #     the last (`refreshMs`), and a release whose writes are late, which holds the name and steps
@@ -128,10 +129,15 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     name, every 10 ms for at most claimWaitMs (10 s), each ask of a daemon's `info` then waiting
 #     no longer; a start's first writes at the begin fence, every 10 ms for at most Disk.waitMs
 #     (5 s), and once they are late, their end, with no deadline, holding the name (`beginFence`);
-#     each probe of the binary an upgrade names, whether it reads the handoff's format and whether
-#     it takes the handoff, every 10 ms for at most probeMs (10 s) for its end and its output's,
-#     and the reap of one that has not answered, killed with its process group, as often and as
-#     long.
+#     the loop's wait for a call it handed a writer's thread (`Process.awaits`): a look at its
+#     program's foreground, every millisecond for at most lookMs (100 ms), and a probe, every
+#     10 ms for at most twice probeMs (20 s); each probe of the binary an upgrade names, whether
+#     it reads the handoff's format and whether it takes the handoff, every 10 ms for at most
+#     probeMs (10 s) for its end and its output's, and the reap of one that has not answered,
+#     killed with its process group, as often and as long; a writer's thread waits for its next
+#     call with no timeout, and only a call or its daemon's end wakes it; and as the daemon ends,
+#     its log's thread's write of the lines it holds, every 10 ms for at most exitLogMs (5 s),
+#     and then its writers' end, every 10 ms until that deadline and at least 100 ms more.
 #   Session/WorldCode/Inventory: an info reply, until the request's deadline, then reads of what
 #     waits, at most the reply's cap and a frame more, of one conversation alone or of a listing's,
 #     all of them in one poll: replySilenceMs (10 s) for the one an attach
@@ -188,16 +194,18 @@ Linger/Session/WorldCode/Client.lean: let ready ← poll fds events 200
 Linger/Session/WorldCode/Client.lean: let revs ← poll #[fd] #[POLLOUT] replySilenceMs
 Linger/Session/WorldCode/Client.lean: let ready ← poll #[stdinFd] #[POLLIN] 100
 Linger/Session/WorldCode/Client.lean: let revs ← poll #[stdinFd, fd] #[reads, writes] 200
-Linger/Session/WorldCode/Daemon.lean: let napped := Linger.Session.Failures.nap P (rt.streak.map (·.napped))
-Linger/Session/WorldCode/Daemon.lean: discard <| nap (now + napped) napped
-Linger/Session/WorldCode/Daemon.lean: unless ← nap tellAt 10 do
-Linger/Session/WorldCode/Daemon.lean: discard <| nap deadline 10
-Linger/Session/WorldCode/Daemon.lean: unless ← nap deadline step do
-Linger/Session/WorldCode/Daemon.lean: revs ← poll fds evts timeout
-Linger/Session/WorldCode/Daemon.lean: let revs ← poll fds (Array.replicate fds.size POLLOUT) (Int32.ofNat (min 100 (deadline - now)))
 Linger/Session/WorldCode/Daemon.lean: nap deadline 10
-Linger/Session/WorldCode/Daemon.lean: unless ← nap deadline 10 do
 Linger/Session/WorldCode/Daemon.lean: discard <| nap deadline 10
+Linger/Session/WorldCode/Daemon/Loop.lean: let napped := Linger.Session.Failures.nap P (rt.streak.map (·.napped))
+Linger/Session/WorldCode/Daemon/Loop.lean: discard <| nap (now + napped) napped
+Linger/Session/WorldCode/Daemon/Loop.lean: unless ← nap tellAt 10 do
+Linger/Session/WorldCode/Daemon/Loop.lean: discard <| nap deadline 10
+Linger/Session/WorldCode/Daemon/Loop.lean: revs ← poll fds evts timeout
+Linger/Session/WorldCode/Daemon/Loop.lean: let revs ← poll fds (Array.replicate fds.size POLLOUT) (Int32.ofNat (min 100 (deadline - now)))
+Linger/Session/WorldCode/Daemon/Writers.lean: unless ← nap deadline step do
+Linger/Session/WorldCode/Daemon/Writers.lean: unless ← nap deadline 10 do
+Linger/Session/WorldCode/Daemon/Writers.lean: unless ← nap deadline 10 do
+Linger/Session/WorldCode/Daemon/Writers.lean: unless ← nap ends 10 do
 Linger/Session/WorldCode/Inventory.lean: let revs ← poll #[fd] #[POLLIN] (Int32.ofNat (min 100 (deadline - now)))
 Linger/Session/WorldCode/Inventory.lean: let revs ← poll fds (fds.map fun _ => POLLIN) (Int32.ofNat (min 100 (deadline - now)))
 Linger/Session/WorldCode/Migrate.lean: unless ← Os.Shell.nap deadline 10 do

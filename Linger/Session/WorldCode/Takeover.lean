@@ -2,6 +2,7 @@ module
 
 public import Os.WorldCode
 public import Linger.Session.WorldCode.Daemon
+import Linger.Session.WorldCode.Daemon.Writers
 import Linger.Os.CoreCode.Env
 import Linger.Session.WorldCode.Client
 import Linger.Session.WorldCode.Inventory

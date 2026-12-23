@@ -9,10 +9,12 @@ import Linger.Os.CoreCode.Answer
 import Terminal.CoreCode.Render
 import Linger.Display.CoreCode.Listing
 import Linger.Session.WorldCode.Daemon
+import Linger.Session.WorldCode.Daemon.Loop
 public import Linger.Session.CoreCode.Machine -- shake: keep (the compiler unfolds `impl.State` publicly)
 import Linger.Session.WorldCode.Inventory
 import Linger.Session.WorldCode.Paths
 import Linger.Session.WorldCode.Client
+import Linger.Session.Suites.Upgrade
 public import Linger.Session.CoreSpec
 
 public section
@@ -2550,10 +2552,225 @@ def failedRounds (e : Env) : IO Unit := do
   finally
     e.killAll #[name]
 
+/-! ## A log and a names directory that would hold up the loop
+
+A daemon's log is its standard error, which may take no more: a FIFO in the log's place whose
+reader reads nothing, as a log a stopped process reads. And a read of the names directory, for a
+line of the log that says a session's name, may wait on an entry: a FIFO with a name's name that
+no writer opens. Each check below holds one of them up, asserts that it did, and then that the
+daemon's loop goes on answering (`loop_off_disk`): the log takes the daemon's lines off its loop,
+its read of the names among them, and a line waits for the log, which tells it once it can
+(`log_lines_told`). Each runs in a directory of its own, beside the rest (`together`). -/
+
+/-- Fill this process's standard output, made nonblocking first, until a write finds that it takes
+no more: 4 KiB at a time and then a byte at a time, so that not a byte more fits, as a pipe whose
+reader reads nothing fills. It writes how many bytes it wrote on standard error, and answers 0
+once a write found the output full, and 1 for a reader that is gone or a write that wrote
+nothing. -/
+def fillStdout : IO UInt32 := do
+  Os.Shell.setNonblock Os.Shell.stdoutFd
+  let stderr ← IO.getStderr
+  let mut wrote := 0
+  for size in [4096, 1] do
+    let chunk := ByteArray.mk (Array.replicate size 0x2E)
+    repeat
+      match ← Os.Shell.write Os.Shell.stdoutFd chunk 0 with
+      | .wrote 0 =>
+        stderr.putStrLn s!"{wrote}"
+        return 1
+      | .wrote n =>
+        wrote := wrote + n
+      | .full =>
+        break
+      | .gone =>
+        stderr.putStrLn s!"{wrote}"
+        return 1
+  stderr.putStrLn s!"{wrote}"
+  return 0
+
+/-- Fill the FIFO `fifo`, which a reader holds open and reads nothing of, until it takes no more,
+as `fillStdout` fills its standard output, through a shell that opens the FIFO for it: how many
+bytes it took, `none` when the filler did not find it full within the hang guard. -/
+private def fillFifo (fifo : String) : IO (Option Nat) := do
+  let app ← IO.appPath
+  let filler ←
+    launch <|
+        IO.Process.spawn
+          { cmd := "/bin/sh",
+            args := #["-c", "exec \"$0\" --fill-stdout > \"$1\"", app.toString, fifo],
+            stdin := .null, stdout := .null, stderr := .piped }
+  let said ← IO.asTask filler.stderr.readToEnd Task.Priority.dedicated
+  let code ← awaitProcess filler s!"a filler to fill the FIFO {fifo}"
+  let wrote := (← IO.wait said).toOption.bind (·.trimAscii.toString.toNat?)
+  return if code == some 0 then wrote else none
+
+/-- Hold the FIFO `fifo` open, for reading and writing, and read nothing of it, as a reader that
+does not read holds a log, until the holder is killed: a shell that opens it, says so by making
+the file `ready`, and becomes a `sleep` that keeps it open. -/
+private def holdFifo (fifo ready : String) : IO (IO.Process.Child ⟨.null, .null, .null⟩) :=
+  launch <|
+    IO.Process.spawn
+      { cmd := "/bin/sh",
+        args := #["-c", "exec 3<>\"$1\"; : > \"$2\"; exec sleep 3600", "sh", fifo, ready],
+        stdin := .null, stdout := .null, stderr := .null }
+
+/-- A reader of the FIFO `fifo` that copies all it reads into the file `sink`, until every writer
+has closed it. -/
+private def drainFifo (fifo sink : String) : IO (IO.Process.Child ⟨.null, .null, .null⟩) :=
+  launch <|
+    IO.Process.spawn
+      { cmd := "/bin/sh", args := #["-c", "exec cat \"$1\" > \"$2\"", "sh", fifo, sink],
+        stdin := .null, stdout := .null, stderr := .null }
+
+/-- How long, in ms, the daemon behind the socket at `path` took to answer one `info`, asked over a
+connection of its own, as `info` asks it, with no read of the names directory: `none` when it did
+not answer within the one-shot reply budget (`Linger.Session.process.replyMs`), or no daemon took
+the connection. -/
+private def infoWithin (path : String) : IO (Option Nat) := do
+  let .ok fd ← Os.Shell.unixConnect path | return none
+  try
+    let began ← Os.Shell.monotonicMs
+    Os.Shell.writeAll fd (ByteArray.mk (Linger.Session.Wire.encode .info).toArray)
+    match ← (repliesUntil fd 1 (began + Linger.Session.process.replyMs)).toBaseIO with
+    | .ok msgs =>
+      if msgs.any (· matches .infoReply _) then
+        return some ((← Os.Shell.monotonicMs) - began)
+      return none
+    | .error _ =>
+      return none
+  finally
+    Os.Shell.close fd
+
+/-- A daemon whose log takes no more, a FIFO in its place whose reader reads nothing, filled until
+it takes not a byte more (`fillFifo`), holds up no answer and no output (`loop_off_disk`): an
+upgrade to a binary named by a relative path is refused within `replyMs`, as the loop refuses one
+before any look at the disk (`notAbsolute`), the line that says so waiting for the log, which
+still takes no byte after it; an `info` meanwhile is answered within `replyMs`; and the program's
+output reaches a capture. Once the FIFO is read, the log tells the refusal (`log_lines_told`). -/
+private def stalledLog (e : Env) : IO Unit := do
+  let name := "stalled-log"
+  let fifo := s!"{e.dir}/logs/{name}.log"
+  let ready := s!"{e.dir}/{name}.held"
+  let sink := s!"{e.dir}/{name}.read"
+  let sock := s!"{e.dir}/{name}.sock"
+  let what :=
+    "a daemon whose log takes no more answers within replyMs and relays its program's output, \
+      and its log tells what it refused once read"
+  makeClosed s!"{e.dir}/logs"
+  let made ← plantFifo fifo
+  let holder ← holdFifo fifo ready
+  let drainer ← IO.mkRef (none : Option (IO.Process.Child ⟨.null, .null, .null⟩))
+  -- the daemon's lines go on into this reader, and a daemon whose loop waits on its log goes on
+  let drain : IO Unit := do
+    if (← drainer.get).isNone then
+      drainer.set (some (← drainFifo fifo sink))
+  try
+    let held ← await s!"a reader to hold the FIFO {fifo}" (System.FilePath.pathExists ready)
+    let (startRc, _, _) ← e.cli #["start", name, "/bin/sh"]
+    let filled ← fillFifo fifo
+    let refused ←
+      Linger.Session.Suites.Upgrade.askUpgrade sock "relative" Linger.Session.process.replyMs
+    let full ← fillFifo fifo
+    let answered ← infoWithin sock
+    let sent ← e.cliTimeout #["send", name, "printf 'LOG-%s\\n' 'FULL'\n"]
+    let shown ← e.awaitCapture name "LOG-FULL"
+    drain
+    let why := Linger.Session.Shell.Daemon.notAbsolute "relative"
+    let told ←
+      await s!"the log of {name} to tell the refusal" do
+          return has ((← (IO.FS.readFile sink).toBaseIO).toOption.getD "")
+              s!"did not upgrade: {why}"
+    expect
+        (made && held && startRc == 0 && filled.any (0 < ·) && refused == some why &&
+          full == some 0 &&
+          answered.isSome &&
+          sent.any (·.1 == 0) &&
+          shown &&
+          told)
+        s!"{what} (filled {filled} bytes, refused {refused}, then took {full} bytes, info in \
+          {answered} ms, send {sent.map (·.1)}, shown={shown}, told={told})"
+  finally
+    drain
+    e.killAll #[name]
+    reapOrKill holder 0
+    if let some reader← drainer.get then
+      reapOrKill reader 2000
+
+/-- Let a read that waits in its open of the FIFO `fifo` for a writer go on: move the FIFO aside,
+to `held`, where no later read opens it, and open it for writing, which then closes, so that the
+read reads nothing; then remove it. Whether a writer opened it within the hang guard. -/
+private def releaseRead (fifo held : String) : IO Bool := do
+  match ← (IO.FS.rename fifo held).toBaseIO with
+  | .error _ =>
+    return false
+  | .ok () =>
+    try
+      let writer ←
+        launch <|
+            IO.Process.spawn
+              { cmd := "/bin/sh", args := #["-c", ": > \"$1\"", "sh", held], stdin := .null,
+                stdout := .null, stderr := .null }
+      return (← awaitProcess writer s!"a writer to open the FIFO {held}") == some 0
+    finally
+      discard <| (IO.FS.removeFile held).toBaseIO
+
+/-- A daemon that says a session's name in its log while a read of the names directory waits on an
+entry, a FIFO with a name's name that no writer opens, holds up no answer (`loop_off_disk`): with
+a thread of the daemon asleep in its open of the FIFO (`waitsInOpen`), an upgrade to a binary named
+by a relative path is refused within `replyMs`, as the loop refuses one before any look at the
+disk (`notAbsolute`), and an `info` meanwhile is answered within `replyMs`. Once a writer opens
+the FIFO, set aside, which then holds nothing, the log tells the refusal (`log_lines_told`). Every
+command reads the names directory, so while the FIFO is there the check asks the daemon over its
+socket alone. Only `/proc` shows the open: where there is none, the check says SKIP. -/
+private def stalledNames (e : Env) : IO Unit := do
+  let name := "stalled-names"
+  let entry := s!"{e.dir}/names/stalled-entry"
+  let held := s!"{e.dir}/stalled-entry.held"
+  let sock := s!"{e.dir}/{name}.sock"
+  let what :=
+    "a daemon that says a session's name while a read of the names directory waits answers \
+      within replyMs, and its log tells what it refused once the read goes on"
+  let (startRc, _, _) ← e.cli #["start", name, "/bin/sh"]
+  let some daemon ← e.daemon name |
+    do
+      expect false s!"{what} (no daemon of {name} answered)"
+      e.killAll #[name]
+  try
+    let made ← plantFifo entry
+    let refused ←
+      Linger.Session.Suites.Upgrade.askUpgrade sock "relative" Linger.Session.process.replyMs
+    let waits ←
+      match ← waitsInOpen daemon.pid with
+      | none =>
+        pure none
+      | some _ =>
+        some <$>
+            await s!"a thread of the daemon of {name} to wait in its open of {entry}"
+              (return (← waitsInOpen daemon.pid) == some true)
+    let answered ← infoWithin sock
+    let released ← releaseRead entry held
+    let why := Linger.Session.Shell.Daemon.notAbsolute "relative"
+    let told ←
+      await s!"the log of {name} to tell the refusal"
+          (return has (← e.log name) s!"did not upgrade: {why}")
+    expectMeasured waits.isSome
+        (startRc == 0 && made && waits != some false && refused == some why && answered.isSome &&
+          released &&
+          told)
+        s!"{what} (refused {refused}, waits in its open={waits}, info in {answered} ms, \
+          released={released}, told={told})"
+  finally
+    -- a read that still waits on the FIFO goes on, so that the daemon can end
+    if ← System.FilePath.pathExists entry then
+      discard <| releaseRead entry held
+    daemon.close
+    e.killAll #[name]
+
 /-- The robust suite: runtime boundaries under adverse timing. Concurrent starts of one name,
 and a resume while another process holds the name's locks, exercise the operating system's
 lock contract. The checks that wait out a stopped daemon, a held name, a daemon's descriptor
-pressure or a write the disk holds up past a fence run beside the rest (`together`), each in a
+pressure, a write the disk holds up past a fence, or a log or a names directory that would hold up
+the loop run beside the rest (`together`), each in a
 directory of its own (`Env.apart`, and the pressure daemon's own), since a listing looks at every
 session of its directory. -/
 def run : IO UInt32 :=
@@ -2568,6 +2785,13 @@ def run : IO UInt32 :=
           lateBegin (← e.apart "late-begin"), lateResumeBegin (← e.apart "late-begin-resume"),
           stoppedClaim (← e.apart "stopped-claim"), fullQueue (← e.apart "full"),
           busyHolder (← e.apart "holder"), failedRounds (← e.apart "failed-rounds"),
+          stalledLog (← e.apart "stalled-log"), stalledNames (← e.apart "stalled-names"),
           admissionPressure e, mainChecks e]
+
+/-- The robust suite's checks of a log and a names directory that would hold up the daemon's loop
+(`stalledLog`, `stalledNames`) alone, as `suites robust stalls` runs them. -/
+def runStalls : IO UInt32 :=
+  Env.suite "robust-stalls" fun e => do
+    together [stalledLog (← e.apart "stalled-log"), stalledNames (← e.apart "stalled-names")]
 
 end Linger.Session.Suites.Robust

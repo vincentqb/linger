@@ -8,7 +8,7 @@ import Linger.App.WorldCode.Api
 import Linger.Display.CoreCode.Alert
 import Linger.Display.CoreCode.Status
 import Linger.Session.WorldCode.Client
-import Linger.Session.WorldCode.Daemon
+import Linger.Session.WorldCode.Daemon.Loop
 import Linger.Session.Suites.Delivery
 import Linger.Session.Tests.Reads
 public import Linger.Session.CoreCode.Machine -- shake: keep (the compiler unfolds `impl.State` publicly)

@@ -2957,7 +2957,9 @@ silence (`replyMs`), the longest a client's last look waits for its answer. -/
 @[expose]
 def marginMs : Nat := Session.replyMs
 
-/-- The kinds of a daemon's disk writes, each done off its loop (`Offloop`), one at a time. -/
+/-- The kinds of a daemon's disk writes, each done off its loop: a save of one kind at a time, the
+latest asked waiting for the one that runs (`Offloop`), and the lines of its log in the order its
+loop offered them (`Loop.Lines`). -/
 inductive Kind where
   /-- A checkpoint: a save of the session, or its removal. -/
   | checkpoint
@@ -2967,6 +2969,9 @@ inductive Kind where
   | final
   /-- An upgrade's handoff. -/
   | handoff
+  /-- The lines of the daemon's log that its loop handed its log's writer, on disk once the writer
+  has written each, with the notes of those it dropped. -/
+  | log
   deriving Repr, DecidableEq
 
 /-- The points at which a daemon waits for its writes before it goes on. -/
@@ -2975,7 +2980,8 @@ inductive Fence where
   | tell
   /-- Giving the name up, once the checkpoint and the end record are on disk. -/
   | release
-  /-- An upgrade's exec, once the checkpoint and the handoff are on disk. -/
+  /-- An upgrade's exec, once each write in flight is on disk, its checkpoint, its handoff and the
+  lines of its log among them. -/
   | replace
   /-- A new program's start, once its first save and its running record are on disk. -/
   | begin
@@ -3005,10 +3011,12 @@ def nextOf : Fence → Bool → Next
   | .begin, false => .fail
 
 /-- Whether a fence that decided late undoes a write of a kind once it lands: a refused upgrade's
-handoff, and every write of a start that started nothing. -/
+handoff, and every write of a start that started nothing but the lines of its log, which no fence
+takes back. -/
 @[expose]
 def undoes : Fence → Kind → Bool
   | .replace, .handoff => true
+  | _, .log => false
   | .begin, _ => true
   | _, _ => false
 
@@ -3019,6 +3027,22 @@ def releases : Fence → Next → Bool
   | .release, _ => true
   | .begin, .fail => true
   | _, _ => false
+
+/-- Whether a fence waits for a write of a kind in flight: telling an ending, for the final screen;
+giving the name up, for each write in flight but the lines of its log, which its exit waits for
+(`Process.exitLogMs`); an upgrade's exec, for each write in flight, the lines of its log among
+them, so that the image it replaces loses no line of its log; and a new program's start, for its
+first save, its running record and its final screen's removal. -/
+@[expose]
+def waitsFor : Fence → Kind → Bool
+  | .tell, .final => true
+  | .tell, _ => false
+  | .release, .log => false
+  | .release, _ => true
+  | .replace, _ => true
+  | .begin, .handoff => false
+  | .begin, .log => false
+  | .begin, _ => true
 
 /-- What a fence hears. -/
 inductive Op where
@@ -3113,6 +3137,106 @@ def files {G : Type} (hear : G → Op → G × List Act) (before writes : Kind �
 
 end Disk
 
+namespace Loop
+
+/-- What a daemon's loop asks of the system that can wait on a disk or on another process: a write
+of its files, a refresh of their times, the name that leads to its ID, a look at its program's
+foreground and an upgrade's probe of a binary. Its sockets, its program's terminal, its pipes, its
+signals and its clocks wait on neither, nor does a stop's read of the kernel's table of processes,
+which lists `/proc` and asks each process listed for its session, and reads no file of it
+(`Os.Shell.signalSession`), and its loop uses them itself. -/
+inductive Call where
+  /-- A write of this kind, or a removal: a save, the end record, the final screen, an upgrade's
+  handoff, or lines of its log. -/
+  | write (k : Disk.Kind)
+  /-- A refresh of the times of the files it keeps where a cleaner may clean, its sockets and its
+  locks (`Process.refreshed`). -/
+  | refresh
+  /-- A read of the name that leads to its ID, which a line of its log says, in the names
+  directory. -/
+  | name
+  /-- A look at its program's foreground, its words and its directory, in `/proc`, which waits on
+  the memory of the foreground's process. -/
+  | look
+  /-- A probe of the binary an upgrade names, which runs it. -/
+  | probe
+  deriving Repr, DecidableEq
+
+/-- The threads a daemon starts as its image starts, before its first round, each running the
+calls its loop hands it, one at a time. -/
+inductive Writer where
+  /-- The disk's: its saves, its records, its removals and its refreshes. -/
+  | disk
+  /-- The log's: its lines, and the names they say. -/
+  | log
+  /-- A look's at its program's foreground. -/
+  | look
+  /-- An upgrade's probes. -/
+  | probe
+  deriving Repr, DecidableEq
+
+/-- The writer each call is for, by what it waits on: the disk's writes and refreshes on the disk,
+the log's lines and the names they say on the log, a look on the foreground's process and a probe
+on the binary it runs. -/
+@[expose]
+def Call.writer : Call → Writer
+  | .write .log => .log
+  | .write _ => .disk
+  | .refresh => .disk
+  | .name => .log
+  | .look => .look
+  | .probe => .probe
+
+/-- How a daemon's loop waits for a call it handed off. -/
+inductive Await where
+  /-- It never waits for it: it hears the call's end in a later round. -/
+  | never
+  /-- It waits for it only at a fence, which waits `Process.diskWaitMs` at most. -/
+  | fence
+  /-- It waits for it this many milliseconds at most. -/
+  | upTo (ms : Nat)
+  deriving Repr, DecidableEq
+
+/-- The longest a daemon's loop waits for a look at its program's foreground: a tenth of a second,
+after which it answers as for a look that failed, so that a process whose memory is held up holds
+up none of the daemon's answers. -/
+@[expose]
+def lookMs : Nat := 100
+
+/-- The lines a daemon holds for its log's writer, of a type of line: each with how many lines the
+daemon dropped just before it, as they did not fit, and how many it dropped since the last line
+the queue took. -/
+structure Lines (L : Type) where
+  /-- The lines held, in the order offered, each with how many were dropped just before it. -/
+  queue : List (Nat × L) := []
+  /-- How many lines were dropped since the last line the queue took. -/
+  dropped : Nat := 0
+
+/-- What a daemon's log's writer writes, of a type of line: a line, or a note of how many lines
+were dropped there. -/
+inductive Entry (L : Type) where
+  /-- A line. -/
+  | line (l : L)
+  /-- A note that this many lines were dropped there. -/
+  | dropped (n : Nat)
+  deriving Repr, DecidableEq
+
+/-- What the lines a daemon holds for its log hear: a line its loop offers, or its log's writer's
+take of what it writes next. -/
+inductive LineOp (L : Type) where
+  /-- The loop offers this line. -/
+  | offer (l : L)
+  /-- The log's writer takes what it writes next. -/
+  | take
+  deriving Repr, DecidableEq
+
+/-- The most bytes of lines a daemon holds for its log's writer: 256 KiB, so that a log that stalls
+costs a bounded part of the daemon's memory however much its loop has to say. -/
+@[expose]
+def logCap : Nat := 262144
+
+end Loop
+
 /-- How a session's daemon runs its program and itself, apart from its state machine: the signals
 its ending sends and how long it drains its connections, how long its poll waits, what it makes of
 the signals its signal pipe carried, when a poll round asks after its program's end and what it does
@@ -3128,9 +3252,12 @@ reads, and how, and how long it waits for each part; the descriptors an upgrade'
 whether a binary takes a handoff and whether an upgrade proceeds, what a binary's probes print and
 how a daemon reads them, and how much of a probe's answer it reads and holds; what a session's
 daemon listens on, and which of its files' times it refreshes, and when; what a daemon that takes a
-session over from one that hands nothing over does next; and how long its fences wait for its
-writes, what it holds of a fence, how a fence opens and what it does with what it hears, and whether
-a fence bars an upgrade. -/
+session over from one that hands nothing over does next; how long its fences wait for its writes,
+what it holds of a fence, how a fence opens and what it does with what it hears, whether a fence
+bars an upgrade and which writes each fence waits for; and the threads it starts as its image
+starts, which of them its loop hands each call that can wait on a disk or on another process to and
+how it waits for each, how it holds the lines of its log for their writer, and how long its exit
+waits for the last of them. -/
 structure Process where
   /-- The signals a session's ending sends its processes, in order, each to the program alone or
   to its whole group and with the time it then waits for them to end. -/
@@ -3309,6 +3436,25 @@ structure Process where
   hear : Gate → Disk.Op → Gate × List Disk.Act
   /-- Whether a fence bars every upgrade while it holds this gate. -/
   bars : Gate → Bool
+  /-- Whether a fence waits for a write of a kind in flight. -/
+  fenceWaits : Disk.Fence → Disk.Kind → Bool
+  /-- The threads a daemon starts as its image starts, before its first round. -/
+  writers : List Loop.Writer
+  /-- The thread a daemon's loop hands each call to, `none` for a call it makes itself. -/
+  callOn : Loop.Call → Option Loop.Writer
+  /-- How a daemon's loop waits for each call it hands off. -/
+  awaits : Loop.Call → Loop.Await
+  /-- The most bytes of lines a daemon holds for its log's writer. -/
+  logCap : Nat
+  /-- What the lines a daemon holds for its log become once its loop offers one, of a measure of
+  each line's bytes. -/
+  offer : {L : Type} → (L → Nat) → Loop.Lines L → L → Loop.Lines L
+  /-- What a daemon's log's writer writes next of the lines held for it, and the lines it leaves,
+  `none` when it has nothing to write. -/
+  take : {L : Type} → Loop.Lines L → Option (List (Loop.Entry L) × Loop.Lines L)
+  /-- How long, in milliseconds, a daemon's exit waits for its log's writer to write the lines held
+  for it. -/
+  exitLogMs : Nat
 
 namespace Failures
 
@@ -3421,6 +3567,127 @@ def Undone (P : Process) : Prop :=
           else before k
 
 end Disk
+
+namespace Loop
+
+/-- How a daemon's loop waits for each call it hands off, of its process (`P`): for a write, only
+at a fence, which waits `P.diskWaitMs` at most (`late_disk_told`); for a refresh and a name, never;
+for a look, `lookMs` at most, and then it answers as for a look that failed; and for a probe, its
+answer and then its kill's end, `P.probeMs` each, as an upgrade's path counts them. -/
+@[expose]
+def awaitsOf (P : Process) : Call → Await
+  | .write _ => .fence
+  | .refresh => .never
+  | .name => .never
+  | .look => .upTo lookMs
+  | .probe => .upTo (P.probeMs + P.probeMs)
+
+/-- **No file system holds up a daemon's loop** (`loop_off_disk`), of its process (`P`): every call
+its loop would make that can wait on a disk or on another process, a write or a removal of its
+files, its log's lines among them, a refresh of their times, the name a line says, a look at its
+program's foreground and an upgrade's probe, it hands to one of the threads it starts as its image
+starts (`writers`), and makes none itself; calls that wait on different things, the disk, the log,
+another process's memory or a binary it runs (`Call.writer`), go to different threads, so that none
+waits behind another; and its loop waits for a call only as `awaitsOf` says, so that a disk or a
+process that stalls holds up its answers to its clients and the output it relays no longer than
+that: at a fence, which steps no event while it waits, `P.diskWaitMs`; for a look, `lookMs`; and
+for an upgrade's probe, `P.probeMs + P.probeMs`. -/
+@[expose, reducible]
+def OffDisk (P : Process) : Prop :=
+  (∀ c : Call, ∃ w ∈ P.writers, P.callOn c = some w) ∧
+    (∀ c c' : Call, c.writer ≠ c'.writer → P.callOn c ≠ P.callOn c') ∧
+    ∀ c : Call, P.awaits c = awaitsOf P c
+
+/-- The bytes of the lines a daemon holds for its log, of a measure of each line's (`size`). -/
+@[expose]
+def Lines.bytes {L : Type} (size : L → Nat) (q : Lines L) : Nat :=
+  (q.queue.map fun e => size e.2).sum
+
+/-- The lines a daemon holds for its log, of its process (`P`) and a measure of each line's bytes
+(`size`), and what its log's writer wrote so far, once they hear `op`: an offer goes as `P.offer`
+says, and a take writes what `P.take` gives, when it gives anything. -/
+@[expose]
+def lineStep (P : Process) {L : Type} (size : L → Nat) (s : Lines L × List (Entry L)) :
+    LineOp L → Lines L × List (Entry L)
+  | .offer l => (P.offer size s.1 l, s.2)
+  | .take =>
+    match P.take s.1 with
+    | some (written, q) => (q, s.2 ++ written)
+    | none => s
+
+/-- The lines a daemon holds for its log and what its log's writer wrote, in order, once they heard
+`ops` one after another, from none (`lineStep`). -/
+@[expose]
+def runLines (P : Process) {L : Type} (size : L → Nat) (ops : List (LineOp L)) :
+    Lines L × List (Entry L) := ops.foldl (lineStep P size) ({}, [])
+
+/-- The lines a daemon's loop offered in `ops`, in order. -/
+@[expose]
+def offered {L : Type} (ops : List (LineOp L)) : List L :=
+  ops.filterMap fun
+    | .offer l => some l
+    | .take => none
+
+/-- The bytes of each line a queue of at most `cap` bytes holds, in order, and whether each line
+offered joined it, once the queue hears `op`, of a measure of each line's bytes (`size`): a line
+joins when it fits beside the lines the queue holds, and a take lets the first line held go. -/
+@[expose]
+def keptStep {L : Type} (cap : Nat) (size : L → Nat) (s : List Nat × List Bool) :
+    LineOp L → List Nat × List Bool
+  | .offer l =>
+    if s.1.sum + size l ≤ cap then (s.1 ++ [size l], s.2 ++ [true]) else (s.1, s.2 ++ [false])
+  | .take => (s.1.drop 1, s.2)
+
+/-- Whether each line offered in `ops` joins a queue of at most `cap` bytes, in order (`keptStep`):
+exactly the lines that fit when offered, so that a line that joined is never dropped later. -/
+@[expose]
+def keptOf {L : Type} (cap : Nat) (size : L → Nat) (ops : List (LineOp L)) : List Bool :=
+  (ops.foldl (keptStep cap size) ([], [])).2
+
+/-- What a log's entries tell, in order, after what `s` holds: each line, with how many lines the
+notes since the line before it say were dropped, and how many the notes since its last line say
+were dropped. -/
+@[expose]
+def tallyStep {L : Type} (s : List (Nat × L) × Nat) : Entry L → List (Nat × L) × Nat
+  | .line l => (s.1 ++ [(s.2, l)], 0)
+  | .dropped n => (s.1, s.2 + n)
+
+/-- What a log's entries tell, in order (`tallyStep`): each line it holds, with how many lines its
+notes say were dropped between it and the line before it, and how many its notes say were dropped
+after its last line, as its reader counts them. -/
+@[expose]
+def tally {L : Type} (entries : List (Entry L)) : List (Nat × L) × Nat :=
+  entries.foldl tallyStep ([], 0)
+
+/-- The entries of a log that holds each of `lines` that joined its queue, as `kept` says, in
+order, and a note of one line in place of each that did not. -/
+@[expose]
+def told {L : Type} (lines : List L) (kept : List Bool) : List (Entry L) :=
+  (lines.zip kept).map fun p => if p.2 then Entry.line p.1 else Entry.dropped 1
+
+/-- **A log tells each line it drops** (`log_lines_told`), of a daemon's process (`P`): its loop
+hands each line of its log to its log's writer through a queue of at most `logCap` bytes, so that a
+log that stalls holds up no answer and fills no memory; a line joins the queue when it fits beside
+the lines it holds and is otherwise dropped, and a line that joined is never dropped later
+(`keptOf`); once the writer has written all the queue holds, its log holds each line that joined,
+in the order offered, and tells between any two of them, and after the last, as many lines dropped
+as were dropped there (`tally`, `told`), and no note of none dropped; an upgrade's exec waits for
+the lines of its log as for its checkpoint and its handoff (`Disk.waitsFor`), and its daemon offers
+its log no line from the fence's start to the exec, so that a log that is late refuses the upgrade,
+told, as a late checkpoint does (`late_disk_told`), and the image it replaces loses no line of its
+log; giving its name up waits for none of them, so that a log that stalls holds up no name; and its
+exit waits `Disk.waitMs` at most for the last lines of its log. -/
+@[expose, reducible]
+def LinesTold (P : Process) : Prop :=
+  P.logCap = logCap ∧
+    (∀ {L : Type} (size : L → Nat) (ops : List (LineOp L)),
+      (runLines P size ops).1.bytes size ≤ P.logCap ∧
+        Entry.dropped 0 ∉ (runLines P size ops).2 ∧
+        tally (runLines P size (ops ++ List.replicate (ops.length + 1) LineOp.take)).2 =
+          tally (told (offered ops) (keptOf P.logCap size ops))) ∧
+    P.fenceWaits = Disk.waitsFor ∧ P.exitLogMs = Disk.waitMs
+
+end Loop
 
 end Linger.Session
 
