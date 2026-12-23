@@ -909,6 +909,57 @@ def testTalk : IO Unit := do
       t.stop
       pure ((← peekNohang t.pid) == .unreapable && (← t.tryWait) == some (128 + 9))
   check "a talk finished, or stopped, leaves no zombie" (finished && stopped)
+  -- a program that writes nothing and reads nothing, for as long as no check waits
+  let silent := #["-c", "exec sleep 30"]
+  let late ←
+    match ← talkWith "/bin/sh" silent with
+    | none =>
+      pure false
+    | some t =>
+      try
+        let began ← monotonicMs
+        let got ← t.readBy (some (began + 300))
+        let took := (← monotonicMs) - began
+        pure (got matches .late && 300 ≤ took && took < 300 + hangMs / 6)
+      finally
+        t.stop
+  check "a talk's read that waits until a deadline gives up at it, its program writing nothing" late
+  let stalled ←
+    match ← talkWith "/bin/sh" silent with
+    | none =>
+      pure false
+    | some t =>
+      try
+        let bytes := ByteArray.mk (Array.replicate (1024 * 1024) 0x61)
+        let began ← monotonicMs
+        let wrote ← t.writeBy bytes (some (began + 300))
+        let took := (← monotonicMs) - began
+        pure
+            (match wrote with
+            | .late count =>
+              0 < count && count < bytes.size && 300 ≤ took && took < 300 + hangMs / 6
+            | _ => false)
+      finally
+        t.stop
+  check "a talk's write that waits until a deadline gives up at it, with what its program took"
+      stalled
+  -- the program ends at once, and what it left running holds its standard error for five seconds
+  let errorsBounded ←
+    match ← talkWith "/bin/sh" #["-c", "echo said >&2; sleep 5 & exit 0"] with
+    | none =>
+      pure false
+    | some t =>
+      try
+        let status ← t.finish
+        let began ← monotonicMs
+        let errors ← t.errorsBy (began + 300)
+        let took := (← monotonicMs) - began
+        pure (status == 0 && errors == "said\n" && 300 ≤ took && took < 3000)
+      finally
+        t.stop
+  check
+      "a talk's standard error read until a deadline gives what came by then, though a program it left holds it"
+      errorsBounded
 
 /-- Capture an exited child or its spawn error, cleaning up even when a check fails. -/
 def ptyResult (cwd prog : String) (args : Array String := #[])

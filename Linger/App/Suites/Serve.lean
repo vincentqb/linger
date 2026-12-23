@@ -2623,6 +2623,45 @@ private def unreadableChecks (e : Env) : IO Unit := do
       s!"serve refuses a HOME that is not UTF-8 at start, writing nothing to its output \
         (rc={rc}: {err.trimAscii})"
 
+/-- `serve` whose standard input cannot be read, a directory, ends as one whose input ended does,
+finding `refused` and saying why, and waits on no read; and `serve` whose client takes nothing of
+an answer longer than a pipe holds waits for it while its input is open, cutting no client that
+reads slowly, and once its input ended gives up on its output after `Client.replySilenceMs` of
+taking nothing, finding `refused`. -/
+private def stalledChecks (e : Env) : IO Unit := do
+  let refused := Linger.App.cli.code (Linger.App.cli.answer .refused)
+  let unread ←
+    spawnGuarded
+        { cmd := "/bin/sh", args := #["-c", "exec \"$0\" serve < /", e.bin], cwd := some e.home,
+          env := e.procEnv, stdin := .null, stdout := .null, stderr := .piped }
+  let rc ← waitOrKill unread hangMs
+  let said ← unread.stderr.readToEnd
+  expect (rc == some refused && has said "standard input could not be read")
+      s!"serve whose standard input cannot be read ends, finding refused, and says why ({rc}, {said.trimAscii})"
+  let silence := Linger.Session.Shell.Client.replySilenceMs.toNatClampNeg
+  let slow0 ←
+    spawnGuarded
+        { cmd := e.bin, args := #["serve"], cwd := some e.home, env := e.procEnv, stdin := .piped,
+          stdout := .piped, stderr := .null }
+  let (handle, slow) ← slow0.takeStdin
+  let input ← IO.mkRef (some handle)
+  try
+    -- a request whose answer, which carries its id, is longer than a pipe holds
+    let id := "".pushn 'i' 262144
+    if let some handle← input.get then
+      handle.putStr s!"\{\"jsonrpc\":\"2.0\",\"id\":\"{id}\",\"method\":\"no/such\"}\n"
+      handle.flush
+    let held ← waitProcess slow (silence + 2000)
+    let closedAt ← Os.Shell.monotonicMs
+    input.set none
+    let rc ← waitOrKill slow (silence + hangMs)
+    let took := (← Os.Shell.monotonicMs) - closedAt
+    expect (held.isNone && rc == some refused && silence ≤ took + 1000)
+        s!"serve whose client takes nothing of a long answer waits for it while its input is open, and once its input ended gives up after {silence} ms of taking nothing, finding refused ({held}, {rc}, {took} ms)"
+  finally
+    input.set none
+    reapOrKill slow 1000
+
 /-- The checks one `serve`, the peer, answers, in order, and its exit once its input ends. -/
 private def peerChecks (e : Env) : IO Unit := do
   let p ← Peer.start e
@@ -2662,13 +2701,15 @@ private def peerChecks (e : Env) : IO Unit := do
     reapOrKill p.child 1000
 
 /-- The suite: the peer's checks, and beside them (`together`) the hang-up checks, which wait out a
-daemon's drain, in a directory of their own (`Env.apart`), whose sessions no listing or
-subscription of the peer's sees. -/
+daemon's drain, and the checks of an input that cannot be read and an output that takes nothing
+(`stalledChecks`), which wait out a client's silence, each in a directory of their own
+(`Env.apart`), whose sessions no listing or subscription of the peer's sees. -/
 def run : IO UInt32 :=
   Env.suite "serve" fun e => do
     let hangUp ← e.apart "hangup"
+    let stalled ← e.apart "stalled"
     try
-      together [hangUpChecks hangUp, peerChecks e]
+      together [hangUpChecks hangUp, peerChecks e, stalledChecks stalled]
     finally
       e.endSessions
 

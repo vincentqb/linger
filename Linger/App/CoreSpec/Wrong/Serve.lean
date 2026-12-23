@@ -4262,6 +4262,63 @@ once found a listing a host was missing from, which exited 0. -/
 def RemoteClient.listsDone (R : RemoteClient) : RemoteClient :=
   { R with listing := fun hosts => ((R.listing hosts).1, .done) }
 
+/-- A wrong remote client: one that waits for a host's answer only the hang bound, as long as a
+command waits for a daemon's reply, and so ends the transport of a host that is only slow, as one
+whose `kill` waits for its session's name is, or one that asks its user for a password. -/
+@[expose]
+def RemoteClient.hurried (R : RemoteClient) : RemoteClient :=
+  { R with answerMs := fun method => (R.answerMs method).map fun _ => Os.hangMs }
+
+/-- A wrong remote client: one that waits an hour for a host's answer, so that a lost link holds a
+command for that hour. -/
+@[expose]
+def RemoteClient.waitsAnHour (R : RemoteClient) : RemoteClient :=
+  { R with answerMs := fun method => (R.answerMs method).map fun _ => 3600000 }
+
+/-- A wrong remote client: one that waits for every host's answer for no stated time, as linger
+did, so that a lost link holds a command for the hours its connection takes to fail. -/
+@[expose]
+def RemoteClient.waitsForever (R : RemoteClient) : RemoteClient :=
+  { R with answerMs := fun _ => none }
+
+/-- A wrong remote client: one that waits for `wait`'s answer only as long as for any other, and so
+ends the transport of a `wait` whose session runs longer, which a local `wait` waits out. -/
+@[expose]
+def RemoteClient.boundsWait (R : RemoteClient) : RemoteClient :=
+  { R with answerMs := fun _ => some Patience.remoteWaitMs }
+
+/-- A wrong remote client: one that finds `refused` of a host that gave no answer in time once
+linger wrote it any of a call, which says that nothing was done, though the host may have done
+it. -/
+@[expose]
+def RemoteClient.overdueRefused (R : RemoteClient) : RemoteClient :=
+  { R with overdue := fun method written => if written then .refused else R.overdue method written }
+
+/-- A wrong remote client: one that finds `late` of a host that gave no answer in time once linger
+wrote it any of a call that changes something there, as a time limit that passed before anything
+was done, though the host may have done it. -/
+@[expose]
+def RemoteClient.overdueLate (R : RemoteClient) : RemoteClient :=
+  { R with overdue := fun _ _ => .late }
+
+/-- A wrong remote client: one that finds that it cannot tell what was done on a host that gave no
+answer to its handshake in time, though linger had written it nothing. -/
+@[expose]
+def RemoteClient.overdueDoubting (R : RemoteClient) : RemoteClient :=
+  { R with overdue := fun _ _ => .untold }
+
+/-- A wrong remote client: one that finds that it cannot tell what was done on a host that gave no
+answer in time to a call that changes nothing there, as a listing's or a capture's. -/
+@[expose]
+def RemoteClient.readsDoubting (R : RemoteClient) : RemoteClient :=
+  { R with overdue := fun method written => if written then .untold else R.overdue method written }
+
+/-- A wrong remote client: one that says of a host that gave no answer in time only that none
+came, dropping what its transport wrote on standard error, which says why. -/
+@[expose]
+def RemoteClient.overdueMutes (R : RemoteClient) : RemoteClient :=
+  { R with overdueSays := fun host untold _ => R.overdueSays host untold [] }
+
 /-- A wrong remote client: one that takes of each frame of a host's table the grid alone, as if
 nothing passed. -/
 @[expose]

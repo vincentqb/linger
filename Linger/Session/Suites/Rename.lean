@@ -19,7 +19,8 @@ refusals change nothing; a rename and a start of one name at once leave one sess
 session the old layout keyed by its name lists, is captured, attaches and is killed as before,
 and one whose daemon an older linger started is not renamed; `LINGER_SESSION` holds the ID,
 which the rename keeps, and a `wait` begun before a rename answers; an entry a person wrote
-with a newline after its ID leads to its session; and an entry an older linger left under a name
+with a newline after its ID leads to its session; a rename that waits on a stopped daemon holds
+up no rename of another session; and an entry an older linger left under a name
 with a bidirectional control moves on the next command to the name with `_` for it, or to the
 first of `-2`, `-3`, … after that which no session has, live or saved. -/
 
@@ -397,6 +398,55 @@ private def stoppedChecks (e : Env) : IO Unit := do
   finally
     e.killAll #["slow-a", "slow-b", "lock-a", "lock-b", "held-a", "held-b"]
 
+/-- A rename asks a session's daemon before it takes the names lock, so that one that waits on a
+daemon holds up no other: while a rename of a session whose daemon is stopped waits, connected to
+the daemon, a rename of another session is done, and the first renames its session once the daemon
+runs again. -/
+private def apartChecks (e : Env) : IO Unit := do
+  try
+    let (stuckRc, _, _) ← e.cli #["start", "stuck-a", "/bin/cat"]
+    let (freeRc, _, _) ← e.cli #["start", "free-a", "/bin/cat"]
+    let pid ← e.info "stuck-a" "pid"
+    let seen ←
+      e.withDaemon "stuck-a" fun daemon => do
+          let signalled ← daemon.signal sigstop
+          let halted ← await "the daemon of stuck-a to stop" (stopped daemon.pid)
+          let renamer ←
+            spawnGuarded
+                { cmd := e.bin, args := #["rename", "stuck-a", "stuck-b"], env := e.procEnv,
+                  stdin := .null, stdout := .null, stderr := .piped }
+          try
+            -- the rename has looked the name up and asks the stopped daemon
+            let asking ←
+              await "the rename of stuck-a to connect to its daemon" do
+                  return (← socketsHeld renamer.pid).any (· > 0)
+            let (freeRenamed, _, freeErr) ← e.cli #["rename", "free-a", "free-b"]
+            let waiting := (← renamer.tryWait).isNone
+            discard <| daemon.signal sigcont
+            let running ←
+              await "the daemon of stuck-a to run again" (return !(← stopped daemon.pid))
+            let rc ← waitOrKill renamer hangMs
+            let said ← renamer.stderr.readToEnd
+            return (signalled && halted && asking && running, freeRenamed, freeErr, waiting, rc,
+                said)
+          finally
+            discard <| daemon.signal sigcont
+            reapOrKill renamer 1000
+    match seen with
+    | none =>
+      expect false "no daemon answered for stuck-a"
+    | some (held, freeRenamed, freeErr, waiting, rc, said) =>
+      expect
+          (stuckRc == 0 && freeRc == 0 && held && freeRenamed == 0 && waiting && rc == some 0 &&
+            pid.isSome &&
+            (← e.info "stuck-b" "pid") == pid &&
+            (← e.info "free-b" "pid").isSome)
+          s!"a rename that waits on a stopped daemon holds up no rename of another session, and \
+            renames its own once the daemon runs again ({held}, {freeRenamed}: \
+            {freeErr.trimAscii}, waiting {waiting}, {rc}: {said.trimAscii})"
+  finally
+    e.killAll #["stuck-a", "stuck-b", "free-a", "free-b"]
+
 /-- An entry an older linger left under a name with a bidirectional control, which no linger
 since gives a session, moves on the next command to the name `Names.migrate` gives it, with `_`
 for the control, as a rename moves one: an entry moved by hand to `a`, U+202E and `b`, the
@@ -478,6 +528,7 @@ def run : IO UInt32 :=
       handChecks e
       textNameChecks e
       stoppedChecks e
+      apartChecks e
       migrationChecks e
     finally
       e.endSessions

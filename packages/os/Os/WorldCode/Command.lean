@@ -2,6 +2,7 @@ module
 
 public import Os.WorldCode
 import Os.CoreCode.Tail
+import Os.CoreCode.Write
 public import Std.Sync.Mutex
 
 public section
@@ -230,21 +231,79 @@ private def End.next (e : End) : IO (Option ByteArray) := do
   | none =>
     return none
 
+/-- How long one wait of a talk's read or write lasts before it looks again at its deadline and at
+whether a close was asked of its end: a fifth of a second, so that an end closed meanwhile or a
+deadline passed ends the wait within it. -/
+def sliceMs : Nat := 200
+
+/-- Whether a close of the end was asked, or it is closed: no read or write takes it any more. -/
+def End.closing (e : End) : BaseIO Bool := do
+  let s ← e.state.get
+  return s.closing || s.fd.isNone
+
+/-- What a read of an end that waits until a deadline got (`End.nextBy`). -/
+inductive Got where
+  /-- The next bytes, as they came, at most 64 KiB. -/
+  | bytes (bytes : ByteArray)
+  /-- The end of the stream, a read that failed, or a close asked of the end. -/
+  | ended
+  /-- Nothing, before the deadline passed. -/
+  | late
+
+/-- The next bytes of a read end, as `End.next` reads them, waiting for them until `deadline`, when
+given: the end is polled a slice at a time (`sliceMs`), and after each slice the deadline and the
+end's close are looked at again, so that a read stops within a slice of the deadline, `late`, or of
+a close asked of the end, `ended`, though its writer never writes or ends. A poll that says the end
+can be read leaves a read that does not wait. -/
+def End.nextBy (e : End) (deadline : Option Nat) : IO Got := do
+  repeat
+    if ← e.closing then
+      return .ended
+    let now ← Os.Shell.monotonicMs
+    let slice ←
+      match deadline with
+      | some due =>
+        if due ≤ now then
+          return .late
+        pure (min sliceMs (due - now))
+      | none =>
+        pure sliceMs
+    let ready ←
+      try
+        e.use fun fd => do
+            let revents ← Os.Shell.poll #[fd] #[Os.Shell.POLLIN] (Int32.ofNat slice)
+            return (revents[0]?.getD 0) != 0
+      catch _ =>
+        pure (some true)
+    match ready with
+    | none =>
+      return .ended
+    | some false =>
+      continue
+    | some true =>
+      match ← e.next with
+      | some bytes =>
+        return .bytes bytes
+      | none =>
+        return .ended
+  return .ended
+
 /-- How much of the end of a command's standard error a talk keeps: its last 64 KiB. -/
 def Talk.errorsCap : Nat := 64 * 1024
 
 /-- Read `e` to its end as it comes, so that its writer never waits on a full pipe, keeping its end
-(`Os.Tail`): its last lines, at most `Talk.errorsCap` bytes. A transport tells why it failed last,
-after whatever it wrote first, so the end of what it wrote is what tells it. -/
+(`Os.Tail`): its last lines, at most `Talk.errorsCap` bytes, until it ends or a close is asked of
+it (`End.nextBy`). A transport tells why it failed last, after whatever it wrote first, so the end
+of what it wrote is what tells it. -/
 private def drainTail (e : End) : IO ByteArray := do
   let mut tail : Os.Tail := {}
   repeat
-    let some bytes ← e.next | break
+    let .bytes bytes ← e.nextBy none | break
     tail := tail.add Talk.errorsCap bytes
   return tail.lines Talk.errorsCap
 
 /-- A command its owner converses with, on pipes whose ends this process keeps (`End`): its
-standard input, which the owner writes while it holds it open (`Talk.say`), its standard output,
+standard input, which the owner writes while it holds it open (`Talk.writeBy`), its standard output,
 which the owner reads as it comes (`Talk.read`), and its standard error, which a dedicated task
 reads to its end as it comes, keeping its last lines (`Talk.errors`). Every signal and reap of the
 process looks first at how it ended (`ended`), so that none reaches its id once it was reaped,
@@ -258,6 +317,9 @@ structure Talk where
   output : End
   /-- The last lines of its standard error, read to the end on a dedicated task. -/
   stderr : Task (Except IO.Error ByteArray)
+  /-- The read end of its standard error, which that task reads, and which a close asked of it
+  ends (`Talk.errorsBy`). -/
+  errorEnd : End
   /-- Whether it leads a session and process group of its own. -/
   isolated : Bool
   /-- How it ended, once reaped: its exit status, 128 + N when signal N ended it, or why it could
@@ -266,21 +328,26 @@ structure Talk where
 
 /-- Start `executable` with `args`, its standard input and output on pipes its owner holds and its
 standard error read to the end on a dedicated task, of which its last lines are kept: the talk, or
-why the program could not start (`Os.Shell.trySpawnPiped`). An `isolated` command leads a new
-session and process group, so that it reaches no terminal; any other shares this process's group
-and terminal, as a transport asking its user for a password does. Either starts with every signal
-at its default action, none blocked and no descriptor open but its standard three. -/
+why the program could not start (`Os.Shell.trySpawnPiped`). Its standard input's end here does not
+block, which no other program sees, as it shares none of this process's ends. An `isolated` command
+leads a new session and process group, so that it reaches no terminal; any other shares this
+process's group and terminal, as a transport asking its user for a password does. Either starts
+with every signal at its default action, none blocked and no descriptor open but its standard
+three. -/
 def talk (executable : String) (args : Array String) (isolated : Bool) :
     IO (Except Os.Shell.SpawnFailure Talk) := do
   match ← Os.Shell.trySpawnPiped executable args isolated with
   | .error failure =>
     return .error failure
   | .ok piped =>
+    -- this process's own end, which no other program shares: a write that would wait returns
+    -- (`Talk.writeBy`)
+    Os.Shell.setNonblock piped.input
     let errors ← End.of piped.errors
     let stderr ← IO.asTask (drainTail errors) Task.Priority.dedicated
     return .ok
         { pid := piped.pid, input := ← End.of piped.input, output := ← End.of piped.output, stderr,
-          isolated, ended := ← Std.Mutex.new none }
+          errorEnd := errors, isolated, ended := ← Std.Mutex.new none }
 
 /-- Write `bytes` whole to the command's standard input: whether all of it was written, which it is
 not once the input is closed or the command no longer reads it. -/
@@ -290,9 +357,59 @@ private def Talk.write (t : Talk) (bytes : ByteArray) : IO Bool := do
   catch _ =>
     return false
 
-/-- Write `text` to the command's standard input: whether all of it was written, which it is not
-once the input is closed or the command no longer reads it. -/
-def Talk.say (t : Talk) (text : String) : IO Bool := t.write text.toUTF8
+/-- What a write of a talk's input that waits until a deadline came to (`Talk.writeBy`). -/
+inductive Wrote where
+  /-- Every byte was written. -/
+  | whole
+  /-- The input closed, or the command no longer reads it, after this many bytes. -/
+  | broken (count : Nat)
+  /-- The deadline passed after this many bytes, the command taking no more. -/
+  | late (count : Nat)
+
+/-- How many bytes a write wrote before it ended (`Talk.writeBy`): all of `size` when whole. -/
+def Wrote.count (size : Nat) : Wrote → Nat
+  | .whole => size
+  | .broken count | .late count => count
+
+/-- Write `bytes` whole to the command's standard input, attempt after attempt, each from where the
+last one stopped, as `Os.Write.next` decides, until `deadline`, when given: an input that takes
+nothing is polled a slice at a time (`sliceMs`), and after each slice the deadline and the input's
+close are looked at again, so that a write stops within a slice of the deadline, `late`, or of a
+close asked of the input, `broken`, though the command never reads it, each with how many bytes it
+wrote. Its end does not block (`talk`), so no attempt waits. -/
+def Talk.writeBy (t : Talk) (bytes : ByteArray) (deadline : Option Nat) : IO Wrote := do
+  let mut off := 0
+  repeat
+    if ← t.input.closing then
+      return .broken off
+    let attempt ←
+      try
+        t.input.use (Os.Shell.write · bytes (USize.ofNat off))
+      catch _ =>
+        pure none
+    let some result := attempt | return .broken off
+    match Os.Write.next bytes.size off result with
+    | .done =>
+      return .whole
+    | .write to =>
+      off := to
+    | .gone =>
+      return .broken off
+    | .await =>
+      let now ← Os.Shell.monotonicMs
+      let slice ←
+        match deadline with
+        | some due =>
+          if due ≤ now then
+            return .late off
+          pure (min sliceMs (due - now))
+        | none =>
+          pure sliceMs
+      try
+        discard <| t.input.use fun fd => Os.Shell.poll #[fd] #[Os.Shell.POLLOUT] (Int32.ofNat slice)
+      catch _ =>
+        return .broken off
+  return .broken off
 
 /-- Close the command's standard input, so that it reads its end, once no write is under way. -/
 def Talk.hangUp (t : Talk) : IO Unit := t.input.close
@@ -301,10 +418,26 @@ def Talk.hangUp (t : Talk) : IO Unit := t.input.close
 once its output ends or cannot be read, after which the output is closed. -/
 def Talk.read (t : Talk) : IO (Option ByteArray) := t.output.next
 
+/-- The next bytes the command writes to its standard output, as `Talk.read` reads them, waiting
+for them until `deadline`, when given, and ending within a slice of a close of the output
+(`End.nextBy`). -/
+def Talk.readBy (t : Talk) (deadline : Option Nat) : IO Got := t.output.nextBy deadline
+
 /-- The last lines the command wrote to its standard error, once it has ended it, at most
 `Talk.errorsCap` bytes: empty when they are not text. -/
 def Talk.errors (t : Talk) : IO String := do
   return ((← IO.wait t.stderr).toOption.bind String.fromUTF8?).getD ""
+
+/-- The last lines the command wrote to its standard error, as `Talk.errors` gives them, once it
+ended it or `deadline` passed: past it, its reading is closed (`End.nextBy`), so that a descendant
+that holds it open and writes nothing, as one the command left running does, holds no caller,
+which gets what was read by then. -/
+def Talk.errorsBy (t : Talk) (deadline : Nat) : IO String := do
+  while !(← IO.hasFinished t.stderr) do
+    unless ← Os.Shell.nap deadline 10 do
+      t.errorEnd.close
+      break
+  t.errors
 
 /-- The command's exit status once it has ended, 128 + N when signal N ended it, without waiting:
 reaped now when it has ended and is not yet, none while it runs. A command that cannot be reaped,
@@ -374,6 +507,49 @@ def Talk.stop (t : Talk) : IO Unit := do
   catch _ =>
     pure ()
   t.output.close
+
+/-- The command's exit status once it has ended, looked at until `deadline` as `Talk.wait` looks,
+each pause cut short at the deadline (`Os.Shell.nap`): none when it still runs then. -/
+def Talk.waitBy (t : Talk) (deadline : Nat) : IO (Option UInt32) := do
+  let mut step := 1
+  repeat
+    if let some status← t.tryWait then
+      return some status
+    unless ← Os.Shell.nap deadline step do
+      return ← t.tryWait
+    step := min 50 (2 * step)
+  return none
+
+/-- Close the command's standard input and wait for it to end until `deadline`: its exit status, or,
+when it still runs then, the status `Talk.stop` leaves once it ended it, 128 + 9. -/
+def Talk.finishBy (t : Talk) (deadline : Nat) : IO UInt32 := do
+  t.hangUp
+  if let some status← t.waitBy deadline then
+    return status
+  t.stop
+  return (← t.tryWait).getD (128 + 9)
+
+/-- Send the command signal `signal` unless it was reaped, and signal nothing after its reap
+(`Talk.ended`), as `Talk.kill` does. -/
+private def Talk.signal (t : Talk) (signal : UInt32) : IO Unit := do
+  t.ended.atomically do
+      if (← get).isNone then
+        try
+          Os.Shell.kill t.pid signal
+        catch _ =>
+          pure ()
+
+/-- End the command, its owner having given it up: as `Talk.stop` does, at once for one that leads a
+group of its own, whose whole group it kills; and for one that shares this process's terminal,
+after SIGTERM first and up to `graceMs` for it to end, since a program that changed the terminal,
+as ssh asking for a password turns its echo off, puts it back as SIGTERM ends it, which SIGKILL
+leaves it no time to do. -/
+def Talk.endBy (t : Talk) (graceMs : Nat) : IO Unit := do
+  t.hangUp
+  unless t.isolated do
+    t.signal 15
+    discard <| t.waitBy ((← Os.Shell.monotonicMs) + graceMs)
+  t.stop
 
 /-- A command given its input whole, whose standard output a dedicated task reads, held by one
 owner until it collects the command with `Feeding.poll` or `Feeding.finish` or retires it with

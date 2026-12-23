@@ -55,8 +55,11 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     longer than replySilenceMs (10 s).
 #   App/WorldCode/Remote: a remote attach's or table's bridge, the client's connection, with no
 #     timeout: it wakes only for what the client sends and its leaving; and, once the client let
-#     it go, the host's end, every 20 ms for at most endMs (10 s), after which its transport is
-#     stopped.
+#     it go, the relay of what it sent and then the host's end, each every 20 ms for at most endMs
+#     (10 s), after which its transport is stopped. A command's reads and writes of its host's
+#     `serve` wait as its talk's do, below, each answer it awaits until its method's
+#     `Serve.remote.answerMs` (`remoteWaitMs`, 5 min) from when it began to write the call, the
+#     handshake's among them and a bridge's, and its host's end once its answers came, endMs.
 #   App/WorldCode/Serve: standard input, with no timeout: `serve` wakes only for input, and
 #     `serve-table` for its pane's input once its table opened, a closed standard output, and its
 #     table's opening and end; while a subscription is open, its sampler's next
@@ -69,7 +72,10 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     as an attach's and its mirror's as a watch's; each line's look at every attach's
 #     connection, whether its daemon hung up on it, which does not wait; and, once input ended
 #     while a control awaits its daemon's confirmation or its host's answer, at most
-#     replySilenceMs (10 s) for them, after which each still awaiting is answered that none came.
+#     replySilenceMs (10 s) for them, after which each still awaiting is answered that none came;
+#     and a line its output does not take at once, every 200 ms, with no deadline while its input
+#     is open, and once its input ended or hung up, for at most replySilenceMs (10 s) in which the
+#     output takes nothing (`emitBy`).
 #   Import/WorldCode: tmux's configuration and each read of a pane archive, every 10 ms for at most
 #     commandMs (10 s).
 #   packages/os, Os/WorldCode: `nap` and `pause`, the only sleeps; a full write's wait for its
@@ -87,7 +93,13 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     every 10 ms until the deadline its caller gives; Os/WorldCode/Command: a stopped
 #     command's output, every 5 ms for its grace period; a talk's end (`Talk.wait`), once its input
 #     closed or it was killed, as a wait for a child's end waits, with no deadline (`pause`), looking
-#     again after a pause that doubles from 1 ms to 50 ms.
+#     again after a pause that doubles from 1 ms to 50 ms; a talk's read of its output and its
+#     write of its input, in slices of sliceMs (200 ms), with no deadline but its caller's
+#     (`Talk.readBy`, `Talk.writeBy`), and the end of a talk that writes to its standard error, every
+#     10 ms until the deadline its caller gives (`Talk.errorsBy`); a talk's end until a deadline, as
+#     `Talk.wait` looks but each pause cut short at it (`Talk.waitBy`), for `Talk.finishBy`'s
+#     deadline and, for a talk that shares this process's terminal, the grace `Talk.endBy` gives it
+#     after SIGTERM.
 #   Selector/WorldCode: the picker, every 50 ms while it is open, for keys, the escape deadline and
 #     a listing each second.
 #   Session/CoreSpec: no timer: `Failures.nap` is how long the daemon's loop naps after a failed
@@ -136,7 +148,7 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     reads, every 10 ms until the deadline of the read that waits for them: heldNameMs (50 s)
 #     from its start for a command's, and the deadline a listing shares with the daemons it asks
 #     for a listing's and a summary's.
-timers="$(code_grep '(IO[.]sleep [^[:space:]]|← poll [^[:space:]]|(^|[[:space:].])nap [^[:space:]]|(^|[[:space:].])pause ([0-9]|[[:alpha:]_][[:alnum:]_]*$))' 'Linger/*.lean' \
+timers="$(code_grep '(IO[.]sleep [^[:space:]]|← poll [^[:space:]]|Os[.]Shell[.]poll [^[:space:]]|(^|[[:space:].])nap [^[:space:]]|(^|[[:space:].])pause ([0-9]|[[:alpha:]_][[:alnum:]_]*$))' 'Linger/*.lean' \
     ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
     'packages/*.lean' ':!packages/*/Suites/*' ':!packages/*/Proofs/*' ':!packages/*/Tests/*' \
     ':!packages/*/WorldCode/Checks.lean' ':!packages/*/WorldCode/Checks/*' \
@@ -154,11 +166,13 @@ Linger/App/WorldCode/Api.lean: discard <| nap (first + Linger.App.client.heldNam
 Linger/App/WorldCode/Api.lean: discard <| nap (deadline.elim next (min next)) 1000
 Linger/App/WorldCode/Api.lean: discard <| nap (taken + Linger.App.client.heldNameMs) 20
 Linger/App/WorldCode/Remote.lean: let _ ← poll #[ours] #[POLLIN] (-1)
+Linger/App/WorldCode/Remote.lean: unless ← nap letGo 20 do
 Linger/App/WorldCode/Remote.lean: unless ← nap deadline 20 do
 Linger/App/WorldCode/Serve.lean: if ← nap next sampleMs then
 Linger/App/WorldCode/Serve.lean: let _ ← poll #[fd] #[POLLIN] (-1)
 Linger/App/WorldCode/Serve.lean: let _ ← poll #[fd] #[POLLIN] (-1)
 Linger/App/WorldCode/Serve.lean: let revents ← poll #[fd] #[POLLIN] 0
+Linger/App/WorldCode/Serve.lean: let revents ← poll #[stdoutFd] #[POLLOUT] 200
 Linger/App/WorldCode/Serve.lean: discard <| nap deadline silence
 Linger/App/WorldCode/Serve.lean: let _ ← poll fds (fds.map fun _ => POLLIN) (-1)
 Linger/App/WorldCode/Serve.lean: let revents ← poll fds (if now.opened then #[POLLIN, 0, POLLIN] else #[POLLIN, 0]) (-1)
@@ -200,7 +214,11 @@ packages/os/Os/WorldCode.lean: return (← poll #[p.fd] #[POLLIN] 0).any (· &&&
 packages/os/Os/WorldCode.lean: unless ← nap deadline 10 do
 packages/os/Os/WorldCode.lean: pause 10
 packages/os/Os/WorldCode/Command.lean: unless ← Os.Shell.nap deadline 5 do
-packages/os/Os/WorldCode/Command.lean: Os.Shell.pause step'
+packages/os/Os/WorldCode/Command.lean: let revents ← Os.Shell.poll #[fd] #[Os.Shell.POLLIN] (Int32.ofNat slice)
+packages/os/Os/WorldCode/Command.lean: discard <| t.input.use fun fd => Os.Shell.poll #[fd] #[Os.Shell.POLLOUT] (Int32.ofNat slice)
+packages/os/Os/WorldCode/Command.lean: unless ← Os.Shell.nap deadline 10 do
+packages/os/Os/WorldCode/Command.lean: Os.Shell.pause step
+packages/os/Os/WorldCode/Command.lean: unless ← Os.Shell.nap deadline step do'
 [ "$timers" = "$expected_timers" ] \
   || fail "the program's timers changed; name each here with its bound, or wait on an event instead:
 $timers"

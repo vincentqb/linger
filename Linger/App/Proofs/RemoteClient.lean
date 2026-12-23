@@ -39,6 +39,18 @@ theorem remote_unheard : remote.unheard = Remote.unheard := rfl
 @[simp]
 theorem remote_listing : remote.listing = Remote.listing := rfl
 
+/-- linger waits for a host's answer to a call of each method as long as `Remote.answerMs` says. -/
+@[simp]
+theorem remote_answerMs : remote.answerMs = Remote.answerMs := rfl
+
+/-- linger finds of a host that gave no answer in time what `Remote.overdue` finds. -/
+@[simp]
+theorem remote_overdue : remote.overdue = Remote.overdue := rfl
+
+/-- linger says of a host that gave no answer in time the lines `Remote.overdueSays` gives. -/
+@[simp]
+theorem remote_overdueSays : remote.overdueSays = Remote.overdueSays := rfl
+
 /-- linger relays a host's attach as `Remote.relay` relays it. -/
 @[simp]
 theorem remote_relay : remote.relay = Remote.relay := rfl

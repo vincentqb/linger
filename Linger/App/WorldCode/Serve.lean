@@ -8,6 +8,7 @@ import Terminal.CoreCode.Vt
 import Terminal.CoreCode.Mediation
 public import Std.Sync.Mutex
 import Linger.App.CoreCode.Screener
+import Os.CoreCode.Write
 
 public section
 
@@ -31,7 +32,10 @@ run with room (`Roomy`): past them `serve` reads no more input until one has ans
 written. It waits only for input, its requests, its writer and, while a subscription is open, its
 sampler's deadline: once standard input ends (`Event.ended`), it ends its watches and writes the
 response of every line it read, each once its requests answer, and the end of every watch, then
-exits, finding `done`; only a failed or closed output ends it first, finding `refused`.
+exits, finding `done`; only a failed or closed output ends it first, finding `refused`, or one that
+takes nothing for `Client.replySilenceMs` once input ended or its writer hung up (`emitBy`), and a
+client that reads slowly is never cut while its input is open. An input that cannot be read ends
+as one that ended does, and `serve` then finds `refused`, saying why.
 
 A watch, an attach or a table a line opens is followed as the watch the step opened is
 (`Machine.watching`), the one its call opens (`Call.watch?`), never by its method's name. A watch of
@@ -203,10 +207,6 @@ other wake need follow, its daemon sending nothing back and no request answering
 private def reroom (wake : Std.Condvar) (change : Room → Room) : Std.AtomicT Shared IO Unit := do
   modify fun s => { s with room := change s.room }
   wake.notifyAll
-
-/-- Write one message, its line (`Serve.line`): JSON text, which holds no C0 control, DEL, C1
-control, U+2028 or U+2029 as itself (`render_no_control`), then a newline. -/
-private def emit (out : ExactJSON.Value) : IO Unit := writeAll stdoutFd (Serve.line out).toUTF8
 
 /-- Ask the daemon of the watch under `key` for its `info`, on the watch's connection, unless a
 request waits there for its answer already: the answer wakes the watcher, after the output that came
@@ -1050,6 +1050,52 @@ private def hungUp (fd : UInt32) : IO Bool := do
   let revents ← poll #[fd] #[POLLIN] 0
   return (revents[0]?.getD 0) &&& (POLLHUP ||| POLLERR) != 0
 
+/-- How many bytes of a message's line one write takes at most: what a pipe takes whole once a poll
+says it has room, `PIPE_BUF`, 4096 bytes on Linux and 512 on macOS, so that no write of standard
+output, which blocks as the client left it, waits. -/
+private def pieceCap : Nat := if System.Platform.isOSX then 512 else 4096
+
+/-- Write one message, its line (`Serve.line`): JSON text, which holds no C0 control, DEL, C1
+control, U+2028 or U+2029 as itself (`render_no_control`), then a newline, a piece at a time
+(`pieceCap`), each once standard output has room for it, attempt after attempt as `Os.Write.next`
+decides: a client that reads slowly holds the writer back, never cut, however long it takes. Once
+`gone` says that the client's input ended or hung up, an output that takes nothing for
+`Client.replySilenceMs` fails, as a closed output fails, so that no client that went holds the
+connection for ever. -/
+private def emitBy (gone : IO Bool) (out : ExactJSON.Value) : IO Unit := do
+  let bytes := (Serve.line out).toUTF8
+  let silence := Linger.Session.Shell.Client.replySilenceMs.toNatClampNeg
+  let mut off := 0
+  -- since when the output took nothing once the client went
+  let mut stalled : Option Nat := none
+  while off < bytes.size do
+    let revents ← poll #[stdoutFd] #[POLLOUT] 200
+    let ready := revents[0]?.getD 0
+    if ready &&& (POLLERR ||| POLLHUP ||| POLLNVAL) != 0 then
+      throw (IO.userError "standard output closed")
+    let piece := bytes.extract off (off + pieceCap)
+    let mut next : Os.Write.Next := .await
+    if ready &&& POLLOUT != 0 then
+      next := Os.Write.next piece.size 0 (← write stdoutFd piece 0)
+    match next with
+    | .done =>
+      off := off + piece.size
+      stalled := none
+    | .write to =>
+      off := off + to
+      stalled := none
+    | .gone =>
+      throw (IO.userError "standard output closed")
+    | .await =>
+      if ← gone then
+        let now ← monotonicMs
+        match stalled with
+        | none =>
+          stalled := some now
+        | some since =>
+          if since + silence ≤ now then
+            throw (IO.userError s!"standard output took nothing for {silence} ms once input ended")
+
 /-- Hand the machine a line, read as `read`, once there is room for what it asks: perform each
 request it performs on a thread of its own, in `env`'s namespace, a watch, an attach or a table it
 opened followed, and counted as followed from the step that hears the line (`Shared.following`):
@@ -1184,11 +1230,21 @@ private def readLines (woken : Option UInt32) (stop : IO Bool)
 /-- **Serve one connection** on standard input and output until standard input ends, performing
 its requests in `env`'s namespace: once input ends, it ends its watches and writes the response of
 every line it read, each once its requests answer, and the end of every watch, then exits, `done`;
-only a failed or closed output ends it first, `refused`. -/
+only a failed or closed output ends it first, `refused`, or one that takes nothing for
+`Client.replySilenceMs` once input ended or hung up (`emitBy`). An input that cannot be read ends
+as one that ended does, and the connection then finds `refused`, saying why. -/
 def run (env : Api.Env) : IO Api.Found := do
-  let m ← Machine.start emit
-  discard <| readLines none m.broken (m.hear env)
-  m.finish
+  let ended ← IO.mkRef false
+  let m ← Machine.start (emitBy (return (← ended.get) || (← hungUp stdinFd)))
+  let read ← (readLines none m.broken (m.hear env)).toBaseIO
+  ended.set true
+  let found ← m.finish
+  match read with
+  | .error err =>
+    env.say { text := s!"standard input could not be read: {err}" }
+    return .refused
+  | .ok _ =>
+    return found
 
 /-- A wake of a loop that polls: a pair of sockets, `woken`, which the loop polls and reads, and
 `waking`, which any thread writes a byte to without waiting, and whether the pair is open, which
@@ -1242,19 +1298,24 @@ The pane's lines are read once the table is open, so that a control the pane sen
 the session, and no more once the table ended, the peer writing nothing after its last frame, or the
 pane's output was lost, which the poll of standard output notices, as the failure of a write does.
 Once the table ends, it ends with the answer an attach gives of how the session ended, saying on
-standard error what the table's request said; when the pane's input ends first, or its output is
-lost, the table lets the session go, which runs on, and it ends as `serve` does, `done`, or
-`refused` when its output was lost. -/
+standard error what the table's request said; when the pane's input ends first, or cannot be read,
+or its output is lost, the table lets the session go, which runs on, and it ends as `serve` does,
+`done`, or `refused` when its output was lost or its input could not be read, saying why. Once the
+pane's loop is over, or the pane's input hung up, an output that takes nothing for
+`Client.replySilenceMs` is lost (`emitBy`). -/
 def table (env : Api.Env) (target : String) (readOnly : Bool) : IO Api.Found := do
   let (state, started) := Linger.App.Serve.peer.start target readOnly
   let peer ← Std.Mutex.new state
   let lost ← IO.mkRef false
+  -- whether the pane's loop is over, after which an output that takes nothing fails (`emitBy`)
+  let finishing ← IO.mkRef false
   -- the table's opening and its end, and a lost output, wake the pane's loop; a writer the table
   -- started that wakes it once the table has ended writes nothing (`Waker`)
   let waker ← Waker.new
   let woken := waker.woken
   try
     let wakeLoop : IO Unit := waker.wake
+    let emit := emitBy (return (← finishing.get) || (← hungUp stdinFd))
     let tell (effects : List Table.Peer.Effect) : Std.AtomicT Table.Peer.State IO Unit := do
       for line in Table.Peer.writes effects do
         if !(← lost.get) then
@@ -1279,6 +1340,7 @@ def table (env : Api.Env) (target : String) (readOnly : Bool) : IO Api.Found := 
     for line in Table.Peer.asks started do
       m.hear env (.ok line)
     let mut lines := Linger.App.Serve.json.start
+    let mut unreadable : Option IO.Error := none
     repeat
       let now ← peer.atomically get
       if Linger.App.Serve.peer.ended now || (← lost.get) || (← m.broken) then
@@ -1292,10 +1354,13 @@ def table (env : Api.Env) (target : String) (readOnly : Bool) : IO Api.Found := 
         lost.set true
         break
       if now.opened && (revents[2]?.getD 0) != 0 then
-        match ← read stdinFd 65536 with
-        | none =>
+        match ← (read stdinFd 65536).toBaseIO with
+        | .error err =>
+          unreadable := some err
           break
-        | some chunk =>
+        | .ok none =>
+          break
+        | .ok (some chunk) =>
           let (next, ended) := Linger.App.Serve.json.feed lines chunk.toList
           lines := next
           for line in ended do
@@ -1309,6 +1374,7 @@ def table (env : Api.Env) (target : String) (readOnly : Bool) : IO Api.Found := 
                   return Table.Peer.asks effects
             for ask in asks do
               m.hear env (.ok ask)
+    finishing.set true
     let last ← peer.atomically get
     if !Linger.App.Serve.peer.ended last then
       -- the pane went, its input or its output: the table lets the session go, which runs on
@@ -1318,6 +1384,9 @@ def table (env : Api.Env) (target : String) (readOnly : Bool) : IO Api.Found := 
               (ExactJSON.toValue ({ subscription := Table.Peer.table } : Subscription))))
     let found ← m.finish
     if ← lost.get then
+      return .refused
+    if let some err := unreadable then
+      env.say { text := s!"standard input could not be read: {err}" }
       return .refused
     match (← peer.atomically get).ending with
     | some ending =>

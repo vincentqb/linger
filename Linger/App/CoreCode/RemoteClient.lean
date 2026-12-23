@@ -125,6 +125,9 @@ def remote : RemoteClient where
   said := Remote.said
   rows := Remote.rows
   unheard := Remote.unheard
+  answerMs := Remote.answerMs
+  overdue := Remote.overdue
+  overdueSays := Remote.overdueSays
   listing := Remote.listing
   relay := Remote.relay
   tableRelay := Remote.tableRelay

@@ -11,12 +11,16 @@
 # nothing: serve's sampler's next listing, sampleMs (1 s), a daemon's next try at a connection it
 # could not accept, acceptRetryMs (1 s), its look whether a checkpoint's save ended, saveCheckMs
 # (50 ms), its next round after a poll round that failed, napMs (100 ms, doubling up to napCapMs,
-# a second), and its look for the end of a program whose terminal closed, reapWaitMs (10 ms,
-# doubling up to a second); a key's wait, the chooser's for the rest of a key's sequence, escapeMs
-# (150 ms), as readline and fzf wait, which `Input.Seq.waits` says only whether a sequence takes;
-# or a fence's wait for the daemon's own off-loop writes, Disk.waitMs (5 s), after which it goes on
-# without them and says so, deciding nothing of them: a write that has not landed runs on, and a
-# name whose writes are late stays held until the last is over (`late_disk_told`).
+# a second), its look for the end of a program whose terminal closed, reapWaitMs (10 ms, doubling
+# up to a second), and a talk's look again at its deadline and at its end's close as it reads or
+# writes a host's `serve`, sliceMs (200 ms); a key's wait, the chooser's for the rest of a key's
+# sequence, escapeMs (150 ms), as readline and fzf wait, which `Input.Seq.waits` says only whether
+# a sequence takes; a fence's wait for the daemon's own off-loop writes, Disk.waitMs (5 s), after
+# which it goes on without them and says so, deciding nothing of them: a write that has not landed
+# runs on, and a name whose writes are late stays held until the last is over (`late_disk_told`);
+# or a cleanup's grace after a verdict, a transport's endGraceMs (1 s), which linger gives a
+# transport it ended, its answer overdue, to put its terminal back after SIGTERM before SIGKILL,
+# and which decides nothing of the verdict.
 dl_hang="$(sed -n 's/^def hangMs : Nat := \([0-9][0-9]*\)$/\1/p' packages/os/Os/CoreSpec.lean)"
 [ -n "$dl_hang" ] || fail "packages/os/Os/CoreSpec.lean must define the hang bound as \`def hangMs : Nat := N\`"
 dl_patient="$(sed -n '/^def Patient /,/^$/p' Linger/App/CoreSpec.lean \
@@ -24,9 +28,10 @@ dl_patient="$(sed -n '/^def Patient /,/^$/p' Linger/App/CoreSpec.lean \
   | sed -E 's/^Os[.]hangMs ≤ //; s/ = $//; s/^.*[.]//' | sort -u)"
 [ -n "$dl_patient" ] || fail "Linger/App/CoreSpec.lean's \`Patient\` holds no field to the hang bound or to a wait linger states"
 dl_windows='listingMs titleSampleMs remoteQueryTimeoutMs'
-dl_cadences='sampleMs acceptRetryMs saveCheckMs napMs napCapMs reapWaitMs'
+dl_cadences='sampleMs acceptRetryMs saveCheckMs napMs napCapMs reapWaitMs sliceMs'
 dl_keys='escapeMs'
 dl_fences='waitMs'
+dl_cleanups='endGraceMs'
 dl_defs="$(code_grep '^[[:space:]]*((private|protected) )?(def|abbrev) [[:alnum:]_.]*Ms : [[:alnum:]]+ :=|^[[:space:]]+[[:lower:]][[:alnum:]]*Ms : (Nat|Int32) :=' 'Linger/*.lean' \
     ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
     'packages/*.lean' ':!packages/*/Suites/*' ':!packages/*/Proofs/*' ':!packages/*/Tests/*' \
@@ -52,12 +57,12 @@ printf '%s\n' "$dl_defs" | while IFS= read -r dl_line; do
     esac
     printf '%s\n' "$dl_rhs" | grep -Eq "^(Int32[.]ofNat )?[[:alnum:]_.]+[.]$dl_field\$" && dl_ok=1
   done
-  for dl_listed in $dl_windows $dl_cadences $dl_keys $dl_fences; do
+  for dl_listed in $dl_windows $dl_cadences $dl_keys $dl_fences $dl_cleanups; do
     [ "$dl_name" = "$dl_listed" ] && dl_ok=1
   done
-  [ -n "$dl_ok" ] || fail "${dl_line%%:*}: $dl_name := $dl_rhs is shorter than the hang bound, or is no field \`patient\` holds to it; a verdict waits the hang bound, \`Os.hangMs\`, and a sample window, a cadence, a key's wait or a fence's wait joins the list in scripts/gates/deadlines.sh with its reason"
+  [ -n "$dl_ok" ] || fail "${dl_line%%:*}: $dl_name := $dl_rhs is shorter than the hang bound, or is no field \`patient\` holds to it; a verdict waits the hang bound, \`Os.hangMs\`, and a sample window, a cadence, a key's wait, a fence's wait or a cleanup's grace joins the list in scripts/gates/deadlines.sh with its reason"
 done
-for dl_listed in $dl_windows $dl_cadences $dl_keys $dl_fences; do
+for dl_listed in $dl_windows $dl_cadences $dl_keys $dl_fences $dl_cleanups; do
   printf '%s\n' "$dl_defs" \
     | grep -Eq "(def|abbrev) ([[:alnum:]_]+[.])*$dl_listed : |^[^:]+:[0-9]+:[[:space:]]+$dl_listed : " \
     || fail "scripts/gates/deadlines.sh lists $dl_listed, which the program no longer defines"
@@ -66,7 +71,9 @@ done
 # daemon of another runtime directory holds, which holds it while its session runs there, once a
 # second, a cadence; the picker's poll, every 50 ms, a cadence; its listing each second, a cadence;
 # the stop of a listing command it no longer wants, a second after SIGTERM, cleanup after a
-# verdict; an attach's and a saved view's polls for a resize, every 200 ms, and an attach's title
+# verdict; serve's writer's look whether its output has room for a piece of a line, every 200 ms,
+# a cadence, since the silence after which it gives up is `Client.replySilenceMs`, the hang bound;
+# an attach's and a saved view's polls for a resize, every 200 ms, and an attach's title
 # sample once a second, cadences; an attach's look, once its hold filled and it leaves, for more of
 # what its terminal holds, 100 ms after the last, a window that decides only how much of what the
 # person typed the attach reads before the shell that ran it reads the rest; the daemon's notice
@@ -83,6 +90,7 @@ dl_sites="$(code_grep '(monotonicMs[)]|[^[:alnum:]_.]now) [+] (if [^[:space:]]+ 
     ':!packages/*/Solution.lean' ':!packages/*/Theorems/*' \
   | sed -E 's/^([^:]+):[0-9]+:[[:space:]]*/\1: /')"
 expected_sites='Linger/App/WorldCode/Api.lean: let next := (← monotonicMs) + 1000
+Linger/App/WorldCode/Serve.lean: let revents ← poll #[stdoutFd] #[POLLOUT] 200
 Linger/Selector/WorldCode.lean: let ready ← poll fds events 50
 Linger/Selector/WorldCode.lean: nextListing := (← monotonicMs) + 1000
 Linger/Selector/WorldCode.lean: Os.Shell.Command.stop pending 1000

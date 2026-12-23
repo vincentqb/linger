@@ -1696,6 +1696,60 @@ theorem one_request_rejects_keys_unforwarded :
         (App.Serve.RemoteClient.keysUnforwarded App.Serve.remote) Target.impl Display.status := by
   sorry
 
+@[kills one_request]
+theorem one_request_rejects_hurried :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.hurried App.Serve.remote) Target.impl Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_waits_an_hour :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.waitsAnHour App.Serve.remote) Target.impl Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_waits_forever :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.waitsForever App.Serve.remote) Target.impl Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_bounds_wait :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.boundsWait App.Serve.remote) Target.impl Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_overdue_refused :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.overdueRefused App.Serve.remote) Target.impl Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_overdue_late :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.overdueLate App.Serve.remote) Target.impl Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_overdue_doubting :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.overdueDoubting App.Serve.remote) Target.impl Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_reads_doubting :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.readsDoubting App.Serve.remote) Target.impl Display.status := by
+  sorry
+
+@[kills one_request]
+theorem one_request_rejects_overdue_mutes :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.overdueMutes App.Serve.remote) Target.impl Display.status := by
+  sorry
+
 theorem older_hosts :
     App.Serve.Remote.Older App.Serve.remote.heard App.Serve.remote.relay
       App.Serve.remote.tableRelay := by

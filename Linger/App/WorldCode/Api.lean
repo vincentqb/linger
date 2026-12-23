@@ -2388,9 +2388,18 @@ refused `serve` or welcomed as another build does is refused with the one refusa
 to do (`remoteRefusal`, `remoteUnwelcomed`), as is a writable attach or table of `serve`'s on a
 host whose `serve` is of a build before `Serve.Remote.fencedBuild`, naming that build
 (`Serve.Remote.staleRefusal`), and one that answered nothing linger reads is refused, saying what
-its transport wrote and that its `serve` gave no answer (`Serve.Remote.unheard`). -/
+its transport wrote and that its `serve` gave no answer (`Serve.Remote.unheard`). A host whose
+`serve` gave no answer within the wait for it (`Serve.remote.answerMs`), whose transport linger
+ended, finds what `Serve.remote.overdue` finds of the method it awaited and of whether linger wrote
+any of its call, that it cannot tell what was done there or that nothing was, saying what its
+transport wrote and so (`Serve.remote.overdueSays`). -/
 private def remoteReply (env : Env) (request : Request) (host : String)
     (asked : Linger.App.Remote.Asked) : IO Reply := do
+  if let some (method, written) := asked.overdue then
+    let found := Linger.App.Serve.remote.overdue method written
+    for line in Linger.App.Serve.remote.overdueSays host (found == .untold) asked.errors do
+      say env line
+    return { found }
   if let some build := asked.stale then
     say env (Serve.Remote.staleRefusal host build)
     return { found := .refused }
@@ -2428,10 +2437,10 @@ private def remoteAttach (env : Env) (remote : Remote) (transport : Linger.Targe
     match env.tty.bind (·.looks) with
     | some looks =>
       Linger.App.Remote.tableBridge transport remote.terminal env.client host name readOnly looks
-          (env.tty.bind (·.asks))
+          (env.tty.bind (·.asks)) Linger.App.Serve.remote.answerMs
     | none =>
       Linger.App.Remote.bridge transport remote.terminal env.client host name readOnly command
-          (env.tty.bind (·.asks))
+          (env.tty.bind (·.asks)) Linger.App.Serve.remote.answerMs
   match bridged with
   | .error asked =>
     return (← remoteReply env (.attach readOnly target command) host asked).found
@@ -2476,12 +2485,16 @@ private def remoteRequest (env : Env) (request : Request) (name host : String) :
     return { found := ← remoteAttach env remote transport readOnly name host command }
   | .send _ .stdin, none =>
     remoteReply env request host
-        (← Linger.App.Remote.stream transport remote.terminal env.client name (read stdinFd 65536))
+        (←
+          Linger.App.Remote.stream transport remote.terminal env.client name (read stdinFd 65536)
+              Linger.App.Serve.remote.answerMs)
   | _, input =>
     match Linger.App.Serve.remote.call request name ((input.map (·.toList)).getD []) with
     | some (method, params) =>
       remoteReply env request host
-          (← Linger.App.Remote.ask transport remote.terminal env.client method params)
+          (←
+            Linger.App.Remote.ask transport remote.terminal env.client method params
+                Linger.App.Serve.remote.answerMs)
     | none =>
       say env s!"no method of linger serve performs this on '{Linger.Target.Remote.scrub host}'"
       return { found := .invalid }
@@ -3500,9 +3513,16 @@ private def unrenamable (env : Env) (s : Names.Ref) (new : String) : IO (Option 
   | .gone =>
     return none
 
+/-- How many times a rename reads the names and asks their sessions' daemons before it gives up on
+names that changed each time before it took the names lock (`cmdRename`). -/
+private def renameTries : Nat := 3
+
 /-- `rename old new`: give the session `old` leads to the name `new`, as `Names.Rename.plan`
 decides, holding the names lock, under which it first moves each entry an older linger left under a
-name with a bidirectional control, as a command's load does (`Names.loadHeld`). It refuses,
+name with a bidirectional control, as a command's load does (`Names.loadHeld`). It asks the
+sessions' daemons what it decides on before it takes the lock, so that a rename that waits on a
+daemon holds up no other command, and under the lock it reads the names again: when either name
+leads elsewhere by then, it asks again, up to `renameTries` times. It refuses,
 changing nothing, an invalid new name (`invalid`), an
 old name no live or saved session has (`missing`), and, `refused`, a new name a live or saved
 session has, and a session whose daemon this linger does not reach, saying why (`unrenamable`),
@@ -3529,80 +3549,95 @@ private def cmdRename (env : Env) (new old : String) : IO Found := do
   let refusal ← IO.mkRef (none : Option (String × Found))
   -- the name a read of the names directory told nothing of, and why
   let unresolved ← IO.mkRef (none : Option (String × Linger.Session.Names.Unread))
-  let outcome ←
-    Names.withLock do
-        let table ← Names.loadHeld
-        let read ← Names.readAll
-        let unread :=
-          (if valid then [old, new] else [old]).findSome? fun name =>
-            match Linger.Session.names.lookup read name with
-            | .unread why => some (name, why)
-            | .leads _ => none
-        if let some named := unread then
-          unresolved.set (some named)
-          return .refuse .missing
-        let oldId := Linger.Session.names.resolve table old
-        let newId := if valid then Linger.Session.names.resolve table new else none
-        let oldHeld ←
-          match oldId with
-          | some id =>
-            held id
-          | none =>
-            pure false
-        let newHeld ←
-          match newId with
-          | some id =>
-            if oldId == some id then
-              pure true
-            else
-              held id
-          | none =>
-            pure false
-        let older ←
-          if valid && oldHeld && !newHeld then
-            oldId.mapM fun id => do
-                let said ← unrenamable env { name := old, id } new
-                refusal.set said
-                return said.isSome
-          else
-            pure none
-        match Linger.Session.names.renamePlan valid oldHeld (older.getD false) newHeld, oldId with
-        | .move, some id =>
-          let place : IO Bool :=
-            if (table.lookup old).isSome then Names.move old new else Names.create new id
-          let placed ←
-            match newId with
-            | some free =>
-              Paths.withSessionLockBy free ((← monotonicMs) + Linger.App.client.heldNameMs) do
-                  if ← held free then
-                    return false
-                  if (table.lookup new).isSome then
-                    Names.remove new
-                  -- the name's next session is this one, so the session it replaced goes, its
-                  -- final screen as a start's does, and every other file of it, whether or not the
-                  -- name was placed, since the entry removed may have been its last name
-                  let placed ← place
-                  Names.sweepReplaced free
-                  return placed
-            | none =>
-              place
-          unless placed do
-            return .refuse .taken
-          -- the name placed, it leads where `Names.rename` says: to the session's ID
-          -- (`rename_moves`), which no other rename can change while this one holds the lock
-          let after := Linger.Session.names.rename table old new id
+  let mut outcome : Option Linger.Session.Names.Rename.Plan := none
+  for _ in [0:renameTries] do
+    refusal.set none
+    -- the daemons are asked before the names lock is taken, so that a rename that waits on one
+    -- holds up no other command; under the lock the names are read again, and a rename whose
+    -- names changed meanwhile is tried again
+    let seen ← Names.read
+    let oldId := Linger.Session.names.resolve seen old
+    let newId := if valid then Linger.Session.names.resolve seen new else none
+    let oldHeld ←
+      match oldId with
+      | some id =>
+        held id
+      | none =>
+        pure false
+    let newHeld ←
+      match newId with
+      | some id =>
+        if oldId == some id then
+          pure true
+        else
+          held id
+      | none =>
+        pure false
+    let older ←
+      if valid && oldHeld && !newHeld then
+        oldId.mapM fun id => do
+            let said ← unrenamable env { name := old, id } new
+            refusal.set said
+            return said.isSome
+      else
+        pure none
+    outcome ←
+      Names.withLock do
+          let table ← Names.loadHeld
+          let read ← Names.readAll
+          let unread :=
+            (if valid then [old, new] else [old]).findSome? fun name =>
+              match Linger.Session.names.lookup read name with
+              | .unread why => some (name, why)
+              | .leads _ => none
+          if let some named := unread then
+            unresolved.set (some named)
+            return some (.refuse .missing)
           unless
-            Linger.Session.names.resolve (← Names.read) new ==
-              Linger.Session.names.resolve after new do
-            throw (IO.userError s!"the names changed while '{old}' was renamed '{new}'")
-          return Linger.Session.Names.Rename.Plan.move
-        | .move, none =>
-          return .refuse .missing
-        | plan, _ =>
-          return plan
+            Linger.Session.names.resolve table old == oldId &&
+              (if valid then Linger.Session.names.resolve table new else none) == newId do
+            return none
+          match Linger.Session.names.renamePlan valid oldHeld (older.getD false) newHeld, oldId with
+          | .move, some id =>
+            let place : IO Bool :=
+              if (table.lookup old).isSome then Names.move old new else Names.create new id
+            let placed ←
+              match newId with
+              | some free =>
+                Paths.withSessionLockBy free ((← monotonicMs) + Linger.App.client.heldNameMs) do
+                    if ← held free then
+                      return false
+                    if (table.lookup new).isSome then
+                      Names.remove new
+                    -- the name's next session is this one, so the session it replaced goes, its
+                    -- final screen as a start's does, and every other file of it, whether or not
+                    -- the name was placed, since the entry removed may have been its last name
+                    let placed ← place
+                    Names.sweepReplaced free
+                    return placed
+              | none =>
+                place
+            unless placed do
+              return some (.refuse .taken)
+            -- the name placed, it leads where `Names.rename` says: to the session's ID
+            -- (`rename_moves`), which no other rename can change while this one holds the lock
+            let after := Linger.Session.names.rename table old new id
+            unless
+              Linger.Session.names.resolve (← Names.read) new ==
+                Linger.Session.names.resolve after new do
+              throw (IO.userError s!"the names changed while '{old}' was renamed '{new}'")
+            return some Linger.Session.Names.Rename.Plan.move
+          | .move, none =>
+            return some (.refuse .missing)
+          | plan, _ =>
+            return some plan
+    if outcome.isSome then
+      break
   if let some (name, why)← unresolved.get then
     return ← unresolvedFound env name why
-  match outcome with
+  let some plan :=
+    outcome | throw (IO.userError s!"the names changed while '{old}' was renamed '{new}'")
+  match plan with
   | .move =>
     return .done
   | .refuse .invalid =>

@@ -281,7 +281,10 @@ lists by its end record, which holds none. A `name@host` session reaches its
 host's `serve`, as on the command line. Once its standard input ends, it ends its watches and writes
 the response of every line it read, each once its requests answer, and the end of every watch,
 answering each control that awaits its daemon or its host as they answer it, or, 10 s after input
-ended, that no answer came, then exits; only a failed or closed output ends it first.
+ended, that no answer came, then exits; only a failed or closed output ends it first, or one that
+takes nothing for 10 s once input ended. A client that reads slowly is never cut while its input
+is open. An input that cannot be read ends as one that ended does, and `serve` then says why and
+exits 1.
 
 A client with no terminal of its own follows a session's terminal as rows. `session/screen`
 (`name`) attaches to the session read-only, as `attach --read-only` does, and answers with its
@@ -503,7 +506,8 @@ still lists included, and a session whose daemon this linger does not speak to, 
 an earlier build started onto this linger (see Upgrades). A name whose session's ending was seen
 it takes as a start does, and the final screen that session left goes. `rename` waits up to 10 s
 for the session's daemon to say what it is, and for another rename to let the names go, and
-refuses, changing nothing, when either takes longer.
+refuses, changing nothing, when either takes longer. It asks the daemon before it takes the names,
+so that a rename that waits on a daemon holds up no other.
 
 A command that starts nothing says why and, once it answers, leaves nothing of its request: a new
 session's name, files and daemon's log go, and a saved session stays as it was. Of a daemon that
@@ -551,7 +555,14 @@ Blanks separate words, which are never quoted or expanded. A line whose first wo
 `#` is a comment. Every command on a remote session runs `linger serve` on its host through its
 command and calls the method of its request there, as any client of `serve` does, with every
 argument in JSON, so no shell reads any of them: what the command finds, shows and says is what the
-host's linger answered, each line it said prefixed with the host. A host of a build before 396
+host's linger answered, each line it said prefixed with the host. A command waits up to 5 minutes
+for each answer it awaits of the host, the handshake's among them, but `wait`'s, which comes as
+its session ends, and those of an attach and a table, which you leave with the detach key. Past
+that, linger takes the link as lost: it ends the command's transport, with SIGTERM first when the
+transport shares the terminal, says each line the transport wrote on standard error, prefixed with
+the host, then `no answer from linger serve on 'HOST' within 300 s, so linger ended its transport:
+it changed nothing there`, or `it cannot tell what was done there` once it wrote some of a request
+that changes something, and exits 124. A host of a build before 396
 answers a send `done` whatever its session's daemon dropped, so a send there that the host
 answered 0 or 1 exits 125, saying `HOST runs build N of linger, whose send does not tell what its
 session's daemon drops, so what was sent may or may not have reached the session; upgrade it`.

@@ -1388,15 +1388,82 @@ theorem one_request_rejects_rows_silent :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.rowsSilent App.Serve.remote) Target.impl Display.status := by
   intro h
-  have listed := congrArg (fun l => l.1.length) (h.2.2.2.2.2.1.2.2 [("far", none)])
+  have listed := congrArg (fun l => l.1.length) (h.2.2.2.2.2.1.2.2.1 [("far", none)])
   simp [App.Serve.RemoteClient.rowsSilent] at listed
 
 theorem one_request_rejects_lists_done :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.listsDone App.Serve.remote) Target.impl Display.status := by
   intro h
-  have found := congrArg Prod.snd (h.2.2.2.2.2.1.2.2 [("far", none)])
+  have found := congrArg Prod.snd (h.2.2.2.2.2.1.2.2.1 [("far", none)])
   simp [App.Serve.RemoteClient.listsDone] at found
+
+theorem one_request_rejects_hurried :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.hurried App.Serve.remote) Target.impl Display.status := by
+  intro h
+  have waits := h.2.2.2.2.2.1.2.2.2.1 "session/kill"
+  simp [App.Serve.RemoteClient.hurried, App.Serve.Remote.answerMs, App.Serve.Remote.unawaited,
+    App.Patience.remoteWaitMs, Os.hangMs] at waits
+
+theorem one_request_rejects_waits_an_hour :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.waitsAnHour App.Serve.remote) Target.impl Display.status := by
+  intro h
+  have waits := h.2.2.2.2.2.1.2.2.2.1 "session/kill"
+  simp [App.Serve.RemoteClient.waitsAnHour, App.Serve.Remote.answerMs, App.Serve.Remote.unawaited,
+    App.Patience.remoteWaitMs] at waits
+
+theorem one_request_rejects_waits_forever :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.waitsForever App.Serve.remote) Target.impl Display.status := by
+  intro h
+  have waits := h.2.2.2.2.2.1.2.2.2.1 "session/kill"
+  simp [App.Serve.RemoteClient.waitsForever, App.Serve.Remote.answerMs,
+    App.Serve.Remote.unawaited] at waits
+
+theorem one_request_rejects_bounds_wait :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.boundsWait App.Serve.remote) Target.impl Display.status := by
+  intro h
+  have waits := h.2.2.2.2.2.1.2.2.2.1 "session/wait"
+  simp [App.Serve.RemoteClient.boundsWait, App.Serve.Remote.answerMs,
+    App.Serve.Remote.unawaited] at waits
+
+theorem one_request_rejects_overdue_refused :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.overdueRefused App.Serve.remote) Target.impl Display.status := by
+  intro h
+  have found := h.2.2.2.2.2.1.2.2.2.2.2.1 "session/kill"
+  simp [App.Serve.RemoteClient.overdueRefused, App.Serve.Remote.reads] at found
+
+theorem one_request_rejects_overdue_late :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.overdueLate App.Serve.remote) Target.impl Display.status := by
+  intro h
+  have found := h.2.2.2.2.2.1.2.2.2.2.2.1 "session/kill"
+  simp [App.Serve.RemoteClient.overdueLate, App.Serve.Remote.reads] at found
+
+theorem one_request_rejects_overdue_doubting :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.overdueDoubting App.Serve.remote) Target.impl Display.status := by
+  intro h
+  have found := h.2.2.2.2.2.1.2.2.2.2.1 "session/kill"
+  simp [App.Serve.RemoteClient.overdueDoubting] at found
+
+theorem one_request_rejects_reads_doubting :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.readsDoubting App.Serve.remote) Target.impl Display.status := by
+  intro h
+  have found := h.2.2.2.2.2.1.2.2.2.2.2.1 "sessions/list"
+  simp [App.Serve.RemoteClient.readsDoubting, App.Serve.Remote.reads] at found
+
+theorem one_request_rejects_overdue_mutes :
+    ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
+        (App.Serve.RemoteClient.overdueMutes App.Serve.remote) Target.impl Display.status := by
+  intro h
+  have said := congrArg List.length (h.2.2.2.2.2.1.2.2.2.2.2.2 "far" true ["x"])
+  simp [App.Serve.RemoteClient.overdueMutes, App.Serve.Remote.overdueSays] at said
 
 theorem one_request_rejects_keys_unforwarded :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl

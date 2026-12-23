@@ -267,7 +267,8 @@ done
 # is, a link, `Os.Shell.linkNew` as `Shell.Migrate.run` passes it but where a check fails it as across
 # file systems, or else a copy that `Os.Shell.createFile` places so (`Shell.Migrate.place`), and each
 # of its names through the names directory's own write (`Shell.Names.create`). `rename` decides by
-# its `renamePlan` (`rename_plan`) from what it read holding the names lock.
+# its `renamePlan` (`rename_plan`) from what the daemons said of the IDs its names led to, asked
+# before it took the names lock, once it read again holding the lock that the names lead there.
 names_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Names.lean)"
 flat_has "$names_code" 'private def place [(]op : Linger[.]Session[.]Names[.]Op[)] [(]src dst : String[)] : IO Bool := do match Linger[.]Session[.]names[.]call op with [|] [.]link => Os[.]Shell[.]linkNew src dst [|] [.]renameNew => Os[.]Shell[.]renameNew src dst [|] [.]replace => throw' \
   || fail "a session's name is placed other than through Linger.Session.names.call, which never replaces one"
@@ -356,8 +357,8 @@ for tie in \
 done
 [ "$(code_count '(^|[^[:alnum:]_])place [.](create|move) ' Linger/Session/WorldCode/Names.lean)" -eq 3 ] \
   || fail "a name is placed other than by create and move, which flush it, and the claim of a fresh ID's lock, which no crash needs kept (entries_durable)"
-flat_has "$cli_code" 'let outcome ← Names[.]withLock do let table ← Names[.]loadHeld let read ← Names[.]readAll let unread := [(]if valid then [[]old, new[]] else [[]old[]][)][.]findSome[?] fun name => match Linger[.]Session[.]names[.]lookup read name with [|] [.]unread why => some [(]name, why[)] [|] [.]leads _ => none if let some named := unread then unresolved[.]set [(]some named[)] return [.]refuse [.]missing let oldId := Linger[.]Session[.]names[.]resolve table old let newId := if valid then Linger[.]Session[.]names[.]resolve table new else none' \
-  || fail "rename reads the names other than holding the names lock"
+flat_has "$cli_code" 'outcome ← Names[.]withLock do let table ← Names[.]loadHeld let read ← Names[.]readAll let unread := [(]if valid then [[]old, new[]] else [[]old[]][)][.]findSome[?] fun name => match Linger[.]Session[.]names[.]lookup read name with [|] [.]unread why => some [(]name, why[)] [|] [.]leads _ => none if let some named := unread then unresolved[.]set [(]some named[)] return some [(][.]refuse [.]missing[)] unless Linger[.]Session[.]names[.]resolve table old == oldId && [(]if valid then Linger[.]Session[.]names[.]resolve table new else none[)] == newId do return none' \
+  || fail "rename decides on names other than those it read again holding the names lock"
 flat_has "$cli_code" 'match Linger[.]Session[.]names[.]renamePlan valid oldHeld [(]older[.]getD false[)] newHeld, oldId with' \
   || fail "rename decides other than by Linger.Session.names.renamePlan"
 # The runtime calls the names directory's parts through the bundle `names_one_to_one`,

@@ -247,6 +247,50 @@ def Remote.Unheard (unheard : String → List String → List String) (clean : S
     errors.map (fun line => clean host ++ ": " ++ clean line) ++
       [(Serve.noAnswer (clean host)).message]
 
+/-- The methods of a host's `serve` whose answer linger awaits for no stated time: `session/wait`'s,
+which comes as its session ends, whenever that is, as a local `wait` waits, and
+`session/attach`'s and `session/table`'s, whose attach or table converses until a person leaves it
+with the detach key or a signal, which linger hears itself. -/
+@[expose]
+def Remote.unawaited : List String := ["session/wait", "session/attach", "session/table"]
+
+/-- **How long a command on a `name@host` session waits for its host's answer to a call of a
+method**: none for a method in `Remote.unawaited`, and for every other, the handshake's
+`initialize` among them, `Patience.remoteWaitMs`, from when linger begins to write the call. -/
+@[expose]
+def Remote.answerMs (method : String) : Option Nat :=
+  if method ∈ Remote.unawaited then none else some Patience.remoteWaitMs
+
+/-- The methods of a host's `serve` that linger calls and whose call changes nothing there: the
+handshake's `initialize`, `sessions/list` and `session/capture`, which read its sessions, and
+`session/wait`, which waits for them to end. -/
+@[expose]
+def Remote.reads : List String := ["initialize", "sessions/list", "session/capture", "session/wait"]
+
+/-- What linger says last of a host, named as clean text, whose `serve` gave no answer within
+`Patience.remoteWaitMs`, once it has ended the host's transport: that no answer came within that
+many seconds, and either that it cannot tell what was done there (`untold`) or that the command
+changed nothing there. -/
+@[expose]
+def Remote.overdueWords (host : String) (untold : Bool) : String :=
+  "no answer from linger serve on '" ++ host ++ "' within " ++
+    toString (Patience.remoteWaitMs / 1000) ++
+    " s, so linger ended its transport: " ++
+    if untold then "it cannot tell what was done there" else "it changed nothing there"
+
+/-- **What linger says of a host that gave no answer in time**, of how `says` says it, of whether
+the command can tell what was done there and of what the host's transport wrote on standard
+error, and of how `clean` makes a line clean text: each line the transport wrote on standard error,
+in order, as the host's, its name and then the line, and then that the host's `serve` gave no
+answer within `Patience.remoteWaitMs`, that linger ended its transport, and whether the command
+can tell what was done there (`Remote.overdueWords`). -/
+@[expose]
+def Remote.Overdue (says : String → Bool → List String → List String) (clean : String → String)
+    (host : String) (untold : Bool) (errors : List String) : Prop :=
+  says host untold errors =
+    errors.map (fun line => clean host ++ ": " ++ clean line) ++
+      [Remote.overdueWords (clean host) untold]
+
 /-- **`ls -r` lists the sessions of the hosts that listed, and finds whether every host did**, of
 how `rows` makes a host's rows of the records its `sessions/list` returned and how `listing` lists
 them, of each host with the records it listed, none for a host that listed nothing, as one that
@@ -269,7 +313,8 @@ def Remote.Listing (rows : String → List Record → List Record)
 /-- What linger does as the client of a remote host's `serve`: how it writes a remote call, reads
 what the host wrote and its command's exit status, finds and says what the host answered and
 makes the host's rows of the records it listed, what it says of a host that gave no answer it
-reads, what `ls -r` lists of its hosts and what it finds, how it relays the host's attach and
+reads, how long it waits for each answer and what it finds and says of a host that gave none in
+that time, what `ls -r` lists of its hosts and what it finds, how it relays the host's attach and
 writes the keys typed into it, what it takes of the host's table, on which hosts it opens no
 writable attach or table, the lines it writes the host's `serve`, and how it reads the lines the
 host's `serve` writes. linger's is `Linger.App.Serve.remote`. -/
@@ -290,6 +335,17 @@ structure RemoteClient where
   /-- The lines a command says of a host that gave no answer linger reads, of the lines its
   transport wrote on standard error (`Remote.Unheard`). -/
   unheard : String → List String → List String
+  /-- How long, in milliseconds, a command on a `name@host` session waits for its host's answer
+  to a call of a method, none for a method whose answer it awaits for no stated time
+  (`Remote.answerMs`). -/
+  answerMs : String → Option Nat
+  /-- What a command finds once a host's `serve` gave no answer within that wait to a call of a
+  method and linger ended its transport, of the method and of whether linger wrote any of the
+  call. -/
+  overdue : String → Bool → Api.Found
+  /-- The lines a command says then of a host, of whether it can tell what was done there and of
+  the lines its transport wrote on standard error (`Remote.Overdue`). -/
+  overdueSays : String → Bool → List String → List String
   /-- The remote rows of `ls -r` and what it finds, of each host with the records it listed, or
   none for a host that listed nothing (`Remote.Listing`). -/
   listing : List (String × Option (List Record)) → List Record × Api.Found
@@ -366,6 +422,8 @@ whose `parse` reads its words, whose `answer` gives the answer of what a request
 and its command's exit status, whose `found` gives what a command finds of a host's answer, whose
 `said` the lines a command says of what a host said, whose `rows` makes a host's rows of the
 records it listed, whose `unheard` the lines a command says of a host that gave no answer it reads,
+whose `answerMs` gives how long it waits for a host's answer, whose `overdue` and `overdueSays` give
+what a command finds and says of a host that gave none in that time,
 whose `listing` gives the remote rows of `ls -r` and what it finds, whose `refusing` names the build
 of a host it opens no attach or table on, whose `sendUncounted` and `keysUncounted` name the build
 of a host whose answers of a send and of a control's keys it takes as no confirmation, whose `keys`
@@ -389,9 +447,16 @@ nothing; a remote call is exact (`Remote.Exact`) and a host's rows are what its 
 returns, each the host's row of its record (`Remote.Rows`); of a host that gave no answer linger
 reads, linger says what its transport wrote on standard error, as the host's, and that its `serve`
 gave no answer (`Remote.Unheard`); `ls -r` lists the rows of each host that listed, no row of one
-that listed nothing, and finds `done` exactly when every host listed (`Remote.Listing`); a
-writable attach or table is refused on exactly a host whose `serve` is of a build before
-`Remote.fencedBuild`, naming that build
+that listed nothing, and finds `done` exactly when every host listed (`Remote.Listing`); a command
+on a `name@host` session waits for its host's answer to a call of any method but those of
+`Remote.unawaited`, `wait`'s, an attach's and a table's, the handshake's among them,
+`Patience.remoteWaitMs` (`Remote.answerMs`), and of a host that gave none in that time, whose
+transport linger ends, it finds that it cannot tell what was done there, `untold`, once linger
+wrote any of a call of a method that changes something there, one not in `Remote.reads`, and else
+that nothing was done, `late`, and says what the transport wrote on standard error, as the host's,
+that no answer came within that time and whether it can tell what was done there
+(`Remote.Overdue`); a writable attach or table is refused on exactly a host whose `serve` is of a
+build before `Remote.fencedBuild`, naming that build
 (`Remote.Stale`), and a read-only one on none; the answer `done` or not done of a send is taken as
 no confirmation of exactly a host whose `serve` is of a build before `Remote.sendCountBuild`, naming
 that build (`Remote.Before`), whose `send` answers `done` whatever its session's daemon dropped, and
@@ -461,7 +526,13 @@ def OneRequest {W : Session.Wire.Codec} (J : Json) (C : Cli) (M : Machine W) (R 
     ((∀ (host : String) (messages : List Value) (status : UInt32) (records : List Record),
         Remote.Rows R.heard R.rows T.accept C.code S T.scrub host messages status records) ∧
       (∀ (host : String) (errors : List String), Remote.Unheard R.unheard T.scrub host errors) ∧
-      ∀ hosts : List (String × Option (List Record)), Remote.Listing R.rows R.listing hosts) ∧
+      (∀ hosts : List (String × Option (List Record)), Remote.Listing R.rows R.listing hosts) ∧
+      (∀ method : String, R.answerMs method = Remote.answerMs method) ∧
+      (∀ method : String, R.overdue method false = .late) ∧
+      (∀ method : String,
+        R.overdue method true = if method ∈ Remote.reads then .late else .untold) ∧
+      ∀ (host : String) (untold : Bool) (errors : List String),
+        Remote.Overdue R.overdueSays T.scrub host untold errors) ∧
     (∀ (readOnly : Bool) (messages : List Value) (build : Nat),
       R.refusing readOnly messages = some build ↔ readOnly = false ∧ Remote.Stale messages build) ∧
     (∀ (request : Api.Request) (messages : List Value) (answer : Os.Answer) (build : Nat),

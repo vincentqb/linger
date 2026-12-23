@@ -666,6 +666,17 @@ listed.** -/
 theorem Remote.listing_eq (hosts : List (String × Option (List Record))) :
     Remote.Listing Remote.rows Remote.listing hosts := rfl
 
+/-- **What linger says of a host that gave no answer in time is each line its transport wrote on
+standard error, as the host's, and then that no answer came in time.** -/
+theorem Remote.overdue_eq (host : String) (untold : Bool) (errors : List String) :
+    Remote.Overdue Remote.overdueSays Linger.Target.Remote.scrub host untold errors := rfl
+
+/-- **Of a host that gave no answer in time, linger finds that it cannot tell what was done there
+once it wrote any of a call that changes something there, and else that nothing was done.** -/
+theorem Remote.overdue_written (method : String) :
+    Remote.overdue method true = if method ∈ Remote.reads then .late else .untold := by
+  by_cases h : method ∈ Remote.reads <;> simp [Remote.overdue, h]
+
 /-! ## A remote attach -/
 
 /-- An attach client writes nothing of a message that ends the attach, nor of what follows it. -/

@@ -692,12 +692,16 @@ inductive Found where
   | invalid
   /-- Its deadline passed first, or a daemon did not answer in time, so that nothing was done: the
   daemon it began, which started nothing, the one it was to send keys to, which it sent nothing,
-  or the one it asked, whose queue of connections stayed full, as the queue of a daemon that takes
-  no connection stays, so that it took none of the command's (`Session.connectWaitMs`). -/
+  the one it asked, whose queue of connections stayed full, as the queue of a daemon that takes
+  no connection stays, so that it took none of the command's (`Session.connectWaitMs`), or a
+  host's `serve`, which gave no answer within `Patience.remoteWaitMs` to a command that asked it
+  nothing that changes anything there (`Serve.Remote.reads`). -/
   | late
   /-- The daemon it began took its request and did not say, within the waits linger states
   (`Patience.takenWaitMs`), whether the program started: that daemon decides it, and the command
-  cannot tell. -/
+  cannot tell; or a host's `serve`, which linger asked something that changes something there,
+  gave no answer within `Patience.remoteWaitMs`, and the command cannot tell what was done
+  there. -/
   | untold
   /-- linger failed, or could not find out what was asked. -/
   | unknown
@@ -769,10 +773,8 @@ finding belongs to the operations named. -/
 def Op.finds : Op → Api.Found → Bool
   | _, .done | _, .refused | _, .invalid | _, .unknown | _, .status _ | _, .heard _ => true
   | op, .missing => op != .start && op != .serve
-  | op, .late =>
-    op == .attach || op == .start || op == .resume || op == .wait || op == .send ||
-      op == .serveTable
-  | op, .untold => op == .attach || op == .start || op == .resume || op == .serveTable
+  | op, .late => op != .serve
+  | op, .untold => op != .list && op != .capture && op != .wait && op != .serve
   | op, .unstarted _ => op == .attach || op == .start || op == .resume || op == .serveTable
   | op, .ended _ => op == .attach || op == .wait || op == .serveTable
   | op, .stopped _ => op == .attach || op == .list

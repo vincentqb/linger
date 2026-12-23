@@ -1452,7 +1452,8 @@ inductive Event where
   /-- A line from the client, as `serve` read it: the JSON value its text holds, or why it holds
   none. -/
   | received (read : Except ExactJSON.ReadError Value)
-  /-- The client's input ended: the connection hears no line after it. -/
+  /-- The client's input ended, or could no longer be read, which ends it alike: the connection
+  hears no line after it. -/
   | ended
   /-- A request performed for what `asker` names answered: what it found, and what it shows, which
   its result tells (`result`). -/

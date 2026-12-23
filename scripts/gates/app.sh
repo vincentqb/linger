@@ -7,7 +7,10 @@
 # talk, on pipes whose ends linger keeps: an end closes only once no read or write of it is under
 # way, so that none reaches its descriptor once the system may have given it another file, and a
 # talk signals and reaps its process under one lock, so that no signal reaches it once it was
-# reaped. A listing's talk is fed as a job is run, and collected, finished and stopped as one is.
+# reaped. Its own end of the program's input does not block, so that a write the program takes
+# nothing of waits in slices, as its reads do, until its caller's deadline (`Talk.writeBy`,
+# `Talk.readBy`). A listing's talk is fed as a job is run, and collected, finished and stopped as
+# one is.
 command_code="$(awk '{ $1 = $1; printf "%s ", $0 }' packages/os/Os/WorldCode/Command.lean)"
 for tie in \
   'IO[.]Process[.]spawn [{] cmd := executable, args, stdin := [.]null, stdout := [.]piped, stderr := [.]piped, setsid := true [}] let stdout ← IO[.]asTask child[.]stdout[.]readToEnd Task[.]Priority[.]dedicated let stderr ← IO[.]asTask child[.]stderr[.]readToEnd Task[.]Priority[.]dedicated return [{] child, stdout, stderr [}]' \
@@ -20,7 +23,8 @@ for tie in \
   'private def retireGroup [(]job : Job[)] : IO Unit := do try job[.]child[.]kill catch err => match err with [|] [.]permissionDenied [.][.] [|] [.]noSuchThing [.][.] => Os[.]Shell[.]kill job[.]child[.]pid 9 [|] _ => throw err try discard <[|] Os[.]Shell[.]signalGroup job[.]child[.]pid 9 catch _ => pure [(][)]' \
   'let taken ← e[.]state[.]modifyGet fun s => match s[.]fd, s[.]closing with [|] some fd, false => [(]some fd, [{] s with users := s[.]users [+] 1 [}][)] [|] _, _ => [(]none, s[)] let some fd := taken [|] return none try return some [(]← act fd[)] finally let last ← e[.]state[.]modifyGet fun s => if s[.]closing && s[.]users == 1 then [(]s[.]fd, [{] s with fd := none, users := 0 [}][)] else [(]none, [{] s with users := s[.]users - 1 [}][)] if let some fd := last then Os[.]Shell[.]close fd' \
   'let now ← e[.]state[.]modifyGet fun s => if s[.]users == 0 then [(]s[.]fd, [{] s with fd := none, closing := true [}][)] else [(]none, [{] s with closing := true [}][)] if let some fd := now then Os[.]Shell[.]close fd' \
-  'match ← Os[.]Shell[.]trySpawnPiped executable args isolated with [|] [.]error failure => return [.]error failure [|] [.]ok piped => let errors ← End[.]of piped[.]errors let stderr ← IO[.]asTask [(]drainTail errors[)] Task[.]Priority[.]dedicated return [.]ok [{] pid := piped[.]pid, input := ← End[.]of piped[.]input, output := ← End[.]of piped[.]output, stderr, isolated, ended := ← Std[.]Mutex[.]new none [}]' \
+  'match ← Os[.]Shell[.]trySpawnPiped executable args isolated with [|] [.]error failure => return [.]error failure [|] [.]ok piped =>' \
+  'Os[.]Shell[.]setNonblock piped[.]input let errors ← End[.]of piped[.]errors let stderr ← IO[.]asTask [(]drainTail errors[)] Task[.]Priority[.]dedicated return [.]ok [{] pid := piped[.]pid, input := ← End[.]of piped[.]input, output := ← End[.]of piped[.]output, stderr, errorEnd := errors, isolated, ended := ← Std[.]Mutex[.]new none [}]' \
   't[.]ended[.]atomically do if let some ended[[:space:]]*← get then return some ended let ended : Option [(]Except IO[.]Error UInt32[)] ← match ← Os[.]Shell[.]reapNohang t[.]pid with [|] [.]running => pure none [|] [.]exited code => pure [(]some [(][.]ok code[.]toUInt32[)][)] [|] [.]signaled signal => pure [(]some [(][.]ok [(]128 [+] signal[.]toUInt32[)][)][)] [|] [.]unreapable => pure [(]some [(][.]error [(]IO[.]userError s!"talk: process [{]t[.]pid[}] cannot be reaped"[)][)][)] set ended return ended' \
   'private def Talk[.]kill [(]t : Talk[)] : IO Unit := do t[.]ended[.]atomically do if [(]← get[)][.]isNone then if t[.]isolated then try discard <[|] Os[.]Shell[.]signalGroup t[.]pid 9 catch _ => pure [(][)] try Os[.]Shell[.]kill t[.]pid 9 catch _ => pure [(][)]' \
   'def Talk[.]stop [(]t : Talk[)] : IO Unit := do t[.]hangUp t[.]kill try discard t[.]wait catch _ => pure [(][)] t[.]output[.]close' \
@@ -115,8 +119,8 @@ done
 # `Received.read`, could come from nowhere else.
 for tie in \
   'let mut lines := Linger[.]App[.]Serve[.]json[.]start repeat let _ ← poll fds [(]fds[.]map fun _ => POLLIN[)] [(]-1[)] if ← stop then return false match ← read stdinFd 65536 with [|] none => return true [|] some chunk => let [(]next, ended[)] := Linger[.]App[.]Serve[.]json[.]feed lines chunk[.]toList lines := next for line in ended do hear [(]Received[.]read Linger[.]App[.]Serve[.]json[.]readLine line[)] return false' \
-  'let mut lines := Linger[.]App[.]Serve[.]json[.]start repeat let now ← peer[.]atomically get' \
-  'match ← read stdinFd 65536 with [|] none => break [|] some chunk => let [(]next, ended[)] := Linger[.]App[.]Serve[.]json[.]feed lines chunk[.]toList lines := next for line in ended do let asks ← peer[.]atomically do let [(]next, effects[)] := Linger[.]App[.]Serve[.]peer[.]step [(]← get[)] [(][.]pane [(]Received[.]read Linger[.]App[.]Serve[.]json[.]readLine line[)][)] set next tell effects return Table[.]Peer[.]asks effects for ask in asks do m[.]hear env [(][.]ok ask[)] let last ← peer[.]atomically get'; do
+  'let mut lines := Linger[.]App[.]Serve[.]json[.]start let mut unreadable : Option IO[.]Error := none repeat let now ← peer[.]atomically get' \
+  'match ← [(]read stdinFd 65536[)][.]toBaseIO with [|] [.]error err => unreadable := some err break [|] [.]ok none => break [|] [.]ok [(]some chunk[)] => let [(]next, ended[)] := Linger[.]App[.]Serve[.]json[.]feed lines chunk[.]toList lines := next for line in ended do let asks ← peer[.]atomically do let [(]next, effects[)] := Linger[.]App[.]Serve[.]peer[.]step [(]← get[)] [(][.]pane [(]Received[.]read Linger[.]App[.]Serve[.]json[.]readLine line[)][)] set next tell effects return Table[.]Peer[.]asks effects for ask in asks do m[.]hear env [(][.]ok ask[)] finishing[.]set true let last ← peer[.]atomically get'; do
   flat_has "$serve_code" "$tie" \
     || fail "serve or serve-table reads its input's lines other than as Serve.json reads them: $tie"
 done
@@ -198,7 +202,7 @@ for tie in \
   'for line in Table[.]Peer[.]asks started do m[.]hear env [(][.]ok line[)]' \
   'let now ← peer[.]atomically get if Linger[.]App[.]Serve[.]peer[.]ended now [|][|] [(]← lost[.]get[)] [|][|] [(]← m[.]broken[)] then break' \
   'let fds := if now[.]opened then #[[]woken, stdoutFd, stdinFd[]] else #[[]woken, stdoutFd[]] let revents ← poll fds [(]if now[.]opened then #[[]POLLIN, 0, POLLIN[]] else #[[]POLLIN, 0[]][)] [(]-1[)]' \
-  'if [(]revents[[]1[]][?][.]getD 0[)] &&& [(]POLLERR [|][|][|] POLLHUP[)] != 0 then lost[.]set true break if now[.]opened && [(]revents[[]2[]][?][.]getD 0[)] != 0 then match ← read stdinFd 65536 with' \
+  'if [(]revents[[]1[]][?][.]getD 0[)] &&& [(]POLLERR [|][|][|] POLLHUP[)] != 0 then lost[.]set true break if now[.]opened && [(]revents[[]2[]][?][.]getD 0[)] != 0 then match ← [(]read stdinFd 65536[)][.]toBaseIO with' \
   'let [(]next, effects[)] := Linger[.]App[.]Serve[.]peer[.]step [(]← get[)] [(][.]pane [(]Received[.]read Linger[.]App[.]Serve[.]json[.]readLine line[)][)] set next tell effects return Table[.]Peer[.]asks effects' \
   'let last ← peer[.]atomically get if !Linger[.]App[.]Serve[.]peer[.]ended last then'; do
   flat_has "$serve_code" "$tie" \

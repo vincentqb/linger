@@ -19,7 +19,9 @@ and a margin; and a command that hands its daemon over, before it speaks the ses
 waits in silence for the daemon's answer `upgradeWaitMs`, the longest path to that answer and a
 margin, as long as one that begins a daemon to take its session over waits for that daemon to
 serve it or give up. Each of these two is the sum of the waits on its path and a margin, which
-`disk_waits_bounded` holds it to. -/
+`disk_waits_bounded` holds it to. A command on a `name@host` session waits for each answer it
+awaits of its host's `serve` `remoteWaitMs`, longer than any of these, which `one_request` holds
+linger's remote client to. -/
 
 namespace Linger.App.Patience
 
@@ -72,5 +74,17 @@ daemon to serve the session or give up, through checks, waits and a stop each bo
 bound. -/
 @[expose]
 def upgradeWaitMs : Nat := 55000
+
+/-- How long a command on a `name@host` session waits for its host's `serve` to answer each
+request it awaits of it, from when linger begins to write the request: five minutes. A command on
+the host waits for its own daemons at most as this module states, the longest `upgradeWaitMs`, and
+a path there adds a few of those waits, so that a host that is only slow answers within it, as
+does a transport that first asks its user for a password; past it, linger takes the link as lost,
+ends the transport, and says that the host gave no answer in time, so that no lost link holds a
+command for the hours a connection takes to fail. `wait`'s answer, which comes as its session
+ends, and the conversation of an attach or a table, which a person leaves with the detach key,
+wait for none (`Serve.Remote.unawaited`). -/
+@[expose]
+def remoteWaitMs : Nat := 300000
 
 end Linger.App.Patience

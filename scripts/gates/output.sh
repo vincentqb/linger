@@ -9,8 +9,9 @@
 #     daemon's `screenText` or `history` in frames, or a saved session's, rendered at the plan's
 #     `render` step and kept at its `write` step (tied above), once the locks are let go.
 #   App/WorldCode/Serve: each JSON-RPC message, one line of JSON text (`Serve.line`), which holds no
-#     control character but its newline; and `serve-table`'s poll of it for no event, which writes
-#     nothing and reports its reader gone.
+#     control character but its newline, a piece at a time once a poll of it says it has room
+#     (`emitBy`, tied below); and `serve-table`'s poll of it for no event, which writes nothing and
+#     reports its reader gone.
 #   Selector/WorldCode: taking the terminal (`enterAnsi`) and naming it, the window size, the frame
 #     (`frame`, the first, after a resize and on the refresh key, or the `update` between the
 #     `frameRows` of two frames of one size), giving the terminal back (`exitAnsi`) and clearing
@@ -25,7 +26,8 @@ term_writes="$(code_grep 'stdoutFd' 'Linger/*.lean' \
 expected_term_writes='Linger/App/WorldCode.lean: let (cols, _) ← winsizeGet stdoutFd
 Linger/App/WorldCode.lean: writeAll stdoutFd
 Linger/App/WorldCode.lean: | .bytes bytes => writeAll stdoutFd bytes
-Linger/App/WorldCode/Serve.lean: private def emit (out : ExactJSON.Value) : IO Unit := writeAll stdoutFd (Serve.line out).toUTF8
+Linger/App/WorldCode/Serve.lean: let revents ← poll #[stdoutFd] #[POLLOUT] 200
+Linger/App/WorldCode/Serve.lean: next := Os.Write.next piece.size 0 (← write stdoutFd piece 0)
 Linger/App/WorldCode/Serve.lean: let fds := if now.opened then #[woken, stdoutFd, stdinFd] else #[woken, stdoutFd]
 Linger/Selector/WorldCode.lean: writeAll stdoutFd (ByteArray.mk Linger.Selector.impl.enterAnsi.toArray)
 Linger/Selector/WorldCode.lean: writeAll stdoutFd (ByteArray.mk (Terminal.Title.ansi "linger").toArray)
@@ -44,6 +46,14 @@ packages/os/Os/WorldCode.lean: def stdoutFd : UInt32 := 1'
 [ "$term_writes" = "$expected_term_writes" ] \
   || fail "the program's terminal writes changed; name each here with whose bytes it writes:
 $term_writes"
+# What `serve` writes of a message is its line, piece after piece in order, each the next bytes
+# after those standard output took.
+tie='private def emitBy [(]gone : IO Bool[)] [(]out : ExactJSON[.]Value[)] : IO Unit := do let bytes := [(]Serve[.]line out[)][.]toUTF8'
+flat_has "$serve_code" "$tie" \
+  || fail "serve writes other than its messages' lines: $tie"
+tie='let piece := bytes[.]extract off [(]off [+] pieceCap[)] let mut next : Os[.]Write[.]Next := [.]await if ready &&& POLLOUT != 0 then next := Os[.]Write[.]next piece[.]size 0 [(]← write stdoutFd piece 0[)] match next with [|] [.]done => off := off [+] piece[.]size stalled := none [|] [.]write to => off := off [+] to stalled := none'
+flat_has "$serve_code" "$tie" \
+  || fail "serve writes a line other than piece after piece, each after what standard output took: $tie"
 tie='[|] [.]output payload [|] [.]infoReply payload => sink [(]ByteArray[.]mk payload[.]toArray[)]'
 flat_has "$client_code" "$tie" \
   || fail "a one-shot reply is written other than as the daemon's frames: $tie"

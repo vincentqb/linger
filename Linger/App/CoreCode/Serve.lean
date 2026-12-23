@@ -1532,6 +1532,23 @@ def Remote.unheard (host : String) (errors : List String) : List String :=
       (fun line => Linger.Target.Remote.scrub host ++ ": " ++ Linger.Target.Remote.scrub line) ++
     [(noAnswer (Linger.Target.Remote.scrub host)).message]
 
+/-- **What a command finds of a host that gave no answer in time** to a call of `method`, once
+linger ended its transport: that it cannot tell what was done there, `untold`, once linger wrote
+any of the call (`written`) and the method changes something there, one not in `Remote.reads`, and
+that nothing was done, `late`, otherwise. -/
+def Remote.overdue (method : String) (written : Bool) : Api.Found :=
+  if written && !Remote.reads.contains method then .untold else .late
+
+/-- **What a command says of a host that gave no answer in time**, of whether it can tell what was
+done there (`untold`) and of the lines its transport wrote on standard error: each of those lines as
+the host's, its name and then the line, each made clean text, then that no answer came within
+`Patience.remoteWaitMs`, that linger ended the transport, and whether it can tell what was done
+there (`Remote.overdueWords`). -/
+def Remote.overdueSays (host : String) (untold : Bool) (errors : List String) : List String :=
+  errors.map
+      (fun line => Linger.Target.Remote.scrub host ++ ": " ++ Linger.Target.Remote.scrub line) ++
+    [Remote.overdueWords (Linger.Target.Remote.scrub host) untold]
+
 /-- **What `ls -r` lists of its hosts**, each with the records it listed, none for a host that
 listed nothing: the rows of each host that listed (`Remote.rows`), in host order, and nothing of a
 host that listed nothing; and what it finds, `done` exactly when every host listed, else

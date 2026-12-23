@@ -437,9 +437,9 @@ theorem one_request_holds :
   have written : ExactJSON.Value.render = ExactJSON.write := funext ExactJSON.Value.render_eq_write
   rw [OneRequest, cli_parse, cli_answer, cli_code, json_request?, json_result, json_reader,
     remote_call, remote_heard, remote_found, remote_said, remote_rows, remote_unheard,
-    remote_listing, remote_refusing, remote_sendUncounted, remote_keysUncounted, remote_handshake,
-    remote_request, remote_lines, remote_up, remote_noted, remote_forwarded, remote_leave,
-    remote_tabling, remote_keys, written]
+    remote_listing, remote_answerMs, remote_overdue, remote_overdueSays, remote_refusing,
+    remote_sendUncounted, remote_keysUncounted, remote_handshake, remote_request, remote_lines,
+    remote_up, remote_noted, remote_forwarded, remote_leave, remote_tabling, remote_keys, written]
   exact
     ⟨Call.request?_eq, fun _ _ _ => Call.request?_op, result_eq, fun _ ev =>
       ⟨performs_client _ ev, client_named _ ev,
@@ -450,8 +450,10 @@ theorem one_request_holds :
       ⟨Remote.call_performed request name input,
         Remote.heard_answered messages status replied shows, Remote.heard_refused messages status,
         Remote.found_answer replied shows, Remote.said_eq host shows⟩,
-      ⟨Remote.rows_exact, Remote.unheard_eq, Remote.listing_eq⟩, Remote.refusing_iff,
-      Remote.sendUncounted_iff, Remote.keysUncounted_iff, Linger.Target.Remote.argv_eq, fun evs =>
+      ⟨Remote.rows_exact, Remote.unheard_eq, Remote.listing_eq, fun _ => rfl, fun _ => rfl,
+        Remote.overdue_written, Remote.overdue_eq⟩,
+      Remote.refusing_iff, Remote.sendUncounted_iff, Remote.keysUncounted_iff,
+      Linger.Target.Remote.argv_eq, fun evs =>
       ⟨Keyed.bounded (keyed_reached evs), Awaits.bounded (awaits_bounded evs),
         fun version v id params m c req bytes ready asked read called parsed =>
         ready_request _ (keyed_reached evs) version v id params m c req bytes ready asked read

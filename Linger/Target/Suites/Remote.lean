@@ -2207,6 +2207,92 @@ private def homeChecks (e : Env) (h : Hosts) : IO Unit := do
             !has listed.stdout s!"@{devHost}")
           s!"ls -r with a HOME {label} reads no other remotes file and runs no SSH"
 
+/-- What a command does of a host whose `serve` gives no answer within the wait for it, each call
+here waiting two seconds (`Linger.App.Remote.ask`, `Linger.App.Remote.stream`): a kill on a host
+that reads its call and answers nothing gives up once its wait passed, having written its call,
+tells the transport's last words and ends it, well within the bound on a transport's end
+(`Linger.App.Remote.endMs`); a send whose call is longer than a pipe holds, on a host that never
+reads, gives up writing it at the deadline, having written some of it; a streamed send gives up on
+a host that shook hands and never answered its send, having written it, and on one that never
+answered the handshake, having written no send; and a transport that shares this process's
+terminal is sent SIGTERM before it is killed, so that it puts its terminal back. Each transport
+records its id as it starts, so that the check sees it ended. -/
+private def overdueChecks (e : Env) : IO Unit := do
+  let root := System.FilePath.mk e.dir
+  let pidFile (name : String) : String := (root / s!"{name}.pid").toString
+  let script (name body : String) : IO Linger.Target.Remote.Transport := do
+    let path := root / name
+    IO.FS.writeFile path
+        ("#!/bin/sh\n" ++ s!"printf '%s' \"$$\" > {shellQuote (pidFile name)}\n" ++ body)
+    chmod path.toString 0o755
+    return { command := [path.toString] }
+  -- whether the transport recorded its id and is gone, reaped
+  let ended (name : String) : IO Bool := do
+    let some pid := (← readText (pidFile name)).trimAscii.toString.toNat? | return false
+    if pid == 0 then
+      return false
+    return !(← Os.Shell.alive pid.toUInt32)
+  let waitMs := 2000
+  let wait : String → Option Nat := fun _ => some waitMs
+  let timed (act : IO Linger.App.Remote.Asked) : IO (Linger.App.Remote.Asked × Nat) := do
+    let began ← Os.Shell.monotonicMs
+    let asked ← act
+    return (asked, (← Os.Shell.monotonicMs) - began)
+  let welcome := root / "welcome"
+  IO.FS.writeFile welcome welcomeLine
+  let mute ← script "mute" "echo MUTE-LAST-WORDS >&2\ncat > /dev/null\nexec sleep 600\n"
+  let deaf ← script "deaf" "exec sleep 600\n"
+  let unshaking ← script "unshaking" "exec sleep 600\n"
+  let welcomer ←
+    script "welcomer" s!"cat {shellQuote welcome.toString}\ncat > /dev/null\nexec sleep 600\n"
+  let marked := root / "termed"
+  let shared ←
+    script "shared"
+        (s!"trap 'printf termed > {shellQuote marked.toString}; exit 0' TERM\n" ++
+          "while :; do sleep 0.1; done\n")
+  let params : ExactJSON.Value := .table #[("name", .string "x")]
+  let (killed, killMs) ← timed (Linger.App.Remote.ask mute false "suite" "session/kill" params wait)
+  let muteEnded ← ended "mute"
+  expect
+      (killed.overdue == some ("session/kill", true) && killed.errors == ["MUTE-LAST-WORDS"] &&
+        waitMs ≤ killMs &&
+        killMs < waitMs + Linger.App.Remote.endMs &&
+        muteEnded)
+      s!"a kill on a host that reads its call and answers nothing gives up once its wait passed, having written its call, tells the transport's last words and ends it ({killed.overdue}, {killed.errors}, {killMs} ms, ended {muteEnded})"
+  let big : ExactJSON.Value :=
+    .table #[("data", .string ("".pushn 'a' 262144)), ("name", .string "x")]
+  let (sent, sendMs) ← timed (Linger.App.Remote.ask deaf false "suite" "session/send" big wait)
+  let deafEnded ← ended "deaf"
+  expect
+      (sent.overdue == some ("session/send", true) && waitMs ≤ sendMs &&
+        sendMs < waitMs + Linger.App.Remote.endMs &&
+        deafEnded)
+      s!"a send whose call is longer than a pipe holds, on a host that never reads, gives up writing it at the deadline, having written some of it, and ends the transport ({sent.overdue}, {sendMs} ms, ended {deafEnded})"
+  let typed ← IO.mkRef [some "typed".toUTF8]
+  let read : IO (Option ByteArray) :=
+    typed.modifyGet fun
+      | chunk :: rest => (chunk, rest)
+      | [] => (none, [])
+  let (streamed, streamMs) ← timed (Linger.App.Remote.stream welcomer false "suite" "x" read wait)
+  let welcomerEnded ← ended "welcomer"
+  let (unshaken, unshakenMs) ←
+    timed (Linger.App.Remote.stream unshaking false "suite" "x" (pure none) wait)
+  let unshakingEnded ← ended "unshaking"
+  expect
+      (streamed.overdue == some ("session/send", true) && waitMs ≤ streamMs && welcomerEnded &&
+        unshaken.overdue == some ("session/send", false) &&
+        waitMs ≤ unshakenMs &&
+        unshakingEnded)
+      s!"a streamed send gives up on a host that shook hands and never answered its send, having written it, and on one that never answered the handshake, having written no send ({streamed.overdue}, {streamMs} ms, {unshaken.overdue}, {unshakenMs} ms, ended {welcomerEnded} {unshakingEnded})"
+  let (listed, listMs) ←
+    timed (Linger.App.Remote.ask shared true "suite" "sessions/list" params wait)
+  let sharedEnded ← ended "shared"
+  let termed := (← readText marked) == "termed"
+  expect
+      (listed.overdue == some ("sessions/list", true) && termed && sharedEnded &&
+        listMs < waitMs + Linger.App.Remote.endGraceMs + Linger.App.Remote.endMs)
+      s!"a transport that shares linger's terminal and gave no answer in time is sent SIGTERM before it is killed, so that it puts its terminal back ({listed.overdue}, termed {termed}, ended {sharedEnded}, {listMs} ms)"
+
 /-- The checks of the suite's hosts: a fake `ssh` and a far linger on `PATH`, a `HOME` of the
 suite's own, so no check reads the user's remotes file, and the far linger also reached through the
 command a remotes file names. -/
@@ -2290,11 +2376,13 @@ private def hostChecks (e : Env) : IO Unit := do
         #["alpha", "work", "moved", "ends", "rs", "sink", "term", "made", "--read-only", "served"]
 
 /-- The hermetic remote suite: the checks of its hosts (`hostChecks`), and beside them
-(`together`) the discovery checks, which wait out the deadline of hosts that never answer, in a
-directory of their own (`Env.apart`). -/
+(`together`) the discovery checks, which wait out the deadline of hosts that never answer, and the
+checks of hosts that give no answer in time (`overdueChecks`), each in a directory of their own
+(`Env.apart`). -/
 def run : IO UInt32 :=
   Env.suite "remote" fun e => do
     let discovery ← e.apart "discovery"
-    together [discoveryChecks discovery, hostChecks e]
+    let overdue ← e.apart "overdue"
+    together [discoveryChecks discovery, hostChecks e, overdueChecks overdue]
 
 end Linger.Target.Suites.Remote
