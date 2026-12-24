@@ -12,6 +12,7 @@ import Linger.App.CoreCode.Cli
 import Linger.App.CoreCode.RemoteClient
 import Linger.App.CoreCode.Serve
 import Linger.App.Suites.Serve
+import Linger.Os.CoreCode.Answer
 import Linger.Session.CoreCode.Build
 import Linger.Session.Suites.Upgrade
 
@@ -614,6 +615,13 @@ def deadlineRun (e : Env) : IO DeadlineRun := do
   finally
     cleanupDiscovery root
 
+/-- What `ls -r` exits with in `deadlineRun`, whose stalled hosts list nothing before the deadline
+retires them: the code of the answer to what the listing finds of a quick host that listed and of
+those (`Serve.Remote.listing`), `refused`. The remote suite's check of the run and the perf suite's
+expect it. -/
+def deadlineCode : UInt32 :=
+  (Linger.App.Serve.remote.listing (("quick", some []) :: stalledHosts.map (·, none))).2.answer.code
+
 /-- What one `ls -r` of the hosts `first` and `second` showed while a local session's daemon answered its info only
 once the first host had started, and the first host answered only once the second had ended and
 the local request had come (`barrierRun`). -/
@@ -855,8 +863,9 @@ private def discoveryChecks (e : Env) : IO Unit := do
         only once one has completed"
   -- The stalled hosts hold every slot until the deadline, so with one deadline for all of them
   -- the last host never starts, while a deadline per job would free a slot for it.
-  expect (run.seen.code == some 1 && last)
-      "remote commands share one deadline even when pipes stay open, and the stalled hosts, which list nothing, end the listing with 1"
+  expect (run.seen.code == some deadlineCode && last)
+      s!"remote commands share one deadline even when pipes stay open, and the stalled hosts, which \
+        list nothing, end the listing with {deadlineCode} (exit {run.seen.code})"
   let quick := s!"{goodName}@quick"
   let timely := run.seen.inTime "quick"
   let answered :=

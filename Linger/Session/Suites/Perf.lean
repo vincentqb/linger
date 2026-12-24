@@ -158,11 +158,12 @@ def run (strict : Bool) : IO UInt32 :=
     let reuse ← Linger.Target.Suites.Remote.deadlineRun e
     let waiting := Linger.Target.Suites.Remote.stalledHosts[Linger.App.Api.remoteQueryLimit - 1]!
     let reused := reuse.seen.started.lookup waiting
+    let ended := reuse.seen.code == some Linger.Target.Suites.Remote.deadlineCode
     cost strict
         s!"remote discovery gives a completed job's slot to the next host\
-          {if reused.isSome then "" else ", not before the listing ended"}"
-        (reuse.seen.code == some 0 && (reused.isSome || !strict))
-        (some (reused.getD reuse.seen.took)) deadline
+          {if reused.isSome then "" else ", not before the listing ended"}\
+          {if ended then "" else s!", the listing's exit {reuse.seen.code}"}"
+        (ended && (reused.isSome || !strict)) (some (reused.getD reuse.seen.took)) deadline
     let cancel ← Linger.Target.Suites.Remote.cancelRun e
     cost strict
         s!"a chooser cancelled while its discovery is pending ends\
