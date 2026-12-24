@@ -300,21 +300,37 @@ done
 # (`stops_exactly`, over the world claims `Os.Signal.Group` and `Signal.Ends`, which their checks
 # and the attach suite test), while the program is unreaped, by every ending alike, a kill's, a
 # stop signal's and the program's own (`stopProgram`: `stopChild` unless the program has ended,
-# then `endSession`), and only then tells anyone how the session ended (`step_ending_order`) or
-# writes the end record. A program the daemon took over from an older one is signalled through
-# its pidfd, and its group and terminal session by its pid only while that pidfd says its new
-# parent has not reaped it (`Program.unreaped`), since its pid may name another process after. A
-# stop that cannot send a signal reports it and sends the next all the same.
+# `endSession` once it has), and only then tells anyone how the session ended
+# (`step_ending_order`) or writes the end record. A program the daemon took over from an older one
+# is signalled through its pidfd, and its group and terminal session by its pid only while that
+# pidfd says its new parent has not reaped it (`Program.unreaped`), since its pid may name another
+# process after. A stop that cannot send a signal reports it and sends the next all the same.
 for tie in \
   'match send[.]target with [|] [.]program => try match program[.]taken with [|] some pidfd => discard <[|] pidfd[.]signal send[.]signal [|] none => kill pid send[.]signal catch err => report s!"[^"]*" [|] [.]group => if ← program[.]unreaped then try discard <[|] signalGroup pid send[.]signal catch err => report s!"[^"]*" try discard <[|] signalSession pid send[.]signal catch err => report s!"[^"]*"' \
-  'for send in Linger[.]Session[.]process[.]ending do if ← gone then return deliver program send if ← within send[.]wait 50 gone then return' \
   'try endAll program ended catch err => report s!"[^"]*"' \
-  'def endSession [(]program : Program[)] : IO Unit := endAll program [(]pure true[)]' \
-  'private def stopProgram [(]rt : Rt M[)] : IO Outcome := do let outcome ← match rt[.]ending with [|] some outcome => pure outcome [|] none => stopChild rt[.]program try endSession rt[.]program catch err => report s!"[^"]*" return outcome' \
-  'discard <[|] stopChild [{] pid [}] try endSession [{] pid [}] catch err => report s!"[^"]*" discard <[|] reapNohang pid'; do
+  'private def endSession [(]program : Program[)] : IO Unit := endAll program [(]pure true[)]'; do
   flat_has "$daemon_code" "$tie" \
     || fail "a session's processes end other than by Session.process.ending: $tie"
 done
+# A stop sends each signal of the process's `ending` once, as the bound on a kill's path counts
+# its waits (`kill_told_within`): a program that still runs is ended with the rest of its group
+# and its terminal session in one pass, `stopChild`, whose looks wait for them all, and
+# `endSession` runs only once a wait said how the program ended, for what of its group and its
+# session outlives it; an upgraded image whose handoff does not load stops its program with
+# `stopChild` alone. The looks of the wait of a SIGKILL to the group send it again, to a process
+# started after a listing, and every other look only asks, since a second SIGHUP can mean
+# something else to a program, such as a reload.
+for tie in \
+  'let gone [(]signal : UInt32[)] : IO Bool := do if program[.]taken[.]isSome then programEnded else return [(]← programEnded[)] [&][&] [(]← signalSession program[.]pid signal[)] == 0' \
+  'for send in Linger[.]Session[.]process[.]ending do if ← gone 0 then return deliver program send let look : UInt32 := if send[.]target == [.]group [&][&] send[.]signal == 9 then 9 else 0 if ← within send[.]wait 50 [(]gone look[)] then return' \
+  'private def stopProgram [(]rt : Rt M[)] : IO Outcome := do match rt[.]ending with [|] some outcome => try endSession rt[.]program catch err => report s!"[^"]*" return outcome [|] none => stopChild rt[.]program' \
+  'discard <[|] stopChild [{] pid [}] discard <[|] reapNohang pid'; do
+  flat_has "$daemon_code" "$tie" \
+    || fail "a stop sends the signals of Session.process.ending other than once, or the looks of its SIGKILL send none: $tie"
+done
+[ "$(code_count '(^|[^[:alnum:]_.])endSession([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' \
+    'Linger/*/WorldCode/*.lean')" -eq 2 ] \
+  || fail "endSession runs other than in stopProgram, once a wait said how the program ended"
 # A kill reaches the same ending as a program's own end (`stops_exactly`,
 # `ending_protocol`): the stop runs `Session.Stop.ending` and answers how the program ended, which
 # the driver hands back to the session as `.stopped`, as the model's `Driver.feedback` says and

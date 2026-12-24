@@ -294,10 +294,6 @@ def adopt (M : Session.Machine Terminal.Vt.Vt Plan) (id path : String) (pid : UI
           s!"linger: session '{← Names.said id}': the handoff from the image this one replaced does not \
             load; stopping its program, and keeping the session to resume from its checkpoint"
       discard <| stopChild { pid }
-      try
-        endSession { pid }
-      catch err =>
-        report s!"linger: ending the session's processes failed: {err}"
       discard <| reapNohang pid
       try
         IO.FS.removeFile sockPath

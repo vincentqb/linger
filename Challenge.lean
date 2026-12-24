@@ -6064,6 +6064,130 @@ theorem disk_waits_bounded_rejects_hour_probe :
 theorem disk_waits_bounded_rejects_hour_claim :
     ¬App.DiskWaitsBounded (Process.claimsForAnHour Session.process) App.client := by sorry
 
+theorem kill_told_within (gone : UInt32 → Nat → Nat → Bool) (ends : Signal.Ends gone)
+    (member reaches : Nat → Nat → Bool) (group : Os.Signal.Group member reaches) :
+    App.KillTold.of Session.impl Session.process gone member reaches := by sorry
+
+@[kills kill_told_within]
+theorem kill_told_within_rejects_hour_connect :
+    ¬∀ (gone : UInt32 → Nat → Nat → Bool),
+        Signal.Ends gone →
+          ∀ (member reaches : Nat → Nat → Bool),
+            Os.Signal.Group member reaches →
+              App.KillTold.of Session.impl (Process.connectsForAnHour Session.process) gone member
+                reaches := by
+  sorry
+
+@[kills kill_told_within]
+theorem kill_told_within_rejects_hour_reply :
+    ¬∀ (gone : UInt32 → Nat → Nat → Bool),
+        Signal.Ends gone →
+          ∀ (member reaches : Nat → Nat → Bool),
+            Os.Signal.Group member reaches →
+              App.KillTold.of Session.impl (Process.repliesForAnHour Session.process) gone member
+                reaches := by
+  sorry
+
+@[kills kill_told_within]
+theorem kill_told_within_rejects_hour_fence :
+    ¬∀ (gone : UInt32 → Nat → Nat → Bool),
+        Signal.Ends gone →
+          ∀ (member reaches : Nat → Nat → Bool),
+            Os.Signal.Group member reaches →
+              App.KillTold.of Session.impl (Process.waitsForAnHour Session.process) gone member
+                reaches := by
+  sorry
+
+@[kills kill_told_within]
+theorem kill_told_within_rejects_hour_stop :
+    ¬∀ (gone : UInt32 → Nat → Nat → Bool),
+        Signal.Ends gone →
+          ∀ (member reaches : Nat → Nat → Bool),
+            Os.Signal.Group member reaches →
+              App.KillTold.of Session.impl (Process.stopsForAnHour Session.process) gone member
+                reaches := by
+  sorry
+
+@[kills kill_told_within]
+theorem kill_told_within_rejects_dials_forever :
+    ¬∀ (gone : UInt32 → Nat → Nat → Bool),
+        Signal.Ends gone →
+          ∀ (member reaches : Nat → Nat → Bool),
+            Os.Signal.Group member reaches →
+              App.KillTold.of Session.impl (Process.dialsForever Session.process) gone member
+                reaches := by
+  sorry
+
+@[kills kill_told_within]
+theorem kill_told_within_rejects_saves_on_loop :
+    ¬∀ (gone : UInt32 → Nat → Nat → Bool),
+        Signal.Ends gone →
+          ∀ (member reaches : Nat → Nat → Bool),
+            Os.Signal.Group member reaches →
+              App.KillTold.of Session.impl (Process.savesOnLoop Session.process) gone member
+                reaches := by
+  sorry
+
+@[kills kill_told_within]
+theorem kill_told_within_rejects_looks_long :
+    ¬∀ (gone : UInt32 → Nat → Nat → Bool),
+        Signal.Ends gone →
+          ∀ (member reaches : Nat → Nat → Bool),
+            Os.Signal.Group member reaches →
+              App.KillTold.of Session.impl (Process.looksLong Session.process) gone member
+                reaches := by
+  sorry
+
+@[kills kill_told_within]
+theorem kill_told_within_rejects_hour_nap :
+    ¬∀ (gone : UInt32 → Nat → Nat → Bool),
+        Signal.Ends gone →
+          ∀ (member reaches : Nat → Nat → Bool),
+            Os.Signal.Group member reaches →
+              App.KillTold.of Session.impl (Process.napsForAnHour Session.process) gone member
+                reaches := by
+  sorry
+
+@[kills kill_told_within]
+theorem kill_told_within_rejects_pid :
+    ¬∀ (gone : UInt32 → Nat → Nat → Bool),
+        Signal.Ends gone →
+          ∀ (member reaches : Nat → Nat → Bool),
+            Os.Signal.Group member reaches →
+              App.KillTold.of Session.impl (Process.pidOnly Session.process) gone member
+                reaches := by
+  sorry
+
+@[kills kill_told_within]
+theorem kill_told_within_rejects_exits :
+    ¬∀ (gone : UInt32 → Nat → Nat → Bool),
+        Signal.Ends gone →
+          ∀ (member reaches : Nat → Nat → Bool),
+            Os.Signal.Group member reaches →
+              App.KillTold.of (Session.Machine.killExits Session.impl) Session.process gone member
+                reaches := by
+  sorry
+
+@[kills kill_told_within]
+theorem kill_told_within_rejects_untold :
+    ¬∀ (gone : UInt32 → Nat → Nat → Bool),
+        Signal.Ends gone →
+          ∀ (member reaches : Nat → Nat → Bool),
+            Os.Signal.Group member reaches →
+              App.KillTold.of (Session.Machine.without Effect.tells Session.impl) Session.process
+                gone member reaches := by
+  sorry
+
+@[kills kill_told_within]
+theorem kill_told_within_rejects_recorded_early :
+    ¬∀ (gone : UInt32 → Nat → Nat → Bool),
+        Signal.Ends gone →
+          ∀ (member reaches : Nat → Nat → Bool),
+            Os.Signal.Group member reaches →
+              App.KillTold.of (Session.Machine.recordsAlways Session.impl) Session.process gone
+                member reaches := by
+  sorry
+
 theorem upgrade_continues (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat)
     (keeps : Os.Exec.Keeps exec) :
     App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable

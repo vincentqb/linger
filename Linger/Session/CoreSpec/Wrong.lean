@@ -2628,6 +2628,13 @@ headline that no verdict rests on a wait shorter than the hang bound rejects it.
 def stopsBriefly (P : Process) : Process :=
   { P with ending := P.ending.map fun send => { send with wait := 1000 } }
 
+/-- A wrong process: its ending gives the session's processes an hour after each signal, so that a
+kill of a program that ignores SIGHUP is told an hour later. The headline that a kill is told
+within the stop path's bound rejects it. -/
+@[expose]
+def stopsForAnHour (P : Process) : Process :=
+  { P with ending := P.ending.map fun send => { send with wait := 3600000 } }
+
 /-- A wrong process: a starting daemon waits an hour for its name's locks before it gives up its
 start, so that a start whose locks a hung process holds says so an hour later. The headline that
 each wait is the one linger states rejects it. -/
@@ -3407,6 +3414,12 @@ def barsNothing (P : Process) : Process := { P with bars := fun _ => false }
 once spins the host's processor. The headline that a failed round ends no session rejects it. -/
 @[expose]
 def spinsOnFailure (P : Process) : Process := { P with failedNapMs := 0 }
+
+/-- A wrong process: its naps after rounds that failed in a row double up to an hour, so that a
+kill that comes as a host under pressure fails its rounds is taken up to an hour later. The
+headline that a kill is told within the stop path's bound rejects it. -/
+@[expose]
+def napsForAnHour (P : Process) : Process := { P with failedNapCapMs := 3600000 }
 
 /-- A wrong process: it gives its session up once its rounds have failed for half a minute in a
 row, as linger's daemon did when its loop raised an error, so that the host's pressure ends a

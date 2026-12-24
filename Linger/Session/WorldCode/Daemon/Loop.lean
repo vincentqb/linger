@@ -995,24 +995,30 @@ unreaped, so its pid is still its group's and its session's id and no one else's
 daemon took over is reaped by its new parent once it ends, when its pid may become another
 process's, so its stop ends once it has ended: what of its group and terminal session outlives it
 is left running. A process that left the session with `setsid` is not reached. Each look at the
-session lists every process on the host, so it looks every 50 ms. -/
+session lists every process on the host, so it looks every 50 ms. The look before each signal and
+the looks of SIGHUP's wait only ask whether a process of the session still runs, since a second
+SIGHUP can mean something else to a program, such as a reload; the looks of the wait of a SIGKILL
+to the group send SIGKILL again, which reaches a process started after a listing, as one forked
+while the signal went out. -/
 private def endAll (program : Program) (programEnded : IO Bool) : IO Unit := do
-  let gone : IO Bool := do
+  let gone (signal : UInt32) : IO Bool := do
     if program.taken.isSome then
       programEnded
     else
-      return (← programEnded) && (← signalSession program.pid 0) == 0
+      return (← programEnded) && (← signalSession program.pid signal) == 0
   for send in Linger.Session.process.ending do
-    if ← gone then
+    if ← gone 0 then
       return
     deliver program send
-    if ← within send.wait 50 gone then
+    let look : UInt32 := if send.target == .group && send.signal == 9 then 9 else 0
+    if ← within send.wait 50 (gone look) then
       return
 
 /-- How the program ended, ending it first if it still runs, with the rest of its group and its
-terminal session (`endAll`), and `unknown` if it has not ended once the last wait is over. A stop
-that cannot even look whether the program ended is reported and answers `unknown`. The daemon's
-child stays unreaped (`programEnd`). -/
+terminal session, in one pass of `Session.Stop.ending` whose looks wait for them all (`endAll`),
+and `unknown` if it has not ended once the last wait is over. A stop that cannot even look whether
+the program ended is reported and answers `unknown`. The daemon's child stays unreaped
+(`programEnd`). -/
 def stopChild (program : Program) : IO Outcome := do
   let ending ← IO.mkRef (none : Option Outcome)
   let ended : IO Bool := do
@@ -1027,26 +1033,25 @@ def stopChild (program : Program) : IO Outcome := do
 
 /-- End every other process of the program's process group and terminal session once the
 program has ended (`endAll`). -/
-def endSession (program : Program) : IO Unit := endAll program (pure true)
+private def endSession (program : Program) : IO Unit := endAll program (pure true)
 
 /-- How the program ended, once it and every other process of its group and its terminal session
-have ended, before anyone hears how the session ended or its end record says so: the program is
-ended first, with the rest (`stopChild`), unless a wait already said how it ended, and what of the
-group and the session outlives it is ended then, as it is after the program's own end
-(`endSession`). A stop that cannot end them is reported, and answers how the program ended as far
-as it saw. The daemon's child stays unreaped (`programEnd`). -/
+have ended, before anyone hears how the session ended or its end record says so: when a wait
+already said how the program ended, what of its group and its session outlives it is ended
+(`endSession`); else the program is ended with the rest, in one pass of `Session.Stop.ending`
+(`stopChild`), whose waits are those the bound on a kill's path counts once
+(`kill_told_within`). A stop that cannot end them is reported, and answers how the program ended
+as far as it saw. The daemon's child stays unreaped (`programEnd`). -/
 private def stopProgram (rt : Rt M) : IO Outcome := do
-  let outcome ←
-    match rt.ending with
-    | some outcome =>
-      pure outcome
-    | none =>
-      stopChild rt.program
-  try
-    endSession rt.program
-  catch err =>
-    report s!"linger: ending the session's processes failed: {err}"
-  return outcome
+  match rt.ending with
+  | some outcome =>
+    try
+      endSession rt.program
+    catch err =>
+      report s!"linger: ending the session's processes failed: {err}"
+    return outcome
+  | none =>
+    stopChild rt.program
 
 /-- Execute one effect against the world. Its result type admits only the
 feedback that the total driver has proved will terminate. Session state is

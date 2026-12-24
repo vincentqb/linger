@@ -1339,6 +1339,27 @@ def races {V : Type} (P : Session.Process) (K : Client.Policy V) :
 
 end Disk
 
+/-! ## How long a kill's path waits -/
+
+namespace Kill
+
+/-- The longest a kill's path waits, of a daemon's process (`P`), from the kill's request, its
+command's first connect to the daemon, to the daemon's telling of how the session ended: the
+command's connects again (`P.connectWaitMs`), its wait for an answer (`P.replyMs`) and the path to
+the telling (`Disk.path P .tell`). -/
+@[expose]
+def path (P : Session.Process) : Nat := P.connectWaitMs + P.replyMs + Disk.path P .tell
+
+/-- How long linger lets a kill's path take (`path`): the sum of the waits it states on it, a
+command's connects again (`Session.connectWaitMs`), its wait for a reply (`Session.replyMs`), a
+fence's (`Session.Disk.waitMs`) and the stop sequence's (`Session.Stop.ending`). -/
+@[expose]
+def stopPathMs : Nat :=
+  Session.connectWaitMs + Session.replyMs + Session.Disk.waitMs +
+    (Session.Stop.ending.map (·.wait)).sum
+
+end Kill
+
 /-! ## What linger says of an ending, and of a send -/
 
 /-- **What linger says of an ending, and of a send, is what happened**, given how linger writes a
@@ -1781,6 +1802,37 @@ for its answer (`Disk.races`), so that no client gives up on a daemon whose disk
 def DiskWaitsBounded {V : Type} (P : Session.Process) (K : Client.Policy V) : Prop :=
   P.diskWaitMs = Session.Disk.waitMs ∧
     ∀ f, ∀ race ∈ Disk.races P K f, race.1 + Session.Disk.marginMs ≤ race.2
+
+/-- **A kill is told within `Kill.stopPathMs`** (`kill_told_within`), of a session machine, how it
+boots, how it loads a handoff and its transition, observed through the record an identifier finds
+(`client?`) and its connections (`peers`), and of the daemon's process (`P`), on a host where
+`gone`, `member` and `reaches` say which processes a stop's signals reach and end: the waits on a
+kill's path add up to at most the bound, and at every state before the session ended a writer's
+kill asks exactly the stop, whose answer tells how the session ended and asks for its end record. -/
+@[expose, reducible]
+def KillTold {V S W Plan : Type} (boot : V → List (String × String) → List (String × String) → S)
+    (load : List UInt8 → Option (S × W)) (step : S → Session.Event → S × List (Session.Effect Plan))
+    (client? : S → Nat → Option Session.Peer) (peers : S → List Session.Peer) (P : Session.Process)
+    (gone : UInt32 → Nat → Nat → Bool) (member reaches : Nat → Nat → Bool) : Prop :=
+  Kill.path P ≤ Kill.stopPathMs ∧
+    (∀ since now failure,
+      P.dial since now failure = .again → failure = .busy ∧ now < since + P.connectWaitMs) ∧
+    (∀ c : Session.Loop.Call, ∃ w ∈ P.writers, P.callOn c = some w) ∧
+    (∀ c : Session.Loop.Call, c ≠ .probe → ∀ ms, P.awaits c = .upTo ms → ms ≤ P.diskWaitMs) ∧
+    P.failedNapCapMs ≤ P.diskWaitMs ∧
+    (∀ (program : Nat) (alive : List Nat),
+      alive.all (member program) = true →
+        P.ending.foldl (Session.Stop.survivors (Session.Stop.reach program reaches) gone) alive =
+          []) ∧
+    ∀ (o : Session.Origin V) (pre : List Session.Event) (id : Nat) (m : Session.Wire.Msg) (s : S),
+      Session.Trace.unended pre = true →
+        Session.reach boot load step o pre = some s →
+        (Session.Event.msg id m).kills (client? s) = true →
+        Session.Kill.only id (step s (.msg id m)).2 = true ∧
+          ∀ outcome : Session.Outcome,
+            (step (step s (.msg id m)).1 (.stopped outcome)).2 =
+              Session.Ending.effects (.stopped outcome) (peers (step s (.msg id m)).1)
+                ((step (step s (.msg id m)).1 (.stopped outcome)).2.filter Session.Effect.isOutput)
 
 /-! ## What a status declares -/
 

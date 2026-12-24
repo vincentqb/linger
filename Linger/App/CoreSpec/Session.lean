@@ -73,6 +73,14 @@ def WritesClean.of {V P Plan : Type} (L : Display.Listings) (J : Serve.Json)
   WritesClean L J M.boot M.load M.step M.infoText Sel titleAnsi titleUpdate screenText history
     leaveFrom
 
+/-- **A kill is told within `Kill.stopPathMs`** (`KillTold`), of a session machine `M`: how it
+boots, loads a handoff and steps, the record an identifier finds among its connections and its
+connections. -/
+@[expose, reducible]
+def KillTold.of {V Plan : Type} (M : Session.Machine V Plan) (P : Session.Process)
+    (gone : UInt32 → Nat → Nat → Bool) (member reaches : Nat → Nat → Bool) : Prop :=
+  KillTold M.boot M.load M.step M.client? M.peers P gone member reaches
+
 /-- **An upgrade carries the session over** (`UpgradeContinues`), of a session machine `M`: how it
 boots, loads a handoff, steps and saves one, the terminal and record fields its snapshot holds,
 its record, which its `info` answer lists, its status, its connections, the tick it asks for and

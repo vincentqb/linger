@@ -23,10 +23,12 @@
 # are late stays held until the last is over (`late_disk_told`); a cleanup's grace after a
 # verdict, a transport's endGraceMs (1 s), which linger gives a transport it ended, its answer
 # overdue, to put its terminal back after SIGTERM before SIGKILL, and which decides nothing of the
-# verdict; or a holder's share of a lock, a sweep's of the names lock, sweepMs (5 s, half of what a
+# verdict; a holder's share of a lock, a sweep's of the names lock, sweepMs (5 s, half of what a
 # rename waits for it, lockWaitMs), after which the sweep starts no write, so that a rename that
 # began to wait as the sweep took the lock has half its wait left, and tells the writes it did not
-# start, which the next listing makes, deciding nothing of them.
+# start, which the next listing makes, deciding nothing of them; or a bound, which linger never
+# waits as such: what the waits on a kill's path add up to, `Kill.stopPathMs` (45 s), which
+# `kill_told_within` holds them to, read by name alone, since its sum of them spans lines.
 dl_hang="$(sed -n 's/^def hangMs : Nat := \([0-9][0-9]*\)$/\1/p' packages/os/Os/CoreSpec.lean)"
 [ -n "$dl_hang" ] || fail "packages/os/Os/CoreSpec.lean must define the hang bound as \`def hangMs : Nat := N\`"
 dl_patient="$(sed -n '/^def Patient /,/^$/p' Linger/App/CoreSpec.lean \
@@ -39,6 +41,7 @@ dl_keys='escapeMs'
 dl_fences='waitMs'
 dl_cleanups='endGraceMs'
 dl_holds='sweepMs'
+dl_bounds='stopPathMs'
 dl_defs="$(code_grep '^[[:space:]]*((private|protected) )?(def|abbrev) [[:alnum:]_.]*Ms : [[:alnum:]]+ :=|^[[:space:]]+[[:lower:]][[:alnum:]]*Ms : (Nat|Int32) :=' 'Linger/*.lean' \
     ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
     'packages/*.lean' ':!packages/*/Suites/*' ':!packages/*/Proofs/*' ':!packages/*/Tests/*' \
@@ -50,6 +53,11 @@ printf '%s\n' "$dl_defs" | while IFS= read -r dl_line; do
   dl_name="$(printf '%s\n' "$dl_code" \
     | sed -E 's/^[[:space:]]*((private|protected) )?((def|abbrev) )?([[:alnum:]_.]*Ms) : .*$/\5/')"
   dl_name="${dl_name##*.}"
+  dl_bound=''
+  for dl_listed in $dl_bounds; do
+    [ "$dl_name" = "$dl_listed" ] && dl_bound=1
+  done
+  [ -n "$dl_bound" ] && continue
   dl_rhs="$(printf '%s\n' "$dl_code" | sed -E 's/^[^=]*:=[[:space:]]*//; s/[[:space:]]+$//')"
   [ -n "$dl_rhs" ] || fail "${dl_line%%:*}: $dl_name spans lines; define a duration on one line, which this gate reads"
   dl_ok=''
@@ -69,7 +77,7 @@ printf '%s\n' "$dl_defs" | while IFS= read -r dl_line; do
   done
   [ -n "$dl_ok" ] || fail "${dl_line%%:*}: $dl_name := $dl_rhs is shorter than the hang bound, or is no field \`patient\` holds to it; a verdict waits the hang bound, \`Os.hangMs\`, and a sample window, a cadence, a key's wait, a fence's wait, a cleanup's grace or a holder's share joins the list in scripts/gates/deadlines.sh with its reason"
 done
-for dl_listed in $dl_windows $dl_cadences $dl_keys $dl_fences $dl_cleanups $dl_holds; do
+for dl_listed in $dl_windows $dl_cadences $dl_keys $dl_fences $dl_cleanups $dl_holds $dl_bounds; do
   printf '%s\n' "$dl_defs" \
     | grep -Eq "(def|abbrev) ([[:alnum:]_]+[.])*$dl_listed : |^[^:]+:[0-9]+:[[:space:]]+$dl_listed : " \
     || fail "scripts/gates/deadlines.sh lists $dl_listed, which the program no longer defines"

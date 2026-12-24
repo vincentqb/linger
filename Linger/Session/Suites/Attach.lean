@@ -617,6 +617,16 @@ private def recordJob (dir job : String) : String := s!"echo $! > {dir}/{job}; :
 ends. -/
 private def stubbornJob : String := "(trap '' HUP TERM; while :; do sleep 1; done) &"
 
+/-- The process group of the job whose pid a shell recorded (`pidAt`), as `ps` reports it: empty
+for none, or for a job that has ended. -/
+private def groupOf : Option UInt32 → IO String
+  | none => return ""
+  | some pid => do
+    return (←
+          IO.Process.output
+              { cmd := "ps",
+                args := #["-o", "pgid=", "-p", toString pid] }).stdout.trimAscii.toString
+
 /-- A session's ending ends its program's whole process group and the rest of its terminal
 session, at the grace for a process that ignores SIGHUP and SIGTERM, before anyone hears how it
 ended: a kill returns once none of a background job, a job in a process group of its own and the
@@ -629,13 +639,7 @@ private def groupKillChecks (e : Env) : IO Unit := do
         s!"{stubbornJob} {record "stubborn"}\nwait\n")
   let (startRc, _, _) ← e.cli #["start", "wg", "/bin/sh", s!"{dir}/kill.sh"]
   let jobs ← ["bg", "pg", "stubborn"].mapM fun job => pidAt s!"{dir}/{job}"
-  let pgids ←
-    jobs.mapM fun job => do
-        let some pid := job | return ""
-        return (←
-              IO.Process.output
-                  { cmd := "ps",
-                    args := #["-o", "pgid=", "-p", toString pid] }).stdout.trimAscii.toString
+  let pgids ← jobs.mapM groupOf
   let killStart ← Os.Shell.monotonicMs
   let killing ← IO.asTask (e.cli #["kill", "wg"]) Task.Priority.dedicated
   -- the stubborn job outlives the first signal: no look that ended before half the grace since
@@ -664,27 +668,35 @@ private def groupKillChecks (e : Env) : IO Unit := do
       s!"kill ends the program's process group and terminal session, at the grace for a job \
         that ignores SIGHUP and SIGTERM (pgids {pgids}, alive at half the grace: {stubbornAtHalf})"
 
-/-- A `wait` on a program that exits by itself returns once a job of its process group that
-ignores SIGHUP and SIGTERM is gone, before the end record says the program ended. Anything left
-running is ended here, so a failed check leaves nothing behind. -/
+/-- A `wait` on a program that exits by itself returns once the rest of its terminal session is
+gone, before the end record says the program ended: a job of its process group that ignores SIGHUP
+and SIGTERM, and a job in a process group of its own. Anything left running is ended here, so a
+failed check leaves nothing behind. -/
 private def groupExitChecks (e : Env) : IO Unit := do
   let dir ← groupDir e
-  IO.FS.writeFile s!"{dir}/exit.sh" s!"{stubbornJob} {recordJob dir "left"}\nexit 37\n"
+  let record := recordJob dir
+  -- the program exits once `exit.go` exists, so that each job's group is read while both run
+  IO.FS.writeFile s!"{dir}/exit.sh"
+      (s!"{stubbornJob} {record "left"}\nset -m\nsleep 600 & {record "apart"}\nset +m\n" ++
+        s!"while [ ! -e {dir}/exit.go ]; do sleep 0.05; done\nexit 37\n")
   let (_, _, _) ← e.cli #["start", "wx", "/bin/sh", s!"{dir}/exit.sh"]
-  let left ← pidAt s!"{dir}/left"
+  let jobs ← ["left", "apart"].mapM fun job => pidAt s!"{dir}/{job}"
+  let pgids ← jobs.mapM groupOf
+  IO.FS.writeFile s!"{dir}/exit.go" ""
   let (exitRc, _, _) ← e.cli #["wait", "wx"]
-  -- the wait has returned, so the job has ended, exited if not yet reaped
-  let leftGone ←
-    match left with
-    | some pid =>
-      hasEnded pid
-    | none =>
-      pure false
-  if let some pid := left then
-    discard <| e.signalOwn pid 9
-  expect (exitRc == 37 && leftGone)
-      s!"a program's own end ends a job of its group that ignores SIGHUP and SIGTERM before its \
-        end record says it ended (rc={exitRc})"
+  -- the wait has returned, so every job has ended, exited if not yet reaped
+  let gone ←
+    jobs.mapM fun job =>
+        match job with
+        | some pid => hasEnded pid
+        | none => return false
+  for job in jobs do
+    if let some pid := job then
+      discard <| e.signalOwn pid 9
+  expect (exitRc == 37 && jobs.all (·.isSome) && pgids[0]? != pgids[1]? && gone.all id)
+      s!"a program's own end ends a job of its group that ignores SIGHUP and SIGTERM, and a job \
+        in a process group of its own, before its end record says it ended (rc={exitRc}, pgids \
+        {pgids}, gone {gone})"
 
 /-- A wait the daemon read before a program ended by itself hears how it ended only once a job of
 its process group that ignores SIGHUP and SIGTERM is gone. Anything left running is ended here, so
