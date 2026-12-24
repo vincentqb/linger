@@ -3261,9 +3261,9 @@ daemon listens on, and which of its files' times it refreshes, and when; what a 
 session over from one that hands nothing over does next; how long its fences wait for its writes,
 what it holds of a fence, how a fence opens and what it does with what it hears, whether a fence
 bars an upgrade and which writes each fence waits for; and the threads it starts as its image
-starts, which of them its loop hands each call that can wait on a disk or on another process to and
-how it waits for each, how it holds the lines of its log for their writer, and how long its exit
-waits for the last of them. -/
+starts and how long after a try to start one that failed it tries again, which of them its loop
+hands each call that can wait on a disk or on another process to and how it waits for each, how it
+holds the lines of its log for their writer, and how long its exit waits for the last of them. -/
 structure Process where
   /-- The signals a session's ending sends its processes, in order, each to the program alone or
   to its whole group and with the time it then waits for them to end. -/
@@ -3446,6 +3446,10 @@ structure Process where
   fenceWaits : Disk.Fence → Disk.Kind → Bool
   /-- The threads a daemon starts as its image starts, before its first round. -/
   writers : List Loop.Writer
+  /-- How long, in milliseconds, after a try to start one of those threads that failed, as on a
+  host at its limit of processes, a daemon's loop tries again, of how long it let pass before that
+  try, `none` when that was its first: a deadline of its poll, and not a nap. -/
+  restartAfter : Option Nat → Nat
   /-- The thread a daemon's loop hands each call to, `none` for a call it makes itself. -/
   callOn : Loop.Call → Option Loop.Writer
   /-- How a daemon's loop waits for each call it hands off. -/
@@ -3592,17 +3596,21 @@ def awaitsOf (P : Process) : Call → Await
 its loop would make that can wait on a disk or on another process, a write or a removal of its
 files, its log's lines among them, a refresh of their times, the name a line says, a look at its
 program's foreground and an upgrade's probe, it hands to one of the threads it starts as its image
-starts (`writers`), and makes none itself; calls that wait on different things, the disk, the log,
-another process's memory or a binary it runs (`Call.writer`), go to different threads, so that none
-waits behind another; and its loop waits for a call only as `awaitsOf` says, so that a disk or a
-process that stalls holds up its answers to its clients and the output it relays no longer than
-that: at a fence, which steps no event while it waits, `P.diskWaitMs`; for a look, `lookMs`; and
-for an upgrade's probe, `P.probeMs + P.probeMs`. -/
+starts (`writers`), and makes none itself unless that thread could not start, as on a host at its
+limit of processes: it then makes that thread's calls itself until a try to start it again succeeds,
+and it tries again at a deadline of its poll, and not after a nap, as long after each try that
+failed as it naps after a failed round (`Failures.nap`), so that a host that stays at its limit
+costs it a try a second, and the thread is back within a second of the host's having room; calls
+that wait on different things, the disk, the log, another process's memory or a binary it runs
+(`Call.writer`), go to different threads, so that none waits behind another; and its loop waits for
+a call only as `awaitsOf` says, so that a disk or a process that stalls holds up its answers to its
+clients and the output it relays no longer than that: at a fence, which steps no event while it
+waits, `P.diskWaitMs`; for a look, `lookMs`; and for an upgrade's probe, `P.probeMs + P.probeMs`. -/
 @[expose, reducible]
 def OffDisk (P : Process) : Prop :=
   (∀ c : Call, ∃ w ∈ P.writers, P.callOn c = some w) ∧
     (∀ c c' : Call, c.writer ≠ c'.writer → P.callOn c ≠ P.callOn c') ∧
-    ∀ c : Call, P.awaits c = awaitsOf P c
+    (∀ c : Call, P.awaits c = awaitsOf P c) ∧ P.restartAfter = Failures.nap P
 
 /-- The bytes of the lines a daemon holds for its log, of a measure of each line's (`size`). -/
 @[expose]

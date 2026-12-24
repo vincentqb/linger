@@ -489,7 +489,9 @@ once the fence decided that every write landed in time; else `none`, once it tol
 at once, the write that failed in time and its error, or `none` when its deadline passed first,
 put back each write that landed as it heard it land, as `undo` does, and heard the last of them
 end, waiting for their thread with no deadline, so that the name goes only then
-(`Disk.releases`). -/
+(`Disk.releases`). A thread that cannot start for them (`Os.Shell.dedicated`) begins none of them,
+and the fence throws its refusal, which the command that began the daemon hears as every
+command does. -/
 private def beginFence (writes : List (Linger.Session.Disk.Kind × (IO Bool → IO Unit)))
     (decided : Option (Linger.Session.Disk.Kind × IO.Error) → IO Unit)
     (undo : Linger.Session.Disk.Kind → IO Unit) : IO (Option (List Linger.Session.Disk.Kind)) := do
@@ -500,7 +502,7 @@ private def beginFence (writes : List (Linger.Session.Disk.Kind × (IO Bool → 
   let commit : IO Bool := do
     return !(← gaveUp.get)
   let writer ←
-    IO.asTask
+    Os.Shell.dedicated "the begin fence's writes"
         (do
           for (k, write) in writes do
             let failed := (← ended.get).any fun (_, result) => result matches .error _
@@ -510,7 +512,6 @@ private def beginFence (writes : List (Linger.Session.Disk.Kind × (IO Bool → 
               else
                 (write commit).toBaseIO
             ended.modify (·.push (k, result)))
-        Task.Priority.dedicated
   let mut gate := Linger.Session.process.gateOf .begin (writes.map (·.1)) since
   let mut heard := 0
   let mut landed : List Linger.Session.Disk.Kind := []

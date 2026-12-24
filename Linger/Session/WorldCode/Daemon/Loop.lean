@@ -1239,11 +1239,13 @@ private def refreshRound (rt : Rt M) (now : Nat) : IO (Rt M) := do
   return { rt with
       refreshing := some refreshing, refreshedAt := some now }
 
-/-- One poll round: gather events from fd readiness. It first refreshes the times of the files the
-daemon keeps where a cleaner may clean once they are due (`refreshRound`), and then sleeps until an
-event or its first deadline (`Session.pollTimeout`): the session's next tick, a retired transport's
-drain, admission's retry, the next refresh, and without a signal pipe a timer that asks whether the
-program has ended; while a connection's framer holds a message it does not sleep. The caller may
+/-- One poll round: gather events from fd readiness. It first tries again to start the writers'
+threads that could not start, once the try is due (`Writers.restart`), refreshes the times of the
+files the daemon keeps where a cleaner may clean once they are due (`refreshRound`), and then
+sleeps until an event or its first deadline (`Session.pollTimeout`): the session's next tick, the
+next try to start those threads, a retired transport's drain, admission's retry, the next
+refresh, and without a signal pipe a timer that asks whether the program has ended; while a
+connection's framer holds a message it does not sleep. The caller may
 bound the wait with `limitMs`, as a release that holds the name does (`release`) and a suite that
 drives the round by hand does. A connection is read only while its framer holds nothing, and each
 gives one release of its framer a round (`framing_exact`); while an upgrade waits for the framers,
@@ -1261,6 +1263,7 @@ writing gets one read more, and a fence behind input or any other request the se
 not step goes unanswered. -/
 def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Event) := do
   let now ← monotonicMs
+  let restartAt ← Writers.restart now
   let rt ← refreshRound rt now
   let rt ← expireConns rt now
   -- a write that has ended feeds back first, and the one that waited for it starts
@@ -1276,6 +1279,8 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
     deadlines := (now + saveCheckMs) :: deadlines
   if let some limit := limitMs then
     deadlines := (now + limit) :: deadlines
+  if let some due := restartAt then
+    deadlines := due :: deadlines
   -- once the terminal has closed, the program's end usually follows at once
   if rt.signals.isNone && rt.ending.isNone then
     deadlines := (now + if rt.ptyOpen then 1000 else rt.reapWaitMs) :: deadlines

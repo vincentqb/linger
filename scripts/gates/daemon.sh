@@ -110,6 +110,37 @@ done
       'Linger/*/CoreCode.lean' 'Linger/*/CoreCode/*.lean' 'Linger/*/WorldCode.lean' \
       'Linger/*/WorldCode/*.lean' ':!Linger/Session/CoreCode/Process.lean')" ] \
   || fail "a round of the daemon's loop or release goes on without napping and telling as Linger.Session.Failures says, or the program reads the failure fields of the process outside its bundle"
+# A writer's thread that could not start, as on a host at its limit of processes, is tried again
+# (`loop_off_disk`): at a deadline of the loop's poll, which each round adds while one is missing,
+# and never after a nap, so that its tries hold up neither the session's answers nor its output;
+# as long after each try that failed as the session's process says (`Process.restartAfter`, which
+# `loop_off_disk` holds to `Failures.nap`), of how long the loop let pass before it, the first try
+# after the start's; and its log tells the tries that failed as the process says
+# (`Failures.tells`), and the daemon gives its session up for them only as the process says
+# (`Failures.givesUp`), which never does. No try marks a round failed, and none naps: the restart
+# calls no `nap`, and only the poll round calls it. Linger.Session.Suites.Robust runs a daemon's
+# writers in a process of its own whose limit of processes keeps them from starting, and checks
+# its tries' waits, that its log tells them, and that the threads run once the limit is back.
+for tie in \
+  'let waits := Linger[.]Session[.]process[.]restartAfter none missing[.]set [(]if absent[.]isEmpty then [{][}] else [{] writers := absent, due := now [+] waits, waits, since := now, told := some now, count := 1 [}][)]' \
+  'let P := Linger[.]Session[.]process let m ← missing[.]get if m[.]writers[.]isEmpty then return none let some rt ← current[.]get [|] return none if now < m[.]due then return some m[.]due' \
+  'for w in m[.]writers do match ← [(]Worker[.]start s!"[^"]*"[)][.]toBaseIO with [|] [.]ok worker => workers := workers [+][+] [[][(]w, worker[)][]] [|] [.]error err => still := still [+][+] [[]w[]] failures := failures [+][+] [[]err[]] current[.]set [(]some [{] rt with workers [}][)]' \
+  'if Linger[.]Session[.]Failures[.]givesUp P m[.]since now then throw' \
+  'let tell := Linger[.]Session[.]Failures[.]tells P m[.]told now if tell then' \
+  'let waits := P[.]restartAfter [(]some m[.]waits[)] missing[.]set [{] m with writers := still, due := now [+] waits, waits, count := m[.]count [+] 1, told := if tell then some now else m[.]told, untold := if tell then 0 else untold [}] return some [(]now [+] waits[)]' \
+  'def pollRound [(]rt : Rt M[)] [(]limitMs : Option Nat := none[)] : IO [(]Rt M × List Event[)] := do let now ← monotonicMs let restartAt ← Writers[.]restart now let rt ← refreshRound rt now' \
+  'if let some due := restartAt then deadlines := due :: deadlines'; do
+  flat_has "$daemon_code" "$tie" \
+    || fail "a writer's thread that could not start is tried again other than at a deadline of the loop's poll, as Session.process.restartAfter says, telling and giving up as Linger.Session.Failures says: $tie"
+done
+[ "$(code_count 'Writers[.]restart([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Suites/*')" -eq 1 ] \
+  && awk '
+    /^def restart / { inrestart = 1; next }
+    inrestart && /^(\/--|def |private |theorem |end )/ { inrestart = 0 }
+    inrestart && /(^|[^[:alnum:]_.])(nap|sleep|fails)([^[:alnum:]_]|$)/ { bad = 1 }
+    END { exit bad }
+  ' Linger/Session/WorldCode/Daemon/Writers.lean \
+  || fail "a try to start a writer's thread again is made other than once each poll round, or naps, sleeps or marks the round failed"
 # Each poll round refreshes those files' times first, when the session's process says they are due
 # (`refreshDue`), the files the process lists (`refreshed`), in every runtime a daemon builds for its
 # session: a fresh start's, a takeover's and an upgraded image's, whose first round refreshes them.
@@ -391,7 +422,7 @@ for tie in \
   'private def Rt[.]finalWrite [(]rt : Rt M[)] [(]st : M[.]State[)] : IO Unit := do try rt[.]saveFinal st catch err =>' \
   'private def Rt[.]dropFinalWrite [(]rt : Rt M[)] : IO Unit := do try rt[.]dropFinal catch err =>' \
   'let some rt ← current[.]get [|] return [.]pure [(]← job[.]toBaseIO[)] let some w := [(]Linger[.]Session[.]process[.]callOn c[)][.]bind [(]List[.]lookup · rt[.]workers[)] [|] return [.]pure [(]← job[.]toBaseIO[)]' \
-  'for w in Linger[.]Session[.]process[.]writers do match ← [(]Worker[.]start s!"[^"]*"[)][.]toBaseIO with [|] [.]ok worker => workers := workers [+][+] [[][(]w, worker[)][]] [|] [.]error err => writeLine s!"[^"]*"' \
+  'for w in Linger[.]Session[.]process[.]writers do match ← [(]Worker[.]start s!"[^"]*"[)][.]toBaseIO with [|] [.]ok worker => workers := workers [+][+] [[][(]w, worker[)][]] [|] [.]error err => absent := absent [+][+] [[]w[]] writeLine [(]missingLine err[)]' \
   'return [{] held, wake, thread := ← Os[.]Shell[.]dedicated what loop [}]' \
   'def waitOf [(]c : Linger[.]Session[.]Loop[.]Call[)] : Nat := match Linger[.]Session[.]process[.]awaits c with [|] [.]upTo ms => ms [|] [.]fence => Linger[.]Session[.]process[.]diskWaitMs [|] [.]never => 0' \
   'call [.]look [(]foreground fd[)] rt[.]looking[.]set [(]some task[)] unless ← within [(]waitOf [.]look[)] 1 [(]IO[.]hasFinished task[)] do return none' \

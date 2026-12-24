@@ -30,7 +30,7 @@ starts nothing, and when the second cannot start, the process is killed and reap
 private def reading (executable : String) (args : Array String)
     (out err : IO.FS.Handle → IO String) : IO Job := do
   unless ← Os.Shell.threadRoom do
-    throw (IO.userError s!"{executable}: no thread can start now to read its outputs")
+    throw (← Os.Shell.noThread executable)
   let child ←
     IO.Process.spawn
         { cmd := executable, args, stdin := .null, stdout := .piped, stderr := .piped,
@@ -372,7 +372,7 @@ standard three. -/
 def talk (executable : String) (args : Array String) (isolated : Bool) :
     IO (Except Os.Shell.SpawnFailure Talk) := do
   unless ← Os.Shell.threadRoom do
-    throw (IO.userError s!"{executable}: no thread can start now to read its errors")
+    throw (← Os.Shell.noThread executable)
   match ← Os.Shell.trySpawnPiped executable args isolated with
   | .error failure =>
     return .error failure

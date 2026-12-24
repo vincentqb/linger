@@ -185,6 +185,11 @@ own failure. -/
 @[simp]
 theorem cli_uncaught : cli.uncaught = Linger.Os.Answer.failed := rfl
 
+/-- linger's command line answers a command for which no thread can start `unknown`, that linger
+failed. -/
+@[simp]
+theorem cli_noThread : cli.noThread = .unknown := rfl
+
 /-- linger's command line means one thing, of linger's targets. -/
 theorem cli_one_meaning_holds :
     CliOneMeaning cli Linger.Target.impl Terminal.Mediation.versionNumber :=

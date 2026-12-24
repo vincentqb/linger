@@ -2740,6 +2740,88 @@ private def silentChecks (e : Env) : IO Unit := do
         resume runs it again ({Linger.Display.Status.name state}, rc={resumedRc})"
   s.endSessions
 
+/-- A resume whose daemon can start no thread for its begin fence's writes, as under a limit of
+processes (RLIMIT_NPROC) below what the user runs, answers that linger failed, 125
+(`cli.noThread`), saying why, and its daemon, which writes and starts nothing, ends and lets the
+name go without listening: a FIFO holds the daemon's load of the name's checkpoint until Linux's
+`prlimit` has set the daemon's limit. A host without it measures no limit and skips the check
+(`expectMeasured`). It runs in a directory of its own, beside the rest (`together`). -/
+private def threadlessChecks (e : Env) : IO Unit := do
+  let what :=
+    "a resume whose daemon can start no thread for its begin fence answers that linger failed, \
+      saying why, and its daemon writes nothing, ends and lets the name go"
+  unless ← System.FilePath.pathExists prlimitPath do
+    expectMeasured false true what
+    return
+  let a ← e.apart "threadless"
+  let name := "nothread"
+  let fifo := s!"{a.dir}/{name}.ckpt"
+  let source := s!"{a.dir}/{name}.src"
+  let opened := s!"{a.dir}/{name}.opened"
+  IO.FS.writeBinFile source
+      (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 40 5, a.dir, []⟩)
+  let made ← IO.Process.output { cmd := "mkfifo", args := #[fifo] }
+  -- the feeder opens the FIFO as the daemon opens it to load it, says so, and writes the
+  -- checkpoint only once it is told to
+  let feeder ←
+    launch <|
+        IO.Process.spawn
+          { cmd := "/bin/sh",
+            args :=
+              #["-c", "exec 3>\"$1\"; : > \"$2\"; read go; cat \"$3\" >&3; exec 3>&-", "feeder",
+                fifo, opened, source],
+            stdin := .piped, stdout := .null, stderr := .null }
+  let (go, feed) ← feeder.takeStdin
+  let resume ← IO.asTask (a.cli #["resume", name]) Task.Priority.dedicated
+  let (reached, daemon, limits) ←
+    try
+      let reached ←
+        await s!"the daemon of {name} to open its checkpoint" (System.FilePath.pathExists opened)
+      let daemon ←
+        if reached then
+          begunDaemon s!"the daemon of {name} to run" fun args =>
+              args.contains "__resume" && args.contains name
+        else
+          pure none
+      let limits ←
+        match daemon with
+        | some pid =>
+          lowerNproc pid
+        | none =>
+          pure none
+      pure (reached, daemon, limits)
+    finally
+      go.putStrLn "go"
+      go.flush
+  let (rc, _, err) ← IO.ofExcept (← IO.wait resume)
+  let fed ← waitOrKill feed hangMs
+  let ended ←
+    match daemon with
+    | some pid =>
+      await s!"the daemon of {name} to end" (hasEnded pid)
+    | none =>
+      pure false
+  let settled ← await s!"the lock of {name} to be free" (lockFree s!"{a.dir}/{name}.lock")
+  let listened := (← a.dirNames ".sock").contains s!"{name}.sock"
+  for file in [fifo, source, opened] ++ lockFiles a name do
+    try
+      IO.FS.removeFile file
+    catch _ =>
+      pure ()
+  a.endSessions
+  let failed := Linger.App.cli.code (Linger.App.cli.answer Linger.App.cli.noThread)
+  let refusal :=
+    s!"session '{name}' did not resume: the begin fence's writes: no thread can start now"
+  expect
+      (made.exitCode == 0 && reached && limits.isSome && rc == failed && has err refusal &&
+        fed == some 0 &&
+        ended &&
+        settled &&
+        !listened)
+      s!"{what} (rc {rc}: {err.trimAscii.toString.quote}, reached={reached}, \
+        limited={limits.isSome}, fed={fed}, ended={ended}, settled={settled}, \
+        listened={listened})"
+
 /-- The resume suite: checkpoint, crash and restore, and where a resume runs. The late resume and
 the late attach, which wait out their commands' 30 s, the start and the attach whose daemon is
 stopped past its commit point, which wait out their commands' waits and `takenWaitMs`, and try
@@ -2748,8 +2830,9 @@ attach whose daemon's first save is late, the start killed as it waits for a dae
 hangs, the starts whose daemon ends before its commit point or after it without a word, the
 resume killed as it waits for a daemon short of its commit point,
 the attach that gives up on a held name, which waits out `Wait.heldNameMs`, the attaches whose
-daemon ends before they look again, or while they look, or that fail, the silent session's save
-and what a name keeps while no daemon answers for it run beside the rest (`together`). -/
+daemon ends before they look again, or while they look, or that fail, the silent session's save,
+what a name keeps while no daemon answers for it and the resume whose daemon can start no thread
+run beside the rest (`together`). -/
 def run : IO UInt32 :=
   Env.suite "resume" fun e =>
     together
@@ -2757,6 +2840,6 @@ def run : IO UInt32 :=
         lateFirstAttachChecks e, killedStartChecks e, endedFirstChecks e, unsaidChecks e,
         unsaidAttachChecks e, killedResumeChecks e, attachEndedChecks e, attachOvertakenChecks e,
         attachReadChecks e, attachGaveUpChecks e, attachThrewChecks e, silentChecks e, keptChecks e,
-        mainChecks e]
+        threadlessChecks e, mainChecks e]
 
 end Linger.Session.Suites.Resume

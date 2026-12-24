@@ -114,6 +114,7 @@ def process : Process where
   bars := Disk.bars
   fenceWaits := Disk.waitsFor
   writers := [.disk, .log, .look, .probe]
+  restartAfter := Loop.restartAfter
   callOn c := some c.writer
   awaits := Loop.waits probeMs
   logCap := Loop.logCap

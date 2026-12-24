@@ -275,6 +275,10 @@ theorem process_failedForMs : process.failedForMs = none := rfl
 /-- linger's session process waits at each fence for the kinds of writes `Disk.waitsFor` says. -/
 theorem process_fenceWaits : process.fenceWaits = Disk.waitsFor := rfl
 
+/-- linger's session process tries again to start a thread its daemon could not start as
+`Loop.restartAfter` says. -/
+theorem process_restartAfter : process.restartAfter = Loop.restartAfter := rfl
+
 /-- linger's session process holds at most `Loop.logCap` bytes of lines for its log… -/
 theorem process_logCap : process.logCap = Loop.logCap := rfl
 

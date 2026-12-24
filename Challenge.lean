@@ -6724,6 +6724,14 @@ theorem signals_standard_rejects_relative_state_home :
 theorem signals_standard_rejects_uncaught_refused :
     ¬App.Signals.Standard (App.Cli.uncaughtRefused App.cli) Session.process Os.env := by sorry
 
+@[kills signals_standard]
+theorem signals_standard_rejects_thread_refused :
+    ¬App.Signals.Standard (App.Cli.threadRefused App.cli) Session.process Os.env := by sorry
+
+@[kills signals_standard]
+theorem signals_standard_rejects_thread_late :
+    ¬App.Signals.Standard (App.Cli.threadLate App.cli) Session.process Os.env := by sorry
+
 theorem stop_heard (reads : List UInt8 → List UInt8 → List (List UInt8))
     (piped : Os.Signal.Piped reads) : App.Signals.StopHeard reads Session.process := by sorry
 
@@ -6969,6 +6977,14 @@ theorem loop_off_disk_rejects_waits_on_log :
 @[kills loop_off_disk]
 theorem loop_off_disk_rejects_looks_long :
     ¬Session.Loop.OffDisk (Process.looksLong Session.process) := by sorry
+
+@[kills loop_off_disk]
+theorem loop_off_disk_rejects_restarts_at_once :
+    ¬Session.Loop.OffDisk (Process.restartsAtOnce Session.process) := by sorry
+
+@[kills loop_off_disk]
+theorem loop_off_disk_rejects_restarts_uncapped :
+    ¬Session.Loop.OffDisk (Process.restartsUncapped Session.process) := by sorry
 
 theorem log_lines_told : Session.Loop.LinesTold Session.process := by sorry
 

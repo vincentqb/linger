@@ -110,7 +110,8 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #   Selector/WorldCode: the picker, every 50 ms while it is open, for keys, the escape deadline and
 #     a listing each second.
 #   Session/CoreSpec: no timer: `Failures.nap` is how long the daemon's loop naps after a failed
-#     round, below.
+#     round, below, and how long after a try to start a writer's thread that failed it tries again
+#     (`OffDisk`, `Process.restartAfter`), at a deadline of its poll.
 #   Session/WorldCode/Client: a connect to a daemon whose queue of connections is full, as a
 #     stopped daemon's fills, every 10 ms for at most connectWaitMs (10 s) from the first
 #     (`dial`); a one-shot reply, until replySilenceMs (10 s) of silence, and each frame a command
@@ -128,9 +129,11 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     the last (`refreshMs`), and a release whose writes are late, which holds the name and steps
 #     every event, in rounds of at most saveCheckMs (50 ms), until the last of them is over; after
 #     a round of either that failed, a nap of failedNapMs (100 ms), doubling while the rounds fail
-#     in a row up to failedNapCapMs (1 s) (`Failures.nap`); the
-#     final drain, at most drainTimeoutMs (10 s); stopping a program and the rest of its session,
-#     after each signal of `Session.Stop.ending`, every 50 ms for at most its wait, the grace
+#     in a row up to failedNapCapMs (1 s) (`Failures.nap`); a writer's thread that could not
+#     start, tried again at a deadline of the loop's poll and never after a nap, as long after
+#     each try that failed (`Process.restartAfter`, `Writers.restart`); the final drain, at most
+#     drainTimeoutMs (10 s); stopping a program and the rest of its session, after each signal of
+#     `Session.Stop.ending`, every 50 ms for at most its wait, the grace
 #     (`Stop.grace`, 10 s); a held startup claim, while no daemon that says what it is holds the
 #     name, every 10 ms for at most claimWaitMs (10 s), each ask of a daemon's `info` then waiting
 #     no longer; a start's first writes at the begin fence, every 10 ms for at most Disk.waitMs
@@ -195,6 +198,7 @@ Linger/App/WorldCode/Serve.lean: let revents ← poll fds (if now.opened then #[
 Linger/Import/WorldCode.lean: unless ← Os.Shell.nap deadline 10 do
 Linger/Selector/WorldCode.lean: let ready ← poll fds events 50
 Linger/Session/CoreSpec.lean: def nap (P : Process) : Option Nat → Nat
+Linger/Session/CoreSpec.lean: (∀ c : Call, P.awaits c = awaitsOf P c) ∧ P.restartAfter = Failures.nap P
 Linger/Session/WorldCode/Client.lean: discard <| nap (since + Linger.Session.process.connectWaitMs) 10
 Linger/Session/WorldCode/Client.lean: let revs ← poll #[fd] #[POLLIN] silenceMs
 Linger/Session/WorldCode/Client.lean: let revs ← poll #[fd] #[POLLOUT] silenceMs

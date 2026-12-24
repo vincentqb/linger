@@ -1979,7 +1979,11 @@ as the XDG Base Directory Specification has it (`Os.Env.xdgPolicy`), and SHELL a
 `P`, of the entries a command handed its daemon, as one that names a path
 (`Session.Start.varOf`); and an error no command catches answers linger's own failure
 (`Cli.uncaught`), 125, as `env` and `timeout` answer a failure of their own, and not the 1 of a
-command that refused or failed and said why. -/
+command that refused or failed and said why; and so does every "no thread can start now", as on a
+host at its limit of processes: a command, an attach or a call of `serve` for which no thread can
+start finds that linger failed (`Cli.noThread`), and a daemon a command began for which none can
+start for its start tells that command so, so that one condition has one answer wherever it
+comes. -/
 @[expose, reducible]
 def Standard (C : Cli) (P : Session.Process) (E : Os.Env.Policy) : Prop :=
   C.code = Os.Answer.standard ∧
@@ -1996,7 +2000,8 @@ def Standard (C : Cli) (P : Session.Process) (E : Os.Env.Policy) : Prop :=
     E.pathOf = Os.Env.pathPolicy ∧
     E.xdgOf = Os.Env.xdgPolicy ∧
     P.varOf = Session.Start.varOf ∧
-    E.homeDir = Os.Env.homeOf ∧ E.stateDir = Os.Env.stateOf ∧ C.uncaught = .failed
+    E.homeDir = Os.Env.homeOf ∧
+    E.stateDir = Os.Env.stateOf ∧ C.uncaught = .failed ∧ C.noThread = .unknown
 
 /-- **A daemon hears each stop that comes** (`stop_heard`), given what the reads of a process's
 signal pipe hold (`reads`, `Os.Signal.Piped`), of the kinds of signal held for it across an

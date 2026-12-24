@@ -221,6 +221,12 @@ def closedSaid (params : Json) : List String :=
       | _ => none
   | _ => []
 
+/-- The lines a result says its request said. -/
+def resultSaid (message : Option Json) : List String :=
+  match message.bind (at? · ["result", "said"]) with
+  | some (.arr lines) => lines.filterMap fieldText
+  | _ => []
+
 /-- The params of a request for the session `name`, with `more` members. -/
 def named (name : String) (more : List (String × Json) := []) : Json :=
   .obj (("name", .str name) :: more)
@@ -2746,6 +2752,45 @@ private def stalledChecks (e : Env) : IO Unit := do
     input.set none
     reapOrKill slow 1000
 
+/-- A call of `serve` for which no thread can start, as under a limit of processes (RLIMIT_NPROC)
+below what the user runs, is answered at once that linger failed, 125 (`cli.noThread`), saying
+why, and `serve` lives on: once the limit is back, the next call is answered as ever, and the end
+of its input ends it, 0. Linux's `prlimit` sets the limit of a running `serve` of the check's own;
+a host without it measures no limit and skips the check (`expectMeasured`). -/
+private def threadlessChecks (e : Env) : IO Unit := do
+  let what :=
+    "a call of serve for which no thread can start is answered at once that linger failed, \
+      saying why, and serve answers the next call once one can, and ends 0"
+  unless ← System.FilePath.pathExists prlimitPath do
+    expectMeasured false true what
+    return
+  let q ← Peer.start e
+  try
+    q.greet "threadless-suite"
+    let limits ← lowerNproc q.child.pid
+    q.say (request 2 "sessions/list" (.obj []))
+    let refused ← q.answer 2
+    let restored ←
+      match limits with
+      | some (soft, hard) =>
+        setNproc q.child.pid soft hard
+      | none =>
+        pure false
+    q.say (request 3 "sessions/list" (.obj []))
+    let listed ← q.answer 3
+    let rc ← q.close
+    let refusal := Linger.App.cli.answer Linger.App.cli.noThread
+    let said := resultSaid refused
+    expect
+        (limits.isSome && restored &&
+          answerOf refused == some (answerName refusal, toString refusal.code) &&
+          said.any (has · "serve's answer: no thread can start now") &&
+          answerOf listed == some ("done", "0") &&
+          rc == some 0)
+        s!"{what} ({answerOf refused}, said {said}, then {answerOf listed}, rc {rc})"
+  finally
+    reapOrKill q.child 1000
+
 /-- The checks one `serve`, the peer, answers, in order, and its exit once its input ends. -/
 private def peerChecks (e : Env) : IO Unit := do
   let p ← Peer.start e
@@ -2786,15 +2831,18 @@ private def peerChecks (e : Env) : IO Unit := do
     reapOrKill p.child 1000
 
 /-- The suite: the peer's checks, and beside them (`together`) the hang-up checks, which wait out a
-daemon's drain, and the checks of an input that cannot be read and an output that takes nothing
-(`stalledChecks`), which wait out a client's silence, each in a directory of their own
-(`Env.apart`), whose sessions no listing or subscription of the peer's sees. -/
+daemon's drain, the checks of an input that cannot be read and an output that takes nothing
+(`stalledChecks`), which wait out a client's silence, and the check of a call for which no thread
+can start (`threadlessChecks`), each in a directory of their own (`Env.apart`), whose sessions no
+listing or subscription of the peer's sees. -/
 def run : IO UInt32 :=
   Env.suite "serve" fun e => do
     let hangUp ← e.apart "hangup"
     let stalled ← e.apart "stalled"
+    let threadless ← e.apart "threadless"
     try
-      together [hangUpChecks hangUp, peerChecks e, stalledChecks stalled]
+      together
+          [hangUpChecks hangUp, peerChecks e, stalledChecks stalled, threadlessChecks threadless]
     finally
       e.endSessions
 

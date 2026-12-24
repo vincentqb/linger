@@ -422,7 +422,15 @@ theorem signals_standard_rejects_relative_state_home :
 
 theorem signals_standard_rejects_uncaught_refused :
     ¬App.Signals.Standard (App.Cli.uncaughtRefused App.cli) Session.process Os.env := fun h =>
-  absurd h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 (by decide)
+  absurd h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 (by decide)
+
+theorem signals_standard_rejects_thread_refused :
+    ¬App.Signals.Standard (App.Cli.threadRefused App.cli) Session.process Os.env := fun h =>
+  absurd h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 (by decide)
+
+theorem signals_standard_rejects_thread_late :
+    ¬App.Signals.Standard (App.Cli.threadLate App.cli) Session.process Os.env := fun h =>
+  absurd h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 (by decide)
 
 theorem stop_heard (reads : List UInt8 → List UInt8 → List (List UInt8))
     (piped : Os.Signal.Piped reads) : App.Signals.StopHeard reads Session.process :=

@@ -171,7 +171,8 @@ namespace Linger.App.Signals
 theorem standard_holds : Standard cli Session.process Os.env := by
   refine
     ⟨?_, ?_, ?_, ?_, ?_, rfl, ?_, ?_, rfl, rfl, rfl, Os.Env.pathOf_eq, Os.Env.xdgOf_eq,
-      Session.process_varOf_eq, Os.Env.env_homeDir_eq, Os.Env.env_stateDir_eq, cli_uncaught⟩
+      Session.process_varOf_eq, Os.Env.env_homeDir_eq, Os.Env.env_stateDir_eq, cli_uncaught,
+      cli_noThread⟩
   · rw [cli_code]
     funext answer
     cases answer <;> rfl

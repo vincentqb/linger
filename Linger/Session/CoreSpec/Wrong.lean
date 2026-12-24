@@ -3426,6 +3426,20 @@ that no file system holds up a daemon's loop rejects it. -/
 def looksLong (P : Process) : Process :=
   { P with awaits := fun c => if c = .look then .upTo Os.hangMs else P.awaits c }
 
+/-- A wrong process: its loop tries again at once to start a thread that could not start, so that
+a host at its limit of processes spins its processor on tries. The headline that no file system
+holds up a daemon's loop rejects it. -/
+@[expose]
+def restartsAtOnce (P : Process) : Process := { P with restartAfter := fun _ => 0 }
+
+/-- A wrong process: its loop waits twice as long before each try to start a thread that could
+not start, without a cap, so that a host long at its limit of processes leaves its loop making
+that thread's calls itself long after the host has room. The headline that no file system holds
+up a daemon's loop rejects it. -/
+@[expose]
+def restartsUncapped (P : Process) : Process :=
+  { P with restartAfter := fun before => before.elim Failures.napMs (2 * ·) }
+
 /-- A wrong process: it holds every line its loop offers its log, however many, so that a log that
 stalls fills its memory. The headline that a log tells each line it drops rejects it. -/
 @[expose]

@@ -12,7 +12,8 @@
 # cadence, which says only how often linger looks and decides nothing: serve's sampler's next
 # listing, sampleMs (1 s), a daemon's next try at a connection it could not accept, acceptRetryMs
 # (1 s), its look whether a checkpoint's save ended, saveCheckMs (50 ms), its next round after a
-# poll round that failed, napMs (100 ms, doubling up to napCapMs, a second), its look for the end of
+# poll round that failed, napMs (100 ms, doubling up to napCapMs, a second), and as long its next
+# try at a writer's thread that could not start (`Process.restartAfter`), its look for the end of
 # a program whose terminal closed, reapWaitMs (10 ms, doubling up to a second), and a talk's look
 # again at its deadline and at its end's close as it reads or writes a host's `serve`, sliceMs
 # (200 ms); a key's wait, the chooser's for the rest of a key's sequence, escapeMs (150 ms), as

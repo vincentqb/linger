@@ -8,6 +8,7 @@ import Terminal.CoreCode.Vt
 import Terminal.CoreCode.Mediation
 public import Std.Sync.Mutex
 import Linger.App.CoreCode.Screener
+import Linger.App.CoreCode.Cli
 import Os.CoreCode.Write
 
 public section
@@ -95,7 +96,15 @@ is free. A remote session's table is its host's `session/table`, whose looks the
 `serve-table` is serve-table 2's peer (`table`): it runs a connection's machine of its own, as
 `serve` does, and speaks to the pane on standard input and output through the peer's state machine
 (`Linger.App.Serve.peer`), which opens the session's table on the machine and writes each of its
-updates as a frame. -/
+updates as a frame.
+
+Each thread `serve` starts, its writer, a request's, the sampler, a relayer, a mirror and the
+silence timer, starts once one can (`Os.Shell.dedicated`), and one that cannot is told, never an
+abort: a connection whose writer cannot start ends at once, which its command finds as linger's
+own failure (`cli.noThread`); a request for which none can start finds that, saying why, as an
+attach or a table whose relayer or mirror cannot start does; a sampler that cannot start is said
+on standard error and tried again at a later answer; and when the silence timer cannot start, the
+controls that await answers are answered at once that none came. -/
 
 namespace Linger.App.Serve.Shell
 
@@ -204,6 +213,14 @@ private def Shared.free (s : Shared) : Bool :=
         s.room.outbox.length +
         s.room.relays.length <
       maxInFlight
+
+/-- Whether a sampler is to start, at the connection's shared state `s`: none runs, and a
+subscription is open whose listing answered, while input has not ended and writing has not failed,
+as at the subscription's answer, or at a later answer once a sampler could not start. -/
+private def Shared.unsampled (s : Shared) : Bool :=
+  !s.sampling && !s.ended && !s.room.broken &&
+    (Linger.App.Serve.impl.subscription s.state).any fun id =>
+      !(Linger.App.Serve.impl.listings s.state).contains id
 
 /-- Change the connection's room as `change` gives it, and wake every thread that waits on its
 condition, `wake`: the one way the room changes, so that a reader that waits for room
@@ -698,7 +715,9 @@ step with what the request said by then, kept in `said` (`Event.read`), which a 
 attach shows in its `closed`. The connection is the attach's or the table's while the follow
 numbered `number` holds it (`holds`): it is registered only then, and a read, as its parting, is
 handed the step only then, so that a connection a closed attach or table still holds open tells
-nothing to a later one with the same id; one that holds it no more lets the connection go. -/
+nothing to a later one with the same id; one that holds it no more lets the connection go. When no
+thread can start to relay on the connection (`Os.Shell.dedicated`), it parts and is let go at once,
+and the attach throws the refusal, which its request finds. -/
 private def converseOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (number : Nat)
     (said : IO.Ref (Log String)) (fd : UInt32) (mode : Linger.Session.Mode) (onAttached : IO Unit)
     (onLetIn : IO Unit) : IO Linger.Session.Shell.Client.Outcome := do
@@ -714,7 +733,19 @@ private def converseOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) 
   unless held do
     close fd
     return .detached
-  let relaying ← IO.asTask (relayer conn wake id fd) .dedicated
+  let relaying ←
+    match ← (Os.Shell.dedicated "serve's relayer" (relayer conn wake id fd)).toBaseIO with
+    | .ok relaying =>
+      pure relaying
+    | .error err =>
+      conn.atomically do
+          if ← holds id number then
+            discard <| stepShared wake (.parted id none)
+          modify fun s => { s with attached := s.attached.filter (· != (id, fd)) }
+          reroom wake (·.lost fd)
+      wake.notifyAll
+      close fd
+      throw err
   try
     onAttached
     let mut dec : Linger.Session.Wire.Decoder := Linger.Session.wire.start
@@ -888,7 +919,9 @@ made before the thread starts would mark them. When the session ended, the mirro
 first, and then the table parts with the look at the screen its program left, the name's final
 screen (`Watched.final`), with its whole history, when it ended by itself, so the table's last
 frame is of that screen, a table not answered yet answered by it, before the table hears how the
-session ended; a kill leaves none, and the mirror's last look stays. -/
+session ended; a kill leaves none, and the mirror's last look stays. A mirror for which no thread
+can start (`Os.Shell.dedicated`) looks at nothing, and the table throws the refusal, which its
+request finds. -/
 private def tableOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (number : Nat)
     (gate : Std.Mutex (Bool × Option Table.Look)) (said : IO.Ref (Log String)) (fd : UInt32)
     (mode : Linger.Session.Mode) (mirror : Option Api.Watched) :
@@ -923,7 +956,13 @@ private def tableOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (nu
         finally
           conn.atomically (modify fun s => { s with mirrors := s.mirrors - 1 })
           wake.notifyAll
-      mirrored.set (some (← IO.asTask looks .dedicated))
+      match ← (Os.Shell.dedicated "serve's mirror" looks).toBaseIO with
+      | .ok task =>
+        mirrored.set (some task)
+      | .error err =>
+        conn.atomically (modify fun s => { s with mirrors := s.mirrors - 1 })
+        wake.notifyAll
+        throw err
   let outcome ← converseOn conn wake id number said fd mode onAttached onLetIn
   -- the daemon sends its last output to every client before it closes their connections: the
   -- mirror's last look comes first, then the screen the program left
@@ -1000,11 +1039,13 @@ and a table's, are followed instead, as the watch the step opened is (`followed`
 number the step that opened it gave its follow, the kinds of what it forwards and what follows it,
 `Shared.followed`, `Follow.of?`), their subscriptions answering them, and each follow ends counted
 over (`unfollow`). A `sessions/subscribe`'s listing is the table its subscriber first holds, and
-starts the sampler when none runs. -/
+starts the sampler when none runs (`Shared.unsampled`); a sampler for which no thread can start
+(`Os.Shell.dedicated`) is said on `env`'s standard error, and a later answer starts it again. -/
 private def answer (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Condvar) (asker : Asker)
     (request : Api.Request) (bytes : List UInt8) (client : String)
     (followed : Option (Id × Nat × IO.Ref (List Bool) × Follow)) : IO Unit := do
   let env := { env with client }
+  let tell := env.say
   if let some (id, number, kinds, follow) := followed then
     match follow with
     | .watch history =>
@@ -1027,16 +1068,18 @@ private def answer (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Condvar
         if let .stream id := asker then
           if let .rows _ rows := reply.shown then
             discard <| stepShared wake (.opened id (Linger.App.Serve.json.records rows))
-          let s ← get
-          if !s.sampling && Linger.App.Serve.impl.subscription s.state == some id then
-            modify fun s => { s with sampling := true }
-            return true
+        if (← get).unsampled then
+          modify fun s => { s with sampling := true }
+          return true
         return false
   wake.notifyAll
   -- a listing of every session tidies the state directory once its rows are handed on
   reply.after
   if start then
-    discard <| IO.asTask (sampler env conn wake) .dedicated
+    if let .error err← (Os.Shell.dedicated "serve's sampler" (sampler env conn wake)).toBaseIO then
+      conn.atomically (modify fun s => { s with sampling := false })
+      wake.notifyAll
+      tell { text := err.toString }
 
 /-- A connection's machine: what its threads share, the condition that wakes them, and its
 writer. -/
@@ -1049,12 +1092,30 @@ private structure Machine where
   writing : Task (Except IO.Error Unit)
 
 /-- Start a connection's machine, whose writer writes each message through `emit`, quiet since
-now. -/
+now, on a thread of its own once one can start, and otherwise throw the refusal
+(`Os.Shell.dedicated`). -/
 private def Machine.start (emit : ExactJSON.Value → IO Unit) : IO Machine := do
   let conn ← Std.Mutex.new ({ quiet := ← monotonicMs } : Shared)
   let wake ← Std.Condvar.new
-  let writing ← IO.asTask (writer emit conn wake) .dedicated
+  let writing ← Os.Shell.dedicated "serve's writer" (writer emit conn wake)
   return { conn, wake, writing }
+
+/-- Answer the request `asker` names as one that found what a request finds when no thread can
+start for it, linger's own failure (`cli.noThread`), saying why, `err`: of a watch, an attach or a
+table, `followed`, the follow counted for it ends so (`unfollow`). -/
+private def Machine.unanswered (m : Machine) (asker : Asker)
+    (followed : Option (Id × Nat × IO.Ref (List Bool) × Follow)) (err : IO.Error) : BaseIO Unit :=
+  do
+  let said := Linger.App.Serve.screen.push saidCap ({} : Log String) err.toString
+  let found := Linger.App.cli.noThread
+  let ending : IO Unit :=
+    match followed with
+    | some (id, number, _, _) => unfollow m.conn m.wake id number found said
+    | none => do
+      m.conn.atomically do
+          discard <| stepShared m.wake (.answered asker found (shows .nothing found said))
+      m.wake.notifyAll
+  discard <| ending.toBaseIO
 
 /-- Whether the daemon at the other end of a connection hung up on it, as one does once its session
 ended: nothing written on it reaches the session any more. -/
@@ -1112,7 +1173,9 @@ private def emitBy (gone : IO Bool) (out : ExactJSON.Value) : IO Unit := do
 request it performs on a thread of its own, in `env`'s namespace, a watch, an attach or a table it
 opened followed, and counted as followed from the step that hears the line (`Shared.following`):
 from that step to the threads' start nothing can throw, which `BaseIO` holds, so each follow
-counted starts, and ends counted over (`unfollow`). The keys and sizes it relays wait for the
+counted starts, and ends counted over (`unfollow`), but for one for which no thread can start
+(`Os.Shell.dedicated`), which, as every request for which none can, is answered at once that
+linger failed (`Machine.unanswered`). The keys and sizes it relays wait for the
 relayers of the connections their attaches keep open for them (`relayer`). An attach or a table
 whose connection its daemon hung up on parts before the line is stepped (`Event.parted`), so that a
 control the line sends it is refused as nothing reaches its session any more. -/
@@ -1153,7 +1216,9 @@ private def Machine.hear (env : Api.Env) (m : Machine)
   let spawn : BaseIO Unit := do
     m.wake.notifyAll
     for (asker, request, bytes, client, follow) in performs do
-      discard <| IO.asTask (answer env m.conn m.wake asker request bytes client follow) .dedicated
+      let answering := answer env m.conn m.wake asker request bytes client follow
+      if let .error err← (Os.Shell.dedicated "serve's answer" answering).toBaseIO then
+        m.unanswered asker follow err
   spawn
 
 /-- Whether the machine's writing failed. -/
@@ -1176,19 +1241,23 @@ is ending: it wakes each watch, attach and table to let its connections go, and 
 the step how it ended, which writes its end (`unfollow`). Once it holds no watch, no follow runs
 and no message waits, it has drained, and the writer, which wrote every message, stops; then it
 waits for the sampler, the follows and the tables' mirrors: `done`, or `refused` when its output
-failed or closed first, which ends the waits for the answers and for the drain. -/
-private def Machine.finish (m : Machine) : IO Api.Found := do
+failed or closed first, which ends the waits for the answers and for the drain. When no thread can
+start to time the silence (`Os.Shell.dedicated`), it passed at once, which it says on `env`'s
+standard error. -/
+private def Machine.finish (m : Machine) (env : Api.Env) : IO Api.Found := do
   discard <| m.conn.atomically (stepShared m.wake .ended)
   if ← m.conn.atomically (return awaits (← get).state) then
     let silence := Linger.Session.Shell.Client.replySilenceMs.toNatClampNeg
     let deadline := (← monotonicMs) + silence
-    discard <|
-        IO.asTask
-          (do
-            discard <| nap deadline silence
-            m.conn.atomically (modify fun s => { s with silent := true })
-            m.wake.notifyAll)
-          .dedicated
+    let silenced : IO Unit := do
+      m.conn.atomically (modify fun s => { s with silent := true })
+      m.wake.notifyAll
+    let timer : IO Unit := do
+      discard <| nap deadline silence
+      silenced
+    if let .error err← (Os.Shell.dedicated "serve's silence timer" timer).toBaseIO then
+      silenced
+      env.say { text := err.toString }
   m.conn.atomicallyOnce m.wake
       (do
         let s ← get
@@ -1319,16 +1388,26 @@ only a failed or closed output ends it first, `refused`, or one that takes nothi
 as one that ended does, and the connection then finds `refused`, saying why. While a line it read
 has yet to be answered, its clock writes, each time it wrote nothing for `noticeMs`, the
 production's `impl.noticeMs` unless a check gives its own, that it still works on its requests
-(`ticker`), until it ends. -/
+(`ticker`), until it ends. When no thread can start for its writer or its clock
+(`Os.Shell.dedicated`), it reads no line: it finishes the machine it started, if any, and throws
+the refusal, which the command answers as linger's own failure (`Api.perform`), since a client
+that hears no notice judges the link lost. -/
 def run (env : Api.Env) (noticeMs : Nat := Linger.App.Serve.impl.noticeMs) : IO Api.Found := do
   let ended ← IO.mkRef false
   let m ← Machine.start (emitBy (return (← ended.get) || (← hungUp stdinFd)))
   let stop ← Waker.new
-  let ticking ← IO.asTask (ticker noticeMs m.conn m.wake stop) .dedicated
+  let ticking ←
+    match ← (Os.Shell.dedicated "serve's clock" (ticker noticeMs m.conn m.wake stop)).toBaseIO with
+    | .ok ticking =>
+      pure ticking
+    | .error err =>
+      stop.close
+      discard <| m.finish env
+      throw err
   try
     let read ← (readLines none m.broken (m.hear env)).toBaseIO
     ended.set true
-    let found ← m.finish
+    let found ← m.finish env
     match read with
     | .error err =>
       env.say { text := s!"standard input could not be read: {err}" }
@@ -1434,7 +1513,7 @@ def table (env : Api.Env) (target : String) (readOnly : Bool) : IO Api.Found := 
           (.ok
             (request (.integer (last.handed + 2)) "session/detach"
               (ExactJSON.toValue ({ subscription := Table.Peer.table } : Subscription))))
-    let found ← m.finish
+    let found ← m.finish env
     if ← lost.get then
       return .refused
     if let some err := unreadable then

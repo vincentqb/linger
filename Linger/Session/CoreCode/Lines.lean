@@ -10,7 +10,8 @@ How a daemon's loop offers its log a line (`offer`), which the lines it holds ke
 bytes stay within `logCap`, and drop otherwise, counting what they dropped; what the log's writer
 takes of them next (`take`): the first line held, after a note of the lines dropped just before
 it, or, with none held, a note of the lines dropped since the last; and how the loop waits for
-each call it hands off, of how long an upgrade's probe may take (`waits`). -/
+each call it hands off, of how long an upgrade's probe may take (`waits`); and how long after a try
+to start one of its threads that failed it tries again (`restartAfter`). -/
 
 namespace Linger.Session.Loop
 
@@ -46,5 +47,13 @@ def waits (probeMs : Nat) : Call → Await
   | .name => .never
   | .look => .upTo lookMs
   | .probe => .upTo (probeMs + probeMs)
+
+/-- How long after a try to start one of a daemon's threads that failed its loop tries again, of
+how long it let pass before that try, `none` when that was its first: `Failures.napMs`, then
+twice the wait before, up to `Failures.napCapMs`, as it naps after failed rounds. -/
+@[expose]
+def restartAfter : Option Nat → Nat
+  | none => Failures.napMs
+  | some before => min Failures.napCapMs (2 * before)
 
 end Linger.Session.Loop

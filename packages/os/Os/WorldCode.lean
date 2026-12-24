@@ -705,15 +705,33 @@ def listFound (path : String) : IO (Os.Found (List String)) := do
 /-- Whether this process can start a thread now: one that returns at once, started and joined. -/
 def threadRoom : IO Bool := Boundary.threadRoom
 
+/-- The texts of the refusals to start a thread this process made (`noThread`), each once. -/
+private initialize refusals : IO.Ref (Array String) ←
+  IO.mkRef #[]
+
+/-- This process's refusal to start a thread for `what`, as none can start now (`threadRoom`): an
+error that says so, whose text this process keeps, once, so that `isNoThread` tells it from every
+other error, one whose text another program wrote among them. -/
+def noThread (what : String) : BaseIO IO.Error := do
+  let text := s!"{what}: no thread can start now"
+  refusals.modify fun texts => if texts.contains text then texts else texts.push text
+  return .userError text
+
+/-- Whether `err` is a refusal to start a thread this process made (`noThread`): an error whose
+whole text is one such a refusal had. -/
+def isNoThread : IO.Error → BaseIO Bool
+  | .userError text => return (← refusals.get).contains text
+  | _ => return false
+
 /-- Run `act` on a thread of its own, as `IO.asTask` does with `Task.Priority.dedicated`, once this
-process found that it can start one (`threadRoom`), and otherwise throw, saying that `what` could
-not start, having started nothing: Lean's runtime ends the whole process when a task's thread
-cannot start, as under a limit of processes (RLIMIT_NPROC) that the user's others reach, which
-would leave a terminal raw. A thread that starts elsewhere between the two can still take the room
-found. -/
+process found that it can start one (`threadRoom`), and otherwise throw its refusal (`noThread`),
+saying that `what` could not start, having started nothing: Lean's runtime ends the whole process
+when a task's thread cannot start, as under a limit of processes (RLIMIT_NPROC) that the user's
+others reach, which would leave a terminal raw. A thread that starts elsewhere between the two can
+still take the room found. -/
 def dedicated {α : Type} (what : String) (act : IO α) : IO (Task (Except IO.Error α)) := do
   unless ← threadRoom do
-    throw (IO.userError s!"{what}: no thread can start now")
+    throw (← noThread what)
   IO.asTask act Task.Priority.dedicated
 
 /-- What `spawnDetached`'s `/bin/sh` runs, its words after it the log, a umask that leaves no
@@ -819,7 +837,7 @@ def spawnDetached (logMode : UInt32) (prog : String) (args : Array String) (logP
   let log := if logPath.isEmpty then "/dev/null" else logPath
   let mask := String.ofList (Nat.toDigits 8 (0o777 - (logMode.toNat &&& 0o777)))
   unless ← threadRoom do
-    throw (IO.userError s!"spawnDetached: no thread can start now to start {prog}")
+    throw (← noThread s!"spawnDetached for {prog}")
   let child ←
     holdingStdio <|
         IO.Process.spawn
@@ -1088,7 +1106,7 @@ def getuid : IO UInt32 := do
       pure uid
     | none =>
       unless ← threadRoom do
-        throw (IO.userError "getuid: no thread can start now to read /usr/bin/id -ru")
+        throw (← noThread "getuid for /usr/bin/id -ru")
       let out ← IO.Process.output { cmd := "/usr/bin/id", args := #["-ru"] }
       match out.exitCode, out.stdout.trimAscii.toString.toNat? with
       | 0, some uid =>
@@ -1375,7 +1393,7 @@ def Tool.run (exe : String) (args : Array String) (env : Array (String × Option
     throw (IO.userError s!"Tool.run: {exe} is not an absolute path")
   checkCommand "Tool.run" exe args
   unless ← threadRoom do
-    throw (IO.userError s!"Tool.run: no thread can start now to read {exe}'s outputs")
+    throw (← noThread s!"Tool.run for {exe}")
   let child ←
     IO.Process.spawn
         { cmd := exe, args, cwd := some (System.FilePath.mk "/"), env,

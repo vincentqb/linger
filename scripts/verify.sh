@@ -381,11 +381,15 @@ thp_skips=0
 if [ ! -d /proc/self ] || [ ! -d /sys/kernel/mm/transparent_hugepage ]; then
   thp_skips=1
 fi
-# The attach suite's check of an attach that can start no thread sets its limit with Linux's
-# prlimit, and says SKIP where there is none.
+# The checks of a process that can start no thread, the attach suite's two, the resume suite's
+# one, the robust suite's two and the serve suite's one, set its limit with Linux's prlimit, and
+# say SKIP where there is none.
 prlimit_skips=0
 [ -x /usr/bin/prlimit ] || prlimit_skips=1
-attach_skips=$((2 * thp_skips + prlimit_skips))
+attach_skips=$((2 * thp_skips + 2 * prlimit_skips))
+resume_skips=$((resume_skips + prlimit_skips))
+robust_skips=$((robust_skips + 2 * prlimit_skips))
+serve_skips=$prlimit_skips
 agent_skips=$((agent_skips + thp_skips))
 remote_skips=$((remote_skips + thp_skips))
 # Linux alone tells a listener whose queue of connections is full from a socket nothing listens on:
@@ -409,12 +413,12 @@ else
 fi
 # shellcheck disable=SC2086  # each skip count is a number
 ./.lake/build/bin/suites --suites \
-  manager:173 delivery:62 attach:147:$attach_skips agent:92:$agent_skips \
-  resume:83:$resume_skips watch:53 title:19:$title_skips graphics:9 robust:71:$robust_skips \
+  manager:173 delivery:62 attach:148:$attach_skips agent:92:$agent_skips \
+  resume:84:$resume_skips watch:53 title:19:$title_skips graphics:9 robust:73:$robust_skips \
   interop:78:$interop_skips recipes:35 status:51 terminal:41 overview:80:$overview_skips \
   remote:102:$remote_skips shells:3 identity:70 \
   quiet:7:$quiet_skips upgrade:45:$upgrade_skips rename:24 api:13 \
-  serve:91 table:46 takeover:9:$takeover_skips \
+  serve:92:$serve_skips table:46 takeover:9:$takeover_skips \
   || fail "live suites (see $logs/linger-*.out)"
 defaults_after="$(default_listing)"
 if [ "$defaults_after" != "$defaults_before" ]; then

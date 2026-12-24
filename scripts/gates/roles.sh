@@ -115,8 +115,20 @@ for tie in \
     || fail "entry point bypassed its proved route or fixed IO boundary: $tie"
 done
 flat_has "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode.lean)" \
-    'def refusing [{]α : Type[}] [(]checks : IO α[)] [(]go : α → IO Answer[)] : IO Answer := do let read ← try checks catch err => IO[.]eprint [(]Linger[.]App[.]cli[.]render [{] text := err[.]toString [}][)] return Linger[.]App[.]cli[.]answer [.]refused go read' \
+    'def refusing [{]α : Type[}] [(]checks : IO α[)] [(]go : α → IO Answer[)] : IO Answer := do let read ← try checks catch err => IO[.]eprint [(]Linger[.]App[.]cli[.]render [{] text := err[.]toString [}][)] return Linger[.]App[.]cli[.]answer [(]if ← Os[.]Shell[.]isNoThread err then Linger[.]App[.]cli[.]noThread else [.]refused[)] go read' \
   || fail "a refusal before a request, the chooser or the version is said or answered other than as Api.perform says and answers one a request throws (Shell.refusing)"
+# A refusal to start a thread, as none can start now (`Os.Shell.isNoThread`), is found as linger's
+# own failure, `cli.noThread`, which signals_standard holds to `unknown`, 125 on the command line:
+# by a request (`Api.perform`) and before one (`Shell.refusing`), by a daemon's start, which
+# reports its status (`Api.failedStatus`), and by a call of `serve` (`Serve.Machine.unanswered`);
+# every other error keeps its answer.
+api_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode/Api.lean)"
+flat_has "$api_code" 'catch err => say env err[.]toString return [{] found := if ← Os[.]Shell[.]isNoThread err then Linger[.]App[.]cli[.]noThread else [.]refused [}]' \
+  && flat_has "$api_code" 'def failedStatus [(]err : IO[.]Error[)] : BaseIO UInt8 := do if ← Os[.]Shell[.]isNoThread err then return [(]Linger[.]App[.]cli[.]code [(]Linger[.]App[.]cli[.]answer Linger[.]App[.]cli[.]noThread[)][)][.]toUInt8 return [(]Linger[.]App[.]cli[.]code [.]failed[)][.]toUInt8' \
+  && [ "$(code_count '[(]← failedStatus err[)]' Linger/App/WorldCode/Api.lean)" -eq 2 ] \
+  && [ "$(code_count 'cli[.]noThread' 'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*')" -eq 4 ] \
+  && [ "$(code_count 'isNoThread' 'Linger/*.lean' ':!Linger/*/Suites/*')" -eq 3 ] \
+  || fail "a refusal to start a thread is answered other than as linger's own failure (cli.noThread, signals_standard), or another error so"
 [ "$(code_count '(^|[^[:alnum:]_.])return([^[:alnum:]_]|$)' Linger/App/WorldCode/Main.lean)" -eq 1 ] \
   || fail "Linger/App/WorldCode/Main.lean returns other than through its one exit, the code of its route's answer"
 

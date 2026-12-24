@@ -459,12 +459,22 @@ theorem loop_off_disk_rejects_looks_behind_log :
 theorem loop_off_disk_rejects_waits_on_log :
     ¬Session.Loop.OffDisk (Process.waitsOnLog Session.process) := by
   intro h
-  exact absurd (h.2.2 (.write .log)) (by decide +kernel)
+  exact absurd (h.2.2.1 (.write .log)) (by decide +kernel)
 
 theorem loop_off_disk_rejects_looks_long :
     ¬Session.Loop.OffDisk (Process.looksLong Session.process) := by
   intro h
-  exact absurd (h.2.2 .look) (by decide +kernel)
+  exact absurd (h.2.2.1 .look) (by decide +kernel)
+
+theorem loop_off_disk_rejects_restarts_at_once :
+    ¬Session.Loop.OffDisk (Process.restartsAtOnce Session.process) := by
+  intro h
+  exact absurd (congrFun h.2.2.2 none) (by decide +kernel)
+
+theorem loop_off_disk_rejects_restarts_uncapped :
+    ¬Session.Loop.OffDisk (Process.restartsUncapped Session.process) := by
+  intro h
+  exact absurd (congrFun h.2.2.2 (some Session.Failures.napCapMs)) (by decide +kernel)
 
 theorem log_lines_told : Session.Loop.LinesTold Session.process := Session.Loop.lines_told_holds
 

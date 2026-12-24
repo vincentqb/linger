@@ -32,8 +32,14 @@ written at once, as a start reports what the command that waits for it reads (`r
 image's end waits `Process.exitLogMs` at most for the log's last lines (`stop`).
 
 A thread that cannot start, as on a host at its limit of processes, is absent: the loop makes its
-calls itself, as it does before its image starts its threads and once it stopped them, and the log
-tells it once (`start`).
+calls itself, as it does before its image starts its threads and once it stopped them, and its
+log tells it at once (`start`). The loop tries again to start it at a deadline of its poll, never
+after a nap, as long after each try that failed as the session's process says
+(`Process.restartAfter`), as long as it naps after a failed round (`Failures.nap`), so that a host
+that stays at its limit costs it a try a second; its log tells the tries that failed as it tells
+failed rounds (`Failures.tells`), and the thread that starts once it could not, and the daemon
+gives its session up for them only as the process says (`Failures.givesUp`), which never does
+(`restart`).
 -/
 
 namespace Linger.Session.Shell.Daemon
@@ -168,8 +174,8 @@ def waitOf (c : Linger.Session.Loop.Call) : Nat :=
 /-- Hand `job`, the call `c`, to the writer the session's process hands it to (`Process.callOn`),
 after the calls handed to it before: the task of its end, which the loop looks at, or waits for no
 longer than the process says (`waitOf`). With no such writer, before the image started its writers,
-once it stopped them, or when one could not start, the loop makes the call itself, and the task has
-ended. -/
+once it stopped them, or while one could not start, until a try to start it again succeeds
+(`restart`), the loop makes the call itself, and the task has ended. -/
 def call {α : Type} (c : Linger.Session.Loop.Call) (job : IO α) : IO (Task (Except IO.Error α)) :=
   do
   let some rt ← current.get | return .pure (← job.toBaseIO)
@@ -278,7 +284,8 @@ no more of it than the cap (`Upgrade.gather_size`). As soon as a probe's output 
 once `probeMs` has passed and it has not answered, the probe is killed with its group, SIGKILL, and
 reaped within `probeMs` more (`within`), so that a probe's thread waits for none longer: a
 process that left the probe's group is not reached, and the probe's output is read until that
-process closes it or it passes the cap, which the daemon no longer waits for. -/
+process closes it or it passes the cap, which the daemon no longer waits for. A probe whose output
+no thread can start to read (`Os.Shell.dedicated`) is killed and reaped so, and gives no answer. -/
 private def probeRun (exe : String) (args : Array String) : IO (Except String ByteArray) := do
   let child ←
     try
@@ -287,18 +294,28 @@ private def probeRun (exe : String) (args : Array String) : IO (Except String By
     catch err =>
       return .error s!"cannot be run: {err}"
   -- its output until it ends, or `none` once it passes the cap (`Upgrade.gather_eq_some`)
+  let reading : IO (Option ByteArray) := do
+    let mut held := ByteArray.empty
+    repeat
+      let chunk ← child.stdout.read (Linger.Session.process.room held).toUSize
+      if chunk.isEmpty then
+        break
+      let some more := Linger.Session.process.gather held chunk | return none
+      held := more
+    return some held
+  -- its group, whose id its unreaped leader keeps, ends with it
+  let kill : IO Unit := do
+    discard <| (signalGroup child.pid 9).toBaseIO
+    discard <|
+        within Linger.Session.process.probeMs 10 do
+          return (← reapNohang child.pid) != .running
   let printed ←
-    IO.asTask
-        (do
-          let mut held := ByteArray.empty
-          repeat
-            let chunk ← child.stdout.read (Linger.Session.process.room held).toUSize
-            if chunk.isEmpty then
-              break
-            let some more := Linger.Session.process.gather held chunk | return none
-            held := more
-          return some held)
-        Task.Priority.dedicated
+    match ← (Os.Shell.dedicated "the probe's reader" reading).toBaseIO with
+    | .ok printed =>
+      pure printed
+    | .error err =>
+      kill
+      return .error s!"cannot be read: {err}"
   let deadline := (← monotonicMs) + Linger.Session.process.probeMs
   let mut ended := Reaped.running
   let mut answered := false
@@ -313,11 +330,7 @@ private def probeRun (exe : String) (args : Array String) : IO (Except String By
     unless ← nap deadline 10 do
       break
   unless answered do
-    -- its group, whose id its unreaped leader keeps, ends with it
-    discard <| (signalGroup child.pid 9).toBaseIO
-    discard <|
-        within Linger.Session.process.probeMs 10 do
-          return (← reapNohang child.pid) != .running
+    kill
     if passed then
       return .error s!"printed more than {Linger.Session.process.answerCap} bytes"
     return .error s!"did not answer within {Linger.Session.process.probeMs} ms"
@@ -380,23 +393,116 @@ private def whose : Linger.Session.Loop.Writer → String
   | .look => "look"
   | .probe => "probe"
 
+/-- The writers of the session's process this image could not start, which its loop tries again
+to start (`restart`): which they are, when the next try is due, how long the loop let pass before
+it, since when they have been missing, when the log last told a try that failed, how many failed
+since, and how many failed in all. -/
+private structure Missing where
+  /-- The writers that could not start. -/
+  writers : List Linger.Session.Loop.Writer := []
+  /-- When the next try is due, on the monotonic clock. -/
+  due : Nat := 0
+  /-- How long, in milliseconds, the loop lets pass before the next try (`Process.restartAfter`). -/
+  waits : Nat := 0
+  /-- Since when they have been missing, on the monotonic clock. -/
+  since : Nat := 0
+  /-- When the log last told a try that failed. -/
+  told : Option Nat := none
+  /-- How many tries failed since the log last told one, which its next line says. -/
+  untold : Nat := 0
+  /-- How many tries failed in all. -/
+  count : Nat := 0
+  deriving Inhabited
+
+/-- The writers this image could not start, none before it started them and once it stopped them. -/
+private initialize missing : IO.Ref Missing ←
+  IO.mkRef {}
+
+/-- The line a daemon's log says of a writer's thread that could not start, of `err`: the loop
+makes its calls itself, and tries again to start it (`restart`). -/
+private def missingLine (err : IO.Error) : String :=
+  s!"linger: {err}, so the daemon's loop makes its calls itself and tries again"
+
+/-- A count of the tries to start a writer's thread that failed, as a line of the log says it. -/
+private def startsText (n : Nat) : String :=
+  if n == 1 then "1 failed start" else s!"{n} failed starts"
+
 /-- Start this image's writers, the session's process's (`Process.writers`), each on a thread of
-its own, before the daemon's first round, once: one that cannot start is absent, and the loop makes
-its calls itself, which the log says at once. -/
+its own, before the daemon's first round, once: one that cannot start is absent, the loop makes
+its calls itself, which the log says at once, and the loop tries again to start it as long after
+this first try as the session's process says (`Process.restartAfter`, `restart`). -/
 def start : IO Unit := do
   if (← current.get).isSome then
     return
   let mut workers := []
+  let mut absent : List Linger.Session.Loop.Writer := []
   for w in Linger.Session.process.writers do
     match ← (Worker.start s!"the daemon's {whose w} thread").toBaseIO with
     | .ok worker =>
       workers := workers ++ [(w, worker)]
     | .error err =>
-      writeLine s!"linger: {err}, so the daemon's loop makes its calls itself"
+      absent := absent ++ [w]
+      writeLine (missingLine err)
   current.set
       (some
         { workers, log := ← Std.Mutex.new {}, looping := ← IO.mkRef false,
           looking := ← IO.mkRef none, probing := ← IO.mkRef none })
+  let now ← monotonicMs
+  let waits := Linger.Session.process.restartAfter none
+  missing.set
+      (if absent.isEmpty then {}
+      else
+        { writers := absent, due := now + waits, waits, since := now, told := some now,
+          count := 1 })
+
+/-- Try again, at `now`, to start the writers this image could not (`start`), once the try is due,
+giving back when the next try is due while one is still missing: a deadline of the loop's poll,
+never a nap. Each that starts takes the calls handed to its kind from then on (`call`), which the
+log says. While one cannot, the loop makes its calls itself and tries again as long after this
+try as the session's process says, of how long it let pass before it (`Process.restartAfter`), as
+long as it naps after a failed round (`Failures.nap`); the log tells the tries that failed as it
+tells failed rounds (`Failures.tells`), the first and then a line at most each `failedLogMs`,
+saying how many failed since the line before, and the daemon gives its session up for them only
+as the process says (`Failures.givesUp`), which never does. -/
+def restart (now : Nat) : IO (Option Nat) := do
+  let P := Linger.Session.process
+  let m ← missing.get
+  if m.writers.isEmpty then
+    return none
+  let some rt ← current.get | return none
+  if now < m.due then
+    return some m.due
+  let mut workers := rt.workers
+  let mut still : List Linger.Session.Loop.Writer := []
+  let mut failures : List IO.Error := []
+  for w in m.writers do
+    match ← (Worker.start s!"the daemon's {whose w} thread").toBaseIO with
+    | .ok worker =>
+      workers := workers ++ [(w, worker)]
+    | .error err =>
+      still := still ++ [w]
+      failures := failures ++ [err]
+  current.set (some { rt with workers })
+  for w in m.writers do
+    unless still.contains w do
+      say (.text s!"linger: the daemon's {whose w} thread runs after {startsText m.count}")
+  if still.isEmpty then
+    missing.set {}
+    return none
+  if Linger.Session.Failures.givesUp P m.since now then
+    throw (IO.userError s!"the daemon's threads could not start for {now - m.since} ms")
+  let untold := m.untold + 1
+  let tell := Linger.Session.Failures.tells P m.told now
+  if tell then
+    let more := if untold == 1 then "" else s!" ({untold} failed since the line before)"
+    for err in failures do
+      say (.text s!"{missingLine err}{more}")
+  let waits := P.restartAfter (some m.waits)
+  missing.set
+      { m with
+        writers := still, due := now + waits, waits, count := m.count + 1,
+        told := if tell then some now else m.told, untold := if tell then 0 else untold }
+  return some (now + waits)
 
 /-- Stop this image's writers as its daemon ends: wait at most the session's process's
 `exitLogMs` for the log's thread to write the lines it holds, every 10 ms; then let each writer end
@@ -412,6 +518,7 @@ def stop : IO Bool := do
     unless ← nap deadline 10 do
       break
   current.set none
+  missing.set {}
   for (_, w) in rt.workers do
     w.held.atomically (modify fun held => { held with done := true })
     w.wake.notifyAll

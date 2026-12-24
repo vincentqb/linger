@@ -21,8 +21,9 @@ words make no request, of the targets linger reads (`Api`), the fields a session
 (`Fields.table`), each answer's exit status (`Linger.Os.Answer.code`), this binary's build
 (`Linger.Session.Build.number`), the spec's worse of two findings (`Api.Found.worse`) and
 answer of a status read back (`Linger.Os.Answer.ofCode`), what a session command line is
-(`Entry.top`) and the answer of an error no command catches, linger's own failure
-(`Linger.Os.Answer.failed`); and the command lines the chooser runs, as the command line writes
+(`Entry.top`), the answer of an error no command catches, linger's own failure
+(`Linger.Os.Answer.failed`), and what a command finds when no thread can start for it, that
+linger failed (`Api.Found.unknown`); and the command lines the chooser runs, as the command line writes
 their requests (`Commands.chooserList`, `Commands.chooserAttach`). -/
 
 namespace Linger.App
@@ -54,6 +55,7 @@ def cli : Cli where
   ofCode := Linger.Os.Answer.ofCode
   top := Entry.top Api.parse Commands.lookup
   uncaught := Linger.Os.Answer.failed
+  noThread := .unknown
 
 end Linger.App
 

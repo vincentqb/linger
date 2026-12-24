@@ -119,6 +119,8 @@ def main (args : List String) : IO UInt32 := do
     Linger.Session.Suites.Robust.nonblockingStdout full cmd args
   | ["--fill-stdout"] =>
     Linger.Session.Suites.Robust.fillStdout
+  | ["--restart-probe"] =>
+    Linger.Session.Suites.Robust.restartProbe
   | ["--ancient-daemon", socketPath, readyPath, socketLock, stateLock, mode] =>
     Linger.Session.Suites.Takeover.ancientDaemon socketPath readyPath socketLock stateLock mode
   -- Not a suite: the image of the ancient daemon, which a command runs in its own place with the

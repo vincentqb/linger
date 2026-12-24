@@ -317,17 +317,23 @@ view_code="$(printf '%s\n' "$client_code" | sed -n 's/.*\(def viewSaved .*\)[/]-
 ! printf '%s\n' "$converse_code" "$view_code" \
     | grep -Eq 'IO[.]asTask|Task[.]spawn|dedicated|Sampler[.]start|Tool[.]run|IO[.]Process' \
   || fail "an attach or a saved view starts a thread or a process once its terminal is raw"
-# Every thread a command starts it starts once one can (`Os.Shell.dedicated`), since Lean's
-# runtime ends the process when a task's thread cannot start; the daemon's threads, which no
-# terminal waits on, and `serve`'s, which sets no terminal raw, are their own.
-starts="$(code_grep 'IO[.]asTask|Task[.]spawn' 'Linger/*.lean' 'packages/*.lean' \
+# Every thread linger starts, a command's, the daemon's and `serve`'s, it starts once one can
+# (`Os.Shell.dedicated`), since Lean's runtime ends the process when a task's thread cannot start,
+# so that one that cannot start is told, never an abort: no program code starts a task, maps or
+# binds one, nor runs what starts a thread inside it, as `IO.Process.output` and `IO.Process.run`
+# start a reader of the child's standard output, but `dedicated` itself and the fallback of
+# `Os.Shell.getuid`, whose `IO.Process.output` runs only once it found room for a thread
+# (`Os.Shell.threadRoom`).
+starts="$(code_grep 'asTask|mapTask|bindTask|Task[.](spawn|map|bind)|Process[.](output|run)' \
+    'Linger/*.lean' 'packages/*.lean' \
     ':!Linger/*/Suites/*' ':!packages/*/Suites/*' ':!Linger/*/WorldCode/Checks.lean' \
     ':!packages/*/WorldCode/Checks.lean' ':!packages/*/WorldCode/Checks/*' \
-    ':!Linger/Session/WorldCode/Daemon.lean' ':!Linger/Session/WorldCode/Daemon/Writers.lean' \
-    ':!Linger/App/WorldCode/Serve.lean' \
   | sed -E 's/^([^:]+):[0-9]+:[[:space:]]*/\1: /')"
-[ "$starts" = 'packages/os/Os/WorldCode.lean: IO.asTask act Task.Priority.dedicated' ] \
-  || fail "a command starts a thread other than once one can (Os.Shell.dedicated): $starts"
+[ "$starts" = 'packages/os/Os/WorldCode.lean: IO.asTask act Task.Priority.dedicated
+packages/os/Os/WorldCode.lean: let out ← IO.Process.output { cmd := "/usr/bin/id", args := #["-ru"] }' ] \
+  && flat_has "$(awk '{ $1 = $1; printf "%s ", $0 }' packages/os/Os/WorldCode.lean)" \
+    'unless ← threadRoom do throw [(]← noThread "getuid for /usr/bin/id -ru"[)] let out ← IO[.]Process[.]output [{] cmd := "/usr/bin/id", args := #[[]"-ru"[]] [}]' \
+  || fail "linger starts a thread other than once one can (Os.Shell.dedicated): $starts"
 # Only an attach, a view of a saved session and the chooser set a terminal raw.
 [ "$(code_count 'termRaw stdinFd' 'Linger/*.lean' ':!Linger/*/Suites/*')" -eq 3 ] \
   || fail "a terminal is set raw other than by an attach, a saved view or the chooser"

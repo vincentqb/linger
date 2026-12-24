@@ -1328,4 +1328,16 @@ command that refused or failed and said why, where linger itself failed. -/
 @[expose]
 def Cli.uncaughtRefused (C : Cli) : Cli := { C with uncaught := .notDone }
 
+/-- A wrong command line: one that answers a command, an attach or a call of `serve` for which no
+thread can start `refused`, the 1 of a command that refused or failed and said why, where linger
+itself failed. -/
+@[expose]
+def Cli.threadRefused (C : Cli) : Cli := { C with noThread := .refused }
+
+/-- A wrong command line: one that answers a command, an attach or a call of `serve` for which no
+thread can start `late`, the 124 of a wait that ran out, where nothing waited and linger itself
+failed. -/
+@[expose]
+def Cli.threadLate (C : Cli) : Cli := { C with noThread := .late }
+
 end Linger.App

@@ -852,8 +852,8 @@ names, a command's line in help, help's lines, what help prints after them, the 
 request a session command line makes, the transition a request takes, the answer to what a
 command found, what the command line writes for what a command says, the fields a session's record
 holds, each answer's exit status, this binary's build, the worse of two findings of a command's
-requests, the answer an exit status read back gives, what a session command line is, and the
-answer of an error no command catches. -/
+requests, the answer an exit status read back gives, what a session command line is, the answer
+of an error no command catches, and what a command finds when no thread can start for it. -/
 structure Cli where
   /-- Where a command line goes: interactive selection or the session CLI. -/
   route : List String → Entry.Route
@@ -898,6 +898,11 @@ structure Cli where
   /-- What linger answers for an error no command catches, which it writes on standard error
   after `linger: `. -/
   uncaught : Os.Answer
+  /-- What a command, an attach or a call of `serve` finds when no thread can start for it now, as
+  on a host at its limit of processes, where Lean's runtime would end the process: it starts none
+  and says so (`Os.Shell.dedicated`), and a daemon a command began tells that command the answer
+  of it when none can start for its start. -/
+  noThread : Api.Found
 
 end Linger.App
 

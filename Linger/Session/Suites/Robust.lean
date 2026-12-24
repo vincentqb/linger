@@ -10,6 +10,7 @@ import Terminal.CoreCode.Render
 import Linger.Display.CoreCode.Listing
 import Linger.Session.WorldCode.Daemon
 import Linger.Session.WorldCode.Daemon.Loop
+import Linger.Session.WorldCode.Daemon.Writers
 public import Linger.Session.CoreCode.Machine -- shake: keep (the compiler unfolds `impl.State` publicly)
 import Linger.Session.WorldCode.Inventory
 import Linger.Session.WorldCode.Paths
@@ -2552,6 +2553,201 @@ def failedRounds (e : Env) : IO Unit := do
   finally
     e.killAll #[name]
 
+/-! ## A host at its limit of processes
+
+A process of linger's that can start no thread, as under a limit of processes (RLIMIT_NPROC) below
+what the user runs, which Linux's `prlimit` sets on a running process, starts none and goes on: a
+command answers that linger failed (`cli.noThread`), and a daemon's loop makes the calls of a
+writer whose thread could not start itself, and tries again to start it. A host without `prlimit`,
+as macOS, measures no limit, and each check says SKIP (`expectMeasured`). -/
+
+/-- A command that can start no thread answers that linger failed, 125 (`cli.noThread`), saying
+why, and runs nothing: a `send` to a remote session, whose transport a talk on pipes runs, once the
+command read its remotes file, a FIFO that holds the read until the command's limit is set
+(`heldRemotes`). -/
+private def threadlessCommand (e : Env) : IO Unit := do
+  let what :=
+    "a command that can start no thread answers that linger failed, saying why, and runs nothing"
+  unless ← System.FilePath.pathExists prlimitPath do
+    expectMeasured false true what
+    return
+  let home := s!"{e.dir}/home"
+  let (made, opened, ran, go, feed) ← heldRemotes e.dir home
+  let send ←
+    launch <|
+        spawnGuarded
+          { cmd := e.bin, args := #["send", "work@far", "hi"], cwd := some home,
+            env := e.procEnv ++ #[("HOME", some home)], stdin := .null, stdout := .null,
+            stderr := .piped }
+  try
+    let (reached, limits) ←
+      try
+        let reached ←
+          await "the send to work@far to open its remotes file" (System.FilePath.pathExists opened)
+        let limits ←
+          if reached then
+            lowerNproc send.pid
+          else
+            pure none
+        pure (reached, limits)
+      finally
+        go.putStrLn "go"
+        go.flush
+    let rc ← waitOrKill send hangMs
+    let err ← send.stderr.readToEnd
+    let fed ← waitOrKill feed hangMs
+    let transported ← System.FilePath.pathExists ran
+    let failed := Linger.App.cli.code (Linger.App.cli.answer Linger.App.cli.noThread)
+    expect
+        (made && reached && limits.isSome && rc == some failed &&
+          has err "/bin/sh: no thread can start now" &&
+          fed == some 0 &&
+          !transported)
+        s!"{what} (rc {rc}: {err.trimAscii.toString.quote}, reached={reached}, \
+          limited={limits.isSome}, fed={fed}, transported={transported})"
+  finally
+    reapOrKill send 1000
+    reapOrKill feed 1000
+
+/-- How many tries to start a daemon's writers again the restart probe makes while they cannot
+start, before the one its log tells (`restartProbe`). -/
+private def restartTries : Nat := 5
+
+/-- The child of `threadRestart`, which `suites --restart-probe` runs. It says `ready` and waits
+for `limited`, once its parent has lowered its limit of processes below what the user runs, then
+starts a daemon's writers (`Writers.start`), none of which can start, and tries again to start them
+each time a try is due (`Writers.restart`), as a daemon's loop does at its poll's deadlines,
+`restartTries` times, and then once `failedLogMs` after the start, when its log tells the try; it
+hands a call before and after, which it then makes itself (`Writers.call`). It says `restore` and
+waits for `restored`, once its parent gave its limit back, tries again, which starts them, hands a
+call, which a writer's thread makes, and stops them (`Writers.stop`). It writes what it found on
+standard output, a word and its values a line, and its log's lines on standard error, answering 0
+once it got so far, else 1. -/
+def restartProbe : IO UInt32 := do
+  let stdin ← IO.getStdin
+  let stdout ← IO.getStdout
+  let line (text : String) : IO Unit := do
+    stdout.putStrLn text
+    stdout.flush
+  line "ready"
+  unless (← stdin.getLine).trimAscii.toString == "limited" do
+    return 1
+  let caller ← IO.getTID
+  let tid : IO UInt64 := do
+    return ← IO.getTID
+  let madeBy (made : Except IO.Error UInt64) : String :=
+    match made with
+    | .ok id => if id == caller then "caller" else "writer"
+    | .error _ => "none"
+  let before ← Os.Shell.monotonicMs
+  Daemon.Writers.start
+  let after ← Os.Shell.monotonicMs
+  let first ← IO.wait (← Daemon.Writers.call .refresh tid)
+  let some due ← Daemon.Writers.restart 0 | return 1
+  let began := due - Linger.Session.process.restartAfter none
+  line s!"began {before ≤ began && began ≤ after}"
+  let mut next := due
+  let mut waits : List Nat := []
+  for _ in List.range restartTries do
+    let some later ← Daemon.Writers.restart next | return 1
+    waits := waits ++ [later - next]
+    next := later
+  let some told ← Daemon.Writers.restart (began + Linger.Session.process.failedLogMs) | return 1
+  let late ← IO.wait (← Daemon.Writers.call .refresh tid)
+  line s!"waits {" ".intercalate (waits.map toString)}"
+  line s!"told {told - began}"
+  line "restore"
+  unless (← stdin.getLine).trimAscii.toString == "restored" do
+    return 1
+  let ran ← Daemon.Writers.restart told
+  let threaded ← IO.wait (← Daemon.Writers.call .refresh tid)
+  let stopped ← Daemon.Writers.stop
+  line s!"calls {madeBy first} {madeBy late} {madeBy threaded}"
+  line s!"ran {ran.isNone} stopped {stopped}"
+  return 0
+
+/-- A daemon's writers that cannot start leave its loop to make their calls itself, and it tries
+again to start them as the session's process says (`Process.restartAfter`, `loop_off_disk`):
+`Failures.napMs` after the start, then twice the wait before, up to `Failures.napCapMs`. Its log
+tells the start's failure at once, then a try at most each `failedLogMs`, with how many failed
+since the line before (`Failures.tells`), and once the limit is back the next try starts them,
+which the log says, and they make the calls handed to them. A child of the suite's own
+(`restartProbe`) runs a daemon's writers, under a limit that `prlimit` sets and gives back. -/
+private def threadRestart (e : Env) : IO Unit := do
+  let what :=
+    "a daemon's writers that cannot start leave the loop their calls, and it tries again to start \
+      them as the process says, its log telling the tries, until they start"
+  unless ← System.FilePath.pathExists prlimitPath do
+    expectMeasured false true what
+    return
+  let probe ←
+    launch <|
+        spawnGuarded
+          { cmd := (← IO.appPath).toString, args := #["--restart-probe"], cwd := some e.home,
+            env := e.procEnv, stdin := .piped, stdout := .piped, stderr := .piped }
+  let (input, child) ← probe.takeStdin
+  let said ← IO.mkRef (#[] : Array String)
+  let reader ←
+    IO.asTask
+        (do
+          repeat
+            let next ← child.stdout.getLine
+            if next.isEmpty then
+              break
+            said.modify (·.push (next.dropSuffix "\n").copy))
+        Task.Priority.dedicated
+  let log ← IO.asTask child.stderr.readToEnd Task.Priority.dedicated
+  let says (word : String) : IO Bool := return (← said.get).contains word
+  let tell (word : String) : IO Unit := do
+    input.putStrLn word
+    input.flush
+  try
+    let ready ← await "the restart probe to be ready" (says "ready")
+    let limits ←
+      if ready then
+        lowerNproc child.pid
+      else
+        pure none
+    tell "limited"
+    let asked ← await "the restart probe to ask for its limit back" (says "restore")
+    let restored ←
+      match limits with
+      | some (soft, hard) =>
+        setNproc child.pid soft hard
+      | none =>
+        pure false
+    tell "restored"
+    let rc ← waitOrKill child hangMs
+    discard <| IO.wait reader
+    let lines := (← said.get).toList
+    let logged := (((← IO.wait log).toOption.getD "").splitOn "\n").filter (!·.isEmpty)
+    let P := Linger.Session.process
+    let waits :=
+      ((List.range restartTries).foldl
+          (fun (ws, w) _ => (ws ++ [P.restartAfter (some w)], P.restartAfter (some w)))
+          ([], P.restartAfter none)).1
+    let told := P.failedLogMs + P.restartAfter (some (waits.getLast?.getD 0))
+    let writers := P.writers.length
+    let refused := "no thread can start now"
+    let missing := s!"{refused}, so the daemon's loop makes its calls itself and tries again"
+    let started := logged.filter (·.endsWith missing)
+    let toldLines :=
+      logged.filter (·.endsWith s!"{missing} ({restartTries + 1} failed since the line before)")
+    let ran := logged.filter (·.endsWith s!" thread runs after {restartTries + 2} failed starts")
+    expect
+        (limits.isSome && asked && restored && rc == some 0 && lines.contains "began true" &&
+          lines.contains s!"waits {" ".intercalate (waits.map toString)}" &&
+          lines.contains s!"told {told}" &&
+          lines.contains "calls caller caller writer" &&
+          lines.contains "ran true stopped true" &&
+          started.length == writers &&
+          toldLines.length == writers &&
+          ran.length == writers &&
+          (logged.filter (has · refused)).length == 2 * writers)
+        s!"{what} (rc {rc}, said {lines}, logged {logged})"
+  finally
+    reapOrKill child 1000
+
 /-! ## A log and a names directory that would hold up the loop
 
 A daemon's log is its standard error, which may take no more: a FIFO in the log's place whose
@@ -2769,8 +2965,8 @@ private def stalledNames (e : Env) : IO Unit := do
 /-- The robust suite: runtime boundaries under adverse timing. Concurrent starts of one name,
 and a resume while another process holds the name's locks, exercise the operating system's
 lock contract. The checks that wait out a stopped daemon, a held name, a daemon's descriptor
-pressure, a write the disk holds up past a fence, or a log or a names directory that would hold up
-the loop run beside the rest (`together`), each in a
+pressure, a write the disk holds up past a fence, a host at its limit of processes, or a log or a
+names directory that would hold up the loop run beside the rest (`together`), each in a
 directory of its own (`Env.apart`, and the pressure daemon's own), since a listing looks at every
 session of its directory. -/
 def run : IO UInt32 :=
@@ -2785,6 +2981,7 @@ def run : IO UInt32 :=
           lateBegin (← e.apart "late-begin"), lateResumeBegin (← e.apart "late-begin-resume"),
           stoppedClaim (← e.apart "stopped-claim"), fullQueue (← e.apart "full"),
           busyHolder (← e.apart "holder"), failedRounds (← e.apart "failed-rounds"),
+          threadlessCommand (← e.apart "threadless"), threadRestart (← e.apart "restart"),
           stalledLog (← e.apart "stalled-log"), stalledNames (← e.apart "stalled-names"),
           admissionPressure e, mainChecks e]
 

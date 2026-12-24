@@ -344,10 +344,12 @@ theorem off_disk_holds : OffDisk process := by
   have hw : ∀ w : Writer, w ∈ process.writers := by
     intro w
     cases w <;> decide
-  refine ⟨fun c => ⟨c.writer, hw _, rfl⟩, ?_, ?_⟩
+  refine ⟨fun c => ⟨c.writer, hw _, rfl⟩, ?_, ?_, ?_⟩
   · intro c c' h e
     exact h (Option.some.inj e)
   · intro c
     cases c <;> rfl
+  · funext before
+    cases before <;> rfl
 
 end Linger.Session.Loop

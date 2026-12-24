@@ -1729,6 +1729,76 @@ private def threadlessChecks (e : Env) (cols rows : UInt32) : IO Unit := do
     pty.bye (sendDetach := false)
     e.killAll #[name]
 
+/-- An attach that can start no thread for its transport, as under a limit of processes
+(RLIMIT_NPROC) below what the user runs, answers that linger failed, 125 (`cli.noThread`), saying
+why, and runs nothing: the attach of a remote session, whose transport a talk on pipes runs, once
+it read its remotes file, a FIFO that holds the read until Linux's `prlimit` has set the attach's
+limit (`heldRemotes`). A host without it measures no limit and skips the check (`expectMeasured`).
+The shell writes how the attach ended to a file of its own by rename, so a file that exists is
+complete. -/
+private def threadlessRemoteChecks (e : Env) (cols rows : UInt32) : IO Unit := do
+  let what :=
+    "an attach that can start no thread for its transport answers that linger failed, saying \
+      why, and runs nothing"
+  unless ← System.FilePath.pathExists prlimitPath do
+    expectMeasured false true what
+    return
+  let home := s!"{e.dir}/home"
+  let (made, opened, ran, go, feed) ← heldRemotes e.dir home
+  let pidPath := s!"{e.dir}/attach.pid"
+  let errPath := s!"{e.dir}/attach.err"
+  let donePath := s!"{e.dir}/attach.done"
+  let script :=
+    s!"sh -c 'echo $$ > {pidPath}.tmp && mv {pidPath}.tmp {pidPath} && \
+       exec {e.bin} attach work@far' 2>{errPath}; rc=$?; \
+       printf '%s\\n' \"$rc\" > {donePath}.tmp && mv {donePath}.tmp {donePath}; sleep 600"
+  let (pid, fd) ←
+    launch
+        (spawnPtyGuarded cols rows home "sh" #["-c", script] (env :=
+          some (← e.ptyEnvWith #[s!"HOME={home}"])))
+  let pty : Verify.Harness.Client := { pid, fd }
+  try
+    let (reached, limits) ←
+      try
+        let reached ←
+          await "the attach of work@far to open its remotes file"
+              (System.FilePath.pathExists opened)
+        let limits ←
+          match (← readText pidPath).trimAscii.toString.toNat? with
+          | some client =>
+            if reached then
+              lowerNproc client.toUInt32
+            else
+              pure none
+          | none =>
+            pure none
+        pure (reached, limits)
+      finally
+        go.putStrLn "go"
+        go.flush
+    let said ←
+      if
+          ←
+            await "the shell that ran the attach of work@far to say how it ended"
+                (System.FilePath.pathExists donePath) then
+        pure (← readText donePath).trimAscii.toString
+      else
+        pure ""
+    let err ← readText errPath
+    let fed ← waitOrKill feed hangMs
+    let transported ← System.FilePath.pathExists ran
+    let failed := Linger.App.cli.code (Linger.App.cli.answer Linger.App.cli.noThread)
+    expect
+        (made && reached && limits.isSome && said == toString failed &&
+          has err "/bin/sh: no thread can start now" &&
+          fed == some 0 &&
+          !transported)
+        s!"{what} (said {said.quote}, {err.trimAscii.toString.quote}, reached={reached}, \
+          limited={limits.isSome}, fed={fed}, transported={transported})"
+  finally
+    pty.bye (sendDetach := false)
+    reapOrKill feed 1000
+
 /-- An empty chooser offers the default name and creates it only on an accepted Create. -/
 private def chooserChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   -- 8. An empty chooser offers the default name without creating it on entry.
@@ -2425,7 +2495,8 @@ def run : IO UInt32 :=
           groupKillChecks e, groupExitChecks e, groupWaitChecks e,
           patienceChecks (← e.apart "patience") cols rows,
           heldPasteChecks (← e.apart "held-paste") cols rows,
-          threadlessChecks (← e.apart "threadless") cols rows, mainChecks e cols rows]
+          threadlessChecks (← e.apart "threadless") cols rows,
+          threadlessRemoteChecks (← e.apart "threadless-remote") cols rows, mainChecks e cols rows]
     e.killAll #["sb", "w2"]
 
 end Linger.Session.Suites.Attach

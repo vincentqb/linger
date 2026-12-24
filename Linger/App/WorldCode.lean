@@ -142,14 +142,16 @@ private def tellOn : Linger.App.Entry.Stream → String → IO Unit
 /-- Run `go` with what `checks` read, which read the namespace's variables, or the latest
 tmux-resurrect save's, before a request, the chooser or the version runs: an error they throw is
 said and answered as `Api.perform` says and answers one a request throws, through `cli.render` and
-as `refused` (`cli.answer`), so that a refusal answers alike before a request and in one. -/
+as `refused` (`cli.answer`), or, for a refusal to start a thread (`Os.Shell.isNoThread`), as
+`cli.noThread`, so that a refusal answers alike before a request and in one. -/
 def refusing {α : Type} (checks : IO α) (go : α → IO Answer) : IO Answer := do
   let read ←
     try
       checks
     catch err =>
       IO.eprint (Linger.App.cli.render { text := err.toString })
-      return Linger.App.cli.answer .refused
+      return Linger.App.cli.answer
+          (if ← Os.Shell.isNoThread err then Linger.App.cli.noThread else .refused)
   go read
 
 /-- Run `act`, one of linger's own entries that runs a session's daemon in this process, with the

@@ -540,6 +540,15 @@ private def daemonRequest (report id : String) (capMs : Nat) : IO Asked := do
     settle report
   return { req := { take, tell }, finish }
 
+/-- The status a daemon's start that failed with `err` reports: that of linger's own failure, or,
+for a refusal to start a thread, as none can start now (`Os.Shell.isNoThread`), that of what a
+command finds then (`cli.noThread`), so that a daemon's start answers that refusal as every command
+does. -/
+def failedStatus (err : IO.Error) : BaseIO UInt8 := do
+  if ← Os.Shell.isNoThread err then
+    return (Linger.App.cli.code (Linger.App.cli.answer Linger.App.cli.noThread)).toUInt8
+  return (Linger.App.cli.code .failed).toUInt8
+
 /-- The daemon of the session `name`, with ID `id`, its program `cmd` run in `cwd`, as `__daemon`
 runs it for the client `client`, with the environment its command handed it, `handed`, if any, for
 the request of the attach that began it at `report` (`daemonRequest`): it takes the request's ticket
@@ -593,8 +602,7 @@ def serveDaemon (report id name cwd client : String) (cmd : List String)
       | _ =>
         let verb := if ← resumes.get then "resume" else "start"
         tells
-            (.failed (Linger.App.cli.code .failed).toUInt8
-              s!"session '{name}' did not {verb}: {err}".toUTF8.toList)
+            (.failed (← failedStatus err) s!"session '{name}' did not {verb}: {err}".toUTF8.toList)
     Daemon.report s!"linger: {err}"
     return .notDone
   finally
@@ -649,9 +657,7 @@ private def serveRequest (report id name verb : String) (serve : Daemon.Request 
       | some .ended =>
         tell (.failed (Linger.App.cli.code .notDone).toUInt8 (Daemon.endingLine name).toUTF8.toList)
       | _ =>
-        tell
-            (.failed (Linger.App.cli.code .failed).toUInt8
-              s!"session '{name}' did not {verb}: {err}".toUTF8.toList)
+        tell (.failed (← failedStatus err) s!"session '{name}' did not {verb}: {err}".toUTF8.toList)
     Daemon.report s!"linger: {err}"
     logged.set true
     return .notDone
@@ -3814,7 +3820,9 @@ private def afterIn (env : Env) (reply : Reply) : Reply :=
 shows, and what it does once its caller used them, which runs in that namespace too (`afterIn`).
 This is the one place a request reaches its operation. A `deadline` on the monotonic clock bounds a
 wait, for a Lean caller, which cannot run `timeout(1)` around a call. An error the operation throws
-is said, and found `refused`. -/
+is said, and found `refused`, but for a refusal to start a thread, as none can start now
+(`Os.Shell.isNoThread`), which is found as linger's own failure (`cli.noThread`), as every such
+refusal is. -/
 def perform (env : Env) (request : Request) (deadline : Option Nat := none) : IO Reply :=
   afterIn env <$>
     Paths.withDirs env.dirs do
@@ -3873,7 +3881,7 @@ def perform (env : Env) (request : Request) (deadline : Option Nat := none) : IO
           return { found := .unknown }
       catch err =>
         say env err.toString
-        return { found := .refused }
+        return { found := if ← Os.Shell.isNoThread err then Linger.App.cli.noThread else .refused }
 
 /-- `attach`: connect this process's terminal to the session `target`, read-only on request,
 starting it with `command`, or the shell, when none holds the name; how the attach ended. -/

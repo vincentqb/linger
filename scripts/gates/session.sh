@@ -584,22 +584,24 @@ done
 # and as it hears a write fail; the fence hears each write's end and the clock as the process's
 # gate does (`gateOf`, `hear`), tells why at once when they are late, 124 (`Process.unsaved`), and
 # after the undo when one failed in time, linger's own failure, puts back each that landed, and
-# lets the name go only once the last is over. The process's `begins` then decides from whether a
-# save holds the session, a resumed session's loaded checkpoint or the first save the fence heard
-# land, before the socket listens, the daemon lock is taken and the program starts; a session no
-# save holds starts nothing, and one a save holds goes on to start its program (`start_runs`). The
-# daemon tells `start` that its program runs only once it started, and a session that does not
-# start puts back what its start changed (`putBack`), its first save among them, once its daemon
-# stops listening, as the cleanup ties below pin. Linger.Session.Suites.Agent checks a start and an
-# attach whose first save fails, Linger.Session.Suites.Resume a start and a resume whose first
-# writes are late and that a started session is saved when `start` answers, before its program
-# starts, and Linger.App.Suites.Manager that a session the chooser creates is saved before its
-# shell starts.
+# lets the name go only once the last is over; a thread that cannot start for those writes begins
+# none of them, and the fence throws the refusal (`Os.Shell.dedicated`). The process's `begins`
+# then decides from whether a save holds the session, a resumed session's loaded checkpoint or the
+# first save the fence heard land, before the socket listens, the daemon lock is taken and the
+# program starts; a session no save holds starts nothing, and one a save holds goes on to start
+# its program (`start_runs`). The daemon tells `start` that its program runs only once it
+# started, and a session that does not start puts back what its start changed (`putBack`), its
+# first save among them, once its daemon stops listening, as the cleanup ties below pin.
+# Linger.Session.Suites.Agent checks a start and an attach whose first save fails,
+# Linger.Session.Suites.Resume a start and a resume whose first writes are late, a resume whose
+# daemon finds no thread for them, and that a started session is saved when `start` answers,
+# before its program starts, and Linger.App.Suites.Manager that a session the chooser creates is
+# saved before its shell starts.
 for tie in \
   'let some landed ← beginFence [(][[][(][.]final, record[.]dropFinalIf[)], [(][.]record, [(]record[.]saveIf · [(][.]running none[)][)][)][]] [+][+] if restore[.]isSome then [[][]] else [[][(][.]checkpoint, [(]saveFirst · [(]M[.]boot vt0 fields [(]metadata ""[)][)][)][)][]][)] decided undo [|] return unless Linger[.]Session[.]process[.]begins [(]restore[.]isSome [|][|] landed[.]contains [.]checkpoint[)] do let why := "no save holds it" tell [(][.]failed [(]Linger[.]Session[.]process[.]unsaved false[)][.]code[.]toUInt8 [(]didNot resumes why[)][.]toUTF8[.]toList[)] if start[.]isNone then report s!"linger: [{]didNot resumes why[}]" putBack return let started ← IO[.]mkRef false' \
   'let told : Start[.]Report := [.]failed [(]Linger[.]Session[.]process[.]unsaved failed[.]isNone[)][.]code[.]toUInt8 [(]didNot resumes why[)][.]toUTF8[.]toList if failed[.]isNone then try [(]start[.]getD asks[)][.]tellNow told catch err => report s!"linger: telling that the start.s first writes are late failed: [{]err[}]" else tell told if start[.]isNone then report s!"linger: [{]didNot resumes why[}]"' \
   'let waited := Linger[.]Session[.]process[.]diskWaitMs / 1000 let why := match failed with [|] some [(][.]checkpoint, err[)] => s!"its first checkpoint could not be saved: [{]err[}]" [|] some [(]_, err[)] => toString err [|] none => s!"its first writes did not reach the disk within [{]waited[}] s"' \
-  'let commit : IO Bool := do return ![(]← gaveUp[.]get[)] let writer ← IO[.]asTask [(]do for [(]k, write[)] in writes do let failed := [(]← ended[.]get[)][.]any fun [(]_, result[)] => result matches [.]error _ let result ← if failed [|][|] [(]← gaveUp[.]get[)] then pure [(][.]error [(]IO[.]userError "the begin fence gave it up"[)][)] else [(]write commit[)][.]toBaseIO ended[.]modify [(]·[.]push [(]k, result[)][)][)] Task[.]Priority[.]dedicated let mut gate := Linger[.]Session[.]process[.]gateOf [.]begin [(]writes[.]map [(]·[.]1[)][)] since' \
+  'let commit : IO Bool := do return ![(]← gaveUp[.]get[)] let writer ← Os[.]Shell[.]dedicated "the begin fence.s writes" [(]do for [(]k, write[)] in writes do let failed := [(]← ended[.]get[)][.]any fun [(]_, result[)] => result matches [.]error _ let result ← if failed [|][|] [(]← gaveUp[.]get[)] then pure [(][.]error [(]IO[.]userError "the begin fence gave it up"[)][)] else [(]write commit[)][.]toBaseIO ended[.]modify [(]·[.]push [(]k, result[)][)][)] let mut gate := Linger[.]Session[.]process[.]gateOf [.]begin [(]writes[.]map [(]·[.]1[)][)] since' \
   'repeat let over ← ended[.]get let now ← monotonicMs if decision[.]isNone && now ≥ deadline then gaveUp[.]set true' \
   'for [(]op, failed[)] in ops do let [(]next, asked[)] := Linger[.]Session[.]process[.]hear gate op gate := next if let [.]lands k := op then landed := landed [+][+] [[]k[]] for act in asked do match act with [|] [.]next [.]proceed => decision := some true [|] [.]next _ => decision := some false gaveUp[.]set true decided failed [|] [.]undo k => undo k [|] [.]release => return none if decision == some true then return some landed if decision == some false then if heard == writes[.]length then return none discard <[|] IO[.]wait writer else discard <[|] nap deadline 10 return none' \
   'let [.]ok [(]pid, ptyFd[)] := spawned [|] return started[.]set true tell [.]started let st := M[.]boot vt0 fields [(]metadata [(]toString pid[)][)]'; do
@@ -709,15 +711,16 @@ flat_has "$cli_code" 'let wait ← try holdWait report catch err => unable s!"it
 # whose ticket it takes so that none is left (`serveDaemon`). A failure before a report is told as
 # what that claim heard and nothing else, so that no daemon whose connection was lost or silent is
 # taken for a live one: `start`'s and `resume`'s daemon tells `running` for a live one and
-# `Daemon.endingLine` for an ended one, and else linger's own failure. The daemons of `start`,
-# `resume` and an attach write a failure they throw to their log, once, before they report it, so
-# that the log says why when the command answers, and then answer `notDone` (`serveRequest`);
+# `Daemon.endingLine` for an ended one, and else linger's own failure, or, for a refusal to start
+# a thread, what a command finds then (`Api.failedStatus`). The daemons of `start`, `resume` and an
+# attach write a failure they throw to their log, once, before they report it, so that the log
+# says why when the command answers, and then answer `notDone` (`serveRequest`);
 # Linger.Session.Suites.Agent reads an attach's log once it answered.
 for tie in \
   'let tells [(]r : Linger[.]Session[.]Start[.]Report[)] : IO Unit := do told[.]set true unless r matches [.]started do held[.]set [(]some r[)]' \
   'let tellNow [(]r : Linger[.]Session[.]Start[.]Report[)] : IO Unit := do told[.]set true req[.]tell r' \
-  'unless ← told[.]get do match ← heard[.]get with [|] some [.]live [|] some [.]ended => discard <[|] req[.]take [|] _ => let verb := if ← resumes[.]get then "resume" else "start" tells [(][.]failed [(]Linger[.]App[.]cli[.]code [.]failed[)][.]toUInt8 s!"session .[{]name[}]. did not [{]verb[}]: [{]err[}]"[.]toUTF8[.]toList[)] Daemon[.]report s!"linger: [{]err[}]" return [.]notDone finally if let some r← held[.]get then req[.]tell r asked[.]finish true' \
-  'unless ← told[.]get do match ← heard[.]get with [|] some [.]live => tell [.]running [|] some [.]ended => tell [(][.]failed [(]Linger[.]App[.]cli[.]code [.]notDone[)][.]toUInt8 [(]Daemon[.]endingLine name[)][.]toUTF8[.]toList[)] [|] _ => tell [(][.]failed [(]Linger[.]App[.]cli[.]code [.]failed[)][.]toUInt8 s!"session .[{]name[}]. did not [{]verb[}]: [{]err[}]"[.]toUTF8[.]toList[)] Daemon[.]report s!"linger: [{]err[}]" logged[.]set true return [.]notDone finally if let some r← held[.]get then req[.]tell r asked[.]finish [(]← logged[.]get[)]' \
+  'unless ← told[.]get do match ← heard[.]get with [|] some [.]live [|] some [.]ended => discard <[|] req[.]take [|] _ => let verb := if ← resumes[.]get then "resume" else "start" tells [(][.]failed [(]← failedStatus err[)] s!"session .[{]name[}]. did not [{]verb[}]: [{]err[}]"[.]toUTF8[.]toList[)] Daemon[.]report s!"linger: [{]err[}]" return [.]notDone finally if let some r← held[.]get then req[.]tell r asked[.]finish true' \
+  'unless ← told[.]get do match ← heard[.]get with [|] some [.]live => tell [.]running [|] some [.]ended => tell [(][.]failed [(]Linger[.]App[.]cli[.]code [.]notDone[)][.]toUInt8 [(]Daemon[.]endingLine name[)][.]toUTF8[.]toList[)] [|] _ => tell [(][.]failed [(]← failedStatus err[)] s!"session .[{]name[}]. did not [{]verb[}]: [{]err[}]"[.]toUTF8[.]toList[)] Daemon[.]report s!"linger: [{]err[}]" logged[.]set true return [.]notDone finally if let some r← held[.]get then req[.]tell r asked[.]finish [(]← logged[.]get[)]' \
   'serve [{] req with tell, tellNow, heard := [(]heard[.]set <[|] some ·[)] [}]' \
   '[(]asks := [{] req with tell := tells, tellNow, heard := [(]heard[.]set <[|] some ·[)] [}][)]'; do
   flat_has "$cli_code" "$tie" \

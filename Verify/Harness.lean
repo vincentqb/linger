@@ -140,6 +140,40 @@ def expectMeasured (measured cond : Bool) (name : String) : IO Unit := do
   else
     IO.println s!"SKIP {name}"
 
+/-- Util-linux's `prlimit`, which sets the limits of a running process on Linux and which macOS
+lacks: a check that sets a limit with it measures none where it is not there (`expectMeasured`). -/
+def prlimitPath : String := "/usr/bin/prlimit"
+
+/-- The soft and the hard limit of processes (RLIMIT_NPROC) of the running process `pid`, as
+`prlimit` reads them, each a count or `unlimited`: none where it read none. -/
+def nprocLimits (pid : UInt32) : IO (Option (String × String)) := do
+  let out ←
+    IO.Process.output
+        { cmd := prlimitPath,
+          args :=
+            #["--pid", toString pid, "--nproc", "--raw", "--noheadings", "--output", "SOFT,HARD"] }
+  match (out.stdout.trimAscii.toString.splitOn " ").filter (!·.isEmpty) with
+  | [soft, hard] =>
+    return some (soft, hard)
+  | _ =>
+    return none
+
+/-- Give the running process `pid` the soft limit of processes (RLIMIT_NPROC) `soft` under the hard
+limit `hard`, through `prlimit`: whether it took. A soft limit of 1, below what the user runs,
+leaves the process able to start neither a thread nor a process, as a host at its limit leaves it,
+and the soft limit `nprocLimits` read gives it its room back, since its hard limit stays. -/
+def setNproc (pid : UInt32) (soft hard : String) : IO Bool := do
+  let out ←
+    IO.Process.output
+        { cmd := prlimitPath, args := #["--pid", toString pid, s!"--nproc={soft}:{hard}"] }
+  return out.exitCode == 0
+
+/-- Lower the soft limit of processes (RLIMIT_NPROC) of the running process `pid` to 1, keeping its
+hard limit (`setNproc`): the limits it had, once it took, to give back. -/
+def lowerNproc (pid : UInt32) : IO (Option (String × String)) := do
+  let some (soft, hard) ← nprocLimits pid | return none
+  return if ← setNproc pid "1" hard then some (soft, hard) else none
+
 /-- Print the verdict line `FAILURES: <n>` with the recorded count and return the
 process code: 0 when nothing failed, otherwise 1. -/
 def finish : IO UInt32 := do
@@ -545,6 +579,31 @@ private initialize launchMutex : Std.Mutex Unit ←
 ptys through it, and, beside a group that launches ptys, each process that may outlive a moment,
 and waits for what it launched outside it. -/
 def launch {α : Type} (act : IO α) : IO α := launchMutex.atomically fun _ => act
+
+/-- The remotes file under `home`, a FIFO, and a feeder that opens it as a command opens it to read
+it, says so by making the file `opened`, and writes one host there, `far`, whose transport runs
+the script `transport` with `/bin/sh`, only once it reads a line on its input, which the check
+writes once it has set the command's limit: whether the FIFO was made, the feeder, and its input.
+The script makes the file `ran`, so that a transport that ran leaves it. -/
+def heldRemotes (dir home : String) :
+    IO (Bool × String × String × IO.FS.Handle × IO.Process.Child ⟨.null, .null, .null⟩) := do
+  IO.FS.createDirAll s!"{home}/.config/linger"
+  let remotes := s!"{home}/.config/linger/remotes"
+  let made ← IO.Process.output { cmd := "mkfifo", args := #[remotes] }
+  let opened := s!"{dir}/remotes.opened"
+  let ran := s!"{dir}/transport.ran"
+  let transport := s!"{dir}/transport.sh"
+  IO.FS.writeFile transport s!": > '{ran}'\nexec cat > /dev/null\n"
+  let feeder ←
+    launch <|
+        IO.Process.spawn
+          { cmd := "/bin/sh",
+            args :=
+              #["-c", "exec 3>\"$1\"; : > \"$2\"; read go; printf 'far /bin/sh %s\\n' \"$3\" >&3",
+                "feeder", remotes, opened, transport],
+            stdin := .piped, stdout := .null, stderr := .null }
+  let (go, feed) ← feeder.takeStdin
+  return (made.exitCode == 0, opened, ran, go, feed)
 
 /-- Write the bytes of the file `source` to the FIFO `fifo`, which a writer opens only once a reader
 opens it: the feeder's exit status, or `none` for one that got no reader within the hang guard. -/
