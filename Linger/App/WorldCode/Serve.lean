@@ -1511,7 +1511,7 @@ def table (env : Api.Env) (target : String) (readOnly : Bool) : IO Api.Found := 
       -- the pane went, its input or its output: the table lets the session go, which runs on
       m.hear env
           (.ok
-            (request (.integer (last.handed + 2)) "session/detach"
+            (ExactJSON.RPC.request (.integer (last.handed + 2)) "session/detach"
               (ExactJSON.toValue ({ subscription := Table.Peer.table } : Subscription))))
     let found ← m.finish env
     if ← lost.get then

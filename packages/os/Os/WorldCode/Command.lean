@@ -9,108 +9,217 @@ public section
 
 /-! A cancellable command with one owner. Both pipe readers and the isolated
 process group live until that owner collects or stops the job. A transport, which runs a host's
-`serve`, is a talk instead (`Talk`), on raw pipes. -/
+`serve`, is a talk instead (`Talk`), on raw pipes. Both run on pipes whose ends this process keeps
+(`Os.Shell.trySpawnPiped`), and this process reaps each command itself, never through Lean's
+runtime, which reaps a program it starts in the background, letting its id go, and which on Linux,
+while a program it started runs, takes SIGCHLD from the handler of a signal pipe
+(`Os.Shell.signalPipe`) and then leaves it at its default action. -/
 
 namespace Os.Shell.Command
+
+/-- The exit status of the command `pid` once it has ended, 128 + N when signal N ended it, without
+waiting, as `ended` holds it under its lock: reaped now when it has ended and is not yet, none while
+it runs. A command that cannot be reaped, as one that is not this process's child, throws, saying so
+of `what`, and is never signalled again (`signalOf`). -/
+private def tryWaitOf (what : String) (pid : UInt32)
+    (ended : Std.Mutex (Option (Except IO.Error UInt32))) : IO (Option UInt32) := do
+  let found ←
+    ended.atomically do
+        if let some ended← get then
+          return some ended
+        let ended : Option (Except IO.Error UInt32) ←
+          match ← Os.Shell.reapNohang pid with
+          | .running =>
+            pure none
+          | .exited code =>
+            pure (some (.ok code.toUInt32))
+          | .signaled signal =>
+            pure (some (.ok (128 + signal.toUInt32)))
+          | .unreapable =>
+            pure (some (.error (IO.userError s!"{what}: process {pid} cannot be reaped")))
+        set ended
+        return ended
+  match found with
+  | none =>
+    return none
+  | some ended =>
+    return some (← IO.ofExcept ended)
+
+/-- Wait for a command to end, with no deadline, as a wait for a child does: its exit status, as
+`tryWait` gives it, looked at again after a pause that doubles from 1 ms to 50 ms. -/
+private def waitOf (what : String) (tryWait : IO (Option UInt32)) : IO UInt32 := do
+  let mut step := 1
+  repeat
+    if let some status← tryWait then
+      return status
+    Os.Shell.pause step
+    step := min 50 (2 * step)
+  throw (IO.userError s!"{what}: its wait ended without its command's end")
+
+/-- Send the command `pid` signal `signal`, and first its group when it leads one, `group`, unless
+it was reaped, as `ended` holds it under its lock, and signal nothing after its reap: a signal and
+a reap of it never interleave (`tryWaitOf`). Darwin's `killpg` refuses a group whose only member
+is its ended, unreaped leader (EPERM), and a group with no process left has nothing to signal, so
+the leader is signalled itself too. -/
+private def signalOf (pid signal : UInt32) (group : Bool)
+    (ended : Std.Mutex (Option (Except IO.Error UInt32))) : IO Unit := do
+  ended.atomically do
+      if (← get).isNone then
+        if group then
+          try
+            discard <| Os.Shell.signalGroup pid signal
+          catch _ =>
+            pure ()
+        try
+          Os.Shell.kill pid signal
+        catch _ =>
+          pure ()
+
+/-- Kill the command `pid` that `reading` or `talk` just started, which no job or talk holds yet,
+with signal 9, and its group when it leads one, `isolated`, and reap it, looking every 10 ms until
+`Os.hangMs` passes (`Os.Shell.nap`): a command whose output or errors no thread can read ends at
+once. -/
+private def killStarted (pid : UInt32) (isolated : Bool) : IO Unit := do
+  if isolated then
+    discard <| (Os.Shell.signalGroup pid 9).toBaseIO
+  discard <| (Os.Shell.kill pid 9).toBaseIO
+  let deadline := (← Os.Shell.monotonicMs) + Os.hangMs
+  repeat
+    match ← (Os.Shell.reapNohang pid).toBaseIO with
+    | .ok .running =>
+      unless ← Os.Shell.nap deadline 10 do
+        break
+    | _ =>
+      break
 
 /-- A started command and its two pipe readers, held by one owner until it collects the
 job with `poll` or retires it with `stop`. -/
 structure Job where
-  /-- The process, leader of its own session and process group. -/
-  child : IO.Process.Child { stdin := .null, stdout := .piped, stderr := .piped }
+  /-- The process's id, the leader of its own session and process group, whose id it keeps until
+  it is reaped. -/
+  pid : UInt32
   /-- Its standard output, read to the end on a dedicated task. -/
   stdout : Task (Except IO.Error String)
   /-- Its standard error, read to the end on a dedicated task. -/
   stderr : Task (Except IO.Error String)
+  /-- How it ended, once reaped: its exit status, 128 + N when signal N ended it, or why it could
+  not be reaped (`tryWaitOf`). -/
+  ended : Std.Mutex (Option (Except IO.Error UInt32))
 
-/-- Spawn `executable` with `args` in a new session and process group, with stdin from
-`/dev/null` and both outputs piped, and read each output with `out` and `err` on a thread of its
-own (`Os.Shell.dedicated`), once this process found that one can start: otherwise it throws and
-starts nothing, and when the second cannot start, the process is killed and reaped first. -/
-private def reading (executable : String) (args : Array String)
-    (out err : IO.FS.Handle → IO String) : IO Job := do
+/-- What `read` reads of the pipe end `fd`, which is then closed, whatever `read` did. -/
+private def closing (fd : UInt32) (read : UInt32 → IO String) : IO String := do
+  try
+    read fd
+  finally
+    Os.Shell.close fd
+
+/-- Spawn `executable` with `args` in a new session and process group, on pipes whose ends this
+process keeps (`Os.Shell.trySpawnPiped`), its standard input ended at once and each output read
+with `out` and `err` on a thread of its own (`Os.Shell.dedicated`), which closes it once read, once
+this process found that one can start: the job, or why the program could not start, and otherwise
+a throw that starts nothing. When a reader cannot start, the process is killed and reaped first
+(`killStarted`). -/
+private def reading (executable : String) (args : Array String) (out err : UInt32 → IO String) :
+    IO (Except Os.Shell.SpawnFailure Job) := do
   unless ← Os.Shell.threadRoom do
     throw (← Os.Shell.noThread executable)
-  let child ←
-    IO.Process.spawn
-        { cmd := executable, args, stdin := .null, stdout := .piped, stderr := .piped,
-          setsid := true }
-  let readers ←
-    (do
-          let stdout ← Os.Shell.dedicated executable (out child.stdout)
-          let stderr ← Os.Shell.dedicated executable (err child.stderr)
-          return (stdout, stderr)).toBaseIO
-  match readers with
-  | .ok (stdout, stderr) =>
-    return { child, stdout, stderr }
+  match ← Os.Shell.trySpawnPiped executable args true with
   | .error failure =>
-    try
-      child.kill
-    catch _ =>
-      pure ()
-    discard <| child.wait.toBaseIO
-    throw failure
+    return .error failure
+  | .ok piped =>
+    -- its input ends at once, as `/dev/null` gives it none
+    Os.Shell.close piped.input
+    let stdout ←
+      try
+        Os.Shell.dedicated executable (closing piped.output out)
+      catch failure =>
+        killStarted piped.pid true
+        Os.Shell.close piped.output
+        Os.Shell.close piped.errors
+        throw failure
+    let stderr ←
+      try
+        Os.Shell.dedicated executable (closing piped.errors err)
+      catch failure =>
+        killStarted piped.pid true
+        Os.Shell.close piped.errors
+        throw failure
+    return .ok { pid := piped.pid, stdout, stderr, ended := ← Std.Mutex.new none }
 
-/-- Spawn `executable` with `args` in a new session and process group, with stdin from
-`/dev/null` and both outputs piped, and start draining each pipe on its own thread
-(`reading`). -/
-def start (executable : String) (args : Array String) : IO Job :=
-  reading executable args (·.readToEnd) (·.readToEnd)
-
-/-- Drain the whole pipe while retaining at most `limit` bytes. After overflow,
-keep draining so the child cannot block on a full pipe; refuse the result at EOF. -/
-private def readLimited (handle : IO.FS.Handle) (limit : Nat) : IO String := do
+/-- Drain the whole pipe while retaining at most `limit` bytes, when given. After overflow,
+keep draining so the child cannot block on a full pipe; refuse the result at EOF. A read that would
+block, which only a descriptor that does not block gives, ends it. -/
+private def readLimited (fd : UInt32) (limit : Option Nat) : IO String := do
   let mut bytes := ByteArray.empty
   let mut exceeded := false
-  while true do
-    let chunk ← handle.read 4096
+  repeat
+    let some chunk ← Os.Shell.read fd 65536 | break
     if chunk.isEmpty then
       break
-    if !exceeded && bytes.size + chunk.size ≤ limit then
+    match limit with
+    | some cap =>
+      if !exceeded && bytes.size + chunk.size ≤ cap then
+        bytes := bytes ++ chunk
+      else
+        exceeded := true
+    | none =>
       bytes := bytes ++ chunk
-    else
-      exceeded := true
-  if exceeded then
-    throw (IO.userError s!"command output exceeds {limit} bytes")
+  if let some cap := limit then
+    if exceeded then
+      throw (IO.userError s!"command output exceeds {cap} bytes")
   let some text := String.fromUTF8? bytes
     | throw (IO.userError "command output is not UTF-8")
   return text
 
+/-- Spawn `executable` with `args` in a new session and process group, with its standard input
+ended and both outputs piped, and start draining each pipe on its own thread (`reading`): the job,
+or why the program could not start, as one not found (`Os.Shell.SpawnFailure.notFound`). -/
+def tryStart (executable : String) (args : Array String) : IO (Except Os.Shell.SpawnFailure Job) :=
+  reading executable args (readLimited · none) (readLimited · none)
+
+/-- `reading`, and a throw, in the operating system's words, when the program cannot start. -/
+private def started (executable : String) (args : Array String) (out err : UInt32 → IO String) :
+    IO Job := do
+  match ← reading executable args out err with
+  | .ok job =>
+    return job
+  | .error failure =>
+    throw (IO.userError s!"could not execute '{executable}': {failure.why}")
+
+/-- Spawn `executable` with `args` in a new session and process group, with its standard input
+ended and both outputs piped, and start draining each pipe on its own thread (`reading`). A program
+that cannot start throws, in the operating system's words. -/
+def start (executable : String) (args : Array String) : IO Job :=
+  started executable args (readLimited · none) (readLimited · none)
+
 /-- A cancellable command with bounded retained output. Standard error retains at
 most 64 KiB; readers still drain both pipes after overflow until collection or cancellation. -/
 def startLimited (executable : String) (args : Array String) (limit : Nat) : IO Job :=
-  reading executable args (readLimited · limit) (readLimited · (64 * 1024))
+  started executable args (readLimited · (some limit)) (readLimited · (some (64 * 1024)))
+
+/-- The job's exit status once it has ended, 128 + N when signal N ended it, without waiting:
+reaped now when it has ended and is not yet, none while it runs (`tryWaitOf`). -/
+private def Job.tryWait (job : Job) : IO (Option UInt32) := tryWaitOf "command" job.pid job.ended
+
+/-- Wait for the job's leader to end, with no deadline (`waitOf`): its exit status. -/
+private def Job.wait (job : Job) : IO UInt32 := waitOf "command" job.tryWait
 
 /-- Collect only a completed child with closed pipes. Clear ownership immediately
 after reaping, before a pipe error can throw: cleanup must never signal a reused PID. -/
 def poll (pending : IO.Ref (Option Job)) : IO (Option IO.Process.Output) := do
   if let some job← pending.get then
     if (← IO.hasFinished job.stdout) && (← IO.hasFinished job.stderr) then
-      if let some exitCode← job.child.tryWait then
+      if let some exitCode← job.tryWait then
         pending.set none
         let stdout ← IO.ofExcept (← IO.wait job.stdout)
         let stderr ← IO.ofExcept (← IO.wait job.stderr)
         return some { exitCode, stdout, stderr }
   return none
 
-/-- Force-retire the job's process group. Darwin's `killpg` refuses a group whose only
-member is the exited, unreaped leader (EPERM), so that refusal, or ESRCH, signals the
-reserved leader PID itself. The group, whose id the unreaped leader keeps, is signalled too,
-should the runtime have killed its leader alone, as it kills one whose standard input was taken; a
-group with no process left has nothing to retire. -/
-private def retireGroup (job : Job) : IO Unit := do
-  try
-    job.child.kill
-  catch err =>
-    match err with
-    | .permissionDenied .. | .noSuchThing .. =>
-      Os.Shell.kill job.child.pid 9
-    | _ =>
-      throw err
-  try
-    discard <| Os.Shell.signalGroup job.child.pid 9
-  catch _ =>
-    pure ()
+/-- Force-retire the job's process group, whose id the unreaped leader keeps, and the leader, with
+signal 9, unless the leader was reaped (`signalOf`): a group with no process left, or whose only
+member is its ended, unreaped leader, as Darwin's `killpg` refuses it, has nothing to retire. -/
+private def retireGroup (job : Job) : IO Unit := signalOf job.pid 9 true job.ended
 
 /-- Retire the job as `stop` does, with no grace, and give what it wrote when its leader had ended
 by itself before the retirement: its exit status and both outputs, read to their end once its
@@ -125,7 +234,7 @@ def finish (pending : IO.Ref (Option Job)) : IO (Option IO.Process.Output) := do
     try
       retireGroup job
     finally
-      waited.set (some (← job.child.wait))
+      waited.set (some (← job.wait))
   finally
     discard <| IO.wait job.stdout
     discard <| IO.wait job.stderr
@@ -139,7 +248,8 @@ def finish (pending : IO.Ref (Option Job)) : IO (Option IO.Process.Output) := do
 /-- Optionally give the leader time to retire separately isolated children.
 Then retire its group before reaping the leader, whose reserved PID identifies
 the group even when a descendant still holds a pipe. Join both readers on every
-path. Lean's child kill is forceful; the cooperative request uses SIGTERM. -/
+path. The force is SIGKILL; the cooperative request, SIGTERM to the leader, as each signal of the
+job, reaches it only while it is unreaped (`signalOf`). -/
 def stop (pending : IO.Ref (Option Job)) (graceMs : Nat := 0) : IO Unit := do
   if let some job← pending.get then
     pending.set none
@@ -147,7 +257,7 @@ def stop (pending : IO.Ref (Option Job)) (graceMs : Nat := 0) : IO Unit := do
       try
         try
           if graceMs > 0 then
-            Os.Shell.kill job.child.pid 15
+            signalOf job.pid 15 false job.ended
             let deadline := (← Os.Shell.monotonicMs) + graceMs
             repeat
               if (← IO.hasFinished job.stdout) && (← IO.hasFinished job.stderr) then
@@ -157,7 +267,7 @@ def stop (pending : IO.Ref (Option Job)) (graceMs : Nat := 0) : IO Unit := do
         finally
           retireGroup job
       finally
-        discard job.child.wait
+        discard job.wait
     finally
       discard <| IO.wait job.stdout
       discard <| IO.wait job.stderr
@@ -343,22 +453,6 @@ structure Talk where
   not be reaped. -/
   ended : Std.Mutex (Option (Except IO.Error UInt32))
 
-/-- Kill the command `pid` that `talk` just started, which no talk holds yet, with signal 9, and its
-group when it leads one, `isolated`, and reap it, looking every 10 ms until `Os.hangMs` passes
-(`Os.Shell.nap`): a command whose errors no thread can read ends at once. -/
-private def killStarted (pid : UInt32) (isolated : Bool) : IO Unit := do
-  if isolated then
-    discard <| (Os.Shell.signalGroup pid 9).toBaseIO
-  discard <| (Os.Shell.kill pid 9).toBaseIO
-  let deadline := (← Os.Shell.monotonicMs) + Os.hangMs
-  repeat
-    match ← (Os.Shell.reapNohang pid).toBaseIO with
-    | .ok .running =>
-      unless ← Os.Shell.nap deadline 10 do
-        break
-    | _ =>
-      break
-
 /-- Start `executable` with `args`, its standard input and output on pipes its owner holds and its
 standard error read to the end on a dedicated task, of which its last lines are kept: the talk, or
 why the program could not start (`Os.Shell.trySpawnPiped`); and a throw when no thread can start to
@@ -487,39 +581,11 @@ def Talk.errorsBy (t : Talk) (deadline : Nat) : IO String := do
 /-- The command's exit status once it has ended, 128 + N when signal N ended it, without waiting:
 reaped now when it has ended and is not yet, none while it runs. A command that cannot be reaped,
 as one that is not this process's child, throws, and is never signalled again. -/
-def Talk.tryWait (t : Talk) : IO (Option UInt32) := do
-  let found ←
-    t.ended.atomically do
-        if let some ended← get then
-          return some ended
-        let ended : Option (Except IO.Error UInt32) ←
-          match ← Os.Shell.reapNohang t.pid with
-          | .running =>
-            pure none
-          | .exited code =>
-            pure (some (.ok code.toUInt32))
-          | .signaled signal =>
-            pure (some (.ok (128 + signal.toUInt32)))
-          | .unreapable =>
-            pure (some (.error (IO.userError s!"talk: process {t.pid} cannot be reaped")))
-        set ended
-        return ended
-  match found with
-  | none =>
-    return none
-  | some ended =>
-    return some (← IO.ofExcept ended)
+def Talk.tryWait (t : Talk) : IO (Option UInt32) := tryWaitOf "talk" t.pid t.ended
 
 /-- Wait for the command to end, with no deadline, as a wait for a child does: its exit status,
 looked at again after a pause that doubles from 1 ms to 50 ms. -/
-def Talk.wait (t : Talk) : IO UInt32 := do
-  let mut step := 1
-  repeat
-    if let some status← t.tryWait then
-      return status
-    Os.Shell.pause step
-    step := min 50 (2 * step)
-  throw (IO.userError "talk: its wait ended without its command's end")
+def Talk.wait (t : Talk) : IO UInt32 := waitOf "talk" t.tryWait
 
 /-- Close the command's standard input and wait for it to end: its exit status. -/
 def Talk.finish (t : Talk) : IO UInt32 := do
@@ -528,18 +594,7 @@ def Talk.finish (t : Talk) : IO UInt32 := do
 
 /-- Kill the command now with signal 9, and its group when it leads one, unless it was reaped, and
 signal nothing after its reap: a signal and a reap of it never interleave (`Talk.ended`). -/
-private def Talk.kill (t : Talk) : IO Unit := do
-  t.ended.atomically do
-      if (← get).isNone then
-        if t.isolated then
-          try
-            discard <| Os.Shell.signalGroup t.pid 9
-          catch _ =>
-            pure ()
-        try
-          Os.Shell.kill t.pid 9
-        catch _ =>
-          pure ()
+private def Talk.kill (t : Talk) : IO Unit := signalOf t.pid 9 t.isolated t.ended
 
 /-- End the command now: close its standard input, kill it, and its group when it leads one, reap
 it, and close its standard output once no read is under way, as a read that has not reached its
@@ -576,13 +631,8 @@ def Talk.finishBy (t : Talk) (deadline : Nat) : IO UInt32 := do
 
 /-- Send the command signal `signal` unless it was reaped, and signal nothing after its reap
 (`Talk.ended`), as `Talk.kill` does. -/
-private def Talk.signal (t : Talk) (signal : UInt32) : IO Unit := do
-  t.ended.atomically do
-      if (← get).isNone then
-        try
-          Os.Shell.kill t.pid signal
-        catch _ =>
-          pure ()
+private def Talk.signal (t : Talk) (signal : UInt32) : IO Unit :=
+  signalOf t.pid signal false t.ended
 
 /-- End the command, its owner having given it up: as `Talk.stop` does, at once for one that leads a
 group of its own, whose whole group it kills; and for one that shares this process's terminal,

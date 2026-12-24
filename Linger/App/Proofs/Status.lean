@@ -1,6 +1,5 @@
 module
 
-public import Linger.Display.CoreSpec
 import Linger.App.CoreSpec
 import all Linger.Display.Proofs.Listing
 import all Linger.Display.Proofs.Status

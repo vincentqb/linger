@@ -43,7 +43,7 @@ derive_json ToValue, FromValue for NoParams, Named, Listed, Attaching, Tabling, 
 `Method.params` says of a call of a method `serve` answers (`Params.callWhy`), and else the codec's
 reason. -/
 def Method.refusal : Value → String → String
-  | .table ⟨[(method, params)]⟩, e => (Params.callWhy Method.params method params).getD e
+  | .table (.cons method _ params .nil), e => (Params.callWhy Method.params method params).getD e
   | _, e => e
 
 /-- **How `serve` reads a call**: `Method`'s codec, which reads the object of one member, a method
@@ -55,11 +55,24 @@ def Method.reader : FromValue Method where
   fromValue? w := ((inferInstance : FromValue Method).fromValue? w).mapError (Method.refusal w)
   view := FromValue.view (α := Method)
 
+/-- **Why serve-table's peer refuses a value that `Table.Peer.Control`'s codec refuses**, given the
+codec's reason: what `Table.Peer.Control.params` says of a control serve-table 2 has
+(`Params.callWhy`), and else the codec's reason. -/
+def Table.Peer.Control.refusal : Value → String → String
+  | .table (.cons method _ params .nil), e =>
+    (Params.callWhy Table.Peer.Control.params method params).getD e
+  | _, e => e
+
 /-- **How serve-table's peer reads a control of the pane's**: `Table.Peer.Control`'s codec, which
 reads the object of one member, a control serve-table 2 has, as that control with the named
-arguments its params give, as `serve` reads its calls (`Method.reader`); the reason it gives for a
-control of valid params it refuses is the one `Table.Peer.Control.params` gives. -/
+arguments its params give, and refuses what it does not read as the codec does, saying why as
+`Table.Peer.Control.params` says (`Table.Peer.Control.refusal`), as `serve` reads its calls
+(`Method.reader`). -/
 @[instance_reducible]
-def Table.Peer.Control.reader : FromValue Table.Peer.Control := inferInstance
+def Table.Peer.Control.reader : FromValue Table.Peer.Control where
+  fromValue? w :=
+    ((inferInstance : FromValue Table.Peer.Control).fromValue? w).mapError
+      (Table.Peer.Control.refusal w)
+  view := FromValue.view (α := Table.Peer.Control)
 
 end Linger.App.Serve

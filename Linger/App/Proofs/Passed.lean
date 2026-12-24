@@ -32,6 +32,7 @@ or a gap; and that a remote table sends its host's frames joined (`remote_table_
 
 namespace Linger.App.Serve
 
+open ExactJSON.RPC (request notification)
 open ExactJSON (Value)
 open Terminal.Vt (newest lessNewest)
 
@@ -1353,25 +1354,25 @@ theorem Table.Span.json_inj {a b : Table.Span} (h : a.json = b.json) : a = b := 
 /-- A history's edit is the one a frame's `history` member writes of it. -/
 theorem Table.Edit.json_inj {e e' : Table.Edit}
     (h :
-      (Value.table
-          #[("back", .integer e.back), ("dropped", .integer e.rows.dropped),
+      Value.tableOf
+          [("back", .integer e.back), ("dropped", .integer e.rows.dropped),
             ("erase", .boolean e.erase), ("length", .integer e.length),
             ("rows",
               .array
                 (e.rows.tail.map fun spans =>
-                    Value.array (spans.map Table.Span.json).toArray).toArray)]) =
-        (Value.table
-          #[("back", .integer e'.back), ("dropped", .integer e'.rows.dropped),
+                    Value.array (spans.map Table.Span.json).toArray).toArray)] =
+        Value.tableOf
+          [("back", .integer e'.back), ("dropped", .integer e'.rows.dropped),
             ("erase", .boolean e'.erase), ("length", .integer e'.length),
             ("rows",
               .array
                 (e'.rows.tail.map fun spans =>
-                    Value.array (spans.map Table.Span.json).toArray).toArray)])) :
+                    Value.array (spans.map Table.Span.json).toArray).toArray)]) :
     e = e' := by
   obtain ⟨erase, back, ⟨tail, dropped⟩, length⟩ := e
   obtain ⟨erase', back', ⟨tail', dropped'⟩, length'⟩ := e'
-  simp at h
-  obtain ⟨hback, hdropped, herase, hlength, htail⟩ := h
+  simp [tableOf_eq_tableOf_iff, List.lookup] at h
+  obtain ⟨hback, hdropped, herase, hlength, htail, -⟩ := h
   have rows : tail = tail' :=
     (List.map_inj_right fun x y e =>
           (List.map_inj_right fun _ _ => Table.Span.json_inj).mp (by simpa using e)).mp
@@ -1394,17 +1395,17 @@ theorem Table.clip_json_inj :
 /-- The writes a frame carries are those its `clipboard` member writes. -/
 theorem Table.clips_json_inj {c c' : Log (Option Terminal.Mediation.Clip)}
     (h :
-      (Value.table
-          #[("dropped", .integer c.dropped),
-            ("writes", .array (c.tail.map fun x => x.elim .null Table.Clip.json).toArray)]) =
-        (Value.table
-          #[("dropped", .integer c'.dropped),
-            ("writes", .array (c'.tail.map fun x => x.elim .null Table.Clip.json).toArray)])) :
+      Value.tableOf
+          [("dropped", .integer c.dropped),
+            ("writes", .array (c.tail.map fun x => x.elim .null Table.Clip.json).toArray)] =
+        Value.tableOf
+          [("dropped", .integer c'.dropped),
+            ("writes", .array (c'.tail.map fun x => x.elim .null Table.Clip.json).toArray)]) :
     c = c' := by
   obtain ⟨tail, dropped⟩ := c
   obtain ⟨tail', dropped'⟩ := c'
-  simp at h
-  obtain ⟨hdropped, htail⟩ := h
+  simp [tableOf_eq_tableOf_iff, List.lookup] at h
+  obtain ⟨hdropped, htail, -⟩ := h
   rw [show dropped = dropped' by omega,
     (List.map_inj_right fun _ _ => Table.clip_json_inj).mp htail]
 

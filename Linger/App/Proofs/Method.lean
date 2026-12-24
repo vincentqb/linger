@@ -12,7 +12,7 @@ import ExactJSON.Lawful
 `Linger.App.CoreSpec` states of a call (`Method.json`), from `ExactJSON.Derive`'s lemmas, one
 constructor at a time: each constructor's reader reads back what its writer writes (`read_…`),
 reads only what it sees of a value as a call whose object is that part of it (`sees_…`, `reads_…`),
-sees all of what it writes (`covers_…`), and its writer writes a valid value (`valid_…`).
+and sees all of what it writes (`covers_…`).
 `derive_json LawfulValue` states the same proof as one declaration, each constructor's part over
 every constructor's reader, so that its elaboration grows with the square of the constructors and
 leaves the heartbeat budget at `Method`'s twenty; these are its terms, a constructor at a time.
@@ -381,10 +381,7 @@ theorem reads_initialize (capabilities? : Option NoParams) (clientInfo : Info) (
 
 theorem covers_initialize (capabilities? : Option NoParams) (clientInfo : Info) (protocolVersion : String) :
     Covers (toValue (Method.initialize capabilities? clientInfo protocolVersion)) (Value.keepWith views) :=
-  ofTag_covers tags_nodup see_initialize (record_covers (nodup_of_increase keys_initialize) (CoverSlots.cons (coverEntry_map fun b _ => covers_view b) (CoverSlots.cons (coverEntry_some (covers_view clientInfo)) (CoverSlots.cons (coverEntry_some (covers_view protocolVersion)) CoverSlots.nil))))
-
-theorem valid_initialize (capabilities? : Option NoParams) (clientInfo : Info) (protocolVersion : String) : (toValue (Method.initialize capabilities? clientInfo protocolVersion)).Valid :=
-  valid_ofTag (valid_record keys_initialize (AllValid.map LawfulValue.toValue_valid capabilities? (AllValid.some (LawfulValue.toValue_valid clientInfo) (AllValid.some (LawfulValue.toValue_valid protocolVersion) AllValid.nil))))
+  ofTag_covers tags_nodup see_initialize (record_covers keys_initialize (CoverSlots.cons (coverEntry_map fun b _ => covers_view b) (CoverSlots.cons (coverEntry_some (covers_view clientInfo)) (CoverSlots.cons (coverEntry_some (covers_view protocolVersion)) CoverSlots.nil))))
 
 theorem read_initialized : decodeTagged alts (toValue Method.initialized) = .ok Method.initialized :=
   decodeTagged_ofTag tags_nodup mem_initialized (decodeFields_record keys_initialized Fits.nil Reads.pure)
@@ -409,10 +406,7 @@ theorem reads_initialized (w : Value)
 
 theorem covers_initialized :
     Covers (toValue Method.initialized) (Value.keepWith views) :=
-  ofTag_covers tags_nodup see_initialized (record_covers (nodup_of_increase keys_initialized) CoverSlots.nil)
-
-theorem valid_initialized : (toValue Method.initialized).Valid :=
-  valid_ofTag (valid_record keys_initialized AllValid.nil)
+  ofTag_covers tags_nodup see_initialized (record_covers keys_initialized CoverSlots.nil)
 
 theorem read_sessionsList (names? : Option (List String)) : decodeTagged alts (toValue (Method.«sessions/list» names?)) = .ok (Method.«sessions/list» names?) :=
   decodeTagged_ofTag tags_nodup mem_sessionsList (decodeFields_record keys_sessionsList (Fits.opt Fits.nil) (Reads.ap Reads.pure (opt_map LawfulValue.fromValue_toValue names?)))
@@ -440,10 +434,7 @@ theorem reads_sessionsList (names? : Option (List String)) (w : Value)
 
 theorem covers_sessionsList (names? : Option (List String)) :
     Covers (toValue (Method.«sessions/list» names?)) (Value.keepWith views) :=
-  ofTag_covers tags_nodup see_sessionsList (record_covers (nodup_of_increase keys_sessionsList) (CoverSlots.cons (coverEntry_map fun b _ => covers_view b) CoverSlots.nil))
-
-theorem valid_sessionsList (names? : Option (List String)) : (toValue (Method.«sessions/list» names?)).Valid :=
-  valid_ofTag (valid_record keys_sessionsList (AllValid.map LawfulValue.toValue_valid names? AllValid.nil))
+  ofTag_covers tags_nodup see_sessionsList (record_covers keys_sessionsList (CoverSlots.cons (coverEntry_map fun b _ => covers_view b) CoverSlots.nil))
 
 theorem read_sessionsSubscribe : decodeTagged alts (toValue Method.«sessions/subscribe») = .ok Method.«sessions/subscribe» :=
   decodeTagged_ofTag tags_nodup mem_sessionsSubscribe (decodeFields_record keys_sessionsSubscribe Fits.nil Reads.pure)
@@ -468,10 +459,7 @@ theorem reads_sessionsSubscribe (w : Value)
 
 theorem covers_sessionsSubscribe :
     Covers (toValue Method.«sessions/subscribe») (Value.keepWith views) :=
-  ofTag_covers tags_nodup see_sessionsSubscribe (record_covers (nodup_of_increase keys_sessionsSubscribe) CoverSlots.nil)
-
-theorem valid_sessionsSubscribe : (toValue Method.«sessions/subscribe»).Valid :=
-  valid_ofTag (valid_record keys_sessionsSubscribe AllValid.nil)
+  ofTag_covers tags_nodup see_sessionsSubscribe (record_covers keys_sessionsSubscribe CoverSlots.nil)
 
 theorem read_sessionsUnsubscribe (subscription : Id) : decodeTagged alts (toValue (Method.«sessions/unsubscribe» subscription)) = .ok (Method.«sessions/unsubscribe» subscription) :=
   decodeTagged_ofTag tags_nodup mem_sessionsUnsubscribe (decodeFields_record keys_sessionsUnsubscribe (Fits.req Fits.nil) (Reads.ap Reads.pure (req_some (LawfulValue.fromValue_toValue subscription))))
@@ -499,10 +487,7 @@ theorem reads_sessionsUnsubscribe (subscription : Id) (w : Value)
 
 theorem covers_sessionsUnsubscribe (subscription : Id) :
     Covers (toValue (Method.«sessions/unsubscribe» subscription)) (Value.keepWith views) :=
-  ofTag_covers tags_nodup see_sessionsUnsubscribe (record_covers (nodup_of_increase keys_sessionsUnsubscribe) (CoverSlots.cons (coverEntry_some (covers_view subscription)) CoverSlots.nil))
-
-theorem valid_sessionsUnsubscribe (subscription : Id) : (toValue (Method.«sessions/unsubscribe» subscription)).Valid :=
-  valid_ofTag (valid_record keys_sessionsUnsubscribe (AllValid.some (LawfulValue.toValue_valid subscription) AllValid.nil))
+  ofTag_covers tags_nodup see_sessionsUnsubscribe (record_covers keys_sessionsUnsubscribe (CoverSlots.cons (coverEntry_some (covers_view subscription)) CoverSlots.nil))
 
 theorem read_sessionScreen (name : String) : decodeTagged alts (toValue (Method.«session/screen» name)) = .ok (Method.«session/screen» name) :=
   decodeTagged_ofTag tags_nodup mem_sessionScreen (decodeFields_record keys_sessionScreen (Fits.req Fits.nil) (Reads.ap Reads.pure (req_some (LawfulValue.fromValue_toValue name))))
@@ -530,10 +515,7 @@ theorem reads_sessionScreen (name : String) (w : Value)
 
 theorem covers_sessionScreen (name : String) :
     Covers (toValue (Method.«session/screen» name)) (Value.keepWith views) :=
-  ofTag_covers tags_nodup see_sessionScreen (record_covers (nodup_of_increase keys_sessionScreen) (CoverSlots.cons (coverEntry_some (covers_view name)) CoverSlots.nil))
-
-theorem valid_sessionScreen (name : String) : (toValue (Method.«session/screen» name)).Valid :=
-  valid_ofTag (valid_record keys_sessionScreen (AllValid.some (LawfulValue.toValue_valid name) AllValid.nil))
+  ofTag_covers tags_nodup see_sessionScreen (record_covers keys_sessionScreen (CoverSlots.cons (coverEntry_some (covers_view name)) CoverSlots.nil))
 
 theorem read_sessionHistory (name : String) : decodeTagged alts (toValue (Method.«session/history» name)) = .ok (Method.«session/history» name) :=
   decodeTagged_ofTag tags_nodup mem_sessionHistory (decodeFields_record keys_sessionHistory (Fits.req Fits.nil) (Reads.ap Reads.pure (req_some (LawfulValue.fromValue_toValue name))))
@@ -561,10 +543,7 @@ theorem reads_sessionHistory (name : String) (w : Value)
 
 theorem covers_sessionHistory (name : String) :
     Covers (toValue (Method.«session/history» name)) (Value.keepWith views) :=
-  ofTag_covers tags_nodup see_sessionHistory (record_covers (nodup_of_increase keys_sessionHistory) (CoverSlots.cons (coverEntry_some (covers_view name)) CoverSlots.nil))
-
-theorem valid_sessionHistory (name : String) : (toValue (Method.«session/history» name)).Valid :=
-  valid_ofTag (valid_record keys_sessionHistory (AllValid.some (LawfulValue.toValue_valid name) AllValid.nil))
+  ofTag_covers tags_nodup see_sessionHistory (record_covers keys_sessionHistory (CoverSlots.cons (coverEntry_some (covers_view name)) CoverSlots.nil))
 
 theorem read_sessionAttach (command? : Option (List String)) (name : String) (readOnly? : Option Bool) : decodeTagged alts (toValue (Method.«session/attach» command? name readOnly?)) = .ok (Method.«session/attach» command? name readOnly?) :=
   decodeTagged_ofTag tags_nodup mem_sessionAttach (decodeFields_record keys_sessionAttach (Fits.opt (Fits.req (Fits.opt Fits.nil))) (Reads.ap (Reads.ap (Reads.ap Reads.pure (opt_map LawfulValue.fromValue_toValue command?)) (req_some (LawfulValue.fromValue_toValue name))) (opt_map LawfulValue.fromValue_toValue readOnly?)))
@@ -598,10 +577,7 @@ theorem reads_sessionAttach (command? : Option (List String)) (name : String) (r
 
 theorem covers_sessionAttach (command? : Option (List String)) (name : String) (readOnly? : Option Bool) :
     Covers (toValue (Method.«session/attach» command? name readOnly?)) (Value.keepWith views) :=
-  ofTag_covers tags_nodup see_sessionAttach (record_covers (nodup_of_increase keys_sessionAttach) (CoverSlots.cons (coverEntry_map fun b _ => covers_view b) (CoverSlots.cons (coverEntry_some (covers_view name)) (CoverSlots.cons (coverEntry_map fun b _ => covers_view b) CoverSlots.nil))))
-
-theorem valid_sessionAttach (command? : Option (List String)) (name : String) (readOnly? : Option Bool) : (toValue (Method.«session/attach» command? name readOnly?)).Valid :=
-  valid_ofTag (valid_record keys_sessionAttach (AllValid.map LawfulValue.toValue_valid command? (AllValid.some (LawfulValue.toValue_valid name) (AllValid.map LawfulValue.toValue_valid readOnly? AllValid.nil))))
+  ofTag_covers tags_nodup see_sessionAttach (record_covers keys_sessionAttach (CoverSlots.cons (coverEntry_map fun b _ => covers_view b) (CoverSlots.cons (coverEntry_some (covers_view name)) (CoverSlots.cons (coverEntry_map fun b _ => covers_view b) CoverSlots.nil))))
 
 theorem read_sessionStart (args? : Option (List String)) (name : String) (program : String) : decodeTagged alts (toValue (Method.«session/start» args? name program)) = .ok (Method.«session/start» args? name program) :=
   decodeTagged_ofTag tags_nodup mem_sessionStart (decodeFields_record keys_sessionStart (Fits.opt (Fits.req (Fits.req Fits.nil))) (Reads.ap (Reads.ap (Reads.ap Reads.pure (opt_map LawfulValue.fromValue_toValue args?)) (req_some (LawfulValue.fromValue_toValue name))) (req_some (LawfulValue.fromValue_toValue program))))
@@ -635,10 +611,7 @@ theorem reads_sessionStart (args? : Option (List String)) (name : String) (progr
 
 theorem covers_sessionStart (args? : Option (List String)) (name : String) (program : String) :
     Covers (toValue (Method.«session/start» args? name program)) (Value.keepWith views) :=
-  ofTag_covers tags_nodup see_sessionStart (record_covers (nodup_of_increase keys_sessionStart) (CoverSlots.cons (coverEntry_map fun b _ => covers_view b) (CoverSlots.cons (coverEntry_some (covers_view name)) (CoverSlots.cons (coverEntry_some (covers_view program)) CoverSlots.nil))))
-
-theorem valid_sessionStart (args? : Option (List String)) (name : String) (program : String) : (toValue (Method.«session/start» args? name program)).Valid :=
-  valid_ofTag (valid_record keys_sessionStart (AllValid.map LawfulValue.toValue_valid args? (AllValid.some (LawfulValue.toValue_valid name) (AllValid.some (LawfulValue.toValue_valid program) AllValid.nil))))
+  ofTag_covers tags_nodup see_sessionStart (record_covers keys_sessionStart (CoverSlots.cons (coverEntry_map fun b _ => covers_view b) (CoverSlots.cons (coverEntry_some (covers_view name)) (CoverSlots.cons (coverEntry_some (covers_view program)) CoverSlots.nil))))
 
 theorem read_sessionTable (name : String) (readOnly? : Option Bool) : decodeTagged alts (toValue (Method.«session/table» name readOnly?)) = .ok (Method.«session/table» name readOnly?) :=
   decodeTagged_ofTag tags_nodup mem_sessionTable (decodeFields_record keys_sessionTable (Fits.req (Fits.opt Fits.nil)) (Reads.ap (Reads.ap Reads.pure (req_some (LawfulValue.fromValue_toValue name))) (opt_map LawfulValue.fromValue_toValue readOnly?)))
@@ -669,10 +642,7 @@ theorem reads_sessionTable (name : String) (readOnly? : Option Bool) (w : Value)
 
 theorem covers_sessionTable (name : String) (readOnly? : Option Bool) :
     Covers (toValue (Method.«session/table» name readOnly?)) (Value.keepWith views) :=
-  ofTag_covers tags_nodup see_sessionTable (record_covers (nodup_of_increase keys_sessionTable) (CoverSlots.cons (coverEntry_some (covers_view name)) (CoverSlots.cons (coverEntry_map fun b _ => covers_view b) CoverSlots.nil)))
-
-theorem valid_sessionTable (name : String) (readOnly? : Option Bool) : (toValue (Method.«session/table» name readOnly?)).Valid :=
-  valid_ofTag (valid_record keys_sessionTable (AllValid.some (LawfulValue.toValue_valid name) (AllValid.map LawfulValue.toValue_valid readOnly? AllValid.nil)))
+  ofTag_covers tags_nodup see_sessionTable (record_covers keys_sessionTable (CoverSlots.cons (coverEntry_some (covers_view name)) (CoverSlots.cons (coverEntry_map fun b _ => covers_view b) CoverSlots.nil)))
 
 theorem read_sessionResume (name : String) : decodeTagged alts (toValue (Method.«session/resume» name)) = .ok (Method.«session/resume» name) :=
   decodeTagged_ofTag tags_nodup mem_sessionResume (decodeFields_record keys_sessionResume (Fits.req Fits.nil) (Reads.ap Reads.pure (req_some (LawfulValue.fromValue_toValue name))))
@@ -700,10 +670,7 @@ theorem reads_sessionResume (name : String) (w : Value)
 
 theorem covers_sessionResume (name : String) :
     Covers (toValue (Method.«session/resume» name)) (Value.keepWith views) :=
-  ofTag_covers tags_nodup see_sessionResume (record_covers (nodup_of_increase keys_sessionResume) (CoverSlots.cons (coverEntry_some (covers_view name)) CoverSlots.nil))
-
-theorem valid_sessionResume (name : String) : (toValue (Method.«session/resume» name)).Valid :=
-  valid_ofTag (valid_record keys_sessionResume (AllValid.some (LawfulValue.toValue_valid name) AllValid.nil))
+  ofTag_covers tags_nodup see_sessionResume (record_covers keys_sessionResume (CoverSlots.cons (coverEntry_some (covers_view name)) CoverSlots.nil))
 
 theorem read_sessionSend (data : String) (name : String) : decodeTagged alts (toValue (Method.«session/send» data name)) = .ok (Method.«session/send» data name) :=
   decodeTagged_ofTag tags_nodup mem_sessionSend (decodeFields_record keys_sessionSend (Fits.req (Fits.req Fits.nil)) (Reads.ap (Reads.ap Reads.pure (req_some (LawfulValue.fromValue_toValue data))) (req_some (LawfulValue.fromValue_toValue name))))
@@ -734,10 +701,7 @@ theorem reads_sessionSend (data : String) (name : String) (w : Value)
 
 theorem covers_sessionSend (data : String) (name : String) :
     Covers (toValue (Method.«session/send» data name)) (Value.keepWith views) :=
-  ofTag_covers tags_nodup see_sessionSend (record_covers (nodup_of_increase keys_sessionSend) (CoverSlots.cons (coverEntry_some (covers_view data)) (CoverSlots.cons (coverEntry_some (covers_view name)) CoverSlots.nil)))
-
-theorem valid_sessionSend (data : String) (name : String) : (toValue (Method.«session/send» data name)).Valid :=
-  valid_ofTag (valid_record keys_sessionSend (AllValid.some (LawfulValue.toValue_valid data) (AllValid.some (LawfulValue.toValue_valid name) AllValid.nil)))
+  ofTag_covers tags_nodup see_sessionSend (record_covers keys_sessionSend (CoverSlots.cons (coverEntry_some (covers_view data)) (CoverSlots.cons (coverEntry_some (covers_view name)) CoverSlots.nil)))
 
 theorem read_sessionInput (data : String) (subscription : Id) : decodeTagged alts (toValue (Method.«session/input» data subscription)) = .ok (Method.«session/input» data subscription) :=
   decodeTagged_ofTag tags_nodup mem_sessionInput (decodeFields_record keys_sessionInput (Fits.req (Fits.req Fits.nil)) (Reads.ap (Reads.ap Reads.pure (req_some (LawfulValue.fromValue_toValue data))) (req_some (LawfulValue.fromValue_toValue subscription))))
@@ -768,10 +732,7 @@ theorem reads_sessionInput (data : String) (subscription : Id) (w : Value)
 
 theorem covers_sessionInput (data : String) (subscription : Id) :
     Covers (toValue (Method.«session/input» data subscription)) (Value.keepWith views) :=
-  ofTag_covers tags_nodup see_sessionInput (record_covers (nodup_of_increase keys_sessionInput) (CoverSlots.cons (coverEntry_some (covers_view data)) (CoverSlots.cons (coverEntry_some (covers_view subscription)) CoverSlots.nil)))
-
-theorem valid_sessionInput (data : String) (subscription : Id) : (toValue (Method.«session/input» data subscription)).Valid :=
-  valid_ofTag (valid_record keys_sessionInput (AllValid.some (LawfulValue.toValue_valid data) (AllValid.some (LawfulValue.toValue_valid subscription) AllValid.nil)))
+  ofTag_covers tags_nodup see_sessionInput (record_covers keys_sessionInput (CoverSlots.cons (coverEntry_some (covers_view data)) (CoverSlots.cons (coverEntry_some (covers_view subscription)) CoverSlots.nil)))
 
 theorem read_sessionKeys (events : List Stroke) (subscription : Id) : decodeTagged alts (toValue (Method.«session/keys» events subscription)) = .ok (Method.«session/keys» events subscription) :=
   decodeTagged_ofTag tags_nodup mem_sessionKeys (decodeFields_record keys_sessionKeys (Fits.req (Fits.req Fits.nil)) (Reads.ap (Reads.ap Reads.pure (req_some (LawfulValue.fromValue_toValue events))) (req_some (LawfulValue.fromValue_toValue subscription))))
@@ -802,10 +763,7 @@ theorem reads_sessionKeys (events : List Stroke) (subscription : Id) (w : Value)
 
 theorem covers_sessionKeys (events : List Stroke) (subscription : Id) :
     Covers (toValue (Method.«session/keys» events subscription)) (Value.keepWith views) :=
-  ofTag_covers tags_nodup see_sessionKeys (record_covers (nodup_of_increase keys_sessionKeys) (CoverSlots.cons (coverEntry_some (covers_view events)) (CoverSlots.cons (coverEntry_some (covers_view subscription)) CoverSlots.nil)))
-
-theorem valid_sessionKeys (events : List Stroke) (subscription : Id) : (toValue (Method.«session/keys» events subscription)).Valid :=
-  valid_ofTag (valid_record keys_sessionKeys (AllValid.some (LawfulValue.toValue_valid events) (AllValid.some (LawfulValue.toValue_valid subscription) AllValid.nil)))
+  ofTag_covers tags_nodup see_sessionKeys (record_covers keys_sessionKeys (CoverSlots.cons (coverEntry_some (covers_view events)) (CoverSlots.cons (coverEntry_some (covers_view subscription)) CoverSlots.nil)))
 
 theorem read_sessionDetach (name? : Option String) (subscription? : Option Id) : decodeTagged alts (toValue (Method.«session/detach» name? subscription?)) = .ok (Method.«session/detach» name? subscription?) :=
   decodeTagged_ofTag tags_nodup mem_sessionDetach (decodeFields_record keys_sessionDetach (Fits.opt (Fits.opt Fits.nil)) (Reads.ap (Reads.ap Reads.pure (opt_map LawfulValue.fromValue_toValue name?)) (opt_map LawfulValue.fromValue_toValue subscription?)))
@@ -836,10 +794,7 @@ theorem reads_sessionDetach (name? : Option String) (subscription? : Option Id) 
 
 theorem covers_sessionDetach (name? : Option String) (subscription? : Option Id) :
     Covers (toValue (Method.«session/detach» name? subscription?)) (Value.keepWith views) :=
-  ofTag_covers tags_nodup see_sessionDetach (record_covers (nodup_of_increase keys_sessionDetach) (CoverSlots.cons (coverEntry_map fun b _ => covers_view b) (CoverSlots.cons (coverEntry_map fun b _ => covers_view b) CoverSlots.nil)))
-
-theorem valid_sessionDetach (name? : Option String) (subscription? : Option Id) : (toValue (Method.«session/detach» name? subscription?)).Valid :=
-  valid_ofTag (valid_record keys_sessionDetach (AllValid.map LawfulValue.toValue_valid name? (AllValid.map LawfulValue.toValue_valid subscription? AllValid.nil)))
+  ofTag_covers tags_nodup see_sessionDetach (record_covers keys_sessionDetach (CoverSlots.cons (coverEntry_map fun b _ => covers_view b) (CoverSlots.cons (coverEntry_map fun b _ => covers_view b) CoverSlots.nil)))
 
 theorem read_sessionKill (name : String) : decodeTagged alts (toValue (Method.«session/kill» name)) = .ok (Method.«session/kill» name) :=
   decodeTagged_ofTag tags_nodup mem_sessionKill (decodeFields_record keys_sessionKill (Fits.req Fits.nil) (Reads.ap Reads.pure (req_some (LawfulValue.fromValue_toValue name))))
@@ -867,10 +822,7 @@ theorem reads_sessionKill (name : String) (w : Value)
 
 theorem covers_sessionKill (name : String) :
     Covers (toValue (Method.«session/kill» name)) (Value.keepWith views) :=
-  ofTag_covers tags_nodup see_sessionKill (record_covers (nodup_of_increase keys_sessionKill) (CoverSlots.cons (coverEntry_some (covers_view name)) CoverSlots.nil))
-
-theorem valid_sessionKill (name : String) : (toValue (Method.«session/kill» name)).Valid :=
-  valid_ofTag (valid_record keys_sessionKill (AllValid.some (LawfulValue.toValue_valid name) AllValid.nil))
+  ofTag_covers tags_nodup see_sessionKill (record_covers keys_sessionKill (CoverSlots.cons (coverEntry_some (covers_view name)) CoverSlots.nil))
 
 theorem read_sessionRename (name : String) (new : String) : decodeTagged alts (toValue (Method.«session/rename» name new)) = .ok (Method.«session/rename» name new) :=
   decodeTagged_ofTag tags_nodup mem_sessionRename (decodeFields_record keys_sessionRename (Fits.req (Fits.req Fits.nil)) (Reads.ap (Reads.ap Reads.pure (req_some (LawfulValue.fromValue_toValue name))) (req_some (LawfulValue.fromValue_toValue new))))
@@ -901,10 +853,7 @@ theorem reads_sessionRename (name : String) (new : String) (w : Value)
 
 theorem covers_sessionRename (name : String) (new : String) :
     Covers (toValue (Method.«session/rename» name new)) (Value.keepWith views) :=
-  ofTag_covers tags_nodup see_sessionRename (record_covers (nodup_of_increase keys_sessionRename) (CoverSlots.cons (coverEntry_some (covers_view name)) (CoverSlots.cons (coverEntry_some (covers_view new)) CoverSlots.nil)))
-
-theorem valid_sessionRename (name : String) (new : String) : (toValue (Method.«session/rename» name new)).Valid :=
-  valid_ofTag (valid_record keys_sessionRename (AllValid.some (LawfulValue.toValue_valid name) (AllValid.some (LawfulValue.toValue_valid new) AllValid.nil)))
+  ofTag_covers tags_nodup see_sessionRename (record_covers keys_sessionRename (CoverSlots.cons (coverEntry_some (covers_view name)) (CoverSlots.cons (coverEntry_some (covers_view new)) CoverSlots.nil)))
 
 theorem read_sessionCapture (history? : Option Bool) (name : String) : decodeTagged alts (toValue (Method.«session/capture» history? name)) = .ok (Method.«session/capture» history? name) :=
   decodeTagged_ofTag tags_nodup mem_sessionCapture (decodeFields_record keys_sessionCapture (Fits.opt (Fits.req Fits.nil)) (Reads.ap (Reads.ap Reads.pure (opt_map LawfulValue.fromValue_toValue history?)) (req_some (LawfulValue.fromValue_toValue name))))
@@ -935,10 +884,7 @@ theorem reads_sessionCapture (history? : Option Bool) (name : String) (w : Value
 
 theorem covers_sessionCapture (history? : Option Bool) (name : String) :
     Covers (toValue (Method.«session/capture» history? name)) (Value.keepWith views) :=
-  ofTag_covers tags_nodup see_sessionCapture (record_covers (nodup_of_increase keys_sessionCapture) (CoverSlots.cons (coverEntry_map fun b _ => covers_view b) (CoverSlots.cons (coverEntry_some (covers_view name)) CoverSlots.nil)))
-
-theorem valid_sessionCapture (history? : Option Bool) (name : String) : (toValue (Method.«session/capture» history? name)).Valid :=
-  valid_ofTag (valid_record keys_sessionCapture (AllValid.map LawfulValue.toValue_valid history? (AllValid.some (LawfulValue.toValue_valid name) AllValid.nil)))
+  ofTag_covers tags_nodup see_sessionCapture (record_covers keys_sessionCapture (CoverSlots.cons (coverEntry_map fun b _ => covers_view b) (CoverSlots.cons (coverEntry_some (covers_view name)) CoverSlots.nil)))
 
 theorem read_sessionResize (cols : Nat) (name? : Option String) (rows : Nat) (subscription? : Option Id) : decodeTagged alts (toValue (Method.«session/resize» cols name? rows subscription?)) = .ok (Method.«session/resize» cols name? rows subscription?) :=
   decodeTagged_ofTag tags_nodup mem_sessionResize (decodeFields_record keys_sessionResize (Fits.req (Fits.opt (Fits.req (Fits.opt Fits.nil)))) (Reads.ap (Reads.ap (Reads.ap (Reads.ap Reads.pure (req_some (LawfulValue.fromValue_toValue cols))) (opt_map LawfulValue.fromValue_toValue name?)) (req_some (LawfulValue.fromValue_toValue rows))) (opt_map LawfulValue.fromValue_toValue subscription?)))
@@ -975,10 +921,7 @@ theorem reads_sessionResize (cols : Nat) (name? : Option String) (rows : Nat) (s
 
 theorem covers_sessionResize (cols : Nat) (name? : Option String) (rows : Nat) (subscription? : Option Id) :
     Covers (toValue (Method.«session/resize» cols name? rows subscription?)) (Value.keepWith views) :=
-  ofTag_covers tags_nodup see_sessionResize (record_covers (nodup_of_increase keys_sessionResize) (CoverSlots.cons (coverEntry_some (covers_view cols)) (CoverSlots.cons (coverEntry_map fun b _ => covers_view b) (CoverSlots.cons (coverEntry_some (covers_view rows)) (CoverSlots.cons (coverEntry_map fun b _ => covers_view b) CoverSlots.nil)))))
-
-theorem valid_sessionResize (cols : Nat) (name? : Option String) (rows : Nat) (subscription? : Option Id) : (toValue (Method.«session/resize» cols name? rows subscription?)).Valid :=
-  valid_ofTag (valid_record keys_sessionResize (AllValid.some (LawfulValue.toValue_valid cols) (AllValid.map LawfulValue.toValue_valid name? (AllValid.some (LawfulValue.toValue_valid rows) (AllValid.map LawfulValue.toValue_valid subscription? AllValid.nil)))))
+  ofTag_covers tags_nodup see_sessionResize (record_covers keys_sessionResize (CoverSlots.cons (coverEntry_some (covers_view cols)) (CoverSlots.cons (coverEntry_map fun b _ => covers_view b) (CoverSlots.cons (coverEntry_some (covers_view rows)) (CoverSlots.cons (coverEntry_map fun b _ => covers_view b) CoverSlots.nil)))))
 
 theorem read_sessionWait (name : String) : decodeTagged alts (toValue (Method.«session/wait» name)) = .ok (Method.«session/wait» name) :=
   decodeTagged_ofTag tags_nodup mem_sessionWait (decodeFields_record keys_sessionWait (Fits.req Fits.nil) (Reads.ap Reads.pure (req_some (LawfulValue.fromValue_toValue name))))
@@ -1006,10 +949,7 @@ theorem reads_sessionWait (name : String) (w : Value)
 
 theorem covers_sessionWait (name : String) :
     Covers (toValue (Method.«session/wait» name)) (Value.keepWith views) :=
-  ofTag_covers tags_nodup see_sessionWait (record_covers (nodup_of_increase keys_sessionWait) (CoverSlots.cons (coverEntry_some (covers_view name)) CoverSlots.nil))
-
-theorem valid_sessionWait (name : String) : (toValue (Method.«session/wait» name)).Valid :=
-  valid_ofTag (valid_record keys_sessionWait (AllValid.some (LawfulValue.toValue_valid name) AllValid.nil))
+  ofTag_covers tags_nodup see_sessionWait (record_covers keys_sessionWait (CoverSlots.cons (coverEntry_some (covers_view name)) CoverSlots.nil))
 
 theorem fromValue_toValue (x : Method) : decodeTagged alts (toValue x) = .ok x := by
   cases x with
@@ -1091,37 +1031,13 @@ theorem view_max (x : Method) : Covers (toValue x) (Value.keepWith views) := by
   | «session/resize» cols name? rows subscription? => exact covers_sessionResize cols name? rows subscription?
   | «session/wait» name => exact covers_sessionWait name
 
-theorem toValue_valid (x : Method) : (toValue x).Valid := by
-  cases x with
-  | «initialize» capabilities? clientInfo protocolVersion => exact valid_initialize capabilities? clientInfo protocolVersion
-  | «initialized» => exact valid_initialized
-  | «sessions/list» names? => exact valid_sessionsList names?
-  | «sessions/subscribe» => exact valid_sessionsSubscribe
-  | «sessions/unsubscribe» subscription => exact valid_sessionsUnsubscribe subscription
-  | «session/screen» name => exact valid_sessionScreen name
-  | «session/history» name => exact valid_sessionHistory name
-  | «session/attach» command? name readOnly? => exact valid_sessionAttach command? name readOnly?
-  | «session/table» name readOnly? => exact valid_sessionTable name readOnly?
-  | «session/start» args? name program => exact valid_sessionStart args? name program
-  | «session/resume» name => exact valid_sessionResume name
-  | «session/send» data name => exact valid_sessionSend data name
-  | «session/input» data subscription => exact valid_sessionInput data subscription
-  | «session/keys» events subscription => exact valid_sessionKeys events subscription
-  | «session/detach» name? subscription? => exact valid_sessionDetach name? subscription?
-  | «session/kill» name => exact valid_sessionKill name
-  | «session/rename» name new => exact valid_sessionRename name new
-  | «session/capture» history? name => exact valid_sessionCapture history? name
-  | «session/resize» cols name? rows subscription? => exact valid_sessionResize cols name? rows subscription?
-  | «session/wait» name => exact valid_sessionWait name
-
-/-- **`Method`'s codec is lawful**: it reads back every call it writes, as a valid value, and reads
-a value as the call the part of it its methods' params see is written as. -/
+/-- **`Method`'s codec is lawful**: it reads back every call it writes, and reads a value as the
+call the part of it its methods' params see is written as. -/
 instance lawful : LawfulValue Method where
   fromValue_iff x w := by rw [fromValue_eq, view_eq]; exact ⟨sound x w, complete x w⟩
   view_toValue x := by rw [view_eq]; exact sound x _ (fromValue_toValue x)
   view_part w := by rw [view_eq]; exact view_part w
   view_max x w h := by rw [view_eq]; exact view_max x w h
-  toValue_valid := toValue_valid
 
 theorem toValue_method (m : Method) : toValue m = m.json := by
   cases m with
@@ -1166,6 +1082,6 @@ theorem reader_lawful : @LawfulValue Method ⟨Method.json⟩ Method.reader := b
     cases (fromValue? w : Except String Method) <;> simp [Except.mapError]
   exact
     @LawfulValue.mk Method _ Method.reader (fun a w => (reads a w).trans (lawful.fromValue_iff a w))
-      lawful.view_toValue lawful.view_part lawful.view_max lawful.toValue_valid
+      lawful.view_toValue lawful.view_part lawful.view_max
 
 end Linger.App.Serve.Method

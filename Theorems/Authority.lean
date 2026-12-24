@@ -39,7 +39,6 @@ import all Linger.Selector.Proofs.Explicit
 import all Linger.App.Proofs.Listing
 import Linger.Selector.Proofs.Porcelain
 import all Linger.App.Proofs.Codec
-import ExactJSON.LinesLaws
 import all Linger.Selector.Proofs.Fetch
 import all Linger.Display.Proofs.Title
 import all Linger.Os.Proofs.Answer

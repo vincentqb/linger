@@ -27,6 +27,7 @@ public section
 
 namespace Linger.App.Serve
 
+open ExactJSON.RPC (request notification)
 open ExactJSON (Value)
 
 /-- A welcome of version 1, of linger 0.1.0 of the build `build`, that lists these methods and
@@ -90,7 +91,7 @@ private theorem refused243_eq :
       ExactJSON.RPC.response (.integer 2)
         (.error
           { code := -32602, message := "invalid params",
-            data? := some (.table #[("answer", .string "usage"), ("code", .integer 2)]) }) := rfl
+            data? := some (.tableOf [("answer", .string "usage"), ("code", .integer 2)]) }) := rfl
 
 /-- 245's and 257's refusal answers the call with an error whose data is text. -/
 private theorem refused245_eq :
@@ -103,25 +104,25 @@ private theorem refused245_eq :
 /-- linger reads a host's answer to `initialize`, request 1, in its first line, a response to it.
 -/
 private theorem answerOf_first {first second : Value} {r : Except ExactJSON.RPC.Error Value}
-    (read : response? first = some (.integer 1, r)) (key : String) :
+    (read : ExactJSON.RPC.response? first = some (.integer 1, r)) (key : String) :
     Remote.answerOf [first, second] 1 key = member? key first := by simp [Remote.answerOf, read]
 
 /-- linger reads a host's answer to the call, request 2, in its second line, a response to it,
 after a response to `initialize`. -/
 private theorem answerOf_second {first second : Value} {r r' : Except ExactJSON.RPC.Error Value}
-    (welcomed : response? first = some (.integer 1, r))
-    (read : response? second = some (.integer 2, r')) (key : String) :
+    (welcomed : ExactJSON.RPC.response? first = some (.integer 1, r))
+    (read : ExactJSON.RPC.response? second = some (.integer 2, r')) (key : String) :
     Remote.answerOf [first, second] 2 key = member? key second := by
   simp [Remote.answerOf, welcomed, read]
 
 /-- A host that wrote only a response to `initialize` answered no call. -/
 private theorem answerOf_alone {first : Value} {r : Except ExactJSON.RPC.Error Value}
-    (read : response? first = some (.integer 1, r)) (key : String) :
+    (read : ExactJSON.RPC.response? first = some (.integer 1, r)) (key : String) :
     Remote.answerOf [first] 2 key = none := by simp [Remote.answerOf, read]
 
 /-- A host that wrote only a response to the call did not answer `initialize`. -/
 private theorem answerOf_unwelcomed {first : Value} {r : Except ExactJSON.RPC.Error Value}
-    (read : response? first = some (.integer 2, r)) (key : String) :
+    (read : ExactJSON.RPC.response? first = some (.integer 2, r)) (key : String) :
     Remote.answerOf [first] 1 key = none := by simp [Remote.answerOf, read]
 
 /-- A host whose first line answers `initialize` with exactly a welcome of version 1 shook hands.
@@ -131,7 +132,7 @@ private theorem shook_first (welcome : Welcome) (speaks : welcome.protocolVersio
     Remote.Shook [ExactJSON.RPC.response (.integer 1) (.ok welcome.json), second] := by
   refine ⟨welcome, ?_, by simp [versions, protocolVersion, speaks]⟩
   rw [answerOf_first (response?_response _ _)]
-  simp [ExactJSON.RPC.response, member?, List.lookup]
+  simp [ExactJSON.RPC.response, member?_tableOf, List.lookup]
 
 /-- A host's welcome and then its listing of no record are a listing of no record, which says
 nothing. -/
@@ -142,7 +143,7 @@ private theorem heard_listed (welcome : Welcome) (speaks : welcome.protocolVersi
     (Remote.heard_answered _ _ _ _).mpr
       ⟨shook_first welcome speaks _, .inl ⟨listing, ?_, rfl, rfl, rfl⟩⟩
   rw [listed_eq, answerOf_second (response?_response _ _) (response?_response _ _)]
-  simp [ExactJSON.RPC.response, member?, List.lookup]
+  simp [ExactJSON.RPC.response, member?_tableOf, List.lookup]
 
 /-- A host's welcome and then its refusal of the call are the usage answer, showing nothing. -/
 private theorem heard_refusal (welcome : Welcome) (speaks : welcome.protocolVersion = "1")
@@ -156,31 +157,32 @@ private theorem heard_refusal (welcome : Welcome) (speaks : welcome.protocolVers
       (Remote.heard_answered _ _ _ _).mpr
         ⟨shook_first welcome speaks _, .inr ⟨?_, ?_, rfl, rfl⟩⟩ <;>
     rw [answerOf_second (response?_response _ _) (response?_response _ _)] <;>
-    simp [ExactJSON.RPC.response, member?, List.lookup]
+    simp [ExactJSON.RPC.response, member?_tableOf, List.lookup]
 
 /-- An update of the attach 2 that carries bytes in base64 shows exactly those bytes. -/
 private theorem shown_output (bytes : List UInt8) :
     Session.Wire.shown
         (Remote.relay (.integer 2)
           (Remote.output
-            (.table #[("data", .string (Base64.encode bytes)), ("subscription", .integer 2)]))) =
+            (.tableOf [("data", .string (Base64.encode bytes)), ("subscription", .integer 2)]))) =
       bytes := by
   have carried :
     Carries (.integer 2) bytes
-      (.table #[("data", .string (Base64.encode bytes)), ("subscription", .integer 2)]) :=
-    ⟨by simp [member?, List.lookup, ExactJSON.RPC.RequestId.value], Base64.encode bytes, by
-      simp [member?, List.lookup], Base64.decode_encode bytes⟩
+      (.tableOf [("data", .string (Base64.encode bytes)), ("subscription", .integer 2)]) :=
+    ⟨by simp [member?_tableOf, List.lookup, ExactJSON.RPC.RequestId.value], Base64.encode bytes, by
+      simp [member?_tableOf, List.lookup], Base64.decode_encode bytes⟩
   rw [relay_output carried, shown_outputFrames]
-  simp [member?, List.lookup, Session.Wire.shown]
+  simp [member?_tableOf, List.lookup, Session.Wire.shown]
 
 /-- 257's update of a table is the notification of params that name the table 2 and write no
 clipboard. -/
 private theorem changed257_eq :
-    ∃ ms : Array (String × Value),
-      Frozen.changed257 = notification "session/table/changed" (.table ms) ∧
-        member? "subscription" (.table ms) = some (ExactJSON.RPC.RequestId.integer 2).value ∧
-        member? "clipboard" (.table ms) = none :=
-  ⟨_, rfl, by simp [member?, List.lookup, ExactJSON.RPC.RequestId.value], by simp [member?]⟩
+    ∃ ms : List (String × Value),
+      Frozen.changed257 = notification "session/table/changed" (.tableOf ms) ∧
+        member? "subscription" (.tableOf ms) = some (ExactJSON.RPC.RequestId.integer 2).value ∧
+        member? "clipboard" (.tableOf ms) = none :=
+  ⟨_, rfl, by simp [member?_tableOf, List.lookup, ExactJSON.RPC.RequestId.value], by
+    simp [member?_tableOf, List.lookup]⟩
 
 /-- 257's update of a table, a frame of serve-table 1, gives no look and ends the table. -/
 private theorem table257 :
@@ -188,7 +190,7 @@ private theorem table257 :
   obtain ⟨ms, changed, named, clipless⟩ := changed257_eq
   refine (Remote.tables (.integer 2)).2.1 none _ _ ?_ named fun f _ written => ?_
   · rw [changed]
-    exact notification?_table _ _
+    exact ExactJSON.RPC.notification?_notification _ rfl
   · rw [((Table.Frame.writtenIn_iff f _).mp written).1] at clipless
     cases clipless
 
@@ -235,7 +237,8 @@ theorem Remote.older_rejects_textData :
     (h.1 _ host243_mem).2.1
   have dropped : Remote.textData [Frozen.welcome243, Frozen.refused243] = [Frozen.welcome243] := by
     simp [Remote.textData, refused243_eq, welcome243_eq, ExactJSON.RPC.response,
-      ExactJSON.RPC.Error.value, member?, List.lookup, List.filter_cons]
+      ExactJSON.RPC.Error.value, member?_tableOf, List.lookup, List.filter_cons]
+    rfl
   rw [dropped, welcome243_eq] at refused
   have alone :=
     answerOf_alone
@@ -259,7 +262,7 @@ theorem Remote.older_rejects_dropsOldWelcome :
       .answered .done { records? := some [], said? := some [], saidDropped? := some 0 } :=
     (h.1 _ host243_mem).1
   have dropped : Remote.dropsOldWelcome [Frozen.welcome243, Frozen.listed] = [Frozen.listed] := by
-    simp [Remote.dropsOldWelcome, Frozen.welcome243, Frozen.listed, member?, List.lookup]
+    simp [Remote.dropsOldWelcome, Frozen.welcome243, Frozen.listed, member?_tableOf, List.lookup]
   rw [dropped, listed_eq] at listed
   obtain ⟨⟨welcome, found, -⟩, -⟩ := (Remote.heard_answered _ _ _ _).mp listed
   rw [answerOf_unwelcomed (response?_response _ _)] at found

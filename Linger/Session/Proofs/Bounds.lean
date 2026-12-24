@@ -5,6 +5,7 @@ import all Linger.Session.Proofs.Session
 import all Linger.Session.Proofs.Frames
 import all Linger.Session.Proofs.Wire
 public import Linger.Session.CoreSpec.Events
+import Linger.Session.Proofs.Ending
 
 /-! # The session's bounds
 

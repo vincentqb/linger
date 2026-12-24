@@ -13,7 +13,7 @@ public import Linger.App.CoreSpec.Serve
 public import Linger.App.CoreSpec.Frozen
 public import ExactJSON.Value
 public import ExactJSON.Canonical
-public import ExactJSONRPC.Spec
+public import ExactJSON.RPC.Spec
 
 public section
 
@@ -78,11 +78,13 @@ def Remote.asked (request : Api.Request) (name : String) (input : List UInt8) :
   | .serve | .serveTable .. => none
 
 /-- The member `key` of the first message among `messages` that is a response to the request whose
-id is the integer `n` (`response?`), and none when that response has no member `key`: JSON-RPC 2.0
-answers a request with one response, so a later response to the same id answers nothing. -/
+id is the integer `n` (`ExactJSON.RPC.response?`), and none when that response has no member
+`key`: JSON-RPC 2.0 answers a request with one response, so a later response to the same id
+answers nothing. -/
 @[expose]
 def Remote.answerOf (messages : List Value) (n : Int) (key : String) : Option Value :=
-  (messages.find? fun message => (response? message).any fun read => read.1 == .integer n).bind
+  (messages.find? fun message =>
+        (ExactJSON.RPC.response? message).any fun read => read.1 == .integer n).bind
     (member? key)
 
 /-- **A host's `serve` shook hands**: it answered `initialize`, request 1, with its result, exactly
@@ -202,7 +204,7 @@ def Remote.Exact (call : Api.Request → String → List UInt8 → Option (Strin
     (answer : Os.Answer) (shows : Shows) (host : String) : Prop :=
   (call request name input).bind
         (fun called =>
-          ((reader.fromValue? (.table #[called])).toOption.bind Method.call?).bind fun read =>
+          ((reader.fromValue? (.tableOf [called])).toOption.bind Method.call?).bind fun read =>
             (perform read).toOption) =
       Remote.asked request name input ∧
     (heard messages status = .answered answer shows ↔
@@ -564,7 +566,7 @@ def OneRequest {W : Session.Wire.Codec} (J : Json) (C : Cli) (M : Machine W) (R 
               M.phase s = .fresh →
                 ev = .received (.ok v) →
                 ExactJSON.RPC.request? v = some (some id, "initialize", params) →
-                J.reader.fromValue? (.table #[("initialize", params)]) =
+                J.reader.fromValue? (.tableOf [("initialize", params)]) =
                   .ok (.initialize capabilities clientInfo version) →
                 ¬ClientName clientInfo.name →
                 M.step s ev =
@@ -608,7 +610,7 @@ def OneRequest {W : Session.Wire.Codec} (J : Json) (C : Cli) (M : Machine W) (R 
             (request : Api.Request) (bytes : List UInt8),
             M.phase s = .ready version →
               ExactJSON.RPC.request? v = some (some id, c.method, params) →
-              J.reader.fromValue? (.table #[(c.method, params)]) = .ok m →
+              J.reader.fromValue? (.tableOf [(c.method, params)]) = .ok m →
               m.call? = some c →
               J.request? c = .ok (request, bytes) →
               (c.subscribes = false →
@@ -694,7 +696,7 @@ def DeadLinksFound {W : Session.Wire.Codec} (M : Machine W) (R : RemoteClient)
 params. -/
 @[expose]
 def Remote.output (params : Value) : Value :=
-  .table #[("jsonrpc", .string "2.0"), ("method", .string "session/output"), ("params", params)]
+  .tableOf [("jsonrpc", .string "2.0"), ("method", .string "session/output"), ("params", params)]
 
 /-- **The params of the `session/input` that carries keys** to the attach `id`: the keys in
 base64, and its subscription. -/
@@ -709,8 +711,9 @@ writes for the attach `id`, `relay`, and the params of the `session/input` linge
 `closed`, the messages linger relays each fit a frame, and an attach client writes of them exactly
 those bytes, in order (`Wire.shown`); an update that carries `closed` is relayed with a message that
 ends the attach (`Wire.Msg.ends`) when it names the attach; a line that is neither a notification
-nor a response, as JSON-RPC 2.0 writes them (`notification?`, `response?`), relays nothing; and the
-keys an attach client types reach the host as one `session/input` that carries exactly them. -/
+nor a response, as JSON-RPC 2.0 writes them (`ExactJSON.RPC.notification?`,
+`ExactJSON.RPC.response?`), relays nothing; and the keys an attach client types reach the host as
+one `session/input` that carries exactly them. -/
 @[expose]
 def Remote.Relays (relay : Id → Value → List Session.Wire.Msg) (keys : Id → List UInt8 → Value)
     (id : Id) (stream : List (Value × List UInt8)) (typed : List UInt8) : Prop :=
@@ -722,7 +725,9 @@ def Remote.Relays (relay : Id → Value → List Session.Wire.Msg) (keys : Id �
     (∀ params,
       member? "subscription" params = some id.value →
         (member? "closed" params).isSome → ∃ m ∈ relay id (Remote.output params), m.ends = true) ∧
-    (∀ message, notification? message = none → response? message = none → relay id message = []) ∧
+    (∀ message,
+      ExactJSON.RPC.notification? message = none →
+        ExactJSON.RPC.response? message = none → relay id message = []) ∧
     Carries id typed (keys id typed)
 
 /-- `the host sent a frame serve-table 2 does not admit`, in UTF-8: what ends a remote table whose
@@ -740,18 +745,18 @@ def Remote.tableEnd (relay : Id → Value → List Session.Wire.Msg) (id : Id) (
     List Session.Wire.Msg :=
   match member? "closed" params with
   | some closed =>
-    relay id (Remote.output (.table #[("closed", closed), ("subscription", id.value)]))
+    relay id (Remote.output (.tableOf [("closed", closed), ("subscription", id.value)]))
   | none => []
 
 /-- **linger takes each frame a host's table sends as it is**, of what linger takes of a line a
 host's `serve` writes for the table `id`, `tableRelay`, whose subscriber holds `grid`, and
 what it relays of a line for an attach, `relay`: an update of the table, the notification
-`session/table/changed` (`notification?`) whose params name its subscription, holding a frame
-serve-table 2 admits (`Table.Admits`) written in them (`Table.Frame.WrittenIn`), gives the look of
-the grid serve-table 2's rule makes of the frame and `grid` (`Table.Grid.apply`), which the
-subscriber then holds, and of what passed as the frame carries it, and relays what ends the table
-as the update says (`Remote.tableEnd`); one whose params hold no frame serve-table 2 admits gives
-no look and ends the table, with `Remote.unadmitted`; an update
+`session/table/changed` (`ExactJSON.RPC.notification?`) whose params name its subscription, holding
+a frame serve-table 2 admits (`Table.Admits`) written in them (`Table.Frame.WrittenIn`), gives the
+look of the grid serve-table 2's rule makes of the frame and `grid` (`Table.Grid.apply`), which the
+subscriber then holds, and of what passed as the frame carries it, and relays what ends the table as
+the update says (`Remote.tableEnd`); one whose params hold no frame serve-table 2 admits gives no
+look and ends the table, with `Remote.unadmitted`; an update
 of another subscription gives nothing; and any other line gives no look and is relayed as an
 attach's (`relay`), so that a refused answer of the table's request is a refusal that says what the
 host said. The four cases cover every line, so that of a given `relay` at most one `tableRelay`
@@ -762,7 +767,7 @@ def Remote.Tables
     (tableRelay : Id → Option Table.Grid → Value → Option Table.Look × List Session.Wire.Msg)
     (relay : Id → Value → List Session.Wire.Msg) (id : Id) : Prop :=
   (∀ grid message params (f : Table.Frame),
-      notification? message = some ("session/table/changed", params) →
+      ExactJSON.RPC.notification? message = some ("session/table/changed", params) →
         member? "subscription" params = some id.value →
         Table.Admits f →
         f.WrittenIn params →
@@ -770,15 +775,15 @@ def Remote.Tables
           (some { grid := Table.Grid.apply grid f, passed := f.passed },
             Remote.tableEnd relay id params)) ∧
     (∀ grid message params,
-      notification? message = some ("session/table/changed", params) →
+      ExactJSON.RPC.notification? message = some ("session/table/changed", params) →
         member? "subscription" params = some id.value →
         (∀ f : Table.Frame, Table.Admits f → ¬f.WrittenIn params) →
         tableRelay id grid message = (none, [.err Remote.unadmitted])) ∧
     (∀ grid message params,
-      notification? message = some ("session/table/changed", params) →
+      ExactJSON.RPC.notification? message = some ("session/table/changed", params) →
         member? "subscription" params ≠ some id.value → tableRelay id grid message = (none, [])) ∧
     ∀ grid message,
-      (∀ params, notification? message ≠ some ("session/table/changed", params)) →
+      (∀ params, ExactJSON.RPC.notification? message ≠ some ("session/table/changed", params)) →
         tableRelay id grid message = (none, relay id message)
 
 /-- **linger reads what older hosts' `serve` wrote as what it is**, of how linger reads what a
@@ -2253,7 +2258,8 @@ a blank; a cell reads only its sources (`Display.Listing.cellSources`); the capt
 specification gives
 (`Display.Listing.caption`), the title, else the status text, else the description, and never holds
 its program's command; `serve`'s records are the rows' fields, each character as a listing shows it,
-and porcelain is those records, one JSON line each; the chooser reads from porcelain the targets of
+and porcelain is those records, one JSON line each, a record's line its canonical text
+(`ExactJSON.write`) and a line feed; the chooser reads from porcelain the targets of
 the records and each one's fields, when each record's key is a target and no two are the same; a
 pane's dismissal records the pane's end and touches no socket, checkpoint, entry or notification
 socket, so that a later listing that keeps that end does not show the pane; each attention and state
@@ -2285,8 +2291,7 @@ types it (`Terminal.Vt.Ref.columns`), while records keep such a
 character as data. -/
 @[expose, reducible]
 def ListingExact {V : Type} (L : Display.Listings) (S : Display.Statuses) (textChar : Char → Char)
-    (J : Serve.Json) (encodeLines : Array Serve.Record → String) (Sel : Selector.Machine)
-    (T : Target.Targets) (I : Import.Importer V) : Prop :=
+    (J : Serve.Json) (Sel : Selector.Machine) (T : Target.Targets) (I : Import.Importer V) : Prop :=
   (∀ socketName info,
       L.rowFields socketName info = ("name", socketName) :: info.filter (·.1 != "name")) ∧
     (∀ width layout info info',
@@ -2323,7 +2328,10 @@ def ListingExact {V : Type} (L : Display.Listings) (S : Display.Statuses) (textC
             (fun row =>
               Display.Listing.Record.ofRow
                 (row.map fun field => (field.1.map textChar, field.2.map textChar))) ∧
-        L.porcelain rows = encodeLines (J.records rows).toArray) ∧
+        L.porcelain rows =
+          String.join
+            ((J.records rows).map fun record =>
+              ExactJSON.write (ExactJSON.toValue record) ++ "\n")) ∧
     (∀ rows,
       (∀ record ∈ J.records rows, T.targetValid (Serve.Record.key record) = true) →
         ((J.records rows).map Serve.Record.key).Nodup →

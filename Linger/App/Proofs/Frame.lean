@@ -526,7 +526,7 @@ theorem calls_frame (s : State) (read : Except ExactJSON.ReadError Value) (limit
   | some asked =>
     obtain ⟨v, method, params, rfl, request⟩ := single_some hs
     have calls := Calls_request Method.reader request
-    cases hm : Method.reader.fromValue? (.table #[(method, params)]) with
+    cases hm : Method.reader.fromValue? (.tableOf [(method, params)]) with
     | error e =>
       rw [hm] at calls
       rw [calls]
@@ -1058,7 +1058,7 @@ theorem ticked_frame (s : State) :
   obtain rfl := step_ticked_mem held
   show
     Event.Owns Method.reader (State.told s) (State.latest s) (State.watching s) .ticked
-      (.notify "serve/pending" (.table #[]))
+      (.notify "serve/pending" (.tableOf []))
   exact ⟨fun same => absurd same (by decide), fun _ => rfl, fun _ unpending => absurd rfl unpending⟩
 
 /-- **linger's connection keeps every watch but those an event names, and writes only effects the

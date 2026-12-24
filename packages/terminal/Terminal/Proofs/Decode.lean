@@ -10,6 +10,7 @@ import all Terminal.Proofs.Vt.State
 import all Terminal.Proofs.Vt.Parser
 import all Terminal.Proofs.Render.Pen
 import all Terminal.Proofs.Controls
+public import Terminal.CoreSpec.Controls
 
 /-! # Bytes from 0x80 read as the characters they decode to
 

@@ -361,6 +361,7 @@ theorem sbTake_budget (cols : Nat) :
   | _, [] => by simp [sbTake]
   | budget, (r, e) :: rs => by
     rw [sbTake]
+    dsimp only
     split
     · rename_i hfits
       have hrec := sbTake_budget cols (budget - sbRowCost (fitRow r cols) e) rs
@@ -379,6 +380,7 @@ theorem sbTake_prefix (cols : Nat) :
   | _, [] => by simp [sbTake]
   | budget, (r, e) :: rs => by
     rw [sbTake]
+    dsimp only
     split
     · have hrec := sbTake_prefix cols (budget - sbRowCost (fitRow r cols) e) rs
       simp only [List.length_cons, List.take_succ_cons, List.map_cons]

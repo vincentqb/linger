@@ -17,7 +17,7 @@ import all Linger.App.Proofs.Json
 import Linger.App.CoreCode.RemoteClient
 import all Linger.App.Proofs.RemoteClient
 import all Linger.App.Proofs.HostLines
-import ExactJSON.Write
+import ExactJSON.Solution.Write
 
 /-! # A call names one request and gets one answer
 
@@ -32,6 +32,7 @@ public section
 
 namespace Linger.App.Serve
 
+open ExactJSON.RPC (request notification)
 open ExactJSON (Value FromValue)
 variable {W : Session.Wire.Codec} {J : Json} {C : Cli} {M : Machine W} {R : RemoteClient}
   {T : Linger.Target.Targets} {S : Linger.Display.Statuses}
@@ -80,7 +81,7 @@ theorem OneRequest.serve_performs_as_client (h : OneRequest J C M R T S) (evs : 
         M.phase (reach M.init M.step evs) = .fresh →
           ev = .received (.ok v) →
           ExactJSON.RPC.request? v = some (some id, "initialize", params) →
-          J.reader.fromValue? (.table #[("initialize", params)]) =
+          J.reader.fromValue? (.tableOf [("initialize", params)]) =
             .ok (.initialize capabilities clientInfo version) →
           ¬ClientName clientInfo.name →
           M.step (reach M.init M.step evs) ev =
@@ -120,6 +121,8 @@ end
 
 namespace Linger.App.Serve
 
+open ExactJSON.RPC (request notification)
+
 /-- **A host's rows are what its `sessions/list` returns**: linger reads records of a host's
 answer exactly when the host shook hands and listed them, and the host's rows are its records whose
 names a target takes, in order, each the spec's row of its record, so named `name@host`. -/
@@ -149,17 +152,16 @@ def cleanHandshake : List Event :=
           ({ capabilities? := none, clientInfo := { name := "leanvim", version? := none },
              protocolVersion := protocolVersion } :
               Initialize).json)),
-    .received (.ok (notification "initialized" (.table #[])))]
+    .received (.ok (notification "initialized" (.tableOf [])))]
 
 /-- **A connection that heard `leanvim`'s handshake is ready, as `leanvim`.** -/
 theorem reach_cleanHandshake :
     reach State.init step cleanHandshake =
       ({ stage := .ready protocolVersion, clientName := "leanvim" } : StateRec) := by
   have initialized :
-    ExactJSON.RPC.request? (notification "initialized" (.table #[])) =
-      some (none, "initialized", .table #[]) := by
-    simp [ExactJSON.RPC.request?, notification, List.lookup, ExactJSON.RPC.params?,
-      ExactJSON.RPC.id?]
+    ExactJSON.RPC.request? (notification "initialized" (.tableOf [])) =
+      some (none, "initialized", .tableOf []) :=
+    notification_request? "initialized" []
   have clean : cleanName "leanvim" = true := (cleanName_iff _).mpr clientName_leanvim
   have spoken : protocolVersion ∈ versions := List.mem_singleton.mpr rfl
   simp only [reach, cleanHandshake, List.foldl_cons, List.foldl_nil]
@@ -167,6 +169,64 @@ theorem reach_cleanHandshake :
   simp only [greet, init_phase, clean, spoken, ↓reduceIte]
   rw [handshake_line _ _ _ _ _ _ initialized (Method.reader_json .initialized) rfl]
   simp only [greet, State.phase]
+  rfl
+
+/-! ## The calls of a batch -/
+
+/-- The calls `respond` makes of a request object or a notification whose call `reader` reads:
+that call, after the calls made before it. -/
+theorem respondTo_calls (reader : ExactJSON.FromValue Method) {v : ExactJSON.Value}
+    {asked : Option Id} {method : String} {params : ExactJSON.Value} {m : Method}
+    (h : ExactJSON.RPC.request? v = some (asked, method, params))
+    (read : reader.fromValue? (.tableOf [(method, params)]) = .ok m) (calls : List Method) :
+    ((@ExactJSON.RPC.respondTo (StateM (List Method)) _ Method reader
+              (fun call => modifyGet fun calls => (.ok .null, call :: calls)) v).run
+          calls).2 =
+      m :: calls := by
+  unfold ExactJSON.RPC.respondTo ExactJSON.RPC.call
+  cases asked <;> simp only [h, read] <;> rfl
+
+/-- **The call of a batch of one request object or notification**: the one `reader` reads of
+it. -/
+theorem Calls_one (reader : ExactJSON.FromValue Method) {v : ExactJSON.Value} {asked : Option Id}
+    {method : String} {params : ExactJSON.Value} {m : Method}
+    (h : ExactJSON.RPC.request? v = some (asked, method, params))
+    (read : reader.fromValue? (.tableOf [(method, params)]) = .ok m) :
+    Calls reader (.ok (.array #[v])) = [m] := by
+  have unfolded :
+    Calls reader (.ok (.array #[v])) =
+      ((@ExactJSON.RPC.respondTo (StateM (List Method)) _ Method reader
+              (fun call => modifyGet fun calls => (.ok .null, call :: calls)) v).run
+          []).2.reverse :=
+    rfl
+  rewrite [unfolded, respondTo_calls reader h read]
+  rfl
+
+/-- **The calls of a batch of two request objects or notifications**: the one `reader` reads of
+each, in order. -/
+theorem Calls_two (reader : ExactJSON.FromValue Method) {v w : ExactJSON.Value}
+    {asked asked' : Option Id} {method method' : String} {params params' : ExactJSON.Value}
+    {m m' : Method} (h : ExactJSON.RPC.request? v = some (asked, method, params))
+    (read : reader.fromValue? (.tableOf [(method, params)]) = .ok m)
+    (h' : ExactJSON.RPC.request? w = some (asked', method', params'))
+    (read' : reader.fromValue? (.tableOf [(method', params')]) = .ok m') :
+    Calls reader (.ok (.array #[v, w])) = [m, m'] := by
+  have unfolded :
+    Calls reader (.ok (.array #[v, w])) =
+      ((@ExactJSON.RPC.respondTo (StateM (List Method)) _ Method reader
+              (fun call => modifyGet fun calls => (.ok .null, call :: calls)) w).run
+          ((@ExactJSON.RPC.respondTo (StateM (List Method)) _ Method reader
+                  (fun call => modifyGet fun calls => (.ok .null, call :: calls)) v).run
+              []).2).2.reverse :=
+    rfl
+  rewrite [unfolded, respondTo_calls reader h read, respondTo_calls reader h' read']
+  rfl
+
+/-- **A line in a batch** is handled as `handleLine` handles it. -/
+theorem received_none {s : State} {read : Except ExactJSON.ReadError ExactJSON.Value}
+    (alone : single read = none) : received s read = handleLine s read := by
+  unfold received
+  rewrite [alone]
   rfl
 
 /-- **What a watch's request asks for is the watch its call opens** (`Call.watch?`), of the
@@ -242,7 +302,7 @@ theorem ready_request (s : State) (keyed : Keyed s) (version : String) (v : Exac
     (id : Id) (params : ExactJSON.Value) (m : Method) (c : Call) (req : Api.Request)
     (bytes : List UInt8) (ready : s.phase = .ready version)
     (asked : ExactJSON.RPC.request? v = some (some id, c.method, params))
-    (read : Method.reader.fromValue? (.table #[(c.method, params)]) = .ok m)
+    (read : Method.reader.fromValue? (.tableOf [(c.method, params)]) = .ok m)
     (called : m.call? = some c) (parsed : c.request? = .ok (req, bytes)) :
     (c.subscribes = false →
         ∃ ticket,
@@ -359,7 +419,7 @@ theorem named?_some {reader : ExactJSON.FromValue Method} {phase : Phase} {ev : 
       ev = .received (.ok v) ∧
         phase = .fresh ∧
         ExactJSON.RPC.request? v = some (some id, method, params) ∧
-        reader.fromValue? (.table #[(method, params)]) =
+        reader.fromValue? (.tableOf [(method, params)]) =
           .ok (.initialize capabilities clientInfo version) ∧
         version ∈ versions ∧ ClientName clientInfo.name ∧ clientInfo.name = name := by
   cases ev with
@@ -376,7 +436,7 @@ theorem named?_some {reader : ExactJSON.FromValue Method} {phase : Phase} {ev : 
           cases id? with
           | none => simp [Initialize.named?, hr] at h
           | some id =>
-            cases hm : reader.fromValue? (.table #[(method, params)]) with
+            cases hm : reader.fromValue? (.tableOf [(method, params)]) with
             | error e => simp [Initialize.named?, hr, hm] at h
             | ok m =>
               cases m with

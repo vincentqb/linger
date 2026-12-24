@@ -3,7 +3,6 @@ module
 public import Linger.App.CoreSpec.Serve
 public import Linger.App.CoreCode.Codec
 public import Linger.App.Proofs.Method
-import ExactJSON.Write
 
 /-! # Why `serve` and its peer refuse a call: as the spec's params say
 
@@ -11,15 +10,15 @@ import ExactJSON.Write
 serve-table 2's controls (`Table.Peer.Control.params`): each member's key, whether a call may leave
 it out, what a call sees of its value and why its value does not read, and so why a call's params
 do not read (`Params.why`, `Params.callWhy`). This module proves that a reader ExactJSON derives
-for params refuses a valid value as `Params.why` says, a member at a time, given why each member's
-reader refuses a value (`decodeFields_reason`): so the peer's codec refuses a control of valid
-params as `Table.Peer.Control.params` says, and `Method`'s codec refuses a call of a method `serve`
-answers, of valid params, whenever `Method.params` says why (`Method.reason_isSome`), though it
-names a member that holds an object by the object's type where the spec names the member.
-`serve`'s reader, which words the codec's refusals as `Method.params` does (`Method.refusal`),
-thus refuses each such call saying why as the spec does; each reader reads its calls as the spec
-states them (`Params.Reads`), and any two readers that do read each such call alike
-(`Params.Reads.unique`). -/
+for params refuses a value exactly when `Params.why` says why, a member at a time, given that each
+member's reader refuses a value exactly when its member says why (`decodeFields_reason`): so the
+peer's codec refuses a control exactly when `Table.Peer.Control.params` says why
+(`Table.Peer.Control.reason_control`), and `Method`'s codec refuses a call of a method `serve`
+answers exactly when `Method.params` says why (`Method.reason_isSome`), though each words its
+reasons as ExactJSON does. `serve`'s reader and the peer's, which word the codec's refusals as the
+spec does (`Method.refusal`, `Table.Peer.Control.refusal`), thus refuse each such call saying why
+as the spec does; each reader reads its calls as the spec states them (`Params.Reads`), and any two
+readers that do read each such call alike (`Params.Reads.unique`). -/
 
 @[expose] public section
 
@@ -39,46 +38,35 @@ theorem reason_withContext {α : Type u} (c : String) (x : Except String α) :
 theorem reason_map {α β : Type u} (f : α → β) (x : Except String α) :
     reason (f <$> x) = reason x := by cases x <;> rfl
 
-/-- ExactJSON's writer quotes a key as the canonical text of the string it is. -/
-theorem pushString_eq (s : String) : pushString "" s = stringText s :=
-  Value.render_eq_write (.string s)
+theorem text_reason (v : Value) :
+    (reason (fromValue? v : Except String String)).isSome = (text v).isSome := by cases v <;> rfl
 
-theorem typeMismatch_reason {α : Type u} (what : String) (v : Value) :
-    reason (typeMismatch what v : Except String α) = some (mismatch what v) := by
-  cases v <;>
-    simp only [typeMismatch, reason, mismatch, Value.typeName, kind, Value.render_eq_write]
+theorem flag_reason (v : Value) :
+    (reason (fromValue? v : Except String Bool)).isSome = (flag v).isSome := by cases v <;> rfl
 
-theorem text_reason (v : Value) : reason (fromValue? v : Except String String) = text v := by
-  cases v <;>
-    first
-    | rfl
-    | exact typeMismatch_reason _ _
-
-theorem flag_reason (v : Value) : reason (fromValue? v : Except String Bool) = flag v := by
-  cases v <;>
-    first
-    | rfl
-    | exact typeMismatch_reason _ _
-
-theorem count_reason (v : Value) : reason (fromValue? v : Except String Nat) = count v := by
+theorem count_reason (v : Value) :
+    (reason (fromValue? v : Except String Nat)).isSome = (count v).isSome := by
   cases v
   case integer
     k =>
-    show reason (if 0 ≤ k then pure k.toNat else typeMismatch "a natural number" (.integer k)) = _
+    show
+      (reason
+            (if 0 ≤ k then pure k.toNat else typeMismatch "a natural number" (.integer k))).isSome =
+        (if 0 ≤ k then none else some (Params.mismatch "a natural number" (.integer k))).isSome
     by_cases h : 0 ≤ k
-    · simp only [h, ite_true, count]
+    · rw [ite_eq_left h, ite_eq_left h]
       rfl
-    · simp only [h, ite_false, count]
-      exact typeMismatch_reason _ _
-  all_goals exact typeMismatch_reason _ _
+    · rw [ite_eq_right h, ite_eq_right h]
+      rfl
+  all_goals rfl
 
-theorem requestId_reason (v : Value) : reason (fromValue? v : Except String Id) = requestId v := by
-  cases v <;> rfl
+theorem requestId_reason (v : Value) :
+    (reason (fromValue? v : Except String Id)).isSome = (requestId v).isSome := by cases v <;> rfl
 
 theorem go_reason {β : Type} (f : Nat → Value → Except String β) (why : Value → Option String)
-    (hf : ∀ i v, reason (f i v) = (why v).map fun e => s!"[{i}]: {e}") :
+    (hf : ∀ i v, (reason (f i v)).isSome = (why v).isSome) :
     ∀ (xs : List Value) (acc : Array β),
-      reason (List.mapIdxM.go f xs acc) = firstItem why acc.size xs
+      (reason (List.mapIdxM.go f xs acc)).isSome = (firstItem why acc.size xs).isSome
   | [], acc => rfl
   | x :: xs, acc => by
     have hx := hf acc.size x
@@ -88,16 +76,17 @@ theorem go_reason {β : Type} (f : Nat → Value → Except String β) (why : Va
       rw [h] at hx
       cases hw : why x with
       | none =>
-        rw [hw] at hx; cases hx
-      | some e' =>
         rw [hw] at hx
+        cases hx
+      | some e' =>
         simp only [firstItem, hw]
-        exact hx
+        rfl
     | ok b =>
       rw [h] at hx
       cases hw : why x with
       | some e' =>
-        rw [hw] at hx; cases hx
+        rw [hw] at hx
+        cases hx
       | none =>
         simp only [firstItem, hw]
         have ih := go_reason f why hf xs (acc.push b)
@@ -105,79 +94,22 @@ theorem go_reason {β : Type} (f : Nat → Value → Except String β) (why : Va
         exact ih
 
 theorem items_reason {α : Type} [FromValue α] {why : Value → Option String}
-    (h : ∀ v, reason (fromValue? v : Except String α) = why v) (v : Value) :
-    reason (fromValue? v : Except String (List α)) = items why v := by
-  show reason (Array.toList <$> (fromValue? v : Except String (Array α))) = _
+    (h : ∀ v, (reason (fromValue? v : Except String α)).isSome = (why v).isSome) (v : Value) :
+    (reason (fromValue? v : Except String (List α))).isSome = (items why v).isSome := by
+  show (reason (Array.toList <$> (fromValue? v : Except String (Array α)))).isSome = _
   rw [reason_map]
   cases v with
   | array xs =>
     obtain ⟨xs⟩ := xs
     show
-      reason
-          (Array.mapIdxM (fun i v => withContext s!"[{i}]" (fromValue? v : Except String α))
-            xs.toArray) =
-        firstItem why 0 xs
+      (reason
+            (Array.mapIdxM (fun i v => withContext s!"[{i}]" (fromValue? v : Except String α))
+              xs.toArray)).isSome =
+        (firstItem why 0 xs).isSome
     rw [List.mapIdxM_toArray, reason_map]
     refine go_reason _ why (fun i v => ?_) xs #[]
-    rw [reason_withContext, h]
-    congr 1
-    funext e
-    simp only [toString, String.append_assoc]
-    rfl
-  | _ => exact typeMismatch_reason _ _
-
-theorem go_reason_valid {β : Type} (f : Nat → Value → Except String β) (why : Value → Option String)
-    (hf : ∀ i v, v.Valid → reason (f i v) = (why v).map fun e => s!"[{i}]: {e}") :
-    ∀ (xs : List Value) (acc : Array β),
-      itemsValid xs = true → reason (List.mapIdxM.go f xs acc) = firstItem why acc.size xs
-  | [], acc, _ => rfl
-  | x :: xs, acc, hxs => by
-    simp only [itemsValid, Bool.and_eq_true] at hxs
-    have hx := hf acc.size x hxs.1
-    simp only [List.mapIdxM.go]
-    cases h : f acc.size x with
-    | error e =>
-      rw [h] at hx
-      cases hw : why x with
-      | none =>
-        rw [hw] at hx; cases hx
-      | some e' =>
-        rw [hw] at hx
-        simp only [firstItem, hw]
-        exact hx
-    | ok b =>
-      rw [h] at hx
-      cases hw : why x with
-      | some e' =>
-        rw [hw] at hx; cases hx
-      | none =>
-        simp only [firstItem, hw]
-        have ih := go_reason_valid f why hf xs (acc.push b) hxs.2
-        rw [Array.size_push] at ih
-        exact ih
-
-theorem items_reason_valid {α : Type} [FromValue α] {why : Value → Option String}
-    (h : ∀ v, v.Valid → reason (fromValue? v : Except String α) = why v) (v : Value)
-    (hv : v.Valid) : reason (fromValue? v : Except String (List α)) = items why v := by
-  show reason (Array.toList <$> (fromValue? v : Except String (Array α))) = _
-  rw [reason_map]
-  cases v with
-  | array xs =>
-    obtain ⟨xs⟩ := xs
-    have hxs : itemsValid xs = true := hv
-    show
-      reason
-          (Array.mapIdxM (fun i v => withContext s!"[{i}]" (fromValue? v : Except String α))
-            xs.toArray) =
-        firstItem why 0 xs
-    rw [List.mapIdxM_toArray, reason_map]
-    refine go_reason_valid _ why (fun i v hv => ?_) xs #[] hxs
-    rw [reason_withContext, h v hv]
-    congr 1
-    funext e
-    simp only [toString, String.append_assoc]
-    rfl
-  | _ => exact typeMismatch_reason _ _
+    rw [reason_withContext, Option.isSome_map, h]
+  | _ => rfl
 
 /-! ## Sorted keys -/
 
@@ -228,7 +160,7 @@ theorem slots_sorted {name : String} :
         (∀ m ∈ ms, m.1 ∈ schema.map (·.1)) →
         slots name schema ms =
           match schema.find? (fun p => !p.2 && (ms.lookup p.1).isNone) with
-          | some p => .error s!"missing key {pushString "" p.1}"
+          | some p => .error s!"missing key {stringText p.1}"
           | none => .ok (schema.map fun p => ms.lookup p.1)
   | [], [], _, _, _ => rfl
   | [], m :: _, _, _, hw => absurd (hw m (List.mem_cons_self ..)) (by simp)
@@ -344,8 +276,8 @@ def firstSlot : List Member → List (Option Value) → Option String
   | _, _ => none
 
 /-- `r` reads the slots of the members `rms` lists in reverse, each as a member's reader of its
-type: by `req` a member a call must give and by `opt` one it may leave out, each read of a valid
-value refusing it as its member's `why` says. -/
+type: by `req` a member a call must give and by `opt` one it may leave out, each read of a value
+refusing it exactly when its member's `why` says why. -/
 inductive Chain : {β : Type} → Rd β → List Member → Prop
   /-- A reader of no slot, which gives `b`. -/
   | pure {β : Type} (b : β) : Chain (Rd.pure b) []
@@ -353,13 +285,13 @@ inductive Chain : {β : Type} → Rd β → List Member → Prop
   |
   req {α β : Type} {r : Rd (α → β)} {rms : List Member} {read : Value → Except String α}
     {m : Member} {key : String} (hk : m.key = key) (hm : m.optional = false)
-    (hr : ∀ v, v.Valid → reason (read v) = m.why v) (h : Chain r rms) :
+    (hr : ∀ v, (reason (read v)).isSome = (m.why v).isSome) (h : Chain r rms) :
     Chain (Rd.ap r (Derive.req read key)) (m :: rms)
   /-- A reader of the slots of `rms` and then of a member a call may leave out, of key `key`. -/
   |
   opt {α β : Type} {r : Rd (Option α → β)} {rms : List Member} {read : Value → Except String α}
     {m : Member} {key : String} (hk : m.key = key) (hm : m.optional = true)
-    (hr : ∀ v, v.Valid → reason (read v) = m.why v) (h : Chain r rms) :
+    (hr : ∀ v, (reason (read v)).isSome = (m.why v).isSome) (h : Chain r rms) :
     Chain (Rd.ap r (Derive.opt read key)) (m :: rms)
 
 theorem firstSlot_append :
@@ -381,44 +313,41 @@ theorem firstSlot_append :
     | none => exact firstSlot_append m e (Nat.succ.inj h)
 
 theorem req_slot {α : Type} {read : Value → Except String α} {m : Member} (hm : m.optional = false)
-    (hr : ∀ v, v.Valid → reason (read v) = m.why v) :
-    ∀ e : Option Value, (∀ v, e = some v → v.Valid) → reason (Derive.req read m.key e) = slot m e
-  | none, _ => by simp [Derive.req, reason, slot, hm]
-  | some v, hv => by
+    (hr : ∀ v, (reason (read v)).isSome = (m.why v).isSome) :
+    ∀ e : Option Value, (reason (Derive.req read m.key e)).isSome = (slot m e).isSome
+  | none => by simp [Derive.req, reason, slot, hm]
+  | some v => by
     simp only [Derive.req, slot]
-    rw [reason_withContext, hr v (hv v rfl)]
+    rw [reason_withContext, Option.isSome_map, Option.isSome_map, hr v]
 
 theorem opt_slot {α : Type} {read : Value → Except String α} {m : Member} (hm : m.optional = true)
-    (hr : ∀ v, v.Valid → reason (read v) = m.why v) :
-    ∀ e : Option Value, (∀ v, e = some v → v.Valid) → reason (Derive.opt read m.key e) = slot m e
-  | none, _ => by simp [Derive.opt, reason, slot, hm]
-  | some v, hv => by
+    (hr : ∀ v, (reason (read v)).isSome = (m.why v).isSome) :
+    ∀ e : Option Value, (reason (Derive.opt read m.key e)).isSome = (slot m e).isSome
+  | none => by simp [Derive.opt, reason, slot, hm]
+  | some v => by
     simp only [Derive.opt, slot]
-    rw [reason_map, reason_withContext, hr v (hv v rfl)]
+    rw [reason_map, reason_withContext, Option.isSome_map, Option.isSome_map, hr v]
 
 theorem Chain.run {β : Type} {r : Rd β} {rms : List Member} (h : Chain r rms) :
     ∀ (es rest : List (Option Value)),
       es.length = rms.length →
-        (∀ v, some v ∈ es → v.Valid) →
-        reason (r (es ++ rest)) = firstSlot rms.reverse es ∧
+        (reason (r (es ++ rest))).isSome = (firstSlot rms.reverse es).isSome ∧
           (firstSlot rms.reverse es = none → ∃ b, r (es ++ rest) = .ok (b, rest)) := by
   induction h with
   | pure b =>
-    intro es rest hl _
+    intro es rest hl
     cases es with
     | nil => exact ⟨rfl, fun _ => ⟨b, rfl⟩⟩
     | cons _ _ => cases hl
   | @req α β r rms read m key hk hm hr _ ih =>
     subst hk
-    intro es rest hl hv
+    intro es rest hl
     obtain ⟨es', e, rfl⟩ : ∃ es' e, es = es' ++ [e] := by
       rcases List.eq_nil_or_concat es with rfl | ⟨es', e, rfl⟩
       · cases hl
       · exact ⟨es', e, by simp⟩
     have hl' : es'.length = rms.length := by simpa using hl
-    have hv' : ∀ v, some v ∈ es' → v.Valid := fun v hm' => hv v (List.mem_append_left _ hm')
-    have he : ∀ v, e = some v → v.Valid := fun v hev => hv v (by simp [hev])
-    obtain ⟨ihr, iho⟩ := ih es' (e :: rest) hl' hv'
+    obtain ⟨ihr, iho⟩ := ih es' (e :: rest) hl'
     simp only [List.reverse_cons]
     rw [firstSlot_append m e (by simpa using hl')]
     have happ : es' ++ [e] ++ rest = es' ++ e :: rest := by simp
@@ -429,14 +358,13 @@ theorem Chain.run {β : Type} {r : Rd β} {rms : List Member} (h : Chain r rms) 
       rw [hf] at ihr
       cases hr' : r (es' ++ e :: rest) with
       | ok p =>
-        rw [hr'] at ihr; cases ihr
-      | error err =>
         rw [hr'] at ihr
-        exact ⟨ihr, fun h => by cases h⟩
+        cases ihr
+      | error err => exact ⟨rfl, fun h => by cases h⟩
     | none =>
       obtain ⟨g, hg⟩ := iho hf
       rw [hg]
-      have hs := req_slot hm hr e he
+      have hs := req_slot hm hr e
       simp only
       cases hread : Derive.req read m.key e with
       | ok a =>
@@ -446,18 +374,17 @@ theorem Chain.run {β : Type} {r : Rd β} {rms : List Member} (h : Chain r rms) 
         rw [hread] at hs
         exact
           ⟨hs, fun h => by
-            rw [← hs] at h; cases h⟩
+            rw [h] at hs
+            cases hs⟩
   | @opt α β r rms read m key hk hm hr _ ih =>
     subst hk
-    intro es rest hl hv
+    intro es rest hl
     obtain ⟨es', e, rfl⟩ : ∃ es' e, es = es' ++ [e] := by
       rcases List.eq_nil_or_concat es with rfl | ⟨es', e, rfl⟩
       · cases hl
       · exact ⟨es', e, by simp⟩
     have hl' : es'.length = rms.length := by simpa using hl
-    have hv' : ∀ v, some v ∈ es' → v.Valid := fun v hm' => hv v (List.mem_append_left _ hm')
-    have he : ∀ v, e = some v → v.Valid := fun v hev => hv v (by simp [hev])
-    obtain ⟨ihr, iho⟩ := ih es' (e :: rest) hl' hv'
+    obtain ⟨ihr, iho⟩ := ih es' (e :: rest) hl'
     simp only [List.reverse_cons]
     rw [firstSlot_append m e (by simpa using hl')]
     have happ : es' ++ [e] ++ rest = es' ++ e :: rest := by simp
@@ -468,14 +395,13 @@ theorem Chain.run {β : Type} {r : Rd β} {rms : List Member} (h : Chain r rms) 
       rw [hf] at ihr
       cases hr' : r (es' ++ e :: rest) with
       | ok p =>
-        rw [hr'] at ihr; cases ihr
-      | error err =>
         rw [hr'] at ihr
-        exact ⟨ihr, fun h => by cases h⟩
+        cases ihr
+      | error err => exact ⟨rfl, fun h => by cases h⟩
     | none =>
       obtain ⟨g, hg⟩ := iho hf
       rw [hg]
-      have hs := opt_slot hm hr e he
+      have hs := opt_slot hm hr e
       simp only
       cases hread : Derive.opt read m.key e with
       | ok a =>
@@ -485,7 +411,8 @@ theorem Chain.run {β : Type} {r : Rd β} {rms : List Member} (h : Chain r rms) 
         rw [hread] at hs
         exact
           ⟨hs, fun h => by
-            rw [← hs] at h; cases h⟩
+            rw [h] at hs
+            cases hs⟩
 
 theorem lookup_filter {keys : List String} {k : String} (hk : k ∈ keys) :
     ∀ ms : List (String × Value), (ms.filter fun m => keys.contains m.1).lookup k = ms.lookup k
@@ -517,16 +444,6 @@ theorem mem_of_lookup {k : String} {v : Value} :
     · rw [lookup_cons_of_ne he] at h
       exact List.mem_cons_of_mem _ (mem_of_lookup h)
 
-theorem valid_of_mem :
-    ∀ {ms : List (String × Value)} {k : String} {v : Value},
-      membersValid ms = true → (k, v) ∈ ms → v.Valid
-  | [], _, _, _, hm => by cases hm
-  | (k', v') :: rest, k, v, h, hm => by
-    simp only [membersValid, Bool.and_eq_true] at h
-    rcases List.mem_cons.mp hm with he | hm
-    · cases he; exact h.1
-    · exact valid_of_mem h.2 hm
-
 theorem firstSlot_lookups {ms : List (String × Value)} :
     ∀ {members : List Member},
       members.find? (fun m => !m.optional && (ms.lookup m.key).isNone) = none →
@@ -554,46 +471,44 @@ theorem firstSlot_lookups {ms : List (String × Value)} :
         | some x => rfl
         | none => exact ih
 
-/-- **How a derived reader of params of `members` refuses a valid value**: as `Params.why` says,
-given that its slots are read in order as `members`' readers read them. -/
+/-- **How a derived reader of params of `members` refuses a value**: exactly when `Params.why`
+says why, given that its slots are read in order as `members`' readers read them. -/
 theorem decodeFields_reason {β : Type} {name : String} {members rms : List Member}
     {schema : List (String × Bool)} {r : Rd β} (hc : Chain r rms) (hm : rms.reverse = members)
     (hschema : members.map (fun m => (m.key, m.optional)) = schema)
-    (hs : keysIncrease (schema.map (·.1)) = true) {v : Value} (hv : v.Valid) :
-    reason (decodeFields name schema r v) = Params.why name members v := by
+    (hs : keysIncrease (schema.map (·.1)) = true) (v : Value) :
+    (reason (decodeFields name schema r v)).isSome = (Params.why name members v).isSome := by
   subst hschema
   have hkeys : (members.map fun m => (m.key, m.optional)).map (·.1) = members.map (·.key) := by
     simp [List.map_map, Function.comp_def]
   cases v with
   | table t =>
-    obtain ⟨ms⟩ := t
-    simp only [Value.Valid, Value.isValid, Bool.and_eq_true] at hv
-    obtain ⟨hinc, hvalid⟩ := hv
-    have hpair : (ms.map (·.1)).Pairwise (· < ·) := pairwise_of_increase hinc
+    have hpair : (t.toList.map (·.1)).Pairwise (· < ·) := Members.toList_sorted t
     let keys := (members.map fun m => (m.key, m.optional)).map (·.1)
     have hf :
-      (ms.filter fun m => keys.contains m.1).map (·.1) =
-        (ms.map (·.1)).filter fun k => keys.contains k := by
+      (t.toList.filter fun m => keys.contains m.1).map (·.1) =
+        (t.toList.map (·.1)).filter fun k => keys.contains k := by
       simp [List.filter_map, Function.comp_def]
-    have hsorted : ((ms.filter fun m => keys.contains m.1).map (·.1)).Pairwise (· < ·) := by
+    have hsorted : ((t.toList.filter fun m => keys.contains m.1).map (·.1)).Pairwise (· < ·) := by
       rw [hf]; exact hpair.filter _
-    have hwithin : ∀ m ∈ ms.filter (fun m => keys.contains m.1), m.1 ∈ keys := by
+    have hwithin : ∀ m ∈ t.toList.filter (fun m => keys.contains m.1), m.1 ∈ keys := by
       intro m hm
       have := (List.mem_filter.mp hm).2
       simpa using this
     have hlook :
-      ∀ m ∈ members, (ms.filter fun m => keys.contains m.1).lookup m.key = ms.lookup m.key := by
+      ∀ m ∈ members,
+        (t.toList.filter fun m => keys.contains m.1).lookup m.key = t.toList.lookup m.key := by
       intro m hm
       apply lookup_filter
       simp only [keys, hkeys]
       exact List.mem_map_of_mem hm
     have hslots :=
       slots_sorted (name := name) (schema := members.map fun m => (m.key, m.optional)) (ms :=
-        ms.filter fun m => keys.contains m.1) (pairwise_of_increase hs) hsorted hwithin
+        t.toList.filter fun m => keys.contains m.1) (pairwise_of_increase hs) hsorted hwithin
     have hfind :
       (members.map fun m => (m.key, m.optional)).find?
-          (fun p => !p.2 && ((ms.filter fun m => keys.contains m.1).lookup p.1).isNone) =
-        (members.find? fun m => !m.optional && (ms.lookup m.key).isNone).map fun m =>
+          (fun p => !p.2 && ((t.toList.filter fun m => keys.contains m.1).lookup p.1).isNone) =
+        (members.find? fun m => !m.optional && (t.toList.lookup m.key).isNone).map fun m =>
           (m.key, m.optional) := by
       rw [List.find?_map]
       congr 1
@@ -602,50 +517,43 @@ theorem decodeFields_reason {β : Type} {name : String} {members rms : List Memb
       simp only [Function.comp_def, hlook m hm]
     have hlmap :
       (members.map fun m => (m.key, m.optional)).map
-          (fun p => (ms.filter fun m => keys.contains m.1).lookup p.1) =
-        members.map fun m => ms.lookup m.key := by
+          (fun p => (t.toList.filter fun m => keys.contains m.1).lookup p.1) =
+        members.map fun m => t.toList.lookup m.key := by
       rw [List.map_map]
       exact List.map_congr_left fun m hm => hlook m hm
     have hfields :
-      fields name (members.map fun m => (m.key, m.optional)) (.table ⟨ms⟩) =
+      fields name (members.map fun m => (m.key, m.optional)) (.table t) =
         slots name (members.map fun m => (m.key, m.optional))
-          (ms.filter fun m => keys.contains m.1) :=
+          (t.toList.filter fun m => keys.contains m.1) :=
       rfl
     unfold decodeFields
     rw [hfields, hslots, hfind]
-    cases hfm : members.find? (fun m => !m.optional && (ms.lookup m.key).isNone) with
-    | some m => simp only [Option.map_some, Params.why, hfm, reason, pushString_eq]
+    cases hfm : members.find? (fun m => !m.optional && (t.toList.lookup m.key).isNone) with
+    | some m =>
+      simp only [Option.map_some, Params.why, hfm]
+      rfl
     | none =>
       simp only [Option.map_none, Params.why, hfm, hlmap]
-      have hlen : (members.map fun m => ms.lookup m.key).length = rms.length := by
+      have hlen : (members.map fun m => t.toList.lookup m.key).length = rms.length := by
         rw [List.length_map, ← hm, List.length_reverse]
-      have hvals : ∀ x, some x ∈ members.map (fun m => ms.lookup m.key) → x.Valid := by
-        intro x hx
-        obtain ⟨m, _, hmx⟩ := List.mem_map.mp hx
-        exact valid_of_mem hvalid (mem_of_lookup hmx)
-      have hrun := (Chain.run hc (members.map fun m => ms.lookup m.key) [] hlen hvals).1
+      have hrun := (Chain.run hc (members.map fun m => t.toList.lookup m.key) [] hlen).1
       rw [List.append_nil, hm, firstSlot_lookups hfm] at hrun
-      cases hr : r (members.map fun m => ms.lookup m.key) with
+      cases hr : r (members.map fun m => t.toList.lookup m.key) with
       | ok p =>
         rw [hr] at hrun
         exact hrun
       | error err =>
         rw [hr] at hrun
         exact hrun
-  | null => exact typeMismatch_reason (α := β) s!"a table ({name})" .null
-  | string s => exact typeMismatch_reason (α := β) s!"a table ({name})" (.string s)
-  | integer n => exact typeMismatch_reason (α := β) s!"a table ({name})" (.integer n)
-  | decimal d => exact typeMismatch_reason (α := β) s!"a table ({name})" (.decimal d)
-  | boolean b => exact typeMismatch_reason (α := β) s!"a table ({name})" (.boolean b)
-  | array a => exact typeMismatch_reason (α := β) s!"a table ({name})" (.array a)
+  | _ => rfl
 
 /-- How a derived reader of a sum reads the object of one member that names one of its
 constructors: as that constructor's reader reads the member's value, after its name. -/
 theorem decodeTagged_listed {α : Type u} {alts : List (String × (Value → Except String α))}
     {n : String} {alt : Value → Except String α} {p : Value} (hnd : (alts.map (·.1)).Nodup)
-    (hmem : (n, alt) ∈ alts) : decodeTagged alts (.table #[(n, p)]) = withContext n (alt p) := by
+    (hmem : (n, alt) ∈ alts) : decodeTagged alts (.tableOf [(n, p)]) = withContext n (alt p) := by
   show decodeTagged alts (ofTag n p) = _
-  simp only [decodeTagged, only_ofTag (List.mem_map_of_mem (f := (·.1)) hmem), tag?_ofTag]
+  simp only [decodeTagged, only_ofTag (List.mem_map_of_mem (f := (·.1)) hmem)]
   exact dispatch_of_mem hnd hmem
 
 /-! ## Members alike -/
@@ -699,11 +607,10 @@ theorem why_alike {name name' : String} {ms ms' : List Member} (h : AllAlike ms 
     (Params.why name ms v).isSome = (Params.why name' ms' v).isSome := by
   cases v with
   | table t =>
-    obtain ⟨t⟩ := t
-    have hf := find?_alike (t := t) h
+    have hf := find?_alike (t := t.toList) h
     simp only [Params.why]
-    cases h1 : ms.find? (fun m => !m.optional && (t.lookup m.key).isNone) <;>
-      cases h2 : ms'.find? (fun m => !m.optional && (t.lookup m.key).isNone) <;>
+    cases h1 : ms.find? (fun m => !m.optional && (t.toList.lookup m.key).isNone) <;>
+      cases h2 : ms'.find? (fun m => !m.optional && (t.toList.lookup m.key).isNone) <;>
       simp_all [findSome?_alike h]
   | _ => rfl
 
@@ -719,35 +626,35 @@ theorem lookup_bind {calls : List (String × List Member)} {n : String}
     rw [hl] at h; cases h
   | some ms => rfl
 
-/-- **Two readers that read the calls `calls` lists as it states them read each such call alike**,
-of valid params: each reads it as the call whose object the value is, which they see alike, and
-refuses it saying why as `Params.callWhy` does. -/
+/-- **Two readers that read the calls `calls` lists as it states them read each such call alike**:
+each reads it as the call whose object the value is, which they see alike, and refuses it saying
+why as `Params.callWhy` does. -/
 theorem Reads.unique {α : Type} {json : α → Value} {r₁ r₂ : FromValue α}
     {calls : List (String × List Member)} (h₁ : Params.Reads json r₁ calls)
-    (h₂ : Params.Reads json r₂ calls) {method : String} {params : Value} (hp : params.Valid)
+    (h₂ : Params.Reads json r₂ calls) {method : String} {params : Value}
     (hm : method ∈ calls.map (·.1)) :
-    r₁.fromValue? (.table #[(method, params)]) = r₂.fromValue? (.table #[(method, params)]) := by
+    r₁.fromValue? (.tableOf [(method, params)]) = r₂.fromValue? (.tableOf [(method, params)]) := by
   have l₁ := h₁.1
   have l₂ := h₂.1
-  cases e₁ : r₁.fromValue? (.table #[(method, params)]) with
+  cases e₁ : r₁.fromValue? (.tableOf [(method, params)]) with
   | ok
     a =>
-    have seen : r₂.view (.table #[(method, params)]) = json a := by
+    have seen : r₂.view (.tableOf [(method, params)]) = json a := by
       rw [h₂.2.1, ← h₁.2.1]
       exact (l₁.fromValue_iff a _).mp e₁
     exact ((l₂.fromValue_iff a _).mpr seen).symm
   | error x =>
-    cases e₂ : r₂.fromValue? (.table #[(method, params)]) with
+    cases e₂ : r₂.fromValue? (.tableOf [(method, params)]) with
     | ok
       a =>
-      have seen : r₁.view (.table #[(method, params)]) = json a := by
+      have seen : r₁.view (.tableOf [(method, params)]) = json a := by
         rw [h₁.2.1, ← h₂.2.1]
         exact (l₂.fromValue_iff a _).mp e₂
       rw [(l₁.fromValue_iff a _).mpr seen] at e₁
       cases e₁
     | error y =>
-      have hx := h₁.2.2 method params x hp hm e₁
-      have hy := h₂.2.2 method params y hp hm e₂
+      have hx := h₁.2.2 method params x hm e₁
+      have hy := h₂.2.2 method params y hm e₂
       rw [hx] at hy
       cases hy
       rfl
@@ -763,11 +670,11 @@ local macro "reason_chain" : tactic =>
       | exact Linger.App.Serve.Params.Chain.pure _
       | refine Linger.App.Serve.Params.Chain.req rfl rfl ?_ ?_
       | refine Linger.App.Serve.Params.Chain.opt rfl rfl ?_ ?_
-      | exact fun v _ => Linger.App.Serve.Params.text_reason v
-      | exact fun v _ => Linger.App.Serve.Params.flag_reason v
-      | exact fun v _ => Linger.App.Serve.Params.count_reason v
-      | exact fun v _ => Linger.App.Serve.Params.requestId_reason v
-      | exact fun v _ => Linger.App.Serve.Params.items_reason Linger.App.Serve.Params.text_reason v)
+      | exact fun v => Linger.App.Serve.Params.text_reason v
+      | exact fun v => Linger.App.Serve.Params.flag_reason v
+      | exact fun v => Linger.App.Serve.Params.count_reason v
+      | exact fun v => Linger.App.Serve.Params.requestId_reason v
+      | exact fun v => Linger.App.Serve.Params.items_reason Linger.App.Serve.Params.text_reason v)
 
 namespace Linger.App.Serve.Stroke
 
@@ -820,8 +727,9 @@ theorem tags_nodup : (["key", "mouse", "paste"] : List String).Nodup :=
       (keysIncreaseFrom_cons (string_lt rfl)
         (keysIncreaseFrom_cons (string_lt rfl) keysIncreaseFrom_nil)))
 
-theorem reason_key {p : Value} (hp : p.Valid) :
-    reason (Read.key p) = Params.why "key" ((Stroke.params.lookup "key").getD []) p := by
+theorem reason_key (p : Value) :
+    (reason (Read.key p)).isSome =
+      (Params.why "key" ((Stroke.params.lookup "key").getD []) p).isSome := by
   refine
     decodeFields_reason (rms := ((Stroke.params.lookup "key").getD []).reverse) ?_
       (List.reverse_reverse _) rfl
@@ -829,11 +737,12 @@ theorem reason_key {p : Value} (hp : p.Valid) :
         (keysIncreaseFrom_cons (string_lt rfl)
           (keysIncreaseFrom_cons (string_lt rfl)
             (keysIncreaseFrom_cons (string_lt rfl) keysIncreaseFrom_nil))))
-      hp
+      p
   reason_chain
 
-theorem reason_mouse {p : Value} (hp : p.Valid) :
-    reason (Read.mouse p) = Params.why "mouse" ((Stroke.params.lookup "mouse").getD []) p := by
+theorem reason_mouse (p : Value) :
+    (reason (Read.mouse p)).isSome =
+      (Params.why "mouse" ((Stroke.params.lookup "mouse").getD []) p).isSome := by
   refine
     decodeFields_reason (rms := ((Stroke.params.lookup "mouse").getD []).reverse) ?_
       (List.reverse_reverse _) rfl
@@ -846,89 +755,62 @@ theorem reason_mouse {p : Value} (hp : p.Valid) :
                   (keysIncreaseFrom_cons (string_lt rfl)
                     (keysIncreaseFrom_cons (string_lt rfl)
                       (keysIncreaseFrom_cons (string_lt rfl) keysIncreaseFrom_nil)))))))))
-      hp
+      p
   reason_chain
 
-theorem reason_paste {p : Value} (hp : p.Valid) :
-    reason (Read.paste p) = Params.why "paste" ((Stroke.params.lookup "paste").getD []) p := by
+theorem reason_paste (p : Value) :
+    (reason (Read.paste p)).isSome =
+      (Params.why "paste" ((Stroke.params.lookup "paste").getD []) p).isSome := by
   refine
     decodeFields_reason (rms := ((Stroke.params.lookup "paste").getD []).reverse) ?_
-      (List.reverse_reverse _) rfl (keysIncrease_cons keysIncreaseFrom_nil) hp
+      (List.reverse_reverse _) rfl (keysIncrease_cons keysIncreaseFrom_nil) p
   reason_chain
 
-theorem tag?_single (k : String) (p : Value) : tag? (.table ⟨[(k, p)]⟩) = some (k, p) := rfl
-
-theorem tag?_none : ∀ {l : List (String × Value)}, l.length ≠ 1 → tag? (.table ⟨l⟩) = none
-  | [], _ => rfl
-  | [_], h => absurd rfl h
-  | _ :: _ :: _, _ => rfl
-
-theorem reason_kind {k : String} {p : Value} (hp : p.Valid)
-    (hk : k ∈ (["key", "mouse", "paste"] : List String)) :
-    reason (dispatch k p alts) = Params.callWhy Stroke.params k p := by
+theorem reason_kind {k : String} (p : Value) (hk : k ∈ (["key", "mouse", "paste"] : List String)) :
+    (reason (dispatch k p alts)).isSome = (Params.callWhy Stroke.params k p).isSome := by
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
   rcases hk with rfl | rfl | rfl
   · rw [dispatch_of_mem (alts := alts) tags_nodup (List.Mem.head _), reason_withContext,
-      reason_key hp]
+      Option.isSome_map, reason_key p, Params.callWhy, Option.isSome_map]
     rfl
   · rw [dispatch_of_mem (alts := alts) tags_nodup (List.Mem.tail _ (List.Mem.head _)),
-      reason_withContext, reason_mouse hp]
+      reason_withContext, Option.isSome_map, reason_mouse p, Params.callWhy, Option.isSome_map]
     rfl
   · rw [dispatch_of_mem (alts := alts) tags_nodup
         (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _))),
-      reason_withContext, reason_paste hp]
+      reason_withContext, Option.isSome_map, reason_paste p, Params.callWhy, Option.isSome_map]
     rfl
 
-/-- **Why the codec of key events refuses a valid value**: as `Stroke.why` says. -/
-theorem reason_stroke {v : Value} (hv : v.Valid) :
-    reason (fromValue? v : Except String Stroke) = Stroke.why v := by
+/-- **Why the codec of key events refuses a value**: exactly when `Stroke.why` says why. -/
+theorem reason_stroke (v : Value) :
+    (reason (fromValue? v : Except String Stroke)).isSome = (Stroke.why v).isSome := by
   rw [fromValue_eq]
   cases v with
   | table t =>
-    obtain ⟨ms⟩ := t
-    have hvalid : membersValid ms = true := by
-      simp only [Value.Valid, Value.isValid, Bool.and_eq_true] at hv
-      exact hv.2
     have h1 : alts.map (·.1) = ["key", "mouse", "paste"] := rfl
     have h2 : Stroke.params.map (·.1) = ["key", "mouse", "paste"] := rfl
     simp only [decodeTagged, only, Stroke.why, h1, h2]
     generalize hf :
-      List.filter (fun m => (["key", "mouse", "paste"] : List String).contains m.1) ms = f
-    have hsub : f.Sublist ms := hf ▸ List.filter_sublist
+      List.filter (fun m => (["key", "mouse", "paste"] : List String).contains m.1) t.toList = f
     have hkinds : ∀ m ∈ f, m.1 ∈ (["key", "mouse", "paste"] : List String) := by
       intro m hm
       rw [← hf] at hm
       simpa using (List.mem_filter.mp hm).2
     rcases f with _ | ⟨⟨k, p⟩, _ | ⟨b, rest⟩⟩
-    · rw [tag?_none (by simp)]
-      rcases ms with _ | ⟨⟨k, q⟩, _ | ⟨b, rest⟩⟩
-      · exact typeMismatch_reason _ _
-      · rw [tag?_single]
-        simp only [reason, pushString_eq]
-      · rw [tag?_none (by simp)]
-        exact typeMismatch_reason _ _
-    · rw [tag?_single]
-      exact
-        reason_kind (valid_of_mem hvalid (hsub.subset (List.Mem.head _)))
-          (hkinds _ (List.Mem.head _))
-    · have hlen := hsub.length_le
-      rw [tag?_none (by simp)]
-      rcases ms with _ | ⟨_, _ | ⟨_, _⟩⟩
-      · simp at hlen
-      · simp at hlen
-      · rw [tag?_none (by simp)]
-        exact typeMismatch_reason _ _
-  | null => exact typeMismatch_reason (α := Stroke) _ .null
-  | string s => exact typeMismatch_reason (α := Stroke) _ (.string s)
-  | integer n => exact typeMismatch_reason (α := Stroke) _ (.integer n)
-  | decimal d => exact typeMismatch_reason (α := Stroke) _ (.decimal d)
-  | boolean b => exact typeMismatch_reason (α := Stroke) _ (.boolean b)
-  | array a => exact typeMismatch_reason (α := Stroke) _ (.array a)
+    · cases t with
+      | nil => rfl
+      | cons _ _ _ rest => cases rest <;> rfl
+    · exact reason_kind p (hkinds _ (List.Mem.head _))
+    · cases t with
+      | nil => rfl
+      | cons _ _ _ rest => cases rest <;> rfl
+  | _ => rfl
 
-/-- **Why the codec of key events refuses valid items**: as `Params.items` of `Stroke.why` says. -/
-theorem reason_events {v : Value} (hv : v.Valid) :
-    reason (fromValue? v : Except String (List Stroke)) = Params.items Stroke.why v :=
-  items_reason_valid (fun _ hv => reason_stroke hv) v hv
+/-- **Why the codec of key events refuses items**: exactly when `Params.items` of `Stroke.why` says
+why. -/
+theorem reason_events (v : Value) :
+    (reason (fromValue? v : Except String (List Stroke))).isSome =
+      (Params.items Stroke.why v).isSome := items_reason reason_stroke v
 
 end Linger.App.Serve.Stroke
 
@@ -940,16 +822,17 @@ open ExactJSON ExactJSON.Derive Params
 not list. -/
 def listed (n : String) : List Member := (Method.params.lookup n).getD []
 
-theorem reason_noParams {v : Value} (hv : v.Valid) :
-    reason (fromValue? v : Except String NoParams) = Params.why "Linger.App.Serve.NoParams" [] v :=
-  decodeFields_reason (rms := []) (Chain.pure _) rfl rfl rfl hv
+theorem reason_noParams (v : Value) :
+    (reason (fromValue? v : Except String NoParams)).isSome =
+      (Params.why "Linger.App.Serve.NoParams" [] v).isSome :=
+  decodeFields_reason (rms := []) (Chain.pure _) rfl rfl rfl v
 
-theorem reason_info {v : Value} (hv : v.Valid) :
-    reason (fromValue? v : Except String Info) =
-      Params.why "Linger.App.Serve.Info" Info.members v := by
+theorem reason_info (v : Value) :
+    (reason (fromValue? v : Except String Info)).isSome =
+      (Params.why "Linger.App.Serve.Info" Info.members v).isSome := by
   refine
     decodeFields_reason (rms := Info.members.reverse) ?_ (List.reverse_reverse _) rfl
-      (keysIncrease_cons (keysIncreaseFrom_cons (string_lt rfl) keysIncreaseFrom_nil)) hv
+      (keysIncrease_cons (keysIncreaseFrom_cons (string_lt rfl) keysIncreaseFrom_nil)) v
   reason_chain
 
 /-- `initialize`'s members as the derived reader names its nested tables: by their types. -/
@@ -960,159 +843,176 @@ def initializeTyped : List Member :=
       why := Params.why "Linger.App.Serve.Info" Info.members },
     .must "protocolVersion" Params.text]
 
-theorem reason_initialize {p : Value} (hp : p.Valid) :
-    reason (Read.initialize p) = Params.why "initialize" initializeTyped p := by
+theorem reason_initialize (p : Value) :
+    (reason (Read.initialize p)).isSome = (Params.why "initialize" initializeTyped p).isSome := by
   refine
     decodeFields_reason (rms := initializeTyped.reverse) ?_ (List.reverse_reverse _) rfl
-      keys_initialize hp
-  refine Chain.req rfl rfl (fun v _ => text_reason v) ?_
-  refine Chain.req rfl rfl (fun _ hv => reason_info hv) ?_
-  exact Chain.opt rfl rfl (fun _ hv => reason_noParams hv) (Chain.pure _)
+      keys_initialize p
+  refine Chain.req rfl rfl (fun v => text_reason v) ?_
+  refine Chain.req rfl rfl reason_info ?_
+  exact Chain.opt rfl rfl reason_noParams (Chain.pure _)
 
 theorem initializeTyped_alike : AllAlike initializeTyped (listed "initialize") :=
   ⟨⟨rfl, rfl, fun v => why_alike (ms := []) (ms' := []) trivial v⟩,
     ⟨rfl, rfl, fun v => why_alike (alike_refl _) v⟩, ⟨rfl, rfl, fun _ => rfl⟩, trivial⟩
 
-theorem reason_initialized {p : Value} (hp : p.Valid) :
-    reason (Read.initialized p) = Params.why "initialized" (listed "initialized") p := by
+theorem reason_initialized (p : Value) :
+    (reason (Read.initialized p)).isSome =
+      (Params.why "initialized" (listed "initialized") p).isSome := by
   refine
     decodeFields_reason (rms := (listed "initialized").reverse) ?_ (List.reverse_reverse _) rfl
-      (keys_initialized) hp
+      keys_initialized p
   reason_chain
 
-theorem reason_sessionAttach {p : Value} (hp : p.Valid) :
-    reason (Read.sessionAttach p) = Params.why "session/attach" (listed "session/attach") p := by
+theorem reason_sessionAttach (p : Value) :
+    (reason (Read.sessionAttach p)).isSome =
+      (Params.why "session/attach" (listed "session/attach") p).isSome := by
   refine
     decodeFields_reason (rms := (listed "session/attach").reverse) ?_ (List.reverse_reverse _) rfl
-      (keys_sessionAttach) hp
+      keys_sessionAttach p
   reason_chain
 
-theorem reason_sessionCapture {p : Value} (hp : p.Valid) :
-    reason (Read.sessionCapture p) = Params.why "session/capture" (listed "session/capture") p := by
+theorem reason_sessionCapture (p : Value) :
+    (reason (Read.sessionCapture p)).isSome =
+      (Params.why "session/capture" (listed "session/capture") p).isSome := by
   refine
     decodeFields_reason (rms := (listed "session/capture").reverse) ?_ (List.reverse_reverse _) rfl
-      (keys_sessionCapture) hp
+      keys_sessionCapture p
   reason_chain
 
-theorem reason_sessionDetach {p : Value} (hp : p.Valid) :
-    reason (Read.sessionDetach p) = Params.why "session/detach" (listed "session/detach") p := by
+theorem reason_sessionDetach (p : Value) :
+    (reason (Read.sessionDetach p)).isSome =
+      (Params.why "session/detach" (listed "session/detach") p).isSome := by
   refine
     decodeFields_reason (rms := (listed "session/detach").reverse) ?_ (List.reverse_reverse _) rfl
-      (keys_sessionDetach) hp
+      keys_sessionDetach p
   reason_chain
 
-theorem reason_sessionHistory {p : Value} (hp : p.Valid) :
-    reason (Read.sessionHistory p) = Params.why "session/history" (listed "session/history") p := by
+theorem reason_sessionHistory (p : Value) :
+    (reason (Read.sessionHistory p)).isSome =
+      (Params.why "session/history" (listed "session/history") p).isSome := by
   refine
     decodeFields_reason (rms := (listed "session/history").reverse) ?_ (List.reverse_reverse _) rfl
-      (keys_sessionHistory) hp
+      keys_sessionHistory p
   reason_chain
 
-theorem reason_sessionInput {p : Value} (hp : p.Valid) :
-    reason (Read.sessionInput p) = Params.why "session/input" (listed "session/input") p := by
+theorem reason_sessionInput (p : Value) :
+    (reason (Read.sessionInput p)).isSome =
+      (Params.why "session/input" (listed "session/input") p).isSome := by
   refine
     decodeFields_reason (rms := (listed "session/input").reverse) ?_ (List.reverse_reverse _) rfl
-      (keys_sessionInput) hp
+      keys_sessionInput p
   reason_chain
 
-theorem reason_sessionKeys {p : Value} (hp : p.Valid) :
-    reason (Read.sessionKeys p) = Params.why "session/keys" (listed "session/keys") p := by
+theorem reason_sessionKeys (p : Value) :
+    (reason (Read.sessionKeys p)).isSome =
+      (Params.why "session/keys" (listed "session/keys") p).isSome := by
   refine
     decodeFields_reason (rms := (listed "session/keys").reverse) ?_ (List.reverse_reverse _) rfl
-      (keys_sessionKeys) hp
-  refine Chain.req rfl rfl (fun v _ => requestId_reason v) ?_
-  exact Chain.req rfl rfl (fun _ hv => Stroke.reason_events hv) (Chain.pure _)
+      keys_sessionKeys p
+  refine Chain.req rfl rfl (fun v => requestId_reason v) ?_
+  exact Chain.req rfl rfl Stroke.reason_events (Chain.pure _)
 
-theorem reason_sessionKill {p : Value} (hp : p.Valid) :
-    reason (Read.sessionKill p) = Params.why "session/kill" (listed "session/kill") p := by
+theorem reason_sessionKill (p : Value) :
+    (reason (Read.sessionKill p)).isSome =
+      (Params.why "session/kill" (listed "session/kill") p).isSome := by
   refine
     decodeFields_reason (rms := (listed "session/kill").reverse) ?_ (List.reverse_reverse _) rfl
-      (keys_sessionKill) hp
+      keys_sessionKill p
   reason_chain
 
-theorem reason_sessionRename {p : Value} (hp : p.Valid) :
-    reason (Read.sessionRename p) = Params.why "session/rename" (listed "session/rename") p := by
+theorem reason_sessionRename (p : Value) :
+    (reason (Read.sessionRename p)).isSome =
+      (Params.why "session/rename" (listed "session/rename") p).isSome := by
   refine
     decodeFields_reason (rms := (listed "session/rename").reverse) ?_ (List.reverse_reverse _) rfl
-      (keys_sessionRename) hp
+      keys_sessionRename p
   reason_chain
 
-theorem reason_sessionResize {p : Value} (hp : p.Valid) :
-    reason (Read.sessionResize p) = Params.why "session/resize" (listed "session/resize") p := by
+theorem reason_sessionResize (p : Value) :
+    (reason (Read.sessionResize p)).isSome =
+      (Params.why "session/resize" (listed "session/resize") p).isSome := by
   refine
     decodeFields_reason (rms := (listed "session/resize").reverse) ?_ (List.reverse_reverse _) rfl
-      (keys_sessionResize) hp
+      keys_sessionResize p
   reason_chain
 
-theorem reason_sessionResume {p : Value} (hp : p.Valid) :
-    reason (Read.sessionResume p) = Params.why "session/resume" (listed "session/resume") p := by
+theorem reason_sessionResume (p : Value) :
+    (reason (Read.sessionResume p)).isSome =
+      (Params.why "session/resume" (listed "session/resume") p).isSome := by
   refine
     decodeFields_reason (rms := (listed "session/resume").reverse) ?_ (List.reverse_reverse _) rfl
-      (keys_sessionResume) hp
+      keys_sessionResume p
   reason_chain
 
-theorem reason_sessionScreen {p : Value} (hp : p.Valid) :
-    reason (Read.sessionScreen p) = Params.why "session/screen" (listed "session/screen") p := by
+theorem reason_sessionScreen (p : Value) :
+    (reason (Read.sessionScreen p)).isSome =
+      (Params.why "session/screen" (listed "session/screen") p).isSome := by
   refine
     decodeFields_reason (rms := (listed "session/screen").reverse) ?_ (List.reverse_reverse _) rfl
-      (keys_sessionScreen) hp
+      keys_sessionScreen p
   reason_chain
 
-theorem reason_sessionSend {p : Value} (hp : p.Valid) :
-    reason (Read.sessionSend p) = Params.why "session/send" (listed "session/send") p := by
+theorem reason_sessionSend (p : Value) :
+    (reason (Read.sessionSend p)).isSome =
+      (Params.why "session/send" (listed "session/send") p).isSome := by
   refine
     decodeFields_reason (rms := (listed "session/send").reverse) ?_ (List.reverse_reverse _) rfl
-      (keys_sessionSend) hp
+      keys_sessionSend p
   reason_chain
 
-theorem reason_sessionStart {p : Value} (hp : p.Valid) :
-    reason (Read.sessionStart p) = Params.why "session/start" (listed "session/start") p := by
+theorem reason_sessionStart (p : Value) :
+    (reason (Read.sessionStart p)).isSome =
+      (Params.why "session/start" (listed "session/start") p).isSome := by
   refine
     decodeFields_reason (rms := (listed "session/start").reverse) ?_ (List.reverse_reverse _) rfl
-      (keys_sessionStart) hp
+      keys_sessionStart p
   reason_chain
 
-theorem reason_sessionTable {p : Value} (hp : p.Valid) :
-    reason (Read.sessionTable p) = Params.why "session/table" (listed "session/table") p := by
+theorem reason_sessionTable (p : Value) :
+    (reason (Read.sessionTable p)).isSome =
+      (Params.why "session/table" (listed "session/table") p).isSome := by
   refine
     decodeFields_reason (rms := (listed "session/table").reverse) ?_ (List.reverse_reverse _) rfl
-      (keys_sessionTable) hp
+      keys_sessionTable p
   reason_chain
 
-theorem reason_sessionWait {p : Value} (hp : p.Valid) :
-    reason (Read.sessionWait p) = Params.why "session/wait" (listed "session/wait") p := by
+theorem reason_sessionWait (p : Value) :
+    (reason (Read.sessionWait p)).isSome =
+      (Params.why "session/wait" (listed "session/wait") p).isSome := by
   refine
     decodeFields_reason (rms := (listed "session/wait").reverse) ?_ (List.reverse_reverse _) rfl
-      (keys_sessionWait) hp
+      keys_sessionWait p
   reason_chain
 
-theorem reason_sessionsList {p : Value} (hp : p.Valid) :
-    reason (Read.sessionsList p) = Params.why "sessions/list" (listed "sessions/list") p := by
+theorem reason_sessionsList (p : Value) :
+    (reason (Read.sessionsList p)).isSome =
+      (Params.why "sessions/list" (listed "sessions/list") p).isSome := by
   refine
     decodeFields_reason (rms := (listed "sessions/list").reverse) ?_ (List.reverse_reverse _) rfl
-      (keys_sessionsList) hp
+      keys_sessionsList p
   reason_chain
 
-theorem reason_sessionsSubscribe {p : Value} (hp : p.Valid) :
-    reason (Read.sessionsSubscribe p) =
-      Params.why "sessions/subscribe" (listed "sessions/subscribe") p := by
+theorem reason_sessionsSubscribe (p : Value) :
+    (reason (Read.sessionsSubscribe p)).isSome =
+      (Params.why "sessions/subscribe" (listed "sessions/subscribe") p).isSome := by
   refine
     decodeFields_reason (rms := (listed "sessions/subscribe").reverse) ?_ (List.reverse_reverse _)
-      rfl (keys_sessionsSubscribe) hp
+      rfl keys_sessionsSubscribe p
   reason_chain
 
-theorem reason_sessionsUnsubscribe {p : Value} (hp : p.Valid) :
-    reason (Read.sessionsUnsubscribe p) =
-      Params.why "sessions/unsubscribe" (listed "sessions/unsubscribe") p := by
+theorem reason_sessionsUnsubscribe (p : Value) :
+    (reason (Read.sessionsUnsubscribe p)).isSome =
+      (Params.why "sessions/unsubscribe" (listed "sessions/unsubscribe") p).isSome := by
   refine
     decodeFields_reason (rms := (listed "sessions/unsubscribe").reverse) ?_ (List.reverse_reverse _)
-      rfl (keys_sessionsUnsubscribe) hp
+      rfl keys_sessionsUnsubscribe p
   reason_chain
 
 /-- **How the derived reader refuses a call of a method `serve` answers**: when `Method.params`
 says why, as it names a nested table by its type rather than by its member. -/
-theorem reason_isSome {n : String} (hn : n ∈ Method.params.map (·.1)) {p : Value} (hp : p.Valid) :
-    (reason (fromValue? (Value.table #[(n, p)]) : Except String Method)).isSome =
+theorem reason_isSome {n : String} (hn : n ∈ Method.params.map (·.1)) (p : Value) :
+    (reason (fromValue? (Value.tableOf [(n, p)]) : Except String Method)).isSome =
       (Params.callWhy Method.params n p).isSome := by
   have hl : (Method.params.lookup n).isSome = true := by
     simp only [Method.params, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil,
@@ -1122,7 +1022,7 @@ theorem reason_isSome {n : String} (hn : n ∈ Method.params.map (·.1)) {p : Va
       rfl
   simp only [Params.callWhy, lookup_bind hl, Option.isSome_map]
   change
-    (reason (fromValue? (Value.table #[(n, p)]) : Except String Method)).isSome =
+    (reason (fromValue? (Value.tableOf [(n, p)]) : Except String Method)).isSome =
       (Params.why n (listed n) p).isSome
   rw [fromValue_eq]
   simp only [Method.params, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil,
@@ -1130,66 +1030,67 @@ theorem reason_isSome {n : String} (hn : n ∈ Method.params.map (·.1)) {p : Va
   rcases hn with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
     rfl | rfl | rfl | rfl | rfl | rfl
   · rw [decodeTagged_listed (alts := alts) tags_nodup mem_initialize, reason_withContext,
-      reason_initialize hp, Option.isSome_map]
+      Option.isSome_map, reason_initialize p]
     exact why_alike initializeTyped_alike p
   · rw [decodeTagged_listed (alts := alts) tags_nodup mem_initialized, reason_withContext,
-      reason_initialized hp, Option.isSome_map]
+      Option.isSome_map, reason_initialized p]
   · rw [decodeTagged_listed (alts := alts) tags_nodup mem_sessionAttach, reason_withContext,
-      reason_sessionAttach hp, Option.isSome_map]
+      Option.isSome_map, reason_sessionAttach p]
   · rw [decodeTagged_listed (alts := alts) tags_nodup mem_sessionCapture, reason_withContext,
-      reason_sessionCapture hp, Option.isSome_map]
+      Option.isSome_map, reason_sessionCapture p]
   · rw [decodeTagged_listed (alts := alts) tags_nodup mem_sessionDetach, reason_withContext,
-      reason_sessionDetach hp, Option.isSome_map]
+      Option.isSome_map, reason_sessionDetach p]
   · rw [decodeTagged_listed (alts := alts) tags_nodup mem_sessionHistory, reason_withContext,
-      reason_sessionHistory hp, Option.isSome_map]
+      Option.isSome_map, reason_sessionHistory p]
   · rw [decodeTagged_listed (alts := alts) tags_nodup mem_sessionInput, reason_withContext,
-      reason_sessionInput hp, Option.isSome_map]
+      Option.isSome_map, reason_sessionInput p]
   · rw [decodeTagged_listed (alts := alts) tags_nodup mem_sessionKeys, reason_withContext,
-      reason_sessionKeys hp, Option.isSome_map]
+      Option.isSome_map, reason_sessionKeys p]
   · rw [decodeTagged_listed (alts := alts) tags_nodup mem_sessionKill, reason_withContext,
-      reason_sessionKill hp, Option.isSome_map]
+      Option.isSome_map, reason_sessionKill p]
   · rw [decodeTagged_listed (alts := alts) tags_nodup mem_sessionRename, reason_withContext,
-      reason_sessionRename hp, Option.isSome_map]
+      Option.isSome_map, reason_sessionRename p]
   · rw [decodeTagged_listed (alts := alts) tags_nodup mem_sessionResize, reason_withContext,
-      reason_sessionResize hp, Option.isSome_map]
+      Option.isSome_map, reason_sessionResize p]
   · rw [decodeTagged_listed (alts := alts) tags_nodup mem_sessionResume, reason_withContext,
-      reason_sessionResume hp, Option.isSome_map]
+      Option.isSome_map, reason_sessionResume p]
   · rw [decodeTagged_listed (alts := alts) tags_nodup mem_sessionScreen, reason_withContext,
-      reason_sessionScreen hp, Option.isSome_map]
+      Option.isSome_map, reason_sessionScreen p]
   · rw [decodeTagged_listed (alts := alts) tags_nodup mem_sessionSend, reason_withContext,
-      reason_sessionSend hp, Option.isSome_map]
+      Option.isSome_map, reason_sessionSend p]
   · rw [decodeTagged_listed (alts := alts) tags_nodup mem_sessionStart, reason_withContext,
-      reason_sessionStart hp, Option.isSome_map]
+      Option.isSome_map, reason_sessionStart p]
   · rw [decodeTagged_listed (alts := alts) tags_nodup mem_sessionTable, reason_withContext,
-      reason_sessionTable hp, Option.isSome_map]
+      Option.isSome_map, reason_sessionTable p]
   · rw [decodeTagged_listed (alts := alts) tags_nodup mem_sessionWait, reason_withContext,
-      reason_sessionWait hp, Option.isSome_map]
+      Option.isSome_map, reason_sessionWait p]
   · rw [decodeTagged_listed (alts := alts) tags_nodup mem_sessionsList, reason_withContext,
-      reason_sessionsList hp, Option.isSome_map]
+      Option.isSome_map, reason_sessionsList p]
   · rw [decodeTagged_listed (alts := alts) tags_nodup mem_sessionsSubscribe, reason_withContext,
-      reason_sessionsSubscribe hp, Option.isSome_map]
+      Option.isSome_map, reason_sessionsSubscribe p]
   · rw [decodeTagged_listed (alts := alts) tags_nodup mem_sessionsUnsubscribe, reason_withContext,
-      reason_sessionsUnsubscribe hp, Option.isSome_map]
+      Option.isSome_map, reason_sessionsUnsubscribe p]
 
 /-- **How `serve`'s reader sees a call**: as `Method.params` says the params of the methods `serve`
 answers see it. -/
 theorem reader_view : Method.reader.view = Params.callView Method.params := funext fun _ => rfl
 
-/-- **Why `serve` refuses a call of a method it answers**, of valid params: as `Method.params`
-says. -/
+/-- **Why `serve` refuses a call of a method it answers**: as `Method.params` says. -/
 theorem reader_says :
     ∀ method params e,
-      params.Valid →
-        method ∈ Method.params.map (·.1) →
-        Method.reader.fromValue? (.table #[(method, params)]) = .error e →
+      method ∈ Method.params.map (·.1) →
+        Method.reader.fromValue? (.tableOf [(method, params)]) = .error e →
         Params.callWhy Method.params method params = some e := by
-  intro method params e hp hn he
-  have hs := reason_isSome hn hp
+  intro method params e hn he
+  have hs := reason_isSome hn params
+  have ht : Value.tableOf [(method, params)] = .table (.cons method rfl params .nil) :=
+    ofTag_eq method params
   change
-    Except.mapError (Method.refusal (Value.table #[(method, params)]))
-        (fromValue? (Value.table #[(method, params)]) : Except String Method) =
+    Except.mapError (Method.refusal (Value.tableOf [(method, params)]))
+        (fromValue? (Value.tableOf [(method, params)]) : Except String Method) =
       .error e at he
-  cases hd : (fromValue? (Value.table #[(method, params)]) : Except String Method) with
+  rw [ht] at he hs
+  cases hd : (fromValue? (Value.table (.cons method rfl params .nil)) : Except String Method) with
   | ok m =>
     rw [hd] at he; cases he
   | error e0 =>
@@ -1198,7 +1099,7 @@ theorem reader_says :
     | none => simp [Params.reason, hw] at hs
     | some
       x =>
-      have hr : Method.refusal (Value.table #[(method, params)]) e0 = x := by
+      have hr : Method.refusal (.table (.cons method rfl params .nil)) e0 = x := by
         show (Params.callWhy Method.params method params).getD e0 = x
         rw [hw]
         rfl
@@ -1207,19 +1108,19 @@ theorem reader_says :
       rfl
 
 /-- **`serve` reads the calls of the methods it answers as `Method.params` states them**:
-lawfully, seeing what their params see, and refusing a call of valid params saying why as
-`Params.callWhy` does. -/
+lawfully, seeing what their params see, and refusing a call saying why as `Params.callWhy`
+does. -/
 theorem reader_reads : Params.Reads Method.json Method.reader Method.params :=
   ⟨reader_lawful, reader_view, reader_says⟩
 
 /-- **What `serve` does with a call of a method it answers is what `Method.params` states**: a
-reader that reads the calls as `Method.params` states them reads each such call, of valid params,
-as `serve`'s reader does. -/
+reader that reads the calls as `Method.params` states them reads each such call as `serve`'s
+reader does. -/
 theorem reader_unique {r : FromValue Method} (h : Params.Reads Method.json r Method.params)
-    {method : String} {params : Value} (hp : params.Valid) (hm : method ∈ Method.params.map (·.1)) :
-    r.fromValue? (.table #[(method, params)]) =
-      Method.reader.fromValue? (.table #[(method, params)]) :=
-  Params.Reads.unique h reader_reads hp hm
+    {method : String} {params : Value} (hm : method ∈ Method.params.map (·.1)) :
+    r.fromValue? (.tableOf [(method, params)]) =
+      Method.reader.fromValue? (.tableOf [(method, params)]) :=
+  Params.Reads.unique h reader_reads hm
 
 end Linger.App.Serve.Method
 
@@ -1247,7 +1148,8 @@ def Read.resize : Value → Except String Peer.Control :=
 def alts : List (String × (Value → Except String Peer.Control)) :=
   [("ui/input", Read.input), ("ui/keys", Read.keys), ("ui/resize", Read.resize)]
 
-theorem fromValue_eq (w : Value) : Peer.Control.reader.fromValue? w = decodeTagged alts w := rfl
+theorem fromValue_eq (w : Value) :
+    (fromValue? w : Except String Peer.Control) = decodeTagged alts w := rfl
 
 theorem tags_nodup : (["ui/input", "ui/keys", "ui/resize"] : List String).Nodup :=
   nodup_of_increase
@@ -1255,62 +1157,85 @@ theorem tags_nodup : (["ui/input", "ui/keys", "ui/resize"] : List String).Nodup 
       (keysIncreaseFrom_cons (string_lt rfl)
         (keysIncreaseFrom_cons (string_lt rfl) keysIncreaseFrom_nil)))
 
-theorem reason_input {p : Value} (hp : p.Valid) :
-    reason (Read.input p) = Params.why "ui/input" [.must "bytes" Params.text] p := by
+theorem reason_input (p : Value) :
+    (reason (Read.input p)).isSome =
+      (Params.why "ui/input" [.must "bytes" Params.text] p).isSome := by
   refine
     decodeFields_reason (rms := ([.must "bytes" Params.text] : List Member).reverse) ?_
-      (List.reverse_reverse _) rfl rfl hp
+      (List.reverse_reverse _) rfl rfl p
   reason_chain
 
-theorem reason_resize {p : Value} (hp : p.Valid) :
-    reason (Read.resize p) =
-      Params.why "ui/resize" [.must "cols" Params.count, .must "rows" Params.count] p := by
+theorem reason_resize (p : Value) :
+    (reason (Read.resize p)).isSome =
+      (Params.why "ui/resize" [.must "cols" Params.count, .must "rows" Params.count] p).isSome := by
   refine
     decodeFields_reason (rms :=
       ([.must "cols" Params.count, .must "rows" Params.count] : List Member).reverse) ?_
       (List.reverse_reverse _) rfl
-      (keysIncrease_cons (keysIncreaseFrom_cons (string_lt rfl) keysIncreaseFrom_nil)) hp
+      (keysIncrease_cons (keysIncreaseFrom_cons (string_lt rfl) keysIncreaseFrom_nil)) p
   reason_chain
 
-theorem reason_keys {p : Value} (hp : p.Valid) :
-    reason (Read.keys p) =
-      Params.why "ui/keys" [.must "events" (Params.items Stroke.why) (Params.each Stroke.view)]
-        p := by
+theorem reason_keys (p : Value) :
+    (reason (Read.keys p)).isSome =
+      (Params.why "ui/keys" [.must "events" (Params.items Stroke.why) (Params.each Stroke.view)]
+          p).isSome := by
   refine
     decodeFields_reason (rms :=
       ([.must "events" (Params.items Stroke.why) (Params.each Stroke.view)] : List Member).reverse)
-      ?_ (List.reverse_reverse _) rfl (keysIncrease_cons keysIncreaseFrom_nil) hp
-  exact Chain.req rfl rfl (fun _ hv => Stroke.reason_events hv) (Chain.pure _)
+      ?_ (List.reverse_reverse _) rfl (keysIncrease_cons keysIncreaseFrom_nil) p
+  exact Chain.req rfl rfl Stroke.reason_events (Chain.pure _)
 
-/-- **Why the peer refuses a control of valid params**: as `Peer.Control.params` says. -/
-theorem reader_reason {n : String} (hn : n ∈ Peer.Control.params.map (·.1)) {p : Value}
-    (hp : p.Valid) :
-    reason (Peer.Control.reader.fromValue? (.table #[(n, p)])) =
-      Params.callWhy Peer.Control.params n p := by
+/-- **How the peer's codec refuses a control serve-table 2 has**: when `Peer.Control.params` says
+why. -/
+theorem reason_control {n : String} (hn : n ∈ Peer.Control.params.map (·.1)) (p : Value) :
+    (reason (fromValue? (Value.tableOf [(n, p)]) : Except String Peer.Control)).isSome =
+      (Params.callWhy Peer.Control.params n p).isSome := by
   rw [fromValue_eq]
   simp only [Peer.Control.params, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil,
     or_false] at hn
   rcases hn with rfl | rfl | rfl
   · rw [decodeTagged_listed (alts := alts) tags_nodup (List.Mem.head _), reason_withContext,
-      reason_input hp]
+      Option.isSome_map, reason_input p, Params.callWhy, Option.isSome_map]
     rfl
   · rw [decodeTagged_listed (alts := alts) tags_nodup (List.Mem.tail _ (List.Mem.head _)),
-      reason_withContext, reason_keys hp]
+      reason_withContext, Option.isSome_map, reason_keys p, Params.callWhy, Option.isSome_map]
     rfl
   · rw [decodeTagged_listed (alts := alts) tags_nodup
         (List.Mem.tail _ (List.Mem.tail _ (List.Mem.head _))),
-      reason_withContext, reason_resize hp]
+      reason_withContext, Option.isSome_map, reason_resize p, Params.callWhy, Option.isSome_map]
     rfl
 
-/-- **The peer refuses a control of valid params saying why as `Peer.Control.params` does.** -/
+/-- **The peer refuses a control serve-table 2 has saying why as `Peer.Control.params` does.** -/
 theorem reader_says :
     ∀ method params e,
-      params.Valid →
-        method ∈ Peer.Control.params.map (·.1) →
-        Peer.Control.reader.fromValue? (.table #[(method, params)]) = .error e →
+      method ∈ Peer.Control.params.map (·.1) →
+        Peer.Control.reader.fromValue? (.tableOf [(method, params)]) = .error e →
         Params.callWhy Peer.Control.params method params = some e := by
-  intro method params e hp hn he
-  rw [← reader_reason hn hp, he]
-  rfl
+  intro method params e hn he
+  have hs := reason_control hn params
+  have ht : Value.tableOf [(method, params)] = .table (.cons method rfl params .nil) :=
+    ofTag_eq method params
+  change
+    Except.mapError (Peer.Control.refusal (Value.tableOf [(method, params)]))
+        (fromValue? (Value.tableOf [(method, params)]) : Except String Peer.Control) =
+      .error e at he
+  rw [ht] at he hs
+  cases hd :
+    (fromValue? (Value.table (.cons method rfl params .nil)) : Except String Peer.Control) with
+  | ok m =>
+    rw [hd] at he; cases he
+  | error e0 =>
+    rw [hd] at he hs
+    cases hw : Params.callWhy Peer.Control.params method params with
+    | none => simp [Params.reason, hw] at hs
+    | some
+      x =>
+      have hr : Peer.Control.refusal (.table (.cons method rfl params .nil)) e0 = x := by
+        show (Params.callWhy Peer.Control.params method params).getD e0 = x
+        rw [hw]
+        rfl
+      simp only [Except.mapError, hr] at he
+      cases he
+      rfl
 
 end Linger.App.Serve.Table.Peer.Control

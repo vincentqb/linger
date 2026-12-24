@@ -873,10 +873,7 @@ private def withProgram (dir tag : String)
       Rt Session.impl →
         UInt32 → UInt32 → UInt32 → IO.Ref (Option (Received × Received)) → IO Unit → IO Unit) :
     IO Unit := do
-  let child ←
-    IO.Process.spawn
-        { cmd := "sleep", args := #["300"], setsid := true, stdin := .null, stdout := .null,
-          stderr := .null }
+  let child ← startKept "sleep" #["300"] true
   try
     let path := s!"{dir}/{tag}.sock"
     let listener ← unixListen path
@@ -927,9 +924,7 @@ private def withProgram (dir tag : String)
       IO.FS.removeFile path
       IO.FS.removeFile s!"{path}.idle"
   finally
-    if (← peekNohang child.pid) == .running then
-      discard <| Os.Shell.signalChild child.pid 9
-    discard child.wait
+    retireKept child
 
 /-- The session's ending answers the fences a connection's framer holds: three `info`s in one
 read, to a session whose program has ended, are each answered, though a round releases one
@@ -1078,10 +1073,7 @@ session's connections the runtime's record still holds, none once the loop has e
 private def withRun (dir tag : String)
     (prepare : Rt Session.impl → String → UInt32 → UInt32 → IO (Rt Session.impl))
     (judge : Rt Session.impl → Bool → String → UInt32 → UInt32 → IO Unit) : IO Unit := do
-  let child ←
-    IO.Process.spawn
-        { cmd := "sleep", args := #["300"], setsid := true, stdin := .null, stdout := .null,
-          stderr := .null }
+  let child ← startKept "sleep" #["300"] true
   try
     let path := s!"{dir}/{tag}.sock"
     let listener ← unixListen path
@@ -1122,13 +1114,8 @@ private def withRun (dir tag : String)
       IO.FS.removeFile path
       IO.FS.removeFile s!"{path}.term"
   finally
-    if (← peekNohang child.pid) == .running then
-      discard <| Os.Shell.signalChild child.pid 9
     -- the loop's cleanup reaps the program it stopped
-    try
-      discard child.wait
-    catch _ =>
-      pure ()
+    retireKept child
 
 /-- Open lock files under `dir`, `tag` naming them, until one takes the number `fd` had, keeping
 each that takes a lower number open, which the caller closes (`spares`): the kernel gives the lowest
@@ -1273,9 +1260,9 @@ file changed, 3 when a lock file took a byte, 4 when neither heard the signal wi
 bound. -/
 def signalProbe (dir : String) : IO UInt32 := do
   let (sigRead, sigWrite) ← signalPipe
-  let child ←
-    IO.Process.spawn
-        { cmd := "true", setsid := true, stdin := .null, stdout := .null, stderr := .null }
+  let child ← startKept "true" #[] true
+  close child.output
+  close child.errors
   unless ← waitFor hangMs (return (← peekNohang child.pid) != .running) do
     return 4
   let path := s!"{dir}/signal.sock"

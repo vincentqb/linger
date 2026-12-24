@@ -78,13 +78,17 @@ api_streams="$(code_grep '(stdoutFd|stderrFd|IO[.]e?print|getStdout|getStderr|ge
   || fail "the Lean API writes to a standard stream, runs a process of its own or reads the environment: $api_streams"
 # No other way to write bytes to standard output: no literal descriptor, and no stream write in
 # the program, whose files the os package's writers write. A stream write is a call on a value,
-# `handle.write`; a match arm `| .write` names a step or a decision.
+# `handle.write`; a match arm `| .write` names a step or a decision, and `ExactJSON.write` is
+# ExactJSON's canonical text of a value, which writes nothing.
 ! code_grep '(writeAll|write) (Os[.]Shell[.])?[0-9]' 'Linger/*.lean' \
     ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' \
   || fail "a write names a descriptor by number; use stdoutFd and list the write above"
 ! code_grep '[[:alnum:]_)][.]write[[:space:](]' 'Linger/*.lean' \
     ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' \
     ':!Linger/*/WorldCode/Checks.lean' \
+  | awk '{ code = $0; gsub(/(^|[^[:alnum:]_.])ExactJSON[.]write[[:space:](]/, " ", code)
+      if (code ~ /[[:alnum:]_)][.]write[[:space:](]/) { print; hits++ } }
+    END { exit (hits > 0 ? 0 : 1) }' \
   || fail "a stream write could reach standard output: write files through Os.Shell.replaceFile or Os.Shell.writeFile"
 # One command table: help prints the command line's lines of it (`cli.helpLines`) and then its
 # footer (`cli.helpFooter`, which help_exact states), and a usage error the command line's

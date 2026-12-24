@@ -3,6 +3,7 @@ module
 public import Linger.App.CoreSpec.Serve
 import Linger.App.CoreCode.Codec
 import Linger.App.CoreCode.Serve
+import ExactJSON.Solution.Read
 
 public section
 
@@ -51,9 +52,9 @@ private def Lines.feed (l : Lines) (bytes : List UInt8) : Lines × List Received
   (last, ended.reverse)
 
 /-- **How `serve` reads a line**: as ExactJSON reads JSON, any RFC 8259 text, nested at most
-`Listing.depth` deep (`Value.read`), however it is spelled. -/
+`Listing.depth` deep (`Value.reader`), however it is spelled. -/
 private def readLine (bytes : ByteArray) : Except ExactJSON.ReadError ExactJSON.Value :=
-  ExactJSON.Value.read Linger.Display.Listing.depth bytes
+  (ExactJSON.Value.reader Linger.Display.Listing.depth).run bytes
 
 /-- How `serve` reads its lines and what it reads and writes as JSON, the bundle `one_request`,
 `serve_is_jsonrpc`, `subscriptions_exact`, `writes_clean` and `listing_exact` state: each field is

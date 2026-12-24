@@ -9,7 +9,6 @@ import Linger.App.WorldCode.Api
 import Linger.Selector.CoreCode.Picker
 import Linger.Import.WorldCode
 import Linger.Display.CoreCode.Listing
-import ExactJSON.Codec
 import Linger.Display.CoreCode.View
 import Linger.Target.CoreCode.Name
 import Linger.Target.CoreCode.Remote
@@ -72,7 +71,7 @@ private def call (args : List String) : String :=
 
 /-- A listing of these rows' records, their JSON Lines, as `ls --porcelain` prints them. -/
 private def jsonListing (records : List (List (String × String))) : String :=
-  ExactJSON.encodeLines (records.map Linger.Display.Listing.Record.ofRow).toArray
+  Linger.Display.Listing.jsonLines (records.map Linger.Display.Listing.Record.ofRow)
 
 /-- A listing of sessions with these names and no other field. -/
 private def namesListing (names : List String) : String :=

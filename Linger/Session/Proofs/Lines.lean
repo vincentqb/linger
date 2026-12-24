@@ -1,6 +1,7 @@
 module
 
 public import Linger.Session.CoreSpec
+public import Linger.Session.CoreCode.Lines
 import Linger.Session.Proofs.Process
 import all Linger.Session.CoreCode.Lines
 

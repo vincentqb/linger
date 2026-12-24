@@ -6,6 +6,8 @@ import Linger.App.CoreCode.Peer
 import Linger.App.CoreCode.RemoteClient
 import Linger.App.CoreCode.Serve
 import Linger.Display.CoreCode.Listing
+import ExactJSON.Solution.Read
+import ExactJSON.Solution.Render
 meta import Lean.Compiler.IR.CompilerM
 meta import Lean.Compiler.IR.EmitUtil
 meta import Lean.Elab.Command
@@ -15,6 +17,8 @@ meta import Linger.App.CoreCode.Peer
 meta import Linger.App.CoreCode.RemoteClient
 meta import Linger.App.CoreCode.Serve
 meta import Linger.Display.CoreCode.Listing
+meta import ExactJSON.Solution.Read
+meta import ExactJSON.Solution.Render
 
 /-! Fixtures of the JSON `serve` reads and writes, through ExactJSON and its JSON-RPC: its base64,
 what a connection answers each line, however it is spelled, the parse error's data, ExactJSON's
@@ -47,6 +51,7 @@ error object or a request of `serve`'s, though it is of `session/table/changed`.
 
 namespace Linger.App.Tests.Serve
 
+open ExactJSON.RPC (request notification)
 open Linger.App.Serve
 
 -- base64: what `encode` writes `decode` reads back, at every length mod 3
@@ -130,15 +135,15 @@ def nested (n : Nat) : String :=
 
 #guard
   answers ready "{\"id\":1,\"id\":2,\"jsonrpc\":\"2.0\",\"method\":\"m\"}" ==
-    [unparsed "no JSON text within the depth limit goes on with this character" 11]
+    [unparsed "the table already has this name" 11]
 
 #guard
   answers ready "{\"id\":1,\"jsonrpc\":\"2.0\",\"method\":\"m\"} x" ==
-    [unparsed "no JSON text within the depth limit goes on with this character" 38]
+    [unparsed "no JSON text goes on with this byte" 38]
 
 #guard
   answers ready (nested (Linger.Display.Listing.depth + 1)) ==
-    [unparsed "no JSON text within the depth limit goes on with this character"
+    [unparsed s!"values nested deeper than {Linger.Display.Listing.depth} are refused"
         Linger.Display.Listing.depth]
 
 -- a value that is no request object is an invalid request, with id null: no `jsonrpc`, an id that
@@ -186,7 +191,7 @@ def nested (n : Nat) : String :=
   answers ready
       "{\"id\":4,\"jsonrpc\":\"2.0\",\"method\":\"session/resize\",\"params\":{\"cols\":80.0,\"name\":\"x\",\"rows\":24}}" ==
     [refusal "4"
-        "{\"code\":-32602,\"data\":\"session/resize: cols: expected a natural number, found decimal 80.0\",\"message\":\"Invalid params\"}"]
+        "{\"code\":-32602,\"data\":\"session/resize: cols: expected a natural number, found decimal 8e1\",\"message\":\"Invalid params\"}"]
 
 #guard
   performed ready
@@ -196,9 +201,9 @@ def nested (n : Nat) : String :=
 /-- The command line a method's params are a call of, as text; its codec's reason when it reads
 none, and `none` for a call that is no command line's. -/
 def called (method : String) (params : String) : Option String :=
-  match ExactJSON.Value.read Linger.Display.Listing.depth params.toUTF8 with
+  match (ExactJSON.Value.reader Linger.Display.Listing.depth).run params.toUTF8 with
   | .ok value =>
-    match Method.reader.fromValue? (.table #[(method, value)]) with
+    match Method.reader.fromValue? (.tableOf [(method, value)]) with
     | .ok m => m.call?.map fun call => String.intercalate " " call.words
     | .error why => some why
   | .error _ => none
@@ -292,11 +297,13 @@ def ended (chunks : List String) : List String :=
       0x20 ≤ c.toNat && !(0x7F ≤ c.toNat && c.toNat ≤ 0x9F) && c.toNat != 0x2028 &&
         c.toNat != 0x2029
 
--- `serve`'s lines are canonical: a strict reader reads them
+-- `serve`'s lines are canonical: each is the canonical text of the value ExactJSON reads of it
 #guard
   let out := ExactJSON.RPC.response (.integer 4) (.error (ExactJSON.RPC.parseError ⟨0, "x"⟩))
-  (ExactJSON.Value.readCanonical Linger.Display.Listing.depth
-      ((line out).dropEnd 1).copy.toUTF8).isOk
+  let text := ((line out).dropEnd 1).copy
+  match (ExactJSON.Value.reader Linger.Display.Listing.depth).run text.toUTF8 with
+  | .ok value => ExactJSON.Value.render value == text
+  | .error _ => false
 
 -- `ls --porcelain`: a flag is a JSON boolean, a count a JSON integer, and other fields strings
 #guard
@@ -890,7 +897,7 @@ def peerStart : Table.Peer.State := (Table.Peer.start "x" false).1
 the id 2. -/
 def typed : Table.Peer.State :=
   (Table.Peer.step peerStart
-      (.pane (.ok (request (.integer 1) "ui/input" (.table #[("bytes", .string "")]))))).1
+      (.pane (.ok (request (.integer 1) "ui/input" (.tableOf [("bytes", .string "")]))))).1
 
 /-- The table's first update, of an empty grid. -/
 def firstUpdate : ExactJSON.Value :=
@@ -907,15 +914,16 @@ def firstUpdate : ExactJSON.Value :=
     ["{\"id\":1,\"jsonrpc\":\"2.0\",\"result\":{\"version\":0}}"]
 
 -- a message with no `jsonrpc` is no response: the peer writes nothing and still waits
-#guard peerWrites typed (.table #[("id", .integer 2), ("result", .null)]) == []
+#guard peerWrites typed (.tableOf [("id", .integer 2), ("result", .null)]) == []
 
-#guard (Table.Peer.step typed (.serve (.table #[("id", .integer 2), ("result", .null)]))).1 == typed
+#guard
+  (Table.Peer.step typed (.serve (.tableOf [("id", .integer 2), ("result", .null)]))).1 == typed
 
 -- an answer of the table's request whose error is no error object is no response: the table
 -- stays open, and the peer as it was
 #guard
-  [.table #[("error", .integer 5), ("id", .integer 1)],
-        .table #[("error", .integer 5), ("id", .integer 1), ("jsonrpc", .string "2.0")]].all
+  [.tableOf [("error", .integer 5), ("id", .integer 1)],
+        .tableOf [("error", .integer 5), ("id", .integer 1), ("jsonrpc", .string "2.0")]].all
     fun message => (Table.Peer.step peerStart (.serve message)).1 == peerStart
 
 -- a refusal of the table's request ends the table

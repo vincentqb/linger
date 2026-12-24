@@ -14,6 +14,7 @@ import all Terminal.Proofs.Render.PendingAccumulator
 import all Terminal.Proofs.Render.Shows
 import all Terminal.Proofs.Replay
 import all Terminal.Proofs.Hidden
+public import Terminal.CoreSpec.Classes
 
 /-! # A repaint restores its terminal, read through its accessors
 

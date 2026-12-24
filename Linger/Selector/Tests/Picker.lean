@@ -41,10 +41,10 @@ namespace Linger.Selector.Picker.Tests
 /-- A listing of records whose fields are these rows' text, their JSON Lines, as `ls --porcelain`
 prints records, without cleaning their text. -/
 def listing (records : List (List (String × String))) : String :=
-  ExactJSON.encodeLines
+  Linger.Display.Listing.jsonLines
     (records.map fun record =>
-        (record.foldl (fun held field => held.insertIfNew field.1 (.text field.2)) ∅ :
-          Linger.Display.Listing.Record)).toArray
+      (record.foldl (fun held field => held.insertIfNew field.1 (.text field.2)) ∅ :
+        Linger.Display.Listing.Record))
 
 /-- The targets a listing's text gives, or none when the chooser refuses it. -/
 def listed (text : String) : Option (List String) :=

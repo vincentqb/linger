@@ -25,6 +25,7 @@ answers a control twice, which the effects' counts refuse (`EffectsCounted`). -/
 
 namespace Linger.App.Serve
 
+open ExactJSON.RPC (request notification)
 open ExactJSON (Value)
 open Terminal
 
@@ -91,7 +92,7 @@ theorem names_unsubscribe {key id : Id} (h : (unsubscribeLine key).Names Method.
     ExactJSON.RPC.request?
         (request key "sessions/unsubscribe" (Subscription.json { subscription := key })) =
       some (some key, "sessions/unsubscribe", Subscription.json { subscription := key }) :=
-    request?_request key "sessions/unsubscribe" #[("subscription", key.value)]
+    request?_request key "sessions/unsubscribe" [("subscription", key.value)]
   rcases h with ⟨v, params, hv, opens⟩ | ⟨m, held, ends⟩
   · cases hv
     rw [asked] at opens
@@ -109,7 +110,7 @@ and that is no handshake's, whose call its handling answers at once: what the ha
 no response. -/
 theorem step_notified (s : State) (v : Value) (method : String) (params : Value) (m : Method)
     (asked : ExactJSON.RPC.request? v = some (none, method, params))
-    (read : Method.reader.fromValue? (.table #[(method, params)]) = .ok m)
+    (read : Method.reader.fromValue? (.tableOf [(method, params)]) = .ok m)
     (greets : m.greets = false) (effects : List Effect)
     (answer : Except ExactJSON.RPC.Error (Api.Found × Shows))
     (handled : (handleCall (some none) (s.nextTicket + maxAsks) s m).2 = (effects, .now answer)) :
@@ -131,7 +132,7 @@ theorem unsubscribe_effects (s : State) (version : String) (ready : s.phase = .r
       effects ++ [.respond (ExactJSON.RPC.response key (.ok (result .done {})))] := by
   have h :=
     step_answered_call s _ key _ _ _
-      (request?_request key "sessions/unsubscribe" #[("subscription", key.value)])
+      (request?_request key "sessions/unsubscribe" [("subscription", key.value)])
       (read_unsubscribe key) rfl (unsubscribe s key).1 effects (.ok (.done, {}))
       (by
         simp only [handleCall, ready, readyCall]; rw [← handled])
@@ -141,7 +142,7 @@ theorem unsubscribe_effects (s : State) (version : String) (ready : s.phase = .r
 theorem unsubscribing_line (key : Id) : unsubscribing (unsubscribeLine key) = true := by
   show
     (ExactJSON.RPC.request?
-            (request key "sessions/unsubscribe" (.table #[("subscription", key.value)]))).any
+            (request key "sessions/unsubscribe" (.tableOf [("subscription", key.value)]))).any
         (fun r => r.2.1 == "sessions/unsubscribe") =
       true
   rw [request?_request]
@@ -183,9 +184,8 @@ theorem typedNote_line :
           (Keys.json { data := Base64.encode [97], subscription := .integer 2 })) =
       some
         (none, "session/input",
-          Keys.json { data := Base64.encode [97], subscription := .integer 2 }) := by
-  simp [ExactJSON.RPC.request?, notification, Keys.json, List.lookup, ExactJSON.RPC.params?,
-    ExactJSON.RPC.id?]
+          Keys.json { data := Base64.encode [97], subscription := .integer 2 }) :=
+  ExactJSON.RPC.request?_notification _ rfl
 
 /-- At the attach open, `session/input` as a notification relays its keys once. -/
 theorem relays_once :
@@ -255,6 +255,66 @@ def sendBatch : Event := .received (.ok (.array #[sendNote, dropNote]))
 /-- `session/kill` of the session `a`, as the request 1, alone in a batch. -/
 def killBatch : Event :=
   .received (.ok (.array #[request (.integer 1) "session/kill" (Named.json { name := "a" })]))
+
+/-- `session/send` of the byte `a` to the session `a`, as a notification, reads as its call. -/
+theorem request?_sendNote :
+    ExactJSON.RPC.request? sendNote =
+      some (none, "session/send", Sending.json { data := Base64.encode [97], name := "a" }) :=
+  ExactJSON.RPC.request?_notification _ rfl
+
+/-- `sessions/unsubscribe` of the subscription 9, as a notification, reads as its call. -/
+theorem request?_dropNote :
+    ExactJSON.RPC.request? dropNote =
+      some (none, "sessions/unsubscribe", Subscription.json ⟨.integer 9⟩) :=
+  ExactJSON.RPC.request?_notification _ rfl
+
+/-- The calls of `sendBatch`: `session/send` of the byte `a` to the session `a`, then
+`sessions/unsubscribe` of the subscription 9. -/
+theorem calls_sendBatch :
+    Calls Method.reader (.ok (.array #[sendNote, dropNote])) =
+      [.«session/send» (Base64.encode [97]) "a", .«sessions/unsubscribe» (.integer 9)] :=
+  Calls_two Method.reader request?_sendNote
+    (Method.reader_json (.«session/send» (Base64.encode [97]) "a")) request?_dropNote
+    (read_unsubscribe (.integer 9))
+
+/-- The call of `killBatch`: `session/kill` of the session `a`. -/
+theorem calls_killBatch :
+    Calls Method.reader
+        (.ok (.array #[request (.integer 1) "session/kill" (Named.json { name := "a" })])) =
+      [.«session/kill» "a"] :=
+  Calls_one Method.reader (request?_request (.integer 1) "session/kill" _)
+    (Method.reader_json (.«session/kill» "a"))
+
+/-- **After a clean handshake, `sendBatch` performs `session/send` under the ticket 0**, and the
+batch's response waits for it. -/
+theorem step_sendBatch :
+    ∃ req input,
+      (step ({ stage := .ready protocolVersion, clientName := "leanvim" } : StateRec)
+            (.received (.ok (.array #[sendNote, dropNote])))).2 =
+        [.perform (.call 0) "session/send" req input "leanvim"] := by
+  simp only [step]
+  rewrite [received_none (rfl : single (.ok (.array #[sendNote, dropNote])) = none)]
+  unfold handleLine
+  rewrite [calls_sendBatch]
+  exact ⟨_, _, rfl⟩
+
+/-- **After a clean handshake, `killBatch` performs `session/kill` of the session `a` under the
+ticket 0**, and the batch's response waits for it. -/
+theorem step_killBatch :
+    ∃ input,
+      (step ({ stage := .ready protocolVersion, clientName := "leanvim" } : StateRec)
+            (.received
+              (.ok
+                (.array #[request (.integer 1) "session/kill" (Named.json { name := "a" })])))).2 =
+        [.perform (.call 0) "session/kill" (.kill "a") input "leanvim"] := by
+  simp only [step]
+  rewrite [received_none
+      (rfl :
+        single (.ok (.array #[request (.integer 1) "session/kill" (Named.json { name := "a" })])) =
+          none)]
+  unfold handleLine
+  rewrite [calls_killBatch]
+  exact ⟨_, rfl⟩
 
 /-! ## The refutations -/
 
@@ -438,9 +498,9 @@ theorem SubscriptionsExact.rejects_subscribesTwice :
         .perform (.stream (.integer 2)) "sessions/subscribe" req bytes "leanvim"] := by
     rw [twice_snd _ _ _ once]
     rfl
-  rw [effects] at performs
+  rw [effects, json_reader, json_request?] at performs
   exact
-    not_two_sublist (requests_single (request?_request (.integer 2) "sessions/subscribe" #[]))
+    not_two_sublist (requests_single (request?_request (.integer 2) "sessions/subscribe" []))
       performs
 
 /-- **A connection that performs `session/send` again at a batch of notifications** performs twice
@@ -456,15 +516,29 @@ theorem SubscriptionsExact.rejects_sendsTwice :
     (h.2.2.2.2.1.2.2.2.2 cleanHandshake sendBatch).2.2
   rw [reach_twice] at counted
   obtain ⟨-, performs, -⟩ := counted
-  obtain ⟨t, req, input, client, effects⟩ :
-    ∃ t req input client,
-      (twice (sentAgain json.reader step) step (reach State.init step cleanHandshake) sendBatch).2 =
-        [.perform (.call t) "session/send" req input client,
-          .perform (.call t) "session/send" req input client] :=
-    by
+  obtain ⟨req, input, stepped⟩ := step_sendBatch
+  have picked :
+    sentAgain json.reader step
+        ({ stage := .ready protocolVersion, clientName := "leanvim" } : StateRec)
+        (.received (.ok (.array #[sendNote, dropNote])))
+        (.perform (.call 0) "session/send" req input "leanvim") =
+      true := by
+    simp only [sentAgain, notifies, stepped, json_reader, calls_sendBatch, List.all_cons,
+      List.all_nil, request?_sendNote, request?_dropNote]
+    rfl
+  have effects :
+    (twice (sentAgain json.reader step) step (reach State.init step cleanHandshake) sendBatch).2 =
+      [.perform (.call 0) "session/send" req input "leanvim",
+        .perform (.call 0) "session/send" req input "leanvim"] := by
     rw [reach_cleanHandshake]
-    exact ⟨_, _, _, _, rfl⟩
-  obtain ⟨x, asked⟩ : ∃ x, sendBatch.requests json.reader json.request? = [x] := ⟨_, rfl⟩
+    unfold sendBatch twice
+    rewrite [stepped, List.filter_cons_of_pos picked]
+    rfl
+  obtain ⟨x, asked⟩ : ∃ x, sendBatch.requests json.reader json.request? = [x] := by
+    rewrite [json_reader, json_request?]
+    show ∃ x, (Calls Method.reader (.ok (.array #[sendNote, dropNote]))).filterMap _ = [x]
+    rewrite [calls_sendBatch]
+    exact ⟨_, rfl⟩
   rw [effects, asked] at performs
   exact not_two_sublist (l := [x]) (Nat.le_refl 1) performs
 
@@ -480,17 +554,29 @@ theorem SubscriptionsExact.rejects_performsAs :
     (h.2.2.2.2.1.2.2.2.2 cleanHandshake killBatch).2.2
   rw [reach_states State.init (performsAs_fst (.kill "b")) cleanHandshake] at counted
   obtain ⟨-, performs, -⟩ := counted
-  obtain ⟨t, input, client, effects⟩ :
-    ∃ t input client,
-      (performsAs (.kill "b") step (reach State.init step cleanHandshake) killBatch).2 =
-        [.perform (.call t) "session/kill" (.kill "b") input client] :=
-    by
+  obtain ⟨input, stepped⟩ := step_killBatch
+  have effects :
+    (performsAs (.kill "b") step (reach State.init step cleanHandshake) killBatch).2 =
+      [.perform (.call 0) "session/kill" (.kill "b") input "leanvim"] := by
     rw [reach_cleanHandshake]
-    exact ⟨_, _, _, rfl⟩
+    simp only [killBatch, performsAs]
+    rewrite [stepped]
+    rfl
   obtain ⟨input', asked⟩ :
     ∃ input',
       killBatch.requests json.reader json.request? = [("session/kill", .kill "a", input')] :=
-    ⟨_, rfl⟩
+    by
+    rewrite [json_reader, json_request?]
+    show
+      ∃ input',
+        (Calls Method.reader
+                (.ok
+                  (.array
+                    #[request (.integer 1) "session/kill" (Named.json { name := "a" })]))).filterMap
+            _ =
+          [("session/kill", Api.Request.kill "a", input')]
+    rewrite [calls_killBatch]
+    exact ⟨_, rfl⟩
   rw [effects, asked] at performs
   have same := List.mem_singleton.mp (List.singleton_sublist.mp performs)
   simp at same

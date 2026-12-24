@@ -33,6 +33,7 @@ what passed at the host's (`Table.Joined`). -/
 
 namespace Linger.App.Serve
 
+open ExactJSON.RPC (request notification)
 open ExactJSON (Value)
 
 /-! ## A table's looks, event by event -/

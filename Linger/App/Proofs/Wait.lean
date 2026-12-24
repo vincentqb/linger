@@ -1,6 +1,7 @@
 module
 
 public import Linger.Session.CoreSpec.Values
+public import Linger.App.CoreSpec.Commands
 import all Linger.App.CoreSpec
 import all Linger.App.CoreCode.Wait
 import all Linger.Session.CoreCode
@@ -41,6 +42,10 @@ theorem ending_failed (e : Linger.Session.Ending) : e.answer = .failed ↔ e = .
   | program o => simp [Linger.Session.Ending.answer, outcome_failed]
   | saved signal => simp [Linger.Session.Ending.answer]
   | dismissed => simp [Linger.Session.Ending.answer]
+
+/-- No program's ending answers that no session has the name. -/
+theorem outcome_answer_ne_notFound (outcome : Linger.Session.Outcome) :
+    outcome.answer ≠ .notFound := by cases outcome <;> simp [Linger.Session.Outcome.answer]
 
 /-- **`wait` could not find out only when that is so**: the ending is unknown, or the name has
 stayed held, with no daemon answering, for `heldNameMs` since the look that first found it so.

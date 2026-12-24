@@ -2,16 +2,18 @@ module
 
 public import Linger.App.CoreCode.Codec
 import ExactJSON.Lawful
+import ExactJSON.Solution.Lookup
+public import ExactJSON.Solution.Render
 import Linger.Display.Proofs.Record
 
 @[expose] public section
 
 /-! # The codecs of `serve`'s typed values are lawful and write what the spec states
 
-Each typed value's codec reads back what it writes, as a valid value, and reads a value as what
-writing writes of the part of it the type sees (`ExactJSON.LawfulValue`), which ExactJSON derives
-(`derive_json`); and it writes the object `Linger.App.CoreSpec` states of its type, so a value is
-read exactly (`exactly`) when it is the object some typed value writes. -/
+Each typed value's codec reads back what it writes, and reads a value as what writing writes of
+the part of it the type sees (`ExactJSON.LawfulValue`), which ExactJSON derives (`derive_json`);
+and it writes the object `Linger.App.CoreSpec` states of its type, so a value is read exactly
+(`exactly`) when it is the object some typed value writes. -/
 
 namespace Linger.App.Serve
 
@@ -29,7 +31,6 @@ instance : LawfulValue Id where
   view_toValue _ := rfl
   view_part w := Value.Part.refl w
   view_max _ _ h := h
-  toValue_valid id := by cases id <;> rfl
 
 /-- **A colour's codec is lawful**: it reads a natural integer as a palette index and a string as a
 24-bit colour, and nothing else. -/
@@ -63,7 +64,6 @@ instance : LawfulValue Hue where
   view_toValue _ := rfl
   view_part w := Value.Part.refl w
   view_max _ _ h := h
-  toValue_valid h := by cases h <;> rfl
 
 derive_json LawfulValue for NoParams, Named, Listed, Attaching, Tabling, Starting, Sending,
   Renaming, Capturing, Resizing, Subscription, Keys, Stroke, Strokes, Sized, Info, Initialize,
@@ -103,8 +103,8 @@ theorem toValue_hue (h : Hue) : toValue h = h.json := rfl
 @[simp]
 theorem toValue_id (id : Id) : toValue id = id.value := rfl
 
-theorem table_mk (l l' : List (String × Value)) (h : l = l') :
-    Value.table ⟨l⟩ = Value.table l'.toArray := by
+theorem tableOf_congr (l l' : List (String × Value)) (h : l = l') :
+    Value.tableOf l = Value.tableOf l' := by
   subst h; rfl
 
 theorem toValue_record (record : Record) : toValue record = record.json :=
@@ -125,7 +125,7 @@ macro "codec_eq" " [" more:Lean.Parser.Tactic.simpLemma,* "]" : tactic =>
          toValue_record, toValue_records, NoParams.json, Named.json, Listed.json, Attaching.json,
          Tabling.json, Starting.json, Sending.json, Renaming.json, Capturing.json, Resizing.json,
          Subscription.json, Keys.json, Sized.json, Info.json, Initialize.json, Style.json, $more,*]
-       try exact table_mk _ _ (by simp)))
+       try exact tableOf_congr _ _ (by simp)))
 
 theorem toValue_listed (p : Listed) : toValue p = p.json := by codec_eq []
 
@@ -231,7 +231,9 @@ theorem toValue_welcome (w : Welcome) : toValue w = w.json := by
 
 /-- A result's first member is its answer. -/
 theorem Result.json_answer (r : Result) : member? "answer" r.json = some (.string r.answer) := by
-  simp [Result.json, member?, List.lookup]
+  change r.json.get? "answer" = _
+  rw [Result.json, get?_tableOf]
+  simp
 
 /-! ## The lines linger writes a host's `serve`
 
@@ -244,8 +246,8 @@ what linger writes a host's `serve` is what it wrote. -/
 theorem Remote.request_render (id : Nat) (method : String) (params : Value) :
     Remote.request Value.render id method params =
       (Value.render
-            (.table
-              #[("id", .integer id), ("jsonrpc", .string "2.0"), ("method", .string method),
+            (.tableOf
+              [("id", .integer id), ("jsonrpc", .string "2.0"), ("method", .string method),
                 ("params", params)])).push
         '\n' := rfl
 
@@ -254,8 +256,8 @@ increasing key. -/
 theorem Remote.notification_render (method : String) (params : Value) :
     Remote.notification Value.render method params =
       (Value.render
-            (.table
-              #[("jsonrpc", .string "2.0"), ("method", .string method), ("params", params)])).push
+            (.tableOf
+              [("jsonrpc", .string "2.0"), ("method", .string method), ("params", params)])).push
         '\n' := rfl
 
 end Linger.App.Serve

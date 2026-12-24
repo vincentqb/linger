@@ -1,6 +1,7 @@
 module
 
 import all Linger.Os.CoreCode.Env
+public import Linger.Os.CoreSpec
 
 /-! Environment policies, decided for every value of the variable, including unset
 and empty. The runtime reads each variable once into these functions, the fields of

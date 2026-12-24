@@ -9,6 +9,8 @@ import all Linger.App.CoreCode.Named
 import all Linger.App.Proofs.Client
 import Linger.Session.Proofs.Process
 import all Linger.Session.Proofs.Start
+import Linger.App.Proofs.Recovery
+import all Linger.App.Proofs.Wait
 
 /-! # What a name keeps, every command reads alike
 
@@ -72,10 +74,6 @@ theorem Kept.of_pane (record : Option (List UInt8)) (checkpoint final pane : Boo
     · rfl
   · rfl
 
-/-- No program's ending answers that no session has the name. -/
-theorem outcome_answer_ne_notFound (outcome : Session.Outcome) : outcome.answer ≠ .notFound := by
-  cases outcome <;> simp [Session.Outcome.answer]
-
 /-- linger's session process resumes a name no daemon answers for exactly when it has a
 checkpoint. -/
 theorem process_resumes_nobody (checkpoint : Bool) :
@@ -138,13 +136,16 @@ theorem kept_alike_holds : KeptAlike client Session.process := by
     cases checkpoint
     · cases final
       · rcases Kept.of_bare record pane with ⟨_, kept⟩ | ⟨kept, _⟩ | ⟨dismissed, kept⟩
-        · simp [kept, Kept.answer, Kill.discard, Session.Ending.answer, outcome_answer_ne_notFound]
+        · simp [kept, Kept.answer, Kill.discard, Session.Ending.answer,
+            Wait.outcome_answer_ne_notFound]
         · simp [kept, Kept.answer, Kill.discard]
         · cases dismissed <;> simp [kept, Kept.answer, Kill.discard, Session.Ending.answer]
       · obtain ⟨_, kept⟩ := Kept.of_final record pane
-        simp [kept, Kept.answer, Kill.discard, Session.Ending.answer, outcome_answer_ne_notFound]
+        simp [kept, Kept.answer, Kill.discard, Session.Ending.answer,
+          Wait.outcome_answer_ne_notFound]
     · rcases Kept.of_checkpoint record final pane with ⟨_, kept⟩ | ⟨signal, kept⟩
-      · simp [kept, Kept.answer, Kill.discard, Session.Ending.answer, outcome_answer_ne_notFound]
+      · simp [kept, Kept.answer, Kill.discard, Session.Ending.answer,
+          Wait.outcome_answer_ne_notFound]
       · cases signal <;>
           simp [kept, Kept.answer, Kill.discard, Session.Ending.answer, Session.Outcome.answer]
   · intro name record final

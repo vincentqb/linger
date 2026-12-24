@@ -14,6 +14,7 @@ import all Terminal.Proofs.Render.Modes
 import all Terminal.Proofs.Render.Sticky
 import all Terminal.Proofs.Conform.Parse
 import all Terminal.Proofs.Conform.Screen
+public import Terminal.CoreSpec
 
 /-! # The emulator conforms to the reference
 

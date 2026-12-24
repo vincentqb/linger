@@ -16,6 +16,7 @@ import all Terminal.CoreCode.Render
 import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.Renderable
 import all Terminal.Proofs.Render.PendingGlyph
+import all Linger.App.Proofs.Frame
 
 /-! # A session's screen as serve-table 2's table: one renderer, exact frames, a peer that projects
 
@@ -37,6 +38,7 @@ and hands `serve` the keys and sizes of a writable table, which a read-only one 
 
 namespace Linger.App.Serve
 
+open ExactJSON.RPC (request notification)
 open ExactJSON (Value)
 
 /-! ## Runs of cells -/
@@ -1027,7 +1029,7 @@ request's answer, by its id. -/
 theorem step_answered_call (s : State) (v : ExactJSON.Value) (n : Id) (method : String)
     (params : ExactJSON.Value) (m : Method)
     (asked : ExactJSON.RPC.request? v = some (some n, method, params))
-    (read : Method.reader.fromValue? (.table #[(method, params)]) = .ok m)
+    (read : Method.reader.fromValue? (.tableOf [(method, params)]) = .ok m)
     (greets : m.greets = false) (after : State) (effects : List Effect)
     (answer : Except ExactJSON.RPC.Error (Api.Found × Shows))
     (handled :
@@ -1053,7 +1055,7 @@ the handling does, and no answer yet. -/
 theorem step_streamed_call (s : State) (v : ExactJSON.Value) (n : Id) (method : String)
     (params : ExactJSON.Value) (m : Method)
     (asked : ExactJSON.RPC.request? v = some (some n, method, params))
-    (read : Method.reader.fromValue? (.table #[(method, params)]) = .ok m)
+    (read : Method.reader.fromValue? (.tableOf [(method, params)]) = .ok m)
     (greets : m.greets = false) (after : State) (effects : List Effect)
     (handled :
       handleCall (some (some n)) (s.nextTicket + maxAsks) s m = (after, effects, .stream)) :
@@ -1113,7 +1115,7 @@ theorem typing_line (n key : Id) (data : String) :
     ExactJSON.RPC.request? (request n "session/input" (Keys.json { data, subscription := key })) =
         some (some n, "session/input", Keys.json { data, subscription := key }) ∧
       Method.reader.fromValue?
-          (.table #[("session/input", Keys.json { data, subscription := key })]) =
+          (.tableOf [("session/input", Keys.json { data, subscription := key })]) =
         .ok (.«session/input» data key) :=
   ⟨request?_request n "session/input" _, Method.reader_json (.«session/input» data key)⟩
 
@@ -1123,7 +1125,7 @@ theorem sizing_line (n key : Id) (cols rows : Nat) :
           (request n "session/resize" (Sized.json { cols, rows, subscription := key })) =
         some (some n, "session/resize", Sized.json { cols, rows, subscription := key }) ∧
       Method.reader.fromValue?
-          (.table #[("session/resize", Sized.json { cols, rows, subscription := key })]) =
+          (.tableOf [("session/resize", Sized.json { cols, rows, subscription := key })]) =
         .ok (.«session/resize» cols none rows (some key)) :=
   ⟨request?_request n "session/resize" _,
     Method.reader_json (.«session/resize» cols none rows (some key))⟩
@@ -1283,7 +1285,7 @@ theorem detaching_line (n key : Id) :
           (request n "session/detach" (Subscription.json { subscription := key })) =
         some (some n, "session/detach", Subscription.json { subscription := key }) ∧
       Method.reader.fromValue?
-          (.table #[("session/detach", Subscription.json { subscription := key })]) =
+          (.tableOf [("session/detach", Subscription.json { subscription := key })]) =
         .ok (.«session/detach» none (some key)) :=
   ⟨request?_request n "session/detach" _, Method.reader_json (.«session/detach» none (some key))⟩
 
@@ -1462,9 +1464,9 @@ theorem attach_host (s : State) (version : String) (ready : s.phase = .ready ver
 /-! ## Notifications of a conversation, and an unsubscribe -/
 
 /-- A notification `serve` writes is a request object with no id, with its method and params. -/
-theorem notification_request? (method : String) (ms : Array (String × Value)) :
-    ExactJSON.RPC.request? (notification method (.table ms)) = some (none, method, .table ms) := by
-  simp [ExactJSON.RPC.request?, notification, List.lookup, ExactJSON.RPC.params?, ExactJSON.RPC.id?]
+theorem notification_request? (method : String) (ms : List (String × Value)) :
+    ExactJSON.RPC.request? (notification method (.tableOf ms)) =
+      some (none, method, .tableOf ms) := ExactJSON.RPC.request?_notification method rfl
 
 /-- `session/input` as a notification, as `typingNote` writes it, is read as its call. -/
 theorem typingNote_line (key : Id) (data : String) :
@@ -1472,7 +1474,7 @@ theorem typingNote_line (key : Id) (data : String) :
           (notification "session/input" (Keys.json { data, subscription := key })) =
         some (none, "session/input", Keys.json { data, subscription := key }) ∧
       Method.reader.fromValue?
-          (.table #[("session/input", Keys.json { data, subscription := key })]) =
+          (.tableOf [("session/input", Keys.json { data, subscription := key })]) =
         .ok (.«session/input» data key) :=
   ⟨notification_request? "session/input" _, Method.reader_json (.«session/input» data key)⟩
 
@@ -1483,7 +1485,7 @@ theorem sizingNote_line (key : Id) (cols rows : Nat) :
           (notification "session/resize" (Sized.json { cols, rows, subscription := key })) =
         some (none, "session/resize", Sized.json { cols, rows, subscription := key }) ∧
       Method.reader.fromValue?
-          (.table #[("session/resize", Sized.json { cols, rows, subscription := key })]) =
+          (.tableOf [("session/resize", Sized.json { cols, rows, subscription := key })]) =
         .ok (.«session/resize» cols none rows (some key)) :=
   ⟨notification_request? "session/resize" _,
     Method.reader_json (.«session/resize» cols none rows (some key))⟩
@@ -1494,7 +1496,7 @@ no response. -/
 theorem step_noted_call (s : State) (v : ExactJSON.Value) (method : String)
     (params : ExactJSON.Value) (m : Method)
     (asked : ExactJSON.RPC.request? v = some (none, method, params))
-    (read : Method.reader.fromValue? (.table #[(method, params)]) = .ok m)
+    (read : Method.reader.fromValue? (.tableOf [(method, params)]) = .ok m)
     (greets : m.greets = false) (after : State) (effects : List Effect)
     (answer : Except ExactJSON.RPC.Error (Api.Found × Shows))
     (handled :
@@ -1645,7 +1647,7 @@ theorem unsubscribing_line (n key : Id) :
           (request n "sessions/unsubscribe" (Subscription.json { subscription := key })) =
         some (some n, "sessions/unsubscribe", Subscription.json { subscription := key }) ∧
       Method.reader.fromValue?
-          (.table #[("sessions/unsubscribe", Subscription.json { subscription := key })]) =
+          (.tableOf [("sessions/unsubscribe", Subscription.json { subscription := key })]) =
         .ok (.«sessions/unsubscribe» key) :=
   ⟨request?_request n "sessions/unsubscribe" _, Method.reader_json (.«sessions/unsubscribe» key)⟩
 
@@ -1860,26 +1862,6 @@ theorem controls_reach_spec (s : State) (version : String) (ready : s.phase = .r
 
 /-! ## Key events reach their session as its terminal asks for them -/
 
-/-- The link of a watch with a bridge to a host is that bridge. -/
-theorem Watch.link_of_far {w : Watch Session.Wire.Decoder} {far : Far}
-    (bridged : w.far? = some far) : w.link? = some (.far far) := by
-  cases w with
-  | stream _ _ _ link =>
-    cases link with
-    | near _ => simp [Watch.far?] at bridged
-    | far bridge =>
-      simp only [Watch.far?, Option.some.injEq] at bridged
-      rw [bridged]
-      rfl
-  | table _ _ _ _ _ _ link =>
-    cases link with
-    | near _ => simp [Watch.far?] at bridged
-    | far bridge =>
-      simp only [Watch.far?, Option.some.injEq] at bridged
-      rw [bridged]
-      rfl
-  | _ => simp [Watch.far?] at bridged
-
 /-- A watch of this host's session has no bridge to a host. -/
 theorem Watch.unbridged_of_near {w : Watch Session.Wire.Decoder} {near : Near}
     (local_ : w.near? = some near) (far : Far) : w.link? ≠ some (.far far) := by
@@ -1922,7 +1904,7 @@ theorem keying_line (n key : Id) (strokes : List Stroke) :
           (request n "session/keys" (Strokes.json { events := strokes, subscription := key })) =
         some (some n, "session/keys", Strokes.json { events := strokes, subscription := key }) ∧
       Method.reader.fromValue?
-          (.table #[("session/keys", Strokes.json { events := strokes, subscription := key })]) =
+          (.tableOf [("session/keys", Strokes.json { events := strokes, subscription := key })]) =
         .ok (.«session/keys» strokes key) :=
   ⟨request?_request n "session/keys" _, Method.reader_json (.«session/keys» strokes key)⟩
 
@@ -1932,7 +1914,7 @@ theorem keyingNote_line (key : Id) (strokes : List Stroke) :
           (notification "session/keys" (Strokes.json { events := strokes, subscription := key })) =
         some (none, "session/keys", Strokes.json { events := strokes, subscription := key }) ∧
       Method.reader.fromValue?
-          (.table #[("session/keys", Strokes.json { events := strokes, subscription := key })]) =
+          (.tableOf [("session/keys", Strokes.json { events := strokes, subscription := key })]) =
         .ok (.«session/keys» strokes key) :=
   ⟨notification_request? "session/keys" _, Method.reader_json (.«session/keys» strokes key)⟩
 
@@ -2016,7 +1998,7 @@ theorem keys_reach_spec (s : State) (version : String) (ready : s.phase = .ready
             rw [converseKeys_near read unbridged,
               converse_local s _ key _ w near held writable local_]
             rfl)
-  · have link := Watch.link_of_far bridged
+  · have link := far?_link bridged
     refine ⟨fun fit => ?_, fun unfit => ?_, fun fit => ?_, fun unfit => ?_⟩
     · refine ⟨Far.groups true events, Far.groups_flatten true events, Far.groups_fit fit, ?_⟩
       exact
@@ -2191,8 +2173,8 @@ theorem controls_reach_rejects_typesAlways (s : State)
       readOnly
   have asked := (typing_line (.integer 3) (.integer 2) "").1
   simp only [typing, typesAlways, asked] at refused
-  simp [Keys.json, member?, List.lookup, ExactJSON.RPC.RequestId.of?, ExactJSON.RPC.RequestId.value,
-    Base64.decode] at refused
+  simp [Keys.json, member?_tableOf, List.lookup, ExactJSON.RPC.RequestId.of?,
+    ExactJSON.RPC.RequestId.value, Base64.decode] at refused
 
 /-- A step that answers a control forwarded to a host `done` at once, before the host answers it,
 as `hasty` does, at any state that holds a writable attach or table over a bridge that awaits
@@ -2445,7 +2427,7 @@ theorem Peer.toValue_control (c : Peer.Control) : toValue c = c.json := by
   cases c with
   | «ui/keys» events =>
     exact
-      congrArg (fun v => Value.table #[("ui/keys", Value.table #[("events", v)])])
+      congrArg (fun v => Value.tableOf [("ui/keys", Value.tableOf [("events", v)])])
         (toValue_strokeList events)
   | _ => rfl
 
@@ -2456,7 +2438,20 @@ theorem Peer.Control.reader_lawful :
     @LawfulValue Peer.Control ⟨Peer.Control.json⟩ Peer.Control.reader := by
   rw [show Peer.Control.json = (toValue : Peer.Control → Value) from
       funext fun c => (Peer.toValue_control c).symm]
-  exact inferInstance
+  have lawful : LawfulValue Peer.Control := inferInstance
+  have reads :
+    ∀ (c : Peer.Control) w,
+      Peer.Control.reader.fromValue? w = .ok c ↔
+        (fromValue? w : Except String Peer.Control) = .ok c := by
+    intro c w
+    show
+      Except.mapError (Peer.Control.refusal w) (fromValue? w : Except String Peer.Control) = .ok c ↔
+        _
+    cases (fromValue? w : Except String Peer.Control) <;> simp [Except.mapError]
+  exact
+    @LawfulValue.mk Peer.Control _ Peer.Control.reader
+      (fun c w => (reads c w).trans (lawful.fromValue_iff c w)) lawful.view_toValue lawful.view_part
+      lawful.view_max
 
 /-- The peer reads a control's object as the control. -/
 theorem Peer.Control.reader_json (c : Peer.Control) :
@@ -2470,7 +2465,7 @@ theorem Peer.Control.reader_view :
     Peer.Control.reader.view = Params.callView Peer.Control.params := funext fun _ => rfl
 
 /-- **The peer reads controls as `Peer.Control.params` states them**: lawfully, seeing what their
-params see, and refusing a control of valid params saying why as `Params.callWhy` does. -/
+params see, and refusing a control saying why as `Params.callWhy` does. -/
 theorem Peer.Control.reader_reads :
     Params.Reads Peer.Control.json Peer.Control.reader Peer.Control.params :=
   ⟨Peer.Control.reader_lawful, Peer.Control.reader_view, Peer.Control.reader_says⟩
@@ -2478,12 +2473,12 @@ theorem Peer.Control.reader_reads :
 /-- How the peer refuses a control it does not read: as `serve` refuses a call it does not read. -/
 theorem Peer.refusal_reader (method : String) (params : Value) :
     Peer.refusal Peer.Control.reader method params =
-      match Peer.Control.reader.fromValue? (.table #[(method, params)]) with
+      match Peer.Control.reader.fromValue? (.tableOf [(method, params)]) with
       | .ok _ => none
       | .error why => some (Peer.callError method params why) := by
   unfold Peer.refusal ExactJSON.RPC.call Peer.callError
   simp only
-  cases Peer.Control.reader.fromValue? (.table #[(method, params)]) <;> rfl
+  cases Peer.Control.reader.fromValue? (.tableOf [(method, params)]) <;> rfl
 
 /-- Once a peer's table ended, its step does nothing. -/
 theorem Peer.step_ended {s : Peer.State} (h : Peer.State.ended s = true) (ev : Peer.Event) :
@@ -2502,7 +2497,7 @@ theorem Peer.step_serve {s : Peer.State} (h : Peer.State.ended s = false) (messa
 and else hands `serve` its request under its next id, which it waits for. -/
 theorem Peer.control_read (s : Peer.State) (id : Id) (method : String) (params : Value)
     (c : Peer.Control)
-    (read : Peer.Control.reader.fromValue? (.table #[(method, params)]) = .ok c) :
+    (read : Peer.Control.reader.fromValue? (.tableOf [(method, params)]) = .ok c) :
     Peer.control s id method params =
       if Peer.State.readOnly s then (s, [.write (RPC.response id (.error readOnlyRefused))])
       else
@@ -2590,28 +2585,57 @@ theorem Peer.response_members (key : Id) (r : Except RPC.Error Value) :
         (match r with
         | .ok _ => none
         | .error e => some e.value) := by
-  cases r <;> simp [RPC.response, member?, List.lookup]
+  cases r <;> simp [RPC.response, member?_tableOf, List.lookup]
+
+/-- The frame of an object built of members is the object of them but the subscription and
+`closed`. -/
+theorem Peer.frame_tableOf (l : List (String × Value)) :
+    Peer.frame (Value.tableOf l) =
+      Value.tableOf (l.filter fun m => m.1 != "subscription" && m.1 != "closed") := by
+  obtain ⟨ms, eq, listed⟩ := tableOf_members l
+  rw [eq]
+  exact tableOf_filterKeys l (fun k => k != "subscription" && k != "closed") ms listed
 
 /-- An update's frame is its members but the subscription and `closed`, serve-table 2's frame. -/
 theorem Peer.frame_update (f : Frame) (closed : Option Result) :
     Peer.frame (update Peer.table f closed) = f.json := by
   cases closed <;>
-    simp [Peer.frame, update, Frame.json, Frame.lead, Frame.head, Frame.tail, optional]
+    simp [Peer.frame_tableOf, update, Frame.json, Frame.lead, Frame.head, Frame.tail, optional]
+
+/-- An update of a table as a wrong peer reads it (`Peer.unclosed`) is the update of its members
+but `closed`. -/
+theorem Peer.unclosed_tableOf (l : List (String × Value)) :
+    Peer.unclosed (notification "session/table/changed" (.tableOf l)) =
+      notification "session/table/changed" (.tableOf (l.filter fun m => m.1 != "closed")) := by
+  obtain ⟨ms, eq, listed⟩ := tableOf_members l
+  have method :
+    member? "method" (notification "session/table/changed" (.tableOf l)) =
+      some (.string "session/table/changed") := by
+    simp [notification, member?_tableOf, List.lookup]
+  have params :
+    member? "params" (notification "session/table/changed" (.tableOf l)) = some (.table ms) := by
+    simp [notification, member?_tableOf, List.lookup, eq]
+  simp only [Peer.unclosed, method, params]
+  exact
+    congrArg (notification "session/table/changed")
+      (tableOf_filterKeys l (fun k => k != "closed") ms listed)
 
 /-- An update's number. -/
 theorem Peer.update_version (f : Frame) (closed : Option Result) :
     Peer.integer? "version" (update Peer.table f closed) = some f.version := by
   cases closed <;>
-    simp [Peer.integer?, update, Frame.lead, Frame.head, Frame.tail, member?, optional, List.lookup]
+    simp [Peer.integer?, update, Frame.lead, Frame.head, Frame.tail, member?_tableOf, optional,
+      List.lookup]
 
 /-- An update's `closed`, how the table ended on its last. -/
 theorem Peer.update_closed (f : Frame) (closed : Option Result) :
     member? "closed" (update Peer.table f closed) = closed.map Result.json := by
-  cases closed <;> simp [update, Frame.lead, Frame.head, Frame.tail, member?, optional, List.lookup]
+  cases closed <;>
+    simp [update, Frame.lead, Frame.head, Frame.tail, member?_tableOf, optional, List.lookup]
 
 /-- An update of the table reads as a notification of it. -/
 theorem Peer.notification?_update (method : String) (f : Frame) (closed : Option Result) :
-    notification? (notification method (update Peer.table f closed)) =
+    ExactJSON.RPC.notification? (notification method (update Peer.table f closed)) =
       some (method, update Peer.table f closed) := notification?_table method _
 
 /-- What the peer does with an update of its table: it writes its frame, holds its number and, on
@@ -2785,7 +2809,7 @@ theorem Peer.heard_asked (s : Peer.State) (read : Except ReadError Value) :
 /-- A control's request is by the id the peer gave it. -/
 theorem Peer.handing_id (key : Id) (c : Peer.Control) :
     member? "id" (Peer.handing key c) = some key.value := by
-  cases c <;> simp [Peer.handing, request, member?, List.lookup]
+  cases c <;> simp [Peer.handing, request, member?_tableOf, List.lookup]
 
 /-- No control the peer hands `serve` is by its table's id. -/
 theorem Peer.handed_not_table (n : Nat) : (.integer (n + 2) : Id) ≠ Peer.table := by
@@ -2918,7 +2942,7 @@ theorem Peer.awaited (s0 : Peer.State) (start : s0.asked = []) :
 /-- What the peer does with a message of `serve`'s that is no update of its table and answers no
 control it waits for: nothing. -/
 theorem Peer.told_quiet (s : Peer.State) (m : Value) (notUpdate : ¬Peer.Updates m)
-    (unasked : ∀ k r, response? m = some (k, r) → s.asked.lookup k = none) :
+    (unasked : ∀ k r, ExactJSON.RPC.response? m = some (k, r) → s.asked.lookup k = none) :
     (Peer.told s m).2 = [] := by
   unfold Peer.told
   split
@@ -3036,7 +3060,7 @@ theorem Peer.byTable_quiet (s : Peer.State) (m : Value)
     unfold Peer.told
     rw [notification?_id byTable]
     simp only
-    cases read : response? m with
+    cases read : ExactJSON.RPC.response? m with
     | none => rfl
     | some answer =>
       obtain ⟨key, r⟩ := answer
@@ -3155,12 +3179,14 @@ theorem Peer.rejects_framesFirst :
   intro h
   have := (h.1 "x" false).1
   simp [Peer.framesFirst, hello, notification] at this
+  have method := congrArg (·.get? "method") this
+  simp [ExactJSON.get?_tableOf, List.lookup] at method
 
 /-- `ui/input` of no text, by the id 1. -/
 theorem Peer.typed_line :
-    RPC.request? (request (.integer 1) "ui/input" (.table #[("bytes", .string "")])) =
-        some (some (.integer 1), "ui/input", .table #[("bytes", .string "")]) ∧
-      Peer.Control.reader.fromValue? (.table #[("ui/input", .table #[("bytes", .string "")])]) =
+    RPC.request? (request (.integer 1) "ui/input" (.tableOf [("bytes", .string "")])) =
+        some (some (.integer 1), "ui/input", .tableOf [("bytes", .string "")]) ∧
+      Peer.Control.reader.fromValue? (.tableOf [("ui/input", .tableOf [("bytes", .string "")])]) =
         .ok (.«ui/input» "") :=
   ⟨request?_request (.integer 1) "ui/input" _, Peer.Control.reader_json (.«ui/input» "")⟩
 
@@ -3171,7 +3197,8 @@ theorem Peer.rejects_typist :
   intro h
   have refused :=
     h.2.2.2.2.2.2.2.2.2.2.2.2.1 (Peer.start "x" true).1 _ (.integer 1) "ui/input"
-      (.table #[("bytes", .string "")]) (.«ui/input» "") rfl rfl Peer.typed_line.1 Peer.typed_line.2
+      (.tableOf [("bytes", .string "")]) (.«ui/input» "") rfl rfl Peer.typed_line.1
+      Peer.typed_line.2
   simp only [Peer.typist, Peer.typed_line.1] at refused
   simp at refused
 
@@ -3182,7 +3209,7 @@ theorem Peer.rejects_eager :
   intro h
   have handed :=
     (h.2.2.2.2.2.2.2.2.2.2.2.2.2.1 (Peer.start "x" false).1 _ (.integer 1) "ui/input"
-        (.table #[("bytes", .string "")]) "" _ rfl rfl Peer.typed_line.1 Peer.typed_line.2 rfl).1
+        (.tableOf [("bytes", .string "")]) "" _ rfl rfl Peer.typed_line.1 Peer.typed_line.2 rfl).1
   simp only [Peer.eagerOn, Peer.Kind.method, Peer.typed_line.1, ↓reduceIte, Peer.writes,
     List.filterMap_cons] at handed
   simp at handed

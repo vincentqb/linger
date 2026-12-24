@@ -181,8 +181,8 @@ private def resultLine (id : Int) (result : Json) : String :=
 welcome. -/
 private def welcomeAt (build : Nat) : String :=
   ExactJSON.Value.render
-      (.table
-        #[("id", .integer 1), ("jsonrpc", .string "2.0"),
+      (.tableOf
+        [("id", .integer 1), ("jsonrpc", .string "2.0"),
           ("result", Linger.App.Serve.welcome "1" "0.1.0" build)]) ++
     "\n"
 
@@ -209,16 +209,16 @@ mutual
 after each colon and comma, and an object's members in reverse order. -/
 private def spelled : ExactJSON.Value → String
   | .array ⟨items⟩ => "[" ++ ", ".intercalate (spelledItems items) ++ "]"
-  | .table ⟨members⟩ => "{" ++ ", ".intercalate (spelledMembers members).reverse ++ "}"
+  | .table members => "{" ++ ", ".intercalate (spelledMembers members).reverse ++ "}"
   | value => ExactJSON.Value.render value
 /-- Each item spelled so. -/
 private def spelledItems : List ExactJSON.Value → List String
   | [] => []
   | item :: rest => spelled item :: spelledItems rest
 /-- Each member spelled so, its key, a colon and a space, then its value. -/
-private def spelledMembers : List (String × ExactJSON.Value) → List String
-  | [] => []
-  | (key, item) :: rest =>
+private def spelledMembers {lo : Option String} : ExactJSON.Members lo → List String
+  | .nil => []
+  | .cons key _ item rest =>
     (ExactJSON.Value.render (.string key) ++ ": " ++ spelled item) :: spelledMembers rest
 end
 
@@ -226,8 +226,8 @@ end
 listing of one live session, each line JSON that is no canonical text. -/
 private def spelledLines : String :=
   spelled
-      (.table
-        #[("id", .integer 1), ("jsonrpc", .string "2.0"),
+      (.tableOf
+        [("id", .integer 1), ("jsonrpc", .string "2.0"),
           ("result", Linger.App.Serve.welcome "1" "0.1.0" Linger.Session.Build.number)]) ++
     "\n" ++
     spelled
@@ -244,17 +244,17 @@ private def spelledLines : String :=
 `serve`: canonical JSON, its `serverInfo` its name and its version alone, then an empty listing. -/
 private def unbuiltLines : String :=
   ExactJSON.Value.render
-      (.table
-        #[("id", .integer 1), ("jsonrpc", .string "2.0"),
+      (.tableOf
+        [("id", .integer 1), ("jsonrpc", .string "2.0"),
           ("result",
-            .table
-              #[("capabilities",
-                  .table
-                    #[("methods", .array #[.string "initialize", .string "sessions/list"]),
+            .tableOf
+              [("capabilities",
+                  .tableOf
+                    [("methods", .array #[.string "initialize", .string "sessions/list"]),
                       ("notifications", .array #[])]),
                 ("protocolVersion", .string "1"),
                 ("serverInfo",
-                  .table #[("name", .string "linger"), ("version", .string "0.1.0")])])]) ++
+                  .tableOf [("name", .string "linger"), ("version", .string "0.1.0")])])]) ++
     "\n" ++
     resultLine 2 (.obj [("answer", .str "done"), ("code", .int 0), ("records", .arr [])])
 
@@ -263,8 +263,8 @@ is asked: its welcome, the answer `done` of the attach, request 2, and an update
 stream that carries `PRIOR-SCREEN`. -/
 private def priorLines : String :=
   ExactJSON.Value.render
-      (.table
-        #[("id", .integer 1), ("jsonrpc", .string "2.0"),
+      (.tableOf
+        [("id", .integer 1), ("jsonrpc", .string "2.0"),
           ("result",
             Linger.App.Serve.welcome "1" "0.1.0" (Linger.App.Serve.Remote.fencedBuild - 1))]) ++
     "\n" ++
@@ -807,12 +807,10 @@ and never met it. -/
 private def signalOnce (e : Env) (runs : Nat) : IO SignalRun := do
   let host := "stall-signal"
   let (state, root, path) ← discoverySetup e s!"signal-{runs}" [host] (signallingHost host)
+  -- on pipes the suite keeps, so that the suite reaps it itself and sees the signal that ended it
   let listing ←
-    launch <|
-        spawnGuarded
-          { cmd := e.bin, args := #["ls", "-r", "--porcelain"],
-            env := state.procEnv ++ #[("PATH", some path), ("HOME", some root)], stdin := .null,
-            stdout := .null, stderr := .null }
+    spawnKept e.bin #["ls", "-r", "--porcelain"] false (env :=
+        state.procEnv ++ #[("PATH", some path), ("HOME", some root)])
   try
     let ended ← awaitEnding listing.pid "the signalled listing to end"
     let started ← leafStarted root host
@@ -823,7 +821,7 @@ private def signalOnce (e : Env) (runs : Nat) : IO SignalRun := do
     return { met, ended, started, retired, runs }
   finally
     cleanupDiscovery root
-    reapOrKill listing 0
+    retireKept listing
 
 /-- `signalOnce` until a listing meets its host's signal, a new one starting only within the hang
 guard of the first: a listing whose deadline came before its host could run, as a loaded host can
@@ -2267,7 +2265,7 @@ private def overdueChecks (e : Env) : IO Unit := do
     script "shared"
         (s!"trap 'printf termed > {shellQuote marked.toString}; exit 0' TERM\n" ++
           "while :; do sleep 0.1; done\n")
-  let params : ExactJSON.Value := .table #[("name", .string "x")]
+  let params : ExactJSON.Value := .tableOf [("name", .string "x")]
   let (killed, killMs) ←
     timed (Linger.App.Remote.ask mute false "suite" "session/kill" params wait dead)
   let muteEnded ← ended "mute"
@@ -2278,7 +2276,7 @@ private def overdueChecks (e : Env) : IO Unit := do
         muteEnded)
       s!"a kill on a host that reads its call and answers nothing gives up once its wait passed, having written its call, tells the transport's last words and ends it ({killed.overdue}, {killed.errors}, {killMs} ms, ended {muteEnded})"
   let big : ExactJSON.Value :=
-    .table #[("data", .string ("".pushn 'a' 262144)), ("name", .string "x")]
+    .tableOf [("data", .string ("".pushn 'a' 262144)), ("name", .string "x")]
   let (sent, sendMs) ← timed (Linger.App.Remote.ask deaf false "suite" "session/send" big wait dead)
   let deafEnded ← ended "deaf"
   expect
@@ -2343,7 +2341,7 @@ private def deadChecks (e : Env) : IO Unit := do
   let olderWelcomed ← file "older-welcome" (welcomeAt (Linger.App.Serve.Remote.noticeBuild - 1))
   -- the welcome, a notice and the answer, written at once, before linger looks for the notice
   let atOnce ← file "at-once" (welcomeLine ++ notice ++ answer)
-  let params : ExactJSON.Value := .table #[("name", .string "x")]
+  let params : ExactJSON.Value := .tableOf [("name", .string "x")]
   let ask (transport : Linger.Target.Remote.Transport) (ms : Nat) :
     IO (Linger.App.Remote.Asked × Nat) :=
     timed (Linger.App.Remote.ask transport false "suite" "session/wait" params answerMs (dead ms))

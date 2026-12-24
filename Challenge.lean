@@ -32,8 +32,8 @@ public import Terminal.CoreCode.Vt
 public import Terminal.CoreCode.Ops
 public import Fuzzy.CoreCode
 public import Os.WorldSpec
-public import ExactJSON.Codec
 public import ExactJSON.Canonical
+public import ExactJSON.ReadSpec
 meta import SoftwareChallenge
 
 public section
@@ -1809,74 +1809,74 @@ theorem older_hosts_rejects_drops_old_welcome :
   sorry
 
 theorem serve_is_jsonrpc :
-    App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read App.Serve.impl
+    App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec App.Serve.impl
       Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_crossed :
-    ¬App.Serve.IsJsonRpc (App.Serve.Json.crossedMethods App.Serve.json) ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.crossedMethods App.Serve.json) ExactJSON.readSpec
         App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_strict :
-    ¬App.Serve.IsJsonRpc (App.Serve.Json.strict App.Serve.json) ExactJSON.Value.read App.Serve.impl
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.strict App.Serve.json) ExactJSON.readSpec App.Serve.impl
         Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_dataless :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.dataless App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_one_by_one :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.oneByOne App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_eager :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
-        (App.Serve.Machine.eager App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec (App.Serve.Machine.eager App.Serve.impl)
+        Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_chatty :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
-        (App.Serve.Machine.chatty App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec (App.Serve.Machine.chatty App.Serve.impl)
+        Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_defaulted :
-    ¬App.Serve.IsJsonRpc (App.Serve.Json.defaulted App.Serve.json) ExactJSON.Value.read
-        App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.defaulted App.Serve.json) ExactJSON.readSpec App.Serve.impl
+        Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_blind_to_many :
-    ¬App.Serve.IsJsonRpc (App.Serve.Json.blindToMany App.Serve.json) ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.blindToMany App.Serve.json) ExactJSON.readSpec
         App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_handshakeless :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.handshakeless App.Serve.impl) Terminal.Mediation.versionNumber
         App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_self_ready :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.selfReady App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_any_version :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.anyVersion App.Serve.impl App.Serve.json.reader
           Terminal.Mediation.versionNumber App.cli.build)
         Terminal.Mediation.versionNumber App.cli := by
@@ -1884,213 +1884,213 @@ theorem serve_is_jsonrpc_rejects_any_version :
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_own_version :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.ownVersion App.Serve.impl App.Serve.json.reader)
         Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_misasked :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.misasked App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_types_always :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.typesAlways App.Serve.impl) Terminal.Mediation.versionNumber
         App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_null_subscribe :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.nullId App.Serve.impl "sessions/subscribe")
         Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_list_once :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.listOnce App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_unclosed :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.unclosed App.Serve.impl App.Serve.json.result)
         Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_null_watch :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.nullId App.Serve.impl "session/history") Terminal.Mediation.versionNumber
         App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_kept :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.kept App.Serve.impl App.Serve.json.result)
         Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_off_build :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read App.Serve.impl
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec App.Serve.impl
         Terminal.Mediation.versionNumber (App.Cli.offBuild App.cli) := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_never_ready :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.neverReady App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_unanswered :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.unanswered App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_traded :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.traded App.Serve.impl App.Serve.json) Terminal.Mediation.versionNumber
         App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_unsubscribed_done :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.unsubscribedDone App.Serve.impl App.Serve.json)
         Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_controls_done :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.controlsDone App.Serve.impl App.Serve.json)
         Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_unsupported_again :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.unsupportedAgain App.Serve.impl App.Serve.json.reader)
         Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_as_alone :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.asAlone App.Serve.impl App.Serve.json) Terminal.Mediation.versionNumber
         App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_unlined :
-    ¬App.Serve.IsJsonRpc (App.Serve.Json.unlined App.Serve.json) ExactJSON.Value.read App.Serve.impl
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.unlined App.Serve.json) ExactJSON.readSpec App.Serve.impl
         Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_hasty :
-    ¬App.Serve.IsJsonRpc (App.Serve.Json.hasty App.Serve.json) ExactJSON.Value.read App.Serve.impl
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.hasty App.Serve.json) ExactJSON.readSpec App.Serve.impl
         Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_forgetful :
-    ¬App.Serve.IsJsonRpc (App.Serve.Json.forgetful App.Serve.json) ExactJSON.Value.read
-        App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.forgetful App.Serve.json) ExactJSON.readSpec App.Serve.impl
+        Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_with_newline :
-    ¬App.Serve.IsJsonRpc (App.Serve.Json.withNewline App.Serve.json) ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.withNewline App.Serve.json) ExactJSON.readSpec
         App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_uncapped :
-    ¬App.Serve.IsJsonRpc (App.Serve.Json.uncapped App.Serve.json) ExactJSON.Value.read
-        App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.uncapped App.Serve.json) ExactJSON.readSpec App.Serve.impl
+        Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_cap_short :
-    ¬App.Serve.IsJsonRpc (App.Serve.Json.capShort App.Serve.json) ExactJSON.Value.read
-        App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.capShort App.Serve.json) ExactJSON.readSpec App.Serve.impl
+        Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_stuck_over :
-    ¬App.Serve.IsJsonRpc (App.Serve.Json.stuckOver App.Serve.json) ExactJSON.Value.read
-        App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.stuckOver App.Serve.json) ExactJSON.readSpec App.Serve.impl
+        Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_hoarding :
-    ¬App.Serve.IsJsonRpc (App.Serve.Json.hoarding App.Serve.json) ExactJSON.Value.read
-        App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.hoarding App.Serve.json) ExactJSON.readSpec App.Serve.impl
+        Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_exact_calls :
-    ¬App.Serve.IsJsonRpc (App.Serve.Json.exactCalls App.Serve.json) ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.exactCalls App.Serve.json) ExactJSON.readSpec
         App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_blind_to_arrays :
-    ¬App.Serve.IsJsonRpc (App.Serve.Json.blindToArrays App.Serve.json) ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.blindToArrays App.Serve.json) ExactJSON.readSpec
         App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_forgiving :
-    ¬App.Serve.IsJsonRpc (App.Serve.Json.forgiving App.Serve.json) ExactJSON.Value.read
-        App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.forgiving App.Serve.json) ExactJSON.readSpec App.Serve.impl
+        Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_reasonless :
-    ¬App.Serve.IsJsonRpc (App.Serve.Json.saying "" App.Serve.json) ExactJSON.Value.read
-        App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.saying "" App.Serve.json) ExactJSON.readSpec App.Serve.impl
+        Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_vague :
-    ¬App.Serve.IsJsonRpc (App.Serve.Json.saying "Invalid params" App.Serve.json)
-        ExactJSON.Value.read App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.saying "Invalid params" App.Serve.json) ExactJSON.readSpec
+        App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_forgets_amid :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.forgetsAmid App.Serve.impl) Terminal.Mediation.versionNumber
         App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_unpipelined :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.unpipelined App.Serve.impl) Terminal.Mediation.versionNumber
         App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_exits_at_end :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.exitsAtEnd App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 @[kills serve_is_jsonrpc]
 theorem serve_is_jsonrpc_rejects_frozen :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
-        (App.Serve.Machine.frozen App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec (App.Serve.Machine.frozen App.Serve.impl)
+        Terminal.Mediation.versionNumber App.cli := by
   sorry
 
 theorem subscriptions_exact :
@@ -2494,13 +2494,6 @@ theorem subscriptions_exact_rejects_unnamed :
 theorem subscriptions_exact_rejects_text_keys :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
         App.Serve.screen (App.Serve.RemoteClient.textKeys App.Serve.remote) App.Serve.peer
-        Session.impl := by
-  sorry
-
-@[kills subscriptions_exact]
-theorem subscriptions_exact_rejects_doubled :
-    ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
-        App.Serve.screen (App.Serve.RemoteClient.doubled App.Serve.remote) App.Serve.peer
         Session.impl := by
   sorry
 
@@ -7602,321 +7595,281 @@ theorem chooser_shows_rejects_summed :
 
 theorem listing_exact :
     App.ListingExact Display.listing Display.status Terminal.Render.textChar App.Serve.json
-      ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
+      Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_reply :
     ¬App.ListingExact (Display.Listings.asReplied Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_every_field :
     ¬App.ListingExact (Display.Listings.everyField Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_described :
     ¬App.ListingExact (Display.Listings.described Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_overflow :
     ¬App.ListingExact
         (Display.Listings.overflowing Display.status Terminal.Render.textChar Display.listing)
-        Display.status Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl
-        Target.impl Import.impl := by
+        Display.status Terminal.Render.textChar App.Serve.json Selector.impl Target.impl
+        Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_join :
     ¬App.ListingExact (Display.Listings.joined Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_all :
     ¬App.ListingExact (Display.Listings.oneCell Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_tsv :
     ¬App.ListingExact (Display.Listings.tsv Display.listing) Display.status Terminal.Render.textChar
-        App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
+        App.Serve.json Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_own :
     ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar App.Serve.json
-        ExactJSON.encodeLines (Selector.Machine.ownList Selector.impl) Target.impl Import.impl := by
+        (Selector.Machine.ownList Selector.impl) Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_memory :
     ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar App.Serve.json
-        ExactJSON.encodeLines Selector.impl Target.impl
-        (Import.Importer.recordsNothing Import.impl) := by
+        Selector.impl Target.impl (Import.Importer.recordsNothing Import.impl) := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_single :
     ¬App.ListingExact Display.listing (Display.Statuses.single Display.status)
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_raw :
     ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar
-        (App.Serve.Json.raw App.Serve.json) ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
+        (App.Serve.Json.raw App.Serve.json) Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_unstatused :
     ¬App.ListingExact (Display.Listings.unstatused Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_undescribed :
     ¬App.ListingExact (Display.Listings.undescribed Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_repeated_program :
     ¬App.ListingExact (Display.Listings.repeatsProgram Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_cut_whole :
     ¬App.ListingExact (Display.Listings.cutWhole Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_cut_name :
     ¬App.ListingExact (Display.Listings.cutName Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_drops_socket :
     ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar App.Serve.json
-        ExactJSON.encodeLines Selector.impl Target.impl
-        (Import.Importer.dropsSocket Import.impl) := by
+        Selector.impl Target.impl (Import.Importer.dropsSocket Import.impl) := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_drops_checkpoint :
     ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar App.Serve.json
-        ExactJSON.encodeLines Selector.impl Target.impl
-        (Import.Importer.dropsCheckpoint Import.impl) := by
+        Selector.impl Target.impl (Import.Importer.dropsCheckpoint Import.impl) := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_drops_entry :
     ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar App.Serve.json
-        ExactJSON.encodeLines Selector.impl Target.impl
-        (Import.Importer.dropsEntry Import.impl) := by
+        Selector.impl Target.impl (Import.Importer.dropsEntry Import.impl) := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_drops_notify :
     ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar App.Serve.json
-        ExactJSON.encodeLines Selector.impl Target.impl
-        (Import.Importer.dropsNotify Import.impl) := by
+        Selector.impl Target.impl (Import.Importer.dropsNotify Import.impl) := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_lists_all :
     ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar App.Serve.json
-        ExactJSON.encodeLines Selector.impl Target.impl (Import.Importer.listsAll Import.impl) := by
+        Selector.impl Target.impl (Import.Importer.listsAll Import.impl) := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_overflow_joined :
     ¬App.ListingExact (Display.Listings.overflowJoined Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_name_only :
     ¬App.ListingExact (Display.Listings.nameOnly Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_unknown_live :
     ¬App.ListingExact (Display.Listings.unknownLive Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_peer_unknown :
     ¬App.ListingExact (Display.Listings.peerUnknown Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_silent :
     ¬App.ListingExact (Display.Listings.silent Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_silent_in_color :
     ¬App.ListingExact (Display.Listings.silentInColor Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_plain_in_color :
     ¬App.ListingExact (Display.Listings.plainInColor Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_faintless :
     ¬App.ListingExact (Display.Listings.faintless Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_programless :
     ¬App.ListingExact (Display.Listings.programless Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_ending_untold :
     ¬App.ListingExact (Display.Listings.endingUntold Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_saved_running :
     ¬App.ListingExact (Display.Listings.savedRunning Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_width_bare :
     ¬App.ListingExact
         (Display.Listings.widthBare Display.status Terminal.Render.textChar Display.listing)
-        Display.status Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl
-        Target.impl Import.impl := by
+        Display.status Terminal.Render.textChar App.Serve.json Selector.impl Target.impl
+        Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_blank_cells :
     ¬App.ListingExact (Display.Listings.blankCells Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_unnoticed :
     ¬App.ListingExact (Display.Listings.unnoticed Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_unreached :
     ¬App.ListingExact (Display.Listings.unreached Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_foregroundless :
     ¬App.ListingExact (Display.Listings.foregroundless Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_dirless :
     ¬App.ListingExact (Display.Listings.dirless Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_ageless :
     ¬App.ListingExact (Display.Listings.ageless Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_unwatched :
     ¬App.ListingExact (Display.Listings.unwatched Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_extra_cell :
     ¬App.ListingExact (Display.Listings.extraCell Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_blank_after :
     ¬App.ListingExact (Display.Listings.blankAfter Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_padded :
     ¬App.ListingExact (Display.Listings.padded Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_summed :
     ¬App.ListingExact (Display.Listings.summed Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   sorry
 
 @[kills listing_exact]
 theorem listing_exact_rejects_parted :
     ¬App.ListingExact (Display.Listings.parted Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   sorry
 
 theorem named_as_listed :

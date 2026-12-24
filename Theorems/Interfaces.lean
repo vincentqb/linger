@@ -78,7 +78,10 @@ import all Linger.Session.Proofs.Handoff
 import all Linger.Session.Proofs.Claim
 import all Linger.Session.Proofs.Names
 import all Linger.Session.Proofs.Driver
-import ExactJSON.Write
+import ExactJSON.Solution.Write
+import ExactJSON.Solution.StreamLaws
+import ExactJSON.Printable
+public import ExactJSON.ReadSpec
 import Std.Data.String.ToNat
 import all Linger.Session.Proofs.Record
 import all Linger.Session.Proofs.Session
@@ -113,6 +116,7 @@ public section
 
 namespace Linger
 
+open ExactJSON.RPC (request notification)
 open Linger.Display Linger.Session Linger.Target Terminal
 
 theorem cli_one_meaning : App.CliOneMeaning App.cli Target.impl Terminal.Mediation.versionNumber :=
@@ -416,7 +420,8 @@ theorem one_request_rejects_outside :
   intro h
   have := h.2.2.1 .missing {}
   simp [App.Serve.Json.outside, App.Serve.Result.json, App.Serve.answerName, App.Api.answer,
-    App.Api.Found.answer] at this
+    App.Api.Found.answer, App.Serve.Shows.members, App.Serve.optional,
+    App.Serve.tableOf_eq_tableOf_iff, List.lookup] at this
 
 theorem one_request_rejects_cli :
     ¬App.Serve.OneRequest App.Serve.json App.cli (App.Serve.Machine.asCli App.Serve.impl)
@@ -424,7 +429,8 @@ theorem one_request_rejects_cli :
   intro h
   have k :=
     (h.2.2.2.1 App.Serve.cleanHandshake
-          (.received (.ok (App.Serve.request (.integer 1) "sessions/subscribe" (.table #[]))))).1
+          (.received
+            (.ok (ExactJSON.RPC.request (.integer 1) "sessions/subscribe" (.tableOf []))))).1
       (.stream (.integer 1)) "sessions/subscribe" (.list (.every true false)) [] "cli"
       (by
         simp only [App.Serve.Machine.asCli, App.Serve.impl]
@@ -441,18 +447,18 @@ theorem one_request_rejects_unshaken :
   intro h
   have answered :=
     (h.2.2.2.2.1 (.detach "x") "x" []
-        [.table
-            #[("id", .integer 2), ("jsonrpc", .string "2.0"),
-              ("result", .table #[("answer", .string "done"), ("code", .integer 0)])]]
+        [.tableOf
+            [("id", .integer 2), ("jsonrpc", .string "2.0"),
+              ("result", .tableOf [("answer", .string "done"), ("code", .integer 0)])]]
         0 .done { records? := some [] } "far").2.1
   have shook :=
     (answered.mp
         (by
           simp [App.Serve.RemoteClient.unshaken, App.Serve.Remote.unshaken,
-            App.Serve.Remote.answerOf, App.Serve.response?, App.Serve.member?,
-            ExactJSON.RPC.RequestId.of?, List.lookup])).1
+            App.Serve.Remote.answerOf, ExactJSON.RPC.response?, ExactJSON.get?_tableOf,
+            App.Serve.member?_tableOf, ExactJSON.RPC.RequestId.of?, List.lookup])).1
   obtain ⟨welcome, found, -⟩ := shook
-  simp [App.Serve.Remote.answerOf, App.Serve.response?, App.Serve.member?,
+  simp [App.Serve.Remote.answerOf, ExactJSON.RPC.response?, ExactJSON.get?_tableOf,
     ExactJSON.RPC.RequestId.of?, List.lookup] at found
 
 theorem one_request_rejects_remote_crossed :
@@ -469,14 +475,14 @@ theorem one_request_rejects_remote_crossed :
 `Remote.fencedBuild`, request 1's answer. -/
 private theorem stale_hello :
     ∃ messages, App.Serve.Remote.Stale messages (App.Serve.Remote.fencedBuild - 1) :=
-  ⟨[.table
-        #[("id", .integer 1), ("jsonrpc", .string "2.0"),
+  ⟨[.tableOf
+        [("id", .integer 1), ("jsonrpc", .string "2.0"),
           ("result",
             (App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0"
                 (App.Serve.Remote.fencedBuild - 1)).json)]],
     App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" (App.Serve.Remote.fencedBuild - 1), by
-    simp [App.Serve.Remote.answerOf, App.Serve.response?, App.Serve.member?,
-      ExactJSON.RPC.RequestId.of?, List.lookup],
+    simp [App.Serve.Remote.answerOf, ExactJSON.RPC.response?, ExactJSON.get?_tableOf,
+      App.Serve.member?_tableOf, ExactJSON.RPC.RequestId.of?, List.lookup],
     List.mem_singleton.mpr rfl, rfl, by decide⟩
 
 theorem one_request_rejects_lenient :
@@ -504,12 +510,12 @@ theorem one_request_rejects_modeless :
 1's answer. -/
 private theorem hello_before (build threshold : Nat) (before : build < threshold) :
     ∃ messages, App.Serve.Remote.Before messages build threshold :=
-  ⟨[.table
-        #[("id", .integer 1), ("jsonrpc", .string "2.0"),
+  ⟨[.tableOf
+        [("id", .integer 1), ("jsonrpc", .string "2.0"),
           ("result", (App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" build).json)]],
     App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" build, by
-    simp [App.Serve.Remote.answerOf, App.Serve.response?, App.Serve.member?,
-      ExactJSON.RPC.RequestId.of?, List.lookup],
+    simp [App.Serve.Remote.answerOf, ExactJSON.RPC.response?, ExactJSON.get?_tableOf,
+      App.Serve.member?_tableOf, ExactJSON.RPC.RequestId.of?, List.lookup],
     List.mem_singleton.mpr rfl, rfl, before⟩
 
 theorem one_request_rejects_trusting :
@@ -557,18 +563,16 @@ theorem one_request_rejects_size_doubting :
   exact Bool.noConfusion doubted.1
 
 /-- A notification, which has no id, is read as its method and params. -/
-private theorem request?_notification (method : String) (ms : Array (String × ExactJSON.Value)) :
-    ExactJSON.RPC.request? (App.Serve.notification method (.table ms)) =
-      some (none, method, .table ms) := by
-  simp [ExactJSON.RPC.request?, App.Serve.notification, List.lookup, ExactJSON.RPC.params?,
-    ExactJSON.RPC.id?]
+private theorem request?_notification (method : String) (ms : List (String × ExactJSON.Value)) :
+    ExactJSON.RPC.request? (ExactJSON.RPC.notification method (.tableOf ms)) =
+      some (none, method, .tableOf ms) := ExactJSON.RPC.request?_notification method rfl
 
 /-- The state `leanvim`'s `initialize` leaves a fresh connection in. -/
 private theorem step_leanvim :
     (App.Serve.step App.Serve.State.init
           (.received
             (.ok
-              (App.Serve.request (.integer 1) "initialize"
+              (ExactJSON.RPC.request (.integer 1) "initialize"
                 ({ capabilities? := none, clientInfo := { name := "leanvim", version? := none },
                    protocolVersion := App.Serve.protocolVersion } :
                     App.Serve.Initialize).json)))).1 =
@@ -603,7 +607,7 @@ theorem one_request_rejects_reinitialized :
     (h.2.2.2.1 App.Serve.cleanHandshake
         (.received
           (.ok
-            (App.Serve.request (.integer 2) "initialize"
+            (ExactJSON.RPC.request (.integer 2) "initialize"
               ({ capabilities? := none, clientInfo := { name := "other", version? := none },
                  protocolVersion := App.Serve.protocolVersion } :
                   App.Serve.Initialize).json)))).2.1
@@ -627,7 +631,7 @@ theorem one_request_rejects_miscoded :
     (h.2.2.2.1 []
           (.received
             (.ok
-              (App.Serve.request (.integer 1) "initialize"
+              (ExactJSON.RPC.request (.integer 1) "initialize"
                 ({ capabilities? := none, clientInfo := { name := "\x07", version? := none },
                    protocolVersion := App.Serve.protocolVersion } :
                     App.Serve.Initialize).json)))).2.2
@@ -641,7 +645,8 @@ theorem one_request_rejects_miscoded :
       App.Serve.protocolVersion App.Serve.init_phase (App.Serve.request?_initialize _ _)
       (App.Serve.read_initialize _) dirty] at k
   simp [App.Serve.init_phase, App.Serve.versions, ExactJSON.RPC.response, ExactJSON.RPC.Error.value,
-    App.Serve.refused, ExactJSON.RPC.invalidParams, ExactJSON.RPC.invalidRequest] at k
+    App.Serve.refused, ExactJSON.RPC.invalidParams, ExactJSON.RPC.invalidRequest,
+    App.Serve.tableOf_eq_tableOf_iff, List.lookup] at k
 
 theorem one_request_rejects_mute :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
@@ -716,7 +721,7 @@ private theorem handshake_quiet (s : App.Serve.State) :
           (.initialize none { name := "leanvim", version? := none } App.Serve.protocolVersion) with
         ⟨_, _, _, _, -, -, -, -, -, g⟩ | ⟨_, -, -, -, g⟩ | ⟨_, g⟩ <;>
       rw [g]
-  · rw [App.Serve.handshake_line _ _ _ _ _ _ (request?_notification "initialized" #[])
+  · rw [App.Serve.handshake_line _ _ _ _ _ _ (request?_notification "initialized" [])
         (App.Serve.Method.reader_json .initialized) rfl]
     refine ⟨App.Serve.tickets_respond _, ?_⟩
     rcases App.Serve.greet_cases s none .initialized with ⟨_, _, _, _, -, -, -, -, -, g⟩ |
@@ -751,7 +756,7 @@ private theorem watchesNone_handshake :
             (App.Serve.step s
                 (.received
                   (.ok
-                    (App.Serve.request (.integer 1) "initialize"
+                    (ExactJSON.RPC.request (.integer 1) "initialize"
                       ({ capabilities? := none,
                          clientInfo := { name := "leanvim", version? := none },
                          protocolVersion := App.Serve.protocolVersion } :
@@ -792,9 +797,9 @@ theorem one_request_rejects_asks_none :
       ({ stage := .ready App.Serve.protocolVersion, clientName := "leanvim" } :
         App.Serve.StateRec) := by
     rw [reach_agree _ _ asksNone_handshake, App.Serve.reach_cleanHandshake]
-  have asked := App.Serve.request?_request (.integer 2) "sessions/list" #[]
+  have asked := App.Serve.request?_request (.integer 2) "sessions/list" []
   have read :
-    App.Serve.Method.reader.fromValue? (.table #[("sessions/list", .table #[])]) =
+    App.Serve.Method.reader.fromValue? (.tableOf [("sessions/list", .tableOf [])]) =
       .ok (.«sessions/list» none) :=
     App.Serve.Method.reader_json (.«sessions/list» none)
   obtain ⟨t, lin⟩ :=
@@ -816,7 +821,8 @@ theorem one_request_rejects_asks_none :
         (App.Serve.step
             ({ stage := .ready App.Serve.protocolVersion, clientName := "leanvim" } :
               App.Serve.StateRec)
-            (.received (.ok (App.Serve.request (.integer 2) "sessions/list" (.table #[]))))).2 ≠
+            (.received
+              (.ok (ExactJSON.RPC.request (.integer 2) "sessions/list" (.tableOf []))))).2 ≠
       [] := by
     rw [lin]
     simp [App.Serve.tickets]
@@ -838,10 +844,10 @@ theorem one_request_rejects_watches_none :
       ({ stage := .ready App.Serve.protocolVersion, clientName := "leanvim" } :
         App.Serve.StateRec) := by
     rw [reach_agree _ _ watchesNone_handshake, App.Serve.reach_cleanHandshake]
-  have asked := App.Serve.request?_request (.integer 2) "session/history" #[("name", .string "a")]
+  have asked := App.Serve.request?_request (.integer 2) "session/history" [("name", .string "a")]
   have read :
     App.Serve.Method.reader.fromValue?
-        (.table #[("session/history", .table #[("name", .string "a")])]) =
+        (.tableOf [("session/history", .tableOf [("name", .string "a")])]) =
       .ok (.«session/history» "a") :=
     App.Serve.Method.reader_json (.«session/history» "a")
   have unopened :
@@ -1039,6 +1045,47 @@ private theorem repr_two : Int.repr 2 = "2" := by
     Nat.digitChar_eq_two.mpr (show Int.toNat 2 = 2 by decide)]
   rfl
 
+/-- Values whose canonical texts are the same are the same value. -/
+private theorem write_inj {v w : ExactJSON.Value} (h : ExactJSON.write v = ExactJSON.write w) :
+    v = w := by
+  have hv := ExactJSON.read_render (d := max v.depth w.depth) (v := v) (Nat.le_max_left _ _)
+  have hw := ExactJSON.read_render (d := max v.depth w.depth) (v := w) (Nat.le_max_right _ _)
+  rw [ExactJSON.Value.render_eq_write, h, ← ExactJSON.Value.render_eq_write, hw] at hv
+  exact (Except.ok.inj hv).symm
+
+/-- No canonical text holds a newline. -/
+private theorem write_newline (v : ExactJSON.Value) : ∀ c ∈ (ExactJSON.write v).toList, c ≠ '\n' :=
+  fun c hc same => by
+  have := ExactJSON.write_no_control v c hc
+  rw [same] at this
+  exact absurd this (by decide)
+
+/-- Texts that hold no newline before one are the same when what follows them from there is. -/
+private theorem lines_eq :
+    ∀ {a b r s : List Char},
+      (∀ c ∈ a, c ≠ '\n') → (∀ c ∈ b, c ≠ '\n') → a ++ '\n' :: r = b ++ '\n' :: s → a = b
+  | [], [], _, _, _, _, _ => rfl
+  | [], c :: _, _, _, _, hb, h => absurd (List.cons.inj h).1.symm (hb c (List.mem_cons_self ..))
+  | c :: _, [], _, _, ha, _, h => absurd (List.cons.inj h).1 (ha c (List.mem_cons_self ..))
+  | _ :: _, _ :: _, _, _, ha, hb, h => by
+    obtain ⟨same, rest⟩ := List.cons.inj h
+    rw [same,
+      lines_eq (fun x hx => ha x (List.mem_cons_of_mem _ hx))
+        (fun x hx => hb x (List.mem_cons_of_mem _ hx)) rest]
+
+/-- Texts whose first lines are canonical texts are the same only when those are of one value. -/
+private theorem line_inj {v w : ExactJSON.Value} {r s : String}
+    (h : (ExactJSON.write v).push '\n' ++ r = (ExactJSON.write w).push '\n' ++ s) : v = w := by
+  have := congrArg String.toList h
+  simp only [String.toList_append, String.toList_push, List.append_assoc,
+    List.singleton_append] at this
+  exact write_inj (String.ext (lines_eq (write_newline v) (write_newline w) this))
+
+/-- Lines of canonical texts are the same only when those are of one value. -/
+private theorem line_eq {v w : ExactJSON.Value}
+    (h : (ExactJSON.write v).push '\n' = (ExactJSON.write w).push '\n') : v = w :=
+  write_inj (String.push_inj.mp h).1
+
 theorem one_request_rejects_silent :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.silent App.Serve.remote) Target.impl Display.status := by
@@ -1052,26 +1099,23 @@ theorem one_request_rejects_reordered :
         (App.Serve.RemoteClient.reordered App.Serve.remote) Target.impl Display.status := by
   intro h
   have written := congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "c"
-  revert written
-  simp [App.Serve.RemoteClient.reordered, App.Serve.Remote.reordered, App.Serve.Remote.handshake,
-    App.Serve.Remote.request, App.Serve.Remote.notification, App.Serve.request,
-    App.Serve.notification, ExactJSON.RPC.RequestId.value, ExactJSON.write, ExactJSON.writeMembers,
-    ExactJSON.stringText, ExactJSON.escapeChar, ExactJSON.mustEscape, App.Serve.Initialize.json,
-    App.Serve.Info.json, App.Serve.NoParams.json, App.Serve.protocolVersion, App.Serve.optional,
-    repr_one]
+  simp only [App.Serve.RemoteClient.reordered, App.Serve.Remote.reordered,
+    App.Serve.Remote.handshake, App.Serve.Remote.request, App.Serve.Remote.notification] at written
+  have same := line_inj written
+  simp [ExactJSON.RPC.request, ExactJSON.RPC.notification, App.Serve.tableOf_eq_tableOf_iff,
+    List.lookup] at same
 
 theorem one_request_rejects_unversioned :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.unversioned App.Serve.remote) Target.impl Display.status := by
   intro h
   have written := congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "c"
-  revert written
-  simp [App.Serve.RemoteClient.unversioned, App.Serve.Remote.unversioned,
-    App.Serve.Remote.handshake, App.Serve.Remote.request, App.Serve.Remote.notification,
-    App.Serve.request, App.Serve.notification, ExactJSON.RPC.RequestId.value, ExactJSON.write,
-    ExactJSON.writeMembers, ExactJSON.stringText, ExactJSON.escapeChar, ExactJSON.mustEscape,
-    App.Serve.Initialize.json, App.Serve.Info.json, App.Serve.NoParams.json,
-    App.Serve.protocolVersion, App.Serve.optional, repr_one]
+  simp only [App.Serve.RemoteClient.unversioned, App.Serve.Remote.unversioned,
+    App.Serve.Remote.handshake, App.Serve.Remote.request, App.Serve.Remote.notification] at written
+  have same := line_inj written
+  simp [ExactJSON.RPC.request, App.Serve.Initialize.json, App.Serve.Info.json,
+    App.Serve.NoParams.json, App.Serve.optional, App.Serve.tableOf_eq_tableOf_iff,
+    List.lookup] at same
 
 theorem one_request_rejects_callless :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
@@ -1089,11 +1133,11 @@ theorem one_request_rejects_renumbered :
         (App.Serve.RemoteClient.renumbered App.Serve.remote) Target.impl Display.status := by
   intro h
   have written := congrFun (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 1) "m") .null
-  revert written
-  simp [App.Serve.RemoteClient.renumbered, App.Serve.Remote.request, App.Serve.request,
-    ExactJSON.RPC.RequestId.value, ExactJSON.Value.render_eq_write, ExactJSON.write,
-    ExactJSON.writeMembers, ExactJSON.stringText, ExactJSON.escapeChar, ExactJSON.mustEscape,
-    repr_one, repr_two]
+  simp only [App.Serve.RemoteClient.renumbered, App.Serve.remote_request, App.Serve.Remote.request,
+    ExactJSON.Value.render_eq_write] at written
+  have same := line_eq written
+  simp [ExactJSON.RPC.request, ExactJSON.RPC.RequestId.value, App.Serve.tableOf_eq_tableOf_iff,
+    List.lookup] at same
 
 theorem one_request_rejects_sizeless :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
@@ -1147,11 +1191,11 @@ theorem one_request_rejects_writable_table :
         (App.Serve.RemoteClient.writableTable App.Serve.remote) Target.impl Display.status := by
   intro h
   have written := congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "a") true
-  revert written
-  simp [App.Serve.RemoteClient.writableTable, App.Serve.Remote.tabling, App.Serve.Remote.request,
-    App.Serve.request, ExactJSON.RPC.RequestId.value, ExactJSON.Value.render_eq_write,
-    ExactJSON.write, ExactJSON.writeMembers, ExactJSON.stringText, ExactJSON.escapeChar,
-    ExactJSON.mustEscape, App.Serve.Tabling.json, App.Serve.optional, repr_two]
+  simp only [App.Serve.RemoteClient.writableTable, App.Serve.remote_tabling,
+    App.Serve.Remote.tabling, App.Serve.Remote.request, ExactJSON.Value.render_eq_write] at written
+  have same := line_eq written
+  simp [ExactJSON.RPC.request, App.Serve.Tabling.json, App.Serve.optional,
+    App.Serve.tableOf_eq_tableOf_iff, List.lookup] at same
 
 theorem one_request_rejects_padded :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
@@ -1162,7 +1206,9 @@ theorem one_request_rejects_padded :
       (congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 (.attach false "a" []))
         "a")
       []
-  simp +decide at written
+  simp [App.Serve.RemoteClient.padded, App.Serve.remote_call, App.Serve.Remote.call,
+    App.Serve.Remote.attaching, App.Serve.Attaching.json, App.Serve.optional,
+    App.Serve.tableOf_eq_tableOf_iff, List.lookup] at written
 
 theorem one_request_rejects_whyless :
     ¬App.Serve.OneRequest (App.Serve.Json.whyless App.Serve.json) App.cli App.Serve.impl
@@ -1187,7 +1233,7 @@ theorem one_request_rejects_cli_named :
       (App.Serve.Initialize.named? App.Serve.Method.reader .fresh
             (.received
               (.ok
-                (App.Serve.request (.integer 1) "initialize"
+                (ExactJSON.RPC.request (.integer 1) "initialize"
                   ({ capabilities? := none, clientInfo := { name := "leanvim", version? := none },
                      protocolVersion := App.Serve.protocolVersion } :
                       App.Serve.Initialize).json)))).getD
@@ -1195,7 +1241,7 @@ theorem one_request_rejects_cli_named :
     (h.2.2.2.1 []
         (.received
           (.ok
-            (App.Serve.request (.integer 1) "initialize"
+            (ExactJSON.RPC.request (.integer 1) "initialize"
               ({ capabilities? := none, clientInfo := { name := "leanvim", version? := none },
                  protocolVersion := App.Serve.protocolVersion } :
                   App.Serve.Initialize).json)))).2.1
@@ -1220,52 +1266,82 @@ theorem one_request_rejects_methodless :
         (App.Serve.RemoteClient.methodless App.Serve.remote) Target.impl Display.status := by
   intro h
   let welcome := App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" 0
+  obtain ⟨ms, listed, toList⟩ :=
+    App.Serve.tableOf_listed
+      [("id", .integer 1), ("jsonrpc", .string "2.0"), ("method", .string "initialize"),
+        ("result", welcome.json)]
+      (ExactJSON.Derive.keysIncrease_cons
+        (ExactJSON.Derive.keysIncreaseFrom_cons (ExactJSON.Derive.string_lt rfl)
+          (ExactJSON.Derive.keysIncreaseFrom_cons (ExactJSON.Derive.string_lt rfl)
+            (ExactJSON.Derive.keysIncreaseFrom_cons (ExactJSON.Derive.string_lt rfl)
+              ExactJSON.Derive.keysIncreaseFrom_nil))))
   refine
     misreads (messages :=
-      [.table
-          #[("id", .integer 1), ("jsonrpc", .string "2.0"), ("method", .string "initialize"),
+      [.tableOf
+          [("id", .integer 1), ("jsonrpc", .string "2.0"), ("method", .string "initialize"),
             ("result", welcome.json)]])
-      (read := [.table #[("id", .integer 1), ("jsonrpc", .string "2.0"), ("result", welcome.json)]])
+      (read :=
+      [.tableOf [("id", .integer 1), ("jsonrpc", .string "2.0"), ("result", welcome.json)]])
       (status := 2) h ⟨?_, .inl rfl⟩ ?_ ⟨welcome, ?_, List.mem_singleton.mpr rfl⟩
   · rintro ⟨w, found, -⟩
-    simp [App.Serve.Remote.answerOf, App.Serve.response?, App.Serve.member?, List.lookup] at found
-  · simp [App.Serve.RemoteClient.methodless, App.Serve.remote_heard, App.Serve.Remote.methodless]
-  · simp [App.Serve.Remote.answerOf, App.Serve.response?, App.Serve.member?, List.lookup,
-      ExactJSON.RPC.RequestId.of?]
+    simp [App.Serve.Remote.answerOf, ExactJSON.RPC.response?, ExactJSON.get?_tableOf,
+      List.lookup] at found
+  · simp [App.Serve.RemoteClient.methodless, App.Serve.remote_heard, App.Serve.Remote.methodless,
+      listed, toList]
+  · simp [App.Serve.Remote.answerOf, ExactJSON.RPC.response?, ExactJSON.get?_tableOf,
+      App.Serve.member?_tableOf, List.lookup, ExactJSON.RPC.RequestId.of?]
 
 theorem one_request_rejects_stamped :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.stamped App.Serve.remote) Target.impl Display.status := by
   intro h
   let welcome := App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" 0
+  obtain ⟨ms, listed, toList⟩ :=
+    App.Serve.tableOf_listed [("id", .integer 1), ("result", welcome.json)]
+      (ExactJSON.Derive.keysIncrease_cons
+        (ExactJSON.Derive.keysIncreaseFrom_cons (ExactJSON.Derive.string_lt rfl)
+          ExactJSON.Derive.keysIncreaseFrom_nil))
   refine
-    misreads (messages := [.table #[("id", .integer 1), ("result", welcome.json)]]) (read :=
-      [.table #[("id", .integer 1), ("result", welcome.json), ("jsonrpc", .string "2.0")]])
+    misreads (messages := [.tableOf [("id", .integer 1), ("result", welcome.json)]]) (read :=
+      [.tableOf [("id", .integer 1), ("result", welcome.json), ("jsonrpc", .string "2.0")]])
       (status := 2) h ⟨?_, .inl rfl⟩ ?_ ⟨welcome, ?_, List.mem_singleton.mpr rfl⟩
   · rintro ⟨w, found, -⟩
-    simp [App.Serve.Remote.answerOf, App.Serve.response?, App.Serve.member?, List.lookup] at found
-  · simp [App.Serve.RemoteClient.stamped, App.Serve.remote_heard, App.Serve.Remote.stamped]
-  · simp [App.Serve.Remote.answerOf, App.Serve.response?, App.Serve.member?, List.lookup,
-      ExactJSON.RPC.RequestId.of?]
+    simp [App.Serve.Remote.answerOf, ExactJSON.RPC.response?, ExactJSON.get?_tableOf,
+      List.lookup] at found
+  · simp [App.Serve.RemoteClient.stamped, App.Serve.remote_heard, App.Serve.Remote.stamped, listed,
+      toList]
+  · simp [App.Serve.Remote.answerOf, ExactJSON.RPC.response?, ExactJSON.get?_tableOf,
+      App.Serve.member?_tableOf, List.lookup, ExactJSON.RPC.RequestId.of?]
 
 theorem one_request_rejects_errorless :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.errorless App.Serve.remote) Target.impl Display.status := by
   intro h
   let welcome := App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" 0
+  obtain ⟨ms, listed, toList⟩ :=
+    App.Serve.tableOf_listed
+      [("error", (ExactJSON.RPC.invalidParams "x").value), ("id", .integer 1),
+        ("jsonrpc", .string "2.0"), ("result", welcome.json)]
+      (ExactJSON.Derive.keysIncrease_cons
+        (ExactJSON.Derive.keysIncreaseFrom_cons (ExactJSON.Derive.string_lt rfl)
+          (ExactJSON.Derive.keysIncreaseFrom_cons (ExactJSON.Derive.string_lt rfl)
+            (ExactJSON.Derive.keysIncreaseFrom_cons (ExactJSON.Derive.string_lt rfl)
+              ExactJSON.Derive.keysIncreaseFrom_nil))))
   refine
     misreads (messages :=
-      [.table
-          #[("error", (ExactJSON.RPC.invalidParams "x").value), ("id", .integer 1),
+      [.tableOf
+          [("error", (ExactJSON.RPC.invalidParams "x").value), ("id", .integer 1),
             ("jsonrpc", .string "2.0"), ("result", welcome.json)]])
-      (read := [.table #[("id", .integer 1), ("jsonrpc", .string "2.0"), ("result", welcome.json)]])
+      (read :=
+      [.tableOf [("id", .integer 1), ("jsonrpc", .string "2.0"), ("result", welcome.json)]])
       (status := 2) h ⟨?_, .inl rfl⟩ ?_ ⟨welcome, ?_, List.mem_singleton.mpr rfl⟩
   · rintro ⟨w, found, -⟩
-    simp [App.Serve.Remote.answerOf, App.Serve.response?, App.Serve.member?, List.lookup] at found
+    simp [App.Serve.Remote.answerOf, ExactJSON.RPC.response?, ExactJSON.get?_tableOf,
+      List.lookup] at found
   · simp [App.Serve.RemoteClient.errorless, App.Serve.remote_heard, App.Serve.Remote.errorless,
-      List.lookup]
-  · simp [App.Serve.Remote.answerOf, App.Serve.response?, App.Serve.member?, List.lookup,
-      ExactJSON.RPC.RequestId.of?]
+      listed, toList, List.lookup]
+  · simp [App.Serve.Remote.answerOf, ExactJSON.RPC.response?, ExactJSON.get?_tableOf,
+      App.Serve.member?_tableOf, List.lookup, ExactJSON.RPC.RequestId.of?]
 
 theorem one_request_rejects_takes_later :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
@@ -1275,16 +1351,16 @@ theorem one_request_rejects_takes_later :
   let refusal := ExactJSON.RPC.response (.integer 1) (.error (ExactJSON.RPC.invalidParams "x"))
   let welcomed := ExactJSON.RPC.response (.integer 1) (.ok welcome.json)
   have refused :
-    App.Serve.response? refusal = some (.integer 1, .error (ExactJSON.RPC.invalidParams "x")) :=
+    ExactJSON.RPC.response? refusal = some (.integer 1, .error (ExactJSON.RPC.invalidParams "x")) :=
     App.Serve.response?_response _ _
-  have answered : App.Serve.response? welcomed = some (.integer 1, .ok welcome.json) :=
+  have answered : ExactJSON.RPC.response? welcomed = some (.integer 1, .ok welcome.json) :=
     App.Serve.response?_response _ _
   have noResult : App.Serve.member? "result" refusal = none := by
-    simp [refusal, ExactJSON.RPC.response, App.Serve.member?, List.lookup]
+    simp [refusal, ExactJSON.RPC.response, App.Serve.member?_tableOf, List.lookup]
   have anError : (App.Serve.member? "error" refusal).isSome := by
-    simp [refusal, ExactJSON.RPC.response, App.Serve.member?, List.lookup]
+    simp [refusal, ExactJSON.RPC.response, App.Serve.member?_tableOf, List.lookup]
   have result : App.Serve.member? "result" welcomed = some welcome.json := by
-    simp [welcomed, ExactJSON.RPC.response, App.Serve.member?, List.lookup]
+    simp [welcomed, ExactJSON.RPC.response, App.Serve.member?_tableOf, List.lookup]
   refine
     misreads (messages := [refusal, welcomed]) (read := [welcomed]) (status := 0) h ⟨?_, .inr ?_⟩ ?_
       ⟨welcome, ?_, List.mem_singleton.mpr rfl⟩
@@ -1485,12 +1561,12 @@ theorem dead_links_found : App.Serve.DeadLinksFound App.Serve.impl App.Serve.rem
 answer. -/
 private theorem hello_since (build threshold : Nat) (since : threshold ≤ build) :
     ∃ messages, App.Serve.Remote.Since messages threshold :=
-  ⟨[.table
-        #[("id", .integer 1), ("jsonrpc", .string "2.0"),
+  ⟨[.tableOf
+        [("id", .integer 1), ("jsonrpc", .string "2.0"),
           ("result", (App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" build).json)]],
     App.Serve.Welcome.of App.Serve.protocolVersion "0.1.0" build, by
-    simp [App.Serve.Remote.answerOf, App.Serve.response?, App.Serve.member?,
-      ExactJSON.RPC.RequestId.of?, List.lookup],
+    simp [App.Serve.Remote.answerOf, ExactJSON.RPC.response?, ExactJSON.get?_tableOf,
+      App.Serve.member?_tableOf, ExactJSON.RPC.RequestId.of?, List.lookup],
     List.mem_singleton.mpr rfl, since⟩
 
 /-- A host whose `serve` is of `Remote.noticeBuild` is one linger waits for, as it awaits its
@@ -1577,11 +1653,11 @@ theorem older_hosts_rejects_drops_old_welcome :
   exact App.Serve.Remote.older_rejects_dropsOldWelcome
 
 theorem serve_is_jsonrpc :
-    App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read App.Serve.impl
+    App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec App.Serve.impl
       Terminal.Mediation.versionNumber App.cli := App.Serve.is_jsonrpc_holds
 
 theorem serve_is_jsonrpc_rejects_crossed :
-    ¬App.Serve.IsJsonRpc (App.Serve.Json.crossedMethods App.Serve.json) ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.crossedMethods App.Serve.json) ExactJSON.readSpec
         App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
   intro h
   have lawful := h.1.1
@@ -1610,29 +1686,38 @@ theorem serve_is_jsonrpc_rejects_crossed :
   cases own
 
 theorem serve_is_jsonrpc_rejects_strict :
-    ¬App.Serve.IsJsonRpc (App.Serve.Json.strict App.Serve.json) ExactJSON.Value.read App.Serve.impl
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.strict App.Serve.json) ExactJSON.readSpec App.Serve.impl
         Terminal.Mediation.versionNumber App.cli := by
   intro h
-  have spelled :
-    ExactJSON.Value.readCanonical Listing.depth " 1".toUTF8 =
-      ExactJSON.Value.read Listing.depth " 1".toUTF8 :=
-    congrFun h.2.1 " 1".toUTF8
-  have strict := App.Serve.readCanonical_spaced_one
-  rw [spelled, App.Serve.read_spaced_one] at strict
-  cases strict
+  have spelled := congrFun h.2.1 " 1".toUTF8
+  have strict :
+    (App.Serve.Json.strict App.Serve.json).readLine " 1".toUTF8 = .error ⟨0, "not canonical"⟩ := by
+    show
+      (match App.Serve.json.readLine " 1".toUTF8 with
+        | .ok v =>
+          (if (ExactJSON.write v).toUTF8 = " 1".toUTF8 then .ok v else .error ⟨0, "not canonical"⟩ :
+            Except ExactJSON.ReadError ExactJSON.Value)
+        | .error e => .error e) =
+        _
+    rw [App.Serve.json_readLine, App.Serve.readLine_eq, App.Serve.read_spaced_one]
+    dsimp only
+    rw [App.Serve.write_one]
+    exact ite_eq_right (by decide)
+  rw [strict, App.Serve.read_spaced_one] at spelled
+  cases spelled
 
 theorem serve_is_jsonrpc_rejects_dataless :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.dataless App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
   intro h
   have := h.2.2.2.1 [] (.error ⟨0, "x"⟩) (App.Serve.Calls_error _ _)
   simp only [App.Serve.Machine.dataless, App.Serve.impl, App.Serve.reach, List.foldl_nil] at this
   rw [App.Serve.respondIn_error] at this
   simp [App.Serve.dataless, ExactJSON.RPC.response, ExactJSON.RPC.Error.value,
-    ExactJSON.RPC.parseError] at this
+    ExactJSON.RPC.parseError, App.Serve.tableOf_eq_tableOf_iff, List.lookup] at this
 
 theorem serve_is_jsonrpc_rejects_one_by_one :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.oneByOne App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
   intro h
   have unasked : ∀ n : Int, ExactJSON.RPC.request? (.integer n) = none := fun _ => rfl
@@ -1681,11 +1766,12 @@ theorem serve_is_jsonrpc_rejects_one_by_one :
   omega
 
 theorem serve_is_jsonrpc_rejects_eager :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
-        (App.Serve.Machine.eager App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec (App.Serve.Machine.eager App.Serve.impl)
+        Terminal.Mediation.versionNumber App.cli := by
   intro h
   have heard :=
-    h.2.2.2.2.2.1 [] (.received (.ok (App.Serve.request (.integer 1) "sessions/list" (.table #[]))))
+    h.2.2.2.2.2.1 []
+      (.received (.ok (ExactJSON.RPC.request (.integer 1) "sessions/list" (.tableOf []))))
   simp only [App.Serve.Machine.eager, App.Serve.impl, App.Serve.reach, List.foldl_nil] at heard
   unfold App.Serve.Negotiated at heard
   have negotiating :=
@@ -1693,25 +1779,25 @@ theorem serve_is_jsonrpc_rejects_eager :
   simp only [App.Serve.eager, App.Serve.request?_request] at negotiating
   have := negotiating _ (List.mem_singleton.mpr rfl)
   simp [App.Serve.Effect.Negotiating, App.Serve.results_response, App.Serve.welcome,
-    App.Serve.Welcome.json] at this
+    App.Serve.Welcome.json, ExactJSON.Value.tableOf] at this
 
 theorem serve_is_jsonrpc_rejects_chatty :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
-        (App.Serve.Machine.chatty App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec (App.Serve.Machine.chatty App.Serve.impl)
+        Terminal.Mediation.versionNumber App.cli := by
   intro h
   have heard := h.2.2.2.2.2.1 [] .writable
   simp only [App.Serve.Machine.chatty, App.Serve.impl, App.Serve.reach, List.foldl_nil] at heard
   unfold App.Serve.Negotiated at heard
   have :=
-    heard.2.2.2.2.2.1 (.notify "sessions/changed" (.table #[])) (by simp [App.Serve.chatty])
-      "sessions/changed" (.table #[]) rfl
+    heard.2.2.2.2.2.1 (.notify "sessions/changed" (.tableOf [])) (by simp [App.Serve.chatty])
+      "sessions/changed" (.tableOf []) rfl
   rcases this with ⟨same, -⟩ | ⟨id, names, -⟩
   · exact absurd same (by decide)
-  · simp [App.Serve.member?] at names
+  · simp [App.Serve.member?_tableOf] at names
 
 theorem serve_is_jsonrpc_rejects_defaulted :
-    ¬App.Serve.IsJsonRpc (App.Serve.Json.defaulted App.Serve.json) ExactJSON.Value.read
-        App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.defaulted App.Serve.json) ExactJSON.readSpec App.Serve.impl
+        Terminal.Mediation.versionNumber App.cli := by
   intro h
   have part := h.1.1.view_part (App.Serve.Method.json (.«session/attach» none "x" none))
   have seen :
@@ -1733,80 +1819,81 @@ theorem serve_is_jsonrpc_rejects_defaulted :
           (App.Serve.Method.json (.«session/attach» none "x" none))).Part
       _ at part
   rw [seen] at part
-  simp only [App.Serve.Method.json, App.Serve.Attaching.json, App.Serve.optional] at part
+  simp only [App.Serve.Method.json, App.Serve.tableOf_one] at part
   cases part with
   | table members =>
     cases members with
-    | keep inner _ =>
-      cases inner with
-      | table fields =>
-        have := fields.length_le
-        simp at this
+    | keep inner
+      _ =>
+      simp only [App.Serve.Attaching.json, App.Serve.optional, Option.map_none, Option.map_some,
+        Option.toList_none, Option.toList_some, List.nil_append, List.cons_append] at inner
+      have := App.Serve.tableOf_part_lookup inner "readOnly" (by simp)
+      simp at this
     | drop rest => cases rest
 
 theorem serve_is_jsonrpc_rejects_blind_to_many :
-    ¬App.Serve.IsJsonRpc (App.Serve.Json.blindToMany App.Serve.json) ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.blindToMany App.Serve.json) ExactJSON.readSpec
         App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
   intro h
-  have kept :=
-    h.1.1.view_max (.«session/kill» "x")
-      (.table
-        #[("session/kill", App.Serve.Named.json ⟨"x"⟩),
-          ("session/screen", App.Serve.Named.json ⟨"y"⟩)])
-      (by
-        show (App.Serve.Method.json _).Part _
-        simp only [App.Serve.Method.json]
-        exact .table (.keep (ExactJSON.Value.Part.refl _) (.drop .nil)))
-  obtain ⟨e, refused⟩ :
-    ∃ e,
-      App.Serve.Method.reader.fromValue?
-          (.table
-            #[("session/kill", App.Serve.Named.json ⟨"x"⟩),
-              ("session/screen", App.Serve.Named.json ⟨"y"⟩)]) =
-        .error e :=
-    ⟨_, rfl⟩
+  obtain ⟨ms, listed, toList⟩ :=
+    App.Serve.tableOf_listed
+      [("session/kill", App.Serve.Named.json ⟨"x"⟩), ("session/screen", App.Serve.Named.json ⟨"y"⟩)]
+      (ExactJSON.Derive.keysIncrease_cons
+        (ExactJSON.Derive.keysIncreaseFrom_cons (ExactJSON.Derive.string_lt rfl)
+          ExactJSON.Derive.keysIncreaseFrom_nil))
+  have killed : (App.Serve.Method.json (.«session/kill» "x")).Part (.table ms) := by
+    simp only [App.Serve.Method.json, App.Serve.tableOf_one]
+    exact
+      .table
+        (by
+          rw [toList]; exact .keep (ExactJSON.Value.Part.refl _) (.drop .nil))
+  have screened : (App.Serve.Method.json (.«session/screen» "y")).Part (.table ms) := by
+    simp only [App.Serve.Method.json, App.Serve.tableOf_one]
+    exact
+      .table
+        (by
+          rw [toList]; exact .drop (.keep (ExactJSON.Value.Part.refl _) .nil))
   have blind :
-    (App.Serve.Method.blindToMany App.Serve.Method.reader).view
-        (.table
-          #[("session/kill", App.Serve.Named.json ⟨"x"⟩),
-            ("session/screen", App.Serve.Named.json ⟨"y"⟩)]) =
-      .table #[] := by
-    show
-      (match
-          App.Serve.Method.reader.fromValue?
-            (.table
-              #[("session/kill", App.Serve.Named.json ⟨"x"⟩),
-                ("session/screen", App.Serve.Named.json ⟨"y"⟩)]),
-          ExactJSON.Value.table
-            #[("session/kill", App.Serve.Named.json ⟨"x"⟩),
-              ("session/screen", App.Serve.Named.json ⟨"y"⟩)] with
-        | .error _, .table members =>
-          if 2 ≤ members.size then (.table #[] : ExactJSON.Value)
-          else
-            App.Serve.Method.reader.view
-              (.table
-                #[("session/kill", App.Serve.Named.json ⟨"x"⟩),
-                  ("session/screen", App.Serve.Named.json ⟨"y"⟩)])
-        | _, _ =>
-          App.Serve.Method.reader.view
-            (.table
-              #[("session/kill", App.Serve.Named.json ⟨"x"⟩),
-                ("session/screen", App.Serve.Named.json ⟨"y"⟩)])) =
-        _
-    rw [refused]
-    rfl
+    (App.Serve.Method.blindToMany App.Serve.Method.reader).view (.table ms) = .tableOf [] := by
+    cases read : App.Serve.Method.reader.fromValue? (.table ms) with
+    | error
+      e =>
+      show
+        (match App.Serve.Method.reader.fromValue? (.table ms), ExactJSON.Value.table ms with
+          | .error _, .table members =>
+            if 2 ≤ members.toList.length then (.tableOf [] : ExactJSON.Value)
+            else App.Serve.Method.reader.view (.table ms)
+          | _, _ => App.Serve.Method.reader.view (.table ms)) =
+          _
+      rw [read]
+      dsimp only
+      rw [toList]
+      rfl
+    | ok m =>
+      have seen := (App.Serve.Method.reader_lawful.fromValue_iff m _).mp read
+      have kill := App.Serve.Method.reader_lawful.view_max _ _ killed
+      have screen := App.Serve.Method.reader_lawful.view_max _ _ screened
+      rw [seen] at kill screen
+      obtain ⟨p, written⟩ := m.json_name
+      change (App.Serve.Method.json (.«session/kill» "x")).Part (App.Serve.Method.json m) at kill
+      change
+        (App.Serve.Method.json (.«session/screen» "y")).Part (App.Serve.Method.json m) at screen
+      rw [written] at kill screen
+      simp only [App.Serve.Method.json] at kill screen
+      have named := App.Serve.tableOf_part_lookup kill "session/kill" (by simp)
+      have screens := App.Serve.tableOf_part_lookup screen "session/screen" (by simp)
+      cases m <;> simp [App.Serve.Method.name, List.lookup] at named screens
+  have kept := h.1.1.view_max (.«session/kill» "x") (.table ms) killed
   change
     (App.Serve.Method.json _).Part
       ((App.Serve.Method.blindToMany App.Serve.Method.reader).view _) at kept
   rw [blind] at kept
   simp only [App.Serve.Method.json] at kept
-  cases kept with
-  | table members =>
-    have := members.length_le
-    simp at this
+  have := App.Serve.tableOf_part_lookup kept "session/kill" (by simp)
+  simp at this
 
 theorem serve_is_jsonrpc_rejects_handshakeless :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.handshakeless App.Serve.impl) Terminal.Mediation.versionNumber
         App.cli := by
   intro h
@@ -1822,14 +1909,14 @@ theorem serve_is_jsonrpc_rejects_handshakeless :
   simp [App.Serve.State.phase] at first
 
 theorem serve_is_jsonrpc_rejects_self_ready :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.selfReady App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
   intro h
   have heard :=
     h.2.2.2.2.2.1 []
       (.received
         (.ok
-          (App.Serve.request (.integer 1) "initialize"
+          (ExactJSON.RPC.request (.integer 1) "initialize"
             ({ capabilities? := none, clientInfo := { name := "leanvim", version? := none },
                protocolVersion := App.Serve.protocolVersion } :
                 App.Serve.Initialize).json)))
@@ -1844,7 +1931,7 @@ theorem serve_is_jsonrpc_rejects_self_ready :
   simp [App.Serve.State.init] at ready
 
 theorem serve_is_jsonrpc_rejects_any_version :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.anyVersion App.Serve.impl App.Serve.json.reader
           Terminal.Mediation.versionNumber App.cli.build)
         Terminal.Mediation.versionNumber App.cli := by
@@ -1853,7 +1940,7 @@ theorem serve_is_jsonrpc_rejects_any_version :
     h.2.2.2.2.2.1 []
       (.received
         (.ok
-          (App.Serve.request (.integer 1) "initialize"
+          (ExactJSON.RPC.request (.integer 1) "initialize"
             ({ capabilities? := none, clientInfo := { name := "leanvim", version? := none },
                protocolVersion := "2" } :
                 App.Serve.Initialize).json)))
@@ -1868,7 +1955,7 @@ theorem serve_is_jsonrpc_rejects_any_version :
   simp [App.Serve.versions, App.Serve.protocolVersion] at spoken
 
 theorem serve_is_jsonrpc_rejects_own_version :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.ownVersion App.Serve.impl App.Serve.json.reader)
         Terminal.Mediation.versionNumber App.cli := by
   intro h
@@ -1876,7 +1963,7 @@ theorem serve_is_jsonrpc_rejects_own_version :
     h.2.2.2.2.2.1 []
       (.received
         (.ok
-          (App.Serve.request (.integer 1) "initialize"
+          (ExactJSON.RPC.request (.integer 1) "initialize"
             ({ capabilities? := none, clientInfo := { name := "leanvim", version? := none },
                protocolVersion := "2" } :
                 App.Serve.Initialize).json)))
@@ -1900,7 +1987,7 @@ theorem serve_is_jsonrpc_rejects_own_version :
   simp [App.Serve.protocolVersion] at read
 
 theorem serve_is_jsonrpc_rejects_misasked :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.misasked App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
   intro h
   have heard :=
@@ -1931,7 +2018,7 @@ theorem serve_is_jsonrpc_rejects_misasked :
   simp [App.Serve.Effect.Answers] at answers
 
 theorem serve_is_jsonrpc_rejects_types_always :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.typesAlways App.Serve.impl) Terminal.Mediation.versionNumber
         App.cli := by
   intro h
@@ -1954,7 +2041,9 @@ theorem serve_is_jsonrpc_rejects_types_always :
             App.Serve.StateRec)
           (App.Serve.typing (.integer 3) (.integer 2) "")).2 := by
     simp only [App.Serve.typing, App.Serve.typesAlways, asked]
-    exact List.mem_cons_self ..
+    simp only [App.Serve.Keys.json, App.Serve.member?_tableOf]
+    simp [List.lookup, ExactJSON.RPC.RequestId.value, ExactJSON.RPC.RequestId.of?,
+      App.Serve.Base64.decode]
   rcases heard.2.2.2.2.2.2.1 _ typed (.integer 2) none [.input []] (.inl rfl) with ⟨_, _, _, held⟩ |
     ⟨_, _, _, _, _, _, held⟩
   · have read := congrArg (fun w => w.bind App.Serve.Watch.converses) held
@@ -1977,13 +2066,13 @@ private theorem nullId_handshake (method : String) (other : "initialized" ≠ me
     rfl
 
 theorem serve_is_jsonrpc_rejects_null_subscribe :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.nullId App.Serve.impl "sessions/subscribe")
         Terminal.Mediation.versionNumber App.cli := by
   intro h
   have heard :=
     h.2.2.2.2.2.1 App.Serve.cleanHandshake
-      (.received (.ok (App.Serve.notification "sessions/subscribe" (.table #[]))))
+      (.received (.ok (ExactJSON.RPC.notification "sessions/subscribe" (.tableOf []))))
   simp only [App.Serve.Machine.nullId, App.Serve.impl] at heard
   rw [reach_agree _ _ (nullId_handshake "sessions/subscribe" (by decide)),
     App.Serve.reach_cleanHandshake] at heard
@@ -2011,7 +2100,7 @@ private theorem listOnce_handshake :
   · simp only [App.Serve.listOnce, request?_notification]
 
 theorem serve_is_jsonrpc_rejects_list_once :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.listOnce App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
   intro h
   have heard := h.2.2.2.2.2.1 App.Serve.cleanHandshake App.Serve.subscribeLine
@@ -2047,7 +2136,7 @@ private theorem unclosed_opened (done : ExactJSON.Value) :
   · rfl
 
 theorem serve_is_jsonrpc_rejects_unclosed :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.unclosed App.Serve.impl App.Serve.json.result)
         Terminal.Mediation.versionNumber App.cli := by
   intro h
@@ -2055,32 +2144,34 @@ theorem serve_is_jsonrpc_rejects_unclosed :
     h.2.2.2.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.subscribeLine, .opened (.integer 2) []])
       (.received
         (.ok
-          (App.Serve.request (.integer 3) "sessions/unsubscribe"
+          (ExactJSON.RPC.request (.integer 3) "sessions/unsubscribe"
             (App.Serve.Subscription.json ⟨.integer 2⟩))))
   simp only [App.Serve.Machine.unclosed, App.Serve.impl] at heard
   rw [reach_agree _ _ (unclosed_opened _), App.Serve.reach_opened] at heard
   unfold App.Serve.Negotiated at heard
   have closes :=
     heard.2.2.2.2.2.2.2.2.2.1 (.integer 2) (.integer 3) App.Serve.protocolVersion rfl rfl rfl
-  simp only [App.Serve.unclosed] at closes
+  simp only [App.Serve.unclosed, App.Serve.Subscription.json, App.Serve.request?_request,
+    App.Serve.member?_tableOf] at closes
   change some (ExactJSON.RPC.RequestId.integer 2) = none at closes
   cases closes
 
 theorem serve_is_jsonrpc_rejects_null_watch :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.nullId App.Serve.impl "session/history") Terminal.Mediation.versionNumber
         App.cli := by
   intro h
   have heard :=
     h.2.2.2.2.2.1 App.Serve.cleanHandshake
-      (.received (.ok (App.Serve.notification "session/history" (.table #[("name", .string "a")]))))
+      (.received
+        (.ok (ExactJSON.RPC.notification "session/history" (.tableOf [("name", .string "a")]))))
   simp only [App.Serve.Machine.nullId, App.Serve.impl] at heard
   rw [reach_agree _ _ (nullId_handshake "session/history" (by decide)),
     App.Serve.reach_cleanHandshake] at heard
   unfold App.Serve.Negotiated at heard
   have read :
     App.Serve.Method.reader.fromValue?
-        (.table #[("session/history", .table #[("name", .string "a")])]) =
+        (.tableOf [("session/history", .tableOf [("name", .string "a")])]) =
       .ok (.«session/history» "a") :=
     App.Serve.Method.reader_json (.«session/history» "a")
   have opened := heard.2.2.2.2.2.2.2.2.2.2.1 .null
@@ -2111,7 +2202,7 @@ private theorem kept_attach (done : ExactJSON.Value) :
     rfl
 
 theorem serve_is_jsonrpc_rejects_kept :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.kept App.Serve.impl App.Serve.json.result)
         Terminal.Mediation.versionNumber App.cli := by
   intro h
@@ -2119,20 +2210,21 @@ theorem serve_is_jsonrpc_rejects_kept :
     h.2.2.2.2.2.1 (App.Serve.cleanHandshake ++ [App.Serve.attachLine])
       (.received
         (.ok
-          (App.Serve.request (.integer 3) "sessions/unsubscribe"
+          (ExactJSON.RPC.request (.integer 3) "sessions/unsubscribe"
             (App.Serve.Subscription.json ⟨.integer 2⟩))))
   simp only [App.Serve.Machine.kept, App.Serve.impl] at heard
   rw [reach_agree _ _ (kept_attach _), App.Serve.reach_attach] at heard
   unfold App.Serve.Negotiated at heard
   have closes :=
     heard.2.2.2.2.2.2.2.2.2.2.2 (.integer 2) (.integer 3) App.Serve.protocolVersion rfl rfl rfl
-  simp only [App.Serve.kept] at closes
+  simp only [App.Serve.kept, App.Serve.Subscription.json, App.Serve.request?_request,
+    App.Serve.member?_tableOf] at closes
   have still := congrArg Option.isNone closes
   change false = true at still
   cases still
 
 theorem serve_is_jsonrpc_rejects_off_build :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read App.Serve.impl
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec App.Serve.impl
         Terminal.Mediation.versionNumber (App.Cli.offBuild App.cli) := by
   intro h
   have k :=
@@ -2144,18 +2236,19 @@ theorem serve_is_jsonrpc_rejects_off_build :
   rw [App.Serve.step_initialize _ _ _ App.Serve.init_phase (List.mem_singleton.mpr rfl)
       App.Serve.clientName_leanvim] at k
   simp [App.Cli.offBuild, App.cli_build, App.Serve.welcome, App.Serve.Welcome.json,
-    App.Serve.Welcome.of, App.Serve.Server.json, ExactJSON.RPC.response] at k
+    App.Serve.Welcome.of, App.Serve.Server.json, ExactJSON.RPC.response,
+    App.Serve.tableOf_eq_tableOf_iff, List.lookup] at k
   omega
 
 theorem serve_is_jsonrpc_rejects_never_ready :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.neverReady App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
   intro h
   have init :
     App.Serve.reach App.Serve.State.init (App.Serve.neverReady App.Serve.State.phase App.Serve.step)
         [.received
             (.ok
-              (App.Serve.request (.integer 1) "initialize"
+              (ExactJSON.RPC.request (.integer 1) "initialize"
                 ({ capabilities? := none, clientInfo := { name := "leanvim", version? := none },
                    protocolVersion := App.Serve.protocolVersion } :
                     App.Serve.Initialize).json))] =
@@ -2168,7 +2261,7 @@ theorem serve_is_jsonrpc_rejects_never_ready :
     h.2.2.2.2.2.2.2.1
       [.received
           (.ok
-            (App.Serve.request (.integer 1) "initialize"
+            (ExactJSON.RPC.request (.integer 1) "initialize"
               ({ capabilities? := none, clientInfo := { name := "leanvim", version? := none },
                  protocolVersion := App.Serve.protocolVersion } :
                   App.Serve.Initialize).json))]
@@ -2178,17 +2271,18 @@ theorem serve_is_jsonrpc_rejects_never_ready :
     App.Serve.handshake_line
       ({ stage := .negotiated App.Serve.protocolVersion, clientName := "leanvim" } :
         App.Serve.StateRec)
-      (App.Serve.notification "initialized" (.table #[])) none "initialized" (.table #[])
-      .initialized (request?_notification "initialized" #[])
+      (ExactJSON.RPC.notification "initialized" (.tableOf [])) none "initialized" (.tableOf [])
+      .initialized (request?_notification "initialized" [])
       (App.Serve.Method.reader_json .initialized) rfl
   have k1 :=
-    k App.Serve.protocolVersion (App.Serve.notification "initialized" (.table #[])) (.table #[]) rfl
-      (request?_notification "initialized" #[]) (App.Serve.Method.reader_json .initialized)
+    k App.Serve.protocolVersion (ExactJSON.RPC.notification "initialized" (.tableOf []))
+      (.tableOf []) rfl (request?_notification "initialized" [])
+      (App.Serve.Method.reader_json .initialized)
   simp only [App.Serve.neverReady, line, App.Serve.greet, App.Serve.State.phase] at k1
   simp at k1
 
 theorem serve_is_jsonrpc_rejects_unanswered :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.unanswered App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
   intro h
   have reached :
@@ -2208,27 +2302,27 @@ theorem serve_is_jsonrpc_rejects_unanswered :
   simp [App.Serve.unanswered] at k1
 
 theorem serve_is_jsonrpc_rejects_traded :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.traded App.Serve.impl App.Serve.json) Terminal.Mediation.versionNumber
         App.cli := App.Serve.IsJsonRpc.rejects_traded
 
 theorem serve_is_jsonrpc_rejects_unsubscribed_done :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.unsubscribedDone App.Serve.impl App.Serve.json)
         Terminal.Mediation.versionNumber App.cli := App.Serve.IsJsonRpc.rejects_unsubscribedDone
 
 theorem serve_is_jsonrpc_rejects_controls_done :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.controlsDone App.Serve.impl App.Serve.json)
         Terminal.Mediation.versionNumber App.cli := App.Serve.IsJsonRpc.rejects_controlsDone
 
 theorem serve_is_jsonrpc_rejects_unsupported_again :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.unsupportedAgain App.Serve.impl App.Serve.json.reader)
         Terminal.Mediation.versionNumber App.cli := App.Serve.IsJsonRpc.rejects_unsupportedAgain
 
 theorem serve_is_jsonrpc_rejects_as_alone :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.asAlone App.Serve.impl App.Serve.json) Terminal.Mediation.versionNumber
         App.cli := App.Serve.IsJsonRpc.rejects_asAlone
 
@@ -2276,14 +2370,14 @@ private theorem cutStuck_replicate (over : Bool) {b : UInt8} (hb : b ≠ 10) (re
     simp
 
 theorem serve_is_jsonrpc_rejects_unlined :
-    ¬App.Serve.IsJsonRpc (App.Serve.Json.unlined App.Serve.json) ExactJSON.Value.read App.Serve.impl
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.unlined App.Serve.json) ExactJSON.readSpec App.Serve.impl
         Terminal.Mediation.versionNumber App.cli := by
   intro h
   have lines : ([] : List App.Serve.Received) = [.text []] := (h.2.2.1 [[10]]).1
   simp at lines
 
 theorem serve_is_jsonrpc_rejects_hasty :
-    ¬App.Serve.IsJsonRpc (App.Serve.Json.hasty App.Serve.json) ExactJSON.Value.read App.Serve.impl
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.hasty App.Serve.json) ExactJSON.readSpec App.Serve.impl
         Terminal.Mediation.versionNumber App.cli := by
   intro h
   have lines : [App.Serve.Received.text [0x31], .text [], .text []] = [.text [0x31]] :=
@@ -2291,22 +2385,22 @@ theorem serve_is_jsonrpc_rejects_hasty :
   simp at lines
 
 theorem serve_is_jsonrpc_rejects_forgetful :
-    ¬App.Serve.IsJsonRpc (App.Serve.Json.forgetful App.Serve.json) ExactJSON.Value.read
-        App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.forgetful App.Serve.json) ExactJSON.readSpec App.Serve.impl
+        Terminal.Mediation.versionNumber App.cli := by
   intro h
   have lines : [App.Serve.Received.text []] = [.text [0x31]] := (h.2.2.1 [[0x31], [10]]).1
   simp at lines
 
 theorem serve_is_jsonrpc_rejects_with_newline :
-    ¬App.Serve.IsJsonRpc (App.Serve.Json.withNewline App.Serve.json) ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.withNewline App.Serve.json) ExactJSON.readSpec
         App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
   intro h
   have lines : [App.Serve.Received.text [10]] = [.text []] := (h.2.2.1 [[10]]).1
   simp at lines
 
 theorem serve_is_jsonrpc_rejects_uncapped :
-    ¬App.Serve.IsJsonRpc (App.Serve.Json.uncapped App.Serve.json) ExactJSON.Value.read
-        App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.uncapped App.Serve.json) ExactJSON.readSpec App.Serve.impl
+        Terminal.Mediation.versionNumber App.cli := by
   intro h
   have lines := (h.2.2.1 [List.replicate (App.Serve.lineCap + 1) 32 ++ [10]]).1
   simp only [App.Serve.Received.lines, App.Serve.Received.linesAt, List.flatten_cons,
@@ -2319,8 +2413,8 @@ theorem serve_is_jsonrpc_rejects_uncapped :
   simp [App.Serve.Received.cut, App.Serve.Received.linesAfter, App.Serve.Received.ofLineAt] at lines
 
 theorem serve_is_jsonrpc_rejects_cap_short :
-    ¬App.Serve.IsJsonRpc (App.Serve.Json.capShort App.Serve.json) ExactJSON.Value.read
-        App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.capShort App.Serve.json) ExactJSON.readSpec App.Serve.impl
+        Terminal.Mediation.versionNumber App.cli := by
   intro h
   have lines := (h.2.2.1 [List.replicate App.Serve.lineCap 32 ++ [10]]).1
   simp only [App.Serve.Received.lines, App.Serve.Received.linesAt, List.flatten_cons,
@@ -2332,8 +2426,8 @@ theorem serve_is_jsonrpc_rejects_cap_short :
   simp [App.Serve.Received.cut, App.Serve.Received.linesAfter, App.Serve.Received.ofLineAt] at lines
 
 theorem serve_is_jsonrpc_rejects_stuck_over :
-    ¬App.Serve.IsJsonRpc (App.Serve.Json.stuckOver App.Serve.json) ExactJSON.Value.read
-        App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.stuckOver App.Serve.json) ExactJSON.readSpec App.Serve.impl
+        Terminal.Mediation.versionNumber App.cli := by
   intro h
   have lines := (h.2.2.1 [List.replicate (App.Serve.lineCap + 1) 32 ++ [10, 10]]).1
   simp only [App.Serve.Received.lines, App.Serve.Received.linesAt, List.flatten_cons,
@@ -2370,8 +2464,8 @@ private theorem hoarding_feed (bytes : List UInt8) :
       (App.Serve.Received.cut App.Serve.Received.ofLine [] bytes).1 := rfl
 
 theorem serve_is_jsonrpc_rejects_hoarding :
-    ¬App.Serve.IsJsonRpc (App.Serve.Json.hoarding App.Serve.json) ExactJSON.Value.read
-        App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.hoarding App.Serve.json) ExactJSON.readSpec App.Serve.impl
+        Terminal.Mediation.versionNumber App.cli := by
   intro h
   have same := congrArg List.length (h.2.2.1 [List.replicate (App.Serve.lineCap + 2) 32]).2
   have kept :
@@ -2385,65 +2479,145 @@ theorem serve_is_jsonrpc_rejects_hoarding :
     List.nil_append, List.length_replicate, List.length_replicate] at same
   omega
 
+/-- What a call sees of an object under `views`, under a key: the first of its members under that
+key that `views` sees, as it sees it. -/
+private theorem get?_keepWith (views : List (String × (ExactJSON.Value → ExactJSON.Value)))
+    (ms : ExactJSON.Members none) (k : String) :
+    (ExactJSON.Value.keepWith views (.table ms)).get? k =
+      (ms.toList.filterMap fun (key, v) => (List.lookup key views).map fun f => (key, f v)).lookup
+        k := by
+  show (ExactJSON.Members.ofSorted none _).toList.lookup k = _
+  rw [ExactJSON.Value.keepWith_members]
+
+/-- An object's member under a key is the first of its members under that key. -/
+private theorem get?_table (ms : ExactJSON.Members none) (k : String) :
+    (ExactJSON.Value.table ms).get? k = ms.toList.lookup k := rfl
+
+/-- A text shows as itself. -/
+private theorem toString_text (s : String) : toString s = s := rfl
+
 theorem serve_is_jsonrpc_rejects_exact_calls :
-    ¬App.Serve.IsJsonRpc (App.Serve.Json.exactCalls App.Serve.json) ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.exactCalls App.Serve.json) ExactJSON.readSpec
         App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
   intro h
-  have seen :=
-    congrFun h.1.2.1
-      (.table #[("session/kill", .table #[("name", .string "x"), ("zz", .integer 1)])])
-  revert seen
-  decide
+  obtain ⟨ms, listed, toList⟩ :=
+    App.Serve.tableOf_listed [("name", .string "x"), ("zz", .integer 1)]
+      (ExactJSON.Derive.keysIncrease_cons
+        (ExactJSON.Derive.keysIncreaseFrom_cons (ExactJSON.Derive.string_lt rfl)
+          ExactJSON.Derive.keysIncreaseFrom_nil))
+  have seen := congrFun h.1.2.1 (.tableOf [("session/kill", .table ms)])
+  change ExactJSON.Value.tableOf [("session/kill", .table ms)] = _ at seen
+  rw [App.Serve.tableOf_one] at seen
+  have zz := congrArg (fun w => (w.get? "session/kill").bind (·.get? "zz")) seen
+  simp [App.Serve.Params.callView, App.Serve.Params.view, get?_keepWith, get?_table,
+    ExactJSON.Members.toList, toList, App.Serve.Method.params, App.Serve.Params.Member.must,
+    App.Serve.Params.Member.may, App.Serve.Params.Member.table, List.lookup] at zz
 
 theorem serve_is_jsonrpc_rejects_blind_to_arrays :
-    ¬App.Serve.IsJsonRpc (App.Serve.Json.blindToArrays App.Serve.json) ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.blindToArrays App.Serve.json) ExactJSON.readSpec
         App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
   intro h
-  have seen := congrFun h.1.2.1 (.table #[("session/kill", .array #[])])
-  revert seen
-  decide
+  have seen := congrFun h.1.2.1 (.tableOf [("session/kill", .array #[])])
+  rw [App.Serve.tableOf_one] at seen
+  change ExactJSON.Value.tableOf [] = _ at seen
+  have killed := congrArg (·.get? "session/kill") seen
+  simp [ExactJSON.get?_tableOf, App.Serve.Params.callView, get?_keepWith, ExactJSON.Members.toList,
+    App.Serve.Method.params, List.lookup] at killed
 
 theorem serve_is_jsonrpc_rejects_forgiving :
-    ¬App.Serve.IsJsonRpc (App.Serve.Json.forgiving App.Serve.json) ExactJSON.Value.read
-        App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.forgiving App.Serve.json) ExactJSON.readSpec App.Serve.impl
+        Terminal.Mediation.versionNumber App.cli := by
   intro h
-  have seen :=
-    congrFun h.1.2.1
-      (.table #[("session/attach", .table #[("name", .string "x"), ("readOnly", .string "yes")])])
-  revert seen
-  decide
+  obtain ⟨ms, listed, toList⟩ :=
+    App.Serve.tableOf_listed [("name", .string "x"), ("readOnly", .string "yes")]
+      (ExactJSON.Derive.keysIncrease_cons
+        (ExactJSON.Derive.keysIncreaseFrom_cons (ExactJSON.Derive.string_lt rfl)
+          ExactJSON.Derive.keysIncreaseFrom_nil))
+  have seen := congrFun h.1.2.1 (.tableOf [("session/attach", .table ms)])
+  rw [App.Serve.tableOf_one] at seen
+  change App.Serve.Method.reader.view (App.Serve.Method.forgive _) = _ at seen
+  rw [App.Serve.Method.reader_view] at seen
+  have kept := congrArg (fun w => (w.get? "session/attach").bind (·.get? "readOnly")) seen
+  simp [App.Serve.Method.forgive, toList, App.Serve.tableOf_one, App.Serve.Params.callView,
+    App.Serve.Params.view, get?_keepWith, ExactJSON.Members.toList, App.Serve.Method.params,
+    App.Serve.Params.Member.must, App.Serve.Params.Member.may, App.Serve.Params.Member.table,
+    App.Serve.Params.flag, List.lookup] at kept
+
+/-- `serve` refuses a `session/kill` that names no session. -/
+private theorem kill_nameless :
+    "session/kill" ∈ App.Serve.Method.params.map (·.1) ∧
+      ∃ e,
+        App.Serve.Method.reader.fromValue? (.tableOf [("session/kill", .tableOf [])]) =
+          .error e := by
+  have member : "session/kill" ∈ App.Serve.Method.params.map (·.1) := by
+    simp [App.Serve.Method.params]
+  refine ⟨member, ?_⟩
+  have some := App.Serve.Method.reason_isSome member (.tableOf [])
+  have why :
+    (App.Serve.Params.callWhy App.Serve.Method.params "session/kill" (.tableOf [])).isSome =
+      true := by
+    simp [App.Serve.Params.callWhy, App.Serve.Method.params, App.Serve.Params.why,
+      App.Serve.tableOf_nil, ExactJSON.Members.toList, App.Serve.Params.Member.must, List.lookup]
+  rw [why] at some
+  cases read :
+    (ExactJSON.fromValue? (ExactJSON.Value.tableOf [("session/kill", ExactJSON.Value.tableOf [])]) :
+      Except String App.Serve.Method) with
+  | ok m =>
+    rw [read] at some
+    cases some
+  | error
+    e =>
+    refine ⟨App.Serve.Method.refusal (.tableOf [("session/kill", .tableOf [])]) e, ?_⟩
+    show Except.mapError _ (ExactJSON.fromValue? _ : Except String App.Serve.Method) = _
+    rw [read]
+    rfl
 
 theorem serve_is_jsonrpc_rejects_reasonless :
-    ¬App.Serve.IsJsonRpc (App.Serve.Json.saying "" App.Serve.json) ExactJSON.Value.read
-        App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.saying "" App.Serve.json) ExactJSON.readSpec App.Serve.impl
+        Terminal.Mediation.versionNumber App.cli := by
   intro h
-  exact absurd (h.1.2.2 "session/kill" (.table #[]) "" rfl (by decide) rfl) (by decide)
+  obtain ⟨member, e, refused⟩ := kill_nameless
+  have said :=
+    h.1.2.2 "session/kill" (.tableOf []) "" member
+      (show Except.mapError _ (App.Serve.Method.reader.fromValue? _) = _ by
+        rw [refused]; rfl)
+  simp [App.Serve.Params.callWhy, App.Serve.Method.params, App.Serve.Params.why,
+    App.Serve.tableOf_nil, ExactJSON.Members.toList, App.Serve.Params.Member.must, List.lookup,
+    toString_text, ExactJSON.stringText, ExactJSON.escapeChar, ExactJSON.mustEscape,
+    String.join] at said
 
 theorem serve_is_jsonrpc_rejects_vague :
-    ¬App.Serve.IsJsonRpc (App.Serve.Json.saying "Invalid params" App.Serve.json)
-        ExactJSON.Value.read App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
+    ¬App.Serve.IsJsonRpc (App.Serve.Json.saying "Invalid params" App.Serve.json) ExactJSON.readSpec
+        App.Serve.impl Terminal.Mediation.versionNumber App.cli := by
   intro h
-  exact
-    absurd (h.1.2.2 "session/kill" (.table #[]) "Invalid params" rfl (by decide) rfl) (by decide)
+  obtain ⟨member, e, refused⟩ := kill_nameless
+  have said :=
+    h.1.2.2 "session/kill" (.tableOf []) "Invalid params" member
+      (show Except.mapError _ (App.Serve.Method.reader.fromValue? _) = _ by
+        rw [refused]; rfl)
+  simp [App.Serve.Params.callWhy, App.Serve.Method.params, App.Serve.Params.why,
+    App.Serve.tableOf_nil, ExactJSON.Members.toList, App.Serve.Params.Member.must, List.lookup,
+    toString_text, ExactJSON.stringText, ExactJSON.escapeChar, ExactJSON.mustEscape,
+    String.join] at said
 
 theorem serve_is_jsonrpc_rejects_forgets_amid :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.forgetsAmid App.Serve.impl) Terminal.Mediation.versionNumber App.cli :=
   App.Serve.IsJsonRpc.rejects_forgetsAmid
 
 theorem serve_is_jsonrpc_rejects_unpipelined :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.unpipelined App.Serve.impl) Terminal.Mediation.versionNumber App.cli :=
   App.Serve.IsJsonRpc.rejects_unpipelined
 
 theorem serve_is_jsonrpc_rejects_exits_at_end :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec
         (App.Serve.Machine.exitsAtEnd App.Serve.impl) Terminal.Mediation.versionNumber App.cli :=
   App.Serve.IsJsonRpc.rejects_exitsAtEnd
 
 theorem serve_is_jsonrpc_rejects_frozen :
-    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.Value.read
-        (App.Serve.Machine.frozen App.Serve.impl) Terminal.Mediation.versionNumber App.cli := by
+    ¬App.Serve.IsJsonRpc App.Serve.json ExactJSON.readSpec (App.Serve.Machine.frozen App.Serve.impl)
+        Terminal.Mediation.versionNumber App.cli := by
   intro h
   have k :=
     (h.2.2.2.2.2.2.1 [] (.integer 1)
@@ -3076,13 +3250,6 @@ theorem subscriptions_exact_rejects_text_keys :
         Session.impl := by
   intro h
   exact App.Serve.Remote.relays_rejects_textKeys h.2.2.2.2.2.1
-
-theorem subscriptions_exact_rejects_doubled :
-    ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli
-        App.Serve.screen (App.Serve.RemoteClient.doubled App.Serve.remote) App.Serve.peer
-        Session.impl := by
-  intro h
-  exact App.Serve.Remote.keys_rejects_doubled h.2.2.2.2.2.2.2.2.1
 
 theorem subscriptions_exact_rejects_tableless :
     ¬App.Serve.SubscriptionsExact.of Terminal.ops App.Serve.impl App.Serve.json App.cli

@@ -2,6 +2,7 @@ module
 
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Cut
+public import Terminal.CoreSpec
 
 /-! # The emulator theorems: re-chunking, bounds and a sane screen
 

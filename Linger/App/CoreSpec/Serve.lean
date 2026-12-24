@@ -8,7 +8,7 @@ public import Linger.App.CoreSpec.Commands
 public import Linger.App.CoreSpec.Remote
 public import ExactJSON.Value
 public import ExactJSON.Canonical
-public import ExactJSONRPC.Spec
+public import ExactJSON.RPC.Spec
 
 public section
 
@@ -26,6 +26,7 @@ call names one request and gets one answer (`OneRequest`), that subscriptions ar
 
 namespace Linger.App.Serve
 
+open ExactJSON.RPC (request notification)
 open ExactJSON (Value ToValue FromValue toValue)
 
 /-- The name an answer goes by, beside its code: its constructor's. -/
@@ -146,43 +147,44 @@ of its named arguments by increasing key, an optional one left out when absent, 
 @[expose]
 def Method.json : Method → Value
   | .initialize capabilities? clientInfo protocolVersion =>
-    .table #[("initialize", Initialize.json { capabilities?, clientInfo, protocolVersion })]
-  | .initialized => .table #[("initialized", .table #[])]
-  | .«sessions/list» names? => .table #[("sessions/list", Listed.json { names? })]
-  | .«sessions/subscribe» => .table #[("sessions/subscribe", .table #[])]
+    .tableOf [("initialize", Initialize.json { capabilities?, clientInfo, protocolVersion })]
+  | .initialized => .tableOf [("initialized", .tableOf [])]
+  | .«sessions/list» names? => .tableOf [("sessions/list", Listed.json { names? })]
+  | .«sessions/subscribe» => .tableOf [("sessions/subscribe", .tableOf [])]
   | .«sessions/unsubscribe» subscription =>
-    .table #[("sessions/unsubscribe", Subscription.json { subscription })]
-  | .«session/screen» name => .table #[("session/screen", Named.json { name })]
-  | .«session/history» name => .table #[("session/history", Named.json { name })]
+    .tableOf [("sessions/unsubscribe", Subscription.json { subscription })]
+  | .«session/screen» name => .tableOf [("session/screen", Named.json { name })]
+  | .«session/history» name => .tableOf [("session/history", Named.json { name })]
   | .«session/attach» command? name readOnly? =>
-    .table #[("session/attach", Attaching.json { command?, name, readOnly? })]
-  | .«session/table» name readOnly? => .table #[("session/table", Tabling.json { name, readOnly? })]
+    .tableOf [("session/attach", Attaching.json { command?, name, readOnly? })]
+  | .«session/table» name readOnly? =>
+    .tableOf [("session/table", Tabling.json { name, readOnly? })]
   | .«session/start» args? name program =>
-    .table #[("session/start", Starting.json { args?, name, program })]
-  | .«session/resume» name => .table #[("session/resume", Named.json { name })]
-  | .«session/send» data name => .table #[("session/send", Sending.json { data, name })]
+    .tableOf [("session/start", Starting.json { args?, name, program })]
+  | .«session/resume» name => .tableOf [("session/resume", Named.json { name })]
+  | .«session/send» data name => .tableOf [("session/send", Sending.json { data, name })]
   | .«session/input» data subscription =>
-    .table #[("session/input", Keys.json { data, subscription })]
+    .tableOf [("session/input", Keys.json { data, subscription })]
   | .«session/keys» events subscription =>
-    .table #[("session/keys", Strokes.json { events, subscription })]
+    .tableOf [("session/keys", Strokes.json { events, subscription })]
   | .«session/detach» name? subscription? =>
-    .table
-      #[("session/detach",
-          .table
+    .tableOf
+      [("session/detach",
+          .tableOf
             (optional "name" Value.string name? ++
-                optional "subscription" ExactJSON.RPC.RequestId.value subscription?).toArray)]
-  | .«session/kill» name => .table #[("session/kill", Named.json { name })]
-  | .«session/rename» name new => .table #[("session/rename", Renaming.json { name, new })]
+              optional "subscription" ExactJSON.RPC.RequestId.value subscription?))]
+  | .«session/kill» name => .tableOf [("session/kill", Named.json { name })]
+  | .«session/rename» name new => .tableOf [("session/rename", Renaming.json { name, new })]
   | .«session/capture» history? name =>
-    .table #[("session/capture", Capturing.json { history?, name })]
+    .tableOf [("session/capture", Capturing.json { history?, name })]
   | .«session/resize» cols name? rows subscription? =>
-    .table
-      #[("session/resize",
-          .table
+    .tableOf
+      [("session/resize",
+          .tableOf
             ([("cols", Value.integer cols)] ++ optional "name" Value.string name? ++
-                [("rows", Value.integer rows)] ++
-                optional "subscription" ExactJSON.RPC.RequestId.value subscription?).toArray)]
-  | .«session/wait» name => .table #[("session/wait", Named.json { name })]
+              [("rows", Value.integer rows)] ++
+              optional "subscription" ExactJSON.RPC.RequestId.value subscription?))]
+  | .«session/wait» name => .tableOf [("session/wait", Named.json { name })]
 
 /-- **A member of a call's params**, as `serve` reads it: its key, whether a call may leave it out,
 what a call sees of its value and why its value does not read, none when it reads. -/
@@ -227,12 +229,12 @@ key, and else the first member whose value does not read, by its key, saying why
 read. -/
 @[expose]
 def Params.why (name : String) (members : List Params.Member) : Value → Option String
-  | .table ⟨ms⟩ =>
-    match members.find? fun m => !m.optional && (ms.lookup m.key).isNone with
+  | .table ms =>
+    match members.find? fun m => !m.optional && (ms.toList.lookup m.key).isNone with
     | some m => some s!"missing key {ExactJSON.stringText m.key}"
     | none =>
       members.findSome? fun m =>
-        (ms.lookup m.key).bind fun v => (m.why v).map fun e => s!"{m.key}: {e}"
+        (ms.toList.lookup m.key).bind fun v => (m.why v).map fun e => s!"{m.key}: {e}"
   | v => some (Params.mismatch s!"a table ({name})" v)
 
 /-- A text: a string. -/
@@ -319,17 +321,15 @@ def Params.callWhy (calls : List (String × List Params.Member)) (method : Strin
 
 /-- **A reader reads the calls whose params `calls` lists**, as `json` writes them: lawfully
 (`ExactJSON.LawfulValue`), seeing of a value what their params' members see (`Params.callView`),
-and refusing a call of a method `calls` lists, whose params are valid, saying why as
-`Params.callWhy` does. -/
+and refusing a call of a method `calls` lists saying why as `Params.callWhy` does. -/
 @[expose, reducible]
 def Params.Reads {α : Type} (json : α → Value) (reader : FromValue α)
     (calls : List (String × List Params.Member)) : Prop :=
   @ExactJSON.LawfulValue α ⟨json⟩ reader ∧
     reader.view = Params.callView calls ∧
     ∀ method params e,
-      params.Valid →
-        method ∈ calls.map (·.1) →
-        reader.fromValue? (.table #[(method, params)]) = .error e →
+      method ∈ calls.map (·.1) →
+        reader.fromValue? (.tableOf [(method, params)]) = .error e →
         Params.callWhy calls method params = some e
 
 /-- **The params of a key event's kinds**, by kind in increasing order, each the list of its members
@@ -359,11 +359,11 @@ constructor; and of any other value, that it is no table of one key that names a
 @[expose]
 def Stroke.why (v : Value) : Option String :=
   match v with
-  | .table ⟨members⟩ =>
-    match members.filter fun m => (Stroke.params.map (·.1)).contains m.1 with
+  | .table members =>
+    match members.toList.filter fun m => (Stroke.params.map (·.1)).contains m.1 with
     | [(kind, p)] => Params.callWhy Stroke.params kind p
     | _ =>
-      match members with
+      match members.toList with
       | [(kind, _)] => some s!"unknown constructor {ExactJSON.stringText kind}"
       | _ => some (Params.mismatch "a table of one key, a constructor's name" v)
   | _ => some (Params.mismatch "a table of one key, a constructor's name" v)
@@ -553,7 +553,7 @@ def Record.reading (record : Record) : Record := (record.erase "idle").erase "la
 ExactJSON writes a dictionary (`codec_extTreeMap`). -/
 @[expose]
 def Record.json (record : Record) : Value :=
-  .table (record.toList.map fun (key, field) => (key, toValue field)).toArray
+  .tableOf (record.toList.map fun (key, field) => (key, toValue field))
 
 /-- The records of `latest` that `told` holds no record of under their key, or holds otherwise,
 read without the clock (`Record.reading`). -/
@@ -580,8 +580,8 @@ structure Changed where
 /-- `sessions/changed`'s params as JSON. -/
 @[expose]
 def Changed.json (c : Changed) : Value :=
-  .table
-    #[("records", .array (c.records.map Record.json).toArray), ("removed", strings c.removed),
+  .tableOf
+    [("records", .array (c.records.map Record.json).toArray), ("removed", strings c.removed),
       ("subscription", c.subscription.value)]
 
 /-- **The params of `sessions/changed`**: the records that replace those under their keys, the
@@ -858,15 +858,15 @@ structure Style where
 /-- A pen's style as JSON. -/
 @[expose]
 def Style.json (p : Style) : Value :=
-  .table
+  .tableOf
     (optional "bg" Hue.json p.bg? ++ optional "blink" Value.boolean p.blink? ++
-        optional "bold" Value.boolean p.bold? ++
-        optional "dim" Value.boolean p.dim? ++
-        optional "fg" Hue.json p.fg? ++
-        optional "italic" Value.boolean p.italic? ++
-        optional "reverse" Value.boolean p.reverse? ++
-        optional "strike" Value.boolean p.strike? ++
-        optional "underline" Value.boolean p.underline?).toArray
+      optional "bold" Value.boolean p.bold? ++
+      optional "dim" Value.boolean p.dim? ++
+      optional "fg" Hue.json p.fg? ++
+      optional "italic" Value.boolean p.italic? ++
+      optional "reverse" Value.boolean p.reverse? ++
+      optional "strike" Value.boolean p.strike? ++
+      optional "underline" Value.boolean p.underline?)
 
 /-- An attribute as a style holds it: `true` when set, and left out otherwise. -/
 @[expose]
@@ -907,8 +907,8 @@ structure Numbered where
 /-- A screen's line as JSON: `{line, spans, text}`. -/
 @[expose]
 def Numbered.json (r : Numbered) : Value :=
-  .table
-    #[("line", .integer r.line), ("spans", .array (r.spans.map spanJson).toArray),
+  .tableOf
+    [("line", .integer r.line), ("spans", .array (r.spans.map spanJson).toArray),
       ("text", .string r.text)]
 
 /-- A line under its number as JSON holds it. -/
@@ -927,7 +927,7 @@ structure Scrolled where
 /-- A line that left a screen as JSON: `{spans, text}`. -/
 @[expose]
 def Scrolled.json (r : Scrolled) : Value :=
-  .table #[("spans", .array (r.spans.map spanJson).toArray), ("text", .string r.text)]
+  .tableOf [("spans", .array (r.spans.map spanJson).toArray), ("text", .string r.text)]
 
 /-- A line that left a screen as JSON holds it. -/
 @[expose]
@@ -937,7 +937,7 @@ def Line.scrolled (line : Line) : Scrolled :=
 /-- The cursor as JSON: `{visible, x, y}`. -/
 @[expose]
 def Cursor.json (c : Cursor) : Value :=
-  .table #[("visible", .boolean c.visible), ("x", .integer c.x), ("y", .integer c.y)]
+  .tableOf [("visible", .boolean c.visible), ("x", .integer c.x), ("y", .integer c.y)]
 
 /-- What a result shows beside its answer, each member only when it shows it: a screen's `cursor`,
 `rows` and `title`, a capture's bytes in base64, `data`, how a session ended, `ending`, a listing's
@@ -986,9 +986,8 @@ structure Result extends Shows where
 /-- **A result as JSON**: `answer` and `code`, then what it shows, by increasing key. -/
 @[expose]
 def Result.json (r : Result) : Value :=
-  .table
-    ([("answer", Value.string r.answer), ("code", Value.integer r.code)] ++
-        r.toShows.members).toArray
+  .tableOf
+    ([("answer", Value.string r.answer), ("code", Value.integer r.code)] ++ r.toShows.members)
 
 /-- **What a result shows of what a request said** as it went: its last lines, each character as
 `clean` makes it, and how many before them it dropped. -/
@@ -1056,12 +1055,12 @@ structure ScreenChanged where
 /-- `session/screen/changed`'s params as JSON. -/
 @[expose]
 def ScreenChanged.json (u : ScreenChanged) : Value :=
-  .table
+  .tableOf
     (optional "closed" Result.json u.closed? ++ optional "cursor" Cursor.json u.cursor? ++
-        [("removed", .array (u.removed.map fun (y : Nat) => .integer y).toArray),
-          ("rows", .array (u.rows.map Numbered.json).toArray),
-          ("subscription", u.subscription.value)] ++
-        optional "title" Value.string u.title?).toArray
+      [("removed", .array (u.removed.map fun (y : Nat) => .integer y).toArray),
+        ("rows", .array (u.rows.map Numbered.json).toArray),
+        ("subscription", u.subscription.value)] ++
+      optional "title" Value.string u.title?)
 
 /-- **The params of `session/screen/changed`**: the subscription it updates, the id of the request
 that opened it, the `rows` that changed, each under its number, the numbers of the lines that
@@ -1089,10 +1088,10 @@ structure HistoryChanged where
 /-- `session/history/changed`'s params as JSON. -/
 @[expose]
 def HistoryChanged.json (u : HistoryChanged) : Value :=
-  .table
+  .tableOf
     (optional "closed" Result.json u.closed? ++
-        [("dropped", .integer u.dropped), ("lines", .array (u.lines.map Scrolled.json).toArray),
-          ("subscription", u.subscription.value)]).toArray
+      [("dropped", .integer u.dropped), ("lines", .array (u.lines.map Scrolled.json).toArray),
+        ("subscription", u.subscription.value)])
 
 /-- **The params of `session/history/changed`**: the subscription it updates, the id of the request
 that opened it, the `lines` that left the screen since the last update, oldest first, how many
@@ -1116,9 +1115,9 @@ structure Output where
 /-- `session/output`'s params as JSON. -/
 @[expose]
 def Output.json (u : Output) : Value :=
-  .table
+  .tableOf
     (optional "closed" Result.json u.closed? ++
-        [("data", .string u.data), ("subscription", u.subscription.value)]).toArray
+      [("data", .string u.data), ("subscription", u.subscription.value)])
 
 /-! ## The lines of `serve`'s input, and of a host's `serve`
 
@@ -1573,7 +1572,7 @@ request (`awaiting`), so that a client that awaits an answer that may take hours
 `session/wait`'s, hears from it at least every `Machine.noticeMs`, and tells a live link from a
 lost one by its silence. -/
 @[expose]
-def Effect.pending : Effect := .notify "serve/pending" (.table #[])
+def Effect.pending : Effect := .notify "serve/pending" (.tableOf [])
 
 /-- What a host's answer to one of a control's requests says of the control, `done` the result of
 `done`: nothing for `done`, its error for an error, and that the host gave no answer linger reads
@@ -1811,7 +1810,7 @@ structure Abilities where
 /-- What `serve` can do as JSON. -/
 @[expose]
 def Abilities.json (a : Abilities) : Value :=
-  .table #[("methods", strings a.methods), ("notifications", strings a.notifications)]
+  .tableOf [("methods", strings a.methods), ("notifications", strings a.notifications)]
 
 /-- Who the server is: its name, its version and its build, the step of linger's history its
 binary was built at. -/
@@ -1827,7 +1826,7 @@ structure Server where
 /-- Who the server is, as JSON: `{build, name, version}`, the build an integer. -/
 @[expose]
 def Server.json (p : Server) : Value :=
-  .table #[("build", .integer p.build), ("name", .string p.name), ("version", .string p.version)]
+  .tableOf [("build", .integer p.build), ("name", .string p.name), ("version", .string p.version)]
 
 /-- `initialize`'s result: what `serve` can do, the protocol version chosen, and who the server is.
 -/
@@ -1843,8 +1842,8 @@ structure Welcome where
 /-- `initialize`'s result as JSON. -/
 @[expose]
 def Welcome.json (w : Welcome) : Value :=
-  .table
-    #[("capabilities", w.capabilities.json), ("protocolVersion", .string w.protocolVersion),
+  .tableOf
+    [("capabilities", w.capabilities.json), ("protocolVersion", .string w.protocolVersion),
       ("serverInfo", w.serverInfo.json)]
 
 /-- What `initialize`'s result says: the protocol version chosen, the server, `linger` at its
@@ -1921,7 +1920,7 @@ def Negotiated {σ D : Type} (reader : FromValue Method) (init : σ) (phase : σ
           ∃ v params capabilities clientInfo,
             ev = .received (.ok v) ∧
               ExactJSON.RPC.request? v = some (some id, "initialize", params) ∧
-              reader.fromValue? (.table #[("initialize", params)]) =
+              reader.fromValue? (.tableOf [("initialize", params)]) =
                 .ok (.initialize capabilities clientInfo version)) ∧
     (∀ v id method params,
       ev = .received (.ok v) →
@@ -1963,7 +1962,7 @@ def Negotiated {σ D : Type} (reader : FromValue Method) (init : σ) (phase : σ
       phase s = .ready version →
         subscription s = none →
         watching s id = none →
-        ev = .received (.ok (request id "sessions/subscribe" (.table #[]))) →
+        ev = .received (.ok (request id "sessions/subscribe" (.tableOf []))) →
         subscription (step s ev).1 = some id) ∧
     (∀ id other version,
       phase s = .ready version →
@@ -2090,7 +2089,7 @@ def Initialize.named? (reader : FromValue Method) (phase : Phase) : Event → Op
   | .received (.ok v) =>
     match phase, ExactJSON.RPC.request? v with
     | .fresh, some (some _, method, params) =>
-      match reader.fromValue? (.table #[(method, params)]) with
+      match reader.fromValue? (.tableOf [(method, params)]) with
       | .ok (.initialize _ clientInfo version) =>
         if version ∈ versions ∧ ClientName clientInfo.name then some clientInfo.name else none
       | _ => none
@@ -2233,8 +2232,8 @@ def Clip.json (c : Terminal.Mediation.Clip) : Value := .array #[.string c.select
 /-- The modes as JSON: an object of each, by increasing key. -/
 @[expose]
 def Modes.json (m : Modes) : Value :=
-  .table
-    #[("appCursor", .boolean m.appCursor), ("appKeypad", .boolean m.appKeypad),
+  .tableOf
+    [("appCursor", .boolean m.appCursor), ("appKeypad", .boolean m.appKeypad),
       ("bracketedPaste", .boolean m.bracketedPaste), ("cursorBlink", .boolean m.cursorBlink),
       ("cursorShape", .integer m.cursorShape), ("focus", .boolean m.focus),
       ("mouse", .integer m.mouse), ("mouseEncoding", .integer m.mouseEncoding),
@@ -2245,8 +2244,8 @@ def Modes.json (m : Modes) : Value :=
 @[expose]
 def Frame.lead (f : Frame) : List (String × Value) :=
   [("clipboard",
-      .table
-        #[("dropped", .integer f.passed.clips.dropped),
+      .tableOf
+        [("dropped", .integer f.passed.clips.dropped),
           ("writes", .array (f.passed.clips.tail.map fun c => c.elim .null Clip.json).toArray)])]
 
 /-- A frame's members after `closed` and before `subscription`, by increasing key: the cursor,
@@ -2257,8 +2256,8 @@ rows it carries and its size, `[ROWS, COLS]`. -/
 def Frame.head (f : Frame) : List (String × Value) :=
   [("cursor", .array #[.integer f.cursor.y, .integer f.cursor.x, .boolean f.cursor.visible]),
     ("history",
-      .table
-        #[("back", .integer f.passed.history.back),
+      .tableOf
+        [("back", .integer f.passed.history.back),
           ("dropped", .integer f.passed.history.rows.dropped),
           ("erase", .boolean f.passed.history.erase), ("length", .integer f.passed.history.length),
           ("rows",
@@ -2276,7 +2275,7 @@ def Frame.tail (f : Frame) : List (String × Value) :=
 
 /-- **A frame as JSON**: serve-table 2's `screen/changed` params, by increasing key. -/
 @[expose]
-def Frame.json (f : Frame) : Value := .table (f.lead ++ f.head ++ f.tail).toArray
+def Frame.json (f : Frame) : Value := .tableOf (f.lead ++ f.head ++ f.tail)
 
 /-- **A frame written in params**: each of its members, as `Frame.json` writes them, is one of the
 params', by its key, whatever other members they hold. -/
@@ -2288,9 +2287,9 @@ def Frame.WrittenIn (f : Frame) (params : Value) : Prop :=
 the id of the request that opened it, and, on its last update, how the table ended. -/
 @[expose]
 def update (id : Id) (f : Frame) (closed : Option Result) : Value :=
-  .table
+  .tableOf
     (f.lead ++ optional "closed" Result.json closed ++ f.head ++ [("subscription", id.value)] ++
-        f.tail).toArray
+      f.tail)
 
 /-- **The frames effects send of the table `key`**: the params of each notification
 `session/table/changed` of the subscription `key`, in order. -/
@@ -3119,9 +3118,9 @@ refused it, so that a success answer means its control reached the session. A re
 refuses each (`readOnlyRefused`) and hands `serve` nothing. Any other line of the pane's gets
 JSON-RPC 2.0's own error, and a notification nothing: each line gets at most one answer. Of
 `serve`'s messages, the peer reads an update of its table, a notification, and an answer of a
-request it handed `serve`, a response, each as JSON-RPC 2.0 states it (`notification?`,
-`response?`), and does nothing with any other. Once its table ended, the peer writes nothing
-more. -/
+request it handed `serve`, a response, each as JSON-RPC 2.0 states it
+(`ExactJSON.RPC.notification?`, `ExactJSON.RPC.response?`), and does nothing with any other. Once
+its table ended, the peer writes nothing more. -/
 
 namespace Table
 
@@ -3130,7 +3129,7 @@ controls these statements are. -/
 @[expose]
 def hello : Value :=
   notification "serve/hello"
-    (.table #[("protocol", .string "serve-table"), ("version", .integer 2)])
+    (.tableOf [("protocol", .string "serve-table"), ("version", .integer 2)])
 
 /-- What the peer hears: a line of the pane's, as read, or a message `serve`'s machine wrote. -/
 inductive Peer.Event where
@@ -3182,11 +3181,11 @@ inductive Peer.Control where
 increasing key, as `serve`'s calls are written (`Method.json`). -/
 @[expose]
 def Peer.Control.json : Peer.Control → Value
-  | .«ui/input» bytes => .table #[("ui/input", .table #[("bytes", .string bytes)])]
+  | .«ui/input» bytes => .tableOf [("ui/input", .tableOf [("bytes", .string bytes)])]
   | .«ui/keys» events =>
-    .table #[("ui/keys", .table #[("events", .array (events.map Stroke.json).toArray)])]
+    .tableOf [("ui/keys", .tableOf [("events", .array (events.map Stroke.json).toArray)])]
   | .«ui/resize» cols rows =>
-    .table #[("ui/resize", .table #[("cols", .integer cols), ("rows", .integer rows)])]
+    .tableOf [("ui/resize", .tableOf [("cols", .integer cols), ("rows", .integer rows)])]
 
 /-- **The params of serve-table 2's controls**, by method in increasing order, each the list of its
 members by increasing key: `ui/input`'s bytes, a text, `ui/keys`'s events, items each of one of the
@@ -3212,25 +3211,26 @@ def Peer.refusal (reader : FromValue Peer.Control) (method : String) (params : V
 
 /-- **A control's answer**: the number of the last frame written. -/
 @[expose]
-def Peer.answer (version : Nat) : Value := .table #[("version", .integer version)]
+def Peer.answer (version : Nat) : Value := .tableOf [("version", .integer version)]
 
 /-- **The state a peer reaches** from `s` by the events `evs`, in order, as `step` steps. -/
 @[expose]
 def Peer.run {σ : Type} (step : σ → Peer.Event → σ × List Peer.Effect) (s : σ)
     (evs : List Peer.Event) : σ := evs.foldl (fun x ev => (step x ev).1) s
 
-/-- **An update of the peer's table**, a message of `serve`'s: a notification (`notification?`) of
-`session/table/changed` whose params name the table's subscription. -/
+/-- **An update of the peer's table**, a message of `serve`'s: a notification
+(`ExactJSON.RPC.notification?`) of `session/table/changed` whose params name the table's
+subscription. -/
 @[expose]
 def Peer.Updates (m : Value) : Prop :=
   ∃ params,
-    notification? m = some ("session/table/changed", params) ∧
+    ExactJSON.RPC.notification? m = some ("session/table/changed", params) ∧
       member? "subscription" params = some Peer.table.value
 
 /-- **An answer of the request `k`**, a message of `serve`'s: a response by its id
-(`response?`), with a result or an error. -/
+(`ExactJSON.RPC.response?`), with a result or an error. -/
 @[expose]
-def Peer.Answers (m : Value) (k : Id) : Prop := ∃ r, response? m = some (k, r)
+def Peer.Answers (m : Value) (k : Id) : Prop := ∃ r, ExactJSON.RPC.response? m = some (k, r)
 
 /-- **A peer awaits an answer of `k`** after the events `evs` from `s`, as `step` steps: one of them
 handed `serve` a line by the id `k`, and no message of `serve`'s among those after it answered
@@ -3264,11 +3264,11 @@ id as `serve` answers that request, whatever came before that answer that answer
 not, while its table is open: its error when `serve` refused it and else the number of the last
 frame written; what a message of `serve`'s writes is a frame or an answer, and one that is neither
 an update of its table (`Peer.Updates`) nor an answer (`Peer.Answers`) of a request it awaits
-(`Peer.Awaits`) does nothing, a response (`response?`) and a notification (`notification?`) being
-read as JSON-RPC 2.0 states them; its table ends only with an update of it or an answer of its
-request, and a message by its request's id that is no answer of it changes nothing; and before the
-end, each update of its table is written as its frame alone, whose number it then holds, and leaves
-its table open unless it is the last. -/
+(`Peer.Awaits`) does nothing, a response (`ExactJSON.RPC.response?`) and a notification
+(`ExactJSON.RPC.notification?`) being read as JSON-RPC 2.0 states them; its table ends only with an
+update of it or an answer of its request, and a message by its request's id that is no answer of it
+changes nothing; and before the end, each update of its table is written as its frame alone, whose
+number it then holds, and leaves its table open unless it is the last. -/
 @[expose]
 def Peer.Projects {σ : Type} (start : String → Bool → σ × List Peer.Effect) (readOnly : σ → Bool)
     (version : σ → Nat) (ended : σ → Bool) (reader : FromValue Peer.Control)
@@ -3313,14 +3313,14 @@ def Peer.Projects {σ : Type} (start : String → Bool → σ × List Peer.Effec
       ended s = false →
         readOnly s = true →
         ExactJSON.RPC.request? v = some (some id, method, params) →
-        reader.fromValue? (.table #[(method, params)]) = .ok c →
+        reader.fromValue? (.tableOf [(method, params)]) = .ok c →
         (step s (.pane (.ok v))).2 =
           [.write (ExactJSON.RPC.response id (.error readOnlyRefused))]) ∧
     (∀ s v id method params text t,
       ended s = false →
         readOnly s = false →
         ExactJSON.RPC.request? v = some (some id, method, params) →
-        reader.fromValue? (.table #[(method, params)]) = .ok (.«ui/input» text) →
+        reader.fromValue? (.tableOf [(method, params)]) = .ok (.«ui/input» text) →
         t = step s (.pane (.ok v)) →
         Peer.writes t.2 = [] ∧
           ∃ k data,
@@ -3338,7 +3338,7 @@ def Peer.Projects {σ : Type} (start : String → Bool → σ × List Peer.Effec
       ended s = false →
         readOnly s = false →
         ExactJSON.RPC.request? v = some (some id, method, params) →
-        reader.fromValue? (.table #[(method, params)]) = .ok (.«ui/keys» events) →
+        reader.fromValue? (.tableOf [(method, params)]) = .ok (.«ui/keys» events) →
         t = step s (.pane (.ok v)) →
         Peer.writes t.2 = [] ∧
           ∃ k,
@@ -3355,7 +3355,7 @@ def Peer.Projects {σ : Type} (start : String → Bool → σ × List Peer.Effec
       ended s = false →
         readOnly s = false →
         ExactJSON.RPC.request? v = some (some id, method, params) →
-        reader.fromValue? (.table #[(method, params)]) = .ok (.«ui/resize» cols rows) →
+        reader.fromValue? (.tableOf [(method, params)]) = .ok (.«ui/resize» cols rows) →
         t = step s (.pane (.ok v)) →
         Peer.writes t.2 = [] ∧
           ∃ k,

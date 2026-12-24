@@ -8,6 +8,7 @@ import all Linger.App.CoreCode.Commands
 import all Linger.App.Proofs.Api
 import all Linger.App.CoreCode.Codec
 import Linger.App.Proofs.Codec
+import Linger.App.Proofs.Readers
 
 /-! # The watches a connection holds
 
@@ -291,26 +292,26 @@ theorem Log.changed_eq (id : Id) (log : Log Line) (closed : Option Result) :
 /-- An update's params name the subscription they update. -/
 theorem update_names (id : Id) (records : List Record) (gone : List String) :
     member? "subscription" (changed id records gone) = some id.value := by
-  simp [changed_eq, update, Changed.json, member?, List.lookup]
+  simp [changed_eq, update, Changed.json, member?_tableOf, List.lookup]
 
 /-- A screen's update names its subscription, closed or not. -/
 theorem screen_update_names (id : Id) (u : Screen.Update) (closed : Option Result) :
     member? "subscription" (Screen.changed id u closed) = some id.value := by
-  simp only [Screen.changed, toValue_screenChanged, ScreenChanged.json, member?, optional]
+  simp only [Screen.changed, toValue_screenChanged, ScreenChanged.json, member?_tableOf, optional]
   cases closed <;> cases u.cursor <;> simp [List.lookup]
 
 /-- A history's update names its subscription, closed or not. -/
 theorem log_update_names (id : Id) (log : Log Line) (closed : Option Result) :
     member? "subscription" (Log.changed id log closed) = some id.value := by
-  simp only [Log.changed, toValue_historyChanged, HistoryChanged.json, member?, optional]
+  simp only [Log.changed, toValue_historyChanged, HistoryChanged.json, member?_tableOf, optional]
   cases closed <;> simp [List.lookup]
 
 /-- A table's update names its subscription, closed or not. -/
 theorem table_update_names (id : Id) (f : Table.Frame) (closed : Option Result) :
     member? "subscription" (Table.update id f closed) = some id.value := by
   cases closed <;>
-    simp [Table.update, Table.Frame.lead, Table.Frame.head, Table.Frame.tail, member?, optional,
-      List.lookup]
+    simp [Table.update, Table.Frame.lead, Table.Frame.head, Table.Frame.tail, member?_tableOf,
+      optional, List.lookup]
 
 /-- **What a free writer sends the subscriber**: `sessions/changed`, exactly when the latest
 records differ from what it last told the subscriber, with the records that differ and the keys

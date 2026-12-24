@@ -311,7 +311,31 @@ theorem underline_feed (k : Nat) (hk : k ≤ 65535) {v : Vt} (hg : v.pstate = .g
     rw [ite_eq_right (by simp [hi, CsiState.takes, hp])]
     show Vt.applySgr w t.params.toList = _
     rw [hl]
-    simp [Vt.applySgr, Vt.applySgr.go]
+    simp [Vt.applySgr]
+    have hnil : ∀ (p : Pen), Vt.applySgr.go p [] = p := by
+      intro p
+      conv =>
+        lhs; unfold Vt.applySgr.go
+    have hsub :
+      ∀ (p : Pen) (a : Nat) (rest : List (Nat × Bool)),
+        Vt.applySgr.go p ((a, true) :: rest) = Vt.applySgr.go p rest := by
+      intro p a rest
+      conv =>
+        lhs; unfold Vt.applySgr.go
+    have hcode :
+      ∀ (p : Pen) (n : Nat),
+        ¬(n = 38 ∨ n = 48 ∨ n = 58) →
+          ∀ (j : Nat) (tail : List (Nat × Bool)),
+            Vt.applySgr.go p ((n, false) :: (j, true) :: tail) =
+              Vt.applySgr.go (Vt.sgrSub p n j) ((j, true) :: tail) := by
+      intro p n hn j tail
+      conv =>
+        lhs; unfold Vt.applySgr.go
+      dsimp only
+      rw [ite_eq_right
+          (by
+            simp only [Bool.or_eq_true, beq_iff_eq]; omega)]
+    rw [hcode _ 4 (by omega), hsub, hnil]
   rw [h4,
     csi_digits_tail_eq k 0x6D (by decide) (by decide) (v :=
       { v with

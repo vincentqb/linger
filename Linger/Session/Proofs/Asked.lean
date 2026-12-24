@@ -151,7 +151,8 @@ theorem digit_bytes (c : Char) (digit : c.isDigit = true) :
 theorem digits_bytes (n : Nat) :
     (toString n).toUTF8.data.toList = (Nat.toDigits 10 n).map fun c => c.val.toUInt8 := by
   rw [Nat.toString_eq_ofList_toDigits, String.toUTF8_eq_toByteArray, String.toByteArray_ofList,
-    List.utf8Encode, List.toList_data_toByteArray]
+    List.utf8Encode]
+  show (Nat.toDigits 10 n).flatMap String.utf8EncodeChar = _
   have digits := fun c (h : c ∈ Nat.toDigits 10 n) =>
     (digit_bytes c (Nat.isDigit_of_mem_toDigits (by decide) (by decide) h)).1
   generalize Nat.toDigits 10 n = l at digits

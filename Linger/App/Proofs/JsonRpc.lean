@@ -2,7 +2,7 @@ module
 
 public import Linger.App.CoreSpec
 public import Linger.App.CoreSpec.JsonRpc
-import ExactJSON.Read
+import ExactJSON.Solution.Read
 import Linger.App.CoreCode.Serve
 import Linger.Session.CoreCode.Build
 import Terminal.CoreCode.Mediation
@@ -28,6 +28,7 @@ public section
 
 namespace Linger.App.Serve
 
+open ExactJSON.RPC (request)
 open ExactJSON (Value FromValue)
 variable {W : Session.Wire.Codec} {J : Json}
   {valueRead : Nat → ByteArray → Except ExactJSON.ReadError Value} {M : Machine W}
@@ -121,6 +122,8 @@ end
 
 namespace Linger.App.Serve
 
+open ExactJSON.RPC (request)
+
 /-- **`initialize` in a fresh connection, in a version `serve` speaks and with a clean name,
 negotiates that version.** -/
 theorem initialize_negotiates (s : State) (id : Id) (asked : Initialize) (fresh : s.phase = .fresh)
@@ -134,7 +137,7 @@ theorem initialize_negotiates (s : State) (id : Id) (asked : Initialize) (fresh 
 
 /-- linger's `serve` speaks JSON-RPC 2.0. -/
 theorem is_jsonrpc_holds :
-    IsJsonRpc json ExactJSON.Value.read impl Terminal.Mediation.versionNumber cli := by
+    IsJsonRpc json ExactJSON.readSpec impl Terminal.Mediation.versionNumber cli := by
   rw [IsJsonRpc, cli_build, json_reader, json_readLine, json_result]
   exact
     ⟨Method.reader_reads, readLine_eq, fun chunks => ⟨json_lines chunks, json_held chunks⟩, fun _ =>

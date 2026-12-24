@@ -1153,11 +1153,14 @@ def statusMask (status key : String) : Option Nat :=
 /-- What a detached start leaves its program, as Linux's `/proc` shows it once the program is
 `/bin/sleep`: it is in the session and the group of the shell that started it, leading neither,
 and that shell has ended, so the program is the child of none of its starter, its shell or this
-process; it ignores what its starter ignores and SIGHUP, SIGINT and SIGQUIT, and blocks what its
-starter blocks; and it reads `/dev/null`, where its starter reads `/dev/zero`, writes the log, has
-its starter's umask, `0027`, which no log's mode leaves, and of what its starter held open across
-exec, descriptors 5 and 12 on `/dev/null`, which bash opens, holds 12 alone. Each check reads the
-program it reached, so none passes on a probe that started nothing. -/
+process; it ignores SIGHUP, SIGINT and SIGQUIT and no other signal below 32, and above them none
+but glibc's own two, 32 and 33, which every program Lean's runtime starts begins ignoring, and it
+blocks none, whatever its starter, which ignores SIGPIPE as Lean's runtime does, ignores or blocks;
+and it reads `/dev/null`,
+where its starter reads `/dev/zero`, writes the log, has its starter's umask, `0027`, which no log's
+mode leaves, and of what its starter held open across exec, descriptors 5 and 12 on `/dev/null`,
+which bash opens, holds 12 alone. Each check reads the program it reached, so none passes on a probe
+that started nothing. -/
 def testDetachedState : IO Unit := do
   unless ← procfs do
     return
@@ -1209,12 +1212,14 @@ def testDetachedState : IO Unit := do
       let status ← read s!"/proc/{pid}/status"
       let own ← IO.FS.readFile "/proc/self/status"
       let blocked := statusMask status "SigBlk"
+      let ignored := statusMask status "SigIgn"
       check
-          "a detached program ignores what its starter ignores and SIGHUP, SIGINT and SIGQUIT, and \
-        blocks what its starter blocks"
-          (slept && statusMask status "SigIgn" == (statusMask own "SigIgn").map (· ||| 0x7) &&
-            blocked.isSome &&
-            blocked == statusMask own "SigBlk")
+          "a detached program ignores SIGHUP, SIGINT and SIGQUIT and no other signal below 32, and \
+        none above but glibc's own 32 and 33, and blocks no signal, whatever its starter ignores or \
+        blocks"
+          (slept && ignored.map (· &&& 0x7FFFFFFF) == some 0x7 && ignored.any (· >>> 33 == 0) &&
+            blocked == some 0 &&
+            (statusMask own "SigIgn").any (· != 0x7))
       let fds ←
         if slept then
           do
@@ -1829,13 +1834,29 @@ def testDeepCwd : IO Unit := do
   check "child walked past PATH_MAX" walked
   check "getcwdOf reports a usable directory or nothing" usable
 
+/-- Run `act` on the id of `prog`, started with `args` on pipes this process keeps, in its group
+(`trySpawnPiped`), its input ended at once and its output and errors closed once `act` has returned:
+a program this process reaps itself (`reap`), which one Lean's runtime starts is not, since the
+runtime reaps it in the background and, on Linux, takes SIGCHLD from a signal pipe's handler while
+it runs. Throws when the program cannot start. -/
+def withPiped {α : Type} (prog : String) (args : Array String) (act : UInt32 → IO α) : IO α := do
+  match ← trySpawnPiped prog args false with
+  | .error failure =>
+    throw (IO.userError s!"could not start {prog}: {failure.why}")
+  | .ok child =>
+    close child.input
+    try
+      act child.pid
+    finally
+      close child.output
+      close child.errors
+
 /-- The signal pipe carries each signal it catches as one byte: 0 for a child's end, and a stop
 signal's own number, which then ends nothing: 1 for SIGHUP, 2 for SIGINT, 3 for SIGQUIT and 15 for
 SIGTERM. It installs this process's handlers for good, so it runs last. -/
 def testSignalPipe : IO Unit := do
   let (fd, _) ← signalPipe
-  let child ← IO.Process.spawn { cmd := "true" }
-  discard <| child.wait
+  discard <| (withPiped "true" #[] reap).toBaseIO
   for sig in [1, 2, 3, 15] do
     kill (← getpid) sig
   let carried : List UInt8 := [0, 1, 2, 3, 15]
@@ -1896,20 +1917,18 @@ def testAdoptHolds : IO Unit :=
   IO.FS.withTempDir fun dir => do
     let out := (dir / "adopted").toString
     let sent := (dir / "sent").toString
-    let probe ←
-      IO.Process.spawn
-          { cmd := (← IO.appPath).toString, args := #["--exec-probe", "--adopt-failed", out, sent],
-            stdin := .null, stdout := .null, stderr := .null }
-    let said ← probeSaid out
-    discard <| Os.Shell.signalChild probe.pid 15
-    IO.FS.writeFile sent ""
-    let status ← reap probe.pid
-    if status == -1 then
-      discard <| Os.Shell.signalChild probe.pid 9
-      discard <| reap probe.pid
-    let heard := (← (IO.FS.readFile out).toBaseIO).toOption.getD ""
-    check "a failed adoption of a signal pipe holds a SIGTERM for the image's own pipe to carry"
-        (said == "failed" && status == 0 && heard == "heard [15]")
+    let args := #["--exec-probe", "--adopt-failed", out, sent]
+    withPiped (← IO.appPath).toString args fun probe => do
+        let said ← probeSaid out
+        discard <| Os.Shell.signalChild probe 15
+        IO.FS.writeFile sent ""
+        let status ← reap probe
+        if status == -1 then
+          discard <| Os.Shell.signalChild probe 9
+          discard <| reap probe
+        let heard := (← (IO.FS.readFile out).toBaseIO).toOption.getD ""
+        check "a failed adoption of a signal pipe holds a SIGTERM for the image's own pipe to carry"
+            (said == "failed" && status == 0 && heard == "heard [15]")
 
 /-- Whether making a signal pipe fails once this process has opened every descriptor its limit
 lets it, up to 4096: each one it opened closes as it returns. -/
@@ -1941,21 +1960,17 @@ it ends any process that installed no handler for it: 128 + 15. -/
 def testPipeFails : IO Unit :=
   IO.FS.withTempDir fun dir => do
     let out := (dir / "made").toString
-    let probe ←
-      IO.Process.spawn
-          { cmd := "/bin/sh",
-            args :=
-              #["-c", "ulimit -n 64 && exec \"$0\" --exec-probe --pipe-failed \"$1\"",
-                (← IO.appPath).toString, out],
-            stdin := .null, stdout := .null, stderr := .null }
-    let said ← probeSaid out
-    discard <| Os.Shell.signalChild probe.pid 15
-    let status ← reap probe.pid
-    if status == -1 then
-      discard <| Os.Shell.signalChild probe.pid 9
-      discard <| reap probe.pid
-    check "a signal pipe that cannot be made unblocks the stop signals, so a SIGTERM ends the image"
-        (said == "failed" && status == 143)
+    let script := "ulimit -n 64 && exec \"$0\" --exec-probe --pipe-failed \"$1\""
+    withPiped "/bin/sh" #["-c", script, (← IO.appPath).toString, out] fun probe => do
+        let said ← probeSaid out
+        discard <| Os.Shell.signalChild probe 15
+        let status ← reap probe
+        if status == -1 then
+          discard <| Os.Shell.signalChild probe 9
+          discard <| reap probe
+        check
+            "a signal pipe that cannot be made unblocks the stop signals, so a SIGTERM ends the image"
+            (said == "failed" && status == 143)
 
 /-- The signals this process ignores, as Linux's `/proc` shows them, or nothing without it. -/
 def ignoredNow : IO (Option Nat) := do
@@ -1998,21 +2013,18 @@ of the five after. -/
 def testPipeFailsIgnored : IO Unit :=
   IO.FS.withTempDir fun dir => do
     let out := (dir / "made").toString
-    let probe ←
-      IO.Process.spawn
-          { cmd := "/bin/sh",
-            args :=
-              #["-c",
-                "trap '' HUP INT QUIT CHLD && ulimit -n 64 && " ++
-                  "exec \"$0\" --exec-probe --pipe-failed-ignored \"$1\"",
-                (← IO.appPath).toString, out],
-            stdin := .null, stdout := .null, stderr := .null }
-    let said ← probeSaid out
-    discard <| Os.Shell.signalChild probe.pid 1
-    let status ← reap probe.pid
-    if status == -1 then
-      discard <| Os.Shell.signalChild probe.pid 9
-      discard <| reap probe.pid
+    let script :=
+      "trap '' HUP INT QUIT CHLD && ulimit -n 64 && " ++
+        "exec \"$0\" --exec-probe --pipe-failed-ignored \"$1\""
+    let (said, status) ←
+      withPiped "/bin/sh" #["-c", script, (← IO.appPath).toString, out] fun probe => do
+          let said ← probeSaid out
+          discard <| Os.Shell.signalChild probe 1
+          let status ← reap probe
+          if status == -1 then
+            discard <| Os.Shell.signalChild probe 9
+            discard <| reap probe
+          return (said, status)
     let words := said.splitOn " "
     check "a signal pipe that cannot be made leaves a program's status to reap, and SIGHUP ends it"
         (words.head? == some "failed" && words[3]? == some "exited:7" && status == 129)

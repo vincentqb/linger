@@ -7,6 +7,7 @@ import Linger.Target.CoreCode.Remote
 public import Linger.Session.CoreCode.Wire -- shake: keep (the compiler unfolds `wire.D` publicly)
 public import Os.WorldCode.Command
 import Linger.App.CoreCode.RemoteClient
+import ExactJSON.Solution.Read
 
 public section
 
@@ -250,11 +251,11 @@ private def Talk.line (t : Talk) : IO (Option HostLine) := do
     return none
 
 /-- A line a host's `serve` wrote, read as any JSON text, as ExactJSON reads it within
-`Listing.depth` (`Value.read`), as `serve` reads each line of its own input; a line that is no JSON
-text, or longer than `hostLineCap`, is no message (`HostLine.read`, as
+`Listing.depth` (`Value.reader`), as `serve` reads each line of its own input; a line that is no
+JSON text, or longer than `hostLineCap`, is no message (`HostLine.read`, as
 `Received.readAt hostLineCap` reads it). -/
 private def readLine (line : HostLine) : Option ExactJSON.Value :=
-  (HostLine.read (ExactJSON.Value.read Linger.Display.Listing.depth) line).toOption
+  (HostLine.read (ExactJSON.Value.reader Linger.Display.Listing.depth).run line).toOption
 
 /-- What linger keeps of the messages a host's `serve` writes until its output ends, after `kept`,
 what it kept of those before (`Serve.Remote.keep`): the first response to the handshake and the
@@ -283,9 +284,9 @@ def kept (command : Command.Talk) : IO (List ExactJSON.Value) := do
   return (← readAll { command, lines := ← IO.mkRef (Linger.App.Serve.remote.hostStart, []) } []).1
 
 /-- The response a host's `serve` writes next to the request with the number `n`, as JSON-RPC 2.0
-writes one (`response?`, `Serve.Remote.answers`), every other line before it skipped; none once its
-output ends first, and an error once `deadline` passed first. A request gets one response, so the
-first is its answer, as `Remote.answerOf` reads it. -/
+writes one (`ExactJSON.RPC.response?`, `Serve.Remote.answers`), every other line before it skipped;
+none once its output ends first, and an error once `deadline` passed first. A request gets one
+response, so the first is its answer, as `Remote.answerOf` reads it. -/
 private def answerTo (talk : Talk) (n : Int) (deadline : Option Nat) :
     IO (Except Unit (Option ExactJSON.Value)) := do
   repeat
@@ -516,20 +517,21 @@ private def tell (lock : Std.Mutex Unit) (ours : UInt32) (messages : List Linger
 `Serve.remote.tableRelay`), keeping in `final` the host's answer of the attach, its request's
 response and then the `closed` of its updates, `updates`, until the host's output ends; a stream
 that ends without ending the attach tells the client its connection was lost. Each line is read as
-JSON-RPC 2.0 writes a message, a response or a notification (`response?`, `notification?`), and
-any other line is a fault of the host's. For an attach or a table of `serve`, whose controls the
-step forwards to the host (`asks`), a response is the host's answer of a control's request only
-when its id is the oldest request's the bridge awaits (`awaited`), which it hands the step as
-`hear` takes it of whether the request carries keys (`Asks.replied`, `Serve.Remote.taken`); a
-response to any other request but the attach's, a line that is no JSON, and a line that is neither
-a response nor a notification, such as a request, which carries an id, a malformed message, even
-one that names an awaited id, or a JSON array, end the bridge alike, telling the client the host
-answered out of turn (`astray`), as a lost connection ends it, rather than leave a control waiting
-on a host that broke the protocol, and nothing more the host writes is taken, so that no answer is
-ever taken for a control it is not of: the client's attach ends, and every control the step awaits
-is answered that the host gave no answer (`Link.settle`). A notification, of whatever method, is
-never out of turn: what it relays is `down`'s. Without the step's controls, a line that is no JSON
-or neither a response nor a notification is skipped, and relays nothing (`Remote.Relays`). -/
+JSON-RPC 2.0 writes a message, a response or a notification (`ExactJSON.RPC.response?`,
+`ExactJSON.RPC.notification?`), and any other line is a fault of the host's. For an attach or a
+table of `serve`, whose controls the step forwards to the host (`asks`), a response is the host's
+answer of a control's request only when its id is the oldest request's the bridge awaits
+(`awaited`), which it hands the step as `hear` takes it of whether the request carries keys
+(`Asks.replied`, `Serve.Remote.taken`); a response to any other request but the attach's, a line
+that is no JSON, and a line that is neither a response nor a notification, such as a request, which
+carries an id, a malformed message, even one that names an awaited id, or a JSON array, end the
+bridge alike, telling the client the host answered out of turn (`astray`), as a lost connection ends
+it, rather than leave a control waiting on a host that broke the protocol, and nothing more the host
+writes is taken, so that no answer is ever taken for a control it is not of: the client's attach
+ends, and every control the step awaits is answered that the host gave no answer (`Link.settle`). A
+notification, of whatever method, is never out of turn: what it relays is `down`'s. Without the
+step's controls, a line that is no JSON or neither a response nor a notification is skipped, and
+relays nothing (`Remote.Relays`). -/
 private def relayDown (talk : Talk) (lock : Std.Mutex Unit) (ours : UInt32) (id : Id)
     (updates : String) (down : ExactJSON.Value → IO (List Linger.Session.Wire.Msg))
     (final : IO.Ref (Option (Except ExactJSON.RPC.Error ExactJSON.Value))) (asks : Option Asks)
@@ -554,7 +556,11 @@ private def relayDown (talk : Talk) (lock : Std.Mutex Unit) (ours : UInt32) (id 
     -- notification
     let read :=
       (readLine line).bind fun message =>
-        if (response? message).isSome || (notification? message).isSome then some message else none
+        if
+            (ExactJSON.RPC.response? message).isSome ||
+              (ExactJSON.RPC.notification? message).isSome then
+          some message
+        else none
     let some message := read |
       if asks.isSome then
         strayed := true
@@ -562,7 +568,7 @@ private def relayDown (talk : Talk) (lock : Std.Mutex Unit) (ours : UInt32) (id 
           tell lock ours [.err astray.toUTF8.toList]
           ended := true
       continue
-    let response := response? message
+    let response := ExactJSON.RPC.response? message
     if let some asks := asks then
       if let some (answering, answer) := response then
         if answering != id then
@@ -585,7 +591,7 @@ private def relayDown (talk : Talk) (lock : Std.Mutex Unit) (ours : UInt32) (id 
     if let some (answering, answer) := response then
       if answering == id then
         final.set (some answer)
-    if let some (method, params) := notification? message then
+    if let some (method, params) := ExactJSON.RPC.notification? message then
       if method == updates then
         if let some closed := member? "closed" params then
           final.set (some (.ok closed))

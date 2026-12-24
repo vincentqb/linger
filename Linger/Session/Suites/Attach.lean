@@ -867,18 +867,19 @@ structure Sigkill where
 
 /-- SIGKILL a process that sleeps (`sleeping`) or keeps a CPU busy (any other `kind`), each
 ignoring SIGHUP, SIGINT, SIGQUIT and SIGTERM, and watch it end under the hang guard. It is this
-run's own child, left unreaped until the run has looked, so its end shows as it happens. That it
-ends within a second, far within the hang bound its claim states (`Signal.Ends`), is a matter of
-time, which the perf suite reports. -/
+run's own child, on pipes the run keeps (`startKept`), left unreaped until the run has looked, so
+its end shows as it happens. That it ends within a second, far within the hang bound its claim
+states (`Signal.Ends`), is a matter of time, which the perf suite reports. -/
 def sigkillRun (kind : String) : IO Sigkill := do
   let body := if kind == "sleeping" then "exec sleep 600" else "while :; do :; done"
-  let child ←
-    launch <|
-        IO.Process.spawn
-          { cmd := "/bin/sh", args := #["-c", s!"trap '' HUP INT QUIT TERM; echo up; {body}"],
-            stdin := .null, stdout := .piped, stderr := .null }
+  let child ← startKept "/bin/sh" #["-c", s!"trap '' HUP INT QUIT TERM; echo up; {body}"] false
   try
-    let up := (← child.stdout.getLine).trimAscii.toString == "up"
+    -- its first line, which it writes before it sleeps or spins
+    let mut said := ByteArray.empty
+    while !said.toList.contains 10 do
+      let some chunk ← Os.Shell.read child.output 64 | break
+      said := said ++ chunk
+    let up := ((String.fromUTF8? said).getD "").trimAscii.toString == "up"
     discard <| Os.Shell.signalChild child.pid 9
     let sent ← Os.Shell.monotonicMs
     discard <|
@@ -887,7 +888,7 @@ def sigkillRun (kind : String) : IO Sigkill := do
     let ms := (← Os.Shell.monotonicMs) - sent
     return { up, how := ← Os.Shell.peekNohang child.pid, ms }
   finally
-    reapOrKill child 0
+    retireKept child
 
 /-- SIGKILL ends a process that ignores every other signal, killed by signal 9: one that sleeps
 and one that keeps a CPU busy (`sigkillRun`). -/

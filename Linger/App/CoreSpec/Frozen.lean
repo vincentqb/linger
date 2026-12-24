@@ -10,7 +10,7 @@ The lines that `Linger.App.CoreSpec` states linger, as a remote host's client, r
 are (`Remote.Older`): of the `serve` of builds 243, 245 and 257, its welcome, its result of a
 listing, its refusal of a call whose params it does not take and an update of an attach, and of
 257, the first to write one, an update of a table. Each is a line the build's own binary wrote, as
-its text and as the value ExactJSON reads of it (`Value.read`), which `Linger.App.Tests.Frozen`
+its text and as the value ExactJSON reads of it (`Value.reader`), which `Linger.App.Tests.Frozen`
 checks; an update holds its bytes in base64 (`Base64.encode`). Build 242 is the first whose
 `serve` names its build in its welcome, and so the first linger shakes hands with
 (`Remote.Shook`); 243's writes what 242's does but for its build, and stands for it. 245 is the
@@ -39,13 +39,13 @@ def welcome243Text : String :=
 (`welcome243Text`), as ExactJSON reads it. -/
 @[expose]
 def welcome243 : Value :=
-  .table
-    #[("id", .integer 1), ("jsonrpc", .string "2.0"),
+  .tableOf
+    [("id", .integer 1), ("jsonrpc", .string "2.0"),
       ("result",
-        .table
-          #[("capabilities",
-              .table
-                #[("methods",
+        .tableOf
+          [("capabilities",
+              .tableOf
+                [("methods",
                     .array
                       #[.string "initialize", .string "sessions/list", .string "sessions/subscribe",
                         .string "session/screen", .string "session/history",
@@ -60,8 +60,8 @@ def welcome243 : Value :=
                         .string "session/history/changed", .string "session/output"])]),
             ("protocolVersion", .string "1"),
             ("serverInfo",
-              .table
-                #[("build", .integer 243), ("name", .string "linger"),
+              .tableOf
+                [("build", .integer 243), ("name", .string "linger"),
                   ("version", .string "0.1.0")])])]
 
 /-- The welcome the `serve` of build 245 wrote, its answer of `initialize`, request 1, as its text.
@@ -82,13 +82,13 @@ def welcome245Text : String :=
 (`welcome245Text`), as ExactJSON reads it. -/
 @[expose]
 def welcome245 : Value :=
-  .table
-    #[("id", .integer 1), ("jsonrpc", .string "2.0"),
+  .tableOf
+    [("id", .integer 1), ("jsonrpc", .string "2.0"),
       ("result",
-        .table
-          #[("capabilities",
-              .table
-                #[("methods",
+        .tableOf
+          [("capabilities",
+              .tableOf
+                [("methods",
                     .array
                       #[.string "initialize", .string "sessions/list", .string "sessions/subscribe",
                         .string "session/screen", .string "session/history",
@@ -103,8 +103,8 @@ def welcome245 : Value :=
                         .string "session/history/changed", .string "session/output"])]),
             ("protocolVersion", .string "1"),
             ("serverInfo",
-              .table
-                #[("build", .integer 245), ("name", .string "linger"),
+              .tableOf
+                [("build", .integer 245), ("name", .string "linger"),
                   ("version", .string "0.1.0")])])]
 
 /-- The welcome the `serve` of build 257 wrote, its answer of `initialize`, request 1, the first to
@@ -126,13 +126,13 @@ def welcome257Text : String :=
 list `session/table` (`welcome257Text`), as ExactJSON reads it. -/
 @[expose]
 def welcome257 : Value :=
-  .table
-    #[("id", .integer 1), ("jsonrpc", .string "2.0"),
+  .tableOf
+    [("id", .integer 1), ("jsonrpc", .string "2.0"),
       ("result",
-        .table
-          #[("capabilities",
-              .table
-                #[("methods",
+        .tableOf
+          [("capabilities",
+              .tableOf
+                [("methods",
                     .array
                       #[.string "initialize", .string "sessions/list", .string "sessions/subscribe",
                         .string "session/screen", .string "session/history",
@@ -148,8 +148,8 @@ def welcome257 : Value :=
                         .string "session/table/changed"])]),
             ("protocolVersion", .string "1"),
             ("serverInfo",
-              .table
-                #[("build", .integer 257), ("name", .string "linger"),
+              .tableOf
+                [("build", .integer 257), ("name", .string "linger"),
                   ("version", .string "0.1.0")])])]
 
 /-- The result of `sessions/list`, request 2, of a host with no session, as the `serve` of builds
@@ -163,11 +163,11 @@ def listedText : String :=
 243, 245 and 257 each wrote it (`listedText`), as ExactJSON reads it. -/
 @[expose]
 def listed : Value :=
-  .table
-    #[("id", .integer 2), ("jsonrpc", .string "2.0"),
+  .tableOf
+    [("id", .integer 2), ("jsonrpc", .string "2.0"),
       ("result",
-        .table
-          #[("answer", .string "done"), ("code", .integer 0), ("records", .array #[]),
+        .tableOf
+          [("answer", .string "done"), ("code", .integer 0), ("records", .array #[]),
             ("said", .array #[]), ("saidDropped", .integer 0)])]
 
 /-- The refusal of `session/kill`, request 2, with no name, as the `serve` of build 243 wrote it: an
@@ -181,11 +181,11 @@ def refused243Text : String :=
 error whose data is an object, the answer and its code (`refused243Text`), as ExactJSON reads it. -/
 @[expose]
 def refused243 : Value :=
-  .table
-    #[("error",
-        .table
-          #[("code", .integer (-32602)),
-            ("data", .table #[("answer", .string "usage"), ("code", .integer 2)]),
+  .tableOf
+    [("error",
+        .tableOf
+          [("code", .integer (-32602)),
+            ("data", .tableOf [("answer", .string "usage"), ("code", .integer 2)]),
             ("message", .string "invalid params")]),
       ("id", .integer 2), ("jsonrpc", .string "2.0")]
 
@@ -200,10 +200,10 @@ def refused245Text : String :=
 each wrote it: an error whose data is text, why (`refused245Text`), as ExactJSON reads it. -/
 @[expose]
 def refused245 : Value :=
-  .table
-    #[("error",
-        .table
-          #[("code", .integer (-32602)), ("data", .string "session/kill: missing key \"name\""),
+  .tableOf
+    [("error",
+        .tableOf
+          [("code", .integer (-32602)), ("data", .string "session/kill: missing key \"name\""),
             ("message", .string "Invalid params")]),
       ("id", .integer 2), ("jsonrpc", .string "2.0")]
 
@@ -242,10 +242,10 @@ def shown243 : List UInt8 :=
 `shown243` (`output243Text`), as ExactJSON reads it. -/
 @[expose]
 def output243 : Value :=
-  .table
-    #[("jsonrpc", .string "2.0"), ("method", .string "session/output"),
+  .tableOf
+    [("jsonrpc", .string "2.0"), ("method", .string "session/output"),
       ("params",
-        .table #[("data", .string (Base64.encode shown243)), ("subscription", .integer 2)])]
+        .tableOf [("data", .string (Base64.encode shown243)), ("subscription", .integer 2)])]
 
 /-- An update of an attach, request 2, as the `serve` of build 245 wrote it: `session/output` of
 `shown245`, as its text. -/
@@ -268,10 +268,10 @@ def shown245 : List UInt8 :=
 `shown245` (`output245Text`), as ExactJSON reads it. -/
 @[expose]
 def output245 : Value :=
-  .table
-    #[("jsonrpc", .string "2.0"), ("method", .string "session/output"),
+  .tableOf
+    [("jsonrpc", .string "2.0"), ("method", .string "session/output"),
       ("params",
-        .table #[("data", .string (Base64.encode shown245)), ("subscription", .integer 2)])]
+        .tableOf [("data", .string (Base64.encode shown245)), ("subscription", .integer 2)])]
 
 /-- An update of an attach, request 2, as the `serve` of build 257 wrote it: `session/output` of
 `shown257`, as its text. -/
@@ -288,10 +288,10 @@ def shown257 : List UInt8 := [27, 91, 63, 50, 48, 50, 54, 104]
 `shown257` (`output257Text`), as ExactJSON reads it. -/
 @[expose]
 def output257 : Value :=
-  .table
-    #[("jsonrpc", .string "2.0"), ("method", .string "session/output"),
+  .tableOf
+    [("jsonrpc", .string "2.0"), ("method", .string "session/output"),
       ("params",
-        .table #[("data", .string (Base64.encode shown257)), ("subscription", .integer 2)])]
+        .tableOf [("data", .string (Base64.encode shown257)), ("subscription", .integer 2)])]
 
 /-- An update of a table, request 2, as the `serve` of build 257, the first to write one, wrote it:
 `session/table/changed` of serve-table 1's first frame of a screen of one row of three blank
@@ -306,11 +306,11 @@ def changed257Text : String :=
 `session/table/changed` of serve-table 1's frame (`changed257Text`), as ExactJSON reads it. -/
 @[expose]
 def changed257 : Value :=
-  .table
-    #[("jsonrpc", .string "2.0"), ("method", .string "session/table/changed"),
+  .tableOf
+    [("jsonrpc", .string "2.0"), ("method", .string "session/table/changed"),
       ("params",
-        .table
-          #[("cursor", .array #[.integer 0, .integer 2, .boolean true]),
+        .tableOf
+          [("cursor", .array #[.integer 0, .integer 2, .boolean true]),
             ("rows",
               .array
                 #[.array

@@ -2,6 +2,7 @@ module
 
 public import Linger.App.CoreSpec
 import Linger.App.CoreCode.Serve
+import ExactJSON.Solution.Render
 
 public section
 
@@ -30,7 +31,7 @@ namespace Linger.App.Serve
 
 /-- **What linger takes of a line the host's `serve` wrote** for the table `id`, whose subscriber
 holds `grid`: an update of the table, the notification `session/table/changed` naming it
-(`notification?`), is a frame, which it applies to the grid by serve-table 2's rule
+(`ExactJSON.RPC.notification?`), is a frame, which it applies to the grid by serve-table 2's rule
 (`Table.Grid.apply`), giving the look of the grid its subscriber then holds and of what passed as
 the frame carries it, and, when the update carries `closed`, the message that ends the attach as
 the host's table ended (`Remote.ending`); a frame serve-table 2 does not admit
@@ -39,7 +40,7 @@ relayed as an attach's (`Remote.relay`), the answer of the table's request, when
 refusal that says what the host said. -/
 private def Remote.tableRelay (id : Id) (grid : Option Table.Grid) (message : ExactJSON.Value) :
     Option Table.Look × List Linger.Session.Wire.Msg :=
-  match notification? message with
+  match ExactJSON.RPC.notification? message with
   | some ("session/table/changed", params) =>
     if (member? "subscription" params).bind ExactJSON.RPC.RequestId.of? = some id then
       match Table.Frame.read? params with

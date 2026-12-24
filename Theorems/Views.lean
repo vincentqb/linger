@@ -96,6 +96,8 @@ import all Terminal.Proofs.Keys
 import all Linger.Selector.CoreCode.Picker
 import all Input.CoreCode
 import Std.Data.String.ToNat
+import Theorems.Identity
+import Theorems.Accounting
 
 /-! # Part 11 of `Challenge.lean`, views: the proofs of its headline theorems and their kills
 
@@ -1920,28 +1922,25 @@ theorem chooser_shows_rejects_summed :
   revert same
   decide +kernel
 
-theorem render_table_head (members : List (String × ExactJSON.Value)) :
-    (ExactJSON.Value.render (.table members.toArray)).toList.head? = some '{' := by
-  rw [show members.toArray = (⟨members⟩ : Array (String × ExactJSON.Value)) from rfl,
-    ExactJSON.Value.text_table]
+theorem write_table_head (members : List (String × ExactJSON.Value)) :
+    (ExactJSON.write (.tableOf members)).toList.head? = some '{' := by
+  rw [ExactJSON.Value.tableOf, ExactJSON.Value.text_table]
   rfl
 
 theorem listing_exact :
-    App.ListingExact Display.listing Display.status Terminal.Render.textChar
-      App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl Import.impl :=
-  App.listing_exact_holds
+    App.ListingExact Display.listing Display.status Terminal.Render.textChar App.Serve.json
+      Selector.impl Target.impl Import.impl := App.listing_exact_holds
 
 theorem listing_exact_rejects_reply :
     ¬App.ListingExact (Display.Listings.asReplied Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
+        Terminal.Render.textChar App.Serve.json
         Selector.impl Target.impl
         Import.impl := fun h =>
   absurd (h.1 "s" []) (by simp [Display.Listings.asReplied])
 
 theorem listing_exact_rejects_every_field :
     ¬App.ListingExact (Display.Listings.everyField Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   have :=
     h.2.1 none {} [("label.k", "a")] [("label.k", "b")] (by simp [Listing.sources, List.lookup])
@@ -1949,24 +1948,22 @@ theorem listing_exact_rejects_every_field :
 
 theorem listing_exact_rejects_described :
     ¬App.ListingExact (Display.Listings.described Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   exact absurd (h.2.2.1 [("description", "d"), ("title", "t")]).1 (by decide)
 
 theorem listing_exact_rejects_overflow :
     ¬App.ListingExact
         (Display.Listings.overflowing Display.status Terminal.Render.textChar Display.listing)
-        Display.status Terminal.Render.textChar App.Serve.json
-        ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
+        Display.status Terminal.Render.textChar App.Serve.json Selector.impl Target.impl
+        Import.impl := by
   intro h
   have := (h.2.2.2.1 (some 0) {} []).2 0 rfl
   exact absurd this (by decide +kernel)
 
 theorem listing_exact_rejects_join :
     ¬App.ListingExact (Display.Listings.joined Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   have := (h.2.2.2.2.1 {} []).2 (by decide) 1
   simp only [Display.Listings.joined, List.map_nil, String.intercalate_nil] at this
@@ -1975,44 +1972,40 @@ theorem listing_exact_rejects_join :
 
 theorem listing_exact_rejects_all :
     ¬App.ListingExact (Display.Listings.oneCell Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   have := h.2.2.2.2.2.1 0 [("x", "a")] [] (by decide)
   simp [Display.Listings.oneCell] at this
 
 theorem listing_exact_rejects_tsv :
     ¬App.ListingExact (Display.Listings.tsv Display.listing) Display.status Terminal.Render.textChar
-        App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
+        App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   have same :=
     congrArg (fun text : String => text.toList.head?) (h.2.2.2.2.2.2.1 [[("name", "a")]]).2
   have opens :
-    (ExactJSON.Value.render
+    (ExactJSON.write
           (ExactJSON.toValue
             (Listing.Record.ofRow
               [("name".map Terminal.Render.textChar,
                   "a".map Terminal.Render.textChar)]))).toList.head? =
       some '{' := by
     rw [App.Serve.toValue_record, App.Serve.Record.json]
-    exact render_table_head _
+    exact write_table_head _
   have lines :
-    ((App.Serve.json.records [[("name", "a")]]).toArray.map ExactJSON.toValue).toList =
-      [ExactJSON.toValue
-          (Listing.Record.ofRow
-            [("name".map Terminal.Render.textChar, "a".map Terminal.Render.textChar)])] := by
-    simp only [Array.toList_map, App.Serve.json_records]
+    App.Serve.json.records [[("name", "a")]] =
+      [Listing.Record.ofRow
+          [("name".map Terminal.Render.textChar, "a".map Terminal.Render.textChar)]] := by
+    simp only [App.Serve.json_records]
     rfl
-  rw [ExactJSON.encodeLines_eq, ExactJSON.renderLines_eq, lines] at same
+  rw [lines] at same
   simp only [List.map_cons, List.map_nil, String.join_cons, String.join_nil, String.append_empty,
     String.toList_append, List.head?_append, opens, Option.some_or] at same
   simp [Display.Listings.tsv, Listing.tsv] at same
 
 theorem listing_exact_rejects_own :
-    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar
-        App.Serve.json ExactJSON.encodeLines (Selector.Machine.ownList Selector.impl) Target.impl
-        Import.impl := by
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar App.Serve.json
+        (Selector.Machine.ownList Selector.impl) Target.impl Import.impl := by
   intro h
   obtain ⟨snapshot, read, names, -⟩ :=
     h.2.2.2.2.2.2.2.1 []
@@ -2023,9 +2016,8 @@ theorem listing_exact_rejects_own :
   simp [App.Serve.json_records, App.Serve.records, Linger.Display.Listing.records] at names
 
 theorem listing_exact_rejects_memory :
-    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar
-        App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        (Import.Importer.recordsNothing Import.impl) := by
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar App.Serve.json
+        Selector.impl Target.impl (Import.Importer.recordsNothing Import.impl) := by
   intro h
   have :=
     ((h.2.2.2.2.2.2.2.2.1 ⟨[], [], [], [], [], []⟩ ⟨[], [], [], [], [], []⟩
@@ -2037,8 +2029,7 @@ theorem listing_exact_rejects_memory :
 
 theorem listing_exact_rejects_single :
     ¬App.ListingExact Display.listing (Display.Statuses.single Display.status)
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   obtain ⟨o, ho⟩ := h.2.2.2.2.2.2.2.2.2.1 .asked .working
   simp only [Display.Statuses.single, Status.single] at ho
@@ -2052,8 +2043,7 @@ theorem listing_exact_rejects_single :
 
 theorem listing_exact_rejects_raw :
     ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar
-        (App.Serve.Json.raw App.Serve.json) ExactJSON.encodeLines Selector.impl Target.impl
-        Import.impl := by
+        (App.Serve.Json.raw App.Serve.json) Selector.impl Target.impl Import.impl := by
   intro h
   have unkeyed : "".map Terminal.Render.textChar = "" := String.ext (by simp [String.toList_map])
   have same := (h.2.2.2.2.2.2.1 [[("", String.singleton '\x01')]]).1
@@ -2074,15 +2064,13 @@ theorem listing_exact_rejects_raw :
 
 theorem listing_exact_rejects_unstatused :
     ¬App.ListingExact (Display.Listings.unstatused Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   exact absurd (h.2.2.1 [("status_text", "s")]).1 (by decide)
 
 theorem listing_exact_rejects_undescribed :
     ¬App.ListingExact (Display.Listings.undescribed Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   exact absurd (h.2.2.1 [("description", "d")]).1 (by decide)
 
@@ -2092,8 +2080,7 @@ private theorem command_vim : Listing.command "vim" = "vim" := by
 
 theorem listing_exact_rejects_repeated_program :
     ¬App.ListingExact (Display.Listings.repeatsProgram Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   have repeated := (h.2.2.1 [("title", "vim"), ("fg", "vim")]).2
   have fg : Listing.foreground [("fg", "vim")] = "vim" := by decide
@@ -2108,16 +2095,14 @@ theorem listing_exact_rejects_repeated_program :
   simp [Display.listing, Listing.program, fg, bare, command_vim] at repeated
 
 theorem listing_exact_rejects_cut_whole :
-    ¬App.ListingExact (Display.Listings.cutWhole Display.listing)
-        Display.status Terminal.Render.textChar App.Serve.json
-        ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
+    ¬App.ListingExact (Display.Listings.cutWhole Display.listing) Display.status
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   exact absurd (h.2.2.2.1 (some 3) {} [("name", "main")]).1 (by decide)
 
 theorem listing_exact_rejects_cut_name :
-    ¬App.ListingExact (Display.Listings.cutName Display.listing)
-        Display.status Terminal.Render.textChar App.Serve.json
-        ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
+    ¬App.ListingExact (Display.Listings.cutName Display.listing) Display.status
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   obtain ⟨blanks, -, laid⟩ := (h.2.2.2.2.1 { nameCol := 2 } [("name", "main")]).1
   have lengths := congrArg List.length laid
@@ -2135,9 +2120,8 @@ theorem listing_exact_rejects_cut_name :
   omega
 
 theorem listing_exact_rejects_drops_socket :
-    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar
-        App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        (Import.Importer.dropsSocket Import.impl) := by
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar App.Serve.json
+        Selector.impl Target.impl (Import.Importer.dropsSocket Import.impl) := by
   intro h
   exact
     absurd
@@ -2146,9 +2130,8 @@ theorem listing_exact_rejects_drops_socket :
       (by decide)
 
 theorem listing_exact_rejects_drops_checkpoint :
-    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar
-        App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        (Import.Importer.dropsCheckpoint Import.impl) := by
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar App.Serve.json
+        Selector.impl Target.impl (Import.Importer.dropsCheckpoint Import.impl) := by
   intro h
   exact
     absurd
@@ -2157,9 +2140,8 @@ theorem listing_exact_rejects_drops_checkpoint :
       (by decide)
 
 theorem listing_exact_rejects_drops_entry :
-    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar
-        App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        (Import.Importer.dropsEntry Import.impl) := by
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar App.Serve.json
+        Selector.impl Target.impl (Import.Importer.dropsEntry Import.impl) := by
   intro h
   exact
     absurd
@@ -2168,9 +2150,8 @@ theorem listing_exact_rejects_drops_entry :
       (by decide)
 
 theorem listing_exact_rejects_drops_notify :
-    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar
-        App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        (Import.Importer.dropsNotify Import.impl) := by
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar App.Serve.json
+        Selector.impl Target.impl (Import.Importer.dropsNotify Import.impl) := by
   intro h
   exact
     absurd
@@ -2179,9 +2160,8 @@ theorem listing_exact_rejects_drops_notify :
       (by decide)
 
 theorem listing_exact_rejects_lists_all :
-    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar
-        App.Serve.json ExactJSON.encodeLines Selector.impl Target.impl
-        (Import.Importer.listsAll Import.impl) := by
+    ¬App.ListingExact Display.listing Display.status Terminal.Render.textChar App.Serve.json
+        Selector.impl Target.impl (Import.Importer.listsAll Import.impl) := by
   intro h
   exact
     (h.2.2.2.2.2.2.2.2.1 ⟨[], [], [], [], [], []⟩ ⟨[], [], ["a"], [], [], []⟩
@@ -2190,14 +2170,13 @@ theorem listing_exact_rejects_lists_all :
       (List.mem_singleton.mpr rfl)
 
 theorem listing_exact_rejects_overflow_joined :
-    ¬App.ListingExact (Display.Listings.overflowJoined Display.listing)
-        Display.status Terminal.Render.textChar App.Serve.json
-        ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
+    ¬App.ListingExact (Display.Listings.overflowJoined Display.listing) Display.status
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   have one := congrArg List.length (h.2.2.2.2.2.2.2.2.2.2.1 { nameCol := 2 } [("name", "main")])
   have joined :
-    ((Display.Listings.overflowJoined Display.listing).columns
-          { nameCol := 2 } [("name", "main")]).length =
+    ((Display.Listings.overflowJoined Display.listing).columns { nameCol := 2 }
+          [("name", "main")]).length =
       1 := by
     decide
   simp only [List.length_take, joined, List.length_cons, List.length_nil] at one
@@ -2205,37 +2184,32 @@ theorem listing_exact_rejects_overflow_joined :
 
 theorem listing_exact_rejects_name_only :
     ¬App.ListingExact (Display.Listings.nameOnly Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   have := h.1 "s" [("title", "t")]
   simp [Display.Listings.nameOnly] at this
 
 theorem listing_exact_rejects_unknown_live :
     ¬App.ListingExact (Display.Listings.unknownLive Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   exact absurd (h.2.2.2.2.2.2.2.2.2.2.2.1 (.live [("pid", "1")])) (by decide +kernel)
 
 theorem listing_exact_rejects_peer_unknown :
     ¬App.ListingExact (Display.Listings.peerUnknown Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   exact absurd (h.2.2.2.2.2.2.2.2.2.2.2.1 (.remote true "" "idle")) (by decide +kernel)
 
 theorem listing_exact_rejects_silent :
     ¬App.ListingExact (Display.Listings.silent Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   exact absurd (h.2.2.2.2.2.2.2.2.2.2.2.2.1 none []).1 (by decide +kernel)
 
 theorem listing_exact_rejects_silent_in_color :
     ¬App.ListingExact (Display.Listings.silentInColor Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   have styled := (h.2.2.2.2.2.2.2.2.2.2.2.2.1 none []).2 .colors
   rw [(h.2.2.2.2.2.2.2.2.2.2.2.2.1 none []).1] at styled
@@ -2246,8 +2220,7 @@ theorem listing_exact_rejects_silent_in_color :
 
 theorem listing_exact_rejects_plain_in_color :
     ¬App.ListingExact (Display.Listings.plainInColor Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   have styled :=
     congrArg (List.take 3)
@@ -2258,8 +2231,7 @@ theorem listing_exact_rejects_plain_in_color :
 
 theorem listing_exact_rejects_faintless :
     ¬App.ListingExact (Display.Listings.faintless Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   have styled :=
     congrArg (List.take 3)
@@ -2270,8 +2242,7 @@ theorem listing_exact_rejects_faintless :
 
 theorem listing_exact_rejects_programless :
     ¬App.ListingExact (Display.Listings.programless Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   have shown := h.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [("fg", "vim")]
   have fg : Listing.foreground [("fg", "vim")] = "vim" := by decide
@@ -2284,8 +2255,7 @@ theorem listing_exact_rejects_programless :
 
 theorem listing_exact_rejects_ending_untold :
     ¬App.ListingExact (Display.Listings.endingUntold Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   have shown :=
     congrArg (fun cells => cells[0]?)
@@ -2293,23 +2263,21 @@ theorem listing_exact_rejects_ending_untold :
   have text : ∀ s : String, toString s = s := fun _ => rfl
   simp [Display.Listings.endingUntold, Listing.cells, Listing.captionCell, Listing.stateText,
     Listing.endingText, Listing.reachText, Listing.saveText, Listing.caption, Listing.notice,
-    Listing.lastText,
-    Listing.look, Listing.only, Listing.cellSources, List.lookup, Display.Status.ofName,
-    Display.Status.ofAttentionName, text] at shown
+    Listing.lastText, Listing.look, Listing.only, Listing.cellSources, List.lookup,
+    Display.Status.ofName, Display.Status.ofAttentionName, text] at shown
 
 theorem listing_exact_rejects_saved_running :
     ¬App.ListingExact (Display.Listings.savedRunning Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
-  exact absurd (h.2.2.2.2.2.2.2.2.2.2.2.1 (.live [("pid", "1"), ("saved", "15")]))
-    (by decide +kernel)
+  exact
+    absurd (h.2.2.2.2.2.2.2.2.2.2.2.1 (.live [("pid", "1"), ("saved", "15")])) (by decide +kernel)
 
 theorem listing_exact_rejects_width_bare :
     ¬App.ListingExact
         (Display.Listings.widthBare Display.status Terminal.Render.textChar Display.listing)
-        Display.status Terminal.Render.textChar App.Serve.json
-        ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
+        Display.status Terminal.Render.textChar App.Serve.json Selector.impl Target.impl
+        Import.impl := by
   intro h
   have within :=
     h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 80 { nameCol := 1, widths := [0, 0, 1] }
@@ -2318,9 +2286,8 @@ theorem listing_exact_rejects_width_bare :
   decide +kernel
 
 theorem listing_exact_rejects_blank_cells :
-    ¬App.ListingExact (Display.Listings.blankCells Display.listing)
-        Display.status Terminal.Render.textChar App.Serve.json
-        ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
+    ¬App.ListingExact (Display.Listings.blankCells Display.listing) Display.status
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   have shown :=
     h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 { nameCol := 1, widths := [0, 0, 1] }
@@ -2330,8 +2297,7 @@ theorem listing_exact_rejects_blank_cells :
 
 theorem listing_exact_rejects_unnoticed :
     ¬App.ListingExact (Display.Listings.unnoticed Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   have shown :=
     congrArg (fun cells => cells[0]?)
@@ -2343,8 +2309,7 @@ theorem listing_exact_rejects_unnoticed :
 
 theorem listing_exact_rejects_unreached :
     ¬App.ListingExact (Display.Listings.unreached Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   have shown :=
     congrArg (fun cells => cells[0]?)
@@ -2367,8 +2332,7 @@ private theorem program_bare : Listing.program [("pid", "1")] = "" := by
 
 theorem listing_exact_rejects_foregroundless :
     ¬App.ListingExact (Display.Listings.foregroundless Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   have shown :=
     congrArg (fun cells => cells[1]?)
@@ -2389,8 +2353,7 @@ theorem listing_exact_rejects_foregroundless :
 
 theorem listing_exact_rejects_dirless :
     ¬App.ListingExact (Display.Listings.dirless Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   have shown :=
     congrArg (fun cells => cells[2]?) (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [("fgdir", "d")])
@@ -2402,8 +2365,7 @@ private theorem toNat?_empty : "".toNat? = none :=
 
 theorem listing_exact_rejects_ageless :
     ¬App.ListingExact (Display.Listings.ageless Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   have shown :=
     congrArg (fun cells => cells[3]?) (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [("idle", Nat.repr 5)])
@@ -2413,8 +2375,7 @@ theorem listing_exact_rejects_ageless :
 
 theorem listing_exact_rejects_unwatched :
     ¬App.ListingExact (Display.Listings.unwatched Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   have shown :=
     congrArg (fun cells => cells[4]?) (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [("clients", "1")])
@@ -2423,17 +2384,15 @@ theorem listing_exact_rejects_unwatched :
 
 theorem listing_exact_rejects_extra_cell :
     ¬App.ListingExact (Display.Listings.extraCell Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   have shown := congrArg List.length (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [])
   revert shown
   decide +kernel
 
 theorem listing_exact_rejects_blank_after :
-    ¬App.ListingExact (Display.Listings.blankAfter Display.listing)
-        Display.status Terminal.Render.textChar App.Serve.json
-        ExactJSON.encodeLines Selector.impl Target.impl Import.impl := by
+    ¬App.ListingExact (Display.Listings.blankAfter Display.listing) Display.status
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   have shown := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 { nameCol := 1 } [("name", "ab")]
   revert shown
@@ -2441,8 +2400,7 @@ theorem listing_exact_rejects_blank_after :
 
 theorem listing_exact_rejects_padded :
     ¬App.ListingExact (Display.Listings.padded Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   have shown := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 { nameCol := 3 } [("name", "a")]
   revert shown
@@ -2450,8 +2408,7 @@ theorem listing_exact_rejects_padded :
 
 theorem listing_exact_rejects_summed :
     ¬App.ListingExact (Display.Listings.summed Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   exact
     absurd
@@ -2462,8 +2419,7 @@ theorem listing_exact_rejects_summed :
 
 theorem listing_exact_rejects_parted :
     ¬App.ListingExact (Display.Listings.parted Display.listing) Display.status
-        Terminal.Render.textChar App.Serve.json ExactJSON.encodeLines
-        Selector.impl Target.impl Import.impl := by
+        Terminal.Render.textChar App.Serve.json Selector.impl Target.impl Import.impl := by
   intro h
   have within :=
     h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 8 { nameCol := 1, widths := [0, 0, 3] }
@@ -2532,13 +2488,13 @@ theorem saved_listed :
     App.SavedListed Session.store Session.impl.outcomeFields Session.impl.endingFields := by
   refine ⟨fun _ => rfl, fun record => ?_⟩
   have row :
-      Session.store.savedRow (Os.Found.ofOption record) =
-        match record.bind Session.Record.decode with
-        | some (.ended outcome) =>
-          (if outcome.interrupts then .stale else .ended outcome.status.toNat,
-            Session.outcomeFields outcome)
-        | some (.saved signal) => (.stale, Session.endingFields (.saved signal))
-        | _ => (.stale, []) := by
+    Session.store.savedRow (Os.Found.ofOption record) =
+      match record.bind Session.Record.decode with
+      | some (.ended outcome) =>
+        (if outcome.interrupts then .stale else .ended outcome.status.toNat,
+          Session.outcomeFields outcome)
+      | some (.saved signal) => (.stale, Session.endingFields (.saved signal))
+      | _ => (.stale, []) := by
     cases record <;> rfl
   rw [row]
   unfold App.Recovery.visit Session.Record.listedFields
@@ -2800,8 +2756,8 @@ theorem chooser_explicit_rejects_keeps_screen :
   fun h => absurd h.2.2.2.1 (by decide +kernel)
 
 theorem chooser_explicit_rejects_draws_over :
-    ¬Selector.Picker.Explicit (Selector.Machine.drawsOver Selector.impl) Display.listing :=
-  fun h => absurd h.2.2.1 (by decide +kernel)
+    ¬Selector.Picker.Explicit (Selector.Machine.drawsOver Selector.impl) Display.listing := fun h =>
+  absurd h.2.2.1 (by decide +kernel)
 
 theorem chooser_explicit_rejects_zero_region :
     ¬Selector.Picker.Explicit (Selector.Machine.zeroRegion Selector.impl) Display.listing :=
@@ -2813,8 +2769,8 @@ theorem chooser_explicit_rejects_without_unlink :
 
 theorem chooser_explicit_rejects_without_margins :
     ¬Selector.Picker.Explicit (Selector.Machine.takesWithout .margins Selector.impl)
-        Display.listing :=
-  fun h => absurd h.2.2.1 (by decide +kernel)
+        Display.listing := fun h =>
+  absurd h.2.2.1 (by decide +kernel)
 
 theorem chooser_explicit_rejects_unbound :
     ¬Selector.Picker.Explicit (Selector.Machine.unbound Selector.impl) Display.listing := by
@@ -2839,8 +2795,8 @@ theorem chooser_explicit_rejects_fails_partial :
   fun h => absurd (h.2.2.2.2.2 true 1) (by decide +kernel)
 
 theorem chooser_explicit_rejects_takes_any :
-    ¬Selector.Picker.Explicit (Selector.Machine.takesAny Selector.impl) Display.listing :=
-  fun h => absurd (h.2.2.2.2.2 false 125) (by decide +kernel)
+    ¬Selector.Picker.Explicit (Selector.Machine.takesAny Selector.impl) Display.listing := fun h =>
+  absurd (h.2.2.2.2.2 false 125) (by decide +kernel)
 
 theorem chooser_keys : Terminal.Keys.Quiets Selector.impl.enterAnsi := by
   rw [Selector.Picker.explicit_holds.enterAnsi_takeover]
@@ -2859,15 +2815,15 @@ theorem chooser_keys : Terminal.Keys.Quiets Selector.impl.enterAnsi := by
       Terminal.Keys.State.stack, Terminal.Keys.top_pop99]
 
 theorem chooser_keys_rejects_modify_kept :
-    ¬Terminal.Keys.Quiets (Selector.Machine.modifyKept Selector.impl).enterAnsi :=
-  fun h => absurd (h ⟨.empty, .empty, false, 2, 0⟩).1.2 (by decide +kernel)
+    ¬Terminal.Keys.Quiets (Selector.Machine.modifyKept Selector.impl).enterAnsi := fun h =>
+  absurd (h ⟨.empty, .empty, false, 2, 0⟩).1.2 (by decide +kernel)
 
 theorem chooser_keys_rejects_taken_flags_kept :
-    ¬Terminal.Keys.Quiets (Selector.Machine.takenFlagsKept Selector.impl).enterAnsi :=
-  fun h => absurd (h ⟨⟨[1], by decide⟩, .empty, false, 0, 0⟩).2.1 (by decide +kernel)
+    ¬Terminal.Keys.Quiets (Selector.Machine.takenFlagsKept Selector.impl).enterAnsi := fun h =>
+  absurd (h ⟨⟨[1], by decide⟩, .empty, false, 0, 0⟩).2.1 (by decide +kernel)
 
 theorem chooser_keys_rejects_shown_flags_kept :
-    ¬Terminal.Keys.Quiets (Selector.Machine.shownFlagsKept Selector.impl).enterAnsi :=
-  fun h => absurd (h ⟨.empty, ⟨[1], by decide⟩, false, 0, 0⟩).1.1 (by decide +kernel)
+    ¬Terminal.Keys.Quiets (Selector.Machine.shownFlagsKept Selector.impl).enterAnsi := fun h =>
+  absurd (h ⟨.empty, ⟨[1], by decide⟩, false, 0, 0⟩).1.1 (by decide +kernel)
 
 end Linger

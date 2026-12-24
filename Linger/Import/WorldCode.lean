@@ -70,13 +70,13 @@ private def configuredDirectory : IO (Option String) := do
   let pending ← IO.mkRef (none : Option Command.Job)
   try
     let job ←
-      try
-        Command.start "tmux" #["show-options", "-gqv", "@resurrect-dir"]
-      catch
-      | .noFileOrDirectory .. =>
+      match ← Command.tryStart "tmux" #["show-options", "-gqv", "@resurrect-dir"] with
+      | .ok job =>
+        pure job
+      | .error (.notFound _) =>
         return none
-      | error =>
-        throw error
+      | .error failure =>
+        throw (IO.userError s!"could not execute 'tmux': {failure.why}")
     pending.set (some job)
     let output ← ended pending "tmux configuration query"
     if output.exitCode != 0 then

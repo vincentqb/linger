@@ -1164,6 +1164,32 @@ private def keptChecks (e : Env) (next : String) : IO Unit := do
   finally
     e.killAll #["logs", "opened", "unloaded", "lockless"]
 
+/-- A daemon that ran an upgrade's probe still hears its program end, which it hears through its
+signal pipe alone (`Os.Shell.signalPipe`), its terminal's end of file ending nothing: a target that
+answers its probe with a failure is refused and the daemon serves on, and once the program then
+exits 3, the daemon ends, and the end record and `ls` say how the program ended. -/
+private def probedEnd (e : Env) : IO Unit := do
+  try
+    let (startRc, _, _) ← e.cli #["start", "probed", "/bin/sh", "-c", "read line; exit 3"]
+    let daemon ← e.daemonPid "probed"
+    let fails := s!"{e.dir}/fails"
+    IO.FS.writeFile fails "#!/bin/sh\nexit 1\n"
+    discard <| IO.Process.output { cmd := "chmod", args := #["+x", fails] }
+    let refused ← askUpgrade s!"{e.dir}/probed.sock" fails
+    let (sendRc, _, _) ← e.cli #["send", "probed", "end\n"]
+    let gone ← endedBy daemon "the daemon of probed to end"
+    let ended ← endOf e "probed"
+    expect
+        (startRc == 0 && daemon.isSome && refused.any (has · "keeps running") && sendRc == 0 &&
+          gone &&
+          ended == some (.ended (.exited 3)) &&
+          (← e.state "probed") == .exitedBad &&
+          (← e.field "probed" "exit") == some "3")
+        s!"a daemon that ran an upgrade's probe still hears its program end, and its end record and \
+          ls tell how it ended ({refused}, {repr ended})"
+  finally
+    e.killAll #["probed"]
+
 /-- Let the write blocked in its open of the FIFO `fifo` go on, as a disk that at last takes it:
 read the FIFO where it is to its end, so that the write gives it its bytes and lands. The reader's
 status, `none` when it did not end within the hang guard. -/
@@ -1355,6 +1381,7 @@ def run : IO UInt32 :=
         [upgradeChecks e next, handoverChecks (← e.apart "handover"),
           stoppedHandover (← e.apart "stopped"), unpipedUpgrade (← e.apart "unpiped") next,
           keptChecks (← e.apart "kept") next, lateHandoff (← e.apart "late") next,
-          refreshChecks (← e.apart "refresh") next, unreadUpgrade (← e.apart "unread") next]
+          refreshChecks (← e.apart "refresh") next, unreadUpgrade (← e.apart "unread") next,
+          probedEnd (← e.apart "probed")]
 
 end Linger.Session.Suites.Upgrade

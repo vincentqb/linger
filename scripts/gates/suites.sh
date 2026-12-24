@@ -121,7 +121,7 @@ main_arms() {                                # main_arms FILE: the branches of F
 suites_probes='--probe --winsize-probe --title-probe --title-attach-probe --paths-probe --poll-probe --malformed-server --env-probe --notify --info-server --stream-info-server --nonblocking-stdout --fill-stdout --restart-probe --ancient-daemon send --older-daemon --cutting-daemon --held-daemon --previous-daemon --fence-daemon --notice-probe --discovery-ssh --discovery-leaf --discovery-info --delivery-child --delivery-server --delivery-flood --delivery-signals --api-probe --wait-probe --manager-probe --runner-probe'
 [ "$(main_arms Verify/Main.lean)" = "$suites_probes --suites words " ] \
   || fail "Verify/Main.lean's main has a branch that is neither a probe named in scripts/gates/suites.sh, the batch runner nor a suite run through Verify.Harness.onAllowlist: $(main_arms Verify/Main.lean)"
-[ "$(main_arms Verify/Checks.lean)" = "--clock-probe --holder _ " ] \
+[ "$(main_arms Verify/Checks.lean)" = "--clock-probe --holder --children-piped _ " ] \
   || fail "Verify/Checks.lean's main has a branch that is neither a probe named in scripts/gates/suites.sh nor the checks run through Verify.Harness.onAllowlist: $(main_arms Verify/Checks.lean)"
 [ "$(main_arms Linger/Os/Suites/Shim.lean)" = "--closed-stdio --modes --detached-state --detached-option --detached-locale --term-raw --term-set --term-orphan --handed-probe --exec-probe --adopt-failed --pipe-failed --pipe-failed-ignored --detached-path-child " ] \
   || fail "Linger/Os/Suites/Shim.lean's main has a branch that is neither a probe named in scripts/gates/suites.sh nor the checks run through Verify.Harness.onAllowlist: $(main_arms Linger/Os/Suites/Shim.lean)"

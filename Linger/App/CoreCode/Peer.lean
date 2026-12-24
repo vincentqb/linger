@@ -19,14 +19,15 @@ read-only peer refuses `ui/input` and `ui/resize` (`readOnlyRefused`); a writabl
 answers it by the pane's id once `serve` answered it: the number of the last frame written when
 `serve` took it, and `serve`'s error when it refused it; any other line of the pane's gets
 JSON-RPC 2.0's own error, a notification nothing. It reads `serve`'s messages as JSON-RPC 2.0
-states a notification and a response (`notification?`, `response?`), and does nothing with any
-other. When the table's request is answered `done`, the table is open, and the pane's lines are
-read from then on; when it is answered with anything else, or the table's last update says how it
-ended, the peer holds how it ended (`Peer.Ended`), which its executor exits with, and does nothing
-more. -/
+states a notification and a response (`ExactJSON.RPC.notification?`, `ExactJSON.RPC.response?`), and
+does nothing with any other. When the table's request is answered `done`, the table is open, and the
+pane's lines are read from then on; when it is answered with anything else, or the table's last
+update says how it ended, the peer holds how it ended (`Peer.Ended`), which its executor exits with,
+and does nothing more. -/
 
 namespace Linger.App.Serve.Table
 
+open ExactJSON.RPC (request notification)
 open ExactJSON
 
 /-- How a peer's table ended: the answer its command exits with, by name and code, and the lines
@@ -124,7 +125,8 @@ def Peer.refused : Peer.Ended :=
 /-- **A frame of an update of the table**: its members but the subscription and `closed`, which are
 the update's, as serve-table 2's `screen/changed` params. -/
 def Peer.frame : Value → Value
-  | .table members => .table (members.filter fun m => m.1 != "subscription" && m.1 != "closed")
+  | .table members =>
+    .tableOf (members.toList.filter fun m => m.1 != "subscription" && m.1 != "closed")
   | other => other
 
 /-- What the peer does with `serve`'s answer `r` of a control it handed it under the id `key`:
@@ -140,13 +142,14 @@ def Peer.answered (s : Peer.State) (key : Id) (r : Except RPC.Error Value) :
   | none => (s, [])
 
 /-- What the peer does with a message `serve`'s machine wrote, read as JSON-RPC 2.0 states a
-notification and a response (`notification?`, `response?`): an update of its table it writes as
-its frame (`Peer.frame`), whose number it then holds, and whose `closed`, on the last, says how the
-table ended; the answer of the table's request opens the table when it is `done`, and else says
-how the table ended, a refusal a usage error; the answer of a control it handed `serve` it passes
-on to the pane (`Peer.answered`); and it does nothing with any other message. -/
+notification and a response (`ExactJSON.RPC.notification?`, `ExactJSON.RPC.response?`): an update of
+its table it writes as its frame (`Peer.frame`), whose number it then holds, and whose `closed`, on
+the last, says how the table ended; the answer of the table's request opens the table when it is
+`done`, and else says how the table ended, a refusal a usage error; the answer of a control it
+handed `serve` it passes on to the pane (`Peer.answered`); and it does nothing with any other
+message. -/
 def Peer.told (s : Peer.State) (message : Value) : Peer.State × List Peer.Effect :=
-  match notification? message with
+  match ExactJSON.RPC.notification? message with
   | some (method, params) =>
     if method = "session/table/changed" ∧ member? "subscription" params = some Peer.table.value then
       ({ s with
@@ -155,7 +158,7 @@ def Peer.told (s : Peer.State) (message : Value) : Peer.State × List Peer.Effec
         [.write (notification "screen/changed" (Peer.frame params))])
     else (s, [])
   | none =>
-    match response? message with
+    match ExactJSON.RPC.response? message with
     | some (key, r) =>
       if key = Peer.table then
         match r with
@@ -170,8 +173,8 @@ def Peer.told (s : Peer.State) (message : Value) : Peer.State × List Peer.Effec
 (`RPC.call`): one the reader sees nothing of is no method of the protocol's, and any other has
 invalid params. -/
 def Peer.callError (method : String) (params : Value) (why : String) : RPC.Error :=
-  match @FromValue.view Peer.Control Peer.Control.reader (.table #[(method, params)]) with
-  | .table ⟨[]⟩ => RPC.methodNotFound
+  match @FromValue.view Peer.Control Peer.Control.reader (.tableOf [(method, params)]) with
+  | .table .nil => RPC.methodNotFound
   | _ => RPC.invalidParams why
 
 /-- The request of `serve`'s a control becomes, under the id `key`: the table's `session/input` of
@@ -193,7 +196,7 @@ peer hands `serve` the control's request (`Peer.handing`), under the next id of 
 for its answer, which it gives the pane by the request's id. -/
 def Peer.control (s : Peer.State) (id : Id) (method : String) (params : Value) :
     Peer.State × List Peer.Effect :=
-  match Peer.Control.reader.fromValue? (.table #[(method, params)]) with
+  match Peer.Control.reader.fromValue? (.tableOf [(method, params)]) with
   | .error why => (s, [.write (RPC.response id (.error (Peer.callError method params why)))])
   | .ok c =>
     if Peer.State.readOnly s then (s, [.write (RPC.response id (.error readOnlyRefused))])

@@ -134,19 +134,19 @@ theorem Output.update_carries (id : Id) (bytes : List UInt8) (closed : Option Re
     Carries id bytes (Output.update id bytes closed) := by
   refine ⟨output_update_names id bytes closed, Base64.encode bytes, ?_, Base64.decode_encode bytes⟩
   rw [Output.update_eq]
-  cases closed <;> simp [Output.json, member?, optional, List.lookup]
+  cases closed <;> simp [Output.json, member?_tableOf, optional, List.lookup]
 
 /-- An update of an attach's stream that does not close it carries no `closed`. -/
 theorem Output.update_open (id : Id) (bytes : List UInt8) :
     member? "closed" (Output.update id bytes) = none := by
   rw [Output.update_eq]
-  simp [Output.json, member?, optional, List.lookup]
+  simp [Output.json, member?_tableOf, optional, List.lookup]
 
 /-- The stream's last update carries `closed`, with how the attach ended. -/
 theorem Output.update_closing (id : Id) (bytes : List UInt8) (closed : Result) :
     member? "closed" (Output.update id bytes (some closed)) = some closed.json := by
   rw [Output.update_eq]
-  simp [Output.json, member?, optional, List.lookup]
+  simp [Output.json, member?_tableOf, optional, List.lookup]
 
 /-! ## How a watch ends -/
 
@@ -170,14 +170,46 @@ theorem closedResult_eq (found : Api.Found) (said : Log String) :
 fields. -/
 theorem records_one (row : List (String × String)) : ∃ record, records [row] = [record] := ⟨_, rfl⟩
 
+/-- What a value holds under `key` once its member `key` is made with `f` is what it held there, made
+with `f`. -/
+theorem member?_withMember (key : String) (f : ExactJSON.Value → ExactJSON.Value)
+    (v : ExactJSON.Value) : member? key (Remote.withMember key f v) = (member? key v).map f := by
+  cases v with
+  | table ms =>
+    show member? key (ExactJSON.Value.tableOf _) = (ms.toList.lookup key).map f
+    rw [member?_tableOf]
+    induction ms.toList with
+    | nil => rfl
+    | cons m rest ih =>
+      by_cases same : m.1 = key
+      · simp [List.lookup, same]
+      · have other : (key == m.1) = false := beq_false_of_ne fun h => same h.symm
+        simp [List.lookup, same, other, ih]
+  | _ => rfl
+
+/-- A table with its member `key` made with `f` is the table of its members, `key`'s made with
+`f`. -/
+theorem withMember_tableOf (key : String) (f : ExactJSON.Value → ExactJSON.Value)
+    (l : List (String × ExactJSON.Value)) :
+    Remote.withMember key f (ExactJSON.Value.tableOf l) =
+      ExactJSON.Value.tableOf (l.map fun m => if m.1 = key then (m.1, f m.2) else m) := by
+  obtain ⟨ms, eq, listed⟩ := tableOf_members l
+  rw [eq]
+  exact tableOf_ext fun k => by rw [lookup_mapAt, lookup_mapAt, listed]
+
+/-- A size of rows and columns as a wrong relay reads it: each at most 1000. -/
+theorem cappedSize_pair (rows cols : Int) :
+    Remote.cappedSize (.array #[.integer rows, .integer cols]) =
+      .array #[.integer (min rows 1000), .integer (min cols 1000)] := rfl
+
 /-- **A stream's last update whose `closed` is made `v` says that the attach ended as `v` says.** -/
 theorem Output.update_withClosed (v : ExactJSON.Value) (id : Id) (bytes : List UInt8)
     (closed : Result) :
     member? "closed"
         (Remote.withMember "closed" (fun _ => v) (Output.update id bytes (some closed))) =
       some v := by
-  rw [Output.update_eq]
-  simp [Output.json, Remote.withMember, member?, optional, List.lookup]
+  rw [member?_withMember, Output.update_eq]
+  simp [Output.json, member?_tableOf, optional, List.lookup]
 
 /-- What an attach found when a read's messages end it, in `serve`'s code (`stopFound`), is what
 the spec says it found (`Stop.found`). -/

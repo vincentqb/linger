@@ -48,12 +48,17 @@
 # and which starts the program as an `&` job by `exec` and ends, the program's input /dev/null
 # and its output on the log, made with its mode first, once it has closed descriptors 3 to 9; a
 # fresh daemon closes the rest it was left reading /proc, which macOS lacks (`Os.Lack`). The
-# program keeps what its starter ignores, and SIGINT and SIGQUIT, as an `&` job does.
+# program ignores SIGHUP, which the shell ignores for it, and SIGINT and SIGQUIT, as an `&` job
+# does, and no other signal below 32, blocking none, since Lean's spawn starts the shell with every
+# signal below 32 at its default action and, on glibc, glibc's own 32 and 33 ignored.
 # 33: a terminal's raw mode gives way to `/bin/stty`, cfmakeraw's flags one by one on Linux and
 # `raw` on macOS, which calls it, run once linger is in the terminal's foreground: in its
 # background linger stops itself with SIGTTOU to its group, as tcsetattr would have stopped it,
 # and on Linux, where another thread may take the signal, looks again once SIGCONT says it was
 # continued; what the signal would not stop, as an orphaned group, it leaves to the kernel.
+# `stty` runs by `/bin/sh`, which ignores SIGTTOU for it, once linger has set the terminal as it
+# found it, at once, with its own disposition and mask of the signal (`Boundary.termSet`), since
+# Lean's spawn starts a program with every signal at its default action.
 # 38: the takeover of a session whose daemon's build hands nothing over, on Linux: the peer's
 # user with its process (SO_PEERCRED's uid, getpeereid), in place of the process alone, so that a
 # command acts on a daemon of its own user only; a pidfd (pidfd_open), and a signal through it
@@ -125,7 +130,7 @@ shim_masks="$(code_grep '(^|[^[:alnum:]_])sigprocmask[[:space:]]*[(]' packages/o
 # Unix one, and it names no other address family and resolves no host name. Lean's own IP
 # sockets, its TCP, UDP and DNS, are for the checks of world claims alone, which hold sockets of
 # every kind the claim names: no other module imports Lean's addresses (`Std.Net`) or a module of
-# Std whose imports reach those sockets, read from Std's sources at v4.36.0: the umbrellas `Std`,
+# Std whose imports reach those sockets, read from Std's sources at v4.37.1: the umbrellas `Std`,
 # `Std.Async`, `Std.Internal` and `Std.Internal.UV`, the sockets themselves, `Std.Async.ContextAsync`
 # and every module of `Std.Http`.
 # A comment line, which begins with `*` or `/*`, makes no socket.

@@ -74,7 +74,7 @@ done
 # timed out. Cleanup force-retires that
 # group. readSave resolves the current symlink target each time.
 for tie in \
-  'Command[.]start "tmux" #[[]"show-options", "-gqv", "@resurrect-dir"[]]' \
+  'match ← Command[.]tryStart "tmux" #[[]"show-options", "-gqv", "@resurrect-dir"[]] with [|] [.]ok job => pure job [|] [.]error [(][.]notFound _[)] => return none' \
   'pending[.]set [(]some job[)] let output ← ended pending "tmux configuration query"' \
   'def commandMs : Nat := Linger[.]Import[.]impl[.]commandMs' \
   'let deadline := [(]← Os[.]Shell[.]monotonicMs[)] [+] commandMs repeat if let some output[[:space:]]*← Command[.]poll pending then return output unless ← Os[.]Shell[.]nap deadline 10 do break throw [(]IO[.]userError s!"[{]what[}] timed out"[)]' \

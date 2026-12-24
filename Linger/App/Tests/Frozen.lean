@@ -2,8 +2,10 @@ module
 
 import Linger.App.CoreSpec.Frozen
 import Linger.Display.CoreCode.Listing
+import ExactJSON.Solution.Read
 meta import Linger.App.CoreSpec.Frozen
 meta import Linger.Display.CoreCode.Listing
+meta import ExactJSON.Solution.Read
 
 /-! Fixtures of the lines older hosts' `serve` wrote (`Linger.App.Serve.Frozen`): ExactJSON reads
 each text, at most `Listing.depth` deep, as exactly its value, and each update of an attach holds
@@ -15,7 +17,7 @@ open Linger.App.Serve.Frozen
 
 /-- Whether ExactJSON reads `text`, at most `Listing.depth` deep, as exactly `value`. -/
 def readsAs (text : String) (value : ExactJSON.Value) : Bool :=
-  match ExactJSON.Value.read Linger.Display.Listing.depth text.toUTF8 with
+  match (ExactJSON.Value.reader Linger.Display.Listing.depth).run text.toUTF8 with
   | .ok read => read == value
   | .error _ => false
 

@@ -247,10 +247,10 @@ process keeps (`Piped`). A bare program is searched in PATH and a slash-qualifie
 directly, and executable text without a shebang runs through `/bin/sh`, as for `trySpawnPty`. The
 program runs with this process's environment and directory, unchanged, and starts with every
 signal at its default action, none blocked, no descriptor open but 0, 1 and 2 and its opt-out of
-transparent huge pages cleared, whatever this process holds: Lean's runtime ignores SIGPIPE, which
-a program it starts with `IO.Process.spawn` inherits. With `isolated` it leads a new session and
-process group, with no terminal; otherwise it shares this process's group and terminal, as a
-program a shell runs in the foreground does.
+transparent huge pages cleared, whatever this process holds, as SIGPIPE, which Lean's runtime
+ignores in it. With `isolated` it leads a new session and process group, with no terminal;
+otherwise it shares this process's group and terminal, as a program a shell runs in the foreground
+does.
 
 A program that cannot start is a `SpawnFailure`, `notFound`, `notRunnable` or `tooBig` as for
 `trySpawnPty`, which the C side reports over a close-on-exec pipe after reaping the child, so no
@@ -801,11 +801,14 @@ Its input is `/dev/null`, and its output and errors are appended to `logPath`, m
 mode `logMode` where there is none and given that mode where there is one (`readyLog`), and made
 again with no permission that mode does not give should it be removed before the program opens it,
 or to `/dev/null` when `logPath` is empty; its umask is this process's. It starts with SIGHUP
-ignored, and SIGINT and SIGQUIT, as an `&` job of a shell without job control is, besides what this
-process ignores, SIGPIPE among them, which Lean's runtime ignores, and it blocks what the calling
-thread blocks; it holds no descriptor from 3 to 9 but what it is handed, and those from 10 up that
-this process holds open across exec, which only a process that started this one leaves, since linger
-and Lean's runtime open each of theirs close-on-exec (a fresh daemon closes them, `closeInherited`).
+ignored, and SIGINT and SIGQUIT, as an `&` job of a shell without job control is, and every other
+signal below 32 at its default action and none blocked, as Lean's runtime starts the shell whatever
+this process ignores or blocks, SIGPIPE among them, which the runtime ignores in it; above them, on
+glibc, it ignores glibc's own two, 32 and 33, as every program the runtime starts begins, and a
+program that uses them, as one of Lean's, takes them back as it starts; it holds no
+descriptor from 3 to 9 but what it is handed, and those from 10 up that this process holds open
+across exec, which only a process that started this one leaves, since linger and Lean's runtime open
+each of theirs close-on-exec (a fresh daemon closes them, `closeInherited`).
 Its environment is this process's as the shell's `exec` passes it on, which a shell may change: bash
 4.2, for one, adds `SHLVL=0` where it has no `SHLVL`, sets `PWD` to the directory it runs in where
 `PWD` names another or none, drops `OLDPWD` and resets an exported `IFS`; a program that must read
@@ -1061,6 +1064,22 @@ def waitpidNohang (pid : UInt32) : IO Int64 := do
   | .signaled signal =>
     return 128 + signal.toNat.toInt64
 
+/-- CLOCK_MONOTONIC in ms — checkpoint cadence, poll deadlines. Lean
+core's `IO.monoMsNow` supplies natural-number milliseconds directly. -/
+def monotonicMs : IO Nat := IO.monoMsNow
+
+/-- Sleep before a wait's next look, as `Os.Wait.next` decides for a wait with `deadline`
+on the monotonic clock: at least 1 ms and at most `step`, never past the deadline. `false`,
+without sleeping, once the deadline has passed, when the wait has missed what it waited for.
+Every bounded wait sleeps through this (`scripts/gates.sh`). -/
+def nap (deadline step : Nat) : IO Bool := do
+  match Os.Wait.next deadline step (← monotonicMs) with
+  | none =>
+    return false
+  | some ms =>
+    IO.sleep ms.toUInt32
+    return true
+
 /-- This process's real user id, once it has read it: none changes it, since linger never calls
 setuid. -/
 private initialize realUid : IO.Ref (Option UInt32) ←
@@ -1077,13 +1096,58 @@ private def statusUids (status : String) : List Nat :=
 line. -/
 private def statusUid (status : String) : Option Nat := (statusUids status).head?
 
+/-- The user id `/usr/bin/id -ru` prints, or what it wrote to its errors when it printed none: run
+on pipes this process keeps (`trySpawnPiped`), never through Lean's runtime, which reaps a program
+it starts in the background and, on Linux, while it runs, takes SIGCHLD from the handler of a
+signal pipe (`signalPipe`), as a daemon's. Its input ends at once, its output is read to its end
+and then its errors, of which the line it writes fits in their pipe, and it is reaped once it has
+ended, looking every 10 ms until `Os.hangMs` passes: one still running then is killed with its
+group, SIGKILL, and reaped so. -/
+private def idRu : IO (Except String Nat) := do
+  let piped ←
+    match ← trySpawnPiped "/usr/bin/id" #["-ru"] true with
+    | .ok piped =>
+      pure piped
+    | .error failure =>
+      return .error failure.why
+  close piped.input
+  let drain (fd : UInt32) : IO ByteArray := do
+    try
+      let mut bytes := ByteArray.empty
+      repeat
+        let some chunk ← read fd 4096 | break
+        if chunk.isEmpty then
+          break
+        bytes := bytes ++ chunk
+      return bytes
+    finally
+      close fd
+  let out ← (drain piped.output).toBaseIO
+  let err ← (drain piped.errors).toBaseIO
+  let reapBy (deadline : Nat) : IO Reaped := do
+    let mut ended ← reapNohang piped.pid
+    while ended == .running do
+      unless ← nap deadline 10 do
+        break
+      ended ← reapNohang piped.pid
+    return ended
+  let mut ended ← reapBy ((← monotonicMs) + Os.hangMs)
+  if ended == .running then
+    discard <| (signalGroup piped.pid 9).toBaseIO
+    ended ← reapBy ((← monotonicMs) + Os.hangMs)
+  let said := ((err.toOption.bind String.fromUTF8?).getD "").trimAscii.toString
+  match ended, (out.toOption.bind String.fromUTF8?).bind (·.trimAscii.toString.toNat?) with
+  | .exited 0, some uid =>
+    return .ok uid
+  | _, _ =>
+    return .error said
+
 /-- getuid(2): the real user id, which names the default socket directory, read once per process.
 On Linux it is the first number of the `Uid:` line of `/proc/self/status`. Where no `/proc` tells
 it, as on macOS, it is the id of the account database's entry for the process's effective user id,
 as Lean's runtime reads it (`Std.Async.System.getCurrentUser`, which asks libuv for the entry of
 geteuid(2)), the real user id unless linger runs set-user-ID. For an effective user the database
-has no entry for, it is what `/usr/bin/id -ru` prints, which Lean's runtime reads on a thread of its
-own, once one can start (`threadRoom`). Throws when none tells it. -/
+has no entry for, it is what `/usr/bin/id -ru` prints (`idRu`). Throws when none tells it. -/
 def getuid : IO UInt32 := do
   if let some uid← realUid.get then
     return uid
@@ -1105,14 +1169,11 @@ def getuid : IO UInt32 := do
     | some uid =>
       pure uid
     | none =>
-      unless ← threadRoom do
-        throw (← noThread "getuid for /usr/bin/id -ru")
-      let out ← IO.Process.output { cmd := "/usr/bin/id", args := #["-ru"] }
-      match out.exitCode, out.stdout.trimAscii.toString.toNat? with
-      | 0, some uid =>
+      match ← idRu with
+      | .ok uid =>
         pure uid
-      | _, _ =>
-        throw (IO.userError s!"getuid: /usr/bin/id -ru printed no user id: {out.stderr}")
+      | .error said =>
+        throw (IO.userError s!"getuid: /usr/bin/id -ru printed no user id: {said}")
   unless uid < UInt32.size do
     throw (IO.userError s!"getuid: {uid} is no user id")
   realUid.set (some uid.toUInt32)
@@ -1330,22 +1391,6 @@ def gethostname : IO String := do
     Std.Async.System.getHostName
   catch _ =>
     pure ""
-
-/-- CLOCK_MONOTONIC in ms — checkpoint cadence, poll deadlines. Lean
-core's `IO.monoMsNow` supplies natural-number milliseconds directly. -/
-def monotonicMs : IO Nat := IO.monoMsNow
-
-/-- Sleep before a wait's next look, as `Os.Wait.next` decides for a wait with `deadline`
-on the monotonic clock: at least 1 ms and at most `step`, never past the deadline. `false`,
-without sleeping, once the deadline has passed, when the wait has missed what it waited for.
-Every bounded wait sleeps through this (`scripts/gates.sh`). -/
-def nap (deadline step : Nat) : IO Bool := do
-  match Os.Wait.next deadline step (← monotonicMs) with
-  | none =>
-    return false
-  | some ms =>
-    IO.sleep ms.toUInt32
-    return true
 
 /-- Sleep `ms` between the looks of a wait with no deadline. Only the waits named at its uses
 take it (`scripts/gates.sh`), each on something that ends without waiting on its waiter: a process
@@ -1992,8 +2037,8 @@ kernel asks before tcsetattr(3) signals a process in its terminal's background (
 `tty_check_change`, XNU's `ttioctl`): the signal is neither ignored nor blocked, nor caught, and
 the group is not orphaned, since a member has its parent in another group of the same session,
 which can continue it. On Linux `/proc/thread-self/status` tells the signal's disposition and the
-mask of the calling thread, which `stty`, the child it starts, inherits, as it inherits an ignored
-signal, and the members looked at are this process and its ancestors in its group. On a host
+mask of the calling thread, which the kernel reads as this process sets the terminal (`stty`), and
+the members looked at are this process and its ancestors in its group. On a host
 without `/proc`, as macOS, `/bin/ps` tells only the group's job control count (`jobc`), naught
 when the group is orphaned: Apple's `ps` builds no keyword for what a process ignores, and XNU's
 `kinfo_proc` holds no thread's mask. -/
@@ -2056,8 +2101,8 @@ Otherwise this process is in the terminal's background, and it stops as tcsetatt
 stopped it, by SIGTTOU to its whole group, as the kernel sends it, and looks again once it is
 continued (`stopSelf`), so that a shell's `bg` stops it again and its `fg` lets it go on. When the
 signal would not stop it (`ttouStops`), it returns, and what then happens is the kernel's, as for
-tcsetattr: a setting goes through when SIGTTOU is ignored or blocked, which a child inherits, and
-fails with EIO in an orphaned group, which no shell can continue. On a host without `/proc`, which
+tcsetattr: a setting goes through when SIGTTOU is ignored or blocked, and fails with EIO in an
+orphaned group, which no shell can continue. On a host without `/proc`, which
 tells no mask, it stops at most once, and stops its whole group even when it ignores or blocks
 SIGTTOU, where the kernel would stop none of the group's other members: sent to this process
 alone, the signal would stop it, when it neither ignores nor blocks it, and leave the rest of a
@@ -2078,12 +2123,20 @@ private def holdForeground (fd : UInt32) : IO Unit := do
     stopSelf own
 
 /-- Run `/bin/stty` with `args` on the terminal open on this process's standard input, once this
-process may set it (`holdForeground`): what it printed. Throws with what it said when it fails, and
-when it does not end within `Tool.patienceMs`. -/
+process may set it (`holdForeground`) and has set it as it found it, at once, as the kernel lets
+this process set its terminal, with this process's own disposition and mask of SIGTTOU, stopping
+it in its terminal's background and failing with EIO in an orphaned group (`Boundary.termSet`):
+what it printed. `stty` runs by `/bin/sh`, which ignores SIGTTOU for it, since Lean's runtime
+starts a program with every signal at its default action, and `stty` would then be stopped where
+this process, which ignores or blocks the signal, may set its terminal. Throws with what it said
+when it fails, and when it does not end within `Tool.patienceMs`. -/
 private def stty (args : Array String) : IO String := do
   holdForeground stdinFd
+  Boundary.termSet stdinFd (← termGet stdinFd)
   let hung := IO.userError s!"stty did not end within {Os.Tool.patienceMs} ms"
-  let some ran ← Tool.run "/bin/stty" args (terminal := true) | throw hung
+  let some ran ←
+    Tool.run "/bin/sh" (#["-c", "trap '' TTOU; exec /bin/stty \"$@\"", "sh"] ++ args) (terminal :=
+        true) | throw hung
   unless ran.status == 0 do
     let said := ((String.fromUTF8? ran.err).getD "").trimAscii.toString
     throw (IO.userError s!"stty exited {ran.status}: {said}")

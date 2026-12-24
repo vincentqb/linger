@@ -396,8 +396,7 @@ theorem length_enc (cs : List Char) :
 theorem utf8ByteSize_ofList (cs : List Char) :
     (String.ofList cs).utf8ByteSize = (cs.map Char.utf8Size).sum := by
   rw [← String.size_toByteArray, String.toByteArray_ofList, ← length_enc]
-  unfold List.utf8Encode
-  rw [List.size_toByteArray]
+  rfl
 
 /-- Bytes that read as UTF-8 are the UTF-8 of what they read as. -/
 theorem fromUTF8?_some {bs : List UInt8} {s : String} (h : String.fromUTF8? ⟨bs.toArray⟩ = some s) :
@@ -416,7 +415,7 @@ theorem fromUTF8?_enc (cs : List Char) :
     String.fromUTF8? ⟨(cs.flatMap String.utf8EncodeChar).toArray⟩ = some (String.ofList cs) := by
   have e :
     (⟨(cs.flatMap String.utf8EncodeChar).toArray⟩ : ByteArray) = (String.ofList cs).toUTF8 := by
-    rw [String.toUTF8_eq_toByteArray, String.toByteArray_ofList, ← List.data_toByteArray]
+    rw [String.toUTF8_eq_toByteArray, String.toByteArray_ofList]
     rfl
   rw [e]
   simp only [String.fromUTF8?, String.toUTF8_eq_toByteArray, (String.ofList cs).isValidUTF8,
@@ -428,8 +427,8 @@ theorem prefix_of_enc {D T : List Char}
     (h : D.flatMap String.utf8EncodeChar <+: T.flatMap String.utf8EncodeChar) : D <+: T := by
   obtain ⟨rest, he⟩ := h
   apply List.isPrefix_of_utf8Encode_append_eq_utf8Encode rest.toByteArray
-  unfold List.utf8Encode
-  rw [← List.toByteArray_append, he]
+  apply ByteArray.ext
+  simp [List.utf8Encode, ← he]
 
 /-- A title's text as a run reads it is the UTF-8 of the bytes kept but at most three at their
 end. -/
@@ -543,7 +542,7 @@ theorem title_take (T : List Char) :
 theorem toUTF8_eq (text : String) :
     text.toUTF8.data.toList = text.toList.flatMap String.utf8EncodeChar := by
   have e := congrArg (fun b : ByteArray => b.data.toList) (String.utf8Encode_toList (b := text))
-  simp only [List.utf8Encode, List.data_toByteArray, List.toList_toArray] at e
+  simp only [List.utf8Encode, List.toList_toArray] at e
   rw [String.toUTF8_eq_toByteArray, e]
 
 /-- A run sets a text that fits from its UTF-8 whole. -/

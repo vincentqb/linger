@@ -3,7 +3,7 @@ module
 public import Linger.Display.CoreSpec
 public import Linger.App.CoreSpec.Commands
 public import ExactJSON.Value
-public import ExactJSONRPC.Spec
+public import ExactJSON.RPC.Spec
 
 public section
 
@@ -95,12 +95,12 @@ def Base64.encode (bytes : List UInt8) : String := Base64.encodeTo "" bytes
 /-! ## JSON
 
 Every value `serve` writes or reads is ExactJSON's (`Value`): it reads any JSON text, nested at
-most `Listing.depth` deep (`Value.read`), and writes the canonical text (`Value.render`). A
+most `Listing.depth` deep (`Value.reader`), and writes the canonical text (`Value.render`). A
 method's params, a result, a session's record and each update are typed values, whose JSON is the
 object of their members by increasing key, each of its type, an optional member left out when
 absent, as ExactJSON's derived codecs write them; this section states each such object. -/
 
-/-- The member `key` of an object, the first under it, and none of any other value. -/
+/-- The member `key` of an object, and none of any other value. -/
 @[expose]
 def member? (key : String) : Value → Option Value
   | .table members => members.toList.lookup key
@@ -310,99 +310,100 @@ def unclean : String :=
 
 /-- `{}`. -/
 @[expose]
-def NoParams.json (_ : NoParams) : Value := .table #[]
+def NoParams.json (_ : NoParams) : Value := .tableOf []
 
 /-- A name as params: `{"name"}`. -/
 @[expose]
-def Named.json (p : Named) : Value := .table #[("name", .string p.name)]
+def Named.json (p : Named) : Value := .tableOf [("name", .string p.name)]
 
 /-- `sessions/list`'s params as JSON. -/
 @[expose]
-def Listed.json (p : Listed) : Value := .table (optional "names" strings p.names?).toArray
+def Listed.json (p : Listed) : Value := .tableOf (optional "names" strings p.names?)
 
 /-- `session/attach`'s params as JSON. -/
 @[expose]
 def Attaching.json (p : Attaching) : Value :=
-  .table
+  .tableOf
     (optional "command" strings p.command? ++ [("name", Value.string p.name)] ++
-        optional "readOnly" Value.boolean p.readOnly?).toArray
+      optional "readOnly" Value.boolean p.readOnly?)
 
 /-- `session/table`'s params as JSON. -/
 @[expose]
 def Tabling.json (p : Tabling) : Value :=
-  .table ([("name", Value.string p.name)] ++ optional "readOnly" Value.boolean p.readOnly?).toArray
+  .tableOf ([("name", Value.string p.name)] ++ optional "readOnly" Value.boolean p.readOnly?)
 
 /-- `session/start`'s params as JSON. -/
 @[expose]
 def Starting.json (p : Starting) : Value :=
-  .table
+  .tableOf
     (optional "args" strings p.args? ++
-        [("name", Value.string p.name), ("program", Value.string p.program)]).toArray
+      [("name", Value.string p.name), ("program", Value.string p.program)])
 
 /-- `session/send`'s params as JSON. -/
 @[expose]
 def Sending.json (p : Sending) : Value :=
-  .table #[("data", .string p.data), ("name", .string p.name)]
+  .tableOf [("data", .string p.data), ("name", .string p.name)]
 
 /-- `session/rename`'s params as JSON. -/
 @[expose]
 def Renaming.json (p : Renaming) : Value :=
-  .table #[("name", .string p.name), ("new", .string p.new)]
+  .tableOf [("name", .string p.name), ("new", .string p.new)]
 
 /-- `session/capture`'s params as JSON. -/
 @[expose]
 def Capturing.json (p : Capturing) : Value :=
-  .table (optional "history" Value.boolean p.history? ++ [("name", Value.string p.name)]).toArray
+  .tableOf (optional "history" Value.boolean p.history? ++ [("name", Value.string p.name)])
 
 /-- `session/resize`'s params of a session by name as JSON. -/
 @[expose]
 def Resizing.json (p : Resizing) : Value :=
-  .table #[("cols", .integer p.cols), ("name", .string p.name), ("rows", .integer p.rows)]
+  .tableOf [("cols", .integer p.cols), ("name", .string p.name), ("rows", .integer p.rows)]
 
 /-- The params that name a subscription as JSON. -/
 @[expose]
-def Subscription.json (p : Subscription) : Value := .table #[("subscription", p.subscription.value)]
+def Subscription.json (p : Subscription) : Value :=
+  .tableOf [("subscription", p.subscription.value)]
 
 /-- `session/input`'s params as JSON. -/
 @[expose]
 def Keys.json (p : Keys) : Value :=
-  .table #[("data", .string p.data), ("subscription", p.subscription.value)]
+  .tableOf [("data", .string p.data), ("subscription", p.subscription.value)]
 
 /-- `session/resize`'s params of an attach as JSON. -/
 @[expose]
 def Sized.json (p : Sized) : Value :=
-  .table
-    #[("cols", .integer p.cols), ("rows", .integer p.rows), ("subscription", p.subscription.value)]
+  .tableOf
+    [("cols", .integer p.cols), ("rows", .integer p.rows), ("subscription", p.subscription.value)]
 
 /-- A key event as JSON: `{"key": {...}}`, `{"mouse": {...}}` or `{"paste": {"text"}}`, the
 object of its kind's members by increasing key, a modifier left out when absent. -/
 @[expose]
 def Stroke.json : Stroke → Value
   | .key alt? ctrl? name shift? =>
-    .table
-      #[("key",
-          .table
+    .tableOf
+      [("key",
+          .tableOf
             (optional "alt" Value.boolean alt? ++ optional "ctrl" Value.boolean ctrl? ++
-                [("name", Value.string name)] ++
-                optional "shift" Value.boolean shift?).toArray)]
+              [("name", Value.string name)] ++
+              optional "shift" Value.boolean shift?))]
   | .mouse action alt? button col ctrl? row shift? x? y? =>
-    .table
-      #[("mouse",
-          .table
+    .tableOf
+      [("mouse",
+          .tableOf
             ([("action", Value.string action)] ++ optional "alt" Value.boolean alt? ++
-                [("button", Value.string button), ("col", Value.integer col)] ++
-                optional "ctrl" Value.boolean ctrl? ++
-                [("row", Value.integer row)] ++
-                optional "shift" Value.boolean shift? ++
-                optional "x" (fun x : Nat => Value.integer x) x? ++
-                optional "y" (fun y : Nat => Value.integer y) y?).toArray)]
-  | .paste text => .table #[("paste", .table #[("text", .string text)])]
+              [("button", Value.string button), ("col", Value.integer col)] ++
+              optional "ctrl" Value.boolean ctrl? ++
+              [("row", Value.integer row)] ++
+              optional "shift" Value.boolean shift? ++
+              optional "x" (fun x : Nat => Value.integer x) x? ++
+              optional "y" (fun y : Nat => Value.integer y) y?))]
+  | .paste text => .tableOf [("paste", .tableOf [("text", .string text)])]
 
 /-- `session/keys`'s params as JSON. -/
 @[expose]
 def Strokes.json (p : Strokes) : Value :=
-  .table
-    #[("events", .array (p.events.map Stroke.json).toArray), ("subscription", p.subscription.value)]
+  .tableOf
+    [("events", .array (p.events.map Stroke.json).toArray), ("subscription", p.subscription.value)]
 
 /-- The name `session/keys` gives a key: the character a key types, alone, and else its own. -/
 @[expose]
@@ -520,67 +521,23 @@ def Stroke.of : Input.Event → Stroke
 /-- Who a client is, as JSON. -/
 @[expose]
 def Info.json (p : Info) : Value :=
-  .table ([("name", Value.string p.name)] ++ optional "version" Value.string p.version?).toArray
+  .tableOf ([("name", Value.string p.name)] ++ optional "version" Value.string p.version?)
 
 /-- `initialize`'s params as JSON. -/
 @[expose]
 def Initialize.json (p : Initialize) : Value :=
-  .table
+  .tableOf
     (optional "capabilities" NoParams.json p.capabilities? ++
-        [("clientInfo", p.clientInfo.json),
-          ("protocolVersion", Value.string p.protocolVersion)]).toArray
+      [("clientInfo", p.clientInfo.json), ("protocolVersion", Value.string p.protocolVersion)])
 
-/-! ## JSON-RPC's request and notification -/
+/-! ## JSON-RPC's messages
 
-/-- A request object, as JSON-RPC writes it: its id, `jsonrpc` `"2.0"`, its method and its params,
-its members by increasing key. -/
-@[expose]
-def request (id : Id) (method : String) (params : Value) : Value :=
-  .table
-    #[("id", id.value), ("jsonrpc", .string "2.0"), ("method", .string method), ("params", params)]
-
-/-- A notification `serve` sends: `jsonrpc` `"2.0"`, its method and its params, its members by
-increasing key. -/
-@[expose]
-def notification (method : String) (params : Value) : Value :=
-  .table #[("jsonrpc", .string "2.0"), ("method", .string method), ("params", params)]
-
-/-! ## JSON-RPC's response and notification, read
-
-How linger reads a message of `serve`'s, its own machine's or a host's: as a response (§5) or a
-notification (§4.1) exactly when JSON-RPC 2.0 says it is one, and as neither otherwise. -/
-
-/-- **An error object, read** (JSON-RPC 2.0, §5.1): of an object whose `code` is an integer and
-whose `message` is a string, the error, with its `data` when it has one; none of any other
-value. -/
-@[expose]
-def errorObject? (v : Value) : Option ExactJSON.RPC.Error :=
-  match member? "code" v, member? "message" v with
-  | some (.integer code), some (.string message) =>
-    some { code, message, data? := member? "data" v }
-  | _, _ => none
-
-/-- **A response, read** (JSON-RPC 2.0, §5): of an object whose `jsonrpc` is `"2.0"`, which has no
-`method`, whose `id` is a request's id (`RPC.RequestId.of?`) and which holds exactly one of a
-`result` and an `error` that is an error object (`errorObject?`), its id and its result or its
-error; none of any other value. Its other members are left out, as `RPC.request?` leaves out a
-request's. -/
-@[expose]
-def response? (m : Value) : Option (Id × Except ExactJSON.RPC.Error Value) :=
-  match member? "jsonrpc" m, member? "method" m, (member? "id" m).bind ExactJSON.RPC.RequestId.of?,
-    member? "result" m, member? "error" m with
-  | some (.string "2.0"), none, some id, some r, none => some (id, .ok r)
-  | some (.string "2.0"), none, some id, none, some e =>
-    (errorObject? e).map fun e => (id, .error e)
-  | _, _, _, _, _ => none
-
-/-- **A notification, read** (JSON-RPC 2.0, §4.1): of a request object with no `id`
-(`RPC.request?`), its method and its params; none of any other value. -/
-@[expose]
-def notification? (m : Value) : Option (String × Value) :=
-  match ExactJSON.RPC.request? m with
-  | some (none, method, params) => some (method, params)
-  | _ => none
+linger writes and reads JSON-RPC 2.0's messages as ExactJSON's JSON-RPC does: a request is
+`ExactJSON.RPC.request`, a notification `ExactJSON.RPC.notification`, each the object of its
+members by increasing key; a message linger reads, `serve`'s, its own machine's or a host's, is a
+response (§5) when `ExactJSON.RPC.response?` reads one, its error an error object
+`ExactJSON.RPC.Error.of?` reads (§5.1), and a notification (§4.1) when
+`ExactJSON.RPC.notification?` reads one, and neither otherwise. -/
 
 /-! ## What linger writes a host's `serve`
 
@@ -595,12 +552,12 @@ an attach's conversation (`Remote.up`), a table's request and its keys and size 
 by increasing key. -/
 @[expose]
 def Remote.request (render : Value → String) (id : Nat) (method : String) (params : Value) :
-    String := (render (Linger.App.Serve.request (.integer id) method params)).push '\n'
+    String := (render (ExactJSON.RPC.request (.integer id) method params)).push '\n'
 
 /-- A notification as the line linger writes a host's `serve` with `render`. -/
 @[expose]
 def Remote.notification (render : Value → String) (method : String) (params : Value) : String :=
-  (render (Linger.App.Serve.notification method params)).push '\n'
+  (render (ExactJSON.RPC.notification method params)).push '\n'
 
 /-- The handshake linger writes a host's `serve` with `render` for the client `client`, whose
 request it calls there: `initialize`, request 1, asking for the version this linger speaks and

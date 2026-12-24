@@ -3433,9 +3433,9 @@ private def look (id : String) (asked : Option (String × String)) : IO (Kill.He
     return (.held, why)
 
 /-- `kill`: send `m` to the session's daemon, and find what `Kill.decide` does with what each look
-at the name hears once the daemon has taken it. Its daemon stops the program (SIGHUP to its
-terminal session, then SIGKILL after a second), tells whoever is attached or waiting how it ended,
-records that and gives the name up, so the session has ended once no process holds the name,
+at the name hears once the daemon has taken it. Its daemon stops the program (SIGHUP to its terminal
+session, then SIGKILL once `Stop.grace` has passed), tells whoever is attached or waiting how it
+ended, records that and gives the name up, so the session has ended once no process holds the name,
 once a newer session does, which can take it only after that, and it says so, or once the daemon
 it asked says that its session ended, which a daemon says while it holds the name only for its
 last writes, and which discards what the session left itself. The daemon it asks is the one that

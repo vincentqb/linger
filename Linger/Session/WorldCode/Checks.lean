@@ -8,6 +8,7 @@ public import Linger.Session.CoreCode.Machine -- shake: keep (the compiler unfol
 import Linger.Session.WorldCode.Daemon.Loop
 import Os.WorldCode
 import Os.WorldCode.Checks.Guard
+import Os.WorldCode.Command
 import Os.WorldSpec
 import Terminal.CoreCode.Replay
 meta import SoftwareChallenge.Attributes -- shake: keep
@@ -886,6 +887,104 @@ public def checkSignalGroup : IO Unit := do
         discard <| (signalGroup pid 9).toBaseIO
         stop pid master
 
+/-- Start `prog` with `args` on pipes this process keeps (`trySpawnPiped`), as the leader of a
+session of its own when `isolated`, its input ended at once: a child the check reaps itself, whose
+id its zombie keeps until then, where Lean's runtime reaps a program it starts in the background.
+`retirePiped` ends it. -/
+def startPiped (prog : String) (args : Array String) (isolated : Bool) : IO Piped := do
+  match ← trySpawnPiped prog args isolated with
+  | .ok child =>
+    close child.input
+    return child
+  | .error failure =>
+    refute s!"could not start {prog}: {failure.why}"
+
+/-- End `child`, a program `startPiped` started, with SIGKILL while it runs, wait under the hang
+guard to reap it, and close its output and errors, which it writes nothing to. -/
+def retirePiped (child : Piped) (what : String) : IO Unit := do
+  try
+    if (← peekNohang child.pid) == .running then
+      discard <| Os.Shell.signalChild child.pid 9
+    discard <|
+        settle s!"{what} {child.pid}, killed, to be reaped" do
+          return (← reapNohang child.pid) != .running
+  finally
+    close child.output
+    close child.errors
+
+/-- The words that start `/bin/sh` as a program that ends at once (`childrenPiped`). -/
+def endsAtOnce : Array String := #["-c", "exit 0"]
+
+/-- What the signal pipe whose read end is `r` holds, read as it comes (`signalRead`), until it holds
+a child's end, 0, or the hang guard expires: each byte read, in order. -/
+def heardEnd (r : UInt32) : IO (List UInt8) := do
+  let deadline := (← monotonicMs) + Os.Checks.hangMs
+  let mut heard : List UInt8 := []
+  while !heard.contains 0 && (← monotonicMs) < deadline do
+    discard <| poll #[r] #[POLLIN] 100
+    heard := heard ++ (← signalRead r).toList
+  return heard
+
+/-- The probe of `checkChildEndsPiped`, in a process of its own, since a process makes its signal
+pipe once (`signalPipe`): it makes its pipe, as a daemon does, and starts a program that ends at
+once each way linger starts one, one after another: on pipes it keeps (`trySpawnPiped`), as an
+upgrade's probe and `getuid`'s `id` run; on a terminal (`spawnPty`), as a session's program runs;
+as a transport (`Command.talk`); and as a command (`Command.start`). For each it reads its pipe
+until it holds a child's end (`heardEnd`) and then reaps the program, and it writes to `heard` in
+`dir`, a line for each way, the way and what its pipe held. -/
+public def childrenPiped (dir : System.FilePath) : IO Unit := do
+  let (r, _) ← signalPipe
+  let ways : List (String × IO (IO Unit)) :=
+    [("spawn", do
+        let child ← startPiped "/bin/sh" endsAtOnce true
+        return retirePiped child "the program started on pipes"),
+      ("pty", do
+        let (pid, master) ← spawnPty 80 24 "" "/bin/sh" endsAtOnce
+        return stop pid master),
+      ("talk", do
+        match ← Command.talk "/bin/sh" endsAtOnce true with
+        | .ok talk =>
+          return do
+            talk.stop
+            discard talk.errors
+        | .error failure =>
+          refute s!"a talk of /bin/sh did not start: {failure.why}"),
+      ("job", do
+        let pending ← IO.mkRef (some (← Command.start "/bin/sh" endsAtOnce))
+        return discard (Command.finish pending))]
+  let mut said := ""
+  for (way, start) in ways do
+    let reap ← start
+    let heard ← heardEnd r
+    reap
+    said := said ++ s!"{way} {" ".intercalate (heard.map toString)}\n"
+  replaceFile Linger.Os.Env.fileMode (dir / "heard").toString said.toUTF8
+
+/-- The signal pipe tells a child's end, as it tells each kind of signal that came, however linger
+started the child: the probe (`childrenPiped`), in a terminal of its own, makes its pipe, as a daemon
+does, and starts a program that ends at once on pipes it keeps, on a terminal, as a transport and as
+a command, each the way linger starts one, and for each its pipe holds a child's end, 0, and
+nothing else. None of them starts through Lean's runtime, which reaps a program it starts in the
+background and, on Linux, takes SIGCHLD from the pipe's handler while one runs. -/
+@[tests Os.Signal.Piped]
+public def checkChildEndsPiped : IO Unit := do
+  IO.FS.withTempDir fun dir => do
+      let (pid, master) ←
+        spawnPty 80 24 "" (← IO.appPath).toString #["--children-piped", dir.toString]
+      try
+        await "the probe to hear each program it started end" (dir / "heard").pathExists
+        let lines := ((← IO.FS.readFile (dir / "heard")).splitOn "\n").filter (· != "")
+        for way in ["spawn", "pty", "talk", "job"] do
+          match (lines.find? (·.startsWith s!"{way} ")).map (·.splitOn " ") with
+          | some [_, "0"] =>
+            pure ()
+          | heard =>
+            refute
+                s!"the signal pipe of a process whose program, started as a {way}, ended holds \
+                {(heard.map (·.drop 1)).getD []}, not that program's end alone"
+      finally
+        stop pid master
+
 /-- The ids a holder wrote to its `ready` file (`holder`): its own and its program's. -/
 def holderIds (text : String) : Option (UInt32 × UInt32) :=
   match text.trimAscii.toString.splitOn " " with
@@ -948,10 +1047,7 @@ directory, the holder's id and its program's, once the holder has said it holds 
 end the holder with SIGKILL, unless it has ended, and wait under the hang guard to reap it. -/
 def withHolder {α : Type} (act : String → UInt32 → UInt32 → IO α) : IO α :=
   IO.FS.withTempDir fun dir => do
-    let child ←
-      IO.Process.spawn
-          { cmd := (← IO.appPath).toString, args := #["--holder", dir.toString], stdin := .null,
-            stdout := .null, stderr := .null, setsid := true }
+    let child ← startPiped (← IO.appPath).toString #["--holder", dir.toString] true
     let pid := child.pid
     try
       let found ←
@@ -968,11 +1064,7 @@ def withHolder {α : Type} (act : String → UInt32 → UInt32 → IO α) : IO �
         refute s!"the holder {pid} says it is process {holderPid}"
       act dir.toString holderPid program
     finally
-      if (← peekNohang pid) == .running then
-        discard <| Os.Shell.signalChild pid 9
-      discard <|
-          settle s!"the holder {pid}, killed, to be reaped" do
-            return (← reapNohang pid) != .running
+      retirePiped child "the holder"
 
 /-- On a host without pidfds, as macOS, where linger takes over no daemon: whether a pidfd of this
 process is refused there as unsupported, which is all a check of what a takeover rests on checks on
@@ -1044,9 +1136,7 @@ reaps it, and after that neither reaches anything. On macOS a pidfd is refused a
 public def checkPidfdPins : IO Unit := do
   if ← takesNoDaemon then
     return
-  let child ←
-    IO.Process.spawn
-        { cmd := "/bin/sleep", args := #["60"], stdin := .null, stdout := .null, stderr := .null }
+  let child ← startPiped "/bin/sleep" #["60"] false
   let pid := child.pid
   try
     let p ← pidfdOf pid
@@ -1064,7 +1154,9 @@ public def checkPidfdPins : IO Unit := do
           refute s!"the process {pid}, ended and not yet reaped, is in state {stat.state}"
       | none =>
         refute s!"/proc tells nothing of the process {pid}, ended and not yet reaped"
-      discard <| child.wait
+      unless (← reapNohang pid) matches .signaled 9 do
+        refute
+            s!"the process {pid}, ended and not yet reaped, reaps as other than killed by SIGKILL"
       if ← p.alive then
         refute "a signal 0 through a pidfd reached its process once it was reaped"
       if ← p.signal 9 then
@@ -1072,11 +1164,7 @@ public def checkPidfdPins : IO Unit := do
     finally
       p.close
   finally
-    if (← peekNohang pid) == .running then
-      discard <| Os.Shell.signalChild pid 9
-    discard <|
-        settle s!"the process {pid}, killed, to be reaped" do
-          return (← reapNohang pid) != .running
+    retirePiped child "the process"
 
 /-- A process that SIGSTOP stopped answers nothing until SIGCONT: a holder (`holder`), a Lean
 program of several threads as a daemon is, sends back what a connection sends it; once SIGSTOP
@@ -1262,9 +1350,7 @@ public def checkExeOpens : IO Unit := do
       chmod first 0o700
       unless ← linkNew first second do
         refute s!"could not link {first} at {second}"
-      let child ←
-        IO.Process.spawn
-            { cmd := first, args := #["60"], stdin := .null, stdout := .null, stderr := .null }
+      let child ← startPiped first #["60"] false
       let pid := child.pid
       try
         await "the copy of /bin/sleep to run" do
@@ -1283,10 +1369,6 @@ public def checkExeOpens : IO Unit := do
         | .error why =>
           refute s!"no image of the running process {pid}: {repr why}"
       finally
-        if (← peekNohang pid) == .running then
-          discard <| Os.Shell.signalChild pid 9
-        discard <|
-            settle s!"the copy of /bin/sleep {pid}, killed, to be reaped" do
-              return (← reapNohang pid) != .running
+        retirePiped child "the copy of /bin/sleep"
 
 end Linger.Session.Checks

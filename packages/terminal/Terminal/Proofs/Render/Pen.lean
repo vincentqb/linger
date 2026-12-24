@@ -472,13 +472,18 @@ theorem penAfter_plain (q : Pen) :
   | n :: ns, h => by
     simp only [List.all_cons, Bool.and_eq_true] at h
     have ih := penAfter_plain (Vt.sgrAttr q n) ns h.2
+    have plain : (n == 38 || n == 48 || n == 58) = false := by simpa using h.1
     simp only [penAfter, sgrParamsOf, List.map_cons, List.foldl_cons] at ih ⊢
-    rw [Vt.applySgr.go, ite_eq_right (by simpa using h.1)]
-    · exact ih
-    · intro k tail he
-      cases ns with
-      | nil => cases he
-      | cons m ms => cases he
+    have step :
+      Vt.applySgr.go q ((n, false) :: List.map (fun n => (n, false)) ns) =
+        Vt.applySgr.go (Vt.sgrAttr q n) (List.map (fun n => (n, false)) ns) := by
+      conv =>
+        lhs; unfold Vt.applySgr.go
+      dsimp only
+      rw [ite_eq_right (by simp [plain])]
+      cases ns <;> rfl
+    rw [step]
+    exact ih
 
 /-- Every pen's attribute codes, in the kernel: no colour among them, and from the default pen
 the pen's attributes. -/

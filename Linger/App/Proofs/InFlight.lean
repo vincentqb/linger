@@ -32,6 +32,7 @@ answers one of its tickets (`responds_amid`). -/
 
 namespace Linger.App.Serve
 
+open ExactJSON.RPC (request notification)
 open ExactJSON (Value)
 
 /-! ## A line's answer -/
@@ -773,14 +774,14 @@ theorem reach_leanvim :
   rfl
 
 /-- `session/kill` of the session `a`, as the request 2. -/
-def killValue : Value := request (.integer 2) "session/kill" (.table #[("name", .string "a")])
+def killValue : Value := request (.integer 2) "session/kill" (.tableOf [("name", .string "a")])
 
 /-- The line of the kill. -/
 def killLine : Event := .received (.ok killValue)
 
 theorem kill_asked :
     ExactJSON.RPC.request? killValue =
-      some (some (.integer 2), "session/kill", .table #[("name", .string "a")]) :=
+      some (some (.integer 2), "session/kill", .tableOf [("name", .string "a")]) :=
   request?_request _ _ _
 
 /-- **A ready connection's kill waits on the next ticket**, the ticket of the one request it
@@ -797,7 +798,7 @@ theorem kill_step (s : State) (ready : s.phase = .ready protocolVersion) :
         ∀ x ∈ e,
           ∃ t method request input client, x = .perform (.call t) method request input client := by
   have read :
-    Method.reader.fromValue? (.table #[("session/kill", .table #[("name", .string "a")])]) =
+    Method.reader.fromValue? (.tableOf [("session/kill", .tableOf [("name", .string "a")])]) =
       .ok (.«session/kill» "a") :=
     Method.reader_json (.«session/kill» "a")
   have hs := single_request kill_asked
@@ -1332,7 +1333,7 @@ theorem kill_answered :
               (.answered (.call 0) .done {})).2 =
         [out] := by
   have read :
-    Method.reader.fromValue? (.table #[("session/kill", .table #[("name", .string "a")])]) =
+    Method.reader.fromValue? (.tableOf [("session/kill", .tableOf [("name", .string "a")])]) =
       .ok (.«session/kill» "a") :=
     Method.reader_json (.«session/kill» "a")
   have answered := respondIn_one kill_asked read (.ok (result .done {}))
@@ -1373,7 +1374,7 @@ theorem unpipelined_reach (evs : List Event) :
 as `IsJsonRpc` says**: after `leanvim`'s handshake, a kill answered after a turn of the writer's
 gets no response, though answered at once it gets one. -/
 theorem IsJsonRpc.rejects_forgetsAmid :
-    ¬IsJsonRpc json ExactJSON.Value.read (Machine.forgetsAmid impl) Terminal.Mediation.versionNumber
+    ¬IsJsonRpc json ExactJSON.readSpec (Machine.forgetsAmid impl) Terminal.Mediation.versionNumber
         cli := by
   intro h
   have line := h.2.2.2.2.1 cleanHandshake (.ok killValue) (fun _ => (.done, {})) [0]
@@ -1450,7 +1451,7 @@ theorem IsJsonRpc.rejects_forgetsAmid :
 `IsJsonRpc` says**: after `leanvim`'s handshake, a kill answered after a second kill gets no
 response, though answered at once it gets one. -/
 theorem IsJsonRpc.rejects_unpipelined :
-    ¬IsJsonRpc json ExactJSON.Value.read (Machine.unpipelined impl) Terminal.Mediation.versionNumber
+    ¬IsJsonRpc json ExactJSON.readSpec (Machine.unpipelined impl) Terminal.Mediation.versionNumber
         cli := by
   intro h
   have line := h.2.2.2.2.1 cleanHandshake (.ok killValue) (fun _ => (.done, {})) [0]
@@ -1546,7 +1547,7 @@ theorem IsJsonRpc.rejects_unpipelined :
 says**: after `leanvim`'s handshake, a kill answered after the input's end gets no response, though
 answered at once it gets one. -/
 theorem IsJsonRpc.rejects_exitsAtEnd :
-    ¬IsJsonRpc json ExactJSON.Value.read (Machine.exitsAtEnd impl) Terminal.Mediation.versionNumber
+    ¬IsJsonRpc json ExactJSON.readSpec (Machine.exitsAtEnd impl) Terminal.Mediation.versionNumber
         cli := by
   intro h
   have line := h.2.2.2.2.1 cleanHandshake (.ok killValue) (fun _ => (.done, {})) [0]

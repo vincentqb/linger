@@ -6,6 +6,7 @@ import Linger.Display.CoreCode.View
 import Linger.Display.CoreCode.Title
 import Linger.Display.CoreCode.Alert
 import ExactJSON.Codec
+import ExactJSON.Solution.Render
 import Terminal.CoreCode.Render
 
 public section
@@ -304,10 +305,15 @@ key and value clean text (`clean`). -/
 def records (rows : List (List (String × String))) : List Record :=
   rows.map fun row => Record.ofRow (row.map fun (key, value) => (clean key, clean value))
 
+/-- **Records as JSON Lines**: each record's canonical JSON object (`ExactJSON.Value.renderTo`)
+and a line feed, in order. -/
+def jsonLines (records : List Record) : String :=
+  records.foldl
+    (fun out record => (ExactJSON.Value.renderTo out (ExactJSON.toValue record)).push '\n') ""
+
 /-- **What `ls --porcelain` prints for listing rows**: their records (`records`) as JSON Lines, one
-canonical JSON object a line (`ExactJSON.encodeLines`). -/
-def porcelain (rows : List (List (String × String))) : String :=
-  ExactJSON.encodeLines (records rows).toArray
+canonical JSON object a line (`jsonLines`). -/
+def porcelain (rows : List (List (String × String))) : String := jsonLines (records rows)
 
 end Linger.Display.Listing
 

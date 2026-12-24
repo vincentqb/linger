@@ -7,6 +7,7 @@ import all Terminal.Proofs.Vt.State
 import all Terminal.Proofs.Vt.Renderable
 import all Terminal.Proofs.Vt.History
 import all Terminal.Proofs.Vt.Rows
+public import Terminal.CoreSpec
 
 /-! # The emulator's operations, as the reference's
 
@@ -3452,6 +3453,17 @@ theorem sgrSub_four (p : Pen) (k : Nat) :
     · rw [ite_eq_left (by simpa using h2), ite_eq_left h2]
     · rw [ite_eq_right (by simpa using h2), ite_eq_right h2]
 
+theorem go_plain (p : Pen) {n : Nat} (hn : ¬(n = 38 ∨ n = 48 ∨ n = 58)) (rest : List Nat) :
+    Vt.applySgr.go p ((n, false) :: rest.map fun n => (n, false)) =
+      Vt.applySgr.go (Vt.sgrAttr p n) (rest.map fun n => (n, false)) := by
+  conv =>
+    lhs; unfold Vt.applySgr.go
+  dsimp only
+  rw [ite_eq_right
+      (by
+        simp only [Bool.or_eq_true, beq_iff_eq]; omega)]
+  cases rest <;> rfl
+
 theorem go_attr (p : Pen) (a : Ref.Sgr) (rest : List Nat) :
     Vt.applySgr.go p ((a.params.map fun n => (n, false)) ++ rest.map fun n => (n, false)) =
       Vt.applySgr.go (a.apply p) (rest.map fun n => (n, false)) := by
@@ -3459,41 +3471,33 @@ theorem go_attr (p : Pen) (a : Ref.Sgr) (rest : List Nat) :
   | fg8 i =>
     rcases i with ⟨i, hi⟩
     simp only [Ref.Sgr.params, Ref.Sgr.apply, List.map, List.cons_append, List.nil_append]
-    rw [Vt.applySgr.go]
-    case x_2 =>
-      intro _ _ h; cases rest <;> simp at h
+    rw [go_plain p (n := 30 + i) (by omega)]
     match i, hi with
-    | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ => cases rest <;> rfl
+    | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ => rfl
   | bg8 i =>
     rcases i with ⟨i, hi⟩
     simp only [Ref.Sgr.params, Ref.Sgr.apply, List.map, List.cons_append, List.nil_append]
-    rw [Vt.applySgr.go]
-    case x_2 =>
-      intro _ _ h; cases rest <;> simp at h
+    rw [go_plain p (n := 40 + i) (by omega)]
     match i, hi with
-    | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ => cases rest <;> rfl
+    | 0, _ | 1, _ | 2, _ | 3, _ | 4, _ | 5, _ | 6, _ | 7, _ => rfl
   | fg256 i
   | bg256
     i =>
     simp only [Ref.Sgr.params, Ref.Sgr.apply, List.map, List.cons_append, List.nil_append]
-    rw [Vt.applySgr.go]
-    case x_2 =>
-      intro _ _ h; simp at h
+    conv =>
+      lhs; unfold Vt.applySgr.go
     simp [color256, u8_min]
   | fgRgb r g b
   | bgRgb r g
     b =>
     simp only [Ref.Sgr.params, Ref.Sgr.apply, List.map, List.cons_append, List.nil_append]
-    rw [Vt.applySgr.go]
-    case x_2 =>
-      intro _ _ h; simp at h
+    conv =>
+      lhs; unfold Vt.applySgr.go
     simp [u8_min]
   | _ =>
     simp only [Ref.Sgr.params, Ref.Sgr.apply, List.map, List.cons_append, List.nil_append]
-    rw [Vt.applySgr.go]
-    case x_2 =>
-      intro _ _ h; cases rest <;> simp at h
-    cases rest <;> rfl
+    rw [go_plain p (by decide)]
+    rfl
 
 theorem go_attrs (p : Pen) (attrs : List Ref.Sgr) :
     Vt.applySgr.go p ((attrs.flatMap Ref.Sgr.params).map fun n => (n, false)) =

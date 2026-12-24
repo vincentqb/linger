@@ -12,6 +12,7 @@ import all Terminal.Proofs.Conform.Parse
 import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.Pushes
 import all Terminal.Proofs.Vt.Pads
+public import Terminal.CoreSpec
 
 /-! # What a resize keeps
 

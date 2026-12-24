@@ -3,6 +3,7 @@ module
 import all Terminal.CoreCode.Render
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Render.Modes
+import Terminal.Proofs.Vt.History
 
 /-! # The sticky bundle, and the cursor
 

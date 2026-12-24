@@ -22,6 +22,7 @@ import Terminal.Proofs.Render.Ends
 import all Terminal.Proofs.Lockstep
 public import Linger.Session.CoreSpec
 public import Linger.Session.CoreSpec.Wrong
+import Linger.Session.Proofs.Status
 
 /-! # The screen is the program's output, the program hears exactly what it is owed, and clients
 see the screen

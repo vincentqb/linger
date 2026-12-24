@@ -27,6 +27,8 @@ state a subscription is open, and one a watch it does not hold. -/
 
 namespace Linger.App.Serve
 
+open ExactJSON.RPC (request notification)
+
 /-! ## Each event keeps the turns -/
 
 /-- Turns kept are kept by a watch's look. -/
@@ -634,11 +636,11 @@ theorem UpdatesInTurn.wait_bounded {W : Session.Wire.Codec} {M : Machine W} (h :
 
 /-- `session/screen` of the session `b`, as the request 3. -/
 def screen3Line : Event :=
-  .received (.ok (request (.integer 3) "session/screen" (.table #[("name", .string "b")])))
+  .received (.ok (request (.integer 3) "session/screen" (.tableOf [("name", .string "b")])))
 
 /-- `session/screen` of the session `b` reads as its call. -/
 theorem screen3_read :
-    Method.reader.fromValue? (.table #[("session/screen", .table #[("name", .string "b")])]) =
+    Method.reader.fromValue? (.tableOf [("session/screen", .tableOf [("name", .string "b")])]) =
       .ok (.«session/screen» "b") := Method.reader_json (.«session/screen» "b")
 
 /-- The run that opens a screen watch, 2, shows it blank and asks for another, 3. -/
@@ -801,7 +803,7 @@ keeps its turn when it took it, having told the records. -/
 theorem UpdatesInTurn.rejects_alwaysTable : ¬UpdatesInTurn (Machine.alwaysTable impl) := by
   intro h
   have head :
-    (Machine.alwaysTable impl).turns (reach State.init step openedRun) = [.table] →
+    (Machine.alwaysTable impl).turns (reach State.init step openedRun : State) = [.table] →
       (Machine.alwaysTable impl).turns (step (reach State.init step openedRun) .writable).1 = [] :=
     (h openedRun).2.2.2.2.1 .table []
   rw [openedRun, reach_opened] at head

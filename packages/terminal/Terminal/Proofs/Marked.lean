@@ -7,6 +7,7 @@ import all Terminal.Proofs.Render.Ends
 import all Terminal.Proofs.Render.Pen
 import all Terminal.Proofs.Render.Keeps
 import all Terminal.Proofs.Conform.Parse
+public import Terminal.CoreSpec
 
 /-! # The control sequences the emulator does not implement
 

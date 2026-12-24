@@ -41,7 +41,7 @@ module_imports ':(glob)Linger/Session/*.lean' 'Linger/Session/CoreCode/*' 'Linge
     packages/terminal/Terminal/CoreCode/Replay.lean packages/terminal/Terminal/CoreCode/Parser.lean Linger.lean \
 | awk -F: "$IMPORT_AWK"'
   { mod = import_mod($3)
-    if (mod !~ /^(Linger[.](Session|Os|Target|Display)[.][[:alnum:]_.]+|Terminal[.][[:alnum:]_.]+|Input[.](CoreSpec|CoreCode[.]Encode)|Os[.][[:alnum:]_.]+|Linger[.]App[.](WorldCode([.](Api|Remote))?|CoreSpec|CoreCode[.](Cli|Client|Commands|Fields|Wait|Kill|Recovery|Capture|Api|Handover|Serve|Codec|RemoteClient))|ExactJSON[.](Codec|Value)|Std[.](Async[.](System|Signal)|Sync[.]Mutex))$/ \
+    if (mod !~ /^(Linger[.](Session|Os|Target|Display)[.][[:alnum:]_.]+|Terminal[.][[:alnum:]_.]+|Input[.](CoreSpec|CoreCode[.]Encode)|Os[.][[:alnum:]_.]+|Linger[.]App[.](WorldCode([.](Api|Remote))?|CoreSpec|CoreCode[.](Cli|Client|Commands|Fields|Wait|Kill|Recovery|Capture|Api|Handover|Serve|Codec|RemoteClient))|ExactJSON[.](Codec|Value|Solution[.](Read|Render))|Std[.](Async[.](System|Signal)|Sync[.]Mutex))$/ \
         && mod != "SoftwareChallenge.Attributes") {
       print "  " $0; bad = 1
     }

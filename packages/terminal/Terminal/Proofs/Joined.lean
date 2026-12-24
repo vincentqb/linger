@@ -11,6 +11,7 @@ import all Terminal.Proofs.Render.Pen
 import all Terminal.Proofs.Held
 import all Terminal.Proofs.Decode
 import all Terminal.Proofs.Replay
+public import Terminal.CoreSpec.Controls
 
 /-! # A repaint joins every mark to its glyph
 

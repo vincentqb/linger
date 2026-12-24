@@ -12,6 +12,7 @@ import all Terminal.Proofs.Render.Sticky
 import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.State
 import all Terminal.Proofs.Vt.Relaid
+public import Terminal.CoreSpec
 
 /-! # The fit relays what a state shows
 

@@ -5,7 +5,7 @@ namespaces and source tree use `linger` / `Linger`; checkpoints use `LNGR` v12, 
 
 ## Build and verify
 
-Always use `./lake`, including on macOS. The toolchain is pinned to v4.36.0.
+Always use `./lake`, including on macOS. The toolchain is pinned to v4.37.1.
 
 ```sh
 ./lake build
@@ -174,24 +174,24 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   `CoreCode/Write.lean` what a full write does after each attempt, `CoreCode/Listen.lean` how a
   report reads the system's socket tables, `CoreCode/Lack.lean` what a host without `/proc`
   keeps from a daemon, `CoreCode/Tail.lean` what a talk keeps of a command's standard error, and
-  `WorldCode/Command.lean` the commands it runs, a transport's as a talk on pipes whose ends it
-  keeps; its test
+  `WorldCode/Command.lean` the commands it runs, each on pipes whose ends it keeps and reaped by
+  it, a transport's as a talk; its test
   driver, `oschecks` (`OsChecks.lean`), runs the checks of its world claims, which wait under the
   hang guard of `WorldCode/Checks/Guard.lean`, as linger's checks, suites and smoke tests do, and
   start a program with an environment of their own as it gives one (`Os.Checks.envWith`). The
   challenge library trusts every module outside linger's package, and linger's headlines may name a
   package's parts, which its own headlines claim. Build one alone with `../../lake build` in its
   directory; it shares linger's `.lake/packages`.
-- ExactJSON ([vincentqb/exact-json](https://github.com/vincentqb/exact-json)), which linger
-  requires from git, with its JSON-RPC, `exactjson_rpc` (`ExactJSONRPC`), from the repository's
-  `rpc/` directory at the same commit: every JSON text linger reads, `serve`'s lines, a host's
-  replies and `ls --porcelain`, it reads as any JSON text (`Value.read`, at most `Listing.depth`
-  deep), and every one it writes is ExactJSON's canonical text (`Value.render`), each of a typed
-  value, through its `ToValue` and `FromValue`: derived for `Method`, the calls `serve` answers,
-  which `Method.reader` reads saying why it refuses one as `Method.params` states
-  (`Params.callWhy`), and for each method's params and results (`App/CoreCode/Codec.lean`), and
-  written over `ExactJSON.Value` for a record's fields; `serve` answers each line as `RPC.respond`
-  does (`respondIn`), with JSON-RPC's envelope, ids, batches and errors as ExactJSON writes them.
+- ExactJSON ([vincentqb/exact-json](https://github.com/vincentqb/exact-json)), which linger requires
+  from git, with its JSON-RPC (`ExactJSON.RPC`): every JSON text linger reads, `serve`'s lines, a
+  host's replies and `ls --porcelain`, it reads as any JSON text (`Value.reader`, as `readSpec`
+  states, at most `Listing.depth` deep), and every one it writes is ExactJSON's canonical text
+  (`Value.render`), each of a typed value, through its `ToValue` and `FromValue`: derived for
+  `Method`, the calls `serve` answers, which `Method.reader` reads saying why it refuses one as
+  `Method.params` states (`Params.callWhy`), and for each method's params and results
+  (`App/CoreCode/Codec.lean`), and written over `ExactJSON.Value` for a record's fields; `serve`
+  answers each line as `RPC.respond` does (`respondIn`), with JSON-RPC's envelope, ids, batches and
+  errors as ExactJSON writes them.
 - `first/`: a package linger requires first, which declares nothing and whose build directory is
   linger's: a workspace looks for a module in its dependencies' builds, the first required last,
   before its own, and each package names its challenge `Challenge`, as linger does.
@@ -216,7 +216,7 @@ size: Lean erases proofs regardless of file placement.
   `dbg` there, `partial`, `unsafe` and `@[implemented_by]` everywhere and `@[extern]` outside
   `packages/os/Os/WorldSpec.lean`, and lets `CoreSpec` import only `CoreSpec`,
   `ExactJSON.Value`, ExactJSON's values and classes, `ExactJSON.Rfc8259`, RFC 8259's grammar,
-  `ExactJSON.Canonical`, its canonical text, and `ExactJSONRPC.Spec`, its JSON-RPC, `WorldSpec`
+  `ExactJSON.Canonical`, its canonical text, and `ExactJSON.RPC.Spec`, its JSON-RPC, `WorldSpec`
   also `WorldSpec` and `CoreCode` also `CoreCode` and the rest of ExactJSON and its JSON-RPC; the
   challenge library's lint refuses any of them in what a hole computes through. A `WorldSpec`
   module holds `@[extern] opaque` declarations and world claims and is otherwise pure, and

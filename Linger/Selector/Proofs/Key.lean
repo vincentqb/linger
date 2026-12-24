@@ -1,6 +1,6 @@
 module
 
-import Linger.Selector.CoreSpec
+public import Linger.Selector.CoreSpec
 import Input.Proofs
 
 /-! The selector's bindings, the spec's `Key.ofInput`, are checked against concrete byte defaults.

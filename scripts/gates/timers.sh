@@ -88,7 +88,10 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     descriptor to take more (`writeAll`), with no deadline, on its reader, as a blocking
 #     write's; a wait for more of the environment a command handed its daemon on descriptor 3
 #     (`awaitHanded`), for at most its caller's bound, which a daemon gives as `handedWaitMs`
-#     (`Os.hangMs`, 10 s), at most `handedCap + 1` times (`bounded`, `patient`); a tool's end and
+#     (`Os.hangMs`, 10 s), at most `handedCap + 1` times (`bounded`, `patient`); the end of
+#     `/usr/bin/id -ru`, which a user id no account entry tells is read from, every 10 ms for at
+#     most the hang bound (`Os.hangMs`, 10 s), and the reap of one still running then, which it
+#     kills with its group, as often and as long (`idRu`); a tool's end and
 #     then its outputs', every 5 ms for at most its patience (`Os.Tool.patienceMs`, 10 s), and the
 #     reap of one still running then, which it kills, every 5 ms for at most 1 s; on Linux, a
 #     process that stopped itself in its terminal's
@@ -97,14 +100,16 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     only until the stop takes it and once it is continued; a pidfd's look whether its process
 #     ended (`Pidfd.ended`), which does not wait, and its wait for that end (`Pidfd.endsBy`),
 #     every 10 ms until the deadline its caller gives; Os/WorldCode/Command: a stopped
-#     command's output, every 5 ms for its grace period; a talk's end (`Talk.wait`), once its input
-#     closed or it was killed, as a wait for a child's end waits, with no deadline (`pause`), looking
-#     again after a pause that doubles from 1 ms to 50 ms; a talk's read of its output and its
+#     command's output, every 5 ms for its grace period; a command's or a talk's end (`waitOf`,
+#     `Job.wait`, `Talk.wait`), once its input closed or it was killed, as a wait for a child's end
+#     waits, with no deadline (`pause`), looking again after a pause that doubles from 1 ms to
+#     50 ms; a talk's read of its output and its
 #     write of its input, in slices of sliceMs (200 ms), with no deadline but its caller's
 #     (`Talk.readBy`, `Talk.writeBy`), and the end of a talk that writes to its standard error, every
-#     10 ms until the deadline its caller gives (`Talk.errorsBy`); the reap of a talk whose errors
-#     no thread could read, which it kills, every 10 ms for at most the hang bound (`Os.hangMs`,
-#     10 s) (`killStarted`); a talk's end until a deadline, as `Talk.wait` looks but each pause cut
+#     10 ms until the deadline its caller gives (`Talk.errorsBy`); the reap of a command whose
+#     output or errors, or of a talk whose errors, no thread could read, which it kills, every 10 ms
+#     for at most the hang bound (`Os.hangMs`, 10 s) (`killStarted`); a talk's end until a
+#     deadline, as `Talk.wait` looks but each pause cut
 #     short at it (`Talk.waitBy`), for `Talk.finishBy`'s deadline and, for a talk that shares this
 #     process's terminal, the grace `Talk.endBy` gives it after SIGTERM.
 #   Selector/WorldCode: the picker, every 50 ms while it is open, for keys, the escape deadline and
@@ -229,6 +234,7 @@ packages/os/Os/WorldCode.lean: let _ ← poll #[fd] #[POLLOUT] (-1)
 packages/os/Os/WorldCode.lean: let ready ← poll #[3] #[POLLIN] (Int32.ofNat (min 0x7FFFFFFF (deadline - now)))
 packages/os/Os/WorldCode.lean: def nap (deadline step : Nat) : IO Bool := do
 packages/os/Os/WorldCode.lean: IO.sleep ms.toUInt32
+packages/os/Os/WorldCode.lean: unless ← nap deadline 10 do
 packages/os/Os/WorldCode.lean: def pause (ms : Nat) : IO Unit := IO.sleep ms.toUInt32
 packages/os/Os/WorldCode.lean: unless ← nap deadline 5 do
 packages/os/Os/WorldCode.lean: unless ← nap reaped 5 do
@@ -236,12 +242,12 @@ packages/os/Os/WorldCode.lean: unless ← nap deadline 5 do
 packages/os/Os/WorldCode.lean: return (← poll #[p.fd] #[POLLIN] 0).any (· &&& POLLIN != 0)
 packages/os/Os/WorldCode.lean: unless ← nap deadline 10 do
 packages/os/Os/WorldCode.lean: pause 10
+packages/os/Os/WorldCode/Command.lean: Os.Shell.pause step
+packages/os/Os/WorldCode/Command.lean: unless ← Os.Shell.nap deadline 10 do
 packages/os/Os/WorldCode/Command.lean: unless ← Os.Shell.nap deadline 5 do
 packages/os/Os/WorldCode/Command.lean: let revents ← Os.Shell.poll #[fd] #[Os.Shell.POLLIN] (Int32.ofNat slice)
-packages/os/Os/WorldCode/Command.lean: unless ← Os.Shell.nap deadline 10 do
 packages/os/Os/WorldCode/Command.lean: discard <| t.input.use fun fd => Os.Shell.poll #[fd] #[Os.Shell.POLLOUT] (Int32.ofNat slice)
 packages/os/Os/WorldCode/Command.lean: unless ← Os.Shell.nap deadline 10 do
-packages/os/Os/WorldCode/Command.lean: Os.Shell.pause step
 packages/os/Os/WorldCode/Command.lean: unless ← Os.Shell.nap deadline step do'
 [ "$timers" = "$expected_timers" ] \
   || fail "the program's timers changed; name each here with its bound, or wait on an event instead:

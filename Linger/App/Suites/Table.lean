@@ -16,6 +16,7 @@ import Linger.Session.WorldCode.Client
 import Linger.Target.Suites.Remote
 import Os.WorldCode
 import Terminal.CoreCode.Vt
+import ExactJSON.Solution.Read
 
 public section
 
@@ -65,7 +66,7 @@ def Pane.start (panes : IO.Ref (List Peer)) (e : Env) (args : Array String)
 /-- The lines a pane was written so far, each read as any JSON text, as ExactJSON reads it. -/
 def values (p : Peer) : IO (List (Option ExactJSON.Value)) := do
   return (← p.lines.get).toList.map fun line =>
-      (ExactJSON.Value.read Linger.Display.Listing.depth line.toUTF8).toOption
+      ((ExactJSON.Value.reader Linger.Display.Listing.depth).run line.toUTF8).toOption
 
 /-- Whether a message is serve-table 2's frame, `screen/changed`. -/
 def isFrame (message : ExactJSON.Value) : Bool :=
@@ -144,8 +145,8 @@ def whyOf (message : Option Json) : Option String := message.bind (textAt? · ["
 read as its peer reads a control, in canonical text: `Peer.callError` of why
 `Peer.Control.reader` refuses them, and nothing when it reads them. -/
 def unread (method params : String) : Option String := do
-  let value ← (ExactJSON.Value.read 8 params.toUTF8).toOption
-  match Linger.App.Serve.Table.Peer.Control.reader.fromValue? (.table #[(method, value)]) with
+  let value ← ((ExactJSON.Value.reader 8).run params.toUTF8).toOption
+  match Linger.App.Serve.Table.Peer.Control.reader.fromValue? (.tableOf [(method, value)]) with
   | .error why =>
     some (ExactJSON.Value.render (Linger.App.Serve.Table.Peer.callError method value why).value)
   | .ok _ =>
@@ -1226,7 +1227,7 @@ private def lineChecks (panes : IO.Ref (List Peer)) : IO Unit := do
     let mut last : Int := 0
     let mut ids : List String := []
     for line in ← p.lines.get do
-      match ExactJSON.Value.readCanonical Linger.Display.Listing.depth line.toUTF8 with
+      match readCanonical line.toUTF8 with
       | .ok message =>
         objects := objects && Linger.App.Serve.member? "jsonrpc" message == some (.string "2.0")
         if isFrame message then

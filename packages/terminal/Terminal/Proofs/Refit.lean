@@ -3,7 +3,7 @@ module
 import all Terminal.CoreCode.Render
 import all Terminal.CoreCode.Vt
 import all Terminal.CoreCode.Replay
-import Terminal.CoreSpec.Wrong
+public import Terminal.CoreSpec.Wrong
 import all Terminal.Proofs.Replay
 import all Terminal.Proofs.Joined
 import all Terminal.Proofs.Render.Scrollback

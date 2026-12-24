@@ -10,6 +10,7 @@ import all Linger.Display.Proofs.Status
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Vt.Renderable
 import all Linger.Display.Proofs.Columns
+public import Linger.Display.CoreSpec
 
 /-! # A list row's identity is its socket filename, not the reply
 

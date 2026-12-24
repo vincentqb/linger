@@ -12,6 +12,7 @@ import Terminal.CoreCode.Mediation
 import Linger.Session.CoreCode.Build
 public import Terminal.CoreCode.Vt
 import Terminal.CoreCode.Render
+import ExactJSON.Solution.Render
 
 public section
 
@@ -19,12 +20,12 @@ public section
 
 `linger serve` reads JSON-RPC 2.0 messages from standard input and writes its own to standard
 output, one JSON value a line (`json`, `Received`): it reads any JSON text, as ExactJSON reads it
-(`Value.read`), and writes the canonical text. Each line is answered as ExactJSON's JSON-RPC answers
-it (`RPC.respond`): its envelope, its ids, its errors and its batches are JSON-RPC's, and each call
-`Method.reader` reads of it is linger's to answer (`handleCall`). A connection is a state machine
-(`step`): it answers `initialize`, a request of its own, with the version it chooses of those it
-speaks, linger's version and its build, keeping the name the client gave, which must be clean text
-(`ClientName`), and with an error any other call until the client says `initialized`, a
+(`Value.reader`), and writes the canonical text. Each line is answered as ExactJSON's JSON-RPC
+answers it (`RPC.respond`): its envelope, its ids, its errors and its batches are JSON-RPC's, and
+each call `Method.reader` reads of it is linger's to answer (`handleCall`). A connection is a state
+machine (`step`): it answers `initialize`, a request of its own, with the version it chooses of
+those it speaks, linger's version and its build, keeping the name the client gave, which must be
+clean text (`ClientName`), and with an error any other call until the client says `initialized`, a
 notification of its own; then each call of a method `methods` lists is the request of its command
 line (`Call.words`, `parse`), which the shell performs as the command line does and answers with its
 result (`result`): the answer the command line would exit with, its name and its code, then what
@@ -443,23 +444,26 @@ def Table.lineRead? : ExactJSON.Value → Option (List Table.Span)
 key, in increasing order, when serve-table 2 admits them: a cursor shape at most 6, a mouse
 tracking a terminal tracks (`Terminal.Vt.Ref.Tracking`) and a coding of its reports. -/
 def Table.Modes.read? : ExactJSON.Value → Option Table.Modes
-  | .table ⟨[(k₁, .boolean appCursor), (k₂, .boolean appKeypad), (k₃, .boolean bracketedPaste),
-      (k₄, .boolean cursorBlink), (k₅, cursorShape), (k₆, .boolean focus), (k₇, mouse),
-      (k₈, mouseEncoding), (k₉, .boolean reverseVideo)]⟩ => do
-    let cursorShape ← Table.count? cursorShape
-    let mouse ← Table.count? mouse
-    let mouseEncoding ← Table.count? mouseEncoding
-    if [k₁, k₂, k₃, k₄, k₅, k₆, k₇, k₈, k₉] =
-          ["appCursor", "appKeypad", "bracketedPaste", "cursorBlink", "cursorShape", "focus",
-            "mouse", "mouseEncoding", "reverseVideo"] ∧
-        cursorShape ≤ 6 ∧
-        (mouse = 0 ∨ mouse = 9 ∨ mouse = 1000 ∨ mouse = 1002 ∨ mouse = 1003) ∧
-        mouseEncoding ∈ [0, 1005, 1006, 1015, 1016] then
-      some
-        { appCursor, appKeypad, bracketedPaste, cursorBlink, cursorShape, focus, mouse,
-          mouseEncoding, reverseVideo }
-    else
-      none
+  | .table members =>
+    match members.toList with
+    | [(k₁, .boolean appCursor), (k₂, .boolean appKeypad), (k₃, .boolean bracketedPaste),
+        (k₄, .boolean cursorBlink), (k₅, cursorShape), (k₆, .boolean focus), (k₇, mouse),
+        (k₈, mouseEncoding), (k₉, .boolean reverseVideo)] => do
+      let cursorShape ← Table.count? cursorShape
+      let mouse ← Table.count? mouse
+      let mouseEncoding ← Table.count? mouseEncoding
+      if [k₁, k₂, k₃, k₄, k₅, k₆, k₇, k₈, k₉] =
+            ["appCursor", "appKeypad", "bracketedPaste", "cursorBlink", "cursorShape", "focus",
+              "mouse", "mouseEncoding", "reverseVideo"] ∧
+          cursorShape ≤ 6 ∧
+          (mouse = 0 ∨ mouse = 9 ∨ mouse = 1000 ∨ mouse = 1002 ∨ mouse = 1003) ∧
+          mouseEncoding ∈ [0, 1005, 1006, 1015, 1016] then
+        some
+          { appCursor, appKeypad, bracketedPaste, cursorBlink, cursorShape, focus, mouse,
+            mouseEncoding, reverseVideo }
+      else
+        none
+    | _ => none
   | _ => none
 
 /-- **What a frame carries of its session's history, read back** from its JSON: how many of the
@@ -468,19 +472,21 @@ what it holds first, how many rows the history holds and the rows that follow, e
 `Table.lineRead?` reads it, when serve-table 2 admits them: at most `Table.lengthCap` rows held and
 as many dropped, at most `historyCap` carried, and no more counted than held. -/
 def Table.Edit.read? : ExactJSON.Value → Option Table.Edit
-  | .table ⟨[(k₁, back), (k₂, dropped), (k₃, .boolean erase), (k₄, length), (k₅, .array rows)]⟩ =>
-    do
-    let back ← Table.count? back
-    let dropped ← Table.count? dropped
-    let length ← Table.count? length
-    let tail ← rows.toList.mapM Table.lineRead?
-    if
-        [k₁, k₂, k₃, k₄, k₅] = ["back", "dropped", "erase", "length", "rows"] ∧
-          length ≤ Table.lengthCap ∧
-          back ≤ Table.lengthCap ∧ dropped + tail.length ≤ length ∧ tail.length ≤ historyCap then
-      some { erase, back, rows := { tail, dropped }, length }
-    else
-      none
+  | .table members =>
+    match members.toList with
+    | [(k₁, back), (k₂, dropped), (k₃, .boolean erase), (k₄, length), (k₅, .array rows)] => do
+      let back ← Table.count? back
+      let dropped ← Table.count? dropped
+      let length ← Table.count? length
+      let tail ← rows.toList.mapM Table.lineRead?
+      if
+          [k₁, k₂, k₃, k₄, k₅] = ["back", "dropped", "erase", "length", "rows"] ∧
+            length ≤ Table.lengthCap ∧
+            back ≤ Table.lengthCap ∧ dropped + tail.length ≤ length ∧ tail.length ≤ historyCap then
+        some { erase, back, rows := { tail, dropped }, length }
+      else
+        none
+    | _ => none
   | _ => none
 
 /-- A clipboard write a frame carries, read back from its JSON (`Table.Clip.json`): `null` for one
@@ -499,13 +505,16 @@ def Table.clipRead? : ExactJSON.Value → Option (Option Terminal.Mediation.Clip
 /-- **The clipboard writes a frame carries, read back** from their JSON: how many were dropped and
 the writes, each as `Table.clipRead?` reads it, at most `Table.clipCap` of them. -/
 def Table.clipsRead? : ExactJSON.Value → Option (Log (Option Terminal.Mediation.Clip))
-  | .table ⟨[(k₁, dropped), (k₂, .array writes)]⟩ => do
-    let dropped ← Table.count? dropped
-    let tail ← writes.toList.mapM Table.clipRead?
-    if [k₁, k₂] = ["dropped", "writes"] ∧ tail.length ≤ Table.clipCap then
-      some { tail, dropped }
-    else
-      none
+  | .table members =>
+    match members.toList with
+    | [(k₁, dropped), (k₂, .array writes)] => do
+      let dropped ← Table.count? dropped
+      let tail ← writes.toList.mapM Table.clipRead?
+      if [k₁, k₂] = ["dropped", "writes"] ∧ tail.length ≤ Table.clipCap then
+        some { tail, dropped }
+      else
+        none
+    | _ => none
   | _ => none
 
 /-- **A frame, read back** from serve-table 2's `screen/changed` params, or from an update of a
@@ -1486,9 +1495,9 @@ def Remote.heard (messages : List ExactJSON.Value) (status : UInt32) : Remote.He
   else if Remote.usage messages status then .refused else .silent
 
 /-- Whether `message` is a response to the request whose id is the integer `n`, as
-`Remote.answerOf` finds one (`response?`). -/
+`Remote.answerOf` finds one (`ExactJSON.RPC.response?`). -/
 def Remote.answers (n : Int) (message : ExactJSON.Value) : Bool :=
-  (response? message).any fun read => read.1 == .integer n
+  (ExactJSON.RPC.response? message).any fun read => read.1 == .integer n
 
 /-- What linger keeps of a host's messages, `kept` of those before, after one more: `message` too
 when it is the first response to request 1, the handshake's, or to request 2, the call's. -/
@@ -1649,13 +1658,13 @@ def Remote.texts? : ExactJSON.Value → Option (List String)
 
 /-- **What linger relays to its attach client of a line the host's `serve` wrote** for the attach
 `id`: an update of the attach's stream, the notification `session/output` naming it
-(`notification?`), as the frames of the bytes it carries, then, when it carries `closed`, the
-message that ends the attach (`Remote.ending`); the response to the attach's request (`response?`),
-when it is no `done`, as a refusal that says what the host said; and nothing of any other line, a
-notification of another method or subscription, a response to another request, or a line that is
-neither. -/
+(`ExactJSON.RPC.notification?`), as the frames of the bytes it carries, then, when it carries
+`closed`, the message that ends the attach (`Remote.ending`); the response to the attach's request
+(`ExactJSON.RPC.response?`), when it is no `done`, as a refusal that says what the host said; and
+nothing of any other line, a notification of another method or subscription, a response to another
+request, or a line that is neither. -/
 def Remote.relay (id : Id) (message : ExactJSON.Value) : List Linger.Session.Wire.Msg :=
-  match notification? message with
+  match ExactJSON.RPC.notification? message with
   | some ("session/output", params) =>
     if (member? "subscription" params).bind ExactJSON.RPC.RequestId.of? = some id then
       let bytes :=
@@ -1669,7 +1678,7 @@ def Remote.relay (id : Id) (message : ExactJSON.Value) : List Linger.Session.Wir
     else []
   | some _ => []
   | none =>
-    match response? message with
+    match ExactJSON.RPC.response? message with
     | some (answered, .ok result) =>
       if answered = id then
         if (member? "answer" result).bind Remote.text? = some "done" then []

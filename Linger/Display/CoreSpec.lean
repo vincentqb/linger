@@ -727,7 +727,7 @@ abbrev Record : Type := Std.ExtTreeMap String Field
 
 /-- **How deep linger reads JSON**: the bound on nesting, ExactJSON's `maxDepth`, within which
 linger reads every JSON text it reads, a line of a listing the chooser reads, a request `serve`
-reads and a line a host's `serve` writes, as any JSON text ExactJSON reads (`Value.read`); a text
+reads and a line a host's `serve` writes, as any JSON text ExactJSON reads (`readSpec`); a text
 nested deeper is refused as one that is not JSON is. -/
 @[expose]
 def depth : Nat := 64

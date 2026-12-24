@@ -18,6 +18,8 @@ are exposed: each definition here is its own specification. -/
 
 namespace Linger.App.Serve
 
+open ExactJSON.RPC (request notification)
+
 /-- A wrong part: a log that keeps every entry, whatever its cap. -/
 @[expose]
 def Log.keepAll {α : Type} (_ : Nat) (log : Log α) (entry : α) : Log α :=
@@ -308,12 +310,15 @@ def Json.outside (J : Json) : Json :=
 @[expose]
 def Json.crossedMethods (J : Json) : Json := { J with reader := Method.crossed J.reader }
 
-/-- A wrong JSON: one that reads a line only in its canonical spelling, nested at most
-`Listing.depth` deep (`Value.readCanonical`). -/
+/-- A wrong JSON: one that reads a line only in its canonical spelling: a line `J` reads whose
+value's canonical text (`ExactJSON.write`) is the line, and no other. -/
 @[expose]
 def Json.strict (J : Json) : Json :=
   { J with
-    readLine := fun bytes => ExactJSON.Value.readCanonical Linger.Display.Listing.depth bytes }
+    readLine := fun bytes =>
+      match J.readLine bytes with
+      | .ok v => if (ExactJSON.write v).toUTF8 = bytes then .ok v else .error ⟨0, "not canonical"⟩
+      | .error e => .error e }
 
 /-- A wrong JSON: one whose records hold a listing's rows as they are, each key and value as the
 row holds it rather than as a listing shows it. The headlines that linger writes clean text and
@@ -345,7 +350,8 @@ def Method.blindToMany (reader : FromValue Method) : FromValue Method where
   fromValue? := reader.fromValue?
   view value :=
     match reader.fromValue? value, value with
-    | .error _, .table members => if 2 ≤ members.size then .table #[] else reader.view value
+    | .error _, .table members =>
+      if 2 ≤ members.toList.length then .tableOf [] else reader.view value
     | _, _ => reader.view value
 
 /-- A wrong JSON: one whose reader of calls reads a `session/attach` that leaves `readOnly` out as a
@@ -376,7 +382,7 @@ method `serve` does not answer, and of any other value what `reader` sees. -/
 def Method.blindToArrays (reader : FromValue Method) : FromValue Method where
   fromValue? := reader.fromValue?
   view
-    | .table ⟨[(_, .array _)]⟩ => .table #[]
+    | .table (.cons _ _ (.array _) .nil) => .tableOf []
     | w => reader.view w
 
 /-- A call's object as a wrong reader takes it: each member of its params that a call may leave
@@ -384,14 +390,14 @@ out, as `Method.params` lists them, left out when its value does not read, and a
 it is. -/
 @[expose]
 def Method.forgive : Value → Value
-  | .table ⟨[(method, .table ⟨ms⟩)]⟩ =>
-    .table
-      ⟨[(method,
-            .table
-              ⟨ms.filter fun m =>
-                  match ((Method.params.lookup method).getD []).find? (·.key == m.1) with
-                  | some p => !(p.optional && (p.why m.2).isSome)
-                  | none => true⟩)]⟩
+  | .table (.cons method _ (.table ms) .nil) =>
+    .tableOf
+      [(method,
+          .tableOf
+            (ms.toList.filter fun m =>
+              match ((Method.params.lookup method).getD []).find? (·.key == m.1) with
+              | some p => !(p.optional && (p.why m.2).isSome)
+              | none => true))]
   | w => w
 
 /-- A wrong part: a reader of calls that reads and sees a call's object as `reader` does once it
@@ -549,7 +555,7 @@ def frozen {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) (ev 
 a subscription is open or anything changed, and otherwise steps as `step` does. -/
 @[expose]
 def chatty {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Event → σ × List Effect
-  | .writable => ((step s .writable).1, [.notify "sessions/changed" (.table #[])])
+  | .writable => ((step s .writable).1, [.notify "sessions/changed" (.tableOf [])])
   | ev => step s ev
 
 /-- A wrong part: a connection that queues each listing's records as an update when it comes,
@@ -560,7 +566,7 @@ def queued {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : Ev
     ((step s (.sampled records)).1,
       (step s (.sampled records)).2 ++
         [.notify "sessions/changed"
-            (.table #[("records", .array (records.map Record.json).toArray)])])
+            (.tableOf [("records", .array (records.map Record.json).toArray)])])
   | ev => step s ev
 
 /-- A wrong part: a connection that answers a line that is no JSON text with JSON-RPC's parse
@@ -761,7 +767,7 @@ def miscoded {σ : Type} (reader : FromValue Method) (phase : σ → Phase)
   | .received (.ok v) =>
     match ExactJSON.RPC.request? v with
     | some (some id, "initialize", params) =>
-      match phase s, reader.fromValue? (.table #[("initialize", params)]),
+      match phase s, reader.fromValue? (.tableOf [("initialize", params)]),
         phase (step s (.received (.ok v))).1 with
       | .fresh, .ok (.initialize _ _ version), .fresh =>
         if version ∈ versions then
@@ -780,7 +786,7 @@ def anyVersion {σ : Type} (reader : FromValue Method) (linger : String) (build 
   | .received (.ok v) =>
     match ExactJSON.RPC.request? v with
     | some (some id, "initialize", params) =>
-      match phase s, reader.fromValue? (.table #[("initialize", params)]) with
+      match phase s, reader.fromValue? (.tableOf [("initialize", params)]) with
       | .fresh, .ok (.initialize _ _ version) =>
         if version ∈ versions then step s (.received (.ok v))
         else
@@ -799,7 +805,7 @@ def ownVersion {σ : Type} (reader : FromValue Method) (phase : σ → Phase)
   | .received (.ok v) =>
     match ExactJSON.RPC.request? v with
     | some (some id, "initialize", params) =>
-      match phase s, reader.fromValue? (.table #[("initialize", params)]) with
+      match phase s, reader.fromValue? (.tableOf [("initialize", params)]) with
       | .fresh, .ok (.initialize capabilities? clientInfo version) =>
         if version ∈ versions then step s (.received (.ok v))
         else
@@ -821,9 +827,9 @@ def selfReady {σ : Type} (phase : σ → Phase) (step : σ → Event → σ × 
     (ev : Event) : σ × List Effect :=
   match phase s, phase (step s ev).1 with
   | .fresh, .negotiated _ =>
-    ((step (step s ev).1 (.received (.ok (notification "initialized" (.table #[]))))).1,
+    ((step (step s ev).1 (.received (.ok (notification "initialized" (.tableOf []))))).1,
       (step s ev).2 ++
-        (step (step s ev).1 (.received (.ok (notification "initialized" (.table #[]))))).2)
+        (step (step s ev).1 (.received (.ok (notification "initialized" (.tableOf []))))).2)
   | _, _ => step s ev
 
 /-- A wrong part: a connection that takes a notification of `method`, which has no id, as a request
@@ -846,7 +852,7 @@ def listOnce {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) : 
   | .received (.ok v) =>
     match ExactJSON.RPC.request? v with
     | some (some id, "sessions/subscribe", _) =>
-      step s (.received (.ok (request id "sessions/list" (.table #[]))))
+      step s (.received (.ok (request id "sessions/list" (.tableOf []))))
     | _ => step s (.received (.ok v))
   | ev => step s ev
 
@@ -949,7 +955,7 @@ def detachKept {σ D : Type} (reader : FromValue Method) (watching : σ → Id �
   | .received (.ok v) =>
     match ExactJSON.RPC.request? v with
     | some (some _, method, params) =>
-      match reader.fromValue? (.table #[(method, params)]) with
+      match reader.fromValue? (.tableOf [(method, params)]) with
       | .ok (.«session/detach» none (some key)) =>
         if (watching s key).isSome then (s, (step s (.received (.ok v))).2)
         else step s (.received (.ok v))
@@ -967,7 +973,7 @@ def unsubscribeKept {σ D : Type} (reader : FromValue Method) (watching : σ →
   | .received (.ok v) =>
     match ExactJSON.RPC.request? v with
     | some (some _, method, params) =>
-      match reader.fromValue? (.table #[(method, params)]) with
+      match reader.fromValue? (.tableOf [(method, params)]) with
       | .ok (.«sessions/unsubscribe» key) =>
         if (watching s key).isSome then (s, (step s (.received (.ok v))).2)
         else step s (.received (.ok v))
@@ -1333,8 +1339,7 @@ def unrecorded {σ : Type} (step : σ → Event → σ × List Effect) (s : σ) 
 /-- A value with the member `key` of an object as `f` makes it, and any other value as it is. -/
 @[expose]
 def Remote.withMember (key : String) (f : Value → Value) : Value → Value
-  | .table members =>
-    .table (members.toList.map fun m => if m.1 = key then (m.1, f m.2) else m).toArray
+  | .table members => .tableOf (members.toList.map fun m => if m.1 = key then (m.1, f m.2) else m)
   | v => v
 
 /-- A wrong part: a step whose stream updates at a read of an attach's connection, a last one among
@@ -1477,7 +1482,7 @@ def keysTyped {σ : Type} (reader : FromValue Method) (step : σ → Event → �
   | .received (.ok v) =>
     match ExactJSON.RPC.request? v with
     | some (asked, "session/keys", params) =>
-      match reader.fromValue? (.table #[("session/keys", params)]) with
+      match reader.fromValue? (.tableOf [("session/keys", params)]) with
       | .ok (.«session/keys» strokes key) =>
         step s
           (.received
@@ -1517,8 +1522,8 @@ def targetSession (target : String) : String := (target.splitOn "@").headD targe
 @[expose]
 def hostlessParams : Value → Value
   | .table members =>
-    .table
-      (members.map fun (key, value) =>
+    .tableOf
+      (members.toList.map fun (key, value) =>
         match key, value with
         | "name", .string target => (key, .string (targetSession target))
         | _, _ => (key, value))
@@ -1644,12 +1649,12 @@ def firstListingOnly {σ : Type} (step : σ → Event → σ × List Effect) (s 
 /-- The line of `sessions/subscribe`, as the request `key`. -/
 @[expose]
 def subscribeRequest (key : Id) : Event :=
-  .received (.ok (request key "sessions/subscribe" (.table #[])))
+  .received (.ok (request key "sessions/subscribe" (.tableOf [])))
 
 /-- The line of `session/screen` of the session `a`, as the request `key`. -/
 @[expose]
 def screenRequest (key : Id) : Event :=
-  .received (.ok (request key "session/screen" (.table #[("name", .string "a")])))
+  .received (.ok (request key "session/screen" (.tableOf [("name", .string "a")])))
 
 /-- A wrong part: a connection, of states read as `phase`, that, at the event that makes it ready,
 also holds the state `extra` leaves after it, sending what the event sends and nothing of `extra`,
@@ -1833,7 +1838,7 @@ def answersDetach {σ D : Type} (reader : FromValue Method) (phase : σ → Phas
   | .received (.ok v) =>
     match ExactJSON.RPC.request? v with
     | some (some _, method, params) =>
-      match reader.fromValue? (.table #[(method, params)]) with
+      match reader.fromValue? (.tableOf [(method, params)]) with
       | .ok (.«session/detach» none (some key)) =>
         match phase s, watching s key with
         | .ready _, some (.asked _) => [.answer key .null]
@@ -2024,7 +2029,7 @@ and params `J` reads as a call of the command line; none for any other line. -/
 def loneCall? (J : Json) (v : Value) : Option (Id × Call × Api.Request × List UInt8) :=
   match ExactJSON.RPC.request? v with
   | some (some id, method, params) =>
-    match J.reader.fromValue? (.table #[(method, params)]) with
+    match J.reader.fromValue? (.tableOf [(method, params)]) with
     | .ok m =>
       match m.call? with
       | some c =>
@@ -2249,7 +2254,7 @@ def Machine.handshakeless (M : Machine W) : Machine W :=
                 ({ capabilities? := none, clientInfo := { name := "leanvim", version? := none },
                    protocolVersion := protocolVersion } :
                     Initialize).json)),
-          .received (.ok (notification "initialized" (.table #[])))] }
+          .received (.ok (notification "initialized" (.tableOf [])))] }
 
 /-- A wrong connection: one that welcomes an `initialize` of a version it does not speak, read by
 `reader`, under linger's version `linger` and the build `build` (`anyVersion`). -/
@@ -3207,7 +3212,7 @@ def RemoteClient.unshaken (R : RemoteClient) : RemoteClient := { R with heard :=
 it, so that a request that holds a `result` reads as a response. -/
 @[expose]
 def Remote.methodless : Value → Value
-  | .table members => .table (members.filter fun member => member.1 != "method")
+  | .table members => .tableOf (members.toList.filter fun member => member.1 != "method")
   | message => message
 
 /-- A wrong remote client: one that reads what a host's `serve` wrote with each message's `method`
@@ -3221,7 +3226,8 @@ every message for JSON-RPC 2.0's sees it. -/
 @[expose]
 def Remote.stamped : Value → Value
   | .table members =>
-    .table ((members.filter fun member => member.1 != "jsonrpc").push ("jsonrpc", .string "2.0"))
+    .tableOf
+      ((members.toList.filter fun member => member.1 != "jsonrpc") ++ [("jsonrpc", .string "2.0")])
   | message => message
 
 /-- A wrong remote client: one that reads what a host's `serve` wrote as JSON-RPC 2.0's, each
@@ -3236,7 +3242,7 @@ for a result first sees it. -/
 def Remote.errorless : Value → Value
   | .table members =>
     if (members.toList.lookup "result").isSome then
-      .table (members.filter fun member => member.1 != "error")
+      .tableOf (members.toList.filter fun member => member.1 != "error")
     else .table members
   | message => message
 
@@ -3252,9 +3258,9 @@ answers its request, as a reader that lets a later response override an error se
 def Remote.takesLater : List Value → List Value
   | [] => []
   | message :: rest =>
-    match response? message with
+    match ExactJSON.RPC.response? message with
     | some (id, .error _) =>
-      if rest.any fun later => (response? later).any fun read => read.1 == id then
+      if rest.any fun later => (ExactJSON.RPC.response? later).any fun read => read.1 == id then
         Remote.takesLater rest
       else message :: Remote.takesLater rest
     | _ => message :: Remote.takesLater rest
@@ -3365,7 +3371,8 @@ an update. -/
 def Remote.outputRequest : Value → Value
   | .table members =>
     match members.toList.lookup "method" with
-    | some (.string "session/output") => .table (members.filter fun member => member.1 != "id")
+    | some (.string "session/output") =>
+      .tableOf (members.toList.filter fun member => member.1 != "id")
     | _ => .table members
   | message => message
 
@@ -3461,18 +3468,6 @@ def Remote.textKeys (id : Id) (bytes : List UInt8) : Value :=
 @[expose]
 def RemoteClient.textKeys (R : RemoteClient) : RemoteClient := { R with keys := Remote.textKeys }
 
-/-- A wrong part: the params of keys typed into an attach that carry them in base64, but with a
-second `data` member, null, after the first, which ExactJSON's grammar refuses, as a host's
-`serve` does. -/
-@[expose]
-def Remote.doubled (id : Id) (bytes : List UInt8) : Value :=
-  .table #[("data", .string (Base64.encode bytes)), ("data", .null), ("subscription", id.value)]
-
-/-- A wrong remote client: one that writes the keys typed into an attach with a second `data`
-member (`Remote.doubled`). -/
-@[expose]
-def RemoteClient.doubled (R : RemoteClient) : RemoteClient := { R with keys := Remote.doubled }
-
 /-- A wrong remote client: one that writes no handshake, so that a host's `serve` refuses its call
 as one before the handshake. -/
 @[expose]
@@ -3499,8 +3494,8 @@ names no protocol version. -/
 @[expose]
 def Remote.unversioned (render : Value → String) (client : String) : String :=
   Remote.request render 1 "initialize"
-      (.table
-        #[("capabilities", NoParams.json {}),
+      (.tableOf
+        [("capabilities", NoParams.json {}),
           ("clientInfo", Info.json { name := client, version? := none })]) ++
     Remote.notification render "initialized" (NoParams.json {})
 
@@ -3700,7 +3695,7 @@ def Peer.Control.crossed (reader : FromValue Peer.Control) : FromValue Peer.Cont
 def Peer.Control.squared (w : Value) : Value :=
   match (member? "ui/resize" w).bind (member? "cols"), (member? "ui/resize" w).bind (member? "rows")
   with
-  | some cols, none => .table #[("ui/resize", .table #[("cols", cols), ("rows", cols)])]
+  | some cols, none => .tableOf [("ui/resize", .tableOf [("cols", cols), ("rows", cols)])]
   | _, _ => w
 
 /-- A wrong part: a reader of controls that reads and sees `ui/resize` of columns and no rows as a
@@ -3716,7 +3711,8 @@ object of more than one member, and of any other value what `reader` sees. -/
 def Peer.Control.blindToMany (reader : FromValue Peer.Control) : FromValue Peer.Control where
   fromValue? := reader.fromValue?
   view
-    | .table members => if members.size ≤ 1 then reader.view (.table members) else .table #[]
+    | .table members =>
+      if members.toList.length ≤ 1 then reader.view (.table members) else .tableOf []
     | w => reader.view w
 
 /-- A wrong part: a reader of controls that reads a value as the control `reader` reads it only when
@@ -3734,7 +3730,7 @@ def Peer.Control.strict (reader : FromValue Peer.Control) : FromValue Peer.Contr
 /-- Whether a value is a call by position: an object of one member, which holds an array. -/
 @[expose]
 def Peer.Control.positional : Value → Bool
-  | .table ⟨[(_, .array _)]⟩ => true
+  | .table (.cons _ _ (.array _) .nil) => true
   | _ => false
 
 /-- A wrong part: a reader of controls that reads each value as `reader` does but sees nothing of a
@@ -3743,7 +3739,7 @@ and of any other value what `reader` sees. -/
 @[expose, instance_reducible]
 def Peer.Control.blindToArrays (reader : FromValue Peer.Control) : FromValue Peer.Control where
   fromValue? := reader.fromValue?
-  view w := if Peer.Control.positional w then .table #[] else reader.view w
+  view w := if Peer.Control.positional w then .tableOf [] else reader.view w
 
 /-- A wrong part: a reader of controls that reads and sees each value as `reader` does but refuses
 one saying `why`, whatever `reader` says. -/
@@ -3784,7 +3780,7 @@ an update, `session/table/changed`, without its `closed`, and any other message 
 def Peer.unclosed (message : Value) : Value :=
   match member? "method" message, member? "params" message with
   | some (.string "session/table/changed"), some (.table members) =>
-    notification "session/table/changed" (.table (members.filter fun m => m.1 != "closed"))
+    notification "session/table/changed" (.tableOf (members.toList.filter fun m => m.1 != "closed"))
   | _, _ => message
 
 /-- A wrong part: a peer that takes no update of its table for its last, stepping as `step` does on
@@ -3955,7 +3951,7 @@ def Peer.writesAtIgnored {σ : Type} (ended : σ → Bool) (version : σ → Nat
   | .serve message =>
     if (step s (.serve message)).2.isEmpty = true ∧ ended s = false then
       ((step s (.serve message)).1,
-        [.write (notification "screen/changed" (.table #[("version", .integer (version s))]))])
+        [.write (notification "screen/changed" (.tableOf [("version", .integer (version s))]))])
     else step s (.serve message)
   | ev => step s ev
 
@@ -3995,7 +3991,7 @@ def Peer.Machine.framesFirst (P : Peer.Machine) : Peer.Machine :=
 @[expose]
 def helloOne : Value :=
   notification "serve/hello"
-    (.table #[("protocol", .string "serve-table"), ("version", .integer 1)])
+    (.tableOf [("protocol", .string "serve-table"), ("version", .integer 1)])
 
 /-- A wrong part: a start that writes serve-table 1's hello in place of the first line `start`
 writes, and otherwise starts as `start` does. -/
@@ -4202,7 +4198,7 @@ def Peer.Machine.writesAtIgnored (P : Peer.Machine) : Peer.Machine :=
   { P with step := Peer.writesAtIgnored P.ended P.version P.step }
 
 /-- A wrong peer: one whose table ends at a message of `serve`'s by its table's request's id that
-is no response (`response?`), and that otherwise steps as `P` does. -/
+is no response (`ExactJSON.RPC.response?`), and that otherwise steps as `P` does. -/
 @[expose]
 def Peer.Machine.endsAtMalformed (P : Peer.Machine) : Peer.Machine where
   State := P.State × Bool
@@ -4217,7 +4213,8 @@ def Peer.Machine.endsAtMalformed (P : Peer.Machine) : Peer.Machine where
       (((P.step s.1 ev).1,
           match ev with
           | .serve message =>
-            decide (member? "id" message = some Peer.table.value) && (response? message).isNone
+            decide (member? "id" message = some Peer.table.value) &&
+              (ExactJSON.RPC.response? message).isNone
           | .pane _ => false),
         (P.step s.1 ev).2)
 

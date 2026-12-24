@@ -247,8 +247,8 @@ done
 # of the host's as an answer only when its id is that of the oldest request the bridge awaits, an
 # answer of keys as no confirmation when the host's welcome names a build whose `serve` answers keys
 # `done` whatever its session's daemon dropped (`Serve.Remote.taken`, `Serve.Remote.keysUncounted`),
-# and ends at a line that is neither a response nor a notification (`response?`,
-# `notification?`); the bundle writes keys with the params its keys gives of them, the spec's
+# and ends at a line that is neither a response nor a notification (`RPC.response?`,
+# `RPC.notification?`); the bundle writes keys with the params its keys gives of them, the spec's
 # (`Serve.Remote.keys`), and each line with the spec's writers (`one_request`); and a command, a
 # listing and an attach read their host's lines as they come, from the bundle's `hostStart` through
 # its `hostFeed`, which `one_request` states reads them up to `hostLineCap` as `serve` reads its own
@@ -272,7 +272,7 @@ for tie in \
   'private def overdue [(]talk : Talk[)] [(]method : String[)] [(]written : Bool[)] : IO Asked := do talk[.]command[.]endBy endGraceMs return [{] heard := [.]silent, errors := errorLines [(]← talk[.]errors[)], overdue := some [(]method, written[)] [}]' \
   'let [(]reader, ready[)] ← t[.]lines[.]modifyGet fun held => [(]held, [(]Linger[.]App[.]Serve[.]remote[.]hostStart, [[][]][)][)] match ready with [|] line :: rest => t[.]lines[.]set [(]reader, rest[)] return [.]line line [|] [[][]] => match ← read with [|] [.]bytes chunk => let [(]reader, ended[)] := Linger[.]App[.]Serve[.]remote[.]hostFeed reader chunk t[.]lines[.]set [(]reader, ended[.]toList[)] [|] [.]ended => return [.]ended [|] [.]late => t[.]lines[.]set [(]reader, [[][]][)] return [.]late' \
   'private def Talk[.]lineBy [(]t : Talk[)] [(]deadline : Option Nat[)] : IO Came := t[.]lineWith [(]t[.]command[.]readBy deadline[)]' \
-  'private def readLine [(]line : HostLine[)] : Option ExactJSON[.]Value := [(]HostLine[.]read [(]ExactJSON[.]Value[.]read Linger[.]Display[.]Listing[.]depth[)] line[)][.]toOption' \
+  'private def readLine [(]line : HostLine[)] : Option ExactJSON[.]Value := [(]HostLine[.]read [(]ExactJSON[.]Value[.]reader Linger[.]Display[.]Listing[.]depth[)][.]run line[)][.]toOption' \
   'let mut kept := kept repeat match ← talk[.]lineBy deadline with [|] [.]ended => break [|] [.]late => return [(]kept, false[)] [|] [.]line line => if let some message := readLine line then kept := Serve[.]Remote[.]keep kept message return [(]kept, true[)]' \
   'def kept [(]command : Command[.]Talk[)] : IO [(]List ExactJSON[.]Value[)] := do return [(]← readAll [{] command, lines := ← IO[.]mkRef [(]Linger[.]App[.]Serve[.]remote[.]hostStart, [[][]][)] [}] [[][]][)][.]1' \
   'let talk := [{] talk with lines := ← IO[.]mkRef [(]← talk[.]lines[.]swap [(]Linger[.]App[.]Serve[.]remote[.]hostStart, [[][]][)][)] [}]' \
@@ -280,8 +280,8 @@ for tie in \
   'lock[.]atomically do try writeAll ours [(]ByteArray[.]mk [(]messages[.]flatMap Linger[.]Session[.]wire[.]encode[)][.]toArray[)]' \
   'for message in messages do if message == [.]info then tell lock ours [[][.]infoReply [[][]], [.]done[]] match asks[.]filter fun _ => Linger[.]App[.]Serve[.]Remote[.]isControl message with [|] some asks =>' \
   'if let some line := Linger[.]App[.]Serve[.]remote[.]forwarded id request next message then if request then awaited[.]modify [(]· [+][+] [[][(]next, Linger[.]App[.]Serve[.]Remote[.]carriesKeys message[)][]][)] discard <[|] talk[.]say line next := next [+] 1 [|] none => for line in up next message do discard <[|] talk[.]say line next := next [+] 1 discard <[|] talk[.]say [(]Linger[.]App[.]Serve[.]remote[.]leave id next[)] talk[.]hangUp' \
-  'let read := [(]readLine line[)][.]bind fun message => if [(]response[?] message[)][.]isSome [|][|] [(]notification[?] message[)][.]isSome then some message else none let some message := read [|] if asks[.]isSome then strayed := true' \
-  'let response := response[?] message if let some asks := asks then if let some [(]answering, answer[)] := response then if answering != id then' \
+  'let read := [(]readLine line[)][.]bind fun message => if [(]ExactJSON[.]RPC[.]response[?] message[)][.]isSome [|][|] [(]ExactJSON[.]RPC[.]notification[?] message[)][.]isSome then some message else none let some message := read [|] if asks[.]isSome then strayed := true' \
+  'let response := ExactJSON[.]RPC[.]response[?] message if let some asks := asks then if let some [(]answering, answer[)] := response then if answering != id then' \
   'awaited[.]modifyGet fun waiting => match waiting, answering with [|] [(]next, keys[)] :: rest, [.]integer n => if n = [(]next : Int[)] then [(]some [(]hear keys answer[)], rest[)] else [(]none, waiting[)] [|] _, _ => [(]none, waiting[)] match taken with [|] some answer => asks[.]replied answer [|] none => strayed := true' \
   'for line in opening do discard <[|] talk[.]say line let [(]ours, theirs[)] ← socketPair' \
   'if asks[.]isSome then if let some build := Linger[.]App[.]Serve[.]remote[.]refusing readOnly [[]hello[]] then return [.]error [{] [(]← finish talk [[]hello[]][)] with stale := some build [}] for line in opening do' \

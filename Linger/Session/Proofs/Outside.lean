@@ -2,6 +2,7 @@ module
 
 import all Terminal.CoreCode.Mediation
 public import Linger.Session.CoreSpec
+import Linger.Session.Proofs.Machine
 
 /-! # A connection outside the string the scanner passes
 

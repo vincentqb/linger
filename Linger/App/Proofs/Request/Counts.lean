@@ -10,6 +10,7 @@ import all Linger.App.Proofs.Request
 import all Linger.App.Proofs.Subscriptions
 import all Linger.App.Proofs.Subscriptions.Watches
 import all Linger.App.Proofs.Table
+public import Linger.App.CoreSpec.Wrong.Serve
 
 /-! # A call names one request and gets one answer: what a connection holds and opens
 
@@ -25,6 +26,7 @@ kill gives. -/
 
 namespace Linger.App.Serve
 
+open ExactJSON.RPC (request notification)
 open ExactJSON (Value)
 variable {C : Cli} {R : RemoteClient} {T : Linger.Target.Targets} {S : Linger.Display.Statuses}
 
@@ -52,14 +54,14 @@ call, and its call's request and input. -/
 theorem loneCall?_eq (J : Json) {v : Value} {id : Id} {params : Value} {m : Method} {c : Call}
     {req : Api.Request} {bytes : List UInt8}
     (asked : ExactJSON.RPC.request? v = some (some id, c.method, params))
-    (read : J.reader.fromValue? (.table #[(c.method, params)]) = .ok m) (called : m.call? = some c)
+    (read : J.reader.fromValue? (.tableOf [(c.method, params)]) = .ok m) (called : m.call? = some c)
     (parsed : J.request? c = .ok (req, bytes)) : loneCall? J v = some (id, c, req, bytes) := by
   simp only [loneCall?, asked, read, called, parsed]
 
 /-- **A request whose method is no call of the command line is alone on its line as no call.** -/
 theorem loneCall?_uncalled (J : Json) {v : Value} {id : Id} {method : String} {params : Value}
     {m : Method} (asked : ExactJSON.RPC.request? v = some (some id, method, params))
-    (read : J.reader.fromValue? (.table #[(method, params)]) = .ok m) (uncalled : m.call? = none) :
+    (read : J.reader.fromValue? (.tableOf [(method, params)]) = .ok m) (uncalled : m.call? = none) :
     loneCall? J v = none := by simp only [loneCall?, asked, read, uncalled]
 
 /-- **A notification is alone on its line as no call.** -/
@@ -81,7 +83,7 @@ theorem retold_handshake (alter : Call → Option (String × Value)) :
             protocolVersion := protocolVersion })
         (read_initialize _) rfl
     simp only [retold, alone]
-  · have alone := loneCall?_unnamed json (notification_request? "initialized" #[])
+  · have alone := loneCall?_unnamed json (notification_request? "initialized" [])
     simp only [retold, alone]
 
 /-- **A connection whose line rewrites a call reaches linger's state through leanvim's
@@ -133,7 +135,7 @@ theorem unaskedAt_refuted {J : Json} {σ : Type} {phase : σ → Phase}
 
 /-- `session/screen` of `a`, as the request `k`. -/
 def screenAt (k : Nat) : Event :=
-  .received (.ok (request (.integer k) "session/screen" (.table #[("name", .string "a")])))
+  .received (.ok (request (.integer k) "session/screen" (.tableOf [("name", .string "a")])))
 
 /-- A connection that heard leanvim's handshake and `session/screen` of `a` as the requests 0 to
 `n - 1`: each screen asked for under its request. -/
@@ -183,7 +185,7 @@ theorem reach_screening (n : Nat) (within : n ≤ maxWatches) :
     obtain ⟨req, bytes, parsed⟩ : ∃ r b, Call.request? (.screen { name := "a" }) = .ok (r, b) :=
       ⟨_, _, rfl⟩
     have read :
-      Method.reader.fromValue? (.table #[("session/screen", .table #[("name", .string "a")])]) =
+      Method.reader.fromValue? (.tableOf [("session/screen", .tableOf [("name", .string "a")])]) =
         .ok (.«session/screen» "a") :=
       Method.reader_json (.«session/screen» "a")
     have rc :=
@@ -235,9 +237,9 @@ the subscription leanvim asks for once it shook hands, where it should open it. 
 theorem OneRequest.rejects_unasked : ¬OneRequest json C (Machine.unasked impl json) R T S := by
   intro h
   obtain ⟨req, bytes, parsed⟩ : ∃ r b, Call.request? (.subscribe {}) = .ok (r, b) := ⟨_, _, rfl⟩
-  have asked := request?_request (.integer 2) "sessions/subscribe" #[]
+  have asked := request?_request (.integer 2) "sessions/subscribe" []
   have read :
-    Method.reader.fromValue? (.table #[("sessions/subscribe", .table #[])]) =
+    Method.reader.fromValue? (.tableOf [("sessions/subscribe", .tableOf [])]) =
       .ok .«sessions/subscribe» :=
     Method.reader_json .«sessions/subscribe»
   have lone := loneCall?_eq json (c := .subscribe {}) asked read rfl parsed
@@ -258,9 +260,9 @@ theorem OneRequest.rejects_overflowing :
   intro h
   obtain ⟨req, bytes, parsed⟩ : ∃ r b, Call.request? (.screen { name := "a" }) = .ok (r, b) :=
     ⟨_, _, rfl⟩
-  have asked := request?_request (.integer maxWatches) "session/screen" #[("name", .string "a")]
+  have asked := request?_request (.integer maxWatches) "session/screen" [("name", .string "a")]
   have read :
-    Method.reader.fromValue? (.table #[("session/screen", .table #[("name", .string "a")])]) =
+    Method.reader.fromValue? (.tableOf [("session/screen", .tableOf [("name", .string "a")])]) =
       .ok (.«session/screen» "a") :=
     Method.reader_json (.«session/screen» "a")
   have lone := loneCall?_eq json (c := .screen { name := "a" }) asked read rfl parsed
@@ -295,9 +297,9 @@ theorem OneRequest.rejects_rewatching :
   intro h
   obtain ⟨req, bytes, parsed⟩ : ∃ r b, Call.request? (.screen { name := "a" }) = .ok (r, b) :=
     ⟨_, _, rfl⟩
-  have asked := request?_request (.integer 2) "session/screen" #[("name", .string "a")]
+  have asked := request?_request (.integer 2) "session/screen" [("name", .string "a")]
   have read :
-    Method.reader.fromValue? (.table #[("session/screen", .table #[("name", .string "a")])]) =
+    Method.reader.fromValue? (.tableOf [("session/screen", .tableOf [("name", .string "a")])]) =
       .ok (.«session/screen» "a") :=
     Method.reader_json (.«session/screen» "a")
   have lone := loneCall?_eq json (c := .screen { name := "a" }) asked read rfl parsed
@@ -318,9 +320,9 @@ theorem OneRequest.rejects_shadowing : ¬OneRequest json C (Machine.shadowing im
   intro h
   obtain ⟨req, bytes, parsed⟩ : ∃ r b, Call.request? (.screen { name := "a" }) = .ok (r, b) :=
     ⟨_, _, rfl⟩
-  have asked := request?_request (.integer 2) "session/screen" #[("name", .string "a")]
+  have asked := request?_request (.integer 2) "session/screen" [("name", .string "a")]
   have read :
-    Method.reader.fromValue? (.table #[("session/screen", .table #[("name", .string "a")])]) =
+    Method.reader.fromValue? (.tableOf [("session/screen", .tableOf [("name", .string "a")])]) =
       .ok (.«session/screen» "a") :=
     Method.reader_json (.«session/screen» "a")
   have lone := loneCall?_eq json (c := .screen { name := "a" }) asked read rfl parsed
@@ -340,9 +342,9 @@ theorem OneRequest.rejects_subscribingOverWatch :
     ¬OneRequest json C (Machine.subscribingOverWatch impl json) R T S := by
   intro h
   obtain ⟨req, bytes, parsed⟩ : ∃ r b, Call.request? (.subscribe {}) = .ok (r, b) := ⟨_, _, rfl⟩
-  have asked := request?_request (.integer 2) "sessions/subscribe" #[]
+  have asked := request?_request (.integer 2) "sessions/subscribe" []
   have read :
-    Method.reader.fromValue? (.table #[("sessions/subscribe", .table #[])]) =
+    Method.reader.fromValue? (.tableOf [("sessions/subscribe", .tableOf [])]) =
       .ok .«sessions/subscribe» :=
     Method.reader_json .«sessions/subscribe»
   have lone := loneCall?_eq json (c := .subscribe {}) asked read rfl parsed
@@ -365,9 +367,9 @@ theorem OneRequest.rejects_resubscribing :
     ¬OneRequest json C (Machine.resubscribing impl json) R T S := by
   intro h
   obtain ⟨req, bytes, parsed⟩ : ∃ r b, Call.request? (.subscribe {}) = .ok (r, b) := ⟨_, _, rfl⟩
-  have asked := request?_request (.integer 3) "sessions/subscribe" #[]
+  have asked := request?_request (.integer 3) "sessions/subscribe" []
   have read :
-    Method.reader.fromValue? (.table #[("sessions/subscribe", .table #[])]) =
+    Method.reader.fromValue? (.tableOf [("sessions/subscribe", .tableOf [])]) =
       .ok .«sessions/subscribe» :=
     Method.reader_json .«sessions/subscribe»
   have lone := loneCall?_eq json (c := .subscribe {}) asked read rfl parsed
@@ -388,9 +390,9 @@ theorem OneRequest.rejects_screenAsHistory :
   intro h
   obtain ⟨req, bytes, parsed⟩ : ∃ r b, Call.request? (.screen { name := "a" }) = .ok (r, b) :=
     ⟨_, _, rfl⟩
-  have asked := request?_request (.integer 2) "session/screen" #[("name", .string "a")]
+  have asked := request?_request (.integer 2) "session/screen" [("name", .string "a")]
   have read :
-    Method.reader.fromValue? (.table #[("session/screen", .table #[("name", .string "a")])]) =
+    Method.reader.fromValue? (.tableOf [("session/screen", .tableOf [("name", .string "a")])]) =
       .ok (.«session/screen» "a") :=
     Method.reader_json (.«session/screen» "a")
   have lone := loneCall?_eq json (c := .screen { name := "a" }) asked read rfl parsed
@@ -435,11 +437,11 @@ theorem OneRequest.rejects_escalating :
     ⟨_, _, rfl, rfl⟩
   have asked :=
     request?_request (.integer 2) "session/attach"
-      #[("name", .string "a"), ("readOnly", .boolean true)]
+      [("name", .string "a"), ("readOnly", .boolean true)]
   have read :
     Method.reader.fromValue?
-        (.table
-          #[("session/attach", .table #[("name", .string "a"), ("readOnly", .boolean true)])]) =
+        (.tableOf
+          [("session/attach", .tableOf [("name", .string "a"), ("readOnly", .boolean true)])]) =
       .ok (.«session/attach» none "a" (some true)) :=
     Method.reader_json (.«session/attach» none "a" (some true))
   have lone :=
@@ -484,9 +486,9 @@ theorem OneRequest.rejects_deescalating :
       Call.request? (.attach { command? := none, name := "a", readOnly? := none }) = .ok (r, b) ∧
         readsOnly r = false :=
     ⟨_, _, rfl, rfl⟩
-  have asked := request?_request (.integer 2) "session/attach" #[("name", .string "a")]
+  have asked := request?_request (.integer 2) "session/attach" [("name", .string "a")]
   have read :
-    Method.reader.fromValue? (.table #[("session/attach", .table #[("name", .string "a")])]) =
+    Method.reader.fromValue? (.tableOf [("session/attach", .tableOf [("name", .string "a")])]) =
       .ok (.«session/attach» none "a" none) :=
     Method.reader_json (.«session/attach» none "a" none)
   have lone :=

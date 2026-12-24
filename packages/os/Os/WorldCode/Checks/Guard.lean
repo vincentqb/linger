@@ -113,8 +113,9 @@ structure Ran where
 a session and process group of its own, writing `input` to its standard input and then its end, until
 it has ended and its group has closed its standard output and error; and give what it gave. Once the
 guard has expired, end what the check waits for, the process's group, with SIGKILL, and fail with
-the guard's note for the wait for `what`. The process is reaped only once it is done with, so its
-group's id names no other group while the group may be killed. -/
+the guard's note for the wait for `what`. Lean's runtime reaps the process once it has ended and
+tells its end (`IO.Process.Child.tryWait`); the group's id names no other group while a member of
+the group lives, as one does that holds what the check waits for when the guard expires. -/
 def run (what : String) (args : IO.Process.SpawnArgs) (input : ByteArray := .empty) : IO Ran := do
   let child ←
     IO.Process.spawn
@@ -134,8 +135,7 @@ def run (what : String) (args : IO.Process.SpawnArgs) (input : ByteArray := .emp
   let stderr ← IO.asTask child.stderr.readBinToEnd Task.Priority.dedicated
   -- the process ends, and what it left of its group may still hold its input or output
   let done : IO Bool := do
-    return (← Os.Shell.peekNohang child.pid) != .running && (← IO.hasFinished writing) &&
-        (← IO.hasFinished stdout) &&
+    return (← child.tryWait).isSome && (← IO.hasFinished writing) && (← IO.hasFinished stdout) &&
         (← IO.hasFinished stderr)
   if let .error note := ← (await what done).toBaseIO then
     discard <| (Os.Shell.signalGroup child.pid 9).toBaseIO

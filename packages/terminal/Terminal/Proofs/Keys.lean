@@ -1,6 +1,7 @@
 module
 
 public import Terminal.CoreSpec.Keys
+public import Terminal.CoreSpec
 import all Terminal.CoreSpec.Keys
 import all Terminal.CoreSpec
 import all Terminal.Proofs.Conform.Parse

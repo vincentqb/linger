@@ -1,6 +1,7 @@
 module
 
 import all Linger.Display.CoreCode.Status
+public import Linger.Display.CoreSpec
 
 /-! # The statuses partition the observation space, each column by its own sources
 
@@ -25,7 +26,7 @@ theorem attentionOf_iff (o : Obs) (a : Attention) : attentionOf o = a ↔ a.Is o
 
 /-- The state cascade agrees exactly with the state legend. -/
 theorem stateOf_iff (o : Obs) (s : State) : stateOf o = s ↔ s.Is o := by
-  cases s <;> simp only [State.Is] <;> grind (splits := 16) [stateOf]
+  cases s <;> simp only [State.Is] <;> grind (branches := 64) [stateOf]
 
 /-- The classifier agrees exactly with the independent legend predicates. -/
 theorem classify_iff (o : Obs) (s : Status) : classify o = s ↔ Is s o := by

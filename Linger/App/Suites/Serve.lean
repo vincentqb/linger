@@ -16,6 +16,7 @@ import Linger.Session.CoreCode.Wire
 import Linger.Session.WorldCode.Client
 import Terminal.CoreCode.Mediation
 import Terminal.CoreCode.Vt
+import ExactJSON.Solution.Read
 
 public section
 
@@ -597,8 +598,7 @@ def Peer.written (p : Peer) (before : Nat) (pick : ExactJSON.Value → Bool) :
   discard <|
       await s!"the message serve writes after its line {before}" do
         for line in (← p.lines.get).toList.drop before do
-          if let .ok message :=
-              ExactJSON.Value.readCanonical Linger.Display.Listing.depth line.toUTF8 then
+          if let .ok message := readCanonical line.toUTF8 then
             if pick message then
               found.set (some message)
               return true
@@ -668,9 +668,9 @@ private def refusals (e : Env) (p : Peer) : IO Unit := do
   let after ← e.info "fixed" "cols"
   -- why `Method`'s codec does not read the params, as `serve` reads them
   let unread :=
-    match ExactJSON.Value.read Linger.Display.Listing.depth sized.toUTF8 with
+    match (ExactJSON.Value.reader Linger.Display.Listing.depth).run sized.toUTF8 with
     | .ok params =>
-      match Method.reader.fromValue? (.table #[("session/resize", params)]) with
+      match Method.reader.fromValue? (.tableOf [("session/resize", params)]) with
       | .error why => some why
       | .ok _ => none
     | .error _ => none

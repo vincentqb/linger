@@ -7,10 +7,11 @@ public import Linger.Display.CoreCode.Listing
 import all Linger.Display.CoreCode.Listing
 import all Terminal.Proofs.Render.Ends
 import ExactJSON.CodecLaws
+import ExactJSON.Solution.Write
 
 /-! # A session's record as JSON
 
-A field's codec reads back what it writes, as a valid value, so a record, ExactJSON's dictionary of
+A field's codec reads back what it writes, so a record, ExactJSON's dictionary of
 fields, does too (`ExactJSON.LawfulValue`); and a record's fields as a row holds them hold each
 field's text under its key, the one field there. -/
 
@@ -58,27 +59,46 @@ instance : LawfulValue Field where
   view_toValue _ := rfl
   view_part w := ExactJSON.Value.Part.refl w
   view_max _ _ h := h
-  toValue_valid f := by cases f <;> rfl
 
 /-- **A record nests one deep**: it is an object of flags, counts and text, so it reads back within
 any bound on depth but none. -/
 theorem depth_toValue (record : Record) : (toValue record).depth = 1 := by
   rw [(ExactJSON.codec_extTreeMap record).1]
   generalize record.toList = l
-  suffices flat : ExactJSON.membersDepth (l.map fun (k, a) => (k, toValue a)) = 0 by
-    simp [ExactJSON.Value.depth, flat]
-  induction l with
-  | nil => rfl
-  | cons first rest ih =>
-    obtain ⟨k, f⟩ := first
-    simp only [List.map_cons, ExactJSON.membersDepth, ih]
-    cases f <;> rfl
+  have flat :
+    ExactJSON.membersDepth
+        (ExactJSON.Members.ofSorted none
+          ((l.map fun (k, a) => (k, toValue a)).mergeSort fun a b => decide (a.1 ≤ b.1))) =
+      0 := by
+    refine Nat.le_zero.mp (ExactJSON.Members.depth_le _ fun m member => ?_)
+    have kept := List.mem_mergeSort.mp ((ExactJSON.Members.toList_ofSorted_sublist _).subset member)
+    obtain ⟨⟨k, f⟩, -, rfl⟩ := List.mem_map.mp kept
+    cases f <;> exact Nat.le_refl 0
+  simp only [ExactJSON.Value.tableOf, ExactJSON.Value.depth, flat]
 
 /-- A record nests within the depth linger reads JSON at. -/
 theorem depth_toValue_le (record : Record) :
     (toValue record).depth ≤ Linger.Display.Listing.depth := by
   rw [depth_toValue]
   decide
+
+/-- **Records as JSON Lines are their canonical texts**, each with a line feed, in order. -/
+theorem jsonLines_eq (records : List Record) :
+    jsonLines records =
+      String.join (records.map fun record => ExactJSON.write (toValue record) ++ "\n") := by
+  suffices kept :
+    ∀ (out : String) (records : List Record),
+      records.foldl (fun out record => (ExactJSON.Value.renderTo out (toValue record)).push '\n')
+          out =
+        out ++ String.join (records.map fun record => ExactJSON.write (toValue record) ++ "\n")
+    by simpa [jsonLines] using kept "" records
+  intro out records
+  induction records generalizing out with
+  | nil => simp
+  | cons record rest ih =>
+    rw [List.foldl_cons, ih, List.map_cons, String.join_cons]
+    apply String.toList_inj.mp
+    simp [String.toList_append, String.toList_push, ExactJSON.Value.renderTo_toList]
 
 /-- A list of pairs whose keys are distinct looks a key up as the pair that holds it. -/
 theorem lookup_of_mem {β : Type} :

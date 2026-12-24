@@ -321,18 +321,17 @@ view_code="$(printf '%s\n' "$client_code" | sed -n 's/.*\(def viewSaved .*\)[/]-
 # (`Os.Shell.dedicated`), since Lean's runtime ends the process when a task's thread cannot start,
 # so that one that cannot start is told, never an abort: no program code starts a task, maps or
 # binds one, nor runs what starts a thread inside it, as `IO.Process.output` and `IO.Process.run`
-# start a reader of the child's standard output, but `dedicated` itself and the fallback of
-# `Os.Shell.getuid`, whose `IO.Process.output` runs only once it found room for a thread
-# (`Os.Shell.threadRoom`).
+# start a reader of the child's standard output, but `dedicated` itself. The fallback of
+# `Os.Shell.getuid`, `/usr/bin/id -ru`, starts no thread: it runs on pipes this process keeps,
+# which it reads on its caller's thread (`idRu`).
 starts="$(code_grep 'asTask|mapTask|bindTask|Task[.](spawn|map|bind)|Process[.](output|run)' \
     'Linger/*.lean' 'packages/*.lean' \
     ':!Linger/*/Suites/*' ':!packages/*/Suites/*' ':!Linger/*/WorldCode/Checks.lean' \
     ':!packages/*/WorldCode/Checks.lean' ':!packages/*/WorldCode/Checks/*' \
   | sed -E 's/^([^:]+):[0-9]+:[[:space:]]*/\1: /')"
-[ "$starts" = 'packages/os/Os/WorldCode.lean: IO.asTask act Task.Priority.dedicated
-packages/os/Os/WorldCode.lean: let out ← IO.Process.output { cmd := "/usr/bin/id", args := #["-ru"] }' ] \
+[ "$starts" = 'packages/os/Os/WorldCode.lean: IO.asTask act Task.Priority.dedicated' ] \
   && flat_has "$(awk '{ $1 = $1; printf "%s ", $0 }' packages/os/Os/WorldCode.lean)" \
-    'unless ← threadRoom do throw [(]← noThread "getuid for /usr/bin/id -ru"[)] let out ← IO[.]Process[.]output [{] cmd := "/usr/bin/id", args := #[[]"-ru"[]] [}]' \
+    'private def idRu : IO [(]Except String Nat[)] := do let piped ← match ← trySpawnPiped "/usr/bin/id" #[[]"-ru"[]] true with [|] [.]ok piped => pure piped [|] [.]error failure => return [.]error failure[.]why close piped[.]input' \
   || fail "linger starts a thread other than once one can (Os.Shell.dedicated): $starts"
 # Only an attach, a view of a saved session and the chooser set a terminal raw.
 [ "$(code_count 'termRaw stdinFd' 'Linger/*.lean' ':!Linger/*/Suites/*')" -eq 3 ] \

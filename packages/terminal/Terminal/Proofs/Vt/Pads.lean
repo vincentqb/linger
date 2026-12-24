@@ -7,6 +7,7 @@ import all Terminal.Proofs.Vt.State
 import all Terminal.Proofs.Vt.Renderable
 import all Terminal.Proofs.Vt.History
 import all Terminal.Proofs.Vt.Rows
+public import Terminal.CoreSpec
 
 /-! # A row ends padded only where its pad is kept
 

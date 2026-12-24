@@ -11,13 +11,10 @@ package linger where leanOptions :=
 require first from "first"
 
 require software_challenge from git
-  "https://github.com/vincentqb/lean-software-challenge"@"3d5035043af16034bac2a92a7ccbcb2cee68ffa9"
+  "https://github.com/vincentqb/lean-software-challenge"@"d9dfdba6c0760c386707e153e37e44ef2fc8f05d"
 
 require exactjson from git
-  "https://github.com/vincentqb/exact-json"@"84eaba21320ba94ea2a2486cfbf373883747e689"
-
-require exactjson_rpc from git
-  "https://github.com/vincentqb/exact-json"@"84eaba21320ba94ea2a2486cfbf373883747e689"/"rpc"
+  "https://github.com/vincentqb/exact-json"@"9a45e95767d97e8570cd6f98830504ce96c2ac10"
 
 require fuzzy from "packages/fuzzy"
 

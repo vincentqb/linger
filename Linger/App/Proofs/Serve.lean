@@ -11,7 +11,6 @@ import all Linger.App.Proofs.Serve.Answers
 import all Linger.App.Proofs.Serve.Watches
 import Linger.App.Proofs.Codec
 import Linger.App.Proofs.Method
-import ExactJSON.StreamLaws
 
 /-! # A connection: JSON-RPC's answers, its requests command lines, its handshake first
 
@@ -2396,10 +2395,10 @@ theorem single_call {read : Except ExactJSON.ReadError Value} {asked : Option Id
     ∃ v method params,
       read = .ok v ∧
         ExactJSON.RPC.request? v = some (asked, method, params) ∧
-        Method.reader.fromValue? (.table #[(method, params)]) = .ok m ∧ method = m.name := by
+        Method.reader.fromValue? (.tableOf [(method, params)]) = .ok m ∧ method = m.name := by
   obtain ⟨v, method, params, rfl, hr⟩ := single_some hs
   rw [Calls_request Method.reader hr] at hc
-  cases hm : Method.reader.fromValue? (.table #[(method, params)]) with
+  cases hm : Method.reader.fromValue? (.tableOf [(method, params)]) with
   | error e => simp only [hm, reduceCtorEq] at hc
   | ok m' =>
     simp only [hm, List.cons.injEq, and_true] at hc
@@ -2465,7 +2464,8 @@ theorem watched_effects (s : State) (id : Id) (screen : Screen) (left : Log Line
 /-- An update of an attach's stream names its subscription, closed or not. -/
 theorem output_update_names (id : Id) (bytes : List UInt8) (closed : Option Result) :
     member? "subscription" (Output.update id bytes closed) = some id.value := by
-  cases closed <;> simp [Output.update, toValue_output, Output.json, member?, optional, List.lookup]
+  cases closed <;>
+    simp [Output.update, toValue_output, Output.json, member?_tableOf, optional, List.lookup]
 
 /-- The controls a link awaits, settled, are answers of controls. -/
 theorem settle_replies (link : Link) : ∀ e ∈ link.settle, ∃ key heard, e = .reply key heard := by
@@ -3206,9 +3206,9 @@ theorem ready_after (s : State) (ev : Event) (version : String)
 /-- Two responses are to one id only when their ids are one. -/
 theorem response_id_inj {id id' : Id} {a a' : Except ExactJSON.RPC.Error Value}
     (same : ExactJSON.RPC.response id a = ExactJSON.RPC.response id' a') : id = id' := by
-  cases a <;> cases a' <;> simp [ExactJSON.RPC.response] at same
-  · exact Id.value_inj same.2
-  · exact Id.value_inj same.1
+  have read := congrArg ExactJSON.RPC.response? same
+  rw [response?_response, response?_response] at read
+  exact (Prod.mk.inj (Option.some.inj read)).1
 
 /-- **A welcome answers only `initialize`**, a request of its own in a version `serve` speaks, with
 that version. -/
@@ -3220,7 +3220,7 @@ theorem welcome_from (s : State) (ev : Event) (id : Id) (version linger : String
       ∃ v params capabilities clientInfo,
         ev = .received (.ok v) ∧
           ExactJSON.RPC.request? v = some (some id, "initialize", params) ∧
-          Method.reader.fromValue? (.table #[("initialize", params)]) =
+          Method.reader.fromValue? (.tableOf [("initialize", params)]) =
             .ok (.initialize capabilities clientInfo version) := by
   have notResult : ∀ f sh, welcome version linger build ≠ result f sh := fun f sh same =>
     result_ne_welcome f sh version linger build same.symm
@@ -3531,7 +3531,7 @@ theorem opens_request {read : Except ExactJSON.ReadError Value} {s : State} {m :
   obtain ⟨ctx, ⟨version, ready⟩, call, called, named⟩ := opens
   obtain ⟨v, method, params, rfl, asked⟩ := single_some ctx
   rw [Calls_request Method.reader asked] at within
-  cases hm : Method.reader.fromValue? (.table #[(method, params)]) with
+  cases hm : Method.reader.fromValue? (.tableOf [(method, params)]) with
   | error e =>
     rw [hm] at within
     cases within
@@ -3670,7 +3670,7 @@ theorem line_table (s : State) (read : Except ExactJSON.ReadError Value) :
     by_cases alone : ∃ id, single read = some (some id)
     · obtain ⟨id, hs⟩ := alone
       obtain ⟨v, method, params, rfl, asked⟩ := single_some hs
-      cases hm : Method.reader.fromValue? (.table #[(method, params)]) with
+      cases hm : Method.reader.fromValue? (.tableOf [(method, params)]) with
       | error
         e =>
         have calls : Calls Method.reader (.ok v) = [] := by
@@ -3906,7 +3906,7 @@ theorem handleCall_ready {ctx : Option (Option Id)} {limit : Nat} {s : State} {m
 subscription and the watches its call leaves. -/
 theorem line_one (s : State) (v : Value) (id : Id) (method : String) (params : Value) (m : Method)
     (asked : ExactJSON.RPC.request? v = some (some id, method, params))
-    (read : Method.reader.fromValue? (.table #[(method, params)]) = .ok m)
+    (read : Method.reader.fromValue? (.tableOf [(method, params)]) = .ok m)
     (notGreet : m.greets = false) (version : String) (ready : s.phase = .ready version) :
     (step s (.received (.ok v))).1.open? =
         (readyCall (some (some id)) (s.nextTicket + maxAsks) s m).1.open? ∧
@@ -3926,7 +3926,7 @@ state**, of a call that is no handshake's: the line writes the call's answer, wi
 nothing more. -/
 theorem line_now (s : State) (v : Value) (id : Id) (method : String) (params : Value) (m : Method)
     (asked : ExactJSON.RPC.request? v = some (some id, method, params))
-    (read : Method.reader.fromValue? (.table #[(method, params)]) = .ok m)
+    (read : Method.reader.fromValue? (.tableOf [(method, params)]) = .ok m)
     (notGreet : m.greets = false) (version : String) (ready : s.phase = .ready version)
     (found : Api.Found) (shows : Shows)
     (now :
@@ -3956,7 +3956,7 @@ waiting, of a call that is no handshake's, does what its call does and nothing m
 writes no response yet. -/
 theorem line_alone (s : State) (v : Value) (id : Id) (method : String) (params : Value) (m : Method)
     (asked : ExactJSON.RPC.request? v = some (some id, method, params))
-    (read : Method.reader.fromValue? (.table #[(method, params)]) = .ok m)
+    (read : Method.reader.fromValue? (.tableOf [(method, params)]) = .ok m)
     (notGreet : m.greets = false) (version : String) (ready : s.phase = .ready version)
     (unanswered :
       (readyCall (some (some id)) (s.nextTicket + maxAsks) s m).2.2.streams = true ∨
@@ -3979,11 +3979,13 @@ theorem line_alone (s : State) (v : Value) (id : Id) (method : String) (params :
 its id opens its subscription**, named by its id. -/
 theorem subscribe_opens (s : State) (id : Id) (version : String) (ready : s.phase = .ready version)
     (unopened : s.subscription = none) (unwatched : s.watching id = none) :
-    (step s (.received (.ok (request id "sessions/subscribe" (.table #[]))))).1.subscription =
+    (step s
+          (.received
+            (.ok (ExactJSON.RPC.request id "sessions/subscribe" (.tableOf []))))).1.subscription =
       some id := by
-  have asked := request?_request id "sessions/subscribe" #[]
+  have asked := request?_request id "sessions/subscribe" []
   have read :
-    Method.reader.fromValue? (.table #[("sessions/subscribe", .table #[])]) =
+    Method.reader.fromValue? (.tableOf [("sessions/subscribe", .tableOf [])]) =
       .ok .«sessions/subscribe» :=
     Method.reader_json .«sessions/subscribe»
   have parsed : Api.parse (Call.subscribe {}).words = some (.list (.every true false)) :=
@@ -4001,7 +4003,7 @@ theorem subscribe_opens (s : State) (id : Id) (version : String) (ready : s.phas
 
 /-- `sessions/unsubscribe`'s params read as the call. -/
 theorem read_unsubscribe (id : Id) :
-    Method.reader.fromValue? (.table #[("sessions/unsubscribe", Subscription.json ⟨id⟩)]) =
+    Method.reader.fromValue? (.tableOf [("sessions/unsubscribe", Subscription.json ⟨id⟩)]) =
       .ok (.«sessions/unsubscribe» id) := Method.reader_json (.«sessions/unsubscribe» id)
 
 /-- **A `sessions/unsubscribe` of the subscription open closes it.** -/
@@ -4009,12 +4011,15 @@ theorem unsubscribe_closes (s : State) (id other : Id) (version : String)
     (ready : s.phase = .ready version) (subscribed : s.subscription = some id) :
     (step s
           (.received
-            (.ok (request other "sessions/unsubscribe" (Subscription.json ⟨id⟩))))).1.subscription =
+            (.ok
+              (ExactJSON.RPC.request other "sessions/unsubscribe"
+                (Subscription.json ⟨id⟩))))).1.subscription =
       none := by
   have asked :
-    ExactJSON.RPC.request? (request other "sessions/unsubscribe" (Subscription.json ⟨id⟩)) =
+    ExactJSON.RPC.request?
+        (ExactJSON.RPC.request other "sessions/unsubscribe" (Subscription.json ⟨id⟩)) =
       some (some other, "sessions/unsubscribe", Subscription.json ⟨id⟩) :=
-    request?_request other "sessions/unsubscribe" #[("subscription", id.value)]
+    request?_request other "sessions/unsubscribe" [("subscription", id.value)]
   show (step s _).1.open? = none
   rw [(line_one s _ other _ _ _ asked (read_unsubscribe id) rfl version ready).1]
   simp only [readyCall, unsubscribe, subscribed, true_or, ↓reduceIte]
@@ -4032,13 +4037,16 @@ theorem unsubscribe_closes_watch (s : State) (id other : Id) (version : String)
     (ready : s.phase = .ready version) (held : (s.watching id).isSome) :
     (step s
             (.received
-              (.ok (request other "sessions/unsubscribe" (Subscription.json ⟨id⟩))))).1.watching
+              (.ok
+                (ExactJSON.RPC.request other "sessions/unsubscribe"
+                  (Subscription.json ⟨id⟩))))).1.watching
         id =
       none := by
   have asked :
-    ExactJSON.RPC.request? (request other "sessions/unsubscribe" (Subscription.json ⟨id⟩)) =
+    ExactJSON.RPC.request?
+        (ExactJSON.RPC.request other "sessions/unsubscribe" (Subscription.json ⟨id⟩)) =
       some (some other, "sessions/unsubscribe", Subscription.json ⟨id⟩) :=
-    request?_request other "sessions/unsubscribe" #[("subscription", id.value)]
+    request?_request other "sessions/unsubscribe" [("subscription", id.value)]
   show (step s _).1.watches.lookup id = none
   rw [(line_one s _ other _ _ _ asked (read_unsubscribe id) rfl version ready).2]
   change (readyCall _ _ s (.«sessions/unsubscribe» id)).1.watching id = none
@@ -4111,7 +4119,7 @@ theorem Call.request?_op {call : Call} {request : Api.Request} {bytes : List UIn
 /-- A line holding a handshake's call alone is answered as `greet` answers it. -/
 theorem handshake_line (s : State) (v : Value) (asked : Option Id) (method : String)
     (params : Value) (m : Method) (h : ExactJSON.RPC.request? v = some (asked, method, params))
-    (read : Method.reader.fromValue? (.table #[(method, params)]) = .ok m)
+    (read : Method.reader.fromValue? (.tableOf [(method, params)]) = .ok m)
     (greets : m.greets = true) :
     step s (.received (.ok v)) =
       ((greet s asked m).1,
@@ -4124,27 +4132,27 @@ theorem handshake_line (s : State) (v : Value) (asked : Option Id) (method : Str
 /-- A request whose call `Method.reader` reads, on one answer: that answer, with its id. -/
 theorem respondIn_one {v : Value} {id : Id} {method : String} {params : Value} {m : Method}
     (asked : ExactJSON.RPC.request? v = some (some id, method, params))
-    (read : Method.reader.fromValue? (.table #[(method, params)]) = .ok m)
+    (read : Method.reader.fromValue? (.tableOf [(method, params)]) = .ok m)
     (a : Except ExactJSON.RPC.Error Value) :
     respondIn Method.reader (.ok v) [a] = some (ExactJSON.RPC.response id a) := by
   rw [respondIn_request Method.reader asked, call_read Method.reader read a []]
 
 /-- `initialize`'s params read as its call. -/
 theorem read_initialize (asked : Initialize) :
-    Method.reader.fromValue? (.table #[("initialize", asked.json)]) =
+    Method.reader.fromValue? (.tableOf [("initialize", asked.json)]) =
       .ok (.initialize asked.capabilities? asked.clientInfo asked.protocolVersion) :=
   Method.reader_json (.initialize asked.capabilities? asked.clientInfo asked.protocolVersion)
 
 /-- `initialize`, a request `serve` writes, is a request object. -/
 theorem request?_initialize (id : Id) (asked : Initialize) :
-    ExactJSON.RPC.request? (request id "initialize" asked.json) =
+    ExactJSON.RPC.request? (ExactJSON.RPC.request id "initialize" asked.json) =
       some (some id, "initialize", asked.json) := request?_request id "initialize" _
 
 /-- **`initialize` in a fresh connection, in a version `serve` speaks and with a clean name, is
 answered with the welcome**, and nothing else. -/
 theorem step_initialize (s : State) (id : Id) (asked : Initialize) (fresh : s.phase = .fresh)
     (spoken : asked.protocolVersion ∈ versions) (named : ClientName asked.clientInfo.name) :
-    (step s (.received (.ok (request id "initialize" asked.json)))).2 =
+    (step s (.received (.ok (ExactJSON.RPC.request id "initialize" asked.json)))).2 =
       [.respond
           (ExactJSON.RPC.response id
             (.ok
@@ -4168,7 +4176,7 @@ notification of its own that its reader reads. -/
 theorem step_initialized (s : State) (version : String) (v : Value) (params : Value)
     (agreed : s.phase = .negotiated version)
     (asked : ExactJSON.RPC.request? v = some (none, "initialized", params))
-    (read : Method.reader.fromValue? (.table #[("initialized", params)]) = .ok .initialized) :
+    (read : Method.reader.fromValue? (.tableOf [("initialized", params)]) = .ok .initialized) :
     (step s (.received (.ok v))).1.phase = .ready version := by
   rw [handshake_line s v none "initialized" params .initialized asked read rfl]
   simp only [greet, agreed]
@@ -4188,7 +4196,7 @@ theorem step_unclean (s : State) (v : Value) (id : Id) (params : Value)
     (capabilities : Option NoParams) (clientInfo : Info) (version : String)
     (fresh : s.phase = .fresh) (h : ExactJSON.RPC.request? v = some (some id, "initialize", params))
     (read :
-      Method.reader.fromValue? (.table #[("initialize", params)]) =
+      Method.reader.fromValue? (.tableOf [("initialize", params)]) =
         .ok (.initialize capabilities clientInfo version))
     (dirty : ¬ClientName clientInfo.name) :
     step s (.received (.ok v)) =
@@ -4245,7 +4253,7 @@ theorem client_after (s : State) (ev : Event) :
         s.phase = .fresh ∧
           ev = .received (.ok v) ∧
           ExactJSON.RPC.request? v = some (some id, "initialize", params) ∧
-          Method.reader.fromValue? (.table #[("initialize", params)]) =
+          Method.reader.fromValue? (.tableOf [("initialize", params)]) =
             .ok (.initialize capabilities clientInfo version) ∧
           ClientName clientInfo.name ∧ (step s ev).1.client = clientInfo.name := by
   rcases event_line ev with ⟨read, rfl⟩ | notLine
@@ -4293,11 +4301,11 @@ its id performs it as the connection's client and writes nothing else. -/
 theorem subscribe_effects (s : State) (id : Id) (version : String)
     (ready : s.phase = .ready version) (unopened : s.subscription = none)
     (unwatched : s.watching id = none) :
-    (step s (.received (.ok (request id "sessions/subscribe" (.table #[]))))).2 =
+    (step s (.received (.ok (ExactJSON.RPC.request id "sessions/subscribe" (.tableOf []))))).2 =
       [.perform (.stream id) "sessions/subscribe" (.list (.every true false)) [] s.client] := by
-  have asked := request?_request id "sessions/subscribe" #[]
+  have asked := request?_request id "sessions/subscribe" []
   have read :
-    Method.reader.fromValue? (.table #[("sessions/subscribe", .table #[])]) =
+    Method.reader.fromValue? (.tableOf [("sessions/subscribe", .tableOf [])]) =
       .ok .«sessions/subscribe» :=
     Method.reader_json .«sessions/subscribe»
   have parsed : Api.parse (Call.subscribe {}).words = some (.list (.every true false)) :=
@@ -4307,7 +4315,7 @@ theorem subscribe_effects (s : State) (id : Id) (version : String)
   have opens : subscribes "sessions/subscribe" = true := rfl
   have hs := single_request asked
   have hc :
-    Calls Method.reader (.ok (request id "sessions/subscribe" (.table #[]))) =
+    Calls Method.reader (.ok (ExactJSON.RPC.request id "sessions/subscribe" (.tableOf []))) =
       [.«sessions/subscribe»] := by
     rw [Calls_request Method.reader asked, read]
   have fresh : s.subscription = none ∧ (s.watching id).isNone :=

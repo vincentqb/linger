@@ -43,6 +43,7 @@ public section
 
 namespace Linger.App.Serve
 
+open ExactJSON.RPC (request notification)
 open ExactJSON (Value)
 variable {V : Type} {W : Session.Wire.Codec} {live : V → Prop} {screenText : V → List UInt8}
   {rowCount : V → Nat} {getRow : V → Nat → Terminal.Vt.Row} {cursorPos : V → Nat × Nat}
@@ -192,6 +193,7 @@ end
 
 namespace Linger.App.Serve
 
+open ExactJSON.RPC (request notification)
 open ExactJSON (Value)
 
 /-! ## linger's subscriptions -/
@@ -374,7 +376,7 @@ theorem reach_append {σ : Type} (init : σ) (step : σ → Event → σ × List
 its call leaves**: its slot streams, so the line waits for nothing. -/
 theorem stream_line (s : State) (v : Value) (id : Id) (method : String) (params : Value)
     (m : Method) (asked : ExactJSON.RPC.request? v = some (some id, method, params))
-    (read : Method.reader.fromValue? (.table #[(method, params)]) = .ok m)
+    (read : Method.reader.fromValue? (.tableOf [(method, params)]) = .ok m)
     (notGreet : m.greets = false) (version : String) (ready : s.phase = .ready version)
     (streams : (readyCall (some (some id)) (s.nextTicket + maxAsks) s m).2.2 = .stream) :
     (step s (.received (.ok v))).1 = (readyCall (some (some id)) (s.nextTicket + maxAsks) s m).1 := by
@@ -399,7 +401,7 @@ theorem targetHost_ah : ∃ host, targetHost "a@h" = some host := by
 
 /-- `session/history` of the session `a`, as the request 2. -/
 def historyLine : Event :=
-  .received (.ok (request (.integer 2) "session/history" (.table #[("name", .string "a")])))
+  .received (.ok (request (.integer 2) "session/history" (.tableOf [("name", .string "a")])))
 
 /-- **A connection that heard a clean handshake and `session/history` watches the history**, its
 first look not yet come. -/
@@ -411,7 +413,7 @@ theorem reach_history :
   show (step _ historyLine).1 = _
   unfold historyLine
   have read :
-      Method.reader.fromValue? (.table #[("session/history", .table #[("name", .string "a")])]) =
+      Method.reader.fromValue? (.tableOf [("session/history", .tableOf [("name", .string "a")])]) =
         .ok (.«session/history» "a") :=
     Method.reader_json (.«session/history» "a")
   rw [stream_line _ _ _ _ _ _ (request?_request _ _ _) read rfl protocolVersion rfl (by rfl)]
@@ -419,7 +421,7 @@ theorem reach_history :
 
 /-- `session/attach` of the session `a`, writable, as the request 2. -/
 def attachLine : Event :=
-  .received (.ok (request (.integer 2) "session/attach" (.table #[("name", .string "a")])))
+  .received (.ok (request (.integer 2) "session/attach" (.tableOf [("name", .string "a")])))
 
 /-- **A connection that heard a clean handshake and `session/attach` attaches writable**, its
 first read not yet come. -/
@@ -431,7 +433,7 @@ theorem reach_attach :
   show (step _ attachLine).1 = _
   unfold attachLine
   have read :
-      Method.reader.fromValue? (.table #[("session/attach", .table #[("name", .string "a")])]) =
+      Method.reader.fromValue? (.tableOf [("session/attach", .tableOf [("name", .string "a")])]) =
         .ok (.«session/attach» none "a" none) :=
     Method.reader_json (.«session/attach» none "a" none)
   rw [stream_line _ _ _ _ _ _ (request?_request _ _ _) read rfl protocolVersion rfl (by rfl),
@@ -519,7 +521,7 @@ def readOnlyAttachLine : Event :=
   .received
     (.ok
       (request (.integer 2) "session/attach"
-        (.table #[("name", .string "a"), ("readOnly", .boolean true)])))
+        (.tableOf [("name", .string "a"), ("readOnly", .boolean true)])))
 
 /-- **A connection that heard a clean handshake and a read-only `session/attach` attaches
 read-only**, its first read not yet come. -/
@@ -532,8 +534,8 @@ theorem reach_readOnlyAttach :
   unfold readOnlyAttachLine
   have read :
       Method.reader.fromValue?
-          (.table
-            #[("session/attach", .table #[("name", .string "a"), ("readOnly", .boolean true)])]) =
+          (.tableOf
+            [("session/attach", .tableOf [("name", .string "a"), ("readOnly", .boolean true)])]) =
         .ok (.«session/attach» none "a" (some true)) :=
     Method.reader_json (.«session/attach» none "a" (some true))
   rw [stream_line _ _ _ _ _ _ (request?_request _ _ _) read rfl protocolVersion rfl (by rfl),
@@ -557,7 +559,7 @@ theorem reach_readOnlyStream :
 
 /-- `session/attach` of the session `a` of the host `h`, writable, as the request 2. -/
 def farAttachLine : Event :=
-  .received (.ok (request (.integer 2) "session/attach" (.table #[("name", .string "a@h")])))
+  .received (.ok (request (.integer 2) "session/attach" (.tableOf [("name", .string "a@h")])))
 
 /-- **A connection that heard a clean handshake and `session/attach` of a host's session attaches
 writable to it**, its first read not yet come. -/
@@ -569,7 +571,7 @@ theorem reach_farAttach (host : String) (named : targetHost "a@h" = some host) :
   show (step _ farAttachLine).1 = _
   unfold farAttachLine
   have read :
-      Method.reader.fromValue? (.table #[("session/attach", .table #[("name", .string "a@h")])]) =
+      Method.reader.fromValue? (.tableOf [("session/attach", .tableOf [("name", .string "a@h")])]) =
         .ok (.«session/attach» none "a@h" none) :=
     Method.reader_json (.«session/attach» none "a@h" none)
   rw [stream_line _ _ _ _ _ _ (request?_request _ _ _) read rfl protocolVersion rfl (by rfl),
@@ -616,7 +618,7 @@ theorem reach_farSized (host : String) (named : targetHost "a@h" = some host) :
 
 /-- `session/table`, as the request 2. -/
 def tableLine : Event :=
-  .received (.ok (request (.integer 2) "session/table" (.table #[("name", .string "a")])))
+  .received (.ok (request (.integer 2) "session/table" (.tableOf [("name", .string "a")])))
 
 /-- **A connection that heard a clean handshake and `session/table` waits for its table's first
 look**, writable. -/
@@ -628,7 +630,7 @@ theorem reach_tabling :
   show (step _ tableLine).1 = _
   unfold tableLine
   have read :
-      Method.reader.fromValue? (.table #[("session/table", .table #[("name", .string "a")])]) =
+      Method.reader.fromValue? (.tableOf [("session/table", .tableOf [("name", .string "a")])]) =
         .ok (.«session/table» "a" none) :=
     Method.reader_json (.«session/table» "a" none)
   rw [stream_line _ _ _ _ _ _ (request?_request _ _ _) read rfl protocolVersion rfl (by rfl),
@@ -637,7 +639,7 @@ theorem reach_tabling :
 
 /-- `sessions/subscribe`, as the request 2. -/
 def subscribeLine : Event :=
-  .received (.ok (request (.integer 2) "sessions/subscribe" (.table #[])))
+  .received (.ok (request (.integer 2) "sessions/subscribe" (.tableOf [])))
 
 /-- **A connection that heard a clean handshake, `sessions/subscribe` and its listing holds the
 sessions table**, having told its subscriber the records it found, none. -/
@@ -649,7 +651,7 @@ theorem reach_opened :
       (cleanHandshake ++ [subscribeLine]) ++ [.opened (.integer 2) []] from rfl,
     reach_append, reach_append, reach_cleanHandshake]
   have read :
-      Method.reader.fromValue? (.table #[("sessions/subscribe", .table #[])]) =
+      Method.reader.fromValue? (.tableOf [("sessions/subscribe", .tableOf [])]) =
         .ok .«sessions/subscribe» :=
     Method.reader_json .«sessions/subscribe»
   show (step (step _ subscribeLine).1 (.opened (.integer 2) [])).1 = _

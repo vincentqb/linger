@@ -271,38 +271,56 @@ def look (fd : UInt32) : IO (Option (UInt32 × List String × String)) := do
   | .error _ =>
     return none
 
+/-- Read the pipe end `fd` to its end, keeping nothing, and then close it: a probe's standard error,
+which no write fills while this reads it. -/
+private def discardAll (fd : UInt32) : IO Unit := do
+  try
+    repeat
+      let some _ ← read fd 4096 | break
+  finally
+    close fd
+
 /-- The bytes the binary at `exe`, run with `args` and no input, printed, which the process's
 readers read (`Upgrade.readFormats`, `Upgrade.readTakes`), when it ended with status 0 and its
-output ended within the process's `probeMs`, the hang bound (`patient`), since a loaded host slows
-a probe's answer and never changes it, or why it gave no answer: it cannot be run, it printed more
-than an answer holds (`Upgrade.answerCap`), it did not answer in time, or it failed. The binary
-runs in a session and process group of its own, and the daemon reaps it only once it has answered,
-so that its pid stays its group's id: its answer ends when it has ended and its group has closed its
-output, which a child it left in the background holds open as long as it runs. The daemon reads that
-output a read at a time of what the cap leaves room for and a byte more (`Upgrade.room`), and holds
-no more of it than the cap (`Upgrade.gather_size`). As soon as a probe's output passes the cap, or
-once `probeMs` has passed and it has not answered, the probe is killed with its group, SIGKILL, and
-reaped within `probeMs` more (`within`), so that a probe's thread waits for none longer: a
-process that left the probe's group is not reached, and the probe's output is read until that
-process closes it or it passes the cap, which the daemon no longer waits for. A probe whose output
-no thread can start to read (`Os.Shell.dedicated`) is killed and reaped so, and gives no answer. -/
+output ended within the process's `probeMs`, the hang bound (`patient`), since a loaded host slows a
+probe's answer and never changes it, or why it gave no answer: it cannot be run, it printed more
+than an answer holds (`Upgrade.answerCap`), it did not answer in time, or it failed. The binary runs
+in a session and process group of its own, on pipes whose ends the daemon keeps
+(`Os.Shell.trySpawnPiped`), never through Lean's runtime, which reaps a program it starts in the
+background and takes the daemon's SIGCHLD from its signal pipe while it runs one; its input ends at
+once, and what it writes to its errors is read and dropped on a thread of its own, so that no write
+waits on a full pipe. The daemon reaps it only once it has answered, so that its pid stays its
+group's id: its answer ends when it has ended and its group has closed its output, which a child it
+left in the background holds open as long as it runs. The daemon reads that output a read at a time
+of what the cap leaves room for and a byte more (`Upgrade.room`), and holds no more of it than the
+cap (`Upgrade.gather_size`). As soon as a probe's output passes the cap, or once `probeMs` has
+passed and it has not answered, the probe is killed with its group, SIGKILL, and reaped within
+`probeMs` more (`within`), so that a probe's thread waits for none longer: a process that left the
+probe's group is not reached, and the probe's output and errors are read until that process closes
+them or the output passes the cap, which the daemon no longer waits for. A probe whose output or
+errors no thread can start to read (`Os.Shell.dedicated`) is killed and reaped so, and gives no
+answer. -/
 private def probeRun (exe : String) (args : Array String) : IO (Except String ByteArray) := do
   let child ←
-    try
-      IO.Process.spawn
-          { cmd := exe, args, stdin := .null, stdout := .piped, stderr := .null, setsid := true }
-    catch err =>
+    match ← (trySpawnPiped exe args true).toBaseIO with
+    | .ok (.ok child) =>
+      pure child
+    | .ok (.error failure) =>
+      return .error s!"cannot be run: {failure.why}"
+    | .error err =>
       return .error s!"cannot be run: {err}"
+  close child.input
   -- its output until it ends, or `none` once it passes the cap (`Upgrade.gather_eq_some`)
   let reading : IO (Option ByteArray) := do
-    let mut held := ByteArray.empty
-    repeat
-      let chunk ← child.stdout.read (Linger.Session.process.room held).toUSize
-      if chunk.isEmpty then
-        break
-      let some more := Linger.Session.process.gather held chunk | return none
-      held := more
-    return some held
+    try
+      let mut held := ByteArray.empty
+      repeat
+        let some chunk ← read child.output (Linger.Session.process.room held).toUSize | break
+        let some more := Linger.Session.process.gather held chunk | return none
+        held := more
+      return some held
+    finally
+      close child.output
   -- its group, whose id its unreaped leader keeps, ends with it
   let kill : IO Unit := do
     discard <| (signalGroup child.pid 9).toBaseIO
@@ -315,7 +333,16 @@ private def probeRun (exe : String) (args : Array String) : IO (Except String By
       pure printed
     | .error err =>
       kill
+      close child.output
+      close child.errors
       return .error s!"cannot be read: {err}"
+  match ← (Os.Shell.dedicated "the probe's errors" (discardAll child.errors)).toBaseIO with
+  | .ok _ =>
+    pure ()
+  | .error err =>
+    kill
+    close child.errors
+    return .error s!"cannot be read: {err}"
   let deadline := (← monotonicMs) + Linger.Session.process.probeMs
   let mut ended := Reaped.running
   let mut answered := false

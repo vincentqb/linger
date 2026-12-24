@@ -15,6 +15,7 @@ reads and writes, which `Linger.App.CoreSpec` states. -/
 namespace Linger.App.Serve
 
 open ExactJSON (Value)
+open ExactJSON.RPC (request notification)
 
 /-- Whether `session/resize` takes a size is decided. -/
 instance Sizable.decidable (cols rows : Nat) : Decidable (Sizable cols rows) :=
@@ -267,8 +268,8 @@ spelling, nested at most a depth deep, its connection, `M` (`Machine`), its firs
 states read as a phase, a subscription, watches and the listings it waits on, and its transition,
 linger's version and the command line `C`, whose build is this binary's: it reads methods as
 `Method.params` states them (`Params.Reads`): lawfully (`ExactJSON.LawfulValue`), seeing of a value
-what their params see, and refusing a call of a method `serve` answers, of valid params, saying why
-as `Params.callWhy` does; it reads a line's JSON text in any spelling, nested at most
+what their params see, and refusing a call of a method `serve` answers saying why as
+`Params.callWhy` does; it reads a line's JSON text in any spelling, nested at most
 `Listing.depth` deep; it reads its input, in whatever chunks it comes (`Json.run`), as the lines of
 the stream they make (`Received.lines`): each up to its newline, a line of at most `lineCap` bytes
 as its bytes and a longer one as overlong, each once the chunk that ends it is read, and the bytes
@@ -349,7 +350,7 @@ def IsJsonRpc {W : Session.Wire.Codec} (J : Json)
         ∀ (version : String) (v : Value) (params : Value),
           M.phase s = .negotiated version →
             ExactJSON.RPC.request? v = some (none, "initialized", params) →
-            J.reader.fromValue? (.table #[("initialized", params)]) = .ok .initialized →
+            J.reader.fromValue? (.tableOf [("initialized", params)]) = .ok .initialized →
             M.phase (M.step s (.received (.ok v))).1 = .ready version) ∧
     Reached M.init M.step
       (fun s =>

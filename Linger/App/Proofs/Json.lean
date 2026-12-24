@@ -3,6 +3,8 @@ module
 import all Linger.App.CoreCode.Json
 import Linger.App.CoreCode.Codec
 import Linger.App.CoreCode.Serve
+import ExactJSON.Solution.ReadSpecLaws
+public import Linger.App.CoreSpec.Serve
 
 /-! # How `serve` reads its lines, and what it reads and writes as JSON
 
@@ -35,7 +37,8 @@ theorem json_readLine : json.readLine = readLine := rfl
 
 /-- **`serve` reads a line as ExactJSON reads JSON**, nested at most `Listing.depth` deep, in any
 spelling RFC 8259 admits. -/
-theorem readLine_eq : readLine = ExactJSON.Value.read Linger.Display.Listing.depth := rfl
+theorem readLine_eq : readLine = ExactJSON.readSpec Linger.Display.Listing.depth :=
+  funext fun b => ExactJSON.reader_run _ b
 
 /-- `serve` reads a call's request and input as `Call.request?` reads them. -/
 @[simp]

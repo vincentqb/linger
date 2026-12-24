@@ -398,9 +398,9 @@ theorem Remote.relays_rejects_endless :
         Remote.Relays (Remote.endless Remote.relay) Remote.keys id stream typed := by
   intro h
   obtain ⟨m, member, ends⟩ :=
-    (h (.integer 2) [] []).2.1 (.table #[("closed", .null), ("subscription", .integer 2)])
-      (by simp [member?, List.lookup, ExactJSON.RPC.RequestId.value])
-      (by simp [member?, List.lookup])
+    (h (.integer 2) [] []).2.1 (.tableOf [("closed", .null), ("subscription", .integer 2)])
+      (by simp [member?_tableOf, List.lookup, ExactJSON.RPC.RequestId.value])
+      (by simp [member?_tableOf, List.lookup])
   simp [Remote.endless, List.mem_filter, ends] at member
 
 /-- Keys written for a null subscription do not name the attach they were typed into. -/
@@ -409,7 +409,7 @@ theorem Remote.relays_rejects_unnamed :
         Remote.Relays Remote.relay (Remote.unnamed Remote.keys) id stream typed := by
   intro h
   have := (h (.integer 2) [] []).2.2.2.1
-  simp [Remote.unnamed, Remote.keys, Keys.json, member?, List.lookup,
+  simp [Remote.unnamed, Remote.keys, Keys.json, member?_tableOf, List.lookup,
     ExactJSON.RPC.RequestId.value] at this
 
 /-- Keys written as text, a character of each byte, carry no base64 of the key `a`. -/
@@ -418,17 +418,10 @@ theorem Remote.relays_rejects_textKeys :
         Remote.Relays Remote.relay Remote.textKeys id stream typed := by
   intro h
   obtain ⟨text, data, decoded⟩ := (h (.integer 2) [] [0x61]).2.2.2.2
-  simp [Remote.textKeys, Keys.json, member?, List.lookup] at data
+  simp [Remote.textKeys, Keys.json, member?_tableOf, List.lookup] at data
   subst data
   revert decoded
   decide
-
-/-- Keys written with a second `data` member are not written as the spec writes them: the spec's
-params of the key `0` to the attach `2` hold two members, and the doubled ones three. -/
-theorem Remote.keys_rejects_doubled : Remote.doubled ≠ Remote.keys := by
-  intro h
-  have same := congrFun (congrFun h (.integer 2)) [0]
-  simp [Remote.doubled, Remote.keys, Keys.json] at same
 
 /-! ## A remote table -/
 
@@ -493,11 +486,12 @@ theorem Remote.tables_rejects_uncappedFrames :
       (Table.update_subscription (.integer 2) _ none) Remote.big_unadmitted
   have capped :
     Remote.withMember "params" (Remote.withMember "size" Remote.cappedSize)
-        (Serve.notification "session/table/changed"
+        (ExactJSON.RPC.notification "session/table/changed"
           (Table.update (.integer 2) ⟨1, 1001, 0, [], ⟨0, 0, false⟩, "", {}, {}⟩ none)) =
-      Serve.notification "session/table/changed"
+      ExactJSON.RPC.notification "session/table/changed"
         (Table.update (.integer 2) ⟨1, 1000, 0, [], ⟨0, 0, false⟩, "", {}, {}⟩ none) := by
-    decide
+    simp [withMember_tableOf, ExactJSON.RPC.notification, Table.update, Table.Frame.lead,
+      Table.Frame.head, Table.Frame.tail, optional, cappedSize_pair, Int.min_def]
   have right :=
     (Remote.tables (.integer 2)).1 none _ _ ⟨1, 1000, 0, [], ⟨0, 0, false⟩, "", {}, {}⟩
       (Table.update_notification (.integer 2) _ none)
@@ -538,11 +532,12 @@ theorem Remote.tables_rejects_anyTable :
   have named :
     Remote.withMember "params"
         (Remote.withMember "subscription" fun _ => (ExactJSON.RPC.RequestId.integer 2).value)
-        (Serve.notification "session/table/changed"
+        (ExactJSON.RPC.notification "session/table/changed"
           (Table.update (.integer 3) ⟨1, 1, 1, [], ⟨0, 0, false⟩, "", {}, {}⟩ none)) =
-      Serve.notification "session/table/changed"
+      ExactJSON.RPC.notification "session/table/changed"
         (Table.update (.integer 2) ⟨1, 1, 1, [], ⟨0, 0, false⟩, "", {}, {}⟩ none) := by
-    decide
+    simp [withMember_tableOf, ExactJSON.RPC.notification, Table.update, Table.Frame.lead,
+      Table.Frame.head, Table.Frame.tail, optional]
   have right :=
     (Remote.tables (.integer 2)).1 none _ _ _ (Table.update_notification (.integer 2) _ none)
       (Table.update_subscription (.integer 2) _ none) Remote.blank
@@ -562,12 +557,13 @@ theorem Remote.tables_rejects_endlessTable :
       (Table.update_writtenIn (.integer 2) _ _)
   have unclosed :
     Table.Peer.unclosed
-        (Serve.notification "session/table/changed"
+        (ExactJSON.RPC.notification "session/table/changed"
           (Table.update (.integer 2) ⟨1, 1, 1, [], ⟨0, 0, false⟩, "", {}, {}⟩
             (some ⟨{}, "done", 0⟩))) =
-      Serve.notification "session/table/changed"
+      ExactJSON.RPC.notification "session/table/changed"
         (Table.update (.integer 2) ⟨1, 1, 1, [], ⟨0, 0, false⟩, "", {}, {}⟩ none) := by
-    decide
+    simp [Table.Peer.unclosed_tableOf, Table.update, Table.Frame.lead, Table.Frame.head,
+      Table.Frame.tail, optional]
   have right :=
     (Remote.tables (.integer 2)).1 none _ _ _ (Table.update_notification (.integer 2) _ none)
       (Table.update_subscription (.integer 2) _ none) Remote.blank
@@ -608,21 +604,20 @@ theorem Remote.tables_rejects_tableOnly :
   have wrong :=
     h.2.2.2 none
       (ExactJSON.RPC.response (.integer 2)
-        (.ok (.table #[("answer", .string "refused"), ("code", .integer 5)])))
+        (.ok (.tableOf [("answer", .string "refused"), ("code", .integer 5)])))
       (fun params given => by
         rw [notification?_response] at given; cases given)
   have noMethod :
     member? "method"
         (ExactJSON.RPC.response (.integer 2)
-          (.ok (.table #[("answer", .string "refused"), ("code", .integer 5)]))) =
+          (.ok (.tableOf [("answer", .string "refused"), ("code", .integer 5)]))) =
       none := by
-    simp [ExactJSON.RPC.response, member?, List.lookup]
+    simp [ExactJSON.RPC.response, member?_tableOf, List.lookup]
   simp only [RemoteClient.tableOnly, remote_tableRelay, remote_relay, noMethod, reduceCtorEq,
     ↓reduceIte] at wrong
   have := congrArg (fun r => r.2.length) wrong
-  simp only [List.length_nil] at this
-  revert this
-  decide
+  simp [Remote.relay, notification?_response, response?_response, member?_tableOf,
+    Remote.text?] at this
 
 /-! ## A log -/
 

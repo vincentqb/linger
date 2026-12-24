@@ -13,6 +13,7 @@ import all Linger.Session.CoreCode.Wire
 import all Linger.Session.Proofs.Wire
 import Linger.Session.CoreCode.Build
 import Terminal.CoreCode.Mediation
+import Linger.App.Proofs.InFlight
 
 /-! # What each call of a line comes to
 

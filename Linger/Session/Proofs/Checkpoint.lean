@@ -6,6 +6,7 @@ import all Terminal.Proofs.Vt
 import all Terminal.Proofs.Vt.HistoryLaid
 import Linger.Session.Proofs.Machine
 import Linger.Session.CoreSpec.Wrong
+public import Linger.Session.CoreSpec
 
 /-! # The reboot-resume codec theorems
 

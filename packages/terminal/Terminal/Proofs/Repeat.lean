@@ -10,6 +10,7 @@ import all Terminal.Proofs.Render.Pen
 import all Terminal.Proofs.Render.Keeps
 import all Terminal.Proofs.Render.Ends
 import all Terminal.Proofs.Stream
+public import Terminal.CoreSpec
 
 /-! # What REP's character decides
 

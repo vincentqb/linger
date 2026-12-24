@@ -3,6 +3,7 @@ module
 import all Terminal.CoreCode.Render
 import all Terminal.CoreCode.Vt
 import all Terminal.Proofs.Vt
+public import Terminal.CoreSpec
 
 /-! # A restore stream leaves the parser in ground
 

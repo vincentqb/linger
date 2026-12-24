@@ -25,6 +25,7 @@ reaches too, and of the event its kill gives. -/
 
 namespace Linger.App.Serve
 
+open ExactJSON.RPC (request notification)
 open ExactJSON (Value)
 open Terminal
 
@@ -69,10 +70,9 @@ theorem reach_toldOnOpen_handshake :
     reach State.init (toldOnOpen State.subscription step) cleanHandshake =
       reach State.init step cleanHandshake := by
   have initialized :
-    ExactJSON.RPC.request? (notification "initialized" (.table #[])) =
-      some (none, "initialized", .table #[]) := by
-    simp [ExactJSON.RPC.request?, notification, List.lookup, ExactJSON.RPC.params?,
-      ExactJSON.RPC.id?]
+    ExactJSON.RPC.request? (notification "initialized" (.tableOf [])) =
+      some (none, "initialized", .tableOf []) :=
+    notification_request? "initialized" []
   simp only [reach, cleanHandshake, List.foldl_cons, List.foldl_nil]
   rw [toldOnOpen_unopened _ _
       (line_unsubscribing _ _

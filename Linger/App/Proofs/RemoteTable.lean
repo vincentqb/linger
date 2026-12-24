@@ -7,6 +7,7 @@ import all Linger.App.CoreCode.RemoteClient
 import all Linger.App.Proofs.Serve
 import Linger.App.Proofs.Readers
 import all Linger.Session.CoreCode.Wire
+import Linger.App.Proofs.Hosts
 
 /-! # linger takes each frame a host's table sends as it is
 
@@ -18,6 +19,7 @@ scalar its JSON is. So what linger takes of a host's table (`Remote.tableRelay`)
 
 namespace Linger.App.Serve
 
+open ExactJSON.RPC (request notification)
 open ExactJSON (Value)
 
 namespace Table
@@ -99,6 +101,16 @@ theorem mapM_eq_some {α β : Type} {r : α → Option β} {j : β → α} {P : 
       grind
     · rintro ⟨⟨rfl, rfl⟩, px, pxs⟩
       exact ⟨x, (h _ _).mpr ⟨rfl, px⟩, xs, (mapM_eq_some h _ _).mpr ⟨rfl, pxs⟩, rfl, rfl⟩
+
+/-- A reader of an object whose members are by increasing key reads it as it reads the members
+in their order. -/
+theorem read_sorted {α : Type} (read : Value → Option α) (l : List (String × Value))
+    (sorted : ExactJSON.Derive.keysIncrease (l.map (·.1)) = true) (a : Option α)
+    (h : ∀ ms : ExactJSON.Members none, ms.toList = l → read (.table ms) = a) :
+    read (Value.tableOf l) = a := by
+  have pairwise := (ExactJSON.Derive.keysIncrease_iff _).mp sorted
+  rw [ExactJSON.Value.tableOf_sorted pairwise]
+  exact h _ (ExactJSON.Members.toList_ofSorted_none pairwise)
 
 /-- Scalars read back as exactly the characters whose numbers they are. -/
 theorem scalars?_eq_some (l : List Value) (cs : List Char) :
@@ -242,19 +254,31 @@ theorem Modes.read?_eq_some (v : Value) (m : Modes) :
   · intro h
     unfold Modes.read? at h
     split at h
-    · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, count?_eq_some] at h
-      obtain ⟨shape, rfl, mouse, rfl, coding, rfl, h⟩ := h
+    · rename_i members
       split at h
-      · rename_i ok
-        cases h
-        obtain ⟨keys, shaped, tracked, coded⟩ := ok
-        cases keys
-        exact ⟨rfl, shaped, tracked, coded⟩
+      · rename_i listed
+        simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, count?_eq_some] at h
+        obtain ⟨shape, rfl, mouse, rfl, coding, rfl, h⟩ := h
+        split at h
+        · rename_i ok
+          cases h
+          obtain ⟨keys, shaped, tracked, coded⟩ := ok
+          cases keys
+          refine ⟨?_, shaped, tracked, coded⟩
+          rw [← ExactJSON.Value.tableOf_toList members, listed]
+          rfl
+        · cases h
       · cases h
     · cases h
   · rintro ⟨rfl, shaped, tracked, coded⟩
-    simp only [Modes.json, Modes.read?, List.toArray, Option.bind_eq_bind, count?_integer,
-      Option.bind_some]
+    refine
+      read_sorted Modes.read? _
+        (by
+          apply ExactJSON.Derive.keysIncrease_cons
+          repeat refine ExactJSON.Derive.keysIncreaseFrom_cons (ExactJSON.Derive.string_lt rfl) ?_
+          exact ExactJSON.Derive.keysIncreaseFrom_nil)
+        _ fun ms listed => ?_
+    simp only [Modes.read?, listed, Option.bind_eq_bind, count?_integer, Option.bind_some]
     split
     · rfl
     · rename_i no
@@ -265,8 +289,8 @@ one serve-table 2 admits. -/
 theorem Edit.read?_eq_some (v : Value) (e : Edit) :
     Edit.read? v = some e ↔
       v =
-          .table
-            #[("back", .integer e.back), ("dropped", .integer e.rows.dropped),
+          .tableOf
+            [("back", .integer e.back), ("dropped", .integer e.rows.dropped),
               ("erase", .boolean e.erase), ("length", .integer e.length),
               ("rows",
                 .array
@@ -281,21 +305,32 @@ theorem Edit.read?_eq_some (v : Value) (e : Edit) :
   · intro h
     unfold Edit.read? at h
     split at h
-    · rename_i rows
-      obtain ⟨rows⟩ := rows
-      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, count?_eq_some, lines] at h
-      obtain ⟨back, rfl, dropped, rfl, length, rfl, tail, ⟨rfl, adm⟩, h⟩ := h
+    · rename_i members
       split at h
-      · rename_i ok
-        cases h
-        obtain ⟨keys, held, backed, counted, carried⟩ := ok
-        cases keys
-        exact ⟨rfl, held, backed, counted, carried, adm⟩
+      · rename_i rows listed
+        obtain ⟨rows⟩ := rows
+        simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, count?_eq_some, lines] at h
+        obtain ⟨back, rfl, dropped, rfl, length, rfl, tail, ⟨rfl, adm⟩, h⟩ := h
+        split at h
+        · rename_i ok
+          cases h
+          obtain ⟨keys, held, backed, counted, carried⟩ := ok
+          cases keys
+          refine ⟨?_, held, backed, counted, carried, adm⟩
+          rw [← ExactJSON.Value.tableOf_toList members, listed]
+        · cases h
       · cases h
     · cases h
   · rintro ⟨rfl, held, backed, counted, carried, adm⟩
-    simp only [Edit.read?, List.toArray, Option.bind_eq_bind, count?_integer, Option.bind_some,
-      (lines _ e.rows.tail).mpr ⟨rfl, adm⟩]
+    refine
+      read_sorted Edit.read? _
+        (by
+          apply ExactJSON.Derive.keysIncrease_cons
+          repeat refine ExactJSON.Derive.keysIncreaseFrom_cons (ExactJSON.Derive.string_lt rfl) ?_
+          exact ExactJSON.Derive.keysIncreaseFrom_nil)
+        _ fun ms listed => ?_
+    simp only [Edit.read?, listed, List.toArray, Option.bind_eq_bind, count?_integer,
+      Option.bind_some, (lines _ e.rows.tail).mpr ⟨rfl, adm⟩]
     split
     · rfl
     · rename_i no
@@ -335,8 +370,8 @@ most `clipCap` of them, each admitted. -/
 theorem clipsRead?_eq_some (v : Value) (l : Log (Option Terminal.Mediation.Clip)) :
     clipsRead? v = some l ↔
       v =
-          .table
-            #[("dropped", .integer l.dropped),
+          .tableOf
+            [("dropped", .integer l.dropped),
               ("writes", .array (l.tail.map fun c => c.elim .null Clip.json).toArray)] ∧
         l.tail.length ≤ clipCap ∧ ∀ c, some c ∈ l.tail → Clip.Admitted c := by
   have writes := mapM_eq_some clipRead?_eq_some
@@ -344,21 +379,32 @@ theorem clipsRead?_eq_some (v : Value) (l : Log (Option Terminal.Mediation.Clip)
   · intro h
     unfold clipsRead? at h
     split at h
-    · rename_i ws
-      obtain ⟨ws⟩ := ws
-      simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, count?_eq_some, writes] at h
-      obtain ⟨dropped, rfl, tail, ⟨rfl, adm⟩, h⟩ := h
+    · rename_i members
       split at h
-      · rename_i ok
-        cases h
-        obtain ⟨keys, kept⟩ := ok
-        cases keys
-        exact ⟨rfl, kept, fun c mem => adm (some c) mem c rfl⟩
+      · rename_i ws listed
+        obtain ⟨ws⟩ := ws
+        simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, count?_eq_some, writes] at h
+        obtain ⟨dropped, rfl, tail, ⟨rfl, adm⟩, h⟩ := h
+        split at h
+        · rename_i ok
+          cases h
+          obtain ⟨keys, kept⟩ := ok
+          cases keys
+          refine ⟨?_, kept, fun c mem => adm (some c) mem c rfl⟩
+          rw [← ExactJSON.Value.tableOf_toList members, listed]
+        · cases h
       · cases h
     · cases h
   · obtain ⟨tail, dropped⟩ := l
     rintro ⟨rfl, kept, adm⟩
-    simp only [clipsRead?, Option.bind_eq_bind, count?_integer, Option.bind_some,
+    refine
+      read_sorted clipsRead? _
+        (by
+          apply ExactJSON.Derive.keysIncrease_cons
+          repeat refine ExactJSON.Derive.keysIncreaseFrom_cons (ExactJSON.Derive.string_lt rfl) ?_
+          exact ExactJSON.Derive.keysIncreaseFrom_nil)
+        _ fun ms listed => ?_
+    simp only [clipsRead?, listed, Option.bind_eq_bind, count?_integer, Option.bind_some,
       (writes _ tail).mpr
           ⟨rfl, fun c mem x same => by
             subst same; exact adm x mem⟩]
@@ -375,16 +421,16 @@ theorem Frame.writtenIn_iff (f : Frame) (params : Value) :
     f.WrittenIn params ↔
       member? "clipboard" params =
           some
-            (.table
-              #[("dropped", .integer f.passed.clips.dropped),
+            (.tableOf
+              [("dropped", .integer f.passed.clips.dropped),
                 ("writes",
                   .array (f.passed.clips.tail.map fun c => c.elim .null Clip.json).toArray)]) ∧
         member? "cursor" params =
           some (.array #[.integer f.cursor.y, .integer f.cursor.x, .boolean f.cursor.visible]) ∧
         member? "history" params =
           some
-            (.table
-              #[("back", .integer f.passed.history.back),
+            (.tableOf
+              [("back", .integer f.passed.history.back),
                 ("dropped", .integer f.passed.history.rows.dropped),
                 ("erase", .boolean f.passed.history.erase),
                 ("length", .integer f.passed.history.length),
@@ -504,23 +550,25 @@ theorem Frame.read?_eq_some (params : Value) (f : Frame) :
 theorem update_method (id : Id) (f : Frame) (closed : Option Result) :
     member? "method" (notification "session/table/changed" (update id f closed)) =
       some (.string "session/table/changed") := by
-  simp [notification, member?, List.lookup]
+  simp [notification, member?_tableOf, List.lookup]
 
 /-- An update of a table is the notification `session/table/changed`, which carries its
 params. -/
 theorem update_notification (id : Id) (f : Frame) (closed : Option Result) :
-    notification? (notification "session/table/changed" (update id f closed)) =
+    ExactJSON.RPC.notification? (notification "session/table/changed" (update id f closed)) =
       some ("session/table/changed", update id f closed) := notification?_table _ _
 
 /-- An update's params name its subscription. -/
 theorem update_subscription (id : Id) (f : Frame) (closed : Option Result) :
     member? "subscription" (update id f closed) = some id.value := by
-  cases closed <;> simp [update, optional, Frame.lead, Frame.head, Frame.tail, member?, List.lookup]
+  cases closed <;>
+    simp [update, optional, Frame.lead, Frame.head, Frame.tail, member?_tableOf, List.lookup]
 
 /-- An update's params carry how the table ended, on its last update. -/
 theorem update_closed (id : Id) (f : Frame) (closed : Option Result) :
     member? "closed" (update id f closed) = closed.map Result.json := by
-  cases closed <;> simp [update, optional, Frame.lead, Frame.head, Frame.tail, member?, List.lookup]
+  cases closed <;>
+    simp [update, optional, Frame.lead, Frame.head, Frame.tail, member?_tableOf, List.lookup]
 
 /-- An update's frame is written in its params. -/
 theorem update_writtenIn (id : Id) (f : Frame) (closed : Option Result) :
@@ -529,7 +577,7 @@ theorem update_writtenIn (id : Id) (f : Frame) (closed : Option Result) :
   simp only [Frame.lead, Frame.head, Frame.tail, List.cons_append, List.nil_append, List.mem_cons,
     List.not_mem_nil, or_false] at mem
   rcases mem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> cases closed <;>
-    simp [update, optional, Frame.lead, Frame.head, Frame.tail, member?, List.lookup]
+    simp [update, optional, Frame.lead, Frame.head, Frame.tail, member?_tableOf, List.lookup]
 
 end Table
 
@@ -562,12 +610,13 @@ theorem Remote.tableEnd_relay (id : Id) (params : Value) :
   | some
     closed =>
     have read :
-      notification? (Remote.output (.table #[("closed", closed), ("subscription", id.value)])) =
-        some ("session/output", .table #[("closed", closed), ("subscription", id.value)]) :=
+      ExactJSON.RPC.notification?
+          (Remote.output (.tableOf [("closed", closed), ("subscription", id.value)])) =
+        some ("session/output", .tableOf [("closed", closed), ("subscription", id.value)]) :=
       notification?_table _ _
     simp only [Remote.relay, read]
     cases id <;>
-      simp (config := { decide := true }) [member?, List.lookup, Remote.outputFrames,
+      simp (config := { decide := true }) [member?_tableOf, List.lookup, Remote.outputFrames,
         Linger.Session.Wire.inputChunks, ExactJSON.RPC.RequestId.of?, ExactJSON.RPC.RequestId.value]
 
 /-- **linger takes each frame a host's table sends as it is** (`Remote.Tables`). -/
@@ -604,7 +653,8 @@ theorem Remote.Tables.unique {relay : Id → Value → List Session.Wire.Msg} {i
     {t t' : Id → Option Table.Grid → Value → Option Table.Look × List Session.Wire.Msg}
     (h : Remote.Tables t relay id) (h' : Remote.Tables t' relay id) : t id = t' id := by
   funext grid message
-  by_cases update : ∃ params, notification? message = some ("session/table/changed", params)
+  by_cases update :
+    ∃ params, ExactJSON.RPC.notification? message = some ("session/table/changed", params)
   · obtain ⟨params, given⟩ := update
     by_cases named : member? "subscription" params = some id.value
     · by_cases framed : ∃ f : Table.Frame, Table.Admits f ∧ f.WrittenIn params
@@ -616,7 +666,8 @@ theorem Remote.Tables.unique {relay : Id → Value → List Session.Wire.Msg} {i
         rw [h.2.1 grid message params given named none_written,
           h'.2.1 grid message params given named none_written]
     · rw [h.2.2.1 grid message params given named, h'.2.2.1 grid message params given named]
-  · have other : ∀ params, notification? message ≠ some ("session/table/changed", params) :=
+  · have other :
+      ∀ params, ExactJSON.RPC.notification? message ≠ some ("session/table/changed", params) :=
       fun params given => update ⟨params, given⟩
     rw [h.2.2.2 grid message other, h'.2.2.2 grid message other]
 

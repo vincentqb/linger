@@ -13,6 +13,8 @@ import Linger.Session.CoreSpec
 import Linger.Session.WorldCode.Paths
 import Linger.Target.CoreCode.Name
 public import ExactJSON.Codec
+import ExactJSON.Solution.Read
+public import ExactJSON.Solution.Render
 public import Terminal.CoreCode.Render
 import Std.Sync.Mutex
 import Std.Async.System
@@ -870,6 +872,66 @@ def spawnPtyGuarded (cols rows : UInt32) (cwd prog : String) (args : Array Strin
   guardEntries prog (normalPath (← IO.currentDir).toString cwd) (entries.toList.map (·.data.toList))
   spawnPty cols rows cwd prog args reset env
 
+/-- `Os.Shell.trySpawnPiped` of `cmd` with `args`, with the changes `env` to this process's
+environment, in `cwd`, else this process's directory: a program on pipes this process keeps, whose
+end this process reads and reaps itself (`Os.Shell.peekNohang`, `awaitEnding`), as a daemon reads
+its program's, where Lean's runtime reaps a program it starts in the background, unseen by such a
+look, and on Linux takes SIGCHLD from a signal pipe's handler while it runs one. With `isolated` it
+leads a session and process group of its own, else it is in this process's group. A directory goes
+through `/bin/sh`, which changes to it, and a change of the environment through `/usr/bin/env`,
+each of which execs the next, so that the program is the process started. It holds no descriptor of
+this process's but its pipes, so it takes no launch lock (`launch`). Its input ends at once, and the
+caller closes its output and errors (`retireKept`, `drainKept`). Throws when it cannot start. -/
+def startKept (cmd : String) (args : Array String) (isolated : Bool)
+    (env : Array (String × Option String) := #[]) (cwd : Option String := none) :
+    IO Os.Shell.Piped := do
+  let unsets := env.filterMap fun (name, value) => if value.isNone then some name else none
+  let sets := env.filterMap fun (name, value) => value.map (s!"{name}={·}")
+  let changed :=
+    if env.isEmpty then (cmd, args)
+    else ("/usr/bin/env", unsets.flatMap (#["-u", ·]) ++ sets ++ #[cmd] ++ args)
+  let (prog, words) :=
+    match cwd with
+    | some dir => ("/bin/sh", #["-c", "cd -- \"$0\" && exec \"$@\"", dir, changed.1] ++ changed.2)
+    | none => changed
+  match ← Os.Shell.trySpawnPiped prog words isolated with
+  | .ok child =>
+    Os.Shell.close child.input
+    return child
+  | .error failure =>
+    throw (IO.userError s!"could not start {cmd}: {failure.why}")
+
+/-- `startKept` of `cmd`, a linger or a program that starts one, once `guardRun` lets it start. -/
+def spawnKept (cmd : String) (args : Array String) (isolated : Bool)
+    (env : Array (String × Option String) := #[]) (cwd : Option String := none) :
+    IO Os.Shell.Piped := do
+  guardRun cmd cwd env
+  startKept cmd args isolated env cwd
+
+/-- Read `fd`, the output or errors of a program `startKept` started, to its end on a thread of its
+own, and close it: what it read. -/
+def drainKept (fd : UInt32) : IO (Task (Except IO.Error ByteArray)) :=
+  IO.asTask (prio := .dedicated) do
+    try
+      let mut bytes := ByteArray.empty
+      repeat
+        let some chunk ← Os.Shell.read fd 65536 | break
+        bytes := bytes ++ chunk
+      return bytes
+    finally
+      Os.Shell.close fd
+
+/-- Retire `child`, a program `startKept` started whose output and errors no one drains, in a
+check's cleanup: SIGKILL while it is this process's child and unreaped (`signalChild`), then reap
+it under the hang guard, unless what the check ran reaped it, and close its output and errors. -/
+def retireKept (child : Os.Shell.Piped) : IO Unit := do
+  try
+    discard <| signalChild child.pid 9
+    discard <| waitFor hangMs (return (← reapNohang child.pid) != .running)
+  finally
+    Os.Shell.close child.output
+    Os.Shell.close child.errors
+
 /-- The descriptor a connect connected (`Os.Shell.unixConnect`), or a throw that `who` could not
 connect and why: for a check whose later steps rest on the connection. -/
 def connectedOr (who : String) : Except Os.Connect.Failure UInt32 → IO UInt32
@@ -1312,14 +1374,14 @@ structure HeldRun where
 /-- Arm the filter of `repo` (`holdFilter`), run `cmd` with `args` there as the leader of a process
 group of its own, and once the filter holds, kill the group, as a crash, a hang guard or a stopped
 agent kills a command and the Git it runs. A linger it may start keeps its sockets and state in
-scratch (`spawnGuarded`). -/
+scratch (`spawnKept`). The command runs on pipes this process keeps and is reaped last, so that its
+id, the group's, stays its own until the group is killed. -/
 def heldRun (repo : System.FilePath) (cmd : String) (args : Array String) : IO HeldRun := do
   let git := repo / ".git"
   IO.FS.writeFile (git / "armed") ""
-  let child ←
-    spawnGuarded
-        { cmd, args, cwd := some repo.toString, env := fixtureEnv, stdin := .null, stdout := .piped,
-          stderr := .piped, setsid := true }
+  let child ← spawnKept cmd args true (env := fixtureEnv) (cwd := some repo.toString)
+  let stdout ← drainKept child.output
+  let stderr ← drainKept child.errors
   let ended ← IO.mkRef (none : Option UInt8)
   try
     discard <|
@@ -1342,9 +1404,11 @@ def heldRun (repo : System.FilePath) (cmd : String) (args : Array String) : IO H
         discard <| signalGroup child.pid 9
       catch _ =>
         pure ()
-  let out ← child.stdout.readToEnd
-  let err ← child.stderr.readToEnd
-  discard child.wait
+  let text (read : Task (Except IO.Error ByteArray)) : IO String := do
+    return ((← IO.wait read).toOption.bind String.fromUTF8?).getD ""
+  let out ← text stdout
+  let err ← text stderr
+  discard <| awaitEnding child.pid s!"{cmd} to be reaped"
   return {
       ended := (← ended.get), out, err, compared := (← (git / "compared").pathExists)
       held := (← (git / "held").pathExists), locked := (← (git / "index.lock").pathExists) }
@@ -1564,13 +1628,22 @@ def tabRecords (txt : String) : List (String × String) :=
     | [k, v] => some (k, v)
     | _ => none
 
+/-- Canonical text as ExactJSON reads it, within the depth linger reads: the value ExactJSON reads
+of the text (`Value.reader`) when the text is that value's canonical text (`Value.render`), and else
+ExactJSON's reason, or, of a text that reads but is not canonical, that it is not. -/
+def readCanonical (bytes : ByteArray) : Except ExactJSON.ReadError ExactJSON.Value :=
+  match (ExactJSON.Value.reader Linger.Display.Listing.depth).run bytes with
+  | .ok value =>
+    if (ExactJSON.Value.render value).toUTF8.data == bytes.data then .ok value
+    else .error ⟨0, "not the canonical text of the value it reads"⟩
+  | .error e => .error e
+
 /-- The records of a listing `linger ls --porcelain` prints: one session's record a line, its
-canonical JSON read as a record (`Value.readCanonical`, then the record's codec), each record's
-fields as a row holds them (`Record.fields`); a line that is no record's canonical text is left
-out. -/
+canonical JSON read as a record (`readCanonical`, then the record's codec), each record's fields as
+a row holds them (`Record.fields`); a line that is no record's canonical text is left out. -/
 def listingRecords (txt : String) : List (List (String × String)) :=
   ((txt.splitOn "\n").filter (!·.isEmpty)).filterMap fun line => do
-    let value ← (ExactJSON.Value.readCanonical Linger.Display.Listing.depth line.toUTF8).toOption
+    let value ← (readCanonical line.toUTF8).toOption
     let record : Linger.Display.Listing.Record ← (ExactJSON.fromValue? value).toOption
     pure record.fields
 
@@ -2122,27 +2195,16 @@ inductive Json where
   | obj (members : List (String × Json))
   deriving Inhabited
 
-/-- Members by increasing key, each once, the first of each key. -/
-def sortKeys (members : List (String × ExactJSON.Value)) : List (String × ExactJSON.Value) :=
-  members.foldl
-    (fun sorted member =>
-      let rec insert : List (String × ExactJSON.Value) → List (String × ExactJSON.Value)
-        | [] => [member]
-        | first :: rest =>
-          if member.1 < first.1 then member :: first :: rest
-          else if member.1 = first.1 then first :: rest else first :: insert rest
-      insert sorted)
-    []
-
 mutual
-/-- A suite's JSON as ExactJSON's value, each object's members by increasing key. -/
+/-- A suite's JSON as ExactJSON's value, each object's members by increasing key, the first of
+each key (`Value.tableOf`). -/
 def Json.value : Json → ExactJSON.Value
   | .null => .null
   | .bool value => .boolean value
   | .int value => .integer value
   | .str value => .string value
   | .arr items => .array (Json.values items).toArray
-  | .obj members => .table (sortKeys (Json.memberValues members)).toArray
+  | .obj members => .tableOf (Json.memberValues members)
 /-- Each item as ExactJSON's value. -/
 def Json.values : List Json → List ExactJSON.Value
   | [] => []
@@ -2162,25 +2224,25 @@ def Json.ofValue : ExactJSON.Value → Json
   | .decimal _ => .null
   | .string value => .str value
   | .array ⟨items⟩ => .arr (Json.ofValues items)
-  | .table ⟨members⟩ => .obj (Json.ofMembers members)
+  | .table members => .obj (Json.ofMembers members)
 /-- Each item as a suite reads it. -/
 def Json.ofValues : List ExactJSON.Value → List Json
   | [] => []
   | item :: rest => Json.ofValue item :: Json.ofValues rest
 /-- Each member as a suite reads it. -/
-def Json.ofMembers : List (String × ExactJSON.Value) → List (String × Json)
-  | [] => []
-  | (key, item) :: rest => (key, Json.ofValue item) :: Json.ofMembers rest
+def Json.ofMembers {lo : Option String} : ExactJSON.Members lo → List (String × Json)
+  | .nil => []
+  | .cons key _ item rest => (key, Json.ofValue item) :: Json.ofMembers rest
 end
 
 /-- A suite's JSON as canonical text, ExactJSON's (`Value.render`). -/
 def Json.render (value : Json) : String := ExactJSON.Value.render value.value
 
 /-- Canonical text as a suite's JSON, read as ExactJSON reads canonical text, within the depth linger
-reads (`Value.readCanonical`), or ExactJSON's reason: a suite reads every line linger writes so,
-which holds it to writing canonical text. -/
+reads (`readCanonical`), or ExactJSON's reason: a suite reads every line linger writes so, which
+holds it to writing canonical text. -/
 def Json.parse (text : String) : Except String Json :=
-  match ExactJSON.Value.readCanonical Linger.Display.Listing.depth text.toUTF8 with
+  match readCanonical text.toUTF8 with
   | .ok value => .ok (Json.ofValue value)
   | .error e => .error e.text
 

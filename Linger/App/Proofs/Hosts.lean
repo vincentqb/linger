@@ -361,7 +361,7 @@ theorem Remote.heard_refused (messages : List Value) (status : UInt32) :
 theorem Remote.answers_one_two (message : Value) :
     ¬(Remote.answers 1 message = true ∧ Remote.answers 2 message = true) := by
   unfold Remote.answers
-  cases response? message with
+  cases ExactJSON.RPC.response? message with
   | none => simp
   | some read =>
     simp only [Option.any_some, beq_iff_eq]
@@ -513,64 +513,64 @@ theorem Remote.builtBefore_firsts (threshold : Nat) (messages : List Value) :
 /-- **A call's object reads as the call**: a method and its params that are a call's object read
 as that call (`Method.reader`). -/
 theorem reader_object {m : Method} {method : String} {params : Value}
-    (written : m.json = .table #[(method, params)]) :
-    Method.reader.fromValue? (.table #[(method, params)]) = .ok m := by
+    (written : m.json = .tableOf [(method, params)]) :
+    Method.reader.fromValue? (.tableOf [(method, params)]) = .ok m := by
   rw [← written]
   exact Method.reader_json m
 
 /-- `sessions/list`'s params read as its call. -/
 theorem reader_list (p : Listed) :
-    Method.reader.fromValue? (.table #[("sessions/list", p.json)]) =
+    Method.reader.fromValue? (.tableOf [("sessions/list", p.json)]) =
       .ok (Method.«sessions/list» p.names?) := reader_object rfl
 
 /-- `session/attach`'s params read as its call. -/
 theorem reader_attach (p : Attaching) :
-    Method.reader.fromValue? (.table #[("session/attach", p.json)]) =
+    Method.reader.fromValue? (.tableOf [("session/attach", p.json)]) =
       .ok (Method.«session/attach» p.command? p.name p.readOnly?) := reader_object rfl
 
 /-- `session/start`'s params read as its call. -/
 theorem reader_start (p : Starting) :
-    Method.reader.fromValue? (.table #[("session/start", p.json)]) =
+    Method.reader.fromValue? (.tableOf [("session/start", p.json)]) =
       .ok (Method.«session/start» p.args? p.name p.program) := reader_object rfl
 
 /-- `session/resume`'s params read as its call. -/
 theorem reader_resume (p : Named) :
-    Method.reader.fromValue? (.table #[("session/resume", p.json)]) =
+    Method.reader.fromValue? (.tableOf [("session/resume", p.json)]) =
       .ok (Method.«session/resume» p.name) := reader_object rfl
 
 /-- `session/send`'s params read as its call. -/
 theorem reader_send (p : Sending) :
-    Method.reader.fromValue? (.table #[("session/send", p.json)]) =
+    Method.reader.fromValue? (.tableOf [("session/send", p.json)]) =
       .ok (Method.«session/send» p.data p.name) := reader_object rfl
 
 /-- `session/detach`'s params of a session by name read as its call. -/
 theorem reader_detach (p : Named) :
-    Method.reader.fromValue? (.table #[("session/detach", p.json)]) =
+    Method.reader.fromValue? (.tableOf [("session/detach", p.json)]) =
       .ok (Method.«session/detach» (some p.name) none) := reader_object rfl
 
 /-- `session/kill`'s params read as its call. -/
 theorem reader_kill (p : Named) :
-    Method.reader.fromValue? (.table #[("session/kill", p.json)]) =
+    Method.reader.fromValue? (.tableOf [("session/kill", p.json)]) =
       .ok (Method.«session/kill» p.name) := reader_object rfl
 
 /-- `session/rename`'s params read as its call. -/
 theorem reader_rename (p : Renaming) :
-    Method.reader.fromValue? (.table #[("session/rename", p.json)]) =
+    Method.reader.fromValue? (.tableOf [("session/rename", p.json)]) =
       .ok (Method.«session/rename» p.name p.new) := reader_object rfl
 
 /-- `session/capture`'s params read as its call. -/
 theorem reader_capture (p : Capturing) :
-    Method.reader.fromValue? (.table #[("session/capture", p.json)]) =
+    Method.reader.fromValue? (.tableOf [("session/capture", p.json)]) =
       .ok (Method.«session/capture» p.history? p.name) := reader_object rfl
 
 /-- `session/resize`'s params of a session by name read as its call. -/
 theorem reader_resize (p : Resizing) :
-    Method.reader.fromValue? (.table #[("session/resize", p.json)]) =
+    Method.reader.fromValue? (.tableOf [("session/resize", p.json)]) =
       .ok (Method.«session/resize» p.cols (some p.name) p.rows none) := reader_object rfl
 
 /-- `session/wait`'s params read as its call. -/
 theorem reader_wait (p : Named) :
-    Method.reader.fromValue? (.table #[("session/wait", p.json)]) =
+    Method.reader.fromValue? (.tableOf [("session/wait", p.json)]) =
       .ok (Method.«session/wait» p.name) := reader_object rfl
 
 attribute [local simp] Remote.named Remote.attaching List.lookup Api.parse Commands.lookup
@@ -585,7 +585,7 @@ theorem Remote.attach_performed (readOnly : Bool) (t : String) (command : List S
     (name : String) (input : List UInt8) :
     (Remote.call (.attach readOnly t command) name input).bind
         (fun called =>
-          ((Method.reader.fromValue? (.table #[called])).toOption.bind Method.call?).bind
+          ((Method.reader.fromValue? (.tableOf [called])).toOption.bind Method.call?).bind
             fun read => read.request?.toOption) =
       Remote.asked (.attach readOnly t command) name input := by
   cases command with
@@ -626,7 +626,7 @@ request of the command line's call it reads. -/
 theorem Remote.call_performed (request : Api.Request) (name : String) (input : List UInt8) :
     (Remote.call request name input).bind
         (fun called =>
-          ((Method.reader.fromValue? (.table #[called])).toOption.bind Method.call?).bind
+          ((Method.reader.fromValue? (.tableOf [called])).toOption.bind Method.call?).bind
             fun read => read.request?.toOption) =
       Remote.asked request name input := by
   cases request with
@@ -745,7 +745,7 @@ theorem ending_ends (closed : Value) :
 those. -/
 theorem output_notification {update : Value} {value : Value}
     (named : member? "subscription" update = some value) :
-    notification? (Remote.output update) = some ("session/output", update) := by
+    ExactJSON.RPC.notification? (Remote.output update) = some ("session/output", update) := by
   cases update with
   | table members => exact notification?_table "session/output" members
   | _ => simp [member?] at named
@@ -820,7 +820,7 @@ theorem Remote.relays (id : Id) (stream : List (Value × List UInt8)) (typed : L
   · intro message unnotified unanswered
     simp only [Remote.relay, unnotified, unanswered]
   · refine ⟨?_, Base64.encode typed, ?_, Base64.decode_encode typed⟩ <;>
-      simp [Remote.keys, Keys.json, member?, List.lookup]
+      simp [Remote.keys, Keys.json, member?_tableOf, List.lookup]
 
 /-- A relay that writes base64 undecoded shows its text, not the bytes it carries. -/
 theorem Remote.relays_rejects_undecoded :
@@ -834,8 +834,19 @@ theorem Remote.relays_rejects_undecoded :
         (fun update member => by
           simp at member; subst member; exact carried)
         (by simp)).2
-  simp [Remote.undecoded, Remote.keys, Keys.json, Remote.output, member?, List.lookup,
+  simp [Remote.undecoded, Remote.keys, Keys.json, Remote.output, member?_tableOf, List.lookup,
     Base64.encode, Base64.encodeTo, ExactJSON.RPC.RequestId.value, Session.Wire.shown] at shown
+
+/-- A message whose method is `session/output`, its `id` left out, is the object of its members but
+its `id`. -/
+theorem Remote.outputRequest_output (l : List (String × Value))
+    (output : l.lookup "method" = some (.string "session/output")) :
+    Remote.outputRequest (Value.tableOf l) =
+      .tableOf (l.filter fun member => member.1 != "id") := by
+  obtain ⟨ms, eq, listed⟩ := tableOf_members l
+  rw [eq]
+  simp only [Remote.outputRequest, listed, output]
+  exact tableOf_filterKeys l (fun k => k != "id") ms listed
 
 /-- A relay that takes a request of `session/output`, which carries an id, for an update relays a
 line that is neither a notification nor a response. -/
@@ -849,24 +860,26 @@ theorem Remote.relays_rejects_outputRequest :
   have relayed :
     Remote.relay (.integer 2)
         (Remote.outputRequest
-          (.table
-            #[("id", .integer 3), ("jsonrpc", .string "2.0"), ("method", .string "session/output"),
+          (.tableOf
+            [("id", .integer 3), ("jsonrpc", .string "2.0"), ("method", .string "session/output"),
               ("params", Remote.keys (.integer 2) [97])])) =
       [] :=
     (h (.integer 2) [] []).2.2.1
-      (.table
-        #[("id", .integer 3), ("jsonrpc", .string "2.0"), ("method", .string "session/output"),
+      (.tableOf
+        [("id", .integer 3), ("jsonrpc", .string "2.0"), ("method", .string "session/output"),
           ("params", Remote.keys (.integer 2) [97])])
       (notification?_id (k := .integer 3)
-        (by simp [member?, List.lookup, ExactJSON.RPC.RequestId.value]))
-      (by simp [response?, member?, List.lookup])
+        (by simp [member?_tableOf, List.lookup, ExactJSON.RPC.RequestId.value]))
+      (by simp [ExactJSON.RPC.response?, ExactJSON.get?_tableOf, List.lookup])
   have taken :
     Remote.outputRequest
-        (.table
-          #[("id", .integer 3), ("jsonrpc", .string "2.0"), ("method", .string "session/output"),
+        (.tableOf
+          [("id", .integer 3), ("jsonrpc", .string "2.0"), ("method", .string "session/output"),
             ("params", Remote.keys (.integer 2) [97])]) =
       Remote.output (Remote.keys (.integer 2) [97]) := by
-    simp [Remote.outputRequest, Remote.output, List.lookup]
+    rw [Remote.outputRequest_output]
+    · simp [Remote.output]
+    · simp [List.lookup]
   rw [taken, relay_output carried] at relayed
   have shown := congrArg Session.Wire.shown relayed
   rw [shown_outputFrames] at shown

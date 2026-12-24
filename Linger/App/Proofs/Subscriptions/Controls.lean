@@ -27,6 +27,7 @@ and of the event its kill gives. -/
 
 namespace Linger.App.Serve
 
+open ExactJSON.RPC (request notification)
 open ExactJSON (Value)
 open Terminal
 
@@ -36,14 +37,41 @@ open Terminal
 theorem occasion?_typing (n key : Id) (data : String) :
     (typing n key data).occasion? = some (.input, key) := by
   simp only [typing, Event.occasion?, Watch.Occasion.control?, (typing_line n key data).1]
-  simp [Keys.json, member?, List.lookup, Id.of_value]
+  simp [Keys.json, member?_tableOf, List.lookup, Id.of_value]
 
 /-- `session/resize` of a subscription is the occasion of its size (`.resize`) of the watch it
 names. -/
 theorem occasion?_sizing (n key : Id) (cols rows : Nat) :
     (sizing n key cols rows).occasion? = some (.resize, key) := by
   simp only [sizing, Event.occasion?, Watch.Occasion.control?, (sizing_line n key cols rows).1]
-  simp [Sized.json, member?, List.lookup, Id.of_value]
+  simp [Sized.json, member?_tableOf, List.lookup, Id.of_value]
+
+/-- **A line whose request object's method is no control's is the occasion of no watch.** -/
+theorem isOn_request (o : Watch.Occasion) {v : Value} {asked : Option Id} {method : String}
+    {params : Value} (h : ExactJSON.RPC.request? v = some (asked, method, params))
+    (input : method ≠ "session/input") (resize : method ≠ "session/resize") :
+    Event.isOn o (.received (.ok v)) = false := by
+  have unread : Watch.Occasion.control? v = none := by
+    simp only [Watch.Occasion.control?, h]
+    split
+    · simp only [input, resize, ↓reduceIte]
+    · rfl
+  simp only [Event.isOn, Event.occasion?, unread]
+
+/-- A clean handshake is the occasion of no watch. -/
+theorem cleanHandshake_avoids (o : Watch.Occasion) :
+    cleanHandshake.all (fun ev => !Event.isOn o ev) = true := by
+  simp only [cleanHandshake, List.all_cons, List.all_nil,
+    isOn_request o (request?_initialize (.integer 1) _) (by simp) (by simp),
+    isOn_request o request?_initialized (by simp) (by simp), Bool.not_false, Bool.and_true]
+
+/-- `session/table` is the occasion of no watch. -/
+theorem tableLine_isOn (o : Watch.Occasion) : Event.isOn o tableLine = false :=
+  isOn_request o (request?_request (.integer 2) "session/table" _) (by simp) (by simp)
+
+/-- `session/attach` of a host's session is the occasion of no watch. -/
+theorem farAttachLine_isOn (o : Watch.Occasion) : Event.isOn o farAttachLine = false :=
+  isOn_request o (request?_request (.integer 2) "session/attach" _) (by simp) (by simp)
 
 /-- A size of 1 by 1 is one `serve` takes. -/
 theorem sizable_one : Sizable 1 1 := by
@@ -83,16 +111,22 @@ theorem hostless_handshake (a : Watch.Opener) :
     cases a <;> simp [Watch.Opener.method]
   · simp only [hostless, request?_initialized]
 
+/-- The params that name `a@h`, taken for the session of this host before the `@`, name `a`. -/
+theorem hostlessParams_ah :
+    hostlessParams (.tableOf [("name", .string "a@h")]) = .tableOf [("name", .string "a")] := by
+  rw [tableOf_one "name" (.string "a@h")]
+  simp only [hostlessParams, ExactJSON.Members.toList, List.map_cons, List.map_nil,
+    targetSession_ah]
+
 /-- **`session/table` of `a@h` taken for a session of this host** asks for the table of `a`, as
 `tableLine` does. -/
 theorem hostless_tabling (s : State) :
     hostless .table step s
         (.received (.ok (request (.integer 2) "session/table" (Tabling.json ⟨"a@h", none⟩)))) =
       step s tableLine := by
-  have params : Tabling.json ⟨"a@h", none⟩ = .table #[("name", .string "a@h")] := rfl
+  have params : Tabling.json ⟨"a@h", none⟩ = .tableOf [("name", .string "a@h")] := rfl
   rw [params]
-  simp only [hostless, request?_request, Watch.Opener.method, ↓reduceIte, hostlessParams,
-    List.map_toArray, List.map_cons, List.map_nil, targetSession_ah]
+  simp only [hostless, request?_request, Watch.Opener.method, ↓reduceIte, hostlessParams_ah]
   rfl
 
 /-- **`session/attach` of `a@h` taken for a session of this host** attaches to `a`, as
@@ -102,10 +136,9 @@ theorem hostless_attaching (s : State) :
         (.received
           (.ok (request (.integer 2) "session/attach" (Attaching.json ⟨none, "a@h", none⟩)))) =
       step s attachLine := by
-  have params : Attaching.json ⟨none, "a@h", none⟩ = .table #[("name", .string "a@h")] := rfl
+  have params : Attaching.json ⟨none, "a@h", none⟩ = .tableOf [("name", .string "a@h")] := rfl
   rw [params]
-  simp only [hostless, request?_request, Watch.Opener.method, ↓reduceIte, hostlessParams,
-    List.map_toArray, List.map_cons, List.map_nil, targetSession_ah]
+  simp only [hostless, request?_request, Watch.Opener.method, ↓reduceIte, hostlessParams_ah]
   rfl
 
 /-! ## What linger's connection reaches -/
@@ -258,7 +291,7 @@ theorem detachKept_asked {σ D : Type} (reader : ExactJSON.FromValue Method)
     (watching : σ → Id → Option (Watch D)) (step : σ → Event → σ × List Effect) (s : σ) (v : Value)
     (id : Id) (method : String) (params : Value) (m : Method)
     (asked : ExactJSON.RPC.request? v = some (some id, method, params))
-    (read : reader.fromValue? (.table #[(method, params)]) = .ok m)
+    (read : reader.fromValue? (.tableOf [(method, params)]) = .ok m)
     (other : ∀ key, m ≠ .«session/detach» none (some key)) :
     detachKept reader watching step s (.received (.ok v)) = step s (.received (.ok v)) := by
   simp only [detachKept, asked, read]
@@ -287,7 +320,7 @@ theorem detachKept_attach :
         (cleanHandshake ++ [attachLine]) =
       reach State.init step (cleanHandshake ++ [attachLine]) := by
   have read :
-    Method.reader.fromValue? (.table #[("session/attach", .table #[("name", .string "a")])]) =
+    Method.reader.fromValue? (.tableOf [("session/attach", .tableOf [("name", .string "a")])]) =
       .ok (.«session/attach» none "a" none) :=
     Method.reader_json (.«session/attach» none "a" none)
   refine reach_along _ _ fun s ev mem => ?_
@@ -318,7 +351,7 @@ theorem unsubscribeKept_asked {σ D : Type} (reader : ExactJSON.FromValue Method
     (watching : σ → Id → Option (Watch D)) (step : σ → Event → σ × List Effect) (s : σ) (v : Value)
     (id : Id) (method : String) (params : Value) (m : Method)
     (asked : ExactJSON.RPC.request? v = some (some id, method, params))
-    (read : reader.fromValue? (.table #[(method, params)]) = .ok m)
+    (read : reader.fromValue? (.tableOf [(method, params)]) = .ok m)
     (other : ∀ key, m ≠ .«sessions/unsubscribe» key) :
     unsubscribeKept reader watching step s (.received (.ok v)) = step s (.received (.ok v)) := by
   simp only [unsubscribeKept, asked, read]
@@ -341,7 +374,7 @@ theorem unsubscribeKept_attach :
         (cleanHandshake ++ [attachLine]) =
       reach State.init step (cleanHandshake ++ [attachLine]) := by
   have read :
-    Method.reader.fromValue? (.table #[("session/attach", .table #[("name", .string "a")])]) =
+    Method.reader.fromValue? (.tableOf [("session/attach", .tableOf [("name", .string "a")])]) =
       .ok (.«session/attach» none "a" none) :=
     Method.reader_json (.«session/attach» none "a" none)
   refine reach_along _ _ fun s ev mem => ?_
@@ -430,7 +463,11 @@ theorem SubscriptionsExact.rejects_keepsOn_input_table :
   have held := h.2.2.1 (cleanHandshake ++ [tableLine, .tabled (.integer 2) { grid := blankGrid }])
   simp only [Machine.keepsOn, impl] at held
   rw [reach_avoiding (f := keepsOn (D := Session.wire.D) .input .table State.watching step) (g :=
-      step) _ (Event.isOn .input) (keepsOn_off .input .table State.watching step) _ rfl,
+      step) _ (Event.isOn .input) (keepsOn_off .input .table State.watching step) _
+      (by
+        simp only [List.all_append, cleanHandshake_avoids, List.all_cons, List.all_nil,
+          tableLine_isOn, Bool.not_false, Bool.true_and, Bool.and_true]
+        rfl),
     reach_tabled] at held
   obtain ⟨chunks, flat, fenced⟩ :=
     (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) (Base64.encode [97]) [97] 1 1
@@ -493,7 +530,11 @@ theorem SubscriptionsExact.rejects_keepsOn_resize_table :
   have held := h.2.2.1 (cleanHandshake ++ [tableLine, .tabled (.integer 2) { grid := blankGrid }])
   simp only [Machine.keepsOn, impl] at held
   rw [reach_avoiding (f := keepsOn (D := Session.wire.D) .resize .table State.watching step) (g :=
-      step) _ (Event.isOn .resize) (keepsOn_off .resize .table State.watching step) _ rfl,
+      step) _ (Event.isOn .resize) (keepsOn_off .resize .table State.watching step) _
+      (by
+        simp only [List.all_append, cleanHandshake_avoids, List.all_cons, List.all_nil,
+          tableLine_isOn, Bool.not_false, Bool.true_and, Bool.and_true]
+        rfl),
     reach_tabled] at held
   have kept :=
     (((((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) "" [] 1 1 (.ok .null)
@@ -540,7 +581,11 @@ theorem SubscriptionsExact.rejects_keepsOn_resize_stream :
   have held := h.2.2.1 (cleanHandshake ++ [farAttachLine, .read (.integer 2) [] {}])
   simp only [Machine.keepsOn, impl] at held
   rw [reach_avoiding (f := keepsOn (D := Session.wire.D) .resize .stream State.watching step) (g :=
-      step) _ (Event.isOn .resize) (keepsOn_off .resize .stream State.watching step) _ rfl,
+      step) _ (Event.isOn .resize) (keepsOn_off .resize .stream State.watching step) _
+      (by
+        simp only [List.all_append, cleanHandshake_avoids, List.all_cons, List.all_nil,
+          farAttachLine_isOn, Bool.not_false, Bool.true_and, Bool.and_true]
+        rfl),
     reach_farStream host named] at held
   have kept :=
     (((((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) "" [] 1 1 (.ok .null)
@@ -661,7 +706,7 @@ theorem SubscriptionsExact.rejects_partedEnds :
   have held := h.2.2.1 (cleanHandshake ++ [attachLine, .read (.integer 2) [] {}])
   simp only [Machine.partedEnds, impl] at held
   rw [reach_avoiding (f := partedEnds step) (g := step) _ (Event.isOn .parting)
-      (partedEnds_off step) _ rfl,
+      (partedEnds_off step) _ (avoids_lines (o := .parting) rfl rfl _ rfl),
     reach_stream] at held
   have readOnly :=
     (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) "" [] 1 1 (.ok .null)
@@ -683,7 +728,8 @@ theorem SubscriptionsExact.rejects_keepsOn_parting_stream :
         [attachLine, .read (.integer 2) [] {}, sizing (.integer 3) (.integer 2) 1 1])
   simp only [Machine.keepsOn, impl] at held
   rw [reach_avoiding (f := keepsOn (D := Session.wire.D) .parting .stream State.watching step) (g :=
-      step) _ (Event.isOn .parting) (keepsOn_off .parting .stream State.watching step) _ rfl,
+      step) _ (Event.isOn .parting) (keepsOn_off .parting .stream State.watching step) _
+      (avoids_lines (o := .parting) rfl rfl _ rfl),
     reach_nearSized] at held
   have drained :=
     (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) "" [] 1 1 (.ok .null)
@@ -706,7 +752,8 @@ theorem SubscriptionsExact.rejects_keepsOn_reply_stream :
         [farAttachLine, .read (.integer 2) [] {}, sizing (.integer 3) (.integer 2) 1 1])
   simp only [Machine.keepsOn, impl] at held
   rw [reach_avoiding (f := keepsOn (D := Session.wire.D) .reply .stream State.watching step) (g :=
-      step) _ (Event.isOn .reply) (keepsOn_off .reply .stream State.watching step) _ rfl,
+      step) _ (Event.isOn .reply) (keepsOn_off .reply .stream State.watching step) _
+      (avoids_lines (o := .reply) rfl rfl _ rfl),
     reach_farSized host named] at held
   have heard :=
     (((held protocolVersion rfl).2.2.2.2.1 (.integer 2) (.integer 3) "" [] 1 1 (.ok .null)
@@ -894,7 +941,7 @@ theorem SubscriptionsExact.rejects_keysTyped :
   rw [keysTyped_unread _ _ _ _ _ halfPixel_unread] at unread
   rw [keysTyped_typing, unread] at unsubscribed
   simp [ExactJSON.RPC.response, ExactJSON.RPC.Error.value, noSuchSubscription,
-    ExactJSON.RPC.invalidParams, unreadStroke] at unsubscribed
+    ExactJSON.RPC.invalidParams, unreadStroke, tableOf_eq_tableOf_iff, List.lookup] at unsubscribed
 
 end
 

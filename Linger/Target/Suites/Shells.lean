@@ -3,7 +3,7 @@ module
 public import Verify.Harness
 import Linger.App.CoreCode.RemoteClient
 import Linger.App.CoreCode.Serve
-import ExactJSON.Read
+import ExactJSON.Solution.Read
 import Linger.Target.WorldCode.Checks
 
 public section
@@ -68,10 +68,10 @@ def run : IO UInt32 :=
     Os.Shell.chmod (real / "linger").toString 0o755
     let (wrote, _) ←
       through root real ["sh", "-c", "linger serve"]
-          (Linger.App.Serve.remote.lines "shells-suite" "sessions/list" (.table #[])).toUTF8.toList
+          (Linger.App.Serve.remote.lines "shells-suite" "sessions/list" (.tableOf [])).toUTF8.toList
     let messages :=
       ((String.fromUTF8? wrote).getD "").splitOn "\n" |>.filterMap fun line =>
-        (ExactJSON.Value.read Linger.Display.Listing.depth line.toUTF8).toOption
+        ((ExactJSON.Value.reader Linger.Display.Listing.depth).run line.toUTF8).toOption
     expect (Linger.App.Serve.Remote.heard messages 0 matches .answered .done _)
         "this linger, run as linger serve through a shell, shakes hands and answers sessions/list"
 

@@ -1001,7 +1001,9 @@ theorem deep (protocol : EndingProtocol boot load step peers terminal)
   rw [asked, Bool.not_true, Bool.false_or] at only
   cases ending? : (ev.ends true).isSome
   · rw [ending?, Bool.false_or] at only
-    cases ev <;> simp_all [Event.kills, Driver.eventDepth]
+    cases ev with
+    | msg _ _ => exact Nat.lt_succ_self 2
+    | _ => simp [Event.kills] at only
   · exact absurd ((exit_iff protocol ⟨pre, unended, reached'⟩ ev).mpr ending?) stays
 
 /-- **`run_refines`, at every state the machine reaches before its session ended**: with every
@@ -1057,8 +1059,14 @@ theorem feedback_alive (protocol : EndingProtocol boot load step peers terminal)
       (fun _ ev reached stays => reached_step protocol reached ev stays)
       (fun s ev reached shallow asks => ?_) ⟨pre, unended, reached⟩ running fun ev mem => ?_
   · have ending? := (exit_iff protocol reached ev).mp asks
-    cases ev <;> simp_all [Driver.eventDepth, Event.ends]
-  · rcases failures ev mem with rfl | ⟨id, rfl⟩ <;> simp [Driver.eventDepth]
+    cases ev with
+    | childExited _ => exact absurd shallow (by decide : ¬(3 : Nat) < 2)
+    | stopped _ => exact absurd shallow (Nat.lt_irrefl 2)
+    | signal _ => exact absurd shallow (by decide : ¬(3 : Nat) < 2)
+    | _ => simp [Event.ends] at ending?
+  · rcases failures ev mem with rfl | ⟨_, rfl⟩
+    · decide
+    · exact Nat.lt_succ_self 1
 
 /-- **`run_stop_exits`, at every state the machine reaches before its session ended**: once an
 event's effects stop the program, a driver that performs the model exits. -/

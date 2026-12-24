@@ -595,7 +595,7 @@ theorem calls_counted (s : State) (read : Except ExactJSON.ReadError Value) (lim
   | some asked =>
     obtain ⟨v, method, params, rfl, request⟩ := single_some hs
     have calls := Calls_request Method.reader request
-    cases hm : Method.reader.fromValue? (.table #[(method, params)]) with
+    cases hm : Method.reader.fromValue? (.tableOf [(method, params)]) with
     | error e =>
       rw [hm] at calls
       have none : Calls Method.reader (.ok v) = [] := calls

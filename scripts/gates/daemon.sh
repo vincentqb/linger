@@ -361,8 +361,10 @@ done
       'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*.lean')" ] \
   || fail "an IO module makes a stop signal's event, which only Linger.Session.process.endOfRound gives the session"
 # The daemon reads the signal pipe once a round; the loop's module names `signalRead` once more, in
-# its list of the os package's calls (`loop_off_disk`, below), which the count skips.
+# its list of the os package's calls (`loop_off_disk`, below), which the count skips, as it skips
+# the checks of the world claims, which are no part of the program and read a pipe of their own.
 [ "$(code_grep '(^|[^[:alnum:]_.])signalRead([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Suites/*' \
+    ':!Linger/*/WorldCode/Checks.lean' \
     | grep -vc '^Linger/Session/WorldCode/Daemon/Loop[.]lean:[0-9]*:  kill signalGroup signalSession signalRead ')" -eq 1 ] \
   || fail "the program reads the signal pipe other than once a round, in the daemon's poll, as Os.Signal.Piped's reads"
 # A daemon's checkpoint saves and record writes start on the disk's writer, as the process's `ask`
@@ -583,7 +585,7 @@ code_grep '^[[:space:]]+Linger[.]Session[.]queue[.]offer infoReplyCap acc [(]Byt
 # (`upgrade_continues`); the daemon reads no stream whole. Linger.Session.Suites.Upgrade refuses a
 # probe that prints past the cap and kills its group.
 for tie in \
-  'let chunk ← child[.]stdout[.]read [(]Linger[.]Session[.]process[.]room held[)][.]toUSize if chunk[.]isEmpty then break let some more := Linger[.]Session[.]process[.]gather held chunk [|] return none held := more' \
+  'let some chunk ← read child[.]output [(]Linger[.]Session[.]process[.]room held[)][.]toUSize [|] break let some more := Linger[.]Session[.]process[.]gather held chunk [|] return none held := more' \
   'let answer := match ← IO[.]wait printed with [|] [.]ok [(]some bytes[)] => bytes [|] _ => ByteArray[.]empty match ended with [|] [.]exited 0 => return [.]ok answer'; do
   flat_has "$daemon_code" "$tie" \
     || fail "a probe of the binary an upgrade names is read other than through the capped gather, Linger.Session.process.gather, or its bytes reach the readers other than whole: $tie"
@@ -616,3 +618,69 @@ stty_bad="$(code_grep '(^|[^[:alnum:]_])(termRaw|termRestore)([^[:alnum:]_]|$)' 
 [ -z "$stty_bad" ] || {
   printf '%s\n' "$stty_bad" >&2
   fail "a module other than the attach client and the chooser sets a terminal (termRaw, termRestore)"; }
+# A daemon hears its program end through its signal pipe (`stop_heard`, `Os.Signal.Piped`). Lean's
+# runtime reaps each program it starts in the background, by its id, so that linger's own reap of
+# it finds none, and on Linux, while a program it started runs, takes SIGCHLD from the pipe's
+# handler, which it leaves at its default action once the last has ended. So the program starts a
+# program through the runtime (`IO.Process.spawn`, `output`, `run`) at three places alone, which
+# only a command runs, never a daemon: `Tool.run`, which only the export and a terminal's `stty`
+# run (`tool_bad`, `stty_bad`), `spawnDetached`, which only a command's start of its daemon runs
+# (session.sh), and the chooser's attach (selector.sh). Everything else starts its programs on
+# pipes whose ends linger keeps, or on a terminal (`Os.Shell.trySpawnPiped`, `spawnPty`), and
+# reaps each itself.
+runtime_starts="$(code_grep '(^|[^[:alnum:]_])Process[.](spawn|output|run)([^[:alnum:]_]|$)' 'Linger/*.lean' \
+    'packages/*.lean' ':!Linger/*/Suites/*' ':!packages/*/Suites/*' ':!Linger/*/WorldCode/Checks.lean' \
+    ':!packages/*/WorldCode/Checks.lean' ':!packages/*/WorldCode/Checks/*' \
+  | sed -E 's/^([^:]+):[0-9]+:[[:space:]]*/\1: /')"
+os_code="$(awk '{ $1 = $1; printf "%s ", $0 }' packages/os/Os/WorldCode.lean)"
+[ "$runtime_starts" = 'Linger/Selector/WorldCode.lean: let child ← IO.Process.spawn { cmd := executable, args := attach target readOnly }
+packages/os/Os/WorldCode.lean: IO.Process.spawn
+packages/os/Os/WorldCode.lean: IO.Process.spawn' ] \
+  && flat_has "$os_code" 'holdingStdio <[|] IO[.]Process[.]spawn [{] cmd := "/bin/sh", args := #[[]"-c", detachScript, "sh", log, mask,' \
+  && flat_has "$os_code" 'throw [(]← noThread s!"Tool[.]run for [{]exe[}]"[)] let child ← IO[.]Process[.]spawn [{] cmd := exe, args, cwd := some [(]System[.]FilePath[.]mk "/"[)], env,' \
+  || fail "a program starts through Lean's runtime other than in Tool.run, spawnDetached or the chooser's attach, which no daemon runs: $runtime_starts"
+# Nor does a declaration that makes or adopts a signal pipe, in a check or a suite as in the
+# program, start one through the runtime, itself or by a declaration of the harness that does.
+# Each declaration is read alone, from the line in column 0 that begins it to the next, without
+# its doc comment, its backticked spans or its comments, as `G_STARTS` and `G_MAKES` say; with
+# `G_NAMES`, the names of those that match `G_STARTS` are printed instead.
+# shellcheck disable=SC2016  # $0 below is awk's record; single quotes are the point
+PIPE_AWK='
+BEGIN { mk = ENVIRON["G_MAKES"]; st = ENVIRON["G_STARTS"]; names = ENVIRON["G_NAMES"] }
+function flush() {
+  if (unit != "" && !doc) {
+    if (names != "") {
+      if (unit ~ st) {
+        h = head; sub(/^.*(def|abbrev|instance)[[:space:]]+/, "", h); sub(/[[:space:]].*$/, "", h)
+        print h; hits++ } }
+    else if (unit ~ mk && unit ~ st) { printf "%s:%d: %s\n", file, line, head; hits++ } }
+  unit = ""; doc = 0 }
+FNR == 1 { flush() }
+/^([/]-|@[[]|#|((private|protected|public|noncomputable|partial|unsafe|meta)[[:space:]]+)*(def|abbrev|instance|theorem|lemma|opaque|axiom|example|structure|inductive|class|section)([[:space:]]|$)|(namespace|end|mutual)([[:space:]]|$)|(open|variable)[[:space:]])/ {
+  flush(); file = FILENAME; line = FNR; head = $0; doc = ($0 ~ /^[/]-/) }
+{ code = ""; rest = $0
+  sub(/^[[:space:]]*--.*$/, "", rest); sub(/[[:space:]]--[[:space:]].*$/, "", rest)
+  while ((i = index(rest, "`")) > 0) {
+    j = index(substr(rest, i + 1), "`")
+    if (j == 0) break
+    code = code substr(rest, 1, i - 1) " "
+    rest = substr(rest, i + j + 1) }
+  unit = unit " " code rest }
+END { flush(); exit (hits > 0 ? 0 : 1) }'
+runtime_re='(^|[^[:alnum:]_])Process[.](spawn|output|run)([^[:alnum:]_]|$)'
+harness_starts="$(G_NAMES=1 G_STARTS="$runtime_re" awk "$PIPE_AWK" Verify/Harness.lean | sort -u \
+  | sed 's/[.]/[.]/g' | paste -s -d '|' -)"
+pipe_re='(^|[^[:alnum:]_])(signalPipe|adoptSignalPipe)([^[:alnum:]_]|$)'
+lean_files="$(git ls-files -- '*.lean')"
+# shellcheck disable=SC2086  # one tracked path per word
+pipe_makers="$(G_MAKES="$pipe_re" G_STARTS='.' awk "$PIPE_AWK" $lean_files /dev/null || true)"
+# shellcheck disable=SC2086  # one tracked path per word
+pipe_bad="$(G_MAKES="$pipe_re" \
+    G_STARTS="(^|[^[:alnum:]_.])((IO[.])?Process[.](spawn|output|run)|(Os[.]Shell[.])?(Tool[.]run|spawnDetached)|(Verify[.]Harness[.])?($harness_starts))([^[:alnum:]_]|\$)" \
+    awk "$PIPE_AWK" $lean_files /dev/null || true)"
+case "$harness_starts" in *spawnGuarded*) ;; *) fail "the gate no longer finds the harness's starts through Lean's runtime (spawnGuarded): $harness_starts" ;; esac
+printf '%s\n' "$pipe_makers" | grep -q '^Linger/Session/WorldCode/Daemon[.]lean:' \
+  || fail "the gate no longer finds the daemon's making of its signal pipe"
+[ -z "$pipe_bad" ] || {
+  printf '%s\n' "$pipe_bad" >&2
+  fail "a declaration that makes or adopts a signal pipe starts a program through Lean's runtime, whose reaps and SIGCHLD handler take the pipe's"; }
