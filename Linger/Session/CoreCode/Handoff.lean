@@ -267,6 +267,17 @@ def rTerminal : R Vt.Vt := fun l => do
   let c ← Checkpoint.loadBytes ⟨blob.toArray⟩
   some (c.vt, l)
 
+/-- What a session tells of the saves of its checkpoint: whether its last save failed, whether
+the one that runs is late, and when the last that landed was asked. -/
+def wSaves (v : Saves) : List UInt8 := wBool v.failed ++ wBool v.late ++ wOpt wNat v.landed
+
+/-- Inverse of `wSaves`. -/
+def rSaves : R Saves := fun l => do
+  let (failed, l) ← rBool l
+  let (late, l) ← rBool l
+  let (landed, l) ← rOpt rNat l
+  some ({ failed, late, landed }, l)
+
 /-- The session's state, every field in the order the state declares them. -/
 def wState (s : State) : List UInt8 :=
   wTerminal s.vt ++ wScan s.scan ++ wList wClient s.clients ++ wFields s.fields ++
@@ -287,12 +298,14 @@ def wState (s : State) : List UInt8 :=
     wBool s.ready ++
     wOpt wBytes s.status ++
     wBool s.unseenLines ++
-    wOpt wProgress s.progress
+    wOpt wProgress s.progress ++
+    wSaves s.told
 
 /-- Inverse of `wState` for a state whose terminal's parser is quiet, in a handoff of format
 `v`. A handoff of a format before 4 holds whether output was recent, which no status reads now,
 after `tickOutSeq`, and neither lines in the history nor a declared progress: nothing then
-recorded either, so the session starts with none. -/
+recorded either, so the session starts with none. One of a format before 15 holds nothing of the
+session's saves, which its daemon told nobody: the session tells none until one ends. -/
 def rState (v : Nat) : R State := fun l => do
   let (vt, l) ← rTerminal l
   let (scan, l) ← rScan l
@@ -318,10 +331,11 @@ def rState (v : Nat) : R State := fun l => do
   let (status, l) ← if v < 3 then some (none, l) else rOpt rBytes l
   let (unseenLines, l) ← if v < 4 then some (false, l) else rBool l
   let (progress, l) ← if v < 4 then some (none, l) else rOpt rProgress l
+  let (told, l) ← if v < 15 then some ({}, l) else rSaves l
   some
     ({ vt, scan, clients, fields, metaKv, ended, dirty, lastCkptMs, attachSeq, outSeq, lookSeq,
         asking, notice, running, finished, tickOutSeq, lastOutMs, observed, ready, status,
-        unseenLines, progress },
+        unseenLines, progress, told },
       l)
 
 /-- One connection a daemon hands over. -/

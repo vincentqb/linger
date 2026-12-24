@@ -141,6 +141,9 @@ structure StateRec where
   /-- The progress the program last declared with ConEmu's OSC `9;4`, as the mediator heard it;
   `none` before any report and after one that removes it. -/
   private progress : Option Mediation.Progress := none
+  /-- What the session tells of the saves of its checkpoint, as it heard them (`Saves.hear`): only
+  a save's end and its deadline, which the runtime feeds it, change it. -/
+  private told : Saves := {}
 
 /-- The session's state, as the headline theorems name it: a definition over the sealed record
 `StateRec`, because `Challenge.lean` declares the type as a hole the program fills. -/
@@ -183,6 +186,9 @@ it said it is ready and the status text it last gave. -/
 def State.owned (s : State) : Owned :=
   { title := s.vt.windowTitle, asks := s.asking, notice := s.notice, commands := s.commands,
     observed := s.observed, ready := s.ready, status := s.status, progress := s.progress }
+
+/-- What the session tells of the saves of its checkpoint, as the headline theorems observe it. -/
+def State.saves (s : State) : Saves := s.told
 
 -- No `deriving` clause at all. `Inhabited` would need `Inhabited Vt`, a public door out of
 -- the `Vt` seal admitting a zero-column screen, and `Repr` would need `Repr Vt`, whose
@@ -469,6 +475,8 @@ def infoFields (s : State) : List (String × String) :=
     [("cols", toString s.vt.colCount), ("rows", toString s.vt.rowCount),
       ("cursorx", toString s.vt.cursorPos.1), ("cursory", toString s.vt.cursorPos.2),
       ("alt", toString s.vt.inAlt), ("outseq", toString s.outSeq)] ++
+    -- what the session tells of its saves, as it heard them (`saves_told`)
+    s.told.fields ++
     (match s.ended with
     | some ending => endingFields ending
     | none => []) ++
@@ -915,8 +923,10 @@ def step (s : State) (ev : Event) : State × List (Effect Plan) :=
   | .observed observation => ({ s with observed := some observation }, [])
   | .checkpointFailed =>
     -- Keep the attempt time: retry at the next cadence, without needing more
-    -- output and without spinning while storage remains unavailable.
-    ({ s with dirty := true }, [])
+    -- output and without spinning while storage remains unavailable; the record tells it
+    ({ s with
+        dirty := true, told := s.told.hear .checkpointFailed },
+      [])
   | .notified datagram =>
     ({ s with
         ready := s.ready || Notify.ready [datagram],
@@ -926,6 +936,12 @@ def step (s : State) (ev : Event) : State × List (Effect Plan) :=
     -- the connection's record counts what the daemon dropped of its input, which its `info`
     -- answers tell; a drop of a connection the session holds no record of changes nothing
     (s.countDrop id bytes, [])
+  | .checkpointSaved wallS =>
+    -- the save asked at `wallS` landed: the session's checkpoint holds its state as of then
+    ({ s with told := s.told.hear (.checkpointSaved wallS) }, [])
+  | .checkpointLate =>
+    -- the save that runs passed its deadline: the record tells it late until it ends
+    ({ s with told := s.told.hear .checkpointLate }, [])
 
 /-- Removing a client can only take focus away. -/
 private theorem focused_dropClient (s : State) (id : Nat) (h : (s.dropClient id).focused = true) :

@@ -203,6 +203,13 @@ inductive Event where
   | observed (observation : Observation)
   /-- The last `.checkpoint` effect failed to save. -/
   | checkpointFailed
+  /-- A save of the session's checkpoint landed: the one asked at `wallS`, by the real-time clock
+  in seconds since the epoch, the moment whose state it holds. The runtime hears it once the save
+  is on disk, as it hears a save fail. -/
+  | checkpointSaved (wallS : Nat)
+  /-- The save of the session's checkpoint that runs has not landed `Disk.waitMs` after it was
+  asked: the runtime's deadline for it passed, once. -/
+  | checkpointLate
   /-- The program sent the session this notification, one datagram to the socket its
   `NOTIFY_SOCKET` names, as `sd_notify` sends one, of at most `Notify.cap` bytes. -/
   | notified (datagram : List UInt8)

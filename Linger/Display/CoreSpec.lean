@@ -258,7 +258,8 @@ name; the status and how a saved session ended, from the caller and the name's e
 its attention, from the same reply or record;
 `pid` and `cmd`, which tell a busy daemon or a peer's row; `source`, which marks a row a source
 linger only reads, as a saved tmux pane's, gives; `reach`, which says how the listing's linger
-reaches the session's daemon; the description, which only the user
+reaches the session's daemon; `savefailed` and `savelate`, which say that its daemon's last save
+failed and that the save that runs is late; the description, which only the user
 sets, as the field `description`; the title, which the session's program gave its window, the
 status text it last gave through `sd_notify`, and the text of its last notification since the
 session was last looked at; the command line and exit
@@ -269,8 +270,8 @@ a human row shows. -/
 @[expose]
 def sources : List String :=
   ["name", "attention", "status", "state", "saved", "signal", "outcome", "exit", "pid", "cmd",
-    "source", "reach", "description", "title", "status_text", "notice", "lastcmd", "lastexit",
-    "login", "fg", "fgpid", "fgdir", "idle", "clients"]
+    "source", "reach", "savefailed", "savelate", "description", "title", "status_text", "notice",
+    "lastcmd", "lastexit", "login", "fg", "fgpid", "fgdir", "idle", "clients"]
 
 /-- The fields a human row prints of, each as clean text: every field it reads (`sources`) but
 the processes and the login flag, which only decide what it prints. -/
@@ -295,15 +296,16 @@ def Layout.spans (layout : Layout) : List Nat :=
   2 :: 2 :: layout.nameCol :: layout.widths.map fun w => if w = 0 then 0 else w + 2
 
 /-- The fields each cell after the name reads, in order: the caption, which says how a session
-that is not running stands, or that the listing's linger does not reach its daemon, the program's
-title or status text or a description an older linger saved, a notification's text while it asks
-and how the last command ended; the foreground program, which the
-caption may already name; its directory, which the caption may already hold; the age, which a
+that is not running stands, or that the listing's linger does not reach its daemon, or that its
+saves fall behind, the program's title or status text or a description an older linger saved, a
+notification's text while it asks and how the last command ended; the foreground program, which
+the caption may already name; its directory, which the caption may already hold; the age, which a
 printing session lacks; and the watchers. -/
 @[expose]
 def cellSources : List (List String) :=
   [["attention", "status", "state", "saved", "signal", "outcome", "exit", "pid", "cmd", "source",
-      "reach", "description", "title", "status_text", "notice", "lastcmd", "lastexit"],
+      "reach", "savefailed", "savelate", "description", "title", "status_text", "notice", "lastcmd",
+      "lastexit"],
     ["fg", "login", "fgpid", "pid", "cmd", "description", "title", "status_text"],
     ["fgdir", "description", "title", "status_text"], ["status", "idle"], ["clients"]]
 
@@ -424,6 +426,14 @@ def reachText (info : List (String × String)) : String :=
   | some "newer" => "(newer linger)"
   | _ => ""
 
+/-- What a row says of a session whose saves fall behind, as its daemon tells them: that its last
+save failed, `(save failed)`, else that the save that runs is late, `(save late)`; nothing while its
+saves keep up, nor for a row whose record tells none. -/
+@[expose]
+def saveText (info : List (String × String)) : String :=
+  if look info "savefailed" == "true" then "(save failed)"
+  else if look info "savelate" == "true" then "(save late)" else ""
+
 /-- The fields of `info` that `keys` names, in their order: a cell built from them cannot read any
 other field. -/
 @[expose]
@@ -431,14 +441,15 @@ def only (keys : List String) (info : List (String × String)) : List (String ×
   keys.filterMap fun key => (info.lookup key).map ((key, ·))
 
 /-- The caption cell: how a session that is not running stands, that the listing's linger does not
-reach a live one's daemon (`reachText`), the caption, `caption`, the text of a notification while
-the session asks and how the last command that finished unseen ended, two spaces apart, its state
-and its attention as `ofName` and `ofAttentionName` read them. -/
+reach a live one's daemon (`reachText`), that its saves fall behind (`saveText`), the caption,
+`caption`, the text of a notification while the session asks and how the last command that
+finished unseen ended, two spaces apart, its state and its attention as `ofName` and
+`ofAttentionName` read them. -/
 @[expose]
 def captionCell (ofName : String → Status.State) (ofAttentionName : String → Status.Attention)
     (caption : String) (info : List (String × String)) : String :=
   String.intercalate "  "
-    ([stateText ofName info, reachText info, caption, notice ofAttentionName info,
+    ([stateText ofName info, reachText info, saveText info, caption, notice ofAttentionName info,
           lastText info].filter
       (!·.isEmpty))
 
@@ -657,20 +668,24 @@ inductive Field where
 
 /-- The keys whose fields are flags: whether a full-screen application is live, the program asks
 for attention, its terminal echoes, the session's program is its login shell, the program said it
-is ready, the daemon renames sessions, a command runs and history lines are unread. -/
+is ready, the daemon renames sessions, a command runs, the last save failed, the save that runs is
+late and history lines are unread. -/
 @[expose]
 def flagKeys : List String :=
-  ["alt", "asks", "echo", "login", "ready", "renames", "running", "unseen"]
+  ["alt", "asks", "echo", "login", "ready", "renames", "running", "savefailed", "savelate",
+    "unseen"]
 
 /-- The keys whose fields are counts: how far a watcher is behind, the daemon's build, its
 watchers, the terminal's size and cursor, when the session started, the program's exit status,
 the foreground program's process, the handoff version, the seconds since the program last wrote,
-the last command's exit status, the real-time clock at its last output, the output counter, the
-program's process, the signals that ended or saved it and the daemon's wire protocol level. -/
+the last command's exit status, the real-time clock at its last output and at the ask of its last
+save that landed, the output counter, the program's process, the signals that ended or saved it
+and the daemon's wire protocol level. -/
 @[expose]
 def countKeys : List String :=
   ["behind", "build", "clients", "cols", "created", "cursorx", "cursory", "exit", "fgpid",
-    "handoff", "idle", "lastexit", "lastout", "outseq", "pid", "rows", "saved", "signal", "wire"]
+    "handoff", "idle", "lastexit", "lastout", "lastsave", "outseq", "pid", "rows", "saved",
+    "signal", "wire"]
 
 /-- **A row's field as its record holds it**: under a flag key, `true` or `false` as a flag; under
 a count key, decimal digits as a count; under any other key, the text itself. None for a flag or a

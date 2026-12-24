@@ -74,6 +74,8 @@ theorem step_progress_kept (s : State) (ev : Event) (out : ∀ chunk, ev ≠ .pt
   | checkpointFailed => rfl
   | notified d => rfl
   | dropped i n => rfl
+  | checkpointSaved w => rfl
+  | checkpointLate => rfl
 
 /-- A tick changes nothing a session's status reads. -/
 theorem step_tick_seen (s : State) (now : Nat) : (step s (.tick now)).1.seen = s.seen := by
@@ -135,6 +137,8 @@ theorem step_unseen_raised (s : State) (ev : Event) (out : ∀ chunk, ev ≠ .pt
   | checkpointFailed => exact h
   | notified d => exact h
   | dropped i n => exact h
+  | checkpointSaved w => exact h
+  | checkpointLate => exact h
 
 /-- Output's unseen lines are what the mediator read: lines that entered the history with
 nobody attached, kept until a look. -/
@@ -176,8 +180,10 @@ theorem lookup_idle (s : State) (o : Observation) (hm : s.metaKv = []) (hfs : s.
     (infoFields s).lookup "idle" = s.lastOutMs.map fun t => toString ((o.nowMs - t) / 1000) := by
   cases hl : s.lastOutMs <;> cases hs : s.status <;> cases hfg : o.foreground <;>
     cases hec : o.echo <;>
-    simp [infoFields, hm, hfs, he, ho, ht, hn, hf, hl, hs, hfg, hec, titleFields, noticeFields,
-      finishedFields, presentFields, notifiedFields, State.owned, State.commands, List.lookup] <;>
+    cases htl : s.told.landed <;>
+    simp [infoFields, hm, hfs, he, ho, ht, hn, hf, hl, hs, hfg, hec, htl, Saves.fields, titleFields,
+      noticeFields, finishedFields, presentFields, notifiedFields, State.owned, State.commands,
+      List.lookup] <;>
     grind
 
 /-- The count `info` reports of the output since the last look, for a session with no

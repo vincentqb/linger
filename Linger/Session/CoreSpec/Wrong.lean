@@ -603,6 +603,75 @@ def failDeaf {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s
   | .checkpointFailed => (s, [])
   | ev => step s ev
 
+/-- A wrong hearing of a session's saves: as `Saves.hear`, but a save that failed leaves what the
+session tells as it was, as a daemon that said a save failed only in its log would. The headline
+that a session tells its saves as they went is shown to reject it. -/
+@[expose]
+def Saves.deaf {Plan : Type} (v : Saves) (ev : Event) (_ : List (Effect Plan)) : Saves :=
+  match ev with
+  | .checkpointFailed => v
+  | ev => v.hear ev
+
+/-- A wrong hearing of a session's saves: as `Saves.hear`, but a save that landed leaves a failure
+told, as a daemon that told a failed save until it restarted would. The headline that a session
+tells its saves as they went is shown to reject it. -/
+@[expose]
+def Saves.sticky {Plan : Type} (v : Saves) (ev : Event) (_ : List (Effect Plan)) : Saves :=
+  match ev with
+  | .checkpointSaved wallS =>
+    { v with
+      late := false, landed := some wallS }
+  | ev => v.hear ev
+
+/-- A wrong hearing of a session's saves: as `Saves.hear`, but a save that landed leaves a late
+save told late. The headline that a session tells its saves as they went is shown to reject it. -/
+@[expose]
+def Saves.keepsLate {Plan : Type} (v : Saves) (ev : Event) (_ : List (Effect Plan)) : Saves :=
+  match ev with
+  | .checkpointSaved wallS =>
+    { v with
+      failed := false, landed := some wallS }
+  | ev => v.hear ev
+
+/-- A wrong hearing of a session's saves: as `Saves.hear`, but every tick tells the save that runs
+late, before any deadline passed, as a daemon that took each save in flight at a tick for a late
+one would. The headline that a session tells its saves as they went is shown to reject it. -/
+@[expose]
+def Saves.ticksLate {Plan : Type} (v : Saves) (ev : Event) (_ : List (Effect Plan)) : Saves :=
+  match ev with
+  | .tick _ => { v with late := true }
+  | ev => v.hear ev
+
+/-- A wrong hearing of a session's saves: as `Saves.hear`, but each reading of the world, which
+comes before a request is answered, dates the last save at the moment it read, as a daemon that
+told the time of its answer for its save's would. The headline that a session tells its saves as
+they went is shown to reject it. -/
+@[expose]
+def Saves.sampled {Plan : Type} (v : Saves) (ev : Event) (_ : List (Effect Plan)) : Saves :=
+  match ev with
+  | .observed observation => { v with landed := some observation.wallS }
+  | ev => v.hear ev
+
+/-- A wrong hearing of a session's saves: as `Saves.hear`, but each `info` request clears a
+failure, as a daemon that told a failed save only until the next look would. The headline that a
+session tells its saves as they went is shown to reject it. -/
+@[expose]
+def Saves.refreshed {Plan : Type} (v : Saves) (ev : Event) (_ : List (Effect Plan)) : Saves :=
+  match ev with
+  | .msg _ .info => { v with failed := false }
+  | ev => v.hear ev
+
+/-- A wrong hearing of a session's saves: as `Saves.hear`, but an event whose effects ask a save
+dates that save as landed at once, before it lands, at the time a tick that asks it read and at
+the epoch for any other event, as a daemon that took a save it asked for one on disk would. The
+headline that a session tells its saves as they went is shown to reject it. -/
+@[expose]
+def Saves.datesAsks {Plan : Type} (v : Saves) (ev : Event) (effects : List (Effect Plan)) : Saves :=
+  if effects.any Effect.saves then
+    { v with
+      failed := false, landed := some (clock [ev] / 1000) }
+  else v.hear ev
+
 /-- A wrong transition: `step`, which drops what it writes the program at each chunk of output,
 as a daemon that never answered its program's queries would. The headline that the program hears
 exactly its input, its focus reports and its answers is shown to reject it. -/
@@ -3727,6 +3796,7 @@ def tickSaves {V Plan : Type} (M : Machine V Plan) : Machine V Plan where
   scan s := M.scan s.1
   status s := M.status s.1
   owned s := M.owned s.1
+  saves s := M.saves s.1
   wake s := if s.2 then some 0 else M.wake s.1
   record s := M.record s.1
   metadata s := M.metadata s.1
@@ -3747,6 +3817,89 @@ headline that a crash costs a session back to its last save rejects it. -/
 @[expose]
 def failDeaf {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.failDeaf M.step }
+
+/-- A wrong machine: `M`, whose record tells nothing of its saves, as linger's did before it told
+them, when a failed save went to its log alone. The headline that a session tells its saves as
+they went rejects it. -/
+@[expose]
+def savesUntold {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with record := fun s => (M.record s).filter fun kv => !Saves.keys.contains kv.1 }
+
+/-- A wrong machine: `M`, which tells its saves as they start from `start` and as `hear` hears each
+event, with the effects `M` asks for it, in place of what `M` tells, under the keys of its saves at
+the end of its record. The headline that a session tells its saves as they went rejects each such
+machine that follows. -/
+@[expose]
+def tellsSaves {V Plan : Type} (start : Saves) (hear : Saves → Event → List (Effect Plan) → Saves)
+    (M : Machine V Plan) : Machine V Plan
+    where
+  State := M.State × Saves
+  boot vt fields metaKv := (M.boot vt fields metaKv, start)
+  load bytes := (M.load bytes).map fun loaded => ((loaded.1, M.saves loaded.1), loaded.2)
+  step s ev := (((M.step s.1 ev).1, hear s.2 ev (M.step s.1 ev).2), (M.step s.1 ev).2)
+  peers s := M.peers s.1
+  unheld s := (M.unheld s.1, s.2)
+  snapshot s := M.snapshot s.1
+  scan s := M.scan s.1
+  status s := M.status s.1
+  owned s := M.owned s.1
+  saves s := s.2
+  wake s := M.wake s.1
+  record s := (M.record s.1).filter (fun kv => !Saves.keys.contains kv.1) ++ s.2.fields
+  metadata s := M.metadata s.1
+  infoText s := M.infoText s.1
+  outcomeFields := M.outcomeFields
+  endingFields := M.endingFields
+  bootVt := M.bootVt
+  save s w := M.save s.1 w
+
+/-- A wrong machine: `M`, which tells no save that failed (`Saves.deaf`). The headline that a
+session tells its saves as they went rejects it. -/
+@[expose]
+def savesDeaf {V Plan : Type} (M : Machine V Plan) : Machine V Plan := tellsSaves {} Saves.deaf M
+
+/-- A wrong machine: `M`, which tells a failed save until a restart, whatever lands after it
+(`Saves.sticky`). The headline that a session tells its saves as they went rejects it. -/
+@[expose]
+def savesSticky {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  tellsSaves {} Saves.sticky M
+
+/-- A wrong machine: `M`, which tells a late save late after it landed (`Saves.keepsLate`). The
+headline that a session tells its saves as they went rejects it. -/
+@[expose]
+def savesKeepLate {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  tellsSaves {} Saves.keepsLate M
+
+/-- A wrong machine: `M`, which tells the save that runs late at every tick, before its deadline
+passed (`Saves.ticksLate`). The headline that a session tells its saves as they went rejects
+it. -/
+@[expose]
+def savesTickLate {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  tellsSaves {} Saves.ticksLate M
+
+/-- A wrong machine: `M`, which dates its last save at each reading of the world
+(`Saves.sampled`). The headline that a session tells its saves as they went rejects it. -/
+@[expose]
+def savesSampled {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  tellsSaves {} Saves.sampled M
+
+/-- A wrong machine: `M`, which clears a failed save at each `info` request
+(`Saves.refreshed`). The headline that a session tells its saves as they went rejects it. -/
+@[expose]
+def savesRefreshed {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  tellsSaves {} Saves.refreshed M
+
+/-- A wrong machine: `M`, which tells a save landed once it asks it, before it lands
+(`Saves.datesAsks`). The headline that a session tells its saves as they went rejects it. -/
+@[expose]
+def savesDatedAtAsk {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  tellsSaves {} Saves.datesAsks M
+
+/-- A wrong machine: `M`, whose boot tells a save that landed at the epoch, before any did. The
+headline that a session tells its saves as they went rejects it. -/
+@[expose]
+def savesAtBoot {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  tellsSaves { landed := some 0 } (fun v ev _ => v.hear ev) M
 
 /-- A wrong machine: `M`, which also reads a program's notifications from its output
 (`Session.outputNotifies`). The headline that a session's fields come from their owners rejects
@@ -4237,6 +4390,7 @@ def cleanBoot {V Plan : Type} (M : Machine V Plan) : Machine V Plan where
   scan s := M.scan s.1
   status s := M.status s.1
   owned s := M.owned s.1
+  saves s := M.saves s.1
   wake s := if s.2 then M.wake s.1 else none
   record s := M.record s.1
   metadata s := M.metadata s.1

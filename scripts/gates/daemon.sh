@@ -405,17 +405,21 @@ rt.dropCkpt
 rt.saveFinal st
 rt.dropFinal
 let records ← rt.records.ask .record (rt.saveRecord (.running (some seen)))
-let saves ← rt.saves.ask .checkpoint (rt.saveWrite st)
-let saves ← rt.saves.ask .checkpoint rt.dropWrite
+let rt ← rt.askSave (rt.saveWrite st) (← SaveAsk.now true)
+let rt ← rt.askSave rt.dropWrite (← SaveAsk.now false)
 let finals ← rt.finals.ask .final (rt.finalWrite st)
 let finals ← rt.finals.ask .final rt.dropFinalWrite
 let records ← rt.records.ask .record (rt.saveRecord r)
 let refreshing ← Writers.call .refresh rt.refreshFiles
-let saves ← rt.saves.ask .checkpoint (rt.saveWrite rt.st)
-let saves ← rt.saves.ask .checkpoint (rt.saveWrite rt.st)'
+let rt ← rt.askSave (rt.saveWrite rt.st) ask
+rt ← rt.askSave (rt.saveWrite rt.st) (← SaveAsk.now true)'
 [ "$loop_disk" = "$expected_loop_disk" ] \
   || fail "the daemon's loop calls a closure of the session's files other than to hand it to the disk's writer:
 $loop_disk"
+# A write of the checkpoint reaches its writer through `Rt.askSave`, which hands it on as `saves`
+# does and keeps what the session is told of it beside it (`saves_told`).
+flat_has "$loop_code" 'def Rt[.]askSave [(]rt : Rt M[)] [(]write : IO Unit[)] [(]ask : SaveAsk[)] : IO [(]Rt M[)] := do let saves ← rt[.]saves[.]ask [.]checkpoint write return [{] rt with saves, saveAsks := if rt[.]saves[.]running[.]isSome then [(]rt[.]saveAsks[.]1, some ask[)] else [(]some ask, none[)] [}]' \
+  || fail "the daemon's loop hands a write of the checkpoint to other than the checkpoint's writer"
 for tie in \
   'private def Rt[.]saveWrite [(]rt : Rt M[)] [(]st : M[.]State[)] : IO Unit := do try rt[.]saveCkpt st catch err =>' \
   'private def Rt[.]dropWrite [(]rt : Rt M[)] : IO Unit := do try rt[.]dropCkpt catch err =>' \
@@ -554,7 +558,7 @@ flat_has "$daemon_code" 'private def executeEffect [(]st : M[.]State[)] [(]rt : 
 # reads (`before_attach_untold`, over the world claim `Clock.Shared`, which its check and the
 # attach suite test).
 for tie in \
-  '[|] [.]checkpoint => do let saves ← rt[.]saves[.]ask [.]checkpoint [(]rt[.]saveWrite st[)] return [(][{] rt with saves, asked := withKind rt[.]asked [.]checkpoint [}], false[)]' \
+  '[|] [.]checkpoint => do let rt ← rt[.]askSave [(]rt[.]saveWrite st[)] [(]← SaveAsk[.]now true[)] return [(][{] rt with asked := withKind rt[.]asked [.]checkpoint [}], false[)]' \
   'private def Rt[.]saveWrite [(]rt : Rt M[)] [(]st : M[.]State[)] : IO Unit := do try rt[.]saveCkpt st catch err =>' \
   'match Linger[.]Session[.]process[.]done w with [|] [(]w, some write[)] => return [(][{] w with running := some [(]← Writers[.]call [(][.]write k[)] write[)] [}], some ended[)]' \
   'let status := M[.]status rt[.]st let ask := Linger[.]Session[.]Record[.]askStart rt[.]ask status[.]asks now let seen := [{] status with askedAt := ask[.]join [}] if rt[.]published == some seen then return [{] rt with ask [}] let records ← rt[.]records[.]ask [.]record [(]rt[.]saveRecord [(][.]running [(]some seen[)][)][)] return [{] rt with records, published := some seen, ask [}]' \

@@ -11,11 +11,11 @@ What a session's daemon runs, as the headlines state it (`Linger.Session.Machine
 state and how it boots (`State.boot`), loads a handoff (`Handoff.load`) and steps (`step`); what the
 protocol shows of its connections (`State.peers`) and the state with no text of a paste held
 (`State.unheld`); what a checkpoint of it saves (`snapshot`); its scanner (`State.scanner`), its
-status (`State.seen`), what its owners told it (`State.owned`) and the tick it asks for
-(`State.nextTick`); what its `info` answer lists, the metadata that begins it and the text it
-carries (`infoFields`, `State.metadata`, `infoText`); the record fields a program's outcome and a
-session's ending give (`outcomeFields`, `endingFields`); the terminal a boot starts from
-(`bootVt`); and how a state's handoff is saved (`Handoff.save`). -/
+status (`State.seen`), what its owners told it (`State.owned`), what it tells of its saves
+(`State.saves`) and the tick it asks for (`State.nextTick`); what its `info` answer lists, the
+metadata that begins it and the text it carries (`infoFields`, `State.metadata`, `infoText`); the
+record fields a program's outcome and a session's ending give (`outcomeFields`, `endingFields`);
+the terminal a boot starts from (`bootVt`); and how a state's handoff is saved (`Handoff.save`). -/
 
 namespace Linger.Session
 
@@ -34,6 +34,7 @@ def impl : Machine Terminal.Vt.Vt Terminal.Replay.Plan where
   scan := State.scanner
   status := State.seen
   owned := State.owned
+  saves := State.saves
   wake := State.nextTick
   record := infoFields
   metadata := State.metadata

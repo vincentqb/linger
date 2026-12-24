@@ -89,6 +89,34 @@ example :
       "  ⣀ work vim notes.md  ~/src  6m  +1" := by
   native_decide
 
+-- A save that failed, or one that runs late, says so after the session's state and its reach, a
+-- failure before lateness; neither moves the glyphs, and a save that landed shows no age.
+example :
+    String.ofList
+          (alone none
+            (atHome "/home/u" present ++ [("savefailed", "true"), ("savelate", "true")])) =
+        "  ⣀ work (save failed)  vim notes.md  ~/src  6m  +1" ∧
+      String.ofList
+          (alone none
+            (atHome "/home/u" present ++ [("savefailed", "false"), ("savelate", "true")])) =
+        "  ⣀ work (save late)  vim notes.md  ~/src  6m  +1" ∧
+      String.ofList
+          (alone none
+            (atHome "/home/u" present ++
+              [("savefailed", "false"), ("savelate", "false"), ("lastsave", "1798068073")])) =
+        "  ⣀ work vim notes.md  ~/src  6m  +1" ∧
+      String.ofList
+          (alone none
+            [("name", "w"), ("attention", "asked"), ("status", "working"),
+              ("savefailed", "true")]) =
+        "⚑ ⣷ w (save failed)" ∧
+      String.ofList (alone none [("name", "w"), ("state", "resumable"), ("savelate", "true")]) =
+        "  ? w (resumable)  (save late)" ∧
+      String.ofList
+          (alone none [("name", "w"), ("pid", "1"), ("reach", "older"), ("savefailed", "true")]) =
+        "  ? w (older linger)  (save failed)" := by
+  native_decide
+
 -- The title outranks a description an older linger saved, which shows while the program sets
 -- none, and the caption outranks the program it names: `vim` is in the title.
 example :

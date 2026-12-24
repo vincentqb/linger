@@ -131,6 +131,13 @@ its loop runs again once it does. A daemon whose loop ends before its session di
 has no answer for, saves the session to resume and tells nobody that it ended: `ls` lists it as
 `(resumable)`, and `wait` exits 125.
 
+A session tells how its saves go. While its last save failed, `ls` lists it with `(save failed)`
+after its state, and while a save it asked 5 s ago or more has not landed, with `(save late)`, a
+failure first; its glyph and its attention stay as they were, and a failed save is tried again at
+the next interval. The next save that lands clears both. `ls --porcelain` and `sessions/list`
+report them as `savefailed` and `savelate`, and as `lastsave` when the last save that landed was
+asked, in seconds since the epoch, once one has; an upgrade carries them.
+
 ## Capture
 
 `linger capture NAME` prints a session's screen, and `--history` its scrollback too. What it

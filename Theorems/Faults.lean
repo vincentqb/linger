@@ -307,6 +307,76 @@ theorem crash_costs_last_save_rejects_unretried :
             Vt.Vt.quiesce Vt.Vt.Decodable (Session.Machine.failDeaf Session.impl) afterCrash :=
   crash_costs_last_save_rejects_unretried_parts
 
+theorem saves_told : Session.SavesTold.of Session.impl :=
+  ⟨fun vt fields metadata => boot_saves vt fields metadata, fun _ _ s _ =>
+    ⟨infoFields_saves s, step_saves s⟩⟩
+
+theorem saves_told_rejects_untold :
+    ¬Session.SavesTold.of (Session.Machine.savesUntold Session.impl) := by
+  intro h
+  obtain ⟨rest, record, told⟩ :=
+    (h.2 (.boot (Vt.Vt.init 1 1) [] []) [] (State.boot (Vt.Vt.init 1 1) [] []) rfl).1
+  have untold : rest.filter (fun kv => Saves.keys.contains kv.1) = [] := by
+    apply List.filter_eq_nil_iff.mpr
+    intro kv mem
+    have kept :
+      kv ∈ (Session.Machine.savesUntold Session.impl).record (State.boot (Vt.Vt.init 1 1) [] []) := by
+      rw [record]
+      exact List.mem_append_right _ mem
+    simp only [Session.Machine.savesUntold, List.mem_filter] at kept
+    simpa using kept.2
+  rw [untold] at told
+  simp [Saves.fields] at told
+
+theorem saves_told_rejects_deaf :
+    ¬Session.SavesTold.of (Session.Machine.savesDeaf Session.impl) := by
+  intro h
+  have told := (h.2 (.boot (Vt.Vt.init 1 1) [] []) [] _ rfl).2 .checkpointFailed
+  exact absurd (congrArg Saves.failed told) (by decide +kernel)
+
+theorem saves_told_rejects_sticky :
+    ¬Session.SavesTold.of (Session.Machine.savesSticky Session.impl) := by
+  intro h
+  have told :=
+    (h.2 (.boot (Vt.Vt.init 1 1) [] []) [.checkpointFailed] _ rfl).2 (.checkpointSaved 7)
+  exact absurd (congrArg Saves.failed told) (by decide +kernel)
+
+theorem saves_told_rejects_kept_late :
+    ¬Session.SavesTold.of (Session.Machine.savesKeepLate Session.impl) := by
+  intro h
+  have told := (h.2 (.boot (Vt.Vt.init 1 1) [] []) [.checkpointLate] _ rfl).2 (.checkpointSaved 7)
+  exact absurd (congrArg Saves.late told) (by decide +kernel)
+
+theorem saves_told_rejects_ticked_late :
+    ¬Session.SavesTold.of (Session.Machine.savesTickLate Session.impl) := by
+  intro h
+  have told := (h.2 (.boot (Vt.Vt.init 1 1) [] []) [] _ rfl).2 (.tick 0)
+  exact absurd (congrArg Saves.late told) (by decide +kernel)
+
+theorem saves_told_rejects_sampled :
+    ¬Session.SavesTold.of (Session.Machine.savesSampled Session.impl) := by
+  intro h
+  have told :=
+    (h.2 (.boot (Vt.Vt.init 1 1) [] []) [] _ rfl).2
+      (.observed { nowMs := 0, wallS := 0, login := false, foreground := none })
+  exact absurd (congrArg Saves.landed told) (by decide +kernel)
+
+theorem saves_told_rejects_refreshed :
+    ¬Session.SavesTold.of (Session.Machine.savesRefreshed Session.impl) := by
+  intro h
+  have told := (h.2 (.boot (Vt.Vt.init 1 1) [] []) [.checkpointFailed] _ rfl).2 (.msg 0 .info)
+  exact absurd (congrArg Saves.failed told) (by decide +kernel)
+
+theorem saves_told_rejects_dated_at_ask :
+    ¬Session.SavesTold.of (Session.Machine.savesDatedAtAsk Session.impl) := by
+  intro h
+  have told := (h.2 (.boot (Vt.Vt.init 1 1) [] []) [] _ rfl).2 (.tick ckptIntervalMs)
+  exact absurd (congrArg Saves.landed told) (by decide +kernel)
+
+theorem saves_told_rejects_boot_saved :
+    ¬Session.SavesTold.of (Session.Machine.savesAtBoot Session.impl) :=
+  fun h => absurd (h.1 (Vt.Vt.init 1 1) [] []) (by decide +kernel)
+
 theorem late_disk_told : Session.Disk.Told Session.process := Session.Disk.told_holds
 
 theorem late_disk_told_rejects_silent :

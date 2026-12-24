@@ -185,10 +185,18 @@ theorem handoff_thirteen :
   rw [rTerminal_eq]
   decide +kernel
 
-/-- The handoff of format 14, as the daemon of this version wrote it, loads as its reference
-says. -/
+/-- The handoff of format 14 loads as its reference says. -/
 theorem handoff_fourteen :
     impl.loaded store (Handoff.references[13]).bytes = some (Handoff.references[13]).loaded := by
+  simp only [Machine.loaded, impl, store, Checkpoint.saveBytes_eq]
+  unfold Handoff.load Handoff.decode Handoff.rState
+  rw [rTerminal_eq]
+  decide +kernel
+
+/-- The handoff of format 15, as the daemon of this version wrote it, loads as its reference
+says. -/
+theorem handoff_fifteen :
+    impl.loaded store (Handoff.references[14]).bytes = some (Handoff.references[14]).loaded := by
   simp only [Machine.loaded, impl, store, Checkpoint.saveBytes_eq]
   unfold Handoff.load Handoff.decode Handoff.rState
   rw [rTerminal_eq]
@@ -198,7 +206,7 @@ theorem handoff_fourteen :
 theorem handoffs_load : ∀ r ∈ Handoff.references, impl.loaded store r.bytes = some r.loaded := by
   intro r mem
   obtain ⟨i, h, rfl⟩ := List.getElem_of_mem mem
-  have length : Handoff.references.length = 14 := rfl
+  have length : Handoff.references.length = 15 := rfl
   match i, h with
   | 0, _ => exact handoff_one
   | 1, _ => exact handoff_two
@@ -214,7 +222,8 @@ theorem handoffs_load : ∀ r ∈ Handoff.references, impl.loaded store r.bytes 
   | 11, _ => exact handoff_twelve
   | 12, _ => exact handoff_thirteen
   | 13, _ => exact handoff_fourteen
-  | _ + 14, h => omega
+  | 14, _ => exact handoff_fifteen
+  | _ + 15, h => omega
 
 /-- Every format of a checkpoint this version reads has a reference, headed as that format. -/
 theorem checkpoints_covered :

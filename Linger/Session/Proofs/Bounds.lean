@@ -376,6 +376,8 @@ theorem step_fits (s : State) (ev : Event) : ∀ e ∈ (step s ev).2, e.Fits := 
   | checkpointFailed => exact fits_nil
   | notified datagram => exact fits_nil
   | dropped id bytes => exact fits_nil
+  | checkpointSaved wallS => exact fits_nil
+  | checkpointLate => exact fits_nil
 
 /-! ## Every state a daemon runs keeps the bounds -/
 

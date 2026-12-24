@@ -522,17 +522,18 @@ code_grep '^[[:space:]]+let some [(]st, w[)] := bytes[.]bind [(]M[.]load ·[.]to
 # part of, and replaces its image only with a binary that takes the handoff written for it
 # (`upgrade_continues`): `upgradeTo` reads the formats the binary prints as the process's
 # `readFormats` does and refuses before its writes as the process's `proceeds` does on them alone,
-# saves its checkpoint and writes the handoff off its loop, the handoff at a path it derives within
-# the write, so that a directory linger refuses keeps its image as a full disk does, and waits for
-# them and every other write in flight, the log's lines among them, at the replace fence (`await`,
-# `late_disk_told`, `log_lines_told`), doing each undo it asks; when they do not all land in time,
-# or one fails, it keeps its image and holds the fence's gate, which removes the handoff once it
-# lands, every round looking at it, and bars every upgrade until the last of them is over, as the
-# process's `bars` says. Once they landed in time it runs the binary as `__handoff-takes PATH`,
-# reads its answer as the process's `readTakes` does, decides by the process's `proceeds` on both
-# probes' answers and, on any answer but yes, removes the handoff and keeps its image, all before
-# its one exec, which keeps the process's `kept`; the routes print the process's `formatsText` and
-# answer by the binary's own load (the process's `takes`) in the process's `takesLine`.
+# saves its checkpoint and writes the handoff off its loop, the handoff of the session as it is once
+# that save landed (`.checkpointSaved`), at a path it derives within the write, so that a directory
+# linger refuses keeps its image as a full disk does, and waits for them and every other write in
+# flight, the log's lines among them, at the replace fence (`await`, `late_disk_told`,
+# `log_lines_told`), doing each undo it asks; when they do not all land in time, or one fails, it
+# keeps its image and holds the fence's gate, which removes the handoff once it lands, every round
+# looking at it, and bars every upgrade until the last of them is over, as the process's `bars`
+# says. Once they landed in time it runs the binary as `__handoff-takes PATH`, reads its answer as
+# the process's `readTakes` does, decides by the process's `proceeds` on both probes' answers and,
+# on any answer but yes, removes the handoff and keeps its image, all before its one exec, which
+# keeps the process's `kept`; the routes print the process's `formatsText` and answer by the
+# binary's own load (the process's `takes`) in the process's `takesLine`.
 # Linger.Session.Suites.Upgrade refuses a target that declines, one that does not know the
 # question, a handoff that cannot be written, in a logs directory linger refuses, and one the disk
 # holds up past the fence's wait, refusing every upgrade until it lands, and then removing it.
@@ -540,8 +541,8 @@ for tie in \
   '[|] [.]ok answer => match Linger[.]Session[.]process[.]readFormats answer with [|] some formats => pure formats' \
   'unless Linger[.]Session[.]process[.]proceeds [(]some formats[)] [(]some true[)] do' \
   'if rt[.]replacing[.]any [(]Linger[.]Session[.]process[.]bars ·[.]gate[)] then return [(]rt, "the writes of an earlier upgrade are still on their way to the disk; try again"[)]' \
-  'let handoff ← match M[.]save rt[.]st world with [|] some handoff => pure handoff [|] none => return [(]rt, "the handoff would lose part of the session, so the session keeps running"[)]' \
-  'let saves ← rt[.]saves[.]ask [.]checkpoint [(]rt[.]saveWrite rt[.]st[)] let write ← Writers[.]handoff id [(]ByteArray[.]mk handoff[.]toArray[)] let rt := [{] rt with saves, handoff := some write, handedOff := none [}] -- the lines of the log are among the writes the exec waits for, and from here to the exec the -- daemon offers it none, so that the image it replaces loses none of them let rt := [{] rt with logInFlight := ← Writers[.]logBusy [}] let waits := rt[.]busyFor [.]replace let [(]rt, w, acts, fedBack[)] ← await rt [.]replace waits let mut rt := rt for act in acts do if act == [.]undo [.]handoff then rt ← dropHandoff rt' \
+  'let ask ← SaveAsk[.]now true let handoff ← match M[.]save [(]M[.]step rt[.]st [(][.]checkpointSaved ask[.]wall[)][)][.]1 world with [|] some handoff => pure handoff [|] none => return [(]rt, "the handoff would lose part of the session, so the session keeps running"[)]' \
+  'let rt ← rt[.]askSave [(]rt[.]saveWrite rt[.]st[)] ask let write ← Writers[.]handoff id [(]ByteArray[.]mk handoff[.]toArray[)] let rt := [{] rt with handoff := some write, handedOff := none [}] -- the lines of the log are among the writes the exec waits for, and from here to the exec the -- daemon offers it none, so that the image it replaces loses none of them let rt := [{] rt with logInFlight := ← Writers[.]logBusy [}] let waits := rt[.]busyFor [.]replace let [(]rt, w, acts, fedBack[)] ← await rt [.]replace waits let mut rt := rt for act in acts do if act == [.]undo [.]handoff then rt ← dropHandoff rt' \
   'unless acts[.]contains [(][.]next [.]proceed[)] do let failed :=' \
   'return [(]← kept [{] rt with replacing := if w[.]unheard[.]isEmpty then none else some w [}] why[)] let some [(][.]ok path[)] := rt[.]handedOff [|] return [(]← kept rt "the handoff.s path is not known"[)] let asked ← Writers[.]probe exe #[[]"__handoff-takes", path[]] let taken := asked[.]toOption[.]bind Linger[.]Session[.]process[.]readTakes unless Linger[.]Session[.]process[.]proceeds [(]some formats[)] taken do return [(]← kept [(]← dropHandoff rt[)] s!"[{]exe[}] [{]untaken asked taken[}]"[)] -- the exec keeps every descriptor the handoff names [(] [)] let keep := [(][(]Linger[.]Session[.]process[.]kept world[)][.]map UInt32[.]ofNat[)][.]toArray try execImage exe' \
   'private def lookReplacing [(]rt : Rt M[)] : IO [(]Rt M[)] := do let some w := rt[.]replacing [|] return rt let [(]w, acts[)] := w[.]ends rt let mut rt := rt for act in acts do if act == [.]undo [.]handoff then rt ← dropHandoff rt return [{] rt with replacing := if w[.]unheard[.]isEmpty then none else some w [}]' \
@@ -811,7 +812,7 @@ for tie in \
   'finally if let some fd := daemonLock then close fd close listenFd unbindNotify notifyPath notifyFd discard <[|] [(]IO[.]FS[.]removeFile sockPath[)][.]toBaseIO finally unless ← started[.]get do putBack[[:space:]]+end Linger[.]Session[.]Shell[.]Daemon' \
   'finally if let some fd := [(]← latest[.]get[)][.]daemonLock then close fd close listenFd unbindNotify notifyPath notifyFd' \
   'locks := [(]rt[.]locks [+][+] rt[.]daemonLock[.]toList[)][.]map [(]·[.]toNat[)], conns,' \
-  'finally let mut rt ← latest[.]get for fd in ← rt[.]owned[.]modifyGet fun fds => [(]fds, [[][]][)] do close fd unless rt[.]recorded do report "[^"]*" let saves ← rt[.]saves[.]ask [.]checkpoint [(]rt[.]saveWrite rt[.]st[)] rt := [{] rt with saves [}] discard <[|] stopProgram rt' \
+  'finally let mut rt ← latest[.]get for fd in ← rt[.]owned[.]modifyGet fun fds => [(]fds, [[][]][)] do close fd unless rt[.]recorded do report "[^"]*" rt ← rt[.]askSave [(]rt[.]saveWrite rt[.]st[)] [(]← SaveAsk[.]now true[)] discard <[|] stopProgram rt' \
   'rt ← finishSaves rt for ended in ← rt[.]records[.]finish [.]record "the session.s record" do' \
   'let previous ← record[.]load let previousFinal ← try record[.]loadFinal catch err => report' \
   'let putFinalBack : IO Unit := do try record[.]restoreFinal previousFinal catch err => report' \

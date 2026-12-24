@@ -1561,6 +1561,8 @@ theorem terminal_sources (h : ScreenIsOutput boot load step screen scanner feed 
   | tick ms => exact .inr ⟨(step s (.tick ms)).2.filterMap Effect.ptySize, e⟩
   | observed obs => exact .inr ⟨(step s (.observed obs)).2.filterMap Effect.ptySize, e⟩
   | checkpointFailed => exact .inr ⟨(step s .checkpointFailed).2.filterMap Effect.ptySize, e⟩
+  | checkpointSaved w => exact .inr ⟨(step s (.checkpointSaved w)).2.filterMap Effect.ptySize, e⟩
+  | checkpointLate => exact .inr ⟨(step s .checkpointLate).2.filterMap Effect.ptySize, e⟩
   | notified d => exact .inr ⟨(step s (.notified d)).2.filterMap Effect.ptySize, e⟩
   | dropped id bytes => exact .inr ⟨(step s (.dropped id bytes)).2.filterMap Effect.ptySize, e⟩
 

@@ -253,9 +253,13 @@ theorem step_tick_checkpoint_elapsed (s : State) (now : Nat)
   · omega
 
 /-- A failed save preserves the complete session and attempt clock while
-making it retryable. No effect is emitted, so a storage failure cannot spin. -/
+making it retryable, and the session tells it. No effect is emitted, so a storage failure cannot
+spin. -/
 theorem step_checkpointFailed (s : State) :
-    step s .checkpointFailed = ({ s with dirty := true }, []) := rfl
+    step s .checkpointFailed =
+      ({ s with
+          dirty := true, told := s.told.hear .checkpointFailed },
+        []) := rfl
 
 /-! ### Work follows events
 
@@ -457,6 +461,8 @@ theorem step_unended (s : State) (ev : Event) (unended : s.ended = none)
   | observed o => exact unended
   | notified d => exact unended
   | dropped i n => exact unended
+  | checkpointSaved w => exact unended
+  | checkpointLate => exact unended
 
 theorem feedMsgs_bounded (id : Nat) (msgs : List Msg) (acc : State × List (Effect Plan))
     (h : Bounded acc.1) : Bounded (feedMsgs id msgs acc).1 :=
@@ -499,6 +505,8 @@ theorem step_bounded (s : State) (ev : Event) (h : Bounded s) : Bounded (step s 
   · refine ⟨?_, hlb, hscan⟩
     simp only [State.countDrop, List.length_map]
     exact hcl
+  · exact ⟨hcl, hlb, hscan⟩
+  · exact ⟨hcl, hlb, hscan⟩
 
 /-! ## Connections as a boot's trace holds them
 
@@ -738,6 +746,8 @@ theorem step_held (s : State) (ev : Event) (h : Held s) : Held (step s ev).1 := 
   · exact h
   · exact h
   · exact countDrop_held h _ _
+  · exact h
+  · exact h
 
 /-- …and so does every trace from a state that holds them. -/
 theorem run_held (s : State) (evs : List Event) (h : Held s) : Held (run s evs).1 :=
@@ -782,6 +792,8 @@ theorem step_vt_preserves {P : Vt.Vt → Prop}
   · split
     · exact h
     · exact h
+  · exact h
+  · exact h
   · exact h
   · exact h
   · exact h
@@ -2227,6 +2239,8 @@ theorem step_gated (s : State) (ev : Event) (g : Gated s) : Gated (step s ev).1 
   · exact g
   · exact g
   · exact countDrop_gated g _ _
+  · exact g
+  · exact g
 
 /-- …and so does every trace from a state that marks a connection only so. -/
 theorem run_gated (s : State) (evs : List Event) (g : Gated s) : Gated (run s evs).1 :=
@@ -2619,6 +2633,8 @@ theorem step_exit_ends (s : State) (ev : Event) (seen : Bool) :
   | observed o => simp [step] at h
   | notified d => simp [step] at h
   | dropped id bytes => simp [dropped_effects] at h
+  | checkpointSaved w => simp [step] at h
+  | checkpointLate => simp [step] at h
 
 /-- **A session ends only through an ending**: before the session ended, an event stops the daemon
 exactly when it ends the session (`Event.ends`): the end of the program, by itself or once the
@@ -2927,6 +2943,127 @@ theorem trace_metaKv (s : State) (evs : List Event) : (trace step s evs).1.metaK
   | nil => rfl
   | cons ev evs ih => exact (ih _).trans (step_metaKv s ev)
 
+/-! ## What a session tells of its saves
+
+Only a save's end and its deadline, which the runtime feeds the session, change what it tells of
+its saves, each as `Saves.hear` says; and its record tells exactly that, under the keys of its
+saves, past the metadata that begins it. -/
+
+/-- Closing a connection keeps what the session tells of its saves. -/
+theorem closeClient_told (s : State) (id : Nat) : (closeClient s id).1.told = s.told := by
+  obtain ⟨_, _, e⟩ := closeClient_fst s id
+  rw [e]
+  rfl
+
+/-- No message changes what the session tells of its saves. -/
+theorem onMsg_told (s : State) (c : Peer) (m : Msg) : (onMsg s c m).1.told = s.told := by
+  cases m
+  all_goals
+    unfold onMsg detachEvery freshen controlResize resizeOwned resize focusEffects infoMsgs
+      Effect.dropsTold outputMsgs
+    dsimp only
+    repeat' split
+  all_goals simp_all [State.setClient]
+
+/-- **A session tells its saves as they went**: each event changes what it tells of them as
+`Saves.hear` says, so that a save's end and its deadline change it, and no other event. -/
+theorem step_saves (s : State) (ev : Event) : (step s ev).1.saves = s.saves.hear ev := by
+  simp only [State.saves]
+  cases ev with
+  | msg id m =>
+    dsimp only [step]
+    split
+    · rfl
+    · exact onMsg_told _ _ m
+  | malformed id =>
+    dsimp only [step]
+    split
+    · rfl
+    · simp [closeClient_told, Saves.hear]
+  | connected id =>
+    dsimp only [step]
+    split <;> (try split) <;> rfl
+  | closed id => simp [step, closeClient_told, Saves.hear]
+  | tick now =>
+    dsimp only [step]
+    split <;> rfl
+  | _ => rfl
+
+/-- A boot tells no save. -/
+theorem boot_saves (vt : Vt.Vt) (labels metaKv : List (String × String)) :
+    (State.boot vt labels metaKv).saves = {} := rfl
+
+/-- The keys of a session's saves are none of a record's own. -/
+theorem recordField_saves {key : String} (h : Saves.keys.contains key = true) :
+    recordField key = false := by
+  simp only [Saves.keys, List.contains_cons, List.contains_nil, Bool.or_false, Bool.or_eq_true,
+    beq_iff_eq] at h
+  rcases h with rfl | rfl | rfl <;> simp [recordField]
+
+/-- **A session's record tells its saves**: past the metadata that begins it, `info` reports under
+the keys of its saves exactly what the session tells of them. -/
+theorem infoFields_saves (s : State) :
+    ∃ rest,
+      infoFields s = s.metadata ++ rest ∧
+        rest.filter (fun kv => Saves.keys.contains kv.1) = s.saves.fields := by
+  refine ⟨(infoFields s).drop s.metaKv.length, ?_, ?_⟩
+  · simp only [infoFields, State.metadata, List.append_assoc, List.drop_left]
+  have hfields :
+    (s.fields.filter (recordField ·.1)).filter (fun kv => Saves.keys.contains kv.1) = [] :=
+    List.filter_eq_nil_iff.mpr fun kv hkv => by
+      simp only [List.mem_filter] at hkv
+      cases hk : Saves.keys.contains kv.1
+      · simp
+      · simp [recordField_saves hk] at hkv
+  have htold : s.told.fields.filter (fun kv => Saves.keys.contains kv.1) = s.told.fields := by
+    cases hl : s.told.landed <;> simp [Saves.fields, Saves.keys, hl]
+  have htitle (t : String) : (titleFields t).filter (fun kv => Saves.keys.contains kv.1) = [] := by
+    unfold titleFields
+    split <;> simp [Saves.keys]
+  have hnotice (n : Option (List UInt8)) :
+    (noticeFields n).filter (fun kv => Saves.keys.contains kv.1) = [] := by
+    unfold noticeFields
+    split
+    · split <;> simp [Saves.keys]
+    · rfl
+  have hfinished (f : Option Finished) :
+    (finishedFields f).filter (fun kv => Saves.keys.contains kv.1) = [] := by
+    cases f with
+    | none => rfl
+    | some f =>
+      cases h1 : cmdlineText f.cmdline <;> cases h2 : f.status <;>
+        simp [finishedFields, h1, h2, Saves.keys]
+  have hpresent (observed : Option Observation) (lastOutMs : Option Nat) :
+    (presentFields observed lastOutMs).filter (fun kv => Saves.keys.contains kv.1) = [] := by
+    cases observed with
+    | none => cases lastOutMs <;> simp [presentFields, Saves.keys]
+    | some o =>
+      cases lastOutMs <;> cases hl : o.login <;> cases hf : o.foreground <;> cases he : o.echo <;>
+        simp [presentFields, hl, hf, he, Saves.keys]
+  have hnotified (ready : Bool) (status : Option (List UInt8)) :
+    (notifiedFields ready status).filter (fun kv => Saves.keys.contains kv.1) = [] := by
+    unfold notifiedFields
+    split
+    · split <;> simp [Saves.keys]
+    · simp [Saves.keys]
+  have hending (e : Ending) :
+    (endingFields e).filter (fun kv => Saves.keys.contains kv.1) = [] := by
+    cases e with
+    | program o => cases o <;> simp [endingFields, outcomeFields, Saves.keys]
+    | saved n => simp [endingFields, Saves.keys]
+    | dismissed => rfl
+  simp only [infoFields, List.append_assoc, List.drop_left]
+  cases StateRec.ended s with
+  | none =>
+    simp only [List.filter_append, htold, hfields, htitle, hnotice, hfinished, hpresent, hnotified,
+      State.saves]
+    simp [Saves.keys]
+  | some
+    e =>
+    simp only [List.filter_append, htold, hfields, htitle, hnotice, hfinished, hpresent, hnotified,
+      hending, State.saves]
+    simp [Saves.keys]
+
 /-- **A checkpoint saves the directory the session started in**: at every state a boot's trace
 reaches, its snapshot's directory is the `"start_dir"` of the metadata the boot was given, which no
 event changes (`trace_metaKv`). -/
@@ -2996,6 +3133,8 @@ theorem step_vt_sources (s : State) (ev : Event) :
   | observed o => exact .inr kept
   | notified d => exact .inr kept
   | dropped i n => exact .inr kept
+  | checkpointSaved w => exact .inr kept
+  | checkpointLate => exact .inr kept
 
 /-! ## Rights follow the mode, and only a real size reaches the pty
 
@@ -3299,6 +3438,8 @@ theorem step_resizePty_source (s : State) (ev : Event) (cols rows : UInt32)
   | observed o => simp [step] at resized
   | notified d => simp [step] at resized
   | dropped i n => simp [step] at resized
+  | checkpointSaved w => simp [step] at resized
+  | checkpointLate => simp [step] at resized
 
 /-- **No pty resize has a zero dimension**: whatever event arrives, every resize the session asks
 for has positive dimensions, and is a size with no zero, clamped: the attach's or the resize's
@@ -3547,6 +3688,8 @@ theorem step_changed_dirty (s : State) (ev : Event)
   | observed o => simp [step] at h
   | notified d => simp [step] at h
   | dropped i n => simp [step, State.countDrop] at h
+  | checkpointSaved w => simp [step] at h
+  | checkpointLate => simp [step] at h
   | connected id =>
     simp only [step] at h ⊢
     split at h <;> (try split at h) <;> simp_all
@@ -3592,6 +3735,8 @@ theorem step_unsaved_kept (s : State) (ev : Event) (unended : s.ended = none)
   | observed o => exact ⟨rfl, fun d => d⟩
   | notified d => exact ⟨rfl, fun d => d⟩
   | dropped i n => exact ⟨rfl, fun d => d⟩
+  | checkpointSaved w => exact ⟨rfl, fun d => d⟩
+  | checkpointLate => exact ⟨rfl, fun d => d⟩
   | connected i =>
     simp only [step]
     split <;> (try split) <;> exact ⟨rfl, fun d => d⟩
@@ -3645,6 +3790,8 @@ theorem step_lastCkptMs (s : State) (ev : Event) :
   | observed o => exact .inl rfl
   | notified d => exact .inl rfl
   | dropped i n => exact .inl rfl
+  | checkpointSaved w => exact .inl rfl
+  | checkpointLate => exact .inl rfl
 
 /-- The save clock is the boot's or a tick's time: never later than the clock the events give. -/
 theorem trace_lastCkptMs_le (s : State) (evs : List Event) :
@@ -3894,6 +4041,8 @@ theorem step_asking_raised (s : State) (ev : Event) (h : (step s ev).1.seen.asks
   | notified d => exact .inl h
   | dropped i n => exact .inl h
   | checkpointFailed => exact .inl h
+  | checkpointSaved w => exact .inl h
+  | checkpointLate => exact .inl h
 
 /-- A batch with no look leaves the ask and its text as they were. -/
 theorem feedMsgs_asking (id : Nat) (msgs : List Msg) (acc : State × List (Effect Plan))
@@ -3948,6 +4097,8 @@ theorem step_asking_cleared (s : State) (ev : Event) (was : s.seen.asks = true)
   | notified d => exact absurd rfl kept
   | dropped i n => exact absurd rfl kept
   | checkpointFailed => exact absurd rfl kept
+  | checkpointSaved w => exact absurd rfl kept
+  | checkpointLate => exact absurd rfl kept
 
 /-- **A notification's text is bounded**: from a state whose scanner is within its caps and whose
 notification's text fits the OSC buffer's cap, every event leaves a text that fits it. -/
@@ -3994,6 +4145,8 @@ theorem step_notice_le (s : State) (ev : Event) (hs : s.scan.Bounded)
   | notified d => exact hn
   | dropped i n => exact hn
   | checkpointFailed => exact hn
+  | checkpointSaved w => exact hn
+  | checkpointLate => exact hn
 
 /-! ## A shell's commands
 
@@ -4129,6 +4282,8 @@ theorem step_running_kept (s : State) (ev : Event) (h : ∀ chunk, ev ≠ .ptyOu
   | notified d => rfl
   | dropped i n => rfl
   | checkpointFailed => rfl
+  | checkpointSaved w => rfl
+  | checkpointLate => rfl
 
 /-- **Only output and looks change the ending, and a look clears it**: an event after which the
 ending differs is output, or an attach or a capture from a connection the session holds, after
@@ -4179,6 +4334,8 @@ theorem step_finished_changed (s : State) (ev : Event)
   | notified d => exact absurd rfl changed
   | dropped i n => exact absurd rfl changed
   | checkpointFailed => exact absurd rfl changed
+  | checkpointSaved w => exact absurd rfl changed
+  | checkpointLate => exact absurd rfl changed
 
 /-- Hearing marks whose command lines fit the OSC buffer's cap, from commands whose command lines
 fit it, leaves command lines that fit it. -/
@@ -4453,6 +4610,8 @@ theorem step_owned_kept (s : State) (ev : Event) (out : ∀ chunk, ev ≠ .ptyOu
     dsimp only
     split <;> rfl
   | checkpointFailed => rfl
+  | checkpointSaved w => rfl
+  | checkpointLate => rfl
 
 /-- A bell rung on its own, with nobody attached, makes a fresh session ask. -/
 theorem rung_asks :

@@ -544,7 +544,9 @@ private def listings (e : Env) (p : Peer) (id retry : Nat) : IO (Option Json × 
 
 /-- The chooser and a client read the same list: the records `sessions/list` sends are, under each
 name and in order, what the chooser reads from `ls --porcelain`, as it reads the listing it runs,
-read without `idle` and `lastout`, which a second listing may read a second later. -/
+read without `idle` and `lastout`, which a second listing may read a second later, and `lastsave`
+and `savelate`, which a save that lands or runs late between the two listings changes, as the first
+save of the session the check starts lands at once. -/
 private def sameList (e : Env) (p : Peer) : IO Unit := do
   p.say
       (request 29 "session/start"
@@ -561,7 +563,7 @@ private def sameList (e : Env) (p : Peer) : IO Unit := do
         | _ => none
     | _ => []
   let unticked (record : List (String × String)) :=
-    record.filter fun field => field.1 != "idle" && field.1 != "lastout"
+    record.filter fun field => !["idle", "lastout", "lastsave", "savelate"].contains field.1
   let name (record : List (String × String)) := (record.lookup "name").getD ""
   let read := Linger.Selector.Picker.parseSnapshot printed
   let same :=
@@ -767,7 +769,8 @@ private def ids (p : Peer) : IO Unit := do
 
 /-- `ls --porcelain` prints exactly the records `sessions/list` returns: a line for each, in order,
 each the record's canonical JSON text, read without `idle` and `lastout`, which a second listing may
-read a second later. -/
+read a second later, and `lastsave` and `savelate`, which a save that lands or runs late between the
+two listings changes. -/
 private def porcelainLines (e : Env) (p : Peer) : IO Unit := do
   let (listed, rc, printed) ← listings e p 39 4100
   let lines := (printed.splitOn "\n").filter (!·.isEmpty)
@@ -777,7 +780,9 @@ private def porcelainLines (e : Env) (p : Peer) : IO Unit := do
     | _ => []
   let unticked (record : Json) : String :=
     match record with
-    | .obj members => Json.render (.obj (members.filter fun m => m.1 != "idle" && m.1 != "lastout"))
+    | .obj members =>
+      Json.render
+        (.obj (members.filter fun m => !["idle", "lastout", "lastsave", "savelate"].contains m.1))
     | other => Json.render other
   let exact :=
     rc == 0 && printed.endsWith "\n" && !served.isEmpty && lines.length == served.length &&

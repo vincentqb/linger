@@ -34,7 +34,7 @@ open Terminal
 open Linger.Session.Checkpoint
 
 /-- The formats this version reads, one by one. -/
-theorem formats_eq : formats = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14] := rfl
+theorem formats_eq : formats = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] := rfl
 
 theorem rt_byte : RT wByte rByte := fun _ _ => rfl
 
@@ -137,6 +137,11 @@ theorem rt_observation : RT wObservation (rObservation version) := by
 
 theorem rt_fields : RT wFields rFields := fun kvs rest => rt_list (rt_pair rt_str rt_str) kvs rest
 
+theorem rt_saves : RT wSaves rSaves := by
+  intro v rest
+  simp only [wSaves, rSaves, List.append_assoc, rt_bool, rt_opt rt_nat, Option.bind_eq_bind,
+    Option.bind_some]
+
 /-- The terminal of a live session whose parser is quiet comes back as it was. -/
 theorem rTerminal_wTerminal (vt : Vt.Vt) (live : Vt.LiveReachableVt vt) (quiet : vt.quiesce = vt)
     (rest : List UInt8) : rTerminal (wTerminal vt ++ rest) = some (vt, rest) := by
@@ -158,7 +163,7 @@ theorem rState_wState (s : State) (live : Vt.LiveReachableVt s.vt) (quiet : s.vt
     (unheld : ∀ c ∈ s.clients, c.held = "") (rest : List UInt8) :
     rState version (wState s ++ rest) = some (s, rest) := by
   have clients :
-    ∀ rest, rList (rClient 14) (wList wClient s.clients ++ rest) = some (s.clients, rest) :=
+    ∀ rest, rList (rClient 15) (wList wClient s.clients ++ rest) = some (s.clients, rest) :=
     rt_list_of (P := fun c : Peer => c.joined = false ∧ c.held = "")
       (fun c h rest => rt_client c h.1 h.2 rest) s.clients fun c mem =>
       ⟨unjoined c mem, unheld c mem⟩
@@ -166,8 +171,8 @@ theorem rState_wState (s : State) (live : Vt.LiveReachableVt s.vt) (quiet : s.vt
   simp only [List.append_assoc, rTerminal_wTerminal s.vt live quiet, rt_scan_ground ground, clients,
     rt_fields, rt_opt rt_ending, rt_bool, rt_nat, rt_opt rt_bytes, rt_opt rt_cmdline,
     rt_opt rt_finished, rt_opt rt_nat, rt_opt rt_progress,
-    rt_opt (show RT wObservation (rObservation 14) from rt_observation), version, Nat.reduceLT,
-    ↓reduceIte, Option.bind_eq_bind, Option.bind_some]
+    rt_opt (show RT wObservation (rObservation 15) from rt_observation), rt_saves, version,
+    Nat.reduceLT, ↓reduceIte, Option.bind_eq_bind, Option.bind_some]
 
 theorem rt_conn : RT wConn rConn := by
   intro c rest
@@ -717,7 +722,7 @@ theorem stripHeader_header {v : Nat} (hv : v ∈ formats) (rest : List UInt8) :
     stripHeader (header v ++ rest) = some (v, rest) := by
   rw [formats_eq] at hv
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
-  rcases hv with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+  rcases hv with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
       rfl <;>
     rfl
 
@@ -779,14 +784,14 @@ theorem readTakes_takesLine (took : Bool) : readTakes (takesLine took).toUTF8 = 
 
 /-- What this binary prints when asked which formats it reads, `Handoff.formats`, separated by
 spaces. -/
-theorem formatsText_eq : formatsText = "1 2 3 4 5 6 7 8 9 10 11 12 13 14" := by
+theorem formatsText_eq : formatsText = "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15" := by
   rw [← String.toList_inj]
   simp [formatsText, Handoff.formats_eq, Nat.repr_of_lt, Nat.repr_of_ge, toString]
 
 /-- The words of the line this binary prints when asked which formats it reads. -/
 theorem formats_words :
     ((formatsText ++ "\n").split Char.isWhitespace).toStringList =
-      ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", ""] := by
+      ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", ""] := by
   rw [formatsText_eq]
   simp [String.toList_split_bool, List.splitOnP_cons_eq_ite_splitOnPPrepend,
     List.splitOnPPrepend_cons_eq_ite]
@@ -840,6 +845,14 @@ theorem fourteen_toNat? : "14".toNat? = some 14 := by
   rw [spelled]
   exact Nat.toNat?_repr 14
 
+/-- The word `15` reads as its number. -/
+theorem fifteen_toNat? : "15".toNat? = some 15 := by
+  have spelled : "15" = Nat.repr 15 := by
+    rw [← String.toList_inj]
+    simp [Nat.toDigits_of_base_le, Nat.toDigits_of_lt_base]
+  rw [spelled]
+  exact Nat.toNat?_repr 15
+
 /-- **A daemon reads the formats this binary prints as the formats it reads**: the line it prints
 when asked, `formatsText` and a newline, names `Handoff.formats`. -/
 theorem readFormats_formatsText :
@@ -851,7 +864,7 @@ theorem readFormats_formatsText :
     digit_toNat? 4 "4" (by decide) (by simp), digit_toNat? 5 "5" (by decide) (by simp),
     digit_toNat? 6 "6" (by decide) (by simp), digit_toNat? 7 "7" (by decide) (by simp),
     digit_toNat? 8 "8" (by decide) (by simp), digit_toNat? 9 "9" (by decide) (by simp), ten_toNat?,
-    eleven_toNat?, twelve_toNat?, thirteen_toNat?, fourteen_toNat?]
+    eleven_toNat?, twelve_toNat?, thirteen_toNat?, fourteen_toNat?, fifteen_toNat?]
 
 /-- A daemon holds what it has read of a probe's answer, all of it, exactly while it fits the cap,
 and refuses the binary once it passes it. -/

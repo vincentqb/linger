@@ -183,6 +183,25 @@ def Offloop.collect (w : Offloop) (k : Linger.Session.Disk.Kind) (block : Bool :
   | (w, none) =>
     return (w, some ended)
 
+/-- A write of the session's checkpoint the daemon asked for, as it tells the session of it: when
+it was asked, by the monotonic clock in milliseconds and by the real-time clock in seconds since the
+epoch, whether it saves the checkpoint or removes it, and whether the session heard that it is late
+(`lateSave`). -/
+structure SaveAsk where
+  /-- When it was asked, by the monotonic clock, in milliseconds. -/
+  mono : Nat
+  /-- When it was asked, by the real-time clock, in seconds since the epoch: the moment whose state
+  a save holds. -/
+  wall : Nat
+  /-- Whether it saves the checkpoint, rather than removing it. -/
+  saves : Bool
+  /-- Whether the session heard that it is late. -/
+  late : Bool := false
+
+/-- A write of the session's checkpoint asked now, a save or, with `saves` false, a removal. -/
+def SaveAsk.now (saves : Bool) : IO SaveAsk := do
+  return { mono := ← monotonicMs, wall := (← realtimeS).toNat, saves }
+
 /-- One accepted client transport: its socket, its framer and the output still owed to it. -/
 structure Conn where
   /-- The accepted socket, nonblocking; its number is the client's id in the session. -/
@@ -340,6 +359,9 @@ structure Rt (M : Session.Machine Terminal.Vt.Vt Plan) where
   dropCkpt : IO Unit
   /-- Checkpoint saves, off the loop. -/
   saves : Offloop := {}
+  /-- The asks of the running write of the checkpoint and of the one waiting for it, in step with
+  `saves` (`Rt.askSave`, `collectSave`). -/
+  saveAsks : Option SaveAsk × Option SaveAsk := (none, none)
   /-- Replace the name's end record, as `RecordFile.save` does; nothing in a suite that serves
   without one. -/
   saveRecord : Linger.Session.Record → IO Unit := fun _ => pure ()
@@ -521,6 +543,15 @@ private def Rt.dropWrite (rt : Rt M) : IO Unit := do
   catch err =>
     throw (IO.userError s!"checkpoint delete failed: {err}")
 
+/-- Hand `write`, a write of the session's checkpoint asked as `ask` says, to its writer, as
+`saves` does (`Offloop.ask`): now, when none runs, or after the running one in place of any that
+waits, its ask kept beside it in step (`saveAsks`). -/
+def Rt.askSave (rt : Rt M) (write : IO Unit) (ask : SaveAsk) : IO (Rt M) := do
+  let saves ← rt.saves.ask .checkpoint write
+  return { rt with
+      saves,
+      saveAsks := if rt.saves.running.isSome then (rt.saveAsks.1, some ask) else (some ask, none) }
+
 /-- A save of the name's final screen (`saveFinal`), whose failure says what failed. -/
 private def Rt.finalWrite (rt : Rt M) (st : M.State) : IO Unit := do
   try
@@ -537,15 +568,43 @@ private def Rt.dropFinalWrite (rt : Rt M) : IO Unit := do
 
 /-- The end of the running write of the checkpoint, a save or its removal, once it has ended, or
 after waiting for it when `block`: a failure is reported, and fed back to a session that has not
-ended as `.checkpointFailed`, so it retries at its next cadence, and the write that waited runs
-next. An ended session saves nothing more, and only it removes its checkpoint. -/
+ended as `.checkpointFailed`, so it retries at its next cadence and tells that it failed; a save
+that landed is fed back to it as `.checkpointSaved`, with when it was asked, so it tells when the
+state its checkpoint holds was; and the write that waited runs next. An ended session saves
+nothing more, and is told nothing of its saves; only it removes its checkpoint. -/
 def collectSave (rt : Rt M) (block : Bool := false) : IO (Rt M × List Event) := do
   let (saves, ended) ← rt.saves.collect .checkpoint block
-  let rt := ({ rt with saves } : Rt M).heard .checkpoint ended
-  if let some (.error err) := ended then
+  let ask := rt.saveAsks.1
+  let rt :=
+    ({ rt with
+            saves, saveAsks := if ended.isSome then (rt.saveAsks.2, none) else rt.saveAsks } :
+          Rt M).heard
+      .checkpoint ended
+  match ended with
+  | some (.error err) =>
     report s!"linger: {err}"
     return (rt, if rt.recorded then [] else [.checkpointFailed])
-  return (rt, [])
+  | some (.ok ()) =>
+    match ask with
+    | some ask =>
+      return (rt, if ask.saves && !rt.recorded then [.checkpointSaved ask.wall] else [])
+    | none =>
+      return (rt, [])
+  | none =>
+    return (rt, [])
+
+/-- The session told that the save of its checkpoint that runs is late (`.checkpointLate`), once
+the process's `diskWaitMs` passed since it was asked and it has not ended, once for each save; and
+nothing once the session asked for its end record, as `collectSave` then tells it nothing. -/
+def lateSave (rt : Rt M) (now : Nat) : Rt M × List Event :=
+  match rt.saveAsks.1 with
+  | some ask =>
+    if
+        ask.saves && !ask.late && !rt.recorded &&
+          decide (now ≥ ask.mono + Linger.Session.process.diskWaitMs) then
+      ({ rt with saveAsks := (some { ask with late := true }, rt.saveAsks.2) }, [.checkpointLate])
+    else (rt, [])
+  | none => (rt, [])
 
 /-- Wait for the running write of the checkpoint and the one waiting for it, however the loop
 ended, before giving the name up: what a session leaves must be on disk while it still holds the
@@ -554,7 +613,8 @@ def finishSaves (rt : Rt M) : IO (Rt M) := do
   for ended in ← rt.saves.finish .checkpoint "the session's checkpoint" do
     if let .error err := ended then
       report s!"linger: {err}"
-  return { rt with saves := {} }
+  return { rt with
+      saves := {}, saveAsks := (none, none) }
 
 /-- Ask the name's end record to say what the daemon now sees of the output, when that changed
 since it last asked: output arriving, output going stale and someone looking each change it once,
@@ -676,7 +736,7 @@ private def Waiting.look (rt : Rt M) (w : Waiting) (now : Nat) :
 
 /-- Collect, without waiting, the end of the running write of each kind of `kinds`, as its
 collector does (`collectSave`, `collectRecord`, `collectFinal`, `collectHandoff`), with the events
-a failed save feeds back, and of the log, whether its writer still holds lines (`Writers.logBusy`).
+a save's end feeds back, and of the log, whether its writer still holds lines (`Writers.logBusy`).
 -/
 private def collectKinds (rt : Rt M) (kinds : List Linger.Session.Disk.Kind) :
     IO (Rt M × List Event) := do
@@ -702,7 +762,7 @@ private def collectKinds (rt : Rt M) (kinds : List Linger.Session.Disk.Kind) :
 fence decides as the session's process decides (`late_disk_told`): within the process's
 `diskWaitMs` once every write landed, and without them at its end, or at once when one failed. It
 looks every 10 ms, collecting the end of each write as its collector does. The runtime, the gate
-the fence leaves, what it asked, in order, and the events a failed save fed back. -/
+the fence leaves, what it asked, in order, and the events a save's end fed back. -/
 private def await (rt : Rt M) (f : Linger.Session.Disk.Fence)
     (waits : List Linger.Session.Disk.Kind) :
     IO (Rt M × Waiting × List Linger.Session.Disk.Act × List Event) := do
@@ -1070,17 +1130,13 @@ private def perform (st : M.State) (rt : Rt M) : (eff : Effect Plan) → IO (Rt 
   -- disk's writer, one of its kind at a time, and a request that finds one running replaces any
   -- that waits for it; `collectSave` feeds a failed save back to the session later
   | .checkpoint => do
-    let saves ← rt.saves.ask .checkpoint (rt.saveWrite st)
-    return ({ rt with
-          saves, asked := withKind rt.asked .checkpoint },
-        false)
+    let rt ← rt.askSave (rt.saveWrite st) (← SaveAsk.now true)
+    return ({ rt with asked := withKind rt.asked .checkpoint }, false)
   -- the delete runs after a save in flight, in place of one waiting for it, so that no save puts
   -- the checkpoint back after it
   | .dropCheckpoint => do
-    let saves ← rt.saves.ask .checkpoint rt.dropWrite
-    return ({ rt with
-          saves, asked := withKind rt.asked .checkpoint },
-        ())
+    let rt ← rt.askSave rt.dropWrite (← SaveAsk.now false)
+    return ({ rt with asked := withKind rt.asked .checkpoint }, ())
   -- the final screen reaches the disk before anyone hears how the program ended, so a capture
   -- that follows what it heard finds it: the daemon waits for it at the tell fence, stepping no
   -- event, and once that decides without it, as when the disk holds it up or it fails, tells how
@@ -1266,8 +1322,10 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
   let restartAt ← Writers.restart now
   let rt ← refreshRound rt now
   let rt ← expireConns rt now
-  -- a write that has ended feeds back first, and the one that waited for it starts
+  -- a write that has ended feeds back first, and the one that waited for it starts; then a save
+  -- that runs past its deadline is told late
   let (rt, saved) ← collectSave rt
+  let (rt, late) := lateSave rt now
   let rt ← collectRecord rt
   let rt ← collectFinal rt
   let rt ← collectHandoff rt
@@ -1325,7 +1383,7 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
     revs ← poll fds evts timeout
   catch err =>
     rt := rt.fails s!"its poll failed: {err}"
-  let mut events : List Event := saved
+  let mut events : List Event := saved ++ late
   -- listen fd
   if revs[0]! &&& POLLIN != 0 then
     -- The same cap covers every owned transport, including logical closes
@@ -1590,7 +1648,9 @@ connection `asker`, as `Effect.upgrade` asks. The binary must name the handoff f
 writes when run as `__handoff-formats` (`Upgrade.readFormats`, `Upgrade.proceeds`), and no upgrade
 the daemon refused may still have a write in flight (`Process.bars`). The daemon then saves its
 checkpoint, which a new image that still cannot take the handoff leaves to resume, and writes the
-handoff `Handoff.save` gives, which refuses a session the handoff would lose part of, at a path it
+handoff `Handoff.save` gives of the session as it is once that save landed, which it tells
+(`.checkpointSaved`), since the image is replaced only once every write landed, and which refuses
+a session the handoff would lose part of, at a path it
 derives within the write, so that a directory linger refuses keeps its image as a full disk does,
 each on the disk's writer, and waits for them, and for every other write in flight, which the exec
 would cut, the lines its log's writer holds among them (`Disk.waitsFor`), at the replace fence,
@@ -1606,7 +1666,7 @@ answer and its kill take (`Writers.probe`). On any answer but yes it removes the
 its image (`Upgrade.proceeds`); on a yes it execs the binary as `__upgraded id handoff pid`,
 keeping its listener, its pty, its signal pipe, its locks and every connection open
 (`Os.Shell.execImage`). It closes nothing first. It returns only when it does not replace its
-image, with why, once the session stepped what the fence's collectors fed back, a failed save's,
+image, with why, once the session stepped what the fence's collectors fed back, a save's end,
 and the daemon carries on from the state it kept. -/
 private def upgradeTo (id : String) (login : Bool) (rt : Rt M) (asker : Nat) (exe : List UInt8) :
     IO (Rt M × String) := do
@@ -1650,18 +1710,20 @@ private def upgradeTo (id : String) (login : Bool) (rt : Rt M) (asker : Nat) (ex
       locks := (rt.locks ++ rt.daemonLock.toList).map (·.toNat), conns,
       ptyIn := (Session.queue.pending rt.ptyIn).toList, login, asker }
   -- the handoff of a session it loses nothing of, which the new image loads as the very state
-  -- saved (`upgrade_continues`)
+  -- saved (`upgrade_continues`): the session as it is once the save asked here landed, since the
+  -- image is replaced only once every write landed, and so the new image tells it
+  let ask ← SaveAsk.now true
   let handoff ←
-    match M.save rt.st world with
+    match M.save (M.step rt.st (.checkpointSaved ask.wall)).1 world with
     | some handoff =>
       pure handoff
     | none =>
       return (rt, "the handoff would lose part of the session, so the session keeps running")
-  let saves ← rt.saves.ask .checkpoint (rt.saveWrite rt.st)
+  let rt ← rt.askSave (rt.saveWrite rt.st) ask
   let write ← Writers.handoff id (ByteArray.mk handoff.toArray)
   let rt :=
     { rt with
-      saves, handoff := some write, handedOff := none }
+      handoff := some write, handedOff := none }
   -- the lines of the log are among the writes the exec waits for, and from here to the exec the
   -- daemon offers it none, so that the image it replaces loses none of them
   let rt := { rt with logInFlight := ← Writers.logBusy }
@@ -1825,8 +1887,7 @@ def run (id : String) (login : Bool) (latest : IO.Ref (Rt M)) : IO Unit := do
       close fd
     unless rt.recorded do
       report "linger: the session's loop ended before its session did; saving it to resume"
-      let saves ← rt.saves.ask .checkpoint (rt.saveWrite rt.st)
-      rt := { rt with saves }
+      rt ← rt.askSave (rt.saveWrite rt.st) (← SaveAsk.now true)
     discard <| stopProgram rt
     -- what the loop left in flight reaches the disk while the name is still this session's, as a
     -- release waited for every write (`release`)

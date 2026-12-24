@@ -55,6 +55,10 @@ theorem impl_status : impl.status = State.seen := rfl
 @[simp]
 theorem impl_owned : impl.owned = State.owned := rfl
 
+/-- What linger's session machine tells of its saves is `State.saves`'s. -/
+@[simp]
+theorem impl_saves : impl.saves = State.saves := rfl
+
 /-- linger's session machine asks the tick `State.nextTick` asks. -/
 @[simp]
 theorem impl_wake : impl.wake = State.nextTick := rfl

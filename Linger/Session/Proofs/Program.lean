@@ -374,6 +374,8 @@ theorem step_mediated (s : State) (ev : Event) :
   | checkpointFailed => rfl
   | notified datagram => rfl
   | dropped i n => rfl
+  | checkpointSaved wallS => rfl
+  | checkpointLate => rfl
 
 /-- **The screen is the session's output** (`ScreenIsOutput`), booted or loaded however a
 handoff loads: at every state it reaches, each event leaves the screen and the scanner as
@@ -1478,6 +1480,12 @@ theorem step_pieces (s : State) (ev : Event) (id : Nat) {c' : Peer}
   | notified d =>
     rw [pieces_kept s (.notified d) (fun _ _ => nofun)]
     exact held_of_map rfl found
+  | checkpointSaved w =>
+    rw [pieces_kept s (.checkpointSaved w) (fun _ _ => nofun)]
+    exact held_of_map rfl found
+  | checkpointLate =>
+    rw [pieces_kept s .checkpointLate (fun _ _ => nofun)]
+    exact held_of_map rfl found
   | dropped i n =>
     rw [pieces_kept s (.dropped i n) (fun _ _ => nofun)]
     have e : ((s.countDrop i n).client? id).map (·.held) = (s.client? id).map (·.held) := by
@@ -2076,11 +2084,13 @@ theorem admitted_fields_short :
       [("ready", toString admitted.owned.ready)] :=
     rfl
   have own : admitted.fields = [] := rfl
+  have saves : (StateRec.told admitted).fields = [("savefailed", "false"), ("savelate", "false")] :=
+    rfl
   intro kv mem
-  simp only [infoFields, start, ended, title, notice, finished, present, notified, own,
+  simp only [infoFields, start, ended, title, notice, finished, present, notified, own, saves,
     List.filter_nil, List.mem_append, List.mem_cons, List.mem_nil_iff, or_false, List.nil_append,
     List.append_nil, or_assoc] at mem
-  rcases mem with h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h
+  rcases mem with h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h | h
   all_goals
     subst h
     refine ⟨by decide +kernel, ?_⟩
@@ -3287,6 +3297,12 @@ theorem step_joinedAs (s : State) (held : Held s) (ev : Event) {id : Nat} {c : P
     exact own
   | checkpointFailed =>
     rw [kept .checkpointFailed rfl nofun]
+    exact own
+  | checkpointSaved w =>
+    rw [kept (.checkpointSaved w) rfl nofun]
+    exact own
+  | checkpointLate =>
+    rw [kept .checkpointLate rfl nofun]
     exact own
 
 /-- **A connection's record says whether it attached during a string as `Output.joinedAfter`

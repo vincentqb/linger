@@ -2292,7 +2292,8 @@ theorem listing_exact_rejects_ending_untold :
       (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [("state", "resumable"), ("signal", "15")])
   have text : ∀ s : String, toString s = s := fun _ => rfl
   simp [Display.Listings.endingUntold, Listing.cells, Listing.captionCell, Listing.stateText,
-    Listing.endingText, Listing.reachText, Listing.caption, Listing.notice, Listing.lastText,
+    Listing.endingText, Listing.reachText, Listing.saveText, Listing.caption, Listing.notice,
+    Listing.lastText,
     Listing.look, Listing.only, Listing.cellSources, List.lookup, Display.Status.ofName,
     Display.Status.ofAttentionName, text] at shown
 
@@ -2336,9 +2337,9 @@ theorem listing_exact_rejects_unnoticed :
     congrArg (fun cells => cells[0]?)
       (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [("attention", "asked"), ("notice", "n"), ("pid", "1")])
   simp [Display.Listings.unnoticed, Display.Listings.without, Listing.cells, Listing.captionCell,
-    Listing.stateText, Listing.reachText, Listing.caption, Listing.notice, Listing.lastText,
-    Listing.look, Listing.only, Listing.cellSources, Listing.dropKeys, List.lookup,
-    Display.Status.ofName, Display.Status.ofAttentionName] at shown
+    Listing.stateText, Listing.reachText, Listing.saveText, Listing.caption, Listing.notice,
+    Listing.lastText, Listing.look, Listing.only, Listing.cellSources, Listing.dropKeys,
+    List.lookup, Display.Status.ofName, Display.Status.ofAttentionName] at shown
 
 theorem listing_exact_rejects_unreached :
     ¬App.ListingExact (Display.Listings.unreached Display.listing) Display.status
@@ -2349,9 +2350,9 @@ theorem listing_exact_rejects_unreached :
     congrArg (fun cells => cells[0]?)
       (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [("reach", "older"), ("pid", "1")])
   simp [Display.Listings.unreached, Display.Listings.without, Listing.cells, Listing.captionCell,
-    Listing.stateText, Listing.reachText, Listing.caption, Listing.notice, Listing.lastText,
-    Listing.look, Listing.only, Listing.cellSources, Listing.dropKeys, List.lookup,
-    Display.Status.ofName, Display.Status.ofAttentionName] at shown
+    Listing.stateText, Listing.reachText, Listing.saveText, Listing.caption, Listing.notice,
+    Listing.lastText, Listing.look, Listing.only, Listing.cellSources, Listing.dropKeys,
+    List.lookup, Display.Status.ofName, Display.Status.ofAttentionName] at shown
 
 private theorem program_vim : Listing.program [("fg", "vim"), ("pid", "1")] = "vim" := by
   have fg : Listing.foreground [("fg", "vim"), ("pid", "1")] = "vim" := by decide

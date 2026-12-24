@@ -1350,7 +1350,7 @@ def magic : List UInt8 := [0x4C, 0x4E, 0x47, 0x48]
 
 /-- The format of the handoffs this version writes. -/
 @[expose]
-def version : Nat := 14
+def version : Nat := 15
 
 /-- The formats of the handoffs this version reads: every format from the first to the one it
 writes, so that a newer version reads every older format, and a daemon hands its session only to
@@ -1446,8 +1446,9 @@ def references : List Reference :=
              ("start_dir", "/usr/bin"), ("clients", "1"), ("unseen", "false"), ("running", "false"),
              ("asks", "false"), ("behind", "0"), ("progress", "none"), ("cols", "11"),
              ("rows", "3"), ("cursorx", "3"), ("cursory", "0"), ("alt", "false"), ("outseq", "1"),
-             ("title", "t198"), ("idle", "14"), ("lastout", "1797283531"), ("fg", "sleep 7171"),
-             ("fgpid", "165740"), ("fgdir", "/usr/bin"), ("ready", "false")],
+             ("savefailed", "false"), ("savelate", "false"), ("title", "t198"), ("idle", "14"),
+             ("lastout", "1797283531"), ("fg", "sleep 7171"), ("fgpid", "165740"),
+             ("fgdir", "/usr/bin"), ("ready", "false")],
          metadata :=
            [("name", "r198"), ("pid", "165740"), ("created", "1797283456"),
              ("cmd",
@@ -1490,8 +1491,9 @@ def references : List Reference :=
               ("start_dir", "/srv"), ("clients", "1"), ("unseen", "false"), ("running", "false"),
               ("asks", "false"), ("behind", "0"), ("progress", "none"), ("cols", "7"),
               ("rows", "3"), ("cursorx", "4"), ("cursory", "0"), ("alt", "false"), ("outseq", "1"),
-              ("title", "t206"), ("idle", "61"), ("lastout", "1797282999"), ("fg", "sleep 7171"),
-              ("fgpid", "120610"), ("fgdir", "/srv"), ("echo", "false"), ("ready", "false")],
+              ("savefailed", "false"), ("savelate", "false"), ("title", "t206"), ("idle", "61"),
+              ("lastout", "1797282999"), ("fg", "sleep 7171"), ("fgpid", "120610"),
+              ("fgdir", "/srv"), ("echo", "false"), ("ready", "false")],
           metadata :=
             [("name", "r206"), ("pid", "120610"), ("created", "1797283010"),
               ("cmd",
@@ -1535,9 +1537,9 @@ def references : List Reference :=
               ("start_dir", "/usr/lib"), ("clients", "1"), ("unseen", "false"),
               ("running", "false"), ("asks", "false"), ("behind", "0"), ("progress", "none"),
               ("cols", "12"), ("rows", "3"), ("cursorx", "1"), ("cursory", "1"), ("alt", "false"),
-              ("outseq", "1"), ("title", "t214"), ("idle", "17"), ("lastout", "1797283832"),
-              ("fg", "sleep 7171"), ("fgpid", "120938"), ("fgdir", "/usr/lib"), ("echo", "false"),
-              ("ready", "false")],
+              ("outseq", "1"), ("savefailed", "false"), ("savelate", "false"), ("title", "t214"),
+              ("idle", "17"), ("lastout", "1797283832"), ("fg", "sleep 7171"), ("fgpid", "120938"),
+              ("fgdir", "/usr/lib"), ("echo", "false"), ("ready", "false")],
           metadata :=
             [("name", "r214"), ("pid", "120938"), ("created", "1797283757"),
               ("cmd",
@@ -1582,9 +1584,9 @@ def references : List Reference :=
               ("start_dir", "/usr/share"), ("clients", "1"), ("unseen", "false"),
               ("running", "false"), ("asks", "false"), ("behind", "0"), ("progress", "none"),
               ("cols", "9"), ("rows", "4"), ("cursorx", "1"), ("cursory", "2"), ("alt", "false"),
-              ("outseq", "2"), ("title", "t241"), ("idle", "72"), ("lastout", "1797284021"),
-              ("fg", "sleep 7171"), ("fgpid", "116566"), ("fgdir", "/usr/share"), ("echo", "false"),
-              ("ready", "false")],
+              ("outseq", "2"), ("savefailed", "false"), ("savelate", "false"), ("title", "t241"),
+              ("idle", "72"), ("lastout", "1797284021"), ("fg", "sleep 7171"), ("fgpid", "116566"),
+              ("fgdir", "/usr/share"), ("echo", "false"), ("ready", "false")],
           metadata :=
             [("name", "r241"), ("pid", "116566"), ("created", "1797283941"),
               ("cmd",
@@ -1629,9 +1631,9 @@ def references : List Reference :=
               ("start_dir", "/etc"), ("clients", "1"), ("unseen", "false"), ("running", "false"),
               ("asks", "false"), ("behind", "0"), ("progress", "none"), ("cols", "10"),
               ("rows", "4"), ("cursorx", "4"), ("cursory", "1"), ("alt", "false"), ("outseq", "3"),
-              ("title", "t439"), ("idle", "25"), ("lastout", "1797284343"), ("fg", "sleep 7171"),
-              ("fgpid", "2327"), ("fgdir", "/etc"), ("echo", "false"), ("ready", "false"),
-              ("started_by", "cli")],
+              ("savefailed", "false"), ("savelate", "false"), ("title", "t439"), ("idle", "25"),
+              ("lastout", "1797284343"), ("fg", "sleep 7171"), ("fgpid", "2327"), ("fgdir", "/etc"),
+              ("echo", "false"), ("ready", "false"), ("started_by", "cli")],
           metadata :=
             [("name", "r439"), ("pid", "2327"), ("created", "1797284236"),
               ("cmd",
@@ -1676,9 +1678,9 @@ def references : List Reference :=
               ("start_dir", "/var"), ("clients", "1"), ("unseen", "false"), ("running", "false"),
               ("asks", "false"), ("behind", "0"), ("progress", "none"), ("cols", "11"),
               ("rows", "4"), ("cursorx", "3"), ("cursory", "2"), ("alt", "false"), ("outseq", "1"),
-              ("title", "t452"), ("idle", "54"), ("lastout", "1797284607"), ("fg", "sleep 7171"),
-              ("fgpid", "72506"), ("fgdir", "/var"), ("echo", "false"), ("ready", "false"),
-              ("started_by", "cli")],
+              ("savefailed", "false"), ("savelate", "false"), ("title", "t452"), ("idle", "54"),
+              ("lastout", "1797284607"), ("fg", "sleep 7171"), ("fgpid", "72506"),
+              ("fgdir", "/var"), ("echo", "false"), ("ready", "false"), ("started_by", "cli")],
           metadata :=
             [("name", "r452"), ("pid", "72506"), ("created", "1797284528"),
               ("cmd",
@@ -1723,9 +1725,9 @@ def references : List Reference :=
               ("start_dir", "/usr/sbin"), ("clients", "1"), ("unseen", "false"),
               ("running", "false"), ("asks", "false"), ("behind", "0"), ("progress", "none"),
               ("cols", "12"), ("rows", "4"), ("cursorx", "5"), ("cursory", "0"), ("alt", "false"),
-              ("outseq", "2"), ("title", "t454"), ("idle", "65"), ("lastout", "1797284829"),
-              ("fg", "sleep 7171"), ("fgpid", "191297"), ("fgdir", "/usr/sbin"), ("echo", "false"),
-              ("ready", "false"), ("started_by", "cli")],
+              ("outseq", "2"), ("savefailed", "false"), ("savelate", "false"), ("title", "t454"),
+              ("idle", "65"), ("lastout", "1797284829"), ("fg", "sleep 7171"), ("fgpid", "191297"),
+              ("fgdir", "/usr/sbin"), ("echo", "false"), ("ready", "false"), ("started_by", "cli")],
           metadata :=
             [("name", "r454"), ("pid", "191297"), ("created", "1797284756"),
               ("cmd",
@@ -1770,9 +1772,10 @@ def references : List Reference :=
               ("start_dir", "/usr/local"), ("clients", "1"), ("unseen", "false"),
               ("running", "false"), ("asks", "false"), ("behind", "0"), ("progress", "none"),
               ("cols", "8"), ("rows", "4"), ("cursorx", "1"), ("cursory", "3"), ("alt", "false"),
-              ("outseq", "1"), ("title", "t455"), ("idle", "53"), ("lastout", "1797285104"),
-              ("fg", "sleep 7171"), ("fgpid", "125944"), ("fgdir", "/usr/local"), ("echo", "false"),
-              ("ready", "false"), ("started_by", "cli")],
+              ("outseq", "1"), ("savefailed", "false"), ("savelate", "false"), ("title", "t455"),
+              ("idle", "53"), ("lastout", "1797285104"), ("fg", "sleep 7171"), ("fgpid", "125944"),
+              ("fgdir", "/usr/local"), ("echo", "false"), ("ready", "false"),
+              ("started_by", "cli")],
           metadata :=
             [("name", "r455"), ("pid", "125944"), ("created", "1797285022"),
               ("cmd",
@@ -1819,9 +1822,10 @@ def references : List Reference :=
               ("start_dir", "/usr/libexec"), ("clients", "1"), ("unseen", "false"),
               ("running", "false"), ("asks", "false"), ("behind", "0"), ("progress", "none"),
               ("cols", "7"), ("rows", "4"), ("cursorx", "2"), ("cursory", "1"), ("alt", "false"),
-              ("outseq", "1"), ("title", "t512"), ("idle", "1"), ("lastout", "1797472222"),
-              ("fg", "sleep 7171"), ("fgpid", "69774"), ("fgdir", "/usr/libexec"),
-              ("echo", "false"), ("ready", "false"), ("started_by", "cli")],
+              ("outseq", "1"), ("savefailed", "false"), ("savelate", "false"), ("title", "t512"),
+              ("idle", "1"), ("lastout", "1797472222"), ("fg", "sleep 7171"), ("fgpid", "69774"),
+              ("fgdir", "/usr/libexec"), ("echo", "false"), ("ready", "false"),
+              ("started_by", "cli")],
           metadata :=
             [("name", "r512"), ("pid", "69774"), ("created", "1797472220"),
               ("cmd",
@@ -1868,9 +1872,10 @@ def references : List Reference :=
               ("start_dir", "/usr/include"), ("clients", "1"), ("unseen", "false"),
               ("running", "false"), ("asks", "false"), ("behind", "0"), ("progress", "none"),
               ("cols", "9"), ("rows", "5"), ("cursorx", "2"), ("cursory", "1"), ("alt", "false"),
-              ("outseq", "1"), ("title", "t533"), ("idle", "3"), ("lastout", "1797555277"),
-              ("fg", "sleep 7171"), ("fgpid", "81555"), ("fgdir", "/usr/include"),
-              ("echo", "false"), ("ready", "false"), ("started_by", "cli")],
+              ("outseq", "1"), ("savefailed", "false"), ("savelate", "false"), ("title", "t533"),
+              ("idle", "3"), ("lastout", "1797555277"), ("fg", "sleep 7171"), ("fgpid", "81555"),
+              ("fgdir", "/usr/include"), ("echo", "false"), ("ready", "false"),
+              ("started_by", "cli")],
           metadata :=
             [("name", "r533"), ("pid", "81555"), ("created", "1797555272"),
               ("cmd",
@@ -1917,9 +1922,9 @@ def references : List Reference :=
               ("start_dir", "/usr/src"), ("clients", "1"), ("unseen", "false"),
               ("running", "false"), ("asks", "false"), ("behind", "0"), ("progress", "none"),
               ("cols", "8"), ("rows", "5"), ("cursorx", "2"), ("cursory", "1"), ("alt", "false"),
-              ("outseq", "2"), ("title", "t538"), ("idle", "671"), ("lastout", "1797632547"),
-              ("fg", "sleep 7171"), ("fgpid", "40037"), ("fgdir", "/usr/src"), ("echo", "false"),
-              ("ready", "false"), ("started_by", "cli")],
+              ("outseq", "2"), ("savefailed", "false"), ("savelate", "false"), ("title", "t538"),
+              ("idle", "671"), ("lastout", "1797632547"), ("fg", "sleep 7171"), ("fgpid", "40037"),
+              ("fgdir", "/usr/src"), ("echo", "false"), ("ready", "false"), ("started_by", "cli")],
           metadata :=
             [("name", "r538"), ("pid", "40037"), ("created", "1797632533"),
               ("cmd",
@@ -1967,9 +1972,10 @@ def references : List Reference :=
               ("start_dir", "/var/local"), ("clients", "0"), ("unseen", "true"),
               ("running", "false"), ("asks", "false"), ("behind", "2"), ("progress", "none"),
               ("cols", "10"), ("rows", "5"), ("cursorx", "2"), ("cursory", "1"), ("alt", "false"),
-              ("outseq", "2"), ("title", "t10"), ("idle", "1"), ("lastout", "1797751855"),
-              ("fg", "sleep 7171"), ("fgpid", "165905"), ("fgdir", "/var/local"), ("echo", "false"),
-              ("ready", "false"), ("started_by", "cli")],
+              ("outseq", "2"), ("savefailed", "false"), ("savelate", "false"), ("title", "t10"),
+              ("idle", "1"), ("lastout", "1797751855"), ("fg", "sleep 7171"), ("fgpid", "165905"),
+              ("fgdir", "/var/local"), ("echo", "false"), ("ready", "false"),
+              ("started_by", "cli")],
           metadata :=
             [("name", "f10"), ("pid", "165905"), ("created", "1797751853"),
               ("cmd",
@@ -2013,9 +2019,9 @@ def references : List Reference :=
               ("start_dir", "/var/opt"), ("clients", "0"), ("unseen", "false"),
               ("running", "false"), ("asks", "false"), ("behind", "0"), ("progress", "none"),
               ("cols", "6"), ("rows", "3"), ("cursorx", "5"), ("cursory", "1"), ("alt", "false"),
-              ("outseq", "1"), ("title", "t11"), ("idle", "3"), ("lastout", "1797866302"),
-              ("fg", "sleep 7171"), ("fgpid", "137131"), ("fgdir", "/var/opt"), ("echo", "false"),
-              ("ready", "false"), ("started_by", "cli")],
+              ("outseq", "1"), ("savefailed", "false"), ("savelate", "false"), ("title", "t11"),
+              ("idle", "3"), ("lastout", "1797866302"), ("fg", "sleep 7171"), ("fgpid", "137131"),
+              ("fgdir", "/var/opt"), ("echo", "false"), ("ready", "false"), ("started_by", "cli")],
           metadata :=
             [("name", "w11"), ("pid", "137131"), ("created", "1797866302"),
               ("cmd",
@@ -2055,9 +2061,10 @@ def references : List Reference :=
               ("start_dir", "/usr/share"), ("clients", "0"), ("unseen", "false"),
               ("running", "false"), ("asks", "false"), ("behind", "0"), ("progress", "none"),
               ("cols", "6"), ("rows", "3"), ("cursorx", "2"), ("cursory", "2"), ("alt", "false"),
-              ("outseq", "3"), ("title", "t12"), ("idle", "3"), ("lastout", "1797880641"),
-              ("fg", "sleep 7272"), ("fgpid", "69177"), ("fgdir", "/usr/share"), ("echo", "false"),
-              ("ready", "false"), ("started_by", "cli")],
+              ("outseq", "3"), ("savefailed", "false"), ("savelate", "false"), ("title", "t12"),
+              ("idle", "3"), ("lastout", "1797880641"), ("fg", "sleep 7272"), ("fgpid", "69177"),
+              ("fgdir", "/usr/share"), ("echo", "false"), ("ready", "false"),
+              ("started_by", "cli")],
           metadata :=
             [("name", "w12"), ("pid", "69177"), ("created", "1797880640"),
               ("cmd",
@@ -2066,6 +2073,50 @@ def references : List Reference :=
               ("start_dir", "/usr/share")],
           world :=
             { listenFd := 13, ptyFd := 18, childPid := 69177, programFd := none,
+              signals := (16, 17), locks := [3, 12, 14],
+              conns := [{ fd := 19, owed := [], closeBy := none }], ptyIn := [], login := false,
+              asker := 19 } } },
+    { format := 15, bytes := Frozen.handoff15,
+      loaded :=
+        {
+          peers :=
+            [{ id := 19, cols := 80, rows := 24, attached := false, mode := .writable, seq := 0,
+               waiting := false, dropped := 0 }],
+          snapshot := Frozen.snapshot15, scan := .ground,
+          status :=
+            { progress := none, running := false, unseen := false, asks := false, askedAt := none },
+          owned :=
+            { title := "t13", asks := false, notice := none,
+              commands := { running := none, finished := none },
+              observed :=
+                some
+                  { nowMs := 3209896985, wallS := 1798068072, login := false,
+                    foreground :=
+                      some { pid := 80396, argv := ["sleep", "7373"], dir := "/usr/include" },
+                    echo := some false },
+              ready := false, status := none, progress := none },
+          wake := some 3209956483,
+          record :=
+            [("name", "w13"), ("pid", "80396"), ("created", "1798068072"),
+              ("cmd",
+                "sh -c stty -echo; read x; printf '\\033]2;t13\\007s1\\r\\ns2\\r\\ns3'; \
+                exec sleep 7373"),
+              ("start_dir", "/usr/include"), ("clients", "0"), ("unseen", "false"),
+              ("running", "false"), ("asks", "false"), ("behind", "1"), ("progress", "none"),
+              ("cols", "6"), ("rows", "3"), ("cursorx", "2"), ("cursory", "2"), ("alt", "false"),
+              ("outseq", "1"), ("savefailed", "false"), ("savelate", "false"),
+              ("lastsave", "1798068073"), ("title", "t13"), ("idle", "0"),
+              ("lastout", "1798068072"), ("fg", "sleep 7373"), ("fgpid", "80396"),
+              ("fgdir", "/usr/include"), ("echo", "false"), ("ready", "false"),
+              ("started_by", "cli")],
+          metadata :=
+            [("name", "w13"), ("pid", "80396"), ("created", "1798068072"),
+              ("cmd",
+                "sh -c stty -echo; read x; printf '\\033]2;t13\\007s1\\r\\ns2\\r\\ns3'; \
+                exec sleep 7373"),
+              ("start_dir", "/usr/include")],
+          world :=
+            { listenFd := 13, ptyFd := 18, childPid := 80396, programFd := none,
               signals := (16, 17), locks := [3, 12, 14],
               conns := [{ fd := 19, owed := [], closeBy := none }], ptyIn := [], login := false,
               asker := 19 } } }]
@@ -3852,14 +3903,56 @@ end Linger.Session.Refresh
 
 namespace Linger.Session
 
+/-! ## What a session tells of its saves -/
+
+/-- What a session tells of the saves of its checkpoint (`saves_told`): whether the last one that
+ended failed, so that the checkpoint a crash or a reboot would bring it back from is older than
+it asked for; whether the one that runs is late, its deadline past (`Event.checkpointLate`); and
+when the last one that landed was asked, by the real-time clock in seconds since the epoch, the
+moment whose state that checkpoint holds, none before one landed. -/
+structure Saves where
+  /-- Whether the last save that ended failed. -/
+  failed : Bool := false
+  /-- Whether the save that runs is late. -/
+  late : Bool := false
+  /-- When the last save that landed was asked, in seconds since the epoch. -/
+  landed : Option Nat := none
+  deriving DecidableEq, Repr
+
+/-- What a session tells of its saves once it hears an event: a save that failed is told failed,
+and no longer late; a save that landed, asked at `wallS`, clears both and is the last that landed;
+a late save is told late; and every other event, a tick, a reading of the world, a request and
+every repetition of one among them, leaves what it tells as it was. -/
+@[expose]
+def Saves.hear (v : Saves) : Event → Saves
+  | .checkpointFailed =>
+    { v with
+      failed := true, late := false }
+  | .checkpointSaved wallS => { failed := false, late := false, landed := some wallS }
+  | .checkpointLate => { v with late := true }
+  | _ => v
+
+/-- The keys under which a session's record tells its saves. -/
+@[expose]
+def Saves.keys : List String := ["savefailed", "savelate", "lastsave"]
+
+/-- The fields of a session's record that tell its saves, in order: whether the last save failed
+and whether the one that runs is late, always, as flags, and when the last that landed was asked,
+as a count of seconds since the epoch, once one landed. -/
+@[expose]
+def Saves.fields (v : Saves) : List (String × String) :=
+  [("savefailed", toString v.failed), ("savelate", toString v.late)] ++
+    v.landed.toList.map fun wallS => ("lastsave", toString wallS)
+
 /-! ## The session machine -/
 
 /-- **A session machine**: what a session's daemon runs, over a terminal of type `V` whose repaints
 it plans as `Plan`. Its states; how it boots and loads a handoff, and its transition; what the
 protocol shows of its connections; what a checkpoint of it saves, its snapshot; its scanner, its
-status, what its owners told it and the tick it asks for; what its `info` answer lists, the metadata
-that begins it, and the text it carries; the record fields a program's outcome and a session's
-ending give; the terminal a boot starts from; and how a state's handoff is saved. -/
+status, what its owners told it, what it tells of its saves and the tick it asks for; what its
+`info` answer lists, the metadata that begins it, and the text it carries; the record fields a
+program's outcome and a session's ending give; the terminal a boot starts from; and how a state's
+handoff is saved. -/
 structure Machine (V Plan : Type) where
   /-- The states the session runs. -/
   State : Type
@@ -3884,6 +3977,8 @@ structure Machine (V Plan : Type) where
   status : State → Seen
   /-- What the session's owners told it. -/
   owned : State → Owned
+  /-- What a state tells of the saves of its checkpoint. -/
+  saves : State → Saves
   /-- The tick a state asks for, by the monotonic clock, if any. -/
   wake : State → Option Nat
   /-- The fields an `info` answer lists: the session's record. -/
@@ -3952,6 +4047,25 @@ def loaded {V Plan : Type} (M : Machine V Plan) (store : Checkpoint.Store V) (by
       metadata := M.metadata r.1, world := r.2 }
 
 end Machine
+
+/-- **A session tells its saves as they went** (`saves_told`), of a session machine `M`: a boot
+tells no save, none failed, none late and none landed; at every state a daemon runs, its record,
+past the metadata that begins it, holds under the keys of its saves (`Saves.keys`) exactly the
+fields that tell them (`Saves.fields`): whether its last save failed and whether the one that runs
+is late, always, and when the last that landed was asked, once one did; and each event changes
+what it tells as `Saves.hear` says: a failure sets it failed, a landing clears what failed or was
+late and dates it, a save's deadline passing sets it late, and no other event, a tick, a reading of
+the world or a request, a refresh among them, nor a repetition of one, changes it. -/
+@[expose, reducible]
+def SavesTold.of {V Plan : Type} (M : Machine V Plan) : Prop :=
+  (∀ (vt : V) (fields metadata : List (String × String)),
+      M.saves (M.boot vt fields metadata) = {}) ∧
+    ∀ (o : Origin V) (pre : List Event) (s : M.State),
+      M.reach o pre = some s →
+        (∃ rest,
+            M.record s = M.metadata s ++ rest ∧
+              rest.filter (fun kv => Saves.keys.contains kv.1) = (M.saves s).fields) ∧
+          ∀ ev, M.saves (M.step s ev).1 = (M.saves s).hear ev
 
 /-- **The screen is the program's output** (`ScreenIsOutput`), of a session machine `M`: its
 screen is its snapshot's terminal and its scanner its `scan`. -/

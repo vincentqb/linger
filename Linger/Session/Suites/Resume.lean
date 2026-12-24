@@ -61,6 +61,92 @@ def checkpointRetry : IO Unit := do
   expect (before == 1 && (← attempts.get) == 2 && (← saved.get) == labels)
       "a failed quiet checkpoint retries at the next cadence with its state intact"
 
+/-- What a session tells of its saves, through the real effect interpreter (`saves_told`): a save
+that fails is told failed, with no save landed, and still is after a tick before the next cadence
+and a reading of the world; the next cadence's save lands, which clears the failure and dates the
+save when it was asked, by the real-time clock, and not when it landed; and a save the daemon has
+not heard end is told late once the process's `diskWaitMs` has passed since it was asked, and only
+then, once, and no longer once it lands. -/
+def savesTold : IO Unit := do
+  let attempts ← IO.mkRef (0 : Nat)
+  let rt : Linger.Session.Shell.Daemon.Rt Linger.Session.impl :=
+    { st := Linger.Session.State.boot (Terminal.Vt.Vt.init 20 5) [] [], listenFd := 0, ptyFd := 0,
+      childPid := 0, owned := ← IO.mkRef [],
+      saveCkpt := fun _ => do
+        attempts.modify (· + 1)
+        if (← attempts.get) == 1 then
+          throw (IO.userError "injected save failure"),
+      dropCkpt := pure () }
+  let interval := Linger.Session.ckptIntervalMs
+  let wait := Linger.Session.process.diskWaitMs
+  let told := fun (rt : Linger.Session.Shell.Daemon.Rt Linger.Session.impl) (key : String) =>
+    (Linger.Session.infoFields rt.st).lookup key
+  -- the first save fails, which comes back as the next round's event
+  let rt ← Linger.Session.Shell.Daemon.pump rt [.ptyOut [65], .tick interval]
+  let (rt, failed) ← Linger.Session.Shell.Daemon.collectSave rt true
+  let rt ← Linger.Session.Shell.Daemon.pump rt failed
+  let failedTold := (told rt "savefailed", told rt "savelate", told rt "lastsave")
+  let rt ←
+    Linger.Session.Shell.Daemon.pump rt
+        [.tick (interval + 1),
+          .observed { nowMs := interval + 1, wallS := 7, login := false, foreground := none }]
+  let keptTold := (told rt "savefailed", told rt "lastsave")
+  expect
+      ((match failed with
+        | [.checkpointFailed] => true
+        | _ => false) &&
+        (← attempts.get) == 1 &&
+        failedTold == (some "true", some "false", none) &&
+        keptTold == (some "true", none))
+      s!"a failed save is told failed, with no save landed, through a tick and a reading of the \
+        world ({failedTold}, {keptTold})"
+  -- the next cadence's save lands, asked at a reading of the real-time clock
+  let before := (← Os.Shell.realtimeS).toNat
+  let rt ← Linger.Session.Shell.Daemon.pump rt [.tick (interval + interval)]
+  let after := (← Os.Shell.realtimeS).toNat
+  let asked := rt.saveAsks.1.map (·.wall)
+  -- the save is collected in a later second than it was asked in, so that a date read as it lands
+  -- is not its ask's
+  let passed ←
+    await "the real-time clock to pass the second the save was asked in"
+        (return (← Os.Shell.realtimeS).toNat > asked.getD 0)
+  let (rt, landed) ← Linger.Session.Shell.Daemon.collectSave rt true
+  let rt ← Linger.Session.Shell.Daemon.pump rt landed
+  let landedTold := (told rt "savefailed", told rt "savelate", told rt "lastsave")
+  expect
+      ((← attempts.get) == 2 && passed && asked.any (fun wall => before ≤ wall && wall ≤ after) &&
+        (match landed, asked with
+        | [.checkpointSaved wall], some ask => wall == ask
+        | _, _ => false) &&
+        landedTold == (some "false", some "false", asked.map toString))
+      s!"a save that lands clears the failure and is dated when it was asked ({landedTold}, \
+        asked {asked} in [{before}, {after}])"
+  -- a save the daemon has not heard end is told late at its deadline, once, until it lands
+  let rt ← Linger.Session.Shell.Daemon.pump rt [.ptyOut [66], .tick (3 * interval)]
+  let mono := (rt.saveAsks.1.map (·.mono)).getD 0
+  let (rt, early) := Linger.Session.Shell.Daemon.lateSave rt (mono + wait - 1)
+  let (rt, late) := Linger.Session.Shell.Daemon.lateSave rt (mono + wait)
+  let (rt, again) := Linger.Session.Shell.Daemon.lateSave rt (mono + 2 * wait)
+  let rt ← Linger.Session.Shell.Daemon.pump rt late
+  let lateTold := (told rt "savelate", told rt "savefailed")
+  let (rt, landedLate) ← Linger.Session.Shell.Daemon.collectSave rt true
+  let rt ← Linger.Session.Shell.Daemon.pump rt landedLate
+  let afterTold := told rt "savelate"
+  let _ ← Linger.Session.Shell.Daemon.finishSaves rt
+  expect
+      ((← attempts.get) == 3 && mono != 0 && early.isEmpty &&
+        (match late with
+        | [.checkpointLate] => true
+        | _ => false) &&
+        again.isEmpty &&
+        lateTold == (some "true", some "false") &&
+        (match landedLate with
+        | [.checkpointSaved _] => true
+        | _ => false) &&
+        afterTold == some "false")
+      s!"a save that runs past its deadline is told late at it, once, until it lands \
+        ({early.length}, {late.length}, {again.length}, {lateTold}, {afterTold})"
+
 /-- The daemon's peak resident set after `scaleRun`, in KiB: about five times the 319 MB measured
 when it was set, so only a pathological regression exceeds it. Memory does not grow with the
 host's load. -/
@@ -2290,6 +2376,7 @@ private def mainChecks (e : Env) : IO Unit := do
   handedHomeChecks e
   answerChecks e
   checkpointRetry
+  savesTold
   scaleChecks e
   shortChecks e
   -- one source for the pty geometry and for the off-the-screen window below

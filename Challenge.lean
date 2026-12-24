@@ -6866,6 +6866,44 @@ theorem crash_costs_last_save_rejects_unretried :
             Vt.Vt.quiesce Vt.Vt.Decodable (Session.Machine.failDeaf Session.impl) afterCrash := by
   sorry
 
+theorem saves_told : Session.SavesTold.of Session.impl := by sorry
+
+@[kills saves_told]
+theorem saves_told_rejects_untold :
+    ¬Session.SavesTold.of (Session.Machine.savesUntold Session.impl) := by sorry
+
+@[kills saves_told]
+theorem saves_told_rejects_deaf :
+    ¬Session.SavesTold.of (Session.Machine.savesDeaf Session.impl) := by sorry
+
+@[kills saves_told]
+theorem saves_told_rejects_sticky :
+    ¬Session.SavesTold.of (Session.Machine.savesSticky Session.impl) := by sorry
+
+@[kills saves_told]
+theorem saves_told_rejects_kept_late :
+    ¬Session.SavesTold.of (Session.Machine.savesKeepLate Session.impl) := by sorry
+
+@[kills saves_told]
+theorem saves_told_rejects_ticked_late :
+    ¬Session.SavesTold.of (Session.Machine.savesTickLate Session.impl) := by sorry
+
+@[kills saves_told]
+theorem saves_told_rejects_sampled :
+    ¬Session.SavesTold.of (Session.Machine.savesSampled Session.impl) := by sorry
+
+@[kills saves_told]
+theorem saves_told_rejects_refreshed :
+    ¬Session.SavesTold.of (Session.Machine.savesRefreshed Session.impl) := by sorry
+
+@[kills saves_told]
+theorem saves_told_rejects_dated_at_ask :
+    ¬Session.SavesTold.of (Session.Machine.savesDatedAtAsk Session.impl) := by sorry
+
+@[kills saves_told]
+theorem saves_told_rejects_boot_saved :
+    ¬Session.SavesTold.of (Session.Machine.savesAtBoot Session.impl) := by sorry
+
 theorem late_disk_told : Session.Disk.Told Session.process := by sorry
 
 @[kills late_disk_told]

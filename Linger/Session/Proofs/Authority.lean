@@ -1483,6 +1483,8 @@ theorem step_rights (s : State) (ev : Event) (id : Nat) :
   | observed observation => rfl
   | checkpointFailed => rfl
   | notified datagram => rfl
+  | checkpointSaved wallS => rfl
+  | checkpointLate => rfl
   | dropped i
     n =>
     show ((s.countDrop i n).client? id).map Rights.of = (s.client? id).map Rights.of

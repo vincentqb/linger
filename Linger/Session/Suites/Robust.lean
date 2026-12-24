@@ -1701,6 +1701,66 @@ private def lateCheckpoint (e : Env) : IO Unit := do
           s!"{what} (saved={saved} in {savedMs} ms, held={held}, read={read}, freed={freed}, \
           failed={failed}, kept={kept}, recorded={recorded})"
 
+/-- A save of a session's checkpoint the disk holds up past its deadline is told late while the
+daemon waits for it, and no longer once it lands (`saves_told`): once the session's first save has
+landed, and the real-time clock has passed the second it was asked in, its end record is stalled
+as `stallRecord` stalls it, a write that holds the disk's writer, and a detach at a size the
+session did not have asks a save, which waits behind that write. No sooner than `Disk.waitMs`
+after the detach, the session's record says that the save is late and that none failed, and still
+says so as the record's write is let go; once that write goes on and fails (`readFifo`), the save
+lands: the record says that it is no longer late and that none failed, and dates the last save
+later than the first. -/
+private def lateSaveTold (e : Env) : IO Unit := do
+  let name := "late-save"
+  let fifo := s!"{e.dir}/{name}.end.tmp"
+  let what := "a save the disk holds up past its deadline is told late until it lands"
+  let (startRc, _, _) ←
+    e.cli #["start", name, "/bin/sh", "-c", "read x; printf '\\007'; exec sleep 1000"]
+  let first ← await s!"the first save of {name} to land" (return (← e.info name "lastsave").isSome)
+  let before := ((← e.info name "lastsave").bind (·.toNat?)).getD 0
+  -- the save the check holds up is asked in a later second of the real-time clock
+  let later ←
+    await s!"the real-time clock to pass {before}" (return (← Os.Shell.realtimeS).toNat > before)
+  let made ← plantFifo fifo
+  let (sendRc, _, _) ← e.cli #["send", name, "go\n"]
+  let asked ←
+    await s!"the daemon of {name} to say that it saw the bell"
+        (return (← e.info name "asks") == some "true")
+  holding e name fifo what fun _ => do
+      let client ← e.spawn #["attach", name] 100 30
+      let began ← Os.Shell.monotonicMs
+      let detached ←
+        try
+          let attached ← e.awaitClients name 1
+          client.detach
+          pure attached
+        finally
+          client.bye (sendDetach := false)
+      let left ← e.awaitClients name 0
+      let late ←
+        await s!"the daemon of {name} to say that its save is late"
+            (return (← e.info name "savelate") == some "true")
+      let lateMs := (← Os.Shell.monotonicMs) - began
+      let failedLate ← e.info name "savefailed"
+      let still ← e.info name "savelate"
+      let read ← readFifo fifo s!"{e.dir}/{name}.read"
+      let landed ←
+        await s!"the save of {name} to land" (return (← e.info name "savelate") == some "false")
+      let failedLanded ← e.info name "savefailed"
+      let after := ((← e.info name "lastsave").bind (·.toNat?)).getD 0
+      expect
+          (startRc == 0 && first && later && made && sendRc == 0 && asked && detached && left &&
+            late &&
+            lateMs ≥ Linger.Session.Disk.waitMs &&
+            failedLate == some "false" &&
+            still == some "true" &&
+            read == some 0 &&
+            landed &&
+            failedLanded == some "false" &&
+            after > before)
+          s!"{what} (late={late} after {lateMs} ms, failed={failedLate}, still={still}, \
+          read={read}, landed={landed}, failed={failedLanded}, last save {before} then {after})"
+
 /-- A session whose program ended by itself, which its daemon holds while the disk holds its end
 record up (`stallRecord`), ends once (`ended_answers`): a SIGTERM to the daemon during the hold
 saves nothing and records no second ending, a kill during it is told that the session ended and
@@ -2974,16 +3034,16 @@ def run : IO UInt32 :=
     together
         [busyChecks (← e.apart "busy"), heldClaim (← e.apart "claim"), heldReads (← e.apart "held"),
           lateRecord (← e.apart "late-record"), lateFinal (← e.apart "late-final"),
-          lateCheckpoint (← e.apart "late-ckpt"), lateTwice (← e.apart "late-twice"),
-          lateVisit (← e.apart "late-visit"), lateResume (← e.apart "late-resume"),
-          lateSend (← e.apart "late-send"), lateClaim (← e.apart "late-claim"),
-          lostKill (← e.apart "lost-kill"), stalledKill (← e.apart "stalled-kill"),
-          lateBegin (← e.apart "late-begin"), lateResumeBegin (← e.apart "late-begin-resume"),
-          stoppedClaim (← e.apart "stopped-claim"), fullQueue (← e.apart "full"),
-          busyHolder (← e.apart "holder"), failedRounds (← e.apart "failed-rounds"),
-          threadlessCommand (← e.apart "threadless"), threadRestart (← e.apart "restart"),
-          stalledLog (← e.apart "stalled-log"), stalledNames (← e.apart "stalled-names"),
-          admissionPressure e, mainChecks e]
+          lateCheckpoint (← e.apart "late-ckpt"), lateSaveTold (← e.apart "late-save"),
+          lateTwice (← e.apart "late-twice"), lateVisit (← e.apart "late-visit"),
+          lateResume (← e.apart "late-resume"), lateSend (← e.apart "late-send"),
+          lateClaim (← e.apart "late-claim"), lostKill (← e.apart "lost-kill"),
+          stalledKill (← e.apart "stalled-kill"), lateBegin (← e.apart "late-begin"),
+          lateResumeBegin (← e.apart "late-begin-resume"), stoppedClaim (← e.apart "stopped-claim"),
+          fullQueue (← e.apart "full"), busyHolder (← e.apart "holder"),
+          failedRounds (← e.apart "failed-rounds"), threadlessCommand (← e.apart "threadless"),
+          threadRestart (← e.apart "restart"), stalledLog (← e.apart "stalled-log"),
+          stalledNames (← e.apart "stalled-names"), admissionPressure e, mainChecks e]
 
 /-- The robust suite's checks of a log and a names directory that would hold up the daemon's loop
 (`stalledLog`, `stalledNames`) alone, as `suites robust stalls` runs them. -/

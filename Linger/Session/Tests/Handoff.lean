@@ -152,6 +152,13 @@ def diffs (a b : List UInt8) : List (Nat × UInt8 × UInt8) :=
 that a checkpoint of format 12 holds after its header and one of an older format does not. -/
 def uncounted (handoff : List UInt8) : List UInt8 := handoff.take 12 ++ handoff.drop 15
 
+/-- A handoff without what its session tells of its saves, the three bytes in front of what its
+daemon kept for it, `world`, that a handoff of format 15 holds and one of an older format does not:
+those of a session that tells none. -/
+def untold (handoff : List UInt8) (world : Handoff.World) : List UInt8 :=
+  handoff.take (handoff.length - (Handoff.wWorld world).length - 3) ++
+    handoff.drop (handoff.length - (Handoff.wWorld world).length)
+
 /-- The handoff build 257's daemon wrote as it handed its session over to this build, as the binary
 it ran copied it: the session runs `sh` at 80 by 24; connection 18 attached writable, typed a line,
 then asked for `info` in a write of its own, so that build 257's record of it says the connection's
@@ -189,17 +196,19 @@ def build257 : List UInt8 :=
 
 /-- This build takes the handoff build 257 wrote and writes it back as a build of format 5 did, its
 connections' records ending at offsets 1051 and 1061, with one byte more at its end, 0, for the
-program's pidfd it holds none of, byte for byte but four and the counts of a history with none
-(`uncounted`): the handoff's version byte, at offset 4, which it writes 14, the checkpoint's length,
-at offset 5, three more, that of the checkpoint it holds, at offset 11, which it writes 12, and the
-flag that said connection 18's last read had a request answered, at offset 1048, which it writes 0:
-this build answers every request, and reads the flag as nothing. -/
+program's pidfd it holds none of, byte for byte but four, the counts of a history with none
+(`uncounted`) and the saves of a session that tells none (`untold`): the handoff's version byte, at
+offset 4, which it writes 15, the checkpoint's length, at offset 5, three more, that of the
+checkpoint it holds, at offset 11, which it writes 12, and the flag that said connection 18's last
+read had a request answered, at offset 1048, which it writes 0: this build answers every request,
+and reads the flag as nothing. -/
 example :
     ((Handoff.load build257).map fun r =>
         (((asFormat5 build257 [1051, 1061] ++ [0]).length, (Handoff.encode r.1 r.2).length),
           (Handoff.encode r.1 r.2).extract 12 15,
-          diffs (asFormat5 build257 [1051, 1061] ++ [0]) (uncounted (Handoff.encode r.1 r.2)))) =
-      some ((1218, 1221), [0, 0, 0], [(4, 5, 14), (5, 136, 139), (11, 5, 12), (1048, 1, 0)]) := by
+          diffs (asFormat5 build257 [1051, 1061] ++ [0])
+            (uncounted (untold (Handoff.encode r.1 r.2) r.2)))) =
+      some ((1218, 1224), [0, 0, 0], [(4, 5, 15), (5, 136, 139), (11, 5, 12), (1048, 1, 0)]) := by
   native_decide
 
 /-- It takes the connections build 257 handed over: connection 18 attached and writable at 80 by
@@ -260,16 +269,17 @@ def build321 : List UInt8 :=
 
 /-- This build takes the handoff build 321 wrote for its own build and writes it back as a build of
 format 5 did, its connections' records ending at offsets 1493 and 1503, with one byte more at its
-end, 0, for the program's pidfd it holds none of, byte for byte but three and the counts of a
-history with none (`uncounted`): the handoff's version byte, at offset 4, which it writes 14, the
-checkpoint's length, at offset 5, three more, and that of the checkpoint it holds, at offset 11,
-which it writes 12. -/
+end, 0, for the program's pidfd it holds none of, byte for byte but three, the counts of a history
+with none (`uncounted`) and the saves of a session that tells none (`untold`): the handoff's
+version byte, at offset 4, which it writes 15, the checkpoint's length, at offset 5, three more,
+and that of the checkpoint it holds, at offset 11, which it writes 12. -/
 example :
     ((Handoff.load build321).map fun r =>
         (((asFormat5 build321 [1493, 1503] ++ [0]).length, (Handoff.encode r.1 r.2).length),
           (Handoff.encode r.1 r.2).extract 12 15,
-          diffs (asFormat5 build321 [1493, 1503] ++ [0]) (uncounted (Handoff.encode r.1 r.2)))) =
-      some ((1660, 1663), [0, 0, 0], [(4, 5, 14), (5, 194, 197), (11, 5, 12)]) := by
+          diffs (asFormat5 build321 [1493, 1503] ++ [0])
+            (uncounted (untold (Handoff.encode r.1 r.2) r.2)))) =
+      some ((1660, 1666), [0, 0, 0], [(4, 5, 15), (5, 194, 197), (11, 5, 12)]) := by
   native_decide
 
 /-- It takes the connections build 321 handed over: connection 18 attached and writable at 80 by

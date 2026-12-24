@@ -106,15 +106,18 @@ theorem infoFields_programs (s : State) (kept : ∀ kv ∈ s.metaKv, owns table 
     split
     · split <;> simp [owns, table]
     · simp [owns, table]
+  have htold : s.told.fields.filter (fun kv => owns table .program kv.1) = [] := by
+    cases hl : s.told.landed <;> simp [Saves.fields, hl, owns, table]
   cases he : StateRec.ended s with
   | none =>
-    simp only [infoFields, he, List.filter_append, hmeta, hfields, htitle, hnotice, hfinished,
-      hnotified, presentFields_programs, programFields, State.owned]
+    simp only [infoFields, he, List.filter_append, hmeta, hfields, htold, htitle, hnotice,
+      hfinished, hnotified, presentFields_programs, programFields, State.owned]
     simp [owns, table]
   | some
     e =>
-    simp only [infoFields, he, List.filter_append, hmeta, hfields, htitle, hnotice, hfinished,
-      hnotified, presentFields_programs, programFields, State.owned, endingFields_programs]
+    simp only [infoFields, he, List.filter_append, hmeta, hfields, htold, htitle, hnotice,
+      hfinished, hnotified, presentFields_programs, programFields, State.owned,
+      endingFields_programs]
     simp [owns, table]
 
 /-- A session the daemon booted keeps its boot metadata through every trace. -/
@@ -184,15 +187,17 @@ theorem infoFields_records (s : State) :
       s.fields.filter (recordField ·.1) := by
     rw [List.filter_filter]
     simp only [Bool.and_self]
+  have htold : s.told.fields.filter (recordField ·.1) = [] := by
+    cases hl : s.told.landed <;> simp [Saves.fields, hl, recordField]
   cases he : StateRec.ended s with
   | none =>
     simp only [infoFields, he, List.filter_append, htitle, hnotice, hfinished, hpresent, hnotified,
-      hfields]
+      hfields, htold]
     simp [recordField]
   | some
     e =>
     simp only [infoFields, he, List.filter_append, htitle, hnotice, hfinished, hpresent, hnotified,
-      hfields, hending]
+      hfields, hending, htold]
     simp [recordField]
 
 /-- **The record's own entries are its own fields**: after the boot metadata, the entries `info`
@@ -267,17 +272,19 @@ theorem infoFields_texts_filter (s : State) :
     cases text : Owned.textKeys.contains kv.1
     · simp
     · simp [recordField_textKey text]
+  have htold : s.told.fields.filter (fun kv => Owned.textKeys.contains kv.1) = [] := by
+    cases hl : s.told.landed <;> simp [Saves.fields, hl, Owned.textKeys]
   cases he : StateRec.ended s with
   | none =>
     simp only [infoFields, he, List.filter_append, htitle, hnotice, hfinished, hpresent, hnotified,
-      hfields, Owned.texts, List.append_assoc]
+      hfields, htold, Owned.texts, List.append_assoc]
     simp (config := { decide := true }) only [List.filter_cons, List.filter_nil, ite_false,
       List.nil_append, List.append_nil]
     rfl
   | some
     e =>
     simp only [infoFields, he, List.filter_append, htitle, hnotice, hfinished, hpresent, hnotified,
-      hfields, hending, Owned.texts, List.append_assoc]
+      hfields, hending, htold, Owned.texts, List.append_assoc]
     simp (config := { decide := true }) only [List.filter_cons, List.filter_nil, ite_false,
       List.nil_append, List.append_nil]
     rfl
