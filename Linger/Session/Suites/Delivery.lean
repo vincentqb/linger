@@ -971,8 +971,10 @@ def endingHeld (dir : String) : IO Unit :=
     expect (heard.dones == 3 && told.endings.isEmpty) "delivery/ending-held/every-fence-first"
 
 /-- The session's ending saves its final screen as the session's process says each fence's save
-is (`flushes_follow`): first the one its telling waits for, which flushes nothing, before it
-notifies the waiter, and then the flushed one, which giving the name up waits for, and no other. -/
+is (`flushes_follow`): its round asks the one its telling waits for, which flushes nothing, before
+it notifies the waiter, and no other, though this daemon, which started no writer, makes each call
+itself; the flushed one, which giving the name up waits for, is asked as the release begins
+(`Rt.askDue`), once, however often the release asks what is due. -/
 def endingSaves (dir : String) : IO Unit := do
   let flags ← IO.mkRef ([] : List Bool)
   withProgram dir "ending-saves"
@@ -980,11 +982,17 @@ def endingSaves (dir : String) : IO Unit := do
         stop
         let (rt, events) ← pollRound rt (limitMs := some 100)
         let rt ← pump rt events
-        let told := ((← atEnd.get).map (·.2)).getD {}
+        let saved ← atEnd.get
+        let told := (saved.map (·.2)).getD {}
         let told' ← receive watch told
+        -- the saves the ending's round asked, the waiter told
+        let round ← flags.get
+        let rt ← collectFinal (← rt.askDue) (block := true)
+        let rt ← collectFinal (← rt.askDue) (block := true)
         expect
-            (rt.exiting && (← flags.get) == [false, true] && told.endings.isEmpty &&
-              told'.endings.length == 1)
+            (rt.exiting && saved.isSome && told.endings.isEmpty && told'.endings.length == 1 &&
+              round == [false] &&
+              (← flags.get) == [false, true])
             "delivery/ending-saves/placed-then-flushed")
       (onSave := fun flush => flags.modify (· ++ [flush]))
 

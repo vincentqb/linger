@@ -3281,9 +3281,9 @@ inductive Writer where
   deriving Repr, DecidableEq
 
 /-- The writer each call is for, by what it waits on: the disk's writes and refreshes on the disk,
-whose device a save flushes to, a placement on the file system alone, which no flush of the device
-holds up, the log's lines and the names they say on the log, a look on the foreground's process
-and a probe on the binary it runs. -/
+whose device a save flushes to, a placement on the file system alone, which asks no flush of the
+device, the log's lines and the names they say on the log, a look on the foreground's process and
+a probe on the binary it runs. -/
 @[expose]
 def Call.writer : Call → Writer
   | .write .log => .log

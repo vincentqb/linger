@@ -92,10 +92,11 @@ name's end record is written whenever what the daemon sees of the output changes
 summary reads the record instead of waking the daemon. Where what comes next needs a write on disk,
 the daemon waits at a fence for the writes in flight it waits for, as the session's process decides
 (`late_disk_told`, `Process.fenceWaits`): it tells how the program ended once the final screen is in
-place, flushed to no device, and asks for its flushed save then (`flushes_follow`,
-`Process.fenceFlushes`), the placement a call of its own that runs on a thread no save runs on,
-behind no flush (`Process.finalCall`, `placement_apart`), replaces its image once every write, its
-log's lines among them, is on disk, and gives the name up once every write but its log's is over; a
+place, flushed to no device (`flushes_follow`, `Process.fenceFlushes`), the placement a call of its
+own that runs on a thread no save runs on, behind no flush (`Process.finalCall`,
+`placement_apart`), replaces its image once every write, its log's lines among them, is on disk,
+and gives the name up once every write but its log's is over, the flushed save of that final
+screen among them, which it asks as that fence begins, after the ending was told (`Rt.askDue`); a
 fence that waited the process's `diskWaitMs` in vain tells the ending all the same, saying so in the
 daemon's log, refuses the upgrade, removing its handoff once that lands, or holds the name,
 answering every request, until the last write is over (`await`, `release`).
@@ -393,6 +394,9 @@ structure Rt (M : Session.Machine Terminal.Vt.Vt Plan) where
   refreshing : Option (Task (Except IO.Error Unit)) := none
   /-- Writes of the name's final screen and its removals, off the loop. -/
   finals : Offloop := {}
+  /-- The state an ending placed as the name's final screen before it was told, until the release
+  asks its flushed save (`Rt.askDue`). -/
+  finalDue : Option M.State := none
   /-- Whether the session asked for its end record (`Effect.record`), which then runs off the loop
   (`records`): a loop that ends before it did saves a last checkpoint instead (`run`). -/
   recorded : Bool := false
@@ -589,6 +593,14 @@ private def Rt.askFinal (rt : Rt M) (f : Linger.Session.Disk.Fence) (st : M.Stat
     rt.finals.ask (Linger.Session.process.finalCall f)
         (rt.finalWrite (Linger.Session.process.fenceFlushes f .final) st)
   return { rt with finals }
+
+/-- Ask the flushed save of the final screen an ending placed before it was told (`finalDue`),
+once, as the fence that flushes it begins, the release (`flushes_follow`): after the ending was
+told and its connections drained, so that the telling waits for no flush whichever thread makes
+the call, the loop itself among them where the disk's writer could not start (`loop_off_disk`). -/
+def Rt.askDue (rt : Rt M) : IO (Rt M) := do
+  let some st := rt.finalDue | return rt
+  return { (← rt.askFinal .release st) with finalDue := none }
 
 /-- The end of the running write of the checkpoint, a save or its removal, once it has ended, or
 after waiting for it when `block`: a failure is reported, and fed back to a session that has not
@@ -1179,20 +1191,22 @@ private def perform (st : M.State) (rt : Rt M) : (eff : Effect Plan) → IO (Rt 
   -- where no save runs, so that a device slow to flush holds up no telling of the ending; once the
   -- fence decides without it, as when the file system holds it up or it fails, the daemon tells how
   -- the program ended all the same and says so in its log (`late_disk_told`). Its flushed save is
-  -- asked once the fence decided, after the write in flight and off the loop as every write is, so
-  -- that the telling waits for none of it, and the release waits for it (`release`)
+  -- due from then (`finalDue`) and asked as the release begins, once the ending was told and its
+  -- connections drained (`Rt.askDue`, `release`), so that the telling waits for none of it,
+  -- whichever thread makes the call, and the release waits for it
   | .finalScreen => do
     let rt ← rt.askFinal .tell st
     let rt := { rt with asked := withKind rt.asked .final }
     let (rt, _, acts, _) ← await rt .tell (rt.busyFor .tell)
     if acts.contains (.next .tellUnsaved) then
       report "linger: the session's final screen is not on disk; telling how it ended all the same"
-    return (← rt.askFinal .release st, ())
-  -- a kill of an ended session discards its final screen, after a write of it in flight
+    return ({ rt with finalDue := some st }, ())
+  -- a kill of an ended session discards its final screen, after a write of it in flight, and a
+  -- flushed save of it still due is due no more
   | .dropFinalScreen => do
     let finals ← rt.finals.ask (.write .final) rt.dropFinalWrite
     return ({ rt with
-          finals, asked := withKind rt.asked .final },
+          finals, finalDue := none, asked := withKind rt.asked .final },
         ())
   -- the end record is written once the session's processes have ended, as every ending ends them
   -- first (`.stopProgram`), after a write of the record in flight and in place of one waiting for
@@ -1846,8 +1860,9 @@ private def upgradeAsked (id : String) (login : Bool) (rt : Rt M) : IO (Rt M) :=
   refuse rt' asker why
 
 /-- Give the name up only once the session's last writes are over (`late_disk_told`): the release's
-fence waits for the writes in flight, stepping no event, up to the process's `diskWaitMs`, and once
-they all landed in time the daemon gives the name up. When one did not, or failed, the daemon says
+fence asks the flushed save of the final screen its ending placed (`Rt.askDue`), waits for it and
+for the writes in flight, stepping no event, up to the process's `diskWaitMs`, and once they all
+landed in time the daemon gives the name up. When one did not, or failed, the daemon says
 so in its log and holds the name until every write is over, stepping every event, as a round does:
 its ended session answers every request as it does once it ended (`ended_answers`), and the writes
 a round asks, which only remove what the session left, wait at a release gate of their own. It
@@ -1855,6 +1870,10 @@ gives the name up once each gate has, writing nothing more to the end record, an
 upgrade, which an ended session refuses. -/
 private def release (id : String) (login : Bool) (rt : Rt M) (latest : IO.Ref (Rt M)) : IO (Rt M) :=
   do
+  -- the flushed save of the final screen the ending placed, which this fence waits for with the
+  -- writes in flight; the runtime the loop keeps holds it from here, so that nothing asks it again
+  let rt ← rt.askDue
+  latest.set rt
   let (rt, first, acts, _) ← await { rt with asked := [] } .release (rt.busyFor .release)
   latest.set rt
   if acts.contains .release then
@@ -1956,6 +1975,9 @@ def run (id : String) (login : Bool) (latest : IO.Ref (Rt M)) : IO Unit := do
     for ended in ← rt.records.finish "the session's record" do
       if let .error err := ended then
         report s!"linger: writing the session's record failed: {err}"
+    -- a loop an error ended before its release asked the flushed save of a final screen its
+    -- ending placed asks it here
+    rt ← rt.askDue
     for ended in ← rt.finals.finish "the session's final screen" do
       if let .error err := ended then
         report s!"linger: {err}"

@@ -1650,7 +1650,7 @@ private def lateFinal (e : Env) : IO Unit := do
       let freed ← await s!"the daemon of {name} to let the name go" (gone daemon)
       let failed := has (← e.log name) "saving the final screen failed"
       let saved ← screenShows sink "final-42"
-      -- the flushed save, asked once the fence decided, landed before the name went
+      -- the flushed save, asked as the release began, landed before the name went
       let kept ← screenShows s!"{e.dir}/{name}.final" "final-42"
       let after := has (← e.out #["capture", name]) "final-42"
       expect

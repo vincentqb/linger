@@ -858,26 +858,38 @@ done
 # asking the write of the state the step left, which the driver passes it, not `rt.st`, which the
 # driver sets only once every effect of the step is performed, off its loop, and waiting for it at
 # the tell fence, stepping no event (`await`, `late_disk_told`). No answer waits for a flush
-# (`flushes_follow`): that write flushes nothing, as the session's process says of a save the
-# tell fence waits for, and the flushed save of the same state is asked once the fence decided,
-# as the process says of one the release waits for (`Rt.askFinal`), which, with the begin
-# fence's record, are the program's two readings of `Process.fenceFlushes`; and each is the call
-# the process says it is (`Process.finalCall`), its one reading, the first a placement, which the
-# process hands a writer no save runs on (`loop_off_disk`), so that it waits behind no flush
-# under way. The robust suite checks that the flushed save lands where the first write failed,
-# and that an ending is told while a save holds the disk's writer. Every daemon a command begins,
-# every one that adopts an upgraded image and every one that takes a session over keeps the
-# command's final screen, and can remove it (`dropFinal`). The attach suite captures sessions as
-# their programs end and after a kill. A daemon gives its name up only once its last writes are
-# over, after its release fence (`release`), once it drained its connections.
-flat_has "$daemon_code" '[|] [.]finalScreen => do let rt ← rt[.]askFinal [.]tell st let rt := [{] rt with asked := withKind rt[.]asked [.]final [}] let [(]rt, _, acts, _[)] ← await rt [.]tell [(]rt[.]busyFor [.]tell[)] if acts[.]contains [(][.]next [.]tellUnsaved[)] then report "linger: the session.s final screen is not on disk; telling how it ended all the same" return [(]← rt[.]askFinal [.]release st, [(][)][)]' \
+# (`flushes_follow`): that write flushes nothing, as the session's process says of a save the tell
+# fence waits for, and the flushed save of the same state is due from then and asked as the release
+# begins, once, after the ending was told and its connections drained (`Rt.askDue`), so that the
+# telling waits for no flush whichever thread makes the call, the loop itself where the disk's
+# writer could not start; a kill that discards the screen leaves none due, and a loop an error ended
+# before its release asks it as it ends. Each save is flushed as the process says of one its fence
+# waits for (`Rt.askFinal`), which, with the begin fence's record, are the program's two readings of
+# `Process.fenceFlushes`; and each is the call the process says it is (`Process.finalCall`), its one
+# reading, the first a placement, which the process hands a writer no save runs on
+# (`loop_off_disk`), so that it waits behind no flush under way. The robust suite checks that the
+# flushed save lands where the first write failed, and that an ending is told while a save holds the
+# disk's writer, and the delivery suite that the round of an ending asks the placement alone before
+# it notifies, in a daemon that makes each call itself, and that the release asks the flushed save,
+# once. Every daemon a command begins, every one that adopts an upgraded image and every one that
+# takes a session over keeps the command's final screen, and can remove it (`dropFinal`). The attach
+# suite captures sessions as their programs end and after a kill. A daemon gives its name up only
+# once its last writes are over, after its release fence (`release`), once it drained its
+# connections.
+flat_has "$daemon_code" '[|] [.]finalScreen => do let rt ← rt[.]askFinal [.]tell st let rt := [{] rt with asked := withKind rt[.]asked [.]final [}] let [(]rt, _, acts, _[)] ← await rt [.]tell [(]rt[.]busyFor [.]tell[)] if acts[.]contains [(][.]next [.]tellUnsaved[)] then report "linger: the session.s final screen is not on disk; telling how it ended all the same" return [(][{] rt with finalDue := some st [}], [(][)][)]' \
+  && flat_has "$daemon_code" 'def Rt[.]askDue [(]rt : Rt M[)] : IO [(]Rt M[)] := do let some st := rt[.]finalDue [|] return rt return [{] [(]← rt[.]askFinal [.]release st[)] with finalDue := none [}]' \
+  && flat_has "$daemon_code" 'let rt ← rt[.]askDue latest[.]set rt let [(]rt, first, acts, _[)] ← await [{] rt with asked := [[][]] [}] [.]release [(]rt[.]busyFor [.]release[)] latest[.]set rt' \
+  && flat_has "$daemon_code" 'rt ← rt[.]askDue for ended in ← rt[.]finals[.]finish "the session.s final screen" do' \
+  && flat_has "$daemon_code" '[|] [.]dropFinalScreen => do let finals ← rt[.]finals[.]ask [(][.]write [.]final[)] rt[.]dropFinalWrite return [(][{] rt with finals, finalDue := none, asked := withKind rt[.]asked [.]final [}], [(][)][)]' \
+  && [ "$(code_count '(^|[^[:alnum:]_])askDue([^[:alnum:]_]|$)' 'Linger/Session/WorldCode/Daemon*.lean')" -eq 3 ] \
+  && [ "$(code_count '(^|[^[:alnum:]_])finalDue([^[:alnum:]_]|$)' 'Linger/Session/WorldCode/Daemon*.lean')" -eq 5 ] \
   && flat_has "$daemon_code" 'private def Rt[.]askFinal [(]rt : Rt M[)] [(]f : Linger[.]Session[.]Disk[.]Fence[)] [(]st : M[.]State[)] : IO [(]Rt M[)] := do let finals ← rt[.]finals[.]ask [(]Linger[.]Session[.]process[.]finalCall f[)] [(]rt[.]finalWrite [(]Linger[.]Session[.]process[.]fenceFlushes f [.]final[)] st[)] return [{] rt with finals [}]' \
   && flat_has "$daemon_code" 'private def Rt[.]finalWrite [(]rt : Rt M[)] [(]flush : Bool[)] [(]st : M[.]State[)] : IO Unit := do try rt[.]saveFinal flush st catch err =>' \
   && [ "$(code_count '(^|[^[:alnum:]_])askFinal([^[:alnum:]_]|$)' 'Linger/Session/WorldCode/Daemon*.lean')" -eq 3 ] \
   && [ "$(code_count '(^|[^[:alnum:]_])fenceFlushes([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*')" -eq 2 ] \
   && [ "$(code_count '(^|[^[:alnum:]_])finalCall([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*')" -eq 1 ] \
   && [ "$(code_count '(^|[^[:alnum:]_.])rt[.]finals[.]ask([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*')" -eq 2 ] \
-  || fail "the daemon no longer saves the stepped state as the final screen when the step asks, in place before the tell fence, as a placement, and flushed after it, as the session's process says each fence's saves are (flushes_follow)"
+  || fail "the daemon no longer saves the stepped state as the final screen when the step asks, in place before the tell fence, as a placement, and flushed as the release begins, after the ending was told, as the session's process says each fence's saves are (flushes_follow)"
 [ "$(code_count 'saveFinal := record[.]saveFinal' 'Linger/Session/WorldCode/Daemon*.lean')" -eq 3 ] \
   && [ "$(code_count 'dropFinal := record[.]restoreFinal none' 'Linger/Session/WorldCode/Daemon*.lean')" -eq 3 ] \
   || fail "a daemon serves without the final screen of its record file"
