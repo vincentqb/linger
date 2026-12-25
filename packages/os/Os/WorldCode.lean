@@ -586,6 +586,29 @@ def replaceFile (mode : UInt32) (path : String) (bytes : ByteArray)
   let dir := ((System.FilePath.mk path).parent.map (·.toString)).getD ""
   let _ ← fsyncPath (if dir.isEmpty then "." else dir) (directory := true)
 
+/-- Replace the file at `path` with `bytes`, whole, with exactly the mode `mode`, and flush
+nothing: write them to the temporary sibling `path ++ ".tmp"`, made with that mode before a byte
+goes in (`writeFile`), and rename it over `path`, so that a caller that must not wait for the
+device waits for none of its flushes. A process that reads `path` finds the old file or the new
+one, never part of either; a crash may leave either, or a file whose bytes the device never got,
+until a `replaceFile` of the path returns. A sibling that is no regular file once written, as a
+FIFO is, which `replaceFile`'s flush refuses, goes, and this throws, so that none is renamed onto
+`path`, where a read of it would wait. A failure throws; one before the rename leaves `path` as it
+was. `commit` is asked right before the rename, the replacement's commit: when it says no, the
+temporary sibling goes and this throws, leaving `path` as it was. -/
+def placeFile (mode : UInt32) (path : String) (bytes : ByteArray) (commit : IO Bool := pure true) :
+    IO Unit := do
+  let tmp := path ++ ".tmp"
+  writeFile mode tmp bytes
+  let written ← (System.FilePath.metadata tmp).toBaseIO
+  unless written.toOption.any (·.type == .file) do
+    discard <| (IO.FS.removeFile tmp).toBaseIO
+    throw (IO.userError s!"{path} was not replaced: {tmp} is not a regular file")
+  unless ← commit do
+    discard <| (IO.FS.removeFile tmp).toBaseIO
+    throw (IO.userError s!"{path} was not replaced: its writer gave the write up")
+  IO.FS.rename tmp path
+
 /-- Replace the file at `path` with `bytes`, whole and durably, with exactly the mode `mode`, as
 `replaceFile` does, through a temporary sibling of this writer's own, which names this process and
 a random number and which it makes only where no file is (`writeFile` with `fresh`), so that no two

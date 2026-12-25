@@ -14,7 +14,7 @@ public section
 
 The daemon decides *when*; this module serializes with the proven codec and replaces the file
 whole and durably (`Os.Shell.replaceFile`, the world claim `Disk.Durable`), but for a new
-session's first save, which creates it and never replaces one (`saveFirst`), reads the file's
+session's first save, which creates it and never replaces one (`saver`), reads the file's
 bytes for `Linger.App.Recovery.decide` to judge, and surfaces save, read and delete errors for
 the daemon to log without exiting.
 -/
@@ -26,16 +26,21 @@ open Linger.Session.Checkpoint (Ckpt)
 /-- The checkpoint hook of one daemon, which runs the session machine `M`: write the session's
 snapshot, its terminal state and record fields, with its working directory and when the daemon asked
 for the save, the second since the epoch it is given (`Checkpoint.Ckpt.asked`), to its checkpoint,
-replacing the file whole and durably (`Os.Shell.replaceFile`): a crash leaves the previous
-checkpoint or this one, and this one once the hook returns. The directory is the live cwd of the
-program its metadata names, as the daemon reads it itself, running nothing (`Os.Shell.dirOf`), when
-readable; else the last one this hook read, as for the save after the program has ended, whose
-directory can no longer be read; else the snapshot's, the start directory the daemon recorded, which
-is always the one on a host without `/proc` (`Os.Lack.directory`). -/
+whole and durably. With `first`, the save is a new session's first, placed as the session's
+process says (`Process.firstSave`): by a link, which the file system refuses where a file is there
+(`Os.Shell.createFile`), so that a checkpoint a start's look missed, or one that came since, stays
+as it is, and the save then throws, saying so (`start_keeps_saved`); its bytes go first to the
+sibling every save of the checkpoint writes, `<id>.ckpt.tmp`, which only the daemon that holds the
+session's locks writes. Otherwise it replaces the file (`Os.Shell.replaceFile`): a crash leaves the
+previous checkpoint or this one, and this one once the hook returns. The directory is the live cwd
+of the program its metadata names, as the daemon reads it itself, running nothing
+(`Os.Shell.dirOf`), when readable; else the last one this hook read, as for the save after the
+program has ended, whose directory can no longer be read; else the snapshot's, the start directory
+the daemon recorded, which is always the one on a host without `/proc` (`Os.Lack.directory`). -/
 def saver {Plan : Type} (M : Session.Machine Terminal.Vt.Vt Plan) (name : String) :
-    IO (M.State → Nat → IO Unit) := do
+    IO (Bool → M.State → Nat → IO Unit) := do
   let lastDir ← IO.mkRef ""
-  return fun st wall => do
+  return fun first st wall => do
     let path ← Paths.ckptPath name
     -- live cwd beats the recorded start_dir: resume should reopen where
     -- the user actually was
@@ -53,28 +58,18 @@ def saver {Plan : Type} (M : Session.Machine Terminal.Vt.Vt Plan) (name : String
       { snap with
         cwd := if known.isEmpty then snap.cwd else known, asked := some wall }
     let bytes := Linger.Session.store.save ck
-    Os.Shell.replaceFile Linger.Os.Env.fileMode path bytes
-
-/-- The first save of a new session of the machine `M`, `st`, to its checkpoint, whole and durably,
-placed as the session's process says (`Process.firstSave`): by a link, which the file system
-refuses where a file is there (`Os.Shell.createFile`), so that a checkpoint a start's look missed,
-or one that came since, stays as it is, and the save then throws, saying so
-(`start_keeps_saved`). Its bytes go first to the sibling every save of the checkpoint writes,
-`<id>.ckpt.tmp`, as `saver`'s do, which only the daemon that holds the session's locks writes. It
-asks `commit` right before the link, and one it refuses throws and leaves the checkpoint as it
-was. -/
-def saveFirst {Plan : Type} (M : Session.Machine Terminal.Vt.Vt Plan) (name : String)
-    (commit : IO Bool) (st : M.State) : IO Unit := do
-  let path ← Paths.ckptPath name
-  match Linger.Session.process.firstSave with
-  | .link =>
-    unless
-      ←
-        Os.Shell.createFile Linger.Os.Env.fileMode path (Linger.Session.store.save (M.snapshot st))
-            commit (sibling := some (path ++ ".tmp")) do
-      throw (IO.userError s!"a checkpoint is already at {path}, which stays as it is")
-  | .renameNew | .replace =>
-    throw (IO.userError "linger places a new session's first checkpoint only by a link")
+    unless first do
+      Os.Shell.replaceFile Linger.Os.Env.fileMode path bytes
+      return
+    match Linger.Session.process.firstSave with
+    | .link =>
+      unless
+        ←
+          Os.Shell.createFile Linger.Os.Env.fileMode path bytes (sibling :=
+              some (path ++ ".tmp")) do
+        throw (IO.userError s!"a checkpoint is already at {path}, which stays as it is")
+    | .renameNew | .replace =>
+      throw (IO.userError "linger places a new session's first checkpoint only by a link")
 
 /-- Delete the session's checkpoint; no file, which `ENOENT` alone says, is not an error, and any
 other failure throws. -/
@@ -152,10 +147,11 @@ def dropFinalIf (name : String) (commit : IO Bool) : IO Unit := do
     throw (IO.userError "the final screen was not removed: its writer gave the removal up")
   discard <| dropFinal name
 
-/-- Put back the bytes `readFinal` gave, whole, or remove the final screen when it gave none. -/
+/-- Put back the bytes `readFinal` gave, whole and flushing nothing (`Os.Shell.placeFile`), as the
+start that removed them flushed nothing, or remove the final screen when it gave none. -/
 def restoreFinal (name : String) : Option ByteArray → IO Unit
   | some bytes => do
-    Os.Shell.replaceFile Linger.Os.Env.fileMode (← Paths.finalPath name) bytes
+    Os.Shell.placeFile Linger.Os.Env.fileMode (← Paths.finalPath name) bytes
   | none => discard <| dropFinal name
 
 end Linger.Session.Shell.Resume

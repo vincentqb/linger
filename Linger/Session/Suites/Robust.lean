@@ -624,11 +624,11 @@ def failedDiagnostics : IO Unit := do
         s!"{label} recovery survives a failed diagnostic write"
 
 /-- A checkpoint save the disk holds up delays no answer (theorem 10: required work never waits
-on optional work). The session starts saved, its first save on disk before `start` answers, and
-then its temporary file becomes a FIFO with no reader, once no save holds that file, so that the
-next save blocks writing it until this check opens it: the one the session's first tick asks for,
-when it comes after the FIFO, or else the one of the detach of a client attached at a size the
-session did not have, which leaves it changed. Meanwhile the daemon must still answer `info`,
+on optional work). Once the session started, its checkpoint's temporary file becomes a FIFO with
+no reader, once no save holds that file, so that the next save blocks writing it until this check
+opens it: the session's first, which its first tick asks for, when it comes after the FIFO, or
+else the one of the detach of a client attached at a size the session did not have, which leaves
+it changed. Meanwhile the daemon must still answer `info`,
 which a save on its loop would hold up for as long as the save is stuck: past any ceiling, since
 only this check ends it. The answer timed is one of a round after the detach, and what the check
 then reads from the FIFO is the session's checkpoint: the save was there, stuck, all along. -/
@@ -2287,21 +2287,71 @@ would have done. -/
 private def ownedLine (name verb : String) : String :=
   s!"session '{name}' did not {verb}: session is owned by another process"
 
-/-- A start whose session's first save the disk holds up past the begin fence's wait, a FIFO at
-the checkpoint's temporary file (`plantFifo`), answers 124 once that wait has passed, saying that
-the session did not start, its first writes not on disk within it (`unsaved`), well before its
-wait for the daemon's report; its daemon holds the name's locks until the write is over and starts
-nothing, so that a resume of the name meanwhile, which finds no daemon that answers and no saved
-session, begins a daemon that waits for those locks and gives up once its claim's wait has passed,
-answering 125, saying that another process owns the session. Once the write is over, failed here
-(`readFifo`), nothing of the name is left: no checkpoint, record or final screen, and no lock
-held. -/
+/-- A start whose session's saves the disk holds up, a FIFO at the checkpoint's temporary file
+(`plantFifo`) from before the start, waits for none of them (`one_owner`): it answers that its
+program runs well within the begin fence's wait, the program reads what a `send` gives it and a
+capture shows what it wrote, while no checkpoint is on disk; the session's first save, which its
+loop asks for and which blocks in its open of the FIFO, is told late once the session's process
+has waited for it (`saves_told`), no sooner than `Disk.waitMs` after the start began. Once that
+write is over, failed here (`readFifo`), which the daemon's log reports, the session saves again,
+by a save that makes its temporary file afresh, and then tells no save late or failed, and the
+checkpoint on disk holds what the program wrote. -/
+private def unheldStart (e : Env) : IO Unit := do
+  let name := "unheld-start"
+  let fifo := s!"{e.dir}/{name}.ckpt.tmp"
+  let ckpt := s!"{e.dir}/{name}.ckpt"
+  let what :=
+    "a start whose saves the disk holds up answers at once that its program runs, which reads \
+      its input, and its session tells its save late until one lands"
+  let made ← plantFifo fifo
+  let began ← Os.Shell.monotonicMs
+  let (startRc, _, startErr) ←
+    e.cli #["start", name, "/bin/sh", "-c", "read x; echo begun-$((40+2)); exec sleep 1000"]
+  let startMs := (← Os.Shell.monotonicMs) - began
+  holding e name fifo what fun _ => do
+      let (sendRc, _, _) ← e.cli #["send", name, "go\n"]
+      let shown ← e.awaitCapture name "begun-42"
+      let late ←
+        await s!"the daemon of {name} to say that its save is late"
+            (return (← e.info name "savelate") == some "true")
+      let lateMs := (← Os.Shell.monotonicMs) - began
+      let unsaved := !(← System.FilePath.pathExists ckpt) && (← e.info name "lastsave").isNone
+      let read ← readFifo fifo s!"{e.dir}/{name}.read"
+      let landed ←
+        await s!"a save of {name} to land"
+            (return
+              (← e.info name "lastsave").isSome && (← e.info name "savelate") == some "false" &&
+                (← e.info name "savefailed") == some "false")
+      let logged := has (← e.log name) "checkpoint save failed"
+      let kept ← screenShows ckpt "begun-42"
+      expect
+          (made && startRc == 0 && startMs < Linger.Session.Disk.waitMs && sendRc == 0 && shown &&
+            late &&
+            lateMs ≥ Linger.Session.Disk.waitMs &&
+            unsaved &&
+            read == some 0 &&
+            landed &&
+            logged &&
+            kept)
+          s!"{what} (start {startRc} in {startMs} ms {startErr.quote}, send {sendRc}, \
+          shown={shown}, late={late} after {lateMs} ms, unsaved={unsaved}, read={read}, \
+          landed={landed}, logged={logged}, kept={kept})"
+
+/-- A start whose first write the begin fence waits for, its running record, the disk holds up
+past that wait, a FIFO at the record's temporary file (`plantFifo`), answers 124 once that wait
+has passed, saying that the session did not start, its first writes not on disk within it
+(`unsaved`), well before its wait for the daemon's report; its daemon holds the name's locks until
+the write is over and starts nothing, so that a resume of the name meanwhile, which finds no daemon
+that answers and no saved session, begins a daemon that waits for those locks and gives up once
+its claim's wait has passed, answering 125, saying that another process owns the session. Once the
+write is over, failed here (`readFifo`), nothing of the name is left: no checkpoint, record or
+final screen, and no lock held. -/
 private def lateBegin (e : Env) : IO Unit := do
   let name := "late-begin"
-  let fifo := s!"{e.dir}/{name}.ckpt.tmp"
+  let fifo := s!"{e.dir}/{name}.end.tmp"
   let what :=
-    "a start whose first save is not on disk within the begin fence's wait answers 124 and starts \
-      nothing, and a resume meanwhile waits for the name"
+    "a start whose running record is not in place within the begin fence's wait answers 124 and \
+      starts nothing, and a resume meanwhile waits for the name"
   let made ← plantFifo fifo
   let began ← Os.Shell.monotonicMs
   let start ← cliTask e #["start", name, "/bin/sh", "-c", "exec sleep 1000"]
@@ -3161,12 +3211,13 @@ def run : IO UInt32 :=
           lateTwice (← e.apart "late-twice"), lateVisit (← e.apart "late-visit"),
           lateResume (← e.apart "late-resume"), lateSend (← e.apart "late-send"),
           lateClaim (← e.apart "late-claim"), lostKill (← e.apart "lost-kill"),
-          stalledKill (← e.apart "stalled-kill"), lateBegin (← e.apart "late-begin"),
-          lateResumeBegin (← e.apart "late-begin-resume"), stoppedClaim (← e.apart "stopped-claim"),
-          fullQueue (← e.apart "full"), busyHolder (← e.apart "holder"),
-          failedRounds (← e.apart "failed-rounds"), threadlessCommand (← e.apart "threadless"),
-          threadRestart (← e.apart "restart"), stalledLog (← e.apart "stalled-log"),
-          stalledNames (← e.apart "stalled-names"), admissionPressure e, mainChecks e]
+          stalledKill (← e.apart "stalled-kill"), unheldStart (← e.apart "unheld-start"),
+          lateBegin (← e.apart "late-begin"), lateResumeBegin (← e.apart "late-begin-resume"),
+          stoppedClaim (← e.apart "stopped-claim"), fullQueue (← e.apart "full"),
+          busyHolder (← e.apart "holder"), failedRounds (← e.apart "failed-rounds"),
+          threadlessCommand (← e.apart "threadless"), threadRestart (← e.apart "restart"),
+          stalledLog (← e.apart "stalled-log"), stalledNames (← e.apart "stalled-names"),
+          admissionPressure e, mainChecks e]
 
 /-- The robust suite's checks of a log and a names directory that would hold up the daemon's loop
 (`stalledLog`, `stalledNames`) alone, as `suites robust stalls` runs them. -/

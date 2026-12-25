@@ -2930,17 +2930,9 @@ private def realCheck (e : Env) : IO Unit := do
         fun f => do
         let owned : Env := { e with dir := (f.root / "state").toString }
         let state := System.FilePath.mk owned.dir
-        -- a session the chooser creates runs the shell, which says, as it starts, whether a save
-        -- on disk held its session, and then runs `/bin/sh`
-        let seen := f.root / "seen"
-        let shell := f.root / "bin" / "saved-shell"
-        IO.FS.writeFile shell
-            s!"#!/bin/sh\nif [ -e {quote (state / s!"{name}.ckpt").toString} ]; then echo saved; \
-              else echo unsaved; fi > {quote seen.toString}\nexec /bin/sh \"$@\"\n"
-        chmod shell.toString 0o755
+        -- a session the chooser creates runs the shell
         let f :=
-          { f with
-            env := f.env ++ #[("LINGER_DIR", some owned.dir), ("SHELL", some shell.toString)] }
+          { f with env := f.env ++ #[("LINGER_DIR", some owned.dir), ("SHELL", some "/bin/sh")] }
         if existing then
           let create ←
             withLaunchLock <|
@@ -2982,15 +2974,14 @@ private def realCheck (e : Env) : IO Unit := do
               s.text "printf 'manager-live-%s\\n' \"$((20+22))\"\r"
               unless ← s.until "manager-live-42" shellStart do
                 return false
-              -- a session the chooser creates is saved before its program starts
+              -- a session the chooser creates waits for no save, as a start waits for none
+              -- (`one_owner`), and its first save follows once its shell runs: its checkpoint is
+              -- on disk
               let saved ←
                 if existing then
                   pure true
                 else
-                  try
-                    pure ((← IO.FS.readFile seen) == "saved\n")
-                  catch _ =>
-                    pure false
+                  await s!"the first save of {name} to land" (state / s!"{name}.ckpt").pathExists
               let beforeDetach ← s.mark
               s.client.detach
               unless ← s.prompt "" beforeDetach do

@@ -610,55 +610,50 @@ private def startChecks (e : Env) : IO Unit := do
       s!"a program that cannot start returns 127 or 126 and leaves nothing behind once it \
         answers ({missingRc}, {deniedRc}, {before}, {after}, {missingLeft}, {deniedLeft})"
   -- a session whose first save fails, as one on a full disk does: its checkpoint's temporary file
-  -- is a directory, which no save replaces, and its program would leave a mark had it run
+  -- is a directory, which no save replaces. A start waits for no save (`one_owner`), so its
+  -- program runs, leaving its mark, and its session tells that its save failed (`saves_told`)
   let unsavedTmp := s!"{e.dir}/stu.ckpt.tmp"
   IO.FS.createDirAll unsavedTmp
   let unsavedMark := s!"{work}/stu ran"
   let (unsavedRc, unsavedErr) ←
     startIn e work #[] #["stu", "/bin/sh", "-c", "touch \"$0\"; exec cat", unsavedMark]
-  let unsavedLeft ← filesOf e "stu"
-  let unsavedLogged ← System.FilePath.pathExists s!"{e.dir}/logs/stu.log"
-  let unsavedRan ← System.FilePath.pathExists unsavedMark
-  if unsavedRc == 0 then
-    e.killAll #["stu"]
+  let unsavedRan ← awaitPath unsavedMark
+  let unsavedTold ←
+    await "the daemon of stu to say that a save failed"
+        (return (← e.info "stu" "savefailed") == some "true")
+  let unsavedLogged := has (← e.log "stu") "checkpoint save failed"
+  let unsavedKept ← System.FilePath.pathExists s!"{e.dir}/stu.ckpt"
+  e.killAll #["stu"]
   IO.FS.removeDirAll unsavedTmp
   expect
-      (unsavedRc == 125 && has unsavedErr "its first checkpoint could not be saved" &&
-        unsavedLeft == [unsavedTmp] &&
-        !unsavedLogged &&
-        !unsavedRan)
-      s!"a start whose first save fails returns 125, says so, never runs its program and leaves \
-        nothing behind once it answers, its log included ({unsavedRc}, {unsavedLeft}, \
-        logged={unsavedLogged}, ran={unsavedRan}: {unsavedErr.trimAscii})"
-  -- …and an attach that would create such a session creates none, and says why on start's line,
-  -- returning 125, as its daemon reports it, which, having told it, leaves nothing of the
-  -- session, its log included, by the time the attach answers
+      (unsavedRc == 0 && unsavedErr.isEmpty && unsavedRan && unsavedTold && unsavedLogged &&
+        !unsavedKept)
+      s!"a start whose first save fails starts all the same: it returns 0, its program runs, and \
+        its session tells that a save failed, as its log does, and keeps no checkpoint \
+        ({unsavedRc}, ran={unsavedRan}, told={unsavedTold}, logged={unsavedLogged}, \
+        kept={unsavedKept}: {unsavedErr.trimAscii})"
+  -- …and an attach that creates such a session attaches to it, as start starts one, and its
+  -- session tells that its save failed
   let attachTmp := s!"{e.dir}/atu.ckpt.tmp"
   IO.FS.createDirAll attachTmp
   let client ← e.spawn #["attach", "atu"]
-  let (attachTold, attachEnded) ←
+  let (attachShown, attachTold) ←
     try
+      let shown ← client.awaitFrame "the attach that creates atu to draw its first frame"
       let told ←
-        client.awaitNeedle
-            "linger: session 'atu' did not start: its first checkpoint could not be \
-          saved: "
-      if told then
-        pure (told, ← client.awaitEnding s!"the attach that would create atu to end")
-      else
-        pure (told, none)
+        await "the daemon of atu to say that a save failed"
+            (return (← e.info "atu" "savefailed") == some "true")
+      pure (shown, told)
     finally
-      client.bye (sendDetach := false)
-  let attachLeft ← filesOf e "atu"
-  let attachLogged ← System.FilePath.pathExists s!"{e.dir}/logs/atu.log"
-  if !attachTold then
-    e.killAll #["atu"]
+      client.bye
+  let attachLogged := has (← e.log "atu") "checkpoint save failed"
+  let attachKept ← System.FilePath.pathExists s!"{e.dir}/atu.ckpt"
+  e.killAll #["atu"]
   IO.FS.removeDirAll attachTmp
-  expect
-      (attachTold && attachEnded == some (.exited 125) && attachLeft == [attachTmp] &&
-        !attachLogged)
-      s!"an attach that would create a session whose first save fails says why as start does, \
-        returns 125 and leaves nothing behind, its log included ({repr attachEnded}, \
-        {attachLeft}, logged={attachLogged})"
+  expect (attachShown && attachTold && attachLogged && !attachKept)
+      s!"an attach that creates a session whose first save fails attaches to it, as start starts \
+        one, and its session tells that a save failed, as its log does, and keeps no checkpoint \
+        (shown={attachShown}, told={attachTold}, logged={attachLogged}, kept={attachKept})"
   -- …and one that would create a session whose program cannot start, its shell a file that does
   -- not exist: the attach says its daemon's line, returning 127 as `env` does, and that daemon,
   -- having told it, leaves nothing of the session, its log included, by the time the attach

@@ -781,7 +781,7 @@ theorem one_owner_rejects_proceed :
     .step .init (.commandTakes {} rfl rfl)
   have ran := Start.Reachable.step taken (.daemonDecides _ rfl rfl true true)
   exact
-    absurd (((h _ App.freeGrant_exclusive).2.2.1 _ ran).2.2.1 (by simp [Start.answer_command]))
+    absurd (((h _ App.freeGrant_exclusive).2.2.1 _ ran).2.1 (by simp [Start.answer_command]))
       (by decide)
 
 theorem one_owner_rejects_never_runs :
@@ -791,7 +791,7 @@ theorem one_owner_rejects_never_runs :
   intro h
   have taken : Start.Reachable (fun _ => false) Start.begins Start.answer _ :=
     .step .init (.daemonTakes {} rfl)
-  obtain ⟨_, step, -, runs⟩ := ((h _ App.freeGrant_exclusive).2.2.1 _ taken).2.2.2 rfl rfl
+  obtain ⟨_, step, -, runs⟩ := ((h _ App.freeGrant_exclusive).2.2.1 _ taken).2.2 rfl rfl true
   cases step with
   | daemonTakes free => simp at free
   | daemonDecides => simp [Process.neverRuns] at runs
@@ -808,16 +808,22 @@ theorem one_owner_rejects_started :
     .step .init (.commandTakes {} rfl rfl)
   exact absurd (((h _ App.freeGrant_exclusive).2.2.1 _ taken).1 rfl) (by decide)
 
-theorem one_owner_rejects_unsaved :
+theorem one_owner_rejects_awaits_save :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
         Claim.Exclusive grant →
-          App.OneOwner grant Session.names (Process.beginsUnsaved Session.process) Import.impl := by
+          App.OneOwner grant Session.names (Process.awaitsSave Session.process) Import.impl := by
   intro h
-  have taken : Start.Reachable Start.proceeds (fun _ => true) Start.answer _ :=
+  have taken : Start.Reachable Start.proceeds (fun saved => saved) Start.answer _ :=
     .step .init (.daemonTakes {} rfl)
-  have ran := Start.Reachable.step taken (.daemonDecides _ rfl rfl false true)
-  have told := Start.Reachable.step ran (.commandAnswers _ rfl rfl rfl)
-  exact absurd (((h _ App.freeGrant_exclusive).2.2.1 _ told).2.1 rfl) (by decide)
+  obtain ⟨_, step, unsaved, runs⟩ := ((h _ App.freeGrant_exclusive).2.2.1 _ taken).2.2 rfl rfl false
+  cases step with
+  | daemonTakes free => simp at free
+  | daemonDecides _ _ saved =>
+    change saved = false at unsaved
+    simp [unsaved, Process.awaitsSave] at runs
+  | commandTakes free => simp at free
+  | commandAnswers _ decided => simp at decided
+  | commandGivesUp => simp at runs
 
 theorem one_owner_rejects_never_begins :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),
@@ -826,7 +832,7 @@ theorem one_owner_rejects_never_begins :
   intro h
   have taken : Start.Reachable Start.proceeds (fun _ => false) Start.answer _ :=
     .step .init (.daemonTakes {} rfl)
-  obtain ⟨_, step, -, runs⟩ := ((h _ App.freeGrant_exclusive).2.2.1 _ taken).2.2.2 rfl rfl
+  obtain ⟨_, step, -, runs⟩ := ((h _ App.freeGrant_exclusive).2.2.1 _ taken).2.2 rfl rfl true
   cases step with
   | daemonTakes free => simp at free
   | daemonDecides => simp [Process.neverBegins] at runs
@@ -844,7 +850,7 @@ theorem one_owner_rejects_denying_untold :
     .step .init (.daemonTakes {} rfl)
   have gaveUp := Start.Reachable.step taken (.commandGivesUp _ rfl rfl)
   have ran := Start.Reachable.step gaveUp (.daemonDecides _ rfl rfl true true)
-  exact absurd (((h _ App.freeGrant_exclusive).2.2.1 _ ran).2.2.1 rfl) (by decide)
+  exact absurd (((h _ App.freeGrant_exclusive).2.2.1 _ ran).2.1 rfl) (by decide)
 
 theorem one_owner_rejects_never_tells :
     ¬∀ (grant : Claim.State → Nat → Nat → Bool),

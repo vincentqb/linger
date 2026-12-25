@@ -51,13 +51,13 @@ done
 # that one short of its commit point starts nothing once the attach has ended, and then ends its
 # wait for that daemon, unless a daemon spoke to it before (`attachSpoken`), removing what it
 # reported, which nothing reads then.
-# Linger.Session.Suites.Agent attaches to create a session whose program cannot start, and one
-# whose first save fails, and reads that the attach says why as `start` does, with `start`'s
-# answer, and that nothing of the session is left, its log included, and
+# Linger.Session.Suites.Agent attaches to create a session whose program cannot start, and reads
+# that the attach says why as `start` does, with `start`'s answer, and that nothing of the session
+# is left, its log included, and one whose first save fails, which starts as `start`'s does, and
 # Linger.Session.Suites.Resume one whose daemon does not answer within the cap, which answers as
 # `start` does then, quoting the end of its daemon's log, each control a visible mark, one whose
 # daemon runs its session to its end before the attach looks again, one whose daemon is killed
-# before its session's first save landed, which leaves nothing of the session, two that reach
+# before it said that its program runs, which leaves nothing of the session, two that reach
 # another command's daemon once theirs ended, one that gives up on a held name and one that fails,
 # which leave no request behind.
 flat_has "$cli_code" 'if Linger[.]App[.]client[.]starts [(]← began[.]get[)][.]isSome then refuseBeforeStart s cmd let report ← Paths[.]startReportPath s[.]id s!"[{]← getpid[}]-[{]← IO[.]rand 0 0xFFFFFFFF[}]" let [(]pid, wait[)] ← spawnDaemon env s report cwd cmd began[.]set [(]some [(]pid, report, some wait[)][)]' \

@@ -169,11 +169,12 @@ def started (starter : String) : List (String × String) := [("started_by", star
 the request's ticket, and starts nothing when the command that asked took it first. -/
 def proceeds (took : Bool) : Bool := took
 
-/-- The daemon's decision before its session's program starts: it starts it exactly when a save on
-disk holds the session, its first, for a new session, or the checkpoint a resume loads, and starts
-nothing for a session no save holds, so that a session a crash ends once anyone heard it runs is
-one a resume finds. -/
-def begins (saved : Bool) : Bool := saved
+/-- The daemon's decision before its session's program starts: it starts it whether or not a save
+on disk holds the session, the checkpoint a resume loads or, for a new session, none yet. A start
+waits for no save: the session's first save follows it, off the daemon's loop, and a session a
+crash ends before that save is one no resume finds, which its record tells until a save lands
+(`saves_told`). -/
+def begins (_saved : Bool) : Bool := true
 
 /-- The daemon's decision once its request ended without its program running: it keeps the
 session's end record, its log and the name that leads to it exactly when the command that asked took

@@ -50,10 +50,10 @@ def socketWaitCapMs : Nat := 30000
 
 /-- How much longer than `startWaitMs`, or an attach's `socketWaitCapMs`, a command waits for a
 daemon that took its request's ticket to say whether the program started: thirty seconds, for the
-first save of a new session, which a loaded host slows, and the program's start. Past it, the
-command says that it cannot tell whether the program started, which that daemon alone decides,
-and answers that its time limit passed, so that a daemon that hangs past its commit point, as one
-a signal stopped does, holds no command past both waits. -/
+session's first writes, which wait at the begin fence, and the program's start, which a loaded host
+slows. Past it, the command says that it cannot tell whether the program started, which that daemon
+alone decides, and answers that its time limit passed, so that a daemon that hangs past its commit
+point, as one a signal stopped does, holds no command past both waits. -/
 @[expose]
 def takenWaitMs : Nat := 30000
 

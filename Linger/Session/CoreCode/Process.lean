@@ -19,15 +19,16 @@ round asks after its program's end (`asksOf`), what it does at the end of a poll
 (`endOfRound`), how it naps and tells its log after a poll round that failed, never giving its
 session up for that (`Failures`), and how it decides its off-loop writes (`Linger.Session`); what
 a look at a name's socket whose connect failed comes to, what one ask of a daemon's `info` tells of
-it, what a start and a resume of a name come to, how a request's ticket and a save of its session
-decide whether its program runs and what the command that asked answers, whether the daemon keeps
-the records of a request whose program did not run, the program, environment, reset, metadata,
-record fields and failure status a start gives, what one whose first writes did not reach the disk
-answers, and how a command hands its environment to the daemon it begins and how much of it, and
-how, the daemon reads, and what it reads there of SHELL and HOME (`Start`); the descriptors an
-upgrade's exec keeps, whether a binary takes a handoff and whether an upgrade proceeds, what a
-binary's probes print and how a daemon reads them, and how much of a probe's answer it reads and
-holds (`Handoff.kept`, `Upgrade`); what a session's daemon listens on (`listens`), and which of its
+it, what a start and a resume of a name come to, how a request's ticket decides whether its program
+runs, whatever save holds its session, and what the command that asked answers, whether the daemon
+keeps the records of a request whose program did not run, the program, environment, reset,
+metadata, record fields and failure status a start gives, what one whose first writes did not reach
+the disk answers, and how a command hands its environment to the daemon it begins and how much of
+it, and how, the daemon reads, and what it reads there of SHELL and HOME (`Start`); the
+descriptors an upgrade's exec keeps, whether a binary takes a handoff and whether an upgrade
+proceeds, what a binary's probes print and how a daemon reads them, and how much of a probe's
+answer it reads and holds (`Handoff.kept`, `Upgrade`); what a session's daemon listens on
+(`listens`), and which of its
 files' times it refreshes, and when (`Refresh`); how long a daemon waits for its name's locks, for
 an upgrade's probes and for each part of the environment a command hands it, and a command for a
 daemon's reply (`claimWaitMs`, `probeMs`, `handedWaitMs`, `replyMs`); what a daemon that takes a

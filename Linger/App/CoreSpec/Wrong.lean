@@ -699,7 +699,7 @@ def Client.listensForAnHour {V : Type} (K : Client.Policy V) : Client.Policy V :
 
 /-- A wrong client: `K`, but a command whose daemon took its request waits an hour more for that
 daemon to say whether the program started, so that one whose daemon hung past its commit point, as
-one whose first save waits on a FIFO does, says so an hour later. The headline that each wait is
+one whose first writes wait on a FIFO does, says so an hour later. The headline that each wait is
 the one linger states rejects it. -/
 @[expose]
 def Client.waitsOnTakerForAnHour {V : Type} (K : Client.Policy V) : Client.Policy V :=
@@ -728,7 +728,7 @@ def Client.holdsForTheStop {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with heldNameMs := Session.drainTimeoutMs + (Session.Stop.ending.map (·.wait)).sum }
 
 /-- A wrong client: `K`, but a command whose daemon took its request waits a second more for that
-daemon to say whether the program started, less than a late first save's fence. The headline that
+daemon to say whether the program started, less than a start's late fence. The headline that
 a fence's waits fit every client's patience rejects it. -/
 @[expose]
 def Client.waitsOnTakerBriefly {V : Type} (K : Client.Policy V) : Client.Policy V :=

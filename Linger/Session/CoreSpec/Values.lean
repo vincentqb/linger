@@ -348,8 +348,9 @@ A command that asks a daemon for a program, as `start` and `resume` do, waits a 
 the daemon's report. When that wait runs out, the two race for the request's ticket: the daemon
 takes it at its commit point, before the session is visible, and the command takes it when it
 stops waiting. Whoever takes it decides whether the program runs, so the command's answer cannot
-contradict what happens. A daemon that took it runs the program only once a save on disk holds the
-session, so a session that a crash ends after the command heard it runs is one a resume finds. A
+contradict what happens. A daemon that took it runs the program whether or not a save on disk holds
+the session yet: a start waits for no save, the session's first save follows it, and a session that
+a crash ends before that save is one no resume finds, as its record tells until a save lands. A
 command whose daemon took the ticket waits a bounded time more for it to say; past that, the
 command says that it cannot tell whether the program runs, which that daemon alone decides, rather
 than an answer the daemon could make false. -/
@@ -379,8 +380,8 @@ structure Request where
   taker : Option Taker := none
   /-- Whether the daemon has decided: run the program, or not. -/
   settled : Bool := false
-  /-- Whether a save on disk held the session when the daemon decided: its first, for a new
-  session, or the checkpoint a resume loads. -/
+  /-- Whether a save on disk held the session when the daemon decided: the checkpoint a resume
+  loads, and none for a new session, whose first save follows its start. -/
   saved : Bool := false
   /-- Whether the program runs. -/
   runs : Bool := false
@@ -401,8 +402,8 @@ inductive Step (proceeds begins : Bool → Bool) (answer : Bool → Option Bool 
   daemonTakes (r : Request) (free : r.taker = none) :
     Step proceeds begins answer r { r with taker := some .daemon }
   /-- Once someone took the ticket, the daemon decides, once: it runs the program when it took
-  the ticket and decides to, when a save on disk holds the session (`saved`) and it decides to
-  begin it, and when the program could start (`ok`). -/
+  the ticket and decides to, when it decides to begin it, from whether a save on disk holds the
+  session (`saved`), and when the program could start (`ok`). -/
   |
   daemonDecides (r : Request) (taken : r.taker.isSome = true) (fresh : r.settled = false)
     (saved ok : Bool) :

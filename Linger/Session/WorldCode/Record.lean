@@ -10,7 +10,9 @@ public section
 /-! # Linger.Session.Shell.Record — a name's end record on disk
 
 The record is `Paths.recordPath`, replaced whole and durably, as checkpoints are
-(`Os.Shell.replaceFile`, the world claim `Disk.Durable`). Only a process that holds the name
+(`Os.Shell.replaceFile`, the world claim `Disk.Durable`), but for the record a start places before
+its program runs and the one a start that started nothing puts back, each whole and unflushed
+(`Os.Shell.placeFile`), since a start waits for no flush. Only a process that holds the name
 writes it: the daemon of its session, a start that failed, and a kill with no daemon to answer,
 which leaves `dismissed` where it discards what the name keeps or hides a saved tmux pane. A reader
 needs the name only to read a running record (`Record.settled`): one it reads while holding the
@@ -18,16 +20,20 @@ name is one whose daemon gave the name up without saying how its program ended. 
 
 namespace Linger.Session.Shell.Record
 
-/-- Replace the name's end record with `record`, whole and durably, unless `commit` says no right
-before the replacement's commit (`Os.Shell.replaceFile`), which then throws and leaves the record
-as it was. -/
-def saveIf (name : String) (commit : IO Bool) (record : Linger.Session.Record) : IO Unit := do
-  Os.Shell.replaceFile Linger.Os.Env.fileMode (← Paths.recordPath name)
+/-- Replace the name's end record with `record`, whole and flushing nothing
+(`Os.Shell.placeFile`), unless `commit` says no right before the replacement's commit, which then
+throws and leaves the record as it was: what a start writes before its program runs, which waits
+for no flush. Every process on the host then reads it; a crash may leave the record as it was, or
+one that tells no ending, until the daemon's loop writes the record durably (`save`), which it
+asks for before its first round. -/
+def placeIf (name : String) (commit : IO Bool) (record : Linger.Session.Record) : IO Unit := do
+  Os.Shell.placeFile Linger.Os.Env.fileMode (← Paths.recordPath name)
       (ByteArray.mk (Linger.Session.store.writeRecord record).toArray) commit
 
-/-- Replace the name's end record with `record`, whole and durably (`saveIf`). -/
-def save (name : String) (record : Linger.Session.Record) : IO Unit :=
-  saveIf name (pure true) record
+/-- Replace the name's end record with `record`, whole and durably (`Os.Shell.replaceFile`). -/
+def save (name : String) (record : Linger.Session.Record) : IO Unit := do
+  Os.Shell.replaceFile Linger.Os.Env.fileMode (← Paths.recordPath name)
+      (ByteArray.mk (Linger.Session.store.writeRecord record).toArray)
 
 /-- What a read of the end record at `path` finds (`Os.Shell.readFound`): its bytes, nothing only
 where the system says that no file is there, ENOENT, or why the read failed otherwise, which tells
@@ -66,13 +72,15 @@ shows a saved session (`Session.Record.savedRow`): its bytes, no record, or why 
 def foundListed (n : Paths.Listed) : IO (Os.Found (List UInt8)) := do
   foundAt (← n.recordPath)
 
-/-- Put back bytes `load` gave, whole, or remove the record when it gave none, one already gone
-counting as removed: what a session whose program never started leaves. -/
+/-- Put back bytes `load` gave, whole and flushing nothing (`Os.Shell.placeFile`), as the start
+that changed them wrote, or remove the record when it gave none, one already gone counting as
+removed: what a session whose program never started leaves, without a wait for the device, so that
+no flush holds up the answer that nothing started. -/
 def restore (name : String) (previous : Option (List UInt8)) : IO Unit := do
   let path ← Paths.recordPath name
   match previous with
   | some bytes =>
-    Os.Shell.replaceFile Linger.Os.Env.fileMode path (ByteArray.mk bytes.toArray)
+    Os.Shell.placeFile Linger.Os.Env.fileMode path (ByteArray.mk bytes.toArray)
   | none =>
     match ← (IO.FS.removeFile path).toBaseIO with
     | .ok () | .error (.noFileOrDirectory ..) =>

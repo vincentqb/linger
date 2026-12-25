@@ -68,8 +68,8 @@ ends as it does when its program ends by itself, whose ending ends so what of th
 session outlives it; a stop signal stops the program the same way, and the session then ends
 saved, with an end record that says which signal stopped it (`Effect.record`). Between events it
 sleeps until the session's next tick (the machine's `wake`), so an idle session costs no wakeup
-once its boot, which counts as unsaved work, is saved, at its first tick, after the first save
-that came before its program started (`serve`).
+once its boot, which counts as unsaved work, is saved, at its first tick, the session's first save
+(`serve`).
 
 `Linger/Session/Proofs/Buf.lean` proves the input buffer's cap and removal of written prefixes, and
 `Linger/Session/Proofs/Outbox.lean` the outbox's. `packages/terminal/Terminal/Proofs/Replay.lean`
@@ -85,8 +85,9 @@ removal, and each refresh of its files' times, runs on the disk's writer (`Write
 kind at a time, and a later request replaces any that waits, so a slow disk holds up no answer and
 no output (`Offloop`, `collectSave`); each line of its log goes to the log's writer, which tells
 the lines it drops (`log_lines_told`), each look at its program's foreground to the look's, and an
-upgrade's probes to the probe's. A new session's first writes, before the session listens, run on
-a thread of their own, which holds up only the start they are part of (`beginFence`). The name's
+upgrade's probes to the probe's. A new session's first writes, before the session listens, flush
+nothing and run on a thread of their own, which holds up only the start they are part of
+(`beginFence`). The name's
 end record is written whenever what the daemon sees of the output changes (`publish`), so a summary
 reads the record instead of waking the daemon. Where what comes next needs a write on disk, the
 daemon waits at a fence for the writes in flight it waits for, as the session's process decides

@@ -228,7 +228,7 @@ private abbrev socketWaitCapMs : Nat := Linger.App.client.socketWaitCapMs
 
 /-- The name's end record on disk, as a daemon of linger's session machine keeps it. -/
 private def recordFile (name : String) : Daemon.RecordFile Session.impl :=
-  { load := Record.load name, save := Record.save name, saveIf := Record.saveIf name,
+  { load := Record.load name, save := Record.save name, placeIf := Record.placeIf name,
     restore := Record.restore name, loadFinal := Resume.readFinal name,
     saveFinal := Resume.saveFinal Session.impl name, restoreFinal := Resume.restoreFinal name,
     dropFinalIf := Resume.dropFinalIf name }
@@ -587,9 +587,9 @@ def serveDaemon (report id name cwd client : String) (cmd : List String)
     resumes.set (recovered matches .ok (some _))
     return recovered
   try
-    Daemon.serve Session.impl id name cwd cmd (Resume.saveFirst Session.impl id)
-        (← Resume.saver Session.impl id) (Resume.dropCkpt id) recover (recordFile id) client
-        (asks :=
+    let saver ← Resume.saver Session.impl id
+    Daemon.serve Session.impl id name cwd cmd saver (Resume.dropCkpt id) recover (recordFile id)
+        client (asks :=
         { req with
           tell := tells, tellNow, heard := (heard.set <| some ·) })
         (handed := handed)
@@ -672,9 +672,8 @@ def serveStart (report id name cwd client : String) (argv : List String)
     (handed : Option (List (List UInt8))) : IO Answer := do
   serveRequest report id name "start" fun req => do
       let saver ← Resume.saver Session.impl id
-      Daemon.serve Session.impl id name cwd argv (Resume.saveFirst Session.impl id) saver
-          (Resume.dropCkpt id) (recoverFor { name, id }) (recordFile id) client (some req)
-          (handed := handed)
+      Daemon.serve Session.impl id name cwd argv saver (Resume.dropCkpt id)
+          (recoverFor { name, id }) (recordFile id) client (some req) (handed := handed)
 
 /-- The report a command named, once its daemon has written it, taken: read, and then removed, one
 unlink, which only one of the command and its daemon makes (`reportTaken`), so that the command
@@ -727,7 +726,7 @@ report found is never half of one, and it writes it before it ends, so none appe
 ended. Once `capMs` has passed, the command takes the request's ticket, and the daemon then starts
 nothing; when the daemon took it first, the command waits on while the daemon lives, until it
 reports or ends, at most `takenWaitMs` more, and then gives up, `untold`: what a daemon does past
-its commit point waits on no other process, but one that hangs there, as one whose first save
+its commit point waits on no other process, but one that hangs there, as one whose first write
 waits on a FIFO, would otherwise hold the command as long as it lives; the daemon decides whether
 the program starts. Of a report the command did not take, the daemon removes one that its program
 started, as the command does once its wait ended (`settle`, `endWait`), and one that it started
@@ -897,15 +896,15 @@ private def awaitDaemonEnd (pid : UInt32) (waited : Waited) : IO Unit := do
       unless ← nap deadline 10 do
         return
 
-/-- **Put back what the daemon of the session `id` left once it was killed before its first save
-landed**, as a command does of the daemon it began that took the request's ticket and ended without
-a word (`Waited.silent`), before it looks at the name again or drops the ID: holding the ID's
-locks, taken at one attempt each, whose failure leaves every file as it is, an end record that says
-the session runs goes, as the daemon's begin fence would have put it back (`Record.restore`), where
-no checkpoint holds the session, since a new session's program runs only once its first save
-landed (`Process.begins`), so that the record tells of a session that never ran; a record that
-cannot be read, does not decode or says anything else stays, as does every file where a checkpoint
-is there or cannot be looked at. It throws nothing. -/
+/-- **Put back what the daemon of the session `id` left once it was killed before it said that its
+program runs**, as a command does of the daemon it began that took the request's ticket and ended
+without a word (`Waited.silent`), before it looks at the name again or drops the ID: holding the
+ID's locks, taken at one attempt each, whose failure leaves every file as it is, an end record that
+says the session runs goes, as the daemon's begin fence would have put it back (`Record.restore`),
+where no checkpoint holds the session, which a new session's first save, its loop's, had not
+placed, so that the record tells of a session that, as far as its command heard, never ran; a
+record that cannot be read, does not decode or says anything else stays, as does every file where
+a checkpoint is there or cannot be looked at. It throws nothing. -/
 private def putBackUnsaved (id : String) : IO Unit := do
   try
     Paths.withSessionLock id do
@@ -975,8 +974,9 @@ private def heardOf (s : Names.Ref) : IO (Option Linger.Session.Start.Heard) := 
       (← lookFor s.id ((← monotonicMs) + Client.replySilenceMs.toNatClampNeg))
 
 /-- `start`: run `argv` exactly, with no shell, in a new session named `name`, in this directory
-and with this environment, and return once the program runs, its session's first writes on disk
-before it starts (`Process.begins`). A session that holds the name is refused, saying which, and
+and with this environment, and return once the program runs, the record that says so in place
+before it starts, which waits for no flush and for no save (`Process.begins`, `one_owner`): the
+session's first save follows. A session that holds the name is refused, saying which, and
 never resumed (`Start.result`): a live one, whose daemon answers, and an ended one, whose daemon
 says that it ended, saying that the daemon holds the name until its last writes are over
 (`endingHeld`), each as one ask of its `info` tells (`heardOf`), and a saved one, as the daemon
@@ -1034,15 +1034,14 @@ def serveResume (report id name cwd client : String) (handed : Option (List (Lis
     IO Answer := do
   serveRequest report id name "resume" fun req => do
       let saver ← Resume.saver Session.impl id
-      Daemon.serve Session.impl id name cwd [] (Resume.saveFirst Session.impl id) saver
-          (Resume.dropCkpt id) (recoverFor { name, id }) (recordFile id) client (some req)
-          (resume := true) (handed := handed)
+      Daemon.serve Session.impl id name cwd [] saver (Resume.dropCkpt id) (recoverFor { name, id })
+          (recordFile id) client (some req) (resume := true) (handed := handed)
 
 /-- The daemon that takes over the session the image this one replaced handed over at `path`, as
 `__upgraded` runs it, its program the process `pid`. -/
 def serveUpgraded (id path : String) (pid : UInt32) : IO Unit := do
-  Daemon.adopt Session.impl id path pid (← Resume.saver Session.impl id) (Resume.dropCkpt id)
-      (recordFile id)
+  Daemon.adopt Session.impl id path pid ((← Resume.saver Session.impl id) false)
+      (Resume.dropCkpt id) (recordFile id)
 
 /-- The daemon a command began to take the session with ID `id` over from its daemon, the process
 `pid`, which hands nothing over, as `__take-over` runs it, telling the command how far it went at
@@ -1056,7 +1055,7 @@ def serveTakeover (report id : String) (pid : UInt32) : IO Unit := do
     Linger.Session.Shell.Takeover.run Session.impl id report pid
         (fun fields => Linger.App.client.reach Linger.App.cli.build fields == .older)
         (recoverFor { name := ← Names.said id, id } false) (settle report)
-        (← Resume.saver Session.impl id) (Resume.dropCkpt id) (recordFile id)
+        ((← Resume.saver Session.impl id) false) (Resume.dropCkpt id) (recordFile id)
   finally
     settle report
 

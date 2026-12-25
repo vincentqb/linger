@@ -699,9 +699,9 @@ def serveProbe (dir : String) : IO UInt32 := do
     if ((Session.infoFields st).lookup "exit").isSome then
       IO.FS.writeFile s!"{dir}/saved" ""
   serve Session.impl "tail" "tail" dir [bin.toString, "--delivery-child", s!"{dir}/go"]
-      (fun _ => saveEnded) (fun st _ => saveEnded st) (IO.FS.writeFile s!"{dir}/exited" "")
+      (fun _ st _ => saveEnded st) (IO.FS.writeFile s!"{dir}/exited" "")
       (fun _ => pure (.ok (some (Terminal.Vt.Vt.init 20 5, dir, []))))
-      { load := pure none, save := fun _ => pure (), saveIf := fun _ _ => pure (),
+      { load := pure none, save := fun _ => pure (), placeIf := fun _ _ => pure (),
         restore := fun _ => pure (), loadFinal := pure none, saveFinal := fun _ => pure (),
         restoreFinal := fun _ => pure (), dropFinalIf := fun _ => pure () }
       "delivery-probe"

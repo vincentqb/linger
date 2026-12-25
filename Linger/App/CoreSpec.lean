@@ -1626,16 +1626,16 @@ that a session runs only once its daemon answered for it live; a resume of a nam
 `Session.Start.resumeOf` says of the same, which that order decides too, so that it runs a saved
 session's program again only where a saved session alone holds the name, never a live session's nor
 one whose daemon holds the name for its last writes, and starts nothing under a name no session
-holds; a command says the program started exactly when it runs, and only once a save on disk holds
-its session, at every state a request reaches, and at every state where the daemon holds the
-request's ticket undecided, its decision with a save on disk and a program that could start runs the
-program, so that linger starts what it is asked for; a command says that it cannot tell whether the
-program started only when the daemon took the ticket and its waits ran out before that daemon said,
-so that it tells whatever it knows; an import offers exactly the panes no record holds, in their
-order, and writes a pane's checkpoint only when no record holds its name; a release keeps every
-other name's locks and each of the name's that a record still holds (`Session.Locks.releaseOf`); and
-a process acts as a session's owner exactly when it holds both its locks (`Session.Claim.entersOf`),
-so that a start and an offline read go on once they hold them. -/
+holds; a command says the program started exactly when it runs, at every state a request reaches,
+and at every state where the daemon holds the request's ticket undecided, its decision with a
+program that could start runs the program whether or not a save on disk holds its session, so that
+linger starts what it is asked for and a start waits for no save; a command says that it cannot
+tell whether the program started only when the daemon took the ticket and its waits ran out before
+that daemon said, so that it tells whatever it knows; an import offers exactly the panes no record
+holds, in their order, and writes a pane's checkpoint only when no record holds its name; a release
+keeps every other name's locks and each of the name's that a record still holds
+(`Session.Locks.releaseOf`); and a process acts as a session's owner exactly when it holds both its
+locks (`Session.Claim.entersOf`), so that a start and an offline read go on once they hold them. -/
 @[expose, reducible]
 def OneOwner {V : Type} (grant : Session.Claim.State → Nat → Nat → Bool)
     (N : Session.Names.Directory) (P : Session.Process) (I : Import.Importer V) : Prop :=
@@ -1651,12 +1651,13 @@ def OneOwner {V : Type} (grant : Session.Claim.State → Nat → Nat → Bool)
     (∀ r,
       Session.Start.Reachable P.runs P.begins P.answer r →
         (r.answer = some .started → r.runs = true) ∧
-          (r.answer = some .started → r.saved = true) ∧
           (r.answer = some .notStarted → r.runs = false) ∧
           (r.taker = some .daemon →
             r.settled = false →
-            ∃ s,
-              Session.Start.Step P.runs P.begins P.answer r s ∧ s.saved = true ∧ s.runs = true)) ∧
+            ∀ saved,
+              ∃ s,
+                Session.Start.Step P.runs P.begins P.answer r s ∧
+                  s.saved = saved ∧ s.runs = true)) ∧
     (∀ took said, P.answer took said = .unknown → took = false ∧ said = none) ∧
     (∀ records panes, I.listed records panes = panes.filter fun pane => !records.holds pane.name) ∧
     (∀ records pane contents,

@@ -2880,11 +2880,12 @@ not run. The headline that a session has at most one owner rejects it. -/
 @[expose]
 def neverRuns (P : Process) : Process := { P with runs := fun _ => false }
 
-/-- A wrong process: its daemon starts a session's program whether a save on disk holds the session
-or not, so that a session a crash ends after its command said it runs may be one no resume finds.
-The headline that a session has at most one owner rejects it. -/
+/-- A wrong process: its daemon starts a session's program only once a save on disk holds the
+session, so that a start waits for the disk, however long a save takes, and a session whose save
+fails, as one on a full disk does, starts nothing. The headline that a session has at most one
+owner rejects it. -/
 @[expose]
-def beginsUnsaved (P : Process) : Process := { P with begins := fun _ => true }
+def awaitsSave (P : Process) : Process := { P with begins := fun saved => saved }
 
 /-- A wrong process: its daemon never begins a session's program, whether a save on disk holds the
 session or not, so that linger starts nothing. The headline that a session has at most one owner
@@ -3414,8 +3415,8 @@ def waitsOnDisk (P : Process) : Process :=
       | _ => P.hear g op }
 
 /-- A wrong process: its fences take a write that failed for one that landed, so that a start
-whose first save failed runs a program no save holds. The headline that a late write is told
-rejects it. -/
+whose running record could not be placed runs a program under a name that still tells its last
+session's ending. The headline that a late write is told rejects it. -/
 @[expose]
 def ignoresFailures (P : Process) : Process :=
   { P with

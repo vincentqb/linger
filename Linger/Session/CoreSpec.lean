@@ -3059,7 +3059,8 @@ inductive Fence where
   /-- An upgrade's exec, once each write in flight is on disk, its checkpoint, its handoff and the
   lines of its log among them. -/
   | replace
-  /-- A new program's start, once its first save and its running record are on disk. -/
+  /-- A new program's start, once its running record is in place and the name's earlier final
+  screen is gone. -/
   | begin
   deriving Repr, DecidableEq
 
@@ -3108,7 +3109,8 @@ def releases : Fence → Next → Bool
 giving the name up, for each write in flight but the lines of its log, which its exit waits for
 (`Process.exitLogMs`); an upgrade's exec, for each write in flight, the lines of its log among
 them, so that the image it replaces loses no line of its log; and a new program's start, for its
-first save, its running record and its final screen's removal. -/
+running record and the removal of the name's earlier final screen, neither flushed to the device,
+and for no save: a start waits for no checkpoint, and its session's first save follows it. -/
 @[expose]
 def waitsFor : Fence → Kind → Bool
   | .tell, .final => true
@@ -3116,9 +3118,9 @@ def waitsFor : Fence → Kind → Bool
   | .release, .log => false
   | .release, _ => true
   | .replace, _ => true
-  | .begin, .handoff => false
-  | .begin, .log => false
-  | .begin, _ => true
+  | .begin, .record => true
+  | .begin, .final => true
+  | .begin, _ => false
 
 /-- What a fence hears. -/
 inductive Op where
@@ -3386,8 +3388,8 @@ structure Process where
   /-- Whether a saved session holds a name, of what a start's look at the name's checkpoint found:
   `none` when the look tells nothing of it, and the start then starts nothing. -/
   saved : Os.Found Unit → Option Bool
-  /-- How a daemon places its new session's first checkpoint, the one its begin fence saves of the
-  session it boots (`Names.Call`). -/
+  /-- How a daemon places its new session's first checkpoint, the first save its loop asks of a
+  session it started new (`Names.Call`). -/
   firstSave : Names.Call
   /-- The program a daemon starts, and its arguments, from the session's shell and the words the
   start was given. -/
@@ -3396,8 +3398,8 @@ structure Process where
   it took the request's ticket. -/
   runs : Bool → Bool
   /-- The daemon's decision before its session's program starts, whether it starts it, from
-  whether a save on disk holds the session: its first, for a new session, or the checkpoint a
-  resume loads. -/
+  whether a save on disk holds the session: the checkpoint a resume loads, and none yet for a new
+  session, whose first save follows its start. -/
   begins : Bool → Bool
   /-- What the command that asked for a program answers once its request is decided, or once its
   waits for the daemon that took the ticket run out, from whether the command took the ticket and

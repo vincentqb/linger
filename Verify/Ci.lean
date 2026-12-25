@@ -198,22 +198,24 @@ def noRunners : String := "[]"
 
 /-- Start, below the directory `root`, what a check a signal ended leaves waiting in the open of a
 FIFO, which nothing else opens once it is gone, as a suite in `root` would (`onAllowlist`): a daemon
-of `linger`, whose session's first save opens a FIFO at its temporary checkpoint, as the resume
-suite's untold requests hold theirs, begun by a start in a state directory there, `state`; and,
+of `linger`, whose start's first write of its running record opens a FIFO at the record's
+temporary file, as the resume suite's untold requests hold theirs, begun by a start in a state
+directory there, `state`; and,
 with the settings a suite in `root` gives each program it starts (`processSettings`), a writer,
 whose words name its FIFO, and, where the host tells a process's environment and directory through
 `/proc` (`Os.Shell.procfs`), a reader, which starts in `root` and whose words name no path. There
-the start, which waits for its daemon's word, is left waiting too; elsewhere it ends here, since it
-ends at its own wait, which nothing there tells from a person's own. Each one's pid, the daemon's
-first, once the runner's looks find the daemon among what the suite started
-(`Verify.Runner.startedIn`) and each helper among what names `root` (`Verify.Runner.naming`), under
-the hang guard, else none. -/
+the start, which waits for its daemon's word as long as the daemon's begin fence waits
+(`Session.Disk.waitMs`), is left waiting too, and must still run once the rest is found;
+elsewhere it ends here, since it ends at its own wait, which nothing there tells
+from a person's own. Each one's pid, the daemon's first, once the runner's looks find the daemon
+among what the suite started (`Verify.Runner.startedIn`) and each helper among what names `root`
+(`Verify.Runner.naming`), under the hang guard, else none. -/
 def heldIn (root : System.FilePath) : IO (List UInt32) := do
   let linger := ((← IO.currentDir) / ".lake" / "build" / "bin" / "linger").toString
   makeClosed (root / "state").toString
   let e ← Env.at linger (root / "state").toString (root / "home").toString
   let reads ← Os.Shell.procfs
-  let fifos := [s!"{e.dir}/held.ckpt.tmp", (root / "written").toString, (root / "read").toString]
+  let fifos := [s!"{e.dir}/held.end.tmp", (root / "written").toString, (root / "read").toString]
   for fifo in if reads then fifos else fifos.take 2 do
     discard <| IO.Process.output { cmd := "mkfifo", args := #[fifo] }
   let start ←
@@ -239,10 +241,18 @@ def heldIn (root : System.FilePath) : IO (List UInt32) := do
         daemon.set <| (started.find? (has ·.2 " __start ")).map (·.1.toUInt32)
         let found := (← Verify.Runner.naming [root.toString]).map (·.1)
         return (← daemon.get).isSome && helpers.all fun pid => found.contains pid.toNat
+  -- a start that ended by itself, as one whose daemon's first writes nothing held up would, is
+  -- none this left waiting
+  let waiting ←
+    if reads then
+      pure ((← Os.Shell.peekNohang start.pid) == .running)
+    else
+      pure true
   unless reads do
     discard <| Os.Shell.signalChild start.pid 9
   return match ← daemon.get with
-    | some pid => if seen then pid :: (if reads then [start.pid] else []) ++ helpers else []
+    | some pid =>
+      if seen && waiting then pid :: (if reads then [start.pid] else []) ++ helpers else []
     | none => []
 
 /-- Child fixtures for the actual suite runner, including its signal and log contract. -/
@@ -382,8 +392,9 @@ def suiteRunner : IO Unit :=
         pure []
       else
         Verify.Runner.naming [heldRoot, s!"{heldRoot}-left"]
-    -- the runner ended none of them, which never end of themselves, so this does, through a pin
-    -- judged as the runner judges them, so that a pid one of them left is signalled no more
+    -- the runner ended none of them, of which only the start ends of itself, once its daemon's
+    -- begin fence has waited, so this does, through a pin judged as the runner judges them, so
+    -- that a pid one of them left is signalled no more
     for pid in heldPids do
       discard <|
           Os.Shell.withPin pid (Verify.Runner.startedAs [heldRoot] pid) fun held =>
