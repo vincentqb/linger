@@ -30,7 +30,7 @@ theorem saved_answer (signal : UInt8) :
     (Linger.Session.Ending.saved signal).answer = .saved signal := rfl
 
 /-- How long `wait`'s patience for a held name is. -/
-theorem heldNameMs_eq : heldNameMs = 50000 := rfl
+theorem heldNameMs_eq : heldNameMs = 45000 := rfl
 
 /-- The answer that tells how a program ended is `failed` only for an unknown ending. -/
 theorem outcome_failed (o : Linger.Session.Outcome) : o.answer = .failed ↔ o = .unknown := by
@@ -115,12 +115,11 @@ theorem held_covers_ending :
   decide
 
 /-- **`wait`'s patience is a daemon's longest path to its name's release and a margin**: the wait
-after each signal of its ending, the fence that waits for its final screen, its drain and the fence
-that waits for its last writes, and one reply's silence (`Linger.Session.Disk.marginMs`). -/
+after each signal of its ending, its drain, the fence that waits for its last writes, and one
+reply's silence (`Linger.Session.Disk.marginMs`). -/
 theorem heldNameMs_whole_release :
     heldNameMs =
-      (Linger.Session.Stop.ending.map (·.wait)).sum + Linger.Session.Disk.waitMs +
-        Linger.Session.drainTimeoutMs +
+      (Linger.Session.Stop.ending.map (·.wait)).sum + Linger.Session.drainTimeoutMs +
         Linger.Session.Disk.waitMs +
         Linger.Session.Disk.marginMs := by
   decide

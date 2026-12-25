@@ -37,23 +37,16 @@ def take {L : Type} (q : Lines L) : Option (List (Entry L) × Lines L) :=
   | [] => if q.dropped = 0 then none else some ([.dropped q.dropped], { q with dropped := 0 })
 
 /-- How a daemon's loop waits for each call it hands off, of how long an upgrade's probe may take,
-`probeMs`: a write and a placement only at a fence, a refresh and a read of a name never, a look at
-its program's foreground `lookMs` at most, and a probe as long as the probe may take, `probeMs`,
-and its kill and reap after it, `probeMs` more. -/
+`probeMs`: a write only at a fence, a refresh and a read of a name never, a look at its program's
+foreground `lookMs` at most, and a probe as long as the probe may take, `probeMs`, and its kill and
+reap after it, `probeMs` more. -/
 @[expose]
 def waits (probeMs : Nat) : Call → Await
   | .write _ => .fence
-  | .place => .fence
   | .refresh => .never
   | .name => .never
   | .look => .upTo lookMs
   | .probe => .upTo (probeMs + probeMs)
-
-/-- The call a save of the final screen that fence `f` waits for is: a write of the disk's where
-the fence flushes it (`Disk.flushes`), and else a placement, which goes to a thread no save runs
-on (`Call.writer`), so that the telling of an ending waits behind no flush (`placement_apart`). -/
-@[expose]
-def finalCall (f : Disk.Fence) : Call := if Disk.flushes f .final then .write .final else .place
 
 /-- How long after a try to start one of a daemon's threads that failed its loop tries again, of
 how long it let pass before that try, `none` when that was its first: `Failures.napMs`, then

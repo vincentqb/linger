@@ -60,12 +60,12 @@ def takenWaitMs : Nat := 30000
 /-- How long `kill` and `wait` look at a name its session's daemon holds while the session ends,
 from when the daemon took the request or from the look that first found the name held with no
 daemon answering, and every other command at a name it reads holding it: the waits of the stop
-sequence (`Session.Stop.ending`), the final screen's fence (`Session.Disk.waitMs`), the drain of
-the daemon's connections (`Session.drainTimeoutMs`), the release's fence (`Session.Disk.waitMs`)
-and one reply's margin (`Session.Disk.marginMs`): fifty seconds, their sum, so that the longest
-path to a release fits it with that margin (`disk_waits_bounded`). -/
+sequence (`Session.Stop.ending`), the drain of the daemon's connections (`Session.drainTimeoutMs`),
+the release's fence (`Session.Disk.waitMs`) and one reply's margin (`Session.Disk.marginMs`):
+forty-five seconds, their sum, so that the longest path to a release fits it with that margin
+(`disk_waits_bounded`). -/
 @[expose]
-def heldNameMs : Nat := 50000
+def heldNameMs : Nat := 45000
 
 /-- How long a command that hands its daemon over, an attach in either mode, a send or a rename,
 waits in silence for the daemon's answer to the upgrade it asks for: the daemon's probes of the

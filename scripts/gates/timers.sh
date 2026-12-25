@@ -41,13 +41,15 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     most the hang bound (`Os.hangMs`, 10 s); remote listings, every 5 ms for at most
 #     remoteQueryTimeoutMs (3 s); an attach, and `serve-table`'s, looks at a name whose daemon
 #     hung up before it said what it is, or that another process holds with no daemon
-#     answering, every 20 ms for at most heldNameMs (50 s) from the first such look, and
+#     answering, every 20 ms for at most heldNameMs (45 s) from the first such look, and
 #     `capture` at a held name, or one whose daemon went before it answered, as
 #     often and as long from the look that first found it held, each only while no daemon
-#     holds the name (`heldWaits`); `send -` wakes only for input,
+#     holds the name (`heldWaits`); the final screen of a session a table did not see end, every
+#     10 ms while its ending daemon holds the name, for at most heldNameMs (45 s)
+#     (`finalScreen`); `send -` wakes only for input,
 #     replies and closes, and, once its daemon went having answered every fence, for input alone,
 #     with no timeout, and waits for its daemon as `send` does; `wait`
-#     looks at a held name every 20 ms for at most heldNameMs (50 s) from the look that first
+#     looks at a held name every 20 ms for at most heldNameMs (45 s) from the look that first
 #     found it so, as `Wait.decide` says, and at a name a daemon of another runtime directory
 #     holds once a second, never past its deadline, while that daemon holds it, which it does
 #     until its session ends, and `kill` at the name it asked to end as long from when its daemon
@@ -167,7 +169,7 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #   Session/WorldCode/Paths: a daemon's daemon lock, which a probe holds only for its one
 #     attempt, every 10 ms for at most the hang bound (`Os.hangMs`, 10 s); the locks of a name
 #     another process holds while no daemon holds it, as an offline reader holds them while it
-#     reads, every 10 ms until the deadline of the read that waits for them: heldNameMs (50 s)
+#     reads, every 10 ms until the deadline of the read that waits for them: heldNameMs (45 s)
 #     from its start for a command's, and the deadline a listing shares with the daemons it asks
 #     for a listing's and a summary's.
 timers="$(code_grep '(IO[.]sleep [^[:space:]]|← poll [^[:space:]]|Os[.]Shell[.]poll [^[:space:]]|(^|[[:space:].])nap [^[:space:]]|(^|[[:space:].])pause ([0-9]|[[:alpha:]_][[:alnum:]_]*$))' 'Linger/*.lean' \
@@ -181,6 +183,7 @@ Linger/App/WorldCode/Api.lean: unless ← nap (deadline + takenWaitMs) 10 do
 Linger/App/WorldCode/Api.lean: unless ← nap deadline 10 do
 Linger/App/WorldCode/Api.lean: unless ← nap deadline 5 do
 Linger/App/WorldCode/Api.lean: unless ← nap deadline 10 do
+Linger/App/WorldCode/Api.lean: if ← nap deadline 10 then
 Linger/App/WorldCode/Api.lean: discard <| nap deadline 20
 Linger/App/WorldCode/Api.lean: let _ ← poll #[stdinFd] #[POLLIN] (-1)
 Linger/App/WorldCode/Api.lean: let revs ← poll #[stdinFd, fd] #[POLLIN, POLLIN] (-1)

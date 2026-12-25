@@ -102,18 +102,17 @@ def readCkpt (name : String) : IO (Option ByteArray) := do
 `Paths.finalPath`, in the checkpoint's format and replaced whole as a checkpoint is: the terminal
 a session's program left when it ended by itself (`Effect.finalScreen`), which a capture shows
 once the session has ended and nothing ever resumes. Only the daemon that holds the name writes
-it: in place, flushed to no device, before anyone hears how the program ended, and durably after,
-before it gives the name up (`flushes_follow`); the next session that takes the name,
-by a start or a rename, removes it, as a daemon that takes over an upgraded session removes one an
-older linger left, and a kill discards it. -/
+it: durably, after it told everyone how the program ended and before it gives the name up
+(`flushes_follow`), and until then it answers a capture itself; the next session that takes the
+name, by a start or a rename, removes it, as a daemon that takes over an upgraded session removes
+one an older linger left, and a kill discards it. -/
 
 /-- Leave the snapshot of the session machine `M`'s state as the name's final screen, whole: its
 terminal and record fields, with the directory the daemon recorded it started in, since its
 program has ended, so no live directory remains to read. Durably when `flush`
-(`Os.Shell.replaceFile`), and otherwise flushing nothing (`Os.Shell.placeFile`), as the save an
-ending waits for before it is told, which waits for no flush (`flushes_follow`): every process on
-the host then reads it, and a crash may leave none, or one the device never got, until the flushed
-save that follows it returns. -/
+(`Os.Shell.replaceFile`), as the release waits for it (`flushes_follow`), and otherwise flushing
+nothing (`Os.Shell.placeFile`): every process on the host then reads it, and a crash may leave none,
+or one the device never got. -/
 def saveFinal {Plan : Type} (M : Session.Machine Terminal.Vt.Vt Plan) (name : String) (flush : Bool)
     (st : M.State) : IO Unit := do
   let path ← Paths.finalPath name

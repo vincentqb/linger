@@ -216,21 +216,24 @@ flat_has "$cli_code" "$tie" \
 # one's, the look its host's frames give, the grid and what passed (`Serve.remote.tableRelay`),
 # held until the table's connection is registered, the latest with what passed at each joined
 # (`remote_table_joined`); `session/table` follows its table so, conversing as an attach does
-# and, once the session ended, waiting for its mirror's last look and then parting with the
-# screen the program left (`Watched.final`), so that output that came with the ending is in
-# the last frame and a table that ends as it opens still ends after a frame; and `serve-table`
+# and, once the session ended, waiting for its mirror's last look, which is the screen the
+# program left, so that output that came with the ending is in the last frame however long the
+# disk holds up the final screen, and parting with the final screen (`Watched.final`) only where
+# the mirror did not see the session end, so that a table that ends as it opens still ends after
+# a frame; and `serve-table`
 # writes only the lines its peer's step gives (`Serve.peer`, `table_controls`), the hello first,
 # and hands its machine only the asks the step gives, until the peer's table ended.
-tie='private def finalScreen [(]s : Names[.]Ref[)] : IO [(]Option Terminal[.]Vt[.]Vt[)] := do match Linger[.]App[.]client[.]recover false [(]← Resume[.]lookFinal s[.]id[)] with [|] [.]resume ck => return some ck[.]vt [|] _ => return none'
+tie='private def finalScreen [(]s : Names[.]Ref[)] : IO [(]Option Terminal[.]Vt[.]Vt[)] := do let deadline := [(]← monotonicMs[)] [+] Linger[.]App[.]client[.]heldNameMs repeat let holder ← Paths[.]holderAt [(]← Paths[.]socketPath s[.]id[)] [(]← Paths[.]daemonLockPath s[.]id[)] let found ← Resume[.]lookFinal s[.]id if found matches [.]missing then if holder == [.]daemon then if ← nap deadline 10 then continue break match Linger[.]App[.]client[.]recover false found with [|] [.]resume ck => return some ck[.]vt [|] _ => break return none'
 flat_has "$cli_code" "$tie" \
-  || fail "a table parts with a screen other than the name's final screen, which an ending daemon writes before it tells anyone, such as a checkpoint it deletes after: $tie"
+  || fail "a table that did not see its session end parts with a screen other than the name's final screen, which an ending daemon leaves before it gives the name up, such as a checkpoint it deletes: $tie"
 for tie in \
   'private def lookAt [(]grid : Table[.]Grid[)] [(]prev : Option Terminal[.]Vt[.]Vt[)] [(]v : Terminal[.]Vt[.]Vt[)] [(]told : List [(]Option Terminal[.]Mediation[.]Clip[)][)] : Table[.]Look := [{] grid, passed := [{] history := Linger[.]App[.]Serve[.]screen[.]history prev v, clips := Linger[.]App[.]Serve[.]screen[.]clips told [}] [}]' \
   'let mut mirror := Terminal[.]Vt[.]Vt[.]init cols rows let mut scan : Terminal[.]Mediation[.]Scan := [.]ground let mut told : List [(]Option Terminal[.]Mediation[.]Clip[)] := [[][]]' \
   '[|] [.]table => let heard := Terminal[.]Mediation[.]feed [(]mirror[.]feed paint[)] scan live mirror := heard[.]vt scan := heard[.]scan told := told [+][+] heard[.]clips' \
-  'if !painting then onLook mirror left told left := [{][}] told := [[][]]' \
-  'let onLetIn : IO Unit := do if let some watched := mirror then conn[.]atomically [(]modify fun s => [{] s with mirrors := s[.]mirrors [+] 1 [}][)] let looks : IO Unit := do let drawn ← IO[.]mkRef [(][[][]] : Table[.]Drawn[)] let last ← IO[.]mkRef [(]none : Option Terminal[.]Vt[.]Vt[)] try discard <[|] follow conn id number [.]table [(]fun vt _ told => do let grid ← drawn[.]modifyGet fun kept => let [(]next, grid[)] := Table[.]look kept vt [(]grid, next[)] let prev ← last[.]swap [(]some vt[)] tableLook conn wake id number [(]lookAt grid prev vt told[)][)] watched finally conn[.]atomically [(]modify fun s => [{] s with mirrors := s[.]mirrors - 1 [}][)] wake[.]notifyAll match ← [(]Os[.]Shell[.]dedicated "serve.s mirror" looks[)][.]toBaseIO with' \
-  'if let [.]ended _ := outcome then if let some watched := mirror then if let some task[[:space:]]*← mirrored[.]get then discard <[|] IO[.]wait task tablePart conn wake id number [(][(]← watched[.]final[)][.]map fun vt => lookAt [(]Linger[.]App[.]Serve[.]screen[.]grid vt[)] none vt [[][]][)] return outcome' \
+  'if let some found := ending then if !painting then onLook mirror left told true return found return [.]refused' \
+  'if !painting then onLook mirror left told false left := [{][}] told := [[][]]' \
+  'let onLetIn : IO Unit := do if let some watched := mirror then conn[.]atomically [(]modify fun s => [{] s with mirrors := s[.]mirrors [+] 1 [}][)] let looks : IO Unit := do let drawn ← IO[.]mkRef [(][[][]] : Table[.]Drawn[)] let last ← IO[.]mkRef [(]none : Option Terminal[.]Vt[.]Vt[)] try discard <[|] follow conn id number [.]table [(]fun vt _ told over => do let grid ← drawn[.]modifyGet fun kept => let [(]next, grid[)] := Table[.]look kept vt [(]grid, next[)] let prev ← last[.]swap [(]some vt[)] tableLook conn wake id number [(]lookAt grid prev vt told[)] if over then seen[.]set true[)] watched finally conn[.]atomically [(]modify fun s => [{] s with mirrors := s[.]mirrors - 1 [}][)] wake[.]notifyAll match ← [(]Os[.]Shell[.]dedicated "serve.s mirror" looks[)][.]toBaseIO with' \
+  'if let [.]ended _ := outcome then if let some watched := mirror then if let some task[[:space:]]*← mirrored[.]get then discard <[|] IO[.]wait task let final ← if ← seen[.]get then pure none else watched[.]final tablePart conn wake id number [(]final[.]map fun vt => lookAt [(]Linger[.]App[.]Serve[.]screen[.]grid vt[)] none vt [[][]][)] return outcome' \
   'tablePart conn wake id number [(]some [(]lookAt [(]Linger[.]App[.]Serve[.]screen[.]grid vt[)] none vt [[][]][)][)] if hold then' \
   'discard <[|] stepShared wake [(][.]tabled id look[)]' \
   'discard <[|] stepShared wake [(][.]parted id last[)]' \
@@ -253,7 +256,7 @@ done
   && [ "$(code_count 'tablePart conn wake id number([[:space:]]|$)' Linger/App/WorldCode/Serve.lean)" -eq 2 ] \
   && [ "$(code_count 'stepShared wake [(][.]tabled' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
   && [ "$(code_count '(^|[^[:alnum:]_.])emit line' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
-  && [ "$(code_count '[(]fun vt _ told =>' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
+  && [ "$(code_count '[(]fun vt _ told over =>' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
   && [ "$(code_count 'lookAt ' Linger/App/WorldCode/Serve.lean)" -eq 4 ] \
   && [ "$(code_count 'Table[.]look ' Linger/App/WorldCode/Serve.lean)" -eq 1 ] \
   || fail "a table's look reaches the step other than through tableLook, or serve-table writes outside its peer's step"
@@ -339,7 +342,7 @@ for tie in \
   'modify fun s => [{] s with following := s[.]following [+] performs[.]countP fun [(]_, _, _, _, follow[)] => follow[.]isSome [}] return performs[)] let spawn : BaseIO Unit := do m[.]wake[.]notifyAll for [(]asker, request, bytes, client, follow[)] in performs do let answering := answer env m[.]conn m[.]wake asker request bytes client follow if let [.]error err[[:space:]]*← [(]Os[.]Shell[.]dedicated "serve.s answer" answering[)][.]toBaseIO then m[.]unanswered asker follow err spawn[[:space:]]+/--' \
   'private def Machine[.]unanswered [(]m : Machine[)] [(]asker : Asker[)] [(]followed : Option [(]Id × Nat × IO[.]Ref [(]List Bool[)] × Follow[)][)] [(]err : IO[.]Error[)] : BaseIO Unit := do let said := Linger[.]App[.]Serve[.]screen[.]push saidCap [(][{][}] : Log String[)] err[.]toString let found := Linger[.]App[.]cli[.]noThread let ending : IO Unit := match followed with [|] some [(]id, number, _, _[)] => unfollow m[.]conn m[.]wake id number found said [|] none => do m[.]conn[.]atomically do discard <[|] stepShared m[.]wake [(][.]answered asker found [(]shows [.]nothing found said[)][)] m[.]wake[.]notifyAll discard <[|] ending[.]toBaseIO' \
   'private def unfollow [(]conn : Std[.]Mutex Shared[)] [(]wake : Std[.]Condvar[)] [(]id : Id[)] [(]number : Nat[)] [(]found : Api[.]Found[)] [(]said : Log String[)] : IO Unit := do conn[.]atomically do if ← holds id number then discard <[|] stepShared wake [(][.]unwatched id found said[)] modify fun s => [{] s with following := s[.]following - 1 [}] wake[.]notifyAll' \
-  'let found ← try Api[.]watch env target [(]follow conn id number [(]if history then [.]history else [.]screen[)] [(]fun mirror left _ => look conn wake id number mirror left[)][)] catch _ => pure [.]unknown unfollow conn wake id number found [(]← said[.]get[)]' \
+  'let found ← try Api[.]watch env target [(]follow conn id number [(]if history then [.]history else [.]screen[)] [(]fun mirror left _ _ => look conn wake id number mirror left[)][)] catch _ => pure [.]unknown unfollow conn wake id number found [(]← said[.]get[)]' \
   'let found ← try [(]·[.]found[)] <[$]> Api[.]perform env request catch _ => pure [.]unknown unfollow conn wake id number found [(]← said[.]get[)]'; do
   flat_has "$serve_code" "$tie" \
     || fail "a follow serve counts can end other than counted over: $tie"

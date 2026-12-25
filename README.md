@@ -143,24 +143,24 @@ that landed was asked, in seconds since the epoch, once one has; an upgrade carr
 
 `linger capture NAME` prints a session's screen, and `--history` its scrollback too. What it prints
 depends on neither timing nor who was attached. A live session's daemon answers it. When a program
-ends by itself, its daemon keeps the screen it left as the name's final screen before anyone hears
-how it ended, waiting for no flush, of that screen, which follows before the daemon lets the name
-go, or of any save under way, and a capture shows that screen until the next session takes the name,
-by a start or a rename, or a kill discards it. A kill leaves none, so a capture after a kill finds
-no session. A capture that meets a daemon as it ends, one that goes before it answers, is answered
-as if it came after the ending: it looks at the name again while the ending holds it. A name held
-for thirty seconds with no daemon answering gets the answer `wait` gives one, no answer, with status
+ends by itself, everyone waiting hears how it ended at once, however slow the disk is. The daemon
+then leaves the screen the program left as the name's final screen, and answers for the name itself
+until that screen is on disk, so a capture shows it from the ending until the next session takes the
+name, by a start or a rename, or a kill discards it. A kill leaves none, so a capture after a kill
+finds no session. A capture that meets a daemon as it ends, one that goes before it answers, is
+answered as if it came after the ending: it looks at the name again while the ending holds it. A
+name held for 45 s with no daemon answering gets the answer `wait` gives one, no answer, with status
 125. An attach, or a `serve-table`, that meets a daemon as it ends, one that hangs up before it says
 what it is or closes the attach before it lets it in, looks at the name in the same way, then shows
 the screen the program left and says how it ended, as one that came after the ending does; a name
-held for thirty seconds with no daemon saying what it is refuses the attach, saying why.
+held for 45 s with no daemon saying what it is refuses the attach, saying why.
 
 Another linger reading a session's files holds its name while it reads, which a loaded host
 slows, and so does a session as it ends. A command that reads them waits for such a holder:
 `ls --resurrect` and `ls --summary` up to 10 s, and `ls NAME`, an attach, a kill, a rename onto
-the name, and the resume or kill of a saved tmux pane up to 30 s, an ending's drain and its two
-signals' grace. A plain `ls` waits as long as it waits for daemons, 2 s, and then lists the session
-as live with its status `?`.
+the name, and the resume or kill of a saved tmux pane up to 45 s, an ending's two signals' grace,
+its drain and its last writes. A plain `ls` waits as long as it waits for daemons, 2 s, and then
+lists the session as live with its status `?`.
 
 ## Sending
 
@@ -432,9 +432,8 @@ speaks serve-table 1 does, ends, saying `the host sent a frame serve-table 2 doe
 attach, the first three answered `done` as an attach's are: a table not answered yet refuses them
 with -32602, `no such subscription`, and a read-only table, or one whose connection to the daemon
 is gone or hung up, with -32001. When the session ends, the last update carries the frame of the
-screen its program left, the name's final screen, or, after a kill, which leaves none, the last
-screen the table saw, and `closed`, with how it ended and, as `said`, what the table's request
-said, as `attach` says it.
+last screen its program left, and `closed`, with how it ended and, as `said`, what the table's
+request said, as `attach` says it.
 
 ## Panes
 

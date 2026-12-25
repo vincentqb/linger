@@ -17,12 +17,10 @@ other process holds it up (`loop_off_disk`). Each call it would make that can wa
 on another process it hands to one of the threads its image starts before its first round
 (`start`), as the session's process says (`Process.writers`, `Process.callOn`), each of which
 makes the calls handed to it one at a time, in the order handed (`call`): the disk's, which makes
-its writes, its removals and its refreshes; the placements', which places the final screen an
-ending is told after and flushes nothing, so that the telling waits behind no flush
-(`placement_apart`); the log's, which writes the lines of its log and reads the names they say in
-the names directory; a look's at its program's foreground, which waits on the memory of the
-foreground's process; and an upgrade's probes, which run the binary it names. The loop waits for a
-call only as the process says (`Process.awaits`, `waitOf`): for a write and a placement, at a
+its writes, its removals and its refreshes; the log's, which writes the lines of its log and reads
+the names they say in the names directory; a look's at its program's foreground, which waits on the
+memory of the foreground's process; and an upgrade's probes, which run the binary it names. The
+loop waits for a call only as the process says (`Process.awaits`, `waitOf`): for a write, at a
 fence; for a refresh and a name, never; for a look, `Loop.lookMs`, and for a probe, its answer and
 then its kill's end.
 
@@ -421,7 +419,6 @@ private def whose : Linger.Session.Loop.Writer → String
   | .log => "log"
   | .look => "look"
   | .probe => "probe"
-  | .place => "place"
 
 /-- The writers of the session's process this image could not start, which its loop tries again
 to start (`restart`): which they are, when the next try is due, how long the loop let pass before

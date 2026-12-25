@@ -426,14 +426,14 @@ theorem late_disk_told : Session.Disk.Told Session.process := Session.Disk.told_
 theorem late_disk_told_rejects_silent :
     ¬Session.Disk.Told (Process.proceedsSilently Session.process) := by
   intro h
-  have told := (h .tell [.final] 0 [.tick Session.Disk.waitMs] fun k => by
+  have told := (h .release [.final] 0 [.tick Session.Disk.waitMs] fun k => by
     cases k <;> decide +kernel).1
   exact absurd told (by decide +kernel)
 
 theorem late_disk_told_rejects_waiting :
     ¬Session.Disk.Told (Process.waitsOnDisk Session.process) := by
   intro h
-  have told := (h .tell [.final] 0 [.tick Session.Disk.waitMs] fun k => by
+  have told := (h .release [.final] 0 [.tick Session.Disk.waitMs] fun k => by
     cases k <;> decide +kernel).1
   exact absurd told (by decide +kernel)
 
@@ -468,7 +468,7 @@ theorem late_disk_told_rejects_early :
 theorem late_disk_told_rejects_unbarred :
     ¬Session.Disk.Told (Process.barsNothing Session.process) := by
   intro h
-  have barred := (h .tell [.final] 0 [.tick Session.Disk.waitMs] fun k => by
+  have barred := (h .release [.final] 0 [.tick Session.Disk.waitMs] fun k => by
     cases k <;> decide +kernel).2.2.2.2
   exact absurd barred (by decide +kernel)
 
@@ -487,16 +487,11 @@ theorem late_writes_undone_rejects_always :
     ¬Session.Disk.Undone (Process.undoesAlways Session.process) := by
   intro h
   have undone :=
-    h .tell [.final] 0 [.lands .final] (fun _ => none) (fun _ => some [1]) (by decide +kernel)
+    h .release [.final] 0 [.lands .final] (fun _ => none) (fun _ => some [1]) (by decide +kernel)
       (fun k => by cases k <;> decide +kernel) .final (by decide +kernel)
   exact absurd undone (by decide +kernel)
 
 theorem flushes_follow : Session.Disk.FlushesFollow Session.process := rfl
-
-theorem flushes_follow_rejects_tell :
-    ¬Session.Disk.FlushesFollow (Process.flushesToTell Session.process) := by
-  intro h
-  exact absurd (congrFun (congrFun h .tell) .final) (by decide)
 
 theorem flushes_follow_rejects_begin :
     ¬Session.Disk.FlushesFollow (Process.flushesToBegin Session.process) := by
@@ -571,10 +566,6 @@ theorem loop_off_disk_rejects_probes :
     ¬Session.Loop.OffDisk (Process.probesOnLoop Session.process) :=
   loop_off_disk_rejects_on_loop .probe
 
-theorem loop_off_disk_rejects_places :
-    ¬Session.Loop.OffDisk (Process.placesOnLoop Session.process) :=
-  loop_off_disk_rejects_on_loop .place
-
 theorem loop_off_disk_rejects_no_writers :
     ¬Session.Loop.OffDisk (Process.startsNoWriters Session.process) := by
   intro h
@@ -590,11 +581,6 @@ theorem loop_off_disk_rejects_looks_behind_log :
     ¬Session.Loop.OffDisk (Process.looksBehindLog Session.process) := by
   intro h
   exact h.2.1 .look (.write .log) (by decide) rfl
-
-theorem loop_off_disk_rejects_places_behind_saves :
-    ¬Session.Loop.OffDisk (Process.placesBehindSaves Session.process) := by
-  intro h
-  exact h.2.1 .place (.write .checkpoint) (by decide) rfl
 
 theorem loop_off_disk_rejects_waits_on_log :
     ¬Session.Loop.OffDisk (Process.waitsOnLog Session.process) := by
@@ -615,27 +601,6 @@ theorem loop_off_disk_rejects_restarts_uncapped :
     ¬Session.Loop.OffDisk (Process.restartsUncapped Session.process) := by
   intro h
   exact absurd (congrFun h.2.2.2 (some Session.Failures.napCapMs)) (by decide +kernel)
-
-theorem placement_apart : Session.Loop.PlacementApart Session.process := fun _ => rfl
-
-theorem placement_apart_rejects_as_saves :
-    ¬Session.Loop.PlacementApart (Process.placesAsSaves Session.process) := by
-  intro h
-  exact absurd (h .tell) (by decide)
-
-theorem placement_apart_rejects_saves_placed :
-    ¬Session.Loop.PlacementApart (Process.savesAsPlacements Session.process) := by
-  intro h
-  exact absurd (h .release) (by decide)
-
-/-- A corollary of `placement_apart` and `loop_off_disk`: an ending is told behind no flush. No
-call that may wait on the device its saves flush to goes to the thread of the placement that
-telling an ending waits for. -/
-theorem told_behind_no_flush (c : Session.Loop.Call) (onDisk : c.writer = .disk) :
-    Session.process.callOn c ≠ Session.process.callOn (Session.process.finalCall .tell) := by
-  have placed : Session.process.finalCall .tell = .place := placement_apart .tell
-  rw [placed]
-  exact loop_off_disk.2.1 c .place (by rw [onDisk]; decide)
 
 theorem log_lines_told : Session.Loop.LinesTold Session.process := Session.Loop.lines_told_holds
 

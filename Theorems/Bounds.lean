@@ -707,7 +707,7 @@ theorem disk_waits_bounded_rejects_brief :
 theorem disk_waits_bounded_rejects_stop_patience :
     ¬App.DiskWaitsBounded Session.process (App.Client.holdsForTheStop App.client) := by
   intro h
-  exact absurd (h.2 .tell) (by decide)
+  exact absurd (h.2 .release) (by decide)
 
 theorem disk_waits_bounded_rejects_brief_look :
     ¬App.DiskWaitsBounded Session.process (App.Client.looksBriefly App.client) := by
@@ -771,7 +771,6 @@ private theorem kill_told_within_parts (gone : UInt32 → Nat → Nat → Bool) 
   · rw [Session.Loop.off_disk_holds.2.2.1 c] at upTo
     cases c with
     | write k => simp [Session.Loop.awaitsOf] at upTo
-    | place => simp [Session.Loop.awaitsOf] at upTo
     | refresh => simp [Session.Loop.awaitsOf] at upTo
     | name => simp [Session.Loop.awaitsOf] at upTo
     | look =>
@@ -818,16 +817,6 @@ theorem kill_told_within_rejects_hour_reply :
           ∀ (member reaches : Nat → Nat → Bool),
             Os.Signal.Group member reaches →
               App.KillTold.of Session.impl (Process.repliesForAnHour Session.process) gone member
-                reaches := by
-  intro h
-  exact absurd (kill_told_host h).1 (by decide)
-
-theorem kill_told_within_rejects_hour_fence :
-    ¬∀ (gone : UInt32 → Nat → Nat → Bool),
-        Signal.Ends gone →
-          ∀ (member reaches : Nat → Nat → Bool),
-            Os.Signal.Group member reaches →
-              App.KillTold.of Session.impl (Process.waitsForAnHour Session.process) gone member
                 reaches := by
   intro h
   exact absurd (kill_told_host h).1 (by decide)

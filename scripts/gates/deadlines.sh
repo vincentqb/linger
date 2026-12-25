@@ -27,7 +27,7 @@
 # rename waits for it, lockWaitMs), after which the sweep starts no write, so that a rename that
 # began to wait as the sweep took the lock has half its wait left, and tells the writes it did not
 # start, which the next listing makes, deciding nothing of them; or a bound, which linger never
-# waits as such: what the waits on a kill's path add up to, `Kill.stopPathMs` (45 s), which
+# waits as such: what the waits on a kill's path add up to, `Kill.stopPathMs` (40 s), which
 # `kill_told_within` holds them to, read by name alone, since its sum of them spans lines.
 dl_hang="$(sed -n 's/^def hangMs : Nat := \([0-9][0-9]*\)$/\1/p' packages/os/Os/CoreSpec.lean)"
 [ -n "$dl_hang" ] || fail "packages/os/Os/CoreSpec.lean must define the hang bound as \`def hangMs : Nat := N\`"

@@ -35,9 +35,9 @@ daemon's reply (`claimWaitMs`, `probeMs`, `handedWaitMs`, `replyMs`); what a dae
 session over from one that hands nothing over does next (`Takeover.next`); and how long its fences
 wait for its off-loop writes, what a fence holds and does with what it hears, whether it bars
 an upgrade, which writes in flight each fence waits for and which saves it flushes before it
-decides (`Disk`); and the threads a daemon starts as its image starts, the call a save of its
-final screen is, the thread its loop hands each call to and how it waits for it, the lines it
-holds for its log, how it offers and takes them and how long its exit waits for them (`Loop`). -/
+decides (`Disk`); and the threads a daemon starts as its image starts, the thread its loop hands
+each call to and how it waits for it, the lines it holds for its log, how it offers and takes them
+and how long its exit waits for them (`Loop`). -/
 
 namespace Linger.Session
 
@@ -45,8 +45,8 @@ namespace Linger.Session
 `told_once`, `start_keeps_saved`, `runs_what_was_asked`, `environment_exact`, `stops_exactly`,
 `answers_true`, `bounded`, `handed_fits`, `patient`, `upgrade_continues`, `signals_standard`,
 `stop_heard`, `end_heard`, `disk_waits_bounded`, `kill_told_within`, `late_disk_told`,
-`late_writes_undone`, `flushes_follow`, `failures_survived`, `loop_off_disk`, `placement_apart` and
-`log_lines_told` state: each field is the function of its name, `asks` the round's decision
+`late_writes_undone`, `flushes_follow`, `failures_survived`, `loop_off_disk` and `log_lines_told`
+state: each field is the function of its name, `asks` the round's decision
 `asksOf`, `resumes` a resume's plan `Start.resumePlan`, `saved` a start's reading of its look at a
 checkpoint `Start.savedOf`, `firstSave` how its first checkpoint is placed `Start.firstSave`, `runs`
 the daemon's decision `Start.proceeds`, `begins` its decision `Start.begins`, `keeps` its decision
@@ -117,8 +117,7 @@ def process : Process where
   bars := Disk.bars
   fenceWaits := Disk.waitsFor
   fenceFlushes := Disk.flushes
-  finalCall := Loop.finalCall
-  writers := [.disk, .log, .look, .probe, .place]
+  writers := [.disk, .log, .look, .probe]
   restartAfter := Loop.restartAfter
   callOn c := some c.writer
   awaits := Loop.waits probeMs

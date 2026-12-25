@@ -418,7 +418,7 @@ fi
   interop:78:$interop_skips recipes:35 status:51 terminal:41 overview:80:$overview_skips \
   remote:102:$remote_skips shells:3 identity:70 \
   quiet:7:$quiet_skips upgrade:52:$upgrade_skips rename:24 api:13 \
-  serve:92:$serve_skips table:46 takeover:9:$takeover_skips \
+  serve:92:$serve_skips table:47 takeover:9:$takeover_skips \
   || fail "live suites (see $logs/linger-*.out)"
 defaults_after="$(default_listing)"
 if [ "$defaults_after" != "$defaults_before" ]; then

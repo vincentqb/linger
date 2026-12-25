@@ -21,9 +21,9 @@ namespace Linger.App.Wait
 
 /-- How long `wait` keeps looking at a name another process holds while no daemon answers on
 it, from the look that first found it so, and every other command at a name it reads holding it:
-`Patience.heldNameMs`, fifty seconds, the longest path to an ending daemon's release of its name
-and a margin (`disk_waits_bounded`), which is more than the hang bound, since an offline reader
-holds the name while it reads, which a loaded host slows and never changes. -/
+`Patience.heldNameMs`, forty-five seconds, the longest path to an ending daemon's release of its
+name and a margin (`disk_waits_bounded`), which is more than the hang bound, since an offline
+reader holds the name while it reads, which a loaded host slows and never changes. -/
 def heldNameMs : Nat := Patience.heldNameMs
 
 end Linger.App.Wait

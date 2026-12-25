@@ -1310,15 +1310,13 @@ def CrashCostsLastSave {V S P : Type} (K : Client.Policy V) (store : Session.Che
 
 namespace Disk
 
-/-- The longest a daemon's path to a fence's answer waits, of its process (`P`): an ending's, the
-signals its ending sends and their waits, then the final screen's fence; a release's, those, the
-drain of its connections and the release's own fence; an upgrade's, its probes of the binary, each
-its answer and its kill's end, then its fence; and a start's, the wait for its name's locks, then
-its fence. -/
+/-- The longest a daemon's path to a fence's answer waits, of its process (`P`): a release's, the
+signals its ending sends and their waits, the drain of its connections and the release's own fence;
+an upgrade's, its probes of the binary, each its answer and its kill's end, then its fence; and a
+start's, the wait for its name's locks, then its fence. -/
 @[expose]
 def path (P : Session.Process) : Session.Disk.Fence → Nat
-  | .tell => (P.ending.map (·.wait)).sum + P.diskWaitMs
-  | .release => (P.ending.map (·.wait)).sum + P.diskWaitMs + P.drainTimeoutMs + P.diskWaitMs
+  | .release => (P.ending.map (·.wait)).sum + P.drainTimeoutMs + P.diskWaitMs
   | .replace => Session.Upgrade.probes * (P.probeMs + P.probeMs) + P.diskWaitMs
   | .begin => P.claimWaitMs + P.diskWaitMs
 
@@ -1330,7 +1328,6 @@ past its commit point, `takenWaitMs`. -/
 @[expose]
 def races {V : Type} (P : Session.Process) (K : Client.Policy V) :
     Session.Disk.Fence → List (Nat × Nat)
-  | .tell => [(path P .tell, K.heldNameMs)]
   | .release => [(path P .release, K.heldNameMs)]
   | .replace => [(path P .replace, K.upgradeWaitMs)]
   | .begin =>
@@ -1344,19 +1341,18 @@ end Disk
 namespace Kill
 
 /-- The longest a kill's path waits, of a daemon's process (`P`), from the kill's request, its
-command's first connect to the daemon, to the daemon's telling of how the session ended: the
-command's connects again (`P.connectWaitMs`), its wait for an answer (`P.replyMs`) and the path to
-the telling (`Disk.path P .tell`). -/
+command's first connect to the daemon, to the daemon's telling of how the session ended, which
+waits for no write: the command's connects again (`P.connectWaitMs`), its wait for an answer
+(`P.replyMs`) and the signals the ending sends and their waits (`P.ending`). -/
 @[expose]
-def path (P : Session.Process) : Nat := P.connectWaitMs + P.replyMs + Disk.path P .tell
+def path (P : Session.Process) : Nat := P.connectWaitMs + P.replyMs + (P.ending.map (·.wait)).sum
 
 /-- How long linger lets a kill's path take (`path`): the sum of the waits it states on it, a
-command's connects again (`Session.connectWaitMs`), its wait for a reply (`Session.replyMs`), a
-fence's (`Session.Disk.waitMs`) and the stop sequence's (`Session.Stop.ending`). -/
+command's connects again (`Session.connectWaitMs`), its wait for a reply (`Session.replyMs`) and
+the stop sequence's (`Session.Stop.ending`). -/
 @[expose]
 def stopPathMs : Nat :=
-  Session.connectWaitMs + Session.replyMs + Session.Disk.waitMs +
-    (Session.Stop.ending.map (·.wait)).sum
+  Session.connectWaitMs + Session.replyMs + (Session.Stop.ending.map (·.wait)).sum
 
 end Kill
 
@@ -1808,7 +1804,9 @@ def DiskWaitsBounded {V : Type} (P : Session.Process) (K : Client.Policy V) : Pr
 boots, how it loads a handoff and its transition, observed through the record an identifier finds
 (`client?`) and its connections (`peers`), and of the daemon's process (`P`), on a host where
 `gone`, `member` and `reaches` say which processes a stop's signals reach and end: the waits on a
-kill's path add up to at most the bound, and at every state before the session ended a writer's
+kill's path add up to at most the bound, no write to a disk among them; its loop waits for a call
+it handed off, but an upgrade's probe, and naps after a failed round, for at most half the time a
+command waits for its answer (`P.replyMs`); and at every state before the session ended a writer's
 kill asks exactly the stop, whose answer tells how the session ended and asks for its end record. -/
 @[expose, reducible]
 def KillTold {V S W Plan : Type} (boot : V → List (String × String) → List (String × String) → S)
@@ -1819,8 +1817,8 @@ def KillTold {V S W Plan : Type} (boot : V → List (String × String) → List 
     (∀ since now failure,
       P.dial since now failure = .again → failure = .busy ∧ now < since + P.connectWaitMs) ∧
     (∀ c : Session.Loop.Call, ∃ w ∈ P.writers, P.callOn c = some w) ∧
-    (∀ c : Session.Loop.Call, c ≠ .probe → ∀ ms, P.awaits c = .upTo ms → ms ≤ P.diskWaitMs) ∧
-    P.failedNapCapMs ≤ P.diskWaitMs ∧
+    (∀ c : Session.Loop.Call, c ≠ .probe → ∀ ms, P.awaits c = .upTo ms → 2 * ms ≤ P.replyMs) ∧
+    2 * P.failedNapCapMs ≤ P.replyMs ∧
     (∀ (program : Nat) (alive : List Nat),
       alive.all (member program) = true →
         P.ending.foldl (Session.Stop.survivors (Session.Stop.reach program reaches) gone) alive =

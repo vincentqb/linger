@@ -109,8 +109,8 @@ structure Watched where
   `info` answer that admitted it; none, saying why, when there is none. -/
   connect : IO (Option (UInt32 × List (String × String)))
   /-- The screen the session's program left when it ended by itself, its final screen, which its
-  daemon writes before it tells anyone how the session ended; none when there is none, as after a
-  kill, or it does not decode. -/
+  daemon writes once it told how the session ended and before it gives the name up; none when there
+  is none, as after a kill, or it does not decode. -/
   final : IO (Option Terminal.Vt.Vt) := pure none
 
 /-- A terminal an attach converses on instead of this process's, as `serve` gives one for each
@@ -1902,16 +1902,28 @@ private def watchConnect (env : Env) (s : Names.Ref) :
   return none
 
 /-- The screen the program of the session `s` names left when it ended by itself: the name's final
-screen, which an ending daemon writes before it tells anyone how the session ended; none when there
-is none, as after a kill, or it cannot be read or does not decode (`Recovery.decide`). Never the
-session's checkpoint, which an ending daemon that told its clients deletes only after, so that one
-read then can be older than the screen, or go as it is read. -/
+screen, which an ending daemon writes once it told how the session ended and before it gives the
+name up, looked for every 10 ms while a daemon holds the name (`Paths.holderAt`), which is asked
+before each look, for at most `Wait.heldNameMs`; none when there is none, as after a kill, or it
+cannot be read or does not decode (`Recovery.decide`). Never the session's checkpoint, which an
+ending daemon that told its clients deletes only after, so that one read then can be older than the
+screen, or go as it is read. -/
 private def finalScreen (s : Names.Ref) : IO (Option Terminal.Vt.Vt) := do
-  match Linger.App.client.recover false (← Resume.lookFinal s.id) with
-  | .resume ck =>
-    return some ck.vt
-  | _ =>
-    return none
+  let deadline := (← monotonicMs) + Linger.App.client.heldNameMs
+  repeat
+    let holder ← Paths.holderAt (← Paths.socketPath s.id) (← Paths.daemonLockPath s.id)
+    let found ← Resume.lookFinal s.id
+    if found matches .missing then
+      if holder == .daemon then
+        if ← nap deadline 10 then
+          continue
+      break
+    match Linger.App.client.recover false found with
+    | .resume ck =>
+      return some ck.vt
+    | _ =>
+      break
+  return none
 
 /-- Attach as `reachOn` reached the daemon of the session `name`: over the connection on which it
 said that it speaks this linger's wire level, on the terminal `Env.tty` gives, which a watch of the
@@ -2904,7 +2916,7 @@ private def answers (id : String) : IO Bool := do
 connections it has not answered and says nothing to those it has not accepted, answers nothing,
 and the capture is answered as if it came after the daemon went: it reads the name offline
 (`readOffline`), the saved session, or the final screen the session's program left when it ended
-by itself, which the daemon saved before anyone heard the ending. A daemon that lost the
+by itself, which the daemon saved before it gave the name up. A daemon that lost the
 conversation and still answers (`answers`) is asked once more, and a second loss is its answer;
 one that stays silent for `Client.replySilenceMs`, longer than an ending holds a name, is
 `refused` unless the name has come free meanwhile. A name another process holds, as an ending

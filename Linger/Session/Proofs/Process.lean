@@ -278,10 +278,6 @@ theorem process_fenceWaits : process.fenceWaits = Disk.waitsFor := rfl
 /-- linger's session process flushes, before a fence decides, the saves `Disk.flushes` says. -/
 theorem process_fenceFlushes : process.fenceFlushes = Disk.flushes := rfl
 
-/-- linger's session process hands a save of the final screen that a fence waits for as
-`Loop.finalCall` says. -/
-theorem process_finalCall : process.finalCall = Loop.finalCall := rfl
-
 /-- linger's session process tries again to start a thread its daemon could not start as
 `Loop.restartAfter` says. -/
 theorem process_restartAfter : process.restartAfter = Loop.restartAfter := rfl

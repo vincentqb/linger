@@ -35,7 +35,8 @@ columns shrunk and grown, the history the pane holds once it applied each frame 
 `capture --history` prints, row for row. A pane that comes late gets the latest screen in
 one frame, not what led to it. When the session ends, the last frame shows its last screen, output
 that comes with the ending included, never an older screen a checkpoint holds, and the command
-exits as `attach` does of that ending, as it does when the session's daemon closes the table's
+exits as `attach` does of that ending, at once however long the disk holds up the session's final
+screen, as it does when the session's daemon closes the table's
 connection before it lets the table in, as an ending one does; the table watches the session only
 once its daemon let the table in, so that a session that ends before was seen by no watch of the
 table's, and a detach from elsewhere ends the command as it ends `attach`; when the pane's standard
@@ -291,6 +292,16 @@ private def controlChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
   finally
     reapOrKill p.child 1000
 
+/-- Whether the history the pane `p` holds is the one `capture --history` prints of the session
+`name`, whose screen has `rows` rows, row for row. -/
+private def historyHeld (e : Env) (p : Peer) (name : String) (rows : Nat) : IO Bool := do
+  let captured := (← e.out #["capture", "--history", name]).splitOn "\n"
+  -- the history is what `capture --history` prints before the screen's rows
+  let history := captured.take (captured.length - (rows + 1))
+  let copy ← heldHistory p
+  return copy.length == history.length &&
+      (copy.zip history).all fun (row, line) => row.any (rowText · == line ++ "\n")
+
 /-- A table through its session's resizes, its rows grown and shrunk, its columns shrunk and grown
 and its rows grown again, each by the pane's `ui/resize`, with 40 lines printed after each: the
 history the pane holds once it applied each frame (`Edit.apply`) is still the history
@@ -318,13 +329,7 @@ private def resizedChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
       let printed ← e.awaitCapture name s!"line {40 * k}"
       let held ←
         await s!"the pane's history of {name} to be what capture --history prints, {rows} by {cols}"
-            do
-            let captured := (← e.out #["capture", "--history", name]).splitOn "\n"
-            -- the history is what `capture --history` prints before the screen's rows
-            let history := captured.take (captured.length - (rows + 1))
-            let copy ← heldHistory p
-            return copy.length == history.length &&
-                (copy.zip history).all fun (row, line) => row.any (rowText · == line ++ "\n")
+            (historyHeld e p name rows)
       if held then
         copied := copied + 1
       kept := kept && numbers resized && numbers typed && printed && held
@@ -438,6 +443,49 @@ private def staleChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
       reapOrKill p.child 1000
   expect all
       s!"a session that ends with its table attached shows the screen its program left in the last frame, never the older one its checkpoint holds, and serve-table exits 5 ({seen})"
+
+/-- A session that ends with its table attached, while the disk holds up its final screen, ends
+the table at once all the same: its daemon tells the ending before any write of it
+(`loop_off_disk`), and the table's last frame is the screen the program left, with its whole
+history, which the table's watch took from the session's output, so that serve-table exits as
+`attach` does of that ending well within the wait of a fence (`Session.Disk.waitMs`). A FIFO that
+nothing reads, where the save of the final screen opens its temporary file (`Os.Shell.replaceFile`),
+holds that save up until the check has seen the table end, and is then moved aside and read, so
+that the session's daemon can end. -/
+private def slowDiskChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
+  let name := "slowdisk"
+  let script :=
+    "printf 'slow-ready'; read a; i=0; while [ $i -lt 60 ]; do i=$((i+1)); echo row-$i; done; " ++
+      "echo left-$((6*7)); exit 4"
+  let ready ← started e name script "slow-ready"
+  let fifo := s!"{e.dir}/{name}.final.tmp"
+  let made := (← IO.Process.output { cmd := "mkfifo", args := #[fifo] }).exitCode == 0
+  let p ← Pane.start panes e #[name]
+  try
+    let painted ← awaitShown p "slow-ready"
+    let began ← Os.Shell.monotonicMs
+    p.say (request 2 "ui/input" (typing "\r"))
+    let code ← awaitProcess p.child s!"serve-table of {name} to end"
+    let took := (← Os.Shell.monotonicMs) - began
+    let over ← awaitEnded p
+    let final := has (← shown p) "left-42"
+    let whole ←
+      await s!"the pane's history of {name} to be what capture --history prints"
+          (historyHeld e p name 24)
+    expect
+        (ready && made && painted && code == some 4 && took < Linger.Session.Disk.waitMs && over &&
+          final &&
+          whole)
+        s!"a session that ends with its table attached, while the disk holds up its final screen, ends the table at once, its last frame the screen the program left with its whole history, and serve-table exits 4 ({code} in {took} ms, {final}, {whole}, {(← heldHistory p).length} rows held)"
+  finally
+    reapOrKill p.child 1000
+    let reader ←
+      IO.Process.spawn
+          { cmd := "/bin/sh",
+            args :=
+              #["-c", "mv \"$1\" \"$1.held\" && exec cat \"$1.held\" > /dev/null", "sh", fifo],
+            stdin := .null, stdout := .null, stderr := .null }
+    reapOrKill reader 2000
 
 /-- A session whose daemon closes the table's connection before it lets the table in, as an ending
 daemon closes the connections it has not let attach, is looked at again: the table shows the screen
@@ -1268,6 +1316,7 @@ def run : IO UInt32 :=
       floodChecks panes e
       briefChecks panes e
       staleChecks panes e
+      slowDiskChecks panes e
       unletChecks panes e
       heldChecks panes e
       deafChecks e

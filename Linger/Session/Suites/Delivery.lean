@@ -885,16 +885,11 @@ session of its own: a control connection, `fd`, whose peer is `peer`, and one th
 session's end (`.wait`), whose peer is `watch`, as `linger wait` does. `stop` ends the program and
 waits until it has ended, unreaped, so that the next round finds its end, as the daemon's round
 finds its program's, and raises the session's ending: with no signal pipe every round asks after
-it, and with the terminal closed its end reads no last output. When the ending places the final
-screen, once it stopped the program and before it notifies the waiter and records how the session
-ended, `atEnd` takes what each peer has received by then, and nothing when a peer's connection was
-cut, which its peer reads as reset; `onSave` hears each save of the final screen the ending asks,
-with whether it is flushed, in order. The cleanup closes the daemon's ends the runtime's record of
-its open transports still holds, as `withPair`'s does. -/
+it, and with the terminal closed its end reads no last output. `onSave` hears each save of the
+final screen the daemon asks, with whether it is flushed, in order. The cleanup closes the daemon's
+ends the runtime's record of its open transports still holds, as `withPair`'s does. -/
 private def withProgram (dir tag : String)
-    (f :
-      Rt Session.impl →
-        UInt32 → UInt32 → UInt32 → IO.Ref (Option (Received × Received)) → IO Unit → IO Unit)
+    (f : Rt Session.impl → UInt32 → UInt32 → UInt32 → IO Unit → IO Unit)
     (onSave : Bool → IO Unit := fun _ => pure ()) : IO Unit := do
   let child ← startKept "sleep" #["300"] true
   try
@@ -917,29 +912,19 @@ private def withProgram (dir tag : String)
       try
         setNonblock listener
         setNonblock idle
-        let atEnd ← IO.mkRef (none : Option (Received × Received))
         let st := (Session.step (.boot (Vt.Vt.init 20 5) [] []) (.connected fd.toNat)).1
         let st := (Session.step st (.connected waiter.toNat)).1
         let rt : Rt Session.impl :=
           { st, listenFd := listener, ptyFd := idle, childPid := child.pid, ptyOpen := false,
             conns := [{ fd }, { fd := waiter }], owned, saveCkpt := fun _ _ => pure (),
-            dropCkpt := pure (),
-            -- the save the ending waits for before it tells, which flushes nothing; the flushed
-            -- one that follows what it told takes nothing
-            saveFinal := fun flush _ => do
-              onSave flush
-              unless flush do
-                try
-                  atEnd.set (some (← receive peer {}, ← receive watch {}))
-                catch _ =>
-                  pure () }
+            dropCkpt := pure (), saveFinal := fun flush _ => onSave flush }
         let rt ← deliver rt waiter (Wire.encode .wait)
         let stop : IO Unit := do
           discard <| Os.Shell.signalChild child.pid 9
           discard <|
               await "the session's program to end" do
                 return (← peekNohang child.pid) != .running
-        f rt peer fd watch atEnd stop
+        f rt peer fd watch stop
       finally
         close peer
         close watch
@@ -953,47 +938,52 @@ private def withProgram (dir tag : String)
   finally
     retireKept child
 
+/-- Step `events`, those of the round that found the program's end, as the daemon's pump does, the
+events before that end first: the runtime once it stepped them all, and what `peer` and `watch`
+had received before the session heard of its program's end, which is when it tells how it ended. -/
+private def pumpEnding (rt : Rt Session.impl) (events : List Event) (peer watch : UInt32) :
+    IO (Rt Session.impl × Received × Received) := do
+  let (before, ending) :=
+    events.span fun
+      | .childExited _ => false
+      | _ => true
+  let rt ← pump rt before
+  let heard ← receive peer {}
+  let told ← receive watch {}
+  return (← pump rt ending, heard, told)
+
 /-- The session's ending answers the fences a connection's framer holds: three `info`s in one
 read, to a session whose program has ended, are each answered, though a round releases one
 request, and before the ending notifies the waiter and records how the session ended. -/
 def endingHeld (dir : String) : IO Unit :=
-  withProgram dir "ending-held" fun rt peer _ watch atEnd stop => do
+  withProgram dir "ending-held" fun rt peer _ watch stop => do
     stop
     writeAll peer (ByteArray.mk ([Wire.Msg.info, .info, .info].flatMap Wire.encode).toArray)
     let (rt, events) ← pollRound rt (limitMs := some 100)
-    let rt ← pump rt events
-    let saved ← atEnd.get
-    let (heard, told) := saved.getD ({}, {})
+    let (rt, heard, told) ← pumpEnding rt events peer watch
     let told' ← receive watch told
     IO.println s!"delivery/ending-held: {heard.dones} of 3 fences answered before the ending"
-    expect (rt.exiting && rt.final.isSome && saved.isSome && told'.endings.length == 1)
-        "delivery/ending-held/ended"
+    expect (rt.exiting && rt.final.isSome && told'.endings.length == 1) "delivery/ending-held/ended"
     expect (heard.dones == 3 && told.endings.isEmpty) "delivery/ending-held/every-fence-first"
 
-/-- The session's ending saves its final screen as the session's process says each fence's save
-is (`flushes_follow`): its round asks the one its telling waits for, which flushes nothing, before
-it notifies the waiter, and no other, though this daemon, which started no writer, makes each call
-itself; the flushed one, which giving the name up waits for, is asked as the release begins
-(`Rt.askDue`), once, however often the release asks what is due. -/
+/-- The session's ending tells how it ended before any save of its final screen is asked, though
+this daemon, which started no writer, makes each call itself: its round notifies the waiter and
+asks none, and the one giving the name up waits for, flushed to the device (`flushes_follow`), is
+asked as the release begins (`Rt.askDue`), once, however often the release asks what is due. -/
 def endingSaves (dir : String) : IO Unit := do
   let flags ← IO.mkRef ([] : List Bool)
   withProgram dir "ending-saves"
-      (fun rt _ _ watch atEnd stop => do
+      (fun rt _ _ watch stop => do
         stop
         let (rt, events) ← pollRound rt (limitMs := some 100)
         let rt ← pump rt events
-        let saved ← atEnd.get
-        let told := (saved.map (·.2)).getD {}
-        let told' ← receive watch told
+        let told ← receive watch {}
         -- the saves the ending's round asked, the waiter told
         let round ← flags.get
         let rt ← collectFinal (← rt.askDue) (block := true)
         let rt ← collectFinal (← rt.askDue) (block := true)
-        expect
-            (rt.exiting && saved.isSome && told.endings.isEmpty && told'.endings.length == 1 &&
-              round == [false] &&
-              (← flags.get) == [false, true])
-            "delivery/ending-saves/placed-then-flushed")
+        expect (rt.exiting && told.endings.length == 1 && round.isEmpty && (← flags.get) == [true])
+            "delivery/ending-saves/told-then-saved")
       (onSave := fun flush => flags.modify (· ++ [flush]))
 
 /-- The session's ending reads a connection's socket once more for the fences it holds: two
@@ -1002,21 +992,18 @@ framer holds the second, so that no round reads it, and the program's end: the r
 the end answers the second, reads the third and answers it too, before the ending notifies the
 waiter and records how the session ended. -/
 def endingSocket (dir : String) : IO Unit :=
-  withProgram dir "ending-socket" fun rt peer _ watch atEnd stop => do
+  withProgram dir "ending-socket" fun rt peer _ watch stop => do
     writeAll peer (ByteArray.mk ([Wire.Msg.info, .info].flatMap Wire.encode).toArray)
     let (rt, events) ← pollRound rt (limitMs := some 100)
     let rt ← pump rt events
     writeAll peer (ByteArray.mk (Wire.encode .info).toArray)
     stop
     let (rt, events) ← pollRound rt (limitMs := some 100)
-    let rt ← pump rt events
-    let saved ← atEnd.get
-    let (heard, told) := saved.getD ({}, {})
+    let (rt, heard, told) ← pumpEnding rt events peer watch
     let told' ← receive watch told
     IO.println s!"delivery/ending-socket: {heard.dones} of 3 fences answered before the ending"
     expect
-        (rt.exiting && rt.final.isSome && saved.isSome && heard.dones == 3 &&
-          told.endings.isEmpty &&
+        (rt.exiting && rt.final.isSome && heard.dones == 3 && told.endings.isEmpty &&
           told'.endings.length == 1)
         "delivery/ending-socket/every-fence-first"
 
@@ -1025,12 +1012,12 @@ an `info` in one read, to a session whose program has ended, get the first answe
 input, which no program reads, never reaches the terminal, so that the second, which would say it
 did, goes unanswered. -/
 def endingInput (dir : String) : IO Unit :=
-  withProgram dir "ending-input" fun rt peer _ _ atEnd stop => do
+  withProgram dir "ending-input" fun rt peer _ watch stop => do
     stop
     writeAll peer (ByteArray.mk ([Wire.Msg.info, .input [0x78], .info].flatMap Wire.encode).toArray)
     let (rt, events) ← pollRound rt (limitMs := some 100)
-    let rt ← pump rt events
-    let heard ← receive peer ((← atEnd.get).elim {} (·.1))
+    let (rt, before, _) ← pumpEnding rt events peer watch
+    let heard ← receive peer before
     IO.println s!"delivery/ending-input: {heard.dones} of 2 fences answered"
     expect (rt.exiting && heard.dones == 1 && Session.queue.owed rt.ptyIn == 0)
         "delivery/ending-input/stops-at-input"
@@ -1039,7 +1026,7 @@ def endingInput (dir : String) : IO Unit :=
 more `info`s than two reads take, to a session whose program has ended, gives the round that finds
 the end its read and the ending's one more, and no further, and the ending comes in that round. -/
 def endingBound (dir : String) : IO Unit :=
-  withProgram dir "ending-bound" fun rt peer fd _ _ stop => do
+  withProgram dir "ending-bound" fun rt peer fd _ stop => do
     stop
     let fences := ByteArray.mk ((List.replicate 60000 Wire.Msg.info).flatMap Wire.encode).toArray
     let mut written := 0
@@ -1193,14 +1180,13 @@ private def takeNumber (dir tag : String) (fd : UInt32) (landed : IO.Ref (Option
 (`Rt.afterRound`); a loop that an error it has no answer for ends saves the session to resume
 (`Daemon.run`). A client writes bytes its framer cannot read, and its connection closes; the
 program, which ended before the round, ends the session in the same round, after the client, and
-the session's process waits at the tell fence for the program's final screen (`late_disk_told`),
-whose write, off the loop as every write is, opens lock files until one takes the closed
-connection's number; and the round's write to the program then fails, its terminal refusing it.
-The fence holds the round until that write is over, so the lock file takes the number before the
-round fails. The round fails, and the loop, which does not raise, ends with the session, the input
-it did not write still queued, and closes each connection once: the lock file's descriptor stays
-open. That takes another attempt, at most 8, when a descriptor another check opened meanwhile took
-the number. A round that admits a client and then fails to read the program's terminal, which a
+the write of its end record, which this daemon, having started no writer, makes itself within the
+round, opens lock files until one takes the closed connection's number; and the round's write to
+the program then fails, its terminal refusing it. The round fails, and the loop, which does not
+raise, ends with the session, the input it did not write still queued, and closes each connection
+once: the lock file's descriptor stays open. That takes another attempt, at most 8, when a
+descriptor another check opened meanwhile took the number. A round that admits a client and then
+fails to read the program's terminal, which a
 client waits on, keeps the client it admitted: every round fails to read the terminal, and the
 client's question is answered all the same, and its kill ends the session. A loop whose start
 fails, its terminal no descriptor, ends before its session asked for its end record: its cleanup
@@ -1224,12 +1210,11 @@ def failedRound (dir : String) : IO Unit := do
           unless ← waitFor hangMs (return (← peekNohang rt.childPid) != .running) do
             throw (IO.userError "delivery/failed-round: the program did not end")
           let ptyIn := (Session.queue.offer ptyInCap Session.queue.empty typed).1
-          -- the save the tell fence waits for, which flushes nothing
           return { rt with
               ptyIn,
-              saveFinal := fun flush _ =>
-                unless flush do
-                  takeNumber dir tag fd landed spares })
+              saveRecord := fun
+                | .running _ => pure ()
+                | _ => takeNumber dir tag fd landed spares })
         (fun after raised _ peer fd => do
           let some (lock, path) ← landed.get | return
           let got ← receive peer {}

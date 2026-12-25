@@ -3473,14 +3473,6 @@ refused one's, whose undo removes it. The headline that a late write is told rej
 @[expose]
 def barsNothing (P : Process) : Process := { P with bars := fun _ => false }
 
-/-- A wrong process: telling how a session ended waits until the device has flushed its final
-screen, as linger's daemon did, so that a device slow to flush holds up every answer that tells
-the ending. The headline that a fence flushes where it gives something up, and only there, rejects
-it. -/
-@[expose]
-def flushesToTell (P : Process) : Process :=
-  { P with fenceFlushes := fun f k => if f = .tell ∧ k = .final then true else P.fenceFlushes f k }
-
 /-- A wrong process: a new program's start waits until the device has flushed its running record,
 as linger's daemon did, so that a device slow to flush holds a start up, or refuses it. The
 headline that a fence flushes where it gives something up, and only there, rejects it. -/
@@ -3489,36 +3481,21 @@ def flushesToBegin (P : Process) : Process :=
   { P with
     fenceFlushes := fun f k => if f = .begin ∧ k = .record then true else P.fenceFlushes f k }
 
-/-- A wrong process: giving the name up flushes no save of the final screen, so that the one an
-ending placed before it was told is all the device may ever get, and a crash after the name is
-given up may leave less than the session told. The headline that a fence flushes where it gives
-something up, and only there, rejects it. -/
+/-- A wrong process: giving the name up flushes no save of the final screen, so that a crash after
+the name is given up may leave less than the session told. The headline that a fence flushes where
+it gives something up, and only there, rejects it. -/
 @[expose]
 def releasesUnflushed (P : Process) : Process :=
   { P with
     fenceFlushes := fun f k => if f = .release ∧ k = .final then false else P.fenceFlushes f k }
 
-/-- A wrong process: giving the name up waits for no save of the final screen, so that the flushed
-save that follows an ending's telling may be in flight when the next session takes the name. The
+/-- A wrong process: giving the name up waits for no save of the final screen, so that the save
+that follows an ending's telling may be in flight when the next session takes the name. The
 headline that a log tells each line it drops, which states the writes each fence waits for,
 rejects it. -/
 @[expose]
 def releasesBeforeFinal (P : Process) : Process :=
   { P with fenceWaits := fun f k => if f = .release ∧ k = .final then false else P.fenceWaits f k }
-
-/-- A wrong process: the save of the final screen an ending is told after is a write of the
-disk's, as its flushed saves are, and as linger's daemon handed it, so that it runs on their
-thread and the telling waits behind each flush under way there. The headline that a final screen's
-save is a placement exactly where its fence flushes none rejects it. -/
-@[expose]
-def placesAsSaves (P : Process) : Process := { P with finalCall := fun _ => .write .final }
-
-/-- A wrong process: every save of the final screen is a placement, the flushed one giving the
-name up waits for among them, so that the placements' thread flushes after all, and a placement
-handed to it waits behind that flush. The headline that a final screen's save is a placement
-exactly where its fence flushes none rejects it. -/
-@[expose]
-def savesAsPlacements (P : Process) : Process := { P with finalCall := fun _ => .place }
 
 /-- A wrong process: it naps for no time after a failed round, so that a failure that repeats at
 once spins the host's processor. The headline that a failed round ends no session rejects it. -/
@@ -3586,11 +3563,6 @@ def looksOnLoop (P : Process) : Process := callsOnLoop .look P
 @[expose]
 def probesOnLoop (P : Process) : Process := callsOnLoop .probe P
 
-/-- A wrong process: its loop places the final screen an ending is told after itself
-(`callsOnLoop`). -/
-@[expose]
-def placesOnLoop (P : Process) : Process := callsOnLoop .place P
-
 /-- A wrong process: it starts no thread as its image starts, so that each call it hands off has
 no thread to run it. The headline that no file system holds up a daemon's loop rejects it. -/
 @[expose]
@@ -3609,13 +3581,6 @@ system holds up a daemon's loop rejects it. -/
 @[expose]
 def looksBehindLog (P : Process) : Process :=
   { P with callOn := fun c => if c = .look then P.callOn (.write .log) else P.callOn c }
-
-/-- A wrong process: the placement an ending is told after runs on the thread of its saves, as
-linger's daemon ran it, so that the telling waits behind each flush under way there. The headline
-that no file system holds up a daemon's loop rejects it. -/
-@[expose]
-def placesBehindSaves (P : Process) : Process :=
-  { P with callOn := fun c => if c = .place then P.callOn (.write .checkpoint) else P.callOn c }
 
 /-- A wrong process: its loop waits for the lines of its log after each, so that a log that stalls
 holds up its answers. The headline that no file system holds up a daemon's loop rejects it. -/

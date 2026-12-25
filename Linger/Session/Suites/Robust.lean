@@ -1605,24 +1605,21 @@ private def lateRecord (e : Env) : IO Unit := do
           start {startRc} {startErr.quote}, held={held}, read={read}, freed={freed}, \
           recorded={recorded}, locks {locks})"
 
-/-- A program that ends by itself while the disk holds its final screen up past the tell fence is
-told ended at the fence's deadline all the same (`late_disk_told`): a watcher attached at the end
-hears the program's status, no sooner than the session's process waits at the fence and while the
-final screen is not on disk, and the daemon's log says so; its daemon then holds the name,
-answering `wait` with that status and a capture with the screen the program left, from memory,
-until its writes are over: the one the fence waited for failed here, its temporary file gone
-(`readFifo`), which the daemon's log reports, and what it carried holds that screen; the flushed
-save that follows what the ending told (`flushes_follow`) then makes that file afresh and lands,
-and only then the daemon lets the name go, so that the final screen on disk holds that screen,
-which a capture shows with no daemon to answer. -/
+/-- A program that ends by itself while the disk holds up its final screen is told ended at once,
+since a telling waits for no write (`loop_off_disk`): a watcher attached at the end hears the
+program's status well within the wait of a fence (`Session.Disk.waitMs`), its daemon's log saying
+nothing of a final screen that is not on disk. The daemon then holds the name until its writes are
+over (`late_disk_told`), answering `wait` with that status and a capture with the screen the
+program left, from memory. The save of that screen, asked once the ending was told, failed here,
+its temporary file gone (`readFifo`), which the daemon's log reports, and what it carried holds
+that screen. -/
 private def lateFinal (e : Env) : IO Unit := do
   let name := "late-final"
   let fifo := s!"{e.dir}/{name}.final.tmp"
   let sink := s!"{e.dir}/{name}.read"
   let what :=
-    "a program's ending is told at the tell fence's deadline while its final screen is not on \
-      disk, and its daemon holds the name until that write is over and the flushed save that \
-      follows it has left the final screen on disk"
+    "a program's ending is told at once while the disk holds up its final screen, and its daemon \
+      holds the name, answering with that screen, until the write is over"
   let (startRc, _, _) ←
     e.cli #["start", name, "/bin/sh", "-c", "read x; echo final-$((40+2)); exit 3"]
   let made ← plantFifo fifo
@@ -1639,52 +1636,44 @@ private def lateFinal (e : Env) : IO Unit := do
           pure (watching && sendRc == 0, told, toldMs, ← viewer.awaitExit)
         finally
           viewer.bye (sendDetach := false)
-      -- the log's writer writes the line off the loop, so the watcher may hear the status first
-      let logged ←
-        await s!"the log of {name} to say that the final screen is not on disk"
-            (return has (← e.log name) "the session's final screen is not on disk")
       let (waitRc, _, _) ← e.cli #["wait", name]
       let captured := has (← e.out #["capture", name]) "final-42"
       let held ← daemon.alive
       let read ← readFifo fifo sink
       let freed ← await s!"the daemon of {name} to let the name go" (gone daemon)
-      let failed := has (← e.log name) "saving the final screen failed"
+      let log ← e.log name
+      let failed := has log "saving the final screen failed"
+      let logged := has log "the session's final screen is not on disk"
       let saved ← screenShows sink "final-42"
-      -- the flushed save, asked as the release began, landed before the name went
-      let kept ← screenShows s!"{e.dir}/{name}.final" "final-42"
-      let after := has (← e.out #["capture", name]) "final-42"
       expect
-          (startRc == 0 && made && watched && told && toldMs ≥ Linger.Session.Disk.waitMs &&
+          (startRc == 0 && made && watched && told && toldMs < Linger.Session.Disk.waitMs &&
             viewerCode == 3 &&
-            logged &&
+            !logged &&
             waitRc == 3 &&
             captured &&
             held &&
             read == some 0 &&
             freed &&
             failed &&
-            saved &&
-            kept &&
-            after)
+            saved)
           s!"{what} (told={told} in {toldMs} ms, viewer {viewerCode}, logged={logged}, wait \
           {waitRc}, captured={captured}, held={held}, read={read}, freed={freed}, \
-          failed={failed}, saved={saved}, kept={kept}, after={after})"
+          failed={failed}, saved={saved})"
 
 /-- A program that ends by itself while a save holds the disk's writer, its end record's, which
-the disk holds up (`stallRecord`), is told ended at once (`placement_apart`, `loop_off_disk`): the
-placement of its final screen, which the telling waits for, runs on the placements' thread, behind
-no save, so that a watcher attached at the end hears the program's status well within the tell
-fence's wait, with the final screen in place, which holds the screen the program left, and the
-daemon's log says nothing of a final screen that is not on disk. Once the record's write is over,
-the daemon lets the name go, the record says how the program ended, and a capture shows that
-screen with no daemon to answer. Only `/proc` shows that a thread of the daemon waits in its open
-of the FIFO as the program ends (`waitsInOpen`): where there is none, the check says SKIP. -/
+the disk holds up (`stallRecord`), is told ended at once (`loop_off_disk`): the save of its final
+screen waits behind that write, and the telling waits for neither, so that a watcher attached at
+the end hears the program's status well within the wait of a fence (`Session.Disk.waitMs`), while
+the write still holds the writer. Once it is over, the final screen is on disk before the daemon
+lets the name go, the record says how the program ended, and a capture shows that screen with no
+daemon to answer. Only `/proc` shows that a thread of the daemon waits in its open of the FIFO as
+the program ends (`waitsInOpen`): where there is none, the check says SKIP. -/
 private def toldBehindSave (e : Env) : IO Unit := do
   let name := "told-behind"
   let fifo := s!"{e.dir}/{name}.end.tmp"
   let what :=
-    "a program's ending is told at once, its final screen in place, while a save holds the disk's \
-      writer"
+    "a program's ending is told at once while a save holds the disk's writer, and its final \
+      screen is on disk before its daemon lets the name go"
   let stalled ← stallRecord e name "read y; echo final-$((40+2)); exit 3"
   holding e name fifo what fun daemon => do
       let waits ←
@@ -1707,30 +1696,28 @@ private def toldBehindSave (e : Env) : IO Unit := do
           pure (watching && sendRc == 0, told, toldMs, ← viewer.awaitExit)
         finally
           viewer.bye (sendDetach := false)
-      -- as the ending is told, the final screen is in place and the save still holds the writer
-      let placed ← screenShows s!"{e.dir}/{name}.final" "final-42"
+      -- as the ending is told, the write still holds the disk's writer
       let still ← waitsInOpen daemon.pid
-      let logged := has (← e.log name) "the session's final screen is not on disk"
       let held ← daemon.alive
       let read ← readFifo fifo s!"{e.dir}/{name}.read"
       let freed ← await s!"the daemon of {name} to let the name go" (gone daemon)
+      let kept ← screenShows s!"{e.dir}/{name}.final" "final-42"
       let recorded ← recordEnded s!"{e.dir}/{name}.end" 3
       let after := has (← e.out #["capture", name]) "final-42"
       expectMeasured waits.isSome
           (stalled && waits != some false && watched && told &&
             toldMs < Linger.Session.Disk.waitMs &&
             viewerCode == 3 &&
-            placed &&
             still != some false &&
-            !logged &&
             held &&
             read == some 0 &&
             freed &&
+            kept &&
             recorded &&
             after)
           s!"{what} (stalled={stalled}, waits in its open={waits} and then {still}, told={told} in \
-          {toldMs} ms, viewer {viewerCode}, placed={placed}, logged={logged}, held={held}, \
-          read={read}, freed={freed}, recorded={recorded}, after={after})"
+          {toldMs} ms, viewer {viewerCode}, held={held}, read={read}, freed={freed}, kept={kept}, \
+          recorded={recorded}, after={after})"
 
 /-- A session a signal to its daemon saved, whose checkpoint the disk holds up past the release
 fence, keeps its name until the checkpoint's write is over (`late_disk_told`): its daemon says
@@ -2138,14 +2125,21 @@ private def cliTask (e : Env) (args : Array String) :
 
 /-- End the program of the session `name` in the directory of `e`, a shell that reads a line and
 exits 3, with nobody attached, so that its daemon keeps its checkpoint (`seenBy`), and wait until
-the daemon has its final screen on disk (`regular`), which it waits for before it tells how the
-program ended, and then waits at its release fence for its end record (`late_disk_told`), stepping
-no event. Whether the line was sent and the final screen is there. -/
+the daemon closes a connection it answered before, as an ending closes every connection once it
+told how the session ended (`Ending.effects`): the daemon then waits at its release fence for its
+end record (`late_disk_told`), stepping no event. Whether the connection was answered, the line was
+sent and the daemon closed the connection. -/
 private def endUnseen (e : Env) (name : String) : IO Bool := do
-  let (sendRc, _, _) ← e.cli #["send", name, "go\n"]
-  let final ←
-    await s!"the daemon of {name} to keep its final screen" (regular s!"{e.dir}/{name}.final")
-  return sendRc == 0 && final
+  let fd ← connectedOr s!"a client of {name}" (← Os.Shell.unixConnect s!"{e.dir}/{name}.sock")
+  try
+    Linger.Session.Shell.Client.sendMsg fd .info
+    let answer ← awaitBy s!"the daemon of {name} to answer" (repliesUntil fd 1)
+    let (sendRc, _, _) ← e.cli #["send", name, "go\n"]
+    -- nothing more is asked, so nothing comes before the daemon closes the connection
+    let rest ← awaitBy s!"the daemon of {name} to close its connections" (repliesUntil fd 1)
+    return answer.any (·.contains .done) && sendRc == 0 && rest == some []
+  finally
+    Os.Shell.close fd
 
 /-- Whether a client's connection to the socket at `path` waits for the daemon to accept it, as
 `/proc/net/unix` lists it from the client's connect on: the row of a stream socket in state 02,

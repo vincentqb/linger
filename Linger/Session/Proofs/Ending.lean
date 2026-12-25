@@ -270,9 +270,9 @@ theorem step_malformed_no_final (s : State) (id : Nat) :
         cases h
 
 /-- **A program's own end leaves its final screen, and nothing else does**: before the session
-ended, an event saves the session's terminal as the name's final screen exactly when it is the
-program's own end, seen or not, and then right after the stop of what outlives the program, so
-before anyone hears how it ended. A kill and a signal to the daemon save none. -/
+ended, an event asks for the session's terminal as the name's final screen exactly when it is the
+program's own end, seen or not, and then right after the stop of what outlives the program, so that
+the screen is what the program left. A kill and a signal to the daemon ask for none. -/
 theorem step_final_screen (s : State) (ev : Event) (unended : s.ended = none) :
     (Effect.finalScreen ∈ (step s ev).2 ↔ ∃ o, ev = .childExited o) ∧
       ∀ o, ∃ rest, (step s (.childExited o)).2 = .stopProgram :: .finalScreen :: rest := by

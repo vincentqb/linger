@@ -6141,16 +6141,6 @@ theorem kill_told_within_rejects_hour_reply :
   sorry
 
 @[kills kill_told_within]
-theorem kill_told_within_rejects_hour_fence :
-    ¬∀ (gone : UInt32 → Nat → Nat → Bool),
-        Signal.Ends gone →
-          ∀ (member reaches : Nat → Nat → Bool),
-            Os.Signal.Group member reaches →
-              App.KillTold.of Session.impl (Process.waitsForAnHour Session.process) gone member
-                reaches := by
-  sorry
-
-@[kills kill_told_within]
 theorem kill_told_within_rejects_hour_stop :
     ¬∀ (gone : UInt32 → Nat → Nat → Bool),
         Signal.Ends gone →
@@ -7142,10 +7132,6 @@ theorem late_writes_undone_rejects_always :
 theorem flushes_follow : Session.Disk.FlushesFollow Session.process := by sorry
 
 @[kills flushes_follow]
-theorem flushes_follow_rejects_tell :
-    ¬Session.Disk.FlushesFollow (Process.flushesToTell Session.process) := by sorry
-
-@[kills flushes_follow]
 theorem flushes_follow_rejects_begin :
     ¬Session.Disk.FlushesFollow (Process.flushesToBegin Session.process) := by sorry
 
@@ -7206,10 +7192,6 @@ theorem loop_off_disk_rejects_probes :
     ¬Session.Loop.OffDisk (Process.probesOnLoop Session.process) := by sorry
 
 @[kills loop_off_disk]
-theorem loop_off_disk_rejects_places :
-    ¬Session.Loop.OffDisk (Process.placesOnLoop Session.process) := by sorry
-
-@[kills loop_off_disk]
 theorem loop_off_disk_rejects_no_writers :
     ¬Session.Loop.OffDisk (Process.startsNoWriters Session.process) := by sorry
 
@@ -7220,10 +7202,6 @@ theorem loop_off_disk_rejects_looks_behind_saves :
 @[kills loop_off_disk]
 theorem loop_off_disk_rejects_looks_behind_log :
     ¬Session.Loop.OffDisk (Process.looksBehindLog Session.process) := by sorry
-
-@[kills loop_off_disk]
-theorem loop_off_disk_rejects_places_behind_saves :
-    ¬Session.Loop.OffDisk (Process.placesBehindSaves Session.process) := by sorry
 
 @[kills loop_off_disk]
 theorem loop_off_disk_rejects_waits_on_log :
@@ -7240,16 +7218,6 @@ theorem loop_off_disk_rejects_restarts_at_once :
 @[kills loop_off_disk]
 theorem loop_off_disk_rejects_restarts_uncapped :
     ¬Session.Loop.OffDisk (Process.restartsUncapped Session.process) := by sorry
-
-theorem placement_apart : Session.Loop.PlacementApart Session.process := by sorry
-
-@[kills placement_apart]
-theorem placement_apart_rejects_as_saves :
-    ¬Session.Loop.PlacementApart (Process.placesAsSaves Session.process) := by sorry
-
-@[kills placement_apart]
-theorem placement_apart_rejects_saves_placed :
-    ¬Session.Loop.PlacementApart (Process.savesAsPlacements Session.process) := by sorry
 
 theorem log_lines_told : Session.Loop.LinesTold Session.process := by sorry
 

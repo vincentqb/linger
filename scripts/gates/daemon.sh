@@ -433,7 +433,7 @@ expected_loop_disk='rt.saveCkpt st wall
 rt.dropCkpt
 rt.saveFinal flush st
 rt.dropFinal
-(rt.finalWrite (Linger.Session.process.fenceFlushes f .final) st)
+(rt.finalWrite (Linger.Session.process.fenceFlushes .release .final) st)
 let records ← rt.records.ask (.write .record) (rt.saveRecord (.running (some seen)))
 let rt ← rt.askSave (rt.saveWrite st ask.wall) ask
 let rt ← rt.askSave rt.dropWrite (← SaveAsk.now false)
@@ -503,7 +503,6 @@ for tie in \
   'match Linger[.]Session[.]process[.]take now[.]lines with' \
   'let deadline := [(]← monotonicMs[)] [+] Linger[.]Session[.]process[.]exitLogMs repeat unless ← logBusy do break unless ← nap deadline 10 do break' \
   'private def Rt[.]busyFor [(]rt : Rt M[)] [(]f : Linger[.]Session[.]Disk[.]Fence[)] : List Linger[.]Session[.]Disk[.]Kind := rt[.]busy[.]filter [(]Linger[.]Session[.]process[.]fenceWaits f[)]' \
-  'let [(]rt, _, acts, _[)] ← await rt [.]tell [(]rt[.]busyFor [.]tell[)]' \
   'let rt := [{] rt with logInFlight := ← Writers[.]logBusy [}] let waits := rt[.]busyFor [.]replace let [(]rt, w, acts, fedBack[)] ← await rt [.]replace waits' \
   'let [(]rt, first, acts, _[)] ← await [{] rt with asked := [[][]] [}] [.]release [(]rt[.]busyFor [.]release[)]' \
   'let some [(][.]ok path[)] := rt[.]handedOff [|] return [{] rt with handedOff := none [}] return [{] rt with handedOff := none, dropping := some [(]← Writers[.]remove path[)] [}]'; do
@@ -512,7 +511,7 @@ for tie in \
 done
 replace_span="$(printf '%s\n' "$loop_code" | sed -n 's/.* ← await rt [.]replace waits \(.*\) execImage exe .*/\1/p')"
 [ -n "$replace_span" ] \
-  && [ "$(code_count '← await ' 'Linger/Session/WorldCode/Daemon/Loop.lean')" -eq 3 ] \
+  && [ "$(code_count '← await ' 'Linger/Session/WorldCode/Daemon/Loop.lean')" -eq 2 ] \
   && ! printf '%s\n' "$replace_span" \
     | grep -Eq '(^|[^[:alnum:]_])(report|reportNamed|say|eprint|eprintln|println|print)([^[:alnum:]_]|$)' \
   && [ "$(printf '%s\n' "$replace_span" | grep -Eo '(^|[^[:alnum:]_.])pump ' | wc -l)" -eq 1 ] \
