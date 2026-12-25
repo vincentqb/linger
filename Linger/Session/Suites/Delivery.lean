@@ -45,6 +45,9 @@ structure Received where
   sizes : List (Nat × UInt32 × UInt32) := []
   /-- The bytes of `info` answers' text that came (`Wire.Msg.infoReply`). -/
   answered : Nat := 0
+  /-- Each telling of the session's saves (`Wire.Msg.saving`): the count of output bytes before it,
+  and whether it says the last save failed and whether it says the one that runs is late. -/
+  saving : List (Nat × Bool × Bool) := []
 
 /-- Decode the real wire stream, recording exit's position among output bytes. -/
 def receive (peer : UInt32) (r : Received) : IO Received := do
@@ -79,6 +82,8 @@ def receive (peer : UInt32) (r : Received) : IO Received := do
           r := { r with missed := r.missed ++ [(r.bytes.size, entered, kept)] }
         | .sized cols rows =>
           r := { r with sizes := r.sizes ++ [(r.bytes.size, cols, rows)] }
+        | .saving failed late =>
+          r := { r with saving := r.saving ++ [(r.bytes.size, failed, late)] }
         | _ =>
           r := { r with bounded := false }
   return r
@@ -216,9 +221,12 @@ private def largeReplay (dir : String) (marks : Bool) : IO Unit := do
           s!"delivery/{label}: received {got.bytes.size} / {expected.size} output bytes \
       in {(← IO.monoMsNow) - began} ms; pending={(rt.conn? fd).any (·.pending)}"
       expect (got.bytes == expected) s!"delivery/{label}/exact-replay-then-live"
+      -- the attach is told its size before the repaint, and the session's saves once, after the
+      -- repaint and before the output that follows it (`saves_shown`)
       expect
           (!got.eof && !got.decoder.errored && got.bounded &&
-            got.sizes == [(0, UInt32.ofNat vt.colCount, UInt32.ofNat vt.rowCount)])
+            got.sizes == [(0, UInt32.ofNat vt.colCount, UInt32.ofNat vt.rowCount)] &&
+            got.saving == [(repaint.size, false, false)])
           s!"delivery/{label}/live-framing"
 
 private def exitTail (dir : String) : IO Unit :=
@@ -255,7 +263,8 @@ def snapshotOrder (dir : String) : IO Unit := do
 
 /-- A correct-looking repaint must leave the next glyph on the same row as
 uninterrupted output. Drive the captured replay and following bytes through
-real sockets, covering each cursor slot and a marked wide margin cell. -/
+real sockets, covering each cursor slot and a marked wide margin cell. The attach is told the
+session's saves once, between the repaint and the output (`saves_shown`). -/
 def pendingWrap (dir : String) : IO Unit := do
   for (glyph, text) in [("narrow", "abcd"), ("wide", "ab漢\u0301")] do
     for (slot, before, after) in
@@ -263,7 +272,8 @@ def pendingWrap (dir : String) : IO Unit := do
         ("stash", "\x1b[?1049h", "\x1b[?1049lX")] do
       let vt := (Vt.Vt.init 4 2).feed (text ++ before).toUTF8.toList
       let live := after.toUTF8
-      let expected := ByteArray.mk (Render.synced vt).toArray ++ live
+      let repaint := ByteArray.mk (Render.synced vt).toArray
+      let expected := repaint ++ live
       withPair dir s!"pending-{slot}-{glyph}" vt fun rt peer fd => do
           let rt ← deliver rt fd (Wire.encode (.attach .readOnly 0 0))
           let rt ← pump rt [.ptyOut live.toList]
@@ -272,6 +282,7 @@ def pendingWrap (dir : String) : IO Unit := do
           let continued := vt.feed live.toList
           expect
               (got.bytes == expected && !got.eof && !got.decoder.errored && got.bounded &&
+                got.saving == [(repaint.size, false, false)] &&
                 Render.screenText received == Render.screenText continued &&
                 Render.screenText continued == (text ++ "\nX\n").toUTF8.toList)
               s!"delivery/pending/{slot}-{glyph}"
@@ -293,7 +304,9 @@ private def repeatedAttach (dir : String) : IO Unit := do
 
 /-- A repaint asked of a connection that was repainted already follows the first: the outbox
 holds it after what it owes (`Outbox.Held.place`), and the connection stays, its peer shown both
-whole and in order. Ordinary repeated attach never asks for it. -/
+whole and in order. Ordinary repeated attach never asks for it. The session's saves are told once,
+by the attach after its repaint, and the repaint asked again tells nothing of them
+(`saves_shown`). -/
 def duplicateEffect (dir : String) : IO Unit := do
   let vt := Terminal.Vt.Vt.init 20 5
   let expected := ByteArray.mk (Render.synced vt).toArray
@@ -304,7 +317,8 @@ def duplicateEffect (dir : String) : IO Unit := do
       expect
           (feedback.isEmpty && (rt.conn? fd).isSome && got.bytes == expected ++ expected &&
             !got.decoder.errored &&
-            got.bounded)
+            got.bounded &&
+            got.saving == [(expected.size, false, false)])
           "delivery/repeat/second-replay-follows"
 
 /-- A queued reply may precede the attach message; its short-write remainder
@@ -328,7 +342,8 @@ def prefixOrder (dir : String) : IO Unit := do
 /-- A title the door cuts between glyphs to `Vt.Ref.titleCap` bytes, with four-byte characters and
 a newline in it, fits one slice of replay, as a title a session holds does, and replay must
 sanitize it as the renderer does. The check also holds the fixture to a newline, which replay must
-sanitize, and a four-byte character, which it must encode, as the renderer does. -/
+sanitize, and a four-byte character, which it must encode, as the renderer does. The attach is told
+the session's saves once, after the repaint (`saves_shown`). -/
 def titleChunks (dir : String) : IO Unit := do
   let some vt := Linger.Session.Tests.Delivery.acceptedTitle
     | throw (IO.userError "delivery title fixture was refused")
@@ -337,7 +352,9 @@ def titleChunks (dir : String) : IO Unit := do
       let rt ← deliver rt fd (Wire.encode (.attach .readOnly 0 0))
       let expected := ByteArray.mk (Render.synced vt).toArray
       let (_, got) ← collect rt peer expected.size
-      expect (kept && got.bytes == expected && !got.decoder.errored && got.bounded)
+      expect
+          (kept && got.bytes == expected && !got.decoder.errored && got.bounded &&
+            got.saving == [(expected.size, false, false)])
           (if kept then "delivery/title/exact-sanitized-chunks"
           else "delivery/title: the fixture's loaded title lacks '\\n' or a four-byte character")
 
@@ -373,9 +390,11 @@ private def floodMark : String := "stall-marker"
 /-- A client that stops reading while its session's program prints far past its cap,
 `outbufCap`, is never cut: once it reads again it is still attached and shows the session's
 screen, its daemon having dropped the output it owed it past its cap, said so
-(`Wire.Msg.missed`) and repainted the session as it then stood. The program, `floodProbe`, prints
-under the daemon's real terminal, and the rounds, driven by hand, report the most output one round
-read, which is the most a client is owed past its cap between two of its daemon's looks at it. -/
+(`Wire.Msg.missed`) and repainted the session as it then stood. It was told the session's saves
+once, as it attached, after the repaint of the screen it attached to, and not again at the restart,
+which changes none of them (`saves_shown`). The program, `floodProbe`, prints under the daemon's
+real terminal, and the rounds, driven by hand, report the most output one round read, which is the
+most a client is owed past its cap between two of its daemon's looks at it. -/
 def stallFlood (dir : String) : IO Unit := do
   let path := s!"{dir}/stall.sock"
   let listener ← unixListen path
@@ -398,7 +417,8 @@ def stallFlood (dir : String) : IO Unit := do
       let (pid, master) ←
         spawnPty 80 24 "" (← IO.appPath).toString #["--delivery-flood", trigger, stop]
       try
-        let st := (Session.step (.boot (Vt.Vt.init 80 24) [] []) (.connected fd.toNat)).1
+        let boot := Vt.Vt.init 80 24
+        let st := (Session.step (.boot boot [] []) (.connected fd.toNat)).1
         let mut rt : Rt Session.impl :=
           { st, listenFd := listener, ptyFd := master, childPid := pid, signals := some silent,
             conns := [{ fd }], owned, saveCkpt := fun _ _ => pure (), dropCkpt := pure () }
@@ -455,7 +475,9 @@ def stallFlood (dir : String) : IO Unit := do
               got.errors.isEmpty)
             "delivery/stall/still-attached"
         expect same "delivery/stall/current-screen"
-        expect (!got.missed.isEmpty && !got.decoder.errored && got.bounded)
+        expect
+            (!got.missed.isEmpty && !got.decoder.errored && got.bounded &&
+              got.saving == [((Render.synced boot).length, false, false)])
             "delivery/stall/told-dropped"
       finally
         IO.FS.writeFile stop ""
