@@ -18,7 +18,7 @@
 # terminal closed, reapWaitMs (10 ms, doubling up to a second), and a talk's look again at its
 # deadline and at its end's close as it reads or writes a host's `serve`, sliceMs (200 ms); a
 # notice, which says that something is late and decides nothing: a save's and a held name's,
-# lateMs (5 s); a key's wait, the chooser's for the rest of a key's sequence, escapeMs (150 ms), as
+# lateMs (5 s), and what a kill waits for, killTellMs (1 s); a key's wait, the chooser's for the rest of a key's sequence, escapeMs (150 ms), as
 # readline and fzf wait, which `Input.Seq.waits` says only whether a sequence takes; a fence's
 # wait, the one a clock ends: how long an upgrade holds its session still for the daemon's own
 # writes, stillMs (5 s), after which it refuses the upgrade and serves on, deciding nothing of the
@@ -29,9 +29,7 @@
 # verdict; a holder's share of a lock, a sweep's of the names lock, sweepMs (5 s, half of what a
 # rename waits for it, lockWaitMs), after which the sweep starts no write, so that a rename that
 # began to wait as the sweep took the lock has half its wait left, and tells the writes it did not
-# start, which the next listing makes, deciding nothing of them; or a bound, which linger never
-# waits as such: what the waits on a kill's path add up to, `Kill.stopPathMs` (40 s), which
-# `kill_told_within` holds them to, read by name alone, since its sum of them spans lines.
+# start, which the next listing makes, deciding nothing of them.
 dl_hang="$(sed -n 's/^def hangMs : Nat := \([0-9][0-9]*\)$/\1/p' packages/os/Os/CoreSpec.lean)"
 [ -n "$dl_hang" ] || fail "packages/os/Os/CoreSpec.lean must define the hang bound as \`def hangMs : Nat := N\`"
 dl_patient="$(sed -n '/^def Patient /,/^$/p' Linger/App/CoreSpec.lean \
@@ -40,12 +38,11 @@ dl_patient="$(sed -n '/^def Patient /,/^$/p' Linger/App/CoreSpec.lean \
 [ -n "$dl_patient" ] || fail "Linger/App/CoreSpec.lean's \`Patient\` holds no field to the hang bound or to a wait linger states"
 dl_windows='listingMs titleSampleMs remoteQueryTimeoutMs lookMs'
 dl_cadences='sampleMs acceptRetryMs saveCheckMs releaseCheckMs napMs napCapMs reapWaitMs sliceMs'
-dl_notices='lateMs'
+dl_notices='lateMs killTellMs'
 dl_keys='escapeMs'
 dl_fences='stillMs'
 dl_cleanups='endGraceMs'
 dl_holds='sweepMs'
-dl_bounds='stopPathMs'
 dl_defs="$(code_grep '^[[:space:]]*((private|protected) )?(def|abbrev) [[:alnum:]_.]*Ms : [[:alnum:]]+ :=|^[[:space:]]+[[:lower:]][[:alnum:]]*Ms : (Nat|Int32) :=' 'Linger/*.lean' \
     ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
     'packages/*.lean' ':!packages/*/Suites/*' ':!packages/*/Proofs/*' ':!packages/*/Tests/*' \
@@ -57,11 +54,6 @@ printf '%s\n' "$dl_defs" | while IFS= read -r dl_line; do
   dl_name="$(printf '%s\n' "$dl_code" \
     | sed -E 's/^[[:space:]]*((private|protected) )?((def|abbrev) )?([[:alnum:]_.]*Ms) : .*$/\5/')"
   dl_name="${dl_name##*.}"
-  dl_bound=''
-  for dl_listed in $dl_bounds; do
-    [ "$dl_name" = "$dl_listed" ] && dl_bound=1
-  done
-  [ -n "$dl_bound" ] && continue
   dl_rhs="$(printf '%s\n' "$dl_code" | sed -E 's/^[^=]*:=[[:space:]]*//; s/[[:space:]]+$//')"
   [ -n "$dl_rhs" ] || fail "${dl_line%%:*}: $dl_name spans lines; define a duration on one line, which this gate reads"
   dl_ok=''
@@ -81,7 +73,7 @@ printf '%s\n' "$dl_defs" | while IFS= read -r dl_line; do
   done
   [ -n "$dl_ok" ] || fail "${dl_line%%:*}: $dl_name := $dl_rhs is shorter than the hang bound, or is no field \`patient\` holds to it; a verdict waits the hang bound, \`Os.hangMs\`, and a sample window, a cadence, a notice, a key's wait, a fence's wait, a cleanup's grace or a holder's share joins the list in scripts/gates/deadlines.sh with its reason"
 done
-for dl_listed in $dl_windows $dl_cadences $dl_notices $dl_keys $dl_fences $dl_cleanups $dl_holds $dl_bounds; do
+for dl_listed in $dl_windows $dl_cadences $dl_notices $dl_keys $dl_fences $dl_cleanups $dl_holds; do
   printf '%s\n' "$dl_defs" \
     | grep -Eq "(def|abbrev) ([[:alnum:]_]+[.])*$dl_listed : |^[^:]+:[0-9]+:[[:space:]]+$dl_listed : " \
     || fail "scripts/gates/deadlines.sh lists $dl_listed, which the program no longer defines"

@@ -15,7 +15,7 @@
 #define _GNU_SOURCE
 #include <lean/lean.h>
 
-#include <dirent.h>  /* linger_list_dir, and the /proc listing of linger_signal_session */
+#include <dirent.h>  /* linger_list_dir */
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -42,7 +42,7 @@
 #include <sys/prctl.h>  /* PR_SET_THP_DISABLE, the opt-out of transparent huge pages */
 #endif
 #ifdef __APPLE__
-#include <libproc.h>   /* proc_listallpids and PROC_PIDLISTFDS: the /proc-less reads of processes */
+#include <libproc.h>   /* PROC_PIDLISTFDS: the /proc-less read of what a process holds */
 #include <netinet/in.h>  /* IPPROTO_UDP: the /proc-less read of what a process is bound to */
 #else
 #include <sys/syscall.h>  /* the pidfd calls and close_range, which glibc may not wrap */
@@ -1688,63 +1688,6 @@ LEAN_EXPORT lean_obj_res linger_exec_fd(uint32_t fd, b_lean_obj_arg name, b_lean
     free(argv);
     return io_err_code("fexecve", e);
 #endif
-}
-
-/* linger_signal_session : UInt32 -> UInt32 -> IO UInt32
- * Send sig (0 only tests) to every process whose session id is sid, other
- * than sid itself, and return how many it reached. Processes of another
- * user are not reached, and a failed listing throws.
- *
- * The caller keeps the session's leader, its child, unreaped meanwhile:
- * the zombie holds the pid that is the session's id, so no other session
- * can take that id. On Linux each process is pinned with a pidfd before
- * its session is read, so a pid that its process gave up and another took
- * between the read and the signal is never signalled; a kernel without
- * pidfds (before 5.3) falls back to getsid then kill, like macOS, where
- * that window remains. */
-LEAN_EXPORT lean_obj_res linger_signal_session(uint32_t sid, uint32_t sig) {
-    uint32_t reached = 0;
-#ifdef __APPLE__
-    int cap = proc_listallpids(NULL, 0);
-    if (cap < 0) return io_err("proc_listallpids");
-    cap += 64; /* room for processes started since the count */
-    pid_t *pids = malloc((size_t)cap * sizeof *pids);
-    if (pids == NULL) return io_err("malloc");
-    int n = proc_listallpids(pids, cap * (int)sizeof *pids);
-    if (n < 0) {
-        free(pids);
-        return io_err("proc_listallpids");
-    }
-    for (int i = 0; i < n; i++) {
-        if (pids[i] <= 0 || pids[i] == (pid_t)sid || getsid(pids[i]) != (pid_t)sid) continue;
-        if (kill(pids[i], (int)sig) == 0) reached++;
-    }
-    free(pids);
-#else
-    DIR *dir = opendir("/proc");
-    if (dir == NULL) return io_err("opendir(/proc)");
-    struct dirent *entry;
-    while ((entry = readdir(dir)) != NULL) {
-        char *end;
-        long pid = strtol(entry->d_name, &end, 10);
-        if (end == entry->d_name || *end != '\0' || pid <= 0 || pid == (long)sid) continue;
-        /* getsid alone first: it is one cheap syscall per process on the host */
-        if (getsid((pid_t)pid) != (pid_t)sid) continue;
-        int fd = (int)syscall(SYS_pidfd_open, (pid_t)pid, 0);
-        if (fd < 0 && errno == ESRCH) continue;
-        /* read again once pinned: the pid may have changed hands since */
-        if (fd >= 0 && getsid((pid_t)pid) != (pid_t)sid) {
-            close(fd);
-            continue;
-        }
-        long r = fd >= 0 ? syscall(SYS_pidfd_send_signal, fd, (int)sig, NULL, 0)
-                         : (long)kill((pid_t)pid, (int)sig);
-        if (r == 0) reached++;
-        if (fd >= 0) close(fd);
-    }
-    closedir(dir);
-#endif
-    return lean_io_result_mk_ok(lean_box_uint32(reached));
 }
 
 /* -------------------------------------------------------------------- */

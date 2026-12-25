@@ -20,7 +20,7 @@ example := @records_kept_or_unknown
 
 example := @step_ending_order
 
-example := @step_stops_before
+example := @step_hangs_up_before
 
 example := @step_told_iff_recorded
 

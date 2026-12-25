@@ -153,6 +153,13 @@ inductive Ending where
   | dismissed
   deriving Repr, DecidableEq
 
+/-- Whether a session that ended this way may have ended before its program: one that a signal to
+its daemon ended, whose program was asked to end and ends when it has done what it must. -/
+@[expose]
+def Ending.outlived : Ending → Bool
+  | .saved _ => true
+  | .program _ | .dismissed => false
+
 /-- The end record a session that ended this way leaves its name. -/
 @[expose]
 def Ending.record : Ending → Record
@@ -184,11 +191,11 @@ def Ending.answer : Ending → Os.Answer
   | .saved signal => .saved signal
   | .dismissed => .notFound
 
-/-- What linger keeps of its sessions, by the key each file is kept under: one fact a file, a
-live session's socket and its notification socket, a saved session's checkpoint and the end record of the last session to
-hold a key, each keyed by the session's ID, which also marks a saved tmux pane as dealt with,
-the names directory's entries, each a name and the ID it leads to, and the lock files a process
-takes to act on an ID, which mean nothing of their own. -/
+/-- What linger keeps of its sessions, by the key each file is kept under: one fact a file, a live
+session's socket and its notification socket, a saved session's checkpoint and the end record of the
+last session to hold a key, each keyed by the session's ID, which also marks a saved tmux pane as
+dealt with, the names directory's entries, each a name and the ID it leads to, and the lock files a
+process takes to act on an ID, which mean nothing of their own. -/
 structure Records where
   /-- The IDs of the sockets in the runtime directory. -/
   sockets : List String
@@ -449,64 +456,44 @@ end Linger.Session.Start
 
 namespace Linger.Session.Stop
 
-/-! ### How a session's processes end
+/-! ### How a session's program is asked to end
 
-A session's program leads its own terminal session and its own process group. When the session
-ends, by a kill, by a signal to its daemon or by the program's own end, its daemon signals the
-program's process group, and the rest of its terminal session, with each `Send` of the session's
-ending in turn, then tells how the session ended and writes the end record. A process that left the
-terminal session with `setsid` is out of reach. -/
+A session ends when its program does, whether by itself or because it was asked to. The program
+leads its own terminal session and its own process group, and a daemon signals that group alone and
+only when it is asked to: when a person kills the session, or when a signal stops the daemon. It
+ends nothing by itself, and no clock decides that a program has had long enough. A process the
+program leaves running, as a shell leaves a job, runs on, as it does when any terminal closes: of
+those, the system alone hangs up the ones in the terminal's foreground. -/
 
-/-- How long the processes of an ending session have after each signal: after the one that asks
-them to end, before SIGKILL ends what remains, and after SIGKILL, before the stop takes what still
-runs as stuck: the hang bound, `Os.hangMs`, since a loaded host slows a program that saves its work
-and never changes that it would. -/
-@[expose]
-def grace : Nat := Os.hangMs
-
-/-- Whom one signal of an ending reaches. -/
-inductive Target where
-  /-- The program alone, by its pid. -/
-  | program
-  /-- The program's whole process group, which it leads, by one signal to the group, and the
-  rest of its terminal session. -/
-  | group
+/-- What a daemon asks of its program's process group. -/
+inductive Ask where
+  /-- To end, as the system asks when a terminal closes: SIGHUP, then SIGCONT, so that a stopped
+  program hears it too. A program may save its work first, for as long as that takes, or ignore
+  it. -/
+  | hangUp
+  /-- By force: SIGKILL, which no program can catch, ignore or block. -/
+  | force
   deriving DecidableEq, Repr
 
-/-- One signal of an ending: whom it reaches, which signal, and how many milliseconds the daemon
-then waits for them to end. -/
-structure Send where
-  /-- Whom the signal reaches. -/
-  target : Target
-  /-- The signal's number. -/
-  signal : UInt32
-  /-- How long the daemon then waits, in milliseconds. -/
-  wait : Nat
-  deriving DecidableEq, Repr
-
-/-- Whether a signal to `target` reaches the process `pid`, of the program `program` whose process
-group `inGroup program` tells: the program alone, or every process the group signal reaches. -/
+/-- The signal that carries an ask, by number, the same on Linux and macOS. -/
 @[expose]
-def reach (program : Nat) (inGroup : Nat → Nat → Bool) : Target → Nat → Bool
-  | .program, pid => pid == program
-  | .group, pid => inGroup program pid
+def Ask.signal : Ask → UInt32
+  | .hangUp => 1
+  | .force => 9
 
-/-- Of the processes `alive`, those still running after `send`: `reaches send.target pid` says
-whether its signal reaches `pid`, and `gone signal ms pid` whether `pid` has ended `ms`
-milliseconds after `signal` reached it. -/
+/-- What a kill asks of a session's program, of whether a kill had asked it to end before: the
+first hangs it up, and only a later one, which a person sends knowing that the first did not end
+it, ends it by force. -/
 @[expose]
-def survivors (reaches : Target → Nat → Bool) (gone : UInt32 → Nat → Nat → Bool) (alive : List Nat)
-    (send : Send) : List Nat :=
-  alive.filter fun pid => !(reaches send.target pid && gone send.signal send.wait pid)
+def askOf (killed : Bool) : Ask := if killed then .force else .hangUp
 
-/-- How a daemon ends its program, the program's whole process group and every other process of
-its terminal session: the signals it sends, in order, each to the group and with the
-milliseconds it then waits for them to end. SIGHUP first, as a terminal that hangs up sends, so a
-program can save its work, then SIGKILL to whatever outlives the grace. `stops_exactly` holds a
-session's ending to it, so a change to its signals, their order, whom each reaches or how long the
-daemon then waits is a change of that claim. -/
+/-- Of the processes `alive`, those still running `ms` milliseconds after a daemon made `ask` of
+its program's process group: `reaches pid` says whether a signal to that group reaches `pid`, and
+`gone signal ms pid` whether `pid` has ended `ms` milliseconds after `signal` reached it. -/
 @[expose]
-def ending : List Send := [⟨.group, 1, grace⟩, ⟨.group, 9, grace⟩]
+def survivors (reaches : Nat → Bool) (gone : UInt32 → Nat → Nat → Bool) (ms : Nat)
+    (alive : List Nat) (ask : Ask) : List Nat :=
+  alive.filter fun pid => !(reaches pid && gone ask.signal ms pid)
 
 end Linger.Session.Stop
 

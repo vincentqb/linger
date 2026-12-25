@@ -52,14 +52,12 @@ end Linger.App.Api
 
 namespace Linger.App.Kill
 
-/-- The rule before the one `kill` follows, a wrong part, with its patience `patience`: only a name
-no process holds was an ending, so a newer session that took the name read as the session not
-ended, and so did a process `kill` cannot tell from the daemon it asked, once `patience` had
-passed since the daemon took the request at `taken`. -/
+/-- The rule before the one `kill` follows, a wrong part: only a name no process holds is an
+ending, so that a kill whose session a newer one replaced waits for the newer one to end. -/
 @[expose]
-def byLock (patience taken now : Nat) : Heard → Next
+def byLock : Heard → Next
   | .free => .answer .done
-  | _ => if taken + patience ≤ now then .answer .refused else .again
+  | _ => .again
 
 end Linger.App.Kill
 
@@ -162,28 +160,7 @@ namespace Linger.App
 def Client.waitFails {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with wait := fun _ _ _ _ => .answer .unknown }
 
-/-- A wrong client: one that looks at a held name only for `drainMs`, an ending daemon's drain,
-and not for its program's stop too, and declares that patience: its `wait` gives up on a name
-held `drainMs` from the look that first found it so, its `kill` on a daemon that still answers as
-itself, or a process it cannot tell from it, `drainMs` after the daemon took its request, and both
-otherwise decide as `K`'s do, so that it is consistent with itself. -/
-@[expose]
-def Client.drainOnly {V : Type} (K : Client.Policy V) (drainMs : Nat) : Client.Policy V :=
-  { K with
-    heldNameMs := drainMs
-    wait := fun deadline heldSince now heard =>
-      match heard, heldSince with
-      | .held, some since =>
-        if since + drainMs ≤ now then .answer .unknown else K.wait deadline heldSince now .held
-      | heard, _ => K.wait deadline heldSince now heard
-    kill := fun taken now heard =>
-      match heard with
-      | .asked => if taken + drainMs ≤ now then .answer .refused else K.kill taken now .asked
-      | .held => if taken + drainMs ≤ now then .answer .unknown else K.kill taken now .held
-      | heard => K.kill taken now heard }
-
-/-- A wrong client: `K`, declaring a patience, `patienceMs`, that its `wait` and its `kill` do not
-read. -/
+/-- A wrong client: `K`, declaring a patience, `patienceMs`, that its `wait` does not read. -/
 @[expose]
 def Client.unreadPatience {V : Type} (K : Client.Policy V) (patienceMs : Nat) : Client.Policy V :=
   { K with heldNameMs := patienceMs }
@@ -239,34 +216,27 @@ def Client.daemonAsHeld {V : Type} (K : Client.Policy V) : Client.Policy V :=
       | .elsewhere => K.wait deadline heldSince now .held
       | heard => K.wait deadline heldSince now heard }
 
-/-- A wrong client: one whose `kill` follows the rule before linger's (`Kill.byLock`), with its own
-patience. -/
+/-- A wrong client: one whose `kill` follows the rule before linger's (`Kill.byLock`). The headline
+that what linger says of an ending is what happened rejects it. -/
 @[expose]
 def Client.byLock {V : Type} (K : Client.Policy V) : Client.Policy V :=
-  { K with kill := Kill.byLock K.heldNameMs }
+  { K with kill := Kill.byLock }
 
-/-- A wrong client: one whose `kill` answers that it timed out, as `timeout` does, of a look that
-hears `stuck` once `K.heldNameMs` has passed since the daemon it asked took its request, where
-linger's answers that the session did not end, when `stuck` is that daemon, or that it could not
-find out, when it is a process it cannot tell from that daemon; it otherwise decides as `K`'s does.
-The headline that what linger says of an ending is what happened rejects it, for `.asked` and for
-`.held`. -/
+/-- A wrong client: one whose `kill` gives up on a look that hears `stuck`, answering that it timed
+out, as `timeout` does, where linger's looks again, so that a session whose program still saves its
+work, when `stuck` is its daemon, or whose daemon answers nobody yet, when it is a process `kill`
+cannot tell from it, reads as a kill that failed; it otherwise decides as `K`'s does. The headline
+that what linger says of an ending is what happened rejects it, for `.asked` and for `.held`. -/
 @[expose]
 def Client.killsLate {V : Type} (K : Client.Policy V) (stuck : Kill.Heard) : Client.Policy V :=
-  { K with
-    kill := fun taken now heard =>
-      if heard = stuck ∧ taken + K.heldNameMs ≤ now then .answer .late else K.kill taken now heard }
+  { K with kill := fun heard => if heard = stuck then .answer .late else K.kill heard }
 
-/-- A wrong client: one whose `kill` looks at the name once: where `K`'s looks again, it answers
-that it timed out, as `timeout` does, so that a session still ending reads as a kill that ran out
-of time. The headline that what linger says of an ending is what happened rejects it. -/
+/-- A wrong client: one whose `kill` says nothing of what it hears, so that a person whose kill
+waits for a program that saves its work is not told so, nor that a second kill ends it by force. The
+headline that what linger says of an ending is what happened rejects it. -/
 @[expose]
-def Client.looksOnce {V : Type} (K : Client.Policy V) : Client.Policy V :=
-  { K with
-    kill := fun taken now heard =>
-      match K.kill taken now heard with
-      | .again => .answer .late
-      | next => next }
+def Client.killsMute {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with killSays := fun _ _ => none }
 
 /-- A wrong client: one whose attach resumes a saved session, or shows it to a watcher, whatever
 its end record says, so that an ended session's record is never told or discarded. -/
@@ -719,14 +689,6 @@ the one linger states rejects it. -/
 def Client.looksForAnHour {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with heldNameMs := 3600000 }
 
-/-- A wrong client: `K`, but it looks at a name held while its session ends for as long as the stop
-sequence's waits alone, which a program that outlasts each of them takes whole, so that it gives up
-on a daemon as that daemon begins to answer. The headline that what a clock decides of a daemon's
-disk fits every client's patience rejects it. -/
-@[expose]
-def Client.holdsForTheStop {V : Type} (K : Client.Policy V) : Client.Policy V :=
-  { K with heldNameMs := (Session.Stop.ending.map (·.wait)).sum }
-
 /-- A wrong client: `K`, but a command whose daemon took its request waits a second more for that
 daemon to say whether the program started, less than a loaded host takes to start one. The headline
 that what a clock decides of a daemon's disk fits every client's patience rejects it. -/
@@ -736,13 +698,12 @@ def Client.waitsOnTakerBriefly {V : Type} (K : Client.Policy V) : Client.Policy 
 
 /-- A wrong client: one whose `kill` takes the daemon it asked, saying that its session ended, for
 one whose session runs (`Kill.Heard.asked`), so that a kill of a session that holds its name for its
-last writes answers that the session did not end, where linger's answers that it is done; it
-otherwise decides as `K`'s does. The headline that what linger says of an ending is what happened
+last writes waits for them, where linger's answers that it is done; it otherwise decides as `K`'s
+does. The headline that what linger says of an ending is what happened
 rejects it. -/
 @[expose]
 def Client.killsUnended {V : Type} (K : Client.Policy V) : Client.Policy V :=
-  { K with
-    kill := fun taken now heard => K.kill taken now (if heard = .ended then .asked else heard) }
+  { K with kill := fun heard => K.kill (if heard = .ended then .asked else heard) }
 
 /-- A wrong client: one whose `send` answers a daemon that says its session ended as one that cut
 what it sent, a refusal, where linger's answers that no session has the name, as it does when no

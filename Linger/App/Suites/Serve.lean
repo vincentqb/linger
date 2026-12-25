@@ -456,6 +456,45 @@ private def table (p : Peer) : IO Unit := do
   expect (answerOf closed == some ("done", "0") && answerOf killed == some ("done", "0") && !heard)
       s!"once sessions/unsubscribe closes it, a session's ending sends no sessions/changed ({answerOf closed}, {answerOf killed}, {heard})"
 
+/-- A `session/kill` waits, as `kill` does, for a program that takes its time to end
+(`kill_waits_for_program`), while serve answers what comes after it: a program that notes the
+hang-up and runs on keeps the first unanswered until a second ends it by force, and both are then
+answered `done`. -/
+private def stubbornKills (e : Env) (p : Peer) : IO Unit := do
+  let heard := s!"{e.dir}/stubborn.heard"
+  let runs := s!"{e.dir}/stubborn.runs"
+  let program :=
+    s!"trap ': > {heard}' HUP; : > {runs}; printf 'stubborn-ready\\n'; {whileExists runs}"
+  p.say
+      (request 3930 "session/start"
+        (.obj
+          [("name", .str "stubborn"), ("program", .str "/bin/sh"),
+            ("args", .arr [.str "-c", .str program])]))
+  let started ← p.answer 3930
+  let ready ← e.awaitCapture "stubborn" "stubborn-ready"
+  p.say (request 3931 "session/kill" (named "stubborn"))
+  let asked ← awaitPath heard
+  p.say (request 3932 "session/capture" (named "stubborn"))
+  let shown ← p.answer 3932
+  let early :=
+    (← p.lines.get).any fun line =>
+      match Json.parse line with
+      | .ok message => textAt? message ["id"] == some "3931"
+      | .error _ => false
+  p.say (request 3933 "session/kill" (named "stubborn"))
+  let first ← p.answer 3931
+  let second ← p.answer 3933
+  let (rc, _, _) ← e.cli #["wait", "stubborn"]
+  expect
+      (answerOf started == some ("done", "0") && ready && asked && !early &&
+        (screenOf shown).contains "stubborn-ready" &&
+        answerOf first == some ("done", "0") &&
+        answerOf second == some ("done", "0") &&
+        rc == 137)
+      s!"session/kill waits for a program that runs on once hung up, serve answering what comes \
+        after it, and a second ends it by force, both answered done ({answerOf started}, early \
+        {early}, {answerOf first}, {answerOf second}, wait exit {rc})"
+
 /-- The operations, each as a request, and the errors. -/
 private def operations (e : Env) (p : Peer) : IO Unit := do
   p.say (request 5 "sessions/list" (.obj []))
@@ -2803,6 +2842,7 @@ private def peerChecks (e : Env) : IO Unit := do
     handshake e p
     table p
     operations e p
+    stubbornKills e p
     sameList e p
     refusals e p
     batches p

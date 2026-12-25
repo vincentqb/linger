@@ -117,7 +117,7 @@ that held and listings that had what it read says nothing more. -/
 def expect (cond : Bool) (name : String) : IO Unit := do
   let bears ← bearing
   if cond then
-    IO.println s!"PASS {name}"
+    printLine s!"PASS {name}"
   else
     let failures :=
       if bears.failures.isEmpty then ""
@@ -128,7 +128,7 @@ def expect (cond : Bool) (name : String) : IO Unit := do
     let misreads :=
       if bears.misreads.isEmpty then ""
       else s!" [read: {"; ".intercalate (bears.misreads.reverse.map (·.2))}]"
-    IO.println s!"FAIL {name}{failures}{hangs}{misreads}"
+    printLine s!"FAIL {name}{failures}{hangs}{misreads}"
     recordFailure
 
 /-- One check whose claim rests on a measurement the platform may not offer, as `/proc` on
@@ -140,7 +140,7 @@ def expectMeasured (measured cond : Bool) (name : String) : IO Unit := do
   if measured || !cond then
     expect cond name
   else
-    IO.println s!"SKIP {name}"
+    printLine s!"SKIP {name}"
 
 /-- Util-linux's `prlimit`, which sets the limits of a running process on Linux and which macOS
 lacks: a check that sets a limit with it measures none where it is not there (`expectMeasured`). -/
@@ -180,7 +180,7 @@ def lowerNproc (pid : UInt32) : IO (Option (String × String)) := do
 process code: 0 when nothing failed, otherwise 1. -/
 def finish : IO UInt32 := do
   let failures ← failureCount
-  IO.println s!"FAILURES: {failures}"
+  printLine s!"FAILURES: {failures}"
   return if failures == 0 then 0 else 1
 
 /-- Substring test (core `String.contains`; an empty needle is contained everywhere). -/
@@ -245,7 +245,7 @@ printed begins a new set of the guards that bear on the checks to come. -/
 def hung (what : String) (ms : Nat := hangMs) : IO Unit := do
   let note := s!"{what}, not within {ms} ms"
   bear fun bears => { bears with hangs := note :: bears.hangs }
-  IO.println s!"hang guard expired: {note}"
+  printLine s!"hang guard expired: {note}"
 
 /-- Say that a step the checks after it rest on failed, as `what` says: on a line of its own, which
 no check's line begins as, and in each `FAIL` line this thread prints until it begins another wait
@@ -253,7 +253,7 @@ after a check (`expect`, `beginWait`), as `hung` says a hang; and record a failu
 (`recordFailure`), since a check after it may pass without what the step was for. -/
 def failed (what : String) : IO Unit := do
   bear fun bears => { bears with failures := what :: bears.failures }
-  IO.println s!"step failed: {what}"
+  printLine s!"step failed: {what}"
   recordFailure
 
 /-- Wait for an event, `p`, under the hang guard alone: poll it until it holds, or until `ms`
@@ -1639,6 +1639,16 @@ def shellQuote (s : String) : String :=
     (['\''] ++ s.toList.flatMap (fun c => if c == '\'' then ['\'', '\\', '\'', '\''] else [c]) ++
       ['\''])
 
+/-- A `/bin/sh` command that runs on while `file` exists, for a program that hears no signal: a
+suite removes its directory as it ends (`Env.retire`), and what a failed check left running ends
+then. -/
+def whileExists (file : String) : String := s!"while [ -e {file} ]; do sleep 0.05; done"
+
+/-- A `/bin/sh` command that waits for `file`, or until its directory `dir` is gone, as a suite's is
+once it ended (`Env.retire`), so that what a failed check left waiting ends then. -/
+def untilExists (dir file : String) : String :=
+  s!"while [ -d {dir} ] && [ ! -e {file} ]; do sleep 0.05; done"
+
 /-- A lowercase hexadecimal numeral's value; `none` when empty or another character appears. -/
 def hexValue? (s : String) : Option Nat :=
   s.foldl
@@ -1800,7 +1810,7 @@ def readThrough {α : Type} (names : List String) (listing : IO α) (late : α �
   if !answered then
     hung s!"a listing in which {daemonsOf names} answered, after {n} that came back unanswered"
   else if n > 0 then
-    IO.println s!"unanswered: {n} listing{plural} came back before {daemonsOf names} answered"
+    printLine s!"unanswered: {n} listing{plural} came back before {daemonsOf names} answered"
   return (got, n)
 
 /-- A listing, `linger ls --porcelain` of every session or of one, and one session's record in
@@ -2122,12 +2132,99 @@ def Env.crashDaemon (e : Env) (name : String) : IO Bool := do
     e.withDaemon name (signalEnds · sigkill s!"the daemon of '{name}', killed, to be gone")
   return ended.getD false
 
-/-- Kill every session named here, ignoring "no such session": each after `--`, which ends the
-options, so that a name that starts with `-` is a name. -/
+/-- A linger command that runs beside its check, which reads what the command says on its standard
+error while it runs (`Env.beside`). -/
+structure Beside where
+  /-- The command. -/
+  child :
+    IO.Process.Child { stdin := .null, stdout := .null, stderr := .piped : IO.Process.StdioConfig }
+  /-- What it has said, whole lines. -/
+  said : IO.Ref String
+  /-- Its exit status, once a look found that it had ended. -/
+  code : IO.Ref (Option UInt32)
+  /-- What reads its standard error to the end. -/
+  reader : Task (Except IO.Error Unit)
+
+/-- Run `linger args` beside the check, in the home, with `extra` environment on top of `procEnv`, as
+`Env.cliEnv` runs a command it waits for. -/
+def Env.beside (e : Env) (args : Array String) (extra : Array (String × Option String) := #[]) :
+    IO Beside := do
+  let child ←
+    launch
+        (spawnGuarded
+          { cmd := e.bin, args, cwd := some e.home, env := e.procEnv ++ extra, stdin := .null,
+            stdout := .null, stderr := .piped })
+  let said ← IO.mkRef ""
+  let reader ←
+    IO.asTask
+        (do
+          repeat
+            let line ← child.stderr.getLine
+            if line.isEmpty then
+              break
+            said.modify (· ++ line))
+        Task.Priority.dedicated
+  return { child, said, code := ← IO.mkRef none, reader }
+
+/-- Whether the command has ended: its exit status is then kept. -/
+def Beside.ended (b : Beside) : IO Bool := do
+  if (← b.code.get).isNone then
+    b.code.set (← b.child.tryWait)
+  return (← b.code.get).isSome
+
+/-- Wait for the command to say `text`, under the hang guard: false once it ended without it. -/
+def Beside.says (b : Beside) (text : String) : IO Bool := do
+  discard <|
+      await s!"a command beside its check to say {text.quote} or to end"
+        (return has (← b.said.get) text || (← b.ended))
+  return has (← b.said.get) text
+
+/-- Wait for the command to end, under the hang guard, after which it is killed and the wait for
+`what` is reported (`hung`): its exit status, or none then, and all it said. -/
+def Beside.finish (b : Beside) (what : String) : IO (Option UInt32 × String) := do
+  if (← b.code.get).isNone then
+    b.code.set (← awaitProcess b.child what)
+  if (← b.code.get).isSome then
+    discard <| IO.wait b.reader
+  return (← b.code.get, ← b.said.get)
+
+/-- What `linger kill` says once it has waited for the session `name` to end
+(`Linger.App.Kill.says`). -/
+def killWaits (name : String) : String := (Linger.App.client.killSays name .asked).getD ""
+
+/-- What `Env.endByForce` saw. -/
+structure Forced where
+  /-- The first kill's exit status, none for one that never ended. -/
+  first : Option UInt32
+  /-- Whether the first kill said that it waits for the session to end, before a second came. -/
+  waited : Bool
+  /-- The second kill's exit status, none when the first ended the session by itself. -/
+  second : Option UInt32
+  /-- How long the second kill took, in milliseconds. -/
+  ms : Nat
+
+/-- End the session `name` whatever its program does of a hang-up: `linger kill` asks the program to
+end and waits for it, and, once it says that it waits, a second one ends the program by force
+(`Session.Stop.askOf`). Each name comes after `--`, which ends the options, so that a name that
+starts with `-` is a name. -/
+def Env.endByForce (e : Env) (name : String) (extra : Array (String × Option String) := #[]) :
+    IO Forced := do
+  let kill ← e.beside #["kill", "--", name] extra
+  let waited ← kill.says (killWaits name)
+  let began ← monotonicMs
+  let second ←
+    if ← kill.ended then
+      pure none
+    else
+      some <$> (·.1) <$> e.cliEnv extra #["kill", "--", name]
+  let ms := (← monotonicMs) - began
+  let (first, _) ← kill.finish s!"the kill of {name} to end"
+  return { first, waited, second, ms }
+
+/-- End every session named here (`Env.endByForce`), ignoring "no such session". -/
 def Env.killAll (e : Env) (names : Array String) : IO Unit := do
   for n in names do
-    let _ ← e.cli #["kill", "--", n]
-    pure ()
+    discard <| e.endByForce n
 
 /-- Every entry below `dir`, at any depth, each with its type, never through a symbolic link: a
 link is an entry of its own, and a directory it names is not entered, so the walk stays inside
@@ -2181,8 +2278,8 @@ def heldLocks (dir : System.FilePath) : IO (List System.FilePath) := do
         Os.Shell.close fd.toUInt64.toUInt32
   return held.reverse
 
-/-- `linger kill` every session whose socket is in this state dir or a directory below it, in the
-namespace of the directory its socket is in, by the name its ID shows there: an entry of that
+/-- End every session whose socket is in this state dir or a directory below it (`Env.endByForce`),
+in the namespace of the directory its socket is in, by the name its ID shows there: an entry of that
 directory's `names/` that holds the ID, else the ID itself, which every session whose name is its
 ID has; then wait, under the hang guard, until no process holds a lock below the directory, which
 a daemon lets go only after the last path it makes there, its end record and its lock files'
@@ -2202,7 +2299,7 @@ def Env.endSessions (e : Env) : IO Unit := do
       catch _ =>
         pure []
     try
-      let _ ← e.cliEnv #[("LINGER_DIR", some dir)] #["kill", (entries.lookup id).getD id]
+      discard <| e.endByForce ((entries.lookup id).getD id) #[("LINGER_DIR", some dir)]
     catch _ =>
       pure ()
   discard <|

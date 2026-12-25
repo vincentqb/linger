@@ -4406,7 +4406,14 @@ def RemoteClient.unscoped (R : RemoteClient) : RemoteClient :=
 nothing, dropping what its transport wrote on standard error, which says why. -/
 @[expose]
 def RemoteClient.deadMutes (R : RemoteClient) : RemoteClient :=
-  { R with deadSays := fun host _ => R.deadSays host [] }
+  { R with deadSays := fun host untold _ => R.deadSays host untold [] }
+
+/-- A wrong remote client: one that says of any host whose link it found dead that the command
+changed nothing there, so that a kill whose host may have ended the session reads as one that did
+nothing. -/
+@[expose]
+def RemoteClient.deadCertain (R : RemoteClient) : RemoteClient :=
+  { R with deadSays := fun host _ errors => R.deadSays host false errors }
 
 /-- A wrong remote client: one that takes of each frame of a host's table the grid alone, as if
 nothing passed. -/

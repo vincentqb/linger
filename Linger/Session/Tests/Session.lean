@@ -146,16 +146,16 @@ example :
        second.1.scan == .ground) = true := by
   native_decide
 
-/-- Child exit first ends what of the program's group and terminal session outlives it, saves the
-terminal as the name's final screen, then flushes an incomplete prefix before exited/close
-effects and resets the scanner without feeding those bytes to `Vt` again; the attached client saw
-the ending, so the checkpoint is deleted. -/
+/-- Child exit first saves the terminal as the name's final screen, asking nothing of what the
+program left running, then flushes an incomplete prefix before exited/close effects and resets the
+scanner without feeding those bytes to `Vt` again; the attached client saw the ending, so the
+checkpoint is deleted. -/
 example :
     (let s : State := { s0 with scan := .csi [0x5B, ESC],
                                 clients := [{ id := 7, attached := true }] }
      let r := step s (.childExited (.exited 0))
      r.1.scan == .ground && r.1.vt.cursor == s.vt.cursor &&
-       r.2 == [.stopProgram, .finalScreen, .send 7 (.output [ESC, 0x5B]),
+       r.2 == [.finalScreen, .send 7 (.output [ESC, 0x5B]),
                .send 7 (.ended (.exited 0)), .send 7 (.exited 0), .close 7,
                .record (.ended (.exited 0)), .dropCheckpoint, .exit]) = true := by
   native_decide
@@ -170,7 +170,7 @@ example :
       fed.1.scan == .lead [0x82, 0xE2] && fed.1.vt.u8need == 1 && r.1.scan == .ground &&
         Render.screenText r.1.vt == Render.screenText (step s (.ptyOut [0x61])).1.vt &&
         r.2 ==
-          [.stopProgram, .finalScreen, .send 7 (.ended (.exited 0)), .send 7 (.exited 0), .close 7,
+          [.finalScreen, .send 7 (.ended (.exited 0)), .send 7 (.exited 0), .close 7,
             .record (.ended (.exited 0)), .dropCheckpoint, .exit]) =
       true := by
   native_decide
@@ -183,7 +183,7 @@ example :
      (step watched (.childExited (.exited 0))).2.getLast? == some .exit &&
        (step watched (.childExited (.exited 0))).2.contains .dropCheckpoint &&
        (step waited (.childExited (.exited 0))).2 ==
-         [.stopProgram, .finalScreen, .send 7 (.ended (.exited 0)), .send 7 (.exited 0),
+         [.finalScreen, .send 7 (.ended (.exited 0)), .send 7 (.exited 0),
            .close 7, .record (.ended (.exited 0)), .checkpoint, .exit]) = true := by
   native_decide
 
@@ -592,18 +592,22 @@ example :
       true := by
   native_decide
 
-/-- A kill ends the session as its program's own end does: the waiter hears how the stopped
-program ended before the closes, and the session is discarded instead of saved. -/
+/-- A kill asks the program to end and nothing else, as a second one does, and its end, whenever it
+comes, ends the session as the program's own does: the waiter hears how it ended before the closes,
+and the session is discarded instead of saved. -/
 example :
-    (let (s, effs) := run [.connected 1, .bytes 1 (encode .wait), .connected 2,
-                           .bytes 2 (encode .kill)]
-     let r := step s (.stopped (.signaled 1))
-     effs == [.stopProgram, .close 2] &&
-       r.2 == [.send 1 (.ended (.signaled 1)), .send 1 (.exited 129), .close 1, .close 2,
-               .record (.ended (.signaled 1)), .dropCheckpoint, .exit]) = true := by
+    (let (s, effs) :=
+        run [.connected 1, .bytes 1 (encode .wait), .connected 2, .bytes 2 (encode .kill)]
+     let again := run [.bytes 2 (encode .kill)] s
+      let r := step again.1 (.stopped (.signaled 1))
+      effs == [.stopProgram, .close 2] && again.2 == effs &&
+        r.2 ==
+          [.send 1 (.ended (.signaled 1)), .send 1 (.exited 129), .close 1, .close 2,
+            .record (.ended (.signaled 1)), .dropCheckpoint, .exit]) =
+      true := by
   native_decide
 
-/-- A stop signal ends the session saved: the daemon stops the program, the waiter and the
+/-- A stop signal ends the session saved: the daemon hangs the program up, the waiter and the
 attached client hear that SIGTERM stopped the daemon and no status, the record says so, and the
 screen it found is saved, not dropped. A wait or an attach that comes once it ended hears the
 same. -/
@@ -614,7 +618,8 @@ example :
             .bytes 2 (encode (.attach .writable 80 24)), .connected 3]
      let r := step s (.signal 15)
       let late := run [.bytes 3 (encode .wait)] r.1
-      r.2.head? == some .stopProgram && r.2.contains (.send 1 (.saved 15)) &&
+      r.2.head? == some .hangUp && !r.2.contains .stopProgram &&
+        r.2.contains (.send 1 (.saved 15)) &&
         r.2.contains (.send 2 (.saved 15)) &&
         !r.2.any
             (fun e =>
@@ -1133,10 +1138,10 @@ def untold (s : State) : Bool :=
   !(infoFields s).any fun kv => kv.1 == "lastcmd" || kv.1 == "lastexit"
 
 /-- A `D` after a `C` with nobody attached is a command's ending, told in `info` with the command
-line its `C` gave and the status its `D` gave, across chunks, and a `D` after it, with no `C`
-since, tells nothing; the session's status is unchanged, no command running and no line in the
-history, which a summary that reads the end record sees too; an attach clears the ending, and an ending while a client is attached is
-seen as it arrives. -/
+line its `C` gave and the status its `D` gave, across chunks, and a `D` after it, with no `C` since,
+tells nothing; the session's status is unchanged, no command running and no line in the history,
+which a summary that reads the end record sees too; an attach clears the ending, and an ending while
+a client is attached is seen as it arrives. -/
 example :
     (let (ended, _) :=
         run

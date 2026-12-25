@@ -13,30 +13,6 @@ it gets wrong, and the parts they are built from, over the session's spec,
 `Linger.Session.CoreSpec`. `Challenge.lean` imports this module for its kills. Bodies are exposed:
 each definition here is its own specification. -/
 
-namespace Linger.Session.Stop
-
-/-- A wrong ending: SIGHUP and then SIGKILL to the program alone, as a stop that knows only its
-pid sends them. The headline that an ending leaves no process of the program's group running is
-shown to reject it. -/
-@[expose]
-def pidOnly : List Send := [⟨.program, 1, grace⟩, ⟨.program, 9, grace⟩]
-
-/-- A wrong ending: `sends`, with SIGTERM where it sends SIGHUP, as a stop that asks as `kill` asks
-by default would, where linger's asks as a terminal's hangup does. The headline that a session
-stops exactly as asked is shown to reject it. -/
-@[expose]
-def termFirst (sends : List Send) : List Send :=
-  sends.map fun send => if send.signal = 1 then { send with signal := 15 } else send
-
-/-- A wrong ending: SIGHUP to the program alone, by its pid, and then SIGKILL to the program's
-group, as a stop that hangs up only the process it started would send them: a job of the group
-that would save its work on SIGHUP never hears it, and SIGKILL ends it a grace later. The headline
-that a session stops exactly as asked is shown to reject it. -/
-@[expose]
-def hupProgram : List Send := [⟨.program, 1, grace⟩, ⟨.group, 9, grace⟩]
-
-end Linger.Session.Stop
-
 namespace Linger.Session.Wire
 
 namespace Codec
@@ -115,9 +91,9 @@ namespace Linger.Session
 open Linger.Session.Wire (Msg)
 
 /-- A wrong reading of a session: its program works, as a command running does, while it wrote
-within the last three seconds, as the `idle` field its `fields` report says, the window rule
-before programs declared their work. The headlines that a session works exactly while its program says so, and that its
-status never changes as time passes, are shown to reject it. -/
+within the last three seconds, as the `idle` field its `fields` report says, the window rule before
+programs declared their work. The headlines that a session works exactly while its program says so,
+and that its status never changes as time passes, are shown to reject it. -/
 @[expose]
 def Seen.windowed {S : Type} (fields : S → List (String × String)) (seen : S → Seen) (s : S) :
     Seen :=
@@ -234,10 +210,10 @@ def repliesLate {S E Plan : Type} (step : S → E → S × List (Effect Plan)) (
     S × List (Effect Plan) :=
   ((step s ev).1, (step s ev).2.filter (!Effect.rendered ·) ++ (step s ev).2.filter Effect.rendered)
 
-/-- A wrong transition: `step`, which at a message that asks the stop of the session's processes
-asks the daemon's exit in its place, as a daemon that took a client's kill for its own end would:
-it leaves the program running. The headline that only an ending or a writer's kill asks the stop,
-which a kill heeds, is shown to reject it. -/
+/-- A wrong transition: `step`, which at a message that asks the program to end asks the daemon's
+exit in its place, as a daemon that took a client's kill for its own end would: it leaves the
+program running. The headline that linger ends no program by itself, but heeds a kill, is shown to
+reject it. -/
 @[expose]
 def killExits {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s : S) :
     Event → S × List (Effect Plan)
@@ -245,13 +221,31 @@ def killExits {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (
     ((step s (.msg id m)).1, (step s (.msg id m)).2.map fun e => if e.stops then .exit else e)
   | ev => step s ev
 
-/-- A wrong transition: `step`, which also stops the session's processes when a connection
-closes, as a daemon that took a client's end for the session's would. The headline that only an
-ending or a writer's kill asks the stop is shown to reject it. -/
+/-- A wrong transition: `step`, which also asks the program to end when a connection closes, as a
+daemon that took a client's end for the session's would. The headline that linger ends no program by
+itself is shown to reject it. -/
 @[expose]
 def stopsOnClose {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s : S) :
     Event → S × List (Effect Plan)
   | .closed id => ((step s (.closed id)).1, .stopProgram :: (step s (.closed id)).2)
+  | ev => step s ev
+
+/-- A wrong transition: `step`, which at the program's own end also ends what it left running, as
+linger did through step 602, so that a job a person started with `nohup` ends with its shell. The
+headline that linger ends no program by itself is shown to reject it. -/
+@[expose]
+def stopsAtEnd {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s : S) :
+    Event → S × List (Effect Plan)
+  | .childExited o => ((step s (.childExited o)).1, .stopProgram :: (step s (.childExited o)).2)
+  | ev => step s ev
+
+/-- A wrong transition: `step`, every tick of whose clock also asks the program to end, as a daemon
+that gave its program so long and no longer would. The headline that linger ends no program by
+itself is shown to reject it. -/
+@[expose]
+def stopsOnTick {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (s : S) :
+    Event → S × List (Effect Plan)
+  | .tick now => ((step s (.tick now)).1, .stopProgram :: (step s (.tick now)).2)
   | ev => step s ev
 
 /-- A wrong transition: `step`, which also exits the daemon when a connection closes, so that a
@@ -837,15 +831,13 @@ end Linger.Session
 namespace Linger.Session.Driver
 
 /-- What a reply says to a driver that never hears that a connection went away or that input was
-dropped: every transport effect delivered and every input kept; a stop's reply, how the program
-ended, as it came. -/
+dropped: every transport effect delivered and every input kept. -/
 @[expose]
 def unheard {Plan : Type} : (eff : Effect Plan) → Reply eff → Reply eff
   | .send .., _ | .replay .., _ | .close .., _ | .typePty .., _ => false
-  | .stopProgram, outcome => outcome
-  | .writePty .., same | .resizePty .., same | .restart .., same | .checkpoint, same |
-    .dropCheckpoint, same | .finalScreen, same | .dropFinalScreen, same | .record _, same | .exit,
-    same | .upgrade .., same => same
+  | .writePty .., same | .resizePty .., same | .restart .., same | .stopProgram, same | .hangUp,
+    same | .checkpoint, same | .dropCheckpoint, same | .finalScreen, same | .dropFinalScreen, same |
+    .record _, same | .exit, same | .upgrade .., same => same
 
 /-- A wrong driver: `D`, which never hears that a connection went away or that input was dropped
 (`unheard`), as a daemon that ignored a failed write would: it keeps the record of a connection
@@ -2683,22 +2675,6 @@ verdict rests on a wait shorter than the hang bound rejects it. -/
 @[expose]
 def drainsBriefly (P : Process) : Process := { P with drainTimeoutMs := 3000 }
 
-/-- A wrong process: its ending gives the session's processes a second after each signal, so that
-a program a loaded host slows as it saves its work on SIGHUP is killed before it is done. The
-headline that no verdict rests on a wait shorter than the hang bound rejects it. -/
-@[expose]
-def stopsBriefly (P : Process) : Process :=
-  { P with ending := P.ending.map fun send => { send with wait := 1000 } }
-
-/-- A wrong process: its ending gives the session's processes an hour after each signal, so that a
-kill of a program that ignores SIGHUP is told an hour later, and no client's patience covers the
-time its daemon answers nobody. The headline that a kill is told within the stop path's bound, the
-one that what a clock decides fits every client's patience and the one that what linger says of an
-ending is what happened reject it. -/
-@[expose]
-def stopsForAnHour (P : Process) : Process :=
-  { P with ending := P.ending.map fun send => { send with wait := 3600000 } }
-
 /-- A wrong process: a starting daemon waits an hour for its name's locks before it gives up its
 start, so that a start whose locks a hung process holds says so an hour later. The headline that
 each wait is the one linger states rejects it. -/
@@ -3024,21 +3000,30 @@ client belongs would. The headline that a start runs what was asked rejects it. 
 @[expose]
 def cliOnly (P : Process) : Process := { P with started := fun _ => [("started_by", "cli")] }
 
-/-- A wrong process: its ending signals the program alone (`Stop.pidOnly`), so that the rest of
-its group outlives the session. The headline that a session stops exactly as asked rejects it. -/
+/-- A wrong process: its first kill already ends the program by force, as a kill that gave the
+program no time to save its work would. The headline that linger ends no program by itself rejects
+it. -/
 @[expose]
-def pidOnly (P : Process) : Process := { P with ending := Stop.pidOnly }
+def forcesFirst (P : Process) : Process := { P with stop := fun _ => .force }
 
-/-- A wrong process: its ending sends SIGTERM where `P`'s sends SIGHUP (`Stop.termFirst`). The
-headline that a session stops exactly as asked rejects it. -/
+/-- A wrong process: every kill hangs the program up, however many there were, so that no kill ever
+ends a program that ignores SIGHUP. The headline that linger ends no program by itself rejects
+it. -/
 @[expose]
-def termFirst (P : Process) : Process := { P with ending := Stop.termFirst P.ending }
+def neverForces (P : Process) : Process := { P with stop := fun _ => .hangUp }
 
-/-- A wrong process: its ending hangs up the program alone and kills its group a grace later
-(`Stop.hupProgram`), so that a job of the program's group never hears the hangup. The headline
-that a session stops exactly as asked rejects it. -/
+/-- A wrong process: it tells the end of a program a kill asked to end as the program's own, so that
+a session a person killed is kept. The headline that linger ends no program by itself rejects it. -/
 @[expose]
-def hupProgram (P : Process) : Process := { P with ending := Stop.hupProgram }
+def forgetsKill (P : Process) : Process :=
+  { P with programEnd := fun _ outcome => .childExited outcome }
+
+/-- A wrong process: it tells every end of its program as one a kill asked for, so that the result
+of a program that ended by itself is discarded unseen. The headline that linger ends no program by
+itself rejects it. -/
+@[expose]
+def killedAlways (P : Process) : Process :=
+  { P with programEnd := fun _ outcome => .stopped outcome }
 
 /-- A wrong process: its daemon's poll wakes every 100 ms, though it holds no deadline. The
 headline about what linger bounds rejects it. -/
@@ -4158,31 +4143,43 @@ def closesFirst {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.closesFirst M.step }
 
 /-- A wrong machine: `M`, which at a message that asks the stop asks the daemon's exit in its place
-(`Session.killExits`). The headline that a session stops exactly as asked rejects it. -/
+(`Session.killExits`). The headline that linger ends no program by itself rejects it. -/
 @[expose]
 def killExits {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.killExits M.step }
 
 /-- A wrong machine: `M`, which also stops the session's processes when a connection closes
-(`Session.stopsOnClose`). The headline that a session stops exactly as asked rejects it. -/
+(`Session.stopsOnClose`). The headline that linger ends no program by itself rejects it. -/
 @[expose]
 def stopsOnClose {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.stopsOnClose M.step }
 
+/-- A wrong machine: `M`, which at its program's own end also ends what the program left running
+(`Session.stopsAtEnd`). The headline that linger ends no program by itself rejects it. -/
+@[expose]
+def stopsAtEnd {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.stopsAtEnd M.step }
+
+/-- A wrong machine: `M`, every tick of which also asks its program to end (`Session.stopsOnTick`).
+The headline that linger ends no program by itself rejects it. -/
+@[expose]
+def stopsOnTick {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := Session.stopsOnTick M.step }
+
 /-- A wrong machine: `M`, which also exits the daemon when a connection closes
-(`Session.exitsOnClose`). The headline that a session stops exactly as asked rejects it. -/
+(`Session.exitsOnClose`). The headline that linger ends no program by itself rejects it. -/
 @[expose]
 def exitsOnClose {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.exitsOnClose M.step }
 
 /-- A wrong machine: `M`, which also saves the checkpoint at each chunk of output
-(`Session.savesOnOutput`). The headline that a session stops exactly as asked rejects it. -/
+(`Session.savesOnOutput`). The headline that linger ends no program by itself rejects it. -/
 @[expose]
 def savesOnOutput {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.savesOnOutput M.step }
 
 /-- A wrong machine: `M`, which also drops the checkpoint when a save of it fails
-(`Session.dropsOnFailure`). The headline that a session stops exactly as asked rejects it. -/
+(`Session.dropsOnFailure`). The headline that linger ends no program by itself rejects it. -/
 @[expose]
 def dropsOnFailure {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.dropsOnFailure M.step }
@@ -4196,14 +4193,14 @@ def notesEnd {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
 
 /-- A wrong machine: `M`, which writes `[killed]` on the session's screen as it heeds a writer's
 kill (`Session.notes`), so that the screen it holds and saves while the program stops is no longer
-the program's. The headline that a session stops exactly as asked rejects it. -/
+the program's. The headline that linger ends no program by itself rejects it. -/
 @[expose]
 def notesKill {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with step := Session.notes (fun s ev => ev.kills (M.client? s)) killNotice M.step }
 
 /-- A wrong machine: `M`, which writes `[detached]` on the session's screen as a connection leaves
 (`Session.notes`), so that every later attach and checkpoint show a leaving as the program's
-output. The headlines that a session stops exactly as asked and that bytes a framer cannot read
+output. The headlines that linger ends no program by itself and that bytes a framer cannot read
 leave the screen as it was reject it. -/
 @[expose]
 def notesClose {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
@@ -4696,15 +4693,31 @@ def infoNone {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with
     step := Session.infoBare M.step, infoText := fun _ => [] }
 
-/-- A wrong machine: `M`, whose kill asks the program's stop whatever the session's state, so that
-a kill of a session that ended signals a process group that may no longer be its program's. The
-headline that an ended session answers every request and touches nothing rejects it. -/
+/-- A wrong machine: `M`, whose kill asks the program to end whatever the session's state, so that a
+kill of a session whose program ended signals a process group that may no longer be its program's.
+The headline that an ended session answers every request and touches nothing rejects it. -/
 @[expose]
 def stopsAfterEnd {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with
     step := fun s ev =>
       match ev with
       | .msg _ .kill => ((M.step s ev).1, .stopProgram :: (M.step s ev).2)
+      | _ => M.step s ev }
+
+/-- A wrong machine: `M`, whose kill of a session that a signal to its daemon ended asks nothing of
+the program that still runs, so that no kill ends one that ignores the hang-up, whose name its
+daemon then holds for good. The headline that an ended session answers every request and touches
+nothing rejects it. -/
+@[expose]
+def leavesRunning {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    step := fun s ev =>
+      match ev with
+      | .msg id m =>
+        ((M.step s (.msg id m)).1,
+          if (M.step s (.msg id m)).2.any Effect.drops then
+            (M.step s (.msg id m)).2.filter (!Effect.stops ·)
+          else (M.step s (.msg id m)).2)
       | _ => M.step s ev }
 
 /-- A wrong machine: `M`, every tick of which also asks a checkpoint, so that an ended session's

@@ -106,13 +106,18 @@ alike, in the system's words, with 125. So is a name whose entry in the state di
 for them and then removes nothing, and which sessions it keeps whole though no name leads to
 them; its exit status stays as the listing has it.
 
-Nobody hears that a session ended before its processes have. However it ends, by its program's
-own exit, a kill or a signal to its daemon, the session first ends every process of its program's
-process group and terminal session, with SIGHUP and, for one that outlives ten seconds' grace,
-SIGKILL: a loaded host slows a program that saves its work on SIGHUP, and never changes that it
-would. So when a program exits leaving a job that ignores SIGHUP, a wait and an attached viewer
-hear how it ended up to ten seconds later, and `linger kill` of a program that ignores SIGHUP
-returns ten seconds after it asked, once SIGKILL ended it.
+Everyone waiting hears how a session ended as soon as its program does, and linger ends no program
+by itself, however long one takes. `linger kill NAME` asks the program to end as closing its
+terminal would, with SIGHUP to its process group, and answers once it has ended, so a program that
+saves its work on SIGHUP saves all of it. After a second the kill says what it waits for; leaving
+it, as with Ctrl-C, leaves the program ending. A second `linger kill NAME` ends the program by
+force, with SIGKILL.
+
+A signal to a session's daemon, as a host that shuts down sends, saves the session at once, to
+resume, and hangs its program up as a kill does; no such signal ends a program by force. The
+session keeps its name until the program has ended. As in any terminal, a job that ignores SIGHUP,
+as `nohup` starts one, and a job in a process group of its own, as an interactive shell starts each
+in the background, outlive the program and its session unless the shell ends them.
 
 A program that a signal from outside linger ended, Ctrl-C at its terminal included, or whose end
 linger did not see, leaves its session resumable, whether or not anyone saw it end: `ls` lists it
@@ -135,8 +140,9 @@ has no answer for, saves the session to resume and tells nobody that it ended: `
 two small writes: that the session runs, and that the final screen its name kept is gone. However
 slow the disk is, nothing starts before both are in place: a start, a resume or an attach that has
 waited 30 s for its session exits 124, and one that goes before that, as at Ctrl-C, has called it
-off. A start or a resume of a name whose session just ended waits up to 10 s for that ending's
-last writes, which hold the name, and then exits 1, saying so.
+off. A start or a resume of a name whose session just ended waits up to 10 s for what still holds
+the name, that ending's last writes or a program that a signal to its daemon hung up, and then
+exits 1, saying so.
 
 A session tells how its saves go. While its last save failed, `ls` lists it with `(save failed)`
 after its state, and while a save it asked 5 s ago or more has not landed, with `(save late)`, a
@@ -162,11 +168,10 @@ the screen the program left and says how it ended, as one that came after the en
 held for 45 s with no daemon saying what it is refuses the attach, saying why.
 
 Another linger reading a session's files holds its name while it reads, which a loaded host
-slows, and so does a session as it ends, whose daemon answers nobody while its processes stop. A
-command that reads them waits for such a holder: `ls --resurrect` and `ls --summary` up to 10 s,
-and `ls NAME`, an attach, a kill, a rename onto the name, and the resume or kill of a saved tmux
-pane up to 45 s, longer than an ending's two signals' grace. A plain `ls` waits as long as it
-waits for daemons, 2 s, and then lists the session as live with its status `?`.
+slows. A command that reads them waits for it: `ls --resurrect` and `ls --summary` up to 10 s, and
+`ls NAME`, an attach, a kill of a saved session, a rename onto the name, and the resume or kill of
+a saved tmux pane up to 45 s. A plain `ls` waits as long as it waits for daemons, 2 s, and then
+lists the session as live with its status `?`.
 
 ## Sending
 
@@ -193,9 +198,8 @@ reads each connection once more, at most 64 KiB, without waiting, and before the
 answers the `info` requests the connection then holds ahead of anything else, so that a send whose
 keys the session stepped hears them confirmed if its request had reached the daemon by then. A
 request behind keys or another request the session did not step goes unanswered, since what it
-would confirm never happened, as does one that reaches the daemon after that read; a kill ends the
-session without that read, so that a send that races a kill of its session exits 125 once it
-wrote, even when the session stepped all it typed. A session that ends once its daemon confirmed
+would confirm never happened, as does one that reaches the daemon after that read. A session that
+ends once its daemon confirmed
 all `send -` wrote leaves `send -` to exit only at its input's next byte or end: 0 at its end,
 though the session ended first, and 1 at a byte more, which can no longer reach it; with its input
 held open, it waits for that input, as it does while the session runs, since only the input can
@@ -277,7 +281,9 @@ client's name as its starter, `started_by`; one the command line starts records 
 `session/start` (`name`, `program`, optional `args`), `session/resume`, `session/send` (`name`,
 `data` in base64), `session/detach`, `session/kill`, `session/rename` (`name`, `new`),
 `session/capture` (`name`, optional `history`), `session/resize` (`name`, `cols`, `rows`) and
-`session/wait` (`name`). `sessions/subscribe` lists the sessions as `sessions/list` does and opens
+`session/wait` (`name`). `session/kill` answers once the session's program has ended, however long
+that takes, and a second one ends it by force, as `linger kill` does.
+`sessions/subscribe` lists the sessions as `sessions/list` does and opens
 a subscription named by its request's id: from then on `serve` lists them one second after its
 last listing ended, and whenever its records differ from what the client was last told, read
 without `idle` and `lastout`, the clock's readings, sends `sessions/changed` with that id, the
@@ -579,18 +585,19 @@ Blanks separate words, which are never quoted or expanded. A line whose first wo
 command and calls the method of its request there, as any client of `serve` does, with every
 argument in JSON, so no shell reads any of them: what the command finds, shows and says is what the
 host's linger answered, each line it said prefixed with the host. A command waits up to 5 minutes
-for each answer it awaits of the host, the handshake's among them, but `wait`'s, which comes as
-its session ends, and those of an attach and a table, which you leave with the detach key. Past
-that, linger takes the link as lost: it ends the command's transport, with SIGTERM first when the
+for each answer it awaits of the host, the handshake's among them, but `wait`'s and `kill`'s, which
+come as their session ends, and those of an attach and a table, which you leave with the detach key.
+Past that, linger takes the link as lost: it ends the command's transport, with SIGTERM first when the
 transport shares the terminal, says each line the transport wrote on standard error, prefixed with
 the host, then `no answer from linger serve on 'HOST' within 300 s, so linger ended its transport:
 it changed nothing there`, or `it cannot tell what was done there` once it wrote some of a request
-that changes something, and exits 124. While `wait` waits for its answer, a host of build 587
-or later writes that it still works on the wait every 30 s, so a `wait` there that hears nothing
-from the host for 5 minutes takes the link as lost in the same way: it ends the transport, says
-each line the transport wrote on standard error, prefixed with the host, then `linger serve on
-'HOST' wrote nothing for 300 s, so linger ended its transport: it changed nothing there`, and exits
-124; on a build before 587, which writes no such notice, `wait` waits for the answer alone. A host
+that changes something, and exits 124. While `wait` or `kill` waits for its answer, a host of build
+587 or later writes every 30 s that it still works on it, and at the first such notice a kill says
+what it waits for. One that hears nothing from the host for 5 minutes takes the link as lost in the
+same way: it ends the transport, says each line the transport wrote on standard error, prefixed with
+the host, then `linger serve on 'HOST' wrote nothing for 300 s, so linger ended its transport: it
+changed nothing there`, or, for a kill, `it cannot tell what was done there`, and exits 124; on a
+build before 587, which writes no such notice, both wait for the answer alone. A host
 of a build before 396
 answers a send `done` whatever its session's daemon dropped, so a send there that the host
 answered 0 or 1 exits 125, saying `HOST runs build N of linger, whose send does not tell what its

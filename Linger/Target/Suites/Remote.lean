@@ -1966,6 +1966,33 @@ private def boundChecks (e : Env) (h : Hosts) : IO Unit := do
         has missingErr "no answer from linger serve on 'missing'")
       s!"a transport whose program does not exist is told by its path, in the operating system's words, and then that its host did not answer ({missingRc}, {missingErr})"
 
+/-- A kill at a host waits for the host's answer as long as its session takes to end, and tells, as a
+local one does and once, that it waits for it when the host's `serve` writes that it still works on
+it (`Effect.pending`): a fake host shakes hands, writes that notice twice, and answers `done` once
+the check saw the kill tell it. -/
+private def waitingKillChecks (e : Env) (h : Hosts) : IO Unit := do
+  let root := (System.FilePath.mk e.dir) / "transport"
+  let go := root / "waiting.go"
+  let pending :=
+    (Linger.App.Serve.Effect.line? Linger.App.Serve.Effect.pending).map ExactJSON.Value.render
+  let lines := root / "waiting.lines"
+  IO.FS.writeFile lines (welcomeLine ++ pending.getD "" ++ "\n" ++ pending.getD "" ++ "\n")
+  let answer := root / "waiting.answer"
+  IO.FS.writeFile answer (resultLine 2 (.obj [("answer", .str "done"), ("code", .int 0)]))
+  let waiting := root / "waiting"
+  IO.FS.writeFile waiting
+      ("#!/bin/sh\n" ++ s!"cat {shellQuote lines.toString}\ncat > /dev/null\n" ++
+        s!"until [ -e {shellQuote go.toString} ]; do sleep 0.05; done\n" ++
+        s!"cat {shellQuote answer.toString}\n")
+  chmod waiting.toString 0o755
+  h.naming [s!"waiting {waiting}"] do
+      let kill ← e.beside #["kill", "x@waiting"] h.procPath
+      let told ← kill.says (killWaits "x@waiting")
+      IO.FS.writeFile go ""
+      let (code, said) ← kill.finish "the kill at a host that still works on it to end"
+      expect (told && code == some 0 && (said.splitOn (killWaits "x@waiting")).length == 2)
+          s!"a kill at a host that writes that it still works on it says once that it waits for the session, and answers as the host does ({code}, {said.trimAscii})"
+
 /-- Shell lines with which a transport, as it answers, records under the prefix `probe` what it
 was started with: where `/proc` tells them, the signals a program it starts blocks and ignores,
 which the shell hands on as it was given them, though it ignores SIGQUIT itself, the opt-out of
@@ -2323,7 +2350,8 @@ private def overdueChecks (e : Env) : IO Unit := do
 `Patience.remoteWaitMs`, for a lost link: on a host of `Serve.Remote.noticeBuild` or a later build
 that shook hands and then wrote nothing, it gives up once the host was silent that long, tells the
 transport's last words and that the host wrote nothing, ends the transport, and finds the wait
-late, which exits 124; on one that writes that it still works on the wait (`Effect.pending`) more
+late, which exits 124, and a kill given up on so says that it cannot tell what was done there; on
+one that writes that it still works on the wait (`Effect.pending`) more
 often than that, it is never cut, however long it waits for the answer; on one of a build before
 `Serve.Remote.noticeBuild`, which writes no such notice, it waits for the answer alone; and lines
 the host wrote before linger looks keep the link, even once the silence passed. Each transport
@@ -2351,9 +2379,9 @@ private def deadChecks (e : Env) : IO Unit := do
   -- the welcome, a notice and the answer, written at once, before linger looks for the notice
   let atOnce ← file "at-once" (welcomeLine ++ notice ++ answer)
   let params : ExactJSON.Value := .tableOf [("name", .string "x")]
-  let ask (transport : Linger.Target.Remote.Transport) (ms : Nat) :
+  let ask (transport : Linger.Target.Remote.Transport) (ms : Nat) (method := "session/wait") :
     IO (Linger.App.Remote.Asked × Nat) :=
-    timed (Linger.App.Remote.ask transport false "suite" "session/wait" params answerMs (dead ms))
+    timed (Linger.App.Remote.ask transport false "suite" method params answerMs (dead ms))
   let isDone (asked : Linger.App.Remote.Asked) : Bool :=
     asked.heard matches .answered .done _ && asked.overdue.isNone && !asked.dead
   let silent ←
@@ -2372,8 +2400,18 @@ private def deadChecks (e : Env) : IO Unit := do
         lostMs < silenceMs + Linger.App.Remote.endMs &&
         silentEnded &&
         code == some 124 &&
-        says == some ["far: SILENT-LAST-WORDS", Linger.App.Serve.Remote.deadWords "far"])
+        says == some ["far: SILENT-LAST-WORDS", Linger.App.Serve.Remote.deadWords "far" false])
       s!"a wait on a host that shook hands and then wrote nothing gives up once it was silent that long, tells the transport's last words and that the host wrote nothing, ends the transport and finds the wait late, which exits 124 ({lost.dead}, {lost.overdue}, {lost.errors}, {lostMs} ms, ended {silentEnded}, {code}, {says})"
+  let quiet ← script "quiet" s!"cat {welcomed}\ncat > /dev/null\nexec sleep 600\n"
+  let (left, leftMs) ← ask quiet silenceMs "session/kill"
+  let untold := Linger.App.cli.code (Linger.App.cli.answer .untold)
+  let leftSays :=
+    (left.gaveUp "far").map fun (found, says) =>
+      (Linger.App.cli.code (Linger.App.cli.answer found), says)
+  expect
+      (left.dead && silenceMs ≤ leftMs &&
+        leftSays == some (untold, [Linger.App.Serve.Remote.deadWords "far" true]))
+      s!"a kill on a host that shook hands and then wrote nothing gives up as a wait does, and says that it cannot tell what was done there ({left.dead}, {left.overdue}, {leftMs} ms, {leftSays})"
   let noticing ←
     script "noticing"
         (s!"cat {welcomed}\ncat > /dev/null\n" ++
@@ -2464,6 +2502,7 @@ private def hostChecks (e : Env) : IO Unit := do
     countChecks e hosts
     refusalChecks e hosts
     boundChecks e hosts
+    waitingKillChecks e hosts
     startChecks e hosts
     pipeChecks e hosts
     fileChecks e hosts remotes query configured

@@ -3,7 +3,6 @@ module
 public import Linger.App.CoreCode.Client
 public import Linger.App.CoreSpec
 public import Os.WorldSpec
-public import Linger.Session.WorldSpec
 public import Linger.App.CoreSpec.Wrong
 public import Linger.Import.CoreCode.Resurrect
 public import Linger.Import.CoreSpec.Wrong
@@ -447,13 +446,13 @@ theorem handed_fits_rejects_hands_nothing :
 theorem patient :
     App.Patient Session.process Session.names App.client Import.impl Display.listing := by
   refine
-      ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun _ _ _ => ?_, ?_,
+      ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun _ _ _ => ?_,
           fun _ _ => ?_, fun _ _ _ => ?_⟩ <;>
     simp only [process_claimWaitMs, process_probeMs, process_handedWaitMs, process_replyMs,
       names_lockWaitMs, App.client_summaryMs, App.client_startWaitMs, App.client_socketWaitCapMs,
       App.client_takenWaitMs, App.client_upgradeWaitMs, App.client_heldNameMs, Import.impl_exportMs,
       Import.impl_commandMs, process_drainTimeoutMs, process_connectWaitMs, process_dial,
-      process_ending, names_onLock, Claim.move_eq_moveOf, listing_held]
+      names_onLock, Claim.move_eq_moveOf, listing_held]
   all_goals first | decide | rfl
 
 theorem patient_rejects_brief_claim :
@@ -547,13 +546,6 @@ theorem patient_rejects_brief_drain :
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, brief, -⟩ := h
   exact absurd brief (by decide)
 
-theorem patient_rejects_brief_stop :
-    ¬App.Patient (Process.stopsBriefly Session.process) Session.names App.client Import.impl
-        Display.listing := by
-  intro h
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, brief, -⟩ := h
-  exact absurd brief (by decide)
-
 theorem patient_rejects_brief_connect :
     ¬App.Patient (Process.connectsBriefly Session.process) Session.names App.client Import.impl
         Display.listing := by
@@ -565,7 +557,7 @@ theorem patient_rejects_waits_out_owner :
     ¬App.Patient Session.process (Names.Directory.waitsOutOwner Session.names) App.client
         Import.impl Display.listing := by
   intro h
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, moves, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, moves, -⟩ := h
   exact absurd (moves (some .daemon) false) (by
     simp only [Names.Directory.waitsOutOwner, names_onLock, Option.map_some, Claim.move_eq_moveOf]
     decide)
@@ -574,7 +566,7 @@ theorem patient_rejects_unheld :
     ¬App.Patient Session.process Session.names App.client Import.impl
         (Display.Listings.unheld Display.listing) := by
   intro h
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, held⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, held⟩ := h
   exact absurd (held (fun _ => ⟨.none, .unknown⟩) (some [("a", .asked)])
     [[("name", "a"), ("state", "live")]]) (by decide)
 
@@ -709,11 +701,6 @@ theorem disk_waits_bounded_rejects_late :
   intro h
   exact absurd h.1 (by decide)
 
-theorem disk_waits_bounded_rejects_stop_patience :
-    ¬App.DiskWaitsBounded Session.process (App.Client.holdsForTheStop App.client) := by
-  intro h
-  exact absurd (h.2.2 .release) (by decide)
-
 theorem disk_waits_bounded_rejects_brief_look :
     ¬App.DiskWaitsBounded Session.process (App.Client.looksBriefly App.client) := by
   intro h
@@ -739,11 +726,6 @@ theorem disk_waits_bounded_rejects_brief_taken :
   intro h
   exact absurd (h.2.2 .begin) (by decide)
 
-theorem disk_waits_bounded_rejects_hour_stop :
-    ¬App.DiskWaitsBounded (Process.stopsForAnHour Session.process) App.client := by
-  intro h
-  exact absurd (h.2.2 .release) (by decide)
-
 theorem disk_waits_bounded_rejects_hour_probe :
     ¬App.DiskWaitsBounded (Process.probesForAnHour Session.process) App.client := by
   intro h
@@ -761,14 +743,10 @@ theorem patient_rejects_hour_look :
   obtain ⟨-, -, -, -, -, -, -, -, -, -, hour, -⟩ := h
   exact absurd hour (by decide)
 
-private theorem kill_told_within_parts (gone : UInt32 → Nat → Nat → Bool) (ends : Signal.Ends gone)
-    (member reaches : Nat → Nat → Bool) (group : Os.Signal.Group member reaches) :
-    App.KillTold State.boot Handoff.load Session.step State.client? State.peers Session.process
-      gone member reaches := by
+theorem kill_waits_for_program : App.KillWaits.of Session.impl Session.process := by
   refine
-    ⟨by decide, fun since now failure dial => ?_, Session.Loop.off_disk_holds.1,
-      fun c probe ms upTo => ?_, by decide, fun program alive members => ?_,
-      fun o pre id m s quiet reached kills => ?_⟩
+    ⟨fun since now failure dial => ?_, Session.Loop.off_disk_holds.1, fun c probe ms upTo => ?_,
+      by decide, fun o pre s quiet reached => ?_⟩
   · rw [process_dial] at dial
     rw [process_connectWaitMs]
     cases failure <;> simp [Start.dialOf] at dial
@@ -783,169 +761,68 @@ private theorem kill_told_within_parts (gone : UInt32 → Nat → Nat → Bool) 
       subst upTo
       decide
     | probe => exact absurd rfl probe
-  · exact
-      Session.ending_clean gone ends member reaches group program alive
-        (List.all_eq_true.mp members)
   · have unended := Session.reach_unended (fun _ _ _ h => Handoff.load_unended h) quiet reached
-    rw [Session.step_kill_msg s id m unended kills]
-    exact
-      ⟨by simp [Kill.only], fun outcome =>
-        Session.step_ending_effects s (.stopped outcome) unended rfl⟩
+    refine ⟨fun id m kills => ?_, fun outcome => ?_⟩
+    · change Kill.only id (Session.step s (.msg id m)).2 = true
+      rw [Session.step_kill_msg s id m unended kills]
+      simp [Kill.only]
+    · exact Session.step_ending_effects s (.stopped outcome) unended rfl
 
-theorem kill_told_within (gone : UInt32 → Nat → Nat → Bool) (ends : Signal.Ends gone)
-    (member reaches : Nat → Nat → Bool) (group : Os.Signal.Group member reaches) :
-    App.KillTold.of Session.impl Session.process gone member reaches :=
-  kill_told_within_parts gone ends member reaches group
-
-private theorem kill_told_host {V Plan : Type} {M : Session.Machine V Plan} {P : Session.Process}
-    (h :
-      ∀ (gone : UInt32 → Nat → Nat → Bool),
-        Signal.Ends gone →
-          ∀ (member reaches : Nat → Nat → Bool),
-            Os.Signal.Group member reaches → App.KillTold.of M P gone member reaches) :
-    App.KillTold.of M P (fun _ _ _ => true) (fun _ _ => true) (fun _ _ => true) :=
-  h _ (fun _ _ _ => rfl) _ _ (fun _ _ _ => rfl)
-
-theorem kill_told_within_rejects_hour_connect :
-    ¬∀ (gone : UInt32 → Nat → Nat → Bool),
-        Signal.Ends gone →
-          ∀ (member reaches : Nat → Nat → Bool),
-            Os.Signal.Group member reaches →
-              App.KillTold.of Session.impl (Process.connectsForAnHour Session.process) gone member
-                reaches := by
+theorem kill_waits_for_program_rejects_dials_forever :
+    ¬App.KillWaits.of Session.impl (Process.dialsForever Session.process) := by
   intro h
-  exact absurd (kill_told_host h).1 (by decide)
+  exact absurd (h.1 0 Os.hangMs .busy rfl).2 (by decide)
 
-theorem kill_told_within_rejects_hour_reply :
-    ¬∀ (gone : UInt32 → Nat → Nat → Bool),
-        Signal.Ends gone →
-          ∀ (member reaches : Nat → Nat → Bool),
-            Os.Signal.Group member reaches →
-              App.KillTold.of Session.impl (Process.repliesForAnHour Session.process) gone member
-                reaches := by
+theorem kill_waits_for_program_rejects_saves_on_loop :
+    ¬App.KillWaits.of Session.impl (Process.savesOnLoop Session.process) := by
   intro h
-  exact absurd (kill_told_host h).1 (by decide)
-
-theorem kill_told_within_rejects_hour_stop :
-    ¬∀ (gone : UInt32 → Nat → Nat → Bool),
-        Signal.Ends gone →
-          ∀ (member reaches : Nat → Nat → Bool),
-            Os.Signal.Group member reaches →
-              App.KillTold.of Session.impl (Process.stopsForAnHour Session.process) gone member
-                reaches := by
-  intro h
-  exact absurd (kill_told_host h).1 (by decide)
-
-theorem kill_told_within_rejects_dials_forever :
-    ¬∀ (gone : UInt32 → Nat → Nat → Bool),
-        Signal.Ends gone →
-          ∀ (member reaches : Nat → Nat → Bool),
-            Os.Signal.Group member reaches →
-              App.KillTold.of Session.impl (Process.dialsForever Session.process) gone member
-                reaches := by
-  intro h
-  exact absurd ((kill_told_host h).2.1 0 Os.hangMs .busy rfl).2 (by decide)
-
-theorem kill_told_within_rejects_saves_on_loop :
-    ¬∀ (gone : UInt32 → Nat → Nat → Bool),
-        Signal.Ends gone →
-          ∀ (member reaches : Nat → Nat → Bool),
-            Os.Signal.Group member reaches →
-              App.KillTold.of Session.impl (Process.savesOnLoop Session.process) gone member
-                reaches := by
-  intro h
-  obtain ⟨w, -, on⟩ := (kill_told_host h).2.2.1 (.write .checkpoint)
+  obtain ⟨w, -, on⟩ := h.2.1 (.write .checkpoint)
   simp [Process.savesOnLoop, Process.callsOnLoop] at on
 
-theorem kill_told_within_rejects_looks_long :
-    ¬∀ (gone : UInt32 → Nat → Nat → Bool),
-        Signal.Ends gone →
-          ∀ (member reaches : Nat → Nat → Bool),
-            Os.Signal.Group member reaches →
-              App.KillTold.of Session.impl (Process.looksLong Session.process) gone member
-                reaches := by
+theorem kill_waits_for_program_rejects_looks_long :
+    ¬App.KillWaits.of Session.impl (Process.looksLong Session.process) := by
   intro h
-  exact
-    absurd ((kill_told_host h).2.2.2.1 .look (by simp) Os.hangMs (by simp [Process.looksLong]))
-      (by decide)
+  exact absurd (h.2.2.1 .look (by simp) Os.hangMs (by simp [Process.looksLong])) (by decide)
 
-theorem kill_told_within_rejects_hour_nap :
-    ¬∀ (gone : UInt32 → Nat → Nat → Bool),
-        Signal.Ends gone →
-          ∀ (member reaches : Nat → Nat → Bool),
-            Os.Signal.Group member reaches →
-              App.KillTold.of Session.impl (Process.napsForAnHour Session.process) gone member
-                reaches := by
+theorem kill_waits_for_program_rejects_hour_nap :
+    ¬App.KillWaits.of Session.impl (Process.napsForAnHour Session.process) := by
   intro h
-  exact absurd (kill_told_host h).2.2.2.2.1 (by decide)
+  exact absurd h.2.2.2.1 (by decide)
 
-theorem kill_told_within_rejects_pid :
-    ¬∀ (gone : UInt32 → Nat → Nat → Bool),
-        Signal.Ends gone →
-          ∀ (member reaches : Nat → Nat → Bool),
-            Os.Signal.Group member reaches →
-              App.KillTold.of Session.impl (Process.pidOnly Session.process) gone member
-                reaches := by
-  intro h
-  exact absurd ((kill_told_host h).2.2.2.2.2.1 0 [1] rfl) (by decide)
-
-theorem kill_told_within_rejects_exits :
-    ¬∀ (gone : UInt32 → Nat → Nat → Bool),
-        Signal.Ends gone →
-          ∀ (member reaches : Nat → Nat → Bool),
-            Os.Signal.Group member reaches →
-              App.KillTold.of (Session.Machine.killExits Session.impl) Session.process gone member
-                reaches := by
+theorem kill_waits_for_program_rejects_exits :
+    ¬App.KillWaits.of (Session.Machine.killExits Session.impl) Session.process := by
   intro h
   exact
     absurd
-      ((kill_told_host h).2.2.2.2.2.2 (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] 1 .kill
-          (Session.trace (Session.killExits Session.step) (State.boot (Vt.Vt.init 1 1) [] [])
-              [.connected 1]).1
-          rfl rfl (by decide +kernel)).1
+      ((h.2.2.2.2 (.boot (Vt.Vt.init 1 1) [] []) [.connected 1]
+            (Session.trace (Session.killExits Session.step) (State.boot (Vt.Vt.init 1 1) [] [])
+                [.connected 1]).1
+            rfl rfl).1
+        1 .kill (by decide +kernel))
       (by decide +kernel)
 
-theorem kill_told_within_rejects_untold :
-    ¬∀ (gone : UInt32 → Nat → Nat → Bool),
-        Signal.Ends gone →
-          ∀ (member reaches : Nat → Nat → Bool),
-            Os.Signal.Group member reaches →
-              App.KillTold.of (Session.Machine.without Effect.tells Session.impl) Session.process
-                gone member reaches := by
+theorem kill_waits_for_program_rejects_untold :
+    ¬App.KillWaits.of (Session.Machine.without Effect.tells Session.impl) Session.process := by
   intro h
-  have kills :
-      (Event.msg 1 .kill).kills
-          (Session.trace Session.step (State.boot (Vt.Vt.init 1 1) [] [])
-              [.connected 1, .msg 1 (.attach .writable 80 24)]).1.client? =
-        true := by
-    simp [Event.kills, Session.attached_client_witness, Kill.reached]
   have told :=
-    ((kill_told_host h).2.2.2.2.2.2 (.boot (Vt.Vt.init 1 1) [] [])
-          [.connected 1, .msg 1 (.attach .writable 80 24)] 1 .kill
+    (h.2.2.2.2 (.boot (Vt.Vt.init 1 1) [] []) [.connected 1, .msg 1 (.attach .writable 80 24)]
           (Session.trace Session.step (State.boot (Vt.Vt.init 1 1) [] [])
               [.connected 1, .msg 1 (.attach .writable 80 24)]).1
           rfl
           (congrArg some
             (Session.trace_states Session.step (Session.without Effect.tells Session.step)
-              (fun _ _ => rfl) _ _))
-          kills).2
+              (fun _ _ => rfl) _ _))).2
       .unknown
   have attached := Session.attached_peer_witness
   generalize
     (Session.trace Session.step (State.boot (Vt.Vt.init 1 1) [] [])
         [.connected 1, .msg 1 (.attach .writable 80 24)]).1 =
-      s at told attached kills
+      s at told attached
   change
-    (Session.without Effect.tells Session.step
-          (Session.without Effect.tells Session.step s (.msg 1 .kill)).1 (.stopped .unknown)).2 =
-      Ending.effects (.stopped .unknown)
-        (Session.without Effect.tells Session.step s (.msg 1 .kill)).1.peers
-        ((Session.without Effect.tells Session.step
-              (Session.without Effect.tells Session.step s (.msg 1 .kill)).1
-              (.stopped .unknown)).2.filter
+    (Session.without Effect.tells Session.step s (.stopped .unknown)).2 =
+      Ending.effects (.stopped .unknown) s.peers
+        ((Session.without Effect.tells Session.step s (.stopped .unknown)).2.filter
           Effect.isOutput) at told
-  rw [show (Session.without Effect.tells Session.step s (.msg 1 .kill)).1 = s from
-      Session.step_kill_state s 1 .kill kills] at told
   have mem :
       Effect.send 1 (.ended .unknown) ∈
         (Session.without Effect.tells Session.step s (.stopped .unknown)).2 := by
@@ -959,20 +836,16 @@ theorem kill_told_within_rejects_untold :
                 List.mem_map.mpr ⟨_, List.mem_cons_self, rfl⟩⟩
   simp [Session.without, Effect.tells] at mem
 
-theorem kill_told_within_rejects_recorded_early :
-    ¬∀ (gone : UInt32 → Nat → Nat → Bool),
-        Signal.Ends gone →
-          ∀ (member reaches : Nat → Nat → Bool),
-            Os.Signal.Group member reaches →
-              App.KillTold.of (Session.Machine.recordsAlways Session.impl) Session.process gone
-                member reaches := by
+theorem kill_waits_for_program_rejects_recorded_early :
+    ¬App.KillWaits.of (Session.Machine.recordsAlways Session.impl) Session.process := by
   intro h
   exact
     absurd
-      ((kill_told_host h).2.2.2.2.2.2 (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] 1 .kill
-          (Session.trace (Session.recordsAlways Session.step) (State.boot (Vt.Vt.init 1 1) [] [])
-              [.connected 1]).1
-          rfl rfl (by decide +kernel)).1
+      ((h.2.2.2.2 (.boot (Vt.Vt.init 1 1) [] []) [.connected 1]
+            (Session.trace (Session.recordsAlways Session.step) (State.boot (Vt.Vt.init 1 1) [] [])
+                [.connected 1]).1
+            rfl rfl).1
+        1 .kill (by decide +kernel))
       (by decide +kernel)
 
 end Linger

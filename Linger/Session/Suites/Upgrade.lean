@@ -1568,6 +1568,29 @@ private def savesShown (e : Env) (next : String) : IO Unit := do
     discard <| (IO.FS.removeDir tmp).toBaseIO
     e.killAll #[name]
 
+/-- A session a kill asked to end is handed to no other image, since its program is ending
+(`stops_exactly`): while the kill waits for a program that ignores the hang-up, an upgrade is
+refused, saying so, and the next kill then ends the program by force, as the daemon it asks still
+counts the first. -/
+private def killedChecks (e : Env) (next : String) : IO Unit := do
+  let name := "killed"
+  let set := s!"{e.home}/{name}.set"
+  let (startRc, _, _) ←
+    e.cli #["start", name, "/bin/sh", "-c", s!"trap '' HUP; : > {set}; {whileExists set}"]
+  let trapped ← awaitPath set
+  let kill ← e.beside #["kill", name]
+  let waits ← kill.says (killWaits name)
+  let refused ← askUpgrade s!"{e.dir}/{name}.sock" next
+  let forced ← e.endByForce name
+  let (code, _) ← kill.finish s!"the first kill of {name} to end"
+  expect
+      (startRc == 0 && trapped && waits && (refused.any (has · "the session is ending")) &&
+        forced.first == some 0 &&
+        !forced.waited &&
+        code == some 0)
+      s!"an upgrade of a session a kill asked to end is refused, and the next kill ends its program \
+        by force (waits={waits}, refused {refused}, kills {code} and {forced.first})"
+
 /-- The upgrade suite. The hand-overs and the hand-over of a stopped daemon, which wait out a daemon
 stopped for a while, run beside the upgrades of the suite's directory (`together`), each in a
 directory of its own (`Env.apart`), since a listing there asks every session of its directory, as
@@ -1576,7 +1599,8 @@ session to what they look at, which change their directory beneath its daemons, 
 handoff is late, which waits out the replace fence, the upgrade whose new image refreshes its
 files' times, which sets them back first, the upgrade asked while a connection reads none of
 its answers, whose daemon refuses it, and the upgrades whose saves an attached client's title
-tells, which hold up a write of their session's end record. -/
+tells, which hold up a write of their session's end record, and the upgrade of a session a kill
+asked to end. -/
 def run : IO UInt32 :=
   Env.suite "upgrade" fun e => do
     let next := s!"{e.dir}/linger-next"
@@ -1586,6 +1610,7 @@ def run : IO UInt32 :=
           stoppedHandover (← e.apart "stopped"), unpipedUpgrade (← e.apart "unpiped") next,
           keptChecks (← e.apart "kept") next, lateHandoff (← e.apart "late") next,
           refreshChecks (← e.apart "refresh") next, unreadUpgrade (← e.apart "unread") next,
-          probedEnd (← e.apart "probed"), savesShown (← e.apart "saves") next]
+          probedEnd (← e.apart "probed"), savesShown (← e.apart "saves") next,
+          killedChecks (← e.apart "killed") next]
 
 end Linger.Session.Suites.Upgrade

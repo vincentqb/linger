@@ -108,21 +108,14 @@ theorem wait_elsewhere (deadline heldSince : Option Nat) (now : Nat)
     | some due => simpa using early due rfl
   simp [decide, notDue]
 
-/-- **`wait`'s patience covers a daemon's ending**: its drain, and the wait after each signal that
-stops its program. -/
-theorem held_covers_ending :
-    Linger.Session.drainTimeoutMs + (Linger.Session.Stop.ending.map (·.wait)).sum ≤ heldNameMs := by
-  decide
-
-/-- **`wait`'s patience is the longest an ending daemon answers nobody and a margin**: the wait
-after each signal of its ending, after which it answers every request until its name is free, one
-reply's silence (`Linger.Session.Disk.marginMs`), and fifteen seconds more, for a daemon of an
-earlier build, which answers nobody while it drains its connections,
-`Linger.Session.drainTimeoutMs`, and waits for its disk, five seconds. -/
+/-- **`wait`'s patience is the longest a daemon of an earlier build answers nobody as its session
+ends, and a margin**: the hang bound after each of the two signals that ended its program, one
+reply's silence (`Linger.Session.Disk.marginMs`), its connections' drain
+(`Linger.Session.drainTimeoutMs`) and five seconds for its disk. A daemon of this build answers
+every request until its name is free. -/
 theorem heldNameMs_whole_release :
     heldNameMs =
-      (Linger.Session.Stop.ending.map (·.wait)).sum + Linger.Session.Disk.marginMs +
-        (Linger.Session.drainTimeoutMs + 5000) := by
+      2 * Os.hangMs + Linger.Session.Disk.marginMs + (Linger.Session.drainTimeoutMs + 5000) := by
   decide
 
 end Linger.App.Wait

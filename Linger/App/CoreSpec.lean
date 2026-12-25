@@ -263,12 +263,13 @@ def Remote.Unheard (unheard : String → List String → List String) (clean : S
     errors.map (fun line => clean host ++ ": " ++ clean line) ++
       [(Serve.noAnswer (clean host)).message]
 
-/-- The methods of a host's `serve` whose answer linger awaits for no stated time: `session/wait`'s,
-which comes as its session ends, whenever that is, as a local `wait` waits, and
-`session/attach`'s and `session/table`'s, whose attach or table converses until a person leaves it
-with the detach key or a signal, which linger hears itself. -/
+/-- The methods of a host's `serve` whose answer linger awaits for no stated time: `session/wait`'s
+and `session/kill`'s, which come as their session ends, whenever that is, as a local `wait` and a
+local `kill` wait, and `session/attach`'s and `session/table`'s, whose attach or table converses
+until a person leaves it with the detach key or a signal, which linger hears itself. -/
 @[expose]
-def Remote.unawaited : List String := ["session/wait", "session/attach", "session/table"]
+def Remote.unawaited : List String :=
+  ["session/wait", "session/kill", "session/attach", "session/table"]
 
 /-- **How long a command on a `name@host` session waits for its host's answer to a call of a
 method**: none for a method in `Remote.unawaited`, and for every other, the handshake's
@@ -309,32 +310,36 @@ def Remote.Overdue (says : String → Bool → List String → List String) (cle
 
 /-- The methods of a host's `serve` whose answer linger awaits for no stated time, but whose link
 it takes as lost once a host that notices them has written nothing for `Patience.remoteWaitMs`:
-`session/wait`'s, during which such a host writes that it still works on its requests at least
-every `Patience.noticeMs` (`Effect.pending`). An attach's and a table's, which a person may leave
-quiet for hours, are not among them. -/
+`session/wait`'s and `session/kill`'s, during which such a host writes that it still works on its
+requests at least every `Patience.noticeMs` (`Effect.pending`). An attach's and a table's, which a
+person may leave quiet for hours, are not among them. -/
 @[expose]
-def Remote.noticed : List String := ["session/wait"]
+def Remote.noticed : List String := ["session/wait", "session/kill"]
 
 /-- What linger says last of a host, named as clean text, whose `serve` wrote nothing for
 `Patience.remoteWaitMs` while linger awaited its answer to a call it notices, once it has ended
-the host's transport: that the host wrote nothing for that many seconds, and that the command
-changed nothing there, as no method linger notices changes anything there (`Remote.reads`). -/
+the host's transport: that the host wrote nothing for that many seconds, and either that it cannot
+tell what was done there (`untold`), as of a kill, or that the command changed nothing there, as of
+a wait. -/
 @[expose]
-def Remote.deadWords (host : String) : String :=
+def Remote.deadWords (host : String) (untold : Bool) : String :=
   "linger serve on '" ++ host ++ "' wrote nothing for " ++
     toString (Patience.remoteWaitMs / 1000) ++
-    " s, so linger ended its transport: it changed nothing there"
+    " s, so linger ended its transport: " ++
+    if untold then "it cannot tell what was done there" else "it changed nothing there"
 
-/-- **What linger says of a host whose link it found dead**, of how `says` says it, of what the
-host's transport wrote on standard error, and of how `clean` makes a line clean text: each line the
-transport wrote on standard error, in order, as the host's, its name and then the line, and then
-that the host's `serve` wrote nothing for `Patience.remoteWaitMs`, that linger ended its transport
-and that the command changed nothing there (`Remote.deadWords`). -/
+/-- **What linger says of a host whose link it found dead**, of how `says` says it, of whether the
+command can tell what was done there and of what the host's transport wrote on standard error, and
+of how `clean` makes a line clean text: each line the transport wrote on standard error, in order,
+as the host's, its name and then the line, and then that the host's `serve` wrote nothing for
+`Patience.remoteWaitMs`, that linger ended its transport, and whether the command can tell what was
+done there (`Remote.deadWords`). -/
 @[expose]
-def Remote.Dead (says : String → List String → List String) (clean : String → String)
-    (host : String) (errors : List String) : Prop :=
-  says host errors =
-    errors.map (fun line => clean host ++ ": " ++ clean line) ++ [Remote.deadWords (clean host)]
+def Remote.Dead (says : String → Bool → List String → List String) (clean : String → String)
+    (host : String) (untold : Bool) (errors : List String) : Prop :=
+  says host untold errors =
+    errors.map (fun line => clean host ++ ": " ++ clean line) ++
+      [Remote.deadWords (clean host) untold]
 
 /-- **`ls -r` lists the sessions of the hosts that listed, and finds whether every host did**, of
 how `rows` makes a host's rows of the records its `sessions/list` returned and how `listing` lists
@@ -398,9 +403,9 @@ structure RemoteClient where
   and finds what it finds of a host that gave no answer in time to a call it wrote (`overdue`); none
   where it waits for the answer alone, as long as `answerMs` says. -/
   deadMs : List Value → String → Option Nat
-  /-- The lines a command says then of a host, of the lines its transport wrote on standard error
-  (`Remote.Dead`). -/
-  deadSays : String → List String → List String
+  /-- The lines a command says then of a host, of whether it can tell what was done there and of
+  the lines its transport wrote on standard error (`Remote.Dead`). -/
+  deadSays : String → Bool → List String → List String
   /-- The remote rows of `ls -r` and what it finds, of each host with the records it listed, or
   none for a host that listed nothing (`Remote.Listing`). -/
   listing : List (String × Option (List Record)) → List Record × Api.Found
@@ -665,22 +670,23 @@ def OneRequest {W : Session.Wire.Codec} (J : Json) (C : Cli) (M : Machine W) (R 
           (R.hostFeed R.hostStart
               (ByteArray.mk (Received.heldAt hostLineCap chunks.flatten).toArray)).1
 
-/-- **A remote wait finds a lost link, and never cuts a live one**, of a connection, `M`
+/-- **A remote wait or kill finds a lost link, and never cuts a live one**, of a connection, `M`
 (`Machine`), whose clock ticks once it wrote nothing for `M.noticeMs` (`Event.ticked`), what linger
 does as a remote host's client, `R` (`RemoteClient`), whose `deadMs` gives how long it waits for a
 host's `serve` to write something while it awaits an answer and whose `deadSays` what it says of a
 host that wrote nothing in that time, and linger's targets, `T`, whose `scrub` makes a name or a
 line clean text: linger waits for a host's `serve` to write something, while it awaits the host's
 answer to a call of a method, `Patience.remoteWaitMs`, exactly when the method is one it notices
-(`Remote.noticed`), `session/wait`, and the host shook hands as `Remote.noticeBuild` or a later
-build (`Remote.Since`), whose `serve` writes that it still works on its requests once it wrote
-nothing for `M.noticeMs` (`PendingNoticed`), and else waits for the answer alone
-(`RemoteClient.answerMs`), for no stated time of `wait`'s, so that it never cuts the wait of a host
-of an earlier build, which writes no such notice; that wait is longer than the connection's
-silence before its notice and the longest a live link holds a line (`Patience.lagMs`) together, so
-that a live link's notice always comes first; and of a host that wrote nothing in that time, whose
-transport linger ends, linger says what the transport wrote on standard error, as the host's, and
-then that the host wrote nothing for that long (`Remote.Dead`). -/
+(`Remote.noticed`), `session/wait` or `session/kill`, and the host shook hands as
+`Remote.noticeBuild` or a later build (`Remote.Since`), whose `serve` writes that it still works on
+its requests once it wrote nothing for `M.noticeMs` (`PendingNoticed`), and else waits for the
+answer alone (`RemoteClient.answerMs`), for no stated time of `wait`'s and `kill`'s, so that it
+never cuts the wait of a host of an earlier build, which writes no such notice; that wait is longer
+than the connection's silence before its notice and the longest a live link holds a line
+(`Patience.lagMs`) together, so that a live link's notice always comes first; and of a host that
+wrote nothing in that time, whose transport linger ends, linger says what the transport wrote on
+standard error, as the host's, and then that the host wrote nothing for that long, and whether it
+can tell what was done there (`Remote.Dead`). -/
 @[expose, reducible]
 def DeadLinksFound {W : Session.Wire.Codec} (M : Machine W) (R : RemoteClient)
     (T : Linger.Target.Targets) : Prop :=
@@ -690,7 +696,8 @@ def DeadLinksFound {W : Session.Wire.Codec} (M : Machine W) (R : RemoteClient)
           ms = Patience.remoteWaitMs ∧ Remote.Since messages Remote.noticeBuild) ∧
     (∀ (messages : List Value) (method : String) (ms : Nat),
       R.deadMs messages method = some ms → M.noticeMs + Patience.lagMs < ms) ∧
-    ∀ (host : String) (errors : List String), Remote.Dead R.deadSays T.scrub host errors
+    ∀ (host : String) (untold : Bool) (errors : List String),
+      Remote.Dead R.deadSays T.scrub host untold errors
 
 /-- The notification that carries an update of an attach's stream, `session/output`, with these
 params. -/
@@ -1315,21 +1322,21 @@ writes apart, which no clock bounds (`Session.Disk.decides`): a start's, the wai
 locks, after which its first writes are the daemon's own, since a command whose wait runs out while
 they are in flight takes its request's ticket, so that its daemon starts nothing; an upgrade's, its
 probes of the binary, each its answer and its kill's end, and then the longest it holds the session
-still for its writes; a release's, the signals its ending sends and their waits, after which its
-daemon answers every request of its ended session until the name is free; and none for the end of
-the process, which no client waits for. -/
+still for its writes; none for a release, before which its daemon answers every request of its
+session, ended or ending, until the name is free; and none for the end of the process, which no
+client waits for. -/
 @[expose]
 def path (P : Session.Process) : Session.Disk.Fence → Nat
   | .begin => P.claimWaitMs
   | .replace => Session.Upgrade.probes * (P.probeMs + P.probeMs) + P.stillMs
-  | .release => (P.ending.map (·.wait)).sum
-  | .exit => 0
+  | .release | .exit => 0
 
 /-- Each fence's races, of a daemon's process (`P`) and linger's client (`K`): the longest wait by
 the clock on the path to what a client waits for, and that client's patience: a start,
 `startWaitMs`, an attach that began a daemon, `socketWaitCapMs`, and either, for a daemon past its
 commit point, whose path waits by no clock, `takenWaitMs`; a command that hands its daemon over,
-`upgradeWaitMs`; and `kill` and `wait`, on a name held while its session ends, `heldNameMs`. -/
+`upgradeWaitMs`; and a command on a name held while its session ends, whose daemon answers it then,
+`heldNameMs`. -/
 @[expose]
 def races {V : Type} (P : Session.Process) (K : Client.Policy V) :
     Session.Disk.Fence → List (Nat × Nat)
@@ -1341,51 +1348,28 @@ def races {V : Type} (P : Session.Process) (K : Client.Policy V) :
 
 end Disk
 
-/-! ## How long a kill's path waits -/
-
-namespace Kill
-
-/-- The longest a kill's path waits, of a daemon's process (`P`), from the kill's request, its
-command's first connect to the daemon, to the daemon's telling of how the session ended, which
-waits for no write: the command's connects again (`P.connectWaitMs`), its wait for an answer
-(`P.replyMs`) and the signals the ending sends and their waits (`P.ending`). -/
-@[expose]
-def path (P : Session.Process) : Nat := P.connectWaitMs + P.replyMs + (P.ending.map (·.wait)).sum
-
-/-- How long linger lets a kill's path take (`path`): the sum of the waits it states on it, a
-command's connects again (`Session.connectWaitMs`), its wait for a reply (`Session.replyMs`) and
-the stop sequence's (`Session.Stop.ending`). -/
-@[expose]
-def stopPathMs : Nat :=
-  Session.connectWaitMs + Session.replyMs + (Session.Stop.ending.map (·.wait)).sum
-
-end Kill
-
 /-! ## What linger says of an ending, and of a send -/
 
 /-- **What linger says of an ending, and of a send, is what happened**, given how linger writes a
 name's end record and reads the file at its path (`store`), linger's import (`I`), whose dismissal
 of a saved pane leaves its name an end record (`I.dismissal`), linger's client (`K`): how `wait`
 decides after a look and how long it lets a name stay held with no daemon answering
-(`K.heldNameMs`), how `kill` decides after a look, what `send` answers and says of what it heard and
-what a visit does with the bytes at a name's record path; the session's process (`P`), which tells
-how long its daemon answers nobody as its session ends, the signals its ending sends and their
-waits, before it answers every request until the name is free (`Disk.path`); and the fields `info`
-and `ls` show of a program's outcome (`outcomeFields`) and of an ending (`endingFields`), where
-`afterSave` is what a reader finds once linger saved a record, as `Session.Record.Kept` speaks of
-it: a dismissal's record decodes back as one (`Session.Record.decode`), a name that keeps it alone
-keeps nothing, since a kill discarded what it kept (`K.kept`), whether or not the latest
+(`K.heldNameMs`), how `kill` decides after a look and what it says of it, what `send` answers and
+says of what it heard and what a visit does with the bytes at a name's record path; and the fields
+`info` and `ls` show of a program's outcome (`outcomeFields`) and of an ending (`endingFields`),
+where `afterSave` is what a reader finds once linger saved a record, as `Session.Record.Kept` speaks
+of it: a dismissal's record decodes back as one (`Session.Record.decode`), a name that keeps it
+alone keeps nothing, since a kill discarded what it kept (`K.kept`), whether or not the latest
 tmux-resurrect save has a pane of the name, and a wait that reads what it keeps answers that no
 session has the name; a wait answers an ending it hears or reads as that ending, fails exactly on an
 ending linger did not see or on a name held with no daemon answering for `K.heldNameMs`, looks again
-on a held name while it may, never fails while a daemon whose session ends may still answer nobody,
-and, until its deadline, looks again with no held time to keep at a name a daemon of another runtime
-directory holds, which it holds for as long as its session runs there (`Wait.Heard.elsewhere`); a
-kill answers done exactly when the session it asked gave the name up or its daemon says that its
-session ended, holding the name only for its last writes (`Kill.Heard.ended`), not done or failed
-only once `K.heldNameMs` passed since its request was taken, looks again until then, and answers
-nothing else while a daemon whose session ends may still answer nobody; a send answers done exactly
-when its daemon confirmed all it wrote, answering with `done` each `info` request it wrote after its
+on a held name while it may, and, until its deadline, looks again with no held time to keep at a
+name a daemon of another runtime directory holds, which it holds for as long as its session runs
+there (`Wait.Heard.elsewhere`); a kill answers done exactly when the session it asked gave the name
+up or its daemon says that its session ended, holding the name only for its last writes
+(`Kill.Heard.ended`), and else looks again, whatever the time, so that it never answers that a
+session did not end, and what it says of each look is `Kill.says`; a send answers done exactly when
+its daemon confirmed all it wrote, answering with `done` each `info` request it wrote after its
 frames, which a daemon does only once it stepped them all, and told it that it dropped none of their
 bytes (`Send.Heard`); not done when the daemon told it that it dropped some, or it knows that not
 all it was to send was sent; late when the daemon answered nothing in time, so that nothing was
@@ -1408,8 +1392,7 @@ once `K.heldNameMs` passed, and a visit does with a record's bytes what the spec
 has among them, as a damaged record's or a newer linger's. -/
 @[expose, reducible]
 def AnswersTrue {V W : Type} (store : Session.Checkpoint.Store V) (I : Import.Importer W)
-    (K : Client.Policy V) (P : Session.Process)
-    (outcomeFields : Session.Outcome → List (String × String))
+    (K : Client.Policy V) (outcomeFields : Session.Outcome → List (String × String))
     (endingFields : Session.Ending → List (String × String))
     (afterSave : List UInt8 → Option (List UInt8)) : Prop :=
   (∀ (deadline heldSince : Option Nat) (now : Nat) (pane : Bool),
@@ -1443,26 +1426,13 @@ def AnswersTrue {V W : Type} (store : Session.Checkpoint.Store V) (I : Import.Im
           (∀ due, deadline = some due → now < due) →
           (∀ since, heldSince = some since → now < since + K.heldNameMs) →
           K.wait deadline heldSince now heard = .again (some (heldSince.getD now))) ∧
-        (heard = .held →
-          ∀ since,
-            heldSince = some since →
-              now < since + Disk.path P .release →
-              Wait.Next.told (K.wait deadline heldSince now heard) ≠ some .failed) ∧
         (heard = .elsewhere →
           (∀ due, deadline = some due → now < due) →
           K.wait deadline heldSince now heard = .again none)) ∧
-    (∀ (taken now : Nat) (heard : Kill.Heard),
-      (Kill.Next.told (K.kill taken now heard) = some .done ↔
-          heard = .free ∨ heard = .newer ∨ heard = .ended) ∧
-        (Kill.Next.told (K.kill taken now heard) = some .notDone ↔
-          heard = .asked ∧ taken + K.heldNameMs ≤ now) ∧
-        (Kill.Next.told (K.kill taken now heard) = some .failed ↔
-          heard = .held ∧ taken + K.heldNameMs ≤ now) ∧
-        (Kill.Next.told (K.kill taken now heard) = none ↔
-          (heard = .asked ∨ heard = .held) ∧ now < taken + K.heldNameMs) ∧
-        (now < taken + Disk.path P .release →
-          Kill.Next.told (K.kill taken now heard) = some .done ∨
-            Kill.Next.told (K.kill taken now heard) = none)) ∧
+    (∀ heard : Kill.Heard,
+      K.kill heard =
+          (if heard = .free ∨ heard = .newer ∨ heard = .ended then .answer .done else .again) ∧
+        ∀ name, K.killSays name heard = Kill.says name heard) ∧
     ((∀ dropped, K.send (.confirmed dropped) = if dropped = 0 then .done else .refused) ∧
       K.send .unanswered = .late ∧
       (∀ dropped why, K.send (.cut dropped why) = .refused) ∧
@@ -1732,17 +1702,17 @@ linger states, and no wait waits for a daemon** (`patient`), given the session's
 which tells how long a starting daemon waits for its name's locks, a daemon for each probe of the
 binary an upgrade names and for each part of the environment the command that begins it hands it, a
 command for a daemon's reply and how long and how it connects again to a daemon whose queue of
-connections is full, a daemon for a connection it closes to take what it is owed, and an ending
-for the session's processes after each of its signals, the names directory (`N`), which
+connections is full, and a daemon for a connection it closes to take what it is owed, the names
+directory (`N`), which
 tells how long a rename waits for the names lock another rename holds and what a process does about
 a session's lock it tried, from who holds it, linger's client (`K`), which tells how long
 `ls --summary` waits for the daemons it asks, `start` and `resume` for their daemon's report, an
 attach for the socket or the report of a daemon it spawned, each of these three how much longer
 for a daemon that took its request, a command that hands its daemon over for the daemon's answer,
-and a command for a name another process holds, as an offline reader or an ending daemon holds it,
+and a command for a name another process holds, as an offline reader holds it,
 linger's import (`I`), which tells how long `ls --resurrect` waits for each live daemon and how
 long each command an import runs may take, and listings (`L`), which tell what an attached
-client's sample counts: each of those waits but an ending's is the one linger states,
+client's sample counts: each of those waits is the one linger states,
 `Session.claimWaitMs`, `Session.probeMs`, `Session.handedWaitMs`, `Session.replyMs`,
 `Session.drainTimeoutMs`, `Session.Names.lockWaitMs`, `Patience.summaryMs`, `Patience.startWaitMs`,
 `Patience.socketWaitCapMs`, `Patience.takenWaitMs`, `Patience.upgradeWaitMs`, `Patience.heldNameMs`,
@@ -1780,7 +1750,6 @@ def Patient {V : Type} (P : Session.Process) (N : Session.Names.Directory) (K : 
     P.connectWaitMs = Session.connectWaitMs ∧
     (∀ since now failure,
       P.dial since now failure = Session.Start.dialOf P.connectWaitMs since now failure) ∧
-    (∀ send ∈ P.ending, Os.hangMs ≤ send.wait) ∧
     (∀ holder expired, N.onLock holder expired = Session.Claim.moveOf holder expired) ∧
     ∀ (status : List (String × String) → Display.Status.Status)
       (previous : Option (List (String × Display.Status.Attention)))
@@ -1797,48 +1766,47 @@ def Patient {V : Type} (P : Session.Process) (N : Session.Names.Directory) (K : 
 of a daemon's process (`P`) and linger's client (`K`): a save that has not ended is told late
 `Session.Disk.lateMs` after it was asked, which decides nothing; an upgrade holds its session still
 for its writes `Session.Disk.stillMs` at most; and for each fence, the longest wait by the clock on
-its path, the locks', the probes' and an upgrade's own, or the stop sequence's, plus
-`Session.Disk.marginMs`, is at most the patience of each client that waits for its answer
-(`Disk.races`), so that no client gives up on a daemon whose disk is only slow, but a start, whose
-command then says that nothing starts, which no slow disk makes false. -/
+its path, the locks', or the probes' and an upgrade's own, plus `Session.Disk.marginMs`, is at most
+the patience of each client that waits for its answer (`Disk.races`), so that no client gives up on
+a daemon whose disk is only slow, but a start, whose command then says that nothing starts, which no
+slow disk makes false. -/
 @[expose, reducible]
 def DiskWaitsBounded {V : Type} (P : Session.Process) (K : Client.Policy V) : Prop :=
   P.lateMs = Session.Disk.lateMs ∧
     P.stillMs = Session.Disk.stillMs ∧
     ∀ f, ∀ race ∈ Disk.races P K f, race.1 + Session.Disk.marginMs ≤ race.2
 
-/-- **A kill is told within `Kill.stopPathMs`** (`kill_told_within`), of a session machine, how it
-boots, how it loads a handoff and its transition, observed through the record an identifier finds
-(`client?`) and its connections (`peers`), and of the daemon's process (`P`), on a host where
-`gone`, `member` and `reaches` say which processes a stop's signals reach and end: the waits on a
-kill's path add up to at most the bound, no write to a disk among them; its loop waits for a call
-it handed off, but an upgrade's probe, and naps after a failed round, for at most half the time a
-command waits for its answer (`P.replyMs`); and at every state before the session ended a writer's
-kill asks exactly the stop, whose answer tells how the session ended and asks for its end record. -/
+/-- **A kill waits for its program and for nothing else** (`kill_waits_for_program`), of a session
+machine, how it boots, how it loads a handoff and its transition, observed through the record an
+identifier finds (`client?`) and its connections (`peers`), and of the daemon's process (`P`): a
+command connects again only while its daemon's queue of connections is full, for at most
+`P.connectWaitMs`; the daemon's loop hands each call that may wait to a writer's thread, waits for
+one, but an upgrade's probe, and naps after a failed round, for at most half the time a command
+waits for its answer (`P.replyMs`); at every state before the session ended a writer's kill asks
+exactly the stop and closes its connection; and at every such state, however long after a kill and
+whatever came between, the program's end after a kill tells at once how the session ended and asks
+for its end record, as the ending's effects say, no write to a disk before it
+(`Session.Ending.effects`). -/
 @[expose, reducible]
-def KillTold {V S W Plan : Type} (boot : V → List (String × String) → List (String × String) → S)
+def KillWaits {V S W Plan : Type} (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × W)) (step : S → Session.Event → S × List (Session.Effect Plan))
-    (client? : S → Nat → Option Session.Peer) (peers : S → List Session.Peer) (P : Session.Process)
-    (gone : UInt32 → Nat → Nat → Bool) (member reaches : Nat → Nat → Bool) : Prop :=
-  Kill.path P ≤ Kill.stopPathMs ∧
-    (∀ since now failure,
+    (client? : S → Nat → Option Session.Peer) (peers : S → List Session.Peer)
+    (P : Session.Process) : Prop :=
+  (∀ since now failure,
       P.dial since now failure = .again → failure = .busy ∧ now < since + P.connectWaitMs) ∧
     (∀ c : Session.Loop.Call, ∃ w ∈ P.writers, P.callOn c = some w) ∧
     (∀ c : Session.Loop.Call, c ≠ .probe → ∀ ms, P.awaits c = .upTo ms → 2 * ms ≤ P.replyMs) ∧
     2 * P.failedNapCapMs ≤ P.replyMs ∧
-    (∀ (program : Nat) (alive : List Nat),
-      alive.all (member program) = true →
-        P.ending.foldl (Session.Stop.survivors (Session.Stop.reach program reaches) gone) alive =
-          []) ∧
-    ∀ (o : Session.Origin V) (pre : List Session.Event) (id : Nat) (m : Session.Wire.Msg) (s : S),
+    ∀ (o : Session.Origin V) (pre : List Session.Event) (s : S),
       Session.Trace.unended pre = true →
         Session.reach boot load step o pre = some s →
-        (Session.Event.msg id m).kills (client? s) = true →
-        Session.Kill.only id (step s (.msg id m)).2 = true ∧
+        (∀ (id : Nat) (m : Session.Wire.Msg),
+            (Session.Event.msg id m).kills (client? s) = true →
+              Session.Kill.only id (step s (.msg id m)).2 = true) ∧
           ∀ outcome : Session.Outcome,
-            (step (step s (.msg id m)).1 (.stopped outcome)).2 =
-              Session.Ending.effects (.stopped outcome) (peers (step s (.msg id m)).1)
-                ((step (step s (.msg id m)).1 (.stopped outcome)).2.filter Session.Effect.isOutput)
+            (step s (.stopped outcome)).2 =
+              Session.Ending.effects (.stopped outcome) (peers s)
+                ((step s (.stopped outcome)).2.filter Session.Effect.isOutput)
 
 /-! ## What a status declares -/
 

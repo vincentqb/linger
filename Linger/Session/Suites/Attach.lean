@@ -579,32 +579,14 @@ private def shapeChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   s2.bye
   e.killAll #["shape"]
 
-/-- Whether the job whose pid a shell wrote to `path` ends, under the hang guard: the jobs these
-checks start sleep far longer, so one that was left running cannot pass, however fast the host.
-A job that outlives the guard is ended here, through a pin (`Env.signalOwn`), so a failed check
-leaves nothing running. -/
-private def jobEnds (e : Env) (path : String) : IO Bool := do
-  let pidIn : IO (Option UInt32) := do
-    try
-      return ((← IO.FS.readFile path).trimAscii.toString.toNat?).map UInt32.ofNat
-    catch _ =>
-      return none
-  unless ← await s!"{path} to hold a pid" (return (← pidIn).isSome) do
-    return false
-  let some job ← pidIn | return false
-  let gone ← await s!"process {job} to end" (hasEnded job)
-  unless gone do
-    discard <| e.signalOwn job 9
-  return gone
-
 /-- The pid a shell wrote to `path`, once it has. -/
 private def pidAt (path : String) : IO (Option UInt32) := do
   unless ← await s!"{path}.done to exist" (System.FilePath.pathExists s!"{path}.done") do
     return none
   return ((← IO.FS.readFile path).trimAscii.toString.toNat?).map UInt32.ofNat
 
-/-- The directory of the group checks' scripts and of the pids their jobs record, made if need
-be. -/
+/-- The directory of the group checks' scripts, of the pids their jobs record and of what each job
+hears, made if need be. -/
 private def groupDir (e : Env) : IO String := do
   let dir := s!"{e.dir}/group"
   IO.FS.createDirAll dir
@@ -614,9 +596,24 @@ private def groupDir (e : Env) : IO String := do
 has (`pidAt`). -/
 private def recordJob (dir job : String) : String := s!"echo $! > {dir}/{job}; : > {dir}/{job}.done"
 
-/-- A background job that ignores SIGHUP and SIGTERM, which only the SIGKILL a grace ends in
-ends. -/
-private def stubbornJob : String := "(trap '' HUP TERM; while :; do sleep 1; done) &"
+/-- The shell line that starts the background job `job` of the session `name`: it notes, a line each,
+the hang-ups it hears (`hangUps`) and runs on until `dir` holds `name.over`, which ends every job of
+the session, so that no check signals one. It says that it hears them by recording its pid
+(`recordJob`, `pidAt`) once its trap is set. -/
+private def listener (dir name job : String) : String :=
+  s!"(trap 'echo hup >> {dir}/{job}.heard' HUP; : > {dir}/{job}.set; \
+    {untilExists dir s!"{dir}/{name}.over"}) & job=$!\n\
+    {untilExists dir s!"{dir}/{job}.set"}\n\
+    echo $job > {dir}/{job}; : > {dir}/{job}.done"
+
+/-- How many hang-ups the job `job` heard (`listener`). -/
+private def hangUps (dir job : String) : IO Nat := do
+  return (lines (← readText s!"{dir}/{job}.heard")).length
+
+/-- Whether the job whose pid a shell recorded still runs. -/
+private def runs : Option UInt32 → IO Bool
+  | none => return false
+  | some pid => return !(← hasEnded pid)
 
 /-- The process group of the job whose pid a shell recorded (`pidAt`), as `ps` reports it: empty
 for none, or for a job that has ended. -/
@@ -628,91 +625,123 @@ private def groupOf : Option UInt32 → IO String
               { cmd := "ps",
                 args := #["-o", "pgid=", "-p", toString pid] }).stdout.trimAscii.toString
 
-/-- A session's ending ends its program's whole process group and the rest of its terminal
-session, at the grace for a process that ignores SIGHUP and SIGTERM, before anyone hears how it
-ended: a kill returns once none of a background job, a job in a process group of its own and the
-stubborn one runs. Anything left running is ended here, so a failed check leaves nothing behind. -/
-private def groupKillChecks (e : Env) : IO Unit := do
-  let dir ← groupDir e
-  let record := recordJob dir
-  IO.FS.writeFile s!"{dir}/kill.sh"
-      (s!"sleep 600 & {record "bg"}\nset -m\nsleep 600 & {record "pg"}\nset +m\n" ++
-        s!"{stubbornJob} {record "stubborn"}\nwait\n")
-  let (startRc, _, _) ← e.cli #["start", "wg", "/bin/sh", s!"{dir}/kill.sh"]
-  let jobs ← ["bg", "pg", "stubborn"].mapM fun job => pidAt s!"{dir}/{job}"
-  let pgids ← jobs.mapM groupOf
-  let killStart ← Os.Shell.monotonicMs
-  let killing ← IO.asTask (e.cli #["kill", "wg"]) Task.Priority.dedicated
-  -- the stubborn job outlives the first signal: no look that ended before half the grace since
-  -- the kill began, before which no SIGKILL can come, saw it end
-  let stubbornAtHalf ←
-    match jobs[2]? with
-    | some (some pid) =>
-      do
-        pure !(← observedBy (killStart + Linger.Session.Stop.grace / 2) (hasEnded pid))
-    | _ =>
-      pure false
-  let (killRc, _, _) ← IO.ofExcept (← IO.wait killing)
-  -- the kill has returned, so every job has ended, exited if not yet reaped
-  let allGone ←
-    jobs.allM fun job =>
-        match job with
-        | some pid => hasEnded pid
-        | none => return true
-  for job in jobs do
-    if let some pid := job then
-      discard <| e.signalOwn pid 9
-  expect
-      (startRc == 0 && jobs.all (·.isSome) && pgids[0]? != pgids[1]? && stubbornAtHalf &&
-        killRc == 0 &&
-        allGone)
-      s!"kill ends the program's process group and terminal session, at the grace for a job \
-        that ignores SIGHUP and SIGTERM (pgids {pgids}, alive at half the grace: {stubbornAtHalf})"
+/-- A kill asks its session's program to end and waits for it, whatever time that takes
+(`stops_exactly`, `kill_waits_for_program`). The program, which saves its work once its terminal
+hangs up, saves for eleven seconds, longer than the ten an earlier build gave it before it killed
+it, and:
 
-/-- A `wait` on a program that exits by itself returns once the rest of its terminal session is
-gone, before the end record says the program ended: a job of its process group that ignores SIGHUP
-and SIGTERM, and a job in a process group of its own. Anything left running is ended here, so a
-failed check leaves nothing behind. -/
+* it hears one hang-up in all that time, as a job of its process group does, and a job in a process
+  group of its own, as each background job of an interactive shell is, hears none and outlives the
+  session;
+* its daemon answers and shows what it writes meanwhile;
+* the kill says that it waits, and answers 0 only once the program has ended by itself, its work
+  saved, as its session's record then says.
+
+Every process here ends by itself once told to, so a failed check leaves nothing behind. -/
+private def savingKillChecks (e : Env) : IO Unit := do
+  let dir ← groupDir e
+  let name := "saving-kill"
+  let saves := 11
+  let file (what : String) := s!"{dir}/{name}.{what}"
+  IO.FS.writeFile (file "sh")
+      (s!"{listener dir name "beside"}\nset -m\n{listener dir name "apart"}\nset +m\n" ++
+        s!"trap 'echo hup >> {dir}/program.heard; saving=1' HUP\n: > {file "set"}\n" ++
+        "while [ -z \"$saving\" ]; do sleep 0.05; done\necho saving-$((40+2))\n" ++
+        s!"sleep {saves}\n{untilExists dir (file "go")}\n" ++
+        s!"echo work > {file "work"}\nexit 5\n")
+  let (startRc, _, _) ← e.cli #["start", name, "/bin/sh", file "sh"]
+  try
+    let ready ← awaitPath (file "set")
+    let jobs ← ["beside", "apart"].mapM fun job => pidAt s!"{dir}/{job}"
+    let groups ← jobs.mapM groupOf
+    let began ← Os.Shell.monotonicMs
+    let kill ← e.beside #["kill", name]
+    let shown ← e.awaitCapture name "saving-42"
+    let told ← kill.says (killWaits name)
+    let waiting := !(← kill.ended)
+    let running := (← e.info name "pid").isSome
+    -- before the program ends, whose end hangs its group up once more
+    let beside ←
+      await "a job of the program's group to hear it hang up" do
+          return (← hangUps dir "beside") == 1
+    IO.FS.writeFile (file "go") ""
+    let (killRc, _) ← kill.finish s!"the kill of {name} to end"
+    let lasted := (← Os.Shell.monotonicMs) - began
+    let heard ← ["program", "apart"].mapM (hangUps dir)
+    let work := (← readText (file "work")).trimAscii.toString
+    let record := (← e.reading name #["ls", "--porcelain", name]).out
+    let outlives ← runs (jobs[1]?.join)
+    expect (startRc == 0 && ready && shown && told)
+        s!"a session that is asked to end answers and shows what its program writes as it saves, \
+          and the kill says that it waits (shown {shown}, told {told})"
+    expect
+        (waiting && running && killRc == some 0 && lasted ≥ saves * 1000 && work == "work" &&
+          has record "\"exit\":5")
+        s!"a kill waits for a program that saves its work for longer than ten seconds, and the \
+          program ends by itself, its work saved (waiting {waiting}, running {running}, exit \
+          {killRc} after {lasted} ms, work {work.quote}, {record.trimAscii})"
+    expect
+        (jobs.all (·.isSome) && groups[0]? != groups[1]? && beside && heard == [1, 0] && outlives)
+        s!"a kill hangs up its program's process group, once, and no job in a group of its own, \
+          which outlives the session (groups {groups}, a job of the group {beside}, the program \
+          and the job apart {heard}, outlives {outlives})"
+  finally
+    IO.FS.writeFile (file "go") ""
+    IO.FS.writeFile (file "over") ""
+
+/-- A program's own end is told at once, and linger signals nothing it leaves behind
+(`stops_exactly`), as when a terminal closes: `wait` answers the program's status while a job of its
+process group that ignores a hang-up, as `nohup` starts one, and a job in a process group of its
+own, as each background job of an interactive shell is, run on. The kernel hangs the terminal up as
+the program ends, which the first ignores and the second, not in the terminal's foreground, does not
+hear. Both end by themselves once told to, so a failed check leaves nothing behind. -/
 private def groupExitChecks (e : Env) : IO Unit := do
   let dir ← groupDir e
-  let record := recordJob dir
-  -- the program exits once `exit.go` exists, so that each job's group is read while both run
-  IO.FS.writeFile s!"{dir}/exit.sh"
-      (s!"{stubbornJob} {record "left"}\nset -m\nsleep 600 & {record "apart"}\nset +m\n" ++
-        s!"while [ ! -e {dir}/exit.go ]; do sleep 0.05; done\nexit 37\n")
-  let (_, _, _) ← e.cli #["start", "wx", "/bin/sh", s!"{dir}/exit.sh"]
-  let jobs ← ["left", "apart"].mapM fun job => pidAt s!"{dir}/{job}"
-  let pgids ← jobs.mapM groupOf
-  IO.FS.writeFile s!"{dir}/exit.go" ""
-  let (exitRc, _, _) ← e.cli #["wait", "wx"]
-  -- the wait has returned, so every job has ended, exited if not yet reaped
-  let gone ←
-    jobs.mapM fun job =>
-        match job with
-        | some pid => hasEnded pid
-        | none => return false
-  for job in jobs do
-    if let some pid := job then
-      discard <| e.signalOwn pid 9
-  expect (exitRc == 37 && jobs.all (·.isSome) && pgids[0]? != pgids[1]? && gone.all id)
-      s!"a program's own end ends a job of its group that ignores SIGHUP and SIGTERM, and a job \
-        in a process group of its own, before its end record says it ended (rc={exitRc}, pgids \
-        {pgids}, gone {gone})"
+  let name := "own-exit"
+  let file (what : String) := s!"{dir}/{name}.{what}"
+  let kept := s!"{untilExists dir (file "over")}; echo finished >> {file "kept"}"
+  -- the program exits once `go` exists, so that each job's group is read while both run
+  IO.FS.writeFile (file "sh")
+      (s!"nohup sh -c '{kept}' > /dev/null 2>&1 & {recordJob dir "kept"}\n" ++
+        s!"set -m\n{listener dir name "left"}\nset +m\n" ++
+        s!"{untilExists dir (file "go")}\nexit 37\n")
+  let (_, _, _) ← e.cli #["start", name, "/bin/sh", file "sh"]
+  try
+    let jobs ← ["kept", "left"].mapM fun job => pidAt s!"{dir}/{job}"
+    let groups ← jobs.mapM groupOf
+    IO.FS.writeFile (file "go") ""
+    let (exitRc, _, _) ← e.cli #["wait", name]
+    let outlive ← jobs.mapM runs
+    let heard ← hangUps dir "left"
+    IO.FS.writeFile (file "over") ""
+    let finished ← awaitPath (file "kept")
+    expect
+        (exitRc == 37 && jobs.all (·.isSome) && groups[0]? != groups[1]? && outlive.all id &&
+          heard == 0 &&
+          finished)
+        s!"a job started with nohup and a job in a process group of its own run on, unsignalled, \
+          once their session's program ends, and the first finishes its work (rc={exitRc}, groups \
+          {groups}, run on {outlive}, heard {heard}, finished {finished})"
+  finally
+    IO.FS.writeFile (file "go") ""
+    IO.FS.writeFile (file "over") ""
 
-/-- A wait the daemon read before a program ended by itself hears how it ended only once a job of
-its process group that ignores SIGHUP and SIGTERM is gone. Anything left running is ended here, so
-a failed check leaves nothing behind. -/
+/-- A wait the daemon read before a program ended by itself hears how it ended at once
+(`stops_exactly`): while a job of its process group that ignores a hang-up still runs, which ends
+only once told to, so a failed check leaves nothing behind. -/
 private def groupWaitChecks (e : Env) : IO Unit := do
   let dir ← groupDir e
+  let name := "own-wait"
+  let file (what : String) := s!"{dir}/{name}.{what}"
   -- a wait that the daemon has read before the program ends by itself: the daemon reads it no
   -- later than an info sent after it, which it answers before the program, waiting for `go`, can
   -- end
-  IO.FS.writeFile s!"{dir}/own.sh"
-      (s!"{stubbornJob} {recordJob dir "own"}\n" ++
-        s!"while [ ! -e {dir}/go ]; do sleep 0.05; done\nexit 41\n")
-  let (ownStartRc, _, _) ← e.cli #["start", "wo", "/bin/sh", s!"{dir}/own.sh"]
+  IO.FS.writeFile (file "sh")
+      (s!"(trap '' HUP; {untilExists dir (file "over")}) & {recordJob dir "own"}\n" ++
+        s!"{untilExists dir (file "go")}\nexit 41\n")
+  let (ownStartRc, _, _) ← e.cli #["start", name, "/bin/sh", file "sh"]
   let own ← pidAt s!"{dir}/own"
-  let socket := s!"{e.dir}/wo.sock"
+  let socket := s!"{e.dir}/{name}.sock"
   let waiterRaw ← Os.Shell.unixConnect socket
   let registered ←
     match waiterRaw with
@@ -732,9 +761,9 @@ private def groupWaitChecks (e : Env) : IO Unit := do
             pure (answered matches .done)
           finally
             Os.Shell.close control
-  IO.FS.writeFile s!"{dir}/go" ""
-  -- the first message the wait hears of how the session ended, and whether the job had ended
-  -- when it did
+  IO.FS.writeFile (file "go") ""
+  -- the first message the wait hears of how the session ended, and whether the job still ran when
+  -- it did
   let told ← IO.mkRef (none : Option (Linger.Session.Wire.Msg × Bool))
   let decoder ← IO.mkRef ({} : Linger.Session.Wire.Decoder)
   let heard ←
@@ -742,7 +771,7 @@ private def groupWaitChecks (e : Env) : IO Unit := do
     | .error _ =>
       pure false
     | .ok waiter =>
-      await "the wait of wo to hear how wo ended" do
+      await s!"the wait of {name} to hear how it ended" do
           let revs ← Os.Shell.poll #[waiter] #[Os.Shell.POLLIN] 100
           if revs[0]! &&& (Os.Shell.POLLIN ||| Os.Shell.POLLHUP ||| Os.Shell.POLLERR) == 0 then
             return false
@@ -757,24 +786,16 @@ private def groupWaitChecks (e : Env) : IO Unit := do
               | .ended _ | .exited _ | .saved _ => true
               | _ => false
           if let some m := ending then
-            let jobEnded ←
-              match own with
-              | some pid =>
-                hasEnded pid
-              | none =>
-                pure false
-            told.set (some (m, jobEnded))
+            told.set (some (m, ← runs own))
             return true
           return false
   if let .ok waiter := waiterRaw then
     Os.Shell.close waiter
-  if let some pid := own then
-    discard <| e.signalOwn pid 9
+  IO.FS.writeFile (file "over") ""
   let heardFirst ← told.get
   expect (ownStartRc == 0 && registered && heard && heardFirst == some (.ended (.exited 41), true))
-      s!"a wait the daemon read before a program's own end hears how it ended only once a job \
-        of its group that ignores SIGHUP and SIGTERM has ended (registered {registered}, heard \
-        {reprStr heardFirst})"
+      s!"a wait the daemon read before a program's own end hears how it ended while a job of its \
+        group still runs (registered {registered}, heard {reprStr heardFirst})"
 
 /-- Focus reports reach the program. One that enabled focus reporting reads nothing from a
 watcher, then `Session.focusReport true` when a client that can type attaches and
@@ -1352,64 +1373,71 @@ def closeChecks (e : Env) : IO Unit := do
   closeFeedback e
   deathChecks e
 
-/-- What `stubbornKillRun` saw: whether the kill ended the session by SIGKILL, and how long the
-kill took. -/
+/-- What `stubbornKillRun` saw: how the two kills went (`Env.endByForce`), and whether a second one
+ended the session by force. -/
 structure StubbornKill where
-  /-- The kill returned 0 and the session's record says SIGKILL ended its program. -/
+  /-- How the two kills went. -/
+  forced : Forced
+  /-- The first kill waited, the second and then the first returned 0, and the session's record
+  says SIGKILL ended its program. -/
   killed : Bool
-  /-- How long the kill took, in milliseconds. -/
-  ms : Nat
 
-/-- Kill a session whose program ignores SIGHUP, which lasts until the SIGKILL its grace ends in:
-the kill's time is a claim about time, that the ending waits out one grace (`Stop.grace`) and no
-more, which the perf suite reports. -/
+/-- Kill a session whose program ignores the hang-up and SIGTERM, which ends only once a second kill
+ends it by force: how long that one takes is a claim about time, which the perf suite reports. -/
 def stubbornKillRun (e : Env) : IO StubbornKill := do
   let name := "stubborn-kill"
   let trapFile := s!"{e.dir}/{name}.trapped"
-  e.typeIn name #[s!"exec sh -c \"trap '' HUP; : > {trapFile}; while :; do sleep 1; done\""]
+  e.typeIn name #[s!"exec sh -c \"trap '' HUP TERM; : > {trapFile}; {whileExists trapFile}\""]
   let trapped ← awaitPath trapFile
-  let start ← Os.Shell.monotonicMs
-  let (killRc, _, _) ← e.cli #["kill", name]
-  let ms := (← Os.Shell.monotonicMs) - start
-  let (_, record, _) ← e.cli #["ls", "--porcelain", name]
-  return { killed := trapped && killRc == 0 && has record "\"signal\":9", ms }
+  let forced ← e.endByForce name
+  let record := (← e.reading name #["ls", "--porcelain", name]).out
+  return { forced,
+           killed :=
+             trapped && forced.waited && forced.first == some 0 && forced.second == some 0 &&
+               has record "\"signal\":9" }
 
-/-- A kill returns once its session has ended, however the program treats SIGHUP: one that ignores
-it lasts until the SIGKILL its grace ends in. The kill's SIGHUP reaches the program's whole group
-(`Stop.ending`): a job of the group that traps it hears it, and ends, before that SIGKILL. -/
+/-- A program that ignores the hang-up a kill sends, and SIGTERM, runs on, the kill waiting for it
+and saying so, until a second kill ends it by force; and both then answer that the session ended
+(`stops_exactly`, `kill_waits_for_program`). -/
 private def stubbornKillChecks (e : Env) : IO Unit := do
-  let trapFile := s!"{e.dir}/w7.trapped"
-  let jobFile := s!"{e.dir}/w7.job"
-  let heardFile := s!"{e.dir}/w7.heard"
-  -- the job sets its trap before the program ignores SIGHUP, which it would otherwise inherit
-  let job := s!"(trap ': > {heardFile}; exit 0' HUP; : > {jobFile}; while :; do sleep 1; done) &"
-  let started := s!"while [ ! -e {jobFile} ]; do sleep 1; done"
-  e.typeIn "w7"
-      #[s!"exec sh -c \"{job} trap '' HUP; {started}; : > {trapFile}; while :; do sleep 1; done\""]
-  let trapped ← awaitPath trapFile
-  let (stubbornRc, _, _) ← e.cli #["kill", "w7"]
-  let (_, stubbornInfo, _) ← e.cli #["ls", "--porcelain", "w7"]
-  expect (trapped && stubbornRc == 0 && has stubbornInfo "\"signal\":9")
-      "kill ends a program that ignores SIGHUP"
-  let heard ← System.FilePath.pathExists heardFile
-  expect (trapped && heard)
-      "a kill's SIGHUP reaches a job of the program's group, which hears it before the SIGKILL"
+  let stubborn ← stubbornKillRun e
+  expect stubborn.killed
+      s!"a second kill ends by force a program that ignores the first one's hang-up, and both \
+        answer 0 (waited {stubborn.forced.waited}, exits {stubborn.forced.first} and \
+        {stubborn.forced.second})"
 
-/-- A session's end ends a job of its terminal session that ignores SIGHUP after its program exits
-by itself, at the grace that ends in SIGKILL. -/
-private def stubbornEndChecks (e : Env) : IO Unit := do
-  let job9 := s!"{e.dir}/w9.job"
-  e.typeIn "w9" #[s!"exec sh -c \"trap '' HUP; sleep 600 & echo \\$! > {job9}; exit 37\""]
-  let (ownRc, _, _) ← e.cli #["wait", "w9"]
-  let ownEnded ← jobEnds e job9
-  expect (ownRc == 37 && ownEnded)
-      s!"a session's end ends a job of its terminal session that ignores SIGHUP (rc={ownRc})"
+/-- A program that is stopped, as one a person suspended, hears a kill's hang-up all the same, since
+a kill sends its group SIGCONT after it (`stops_exactly`): it saves what it holds and ends by
+itself. -/
+private def stoppedKillChecks (e : Env) : IO Unit := do
+  let name := "stopped-kill"
+  let heard := s!"{e.dir}/{name}.heard"
+  let script := s!"trap ': > {heard}; exit 6' HUP; echo set-$((40+2)); kill -STOP $$; sleep 600"
+  let (startRc, _, _) ← e.cli #["start", name, "/bin/sh", "-c", script]
+  let set ← e.awaitCapture name "set-42"
+  let halted ←
+    match ← e.program name with
+    | some program =>
+      try
+        await s!"the program of {name} to stop itself" (stopped program.pid)
+      finally
+        program.close
+    | none =>
+      pure false
+  let forced ← e.endByForce name
+  let record := (← e.reading name #["ls", "--porcelain", name]).out
+  expect
+      (startRc == 0 && set && halted && forced.first == some 0 && forced.second.isNone &&
+        (← System.FilePath.pathExists heard) &&
+        has record "\"exit\":6")
+      s!"a kill's hang-up reaches a program that is stopped, which ends by itself (stopped \
+        {halted}, exits {forced.first} and {forced.second}, {record.trimAscii})"
 
 /-- `wait` and `kill`: a wait returns the program's status, or how a signal ended it, and a kill
-returns once its session has ended, ending every job of the session's terminal session with it and
-discarding a saved session with no daemon. A program that ignores SIGHUP is the stubborn checks'
-(`stubbornKillChecks`, `stubbornEndChecks`) and the group checks' (`groupKillChecks`,
-`groupExitChecks`, `groupWaitChecks`). -/
+returns once its session has ended, leaving the jobs that outlive a hang-up running and discarding
+a saved session with no daemon. A program that takes its time to end or ignores the hang-up, and
+what a program leaves behind, are other checks' (`savingKillChecks`, `stubbornKillChecks`,
+`stoppedKillChecks`, `groupExitChecks`, `groupWaitChecks`). -/
 private def waitChecks (e : Env) : IO Unit := do
   -- 7. wait returns the exit status. `typeIn` types its command into the session
   -- shell, so the command must `exec` to make its status the shell's. The status is the
@@ -1422,14 +1450,17 @@ private def waitChecks (e : Env) : IO Unit := do
   let (termRc, _, termErr) ← e.cli #["wait", "w3"]
   expect (termRc == 143 && has termErr "killed by signal 15")
       s!"wait reports a death by signal (rc={termRc})"
-  -- The session ends with its program, even while a background job holds its terminal, and
-  -- the job ends with it.
-  let jobFile := s!"{e.dir}/w4.job"
-  e.typeIn "w4" #[s!"sleep 600 & echo $! > {jobFile}; exec sh -c 'sleep 0.5; exit 3'"]
+  -- The session ends with its program, even while a background job holds its terminal, and the
+  -- job, of an interactive shell with job control, runs on.
+  let job4 := s!"{e.dir}/w4.job"
+  e.typeIn "w4" #[s!"sleep 600 & {recordJob e.dir "w4.job"}; exec sh -c 'sleep 0.5; exit 3'"]
   let waited ← e.cliTimeout #["wait", "w4"] hangMs
-  let jobEnded ← jobEnds e jobFile
-  expect (waited.map (·.1) == some 3 && jobEnded)
-      "a session ends with its program while a background job holds its terminal, and so does the job"
+  let left4 ← pidAt job4
+  let runs4 ← runs left4
+  if let some pid := left4 then
+    discard <| e.signalOwn pid 9
+  expect (waited.map (·.1) == some 3 && runs4)
+      "a session ends with its program while a background job holds its terminal, and the job runs on"
   -- A session that ended with nobody waiting still answers, from its name's end record, and
   -- stays listed as ended with its status.
   e.typeIn "w5" #["exec sh -c 'exit 37'"]
@@ -1484,15 +1515,17 @@ private def waitChecks (e : Env) : IO Unit := do
         (killedRecord.bind (·.lookup "state")).isNone)
       s!"ls of a killed session lists how it ended, killed by its hangup, with nothing unread \
         (rc={killedRowRc}, {killedRow.trimAscii.toString}, {killedInfo.trimAscii.toString})"
-  -- Nothing of the session's terminal session outlives it: not a background job of a shell
-  -- that kill ends, nor one that ignores SIGHUP after its program exits by itself
-  -- (`stubbornEndChecks`).
+  -- A job started with nohup outlives a kill of the shell that started it, whatever that shell
+  -- passes on to its jobs as it ends, as bash passes a hang-up on.
   let job8 := s!"{e.dir}/w8.job"
-  e.typeIn "w8" #[s!"sleep 600 & echo $! > {job8}"]
-  let started ← awaitPath job8
-  let (bgKillRc, _, _) ← e.cli #["kill", "w8"]
-  let bgEnded ← jobEnds e job8
-  expect (started && bgKillRc == 0 && bgEnded) "kill ends the session's background jobs"
+  e.typeIn "w8" #[s!"nohup sleep 600 > /dev/null 2>&1 & {recordJob e.dir "w8.job"}"]
+  let left8 ← pidAt job8
+  let (nohupRc, _, _) ← e.cli #["kill", "w8"]
+  let runs8 ← runs left8
+  if let some pid := left8 then
+    discard <| e.signalOwn pid 9
+  expect (nohupRc == 0 && runs8)
+      s!"a job started with nohup outlives a kill of its shell (rc={nohupRc}, runs on {runs8})"
   -- With no daemon, kill discards a saved session, and then finds none.
   let savedPath := s!"{e.dir}/w-saved.ckpt"
   IO.FS.writeBinFile savedPath
@@ -1554,12 +1587,12 @@ private def lossChecks (e : Env) (cols rows : UInt32) (receiver : Vt) (emptyTitl
       "wait exits 125, its outcome unknown, when the daemon disappears"
 
 /-- However long a wait has lasted, the kill that ends its session tells it how the program ended,
-and so does an attached client. The program ignores SIGHUP, so the daemon's ending lasts until
-SIGKILL ends it, and the wait began longer ago than its patience for a name held with no daemon
+and so does an attached client. The program ignores SIGHUP, so that a second kill ends it by force
+(`Env.endByForce`), and the wait began longer ago than its patience for a name held with no daemon
 answering. -/
 private def patienceChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   let trap10 := s!"{e.dir}/w10.trapped"
-  e.typeIn "w10" #[s!"exec sh -c \"trap '' HUP; : > {trap10}; while :; do sleep 1; done\""]
+  e.typeIn "w10" #[s!"exec sh -c \"trap '' HUP; : > {trap10}; {whileExists trap10}\""]
   let trapped10 ← awaitPath trap10
   let longWaiter ←
     launch
@@ -1572,7 +1605,7 @@ private def patienceChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   -- ends the session, which only that span passing makes it, and load only lengthens the span
   IO.sleep (Linger.App.Wait.heldNameMs + 1000).toUInt32
   let stillWaiting := (← longWaiter.tryWait).isNone
-  let (longKillRc, _, _) ← e.cli #["kill", "w10"]
+  let forced ← e.endByForce "w10"
   let longCode ← waitOrKill longWaiter hangMs
   let longErr ← longWaiter.stderr.readToEnd
   let viewerOut ← IO.mkRef ByteArray.empty
@@ -1580,7 +1613,7 @@ private def patienceChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   let viewerCode ← viewer.awaitExit
   viewer.bye (sendDetach := false)
   expect
-      (trapped10 && stillWaiting && longKillRc == 0 && longCode == some 137 &&
+      (trapped10 && stillWaiting && forced.first == some 0 && longCode == some 137 &&
         has longErr "killed by signal 9")
       s!"a wait older than its patience hears how the killed program ended (rc={longCode})"
   expect (viewing && viewerTold && viewerCode == 137)
@@ -2345,9 +2378,8 @@ private def keptHistoryChecks (e : Env) (cols rows : UInt32) : IO Unit := do
         history ({erased.scrollback.length} rows after it)"
 
 /-- Attach, detach, reattach, mirroring, waiting, hand-back and scrollback, a client's death, the
-look again at a daemon that closes the attach before it lets it in, and that nothing of an ended
-session's terminal session outlives it, on a pty of `cols` by `rows`, the attach suite's checks
-that wait out no grace or patience. -/
+look again at a daemon that closes the attach before it lets it in, on a pty of `cols` by `rows`,
+the attach suite's checks that wait out no program's work and no patience. -/
 private def mainChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   sigkillChecks
   closeChecks e
@@ -2490,9 +2522,10 @@ private def mainChecks (e : Env) (cols rows : UInt32) : IO Unit := do
 /-- The attach suite: attach, detach, reattach, mirroring, waiting, hand-back and scrollback, a
 client's death, that input reaches no record, the alerts of another session's ask, the refusal of
 a daemon an older linger started, the look again at a daemon that closes the attach before it lets
-it in, an attach that can start no thread, and that nothing of an ended session's terminal session
-outlives it. The checks that wait out an alert's window, a stop's grace, an older daemon's silence
-or a wait's patience, and the attach that can start no thread, run beside the rest, each on
+it in, an attach that can start no thread, and that a kill waits for the program it asks to end,
+which only a second one ends by force, and signals nothing a program leaves behind. The checks that
+wait out an alert's window, a program that saves its work, an older daemon's silence or a wait's
+patience, and the attach that can start no thread, run beside the rest, each on
 sessions of its own (`together`), once the secret checks, which read every file of the state
 directory, have run: the alerts, which every ask of their directory bears on, the older daemons,
 which serve one connection, and the patience's attached client, which samples every daemon of its
@@ -2505,8 +2538,8 @@ def run : IO UInt32 :=
     let rows : UInt32 := 24
     together
         [alertChecks (← e.apart "alerts"), olderDaemonChecks (← e.apart "older"),
-          olderSendChecks (← e.apart "sent"), stubbornKillChecks e, stubbornEndChecks e,
-          groupKillChecks e, groupExitChecks e, groupWaitChecks e,
+          olderSendChecks (← e.apart "sent"), stubbornKillChecks e, stoppedKillChecks e,
+          savingKillChecks e, groupExitChecks e, groupWaitChecks e,
           patienceChecks (← e.apart "patience") cols rows,
           heldPasteChecks (← e.apart "held-paste") cols rows,
           threadlessChecks (← e.apart "threadless") cols rows,

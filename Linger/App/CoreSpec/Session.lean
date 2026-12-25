@@ -17,9 +17,9 @@ namespace Linger.App
 program's outcome and a session's ending give. -/
 @[expose, reducible]
 def AnswersTrue.of {V W Plan : Type} (store : Session.Checkpoint.Store V) (I : Import.Importer W)
-    (K : Client.Policy V) (P : Session.Process) (M : Session.Machine V Plan)
+    (K : Client.Policy V) (M : Session.Machine V Plan)
     (afterSave : List UInt8 → Option (List UInt8)) : Prop :=
-  AnswersTrue store I K P M.outcomeFields M.endingFields afterSave
+  AnswersTrue store I K M.outcomeFields M.endingFields afterSave
 
 /-- **What linger bounds** (`Bounded`), of a session machine `M`: how it boots, loads a handoff and
 steps, its connections, the record fields its snapshot holds and the tick it asks for. -/
@@ -73,13 +73,12 @@ def WritesClean.of {V P Plan : Type} (L : Display.Listings) (J : Serve.Json)
   WritesClean L J M.boot M.load M.step M.infoText Sel titleAnsi titleUpdate screenText history
     leaveFrom
 
-/-- **A kill is told within `Kill.stopPathMs`** (`KillTold`), of a session machine `M`: how it
-boots, loads a handoff and steps, the record an identifier finds among its connections and its
-connections. -/
+/-- **A kill waits for its program and for nothing else** (`KillWaits`), of a session machine `M`:
+how it boots, loads a handoff and steps, the record an identifier finds among its connections and
+its connections. -/
 @[expose, reducible]
-def KillTold.of {V Plan : Type} (M : Session.Machine V Plan) (P : Session.Process)
-    (gone : UInt32 → Nat → Nat → Bool) (member reaches : Nat → Nat → Bool) : Prop :=
-  KillTold M.boot M.load M.step M.client? M.peers P gone member reaches
+def KillWaits.of {V Plan : Type} (M : Session.Machine V Plan) (P : Session.Process) : Prop :=
+  KillWaits M.boot M.load M.step M.client? M.peers P
 
 /-- **An upgrade carries the session over** (`UpgradeContinues`), of a session machine `M`: how it
 boots, loads a handoff, steps and saves one, the terminal and record fields its snapshot holds,

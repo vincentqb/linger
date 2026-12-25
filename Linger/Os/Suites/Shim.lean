@@ -23,9 +23,10 @@ open Os.Checks (hangMs)
 initialize failed : IO.Ref Nat ←
   IO.mkRef 0
 
-/-- One check: print its `PASS` or `FAIL` line, counting a `FAIL` in `failed`. -/
+/-- One check: print its `PASS` or `FAIL` line, whole, as a suite's check does
+(`Verify.Harness.printLine`), counting a `FAIL` in `failed`. -/
 def check (name : String) (cond : Bool) : IO Unit := do
-  IO.println s!"{if cond then "PASS" else "FAIL"} {name}"
+  Verify.Harness.printLine s!"{if cond then "PASS" else "FAIL"} {name}"
   unless cond do
     failed.modify (· + 1)
 
@@ -441,36 +442,6 @@ def readJob (master : UInt32) : IO (Option UInt32) := do
         return digits.toNat?.map UInt32.ofNat
   return none
 
-/-- `signalSession` reaches the other processes of a session, and nothing outside it. -/
-def testSignalSession : IO Unit := do
-  let (leader, master) ← spawnPty 80 24 "" "sh" #["-c", "sleep 60 & echo job=$!; wait"]
-  let outsider ← IO.Process.spawn { cmd := "sleep", args := #["60"] }
-  try
-    let job ← readJob master
-    let before ← signalSession leader 0
-    let reached ← signalSession leader 9
-    let deadline := (← monotonicMs) + hangMs
-    let mut after := reached
-    while after != 0 && (← monotonicMs) < deadline do
-      IO.sleep 20
-      after ← signalSession leader 0
-    let jobGone ←
-      match job with
-      | some pid =>
-        do
-          pure !(← alive pid)
-      | none =>
-        pure false
-    check "signalSession reaches the other processes of a session"
-        (job.isSome && before == 1 && reached == 1 && after == 0 && jobGone)
-    check "signalSession reaches nothing outside the session" (← alive outsider.pid)
-  finally
-    discard <| Os.Shell.signalChild outsider.pid 9
-    discard <| outsider.wait
-    Os.Shell.close master
-    discard <| Os.Shell.signalChild leader 9
-    discard <| reap leader
-
 /-- How the child `pid` ended, once `reapNohang` reaps it or the hang guard passes. -/
 def ending (pid : UInt32) : IO Reaped := do
   let deadline := (← monotonicMs) + hangMs
@@ -505,18 +476,17 @@ def testSignalChild : IO Unit := do
       | none =>
         pure false
     let sent ← signalChild leader 9
-    -- the job, whose session the unreaped leader keeps, ends with it
-    discard <| signalSession leader 9
+    -- the job, whose group's id the unreaped leader keeps, ends with it
+    discard <| signalGroup leader 9
     let ended ← ending leader
     let after ← signalChild leader 0
     check "signalChild signals this process's own child until it is reaped, and no other process"
         (job.isSome && refused && sent && ended == .signaled 9 && !after)
   finally
     Os.Shell.close master
-    -- only while the leader is not reaped is its session's id its own
+    -- only while the leader is not reaped is its group's id its own
     if (← peekNohang leader) != .unreapable then
-      discard <| signalSession leader 9
-      discard <| signalChild leader 9
+      discard <| signalGroup leader 9
       discard <| ending leader
 
 /-- A pin (`pin`) signals the process its judgement accepted until that process is reaped, and
@@ -647,6 +617,16 @@ def childrenOf (pid : UInt32) : IO (List String) := do
       | parent :: child :: _ => if parent == toString pid then some child else none
       | _ => none
 
+/-- End the job `job` of a shell this process started, which a failed check left running and which
+no process but that shell or init reaps, through a pin (`withPin`): its pid gets a signal only
+while `ps` says that the process it names runs this executable's child `mark`. -/
+def endJob (job : Option UInt32) (mark : String) : IO Unit := do
+  if let some job := job then
+    let runs : IO Bool := do
+      let out ← IO.Process.output { cmd := "ps", args := #["-o", "args=", "-p", toString job] }
+      return out.stdout.contains mark
+    discard <| withPin job runs (·.signal 9)
+
 /-- A job in its terminal's background that sets the terminal stops itself, as tcsetattr(3) would
 have stopped it, before it runs `stty`: the background job of a shell with job control, on a pty,
 is seen stopped with no child, and once the shell has brought it to the foreground its terminal is
@@ -676,10 +656,8 @@ def testTermBackground : IO Unit := do
   let raw := lineAfter text "GOT:" == some (typedText rawTyped)
   check "a background job brought to the foreground sets its terminal raw, and back"
       (raw && lineAfter text "RESTORED:" == some "true")
-  -- a job left running is no child of this process but is in the session of the shell, which is,
-  -- and which is not reaped yet: the session's signal reaches the job, and nothing outside it
   unless raw do
-    discard <| signalSession pid 9
+    endJob job "--term-raw"
   Os.Shell.close master
   discard <| Os.Shell.signalChild pid 9
   let _ ← reap pid
@@ -715,9 +693,8 @@ def testTermIgnored : IO Unit := do
   check "a background job that ignores SIGTTOU sets its terminal, and back, unstopped"
       (job.isSome && lineAfter text "SET:" == some "true" &&
         lineAfter text "RESTORED:" == some "true")
-  -- a job left running is in the session of the shell, this process's unreaped child
   unless text.contains "PROBE-END" do
-    discard <| signalSession pid 9
+    endJob job "--term-set"
   Os.Shell.close master
   discard <| Os.Shell.signalChild pid 9
   let _ ← reap pid
@@ -759,10 +736,8 @@ def testTermOrphaned : IO Unit :=
     let failed := (lineAfter text "THREW:").any (·.contains "Input/output error")
     check "a background job of an orphaned group fails to set its terminal, with EIO, unstopped"
         (job.isSome && front == some pid && failed)
-    -- a job left running, whose subshell has ended, is still in the session of the shell, this
-    -- process's unreaped child
     unless text.contains "PROBE-END" do
-      discard <| signalSession pid 9
+      endJob job "--term-orphan"
     let _ ← write master "\n".toUTF8 0
     Os.Shell.close master
     let _ ← reap pid
@@ -2112,7 +2087,6 @@ def allChecks : IO UInt32 := do
   testProcessSelectors
   testReapEnding
   testPeekKeepsChild
-  testSignalSession
   testSignalChild
   testPin
   testZeroLengthRead

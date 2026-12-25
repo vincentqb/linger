@@ -120,26 +120,22 @@ private def Reading.look (r : Reading) (fd : UInt32) (late : Bool) : IO (Option 
       return none
     return some (r.feed bs late)
 
-/-- One connected info conversation, bounded by an absolute request window, which ends the wait
-and not the reading: once it has passed, the reader reads what waits, however many reads that
-takes, and waits for nothing more, so that how late it looks changes when it answers, never what.
-What it reads after the window is at most the reply's cap and one frame more, so a peer that
-keeps writing cannot extend it. Only `done` completes an answer; a failed prefix is never
-returned as info. The answer is read as this linger names its fields (`Wire.named`): a daemon an
-earlier linger started names its wire level `protocol`, which an attach, a watch, a listing and
-`serve`'s records read as its `wire`. With no window, the window is the process's `replyMs`, the
-hang bound (`patient`), as for `upgrade` and `rename`, which refuse a daemon that does not answer
-within it. What the conversation came to: the answer's fields, or why it gave none, with what that
-tells of the daemon (`Start.Look`): a connection lost before an answer completed, `lost`, as one
-whose read or write failed; no answer within the window, `silent` (`infoSilent`); the daemon's
-telling how its session ended first, `ending`; and any other answer, which is no answer this linger
-reads, `refused`. -/
-def askInfo (fd : UInt32) (stopAt : Option Nat := none) :
+/-- Read the answer of a daemon asked for its `info` on the connection `fd`, bounded by an absolute
+request window, which ends the wait and not the reading: once it has passed, the reader reads what
+waits, however many reads that takes, and waits for nothing more, so that how late it looks changes
+when it answers, never what. What it reads after the window is at most the reply's cap and one frame
+more, so a peer that keeps writing cannot extend it. Only `done` completes an answer; a failed
+prefix is never returned as info. The answer is read as this linger names its fields (`Wire.named`):
+a daemon an earlier linger started names its wire level `protocol`, which an attach, a watch, a
+listing and `serve`'s records read as its `wire`. With no window, the window is the process's
+`replyMs`, the hang bound (`patient`), as for `upgrade` and `rename`, which refuse a daemon that
+does not answer within it. What the conversation came to: the answer's fields, or why it gave none,
+with what that tells of the daemon (`Start.Look`): a connection lost before an answer completed,
+`lost`, as one whose read or write failed; no answer within the window, `silent` (`infoSilent`); the
+daemon's telling how its session ended first, `ending`; and any other answer, which is no answer
+this linger reads, `refused`. -/
+def readAnswer (fd : UInt32) (stopAt : Option Nat := none) :
     IO (Except (Linger.Session.Start.Look × String) (List (String × String))) := do
-  try
-    Client.sendMsg fd .info
-  catch err =>
-    return .error (.lost, toString err)
   let deadline := stopAt.getD ((← monotonicMs) + Linger.Session.process.replyMs)
   let mut reading : Reading := {}
   repeat
@@ -161,6 +157,17 @@ def askInfo (fd : UInt32) (stopAt : Option Nat := none) :
     | some (.finished answer) =>
       return answer
   return .error (.silent, infoSilent)
+
+/-- One connected info conversation: ask the daemon on `fd` for its `info`, and read its answer as
+`readAnswer` does, within the window that ends at `stopAt`; a connection lost, `lost`, when the ask
+cannot be written. -/
+def askInfo (fd : UInt32) (stopAt : Option Nat := none) :
+    IO (Except (Linger.Session.Start.Look × String) (List (String × String))) := do
+  try
+    Client.sendMsg fd .info
+  catch err =>
+    return .error (.lost, toString err)
+  readAnswer fd stopAt
 
 /-- `askInfo`'s answer, or, when it gave none, a failure that says why. -/
 def readInfo (fd : UInt32) (stopAt : Option Nat := none) : IO (List (String × String)) := do

@@ -172,8 +172,8 @@ code_grep '^[[:space:]]+for _ in List[.]range [(]maxClients - rt[.]conns[.]lengt
 # closed once it read what it was owed or as its one grace period, the process's `drainTimeoutMs`,
 # ends, and one that connects meanwhile is not waited for (`drain`).
 for tie in \
-  'private def endedRound [(]limitMs : Nat[)] [(]login : Bool[)] [(]latest : IO[.]Ref [(]Rt M[)][)] [(]rt : Rt M[)] : IO [(]Rt M[)] := do let [(]polled, events[)] ← pollRound rt [(]some limitMs[)] latest[.]set polled let now ← monotonicMs let events ← observing polled login events let stepped ← pump [{] polled with exiting := false [}] [(]events [+][+] [[][.]tick now[]][)] let [(]rt, _[)] ← collectAll [{] stepped with exiting := true [}] latest[.]set rt rt[.]afterRound' \
-  'let mut rt := rt for c in rt[.]conns do rt := [(]← runEffect rt [(][.]close c[.]fd[.]toNat[)][)][.]1 let gone := [(]M[.]peers rt[.]st[)][.]map fun peer => Event[.]closed peer[.]id rt ← pump [{] rt with exiting := false [}] gone rt := [{] rt with exiting := true [}] latest[.]set rt let deadline := [(]← monotonicMs[)] [+] Linger[.]Session[.]process[.]drainTimeoutMs while rt[.]conns[.]any [(]·[.]closeBy[.]any [(]· ≤ deadline[)][)] do rt ← endedRound saveCheckMs login latest rt return rt'; do
+  'private def endedRound [(]limitMs : Option Nat[)] [(]login : Bool[)] [(]latest : IO[.]Ref [(]Rt M[)][)] [(]rt : Rt M[)] : IO [(]Rt M[)] := do let [(]polled, events[)] ← pollRound rt limitMs latest[.]set polled let now ← monotonicMs let events ← observing polled login events let stepped ← pump [{] polled with exiting := false [}] [(]events [+][+] [[][.]tick now[]][)] let [(]rt, _[)] ← collectAll [{] stepped with exiting := true [}] latest[.]set rt rt[.]afterRound' \
+  'let mut rt := rt for c in rt[.]conns do rt := [(]← runEffect rt [(][.]close c[.]fd[.]toNat[)][)][.]1 let gone := [(]M[.]peers rt[.]st[)][.]map fun peer => Event[.]closed peer[.]id rt ← pump [{] rt with exiting := false [}] gone rt := [{] rt with exiting := true [}] latest[.]set rt let deadline := [(]← monotonicMs[)] [+] Linger[.]Session[.]process[.]drainTimeoutMs while rt[.]conns[.]any [(]·[.]closeBy[.]any [(]· ≤ deadline[)][)] do rt ← endedRound [(]some saveCheckMs[)] login latest rt return rt'; do
   flat_has "$daemon_code" "$tie" \
     || fail "an ended session is served other than by the loop's rounds until its name is free, or its connections are let go before they read what they were owed: $tie"
 done
@@ -311,51 +311,39 @@ done
   && [ "$(code_count '(^|[^[:alnum:]_])programEnv([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' \
       'Linger/*/WorldCode/*.lean')" -eq 1 ] \
   || fail "a program starts on a terminal other than as the daemon's one start does, or with an environment other than Linger.Session.process.programEnv's"
-# A session's end sends its program's process group, at once, and the rest of its terminal
-# session the signals of the process's `ending`, SIGHUP and then SIGKILL at the grace
-# (`stops_exactly`, over the world claims `Os.Signal.Group` and `Signal.Ends`, which their checks
-# and the attach suite test), while the program is unreaped, by every ending alike, a kill's, a
-# stop signal's and the program's own (`stopProgram`: `stopChild` unless the program has ended,
-# `endSession` once it has), and only then tells anyone how the session ended
-# (`step_ending_order`) or writes the end record. A program the daemon took over from an older one
-# is signalled through its pidfd, and its group and terminal session by its pid only while that
-# pidfd says its new parent has not reaped it (`Program.unreaped`), since its pid may name another
-# process after. A stop that cannot send a signal reports it and sends the next all the same.
+# A daemon signals its session's program, that program's process group alone, and only as its
+# session asks (`stops_exactly`, over the world claims `Os.Signal.Group` and `Signal.Ends`, which
+# their checks and the attach suite test): it never signals a job in a group of its own, nor
+# anything on a clock. A kill asks for the process's `stop` of whether a kill asked before, SIGHUP,
+# as closing the program's terminal would, and SIGCONT after it, so that a stopped program hears it,
+# or SIGKILL (`Stop.askOf`); a signal to the daemon asks for the hang-up alone, however many come;
+# and once the program ended the daemon asks nothing of its group. It signals only while the program
+# is unreaped, a program it took over from an older daemon while its pidfd says that its new parent
+# has not reaped it (`Program.unreaped`), since its pid may name another process after, and a signal
+# it cannot send it reports. It waits for nothing there: it hears the program's end as it hears any
+# end, at a poll round, and tells its session the end the process's `programEnd` says, a killed
+# session's or its own program's.
 for tie in \
-  'match send[.]target with [|] [.]program => try match program[.]taken with [|] some pidfd => discard <[|] pidfd[.]signal send[.]signal [|] none => kill pid send[.]signal catch err => report s!"[^"]*" [|] [.]group => if ← program[.]unreaped then try discard <[|] signalGroup pid send[.]signal catch err => report s!"[^"]*" try discard <[|] signalSession pid send[.]signal catch err => report s!"[^"]*"' \
-  'try endAll program ended catch err => report s!"[^"]*"' \
-  'private def endSession [(]program : Program[)] : IO Unit := endAll program [(]pure true[)]'; do
+  'private def askProgram [(]program : Program[)] [(]ask : Linger[.]Session[.]Stop[.]Ask[)] : IO Unit := do unless ← program[.]unreaped do return try discard <[|] signalGroup program[.]pid ask[.]signal if ask == [.]hangUp then discard <[|] signalGroup program[.]pid sigcont catch err => report s!"[^"]*"' \
+  '[|] [.]stopProgram => do if rt[.]ending[.]isNone then askProgram rt[.]program [(]Linger[.]Session[.]process[.]stop rt[.]killed[)] return [(][{] rt with killed := true [}], [(][)][)] [|] [.]hangUp => do if rt[.]ending[.]isNone then askProgram rt[.]program [.]hangUp return [(]rt, [(][)][)]' \
+  'ended := ended [+][+] [[]Linger[.]Session[.]process[.]programEnd rt[.]killed outcome[]]'; do
   flat_has "$daemon_code" "$tie" \
-    || fail "a session's processes end other than by Session.process.ending: $tie"
+    || fail "a daemon signals its program other than as Session.process.stop says, or tells its session its end other than as Session.process.programEnd says: $tie"
 done
-# A stop sends each signal of the process's `ending` once, as the bound on a kill's path counts
-# its waits (`kill_told_within`): a program that still runs is ended with the rest of its group
-# and its terminal session in one pass, `stopChild`, whose looks wait for them all, and
-# `endSession` runs only once a wait said how the program ended, for what of its group and its
-# session outlives it; an upgraded image whose handoff does not load stops its program with
-# `stopChild` alone. The looks of the wait of a SIGKILL to the group send it again, to a process
-# started after a listing, and every other look only asks, since a second SIGHUP can mean
-# something else to a program, such as a reload.
-for tie in \
-  'let gone [(]signal : UInt32[)] : IO Bool := do if program[.]taken[.]isSome then programEnded else return [(]← programEnded[)] [&][&] [(]← signalSession program[.]pid signal[)] == 0' \
-  'for send in Linger[.]Session[.]process[.]ending do if ← gone 0 then return deliver program send let look : UInt32 := if send[.]target == [.]group [&][&] send[.]signal == 9 then 9 else 0 if ← within send[.]wait 50 [(]gone look[)] then return' \
-  'private def stopProgram [(]rt : Rt M[)] : IO Outcome := do match rt[.]ending with [|] some outcome => try endSession rt[.]program catch err => report s!"[^"]*" return outcome [|] none => stopChild rt[.]program' \
-  'discard <[|] stopChild [{] pid [}] discard <[|] reapNohang pid'; do
-  flat_has "$daemon_code" "$tie" \
-    || fail "a stop sends the signals of Session.process.ending other than once, or the looks of its SIGKILL send none: $tie"
-done
-[ "$(code_count '(^|[^[:alnum:]_.])endSession([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' \
-    'Linger/*/WorldCode/*.lean')" -eq 2 ] \
-  || fail "endSession runs other than in stopProgram, once a wait said how the program ended"
-# A kill reaches the same ending as a program's own end (`stops_exactly`,
-# `ending_protocol`): the stop runs `Session.Stop.ending` and answers how the program ended, which
-# the driver hands back to the session as `.stopped`, as the model's `Driver.feedback` says and
-# `daemon_performs_model` holds the driver to; every other ending asks for the stop first
-# (`step_ending_order`), and its answer goes unheard, since the ending stops the driver.
-flat_has "$daemon_code" '[|] [.]stopProgram => do let outcome ← stopProgram rt return [(][{] rt with ending := some outcome [}], outcome[)]' \
-  || fail "the daemon stops a program other than by Session.Stop.ending, or keeps how it ended from the session"
-code_grep '^[[:space:]]+[|] [.]stopProgram, outcome => [[][.]stopped outcome[]]$' 'Linger/Session/CoreSpec.lean' > /dev/null \
-  || fail "the driver no longer hands a stopped program's end back to the session"
+# The program's own signals to a process group: `askProgram`'s two, and the end of a probe of a
+# binary an upgrade names that has not answered in its time.
+group_signals="$(code_grep '(^|[^[:alnum:]_.])(kill|signalGroup) [(]?[[:alpha:]][[:alnum:]_]*[.][[:alpha:]]' \
+    'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*.lean' ':!Linger/*/WorldCode/Checks.lean' \
+  | sed -E 's/^([^:]+):[0-9]+:[[:space:]]*/\1: /')"
+[ "$group_signals" = 'Linger/Session/WorldCode/Daemon/Loop.lean: discard <| signalGroup program.pid ask.signal
+Linger/Session/WorldCode/Daemon/Loop.lean: discard <| signalGroup program.pid sigcont
+Linger/Session/WorldCode/Daemon/Writers.lean: discard <| (signalGroup child.pid 9).toBaseIO' ] \
+  && [ "$(code_count '(^|[^[:alnum:]_.])askProgram([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' \
+    'Linger/*/WorldCode/*.lean')" -eq 3 ] \
+  && [ "$(code_count '(^|[^[:alnum:]_.])killed := ' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*.lean')" -eq 2 ] \
+  && ! code_grep '[.]force([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*.lean' \
+  || fail "a program module signals a process group other than in askProgram, as a kill or a stop signal asks its session, or forgets that a kill asked:
+$group_signals"
 # A stop signal to the daemon reaches the session as its event (`step_signal_saves`): the signal
 # pipe carries it, and the daemon reads a round's bytes, each kind once, as `Os.Shell.signalRead`
 # reads them (the world claim `Os.Signal.Piped`, which its check tests), and ends the round as its
@@ -397,7 +385,7 @@ done
 # the checks of the world claims, which are no part of the program and read a pipe of their own.
 [ "$(code_grep '(^|[^[:alnum:]_.])signalRead([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Suites/*' \
     ':!Linger/*/WorldCode/Checks.lean' \
-    | grep -vc '^Linger/Session/WorldCode/Daemon/Loop[.]lean:[0-9]*:  kill signalGroup signalSession signalRead ')" -eq 1 ] \
+    | grep -vc '^Linger/Session/WorldCode/Daemon/Loop[.]lean:[0-9]*:  signalGroup sigcont signalRead ')" -eq 1 ] \
   || fail "the program reads the signal pipe other than once a round, in the daemon's poll, as Os.Signal.Piped's reads"
 # A daemon's checkpoint saves and record writes start on the writer of the call each is, the
 # disk's, as the process's `ask` decides (`bounded`): while one runs, a later one waits in place
@@ -416,14 +404,13 @@ flat_has "$daemon_code" 'def Offloop[.]ask [(]w : Offloop[)] [(]c : Linger[.]Ses
 # (`Process.awaits`). A writer that could not start leaves its calls to the loop, which the log
 # tells at once. The loop's module calls of the os package only what waits on no file system:
 # polls, reads and writes of the descriptors it holds, an accept, signals, a look whether a child
-# ended, ioctls of its terminal, the clocks, a nap and an upgrade's exec, and of /proc only the
-# list of its program's terminal session's processes (`signalSession`), which reads no process's
-# memory; it reads, writes or looks up no file, starts no thread or process, writes no standard
-# stream and calls the closures of the session's files only to hand them to the disk's writer,
-# each through its wrapper. Linger.Session.Suites.Robust stalls the log on a full FIFO and a read
-# of the names directory on a FIFO no writer opens, and checks that the daemon answers all the same.
+# ended, ioctls of its terminal, the clocks, a nap and an upgrade's exec; it reads, writes or looks
+# up no file, starts no thread or process, writes no standard stream and calls the closures of the
+# session's files only to hand them to the disk's writer, each through its wrapper.
+# Linger.Session.Suites.Robust stalls the log on a full FIFO and a read of the names directory on a
+# FIFO no writer opens, and checks that the daemon answers all the same.
 loop_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Daemon/Loop.lean)"
-flat_has "$loop_code" 'open Os[.]Shell [(]POLLIN POLLOUT POLLERR POLLHUP close setNonblock read poll write winsizeSet accept kill signalGroup signalSession signalRead peekNohang reapNohang echoOf monotonicMs realtimeS nap execImage[)]' \
+flat_has "$loop_code" 'open Os[.]Shell [(]POLLIN POLLOUT POLLERR POLLHUP close setNonblock read poll write winsizeSet accept signalGroup sigcont signalRead peekNohang reapNohang echoOf monotonicMs realtimeS execImage nap[)]' \
   && [ "$(code_count '(^|[^[:alnum:]_.])open Os([[:space:]]|[.]|$)' 'Linger/Session/WorldCode/Daemon/Loop.lean')" -eq 1 ] \
   && [ -z "$(code_grep '(^|[^[:alnum:]_])Os[.]Shell([^[:alnum:]_]|$)' 'Linger/Session/WorldCode/Daemon/Loop.lean' \
       | sed -E 's/^[^:]+:[0-9]+://' \
@@ -487,7 +474,7 @@ done
 for tie in \
   'private def daemonEntry [(]act : IO Answer[)] : IO Answer := do Linger[.]Session[.]Shell[.]Daemon[.]Writers[.]start let result ← act[.]toBaseIO if ← Linger[.]Session[.]Shell[.]Daemon[.]Writers[.]stop then match result with [|] [.]ok answer => return answer [|] [.]error err => throw err let answer ← match result with [|] [.]ok answer => pure answer [|] [.]error err => IO[.]eprint [(]Linger[.]App[.]cli[.]render [{] text := toString err [}][)] pure Linger[.]App[.]cli[.]uncaught IO[.]Process[.]exit [(]Linger[.]App[.]cli[.]code answer[)][.]toUInt8' \
   '[|] "__daemon" :: report :: id :: name :: cwd :: client :: cmd => daemonEntry [(]Linger[.]App[.]Api[.]serveDaemon report id name cwd client cmd handed[)] [|] "__start" :: report :: id :: name :: cwd :: client :: argv => daemonEntry [(]Linger[.]App[.]Api[.]serveStart report id name cwd client argv handed[)] [|] [[]"__resume", report, id, name, cwd, client[]] => daemonEntry [(]Linger[.]App[.]Api[.]serveResume report id name cwd client handed[)]' \
-  'let serve := Linger[.]App[.]Api[.]serveUpgraded id path [(]UInt32[.]ofNat pid[)] daemonEntry do' \
+  'let serve := Linger[.]App[.]Api[.]serveUpgraded id path daemonEntry do' \
   '[|] some pid => daemonEntry do Linger[.]App[.]Api[.]serveTakeover report id [(]UInt32[.]ofNat pid[)] return [.]done'; do
   flat_has "$cli_code" "$tie" \
     || fail "an entry runs a daemon other than with the writers its image starts before its first round: $tie"
@@ -558,14 +545,17 @@ replace_span="$(printf '%s\n' "$loop_code" | sed -n 's/.* let write ← Writers[
   || fail "the daemon's loop says something, or pumps its session, between an upgrade's handoff and its exec, so that the image it replaces may lose a line of its log"
 # Every wait sleeps through `Os.Shell.nap`, as `Os.Wait.next` decides (`wait_ends`, over the world
 # claim `Wait.Lasts`, which its check tests): at least 1 ms and at most its step, never past its
-# deadline, and `false` once that has passed, when the wait reports what it missed. No wait of
-# linger's modules sleeps with no deadline: `start`, `resume` or an attach waiting on a daemon that
-# took the request's ticket (`awaitReport`) naps at most `takenWaitMs` past its wait, after which
-# the command says that it cannot tell whether the program started. Only the os package's waits
-# sleep through `Os.Shell.pause`, a process waiting to be continued once it stopped itself in its
-# terminal's background (`stopSelf`), and a talk waiting for its program's end (`Talk.wait`), as a
-# wait for a child's end waits. No timer task stands in for a deadline. The program is every
-# module but proofs, tests, suites and checks, which run apart from it.
+# deadline, and `false` once that has passed, when the wait reports what it missed; or, with no
+# deadline, through `Os.Shell.pause`. Of linger's modules `kill` alone pauses, since it waits for a
+# program to end for as long as that takes, and says so: before it asks again a daemon that let its
+# connection go without an answer, and before it looks again at a name that a process holds and no
+# daemon answers for; `start`, `resume` or an attach waiting on a daemon that took the request's
+# ticket (`awaitReport`) naps at most `takenWaitMs` past its wait, after which the command says that
+# it cannot tell whether the program started. The os package's waits that pause are a process
+# waiting to be continued once it stopped itself in its terminal's background (`stopSelf`), and a
+# talk waiting for its program's end (`Talk.wait`), as a wait for a child's end waits. No timer task
+# stands in for a deadline. The program is every module but proofs, tests, suites and checks, which
+# run apart from it.
 sleeps="$(code_grep '(^|[^A-Za-z0-9_.])IO[.]sleep([^A-Za-z0-9_]|$)' 'Linger/*.lean' 'packages/*.lean' \
   | grep -v -e '^Linger/[^/]*/Proofs/' -e '^Linger/[^/]*/Tests/' -e '^Linger/[^/]*/Suites/' \
       -e '^packages/[^/]*/[^/]*/Proofs/' -e '^packages/[^/]*/[^/]*/Tests/' -e '^packages/[^/]*/[^/]*/Suites/' \
@@ -576,8 +566,10 @@ sleeps="$(code_grep '(^|[^A-Za-z0-9_.])IO[.]sleep([^A-Za-z0-9_]|$)' 'Linger/*.le
 code_grep '^[[:space:]]+match Os[.]Wait[.]next deadline step [(]← monotonicMs[)] with$' \
   packages/os/Os/WorldCode.lean >/dev/null \
   || fail "Os.Shell.nap sleeps other than as Os.Wait.next decides"
-! code_grep '(^|[^A-Za-z0-9_])pause [0-9]' 'Linger/*.lean' \
-  || fail "a wait of linger's modules sleeps with no deadline"
+[ "$(code_count '(^|[^A-Za-z0-9_])pause [0-9]' 'Linger/*.lean')" -eq 2 ] \
+  && flat_has "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode/Api.lean)" 'if due ≤ [(]← monotonicMs[)] then waits pause 20 return none' \
+  && flat_has "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode/Api.lean)" '[|] [.]again => if due[.]all [(]· ≤ [(]← monotonicMs[)][)] then waits heard due := none if heard == [.]held then pause 20' \
+  || fail "a wait of linger's modules, but kill's two, sleeps with no deadline"
 # A resume runs in its saved directory, else in the one home, HOME when it is an absolute path,
 # else the account's, else nowhere (resumeDir_absent, env_homeDir_eq): the daemon reads the
 # HOME of the command that began it, which that command handed it, and the account's home

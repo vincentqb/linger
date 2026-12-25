@@ -763,16 +763,19 @@ private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan)
           (s.clients.filter (·.attached) |>.map (fun c' => Effect.close c'.id)) ++
           [.send c.id .done])
   | .kill =>
-    -- the program's end, which the runtime answers, ends the session (`.stopped`); the kill's
-    -- connection closes, so nothing it sent after the kill takes effect
+    -- the runtime asks the program to end, and its end, whenever it comes, ends the session
+    -- (`.stopped`), which serves on until then; the kill's connection closes, so nothing it sent
+    -- after the kill takes effect
     if c.mode == .readOnly then (s, [.send c.id (.err "read-only".toUTF8.toList)])
     else
       match s.ended with
       | some ending =>
         -- a kill of a session that ended discards what it left, as a kill with no daemon does,
-        -- and is told the ending
+        -- and is told the ending; one that a signal to its daemon ended may still run its program,
+        -- which the kill asks to end as any kill does
         (s,
-          [.dropCheckpoint, .dropFinalScreen] ++ ending.told.map (Effect.send c.id) ++
+          (if ending.outlived then [.stopProgram] else []) ++ [.dropCheckpoint, .dropFinalScreen] ++
+            ending.told.map (Effect.send c.id) ++
             [.close c.id])
       | none => (s, [.stopProgram, .close c.id])
   | .info => (s, infoMsgs c.id (infoText s) c.dropped)
@@ -900,26 +903,26 @@ def step (s : State) (ev : Event) : State × List (Effect Plan) :=
       (if r.replies.isEmpty || s.ended.isSome then [] else [.writePty r.replies]) ++
         broadcast s r.visible outside.visible)
   | .childExited outcome =>
-    -- what of the program's group and terminal session outlives it ends first, as a signal's
-    -- ending and a kill end them, so nobody hears the session ended before they have; a program
-    -- that exited by itself leaves a result until someone sees it: told to an attached client, it
-    -- is discarded as a kill discards it; with nobody attached its last screen is saved, until a
-    -- typist's attach shows it; a program a signal linger did not send ended, or whose end it did
-    -- not see, leaves its session saved to resume, seen or not; either way the terminal it left
-    -- is the name's final screen, which the daemon saves once it has told how the session ended and
+    -- the session ends with its program, whatever the program left running: a program that exited
+    -- by itself leaves a result until someone sees it: told to an attached client, it is discarded
+    -- as a kill discards it; with nobody attached its last screen is saved, until a typist's
+    -- attach shows it; a program a signal linger did not send ended, or whose end it did not see,
+    -- leaves its session saved to resume, seen or not; either way the terminal it left is the
+    -- name's final screen, which the daemon saves once it has told how the session ended and
     -- answers with until then; once the session ended, the first ending stands (`flushOnly`)
     let r := conclude s (s.ended.getD (.program outcome)) (!seenBy s.clients || outcome.interrupts)
-    (r.1, if s.ended.isSome then flushOnly s else .stopProgram :: .finalScreen :: r.2)
+    (r.1, if s.ended.isSome then flushOnly s else .finalScreen :: r.2)
   | .stopped outcome =>
-    -- a session the daemon stopped, as `kill` asks, ends the same way and is discarded, leaving
-    -- no final screen
+    -- a program that ended after a kill asked it to ends the session the same way, and it is
+    -- discarded, leaving no final screen
     let r := conclude s (s.ended.getD (.program outcome)) false
     (r.1, if s.ended.isSome then flushOnly s else r.2)
   | .signal signal =>
-    -- the environment stopping linger, not the program ending: the daemon stops the program,
-    -- then ends the same way, saving the screen the signal found, to resume
+    -- the environment stopping linger, not the program ending: the program is hung up, and the
+    -- session ends the same way at once, saving the screen the signal found, to resume, while the
+    -- program ends in its own time
     let r := conclude s (s.ended.getD (.saved signal)) true
-    (r.1, if s.ended.isSome then flushOnly s else .stopProgram :: r.2)
+    (r.1, if s.ended.isSome then flushOnly s else .hangUp :: r.2)
   | .tick now =>
     -- the activity fields are refreshed in both branches by one helper: a `let` before the
     -- `if` would hide the `if` from the proofs that `split` on this handler; an ended session
@@ -1023,15 +1026,6 @@ theorem checkpointFailed_effects (s : State) :
 /-- A drop of a connection's input is counted and asks for nothing. Used by the driver's
 termination argument. -/
 theorem dropped_effects (s : State) (id bytes : Nat) : (step s (.dropped id bytes)).2 = [] := by rfl
-
-/-- The end of a session the daemon stopped asks for no other stop. Used by the driver's
-termination argument. -/
-theorem stopped_effects (s : State) (outcome : Outcome) :
-    ∀ eff ∈ (step s (.stopped outcome)).2, eff ≠ .stopProgram := by
-  intro eff h hstop
-  subst hstop
-  simp only [step, conclude, flushOnly, broadcast] at h
-  split at h <;> simp at h
 
 /-- Fold the supplied event trace through `step`, preserving effect order.
 For the runtime this trace consists of the events actually consumed, including

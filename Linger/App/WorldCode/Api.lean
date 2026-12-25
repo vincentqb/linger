@@ -157,12 +157,13 @@ structure Env where
   remote : Option Remote := none
   /-- What a command says as it goes. -/
   say : Said → IO Unit := fun _ => pure ()
-  /-- What a listing of every session tells of what its sweep read and did (`Names.sweep`): each
-  session whose records it keeps though no name leads to it and that it cannot re-link, each entry
-  its re-links placed, each write that failed, the writes it did not start and each names entry it
-  could not read, a line each. Only the command line tells them, on its standard error: `serve`,
-  the chooser, which shows a listing's standard error only when it fails, and the Lean API tell
-  none. -/
+  /-- What a request tells the person at the command line, a line each, and nobody else: what a
+  listing of every session read and did in its sweep (`Names.sweep`), each session whose records it
+  keeps though no name leads to it and that it cannot re-link, each entry its re-links placed, each
+  write that failed, the writes it did not start and each names entry it could not read; and what a
+  kill waits for, as it waits (`Kill.says`). Only the command line tells them, on its standard
+  error: `serve`, the chooser, which shows a listing's standard error only when it fails, and the
+  Lean API tell none. -/
   tell : Said → IO Unit := fun _ => pure ()
   /-- The bytes a `send -` delivers as its standard input's, when the caller gives them, as
   `serve` gives a request's `data`: none to read this process's standard input. -/
@@ -1019,10 +1020,10 @@ def serveResume (report id name cwd client : String) (handed : Option (List (Lis
           (recordFile id) client (some req) (resume := true) (handed := handed)
 
 /-- The daemon that takes over the session the image this one replaced handed over at `path`, as
-`__upgraded` runs it, its program the process `pid`. -/
-def serveUpgraded (id path : String) (pid : UInt32) : IO Unit := do
-  Daemon.adopt Session.impl id path pid ((← Resume.saver Session.impl id) false)
-      (Resume.dropCkpt id) (recordFile id)
+`__upgraded` runs it. -/
+def serveUpgraded (id path : String) : IO Unit := do
+  Daemon.adopt Session.impl id path ((← Resume.saver Session.impl id) false) (Resume.dropCkpt id)
+      (recordFile id)
 
 /-- The daemon a command began to take the session with ID `id` over from its daemon, the process
 `pid`, which hands nothing over, as `__take-over` runs it, telling the command how far it went at
@@ -2491,8 +2492,9 @@ the transport the remotes file gives the host or else ssh (`Remote.transportFor`
 request it performs there (`Serve.Remote.asked`), which linger calls as JSON (`Serve.Remote.call`),
 and what the command finds and shows is what the host answered (`remoteReply`): an attach through a
 bridge (`remoteAttach`), `send -` of this process's standard input as it comes
-(`Remote.stream`), and any other request as one call (`Remote.ask`). With no `Env.remote`, a remote
-target is refused, no transport run. -/
+(`Remote.stream`), and any other request as one call (`Remote.ask`), a kill telling once that it
+waits, as a local one does, when the host says that it still works on it. With no `Env.remote`, a
+remote target is refused, no transport run. -/
 private def remoteRequest (env : Env) (request : Request) (name host : String) : IO Reply := do
   let some remote := env.remote |
     do
@@ -2510,10 +2512,16 @@ private def remoteRequest (env : Env) (request : Request) (name host : String) :
   | _, input =>
     match Linger.App.Serve.remote.call request name ((input.map (·.toList)).getD []) with
     | some (method, params) =>
+      let told ← IO.mkRef false
+      let pending : IO Unit := do
+        if request.op == .kill && !(← told.get) then
+          told.set true
+          if let some text := Linger.App.client.killSays s!"{name}@{host}" .asked then
+            env.tell { text }
       remoteReply env request host
           (←
             Linger.App.Remote.ask transport remote.terminal env.client method params
-                Linger.App.Serve.remote.answerMs Linger.App.Serve.remote.deadMs)
+                Linger.App.Serve.remote.answerMs Linger.App.Serve.remote.deadMs pending)
     | none =>
       say env s!"no method of linger serve performs this on '{Linger.Target.Remote.scrub host}'"
       return { found := .invalid }
@@ -2525,11 +2533,11 @@ def attachNeedsEscapes : String :=
   "attach needs a terminal that takes escape sequences, and TERM=dumb names one that takes none \
     (use `linger capture` to read a session's screen or `linger send` to type into it)"
 
-/-- **One target boundary for every session verb**: the operand as `Remote.parseTarget` reads it,
-a malformed one `invalid` (`invalidTarget`) without connecting; a local session's name goes to the
+/-- **One target boundary for every session verb**: the operand as `Remote.parseTarget` reads it, a
+malformed one `invalid` (`invalidTarget`) without connecting; a local session's name goes to the
 verb's local action, and a remote one to its host's `serve`, which performs the request there as it
-is performed here (`remoteRequest`). An attach not on a terminal `Env.tty` gives needs this process's
-input and output to be terminals. -/
+is performed here (`remoteRequest`). An attach not on a terminal `Env.tty` gives needs this
+process's input and output to be terminals. -/
 private def withTarget (env : Env) (request : Request) (target : String)
     (localAction : String → IO Reply) : IO Reply := do
   match Linger.Target.Remote.parseTarget target with
@@ -3362,115 +3370,168 @@ private def tookOf (asked : Option (String × String)) : Client.Drained → Take
   | .refused why => .refused why
   | _ => .took asked
 
-/-- Ask the daemon of the session `s` which session it serves, `Wire.Msg.info`, and then to end
-it, `m`, on one connection, so that what `kill` learns is of the daemon that takes `m`; `none` when
-no daemon answers, and `unconnected` when it took no connection in time (`Client.dial`). A daemon
-whose `info` tells nothing (`askedOn`), silent within the one-shot reply budget or its connection
-lost before it answered, as one that lets the name go as `kill` asks does, is asked `m` on a
-connection of its own, and is then one `kill` cannot tell from another; one whose answer fails
-otherwise, as an answer that is no frame does, refuses it, saying why, as the conversation of `m`
-would. -/
-private def askEnd (s : Names.Ref) (m : Msg) : IO (Option Taken) := do
-  let fd ←
-    match ← Client.dial s.id with
-    | .ok fd =>
-      pure fd
-    | .error .late =>
-      return some .unconnected
-    | .error _ =>
-      return none
-  try
-    match ← askedOn fd with
-    | (_, .ok info) =>
-      return some (tookOf (startOf info) (← Client.oneShotOn fd m unshown))
-    | (some _, .error (_, why)) =>
-      return some (.refused s!"{why} for '{s.name}'")
-    | (none, _) =>
-      pure ()
-  finally
-    close fd
-  match ← Client.oneShot s.id m unshown with
-  | .ok ended =>
-    return some (tookOf none ended)
-  | .error .late =>
-    return some .unconnected
-  | .error _ =>
-    return none
+/-- How long a kill waits for what it hears next before it tells the person at the command line
+what it waits for (`Kill.says`): a second, so that a kill of a program that ends at once tells
+nothing. It decides nothing: the kill waits on. -/
+private def killTellMs : Nat := 1000
+
+/-- Ask the daemon of the session `s` which session it serves, `Wire.Msg.info`, and, once it
+answered, to end it, `m`, on the same connection, so that what `kill` learns is of the daemon that
+takes `m`, and so that no request to end a session waits in the queue of a daemon that answers
+nobody, as a stopped one, to end it once the person left. It waits for the answer as long as that
+takes, doing `waits` once it has waited `killTellMs`, and asks again when the connection is lost
+before it, as an ending daemon of an earlier build closes one: `none` when no daemon answers, and
+`unconnected` when it took no connection in time (`Client.dial`). A daemon whose answer is none
+this linger reads refuses it, saying why, as the conversation of `m` would. -/
+private def askEnd (s : Names.Ref) (m : Msg) (waits : IO Unit) : IO (Option Taken) := do
+  let due := (← monotonicMs) + killTellMs
+  repeat
+    let fd ←
+      match ← Client.dial s.id with
+      | .ok fd =>
+        pure fd
+      | .error .late =>
+        return some .unconnected
+      | .error _ =>
+        return none
+    try
+      match ← infoOn fd (some due) waits with
+      | .ok info =>
+        return some (tookOf (startOf info) (← Client.oneShotOn fd m unshown))
+      | .error (.refused, why) =>
+        return some (.refused s!"{why} for '{s.name}'")
+      | .error _ =>
+        pure ()
+    finally
+      close fd
+    if due ≤ (← monotonicMs) then
+      waits
+    pause 20
+  return none
+where
+  /-- Ask the daemon on `fd` for its `info` and await its answer for as long as it takes, doing
+  `waits` once `due` passed before it came. -/
+  infoOn (fd : UInt32) (due : Option Nat) (waits : IO Unit) :
+    IO (Except (Linger.Session.Start.Look × String) (List (String × String))) := do
+    match ← (Client.sendMsg fd .info).toBaseIO with
+    | .error err =>
+      return .error (.lost, toString err)
+    | .ok () =>
+      unless ← Client.readable fd due do
+        waits
+        discard <| Client.readable fd none
+      readAnswer fd
 
 /-- One look at the session `id`'s name for `kill`, once its daemon has taken the request to end
-the session (`Kill.Heard`), with why another process holds the name: no process holds it; the
-daemon `kill` asked, whose `info` reported the start `asked`, answers for it as itself, saying
-that its session ended (`endedIn`), as it does while it holds the name for its last writes, or
-not; another daemon answers for it; or a process holds it that `kill` cannot tell from the one it
-asked, as one whose `info` gave no answer (`lookFor`). -/
-private def look (id : String) (asked : Option (String × String)) : IO (Kill.Heard × String) := do
-  let held ←
+the session (`Kill.Heard`), which waits for the session's end until `due`, when that is given, and
+else for as long as it takes: no process holds the name; the daemon `kill` asked, whose `info`
+reported the start `asked`, answers for it as itself, saying that its session ended (`endedIn`), as
+it does while it holds the name for its last writes, or tells how it ended as that comes, as it
+tells a `wait`, and has not by `due`; another daemon answers for it; or a process holds it that
+`kill` cannot tell from the one it asked, as one that answers nothing by `due` or whose connection
+is lost. -/
+private def look (id : String) (asked : Option (String × String)) (due : Option Nat) :
+    IO Kill.Heard := do
+  if
+      ←
+        (try
+            Paths.withSessionLock id (pure true)
+          catch _ =>
+            pure false) then
+    return .free
+  let some start := asked | return .held
+  match ← Client.reach id with
+  | .error _ =>
+    return .held
+  | .ok fd =>
     try
-      Paths.withSessionLock id (pure none)
-    catch err =>
-      pure (some err.toString)
-  let some why := held | return (.free, "")
-  let some start := asked | return (.held, why)
-  match ← lookFor id ((← monotonicMs) + Client.replySilenceMs.toNatClampNeg) with
-  | .answered info =>
-    if startOf info != some start then
-      return (.newer, why)
-    return (if endedIn info then .ended else .asked, why)
-  | _ =>
-    return (.held, why)
+      match ← (Client.sendMsg fd .info).toBaseIO with
+      | .error _ =>
+        return .held
+      | .ok () =>
+        unless ← Client.readable fd due do
+          return .held
+        match ← readAnswer fd with
+        | .error _ =>
+          return .held
+        | .ok info =>
+          if startOf info != some start then
+            return .newer
+          if endedIn info then
+            return .ended
+          let left ←
+            due.mapM fun due => do
+                return due - (← monotonicMs)
+          match
+            ←
+              Client.oneShotOn fd .wait unshown (untilDone := false) (silenceMs :=
+                  (left.map Int32.ofNat).getD (-1)) with
+          | .exited _ =>
+            return .ended
+          | .silent =>
+            return .asked
+          | _ =>
+            return .held
+    finally
+      close fd
 
-/-- `kill`: send `m` to the session's daemon, and find what `Kill.decide` does with what each look
-at the name hears once the daemon has taken it. Its daemon stops the program (SIGHUP to its terminal
-session, then SIGKILL once `Stop.grace` has passed), tells whoever is attached or waiting how it
-ended, records that and gives the name up, so the session has ended once no process holds the name,
-once a newer session does, which can take it only after that, and it says so, or once the daemon
-it asked says that its session ended, which a daemon says while it holds the name only for its
-last writes, and which discards what the session left itself. The daemon it asks is the one that
-answers its `info` on the same connection (`askEnd`), told by the start it reports (`startOf`):
-once that daemon has had `Wait.heldNameMs`, a session it still answers for as itself has not
-ended, `refused`, and one whose name a process holds that `kill` cannot tell from it is
-`unknown`, each said. Once no process holds the name, what a program that ended by itself as the
-kill came left, its final screen and, when nobody saw it end, its checkpoint, is discarded, keeping
-how it ended. With no daemon, the kill discards the newest of what the name keeps and is `done`
-(`discardKept`, `kept_alike`): a save, whose end record then says that a kill discarded it; the
-screen of a session whose program ended, seen or not, keeping how it ended for `wait` and `ls`;
-how a program ended, when that is all the name keeps, which then says that a kill discarded it;
-and the latest tmux-resurrect save's pane of the name, which the end record a kill leaves hides
-(`Source.dismiss`), each holding the name, which another process may hold while it reads, for up
-to `Wait.heldNameMs`. A name that keeps nothing is `missing`; a refusal, or a name another process
-still holds then, says why and is `refused`. -/
+/-- `kill`: ask the session's daemon, `m`, to end the session's program, and find what
+`Kill.decide` does with what each look at the name hears once the daemon has taken it. The daemon
+asks the program to end as closing its terminal would, and, of a session a kill already asked to
+end, by force (`Session.Stop.askOf`); it tells whoever is attached or waiting how the program ended
+once it did, records that and gives the name up. So the session has ended once no process holds the
+name, once a newer session does, which can take it only after that, and it says so, or once the
+daemon it asked says that its session ended, which a daemon says while it holds the name only for
+its last writes, and which discards what the session left itself. The daemon it asks is the one
+that answers its `info` on the same connection (`askEnd`), told by the start it reports
+(`startOf`). It waits for that end as long as the program takes, since a program saves its work
+then: after `killTellMs` it tells the person at the command line what it waits for, once each, and
+a person who leaves it leaves the program ending. Once no process holds the name, what a program
+that ended by itself as the kill came left, its final screen and, when nobody saw it end, its
+checkpoint, is discarded, keeping how it ended. With no daemon, the kill discards the newest of
+what the name keeps and is `done` (`discardKept`, `kept_alike`): a save, whose end record then says
+that a kill discarded it; the screen of a session whose program ended, seen or not, keeping how it
+ended for `wait` and `ls`; how a program ended, when that is all the name keeps, which then says
+that a kill discarded it; and the latest tmux-resurrect save's pane of the name, which the end
+record a kill leaves hides (`Source.dismiss`), each holding the name, which another process may
+hold while it reads, for up to `Wait.heldNameMs`. A name that keeps nothing is `missing`; a
+refusal, or a name another process still holds then, says why and is `refused`. -/
 private def cmdKill (env : Env) (m : Msg) (s : Names.Ref) : IO Found := do
-  match ← askEnd s m with
+  let told ← IO.mkRef ([] : List Kill.Heard)
+  -- tell what a look heard, as the kill waits, once
+  let waits (heard : Kill.Heard) : IO Unit := do
+    unless (← told.get).contains heard do
+      told.modify (heard :: ·)
+      if let some text := Linger.App.client.killSays s.name heard then
+        env.tell { text }
+  match ← askEnd s m (waits .held) with
   | some (.refused why) =>
     say env why
     return .refused
   | some .unconnected =>
     unconnected env s.name
   | some (.took asked) =>
-    let taken ← monotonicMs
+    let mut due := some ((← monotonicMs) + killTellMs)
     repeat
-      let (heard, why) ← look s.id asked
-      match Linger.App.client.kill taken (← monotonicMs) heard with
+      let heard ← look s.id asked due
+      match Linger.App.client.kill heard with
       | .answer found =>
-        match heard with
-        | .newer =>
-          say env s!"session '{s.name}' ended; the name now belongs to a newer session"
-        | .asked =>
-          say env s!"session '{s.name}' has not ended"
-        | .held =>
-          say env s!"could not find out whether session '{s.name}' ended: {why}"
-        | .ended =>
-          -- the daemon discards what the session left itself, as it holds the name for its last
-          -- writes
-          pure ()
-        | .free =>
+        if let some text := Linger.App.client.killSays s.name heard then
+          say env text
+        if heard == .free then
           -- a program that ended by itself as the kill came left its final screen and, when
           -- nobody saw it end, its checkpoint: the kill discards them as it discards a saved
-          -- session's, so what it leaves does not depend on which came first
+          -- session's, so what it leaves does not depend on which came first; a daemon that holds
+          -- the name for its last writes discards what the session left itself
           discard <| discardSaved s.id
         return found
       | .again =>
-        discard <| nap (taken + Linger.App.client.heldNameMs) 20
+        if due.all (· ≤ (← monotonicMs)) then
+          waits heard
+          due := none
+        if heard == .held then
+          pause 20
+    return .unknown
   | none =>
     match ← discardKept env s with
     | .ok .pane =>

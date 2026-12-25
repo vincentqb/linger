@@ -171,15 +171,108 @@ private def startRace (e : Env) (name : String) : IO (Nat × Nat × Nat × Bool)
   finally
     release
 
+/-- A saved terminal, as a session's checkpoint holds it, under the name `name`, which no record
+names but its checkpoint: its emulator and the checkpoint's bytes. -/
+private def saveTerminal (e : Env) (name : String) : IO (Terminal.Vt.Vt × ByteArray) := do
+  let vt := (Terminal.Vt.Vt.init 20 2).feedBytes "old\r\nmiddle\r\nscreen".toUTF8
+  let bytes := Linger.Session.Checkpoint.saveBytes ⟨vt, e.dir, [(name, "yes")], none⟩
+  IO.FS.writeBinFile s!"{e.dir}/{name}.ckpt" bytes
+  return (vt, bytes)
+
+/-- One round of `freedChecks` on the saved session `name`, whose ending daemon this check plays: it
+holds the name's locks and its daemon lock, listens on its socket and tells each look of `starts`
+starts of the name that the session ended. Once the daemon each start began says that it waits for
+the name's locks (`claimWaitLine`) and has a look waiting for its answer, the check answers those
+looks at once, so that they look again together, and lets the name go as the first of them does,
+as a daemon lets it go: its daemon lock, then its socket, then the name's locks. Whether the round
+went so, and what each start answered. -/
+private def freedRound (e : Env) (name : String) (starts : Nat) :
+    IO (Bool × List (Option UInt32 × String)) := do
+  let socket := s!"{e.dir}/{name}.sock"
+  let (hold, release) ← pathsHold [s!"{e.dir}/{name}.lock", s!"{e.dir}/.locks/{name}.lock"]
+  let (holdDaemon, releaseDaemon) ← pathsHold [s!"{e.dir}/.locks/{name}.daemon"]
+  let logged : IO Nat :=
+    return ((← e.log name).splitOn (Linger.Session.Shell.Daemon.claimWaitLine name)).length
+  let before ← logged
+  let listening ← IO.mkRef (none : Option UInt32)
+  let pending ← IO.mkRef #[]
+  let begun ← IO.mkRef []
+  let letGo : IO Bool := do
+    let freed ← releaseDaemon
+    if let some listener← listening.modifyGet (·, none) then
+      close listener
+      IO.FS.removeFile socket
+    return (← release) && freed
+  try
+    let held := (← hold) && (← holdDaemon)
+    let listener ← unixListen socket
+    listening.set (some listener)
+    setNonblock listener
+    begun.set (← (List.replicate starts #["start", name, "/bin/sh"]).mapM (e.beside ·))
+    let answer (fd : UInt32) : IO Unit := do
+      Linger.Session.Shell.Client.sendMsg fd (.infoReply "saved\t15\n".toUTF8.toList)
+      Linger.Session.Shell.Client.sendMsg fd .done
+    let together ←
+      await s!"the {starts} starts of {name} to look at once" do
+          if (← poll #[listener] #[POLLIN] 100)[0]! != 0 then
+            let taken ← accept listener
+            if taken ≥ 0 then
+              let fd := taken.toUInt64.toUInt32
+              pending.modify (·.push fd)
+              -- the look sent its request, or its command has gone
+              discard <| poll #[fd] #[POLLIN] hangMs.toInt32
+              discard <| (read fd 65536).toBaseIO
+              if (← logged) < before + starts then
+                for asked in ← pending.modifyGet (·, #[]) do
+                  discard <| (answer asked).toBaseIO
+                  close asked
+          return (← pending.get).size == starts
+    for asked in ← pending.get do
+      discard <| (answer asked).toBaseIO
+    let again := (← poll #[listener] #[POLLIN] hangMs.toInt32)[0]! != 0
+    let freed ← letGo
+    let answers ← (← begun.get).mapM (·.finish s!"a start of {name} to end")
+    return (held && together && again && freed, answers)
+  finally
+    for asked in ← pending.get do
+      close asked
+    for start in ← begun.get do
+      reapOrKill start.child 0
+    discard <| letGo
+
+/-- A start that waits for a name as its ended daemon lets it go is told what is saved under the
+name (`Daemon.savedLine`), at whatever moment of that it looks (`claimRetry`): a daemon lets its
+daemon lock go and then stops listening, so a start may find the lock held and then nobody
+answering, and takes that for a daemon of another directory, which owns the session, only while the
+lock is held still. A start's look is at that moment for a tenth of a millisecond, so `freedRound`
+lets the name go while a dozen starts look at once. -/
+private def freedChecks (e : Env) : IO Unit := do
+  let name := "freed"
+  let starts := 12
+  let _ ← saveTerminal e name
+  let rounds ← (List.range 6).mapM fun _ => freedRound e name starts
+  let amiss :=
+    rounds.map fun (_, answers) =>
+      answers.filter fun (code, said) =>
+        code != some (Linger.Os.Answer.code .notDone) ||
+          !has said (Linger.Session.Shell.Daemon.savedLine name none)
+  expect
+      (rounds.all (fun (meant, answers) => meant && answers.length == starts) &&
+        amiss.all (·.isEmpty))
+      s!"a start that waits for a name as its ended daemon lets it go is told what is saved under \
+        it ({rounds.countP (·.1)} of {rounds.length} rounds as meant, starts amiss in each \
+        {amiss.map (·.length)} of {starts}: \
+        {amiss.flatten.head?.map fun (code, said) => s!"{code} {said.trimAscii}"})"
+
 /-- What a session this check plays tells `info`: a start no real session has, a program whose
 pid is 1 that started at time 0. -/
 private def playedFields : String := "pid\t1\ncreated\t0\ncmd\tplayed\n"
 
 /-- Play, on the connection `fd`, the daemon of the session that holds a name, as `kill` meets
-it: answer each `info` with `playedFields`, until the request to end the session arrives, the
-connection closes or the hang guard expires, which it reports (`hung`); whether the request
-arrived. -/
-private def playDaemon (fd : UInt32) : IO Bool := do
+it: answer each `info` with `playedFields`, and a `wait`, once `over` holds, with an ending, until
+the request to end the session arrives, the connection closes or the hang guard expires, which it
+reports (`hung`); whether the request arrived. -/
+private def playDaemon (fd : UInt32) (over : IO Bool := pure false) : IO Bool := do
   let send (m : Linger.Session.Wire.Msg) : IO Unit := do
     -- a peer that has its answer may close before the last write
     try
@@ -188,7 +281,12 @@ private def playDaemon (fd : UInt32) : IO Bool := do
       pure ()
   let deadline := (← monotonicMs) + hangMs
   let mut dec : Linger.Session.Wire.Decoder := {}
+  let mut waits := false
   while (← monotonicMs) < deadline do
+    if waits && (← over) then
+      send (.ended (.exited 3))
+      send (.exited 3)
+      return false
     let revs ← poll #[fd] #[POLLIN] 100
     if revs[0]! &&& (POLLIN ||| POLLHUP ||| POLLERR) == 0 then
       continue
@@ -207,20 +305,21 @@ private def playDaemon (fd : UInt32) : IO Bool := do
         send .done
       | .kill =>
         return true
+      | .wait =>
+        waits := true
       | _ =>
         pure ()
   hung "the request to end the played session"
   return false
 
 /-- A session this check plays: it holds the name's locks (`holdLocks`) and listens on its
-socket, as the daemon of a session that holds the name does, and `kill` of the name runs as a
-child of the check, its standard error piped. The played session ends as a daemon ends: it stops
-listening and removes its socket (`stopListening`), then lets the locks go (`release`), each at
-most once, however often it runs. -/
+socket, as the daemon of a session that holds the name does, and `kill` of the name runs beside the
+check (`Env.beside`). The played session ends as a daemon ends: it stops listening and removes its
+socket (`stopListening`), then lets the locks go (`release`), each at most once, however often it
+runs. -/
 private structure Played where
   listener : UInt32
-  killer :
-    IO.Process.Child { stdin := .null, stdout := .null, stderr := .piped : IO.Process.StdioConfig }
+  kill : Beside
   socket : String
   stopListening : IO Unit
   release : IO Unit
@@ -241,12 +340,8 @@ private def play (e : Env) (name : String) : IO Played := do
           IO.FS.removeFile socket
         catch _ =>
           pure ()
-    let killer ←
-      launch <|
-          spawnGuarded
-            { cmd := e.bin, args := #["kill", name], env := e.procEnv, stdin := .null,
-              stdout := .null, stderr := .piped }
-    return { listener, killer, socket, stopListening, release }
+    let kill ← e.beside #["kill", name]
+    return { listener, kill, socket, stopListening, release }
   catch err =>
     release
     throw err
@@ -269,36 +364,40 @@ private def Played.serveKill (p : Played) (taken : IO Unit) : IO Bool := do
 /-- Retire a played session: reap `kill`, which SIGKILL ends even while it is stopped, and end
 the session. -/
 private def Played.retire (p : Played) : IO Unit := do
-  reapOrKill p.killer 0
+  reapOrKill p.kill.child 0
   p.stopListening
   p.release
 
-/-- `kill` answers what happened to the session it asked to end, whoever holds the name after it.
-Each session here is one this check plays (`play`), so that the order is the check's to hold:
+/-- `kill` answers what happened to the session it asked to end, whoever holds the name after it,
+and waits for that as long as it takes (`kill_waits_for_program`). Each session here is one this
+check plays (`play`), so that the order is the check's to hold:
 
 * `kill-newer` ends once its daemon has the request to end it, and a real session then takes the
   name while `kill`, stopped, cannot look: `kill` answers that it ended the session, saying that
   the name now belongs to a newer session, and leaves that one running;
-* `kill-asked`'s daemon goes on answering as itself after it has the request, so `kill` answers
-  that the session has not ended, once its patience for an ending has passed;
+* `kill-asked`'s daemon goes on answering as itself after it has the request, so `kill` says that
+  it waits for the session to end, and answers once that daemon tells it how it ended;
 * `kill-held` stops listening once it has the request and keeps holding the name's locks, a
-  process no daemon answers for, so `kill` answers that it could not find out. -/
+  process no daemon answers for, so `kill` says that nothing answers for the session yet, and
+  answers once the locks are let go;
+* `kill-lost` closes `kill`'s first connection having answered nothing, so `kill`, which has asked
+  nothing of the session then, asks again on another, and answers once the session it asked ends. -/
 private def killChecks (e : Env) : IO Unit := do
   let newer ← play e "kill-newer"
   try
     let paused ← IO.mkRef false
+    let killer := newer.kill.child.pid
     let asked ←
       newer.serveKill do
           -- the kill is this process's child, signalled only while it is not reaped
-          if ← signalChild newer.killer.pid sigstop then
-            paused.set (← await "the kill, sent SIGSTOP, to stop" (stopped newer.killer.pid))
+          if ← signalChild killer sigstop then
+            paused.set (← await "the kill, sent SIGSTOP, to stop" (stopped killer))
     newer.stopListening
     newer.release
     let (startRc, _, _) ← e.cli #["start", "kill-newer", "/bin/sh"]
     let owner ← e.info "kill-newer" "pid"
-    discard <| signalChild newer.killer.pid sigcont
-    let code ← waitOrKill newer.killer hangMs
-    let said ← newer.killer.stderr.readToEnd
+    discard <| signalChild killer sigcont
+    let (code, said) ← newer.kill.finish "the kill of kill-newer to end"
     let kept ← e.info "kill-newer" "pid"
     expect
         (asked && (← paused.get) && startRc == 0 && owner.isSome && kept == owner &&
@@ -309,53 +408,75 @@ private def killChecks (e : Env) : IO Unit := do
   finally
     newer.retire
     let _ ← e.cli #["kill", "kill-newer"]
+  let asked ← play e "kill-asked"
+  try
+    let taken ← asked.serveKill (pure ())
+    -- the daemon goes on answering each look as itself, and tells how the session ended only once
+    -- `kill` has said that it waits
+    let says : IO Bool := return has (← asked.kill.said.get) (killWaits "kill-asked")
+    let answered ← IO.mkRef 0
+    let ended ← IO.mkRef false
+    discard <|
+        await "the kill of kill-asked to say that it waits and then to hear the ending" do
+          if ← asked.kill.ended then
+            return true
+          if let some fd← acceptWithin asked.listener 100 then
+            try
+              discard <|
+                  playDaemon fd
+                    (do
+                      let told ← says
+                      if told then
+                        ended.set true
+                      return told)
+              answered.modify (· + 1)
+            finally
+              close fd
+          return ← ended.get
+    let waited ← says
+    let (code, said) ← asked.kill.finish "the kill of kill-asked to end"
+    expect
+        (taken && (← answered.get) > 1 && waited && (← ended.get) &&
+          code == some (Linger.Os.Answer.code .done))
+        s!"kill says that it waits while the session's daemon goes on answering as itself, and \
+          answers once that daemon tells it how the session ended (exit {code}, looks answered \
+          {← answered.get}, said {repr said.trimAscii.toString})"
+  finally
+    asked.retire
   let held ← play e "kill-held"
   try
-    let heldAsked ← held.serveKill held.stopListening
-    let asked ← play e "kill-asked"
-    try
-      let answered ← IO.mkRef 0
-      let askedKilled ← asked.serveKill (pure ())
-      -- the daemon goes on answering each look as itself, until `kill` gives up
-      let deadline := (← monotonicMs) + hangMs
-      let mut askedCode : Option UInt32 := none
-      repeat
-        askedCode ← asked.killer.tryWait
-        if askedCode.isSome || (← monotonicMs) ≥ deadline then
-          break
-        if let some fd← acceptWithin asked.listener 100 then
-          try
-            discard <| playDaemon fd
-            answered.modify (· + 1)
-          finally
-            close fd
-      if askedCode.isNone then
-        hung "kill of kill-asked to give up"
-      let askedSaid ←
-        if askedCode.isSome then
-          asked.killer.stderr.readToEnd
-        else
-          pure ""
-      expect
-          (askedKilled && (← answered.get) > 0 &&
-            askedCode == some (Linger.Os.Answer.code .notDone) &&
-            has askedSaid "session 'kill-asked' has not ended")
-          s!"kill answers that a session has not ended while its daemon goes on answering as \
-            itself, once its patience for an ending has passed (exit {askedCode}, looks answered \
-            {← answered.get}, said {repr askedSaid.trimAscii.toString})"
-    finally
-      asked.retire
-    let heldCode ← waitOrKill held.killer hangMs
-    let heldSaid ← held.killer.stderr.readToEnd
+    let taken ← held.serveKill held.stopListening
+    let waited ← held.kill.says ((Linger.App.client.killSays "kill-held" .held).getD "")
+    let waiting := !(← held.kill.ended)
+    held.release
+    let (code, said) ← held.kill.finish "the kill of kill-held to end"
     expect
-        (heldAsked && !(← System.FilePath.pathExists held.socket) &&
-          heldCode == some (Linger.Os.Answer.code .failed) &&
-          has heldSaid "could not find out whether session 'kill-held' ended")
-        s!"kill answers that it could not find out when, its patience for an ending passed, a \
-          process no daemon answers for holds the name (exit {heldCode}, said \
-          {repr heldSaid.trimAscii.toString})"
+        (taken && !(← System.FilePath.pathExists held.socket) && waited && waiting &&
+          code == some (Linger.Os.Answer.code .done))
+        s!"kill says that nothing answers for the session yet while a process no daemon answers \
+          for holds the name, and answers once that process lets it go (exit {code}, said \
+          {repr said.trimAscii.toString})"
   finally
     held.retire
+  let lost ← play e "kill-lost"
+  try
+    let dropped ←
+      match ← acceptWithin lost.listener hangMs with
+      | some fd =>
+        close fd
+        pure true
+      | none =>
+        hung "kill to reach the played daemon"
+        pure false
+    let taken ← lost.serveKill lost.stopListening
+    lost.release
+    let (code, said) ← lost.kill.finish "the kill of kill-lost to end"
+    expect (dropped && taken && code == some (Linger.Os.Answer.code .done))
+        s!"kill asks again when its connection is lost before an answer, and ends the session \
+          (dropped {dropped}, asked again {taken}, exit {code}, said \
+          {repr said.trimAscii.toString})"
+  finally
+    lost.retire
 
 /-- State is bounded by what it means: after any command, every lock file names a session or
 an ending. A command on a name no record names leaves no lock file of it, a name with an ending
@@ -469,14 +590,6 @@ private def ownedChecks (e : Env) (name lock : String) : IO Unit := do
     expect (rc != 0 && out.isEmpty) s!"offline reads refuse an owned resource: {lock}"
   finally
     close fd.toUInt64.toUInt32
-
-/-- A saved terminal, as a session's checkpoint holds it, under the name `name`, which no record
-names but its checkpoint: its emulator and the checkpoint's bytes. -/
-private def saveTerminal (e : Env) (name : String) : IO (Terminal.Vt.Vt × ByteArray) := do
-  let vt := (Terminal.Vt.Vt.init 20 2).feedBytes "old\r\nmiddle\r\nscreen".toUTF8
-  let bytes := Linger.Session.Checkpoint.saveBytes ⟨vt, e.dir, [(name, "yes")], none⟩
-  IO.FS.writeBinFile s!"{e.dir}/{name}.ckpt" bytes
-  return (vt, bytes)
 
 /-- Exact command targets: a command names a session only by its exact name, never by a prefix, a
 similar name or another case, and an offline read of a saved session reads its terminal exactly,
@@ -1072,7 +1185,8 @@ def run : IO UInt32 :=
       let _ ← saveTerminal e "owned"
       together
           [killChecks e, targetChecks e, ownedChecks e "owned" s!"{e.dir}/.locks/owned.lock",
-            runtimeChecks e, elsewhereChecks e, unreadChecks e, toldChecks e, relinkChecks e]
+            runtimeChecks e, elsewhereChecks e, unreadChecks e, toldChecks e, relinkChecks e,
+            freedChecks e]
     finally
       e.killAll #["a_b", "saved", "owned", "ended", "race0", "race1", "race2", "race3"]
       let _ ← e.cliEnv (splitEnv e 2) #["kill", "held-other"]

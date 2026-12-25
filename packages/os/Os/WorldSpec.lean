@@ -139,9 +139,6 @@ private opaque environ : IO (Array ByteArray)
 private opaque execImage (prog : @& String) (args : @& Array String) (keep : @& Array UInt32) :
     IO Unit
 
-@[extern "linger_signal_session"]
-private opaque signalSession (sid sig : UInt32) (valid : 0 < sid ∧ sid ≤ 0x7FFFFFFF) : IO UInt32
-
 @[extern "linger_kill_group"]
 private opaque killGroup (pgid sig : UInt32) (valid : 1 < pgid ∧ pgid ≤ 0x7FFFFFFF) : IO Bool
 

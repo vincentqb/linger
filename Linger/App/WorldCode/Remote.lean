@@ -41,8 +41,8 @@ A command waits for each answer it awaits of a host as long as `Serve.remote.ans
 call's method, from when it begins to write the call, the handshake's among them; once one is
 overdue, it ends the transport (`overdue`), with SIGTERM first when the transport shares this
 process's terminal (`Command.Talk.endBy`), and says so. While it awaits the answer of a call whose
-host's `serve` writes that it still works on its requests, as a `wait`'s of a host of
-`Serve.Remote.noticeBuild` or later, it also waits for the host to write something as long as
+host's `serve` writes that it still works on its requests, as a `wait`'s and a `kill`'s of a host
+of `Serve.Remote.noticeBuild` or later, it also waits for the host to write something as long as
 `Serve.remote.deadMs` says, from when it last did; once that passed and the host has written
 nothing linger has yet to read (`Talk.readHeard`), it takes the link as lost, ends the transport
 and says so (`Asked.dead`). A bridge waits so for the handshake alone, and, once its client let it
@@ -84,16 +84,18 @@ structure Asked where
 what the host told it and its name, `host`: of a host whose `serve` gave no answer in time to a
 call of a method, of which linger wrote some or none, what `Serve.remote.overdue` finds, saying
 what its transport wrote and so (`Serve.remote.overdueSays`), and of one whose link linger took as
-lost (`Asked.dead`) the same finding, saying what its transport wrote and that the host wrote
-nothing for that long (`Serve.remote.deadSays`); none of a host linger did not give up on. -/
+lost (`Asked.dead`) the same finding, saying what its transport wrote, that the host wrote nothing
+for that long, and whether it can tell what was done there (`Serve.remote.deadSays`); none of a
+host linger did not give up on. -/
 def Asked.gaveUp (asked : Asked) (host : String) : Option (Api.Found × List String) :=
   asked.overdue.map fun (method, written) =>
     let found := Linger.App.Serve.remote.overdue method written
     (found,
-      if asked.dead then Linger.App.Serve.remote.deadSays host asked.errors
+      if asked.dead then Linger.App.Serve.remote.deadSays host (found == .untold) asked.errors
       else Linger.App.Serve.remote.overdueSays host (found == .untold) asked.errors)
 
-/-- The lines of what a transport wrote to its standard error, as clean text, empty ones left out. -/
+/-- The lines of what a transport wrote to its standard error, as clean text, empty ones left out.
+-/
 def errorLines (text : String) : List String :=
   ((text.splitOn "\n").map Linger.Target.Remote.scrub).filter fun line => !line.trimAscii.isEmpty
 
@@ -335,12 +337,13 @@ private inductive Awaited where
 /-- Read what the host's `serve` writes, keeping of it what `readAll` keeps after `kept`, until it
 answered each request `awaited` names or its output ends, each answer by its deadline, when it has
 one, and while the host writes something at least as often as `silence` says of what linger kept,
-when it says (`Talk.readHeard`): what it kept; `overdue` once the deadline of an answer it has not
-given passed first; and `silent` once the host wrote nothing for that long and nothing it wrote is
-left to read. -/
+when it says (`Talk.readHeard`), doing `pending` each time the host writes that it still works on
+its requests (`Serve.Remote.pends`): what it kept; `overdue` once the deadline of an answer it has
+not given passed first; and `silent` once the host wrote nothing for that long and nothing it wrote
+is left to read. -/
 private def awaitAnswers (talk : Talk) (kept : List ExactJSON.Value)
-    (awaited : List (Int × Option Nat)) (silence : List ExactJSON.Value → Option Nat) :
-    IO Awaited := do
+    (awaited : List (Int × Option Nat)) (silence : List ExactJSON.Value → Option Nat)
+    (pending : IO Unit) : IO Awaited := do
   let mut kept := kept
   let heard ← IO.mkRef (← monotonicMs)
   repeat
@@ -356,6 +359,8 @@ private def awaitAnswers (talk : Talk) (kept : List ExactJSON.Value)
       return if due.any (· ≤ now) then .overdue else .silent
     | .line line =>
       if let some message := readLine line then
+        if Serve.Remote.pends message then
+          pending
         kept := Serve.Remote.keep kept message
   return .answered kept
 
@@ -367,11 +372,13 @@ the call's; once one is overdue, it ends the transport and tells so (`overdue`).
 them, it waits for the host to write something as long as `deadMs` says of what it kept of the
 host's lines and of its method (`Serve.remote.deadMs`), from when the host last did; once that
 passed and the host has written nothing linger has yet to read, it takes the link as lost, ends the
-transport and tells so (`Asked.dead`). Once both answers came, the transport has `endMs` to end
-before it is stopped. -/
+transport and tells so (`Asked.dead`). It does `pending` each time the host writes that it still
+works on its requests. Once both answers came, the transport has `endMs` to end before it is
+stopped. -/
 def ask (transport : Linger.Target.Remote.Transport) (terminal : Bool) (client method : String)
     (params : ExactJSON.Value) (answerMs : String → Option Nat)
-    (deadMs : List ExactJSON.Value → String → Option Nat) : IO Asked := do
+    (deadMs : List ExactJSON.Value → String → Option Nat) (pending : IO Unit := pure ()) :
+    IO Asked := do
   let talk ←
     match ← start transport terminal with
     | .ok talk =>
@@ -390,7 +397,7 @@ def ask (transport : Linger.Target.Remote.Transport) (terminal : Bool) (client m
     if wrote matches .late _ then
       return ← overdue talk method written
     talk.hangUp
-    match ← awaitAnswers talk [] [(1, welcomed), (2, answered)] (deadMs · method) with
+    match ← awaitAnswers talk [] [(1, welcomed), (2, answered)] (deadMs · method) pending with
     | .answered kept =>
       finish talk kept
     | .overdue =>
@@ -502,8 +509,8 @@ structure Asks where
 request it awaits, or a line that is no JSON. -/
 def astray : String := "linger serve on the host answered out of turn"
 
-/-- Write `messages` to the client's connection, `ours`, whole, one writer at a time (`lock`), so that
-no two writes interleave their frames; a client that let its connection go takes nothing. -/
+/-- Write `messages` to the client's connection, `ours`, whole, one writer at a time (`lock`), so
+that no two writes interleave their frames; a client that let its connection go takes nothing. -/
 private def tell (lock : Std.Mutex Unit) (ours : UInt32) (messages : List Linger.Session.Wire.Msg) :
     IO Unit :=
   lock.atomically do

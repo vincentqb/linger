@@ -719,9 +719,10 @@ theorem Remote.overdue_written (method : String) :
   by_cases h : method ∈ Remote.reads <;> simp [Remote.overdue, h]
 
 /-- **What linger says of a host whose link it found dead is each line its transport wrote on
-standard error, as the host's, and then that the host wrote nothing for that long.** -/
-theorem Remote.dead_eq (host : String) (errors : List String) :
-    Remote.Dead Remote.deadSays Linger.Target.Remote.scrub host errors := rfl
+standard error, as the host's, and then that the host wrote nothing for that long, and whether the
+command can tell what was done there.** -/
+theorem Remote.dead_eq (host : String) (untold : Bool) (errors : List String) :
+    Remote.Dead Remote.deadSays Linger.Target.Remote.scrub host untold errors := rfl
 
 /-! ## A remote attach -/
 

@@ -30,6 +30,10 @@ theorem client_wait : client.wait = Wait.decide Wait.heldNameMs := rfl
 @[simp]
 theorem client_kill : client.kill = Kill.decide := rfl
 
+/-- linger's `kill` says of a look what `Kill.says` does. -/
+@[simp]
+theorem client_killSays : client.killSays = Kill.says := rfl
+
 /-- linger's `ls NAME` does with what it found of a local name what `Named.decide` does. -/
 @[simp]
 theorem client_named : client.named = Named.decide := rfl

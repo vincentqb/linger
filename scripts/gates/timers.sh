@@ -52,9 +52,11 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     looks at a held name every 20 ms for at most heldNameMs (45 s) from the look that first
 #     found it so, as `Wait.decide` says, and at a name a daemon of another runtime directory
 #     holds once a second, never past its deadline, while that daemon holds it, which it does
-#     until its session ends, and `kill` at the name it asked to end as long from when its daemon
-#     took the request, as `Kill.decide` says, each look asking the daemon that answers for it no
-#     longer than replySilenceMs (10 s).
+#     until its session ends; and `kill` waits for its daemon's answer and then for the end of the
+#     program it asked to end, as `Kill.decide` says, with no deadline, since a program saves its
+#     work then, saying what it waits for once each has lasted killTellMs (1 s): it wakes for what
+#     its daemon sends, asks again 20 ms after a connection lost before the answer (`pause`), and
+#     looks again as often at a name that a process holds and no daemon answers for.
 #   App/WorldCode/Remote: a remote attach's or table's bridge, the client's connection, with no
 #     timeout: it wakes only for what the client sends and its leaving; and, once the client let
 #     it go, the relay of what it sent and then the host's end, each every 20 ms for at most endMs
@@ -121,7 +123,9 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     (`OffDisk`, `Process.restartAfter`), at a deadline of its poll.
 #   Session/WorldCode/Client: a connect to a daemon whose queue of connections is full, as a
 #     stopped daemon's fills, every 10 ms for at most connectWaitMs (10 s) from the first
-#     (`dial`); a one-shot reply, until replySilenceMs (10 s) of silence, and each frame a command
+#     (`dial`); a kill's answer, until it says that it waits and then with no timeout
+#     (`readable`); a one-shot reply, until replySilenceMs (10 s) of silence, but the end a `wait`
+#     or a kill waits for, with no timeout, and each frame a command
 #     writes, `send`'s and an attach's first among them, until its daemon took no byte for
 #     replySilenceMs; a saved view and an attach, every 200 ms for a resize, and an attach's title
 #     sample once a second; an attach's leave, for the frames it holds, until its daemon took no
@@ -134,16 +138,17 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     thread is in flight, a look whether it ended every saveCheckMs (50 ms); an ended session's
 #     rounds until its name is free, each stepping every event (`endedRound`): until those its
 #     ending told read it, of at most saveCheckMs each, for at most drainTimeoutMs (10 s)
-#     (`drain`), and until its last writes are over, with no deadline, of at most releaseCheckMs
-#     (10 ms) each, and of saveCheckMs once they are lateMs (5 s) late (`release`); after a round
-#     of either that failed, a nap of failedNapMs (100 ms), doubling while the rounds fail in a row
-#     up to failedNapCapMs (1 s) (`Failures.nap`); a writer's thread that could not start, tried
-#     again at a deadline of the loop's poll and never after a nap, as long after each try that
-#     failed (`Process.restartAfter`, `Writers.restart`); stopping a program and the rest of its
-#     session, after each signal of `Session.Stop.ending`, every 50 ms for at most its wait, the
-#     grace (`Stop.grace`, 10 s); a held startup claim, while no daemon whose session is live holds
-#     the name, every 10 ms for at most claimWaitMs (10 s), each ask of a daemon's `info` then
-#     waiting no longer; a start's first writes, whose end wakes it, with no deadline, saying once
+#     (`drain`), and until its last writes are over and its program has ended, with no deadline, of
+#     at most releaseCheckMs (10 ms) each while a write is in flight, and of saveCheckMs once it
+#     has held the name for lateMs (5 s), when it says what it waits for, and with none but an
+#     event once that is the program's end alone (`release`); after a round of either that failed,
+#     a nap of failedNapMs (100 ms), doubling while the rounds fail in a row up to failedNapCapMs
+#     (1 s) (`Failures.nap`); a writer's thread that could not start, tried again at a deadline of
+#     the loop's poll and never after a nap, as long after each try that failed
+#     (`Process.restartAfter`, `Writers.restart`); a held startup claim, while no daemon whose
+#     session is live holds the name, every 10 ms for at most claimWaitMs (10 s), each ask of a
+#     daemon's `info` then waiting no longer; a start's first writes, whose end wakes it, with no
+#     deadline, saying once
 #     that it waits after a second in which it looks every millisecond; a loop's writes still in
 #     flight once it ended by an error, as a start's, looking every 10 ms in that second
 #     (`Offloop.finish`); an upgrade's writes, every 10 ms for at most stillMs (5 s), since the
@@ -191,7 +196,8 @@ Linger/App/WorldCode/Api.lean: let _ ← poll #[stdinFd] #[POLLIN] (-1)
 Linger/App/WorldCode/Api.lean: let revs ← poll #[stdinFd, fd] #[POLLIN, POLLIN] (-1)
 Linger/App/WorldCode/Api.lean: discard <| nap (first + Linger.App.client.heldNameMs) 20
 Linger/App/WorldCode/Api.lean: discard <| nap (deadline.elim next (min next)) 1000
-Linger/App/WorldCode/Api.lean: discard <| nap (taken + Linger.App.client.heldNameMs) 20
+Linger/App/WorldCode/Api.lean: pause 20
+Linger/App/WorldCode/Api.lean: pause 20
 Linger/App/WorldCode/Remote.lean: let revents ← poll #[fd] #[POLLIN] 0
 Linger/App/WorldCode/Remote.lean: let _ ← poll #[ours] #[POLLIN] (-1)
 Linger/App/WorldCode/Remote.lean: unless ← nap letGo 20 do
@@ -211,6 +217,7 @@ Linger/Session/CoreSpec.lean: def nap (P : Process) : Option Nat → Nat
 Linger/Session/CoreSpec.lean: P.restartAfter = Failures.nap P ∧ ∀ w, P.bars w = (w .handoff == .running)
 Linger/Session/WorldCode/Client.lean: discard <| nap (since + Linger.Session.process.connectWaitMs) 10
 Linger/Session/WorldCode/Client.lean: let revs ← poll #[fd] #[POLLIN] silenceMs
+Linger/Session/WorldCode/Client.lean: let revs ← poll #[fd] #[POLLIN] ((left.map Int32.ofNat).getD (-1))
 Linger/Session/WorldCode/Client.lean: let revs ← poll #[fd] #[POLLOUT] silenceMs
 Linger/Session/WorldCode/Client.lean: let ready ← poll fds events 200
 Linger/Session/WorldCode/Client.lean: let revs ← poll #[fd] #[POLLOUT] replySilenceMs

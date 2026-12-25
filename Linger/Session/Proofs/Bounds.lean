@@ -236,8 +236,13 @@ theorem onMsg_fits (s : State) (c : Peer) (m : Msg) : ∀ e ∈ (onMsg s c m).2,
       · intro e he
         rcases List.mem_append.mp he with he | he
         · rcases List.mem_append.mp he with he | he
-          · simp only [List.mem_cons, List.not_mem_nil, or_false] at he
-            rcases he with rfl | rfl <;> trivial
+          · rcases List.mem_append.mp he with he | he
+            · split at he
+              · rw [List.mem_singleton.mp he]
+                trivial
+              · cases he
+            · simp only [List.mem_cons, List.not_mem_nil, or_false] at he
+              rcases he with rfl | rfl <;> trivial
           · exact told_fits _ _ e he
         · simp only [List.mem_singleton] at he
           subst he
@@ -358,9 +363,7 @@ theorem step_fits (s : State) (ev : Event) : ∀ e ∈ (step s ev).2, e.Fits := 
   | childExited outcome =>
     intro e he
     have he := step_childExited_sub s outcome he
-    simp only [List.mem_cons] at he
-    rcases he with rfl | rfl | he
-    · trivial
+    rcases List.mem_cons.mp he with rfl | he
     · trivial
     · exact conclude_fits _ _ _ e he
   | stopped outcome => exact fun e he => conclude_fits _ _ _ e (step_stopped_sub s outcome he)

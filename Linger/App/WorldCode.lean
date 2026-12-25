@@ -17,16 +17,15 @@ public section
 /-! # Linger.App.Shell — the command line, a renderer of the Lean API
 
 A session command line is a request: `Api.parse` reads its words as the typed request of its
-command's operation, `Api.perform` performs it, and this module renders the reply: what the
-command says as it goes to standard error, what it shows to standard output, and what it found as
-the exit status (`Api.answer`). Words no request reads are a usage error. The command line passes
-the API the namespace the environment names (`Paths.dirs`), this executable, the
-tmux-resurrect source and the remote hosts of the remotes file, whose transports may share this
-process's terminal, as ssh asking for a password needs. `main` routes terminal selection and import before entering this
-session backend. Bare invocation reaches help. `__daemon` and its kin are the internal re-exec
-targets of the detached spawn, `__dirs` names the namespace they work in, and `__handed` says the
-command that began them handed them its environment.
--/
+command's operation, `Api.perform` performs it, and this module renders the reply: what the command
+says as it goes to standard error, what it shows to standard output, and what it found as the exit
+status (`Api.answer`). Words no request reads are a usage error. The command line passes the API the
+namespace the environment names (`Paths.dirs`), this executable, the tmux-resurrect source and the
+remote hosts of the remotes file, whose transports may share this process's terminal, as ssh asking
+for a password needs. `main` routes terminal selection and import before entering this session
+backend. Bare invocation reaches help. `__daemon` and its kin are the internal re-exec targets of
+the detached spawn, `__dirs` names the namespace they work in, and `__handed` says the command that
+began them handed them its environment. -/
 
 namespace Linger.App.Shell
 
@@ -212,20 +211,17 @@ def main (source : Linger.App.Api.Source) (server : Linger.App.Api.Env → IO Li
     daemonEntry (Linger.App.Api.serveStart report id name cwd client argv handed)
   | ["__resume", report, id, name, cwd, client] =>
     daemonEntry (Linger.App.Api.serveResume report id name cwd client handed)
-  | ["__upgraded", id, path, pid] =>
-    -- an older image names the session's ID too: a name, which was every session's ID
-    match pid.toNat? with
-    | some pid =>
-      let serve := Linger.App.Api.serveUpgraded id path (UInt32.ofNat pid)
-      daemonEntry do
-          match Paths.handedState id path with
-          | some state =>
-            Paths.withDirs { sockets := ← Paths.socketDir, state } serve
-          | none =>
-            serve
-          return .done
-    | none =>
-      return .usage
+  | ["__upgraded", id, path, _] =>
+    -- an older image names the session's ID too: a name, which was every session's ID; the last
+    -- word is the program's pid, which the handoff names too
+    let serve := Linger.App.Api.serveUpgraded id path
+    daemonEntry do
+        match Paths.handedState id path with
+        | some state =>
+          Paths.withDirs { sockets := ← Paths.socketDir, state } serve
+        | none =>
+          serve
+        return .done
   | ["__take-over", report, id, pid] =>
     match pid.toNat? with
     | some pid =>
@@ -255,7 +251,7 @@ def main (source : Linger.App.Api.Source) (server : Linger.App.Api.Env → IO Li
           -- `serve` and `serve-table` perform requests in this namespace and reach the remote
           -- hosts, as this command line would, but no transport of theirs shares their terminal,
           -- which is their client's, none is a command line, and none tells what a listing's
-          -- sweep read (`Env.tell`)
+          -- sweep read or what a kill waits for (`Env.tell`)
           let served :=
             { env with
               remote := some { config := remoteConfig }, argv := none, tell := fun _ => pure () }

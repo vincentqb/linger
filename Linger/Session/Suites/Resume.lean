@@ -782,8 +782,9 @@ private def endedUnheard (pid : UInt32) (socket : String) : IO Bool := do
   hasEnded pid
 
 /-- The pid of the daemon a command began for a request of the name `name` in `a`, once it runs
-(`begunDaemon`): one whose arguments run `verb`, `__start` for `start` and `__daemon` for an
-attach, and name a report of that name in the logs directory of `a`. -/
+(`begunDaemon`): one whose arguments run `verb`, `__start` for `start`, `__resume` for `resume` and
+`__daemon` for an attach, and name a report of that name in the logs directory of `a`, so that it is
+no other suite's daemon of the name, of a verifier that runs at the same time. -/
 private def requestDaemon (a : Env) (verb name : String) : IO (Option UInt32) :=
   begunDaemon s!"the daemon of {verb} {name} to run" fun args =>
     args.contains verb && args.any (·.startsWith s!"{a.dir}/logs/{name}.start-")
@@ -2137,6 +2138,111 @@ private def signalChecks (e : Env) : IO Unit := do
       s!"ls of a saved session a kill discarded lists no row and finds no session \
         (rc={goneRc}, {goneRowRc}, {gone.trimAscii.toString}, {goneErr.trimAscii.toString})"
 
+/-- A signal that stops a daemon saves its session at once and forces nothing (`stops_exactly`,
+`last_write_decides`). The session's program, hung up as its terminal's closing would hang it up,
+saves its work before it ends, and meanwhile:
+
+* an attached client is told how its session ended, and the save and the record that a signal
+  stopped it are on disk;
+* a second signal forces nothing: the daemon holds the name for the program, so that a start of the
+  name, which waits `claimWaitMs` for it, is refused.
+
+The program ends by itself, its work saved, the daemon lets the name go, and the session resumes on
+the screen the signal saved. Its directory is its own (`Env.apart`). -/
+private def savingSignalChecks (e : Env) : IO Unit := do
+  let name := "saving-signal"
+  let file (what : String) := s!"{e.home}/{name}.{what}"
+  IO.FS.writeFile (file "sh")
+      (s!"trap 'saving=1' HUP\necho ready-$((40+2))\n: > {file "set"}\n" ++
+        "while [ -z \"$saving\" ]; do sleep 0.05; done\n" ++
+        s!"{untilExists e.home (file "go")}\necho work > {file "work"}\nexit 4\n")
+  let (startRc, _, _) ← e.cli #["start", name, "/bin/sh", file "sh"]
+  let set ← awaitPath (file "set")
+  let shown ← e.awaitCapture name "ready-42"
+  let client ← e.spawn #["attach", name]
+  let attached ← e.awaitClients name 1
+  let some program ← e.program name | throw (IO.userError s!"no daemon answered for '{name}'")
+  let some daemon ← e.daemon name | throw (IO.userError s!"no daemon answered for '{name}'")
+  try
+    let sent ← daemon.signal 15
+    let ended ← client.awaitEnding
+    let recorded ←
+      await s!"the end record of {name} to say that a signal saved it" do
+          let read := (← (IO.FS.readBinFile s!"{e.dir}/{name}.end").toBaseIO).toOption
+          return read.map (·.toList) == some (Linger.Session.Record.encode (.saved 15))
+    let saved ← System.FilePath.pathExists s!"{e.dir}/{name}.ckpt"
+    let saving := !(← hasEnded program.pid)
+    expect
+        (startRc == 0 && set && shown && attached && sent && ended == some (.exited 143) &&
+          recorded &&
+          saved &&
+          saving)
+        s!"a signal that stops a daemon saves its session and tells its client while the program \
+          still saves its work (client {repr ended}, recorded {recorded}, saved {saved}, saving \
+          {saving})"
+    let again ← daemon.signal 15
+    let (heldRc, _, heldErr) ← e.cli #["start", name, "/bin/sh"]
+    let holds := !(← hasEnded daemon.pid) && !(← hasEnded program.pid)
+    IO.FS.writeFile (file "go") ""
+    let gone ←
+      await s!"the daemon of {name} to end" (return !(← daemon.alive) || (← hasEnded daemon.pid))
+    let work := (← readText (file "work")).trimAscii.toString
+    expect
+        (again && heldRc == Linger.Os.Answer.code .notDone &&
+          has heldErr (Linger.Session.Shell.Daemon.endingLine name) &&
+          holds &&
+          gone &&
+          work == "work")
+        s!"a second signal forces nothing: the daemon holds the name until the program ended by \
+          itself, its work saved (a start {heldRc} {heldErr.trimAscii.toString.quote}, holds \
+          {holds}, gone {gone}, work {work.quote})"
+    let (resumedRc, _, _) ← e.cli #["resume", name]
+    let restored ← e.awaitCapture name "ready-42"
+    expect (resumedRc == 0 && restored)
+        s!"a session a signal saved while its program still ended resumes on its screen \
+          (rc={resumedRc}, restored {restored})"
+  finally
+    IO.FS.writeFile (file "go") ""
+    client.bye (sendDetach := false)
+    program.close
+    daemon.close
+  e.killAll #[name]
+
+/-- A kill of a session a signal saved, whose program ignores the hang-up and still runs, discards
+what the signal saved at once, since the session has ended (`stops_exactly`), and asks the program
+to end once more; the next kill ends it by force, and the daemon, which held the name for the
+program, lets it go. Its directory is its own (`Env.apart`). -/
+private def stubbornSignalChecks (e : Env) : IO Unit := do
+  let name := "stubborn-signal"
+  let set := s!"{e.home}/{name}.set"
+  let (startRc, _, _) ←
+    e.cli #["start", name, "/bin/sh", "-c", s!"trap '' HUP; : > {set}; {whileExists set}"]
+  let trapped ← awaitPath set
+  let some program ← e.program name | throw (IO.userError s!"no daemon answered for '{name}'")
+  let some daemon ← e.daemon name | throw (IO.userError s!"no daemon answered for '{name}'")
+  try
+    let sent ← daemon.signal 15
+    let recorded ← awaitPath s!"{e.dir}/{name}.end"
+    let (firstRc, _, _) ← e.cli #["kill", name]
+    let discarded := !(← System.FilePath.pathExists s!"{e.dir}/{name}.ckpt")
+    let runsOn := !(← hasEnded program.pid)
+    let (secondRc, _, _) ← e.cli #["kill", name]
+    let ended ← await s!"the program of {name} to end" (hasEnded program.pid)
+    let gone ←
+      await s!"the daemon of {name} to end" (return !(← daemon.alive) || (← hasEnded daemon.pid))
+    expect
+        (startRc == 0 && trapped && sent && recorded && firstRc == 0 && discarded && runsOn &&
+          secondRc == 0 &&
+          ended &&
+          gone)
+        s!"a kill of a session a signal saved discards it at once, and the next ends by force the \
+          program that ignored both hang-ups (kills {firstRc} and {secondRc}, discarded \
+          {discarded}, ran on {runsOn}, ended {ended}, gone {gone})"
+  finally
+    discard <| program.signal 9
+    program.close
+    daemon.close
+
 /-- Checkpoint, crash and restore, and where a resume runs: every check of the resume suite but the
 late resume's (`lateChecks`). -/
 private def mainChecks (e : Env) : IO Unit := do
@@ -2636,8 +2742,7 @@ private def processlessChecks (e : Env) : IO Unit := do
         await s!"the daemon of {name} to open its checkpoint" (System.FilePath.pathExists opened)
       let daemon ←
         if reached then
-          begunDaemon s!"the daemon of {name} to run" fun args =>
-              args.contains "__resume" && args.contains name
+          requestDaemon a "__resume" name
         else
           pure none
       let limits ←
@@ -2686,15 +2791,19 @@ the attach whose daemon hangs past its commit point, which wait out their comman
 the starts and the attach whose daemon ends before its commit point or after it without a word, the
 attach that gives up on a held name, which waits out `Wait.heldNameMs`, the attaches whose daemon
 ends before they look again, or while they look, or that fail, the silent session's save, what a
-name keeps while no daemon answers for it and the resume whose daemon can start no process run
-beside the rest (`together`). -/
+name keeps while no daemon answers for it, the sessions a signal saves while their programs take
+their time to end and the resume whose daemon can start no process run beside the rest
+(`together`). -/
 def run : IO UInt32 :=
-  Env.suite "resume" fun e =>
+  Env.suite "resume" fun e => do
+    let saving ← e.apart "saving"
+    let stubborn ← e.apart "stubborn"
     together
-      [lateChecks e, attachLateChecks e, lateStartChecks e, untoldStartChecks e,
-        untoldAttachChecks e, lateFirstAttachChecks e, killedStartChecks e, endedFirstChecks e,
-        unsaidChecks e, unsaidAttachChecks e, killedResumeChecks e, killedLateChecks e,
-        attachEndedChecks e, attachOvertakenChecks e, attachReadChecks e, attachGaveUpChecks e,
-        attachThrewChecks e, silentChecks e, keptChecks e, processlessChecks e, mainChecks e]
+        [lateChecks e, attachLateChecks e, lateStartChecks e, untoldStartChecks e,
+          untoldAttachChecks e, lateFirstAttachChecks e, killedStartChecks e, endedFirstChecks e,
+          unsaidChecks e, unsaidAttachChecks e, killedResumeChecks e, killedLateChecks e,
+          attachEndedChecks e, attachOvertakenChecks e, attachReadChecks e, attachGaveUpChecks e,
+          attachThrewChecks e, silentChecks e, keptChecks e, processlessChecks e,
+          savingSignalChecks saving, stubbornSignalChecks stubborn, mainChecks e]
 
 end Linger.Session.Suites.Resume

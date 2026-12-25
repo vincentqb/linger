@@ -1480,7 +1480,7 @@ theorem one_request_rejects_hurried :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.hurried App.Serve.remote) Target.impl Display.status := by
   intro h
-  have waits := h.2.2.2.2.2.1.2.2.2.1 "session/kill"
+  have waits := h.2.2.2.2.2.1.2.2.2.1 "session/start"
   simp [App.Serve.RemoteClient.hurried, App.Serve.Remote.answerMs, App.Serve.Remote.unawaited,
     App.Patience.remoteWaitMs, Os.hangMs] at waits
 
@@ -1488,7 +1488,7 @@ theorem one_request_rejects_waits_an_hour :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.waitsAnHour App.Serve.remote) Target.impl Display.status := by
   intro h
-  have waits := h.2.2.2.2.2.1.2.2.2.1 "session/kill"
+  have waits := h.2.2.2.2.2.1.2.2.2.1 "session/start"
   simp [App.Serve.RemoteClient.waitsAnHour, App.Serve.Remote.answerMs, App.Serve.Remote.unawaited,
     App.Patience.remoteWaitMs] at waits
 
@@ -1496,7 +1496,7 @@ theorem one_request_rejects_waits_forever :
     ¬App.Serve.OneRequest App.Serve.json App.cli App.Serve.impl
         (App.Serve.RemoteClient.waitsForever App.Serve.remote) Target.impl Display.status := by
   intro h
-  have waits := h.2.2.2.2.2.1.2.2.2.1 "session/kill"
+  have waits := h.2.2.2.2.2.1.2.2.2.1 "session/start"
   simp [App.Serve.RemoteClient.waitsForever, App.Serve.Remote.answerMs,
     App.Serve.Remote.unawaited] at waits
 
@@ -1579,7 +1579,7 @@ private theorem waits_noticed :
   exact
     ⟨messages, since,
       (App.Serve.Remote.deadMs_iff messages "session/wait" _).mpr
-        ⟨List.mem_singleton.mpr rfl, rfl, since⟩⟩
+        ⟨by simp [App.Serve.Remote.noticed], rfl, since⟩⟩
 
 theorem dead_links_found_rejects_sparse :
     ¬App.Serve.DeadLinksFound (App.Serve.Machine.sparse App.Serve.impl) App.Serve.remote
@@ -1597,7 +1597,7 @@ theorem dead_links_found_rejects_waits_dead :
   obtain ⟨messages, since, _⟩ := waits_noticed
   have waits :=
     (h.1 messages "session/wait" App.Patience.remoteWaitMs).mpr
-      ⟨List.mem_singleton.mpr rfl, rfl, since⟩
+      ⟨by simp [App.Serve.Remote.noticed], rfl, since⟩
   simp [App.Serve.RemoteClient.waitsDead] at waits
 
 theorem dead_links_found_rejects_impatient :
@@ -1633,8 +1633,17 @@ theorem dead_links_found_rejects_dead_mutes :
     ¬App.Serve.DeadLinksFound App.Serve.impl (App.Serve.RemoteClient.deadMutes App.Serve.remote)
         Target.impl := by
   intro h
-  have said := congrArg List.length (h.2.2 "far" ["x"])
+  have said := congrArg List.length (h.2.2 "far" false ["x"])
   simp [App.Serve.RemoteClient.deadMutes, App.Serve.Remote.deadSays] at said
+
+theorem dead_links_found_rejects_dead_certain :
+    ¬App.Serve.DeadLinksFound App.Serve.impl (App.Serve.RemoteClient.deadCertain App.Serve.remote)
+        Target.impl := by
+  intro h
+  have said := h.2.2 "" true []
+  unfold App.Serve.Remote.Dead at said
+  revert said
+  decide +kernel
 
 theorem older_hosts :
     App.Serve.Remote.Older App.Serve.remote.heard App.Serve.remote.relay

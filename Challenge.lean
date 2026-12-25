@@ -1789,6 +1789,12 @@ theorem dead_links_found_rejects_dead_mutes :
         Target.impl := by
   sorry
 
+@[kills dead_links_found]
+theorem dead_links_found_rejects_dead_certain :
+    ¬App.Serve.DeadLinksFound App.Serve.impl (App.Serve.RemoteClient.deadCertain App.Serve.remote)
+        Target.impl := by
+  sorry
+
 theorem older_hosts :
     App.Serve.Remote.Older App.Serve.remote.heard App.Serve.remote.relay
       App.Serve.remote.tableRelay := by
@@ -5162,7 +5168,7 @@ theorem ending_protocol_rejects_dropped :
 
 @[kills ending_protocol]
 theorem ending_protocol_rejects_unstopped :
-    ¬EndingProtocol.of (Session.Machine.without Effect.stops Session.impl) := by sorry
+    ¬EndingProtocol.of (Session.Machine.without Effect.hangsUp Session.impl) := by sorry
 
 @[kills ending_protocol]
 theorem ending_protocol_rejects_unsaved :
@@ -5235,17 +5241,6 @@ theorem stops_exactly_rejects_exits_on_close :
   sorry
 
 @[kills stops_exactly]
-theorem stops_exactly_rejects_pid :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg)
-        (gone : UInt32 → Nat → Nat → Bool),
-        Signal.Ends gone →
-          ∀ (member reaches : Nat → Nat → Bool),
-            Os.Signal.Group member reaches →
-              StopsExactly.of Session.impl (Process.pidOnly Session.process) o pre ev id m gone
-                member reaches := by
-  sorry
-
-@[kills stops_exactly]
 theorem stops_exactly_rejects_saves_on_output :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg)
         (gone : UInt32 → Nat → Nat → Bool),
@@ -5290,24 +5285,68 @@ theorem stops_exactly_rejects_noted_close :
   sorry
 
 @[kills stops_exactly]
-theorem stops_exactly_rejects_term_first :
+theorem stops_exactly_rejects_stops_at_end :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg)
         (gone : UInt32 → Nat → Nat → Bool),
         Signal.Ends gone →
           ∀ (member reaches : Nat → Nat → Bool),
             Os.Signal.Group member reaches →
-              StopsExactly.of Session.impl (Process.termFirst Session.process) o pre ev id m gone
+              StopsExactly.of (Session.Machine.stopsAtEnd Session.impl) Session.process o pre ev id
+                m gone member reaches := by
+  sorry
+
+@[kills stops_exactly]
+theorem stops_exactly_rejects_stops_on_tick :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg)
+        (gone : UInt32 → Nat → Nat → Bool),
+        Signal.Ends gone →
+          ∀ (member reaches : Nat → Nat → Bool),
+            Os.Signal.Group member reaches →
+              StopsExactly.of (Session.Machine.stopsOnTick Session.impl) Session.process o pre ev id
+                m gone member reaches := by
+  sorry
+
+@[kills stops_exactly]
+theorem stops_exactly_rejects_forces_first :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg)
+        (gone : UInt32 → Nat → Nat → Bool),
+        Signal.Ends gone →
+          ∀ (member reaches : Nat → Nat → Bool),
+            Os.Signal.Group member reaches →
+              StopsExactly.of Session.impl (Process.forcesFirst Session.process) o pre ev id m gone
                 member reaches := by
   sorry
 
 @[kills stops_exactly]
-theorem stops_exactly_rejects_hup_program :
+theorem stops_exactly_rejects_never_forces :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg)
         (gone : UInt32 → Nat → Nat → Bool),
         Signal.Ends gone →
           ∀ (member reaches : Nat → Nat → Bool),
             Os.Signal.Group member reaches →
-              StopsExactly.of Session.impl (Process.hupProgram Session.process) o pre ev id m gone
+              StopsExactly.of Session.impl (Process.neverForces Session.process) o pre ev id m gone
+                member reaches := by
+  sorry
+
+@[kills stops_exactly]
+theorem stops_exactly_rejects_forgets_kill :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg)
+        (gone : UInt32 → Nat → Nat → Bool),
+        Signal.Ends gone →
+          ∀ (member reaches : Nat → Nat → Bool),
+            Os.Signal.Group member reaches →
+              StopsExactly.of Session.impl (Process.forgetsKill Session.process) o pre ev id m gone
+                member reaches := by
+  sorry
+
+@[kills stops_exactly]
+theorem stops_exactly_rejects_killed_always :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg)
+        (gone : UInt32 → Nat → Nat → Bool),
+        Signal.Ends gone →
+          ∀ (member reaches : Nat → Nat → Bool),
+            Os.Signal.Group member reaches →
+              StopsExactly.of Session.impl (Process.killedAlways Session.process) o pre ev id m gone
                 member reaches := by
   sorry
 
@@ -5354,6 +5393,10 @@ theorem ended_answers_rejects_kill_untold :
     ¬Session.EndedAnswers.of (Session.Machine.killsUntold Session.impl) := by sorry
 
 @[kills ended_answers]
+theorem ended_answers_rejects_leaves_running :
+    ¬Session.EndedAnswers.of (Session.Machine.leavesRunning Session.impl) := by sorry
+
+@[kills ended_answers]
 theorem ended_answers_rejects_attach_drops :
     ¬Session.EndedAnswers.of (Session.Machine.dropsAtAttach Session.impl) := by sorry
 
@@ -5366,16 +5409,14 @@ theorem ended_answers_rejects_upgrade_refused :
     ¬Session.EndedAnswers.of (Session.Machine.refusesUpgrade Session.impl) := by sorry
 
 theorem answers_true (afterSave : List UInt8 → Option (List UInt8)) (kept : Record.Kept afterSave) :
-    App.AnswersTrue.of Session.store Import.impl App.client Session.process Session.impl
-      afterSave := by
-  sorry
+    App.AnswersTrue.of Session.store Import.impl App.client Session.impl afterSave := by sorry
 
 @[kills answers_true]
 theorem answers_true_rejects_hangup :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store (Import.Importer.hangsUp Import.impl) App.client
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
@@ -5383,7 +5424,7 @@ theorem answers_true_rejects_resume :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.alwaysResumes App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
@@ -5391,7 +5432,7 @@ theorem answers_true_rejects_unknown :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.unknowing App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
@@ -5399,7 +5440,7 @@ theorem answers_true_rejects_running :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of (Checkpoint.Store.alwaysRunning Session.store) Import.impl App.client
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
@@ -5407,15 +5448,6 @@ theorem answers_true_rejects_failed :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.waitFails App.client)
-            Session.process Session.impl afterSave := by
-  sorry
-
-@[kills answers_true]
-theorem answers_true_rejects_drain :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
-        Record.Kept afterSave →
-          App.AnswersTrue.of Session.store Import.impl
-            (App.Client.drainOnly App.client Session.process.drainTimeoutMs) Session.process
             Session.impl afterSave := by
   sorry
 
@@ -5424,31 +5456,23 @@ theorem answers_true_rejects_unread_patience :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl
-            (App.Client.unreadPatience App.client Session.process.drainTimeoutMs) Session.process
-            Session.impl afterSave := by
-  sorry
-
-@[kills answers_true]
-theorem answers_true_rejects_slow_stop :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
-        Record.Kept afterSave →
-          App.AnswersTrue.of Session.store Import.impl App.client
-            (Process.stopsForAnHour Session.process) Session.impl afterSave := by
+            (App.Client.unreadPatience App.client Session.process.drainTimeoutMs) Session.impl
+            afterSave := by
   sorry
 
 @[kills answers_true]
 theorem answers_true_rejects_lock :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue.of Session.store Import.impl (App.Client.byLock App.client)
-            Session.process Session.impl afterSave := by
+          App.AnswersTrue.of Session.store Import.impl (App.Client.byLock App.client) Session.impl
+            afterSave := by
   sorry
 
 @[kills answers_true]
 theorem answers_true_rejects_saved_unknown :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue.of Session.store Import.impl App.client Session.process
+          App.AnswersTrue.of Session.store Import.impl App.client
             (Session.Machine.savedUnknown Session.impl) afterSave := by
   sorry
 
@@ -5456,7 +5480,7 @@ theorem answers_true_rejects_saved_unknown :
 theorem answers_true_rejects_silence :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue.of Session.store Import.impl App.client Session.process
+          App.AnswersTrue.of Session.store Import.impl App.client
             (Session.Machine.silent Session.impl) afterSave := by
   sorry
 
@@ -5465,7 +5489,7 @@ theorem answers_true_rejects_unconfirmed :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.unconfirmed App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
@@ -5473,7 +5497,7 @@ theorem answers_true_rejects_confirms_drops :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.confirmsDrops App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
@@ -5481,15 +5505,15 @@ theorem answers_true_rejects_unsent_unknown :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.unsentUnknown App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
 theorem answers_true_rejects_untold :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue.of Session.store Import.impl (App.Client.untold App.client)
-            Session.process Session.impl afterSave := by
+          App.AnswersTrue.of Session.store Import.impl (App.Client.untold App.client) Session.impl
+            afterSave := by
   sorry
 
 @[kills answers_true]
@@ -5497,7 +5521,7 @@ theorem answers_true_rejects_saved_as_killed :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.savedAsKilled App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
@@ -5505,7 +5529,7 @@ theorem answers_true_rejects_visits_as_waits :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.visitsAsWaits App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
@@ -5513,7 +5537,7 @@ theorem answers_true_rejects_missing_ended :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.missingEnded App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
@@ -5521,7 +5545,7 @@ theorem answers_true_rejects_waits_on_saved :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.waitsOnSaved App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
@@ -5529,7 +5553,7 @@ theorem answers_true_rejects_restarted_hold :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.restartsHold App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
@@ -5537,7 +5561,7 @@ theorem answers_true_rejects_late_asked :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.killsLate App.client .asked)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
@@ -5545,15 +5569,15 @@ theorem answers_true_rejects_late_held :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.killsLate App.client .held)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
-theorem answers_true_rejects_looks_once :
+theorem answers_true_rejects_kill_mute :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue.of Session.store Import.impl (App.Client.looksOnce App.client)
-            Session.process Session.impl afterSave := by
+          App.AnswersTrue.of Session.store Import.impl (App.Client.killsMute App.client)
+            Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
@@ -5561,15 +5585,15 @@ theorem answers_true_rejects_daemon_as_held :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.daemonAsHeld App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
 theorem answers_true_rejects_looks_on :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue.of Session.store Import.impl (App.Client.looksOn App.client)
-            Session.process Session.impl afterSave := by
+          App.AnswersTrue.of Session.store Import.impl (App.Client.looksOn App.client) Session.impl
+            afterSave := by
   sorry
 
 @[kills answers_true]
@@ -5577,7 +5601,7 @@ theorem answers_true_rejects_visits_known :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.visitsKnown App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
@@ -5585,7 +5609,7 @@ theorem answers_true_rejects_watcher_discards :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.watcherDiscards App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
@@ -5593,7 +5617,7 @@ theorem answers_true_rejects_agent_discards :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.agentDiscards App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
@@ -5601,7 +5625,7 @@ theorem answers_true_rejects_interrupted_shown :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.interruptedShown App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
@@ -5609,7 +5633,7 @@ theorem answers_true_rejects_unknown_shown :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.unknownShown App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
@@ -5617,7 +5641,7 @@ theorem answers_true_rejects_kill_unended :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.killsUnended App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
@@ -5625,7 +5649,7 @@ theorem answers_true_rejects_ended_cut :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.sendsEndedAsCut App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
@@ -5633,7 +5657,7 @@ theorem answers_true_rejects_ended_done :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.sendsEndedAsDone App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
@@ -5641,7 +5665,7 @@ theorem answers_true_rejects_ended_said_sent :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.saysEndedAsSent App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
@@ -5649,7 +5673,7 @@ theorem answers_true_rejects_unconnected_missing :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.unconnectedMissing App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
@@ -5657,7 +5681,7 @@ theorem answers_true_rejects_unconnected_untold :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.unconnectedUntold App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
@@ -5665,7 +5689,7 @@ theorem answers_true_rejects_unsent_untold :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.unsentUntold App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
@@ -5673,7 +5697,7 @@ theorem answers_true_rejects_unsent_uncounted :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.unsentUncounted App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   sorry
 
 theorem starts_once : App.StartsOnce App.client := by sorry
@@ -5945,12 +5969,6 @@ theorem patient_rejects_brief_drain :
   sorry
 
 @[kills patient]
-theorem patient_rejects_brief_stop :
-    ¬App.Patient (Process.stopsBriefly Session.process) Session.names App.client Import.impl
-        Display.listing := by
-  sorry
-
-@[kills patient]
 theorem patient_rejects_brief_connect :
     ¬App.Patient (Process.connectsBriefly Session.process) Session.names App.client Import.impl
         Display.listing := by
@@ -6085,10 +6103,6 @@ theorem disk_waits_bounded_rejects_late :
     ¬App.DiskWaitsBounded (Process.lateAfterAnHour Session.process) App.client := by sorry
 
 @[kills disk_waits_bounded]
-theorem disk_waits_bounded_rejects_stop_patience :
-    ¬App.DiskWaitsBounded Session.process (App.Client.holdsForTheStop App.client) := by sorry
-
-@[kills disk_waits_bounded]
 theorem disk_waits_bounded_rejects_brief_look :
     ¬App.DiskWaitsBounded Session.process (App.Client.looksBriefly App.client) := by sorry
 
@@ -6109,10 +6123,6 @@ theorem disk_waits_bounded_rejects_brief_taken :
     ¬App.DiskWaitsBounded Session.process (App.Client.waitsOnTakerBriefly App.client) := by sorry
 
 @[kills disk_waits_bounded]
-theorem disk_waits_bounded_rejects_hour_stop :
-    ¬App.DiskWaitsBounded (Process.stopsForAnHour Session.process) App.client := by sorry
-
-@[kills disk_waits_bounded]
 theorem disk_waits_bounded_rejects_hour_probe :
     ¬App.DiskWaitsBounded (Process.probesForAnHour Session.process) App.client := by sorry
 
@@ -6120,119 +6130,36 @@ theorem disk_waits_bounded_rejects_hour_probe :
 theorem disk_waits_bounded_rejects_hour_claim :
     ¬App.DiskWaitsBounded (Process.claimsForAnHour Session.process) App.client := by sorry
 
-theorem kill_told_within (gone : UInt32 → Nat → Nat → Bool) (ends : Signal.Ends gone)
-    (member reaches : Nat → Nat → Bool) (group : Os.Signal.Group member reaches) :
-    App.KillTold.of Session.impl Session.process gone member reaches := by sorry
+theorem kill_waits_for_program : App.KillWaits.of Session.impl Session.process := by sorry
 
-@[kills kill_told_within]
-theorem kill_told_within_rejects_hour_connect :
-    ¬∀ (gone : UInt32 → Nat → Nat → Bool),
-        Signal.Ends gone →
-          ∀ (member reaches : Nat → Nat → Bool),
-            Os.Signal.Group member reaches →
-              App.KillTold.of Session.impl (Process.connectsForAnHour Session.process) gone member
-                reaches := by
+@[kills kill_waits_for_program]
+theorem kill_waits_for_program_rejects_dials_forever :
+    ¬App.KillWaits.of Session.impl (Process.dialsForever Session.process) := by sorry
+
+@[kills kill_waits_for_program]
+theorem kill_waits_for_program_rejects_saves_on_loop :
+    ¬App.KillWaits.of Session.impl (Process.savesOnLoop Session.process) := by sorry
+
+@[kills kill_waits_for_program]
+theorem kill_waits_for_program_rejects_looks_long :
+    ¬App.KillWaits.of Session.impl (Process.looksLong Session.process) := by sorry
+
+@[kills kill_waits_for_program]
+theorem kill_waits_for_program_rejects_hour_nap :
+    ¬App.KillWaits.of Session.impl (Process.napsForAnHour Session.process) := by sorry
+
+@[kills kill_waits_for_program]
+theorem kill_waits_for_program_rejects_exits :
+    ¬App.KillWaits.of (Session.Machine.killExits Session.impl) Session.process := by sorry
+
+@[kills kill_waits_for_program]
+theorem kill_waits_for_program_rejects_untold :
+    ¬App.KillWaits.of (Session.Machine.without Effect.tells Session.impl) Session.process := by
   sorry
 
-@[kills kill_told_within]
-theorem kill_told_within_rejects_hour_reply :
-    ¬∀ (gone : UInt32 → Nat → Nat → Bool),
-        Signal.Ends gone →
-          ∀ (member reaches : Nat → Nat → Bool),
-            Os.Signal.Group member reaches →
-              App.KillTold.of Session.impl (Process.repliesForAnHour Session.process) gone member
-                reaches := by
-  sorry
-
-@[kills kill_told_within]
-theorem kill_told_within_rejects_hour_stop :
-    ¬∀ (gone : UInt32 → Nat → Nat → Bool),
-        Signal.Ends gone →
-          ∀ (member reaches : Nat → Nat → Bool),
-            Os.Signal.Group member reaches →
-              App.KillTold.of Session.impl (Process.stopsForAnHour Session.process) gone member
-                reaches := by
-  sorry
-
-@[kills kill_told_within]
-theorem kill_told_within_rejects_dials_forever :
-    ¬∀ (gone : UInt32 → Nat → Nat → Bool),
-        Signal.Ends gone →
-          ∀ (member reaches : Nat → Nat → Bool),
-            Os.Signal.Group member reaches →
-              App.KillTold.of Session.impl (Process.dialsForever Session.process) gone member
-                reaches := by
-  sorry
-
-@[kills kill_told_within]
-theorem kill_told_within_rejects_saves_on_loop :
-    ¬∀ (gone : UInt32 → Nat → Nat → Bool),
-        Signal.Ends gone →
-          ∀ (member reaches : Nat → Nat → Bool),
-            Os.Signal.Group member reaches →
-              App.KillTold.of Session.impl (Process.savesOnLoop Session.process) gone member
-                reaches := by
-  sorry
-
-@[kills kill_told_within]
-theorem kill_told_within_rejects_looks_long :
-    ¬∀ (gone : UInt32 → Nat → Nat → Bool),
-        Signal.Ends gone →
-          ∀ (member reaches : Nat → Nat → Bool),
-            Os.Signal.Group member reaches →
-              App.KillTold.of Session.impl (Process.looksLong Session.process) gone member
-                reaches := by
-  sorry
-
-@[kills kill_told_within]
-theorem kill_told_within_rejects_hour_nap :
-    ¬∀ (gone : UInt32 → Nat → Nat → Bool),
-        Signal.Ends gone →
-          ∀ (member reaches : Nat → Nat → Bool),
-            Os.Signal.Group member reaches →
-              App.KillTold.of Session.impl (Process.napsForAnHour Session.process) gone member
-                reaches := by
-  sorry
-
-@[kills kill_told_within]
-theorem kill_told_within_rejects_pid :
-    ¬∀ (gone : UInt32 → Nat → Nat → Bool),
-        Signal.Ends gone →
-          ∀ (member reaches : Nat → Nat → Bool),
-            Os.Signal.Group member reaches →
-              App.KillTold.of Session.impl (Process.pidOnly Session.process) gone member
-                reaches := by
-  sorry
-
-@[kills kill_told_within]
-theorem kill_told_within_rejects_exits :
-    ¬∀ (gone : UInt32 → Nat → Nat → Bool),
-        Signal.Ends gone →
-          ∀ (member reaches : Nat → Nat → Bool),
-            Os.Signal.Group member reaches →
-              App.KillTold.of (Session.Machine.killExits Session.impl) Session.process gone member
-                reaches := by
-  sorry
-
-@[kills kill_told_within]
-theorem kill_told_within_rejects_untold :
-    ¬∀ (gone : UInt32 → Nat → Nat → Bool),
-        Signal.Ends gone →
-          ∀ (member reaches : Nat → Nat → Bool),
-            Os.Signal.Group member reaches →
-              App.KillTold.of (Session.Machine.without Effect.tells Session.impl) Session.process
-                gone member reaches := by
-  sorry
-
-@[kills kill_told_within]
-theorem kill_told_within_rejects_recorded_early :
-    ¬∀ (gone : UInt32 → Nat → Nat → Bool),
-        Signal.Ends gone →
-          ∀ (member reaches : Nat → Nat → Bool),
-            Os.Signal.Group member reaches →
-              App.KillTold.of (Session.Machine.recordsAlways Session.impl) Session.process gone
-                member reaches := by
-  sorry
+@[kills kill_waits_for_program]
+theorem kill_waits_for_program_rejects_recorded_early :
+    ¬App.KillWaits.of (Session.Machine.recordsAlways Session.impl) Session.process := by sorry
 
 theorem upgrade_continues (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat)
     (keeps : Os.Exec.Keeps exec) :

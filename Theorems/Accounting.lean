@@ -191,7 +191,7 @@ private theorem ending_protocol_rejects_dropped_parts :
   have effects :=
     Option.some.inj (((h (.boot (Vt.Vt.init 1 1) [] []) [] (.childExited .unknown)).1 rfl).1 rfl)
   have kept := congrArg (Effect.finalScreen ∈ ·) effects
-  simp [Session.without, Effect.isFinalScreen, Ending.effects, Event.ends, Event.stopsAt] at kept
+  simp [Session.without, Effect.isFinalScreen, Ending.effects, Event.ends, Event.endsWith] at kept
 
 theorem ending_protocol_rejects_dropped :
     ¬EndingProtocol.of (Session.Machine.without Effect.isFinalScreen Session.impl) := fun h =>
@@ -201,39 +201,38 @@ private theorem ending_protocol_rejects_unstopped_parts :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event),
         ((ev.ends true).isSome = true →
             (Trace.unended pre = true →
-                (Session.reach State.boot Handoff.load (Session.without Effect.stops Session.step) o
-                        pre).map
-                    (fun s => (Session.without Effect.stops Session.step s ev).2) =
-                  (Session.reach State.boot Handoff.load (Session.without Effect.stops Session.step)
+                (Session.reach State.boot Handoff.load (Session.without Effect.hangsUp Session.step)
                         o pre).map
+                    (fun s => (Session.without Effect.hangsUp Session.step s ev).2) =
+                  (Session.reach State.boot Handoff.load
+                        (Session.without Effect.hangsUp Session.step) o pre).map
                     (fun s =>
                       Ending.effects ev s.peers
-                        ((Session.without Effect.stops Session.step s ev).2.filter
+                        ((Session.without Effect.hangsUp Session.step s ev).2.filter
                           Effect.isOutput))) ∧
-              (Session.reach State.boot Handoff.load (Session.without Effect.stops Session.step) o
+              (Session.reach State.boot Handoff.load (Session.without Effect.hangsUp Session.step) o
                       (pre ++ [ev])).map
                   State.terminal =
-                (Session.reach State.boot Handoff.load (Session.without Effect.stops Session.step) o
-                      pre).map
+                (Session.reach State.boot Handoff.load (Session.without Effect.hangsUp Session.step)
+                      o pre).map
                   State.terminal) ∧
           ((ev.ends true).isNone = true →
-            (Session.reach State.boot Handoff.load (Session.without Effect.stops Session.step) o
+            (Session.reach State.boot Handoff.load (Session.without Effect.hangsUp Session.step) o
                       pre).all
-                  (fun s => (Session.without Effect.stops Session.step s ev).2.all (!·.final)) =
+                  (fun s => (Session.without Effect.hangsUp Session.step s ev).2.all (!·.final)) =
                 true ∧
               ((∀ e ∈ pre, (e.ends true).isNone) →
-                (Session.reach State.boot Handoff.load (Session.without Effect.stops Session.step) o
-                        pre).all
-                    (fun s => (Session.without Effect.stops Session.step s ev).2.all (!·.tells)) =
+                (Session.reach State.boot Handoff.load (Session.without Effect.hangsUp Session.step)
+                        o pre).all
+                    (fun s => (Session.without Effect.hangsUp Session.step s ev).2.all (!·.tells)) =
                   true)) := by
   intro h
-  have effects :=
-    Option.some.inj (((h (.boot (Vt.Vt.init 1 1) [] []) [] (.childExited .unknown)).1 rfl).1 rfl)
-  have stopped := congrArg (Effect.stopProgram ∈ ·) effects
-  simp [Session.without, Effect.stops, Ending.effects, Event.ends, Event.stopsAt] at stopped
+  have effects := Option.some.inj (((h (.boot (Vt.Vt.init 1 1) [] []) [] (.signal 15)).1 rfl).1 rfl)
+  have hung := congrArg (Effect.hangUp ∈ ·) effects
+  simp [Session.without, Effect.hangsUp, Ending.effects, Event.ends, Event.endsWith] at hung
 
 theorem ending_protocol_rejects_unstopped :
-    ¬EndingProtocol.of (Session.Machine.without Effect.stops Session.impl) := fun h =>
+    ¬EndingProtocol.of (Session.Machine.without Effect.hangsUp Session.impl) := fun h =>
   ending_protocol_rejects_unstopped_parts h.1
 
 private theorem ending_protocol_rejects_unsaved_parts :
@@ -268,7 +267,7 @@ private theorem ending_protocol_rejects_unsaved_parts :
   intro h
   have effects := Option.some.inj (((h (.boot (Vt.Vt.init 1 1) [] []) [] (.signal 15)).1 rfl).1 rfl)
   have saved := congrArg (Effect.checkpoint ∈ ·) effects
-  simp [Session.without, Effect.saves, Ending.effects, Event.ends, Event.stopsAt] at saved
+  simp [Session.without, Effect.saves, Ending.effects, Event.ends, Event.endsWith] at saved
 
 theorem ending_protocol_rejects_unsaved :
     ¬EndingProtocol.of (Session.Machine.without Effect.saves Session.impl) := fun h =>
@@ -396,7 +395,7 @@ private theorem ending_protocol_rejects_hung_up_parts :
         exact List.mem_cons_self
       exact (List.mem_filter.mp this).2
     rw [first] at effects
-    simp only [Event.stopsAt, List.cons_append, List.append_assoc] at effects
+    simp only [Event.endsWith, List.cons_append, List.append_assoc] at effects
     obtain ⟨rfl, -⟩ := List.cons.inj effects
     simp [Effect.closes] at closes
 
@@ -491,6 +490,14 @@ theorem stops_exactly (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : N
   Session.stops_exactly_holds Handoff.load (fun _ _ _ h => Handoff.load_unended h) o pre ev id m
     gone ends member reaches group
 
+/-- A conjunction that holds at the state a trace reaches holds of its first conjunct. -/
+private theorem all_and_left {α : Type} {o : Option α} {p q : α → Bool}
+    (h : o.all (fun s => p s && q s) = true) : o.all p = true := by cases o <;> simp_all
+
+/-- A conjunction that holds at the state a trace reaches holds of its second conjunct. -/
+private theorem all_and_right {α : Type} {o : Option α} {p q : α → Bool}
+    (h : o.all (fun s => p s && q s) = true) : o.all q = true := by cases o <;> simp_all
+
 theorem stops_exactly_rejects_exits :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg)
         (gone : UInt32 → Nat → Nat → Bool),
@@ -536,29 +543,6 @@ theorem stops_exactly_rejects_exits_on_close :
           (fun _ _ _ => rfl) (fun _ _ => true) (fun _ _ => true) (fun _ _ _ => rfl) 0 []
           rfl).2.2.2.2.1
       (by decide +kernel)
-
-theorem stops_exactly_rejects_pid :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg)
-        (gone : UInt32 → Nat → Nat → Bool),
-        Signal.Ends gone →
-          ∀ (member reaches : Nat → Nat → Bool),
-            Os.Signal.Group member reaches →
-              StopsExactly.of Session.impl (Process.pidOnly Session.process) o pre ev id m gone
-                member reaches := by
-  intro h
-  have ends : Signal.Ends fun _ _ _ => true := fun _ _ _ => rfl
-  have group : Os.Signal.Group (fun _ _ => true) fun _ _ => true := fun _ _ _ => rfl
-  have survives :=
-    (h (.boot (Vt.Vt.init 1 1) [] []) [] (.tick 0) 0 .info _ ends _ _ group 0 [1] rfl).2.2.2.2.2.2.2
-  exact absurd survives (by decide)
-
-/-- A conjunction that holds at the state a trace reaches holds of its first conjunct. -/
-private theorem all_and_left {α : Type} {o : Option α} {p q : α → Bool}
-    (h : o.all (fun s => p s && q s) = true) : o.all p = true := by cases o <;> simp_all
-
-/-- A conjunction that holds at the state a trace reaches holds of its second conjunct. -/
-private theorem all_and_right {α : Type} {o : Option α} {p q : α → Bool}
-    (h : o.all (fun s => p s && q s) = true) : o.all q = true := by cases o <;> simp_all
 
 theorem stops_exactly_rejects_saves_on_output :
     ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg)
@@ -621,68 +605,45 @@ theorem stops_exactly_rejects_noted_close :
   revert kept
   decide +kernel
 
-theorem stops_exactly_rejects_term_first :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg)
-        (gone : UInt32 → Nat → Nat → Bool),
-        Signal.Ends gone →
-          ∀ (member reaches : Nat → Nat → Bool),
-            Os.Signal.Group member reaches →
-              StopsExactly.of Session.impl (Process.termFirst Session.process) o pre ev id m gone
-                member reaches := by
-  intro h
-  have sequence :=
-    (h (.boot (Vt.Vt.init 1 1) [] []) [] (.tick 0) 0 .info (fun _ _ _ => true) (fun _ _ _ => rfl)
-        (fun _ _ => true) (fun _ _ => true) (fun _ _ _ => rfl) 0 [] rfl).2.2.2.2.2.2.1
-  exact absurd (congrArg (List.map (·.signal)) sequence) (by decide +kernel)
-
-theorem stops_exactly_rejects_hup_program :
-    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg)
-        (gone : UInt32 → Nat → Nat → Bool),
-        Signal.Ends gone →
-          ∀ (member reaches : Nat → Nat → Bool),
-            Os.Signal.Group member reaches →
-              StopsExactly.of Session.impl (Process.hupProgram Session.process) o pre ev id m gone
-                member reaches := by
-  intro h
-  have sequence :=
-    (h (.boot (Vt.Vt.init 1 1) [] []) [] (.tick 0) 0 .info (fun _ _ _ => true) (fun _ _ _ => rfl)
-        (fun _ _ => true) (fun _ _ => true) (fun _ _ _ => rfl) 0 [] rfl).2.2.2.2.2.2.1
-  have job := congrArg (List.map fun send => Stop.reach 0 (fun _ _ => true) send.target 1) sequence
-  exact absurd job (by decide +kernel)
-
 theorem answers_true (afterSave : List UInt8 → Option (List UInt8)) (kept : Record.Kept afterSave) :
-    App.AnswersTrue.of Session.store Import.impl App.client Session.process Session.impl afterSave :=
+    App.AnswersTrue.of Session.store Import.impl App.client Session.impl afterSave :=
   App.answers_true_holds afterSave kept
 
 private theorem answers_true_rejects_hangup_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store (Import.Importer.hangsUp Import.impl) App.client Session.process Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue Session.store (Import.Importer.hangsUp Import.impl) App.client
+            Session.outcomeFields Session.endingFields afterSave := by
   intro h
   have read := ((h some (fun _ => rfl)).1 none none 0 false).1
   simp [Import.Importer.hangsUp, store_writeRecord, Record.decode_encode] at read
 
 theorem answers_true_rejects_hangup :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of Session.store (Import.Importer.hangsUp Import.impl) App.client Session.process Session.impl afterSave :=
-  answers_true_rejects_hangup_parts
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store (Import.Importer.hangsUp Import.impl) App.client
+            Session.impl afterSave := answers_true_rejects_hangup_parts
 
 private theorem answers_true_rejects_resume_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.impl (App.Client.alwaysResumes App.client) Session.process Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue Session.store Import.impl (App.Client.alwaysResumes App.client)
+            Session.outcomeFields Session.endingFields afterSave := by
   intro h
   have shown := ((h some (fun _ => rfl)).2.1 .typist (.exited 0) 0 none).1
   simp [App.Client.alwaysResumes, Outcome.interrupts] at shown
 
 theorem answers_true_rejects_resume :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of Session.store Import.impl (App.Client.alwaysResumes App.client) Session.process Session.impl afterSave :=
-  answers_true_rejects_resume_parts
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.alwaysResumes App.client)
+            Session.impl afterSave := answers_true_rejects_resume_parts
 
 private theorem answers_true_rejects_unknown_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue Session.store Import.impl (App.Client.unknowing App.client)
-            Session.process Session.outcomeFields Session.endingFields afterSave := by
+            Session.outcomeFields Session.endingFields afterSave := by
   intro h
   exact absurd ((h some (fun _ => rfl)).1 none none 0 false).2.1 (by simp [App.Client.unknowing])
 
@@ -690,165 +651,171 @@ theorem answers_true_rejects_unknown :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.unknowing App.client)
-            Session.process Session.impl afterSave :=
-  answers_true_rejects_unknown_parts
+            Session.impl afterSave := answers_true_rejects_unknown_parts
 
 private theorem answers_true_rejects_running_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue (Checkpoint.Store.alwaysRunning Session.store) Import.impl App.client Session.process Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue (Checkpoint.Store.alwaysRunning Session.store) Import.impl App.client
+            Session.outcomeFields Session.endingFields afterSave := by
   intro h
   have read := ((h some (fun _ => rfl)).1 none none 0 false).1
   simp [Checkpoint.Store.alwaysRunning, store_writeRecord, Record.decode_encode] at read
 
 theorem answers_true_rejects_running :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of (Checkpoint.Store.alwaysRunning Session.store) Import.impl App.client Session.process Session.impl afterSave :=
-  answers_true_rejects_running_parts
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of (Checkpoint.Store.alwaysRunning Session.store) Import.impl App.client
+            Session.impl afterSave := answers_true_rejects_running_parts
 
 private theorem answers_true_rejects_failed_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.impl (App.Client.waitFails App.client) Session.process Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue Session.store Import.impl (App.Client.waitFails App.client)
+            Session.outcomeFields Session.endingFields afterSave := by
   intro h
   have told := ((h some (fun _ => rfl)).2.2.1 none none 0 (.program (.exited 0))).1
   simp [App.Client.waitFails] at told
 
 theorem answers_true_rejects_failed :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of Session.store Import.impl (App.Client.waitFails App.client) Session.process Session.impl afterSave :=
-  answers_true_rejects_failed_parts
-
-private theorem answers_true_rejects_drain_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.impl (App.Client.drainOnly App.client Session.process.drainTimeoutMs) Session.process Session.outcomeFields Session.endingFields afterSave := by
-  intro h
-  have k := (h some (fun _ => rfl)).2.2.2.1 none (some 0) Session.process.drainTimeoutMs .held
-  exact k.2.2.1 rfl 0 rfl (by decide) (by decide)
-
-theorem answers_true_rejects_drain :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of Session.store Import.impl (App.Client.drainOnly App.client Session.process.drainTimeoutMs) Session.process Session.impl afterSave :=
-  answers_true_rejects_drain_parts
+          App.AnswersTrue.of Session.store Import.impl (App.Client.waitFails App.client)
+            Session.impl afterSave := answers_true_rejects_failed_parts
 
 private theorem answers_true_rejects_unread_patience_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.impl (App.Client.unreadPatience App.client Session.process.drainTimeoutMs) Session.process Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue Session.store Import.impl
+            (App.Client.unreadPatience App.client Session.process.drainTimeoutMs)
+            Session.outcomeFields Session.endingFields afterSave := by
   intro h
   have k := (h some (fun _ => rfl)).2.2.2.1 none (some 0) Session.process.drainTimeoutMs .held
   exact
-    absurd (k.1.mpr (.inr (.inr ⟨rfl, 0, rfl, by simp [App.Client.unreadPatience]⟩)))
-      (by decide)
+    absurd (k.1.mpr (.inr (.inr ⟨rfl, 0, rfl, by simp [App.Client.unreadPatience]⟩))) (by decide)
 
 theorem answers_true_rejects_unread_patience :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of Session.store Import.impl (App.Client.unreadPatience App.client Session.process.drainTimeoutMs) Session.process Session.impl afterSave :=
-  answers_true_rejects_unread_patience_parts
-
-private theorem answers_true_rejects_slow_stop_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.impl App.client (Process.stopsForAnHour Session.process) Session.outcomeFields Session.endingFields afterSave := by
-  intro h
-  have k := (h some (fun _ => rfl)).2.2.2.2.1 0 App.client.heldNameMs .held
-  have still := k.2.2.2.2 (by decide)
-  revert still
-  decide
-
-theorem answers_true_rejects_slow_stop :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of Session.store Import.impl App.client (Process.stopsForAnHour Session.process) Session.impl afterSave :=
-  answers_true_rejects_slow_stop_parts
+          App.AnswersTrue.of Session.store Import.impl
+            (App.Client.unreadPatience App.client Session.process.drainTimeoutMs) Session.impl
+            afterSave := answers_true_rejects_unread_patience_parts
 
 private theorem answers_true_rejects_lock_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.impl (App.Client.byLock App.client) Session.process Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue Session.store Import.impl (App.Client.byLock App.client)
+            Session.outcomeFields Session.endingFields afterSave := by
   intro h
-  have done := (((h some (fun _ => rfl)).2.2.2.2.1 0 0 .newer).1).mpr (.inr (.inl rfl))
-  simp only [App.Client.byLock, App.client_heldNameMs] at done
-  exact App.Kill.byLock_newer 0 0 done
+  have done := ((h some (fun _ => rfl)).2.2.2.2.1 .newer).1
+  simp [App.Client.byLock, App.Kill.byLock_newer] at done
 
 theorem answers_true_rejects_lock :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of Session.store Import.impl (App.Client.byLock App.client) Session.process Session.impl afterSave :=
-  answers_true_rejects_lock_parts
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.byLock App.client) Session.impl
+            afterSave := answers_true_rejects_lock_parts
 
 private theorem answers_true_rejects_saved_unknown_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.impl App.client Session.process Session.outcomeFields (fun (e : Ending) => Session.endingFields (if e = .saved 15 then .program .unknown else e)) afterSave := by
+          App.AnswersTrue Session.store Import.impl App.client Session.outcomeFields
+            (fun (e : Ending) =>
+              Session.endingFields (if e = .saved 15 then .program .unknown else e))
+            afterSave := by
   intro h
-  have same := (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.1 (.saved 15) (.program .unknown)
-    (by simp)
+  have same := (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.1 (.saved 15) (.program .unknown) (by simp)
   cases same
 
 theorem answers_true_rejects_saved_unknown :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of Session.store Import.impl App.client Session.process (Session.Machine.savedUnknown Session.impl) afterSave :=
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl App.client
+            (Session.Machine.savedUnknown Session.impl) afterSave :=
   answers_true_rejects_saved_unknown_parts
 
 private theorem answers_true_rejects_silence_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.impl App.client Session.process (fun (_ : Outcome) => ([] : List (String × String))) Session.endingFields afterSave := by
+          App.AnswersTrue Session.store Import.impl App.client
+            (fun (_ : Outcome) => ([] : List (String × String))) Session.endingFields
+            afterSave := by
   intro h
   exact
     Session.outcomeFields_ne_nil (.exited 0)
       ((Session.endingFields_program _).symm.trans ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.1 _))
 
 theorem answers_true_rejects_silence :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of Session.store Import.impl App.client Session.process (Session.Machine.silent Session.impl) afterSave :=
-  answers_true_rejects_silence_parts
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl App.client
+            (Session.Machine.silent Session.impl) afterSave := answers_true_rejects_silence_parts
 
 private theorem answers_true_rejects_unconfirmed_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.impl (App.Client.unconfirmed App.client) Session.process Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue Session.store Import.impl (App.Client.unconfirmed App.client)
+            Session.outcomeFields Session.endingFields afterSave := by
   intro h
   have told := (h some (fun _ => rfl)).2.2.2.2.2.1.2.2.2.1 0 ""
   simp [App.Client.unconfirmed] at told
 
 theorem answers_true_rejects_unconfirmed :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of Session.store Import.impl (App.Client.unconfirmed App.client) Session.process Session.impl afterSave :=
-  answers_true_rejects_unconfirmed_parts
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.unconfirmed App.client)
+            Session.impl afterSave := answers_true_rejects_unconfirmed_parts
 
 private theorem answers_true_rejects_confirms_drops_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.impl (App.Client.confirmsDrops App.client) Session.process Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue Session.store Import.impl (App.Client.confirmsDrops App.client)
+            Session.outcomeFields Session.endingFields afterSave := by
   intro h
   have told := (h some (fun _ => rfl)).2.2.2.2.2.1.1 1
   simp [App.Client.confirmsDrops] at told
 
 theorem answers_true_rejects_confirms_drops :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of Session.store Import.impl (App.Client.confirmsDrops App.client) Session.process Session.impl afterSave :=
-  answers_true_rejects_confirms_drops_parts
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.confirmsDrops App.client)
+            Session.impl afterSave := answers_true_rejects_confirms_drops_parts
 
 private theorem answers_true_rejects_unsent_unknown_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.impl (App.Client.unsentUnknown App.client) Session.process Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue Session.store Import.impl (App.Client.unsentUnknown App.client)
+            Session.outcomeFields Session.endingFields afterSave := by
   intro h
   have told := (h some (fun _ => rfl)).2.2.2.2.2.1.2.1
   simp [App.Client.unsentUnknown] at told
 
 theorem answers_true_rejects_unsent_unknown :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of Session.store Import.impl (App.Client.unsentUnknown App.client) Session.process Session.impl afterSave :=
-  answers_true_rejects_unsent_unknown_parts
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.unsentUnknown App.client)
+            Session.impl afterSave := answers_true_rejects_unsent_unknown_parts
 
 private theorem answers_true_rejects_untold_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.impl (App.Client.untold App.client) Session.process Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue Session.store Import.impl (App.Client.untold App.client)
+            Session.outcomeFields Session.endingFields afterSave := by
   intro h
   have told := (h some (fun _ => rfl)).2.2.2.2.2.1.2.2.2.2.2.2 "" 1 (.confirmed 1)
   simp [App.Client.untold, App.Send.says, App.Send.dropped] at told
 
 theorem answers_true_rejects_untold :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of Session.store Import.impl (App.Client.untold App.client) Session.process Session.impl afterSave :=
-  answers_true_rejects_untold_parts
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.untold App.client) Session.impl
+            afterSave := answers_true_rejects_untold_parts
 
 theorem answers_true_rejects_saved_as_killed :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.savedAsKilled App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   intro h
   have visit := ((h some (fun _ => rfl)).2.1 .typist .unknown 15 none).2.1
   simp only [App.Client.savedAsKilled] at visit
@@ -858,7 +825,7 @@ theorem answers_true_rejects_visits_as_waits :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.visitsAsWaits App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   intro h
   have visit := ((h some (fun _ => rfl)).2.1 .typist .unknown 15 none).2.2.1
   simp only [App.Client.visitsAsWaits, App.client_kept] at visit
@@ -868,7 +835,7 @@ theorem answers_true_rejects_missing_ended :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.missingEnded App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   intro h
   have visit := ((h some (fun _ => rfl)).2.1 .typist .unknown 15 none).2.2.2
   simp [App.Client.missingEnded] at visit
@@ -877,7 +844,7 @@ theorem answers_true_rejects_waits_on_saved :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.waitsOnSaved App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   intro h
   have told := ((h some (fun _ => rfl)).2.2.1 none none 0 (.saved 15)).2
   simp [App.Client.waitsOnSaved] at told
@@ -886,11 +853,12 @@ theorem answers_true_rejects_restarted_hold :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.restartsHold App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   intro h
   have again :=
     ((h some (fun _ => rfl)).2.2.2.1 none (some 0) 1 .held).2.1 rfl (fun _ due => nomatch due)
-      (fun _ since => by cases since; decide +kernel)
+      (fun _ since => by
+        cases since; decide +kernel)
   revert again
   decide +kernel
 
@@ -898,45 +866,41 @@ theorem answers_true_rejects_late_asked :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.killsLate App.client .asked)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   intro h
-  have k := ((h some (fun _ => rfl)).2.2.2.2.1 0 App.client.heldNameMs .asked).2.1
-  exact absurd (k.mpr ⟨rfl, by decide +kernel⟩) (by decide +kernel)
+  exact absurd ((h some (fun _ => rfl)).2.2.2.2.1 .asked).1 (by decide +kernel)
 
 theorem answers_true_rejects_late_held :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.killsLate App.client .held)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   intro h
-  have k := ((h some (fun _ => rfl)).2.2.2.2.1 0 App.client.heldNameMs .held).2.2.1
-  exact absurd (k.mpr ⟨rfl, by decide +kernel⟩) (by decide +kernel)
+  exact absurd ((h some (fun _ => rfl)).2.2.2.2.1 .held).1 (by decide +kernel)
 
-theorem answers_true_rejects_looks_once :
+theorem answers_true_rejects_kill_mute :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue.of Session.store Import.impl (App.Client.looksOnce App.client)
-            Session.process Session.impl afterSave := by
+          App.AnswersTrue.of Session.store Import.impl (App.Client.killsMute App.client)
+            Session.impl afterSave := by
   intro h
-  have k := ((h some (fun _ => rfl)).2.2.2.2.1 0 0 .asked).2.2.2.1
-  exact absurd (k.mpr ⟨.inl rfl, by decide +kernel⟩) (by decide +kernel)
+  exact absurd (((h some (fun _ => rfl)).2.2.2.2.1 .asked).2 "") (by decide +kernel)
 
 theorem answers_true_rejects_daemon_as_held :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.daemonAsHeld App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   intro h
-  have k := ((h some (fun _ => rfl)).2.2.2.1 none none 0 .elsewhere).2.2.2 rfl
-    (fun _ d => nomatch d)
+  have k := ((h some (fun _ => rfl)).2.2.2.1 none none 0 .elsewhere).2.2 rfl (fun _ d => nomatch d)
   revert k
   decide +kernel
 
 theorem answers_true_rejects_looks_on :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue.of Session.store Import.impl (App.Client.looksOn App.client)
-            Session.process Session.impl afterSave := by
+          App.AnswersTrue.of Session.store Import.impl (App.Client.looksOn App.client) Session.impl
+            afterSave := by
   intro h
   have k := (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.1 none none 0 (.recorded none)
   revert k
@@ -946,7 +910,7 @@ theorem answers_true_rejects_visits_known :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.visitsKnown App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   intro h
   have k := (h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.2.2 .typist (some [])
   revert k
@@ -956,7 +920,7 @@ theorem answers_true_rejects_watcher_discards :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.watcherDiscards App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   intro h
   have visit := ((h some (fun _ => rfl)).2.1 .watcher (.exited 0) 0 none).1
   simp only [App.Client.watcherDiscards] at visit
@@ -966,7 +930,7 @@ theorem answers_true_rejects_agent_discards :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.agentDiscards App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   intro h
   have visit := ((h some (fun _ => rfl)).2.1 .agent (.exited 0) 0 none).1
   simp only [App.Client.agentDiscards] at visit
@@ -976,7 +940,7 @@ theorem answers_true_rejects_interrupted_shown :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.interruptedShown App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   intro h
   have visit := ((h some (fun _ => rfl)).2.1 .typist (.signaled 15) 0 none).1
   simp only [App.Client.interruptedShown] at visit
@@ -986,7 +950,7 @@ theorem answers_true_rejects_unknown_shown :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.unknownShown App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   intro h
   have visit := ((h some (fun _ => rfl)).2.1 .typist .unknown 0 none).1
   simp only [App.Client.unknownShown] at visit
@@ -1031,120 +995,228 @@ theorem daemon_performs_model_rejects_restless :
   obtain ⟨r, events, differs⟩ := Driver.restless_differs
   exact differs (h Session.step Driver.sendFails r events)
 
+theorem stops_exactly_rejects_stops_at_end :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg)
+        (gone : UInt32 → Nat → Nat → Bool),
+        Signal.Ends gone →
+          ∀ (member reaches : Nat → Nat → Bool),
+            Os.Signal.Group member reaches →
+              StopsExactly.of (Session.Machine.stopsAtEnd Session.impl) Session.process o pre ev id
+                m gone member reaches := by
+  intro h
+  have stops :=
+    (h (.boot (Vt.Vt.init 1 1) [] []) [] (.childExited .unknown) 0 .info (fun _ _ _ => true)
+        (fun _ _ _ => rfl) (fun _ _ => true) (fun _ _ => true) (fun _ _ _ => rfl) 0 [] rfl).1
+  exact absurd (all_and_left stops) (by decide +kernel)
+
+theorem stops_exactly_rejects_stops_on_tick :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg)
+        (gone : UInt32 → Nat → Nat → Bool),
+        Signal.Ends gone →
+          ∀ (member reaches : Nat → Nat → Bool),
+            Os.Signal.Group member reaches →
+              StopsExactly.of (Session.Machine.stopsOnTick Session.impl) Session.process o pre ev id
+                m gone member reaches := by
+  intro h
+  have stops :=
+    (h (.boot (Vt.Vt.init 1 1) [] []) [] (.tick 0) 0 .info (fun _ _ _ => true) (fun _ _ _ => rfl)
+        (fun _ _ => true) (fun _ _ => true) (fun _ _ _ => rfl) 0 [] rfl).1
+  exact absurd (all_and_left stops) (by decide +kernel)
+
+theorem stops_exactly_rejects_forces_first :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg)
+        (gone : UInt32 → Nat → Nat → Bool),
+        Signal.Ends gone →
+          ∀ (member reaches : Nat → Nat → Bool),
+            Os.Signal.Group member reaches →
+              StopsExactly.of Session.impl (Process.forcesFirst Session.process) o pre ev id m gone
+                member reaches := by
+  intro h
+  have asks :=
+    (h (.boot (Vt.Vt.init 1 1) [] []) [] (.tick 0) 0 .info (fun _ _ _ => true) (fun _ _ _ => rfl)
+          (fun _ _ => true) (fun _ _ => true) (fun _ _ _ => rfl) 0 [] rfl).2.2.2.2.2.2.1
+      false
+  exact absurd asks (by decide +kernel)
+
+theorem stops_exactly_rejects_never_forces :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg)
+        (gone : UInt32 → Nat → Nat → Bool),
+        Signal.Ends gone →
+          ∀ (member reaches : Nat → Nat → Bool),
+            Os.Signal.Group member reaches →
+              StopsExactly.of Session.impl (Process.neverForces Session.process) o pre ev id m gone
+                member reaches := by
+  intro h
+  have asks :=
+    (h (.boot (Vt.Vt.init 1 1) [] []) [] (.tick 0) 0 .info (fun _ _ _ => true) (fun _ _ _ => rfl)
+          (fun _ _ => true) (fun _ _ => true) (fun _ _ _ => rfl) 0 [] rfl).2.2.2.2.2.2.1
+      true
+  exact absurd asks (by decide +kernel)
+
+theorem stops_exactly_rejects_forgets_kill :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg)
+        (gone : UInt32 → Nat → Nat → Bool),
+        Signal.Ends gone →
+          ∀ (member reaches : Nat → Nat → Bool),
+            Os.Signal.Group member reaches →
+              StopsExactly.of Session.impl (Process.forgetsKill Session.process) o pre ev id m gone
+                member reaches := by
+  intro h
+  have told :=
+    (h (.boot (Vt.Vt.init 1 1) [] []) [] (.tick 0) 0 .info (fun _ _ _ => true) (fun _ _ _ => rfl)
+          (fun _ _ => true) (fun _ _ => true) (fun _ _ _ => rfl) 0 [] rfl).2.2.2.2.2.2.2.1
+      true .unknown
+  cases told
+
+theorem stops_exactly_rejects_killed_always :
+    ¬∀ (o : Origin Vt.Vt) (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg)
+        (gone : UInt32 → Nat → Nat → Bool),
+        Signal.Ends gone →
+          ∀ (member reaches : Nat → Nat → Bool),
+            Os.Signal.Group member reaches →
+              StopsExactly.of Session.impl (Process.killedAlways Session.process) o pre ev id m gone
+                member reaches := by
+  intro h
+  have told :=
+    (h (.boot (Vt.Vt.init 1 1) [] []) [] (.tick 0) 0 .info (fun _ _ _ => true) (fun _ _ _ => rfl)
+          (fun _ _ => true) (fun _ _ => true) (fun _ _ _ => rfl) 0 [] rfl).2.2.2.2.2.2.2.1
+      false .unknown
+  cases told
+
 theorem ended_answers : Session.EndedAnswers.of Session.impl :=
   Session.ended_answers_holds Handoff.load (fun _ _ _ h => Handoff.load_unended h)
 
 theorem ended_answers_rejects_stopped :
     ¬Session.EndedAnswers.of (Session.Machine.stopsAfterEnd Session.impl) := by
   intro h
-  exact absurd (h.1 (.boot (Vt.Vt.init 1 1) [] []) [.childExited .unknown] (.msg 0 .kill) rfl)
-    (by decide +kernel)
+  exact
+    absurd
+      (h.2 (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] [] (.childExited .unknown)
+        (.program .unknown) 1 .kill rfl rfl)
+      (by decide +kernel)
+
+theorem ended_answers_rejects_leaves_running :
+    ¬Session.EndedAnswers.of (Session.Machine.leavesRunning Session.impl) := by
+  intro h
+  exact
+    absurd
+      (h.2 (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] [] (.signal 15) (.saved 15) 1 .kill rfl
+        rfl)
+      (by decide +kernel)
 
 theorem ended_answers_rejects_saved :
     ¬Session.EndedAnswers.of (Session.Machine.savesAfterEnd Session.impl) := by
   intro h
-  exact absurd (h.1 (.boot (Vt.Vt.init 1 1) [] []) [.childExited .unknown] (.tick 0) rfl)
-    (by decide +kernel)
+  exact
+    absurd (h.1 (.boot (Vt.Vt.init 1 1) [] []) [.childExited .unknown] (.tick 0) rfl)
+      (by decide +kernel)
 
 theorem ended_answers_rejects_untold :
     ¬Session.EndedAnswers.of (Session.Machine.untoldAfterEnd Session.impl) := by
   intro h
-  exact absurd
-    (h.2 (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] [] (.childExited .unknown)
-      (.program .unknown) 1 .wait rfl rfl)
-    (by decide +kernel)
+  exact
+    absurd
+      (h.2 (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] [] (.childExited .unknown)
+        (.program .unknown) 1 .wait rfl rfl)
+      (by decide +kernel)
 
 theorem ended_answers_rejects_upgraded :
     ¬Session.EndedAnswers.of (Session.Machine.upgradesAfterEnd Session.impl) := by
   intro h
-  exact absurd
-    (h.1 (.boot (Vt.Vt.init 1 1) [] []) [.childExited .unknown] (.msg 0 (.upgrade [])) rfl)
-    (by decide +kernel)
+  exact
+    absurd (h.1 (.boot (Vt.Vt.init 1 1) [] []) [.childExited .unknown] (.msg 0 (.upgrade [])) rfl)
+      (by decide +kernel)
 
 theorem ended_answers_rejects_ended_twice :
     ¬Session.EndedAnswers.of (Session.Machine.exitsAgain Session.impl) := by
   intro h
-  exact absurd
-    (h.1 (.boot (Vt.Vt.init 1 1) [] []) [.childExited .unknown] (.childExited .unknown) rfl)
-    (by decide +kernel)
+  exact
+    absurd (h.1 (.boot (Vt.Vt.init 1 1) [] []) [.childExited .unknown] (.childExited .unknown) rfl)
+      (by decide +kernel)
 
 theorem ended_answers_rejects_typed :
     ¬Session.EndedAnswers.of (Session.Machine.typesAfterEnd Session.impl) := by
   intro h
-  exact absurd
-    (h.1 (.boot (Vt.Vt.init 1 1) [] []) [.childExited .unknown] (.msg 0 (.input [1])) rfl)
-    (by decide +kernel)
+  exact
+    absurd (h.1 (.boot (Vt.Vt.init 1 1) [] []) [.childExited .unknown] (.msg 0 (.input [1])) rfl)
+      (by decide +kernel)
 
 theorem ended_answers_rejects_focused :
     ¬Session.EndedAnswers.of (Session.Machine.focusesAfterEnd Session.impl) := by
   intro h
-  exact absurd
-    (h.1 (.boot (Vt.Vt.init 1 1) [] []) [.childExited .unknown] (.msg 0 (.attach .writable 1 1))
-      rfl)
-    (by decide +kernel)
+  exact
+    absurd
+      (h.1 (.boot (Vt.Vt.init 1 1) [] []) [.childExited .unknown] (.msg 0 (.attach .writable 1 1))
+        rfl)
+      (by decide +kernel)
 
 theorem ended_answers_rejects_resized :
     ¬Session.EndedAnswers.of (Session.Machine.resizesAfterEnd Session.impl) := by
   intro h
-  exact absurd
-    (h.1 (.boot (Vt.Vt.init 1 1) [] []) [.childExited .unknown] (.msg 0 (.attach .writable 1 1))
-      rfl)
-    (by decide +kernel)
+  exact
+    absurd
+      (h.1 (.boot (Vt.Vt.init 1 1) [] []) [.childExited .unknown] (.msg 0 (.attach .writable 1 1))
+        rfl)
+      (by decide +kernel)
 
 theorem ended_answers_rejects_silent :
     ¬Session.EndedAnswers.of (Session.Machine.silentAfterEnd Session.impl) := by
   intro h
-  exact absurd
-    (h.2 (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] [] (.childExited .unknown)
-      (.program .unknown) 1 .info rfl rfl)
-    (by decide +kernel)
+  exact
+    absurd
+      (h.2 (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] [] (.childExited .unknown)
+        (.program .unknown) 1 .info rfl rfl)
+      (by decide +kernel)
 
 theorem ended_answers_rejects_kill_untold :
     ¬Session.EndedAnswers.of (Session.Machine.killsUntold Session.impl) := by
   intro h
-  exact absurd
-    (h.2 (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] [] (.childExited .unknown)
-      (.program .unknown) 1 .kill rfl rfl)
-    (by decide +kernel)
+  exact
+    absurd
+      (h.2 (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] [] (.childExited .unknown)
+        (.program .unknown) 1 .kill rfl rfl)
+      (by decide +kernel)
 
 theorem ended_answers_rejects_attach_drops :
     ¬Session.EndedAnswers.of (Session.Machine.dropsAtAttach Session.impl) := by
   intro h
-  exact absurd
-    (h.2 (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] [] (.childExited .unknown)
-      (.program .unknown) 1 (.attach .writable 1 1) rfl rfl)
-    (by decide +kernel)
+  exact
+    absurd
+      (h.2 (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] [] (.childExited .unknown)
+        (.program .unknown) 1 (.attach .writable 1 1) rfl rfl)
+      (by decide +kernel)
 
 theorem ended_answers_rejects_resize_refused :
     ¬Session.EndedAnswers.of (Session.Machine.refusesResize Session.impl) := by
   intro h
-  exact absurd
-    (h.2 (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] [] (.childExited .unknown)
-      (.program .unknown) 1 (.resize 1 1) rfl rfl)
-    (by decide +kernel)
+  exact
+    absurd
+      (h.2 (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] [] (.childExited .unknown)
+        (.program .unknown) 1 (.resize 1 1) rfl rfl)
+      (by decide +kernel)
 
 theorem ended_answers_rejects_upgrade_refused :
     ¬Session.EndedAnswers.of (Session.Machine.refusesUpgrade Session.impl) := by
   intro h
-  exact absurd
-    (h.2 (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] [] (.childExited .unknown)
-      (.program .unknown) 1 (.upgrade []) rfl rfl)
-    (by decide +kernel)
+  exact
+    absurd
+      (h.2 (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] [] (.childExited .unknown)
+        (.program .unknown) 1 (.upgrade []) rfl rfl)
+      (by decide +kernel)
 
 theorem answers_true_rejects_kill_unended :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.killsUnended App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   intro h
-  have k := ((h some (fun _ => rfl)).2.2.2.2.1 0 0 .ended).1
-  exact absurd (k.mpr (.inr (.inr rfl))) (by decide +kernel)
+  exact absurd ((h some (fun _ => rfl)).2.2.2.2.1 .ended).1 (by decide +kernel)
 
 theorem answers_true_rejects_ended_cut :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.sendsEndedAsCut App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   intro h
   have same := (h some (fun _ => rfl)).2.2.2.2.2.1.2.2.2.2.2.1
   revert same
@@ -1154,7 +1226,7 @@ theorem answers_true_rejects_ended_done :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.sendsEndedAsDone App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   intro h
   have same := (h some (fun _ => rfl)).2.2.2.2.2.1.2.2.2.2.2.1
   revert same
@@ -1164,7 +1236,7 @@ theorem answers_true_rejects_ended_said_sent :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.saysEndedAsSent App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   intro h
   have told := (h some (fun _ => rfl)).2.2.2.2.2.1.2.2.2.2.2.2 "" 1 .ended
   simp [App.Client.saysEndedAsSent, App.Send.says, App.Send.dropped] at told
@@ -1173,7 +1245,7 @@ theorem answers_true_rejects_unconnected_missing :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.unconnectedMissing App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   intro h
   have found := (h some (fun _ => rfl)).2.2.2.2.2.2.1.1
   revert found
@@ -1183,7 +1255,7 @@ theorem answers_true_rejects_unconnected_untold :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.unconnectedUntold App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   intro h
   have told := (h some (fun _ => rfl)).2.2.2.2.2.2.1.2 ""
   revert told
@@ -1193,7 +1265,7 @@ theorem answers_true_rejects_unsent_untold :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.unsentUntold App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   intro h
   have told := (h some (fun _ => rfl)).2.2.2.2.2.2.2.1 "" 1
   revert told
@@ -1203,7 +1275,7 @@ theorem answers_true_rejects_unsent_uncounted :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.unsentUncounted App.client)
-            Session.process Session.impl afterSave := by
+            Session.impl afterSave := by
   intro h
   have told := (h some (fun _ => rfl)).2.2.2.2.2.2.2.1 "" 1
   revert told

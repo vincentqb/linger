@@ -47,9 +47,7 @@ connection once more, at most 64 KiB, without waiting, and gives the session, ah
 ending's events, the `info` requests its framer then holds ahead of any other message, which the
 session answers before it ends: the fences `send` writes after what it types, so that a send whose
 frames the session stepped hears so (`framing_exact`). A client that keeps writing gets that one
-read more, a fence behind input or any other request the session did not step goes unanswered,
-and a kill, which ends the session as the effect that stops its program feeds back, not in a
-round, answers no fence a framer still holds.
+read more, and a fence behind input or any other request the session did not step goes unanswered.
 
 Active and retired client transports share `maxClients`. Logical close reports `.closed`
 immediately; accepted bytes may drain until the connection's fixed deadline, as those of a session
@@ -58,18 +56,17 @@ that ended do (`drain`).
 The session ends when its program does, or when a stop signal stops the daemon. The daemon hears
 both through its signal pipe (`signalPipe`): a child's end, whether or not a background job still
 holds the terminal, after which it asks without blocking whether the program ended and reports how,
-leaving it unreaped until the rest of its terminal session has ended (`programEnd`), and SIGHUP,
-SIGINT, SIGQUIT or SIGTERM, which it reports as the session's event
-(`Event.signal`); the terminal's end of file ends nothing by itself. Every ending ends the
-session's processes first, with each signal of `Session.Stop.ending` in turn, to the program's whole
-process group and the rest of its terminal session (`Effect.stopProgram`), before any client hears
-how the session ended or the end record says so: a kill stops the program so, and the session then
-ends as it does when its program ends by itself, whose ending ends so what of the group and the
-session outlives it; a stop signal stops the program the same way, and the session then ends
-saved, with an end record that says which signal stopped it (`Effect.record`). Between events it
-sleeps until the session's next tick (the machine's `wake`), so an idle session costs no wakeup
-once its boot, which counts as unsaved work, is saved, at its first tick, the session's first save
-(`serve`).
+leaving it unreaped until the daemon ends (`programEnd`), and SIGHUP, SIGINT, SIGQUIT or SIGTERM,
+which it reports as the session's event (`Event.signal`); the terminal's end of file ends nothing by
+itself. The daemon ends no program by itself (`stops_exactly`). A kill asks the program's process
+group to end (`Effect.stopProgram`), the first with SIGHUP and a later one with SIGKILL, and the
+session serves on until the program has ended, however long that takes it, and then ends as it does
+when its program ends by itself. A stop signal hangs the program up (`Effect.hangUp`) and ends the
+session at once, saved, with an end record that says which signal stopped it (`Effect.record`); the
+daemon then holds the name until the program has ended (`release`). What a program leaves running
+as it ends runs on, as it does when any terminal closes. Between events the daemon sleeps until the
+session's next tick (the machine's `wake`), so an idle session costs no wakeup once its boot, which
+counts as unsaved work, is saved, at its first tick, the session's first save (`serve`).
 
 `Linger/Session/Proofs/Buf.lean` proves the input buffer's cap and removal of written prefixes, and
 `Linger/Session/Proofs/Outbox.lean` the outbox's. `packages/terminal/Terminal/Proofs/Replay.lean`
@@ -91,9 +88,10 @@ program ended at once, waiting for no write, since it answers of the ended sessi
 as long as it holds the name. Where what comes next needs a write on disk, the daemon waits at a
 fence for the writes in flight that fence waits for, and goes on once none of them is, as the last
 of them says and no clock does (`last_write_decides`, `Process.fenceDecides`, `Rt.stands`). It gives
-the name up once every write but its log's is over, serving its ended session meanwhile, the save of
-the final screen among them, flushed to the device (`flushes_follow`, `Process.fenceFlushes`), which
-it asks as that fence begins, after the ending was told (`Rt.askDue`, `release`). It replaces its
+the name up once every write but its log's is over, the save of the final screen among them, flushed
+to the device (`flushes_follow`, `Process.fenceFlushes`), which it asks as that fence begins, after
+the ending was told (`Rt.askDue`, `release`), and once its program has ended, which outlives a
+session that a signal to the daemon ended; it serves its ended session meanwhile. It replaces its
 image once every write, its log's lines among them, is on disk (`upgradeTo`): that wait alone has a
 clock, the process's `stillMs`, since the daemon steps nothing between an upgrade's handoff and its
 exec, after which it refuses the upgrade and takes the handoff back. -/
@@ -101,8 +99,7 @@ exec, after which it refuses the upgrade and takes the handoff back. -/
 namespace Linger.Session.Shell.Daemon
 
 open Os.Shell (POLLIN POLLOUT POLLERR POLLHUP close setNonblock read poll write winsizeSet accept
-  kill signalGroup signalSession signalRead peekNohang reapNohang echoOf monotonicMs realtimeS nap
-  execImage)
+  signalGroup sigcont signalRead peekNohang reapNohang echoOf monotonicMs realtimeS execImage nap)
 open Linger.Session (Event Effect Outcome maxClients)
 open Linger.Session.Buf (Buf)
 open Terminal
@@ -336,16 +333,21 @@ structure Rt (M : Session.Machine Terminal.Vt.Vt Plan) where
   /-- The words that come first in the command line of the image an upgrade execs, which the
   daemon reads as it builds its runtime (`Paths.childArgs`). -/
   childArgs : List String := []
-  /-- How the program ended, once a wait has said. The program stays unreaped until `serve` has
-  ended the rest of its terminal session, so its pid stays its own until then. -/
+  /-- How the program ended, once a wait has said. The program stays unreaped until the daemon
+  ends, so its pid stays its own until then. -/
   ending : Option Outcome := none
+  /-- Whether a kill has asked the program to end, which decides what the next kill asks of it
+  (`Process.stop`) and how the session is told of its end (`Process.programEnd`). Nothing takes it
+  back, and a daemon whose program a kill waits for refuses an upgrade (`upgradeBlocked`), whose
+  handoff does not carry it. -/
+  killed : Bool := false
   /-- Without a signal pipe, how long the next poll waits for the program's end while its
   terminal is closed. The end usually follows at once, so the wait starts at 10 ms; it
   doubles each round up to a second, so a program that runs on without its terminal wakes the
   daemon once a second. -/
   reapWaitMs : Nat := 10
-  /-- Set once the machine emits `.exit`; the poll loop then stops and gives the name up once the
-  session's last writes are over (`release`). -/
+  /-- Set once the machine emits `.exit`; the poll loop then stops and gives the name up once its
+  program has ended and the session's last writes are over (`release`). -/
   exiting : Bool := false
   /-- checkpoint hooks from `Linger.Session.Shell.Resume`: the save of a state, asked at the
   second since the epoch it is given, which the checkpoint holds as when its daemon asked for it
@@ -849,11 +851,10 @@ structure Program where
 /-- The session's program as the runtime reaches it. -/
 def Rt.program (rt : Rt M) : Program := { pid := rt.childPid, taken := rt.programFd }
 
-/-- Whether the program's pid is still its own, and so its process group's and its terminal
-session's id and no one else's: always, of the daemon's child, which stays unreaped until the
-session's other processes have ended, and of a program the daemon took over, while its pidfd says
-that its new parent has not reaped it (`Os.Shell.Pidfd.alive`). A pidfd that cannot say answers
-no. -/
+/-- Whether the program's pid is still its own, and so its process group's id and no one else's:
+always, of the daemon's child, which stays unreaped until the daemon ends, and of a program the
+daemon took over, while its pidfd says that its new parent has not reaped it
+(`Os.Shell.Pidfd.alive`). A pidfd that cannot say answers no. -/
 private def Program.unreaped (program : Program) : IO Bool := do
   match program.taken with
   | none =>
@@ -867,7 +868,7 @@ private def Program.unreaped (program : Program) : IO Bool := do
 /-- How the program ended, if it has: its exit code or signal, or `unknown` when it is no longer
 ours to wait for, as a program the daemon took over never is, whose pidfd says that it ended and
 nothing of how. The daemon's child stays unreaped, so its zombie keeps its pid, which is its
-session's id, until `serve` has ended the session's other processes (`signalSession`). -/
+process group's id, until the daemon ends. -/
 private def programEnd (program : Program) : IO (Option Outcome) := do
   if let some pidfd := program.taken then
     return if ← pidfd.ended then some .unknown else none
@@ -881,105 +882,28 @@ private def programEnd (program : Program) : IO (Option Outcome) := do
   | .unreapable =>
     return some .unknown
 
-/-- Send one signal of `Session.Stop.ending`: to the program alone, through its pidfd when the
-daemon took it over, or to the program's process group at once (`Os.Shell.signalGroup`) and to
-every other process of its terminal session (`signalSession`), by the program's pid, only while
-that is still its own (`Program.unreaped`). A signal that cannot be sent is reported, and the stop
-goes on. -/
-private def deliver (program : Program) (send : Linger.Session.Stop.Send) : IO Unit := do
-  let pid := program.pid
-  match send.target with
-  | .program =>
-    try
-      match program.taken with
-      | some pidfd =>
-        discard <| pidfd.signal send.signal
-      | none =>
-        kill pid send.signal
-    catch err =>
-      report s!"linger: signalling the program failed: {err}"
-  | .group =>
-    if ← program.unreaped then
-      try
-        discard <| signalGroup pid send.signal
-      catch err =>
-        report s!"linger: signalling the program's process group failed: {err}"
-      try
-        discard <| signalSession pid send.signal
-      catch err =>
-        report s!"linger: signalling the program's terminal session failed: {err}"
-
-/-- End the program's process group and the rest of its terminal session, with each signal of
-`Session.Stop.ending` in turn, SIGHUP to them all and SIGKILL to whatever outlives the grace, until
-`programEnded` holds and no other process of the session runs. Run while the daemon's child is
-unreaped, so its pid is still its group's and its session's id and no one else's. A program the
-daemon took over is reaped by its new parent once it ends, when its pid may become another
-process's, so its stop ends once it has ended: what of its group and terminal session outlives it
-is left running. A process that left the session with `setsid` is not reached. Each look at the
-session lists every process on the host, so it looks every 50 ms. The look before each signal and
-the looks of SIGHUP's wait only ask whether a process of the session still runs, since a second
-SIGHUP can mean something else to a program, such as a reload; the looks of the wait of a SIGKILL
-to the group send SIGKILL again, which reaches a process started after a listing, as one forked
-while the signal went out. -/
-private def endAll (program : Program) (programEnded : IO Bool) : IO Unit := do
-  let gone (signal : UInt32) : IO Bool := do
-    if program.taken.isSome then
-      programEnded
-    else
-      return (← programEnded) && (← signalSession program.pid signal) == 0
-  for send in Linger.Session.process.ending do
-    if ← gone 0 then
-      return
-    deliver program send
-    let look : UInt32 := if send.target == .group && send.signal == 9 then 9 else 0
-    if ← within send.wait 50 (gone look) then
-      return
-
-/-- How the program ended, ending it first if it still runs, with the rest of its group and its
-terminal session, in one pass of `Session.Stop.ending` whose looks wait for them all (`endAll`),
-and `unknown` if it has not ended once the last wait is over. A stop that cannot even look whether
-the program ended is reported and answers `unknown`. The daemon's child stays unreaped
-(`programEnd`). -/
-def stopChild (program : Program) : IO Outcome := do
-  let ending ← IO.mkRef (none : Option Outcome)
-  let ended : IO Bool := do
-    if (← ending.get).isNone then
-      ending.set (← programEnd program)
-    return (← ending.get).isSome
+/-- Ask the program to end, as `ask` says: its signal to the program's process group at once
+(`Os.Shell.signalGroup`), by the program's pid, only while that is still its own
+(`Program.unreaped`), and after a hang-up SIGCONT, so that a stopped program hears it, as the
+system's own hang-up of a terminal does. Nothing else of the terminal session is signalled: a job in
+a group of its own hears what its shell tells it, and, in the terminal's foreground, what the system
+tells it as the program ends. The daemon waits for nothing here: a poll round hears the program's
+end, whenever it comes (`pollRound`). A signal that cannot be sent is reported. -/
+private def askProgram (program : Program) (ask : Linger.Session.Stop.Ask) : IO Unit := do
+  unless ← program.unreaped do
+    return
   try
-    endAll program ended
+    discard <| signalGroup program.pid ask.signal
+    if ask == .hangUp then
+      discard <| signalGroup program.pid sigcont
   catch err =>
-    report s!"linger: stopping the program failed: {err}"
-  return (← ending.get).getD .unknown
-
-/-- End every other process of the program's process group and terminal session once the
-program has ended (`endAll`). -/
-private def endSession (program : Program) : IO Unit := endAll program (pure true)
-
-/-- How the program ended, once it and every other process of its group and its terminal session
-have ended, before anyone hears how the session ended or its end record says so: when a wait
-already said how the program ended, what of its group and its session outlives it is ended
-(`endSession`); else the program is ended with the rest, in one pass of `Session.Stop.ending`
-(`stopChild`), whose waits are those the bound on a kill's path counts once
-(`kill_told_within`). A stop that cannot end them is reported, and answers how the program ended
-as far as it saw. The daemon's child stays unreaped (`programEnd`). -/
-private def stopProgram (rt : Rt M) : IO Outcome := do
-  match rt.ending with
-  | some outcome =>
-    try
-      endSession rt.program
-    catch err =>
-      report s!"linger: ending the session's processes failed: {err}"
-    return outcome
-  | none =>
-    stopChild rt.program
+    report s!"linger: signalling the program's process group failed: {err}"
 
 /-- Execute one effect against the world. Its result type admits only the
 feedback that the total driver has proved will terminate. Session state is
 read-only here; the driver supplies the state after the current event. Each failure it can meet
-is answered as its effect's reply says: a client whose transport fails is gone (`flushConn`), a
-resize or a delete that fails changes nothing, and a stop whose signals fail answers how the
-program ended as far as it saw (`stopProgram`). -/
+is answered as its effect's reply says: a client whose transport fails is gone (`flushConn`), and a
+resize, a delete or a signal that fails changes nothing. -/
 private def perform (st : M.State) (rt : Rt M) : (eff : Effect Plan) → IO (Rt M × Driver.Reply eff)
   | .send id m => do
     match rt.conn? (UInt32.ofNat id) with
@@ -1048,10 +972,16 @@ private def perform (st : M.State) (rt : Rt M) : (eff : Effect Plan) → IO (Rt 
     catch err =>
       report s!"linger: pty resize failed: {err}"
     return (rt, ())
-  -- the session's processes end before anyone hears how it ended, whichever ending asks
+  -- a kill asks and waits for nothing, so the session serves on while the program ends; one that
+  -- has ended hears nothing
   | .stopProgram => do
-    let outcome ← stopProgram rt
-    return ({ rt with ending := some outcome }, outcome)
+    if rt.ending.isNone then
+      askProgram rt.program (Linger.Session.process.stop rt.killed)
+    return ({ rt with killed := true }, ())
+  | .hangUp => do
+    if rt.ending.isNone then
+      askProgram rt.program .hangUp
+    return (rt, ())
   -- a write waits on the disk, which answers and output must never wait on: each runs on the
   -- disk's writer, one of its kind at a time, and a request that finds one running replaces any
   -- that waits for it; `collectSave` feeds how a save ended back to the session later, dated as
@@ -1078,9 +1008,8 @@ private def perform (st : M.State) (rt : Rt M) : (eff : Effect Plan) → IO (Rt 
     return ({ rt with
           finals, finalDue := none },
         ())
-  -- the end record is written once the session's processes have ended, as every ending ends them
-  -- first (`.stopProgram`), after a write of the record in flight and in place of one waiting for
-  -- it; the release waits for it (`release`)
+  -- the end record is written after a write of the record in flight and in place of one waiting
+  -- for it; the release waits for it (`release`)
   | .record r => do
     let records ← rt.records.ask (.write .record) (rt.saveRecord r)
     return ({ rt with
@@ -1094,7 +1023,7 @@ private def perform (st : M.State) (rt : Rt M) : (eff : Effect Plan) → IO (Rt 
 
 /-- An effect's failure, as its reply says it: its client gone, its transport closed if the daemon
 still owns it; its checkpoint unsaved, which the next collection tells the session
-(`saveRaised`); its program's ending unknown. -/
+(`saveRaised`). -/
 private def failed (rt : Rt M) : (eff : Effect Plan) → BaseIO (Rt M × Driver.Reply eff)
   | .send id _ | .replay id _ | .close id => do
     let fd := UInt32.ofNat id
@@ -1108,10 +1037,11 @@ private def failed (rt : Rt M) : (eff : Effect Plan) → BaseIO (Rt M × Driver.
   -- input whose write raised may not have reached the queue: it counts as dropped
   | .typePty .. => do
     return (rt, true)
+  -- a later kill then asks by force, as the one that failed may have asked
   | .stopProgram => do
-    return ({ rt with ending := some .unknown }, .unknown)
-  | .writePty _ | .resizePty .. | .restart .. | .dropCheckpoint | .finalScreen | .dropFinalScreen |
-    .record _ | .exit | .upgrade .. => do
+    return ({ rt with killed := true }, ())
+  | .writePty _ | .resizePty .. | .restart .. | .hangUp | .dropCheckpoint | .finalScreen |
+    .dropFinalScreen | .record _ | .exit | .upgrade .. => do
     return (rt, ())
 
 /-- The executor the driver runs, which answers every effect and raises nothing
@@ -1155,8 +1085,8 @@ def Rt.standing (rt : Rt M) : Option Terminal.Vt.Vt :=
   if Linger.Session.Output.passes (M.scan rt.st) then none else some (M.screen rt.st)
 
 /-- A round's events, after what the daemon reads of the world when a connection the session machine
-does not show as attached (`peers`) sent a message, as a request is: the clocks, whether the session's
-program is its login shell, its terminal's foreground as the operating system reports it
+does not show as attached (`peers`) sent a message, as a request is: the clocks, whether the
+session's program is its login shell, its terminal's foreground as the operating system reports it
 (`Os.Shell.foreground`, whose report the world claim `Pty.Foreground` is about), which the look's
 writer reads, the loop waiting `Loop.lookMs` at most for it (`Writers.look`), and whether its
 terminal echoes what is typed (`Os.Shell.echoOf`, whose report the world claim `Pty.Echo` is about),
@@ -1465,7 +1395,7 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
               break
         catch err =>
           report s!"linger: reading the program's last output failed: {err}"
-      ended := ended ++ [.childExited outcome]
+      ended := ended ++ [Linger.Session.process.programEnd rt.killed outcome]
   -- the ending answers each open connection's fences first: those its framer holds ahead of any
   -- other message once it took one more read, which does not wait, of what its socket holds; and a
   -- stop that came before every child's end ends the session even if the program ended too
@@ -1519,15 +1449,15 @@ private def owedOf (paint : Replay.Cache) (v : Terminal.Vt.Vt) (c : Conn) : IO (
       box := next
   return chunks.toList.flatten
 
-/-- Why the daemon cannot hand its session over now, if it cannot: the session is ending, its
-program's terminal has closed, the program is partway through a control sequence or a
-character, which the handoff's terminal codec would forget (`Vt.quiet`), a connection's framer
-holds a message the session has not stepped, which the handoff does not carry and `upgradeAsked`
-waits for while the daemon reads that connection, or the daemon holds input a person typed, part of
-a frame a connection sent or bytes it still owes the program, which the handoff would record
-(`input_unrecorded`). -/
+/-- Why the daemon cannot hand its session over now, if it cannot: the session is ending, or a kill
+waits for its program to end, which the handoff does not carry (`Rt.killed`), its program's terminal
+has closed, the program is partway through a control sequence or a character, which the handoff's
+terminal codec would forget (`Vt.quiet`), a connection's framer holds a message the session has not
+stepped, which the handoff does not carry and `upgradeAsked` waits for while the daemon reads that
+connection, or the daemon holds input a person typed, part of a frame a connection sent or bytes it
+still owes the program, which the handoff would record (`input_unrecorded`). -/
 private def upgradeBlocked (rt : Rt M) : Option String :=
-  if rt.exiting || rt.ending.isSome then some "the session is ending"
+  if rt.exiting || rt.ending.isSome || rt.killed then some "the session is ending"
   else
     if !rt.ptyOpen then some "the program's terminal has closed"
     else
@@ -1713,15 +1643,16 @@ private def upgradeAsked (id : String) (login : Bool) (rt : Rt M) : IO (Rt M) :=
   reportNamed id "linger: session '" s!"' did not upgrade: {why}"
   refuse rt' asker why
 
-/-- One round of a session that ended, whose poll sleeps `limitMs` at most: the daemon polls, and
-the ended session steps every event, as a round of the loop does (`run`), none of which ends it
-again, so that it answers every request as it did once it ended (`ended_answers`), until the name is
-free. It writes nothing of what it sees to the end record, which tells the ending, and carries out
-no upgrade, which an ended session refuses. At the round's end the daemon hears each write that is
-over (`collectAll`), so that what waits for them decides as they stand then. -/
-private def endedRound (limitMs : Nat) (login : Bool) (latest : IO.Ref (Rt M)) (rt : Rt M) :
+/-- One round of a session that ended, whose poll sleeps `limitMs` at most, and with none until an
+event: the daemon polls, and the ended session steps every event, as a round of the loop does
+(`run`), none of which ends it again, so that it answers every request as it did once it ended
+(`ended_answers`), until the name is free. It writes nothing of what it sees to the end record,
+which tells the ending, and carries out no upgrade, which an ended session refuses. At the round's
+end the daemon hears each write that is over (`collectAll`), so that what waits for them decides as
+they stand then. -/
+private def endedRound (limitMs : Option Nat) (login : Bool) (latest : IO.Ref (Rt M)) (rt : Rt M) :
     IO (Rt M) := do
-  let (polled, events) ← pollRound rt (some limitMs)
+  let (polled, events) ← pollRound rt limitMs
   latest.set polled
   let now ← monotonicMs
   let events ← observing polled login events
@@ -1745,31 +1676,45 @@ def drain (login : Bool) (latest : IO.Ref (Rt M)) (rt : Rt M) : IO (Rt M) := do
   latest.set rt
   let deadline := (← monotonicMs) + Linger.Session.process.drainTimeoutMs
   while rt.conns.any (·.closeBy.any (· ≤ deadline)) do
-    rt ← endedRound saveCheckMs login latest rt
+    rt ← endedRound (some saveCheckMs) login latest rt
   return rt
 
-/-- Give the name of a session that ended up only once its last writes are over, serving the session
-until then, however long the disk takes: once the connections its ending told read it (`drain`), the
-daemon asks the save of the final screen the ending leaves (`Rt.askDue`), and the name is free once
-the release's fence decides, as the writes it waits for stand and no clock says
-(`Process.fenceDecides`, `last_write_decides`), so that no write lands on the files of the name's
-next session. A write that failed holds nothing up, since no later one would make it good. A write a
-round asks meanwhile, as a kill's removal of what the session left, is waited for as well, and so
-are the connections answered meanwhile. Once the writes are `lateMs` late it says so in its log,
-once, which decides nothing. -/
+/-- What the log says of a session that ended and still holds its name, after its name: that its
+program has yet to end, when `running`, or else that its last writes are not over. -/
+def heldLine (running : Bool) : String :=
+  if running then "' holds its name until its program has ended"
+  else "' holds its name until its last writes are over"
+
+/-- Give the name of a session that ended up only once its program has ended and its last writes are
+over, serving the session until then, however long either takes. A program outlives its session
+only when a signal to the daemon ended it (`Effect.hangUp`): it may save its work for as long as
+that takes, nothing else starts under its name meanwhile, and a kill can still end it by force. Once
+the connections its ending told read it (`drain`), the daemon asks the save of the final screen the
+ending leaves (`Rt.askDue`), and the writes are over once the release's fence decides, as the writes
+it waits for stand and no clock says (`Process.fenceDecides`, `last_write_decides`), so that no
+write lands on the files of the name's next session. A write that failed holds nothing up, since no
+later one would make it good. A write a round asks meanwhile, as a kill's removal of what the
+session left, is waited for as well, and so are the connections answered meanwhile. Once it has held
+the name for `lateMs` it says so in its log, once, and what it waits for, which decides nothing;
+while it waits for the program alone it then sleeps until an event. -/
 private def release (id : String) (login : Bool) (latest : IO.Ref (Rt M)) (rt : Rt M) : IO (Rt M) :=
   do
-  let over (rt : Rt M) : Bool := (Linger.Session.process.fenceDecides .release rt.stands).isSome
+  let written (rt : Rt M) : Bool := (Linger.Session.process.fenceDecides .release rt.stands).isSome
+  let over (rt : Rt M) : Bool := rt.ending.isSome && written rt
   let mut rt ← (← drain login latest rt).askDue
   latest.set rt
   let lateAt := (← monotonicMs) + Linger.Session.process.lateMs
   let mut told := false
   while !over rt do
     while !over rt do
-      if !told && (← monotonicMs) ≥ lateAt then
-        reportNamed id "linger: session '" "' holds its name until its last writes are over"
+      let now ← monotonicMs
+      if !told && now ≥ lateAt then
+        reportNamed id "linger: session '" (heldLine rt.ending.isNone)
         told := true
-      rt ← endedRound (if told then saveCheckMs else releaseCheckMs) login latest rt
+      let limit :=
+        if written rt then if told then none else some (lateAt - now)
+        else some (if told then saveCheckMs else releaseCheckMs)
+      rt ← endedRound limit login latest rt
     rt ← drain login latest rt
   return rt
 
@@ -1779,14 +1724,14 @@ round's events and a tick through the session, carries out an upgrade the round 
 the program, and asks the name's end record to say what the daemon sees; a round that fails goes on
 with what it read, and the loop naps after it and tells it (`Rt.afterRound`), never giving the
 session up for it. Once the session exits it gives the name up only once those its ending told have
-read it and the session's last writes are over, answering every request until then (`release`);
-however the loop ends, it closes every connection still open, as the runtime's record of them says
-(`owned`), saves a last checkpoint unless the session asked for its end record, leaving that record
-as the loop last wrote it, stops the program if it still runs, ends what of the program's process
-group and terminal session outlives it, waits for every write still in flight, reaps the program,
-unless it took the program over, whose new parent reaps it, and closes the pty. The signal pipe
-stays open until the process exits: its handlers write to it whenever a signal comes, as the
-system's stop may once the session has ended, and the number of a pipe it closed may be another
+read it, its program has ended and the session's last writes are over, answering every request until
+then (`release`); however the loop ends, it closes every connection still open, as the runtime's
+record of them says (`owned`), saves a last checkpoint unless the session asked for its end record,
+leaving that record as the loop last wrote it, closes the program's terminal, so that the system
+hangs up a program that still runs, which ends in its own time, waits for every write still in
+flight, and reaps the program, unless it took the program over, whose new parent reaps it. The
+signal pipe stays open until the process exits: its handlers write to it whenever a signal comes, as
+the system's stop may once the session has ended, and the number of a pipe it closed may be another
 descriptor's by then. From its start, the lines of its log go to the log's writer
 (`Writers.beginLoop`). -/
 def run (id : String) (login : Bool) (latest : IO.Ref (Rt M)) : IO Unit := do
@@ -1830,7 +1775,7 @@ def run (id : String) (login : Bool) (latest : IO.Ref (Rt M)) : IO Unit := do
       report "linger: the session's loop ended before its session did; saving it to resume"
       let ask ← SaveAsk.now true
       rt ← rt.askSave (rt.saveWrite rt.st ask.wall) ask
-    discard <| stopProgram rt
+    close rt.ptyFd
     -- what the loop left in flight reaches the disk while the name is still this session's, as a
     -- release waited for every write (`release`)
     rt ← finishSaves rt
@@ -1845,11 +1790,9 @@ def run (id : String) (login : Bool) (latest : IO.Ref (Rt M)) : IO Unit := do
         report s!"linger: {err}"
     -- the removal of the handoff of an upgrade it refused
     rt ← collectHandoff rt (block := true)
-    -- the program is reaped last: until then its zombie keeps its pid, which is its group's and
-    -- its session's id, so ending their other processes reached no one else; a program the
-    -- daemon took over is its new parent's to reap
+    -- the program is reaped last: until then its zombie keeps its pid, so that a signal to its
+    -- group reached no one else; a program the daemon took over is its new parent's to reap
     if rt.programFd.isNone then
       discard <| reapNohang rt.childPid
-    close rt.ptyFd
 
 end Linger.Session.Shell.Daemon

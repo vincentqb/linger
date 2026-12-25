@@ -185,13 +185,12 @@ inductive Event where
   | closed (id : Nat)
   /-- The child wrote output to the pty. -/
   | ptyOut (chunk : List UInt8)
-  /-- The session's program ended this way. The runtime reports it as soon as it sees the program
-  end, whether or not anything else still holds the pty, and the session then ends what of the
-  program's process group and terminal session outlives it (`Effect.stopProgram`) before anyone
-  hears how it ended. -/
+  /-- The session's program ended this way, no kill having asked it to. The runtime reports it as
+  soon as it sees the program end, whether or not anything else still holds the pty: what the
+  program leaves running is no part of the session, and nobody waits for it or signals it. -/
   | childExited (outcome : Outcome)
-  /-- The session's program ended this way once the daemon stopped it, as a kill asks: the
-  runtime's answer to `Effect.stopProgram`. -/
+  /-- The session's program ended this way after a kill asked it to (`Effect.stopProgram`),
+  however long that took it. -/
   | stopped (outcome : Outcome)
   /-- The daemon heard this terminating signal, SIGHUP, SIGINT, SIGQUIT or SIGTERM, as the system
   sends at logout or shutdown: the environment stopping linger, not the program ending. -/
@@ -428,11 +427,15 @@ inductive Effect (Plan : Type) where
   | typePty (id : Nat) (bytes : List UInt8)
   /-- Set the pty's window size. -/
   | resizePty (cols rows : UInt32)
-  /-- End the session's processes: each signal of the session's ending in turn, SIGHUP first, to
-  the program's whole process group and every other process of its terminal session, until they
-  end, the program among them unless it has ended by itself. The runtime answers how the program
-  ended. -/
+  /-- Ask the session's program to end, as a kill does: the first kill's hangs it up, and a later
+  one's ends it by force (`Stop.askOf`). The runtime asks and waits for nothing: the program's end
+  is an event of its own, whenever it comes (`Event.stopped`). A program that has ended hears
+  nothing. -/
   | stopProgram
+  /-- Hang the session's program up (`Stop.Ask.hangUp`), as a signal that stops the daemon does. The
+  runtime waits for nothing here: once it has told how the session ended, the daemon holds the name
+  until the program ends. -/
+  | hangUp
   /-- Save a checkpoint of the session. -/
   | checkpoint
   /-- Delete the session's checkpoint. -/
@@ -487,6 +490,19 @@ def Event.ends (seen : Bool) : Event → Option (Ending × Bool)
   | .signal number => some (.saved number, true)
   | _ => none
 
+/-- The event that tells a session its program ended this way, of whether a kill had asked the
+program to end: the end the kill asked for, which discards the session, and otherwise the program's
+own. -/
+@[expose]
+def Event.programEnd (killed : Bool) (outcome : Outcome) : Event :=
+  if killed then .stopped outcome else .childExited outcome
+
+/-- Whether an event is a signal that stops the daemon. -/
+@[expose]
+def Event.stopsDaemon : Event → Bool
+  | .signal _ => true
+  | _ => false
+
 /-- Whether an effect sends a frame of a rendered reply: an `output` frame of a history or
 screen capture, or a frame of an `info` reply. -/
 @[expose]
@@ -532,10 +548,17 @@ def Effect.sizes {Plan : Type} : Effect Plan → Bool
   | .send _ (.sized ..) => true
   | _ => false
 
-/-- Whether an effect ends the session's processes. -/
+/-- Whether an effect asks the session's program to end as a kill does, by force when a kill had
+asked it before. -/
 @[expose]
 def Effect.stops {Plan : Type} : Effect Plan → Bool
   | .stopProgram => true
+  | _ => false
+
+/-- Whether an effect hangs the session's program up. -/
+@[expose]
+def Effect.hangsUp {Plan : Type} : Effect Plan → Bool
+  | .hangUp => true
   | _ => false
 
 /-- Whether an effect saves a checkpoint. -/
@@ -583,31 +606,31 @@ def Effect.OneReply {Plan : Type} (id : Nat) (effs : List (Effect Plan)) : Prop 
       effs = pre ++ frames ++ Effect.send id .done :: post ∧
         frames.all (·.rendered) ∧ (pre ++ post).all (!·.rendered)
 
-/-- What an event that ends the session asks first: that the session's processes end
-(`Effect.stopProgram`), unless the event is the stopped program's end, the runtime's answer to
-that stop; and, at the program's own end, right after the stop, that the name keep the program's
-final screen (`Effect.finalScreen`). -/
+/-- What an event that ends the session asks first: at the program's own end, that the name keep the
+program's final screen (`Effect.finalScreen`); at a signal to the daemon, which ends the session
+before its program, that the program hang up (`Effect.hangUp`); and nothing at the end a kill asked
+for. -/
 @[expose]
-def Event.stopsAt {Plan : Type} : Event → List (Effect Plan)
-  | .childExited _ => [.stopProgram, .finalScreen]
-  | .signal _ => [.stopProgram]
+def Event.endsWith {Plan : Type} : Event → List (Effect Plan)
+  | .childExited _ => [.finalScreen]
+  | .signal _ => [.hangUp]
   | _ => []
 
 /-- **What a session does as an event ends it** (`Event.ends`), at a state whose connections the
 protocol shows as `peers`, seen as it happens when one of them is attached (`seenBy`), given the
 output it flushes, the last of the program's output that its attached connections are owed: in
-order, it ends the session's processes and, at its program's own end, keeps the final screen
-(`Event.stopsAt`); flushes that output; tells each connection attached or waiting, in the order
-of `peers`, how the session ended (`Ending.told`); closes every connection; leaves the ending's end
-record; keeps its checkpoint, or drops it, as the ending says; and exits, last. Nothing for an
-event that does not end the session. -/
+order, it keeps the final screen, at its program's own end, or hangs the program up, at a signal to
+its daemon (`Event.endsWith`); flushes that output; tells each connection attached or waiting, in
+the order of `peers`, how the session ended (`Ending.told`); closes every connection; leaves the
+ending's end record; keeps its checkpoint, or drops it, as the ending says; and exits, last.
+Nothing for an event that does not end the session. -/
 @[expose]
 def Ending.effects {Plan : Type} (ev : Event) (peers : List Peer) (flush : List (Effect Plan)) :
     List (Effect Plan) :=
   match ev.ends (peers.any (·.attached)) with
   | none => []
   | some (ending, keep) =>
-    ev.stopsAt ++ flush ++
+    ev.endsWith ++ flush ++
       (peers.filter fun p => p.attached || p.waiting).flatMap
         (fun p => ending.told.map (Effect.send p.id)) ++
       peers.map (fun p => Effect.close p.id) ++
@@ -626,13 +649,14 @@ def Effect.exits {Plan : Type} : Effect Plan → Bool
   | _ => false
 
 /-- Whether an effect is one a session may still ask once it has ended, while its daemon holds the
-name until its last write lands: one that answers a connection, a message, a repaint or a close,
-and the discards a kill asks, of the checkpoint and the final screen. Nothing writes to, types
-into or resizes the program's terminal, which no program reads once the stop sequence ended its
-group, and nothing saves, stops, ends, exits or replaces the daemon's image. -/
+name until its last write lands and its program has ended: one that answers a connection, a message,
+a repaint or a close, and what a kill asks, the discards of the checkpoint and the final screen and
+the stop of a program that a signal to the daemon left still ending. Nothing writes to, types into
+or resizes the program's terminal, and nothing saves, hangs up, ends, exits or replaces the daemon's
+image. -/
 @[expose]
 def Effect.afterEnd {Plan : Type} : Effect Plan → Bool
-  | .send .. | .replay .. | .close _ | .dropCheckpoint | .dropFinalScreen => true
+  | .send .. | .replay .. | .close _ | .dropCheckpoint | .dropFinalScreen | .stopProgram => true
   | _ => false
 
 /-- Whether an effect sends a message to the connection `id`. -/
@@ -687,7 +711,7 @@ def Kill.reached (attached : Bool) (mode : Mode) : List Wire.Msg → Bool
   | .detachAll :: rest => (mode == .readOnly || !attached) && Kill.reached attached mode rest
   | _ :: rest => Kill.reached attached mode rest
 
-/-- Whether effects are exactly the stop of the session's processes and then the close of the
+/-- Whether effects are exactly the stop of the session's program and then the close of the
 connection `id`. -/
 @[expose]
 def Kill.only {Plan : Type} (id : Nat) : List (Effect Plan) → Bool
@@ -1310,38 +1334,45 @@ def InputUnrecorded {V S W Plan : Type}
           (o.start boot load).map (fun s => (trace step s evs).2.map Effect.blind) =
             (o.start boot load).map (fun s => (trace step s evs').2.map Effect.blind)
 
-/-- **The stop's discipline** (`stops_exactly`), of a machine, how it boots, how it loads a handoff
-and its transition, observed through the record an identifier finds (`client?`) and its terminal,
-with its stop sequence `ending`, from the origin `o` after the trace `pre`, at the event `ev` and at
-the message `m` of the connection `id`, on a host where `gone sig ms pid` says whether the process
-`pid` has ended `ms` milliseconds after the signal `sig` reached it, and `member pgid pid` and
-`reaches pgid pid` whether `pid` is in the process group `pgid` and whether a signal to that group
-reaches it: at every state the machine reaches, only an ending or a writer's kill asks the stop,
-and only a tick, a connection's leaving, a writer's `detachAll` (`Event.detachesAll`) and an ending
-a save; before the session ended (`Trace.unended`), only an ending deletes the checkpoint, and a
-writer's kill (`Event.kills` at `.msg`) asks exactly the stop and the close of its connection
-(`Kill.only`), what a kill of an ended session asks being in `EndedAnswers`; a writer's kill
-leaves the terminal as it was; and a connection's close asks at most a save, the report that the
-program lost focus, the pty's resize and the restarts it owes (`Effect.closeOnly`), and leaves the
-terminal as it was, but for that resize. The stop sequence is linger's ending (`Stop.ending`), its
-signals, their order, whom each reaches and how long the daemon then waits: SIGHUP to the program's
-group, then SIGKILL to it, each followed by the grace; and it leaves running no process of any list
-`alive` of members of the program's group. `stops_exactly` takes what this rests on of the host as
-hypotheses: that SIGKILL ends a process within the grace (`Signal.Ends gone`), and that a signal to
-a group reaches each of its members (`Os.Signal.Group member reaches`). -/
+/-- **Linger ends no program by itself** (`stops_exactly`), of a machine, how it boots, how it loads
+a handoff and its transition, observed through the record an identifier finds (`client?`) and its
+terminal, with what a kill asks of the session's program (`stop`) and how the program's end is told
+(`ended`), each of whether a kill had asked the program to end before, from the origin `o` after the
+trace `pre`, at the event `ev` and at the message `m` of the connection `id`, on a host where
+`gone sig ms pid` says whether the process `pid` has ended `ms` milliseconds after the signal `sig`
+reached it, and `member pgid pid` and `reaches pgid pid` whether `pid` is in the process group
+`pgid` and whether a signal to that group reaches it.
+
+At every state the machine reaches, only a writer's kill asks the program to end as a kill does, and
+only a signal that stops the daemon hangs it up: its own end, a tick of the clock, a client that
+leaves and a write that fails ask neither. Only a tick, a connection's leaving, a writer's
+`detachAll` (`Event.detachesAll`) and an ending ask a save; before the session ended
+(`Trace.unended`), only an ending deletes the checkpoint, and a writer's kill (`Event.kills` at
+`.msg`) asks exactly the stop and the close of its connection (`Kill.only`), what a kill of an ended
+session asks being in `EndedAnswers`; a writer's kill leaves the terminal as it was; and a
+connection's close asks at most a save, the report that the program lost focus, the pty's resize and
+the restarts it owes (`Effect.closeOnly`), and leaves the terminal as it was, but for that resize.
+
+The first kill hangs the program's process group up, and only a later one ends it by force
+(`Stop.askOf`), a decision no clock enters. The program's end, whenever it comes, is then told as
+the end a kill asked for, and as the program's own when none did (`Event.programEnd`). A forced kill
+leaves running no process of any list `alive` of members of the program's group, which
+`stops_exactly` takes two hypotheses on the host for: that SIGKILL ends a process within the hang
+bound (`Signal.Ends gone`), and that a signal to a group reaches each of its members
+(`Os.Signal.Group member reaches`). -/
 @[expose, reducible]
 def StopsExactly {V S W T Plan : Type}
     (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
-    (client? : S → Nat → Option Peer) (terminal : S → T) (ending : List Stop.Send) (o : Origin V)
-    (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg) (gone : UInt32 → Nat → Nat → Bool)
-    (member reaches : Nat → Nat → Bool) : Prop :=
+    (client? : S → Nat → Option Peer) (terminal : S → T) (stop : Bool → Stop.Ask)
+    (ended : Bool → Outcome → Event) (o : Origin V) (pre : List Event) (ev : Event) (id : Nat)
+    (m : Wire.Msg) (gone : UInt32 → Nat → Nat → Bool) (member reaches : Nat → Nat → Bool) : Prop :=
   ∀ (program : Nat) (alive : List Nat),
     alive.all (member program) = true →
       (reach boot load step o pre).all
             (fun s =>
-              !((step s ev).2.any Effect.stops) ||
-                ((ev.ends true).isSome || ev.kills (client? s))) =
+              (!((step s ev).2.any Effect.stops) || ev.kills (client? s)) &&
+                (!((step s ev).2.any Effect.hangsUp) || ev.stopsDaemon)) =
           true ∧
         (reach boot load step o pre).all
             (fun s =>
@@ -1368,16 +1399,17 @@ def StopsExactly {V S W T Plan : Type}
             (fun s =>
               bif (step s (.closed id)).2.any (·.resizes) then terminal (step s (.closed id)).1
               else terminal s) ∧
-        ending = Stop.ending ∧
-        ending.foldl (Stop.survivors (Stop.reach program reaches) gone) alive = []
+        (∀ killed, stop killed = Stop.askOf killed) ∧
+        (∀ killed outcome, ended killed outcome = Event.programEnd killed outcome) ∧
+        Stop.survivors (reaches program) gone Os.hangMs alive (stop true) = []
 
 /-- **An ended session answers every request and touches nothing** (`ended_answers`), of a
 machine, how it boots, how it loads a handoff and its transition, read through the record an
 identifier finds (`client?`): at every state the machine reaches after an event ended its session,
-as its daemon holds the name until its last write lands, each event asks only effects that answer
-a connection and the discards a kill asks (`Effect.afterEnd`): nothing writes to,
-types into or resizes the program's terminal, and no end record, final screen, save, stop, exit or
-upgrade, so nothing ends the session a second time, saves it again or replaces its image while a
+as its daemon holds the name until its last write lands and its program has ended, each event asks
+only effects that answer a connection and what a kill asks (`Effect.afterEnd`): nothing writes to,
+types into or resizes the program's terminal, and no end record, final screen, save, hang-up, exit
+or upgrade, so nothing ends the session a second time, saves it again or replaces its image while a
 write of it is in flight. And there, of the ending (`e`), a message from a connection the state
 holds a record of (`c`): a request that expects a reply (`Wire.Msg.asks`) gets one, so none is
 dropped in silence; every answer that says what became of the session tells the ending, as
@@ -1385,7 +1417,10 @@ dropped in silence; every answer that says what became of the session tells the 
 and a size from a connection not attached, as `send` and `resize` open them, are told it, and
 typed and sized nowhere, and from an attached one ask nothing; a writer's upgrade, from a
 connection not attached, is told it and replaces nothing; a writer's kill discards the checkpoint
-and the final screen, as a kill with no daemon does, is told the ending and its connection closes;
+and the final screen, as a kill with no daemon does, is told the ending and its connection closes,
+and, of a session that a signal to its daemon ended before its program (`Ending.outlived`), it first
+asks the program to end as any kill does, so that a person can still end by force one that ignores
+the hang-up;
 and an attach shows a screen, after the size it shows (`Effect.sizes`), is told the ending and
 nothing else, and discards nothing: the daemon cannot tell a person's attach from a program's, nor
 an interrupted session from one a kill ended, and once the name is free a visit does with what the
@@ -1413,7 +1448,8 @@ def EndedAnswers {V S W Plan : Type} [DecidableEq Plan]
                     (step s (.msg id m)).2 == e.told.map (Effect.send id)) &&
                   (m != .kill || !(Event.msg id m).kills (client? s) ||
                     (step s (.msg id m)).2 ==
-                      [Effect.dropCheckpoint, Effect.dropFinalScreen] ++
+                      (if e.outlived then [Effect.stopProgram] else []) ++
+                        [Effect.dropCheckpoint, Effect.dropFinalScreen] ++
                         e.told.map (Effect.send id) ++
                         [Effect.close id]) &&
                   (!m.isAttach || c.attached ||

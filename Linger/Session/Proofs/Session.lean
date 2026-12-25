@@ -2714,13 +2714,12 @@ theorem step_ended_reports (s : State) (ev : Event) (unended : s.ended = none) :
     obtain ⟨rfl, rfl⟩ := ends
     obtain ⟨front, effects, only, heard⟩ :=
       conclude_shape s (.program o) (!seenBy s.peers || o.interrupts)
-    refine ⟨.stopProgram :: .finalScreen :: front, ?_, ?_, ?_, fun c hc listening => ?_, rfl⟩
+    refine ⟨.finalScreen :: front, ?_, ?_, ?_, fun c hc listening => ?_, rfl⟩
     · rw [step_childExited_effects s o unended, effects]
       rfl
     · simpa using (shaped front only).1
     · simpa using (shaped front only).2
-    · exact
-        (heard c hc listening).trans ((List.suffix_cons _ _).trans (List.suffix_cons _ _)).isInfix
+    · exact (heard c hc listening).trans (List.suffix_cons _ _).isInfix
   | stopped o =>
     simp only [Event.ends, Option.some.injEq, Prod.mk.injEq] at ends
     obtain ⟨rfl, rfl⟩ := ends
@@ -2732,7 +2731,7 @@ theorem step_ended_reports (s : State) (ev : Event) (unended : s.ended = none) :
     simp only [Event.ends, Option.some.injEq, Prod.mk.injEq] at ends
     obtain ⟨rfl, rfl⟩ := ends
     obtain ⟨front, effects, only, heard⟩ := conclude_shape s (.saved n) true
-    refine ⟨.stopProgram :: front, ?_, ?_, ?_, fun c hc listening => ?_, rfl⟩
+    refine ⟨.hangUp :: front, ?_, ?_, ?_, fun c hc listening => ?_, rfl⟩
     · rw [step_signal_effects s n unended, effects]
       rfl
     · simpa using (shaped front only).1
@@ -3367,7 +3366,7 @@ theorem conclude_no_resize (s : State) (ending : Ending) (keep : Bool) (cols row
   rw [effects]
   intro h
   rcases List.mem_append.mp h with h | h
-  · exact (front_quiet only).2.2.2.2 cols rows h
+  · exact (front_quiet only).2.2.2.2.2 cols rows h
   · cases keep <;> simp at h
 
 /-- A disconnect's resize is, before the session ended, the size, clamped, of a record of another
@@ -3455,8 +3454,6 @@ theorem step_resizePty_source (s : State) (ev : Event) (cols rows : UInt32)
   | childExited o =>
     replace resized := step_childExited_sub s o resized
     rcases List.mem_cons.mp resized with h | h
-    · cases h
-    rcases List.mem_cons.mp h with h | h
     · cases h
     · exact absurd h (conclude_no_resize s _ _ cols rows)
   | stopped o =>
@@ -3606,11 +3603,12 @@ theorem attached_alone :
       exact ⟨c, rfl, roster.2.1, roster.2.2⟩
     | cons _ _ => simp at roster
 
-/-! ## How a session's processes end -/
+/-! ## How a session's program is asked to end -/
 
-/-- A daemon ends its program's process group and the rest of its terminal session with SIGHUP,
-then SIGKILL at the grace, and waits the grace more for SIGKILL. -/
-theorem ending_eq : Stop.ending = [⟨.group, 1, Stop.grace⟩, ⟨.group, 9, Stop.grace⟩] := rfl
+/-- A session's first kill hangs its program's process group up with SIGHUP, and every later one
+ends it with SIGKILL. -/
+theorem askOf_signal (killed : Bool) : (Stop.askOf killed).signal = if killed then 9 else 1 := by
+  cases killed <;> rfl
 
 /-! ## Work follows events -/
 

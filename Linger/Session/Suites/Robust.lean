@@ -2225,8 +2225,8 @@ private def lateSuccessor (e : Env) : IO Unit := do
 
 /-- A kill whose connection its daemon never answers, as the daemon ends with that connection in its
 queue, ends the session all the same: the daemon of a session a save of which landed is stopped, the
-kill connects, and the daemon is killed, so that the kill's connection is lost, which reads as
-silence does: the kill asks again on a connection of its own, which no daemon takes (`askEnd`), and
+kill connects and waits for its answer, and the daemon is killed, so that the kill's connection is
+lost: the kill asks again on a connection of its own, which no daemon takes (`askEnd`), and
 discards what the session left (`cmdKill`), answering 0 within `replyMs` of the daemon's end, and
 leaving no checkpoint, final screen or held lock, and a record that says that the session was
 discarded. The daemon is killed once the kill's connection waits for it to accept it (`waitingAt`),
@@ -2268,12 +2268,11 @@ private def lostKill (e : Env) : IO Unit := do
   e.killAll #[name]
 
 /-- A kill of a session whose daemon holds the name for its end record (`last_write_decides`), and
-is stopped there, as a host that stalls all of it stops it, waits for it: its `info` silent within
-the one-shot reply budget, the kill asks again on a connection of its own (`askEnd`), and that
-silent too, waits for the name, up to `Wait.heldNameMs` (`cmdKill`). The daemon stays stopped past
-both silences; once it runs again, its write going on into a reader that opens the FIFO in its
-place, and lets the name go, the kill answers 0 within `replyMs`, and within both silences and
-`heldNameMs` of its start, and leaves no checkpoint or final screen. -/
+is stopped there, as a host that stalls all of it stops it, waits for that daemon's answer, however
+long it takes (`askEnd`), and says so. The daemon stays stopped for twice as long as a command
+awaits an answer (`Client.replySilenceMs`); once it runs again, its write going on into a reader
+that opens the FIFO in its place, and lets the name go, the kill answers 0 within `replyMs`, and
+leaves no checkpoint or final screen. -/
 private def stalledKill (e : Env) : IO Unit := do
   let name := "stalled-kill"
   let fifo := s!"{e.dir}/{name}.end.tmp"
@@ -2311,9 +2310,8 @@ private def stalledKill (e : Env) : IO Unit := do
                   (← await s!"the daemon of {name} to run again" (return !(← stopped daemon.pid))))
             (2 * silence + Linger.Session.Disk.lateMs)
             (do
-              let began ← Os.Shell.monotonicMs
               let (rc, _, err) ← e.cli #["kill", name]
-              return (began, rc, err, ← Os.Shell.monotonicMs))
+              return (rc, err, ← Os.Shell.monotonicMs))
       let read ←
         match ← reader.get with
         | some child =>
@@ -2321,23 +2319,91 @@ private def stalledKill (e : Env) : IO Unit := do
         | none =>
           pure none
       let freed ← await s!"the daemon of {name} to let the name go" (gone daemon)
-      let (began, killRc, killErr, killed) := hold.result
+      let (killRc, killErr, killed) := hold.result
+      let told := has killErr ((Linger.App.client.killSays name .held).getD "")
       let ran ← resumed.get
       let left ←
         [".ckpt", ".final"].filterM fun ext => System.FilePath.pathExists s!"{e.dir}/{name}{ext}"
       expect
           (startRc == 0 && made && ended && holds && hold.taken && hold.outlasted &&
             hold.released &&
+            told &&
             killRc == Linger.Os.Answer.code .done &&
             killed - ran ≤ silence &&
-            killed - began ≤ 2 * silence + Linger.App.client.heldNameMs &&
             read == some 0 &&
             freed &&
             left.isEmpty)
           s!"{what} (hold taken={hold.taken} outlasted={hold.outlasted} \
           released={hold.released}, kill {killRc} {killed - ran} ms after the daemon ran again \
-          and {killed - began} ms after it began {killErr.quote}, read={read}, freed={freed}, \
-          left {left})"
+          {killErr.quote}, read={read}, freed={freed}, left {left})"
+
+/-- A kill whose daemon answers nobody, as a stopped one, has asked nothing of the session yet
+(`askEnd`): it says that it waits for an answer, and once the person leaves it, the daemon, run
+again, goes on with its session, whose program takes what is typed. -/
+private def leftKill (e : Env) : IO Unit := do
+  let name := "left-kill"
+  let what := "a kill a person leaves while its daemon answers nobody ends nothing"
+  let (startRc, _, _) ← e.cli #["start", name, "/bin/cat"]
+  let some daemon ← e.daemon name | throw (IO.userError s!"no daemon answered for '{name}'")
+  try
+    let sent ← daemon.signal Os.Shell.sigstop
+    let held ← await s!"the daemon of {name} to stop" (return sent && (← stopped daemon.pid))
+    let kill ← e.beside #["kill", name]
+    let told ← kill.says ((Linger.App.client.killSays name .held).getD "")
+    discard <| Os.Shell.signalChild kill.child.pid 2
+    let (code, _) ← kill.finish s!"the kill of {name} a person left to end"
+    let resumed ← daemon.signal Os.Shell.sigcont
+    let (sendRc, _, _) ← e.cli #["send", name, "typed-after\n"]
+    let shown ← e.awaitCapture name "typed-after"
+    let record := (← e.reading name #["ls", "--porcelain", name]).out
+    expect
+        (startRc == 0 && held && told && code == some (128 + 2) && resumed && sendRc == 0 &&
+          shown &&
+          has record "\"state\":\"live\"")
+        s!"{what} (held={held}, told={told}, kill {code}, send {sendRc}, shown={shown}, \
+          {record.trimAscii})"
+  finally
+    discard <| daemon.signal Os.Shell.sigcont
+    daemon.close
+  e.killAll #[name]
+
+/-- A kill a person leaves once it says that it waits leaves its session ending
+(`kill_waits_for_program`): the program saves its work and ends by itself, nobody hurrying it, and
+the session, which the kill discards once it ended, keeps how it ended alone. -/
+private def partedKill (e : Env) : IO Unit := do
+  let name := "parted-kill"
+  let file (what : String) := s!"{e.home}/{name}.{what}"
+  let (startRc, _, _) ←
+    e.cli
+        #["start", name, "/bin/sh", "-c",
+          s!"trap 'saving=1' HUP; : > {file "set"}; \
+            while [ -z \"$saving\" ]; do sleep 0.05; done; \
+            {untilExists e.home (file "go")}; echo work > {file "work"}; exit 4"]
+  let set ← awaitPath (file "set")
+  let some daemon ← e.daemon name | throw (IO.userError s!"no daemon answered for '{name}'")
+  try
+    let kill ← e.beside #["kill", name]
+    let told ← kill.says (killWaits name)
+    discard <| Os.Shell.signalChild kill.child.pid 2
+    let (code, _) ← kill.finish s!"the kill of {name} a person left to end"
+    let running := (← e.info name "pid").isSome
+    IO.FS.writeFile (file "go") ""
+    let freed ← await s!"the daemon of {name} to end" (gone daemon)
+    let work := (← readText (file "work")).trimAscii.toString
+    let recorded ← recordEnded s!"{e.dir}/{name}.end" 4
+    let left ←
+      [".ckpt", ".final"].filterM fun ext => System.FilePath.pathExists s!"{e.dir}/{name}{ext}"
+    expect
+        (startRc == 0 && set && told && code == some (128 + 2) && running && freed &&
+          work == "work" &&
+          recorded &&
+          left.isEmpty)
+        s!"a kill a person leaves as it waits leaves its session ending, its program saving its \
+          work (told={told}, kill {code}, running={running}, freed={freed}, work {work.quote}, \
+          recorded={recorded}, left {left})"
+  finally
+    IO.FS.writeFile (file "go") ""
+    daemon.close
 
 /-- The line a command that would begin a daemon for `name` says when that daemon gave up its
 claim of the name's locks, which another process held throughout its wait, `verb` saying what it
@@ -3291,7 +3357,8 @@ def run : IO UInt32 :=
           lateVisit (← e.apart "late-visit"), lateResume (← e.apart "late-resume"),
           lateSend (← e.apart "late-send"), lateClaim (← e.apart "late-claim"),
           lateSuccessor (← e.apart "late-successor"), lostKill (← e.apart "lost-kill"),
-          stalledKill (← e.apart "stalled-kill"), unheldStart (← e.apart "unheld-start"),
+          stalledKill (← e.apart "stalled-kill"), leftKill (← e.apart "left-kill"),
+          partedKill (← e.apart "parted-kill"), unheldStart (← e.apart "unheld-start"),
           lateBegin (← e.apart "late-begin"), lateResumeBegin (← e.apart "late-begin-resume"),
           stoppedClaim (← e.apart "stopped-claim"), fullQueue (← e.apart "full"),
           busyHolder (← e.apart "holder"), failedRounds (← e.apart "failed-rounds"),

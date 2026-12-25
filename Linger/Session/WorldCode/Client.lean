@@ -178,6 +178,20 @@ private def drainReplies (fd : UInt32) (untilDone : Bool) (sink : ByteArray → 
         | _ =>
           pure ()
 
+/-- Wait until the connection `fd` has something to read, or its peer closed it, until `stopAt` on
+the monotonic clock when that is given and else for as long as it takes: whether it has. -/
+def readable (fd : UInt32) (stopAt : Option Nat) : IO Bool := do
+  repeat
+    let left ←
+      stopAt.mapM fun due => do
+          return due - (← monotonicMs)
+    let revs ← poll #[fd] #[POLLIN] ((left.map Int32.ofNat).getD (-1))
+    if revs[0]! &&& (POLLIN ||| POLLHUP ||| POLLERR) != 0 then
+      return true
+    if left == some 0 then
+      return false
+  return false
+
 /-- Write `bytes` on the nonblocking connection `fd`, attempt after attempt as `Os.Write.next`
 decides after each, waiting at most `silenceMs` each time the connection is full: `none` once every
 byte is written, and otherwise how the connection ended, `.lost` once its reader is gone and

@@ -1060,14 +1060,15 @@ asked to end has ended. -/
 inductive Heard where
   /-- No process holds the name: the session `kill` asked to end gave it up. -/
   | free
-  /-- The daemon `kill` asked still answers for the name as itself: its session has not ended. -/
+  /-- The daemon `kill` asked still answers for the name as itself: its session has not ended, as
+  while its program saves its work. -/
   | asked
   /-- A daemon answers for the name that is not the one `kill` asked: a newer session took the
   name, after the session `kill` asked to end gave it up. -/
   | newer
   /-- A process holds the name that `kill` cannot tell from the daemon it asked: no daemon answers
-  for the name, as while that daemon removes its socket and exits, while a newer one starts or
-  while a reader holds the name, or `kill` could not learn which daemon it asked. -/
+  for the name, as while a stopped or stuck one answers nobody, while that daemon removes its
+  socket and exits, while a newer one starts or while a reader holds the name. -/
   | held
   /-- The daemon `kill` asked answers as itself and says that its session ended: it holds the name
   only until its last write is over (`Session.Disk.Fence.release`). -/
@@ -1082,11 +1083,17 @@ inductive Next where
   | again
   deriving Repr, DecidableEq
 
-/-- The answer a kill gives after a look, if it is over. -/
+/-- **What a kill says of what a look heard**, of the session's name: while it waits, that it waits
+for the session to end, which a kill again ends by force (`Session.Stop.Ask.force`), or that
+nothing answers for the session yet; and of a newer session that took the name, that the one it
+asked ended and that the name is not free. Nothing of an ending, which its answer, `done`, says. -/
 @[expose]
-def Next.told : Next → Option Os.Answer
-  | .answer found => some found.answer
-  | .again => none
+def says (name : String) : Heard → Option String
+  | .asked =>
+    some s!"waiting for session '{name}' to end; `linger kill {name}` again ends it by force"
+  | .held => some s!"no answer from session '{name}' yet; waiting for it"
+  | .newer => some s!"session '{name}' ended; the name now belongs to a newer session"
+  | .free | .ended => none
 
 /-- What `kill` discards of a name no daemon answers for, holding the name: the newest thing the
 name keeps (`Kept`). -/
@@ -1599,28 +1606,30 @@ namespace Linger.App
 
 /-! ## What linger's commands decide as a daemon answers them -/
 
-/-- What linger's commands decide as the daemon of a name answers them, or as no daemon does, of
-the terminals `V`: how long a held name is looked at, what `wait` and `kill` do after a look, what
-`ls NAME` does with what it found of a local name, what a name no daemon answers for keeps and what
-`kill` discards of it, what a command does with a name no live session holds and an attach with a
-saved session, whether an attach that found no session begins a daemon, the steps of a capture of
-a saved session, the phases it runs them in and what it shows, what a command does with the
-session's daemon before it speaks to it, how it reaches the daemon, what it says when it refuses it
-and whether it runs the daemon's image in its place, what `send` answers and says of what it
-heard, what a command answers and says once its daemon took none of its connections, what an
-attach says of what it typed that its daemon did not take, and how long its commands wait for a
-daemon. linger's is `Linger.App.client`. -/
+/-- What linger's commands decide as the daemon of a name answers them, or as no daemon does, of the
+terminals `V`: how long a held name is looked at, what `wait` and `kill` do after a look, what
+`kill` says of it, what `ls NAME` does with what it found of a local name, what a name no daemon
+answers for keeps and what `kill` discards of it, what a command does with a name no live session
+holds and an attach with a saved session, whether an attach that found no session begins a daemon,
+the steps of a capture of a saved session, the phases it runs them in and what it shows, what a
+command does with the session's daemon before it speaks to it, how it reaches the daemon, what it
+says when it refuses it and whether it runs the daemon's image in its place, what `send` answers and
+says of what it heard, what a command answers and says once its daemon took none of its connections,
+what an attach says of what it typed that its daemon did not take, and how long its commands wait
+for a daemon. linger's is `Linger.App.client`. -/
 structure Client.Policy (V : Type) where
   /-- How long a command looks at a name another process holds while no daemon answers on it:
-  `wait` and `kill`, which look again after each look, and every command whose answer rests on the
-  name's files, which it reads holding the name (`Wait.heldNameMs`). -/
+  `wait`, which looks again after each look, and every command whose answer rests on the name's
+  files, which it reads holding the name (`Wait.heldNameMs`). -/
   heldNameMs : Nat
   /-- What `wait` does after a look, given its deadline, when the looks before it first found the
   name held, the time and what the look heard (`Wait.decide`). -/
   wait : Option Nat → Option Nat → Nat → Wait.Heard → Wait.Next
-  /-- What `kill` does after a look, given when the daemon it asked took the request, the time and
-  what the look heard (`Kill.decide`). -/
-  kill : Nat → Nat → Kill.Heard → Kill.Next
+  /-- What `kill` does after a look, given what the look heard (`Kill.decide`): it is given no
+  time, so that no clock ends its wait for a session's program. -/
+  kill : Kill.Heard → Kill.Next
+  /-- What `kill` says of what a look heard, given the session's name (`Kill.says`). -/
+  killSays : String → Kill.Heard → Option String
   /-- What `ls NAME` does with a local name, given the name and what it found of it
   (`Named.decide`). -/
   named : String → Named.Heard → Named.Next

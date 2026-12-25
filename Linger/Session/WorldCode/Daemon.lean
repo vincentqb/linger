@@ -58,9 +58,11 @@ def daemonLockLine (name : String) : String :=
 /-- The line a command says of the session `name` when the daemon that answers for it says that its
 session ended, and still holds the name once the daemon the command began has waited for it as long
 as it waits for the name's locks (`claimRetry`): that daemon holds the name until its last writes
-are over (`Session.Disk.Fence.release`), so nothing starts under it meanwhile. -/
+are over (`Session.Disk.Fence.release`), and, when a signal to it ended the session, until its
+program has ended, so nothing starts under it meanwhile. -/
 def endingLine (name : String) : String :=
-  s!"session '{name}' has ended; its daemon holds the name until its last writes are over"
+  s!"session '{name}' has ended; its daemon holds the name until its program and its last writes \
+    are over"
 
 /-- The line `start` says of the saved session `name` that holds the name, from the bytes of its
 end record, `record`, which the daemon reads holding the name's locks: when the record says that
@@ -82,14 +84,16 @@ def savedLine (name : String) (record : Option (List UInt8)) : String :=
 /-- Retry a held startup claim while the daemon waits for its holder (`Paths.holderAt`), the session
 with ID `id`: never while a daemon that answers on the session's socket at `sockPath` says that its
 session is live, since such a daemon owns the name for its lifetime, nor while one holds its daemon
-lock at `daemonPath` in another runtime directory, which no socket here answers for; and for any
-other holder until `deadline`: a daemon that says that its session ended, which lets the name go
-once its last writes are over, so that a start that follows an ending waits for it, and a daemon
-that tells nothing, its connection lost or silent, as a hung one does, each ask of a daemon's `info`
-waiting no longer than the deadline (`Inventory.lookFor`), and read as the process reads a look
-(`Process.heard`). As it gives the claim up, `heard` hears what the daemon that holds the name told
-last, that its session is live or ended, which `last` keeps from look to look, since the last one,
-cut short by the deadline, may tell nothing. Report the first wait. -/
+lock at `daemonPath` in another runtime directory, which no socket here answers for, as a second
+look at the lock once nobody answered tells: a daemon of this directory lets its daemon lock go
+before it stops listening, so one that nobody answers for holds it no more; and for any other
+holder until `deadline`: a daemon that says that its session ended, which lets the name go once its
+program has ended and its last writes are over, so that a start that follows an ending waits for it,
+and a daemon that tells nothing, its connection lost or silent, as a hung one does, each ask of a
+daemon's `info` waiting no longer than the deadline (`Inventory.lookFor`), and read as the process
+reads a look (`Process.heard`). As it gives the claim up, `heard` hears what the daemon that holds
+the name told last, that its session is live or ended, which `last` keeps from look to look, since
+the last one, cut short by the deadline, may tell nothing. Report the first wait. -/
 private def claimRetry (id name sockPath daemonPath : String) (deadline : Nat)
     (reported : IO.Ref Bool) (last : IO.Ref (Option Start.Heard)) (heard : Start.Heard → IO Unit) :
     IO Bool := do
@@ -101,7 +105,10 @@ private def claimRetry (id name sockPath daemonPath : String) (deadline : Nat)
         pure .transient
       | some .nobody =>
         last.set none
-        pure .daemon
+        if ← Os.Shell.lockHeld daemonPath then
+          pure .daemon
+        else
+          pure .transient
       | some .ended =>
         last.set (some .ended)
         pure .transient
@@ -166,8 +173,9 @@ structure Request where
   heard : Start.Heard → IO Unit := fun _ => pure ()
 
 /-- What a daemon may start from, as its command decided from the name's checkpoint
-(`Linger.App.Recovery.decide`): the saved terminal, directory and record fields to resume, `none` for a
-new session, or, when it may do neither, the status its command answers and the line it says. -/
+(`Linger.App.Recovery.decide`): the saved terminal, directory and record fields to resume, `none`
+for a new session, or, when it may do neither, the status its command answers and the line it says.
+-/
 abbrev Recovered : Type :=
   Except (UInt8 × String) (Option (Terminal.Vt.Vt × String × List (String × String)))
 
@@ -274,13 +282,13 @@ so (`bindNotify`, `handedLocks`).
 
 A handoff this image does not load, one that does not decode, which a probe that named its format
 makes unlikely but cannot exclude, or one that decodes to a session no daemon hands over, leaves
-no half-session: the image stops the session's program `pid`, which `__upgraded` names, and the
-rest of its terminal session, as a kill does, and keeps the session to resume: the checkpoint the
-replaced image saved just before its exec stays, for the first attach to resume, and the name's
-end record stays as the replaced image last wrote it, which says that the session runs, never that
-it ended, since nobody ended it. Its socket's file and its notification socket go, and every
-descriptor the handoff named closes as the process ends. -/
-def adopt (M : Session.Machine Terminal.Vt.Vt Plan) (id path : String) (pid : UInt32)
+no half-session: the image cannot serve the session's program, and keeps the session to resume: the
+checkpoint the replaced image saved just before its exec stays, for the first attach to resume, and
+the name's end record stays as the replaced image last wrote it, which says that the session runs,
+never that it ended, since nobody ended it. Its socket's file and its notification socket go, and
+every descriptor the handoff named closes as the process ends, the master of the program's terminal
+among them, so that the system hangs the program up, which then ends in its own time. -/
+def adopt (M : Session.Machine Terminal.Vt.Vt Plan) (id path : String)
     (saveCkpt : M.State → Nat → IO Unit) (dropCkpt : IO Unit) (record : RecordFile M) : IO Unit :=
   do
   ignoreSighup
@@ -301,9 +309,7 @@ def adopt (M : Session.Machine Terminal.Vt.Vt Plan) (id path : String) (pid : UI
     do
       report
           s!"linger: session '{← Names.said id}': the handoff from the image this one replaced does not \
-            load; stopping its program, and keeping the session to resume from its checkpoint"
-      discard <| stopChild { pid }
-      discard <| reapNohang pid
+            load; its program's terminal closes, and the session can be resumed from its checkpoint"
       try
         IO.FS.removeFile sockPath
       catch _ =>

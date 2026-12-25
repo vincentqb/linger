@@ -29,6 +29,14 @@ Linux pid adds 2). Rooted at a 49-byte `TMPDIR` instead, that path is 122 bytes,
 six `Linger.App.Suites.Manager` checks then fail because their sockets no longer fit. -/
 def socketRoot : System.FilePath := "/tmp"
 
+/-- Print `line` and hand it to the system at once, whole: standard output that is no terminal goes
+out in blocks, which end within a line, where a line this process says on standard error, as a daemon
+a check runs in it does, would then split a check's `PASS` from its name. -/
+def printLine (line : String) : IO Unit := do
+  let out ← IO.getStdout
+  out.putStrLn line
+  out.flush
+
 /-- The variables of a verification executable's own environment that each program it starts is
 given: `PATH`, where the host's programs are, and `TMPDIR`, where scratch goes
 (`Verify.Harness.tempRoot`), which macOS sets for each user. Each other variable such a program

@@ -7,7 +7,6 @@ import Linger.Session.Suites.Resume
 import Linger.Session.Suites.Robust
 import Linger.Session.Suites.Attach
 import Linger.Session.WorldCode.Client
-import Linger.Session.CoreSpec.Values
 import Linger.Target.Suites.Remote
 import Linger.App.WorldCode.Api
 
@@ -29,8 +28,8 @@ deadline: a result the deadline cut short is a cost over it, which fails only wh
 label says what the deadline cut. A summary among stalled peers ends within half the time one reply
 window for each would take, and, when strict, counts the responsive peer behind them, which
 answers within the shared window. An attach refuses a silent daemon once its `info` answer is
-overdue, `Client.replySilenceMs`, and a kill ends a program that ignores SIGHUP once its grace,
-`Stop.grace`, has passed, each within a second more; SIGKILL ends a process within a second, far
+overdue, `Client.replySilenceMs`, within a second more, and a second kill ends a program that
+ignores the first one's hang-up within a second; SIGKILL ends a process within a second, far
 within the hang bound its claim states (`Signal.Ends`); an attach whose daemon cannot read its
 checkpoint gives up long before the 30 s cap of its wait. First, and without a budget, it prints
 what each call of `Os.Shell` that Lean's runtime answers costs (`callsRun`). Each cost prints with
@@ -174,8 +173,8 @@ def run (strict : Bool) : IO UInt32 :=
     cost strict "attach refuses a silent daemon once its info answer is overdue"
         (older.code == 1 && older.served == some 0) (some older.ms) (silence + 1000)
     let stubborn ← Linger.Session.Suites.Attach.stubbornKillRun e
-    cost strict "kill ends a program that ignores SIGHUP once its grace has passed" stubborn.killed
-        (some stubborn.ms) (Linger.Session.Stop.grace + 1000)
+    cost strict "a second kill ends a program that ignores the first one's hang-up" stubborn.killed
+        (some stubborn.forced.ms) 1000
     for kind in ["sleeping", "busy"] do
       let killed ← Linger.Session.Suites.Attach.sigkillRun kind
       cost strict s!"SIGKILL ends a {kind} process that ignores every other signal within a second"

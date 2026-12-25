@@ -15,9 +15,13 @@ public section
 
 namespace Linger.Session
 
-/-- linger's session process ends a session with the signals of `Stop.ending`. -/
+/-- What linger's session process asks of a program at a kill is `Stop.askOf`. -/
 @[simp]
-theorem process_ending : process.ending = Stop.ending := rfl
+theorem process_stop : process.stop = Stop.askOf := rfl
+
+/-- linger's session process tells its program's end as `Event.programEnd` does. -/
+@[simp]
+theorem process_programEnd : process.programEnd = Event.programEnd := rfl
 
 /-- linger's session process drains its connections for `drainTimeoutMs`. -/
 @[simp]

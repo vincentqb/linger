@@ -13,37 +13,38 @@ public section
 /-! # Linger.Session.process — how a session's daemon runs its program and itself, one bundle
 
 What the headlines state of a session's daemon apart from its state machine
-(`Linger.Session.Process`): the signals its ending sends, how long it drains its connections, how
-long its poll waits, what it makes of the signals its signal pipe carried (`stopOf`), when a poll
-round asks after its program's end (`asksOf`), what it does at the end of a poll round
-(`endOfRound`), how it naps and tells its log after a poll round that failed, never giving its
-session up for that (`Failures`), and how it decides its off-loop writes (`Linger.Session`); what a
-look at a name's socket whose connect failed comes to, what one ask of a daemon's `info` tells of
-it, what a start and a resume of a name come to, how a request's ticket decides whether its program
-runs, whatever save holds its session, and what the command that asked answers, whether the daemon
-keeps the records of a request whose program did not run, the program, environment, reset, metadata,
-record fields and failure status a start gives, what one of whose first writes failed answers, and
-how a command hands its environment to the daemon it begins and how much of it, and how, the daemon
-reads, and what it reads there of SHELL and HOME (`Start`); the descriptors an upgrade's exec keeps,
-whether a binary takes a handoff and whether an upgrade proceeds, what a binary's probes print and
-how a daemon reads them, and how much of a probe's answer it reads and holds (`Handoff.kept`,
-`Upgrade`); what a session's daemon listens on (`listens`), and which of its files' times it
-refreshes, and when (`Refresh`); how long a daemon waits for its name's locks, for an upgrade's
-probes and for each part of the environment a command hands it, and a command for a daemon's reply
-(`claimWaitMs`, `probeMs`, `handedWaitMs`, `replyMs`); what a daemon that takes a session over from
-one that hands nothing over does next (`Takeover.next`); what each of its fences decides of how its
-off-loop writes stand, which of them it waits for, which saves it flushes before it decides and
-which a refusal puts back, when it tells a save late, and how long an upgrade holds its session
-still for its writes and what bars one (`Disk`); and the threads a daemon starts as its image
-starts, the thread its loop hands each call to and how it waits for it, the lines it holds for its
-log, and how it offers and takes them (`Loop`). -/
+(`Linger.Session.Process`): what a kill asks of its program (`Stop.askOf`) and how the program's end
+is told (`Event.programEnd`), how long it drains its connections, how long its poll waits, what it
+makes of the signals its signal pipe carried (`stopOf`), when a poll round asks after its program's
+end (`asksOf`), what it does at the end of a poll round (`endOfRound`), how it naps and tells its
+log after a poll round that failed, never giving its session up for that (`Failures`), and how it
+decides its off-loop writes (`Linger.Session`); what a look at a name's socket whose connect failed
+comes to, what one ask of a daemon's `info` tells of it, what a start and a resume of a name come
+to, how a request's ticket decides whether its program runs, whatever save holds its session, and
+what the command that asked answers, whether the daemon keeps the records of a request whose program
+did not run, the program, environment, reset, metadata, record fields and failure status a start
+gives, what one of whose first writes failed answers, and how a command hands its environment to the
+daemon it begins and how much of it, and how, the daemon reads, and what it reads there of SHELL and
+HOME (`Start`); the descriptors an upgrade's exec keeps, whether a binary takes a handoff and
+whether an upgrade proceeds, what a binary's probes print and how a daemon reads them, and how much
+of a probe's answer it reads and holds (`Handoff.kept`, `Upgrade`); what a session's daemon listens
+on (`listens`), and which of its files' times it refreshes, and when (`Refresh`); how long a daemon
+waits for its name's locks, for an upgrade's probes and for each part of the environment a command
+hands it, and a command for a daemon's reply (`claimWaitMs`, `probeMs`, `handedWaitMs`, `replyMs`);
+what a daemon that takes a session over from one that hands nothing over does next
+(`Takeover.next`); what each of its fences decides of how its off-loop writes stand, which of them
+it waits for, which saves it flushes before it decides and which a refusal puts back, when it tells
+a save late, and how long an upgrade holds its session still for its writes and what bars one
+(`Disk`); and the threads a daemon starts as its image starts, the thread its loop hands each call
+to and how it waits for it, the lines it holds for its log, and how it offers and takes them
+(`Loop`). -/
 
 namespace Linger.Session
 
 /-- **linger's session process**, the bundle `user_alone`, `one_owner`, `files_outlast_cleaners`,
 `told_once`, `start_keeps_saved`, `runs_what_was_asked`, `environment_exact`, `stops_exactly`,
 `answers_true`, `bounded`, `handed_fits`, `patient`, `upgrade_continues`, `signals_standard`,
-`stop_heard`, `end_heard`, `disk_waits_bounded`, `kill_told_within`, `last_write_decides`,
+`stop_heard`, `end_heard`, `disk_waits_bounded`, `kill_waits_for_program`, `last_write_decides`,
 `refused_leaves_nothing`, `flushes_follow`, `failures_survived`, `loop_off_disk` and
 `log_lines_told` state: each field is the function of its name, `asks` the round's decision
 `asksOf`, `resumes` a resume's plan `Start.resumePlan`, `saved` a start's reading of its look at a
@@ -53,7 +54,8 @@ the daemon's decision `Start.proceeds`, `begins` its decision `Start.begins`, `k
 which the pure code calls by those names and the `WorldCode` modules through the bundle. -/
 @[expose]
 def process : Process where
-  ending := Stop.ending
+  stop := Stop.askOf
+  programEnd := Event.programEnd
   drainTimeoutMs := drainTimeoutMs
   pollTimeout := pollTimeout
   stopOf := stopOf

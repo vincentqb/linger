@@ -569,7 +569,7 @@ done
 # The loop's module names `execImage` once more, in its list of the os package's calls
 # (`loop_off_disk`), which the count skips.
 [ "$(code_grep '(^|[^[:alnum:]_])execImage([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' \
-    | grep -vc '^Linger/Session/WorldCode/Daemon/Loop[.]lean:[0-9]*:  execImage[)]$')" -eq 1 ] \
+    | grep -vc '^Linger/Session/WorldCode/Daemon/Loop[.]lean:[0-9]*:  signalGroup sigcont .* execImage nap[)]$')" -eq 1 ] \
   || fail "a program module execs an image other than where an upgrade asks the binary first"
 for tie in \
   '[|] [[]"__handoff-takes", path[]] => let bytes := [(]← IO[.]FS[.]readBinFile path[)][.]toList IO[.]print [(]Linger[.]Session[.]process[.]takesLine [(]Linger[.]Session[.]process[.]takes bytes[)][)] return [.]done' \
@@ -765,7 +765,7 @@ for tie in \
   'beginRequest env s report [(]← Paths[.]logPath s[.]id[)] [(][[]"__daemon", report, s[.]id, s[.]name, cwd, env[.]client[]] [+][+] cmd[)]' \
   '[|] "__handed" :: rest => main source server peer rest [(]some [(]← Linger[.]Session[.]Shell[.]Daemon[.]handedEnvironment[)][)]' \
   '[|] "__dirs" :: sockets :: state :: rest => Paths[.]withDirs [{] sockets, state [}] [(]main source server peer rest handed[)]' \
-  '[|] "__daemon" :: report :: id :: name :: cwd :: client :: cmd => daemonEntry [(]Linger[.]App[.]Api[.]serveDaemon report id name cwd client cmd handed[)] [|] "__start" :: report :: id :: name :: cwd :: client :: argv => daemonEntry [(]Linger[.]App[.]Api[.]serveStart report id name cwd client argv handed[)] [|] [[]"__resume", report, id, name, cwd, client[]] => daemonEntry [(]Linger[.]App[.]Api[.]serveResume report id name cwd client handed[)] [|] [[]"__upgraded", id, path, pid[]] =>'; do
+  '[|] "__daemon" :: report :: id :: name :: cwd :: client :: cmd => daemonEntry [(]Linger[.]App[.]Api[.]serveDaemon report id name cwd client cmd handed[)] [|] "__start" :: report :: id :: name :: cwd :: client :: argv => daemonEntry [(]Linger[.]App[.]Api[.]serveStart report id name cwd client argv handed[)] [|] [[]"__resume", report, id, name, cwd, client[]] => daemonEntry [(]Linger[.]App[.]Api[.]serveResume report id name cwd client handed[)] [|] [[]"__upgraded", id, path, _[]] =>'; do
   flat_has "$cli_code" "$tie" \
     || fail "a command begins a daemon without handing it its environment, or a daemon reads it unasked or drops it: $tie"
 done
@@ -804,11 +804,12 @@ flat_has "$daemon_code" 'def handedEnvironment : IO [(]List [(]List UInt8[)][)] 
 # hang bound, as the tie above pins, and stops at once when a daemon holds the name and says what
 # it is, as one does for its life: one holds its daemon lock, which a daemon of any runtime
 # directory that shares the state directory holds while it listens, and no socket here answers
-# for one of another, or one answers on the socket and one ask of its `info` tells that it is
-# live or ended, read as the process reads a look (`Paths.holderAt`, `Inventory.lookFor`,
-# `Process.heard`, and `onLock`, which `patient` holds to `Claim.moveOf`), which the daemon's
-# request hears, so that its command says what holds the name; one that says that its session ended
-# holds it until its last writes are over, and the claim waits for that, as it waits out one whose
+# for one of another, as a second look at the lock tells, since a daemon lets it go before it stops
+# listening, or one answers on the socket and one ask of its `info` tells that it is live or ended,
+# read as the process reads a look (`Paths.holderAt`, `Inventory.lookFor`, `Process.heard`, and
+# `onLock`, which `patient` holds to `Claim.moveOf`), which the daemon's request hears, so that its
+# command says what holds the name; one that says that its session ended holds it until its program
+# has ended and its last writes are over, and the claim waits for that, as it waits out one whose
 # connection is lost or silent, as a hung one's is, and a reader, and once its wait passed the
 # request hears what the daemon that holds the name said last. An offline read whose answer
 # rests on the name's files waits for such a reader in the same way (`withSessionLockBy`, and
@@ -825,10 +826,11 @@ flat_has "$daemon_code" 'def handedEnvironment : IO [(]List [(]List UInt8[)][)] 
 # both free logs no wait; it, the rename suite and the interop suite hold them while a listing,
 # an attach, a kill, a rename, an export, a pane's resume and a pane's kill read the name, and
 # Linger.Session.Suites.Identity checks that another runtime directory's commands tell a daemon of
-# the first at once and wait out the first's offline reader.
+# the first at once and wait out the first's offline reader, and that a start whose looks fall as a
+# daemon lets its name go is told what is saved under the name.
 flat_has "$daemon_code" 'is busy; waiting up to [{]Linger[.]Session[.]process[.]claimWaitMs[}] ms for' \
   || fail "the startup claim must say that it waits the process's claimWaitMs, the time it waits"
-flat_has "$daemon_code" 'let holder : Linger[.]Session[.]Claim[.]Holder ← match ← Paths[.]holderAt sockPath daemonPath with [|] [.]daemon => match Linger[.]Session[.]process[.]heard [(]← Inventory[.]lookFor id deadline[)] with [|] none => pure [.]transient [|] some [.]nobody => last[.]set none pure [.]daemon [|] some [.]ended => last[.]set [(]some [.]ended[)] pure [.]transient [|] some [.]live => last[.]set [(]some [.]live[)] pure [.]daemon [|] [.]transient => last[.]set none pure [.]transient match Linger[.]Session[.]names[.]onLock [(]some holder[)] [(][(]← monotonicMs[)] ≥ deadline[)] with [|] [.]wait => unless ← reported[.]get do reported[.]set true report [(]claimWaitLine name[)] nap deadline 10 [|] _ => if let some told[[:space:]]*← last[.]get then heard told return false' \
+flat_has "$daemon_code" 'let holder : Linger[.]Session[.]Claim[.]Holder ← match ← Paths[.]holderAt sockPath daemonPath with [|] [.]daemon => match Linger[.]Session[.]process[.]heard [(]← Inventory[.]lookFor id deadline[)] with [|] none => pure [.]transient [|] some [.]nobody => last[.]set none if ← Os[.]Shell[.]lockHeld daemonPath then pure [.]daemon else pure [.]transient [|] some [.]ended => last[.]set [(]some [.]ended[)] pure [.]transient [|] some [.]live => last[.]set [(]some [.]live[)] pure [.]daemon [|] [.]transient => last[.]set none pure [.]transient match Linger[.]Session[.]names[.]onLock [(]some holder[)] [(][(]← monotonicMs[)] ≥ deadline[)] with [|] [.]wait => unless ← reported[.]get do reported[.]set true report [(]claimWaitLine name[)] nap deadline 10 [|] _ => if let some told[[:space:]]*← last[.]get then heard told return false' \
   || fail "the startup claim must stop at its deadline and when a daemon whose session is live, as one ask of its info tells, holds the name, wait for one whose session ended, and tell what the last to answer said"
 retrying="$(code_grep '(^|[^[:alnum:]_])with(Session)?Lock(Retrying|Held)([^[:alnum:]_]|$)' 'Linger/*' \
   | awk -F: '$1 != "Linger/Session/WorldCode/Paths.lean" { print $1 }')"
@@ -838,8 +840,9 @@ for tie in \
   'finally if let some fd := daemonLock then close fd close listenFd unbindNotify notifyPath notifyFd discard <[|] [(]IO[.]FS[.]removeFile sockPath[)][.]toBaseIO finally unless ← started[.]get do putBack[[:space:]]+end Linger[.]Session[.]Shell[.]Daemon' \
   'finally if let some fd := [(]← latest[.]get[)][.]daemonLock then close fd close listenFd unbindNotify notifyPath notifyFd' \
   'locks := [(]rt[.]locks [+][+] rt[.]daemonLock[.]toList[)][.]map [(]·[.]toNat[)], conns,' \
-  'finally let mut rt ← latest[.]get for fd in ← rt[.]owned[.]modifyGet fun fds => [(]fds, [[][]][)] do close fd unless rt[.]recorded do report "[^"]*" let ask ← SaveAsk[.]now true rt ← rt[.]askSave [(]rt[.]saveWrite rt[.]st ask[.]wall[)] ask discard <[|] stopProgram rt' \
+  'finally let mut rt ← latest[.]get for fd in ← rt[.]owned[.]modifyGet fun fds => [(]fds, [[][]][)] do close fd unless rt[.]recorded do report "[^"]*" let ask ← SaveAsk[.]now true rt ← rt[.]askSave [(]rt[.]saveWrite rt[.]st ask[.]wall[)] ask close rt[.]ptyFd' \
   'rt ← finishSaves rt for ended in ← rt[.]records[.]finish "the session.s record" do' \
+  'if rt[.]programFd[.]isNone then discard <[|] reapNohang rt[.]childPid[[:space:]]+end Linger[.]Session[.]Shell[.]Daemon' \
   'let previous ← record[.]load let previousFinal ← try record[.]loadFinal catch err => report' \
   '[(]resetOf Linger[.]Session[.]process[.]reset[)] [(]some [(][(]Linger[.]Session[.]process[.]programEnv id notifyPath entries[)][.]toArray[.]map List[.]toByteArray[)][)] if let [.]error reported := spawned then let failure := failureOf reported'; do
   flat_has "$daemon_code" "$tie" \
@@ -868,13 +871,15 @@ done
 # makes each call itself, and that the release asks one, flushed. Every daemon a command begins,
 # every one that adopts an upgraded image and every one that takes a session over keeps the
 # command's final screen, and can remove it (`dropFinal`). The attach suite captures sessions as
-# their programs end and after a kill. A daemon gives its name up only once its last writes are
-# over, however long the disk takes, and drained the connections of those it told: its release
-# (`release`) serves the ended session in rounds of the loop's own (`endedRound`) until the
-# session's process says that the fence decided (`Process.fenceDecides`, `last_write_decides`).
+# their programs end and after a kill. A daemon gives its name up only once its program
+# has ended and its last writes are over, however long either takes, and drained the connections of
+# those it told: its release (`release`) serves the ended session in rounds of the loop's own
+# (`endedRound`) until then, and the session's process alone says when the fence decided
+# (`Process.fenceDecides`, `last_write_decides`). A program outlives its session only when a signal
+# to the daemon ended it: the resume suite checks that it keeps its name until it ended.
 flat_has "$daemon_code" '[|] [.]finalScreen => do return [(][{] rt with finalDue := some st [}], [(][)][)]' \
   && flat_has "$daemon_code" 'def Rt[.]askDue [(]rt : Rt M[)] : IO [(]Rt M[)] := do let some st := rt[.]finalDue [|] return rt let finals ← rt[.]finals[.]ask [(][.]write [.]final[)] [(]rt[.]finalWrite [(]Linger[.]Session[.]process[.]fenceFlushes [.]release [.]final[)] st[)] return [{] rt with finals, finalDue := none [}]' \
-  && flat_has "$daemon_code" 'let over [(]rt : Rt M[)] : Bool := [(]Linger[.]Session[.]process[.]fenceDecides [.]release rt[.]stands[)][.]isSome let mut rt ← [(]← drain login latest rt[)][.]askDue latest[.]set rt let lateAt := [(]← monotonicMs[)] [+] Linger[.]Session[.]process[.]lateMs let mut told := false while !over rt do while !over rt do if !told && [(]← monotonicMs[)] ≥ lateAt then reportNamed id "linger: session ." ". holds its name until its last writes are over" told := true rt ← endedRound [(]if told then saveCheckMs else releaseCheckMs[)] login latest rt rt ← drain login latest rt return rt' \
+  && flat_has "$daemon_code" 'let written [(]rt : Rt M[)] : Bool := [(]Linger[.]Session[.]process[.]fenceDecides [.]release rt[.]stands[)][.]isSome let over [(]rt : Rt M[)] : Bool := rt[.]ending[.]isSome [&][&] written rt let mut rt ← [(]← drain login latest rt[)][.]askDue latest[.]set rt let lateAt := [(]← monotonicMs[)] [+] Linger[.]Session[.]process[.]lateMs let mut told := false while !over rt do while !over rt do let now ← monotonicMs if !told [&][&] now ≥ lateAt then reportNamed id "[^"]*" [(]heldLine rt[.]ending[.]isNone[)] told := true let limit := if written rt then if told then none else some [(]lateAt - now[)] else some [(]if told then saveCheckMs else releaseCheckMs[)] rt ← endedRound limit login latest rt rt ← drain login latest rt return rt' \
   && flat_has "$daemon_code" 'rt ← rt[.]askDue for ended in ← rt[.]finals[.]finish "the session.s final screen" do' \
   && flat_has "$daemon_code" '[|] [.]dropFinalScreen => do let finals ← rt[.]finals[.]ask [(][.]write [.]final[)] rt[.]dropFinalWrite return [(][{] rt with finals, finalDue := none [}], [(][)][)]' \
   && [ "$(code_count '(^|[^[:alnum:]_])askDue([^[:alnum:]_]|$)' 'Linger/Session/WorldCode/Daemon*.lean')" -eq 3 ] \

@@ -1077,15 +1077,6 @@ def signalGroup (pgid sig : UInt32) : IO Bool := do
   else
     throw (IO.userError s!"signalGroup: {pgid} is not a process group linger may signal")
 
-/-- Send `sig` to every process whose session id is `sid`, other than `sid` itself, and return
-how many it reached; signal 0 only counts them. The caller keeps the session's leader, its
-child, unreaped meanwhile (`peekNohang`), so no other session can have the id. On Linux a pid
-that changes hands between the session read and the signal is never signalled; on macOS, and on
-Linux before 5.3, that window remains. A process of another user is not reached. -/
-def signalSession (sid sig : UInt32) : IO UInt32 := do
-  let ⟨valid⟩ ← checkPid "signalSession" sid
-  Boundary.signalSession sid sig valid
-
 /-- WNOHANG waitpid as a shell reports it. `-1` the requested child is still running; `-2` it
 is not reapable, as for `reapNohang`; `≥ 0` the exit status, 128 plus the signal's number if
 signalled, with the zombie reaped. -/
@@ -1430,8 +1421,8 @@ def gethostname : IO String := do
 
 /-- Sleep `ms` between the looks of a wait with no deadline. Only the waits named at its uses
 take it (`scripts/gates.sh`), each on something that ends without waiting on its waiter: a process
-that stopped itself until it is continued, and a talk's program, whose input closed or which was
-killed. -/
+that stopped itself until it is continued, a talk's program, whose input closed or which was
+killed, and a session's program that `linger kill` asked to end, which says that it waits. -/
 def pause (ms : Nat) : IO Unit := IO.sleep ms.toUInt32
 
 /-- How much of each of a tool's outputs linger keeps: 64 KiB. -/

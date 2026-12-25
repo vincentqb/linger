@@ -386,15 +386,12 @@ public def checkPtyForeground : IO Unit := do
         writeAll master ("cd job && sleep 61\n".toUTF8)
         let job := (← IO.FS.realPath (dir / "job")).toString
         let (group, argv, cwd) ← reports master ["sleep", "61"] "an interactive shell's"
-        try
-          unless group != shell && argv == ["sleep", "61"] && cwd == job do
-            refute
-                s!"the foreground job sleep 61 in {job} of an interactive shell {shell} was \
-            reported as {group} running {argv} in {cwd}"
-        finally
-          -- the job, of the shell's session, whose leader, the shell, stays unreaped until `stop`
-          discard <| signalSession shell 9
+        unless group != shell && argv == ["sleep", "61"] && cwd == job do
+          refute
+              s!"the foreground job sleep 61 in {job} of an interactive shell {shell} was \
+          reported as {group} running {argv} in {cwd}"
       finally
+        -- the job ends with its shell, whose end hangs its terminal's foreground up
         stop shell master
 
 /-- Wait under the hang guard alone until `Os.Shell.echoOf` reports of the terminal `master` the
@@ -678,18 +675,23 @@ def hungUp (listen : UInt32) (path : String) : IO Shell.Daemon.Conn := do
 /-- The daemon's effect executor answers every effect, the world it acts on failing: each kind of
 effect, run through `Daemon.runEffect` against clients that hung up, a terminal descriptor that is
 no terminal, checkpoint hooks that raise and a program in a terminal session of its own, returns its
-reply and the events the driver feeds back for it: a client gone, nothing, the drop of a frame of
-input the program left no room for, or how the stopped program ended. It covers each kind of effect
-once, in one failing world, and a connection's input both with room for it in the queue of the
-program's input and with none; the claim is of every state, world and effect. -/
+reply and the events the driver feeds back for it: a client gone, nothing, or the drop of a frame
+of input the program left no room for. It covers each kind of effect in one failing world, and a
+connection's input both with room for it in the queue of the program's input and with none; the
+claim is of every state, world and effect. A program that ignores the hang-up both a kill's first
+stop and a signal's effect send it is ended by a kill's second stop, whose answer, as the first's,
+waits for no end of the program. -/
 @[tests Driver.Responds]
 public def checkDriverResponds : IO Unit := do
   IO.FS.withTempDir fun dir => do
       let path := (dir / "d.sock").toString
       let listen ← unixListen path
-      let (pid, master) ← spawnPty 80 24 "" "/bin/sh" #["-c", "exec sleep 60"]
+      let set := (dir / "trapped").toString
+      let (pid, master) ←
+        spawnPty 80 24 "" "/bin/sh" #["-c", s!"trap '' HUP; : > {set}; exec sleep 60"]
       let reaped ← IO.mkRef false
       try
+        await "the program to ignore a hang-up" (System.FilePath.pathExists set)
         let sent ← hungUp listen path
         let replayed ← hungUp listen path
         let closed ← hungUp listen path
@@ -733,10 +735,11 @@ public def checkDriverResponds : IO Unit := do
         let rt ← expect .checkpoint rt (·.isEmpty)
         let rt ← expect .dropCheckpoint rt (·.isEmpty)
         let rt ← expect (.record (.running none)) rt (·.isEmpty)
-        let rt ←
-          expect .stopProgram rt fun
-              | [.stopped _] => true
-              | _ => false
+        let rt ← expect .stopProgram rt (·.isEmpty)
+        let rt ← expect .hangUp rt (·.isEmpty)
+        unless (← peekNohang pid) == .running do
+          refute "a program that ignores a hang-up ended at the stop that asks it to end"
+        let rt ← expect .stopProgram rt (·.isEmpty)
         let rt ← expect .exit rt (·.isEmpty)
         unless rt.exiting do
           refute "the executor did not keep that an effect asked the daemon to exit"
@@ -855,14 +858,14 @@ public def checkDgramWhole : IO Unit := do
       finally
         close fd
 
-/-- A session's ending reaches every process of its program's group: a program in a terminal session
-and a process group of its own starts two jobs in its group, each of which, like the program, notes
-the SIGHUP an ending sends first in a file of its own and keeps running; one signal to the group,
-and each of the three notes it. -/
+/-- What a kill asks of a program reaches every process of the program's group: a program in a
+terminal session and a process group of its own starts two jobs in its group, each of which, like
+the program, notes the SIGHUP a kill sends first in a file of its own and keeps running; one signal
+to the group, and each of the three notes it. -/
 @[tests Os.Signal.Group]
 public def checkSignalGroup : IO Unit := do
   IO.FS.withTempDir fun dir => do
-      let first := Linger.Session.process.ending.head?.map (·.signal) |>.getD 1
+      let first := (Linger.Session.process.stop false).signal
       let note (who : String) := s!"trap ': > {dir}/{who}' HUP"
       let member (who : String) :=
         s!"({note who}; : > {dir}/{who}.ready; while :; do sleep 0.05; done) &"

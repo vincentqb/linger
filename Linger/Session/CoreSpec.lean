@@ -967,32 +967,21 @@ end Linger.Session.Start
 
 namespace Linger.Session.Driver
 
-/-- A transport operation reports whether its target disconnected; a write of a connection's
-input whether it was dropped; stopping the program reports how it ended. Other effects cannot
-enqueue feedback: a checkpoint is handed to the disk's writer, which tells the session how its
-save ended in a later round (`Event.checkpointSaved`, `Event.checkpointFailed`), never as its
-reply. -/
+/-- A transport operation reports whether its target disconnected, and a write of a connection's
+input whether it was dropped. Other effects cannot enqueue feedback: a stop asks the program to end
+and waits for nothing, and the program's end is a later round's event (`Event.stopped`); a
+checkpoint is handed to the disk's writer, which tells the session how its save ended in a later
+round (`Event.checkpointSaved`, `Event.checkpointFailed`), never as its reply. -/
 abbrev Reply {Plan : Type} : Effect Plan → Type
   | .send .. | .replay .. | .close .. | .typePty .. => Bool
-  | .stopProgram => Outcome
   | _ => Unit
 
-/-- The reply of an effect that succeeded, when a stopped program ended as `ending` says: its
-target stayed connected, its input was kept, or its program ended that way. -/
+/-- The reply of an effect that succeeded: its target stayed connected, or its input was kept. -/
 @[expose]
-def success {Plan : Type} (ending : Outcome) : (eff : Effect Plan) → Reply eff
+def success {Plan : Type} : (eff : Effect Plan) → Reply eff
   | .send .. | .replay .. | .close .. | .typePty .. => false
-  | .stopProgram => ending
-  | .restart .. | .writePty .. | .resizePty .. | .checkpoint | .dropCheckpoint | .finalScreen |
-    .dropFinalScreen | .record _ | .exit | .upgrade .. => ()
-
-/-- What an effect that succeeded feeds back to the session: a stop's reply, how its program
-ended, as the event `stopped ending`, and nothing for any other effect, since its target stayed
-connected and its input was kept. -/
-@[expose]
-def fedBack {Plan : Type} (ending : Outcome) : Effect Plan → List Event
-  | .stopProgram => [.stopped ending]
-  | _ => []
+  | .restart .. | .writePty .. | .resizePty .. | .stopProgram | .hangUp | .checkpoint |
+    .dropCheckpoint | .finalScreen | .dropFinalScreen | .record _ | .exit | .upgrade .. => ()
 
 /-- A transition whose effects each carry the state its event leaves, the state a driver executes
 them with. -/
@@ -1001,27 +990,22 @@ def withState {S E F : Type} (step : S → E → S × List F) (s : S) (ev : E) :
   ((step s ev).1, (step s ev).2.map ((step s ev).1, ·))
 
 /-- The events a session handles when a driver hands it `events` and every effect succeeds:
-`Handles step ending s events handled exits` says that from state `s` a session with transition
-`step` handles `handled`, which is `events` in order, each followed by what its effects feed back
-before the next (`fedBack ending`). An event whose effects ask the daemon to exit is the last one
-handled, and `exits` says whether one did. At most one `handled` and `exits` fit `s` and
-`events`. -/
-inductive Handles {S Plan : Type} (step : S → Event → S × List (Effect Plan)) (ending : Outcome) :
+`Handles step s events handled exits` says that from state `s` a session with transition `step`
+handles `handled`, which is `events` in order, up to the first whose effects ask the daemon to
+exit, and `exits` says whether one did. At most one `handled` and `exits` fit `s` and `events`. -/
+inductive Handles {S Plan : Type} (step : S → Event → S × List (Effect Plan)) :
     S → List Event → List Event → Bool → Prop where
   /-- No event is left, and none asked the daemon to exit. -/
-  | done (s : S) : Handles step ending s [] [] false
+  | done (s : S) : Handles step s [] [] false
   /-- An event whose effects ask the daemon to exit is the last one handled. -/
   |
   exit (s : S) (ev : Event) (rest : List Event) (asks : Effect.exit ∈ (step s ev).2) :
-    Handles step ending s (ev :: rest) [ev] true
-  /-- Any other event is handled, then what its effects feed back, then the events after it. -/
+    Handles step s (ev :: rest) [ev] true
+  /-- Any other event is handled, then the events after it. -/
   |
   next (s : S) (ev : Event) (rest handled : List Event) (exits : Bool)
-    (stays : Effect.exit ∉ (step s ev).2)
-    (later :
-      Handles step ending (step s ev).1 ((step s ev).2.flatMap (fedBack ending) ++ rest) handled
-        exits) :
-    Handles step ending s (ev :: rest) (ev :: handled) exits
+    (stays : Effect.exit ∉ (step s ev).2) (later : Handles step (step s ev).1 rest handled exits) :
+    Handles step s (ev :: rest) (ev :: handled) exits
 
 /-- The driver's state between events. -/
 structure Result (S World : Type) where
@@ -1033,32 +1017,28 @@ structure Result (S World : Type) where
   exiting : Bool := false
 
 /-- The events an effect's reply feeds back to the session: a transport effect whose connection
-went away feeds back its close, a write of a connection's input that was dropped the drop, and the
-stop how the program ended. -/
+went away feeds back its close, and a write of a connection's input that was dropped the drop. -/
 @[expose]
 def feedback {Plan : Type} : (eff : Effect Plan) → Reply eff → List Event
   | .send id _, gone => if gone then [.closed id] else []
   | .replay id _, gone => if gone then [.closed id] else []
   | .close id, gone => if gone then [.closed id] else []
   | .typePty id bytes, dropped => if dropped then [.dropped id bytes.length] else []
-  | .stopProgram, outcome => [.stopped outcome]
-  | .restart .., _ | .writePty _, _ | .resizePty .., _ | .checkpoint, _ | .dropCheckpoint, _ |
-    .finalScreen, _ | .dropFinalScreen, _ | .record _, _ | .exit, _ | .upgrade .., _ => []
+  | .restart .., _ | .writePty _, _ | .resizePty .., _ | .stopProgram, _ | .hangUp, _ | .checkpoint,
+    _ | .dropCheckpoint, _ | .finalScreen, _ | .dropFinalScreen, _ | .record _, _ | .exit, _ |
+    .upgrade .., _ => []
 
-/-- How deep an event is in the chain of feedback: an event from outside, which may stop the
-program, how a save ended among them; the program's end once the daemon stopped it; a connection's
-close; a dropped input. -/
+/-- How deep an event is in the chain of feedback: an event from outside, the program's end and how
+a save ended among them; a connection's close; a dropped input. -/
 @[expose]
 def eventDepth : Event → Nat
   | .dropped .. => 0
   | .closed _ => 1
-  | .stopped _ => 2
-  | _ => 3
+  | _ => 2
 
 /-- A strict upper bound on the depth of the events an effect's reply feeds back. -/
 @[expose]
 def effectDepth {Plan : Type} : Effect Plan → Nat
-  | .stopProgram => 3
   | .send .. | .replay .. | .close .. => 2
   | .typePty .. => 1
   | _ => 0
@@ -3184,9 +3164,8 @@ namespace Loop
 /-- What a daemon's loop asks of the system that can wait on a disk or on another process: a write
 of its files, a refresh of their times, the name that leads to its ID, a look at its program's
 foreground and an upgrade's probe of a binary. Its sockets, its
-program's terminal, its pipes, its signals and its clocks wait on neither, nor does a stop's read of
-the kernel's table of processes, which lists `/proc` and asks each process listed for its session,
-and reads no file of it (`Os.Shell.signalSession`), and its loop uses them itself. -/
+program's terminal, its pipes, its signals, those it sends its program among them, and its clocks
+wait on neither, and its loop uses them itself. -/
 inductive Call where
   /-- A write of this kind, or a removal: a save, the end record, the final screen, an upgrade's
   handoff, or lines of its log. -/
@@ -3279,31 +3258,34 @@ def logCap : Nat := 262144
 
 end Loop
 
-/-- How a session's daemon runs its program and itself, apart from its state machine: the signals
-its ending sends and how long it drains its connections, how long its poll waits, what it makes of
-the signals its signal pipe carried, when a poll round asks after its program's end and what it does
-at the end of a poll round, how it naps and tells its log after a poll round that failed, and
-whether it ever gives its session up for that, and how it decides its off-loop writes; what a look
-at a name's socket whose connect failed comes to, what one ask of a daemon's `info` tells of it and
-what a start and a resume of a name come to, how a request's ticket decides whether its program runs
-and what the command that asked answers, and whether the daemon keeps the records of a request whose
-program did not run; the program, environment, reset, metadata and record fields a start gives and
-the status of a program that could not start and of a start one of whose first writes failed; how a
-command hands its environment to the daemon it begins and how much of it the daemon reads, and how,
-and how long it waits for each part; the descriptors an upgrade's exec keeps, whether a binary takes
-a handoff and whether an upgrade proceeds, what a binary's probes print and how a daemon reads them,
-and how much of a probe's answer it reads and holds; what a session's daemon listens on, and which
-of its files' times it refreshes, and when; what a daemon that takes a session over from one that
-hands nothing over does next; what its fences decide of its writes, whether those a fence waits for
-are flushed before it decides and which a refusal puts back, when it tells a save late,
-and how long an upgrade holds its session still for its writes and what bars one; and the threads it
-starts as its image starts and how long after a try to start one that failed it tries again, which
-of them its loop hands each call that can wait on a disk or on another process to and how it waits
-for each, and how it holds the lines of its log for their writer. -/
+/-- How a session's daemon runs its program and itself, apart from its state machine: what a kill
+asks of its program and how the program's end is told, how long it drains its connections, how long
+its poll waits, what it makes of the signals its signal pipe carried, when a poll round asks after
+its program's end and what it does at the end of a poll round, how it naps and tells its log after a
+poll round that failed, and whether it ever gives its session up for that, and how it decides its
+off-loop writes; what a look at a name's socket whose connect failed comes to, what one ask of a
+daemon's `info` tells of it and what a start and a resume of a name come to, how a request's ticket
+decides whether its program runs and what the command that asked answers, and whether the daemon
+keeps the records of a request whose program did not run; the program, environment, reset, metadata
+and record fields a start gives and the status of a program that could not start and of a start one
+of whose first writes failed; how a command hands its environment to the daemon it begins and how
+much of it the daemon reads, and how, and how long it waits for each part; the descriptors an
+upgrade's exec keeps, whether a binary takes a handoff and whether an upgrade proceeds, what a
+binary's probes print and how a daemon reads them, and how much of a probe's answer it reads and
+holds; what a session's daemon listens on, and which of its files' times it refreshes, and when;
+what a daemon that takes a session over from one that hands nothing over does next; what its fences
+decide of its writes, whether those a fence waits for are flushed before it decides and which a
+refusal puts back, when it tells a save late, and how long an upgrade holds its session still for
+its writes and what bars one; and the threads it starts as its image starts and how long after a try
+to start one that failed it tries again, which of them its loop hands each call that can wait on a
+disk or on another process to and how it waits for each, and how it holds the lines of its log for
+their writer. -/
 structure Process where
-  /-- The signals a session's ending sends its processes, in order, each to the program alone or
-  to its whole group and with the time it then waits for them to end. -/
-  ending : List Stop.Send
+  /-- What a kill asks of the session's program, of whether a kill had asked it to end before. -/
+  stop : Bool → Stop.Ask
+  /-- The event that tells the session its program ended, and how, of whether a kill had asked it
+  to end. -/
+  programEnd : Bool → Outcome → Event
   /-- How long, in milliseconds, a daemon lets a connection finish the bytes it owes once it
   closes it, and every connection once the session has ended. -/
   drainTimeoutMs : Nat
@@ -4135,14 +4117,15 @@ screen. -/
 def EndingProtocol.of {V Plan : Type} (M : Machine V Plan) : Prop :=
   EndingProtocol M.boot M.load M.step M.peers M.screen
 
-/-- **The stop's discipline** (`StopsExactly`), of a session machine `M` and the process `P` that
-runs its program: the record an identifier finds among its connections, its screen and the signals
-its ending sends. -/
+/-- **Linger ends no program by itself** (`StopsExactly`), of a session machine `M` and the process
+`P` that runs its program: the record an identifier finds among its connections, its screen, what
+a kill asks of the program and how the program's end is told. -/
 @[expose, reducible]
 def StopsExactly.of {V Plan : Type} (M : Machine V Plan) (P : Process) (o : Origin V)
     (pre : List Event) (ev : Event) (id : Nat) (m : Wire.Msg) (gone : UInt32 → Nat → Nat → Bool)
     (member reaches : Nat → Nat → Bool) : Prop :=
-  StopsExactly M.boot M.load M.step M.client? M.screen P.ending o pre ev id m gone member reaches
+  StopsExactly M.boot M.load M.step M.client? M.screen P.stop P.programEnd o pre ev id m gone member
+    reaches
 
 /-- **An ended session answers every request and touches nothing** (`EndedAnswers`), of a session
 machine `M`: the record an identifier finds among its connections. -/
