@@ -691,63 +691,68 @@ theorem patient_rejects_dials_absent :
   exact absurd (dial 0 0 .busy) (by decide)
 
 theorem disk_waits_bounded : App.DiskWaitsBounded Session.process App.client := by
-  refine ⟨process_diskWaitMs, fun f => ?_⟩
+  refine ⟨process_lateMs, process_stillMs, fun f => ?_⟩
   cases f <;> decide
 
 theorem disk_waits_bounded_rejects_hour :
-    ¬App.DiskWaitsBounded (Process.waitsForAnHour Session.process) App.client := by
+    ¬App.DiskWaitsBounded (Process.stillForAnHour Session.process) App.client := by
   intro h
-  exact absurd h.1 (by decide)
+  exact absurd h.2.1 (by decide)
 
 theorem disk_waits_bounded_rejects_brief :
-    ¬App.DiskWaitsBounded (Process.waitsBriefly Session.process) App.client := by
+    ¬App.DiskWaitsBounded (Process.stillBriefly Session.process) App.client := by
+  intro h
+  exact absurd h.2.1 (by decide)
+
+theorem disk_waits_bounded_rejects_late :
+    ¬App.DiskWaitsBounded (Process.lateAfterAnHour Session.process) App.client := by
   intro h
   exact absurd h.1 (by decide)
 
 theorem disk_waits_bounded_rejects_stop_patience :
     ¬App.DiskWaitsBounded Session.process (App.Client.holdsForTheStop App.client) := by
   intro h
-  exact absurd (h.2 .release) (by decide)
+  exact absurd (h.2.2 .release) (by decide)
 
 theorem disk_waits_bounded_rejects_brief_look :
     ¬App.DiskWaitsBounded Session.process (App.Client.looksBriefly App.client) := by
   intro h
-  exact absurd (h.2 .release) (by decide)
+  exact absurd (h.2.2 .release) (by decide)
 
 theorem disk_waits_bounded_rejects_brief_upgrade :
     ¬App.DiskWaitsBounded Session.process (App.Client.upgradesBriefly App.client) := by
   intro h
-  exact absurd (h.2 .replace) (by decide)
+  exact absurd (h.2.2 .replace) (by decide)
 
 theorem disk_waits_bounded_rejects_brief_start :
     ¬App.DiskWaitsBounded Session.process (App.Client.startsBriefly App.client) := by
   intro h
-  exact absurd (h.2 .begin) (by decide)
+  exact absurd (h.2.2 .begin) (by decide)
 
 theorem disk_waits_bounded_rejects_brief_socket :
     ¬App.DiskWaitsBounded Session.process (App.Client.listensBriefly App.client) := by
   intro h
-  exact absurd (h.2 .begin) (by decide)
+  exact absurd (h.2.2 .begin) (by decide)
 
 theorem disk_waits_bounded_rejects_brief_taken :
     ¬App.DiskWaitsBounded Session.process (App.Client.waitsOnTakerBriefly App.client) := by
   intro h
-  exact absurd (h.2 .begin) (by decide)
+  exact absurd (h.2.2 .begin) (by decide)
 
-theorem disk_waits_bounded_rejects_hour_drain :
-    ¬App.DiskWaitsBounded (Process.drainsForAnHour Session.process) App.client := by
+theorem disk_waits_bounded_rejects_hour_stop :
+    ¬App.DiskWaitsBounded (Process.stopsForAnHour Session.process) App.client := by
   intro h
-  exact absurd (h.2 .release) (by decide)
+  exact absurd (h.2.2 .release) (by decide)
 
 theorem disk_waits_bounded_rejects_hour_probe :
     ¬App.DiskWaitsBounded (Process.probesForAnHour Session.process) App.client := by
   intro h
-  exact absurd (h.2 .replace) (by decide)
+  exact absurd (h.2.2 .replace) (by decide)
 
 theorem disk_waits_bounded_rejects_hour_claim :
     ¬App.DiskWaitsBounded (Process.claimsForAnHour Session.process) App.client := by
   intro h
-  exact absurd (h.2 .begin) (by decide)
+  exact absurd (h.2.2 .begin) (by decide)
 
 theorem patient_rejects_hour_look :
     ¬App.Patient Session.process Session.names (App.Client.looksForAnHour App.client) Import.impl

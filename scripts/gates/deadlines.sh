@@ -11,16 +11,19 @@
 # after which its answer tells what a look that failed tells and the next answer looks again; a
 # cadence, which says only how often linger looks and decides nothing: serve's sampler's next
 # listing, sampleMs (1 s), a daemon's next try at a connection it could not accept, acceptRetryMs
-# (1 s), its look whether a checkpoint's save ended, saveCheckMs (50 ms), its next round after a
-# poll round that failed, napMs (100 ms, doubling up to napCapMs, a second), and as long its next
-# try at a writer's thread that could not start (`Process.restartAfter`), its look for the end of
-# a program whose terminal closed, reapWaitMs (10 ms, doubling up to a second), and a talk's look
-# again at its deadline and at its end's close as it reads or writes a host's `serve`, sliceMs
-# (200 ms); a key's wait, the chooser's for the rest of a key's sequence, escapeMs (150 ms), as
-# readline and fzf wait, which `Input.Seq.waits` says only whether a sequence takes; a fence's wait
-# for the daemon's own off-loop writes, Disk.waitMs (5 s), after which it goes on without them and
-# says so, deciding nothing of them: a write that has not landed runs on, and a name whose writes
-# are late stays held until the last is over (`late_disk_told`); a cleanup's grace after a
+# (1 s), its look whether a write ended, saveCheckMs (50 ms), and, while a name waits for its last
+# writes and they are not late, releaseCheckMs (10 ms), its next round after a poll round that
+# failed, napMs (100 ms, doubling up to napCapMs, a second), and as long its next try at a writer's
+# thread that could not start (`Process.restartAfter`), its look for the end of a program whose
+# terminal closed, reapWaitMs (10 ms, doubling up to a second), and a talk's look again at its
+# deadline and at its end's close as it reads or writes a host's `serve`, sliceMs (200 ms); a
+# notice, which says that something is late and decides nothing: a save's and a held name's,
+# lateMs (5 s); a key's wait, the chooser's for the rest of a key's sequence, escapeMs (150 ms), as
+# readline and fzf wait, which `Input.Seq.waits` says only whether a sequence takes; a fence's
+# wait, the one a clock ends: how long an upgrade holds its session still for the daemon's own
+# writes, stillMs (5 s), after which it refuses the upgrade and serves on, deciding nothing of the
+# writes, each of which runs on, while every other fence waits for the last of them
+# (`last_write_decides`); a cleanup's grace after a
 # verdict, a transport's endGraceMs (1 s), which linger gives a transport it ended, its answer
 # overdue, to put its terminal back after SIGTERM before SIGKILL, and which decides nothing of the
 # verdict; a holder's share of a lock, a sweep's of the names lock, sweepMs (5 s, half of what a
@@ -36,9 +39,10 @@ dl_patient="$(sed -n '/^def Patient /,/^$/p' Linger/App/CoreSpec.lean \
   | sed -E 's/^Os[.]hangMs ≤ //; s/ = $//; s/^.*[.]//' | sort -u)"
 [ -n "$dl_patient" ] || fail "Linger/App/CoreSpec.lean's \`Patient\` holds no field to the hang bound or to a wait linger states"
 dl_windows='listingMs titleSampleMs remoteQueryTimeoutMs lookMs'
-dl_cadences='sampleMs acceptRetryMs saveCheckMs napMs napCapMs reapWaitMs sliceMs'
+dl_cadences='sampleMs acceptRetryMs saveCheckMs releaseCheckMs napMs napCapMs reapWaitMs sliceMs'
+dl_notices='lateMs'
 dl_keys='escapeMs'
-dl_fences='waitMs'
+dl_fences='stillMs'
 dl_cleanups='endGraceMs'
 dl_holds='sweepMs'
 dl_bounds='stopPathMs'
@@ -72,12 +76,12 @@ printf '%s\n' "$dl_defs" | while IFS= read -r dl_line; do
     esac
     printf '%s\n' "$dl_rhs" | grep -Eq "^(Int32[.]ofNat )?[[:alnum:]_.]+[.]$dl_field\$" && dl_ok=1
   done
-  for dl_listed in $dl_windows $dl_cadences $dl_keys $dl_fences $dl_cleanups $dl_holds; do
+  for dl_listed in $dl_windows $dl_cadences $dl_notices $dl_keys $dl_fences $dl_cleanups $dl_holds; do
     [ "$dl_name" = "$dl_listed" ] && dl_ok=1
   done
-  [ -n "$dl_ok" ] || fail "${dl_line%%:*}: $dl_name := $dl_rhs is shorter than the hang bound, or is no field \`patient\` holds to it; a verdict waits the hang bound, \`Os.hangMs\`, and a sample window, a cadence, a key's wait, a fence's wait, a cleanup's grace or a holder's share joins the list in scripts/gates/deadlines.sh with its reason"
+  [ -n "$dl_ok" ] || fail "${dl_line%%:*}: $dl_name := $dl_rhs is shorter than the hang bound, or is no field \`patient\` holds to it; a verdict waits the hang bound, \`Os.hangMs\`, and a sample window, a cadence, a notice, a key's wait, a fence's wait, a cleanup's grace or a holder's share joins the list in scripts/gates/deadlines.sh with its reason"
 done
-for dl_listed in $dl_windows $dl_cadences $dl_keys $dl_fences $dl_cleanups $dl_holds $dl_bounds; do
+for dl_listed in $dl_windows $dl_cadences $dl_notices $dl_keys $dl_fences $dl_cleanups $dl_holds $dl_bounds; do
   printf '%s\n' "$dl_defs" \
     | grep -Eq "(def|abbrev) ([[:alnum:]_]+[.])*$dl_listed : |^[^:]+:[0-9]+:[[:space:]]+$dl_listed : " \
     || fail "scripts/gates/deadlines.sh lists $dl_listed, which the program no longer defines"
@@ -91,14 +95,12 @@ done
 # an attach's and a saved view's polls for a resize, every 200 ms, and an attach's title
 # sample once a second, cadences; an attach's look, once its hold filled and it leaves, for more of
 # what its terminal holds, 100 ms after the last, a window that decides only how much of what the
-# person typed the attach reads before the shell that ran it reads the rest; the daemon's notice
-# that a write waits on the disk, after a second, a cadence, since it is a notice and decides
-# nothing; its look for the end of a program
-# whose terminal is open, once a second, and the doubling of reapWaitMs up to a second, cadences;
-# the daemon's final drain and an info reply's read, one conversation's or a listing's, all in one
-# poll, each a poll of at most 100 ms toward the deadline it waits for, cadences; the wait of a
-# daemon that ends for its writers' threads, at least 100 ms past its wait for its log, cleanup
-# after the verdict, since it ends either way; and the reap of a tool killed once its patience ran
+# person typed the attach reads before the shell that ran it reads the rest; the daemon's notices
+# that a start's first writes, or those of a loop an error ended, wait on the disk, after a second,
+# which decide nothing, since it then waits for their end; its look for the end of a program whose
+# terminal is open, once a second, and the doubling of reapWaitMs up to a second, cadences; an info
+# reply's read, one conversation's or a listing's, all in one poll, each a poll of at most 100 ms
+# toward the deadline it waits for, cadences; and the reap of a tool killed once its patience ran
 # out, for at most a second, cleanup after the verdict.
 dl_sites="$(code_grep '(monotonicMs[)]|[^[:alnum:]_.]now) [+] (if [^[:space:]]+ then )?[0-9]|[[:alnum:]]Ms := min [0-9]|- [[:alnum:]_.]+ ≥ [0-9]|[.]stop [[:alnum:]_]+ [0-9]|(^|[^[:alnum:]_.])within [0-9]|← poll .* [1-9][0-9]*$|min [0-9]+ [(]deadline - now[)]|let [[:alnum:]_]*Ms( : [[:alnum:]]+)? := [0-9]' 'Linger/*.lean' \
     ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
@@ -115,11 +117,10 @@ Linger/Session/WorldCode/Client.lean: let ready ← poll fds events 200
 Linger/Session/WorldCode/Client.lean: let ready ← poll #[stdinFd] #[POLLIN] 100
 Linger/Session/WorldCode/Client.lean: nextSummary := (← monotonicMs) + 1000
 Linger/Session/WorldCode/Client.lean: let revs ← poll #[stdinFd, fd] #[reads, writes] 200
-Linger/Session/WorldCode/Daemon/Loop.lean: let tellAt := (← monotonicMs) + 1000
+Linger/Session/WorldCode/Daemon.lean: unless ← within 1000 1 (return (← decided).isSome) do
+Linger/Session/WorldCode/Daemon/Loop.lean: unless ← within 1000 10 (IO.hasFinished task) do
 Linger/Session/WorldCode/Daemon/Loop.lean: deadlines := (now + if rt.ptyOpen then 1000 else rt.reapWaitMs) :: deadlines
 Linger/Session/WorldCode/Daemon/Loop.lean: rt := { rt with reapWaitMs := min 1000 (2 * rt.reapWaitMs) }
-Linger/Session/WorldCode/Daemon/Loop.lean: let revs ← poll fds (Array.replicate fds.size POLLOUT) (Int32.ofNat (min 100 (deadline - now)))
-Linger/Session/WorldCode/Daemon/Writers.lean: let ends := max deadline ((← monotonicMs) + 100)
 Linger/Session/WorldCode/Inventory.lean: let revs ← poll #[fd] #[POLLIN] (Int32.ofNat (min 100 (deadline - now)))
 Linger/Session/WorldCode/Inventory.lean: let revs ← poll fds (fds.map fun _ => POLLIN) (Int32.ofNat (min 100 (deadline - now)))
 packages/os/Os/WorldCode.lean: let reaped := (← monotonicMs) + 1000'

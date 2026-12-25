@@ -12,24 +12,25 @@ public section
 
 /-! # Linger.Session.Shell.Daemon.Writers — the threads a daemon's loop hands its waits to
 
-A daemon's loop answers its clients and relays its program's output, and no file system and no
-other process holds it up (`loop_off_disk`). Each call it would make that can wait on a disk or
-on another process it hands to one of the threads its image starts before its first round
-(`start`), as the session's process says (`Process.writers`, `Process.callOn`), each of which
-makes the calls handed to it one at a time, in the order handed (`call`): the disk's, which makes
-its writes, its removals and its refreshes; the log's, which writes the lines of its log and reads
-the names they say in the names directory; a look's at its program's foreground, which waits on the
-memory of the foreground's process; and an upgrade's probes, which run the binary it names. The
-loop waits for a call only as the process says (`Process.awaits`, `waitOf`): for a write, at a
-fence; for a refresh and a name, never; for a look, `Loop.lookMs`, and for a probe, its answer and
-then its kill's end.
+A daemon's loop answers its clients and relays its program's output, and no file system and no other
+process holds it up (`loop_off_disk`). Each call it would make that can wait on a disk or on another
+process it hands to one of the threads its image starts before its first round (`start`), as the
+session's process says (`Process.writers`, `Process.callOn`), each of which makes the calls handed
+to it one at a time, in the order handed (`call`): the disk's, which makes its writes, its removals
+and its refreshes; the log's, which writes the lines of its log and reads the names they say in the
+names directory; a look's at its program's foreground, which waits on the memory of the foreground's
+process; and an upgrade's probes, which run the binary it names. The loop waits for a call only as
+the process says (`Process.awaits`, `waitOf`): for a write, only before an upgrade's exec, and that
+long at most; for a refresh and a name, never; for a look, `Loop.lookMs`, and for a probe, its
+answer and then its kill's end.
 
 While the loop runs, and once it has run, the loop hands each line of its log to the log's thread
 through a queue of at most `Process.logCap` bytes (`Process.offer`, `Process.take`), so that a log
 that takes no more holds up nothing and fills no memory: a line that does not fit is dropped, and
 the log tells how many were dropped where (`log_lines_told`). Before the loop starts a line is
-written at once, as a start reports what the command that waits for it reads (`report`). The
-image's end waits `Process.exitLogMs` at most for the log's last lines (`stop`).
+written at once, as a start reports what the command that waits for it reads (`report`). The image's
+process ends only once its log holds every line its loop offered, however long the log takes
+(`stop`), so that no line is lost with it.
 
 A thread that cannot start, as on a host at its limit of processes, is absent: the loop makes its
 calls itself, as it does before its image starts its threads and once it stopped them, and its
@@ -90,11 +91,14 @@ private def writeLine (line : String) : IO Unit := do
   catch _ =>
     pure ()
 
-/-- What a writer's thread holds: the calls handed to it that it has yet to make, in order, and
-whether it ends once it has made them. -/
+/-- What a writer's thread holds: the calls handed to it that it has yet to make, in order, whether
+it is making one, and whether it ends once it has made them. -/
 private structure Held where
-  /-- The calls handed to it, in order. -/
-  jobs : List (IO Unit) := []
+  /-- The calls handed to it, in order, each of which makes its call and gives what tells its end.
+  -/
+  jobs : List (BaseIO (BaseIO Unit)) := []
+  /-- Whether it is making a call, which it took from them and whose end it has yet to tell. -/
+  busy : Bool := false
   /-- Whether it ends once it has made them. -/
   done : Bool := false
 
@@ -123,16 +127,21 @@ private def Worker.start (what : String) : IO Worker := do
             let now ← get
             match now.jobs with
             | job :: rest =>
-              set { now with jobs := rest }
+              set
+                  { now with
+                    jobs := rest, busy := true }
               return some job
             | [] =>
               return none
       let some job := job | return
-      discard <| job.toBaseIO
+      let tell ← job
+      -- a call is over before its end is told, so that who hears it finds the writer at rest
+      held.atomically (modify fun now => { now with busy := false })
+      tell
   return { held, wake, thread := ← Os.Shell.dedicated what loop }
 
 /-- Hand `job` to the writer `w`, after the calls handed to it before. -/
-private def Worker.hand (w : Worker) (job : IO Unit) : IO Unit := do
+private def Worker.hand (w : Worker) (job : BaseIO (BaseIO Unit)) : IO Unit := do
   w.held.atomically (modify fun held => { held with jobs := held.jobs ++ [job] })
   w.wake.notifyAll
 
@@ -164,11 +173,11 @@ private initialize current : IO.Ref (Option Runtime) ←
   IO.mkRef none
 
 /-- How long a daemon's loop waits for the call `c` it handed off, as the session's process says
-(`Process.awaits`): its milliseconds, at a fence the process's `diskWaitMs`, and else none. -/
+(`Process.awaits`): its milliseconds, of a write before an upgrade's exec alone, and else none. -/
 def waitOf (c : Linger.Session.Loop.Call) : Nat :=
   match Linger.Session.process.awaits c with
   | .upTo ms => ms
-  | .fence => Linger.Session.process.diskWaitMs
+  | .upgrade ms => ms
   | .never => 0
 
 /-- Hand `job`, the call `c`, to the writer the session's process hands it to (`Process.callOn`),
@@ -184,7 +193,7 @@ def call {α : Type} (c : Linger.Session.Loop.Call) (job : IO α) : IO (Task (Ex
       (List.lookup · rt.workers) | return .pure (← job.toBaseIO)
   let promise ← IO.Promise.new
   w.hand do
-      promise.resolve (← job.toBaseIO)
+      return promise.resolve (← job.toBaseIO)
   return promise.resultD (.error (IO.userError "the daemon's writer ended before it made the call"))
 
 /-- Write the lines `log` holds, a take at a time (`Process.take`), until it holds none: each line
@@ -405,13 +414,13 @@ def handoff (id : String) (bytes : ByteArray) : IO (Task (Except IO.Error String
     Os.Shell.writeFile Linger.Os.Env.fileMode path bytes
     pure path
 
-/-- Remove the handoff at `path` on the disk's thread, a failure ignored: the task of its end. -/
-def remove (path : String) : IO (Task (Except IO.Error Unit)) :=
+/-- Remove the handoff that `write` writes (`handoff`), on the disk's thread, which makes its calls
+in the order handed, so that the write is over by then, whenever this was asked: the task of the
+removal's end. A write that failed left none, and a removal that fails is ignored. -/
+def remove (write : Task (Except IO.Error String)) : IO (Task (Except IO.Error Unit)) :=
   call (.write .handoff) do
-    try
-      IO.FS.removeFile path
-    catch _ =>
-      pure ()
+    if let .ok path← IO.wait write then
+      discard <| (IO.FS.removeFile path).toBaseIO
 
 /-- What a writer's thread is named for. -/
 private def whose : Linger.Session.Loop.Writer → String
@@ -531,33 +540,37 @@ def restart (now : Nat) : IO (Option Nat) := do
         told := if tell then some now else m.told, untold := if tell then 0 else untold }
   return some (now + waits)
 
-/-- Stop this image's writers as its daemon ends: wait at most the session's process's
-`exitLogMs` for the log's thread to write the lines it holds, every 10 ms; then let each writer end
-once it has made the calls handed to it, and wait for their threads until that deadline, and at
-least 100 ms more, every 10 ms. Whether every thread ended. From then on the daemon's log takes
-each line at once. -/
+/-- Stop this image's writers as its daemon ends: wait until its log holds every line its loop
+offered it, however long the log takes, as the session's process says of the end of a daemon's
+process (`Process.fenceDecides`, `Disk.Fence.exit`): the log's thread makes its calls in the order
+handed, so that one handed now is over once it wrote each line. Then let each writer end, and wait
+for the threads of those at rest, which end at once. Whether every thread ended: one whose call is
+not over, as a refresh a disk holds up or a look a stopped process does, ends with the process,
+which then exits without it. From then on the daemon's log takes each line at once. -/
 def stop : IO Bool := do
   let some rt ← current.get | return true
-  let deadline := (← monotonicMs) + Linger.Session.process.exitLogMs
-  repeat
-    unless ← logBusy do
-      break
-    unless ← nap deadline 10 do
-      break
+  let last ← call (.write .log) (pure ())
+  let over : IO Bool := do
+    let lines : Linger.Session.Disk.Stands := if ← IO.hasFinished last then .landed else .running
+    let stands : Linger.Session.Disk.Kind → Linger.Session.Disk.Stands := fun
+      | .log => lines
+      | _ => .landed
+    return (Linger.Session.process.fenceDecides .exit stands).isSome
+  unless ← over do
+    discard <| IO.wait last
   current.set none
   missing.set {}
-  for (_, w) in rt.workers do
-    w.held.atomically (modify fun held => { held with done := true })
-    w.wake.notifyAll
-  let ends := max deadline ((← monotonicMs) + 100)
   let mut ended := true
   for (_, w) in rt.workers do
-    repeat
-      if ← IO.hasFinished w.thread then
-        break
-      unless ← nap ends 10 do
-        break
-    ended := ended && (← IO.hasFinished w.thread)
+    let resting ←
+      w.held.atomically do
+          modify fun held => { held with done := true }
+          let now ← get
+          return !now.busy && now.jobs.isEmpty
+    w.wake.notifyAll
+    if resting then
+      discard <| IO.wait w.thread
+    ended := ended && resting
   return ended
 
 end Writers

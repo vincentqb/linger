@@ -131,13 +131,14 @@ theorem answer_eq_unknown_iff (took : Bool) (said : Option Bool) :
     | none => simp [answer]
     | some runs => cases runs <;> simp [answer]
 
-/-- What holds of every request reached: before anyone takes the ticket nothing has happened;
-when the command took it the program does not run and the command said so; when the daemon took
-it, the program does not run before the daemon decides, before which the command answers only
-that it cannot tell, and otherwise the command answers that or what the program does. -/
+/-- What holds of every request reached: before anyone takes the ticket nothing has happened; when
+the command took it the program does not run and the command said so, or went and said nothing; when
+the daemon took it, the program does not run before the daemon decides, before which the command
+answers only that it cannot tell, and otherwise the command answers that or what the program does.
+-/
 theorem reachable_inv {r : Request} (h : Reachable proceeds begins answer r) :
     (r.taker = none → r.settled = false ∧ r.runs = false ∧ r.answer = none) ∧
-      (r.taker = some .command → r.runs = false ∧ r.answer = some .notStarted) ∧
+      (r.taker = some .command → r.runs = false ∧ (r.answer = none ∨ r.answer = some .notStarted)) ∧
       (r.taker = some .daemon →
         (r.settled = false → r.runs = false ∧ (r.answer = none ∨ r.answer = some .unknown)) ∧
           ∀ a, r.answer = some a → a = .unknown ∨ a = answer false (some r.runs)) := by
@@ -156,13 +157,16 @@ theorem reachable_inv {r : Request} (h : Reachable proceeds begins answer r) :
         cases t with
         | command =>
           obtain ⟨_, ha⟩ := hcmd ht
-          simp [ha, proceeds]
+          rcases ha with ha | ha <;> simp [ha, proceeds]
         | daemon =>
           obtain ⟨_, ha⟩ := (hdmn ht).1 fresh
           rcases ha with ha | ha <;> simp [ha]
     | commandTakes free unanswered =>
       obtain ⟨_, hr, _⟩ := hnone free
       simp [hr, answer]
+    | commandGoes free unanswered =>
+      obtain ⟨_, hr, _⟩ := hnone free
+      simp [hr, unanswered]
     | commandAnswers lost decided unanswered =>
       exact ⟨by simp [lost], by simp [lost], by simp [lost, decided]⟩
     | commandGivesUp lost
@@ -188,7 +192,7 @@ theorem answer_true {r : Request} (h : Reachable proceeds begins answer r) :
       cases t with
       | command =>
         obtain ⟨_, ha⟩ := hcmd ht
-        simp [ha] at hs
+        rcases ha with ha | ha <;> simp [ha] at hs
       | daemon =>
         rcases (hdmn ht).2 _ hs with told | told
         · exact absurd told (by decide)

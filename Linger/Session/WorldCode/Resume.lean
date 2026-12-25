@@ -148,13 +148,6 @@ def dropFinal (name : String) : IO Bool := do
   | .error err =>
     throw err
 
-/-- Remove the name's final screen (`dropFinal`) unless `commit` says no right before the removal,
-its commit, which then throws and leaves the final screen as it was. -/
-def dropFinalIf (name : String) (commit : IO Bool) : IO Unit := do
-  unless ← commit do
-    throw (IO.userError "the final screen was not removed: its writer gave the removal up")
-  discard <| dropFinal name
-
 /-- Put back the bytes `readFinal` gave, whole and flushing nothing (`Os.Shell.placeFile`), as the
 start that removed them flushed nothing, or remove the final screen when it gave none. -/
 def restoreFinal (name : String) : Option ByteArray → IO Unit

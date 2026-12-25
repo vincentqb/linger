@@ -114,14 +114,15 @@ theorem held_covers_ending :
     Linger.Session.drainTimeoutMs + (Linger.Session.Stop.ending.map (·.wait)).sum ≤ heldNameMs := by
   decide
 
-/-- **`wait`'s patience is a daemon's longest path to its name's release and a margin**: the wait
-after each signal of its ending, its drain, the fence that waits for its last writes, and one
-reply's silence (`Linger.Session.Disk.marginMs`). -/
+/-- **`wait`'s patience is the longest an ending daemon answers nobody and a margin**: the wait
+after each signal of its ending, after which it answers every request until its name is free, one
+reply's silence (`Linger.Session.Disk.marginMs`), and fifteen seconds more, for a daemon of an
+earlier build, which answers nobody while it drains its connections,
+`Linger.Session.drainTimeoutMs`, and waits for its disk, five seconds. -/
 theorem heldNameMs_whole_release :
     heldNameMs =
-      (Linger.Session.Stop.ending.map (·.wait)).sum + Linger.Session.drainTimeoutMs +
-        Linger.Session.Disk.waitMs +
-        Linger.Session.Disk.marginMs := by
+      (Linger.Session.Stop.ending.map (·.wait)).sum + Linger.Session.Disk.marginMs +
+        (Linger.Session.drainTimeoutMs + 5000) := by
   decide
 
 end Linger.App.Wait

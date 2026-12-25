@@ -145,10 +145,10 @@ def failureStatus : Spawn.Failure → UInt8
   | .notFound _ => 127
   | .notRunnable _ => 126
 
-/-- What `start` answers when its session's first writes did not reach the disk: a time limit's
-answer when the fence's deadline passed before they landed, as `timeout` answers, and linger's own
-failure when one of them failed. -/
-def unsaved (late : Bool) : Linger.Os.Answer := if late then .timedOut else .failed
+/-- What `start` answers when one of its session's first writes failed: linger's own failure. No
+start answers for writes that are only slow, which its program waits for until the command that
+asked takes the request's ticket. -/
+def unsaved : Linger.Os.Answer := .failed
 
 /-- What a session's `info` reports of its start for its whole life: its name, its program's
 pid, when it started, its command, the directory its program runs in, and, for a resume that runs

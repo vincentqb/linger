@@ -131,13 +131,19 @@ its loop runs again once it does. A daemon whose loop ends before its session di
 has no answer for, saves the session to resume and tells nobody that it ended: `ls` lists it as
 `(resumable)`, and `wait` exits 125.
 
-A session tells how its saves go, and a start waits for none: `start` answers once its program
-runs, and the session's first save follows. While its last save failed, `ls` lists it with
-`(save failed)` after its state, and while a save it asked 5 s ago or more has not landed, with
-`(save late)`, a failure first; its glyph and its attention stay as they were, and a failed save
-is tried again at the next interval. The next save that lands clears both. `ls --porcelain` and
-`sessions/list` report them as `savefailed` and `savelate`, and as `lastsave` when the last save
-that landed was asked, in seconds since the epoch, once one has; an upgrade carries them.
+`start` answers once its program runs. It waits for no save, the first of which follows, but for
+two small writes: that the session runs, and that the final screen its name kept is gone. However
+slow the disk is, nothing starts before both are in place: a start, a resume or an attach that has
+waited 30 s for its session exits 124, and one that goes before that, as at Ctrl-C, has called it
+off. A start or a resume of a name whose session just ended waits up to 10 s for that ending's
+last writes, which hold the name, and then exits 1, saying so.
+
+A session tells how its saves go. While its last save failed, `ls` lists it with `(save failed)`
+after its state, and while a save it asked 5 s ago or more has not landed, with `(save late)`, a
+failure first; its glyph and its attention stay as they were, and a failed save is tried again at
+the next interval. The next save that lands clears both. `ls --porcelain` and `sessions/list`
+report them as `savefailed` and `savelate`, and as `lastsave` when the last save that landed was
+asked, in seconds since the epoch, once one has; an upgrade carries them.
 
 ## Capture
 
@@ -156,11 +162,11 @@ the screen the program left and says how it ended, as one that came after the en
 held for 45 s with no daemon saying what it is refuses the attach, saying why.
 
 Another linger reading a session's files holds its name while it reads, which a loaded host
-slows, and so does a session as it ends. A command that reads them waits for such a holder:
-`ls --resurrect` and `ls --summary` up to 10 s, and `ls NAME`, an attach, a kill, a rename onto
-the name, and the resume or kill of a saved tmux pane up to 45 s, an ending's two signals' grace,
-its drain and its last writes. A plain `ls` waits as long as it waits for daemons, 2 s, and then
-lists the session as live with its status `?`.
+slows, and so does a session as it ends, whose daemon answers nobody while its processes stop. A
+command that reads them waits for such a holder: `ls --resurrect` and `ls --summary` up to 10 s,
+and `ls NAME`, an attach, a kill, a rename onto the name, and the resume or kill of a saved tmux
+pane up to 45 s, longer than an ending's two signals' grace. A plain `ls` waits as long as it
+waits for daemons, 2 s, and then lists the session as live with its status `?`.
 
 ## Sending
 
@@ -502,14 +508,16 @@ move first `handover`. A takeover needs Linux 5.6 or later, with Yama's `ptrace_
 the kernel has Yama; on macOS it is unsupported, and the command is refused.
 
 Before a daemon replaces its image, it writes the session down for the new binary and asks that
-binary whether it takes it, by the binary's own reading of what was written; on anything but a
-yes within ten seconds it removes what it wrote, keeps running and says why. The binary runs in a
-process group of its own, and its answer is complete only once it has ended and nothing it left in
-that group still holds its output open; one that has not answered within the ten seconds is killed
-with its group. A linger that predates the question never answers yes, so no session moves onto
-one. A command gives a daemon 10 s to say what it is and a minute to answer the handover, and a
-takeover a minute, so a daemon a loaded host slows still moves; one that answers neither in time,
-as a stopped one, keeps running, and the command says why.
+binary whether it takes it, by the binary's own reading of what was written; on anything but a yes
+within ten seconds it removes what it wrote, keeps running and says why. The session stands still
+from what it wrote to the new binary's first round, so it waits no longer than five seconds for
+its writes to reach the disk, then removes what it wrote and keeps running, saying why. The binary
+runs in a process group of its own, and its answer is complete only once it has ended and nothing
+it left in that group still holds its output open; one that has not answered within the ten
+seconds is killed with its group. A linger that predates the question never answers yes, so no
+session moves onto one. A command gives a daemon 10 s to say what it is and a minute to answer the
+handover, and a takeover a minute, so a daemon a loaded host slows still moves; one that answers
+neither in time, as a stopped one, keeps running, and the command says why.
 
 ## Names
 

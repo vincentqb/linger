@@ -444,14 +444,14 @@ private def staleChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
   expect all
       s!"a session that ends with its table attached shows the screen its program left in the last frame, never the older one its checkpoint holds, and serve-table exits 5 ({seen})"
 
-/-- A session that ends with its table attached, while the disk holds up its final screen, ends
-the table at once all the same: its daemon tells the ending before any write of it
-(`loop_off_disk`), and the table's last frame is the screen the program left, with its whole
-history, which the table's watch took from the session's output, so that serve-table exits as
-`attach` does of that ending well within the wait of a fence (`Session.Disk.waitMs`). A FIFO that
-nothing reads, where the save of the final screen opens its temporary file (`Os.Shell.replaceFile`),
-holds that save up until the check has seen the table end, and is then moved aside and read, so
-that the session's daemon can end. -/
+/-- A session that ends with its table attached, while the disk holds up its final screen, ends the
+table at once all the same: its daemon tells the ending before any write of it (`loop_off_disk`),
+and the table's last frame is the screen the program left, with its whole history, which the table's
+watch took from the session's output, so that serve-table exits as `attach` does of that ending,
+sooner than a write is called late (`Session.Disk.lateMs`). A FIFO that nothing reads, where the
+save of the final screen opens its temporary file (`Os.Shell.replaceFile`), holds that save up until
+the check has seen the table end, and is then moved aside and read, so that the session's daemon can
+end. -/
 private def slowDiskChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
   let name := "slowdisk"
   let script :=
@@ -473,7 +473,7 @@ private def slowDiskChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := d
       await s!"the pane's history of {name} to be what capture --history prints"
           (historyHeld e p name 24)
     expect
-        (ready && made && painted && code == some 4 && took < Linger.Session.Disk.waitMs && over &&
+        (ready && made && painted && code == some 4 && took < Linger.Session.Disk.lateMs && over &&
           final &&
           whole)
         s!"a session that ends with its table attached, while the disk holds up its final screen, ends the table at once, its last frame the screen the program left with its whole history, and serve-table exits 4 ({code} in {took} ms, {final}, {whole}, {(← heldHistory p).length} rows held)"

@@ -20,25 +20,18 @@ name is one whose daemon gave the name up without saying how its program ended. 
 
 namespace Linger.Session.Shell.Record
 
-/-- Replace the name's end record with `record`, whole, unless `commit` says no right before the
-replacement's commit, which then throws and leaves the record as it was: durably when `flush`
+/-- Replace the name's end record with `record`, whole: durably when `flush`
 (`Os.Shell.replaceFile`), and otherwise flushing nothing (`Os.Shell.placeFile`), as a start writes
 it before its program runs, which waits for no flush (`flushes_follow`). Every process on the host
-then reads it; a crash may leave the record as it was, or one that tells no ending, until the
-daemon's loop writes the record durably (`save`), which it asks for before its first round. -/
-def writeIf (name : String) (flush : Bool) (commit : IO Bool) (record : Linger.Session.Record) :
-    IO Unit := do
+then reads it; a crash may leave an unflushed one as it was, or one that tells no ending, until the
+daemon's loop writes the record durably, which it asks for before its first round. -/
+def save (name : String) (flush : Bool) (record : Linger.Session.Record) : IO Unit := do
   let path ← Paths.recordPath name
   let bytes := ByteArray.mk (Linger.Session.store.writeRecord record).toArray
   if flush then
-    Os.Shell.replaceFile Linger.Os.Env.fileMode path bytes commit
+    Os.Shell.replaceFile Linger.Os.Env.fileMode path bytes
   else
-    Os.Shell.placeFile Linger.Os.Env.fileMode path bytes commit
-
-/-- Replace the name's end record with `record`, whole and durably (`Os.Shell.replaceFile`). -/
-def save (name : String) (record : Linger.Session.Record) : IO Unit := do
-  Os.Shell.replaceFile Linger.Os.Env.fileMode (← Paths.recordPath name)
-      (ByteArray.mk (Linger.Session.store.writeRecord record).toArray)
+    Os.Shell.placeFile Linger.Os.Env.fileMode path bytes
 
 /-- What a read of the end record at `path` finds (`Os.Shell.readFound`): its bytes, nothing only
 where the system says that no file is there, ENOENT, or why the read failed otherwise, which tells

@@ -13,6 +13,7 @@ import Linger.Session.Suites.Delivery
 import Linger.Session.Tests.Reads
 public import Linger.Session.CoreCode.Machine -- shake: keep (the compiler unfolds `impl.State` publicly)
 import Linger.Session.CoreCode.Checkpoint
+import Linger.Session.CoreCode.Process
 import Linger.Session.CoreCode.Wire
 import Linger.Target.CoreCode.Name
 import Terminal.CoreSpec.Wrong

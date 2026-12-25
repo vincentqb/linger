@@ -796,6 +796,7 @@ theorem one_owner_rejects_never_runs :
   | daemonTakes free => simp at free
   | daemonDecides => simp [Process.neverRuns] at runs
   | commandTakes free => simp at free
+  | commandGoes free => simp at free
   | commandAnswers _ decided => simp at decided
   | commandGivesUp => simp at runs
 
@@ -822,6 +823,7 @@ theorem one_owner_rejects_awaits_save :
     change saved = false at unsaved
     simp [unsaved, Process.awaitsSave] at runs
   | commandTakes free => simp at free
+  | commandGoes free => simp at free
   | commandAnswers _ decided => simp at decided
   | commandGivesUp => simp at runs
 
@@ -837,6 +839,7 @@ theorem one_owner_rejects_never_begins :
   | daemonTakes free => simp at free
   | daemonDecides => simp [Process.neverBegins] at runs
   | commandTakes free => simp at free
+  | commandGoes free => simp at free
   | commandAnswers _ decided => simp at decided
   | commandGivesUp => simp at runs
 

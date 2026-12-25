@@ -86,8 +86,8 @@ theorem process_heard : process.heard = Start.heard := rfl
 @[simp]
 theorem process_unreached : process.unreached = Start.unreached := rfl
 
-/-- linger's session process answers a start whose first writes did not reach the disk as
-`Start.unsaved` says. -/
+/-- linger's session process answers a start one of whose first writes failed as `Start.unsaved`
+says. -/
 @[simp]
 theorem process_unsaved : process.unsaved = Start.unsaved := rfl
 
@@ -243,18 +243,20 @@ theorem process_attachRoom : process.attachRoom = Attach.room := rfl
 @[simp]
 theorem process_takeover : process.takeover = Takeover.next := rfl
 
-/-- linger's session process waits `Disk.waitMs` at a fence for its off-loop writes. -/
+/-- linger's session process tells a save late `Disk.lateMs` after it was asked. -/
 @[simp]
-theorem process_diskWaitMs : process.diskWaitMs = Disk.waitMs := rfl
+theorem process_lateMs : process.lateMs = Disk.lateMs := rfl
 
-/-- linger's session process holds a fence it waits at as a `Disk.Gate`… -/
-theorem process_Gate : process.Gate = Disk.Gate := rfl
+/-- linger's session process holds its session still for an upgrade's writes `Disk.stillMs` at most.
+-/
+@[simp]
+theorem process_stillMs : process.stillMs = Disk.stillMs := rfl
 
-/-- …which it opens as `Disk.gateOf` does… -/
-theorem process_gateOf : process.gateOf = Disk.gateOf := rfl
+/-- linger's session process decides at a fence as `Disk.decides` says… -/
+theorem process_fenceDecides : process.fenceDecides = Disk.decides := rfl
 
-/-- …whose fence does with what it hears what `Disk.hear` does… -/
-theorem process_hear : process.hear = Disk.hear := rfl
+/-- …puts back what `Disk.putsBack` says… -/
+theorem process_putsBack : process.putsBack = Disk.putsBack := rfl
 
 /-- …and bars an upgrade as `Disk.bars` says. -/
 theorem process_bars : process.bars = Disk.bars := rfl
@@ -272,9 +274,6 @@ theorem process_failedLogMs : process.failedLogMs = Failures.logMs := rfl
 /-- linger's session process never gives its session up for rounds that fail. -/
 theorem process_failedForMs : process.failedForMs = none := rfl
 
-/-- linger's session process waits at each fence for the kinds of writes `Disk.waitsFor` says. -/
-theorem process_fenceWaits : process.fenceWaits = Disk.waitsFor := rfl
-
 /-- linger's session process flushes, before a fence decides, the saves `Disk.flushes` says. -/
 theorem process_fenceFlushes : process.fenceFlushes = Disk.flushes := rfl
 
@@ -290,10 +289,6 @@ theorem process_offer {L : Type} (size : L → Nat) : process.offer size = Loop.
 
 /-- …and has its log's writer take what it writes next as `Loop.take` does. -/
 theorem process_take {L : Type} (q : Loop.Lines L) : process.take q = Loop.take q := rfl
-
-/-- linger's session process waits `Disk.waitMs` at most, as its daemon exits, for the last lines
-of its log. -/
-theorem process_exitLogMs : process.exitLogMs = Disk.waitMs := rfl
 
 /-- A daemon's signal pipe stops it only when it carried one of `stopSignals`. -/
 theorem stopOf_none (bytes : List UInt8) : stopOf bytes = none ↔ ∀ b ∈ bytes, b ∉ stopSignals := by

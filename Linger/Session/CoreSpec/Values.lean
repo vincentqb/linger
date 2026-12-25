@@ -258,7 +258,7 @@ inductive Heard where
   /-- No daemon answers for the name. -/
   | nobody
   /-- A daemon answers for the name and says that its session ended: it holds the name only until
-  its last writes are over (`Disk.Next.hold`). -/
+  its last writes are over (`Disk.Fence.release`). -/
   | ended
   /-- A daemon answers for the name's live session. -/
   | live
@@ -344,22 +344,24 @@ def dialOf (waitMs since now : Nat) : Os.Connect.Failure → Dial
 
 /-! ### A request's answer
 
-A command that asks a daemon for a program, as `start` and `resume` do, waits a bounded time for
-the daemon's report. When that wait runs out, the two race for the request's ticket: the daemon
-takes it at its commit point, before the session is visible, and the command takes it when it
-stops waiting. Whoever takes it decides whether the program runs, so the command's answer cannot
-contradict what happens. A daemon that took it runs the program whether or not a save on disk holds
-the session yet: a start waits for no save, the session's first save follows it, and a session that
-a crash ends before that save is one no resume finds, as its record tells until a save lands. A
-command whose daemon took the ticket waits a bounded time more for it to say; past that, the
-command says that it cannot tell whether the program runs, which that daemon alone decides, rather
-than an answer the daemon could make false. -/
+A command that asks a daemon for a program, as `start` and `resume` do, waits a bounded time for the
+daemon's report. When that wait runs out, the two race for the request's ticket: the daemon takes it
+at its commit point, once the session's first writes are over and before the session is visible, and
+the command takes it when it stops waiting; and a command that goes while it waits, as one a person
+stops does, takes it as it goes, so that nothing starts for nobody. Whoever takes it decides whether
+the program runs, so the command's answer cannot contradict what happens, however long the disk
+takes. A daemon that took it runs the program whether or not a save on disk holds the session yet: a
+start waits for no save, the session's first save follows it, and a session that a crash ends before
+that save is one no resume finds, as its record tells until a save lands. A command whose daemon
+took the ticket waits a bounded time more for it to say; past that, the command says that it cannot
+tell whether the program runs, which that daemon alone decides, rather than an answer the daemon
+could make false. -/
 
 /-- Who took a request's ticket. -/
 inductive Taker where
   /-- The daemon, at its commit point: it runs the program, or reports why it could not. -/
   | daemon
-  /-- The command, when its wait ran out: the daemon runs nothing. -/
+  /-- The command, when its wait ran out or as it went: the daemon runs nothing. -/
   | command
   deriving Repr, DecidableEq
 
@@ -416,6 +418,11 @@ inductive Step (proceeds begins : Bool → Bool) (answer : Bool → Option Bool 
     Step proceeds begins answer r
       { r with
         taker := some .command, answer := some (answer true (some r.runs)) }
+  /-- The command goes before its wait ends, as one a person stops or a signal kills does, and
+  answers nothing: it takes the ticket as it goes. -/
+  |
+  commandGoes (r : Request) (free : r.taker = none) (unanswered : r.answer = none) :
+    Step proceeds begins answer r { r with taker := some .command }
   /-- The daemon took the ticket: the command answers once the daemon has decided. -/
   |
   commandAnswers (r : Request) (lost : r.taker = some .daemon) (decided : r.settled = true)

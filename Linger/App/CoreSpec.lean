@@ -1310,29 +1310,34 @@ def CrashCostsLastSave {V S P : Type} (K : Client.Policy V) (store : Session.Che
 
 namespace Disk
 
-/-- The longest a daemon's path to a fence's answer waits, of its process (`P`): a release's, the
-signals its ending sends and their waits, the drain of its connections and the release's own fence;
-an upgrade's, its probes of the binary, each its answer and its kill's end, then its fence; and a
-start's, the wait for its name's locks, then its fence. -/
+/-- The longest a daemon's path to a fence's answer waits by the clock, of its process (`P`), its
+writes apart, which no clock bounds (`Session.Disk.decides`): a start's, the wait for its name's
+locks, after which its first writes are the daemon's own, since a command whose wait runs out while
+they are in flight takes its request's ticket, so that its daemon starts nothing; an upgrade's, its
+probes of the binary, each its answer and its kill's end, and then the longest it holds the session
+still for its writes; a release's, the signals its ending sends and their waits, after which its
+daemon answers every request of its ended session until the name is free; and none for the end of
+the process, which no client waits for. -/
 @[expose]
 def path (P : Session.Process) : Session.Disk.Fence → Nat
-  | .release => (P.ending.map (·.wait)).sum + P.drainTimeoutMs + P.diskWaitMs
-  | .replace => Session.Upgrade.probes * (P.probeMs + P.probeMs) + P.diskWaitMs
-  | .begin => P.claimWaitMs + P.diskWaitMs
+  | .begin => P.claimWaitMs
+  | .replace => Session.Upgrade.probes * (P.probeMs + P.probeMs) + P.stillMs
+  | .release => (P.ending.map (·.wait)).sum
+  | .exit => 0
 
-/-- Each fence's races, of a daemon's process (`P`) and linger's client (`K`): the longest wait on
-the path to what a client waits for, and that client's patience: `kill` and `wait`, on a name held
-while its session ends, `heldNameMs`; a command that hands its daemon over, `upgradeWaitMs`; a
-start, `startWaitMs`, an attach that began a daemon, `socketWaitCapMs`, and either, for a daemon
-past its commit point, `takenWaitMs`. -/
+/-- Each fence's races, of a daemon's process (`P`) and linger's client (`K`): the longest wait by
+the clock on the path to what a client waits for, and that client's patience: a start,
+`startWaitMs`, an attach that began a daemon, `socketWaitCapMs`, and either, for a daemon past its
+commit point, whose path waits by no clock, `takenWaitMs`; a command that hands its daemon over,
+`upgradeWaitMs`; and `kill` and `wait`, on a name held while its session ends, `heldNameMs`. -/
 @[expose]
 def races {V : Type} (P : Session.Process) (K : Client.Policy V) :
     Session.Disk.Fence → List (Nat × Nat)
-  | .release => [(path P .release, K.heldNameMs)]
-  | .replace => [(path P .replace, K.upgradeWaitMs)]
   | .begin =>
-    [(path P .begin, K.startWaitMs), (path P .begin, K.socketWaitCapMs),
-      (P.diskWaitMs, K.takenWaitMs)]
+    [(path P .begin, K.startWaitMs), (path P .begin, K.socketWaitCapMs), (0, K.takenWaitMs)]
+  | .replace => [(path P .replace, K.upgradeWaitMs)]
+  | .release => [(path P .release, K.heldNameMs)]
+  | .exit => []
 
 end Disk
 
@@ -1362,47 +1367,45 @@ end Kill
 name's end record and reads the file at its path (`store`), linger's import (`I`), whose dismissal
 of a saved pane leaves its name an end record (`I.dismissal`), linger's client (`K`): how `wait`
 decides after a look and how long it lets a name stay held with no daemon answering
-(`K.heldNameMs`), how `kill` decides after a look, what `send` answers and says of what it heard
-and what a visit does with the bytes at a name's record path; the session's process (`P`), which
-tells the longest path to a name's release as its session ends, the signals its ending sends and
-their waits, the drain of its daemon's connections and the fences that wait for its writes
-(`Disk.path`); and the fields `info` and `ls` show of a program's outcome (`outcomeFields`) and of
-an ending (`endingFields`), where `afterSave` is what a reader finds once linger saved a record, as
-`Session.Record.Kept` speaks of it: a dismissal's record decodes back as one
-(`Session.Record.decode`), a name that keeps it alone keeps nothing, since a kill discarded what it
-kept (`K.kept`), whether or not the latest tmux-resurrect save has a pane of the name, and a wait
-that reads what it keeps answers that no session has the name; a wait answers an ending it hears or
-reads as that ending, fails exactly on an ending linger did not see or on a name held with no daemon
-answering for
-`K.heldNameMs`, looks again on a held name while it may, never fails while the path to the name's
-release could still be running, and, until its deadline, looks again with no held time to keep at
-a name a daemon of another runtime directory holds, which it holds for as long as its session runs
-there (`Wait.Heard.elsewhere`); a kill answers done exactly when the session it asked gave the name
-up or its daemon says that its session ended, holding the name only for its last writes
-(`Kill.Heard.ended`), not done or failed only once `K.heldNameMs` passed since its request was
-taken, looks again until then, and answers nothing else while the path to the name's release could
-still be running; a send answers done exactly when its daemon confirmed all it wrote, answering
-with `done` each `info` request it wrote after its frames, which a daemon does only once it stepped
-them all, and told it that it dropped none of their bytes (`Send.Heard`); not done when the daemon
-told it that it dropped some, or it knows that not all it was to send was sent; late when the
-daemon answered nothing in time, so that nothing was sent; that it could not find out when it wrote
-what its daemon did not confirm, with no drop told; that no session holds the name, `missing`, as a
-shell answers for a command it cannot find, when no daemon answers for it, and the same when its
-daemon says that its session ended, whether it exited or holds the name for its last writes, one
-meaning for both; and what it says of each is `Send.says`; a command whose daemon took none of its
-connections for as long as it connects again (`Session.Start.Dial.late`), to which it sent nothing,
-answers late, as of a daemon that did not answer in time, and says so (`Connect.says`), never that
-no session holds the name of one whose daemon lives; an attach that left holding bytes typed for its
-session that its daemon did not take says how many (`Attach.says`); a visit by a watcher shows a
-session, telling how its program ended when its record says, and discards nothing; a writer's visit
-resumes a saved or running session, a name with no record and a session whose program a signal ended
-or whose end linger did not see (`Session.Outcome.interrupts`), and shows a program's exit and tells
-it, which only a typist's then discards; and the fields of a program's ending are its outcome's,
-distinct endings showing distinct fields. A wait decides after each look as the spec's does
-(`Wait.decide`), giving up on a held name once `K.heldNameMs` passed, and a visit does with a
-record's bytes what the spec's does (`Recovery.visit`), reading them as the spec reads them
-(`Session.Record.decode`), bytes no record has among them, as a damaged record's or a newer
-linger's. -/
+(`K.heldNameMs`), how `kill` decides after a look, what `send` answers and says of what it heard and
+what a visit does with the bytes at a name's record path; the session's process (`P`), which tells
+how long its daemon answers nobody as its session ends, the signals its ending sends and their
+waits, before it answers every request until the name is free (`Disk.path`); and the fields `info`
+and `ls` show of a program's outcome (`outcomeFields`) and of an ending (`endingFields`), where
+`afterSave` is what a reader finds once linger saved a record, as `Session.Record.Kept` speaks of
+it: a dismissal's record decodes back as one (`Session.Record.decode`), a name that keeps it alone
+keeps nothing, since a kill discarded what it kept (`K.kept`), whether or not the latest
+tmux-resurrect save has a pane of the name, and a wait that reads what it keeps answers that no
+session has the name; a wait answers an ending it hears or reads as that ending, fails exactly on an
+ending linger did not see or on a name held with no daemon answering for `K.heldNameMs`, looks again
+on a held name while it may, never fails while a daemon whose session ends may still answer nobody,
+and, until its deadline, looks again with no held time to keep at a name a daemon of another runtime
+directory holds, which it holds for as long as its session runs there (`Wait.Heard.elsewhere`); a
+kill answers done exactly when the session it asked gave the name up or its daemon says that its
+session ended, holding the name only for its last writes (`Kill.Heard.ended`), not done or failed
+only once `K.heldNameMs` passed since its request was taken, looks again until then, and answers
+nothing else while a daemon whose session ends may still answer nobody; a send answers done exactly
+when its daemon confirmed all it wrote, answering with `done` each `info` request it wrote after its
+frames, which a daemon does only once it stepped them all, and told it that it dropped none of their
+bytes (`Send.Heard`); not done when the daemon told it that it dropped some, or it knows that not
+all it was to send was sent; late when the daemon answered nothing in time, so that nothing was
+sent; that it could not find out when it wrote what its daemon did not confirm, with no drop told;
+that no session holds the name, `missing`, as a shell answers for a command it cannot find, when no
+daemon answers for it, and the same when its daemon says that its session ended, whether it exited
+or holds the name for its last writes, one meaning for both; and what it says of each is
+`Send.says`; a command whose daemon took none of its connections for as long as it connects again
+(`Session.Start.Dial.late`), to which it sent nothing, answers late, as of a daemon that did not
+answer in time, and says so (`Connect.says`), never that no session holds the name of one whose
+daemon lives; an attach that left holding bytes typed for its session that its daemon did not take
+says how many (`Attach.says`); a visit by a watcher shows a session, telling how its program ended
+when its record says, and discards nothing; a writer's visit resumes a saved or running session, a
+name with no record and a session whose program a signal ended or whose end linger did not see
+(`Session.Outcome.interrupts`), and shows a program's exit and tells it, which only a typist's then
+discards; and the fields of a program's ending are its outcome's, distinct endings showing distinct
+fields. A wait decides after each look as the spec's does (`Wait.decide`), giving up on a held name
+once `K.heldNameMs` passed, and a visit does with a record's bytes what the spec's does
+(`Recovery.visit`), reading them as the spec reads them (`Session.Record.decode`), bytes no record
+has among them, as a damaged record's or a newer linger's. -/
 @[expose, reducible]
 def AnswersTrue {V W : Type} (store : Session.Checkpoint.Store V) (I : Import.Importer W)
     (K : Client.Policy V) (P : Session.Process)
@@ -1790,14 +1793,18 @@ def Patient {V : Type} (P : Session.Process) (N : Session.Names.Directory) (K : 
                 (status row).attention
             else (status row).attention)
 
-/-- **A fence's waits fit every client's patience** (`disk_waits_bounded`), of a daemon's process
-(`P`) and linger's client (`K`): a fence waits `Session.Disk.waitMs` for its writes, and for each
-fence, the longest wait on its path, the stop sequence's, the drain's, the probes', the locks' and
-the fences' own, plus `Session.Disk.marginMs`, is at most the patience of each client that waits
-for its answer (`Disk.races`), so that no client gives up on a daemon whose disk is only slow. -/
+/-- **What a clock decides of a daemon's disk fits every client's patience** (`disk_waits_bounded`),
+of a daemon's process (`P`) and linger's client (`K`): a save that has not ended is told late
+`Session.Disk.lateMs` after it was asked, which decides nothing; an upgrade holds its session still
+for its writes `Session.Disk.stillMs` at most; and for each fence, the longest wait by the clock on
+its path, the locks', the probes' and an upgrade's own, or the stop sequence's, plus
+`Session.Disk.marginMs`, is at most the patience of each client that waits for its answer
+(`Disk.races`), so that no client gives up on a daemon whose disk is only slow, but a start, whose
+command then says that nothing starts, which no slow disk makes false. -/
 @[expose, reducible]
 def DiskWaitsBounded {V : Type} (P : Session.Process) (K : Client.Policy V) : Prop :=
-  P.diskWaitMs = Session.Disk.waitMs ∧
+  P.lateMs = Session.Disk.lateMs ∧
+    P.stillMs = Session.Disk.stillMs ∧
     ∀ f, ∀ race ∈ Disk.races P K f, race.1 + Session.Disk.marginMs ≤ race.2
 
 /-- **A kill is told within `Kill.stopPathMs`** (`kill_told_within`), of a session machine, how it
@@ -2007,43 +2014,40 @@ def startStatus : Session.Spawn.Failure → UInt8
   | .notFound _ => 127
   | .notRunnable _ => 126
 
-/-- Every exit status and every environment variable linger reads means what its standard says:
-each answer's code on the command line `C` (`Os.Answer.standard`), the status of a program that
-could not start in the session's process `P` (`startStatus`), and of a start whose first writes
-did not reach the disk, a time limit's when its fence's deadline passed and linger's own failure
-when one failed, and in the environment policy `E`,
-TERM, for whether linger writes escape sequences (`Os.Env.escapesOf`), NO_COLOR and TERM, for
-whether it colors (`Os.Env.colorOf`), SHELL (`Os.Env.shellPolicy`), LINGER_NO_DETACH_KEY
-(`Os.Env.detachPolicy`), and HOME, read as one home: HOME when it is an absolute path, and
-otherwise the home of the user's entry in the account database when that is one (`Os.Env.homeOf`),
-for the remote hosts file (`Os.Env.remotesOf`), for where a resume runs (`Os.Env.resumeOf`) and,
-with LINGER_DIR and an absolute XDG_STATE_HOME, for where linger keeps its state, which without a
-home is nowhere rather than below `/tmp` (`Os.Env.stateOf`); a status read back on `C`, when it is
-all linger has, gives linger's own answer whose standard status it is, and otherwise the program's
-(`Os.Answer.ofCode`); and each signal a daemon's signal pipe carried in a poll round means what
-its standard says, as `P` reads the round's bytes: SIGHUP, SIGINT, SIGQUIT and SIGTERM, which the
-system stops linger with at logout or shutdown, stop the daemon, a child's end does not, and the
-first stop signal the round heard is the one that stops it, before the program's end when it came
-first (`Session.stopOf`); `P` ends the round as the spec does: when the round ends the session,
-by a stop or by the program's end, the daemon reads each open connection once more for the fences
-the session answers before it ends, and it gives the session the stop signal ahead of the
-program's end when it came first and behind it otherwise (`Session.endOfRound`); and a variable
-that names a path, LINGER_DIR, HOME or SHELL, reads in `E` as its bytes are, unset, its text or
-refused for bytes that are not UTF-8, never as unset or as another text (`Os.Env.pathPolicy`), an
-XDG base directory as one that names a path when it is absolute and as unset when it is relative,
-as the XDG Base Directory Specification has it (`Os.Env.xdgPolicy`), and SHELL and HOME read in
-`P`, of the entries a command handed its daemon, as one that names a path
+/-- Every exit status and every environment variable linger reads means what its standard says: each
+answer's code on the command line `C` (`Os.Answer.standard`), the status of a program that could not
+start in the session's process `P` (`startStatus`), and of a start one of whose first writes failed,
+linger's own failure, and in the environment policy `E`, TERM, for whether linger writes escape
+sequences (`Os.Env.escapesOf`), NO_COLOR and TERM, for whether it colors (`Os.Env.colorOf`), SHELL
+(`Os.Env.shellPolicy`), LINGER_NO_DETACH_KEY (`Os.Env.detachPolicy`), and HOME, read as one home:
+HOME when it is an absolute path, and otherwise the home of the user's entry in the account database
+when that is one (`Os.Env.homeOf`), for the remote hosts file (`Os.Env.remotesOf`), for where a
+resume runs (`Os.Env.resumeOf`) and, with LINGER_DIR and an absolute XDG_STATE_HOME, for where
+linger keeps its state, which without a home is nowhere rather than below `/tmp` (`Os.Env.stateOf`);
+a status read back on `C`, when it is all linger has, gives linger's own answer whose standard
+status it is, and otherwise the program's (`Os.Answer.ofCode`); and each signal a daemon's signal
+pipe carried in a poll round means what its standard says, as `P` reads the round's bytes: SIGHUP,
+SIGINT, SIGQUIT and SIGTERM, which the system stops linger with at logout or shutdown, stop the
+daemon, a child's end does not, and the first stop signal the round heard is the one that stops it,
+before the program's end when it came first (`Session.stopOf`); `P` ends the round as the spec does:
+when the round ends the session, by a stop or by the program's end, the daemon reads each open
+connection once more for the fences the session answers before it ends, and it gives the session the
+stop signal ahead of the program's end when it came first and behind it otherwise
+(`Session.endOfRound`); and a variable that names a path, LINGER_DIR, HOME or SHELL, reads in `E` as
+its bytes are, unset, its text or refused for bytes that are not UTF-8, never as unset or as another
+text (`Os.Env.pathPolicy`), an XDG base directory as one that names a path when it is absolute and
+as unset when it is relative, as the XDG Base Directory Specification has it (`Os.Env.xdgPolicy`),
+and SHELL and HOME read in `P`, of the entries a command handed its daemon, as one that names a path
 (`Session.Start.varOf`); and an error no command catches answers linger's own failure
 (`Cli.uncaught`), 125, as `env` and `timeout` answer a failure of their own, and not the 1 of a
 command that refused or failed and said why; and so does every "no thread can start now", as on a
 host at its limit of processes: a command, an attach or a call of `serve` for which no thread can
-start finds that linger failed (`Cli.noThread`), and a daemon a command began for which none can
-start for its start tells that command so, so that one condition has one answer wherever it
+start finds that linger failed (`Cli.noThread`), so that one condition has one answer wherever it
 comes. -/
 @[expose, reducible]
 def Standard (C : Cli) (P : Session.Process) (E : Os.Env.Policy) : Prop :=
   C.code = Os.Answer.standard ∧
-    (P.failureStatus = startStatus ∧ ∀ late, P.unsaved late = if late then .timedOut else .failed) ∧
+    (P.failureStatus = startStatus ∧ P.unsaved = .failed) ∧
     E.withColor = Os.Env.colorOf ∧
     E.escapes = Os.Env.escapesOf ∧
     E.shellOf = Os.Env.shellPolicy ∧

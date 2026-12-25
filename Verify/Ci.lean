@@ -198,17 +198,16 @@ def noRunners : String := "[]"
 
 /-- Start, below the directory `root`, what a check a signal ended leaves waiting in the open of a
 FIFO, which nothing else opens once it is gone, as a suite in `root` would (`onAllowlist`): a daemon
-of `linger`, whose start's first write of its running record opens a FIFO at the record's
-temporary file, as the resume suite's untold requests hold theirs, begun by a start in a state
-directory there, `state`; and,
-with the settings a suite in `root` gives each program it starts (`processSettings`), a writer,
-whose words name its FIFO, and, where the host tells a process's environment and directory through
-`/proc` (`Os.Shell.procfs`), a reader, which starts in `root` and whose words name no path. There
-the start, which waits for its daemon's word as long as the daemon's begin fence waits
-(`Session.Disk.waitMs`), is left waiting too, and must still run once the rest is found;
-elsewhere it ends here, since it ends at its own wait, which nothing there tells
-from a person's own. Each one's pid, the daemon's first, once the runner's looks find the daemon
-among what the suite started (`Verify.Runner.startedIn`) and each helper among what names `root`
+of `linger`, which waits for its session's first write, whose open of a FIFO at the record's
+temporary file waits for a reader (`last_write_decides`), as the resume suite holds a request's
+daemon, begun by a start in a state directory there, `state`; and, with the settings a suite in
+`root` gives each program it starts (`processSettings`), a writer, whose words name its FIFO, and,
+where the host tells a process's environment and directory through `/proc` (`Os.Shell.procfs`), a
+reader, which starts in `root` and whose words name no path. There the start, which waits for its
+daemon's word for its own wait (`startWaitMs`), is left waiting too, and must still run once the
+rest is found; elsewhere it ends here, since it ends at its own wait, which nothing there tells from
+a person's own. Each one's pid, the daemon's first, once the runner's looks find the daemon among
+what the suite started (`Verify.Runner.startedIn`) and each helper among what names `root`
 (`Verify.Runner.naming`), under the hang guard, else none. -/
 def heldIn (root : System.FilePath) : IO (List UInt32) := do
   let linger := ((← IO.currentDir) / ".lake" / "build" / "bin" / "linger").toString

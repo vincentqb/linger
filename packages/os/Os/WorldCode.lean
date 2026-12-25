@@ -566,47 +566,36 @@ def makeDirs (mode : UInt32) (path : String) : IO Unit := do
             throw (IO.userError s!"makeDirs: {above} is not a directory")
   IO.Prim.setAccessRights path mode
 
-/-- Replace the file at `path` with `bytes`, whole and durably, with exactly the mode `mode`:
-write them to the temporary sibling `path ++ ".tmp"`, made with that mode before a byte goes in
+/-- Replace the file at `path` with `bytes`, whole and durably, with exactly the mode `mode`: write
+them to the temporary sibling `path ++ ".tmp"`, made with that mode before a byte goes in
 (`writeFile`), flush it (`fsyncPath`), rename it over `path` and flush the directory that holds
 them. A crash leaves the old file or the new one at `path`, never part of either, and the new one
-once this returns, as far as the device keeps what it flushed; on a file system that cannot flush
-a directory, as far as it keeps the rename. A failure throws; one before the rename leaves `path`
-as it was. `commit` is asked right before the rename, the replacement's commit: when it says no,
-the temporary sibling goes and this throws, leaving `path` as it was. -/
-def replaceFile (mode : UInt32) (path : String) (bytes : ByteArray)
-    (commit : IO Bool := pure true) : IO Unit := do
+once this returns, as far as the device keeps what it flushed; on a file system that cannot flush a
+directory, as far as it keeps the rename. A failure throws; one before the rename leaves `path` as
+it was. -/
+def replaceFile (mode : UInt32) (path : String) (bytes : ByteArray) : IO Unit := do
   let tmp := path ++ ".tmp"
   writeFile mode tmp bytes
   let _ ← fsyncPath tmp
-  unless ← commit do
-    discard <| (IO.FS.removeFile tmp).toBaseIO
-    throw (IO.userError s!"{path} was not replaced: its writer gave the write up")
   IO.FS.rename tmp path
   let dir := ((System.FilePath.mk path).parent.map (·.toString)).getD ""
   let _ ← fsyncPath (if dir.isEmpty then "." else dir) (directory := true)
 
-/-- Replace the file at `path` with `bytes`, whole, with exactly the mode `mode`, and flush
-nothing: write them to the temporary sibling `path ++ ".tmp"`, made with that mode before a byte
-goes in (`writeFile`), and rename it over `path`, so that a caller that must not wait for the
-device waits for none of its flushes. A process that reads `path` finds the old file or the new
-one, never part of either; a crash may leave either, or a file whose bytes the device never got,
-until a `replaceFile` of the path returns. A sibling that is no regular file once written, as a
-FIFO is, which `replaceFile`'s flush refuses, goes, and this throws, so that none is renamed onto
-`path`, where a read of it would wait. A failure throws; one before the rename leaves `path` as it
-was. `commit` is asked right before the rename, the replacement's commit: when it says no, the
-temporary sibling goes and this throws, leaving `path` as it was. -/
-def placeFile (mode : UInt32) (path : String) (bytes : ByteArray) (commit : IO Bool := pure true) :
-    IO Unit := do
+/-- Replace the file at `path` with `bytes`, whole, with exactly the mode `mode`, and flush nothing:
+write them to the temporary sibling `path ++ ".tmp"`, made with that mode before a byte goes in
+(`writeFile`), and rename it over `path`, so that a caller that must not wait for the device waits
+for none of its flushes. A process that reads `path` finds the old file or the new one, never part
+of either; a crash may leave either, or a file whose bytes the device never got, until a
+`replaceFile` of the path returns. A sibling that is no regular file once written, as a FIFO is,
+which `replaceFile`'s flush refuses, goes, and this throws, so that none is renamed onto `path`,
+where a read of it would wait. A failure throws; one before the rename leaves `path` as it was. -/
+def placeFile (mode : UInt32) (path : String) (bytes : ByteArray) : IO Unit := do
   let tmp := path ++ ".tmp"
   writeFile mode tmp bytes
   let written ← (System.FilePath.metadata tmp).toBaseIO
   unless written.toOption.any (·.type == .file) do
     discard <| (IO.FS.removeFile tmp).toBaseIO
     throw (IO.userError s!"{path} was not replaced: {tmp} is not a regular file")
-  unless ← commit do
-    discard <| (IO.FS.removeFile tmp).toBaseIO
-    throw (IO.userError s!"{path} was not replaced: its writer gave the write up")
   IO.FS.rename tmp path
 
 /-- Replace the file at `path` with `bytes`, whole and durably, with exactly the mode `mode`, as
@@ -629,17 +618,15 @@ def replaceFresh (mode : UInt32) (path : String) (bytes : ByteArray) : IO Unit :
   let dir := ((System.FilePath.mk path).parent.map (·.toString)).getD ""
   discard <| fsyncPath (if dir.isEmpty then "." else dir) (directory := true)
 
-/-- Create the file at `path` holding `bytes`, whole and durably, with exactly the mode `mode`,
-only where no file is: write them to a temporary sibling, made with that mode before a byte goes
-in (`writeFile`), the one `sibling` names where it names one, which this empties first where a
-file is there and leaves where its flush fails, as `replaceFile` does its own, for a file whose
-writers take turns, and otherwise a fresh one that names this process and a random number, which
-goes where its flush fails; flush it (`fsyncPath`), link it at `path`, which the file system
-refuses when a file is there, remove the sibling and flush the directory. `true` once created;
-`false` when a file was at `path`, which stays as it was. Any other failure throws and leaves
-`path` as it was. `commit` is asked right before the link, the creation's commit: when it says
-no, the temporary sibling goes and this throws, leaving `path` as it was. -/
-def createFile (mode : UInt32) (path : String) (bytes : ByteArray) (commit : IO Bool := pure true)
+/-- Create the file at `path` holding `bytes`, whole and durably, with exactly the mode `mode`, only
+where no file is: write them to a temporary sibling, made with that mode before a byte goes in
+(`writeFile`), the one `sibling` names where it names one, which this empties first where a file is
+there and leaves where its flush fails, as `replaceFile` does its own, for a file whose writers take
+turns, and otherwise a fresh one that names this process and a random number, which goes where its
+flush fails; flush it (`fsyncPath`), link it at `path`, which the file system refuses when a file is
+there, remove the sibling and flush the directory. `true` once created; `false` when a file was at
+`path`, which stays as it was. Any other failure throws and leaves `path` as it was. -/
+def createFile (mode : UInt32) (path : String) (bytes : ByteArray)
     (sibling : Option String := none) : IO Bool := do
   let unique := s!"{path}.{← IO.Process.getPID}-{← IO.rand 0 0xFFFFFFFF}.new"
   let tmp := sibling.getD unique
@@ -651,19 +638,15 @@ def createFile (mode : UInt32) (path : String) (bytes : ByteArray) (commit : IO 
     if sibling.isNone then
       discard <| (IO.FS.removeFile tmp).toBaseIO
     throw error
-  let link : IO Bool := do
-    unless ← commit do
-      throw (IO.userError s!"{path} was not created: its writer gave the write up")
-    match ← (IO.FS.hardLink tmp path).toBaseIO with
-    | .ok () =>
-      pure true
-    | .error (.alreadyExists ..) =>
-      pure false
-    | .error error =>
-      throw error
   let linked ←
     try
-      link
+      match ← (IO.FS.hardLink tmp path).toBaseIO with
+      | .ok () =>
+        pure true
+      | .error (.alreadyExists ..) =>
+        pure false
+      | .error error =>
+        throw error
     finally
       match ← (IO.FS.removeFile tmp).toBaseIO with
       | .ok () | .error (.noFileOrDirectory ..) =>

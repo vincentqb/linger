@@ -209,8 +209,8 @@ inductive Event where
   in seconds since the epoch, the moment whose state it holds. The runtime hears it once the save
   is on disk, as it hears a save fail. -/
   | checkpointSaved (wallS : Nat)
-  /-- The save of the session's checkpoint that runs has not landed `Disk.waitMs` after it was
-  asked: the runtime's deadline for it passed, once. -/
+  /-- The save of the session's checkpoint that runs has not landed `Disk.lateMs` after it was
+  asked: the runtime tells it once, and goes on waiting for the save's end. -/
   | checkpointLate
   /-- The program sent the session this notification, one datagram to the socket its
   `NOTIFY_SOCKET` names, as `sd_notify` sends one, of at most `Notify.cap` bytes. -/
@@ -447,11 +447,9 @@ inductive Effect (Plan : Type) where
   /-- Leave this as the name's end record, which the daemon writes before it gives the name
   up. -/
   | record (record : Record)
-  /-- Stop the daemon once the fence that gives its name up releases it (`Disk.Fence.release`):
-  the driver handles no later event of its batch, and while a fence waits for the daemon's writes
-  no event is handled; a daemon that then holds the name for a late write (`Disk.Next.hold`)
-  handles every event it hears, as a session that ended answers it (`EndedAnswers`), until its
-  last write is over. -/
+  /-- Stop the daemon once the fence that gives its name up releases it (`Disk.Fence.release`): the
+  driver handles no later event of its batch, and the daemon handles every event it hears from then
+  on, as a session that ended answers it (`EndedAnswers`), until its last write is over. -/
   | exit
   /-- Replace the daemon's image with the program at `exe`, which carries the session over, and
   answer connection `id`: once the new image serves, or with why the old one keeps serving. -/

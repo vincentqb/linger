@@ -584,7 +584,7 @@ def closeGrace (dir : String) (shutdown : Bool) : IO Unit := do
       -- release is the outcome, and `hangMs` past the drain deadline only stops a hang.
       let began ← IO.monoMsNow
       if shutdown then
-        rt ← drainConns rt
+        rt ← drain true (← IO.mkRef rt) rt
       else
         while (rt.conn? fd).isSome && (← IO.monoMsNow) - began < drainTimeoutMs + hangMs do
           let (rt', events) ← pollRound rt (limitMs := some 100)
@@ -612,7 +612,7 @@ def slowReader (dir : String) : IO Unit := do
               IO.sleep (Os.hangMs / 2).toUInt32
               drainUntilEnd peer)
             Task.Priority.dedicated
-      rt ← drainConns rt
+      rt ← drain true (← IO.mkRef rt) rt
       let (bytes, ended) ← IO.ofExcept (← IO.wait reader)
       unless ended do
         hung "the slow reader's end of file"
@@ -701,9 +701,8 @@ def serveProbe (dir : String) : IO UInt32 := do
   serve Session.impl "tail" "tail" dir [bin.toString, "--delivery-child", s!"{dir}/go"]
       (fun _ st _ => saveEnded st) (IO.FS.writeFile s!"{dir}/exited" "")
       (fun _ => pure (.ok (some (Terminal.Vt.Vt.init 20 5, dir, []))))
-      { load := pure none, save := fun _ => pure (), writeIf := fun _ _ _ => pure (),
-        restore := fun _ => pure (), loadFinal := pure none, saveFinal := fun _ _ => pure (),
-        restoreFinal := fun _ => pure (), dropFinalIf := fun _ => pure () }
+      { load := pure none, save := fun _ _ => pure (), restore := fun _ => pure (),
+        loadFinal := pure none, saveFinal := fun _ _ => pure (), restoreFinal := fun _ => pure () }
       "delivery-probe"
   return 0
 
@@ -1179,18 +1178,19 @@ private def takeNumber (dir tag : String) (fd : UInt32) (landed : IO.Ref (Option
 /-- A round that fails goes on with what it did, and the loop naps after it and tells it
 (`Rt.afterRound`); a loop that an error it has no answer for ends saves the session to resume
 (`Daemon.run`). A client writes bytes its framer cannot read, and its connection closes; the
-program, which ended before the round, ends the session in the same round, after the client, and
-the write of its end record, which this daemon, having started no writer, makes itself within the
-round, opens lock files until one takes the closed connection's number; and the round's write to
-the program then fails, its terminal refusing it. The round fails, and the loop, which does not
-raise, ends with the session, the input it did not write still queued, and closes each connection
-once: the lock file's descriptor stays open. That takes another attempt, at most 8, when a
-descriptor another check opened meanwhile took the number. A round that admits a client and then
-fails to read the program's terminal, which a
-client waits on, keeps the client it admitted: every round fails to read the terminal, and the
-client's question is answered all the same, and its kill ends the session. A loop whose start
-fails, its terminal no descriptor, ends before its session asked for its end record: its cleanup
-saves a last checkpoint, writes no end record and closes the client's connection. -/
+program, which ended before the round, ends the session in the same round, after the client, and the
+write of its end record, which this daemon, having started no writer, makes itself within the round,
+opens lock files until one takes the closed connection's number; and the round's write to the
+program then fails, its terminal refusing it. The round fails, which the log is told once, since no
+round of the ended session, which writes nothing to the program, fails after it, and the loop, which
+does not raise, ends with the session, the input it did not write still queued, and closes each
+connection once: the lock file's descriptor stays open. That takes another attempt, at most 8, when
+a descriptor another check opened meanwhile took the number. A round that admits a client and then
+fails to read the program's terminal, which a client waits on, keeps the client it admitted: every
+round fails to read the terminal, and the client's question is answered all the same, and its kill
+ends the session. A loop whose start fails, its terminal no descriptor, ends before its session
+asked for its end record: its cleanup saves a last checkpoint, writes no end record and closes the
+client's connection. -/
 def failedRound (dir : String) : IO Unit := do
   let typed := "typed".toUTF8
   let mut verdict := none
@@ -1223,8 +1223,9 @@ def failedRound (dir : String) : IO Unit := do
               namesHeld lock path
             catch _ =>
               pure false
-          -- the round that ended the session failed, and no round after it
-          let failed := after.streak.any (·.count == 1)
+          -- the round that ended the session failed, which the log was told, and no round after it
+          let failed :=
+            after.failTold.isSome && after.failUntold == 0 && after.streak.all (·.count == 1)
           let kept := Session.queue.owed after.ptyIn == typed.size
           judged.set (some (!raised && failed && kept && (after.conn? fd).isNone && got.eof, held))
           if held then

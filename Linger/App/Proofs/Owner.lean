@@ -122,6 +122,7 @@ theorem OneOwner.runs_begins (h : OneOwner grant N P I) (saved : Bool) :
     simp at runs
     exact runs.1
   | commandTakes free _ => simp at free
+  | commandGoes free _ => simp at free
   | commandAnswers _ decided _ => simp at decided
   | commandGivesUp => simp at runs
 

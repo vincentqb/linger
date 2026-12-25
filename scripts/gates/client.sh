@@ -40,10 +40,10 @@ done
 # `socketWaitCapMs`, looking first for a daemon that answers on the name's socket: it says what the
 # daemon reported and finds of it what `start` finds of its own (`startStatus`), but of a name no
 # session holds, which it finds as `resume` does (`toldLine`), and of a daemon that ended without
-# saying, which left a checkpoint that does not decode as it is (`undecoded`); and of a daemon that
-# took the ticket and ended without saying, it puts back what that daemon left of a session that
-# never ran (`putBackUnsaved`) and looks at the name once more (`lookAgain`), showing a session that
-# ended there as an attach shows one, before it says `start`'s line. An attach that no
+# saying, which left a checkpoint that does not decode as it is (`undecoded`); it puts back what
+# such a daemon left of a session that never ran, whether or not it took the ticket
+# (`putBackUnsaved`), and of one that took it, looks at the name once more (`lookAgain`), showing a
+# session that ended there as an attach shows one, before it says `start`'s line. An attach that no
 # daemon speaks to lets the lock go before it answers, once it read what the daemon's log ends with
 # (`endingOf`), waits for a daemon whose report it took to end (`awaitDaemonEnd`), and drops the ID
 # of one that ended first or without a word (`Names.dropOwn`), as `start` does. However the
@@ -65,7 +65,7 @@ flat_has "$cli_code" 'if Linger[.]App[.]client[.]starts [(]← began[.]get[)][.]
   && flat_has "$cli_code" 'IO Found := do let began ← IO[.]mkRef [(]none : Option [(]UInt32 × String × Option UInt32[)][)] try attachLooks env s mode cmd began finally if let some [(]_, report, _[)]← began[.]get then discard <[|] takeTicket report endBegan began' \
   && flat_has "$cli_code" 'let some [(]pid, report, _[)] ← began[.]get [|] throw [(]IO[.]userError s!"daemon for .[{]s[.]name[}]. did not come up [(]see [{]log[}][)]"[)]' \
   && flat_has "$cli_code" 'match ← awaitReport pid report socketWaitCapMs [(]do return [(]← Client[.]reach s[.]id[)][.]toOption[)] with [|] [.]answered fd => sayMoved env s return [.]ok fd [|] waited =>' \
-  && flat_has "$cli_code" 'let ending ← endingOf log waited endBegan began awaitDaemonEnd pid waited if let [.]told [(]some [(][.]missing line[)][)] := waited then return [.]error [(][.]error [(]← toldLine env line s!"no session .[{]s[.]name[}]." [.]missing[)][)] if waited matches [.]silent then putBackUnsaved s[.]id if let some outcome← lookAgain then return [.]error [(][.]ok outcome[)] if waited matches [.]took false [|] [.]silent then if let some [(]answer, ckpt[)]← undecoded s[.]id then return [.]error [(][.]error [(]← refused env s answer ckpt[)][)] Names[.]dropOwn s[.]id return [.]error [(][.]error [(]← startStatus env s log waited ending socketWaitCapMs[)][)]' \
+  && flat_has "$cli_code" 'let ending ← endingOf log waited endBegan began awaitDaemonEnd pid waited if let [.]told [(]some [(][.]missing line[)][)] := waited then return [.]error [(][.]error [(]← toldLine env line s!"no session .[{]s[.]name[}]." [.]missing[)][)] if waited matches [.]took false [|] [.]silent then putBackUnsaved s[.]id if waited matches [.]silent then if let some outcome[[:space:]]*← lookAgain then return [.]error [(][.]ok outcome[)] if waited matches [.]took false [|] [.]silent then if let some [(]answer, ckpt[)]← undecoded s[.]id then return [.]error [(][.]error [(]← refused env s answer ckpt[)][)] Names[.]dropOwn s[.]id return [.]error [(][.]error [(]← startStatus env s log waited ending socketWaitCapMs[)][)]' \
   && flat_has "$cli_code" 'let lookAgain : IO [(]Option Client[.]Outcome[)] := do match ← [(]visitOffline env s false[)][.]toBaseIO with [|] [.]ok [(][.]ok [(][.]ok [(]some outcome[)][)][)] => pure [(]some outcome[)] [|] _ => pure none match ← connectUpsert env s cmd began lookAgain with [|] [.]ok fd => attachSpoken env s fd mode cmd [(]spoke := endBegan began[)] [|] [.]error result => pure [(][.]ok result[)]' \
   && flat_has "$cli_code" 'beginDaemon env log [[]"__take-over", report, s[.]id, toString d[.]pid[]]' \
   && [ "$(code_count 'spawnDaemon env' Linger/App/WorldCode/Api.lean)" -eq 1 ] \

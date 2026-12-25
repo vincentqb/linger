@@ -743,19 +743,19 @@ theorem answers_true_rejects_unread_patience :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of Session.store Import.impl (App.Client.unreadPatience App.client Session.process.drainTimeoutMs) Session.process Session.impl afterSave :=
   answers_true_rejects_unread_patience_parts
 
-private theorem answers_true_rejects_slow_drain_parts :
+private theorem answers_true_rejects_slow_stop_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.impl App.client (Process.slowDrain Session.process) Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue Session.store Import.impl App.client (Process.stopsForAnHour Session.process) Session.outcomeFields Session.endingFields afterSave := by
   intro h
   have k := (h some (fun _ => rfl)).2.2.2.2.1 0 App.client.heldNameMs .held
   have still := k.2.2.2.2 (by decide)
   revert still
   decide
 
-theorem answers_true_rejects_slow_drain :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of Session.store Import.impl App.client (Process.slowDrain Session.process) Session.impl afterSave :=
-  answers_true_rejects_slow_drain_parts
+theorem answers_true_rejects_slow_stop :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)), Record.Kept afterSave → App.AnswersTrue.of Session.store Import.impl App.client (Process.stopsForAnHour Session.process) Session.impl afterSave :=
+  answers_true_rejects_slow_stop_parts
 
 private theorem answers_true_rejects_lock_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),

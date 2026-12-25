@@ -1195,7 +1195,7 @@ private def probedEnd (e : Env) : IO Unit := do
 /-- Let the write blocked in its open of the FIFO `fifo` go on, as a disk that at last takes it:
 read the FIFO where it is to its end, so that the write gives it its bytes and lands. The reader's
 status, `none` when it did not end within the hang guard. -/
-private def readFifo (fifo : String) : IO (Option UInt32) := do
+private def readInPlace (fifo : String) : IO (Option UInt32) := do
   let reader ←
     launch <|
         IO.Process.spawn
@@ -1204,12 +1204,12 @@ private def readFifo (fifo : String) : IO (Option UInt32) := do
   awaitProcess reader s!"a write to give the FIFO {fifo} its bytes"
 
 /-- An upgrade whose handoff the disk holds up past the replace fence's wait
-(`Session.Disk.waitMs`), here because a FIFO that nothing reads is where the handoff goes, so that
-its write blocks in its open (`late_disk_told`, `late_writes_undone`): the daemon refuses it once
-that wait has passed, saying so, and serves on meanwhile, its image kept; while the handoff is on
-its way it refuses every upgrade at once, saying why (`Process.bars`); and once the FIFO is read,
-so that the write lands, it removes the handoff, after which an upgrade goes through, its target
-`next`. -/
+(`Session.Disk.stillMs`), here because a FIFO that nothing reads is where the handoff goes, so that
+its write blocks in its open: the daemon refuses it once that wait has passed, saying so
+(`disk_waits_bounded`), and serves on meanwhile, its image kept; while the handoff is on its way it
+refuses every upgrade at once, saying why (`Process.bars`); and once the FIFO is read, so that the
+write lands, it removes the handoff (`refused_leaves_nothing`), after which an upgrade goes through,
+its target `next`. -/
 private def lateHandoff (e : Env) (next : String) : IO Unit := do
   let handoff := s!"{e.dir}/logs/late.handoff"
   let socket := s!"{e.dir}/late.sock"
@@ -1218,7 +1218,7 @@ private def lateHandoff (e : Env) (next : String) : IO Unit := do
     let daemon ← e.daemonPid "late"
     let image ← imageOf (daemon.getD 0)
     let made := (← IO.Process.output { cmd := "mkfifo", args := #[handoff] }).exitCode == 0
-    let waitMs := Linger.Session.process.diskWaitMs
+    let waitMs := Linger.Session.process.stillMs
     let askedAt ← monotonicMs
     let late ← askUpgrade socket next (waitMs + hangMs)
     let tookMs := (← monotonicMs) - askedAt
@@ -1241,7 +1241,7 @@ private def lateHandoff (e : Env) (next : String) : IO Unit := do
           once it has passed, saying so, and the daemon serves on meanwhile, its image kept, \
           refusing every upgrade while the handoff is on its way ({late}, after {tookMs} ms; \
           {barred})"
-    let read ← readFifo handoff
+    let read ← readInPlace handoff
     let removed ←
       await "the daemon to remove the late handoff" do
           return !(← System.FilePath.pathExists handoff)
@@ -1417,25 +1417,9 @@ private def askTaken (socket target : String) : IO (Option String) := do
         return !asked.any (has · "still on their way")
   answer.get
 
-/-- Let a write blocked in its open of the FIFO `fifo` go on, as a disk that at last takes it: move
-the FIFO aside, where no later write opens it, and read it to its end (`readFifo`), so that the write
-gives it its bytes and then fails, its temporary file gone, and a later write of its kind makes that
-file afresh. The reader's status, `none` when the FIFO could not be moved aside or the reader did
-not end within the hang guard. -/
-private def releaseFifo (fifo : String) : IO (Option UInt32) := do
-  let held := s!"{fifo}.held"
-  match ← (IO.FS.rename fifo held).toBaseIO with
-  | .error _ =>
-    return none
-  | .ok () =>
-    try
-      readFifo held
-    finally
-      discard <| (IO.FS.removeFile held).toBaseIO
-
 /-- An attached client's title tells what its session tells of its saves, across an upgrade too
-(`saves_shown`); the upgrades the check asks over the wire (`askUpgrade`), as a command that hands
-a daemon over asks them, ask the saves, since with a client attached a session saves on its own only
+(`saves_shown`); the upgrades the check asks over the wire (`askUpgrade`), as a command that hands a
+daemon over asks them, ask the saves, since with a client attached a session saves on its own only
 at its cadence. While the session's checkpoint's temporary file is a directory, which the save's
 write cannot open, an upgrade's save fails and the upgrade is refused: the attached client's title
 says `(save failed)`, and so does that of a client that attaches then, told as it attaches. Once the
@@ -1445,8 +1429,8 @@ saves, and a client of protocol level 8, which knows no tag of level 9, skips th
 it whole and stays attached, shown the session's output after it (`shownAsLevel8`). Then a write of
 the session's end record the disk holds up, here in a FIFO that nothing reads, which an OSC 133 `C`
 asks for, holds the next upgrade's save behind it: the upgrade is refused once the replace fence's
-wait has passed, and the title says `(save late)` until the save lands, once the record's write
-goes on (`releaseFifo`), and then nothing of saves. -/
+wait has passed, and the title says `(save late)` until the save lands, once the record's write goes
+on (`readFifo`), and then nothing of saves. -/
 private def savesShown (e : Env) (next : String) : IO Unit := do
   let name := "saves"
   let socket := s!"{e.dir}/{name}.sock"
@@ -1554,7 +1538,7 @@ private def savesShown (e : Env) (next : String) : IO Unit := do
           it the session's saves keep up, whose tag it does not know, and stays attached, shown \
           the output after it ({frames.length} frames, tags {(frames.map (·.1)).eraseDups}, \
           cut={← cut.get})"
-    let waitMs := Linger.Session.process.diskWaitMs
+    let waitMs := Linger.Session.process.stillMs
     let askedAt ← monotonicMs
     let held ← askUpgrade socket next (waitMs + hangMs)
     let tookMs := (← monotonicMs) - askedAt
@@ -1567,7 +1551,7 @@ private def savesShown (e : Env) (next : String) : IO Unit := do
         s!"an upgrade whose save a write of the session's end record holds up is refused once \
           the replace fence's wait has passed, and an attached client's title says that the save \
           is late ({held}, after {tookMs} ms; title {(← title)})"
-    let read ← releaseFifo fifo
+    let read ← readFifo fifo "/dev/null"
     let landed ←
       if late then
         untitled s!"the title of {name} to say nothing of saves once the late one landed"
@@ -1580,26 +1564,7 @@ private def savesShown (e : Env) (next : String) : IO Unit := do
     client.bye
     if let some fd := older then
       close fd
-    -- a write still blocked in the FIFO goes on, so that the daemon can end
-    let planted ←
-      match ← (System.FilePath.mk fifo).symlinkMetadata.toBaseIO with
-      | .ok stat =>
-        pure (stat.type == .other)
-      | .error _ =>
-        pure false
-    if planted then
-      let held := s!"{fifo}.held"
-      match ← (IO.FS.rename fifo held).toBaseIO with
-      | .ok () =>
-        let reader ←
-          launch <|
-              IO.Process.spawn
-                { cmd := "/bin/sh", args := #["-c", "exec cat \"$1\" > /dev/null", "sh", held],
-                  stdin := .null, stdout := .null, stderr := .null }
-        reapOrKill reader 2000
-        discard <| (IO.FS.removeFile held).toBaseIO
-      | .error _ =>
-        pure ()
+    freeFifo fifo
     discard <| (IO.FS.removeDir tmp).toBaseIO
     e.killAll #[name]
 

@@ -233,9 +233,9 @@ theorem signals_standard_rejects_alike :
     ¬App.Signals.Standard App.cli (Process.alike Session.process) Os.env := fun h =>
   absurd (congrFun h.2.1.1 (.directory "")) (by decide)
 
-theorem signals_standard_rejects_late_fails :
-    ¬App.Signals.Standard App.cli (Process.lateFails Session.process) Os.env := fun h =>
-  absurd (h.2.1.2 true) (by decide)
+theorem signals_standard_rejects_fails_late :
+    ¬App.Signals.Standard App.cli (Process.failsLate Session.process) Os.env := fun h =>
+  absurd h.2.1.2 (by decide)
 
 theorem signals_standard_rejects_presence :
     ¬App.Signals.Standard App.cli Session.process (Os.Env.colorByPresence Os.env) := by

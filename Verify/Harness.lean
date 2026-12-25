@@ -617,6 +617,81 @@ def feedFifo (source fifo : String) : IO (Option UInt32) := do
             stdout := .null, stderr := .null }
   waitOrKill feed hangMs
 
+/-- Make a FIFO at `path` once no write holds that file, which a write that holds it renames away
+once written: whether it was made. -/
+def plantFifo (path : String) : IO Bool :=
+  await s!"a FIFO to take the place of {path}" do
+    return (← IO.Process.output { cmd := "mkfifo", args := #[path] }).exitCode == 0
+
+/-- Move the FIFO `fifo` aside, to `fifo ++ ".held"`, where a write blocked in its open still holds
+it and no later write opens it: whether it was moved. -/
+def setAside (fifo : String) : IO Bool := do
+  match ← (IO.FS.rename fifo s!"{fifo}.held").toBaseIO with
+  | .ok () =>
+    return true
+  | .error _ =>
+    return false
+
+/-- Let the write blocked in its open of the FIFO `fifo` go on, as a disk that at last takes it:
+move the FIFO aside (`setAside`) and read it to its end into the file `sink`, so that the write
+gives it its bytes. A write to a temporary file, which it then renames into its place
+(`Os.Shell.replaceFile`), lands when `sink` is `fifo` itself, a regular file with its bytes then in
+the FIFO's place, and with any other `sink` fails, its temporary file gone, and a later write of its
+kind makes that file afresh. The reader's status, `none` when the FIFO could not be moved aside or
+the reader did not end within the hang guard. -/
+def readFifo (fifo sink : String) : IO (Option UInt32) := do
+  unless ← setAside fifo do
+    return none
+  let held := s!"{fifo}.held"
+  try
+    let reader ←
+      launch <|
+          IO.Process.spawn
+            { cmd := "/bin/sh", args := #["-c", "exec cat \"$1\" > \"$2\"", "sh", held, sink],
+              stdin := .null, stdout := .null, stderr := .null }
+    awaitProcess reader s!"a write to give the FIFO {fifo} its bytes"
+  finally
+    discard <| (IO.FS.removeFile held).toBaseIO
+
+/-- Let a write that may still wait in its open of the FIFO `fifo` go on, as a check cleans up, so
+that its daemon can end: the FIFO, where one is there still and no file a later write made, is moved
+aside (`setAside`), read by a reader that is killed when no write came, and removed. -/
+def freeFifo (fifo : String) : IO Unit := do
+  let held := s!"{fifo}.held"
+  let planted ←
+    match ← (System.FilePath.mk fifo).symlinkMetadata.toBaseIO with
+    | .ok stat =>
+      pure (stat.type == .other)
+    | .error _ =>
+      pure false
+  if planted then
+    if ← setAside fifo then
+      let reader ←
+        launch <|
+            IO.Process.spawn
+              { cmd := "/bin/sh", args := #["-c", "exec cat \"$1\" > /dev/null", "sh", held],
+                stdin := .null, stdout := .null, stderr := .null }
+      reapOrKill reader 2000
+  discard <| (IO.FS.removeFile held).toBaseIO
+
+/-- Stand for the command of the request at `report`, whose daemon a check begins by hand: hold the
+request's wait lock, `<report>.wait`, and make its ticket, `<report>.ticket`, as a command does
+before it begins its daemon, since a daemon starts nothing for a command that went before the daemon
+took the ticket. The descriptor that holds the lock, which the caller closes once it waits for that
+daemon no more. -/
+def standFor (report : String) : IO UInt32 := do
+  let lock := s!"{report}.wait"
+  let held ← flock Linger.Os.Env.fileMode lock
+  if held < 0 then
+    throw (IO.userError s!"another process holds the wait lock {lock}")
+  let wait := held.toUInt64.toUInt32
+  try
+    IO.FS.writeFile s!"{report}.ticket" ""
+  catch err =>
+    close wait
+    throw err
+  return wait
+
 /-- Run the check groups `groups` at once, each on a thread of its own, and wait for all of them,
 so that groups that wait, each on sessions of its own, take as long as the longest, not as long
 as all. A group that throws stops none of the others; once all have ended, the first error is

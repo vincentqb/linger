@@ -3,6 +3,7 @@ module
 public import Linger.Session.CoreSpec
 public import Linger.Session.CoreCode.Lines
 import Linger.Session.Proofs.Process
+import all Linger.Session.CoreCode.Disk
 import all Linger.Session.CoreCode.Lines
 
 /-! # A log tells each line it drops
@@ -323,7 +324,7 @@ theorem takes_drain {L : Type} (size : L → Nat) (m : Nat) :
         simp [drained, held_nil, note, hd]
 
 theorem lines_told_holds : LinesTold process := by
-  refine ⟨rfl, ?_, rfl, rfl⟩
+  refine ⟨rfl, ?_⟩
   intro L size ops
   have h := inv_fold size ops _ _ _ (inv_init size)
   rw [List.nil_append] at h
@@ -345,7 +346,7 @@ theorem off_disk_holds : OffDisk process := by
   have hw : ∀ w : Writer, w ∈ process.writers := by
     intro w
     cases w <;> decide
-  refine ⟨fun c => ⟨c.writer, hw _, rfl⟩, ?_, ?_, ?_⟩
+  refine ⟨fun c => ⟨c.writer, hw _, rfl⟩, ?_, ?_, ?_, fun _ => rfl⟩
   · intro c c' h e
     exact h (Option.some.inj e)
   · intro c

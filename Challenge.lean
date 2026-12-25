@@ -5429,11 +5429,11 @@ theorem answers_true_rejects_unread_patience :
   sorry
 
 @[kills answers_true]
-theorem answers_true_rejects_slow_drain :
+theorem answers_true_rejects_slow_stop :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl App.client
-            (Process.slowDrain Session.process) Session.impl afterSave := by
+            (Process.stopsForAnHour Session.process) Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
@@ -6074,11 +6074,15 @@ theorem disk_waits_bounded : App.DiskWaitsBounded Session.process App.client := 
 
 @[kills disk_waits_bounded]
 theorem disk_waits_bounded_rejects_hour :
-    ¬App.DiskWaitsBounded (Process.waitsForAnHour Session.process) App.client := by sorry
+    ¬App.DiskWaitsBounded (Process.stillForAnHour Session.process) App.client := by sorry
 
 @[kills disk_waits_bounded]
 theorem disk_waits_bounded_rejects_brief :
-    ¬App.DiskWaitsBounded (Process.waitsBriefly Session.process) App.client := by sorry
+    ¬App.DiskWaitsBounded (Process.stillBriefly Session.process) App.client := by sorry
+
+@[kills disk_waits_bounded]
+theorem disk_waits_bounded_rejects_late :
+    ¬App.DiskWaitsBounded (Process.lateAfterAnHour Session.process) App.client := by sorry
 
 @[kills disk_waits_bounded]
 theorem disk_waits_bounded_rejects_stop_patience :
@@ -6105,8 +6109,8 @@ theorem disk_waits_bounded_rejects_brief_taken :
     ¬App.DiskWaitsBounded Session.process (App.Client.waitsOnTakerBriefly App.client) := by sorry
 
 @[kills disk_waits_bounded]
-theorem disk_waits_bounded_rejects_hour_drain :
-    ¬App.DiskWaitsBounded (Process.drainsForAnHour Session.process) App.client := by sorry
+theorem disk_waits_bounded_rejects_hour_stop :
+    ¬App.DiskWaitsBounded (Process.stopsForAnHour Session.process) App.client := by sorry
 
 @[kills disk_waits_bounded]
 theorem disk_waits_bounded_rejects_hour_probe :
@@ -6759,8 +6763,8 @@ theorem signals_standard_rejects_alike :
     ¬App.Signals.Standard App.cli (Process.alike Session.process) Os.env := by sorry
 
 @[kills signals_standard]
-theorem signals_standard_rejects_late_fails :
-    ¬App.Signals.Standard App.cli (Process.lateFails Session.process) Os.env := by sorry
+theorem signals_standard_rejects_fails_late :
+    ¬App.Signals.Standard App.cli (Process.failsLate Session.process) Os.env := by sorry
 
 @[kills signals_standard]
 theorem signals_standard_rejects_presence :
@@ -7089,45 +7093,49 @@ theorem saves_shown_rejects_stale :
 theorem saves_shown_rejects_after_end :
     ¬Session.SavesShown.of (Session.Machine.savesShownAfterEnd Session.impl) := by sorry
 
-theorem late_disk_told : Session.Disk.Told Session.process := by sorry
+theorem last_write_decides : Session.Disk.LastWriteDecides Session.process := by sorry
 
-@[kills late_disk_told]
-theorem late_disk_told_rejects_silent :
-    ¬Session.Disk.Told (Process.proceedsSilently Session.process) := by sorry
+@[kills last_write_decides]
+theorem last_write_decides_rejects_ahead :
+    ¬Session.Disk.LastWriteDecides (Process.goesAhead Session.process) := by sorry
 
-@[kills late_disk_told]
-theorem late_disk_told_rejects_waiting :
-    ¬Session.Disk.Told (Process.waitsOnDisk Session.process) := by sorry
+@[kills last_write_decides]
+theorem last_write_decides_rejects_slow_refused :
+    ¬Session.Disk.LastWriteDecides (Process.refusesSlow Session.process) := by sorry
 
-@[kills late_disk_told]
-theorem late_disk_told_rejects_failure_ignored :
-    ¬Session.Disk.Told (Process.ignoresFailures Session.process) := by sorry
+@[kills last_write_decides]
+theorem last_write_decides_rejects_failure_ignored :
+    ¬Session.Disk.LastWriteDecides (Process.ignoresFailures Session.process) := by sorry
 
-@[kills late_disk_told]
-theorem late_disk_told_rejects_given_up :
-    ¬Session.Disk.Told (Process.givesUpName Session.process) := by sorry
+@[kills last_write_decides]
+theorem last_write_decides_rejects_held_for_good :
+    ¬Session.Disk.LastWriteDecides (Process.holdsForGood Session.process) := by sorry
 
-@[kills late_disk_told]
-theorem late_disk_told_rejects_kept :
-    ¬Session.Disk.Told (Process.keepsLateWrites Session.process) := by sorry
+@[kills last_write_decides]
+theorem last_write_decides_rejects_before_final :
+    ¬Session.Disk.LastWriteDecides (Process.releasesBeforeFinal Session.process) := by sorry
 
-@[kills late_disk_told]
-theorem late_disk_told_rejects_early :
-    ¬Session.Disk.Told (Process.undoesEarly Session.process) := by sorry
+@[kills last_write_decides]
+theorem last_write_decides_rejects_exec_before_log :
+    ¬Session.Disk.LastWriteDecides (Process.execsBeforeLog Session.process) := by sorry
 
-@[kills late_disk_told]
-theorem late_disk_told_rejects_unbarred :
-    ¬Session.Disk.Told (Process.barsNothing Session.process) := by sorry
+@[kills last_write_decides]
+theorem last_write_decides_rejects_release_after_log :
+    ¬Session.Disk.LastWriteDecides (Process.releasesAfterLog Session.process) := by sorry
 
-theorem late_writes_undone : Session.Disk.Undone Session.process := by sorry
+@[kills last_write_decides]
+theorem last_write_decides_rejects_exit_undrained :
+    ¬Session.Disk.LastWriteDecides (Process.exitsUndrained Session.process) := by sorry
 
-@[kills late_writes_undone]
-theorem late_writes_undone_rejects_kept :
-    ¬Session.Disk.Undone (Process.keepsLateWrites Session.process) := by sorry
+theorem refused_leaves_nothing : Session.Disk.RefusedLeavesNothing Session.process := by sorry
 
-@[kills late_writes_undone]
-theorem late_writes_undone_rejects_always :
-    ¬Session.Disk.Undone (Process.undoesAlways Session.process) := by sorry
+@[kills refused_leaves_nothing]
+theorem refused_leaves_nothing_rejects_kept :
+    ¬Session.Disk.RefusedLeavesNothing (Process.keepsRefused Session.process) := by sorry
+
+@[kills refused_leaves_nothing]
+theorem refused_leaves_nothing_rejects_always :
+    ¬Session.Disk.RefusedLeavesNothing (Process.undoesAlways Session.process) := by sorry
 
 theorem flushes_follow : Session.Disk.FlushesFollow Session.process := by sorry
 
@@ -7219,6 +7227,10 @@ theorem loop_off_disk_rejects_restarts_at_once :
 theorem loop_off_disk_rejects_restarts_uncapped :
     ¬Session.Loop.OffDisk (Process.restartsUncapped Session.process) := by sorry
 
+@[kills loop_off_disk]
+theorem loop_off_disk_rejects_unbarred :
+    ¬Session.Loop.OffDisk (Process.barsNothing Session.process) := by sorry
+
 theorem log_lines_told : Session.Loop.LinesTold Session.process := by sorry
 
 @[kills log_lines_told]
@@ -7244,22 +7256,6 @@ theorem log_lines_told_rejects_eviction :
 @[kills log_lines_told]
 theorem log_lines_told_rejects_zero_note :
     ¬Session.Loop.LinesTold (Process.notesNone Session.process) := by sorry
-
-@[kills log_lines_told]
-theorem log_lines_told_rejects_exec :
-    ¬Session.Loop.LinesTold (Process.execsBeforeLog Session.process) := by sorry
-
-@[kills log_lines_told]
-theorem log_lines_told_rejects_release :
-    ¬Session.Loop.LinesTold (Process.releasesAfterLog Session.process) := by sorry
-
-@[kills log_lines_told]
-theorem log_lines_told_rejects_exit :
-    ¬Session.Loop.LinesTold (Process.exitsUndrained Session.process) := by sorry
-
-@[kills log_lines_told]
-theorem log_lines_told_rejects_before_final :
-    ¬Session.Loop.LinesTold (Process.releasesBeforeFinal Session.process) := by sorry
 
 theorem status_declared : App.StatusDeclared Display.status Display.listing := by sorry
 

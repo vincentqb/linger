@@ -6,12 +6,13 @@ public section
 
 /-! # Linger.Session.Loop — the lines a daemon holds for its log, and how its loop waits
 
-How a daemon's loop offers its log a line (`offer`), which the lines it holds keep while their
-bytes stay within `logCap`, and drop otherwise, counting what they dropped; what the log's writer
-takes of them next (`take`): the first line held, after a note of the lines dropped just before
-it, or, with none held, a note of the lines dropped since the last; and how the loop waits for
-each call it hands off, of how long an upgrade's probe may take (`waits`); and how long after a try
-to start one of its threads that failed it tries again (`restartAfter`). -/
+How a daemon's loop offers its log a line (`offer`), which the lines it holds keep while their bytes
+stay within `logCap`, and drop otherwise, counting what they dropped; what the log's writer takes of
+them next (`take`): the first line held, after a note of the lines dropped just before it, or, with
+none held, a note of the lines dropped since the last; and how the loop waits for each call it hands
+off, of how long an upgrade's probe may take and an upgrade holds the session still for its writes
+(`waits`); and how long after a try to start one of its threads that failed it tries again
+(`restartAfter`). -/
 
 namespace Linger.Session.Loop
 
@@ -37,12 +38,13 @@ def take {L : Type} (q : Lines L) : Option (List (Entry L) × Lines L) :=
   | [] => if q.dropped = 0 then none else some ([.dropped q.dropped], { q with dropped := 0 })
 
 /-- How a daemon's loop waits for each call it hands off, of how long an upgrade's probe may take,
-`probeMs`: a write only at a fence, a refresh and a read of a name never, a look at its program's
-foreground `lookMs` at most, and a probe as long as the probe may take, `probeMs`, and its kill and
-reap after it, `probeMs` more. -/
+`probeMs`, and how long an upgrade holds the session still for its writes, `stillMs`: a write only
+before an upgrade's exec, that long at most, a refresh and a read of a name never, a look at its
+program's foreground `lookMs` at most, and a probe as long as the probe may take, `probeMs`, and its
+kill and reap after it, `probeMs` more. -/
 @[expose]
-def waits (probeMs : Nat) : Call → Await
-  | .write _ => .fence
+def waits (probeMs stillMs : Nat) : Call → Await
+  | .write _ => .upgrade stillMs
   | .refresh => .never
   | .name => .never
   | .look => .upTo lookMs

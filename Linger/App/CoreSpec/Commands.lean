@@ -906,8 +906,7 @@ structure Cli where
   uncaught : Os.Answer
   /-- What a command, an attach or a call of `serve` finds when no thread can start for it now, as
   on a host at its limit of processes, where Lean's runtime would end the process: it starts none
-  and says so (`Os.Shell.dedicated`), and a daemon a command began tells that command the answer
-  of it when none can start for its start. -/
+  and says so (`Os.Shell.dedicated`). -/
   noThread : Api.Found
 
 end Linger.App
@@ -1071,7 +1070,7 @@ inductive Heard where
   while a reader holds the name, or `kill` could not learn which daemon it asked. -/
   | held
   /-- The daemon `kill` asked answers as itself and says that its session ended: it holds the name
-  only until its last write is over (`Session.Disk.Next.hold`). -/
+  only until its last write is over (`Session.Disk.Fence.release`). -/
   | ended
   deriving Repr, DecidableEq
 
@@ -1186,7 +1185,7 @@ inductive Heard where
   | gone
   /-- The session's daemon answered `send`'s request for its wire level saying that its session
   ended, so that `send` wrote nothing: it holds the name only until its last write is over
-  (`Session.Disk.Next.hold`). -/
+  (`Session.Disk.Fence.release`). -/
   | ended
   deriving Repr, DecidableEq
 

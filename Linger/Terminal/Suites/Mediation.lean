@@ -216,12 +216,12 @@ def runCase (e : Env) (index clients : Nat) (inheritedTerm : Option String)
         ("TERM", inheritedTerm), ("COLORTERM", inheritedTerm.map fun _ => "24bit")]
   if let some q := query then
     env := env.push ("PROBE_QUERY", some q)
-  -- `__daemon` directly rather than `attach`, because the child has to be the
-  -- probe and not a shell; this is the argv `spawnDaemon` itself builds for the command line,
-  -- after the request's ticket, which the daemon takes before its session starts. The session's
-  -- directory is the home, where the daemon starts too.
+  -- `__daemon` directly rather than `attach`, because the child has to be the probe and not a
+  -- shell; this is the argv `spawnDaemon` itself builds for the command line, once the request's
+  -- wait lock is held and its ticket made (`standFor`). The session's directory is the home, where
+  -- the daemon starts too.
   let probeBin ← IO.appPath
-  IO.FS.writeFile (caseDir / "report.ticket") ""
+  let waiting ← standFor (caseDir / "report").toString
   let daemon ←
     spawnGuarded
         { cmd := e.bin, env := env, cwd := some e.home,
@@ -231,7 +231,12 @@ def runCase (e : Env) (index clients : Nat) (inheritedTerm : Option String)
           stdout := .null, stderr := .null }
   let mut c : Case := {}
   let mut cls : Array Client := #[]
-  if !(← await s!"the probe of {name} to be ready" (System.FilePath.pathExists ready)) then
+  let probing ←
+    try
+      await s!"the probe of {name} to be ready" (System.FilePath.pathExists ready)
+    finally
+      close waiting
+  if !probing then
     c := { c with err := some "probe did not become ready" }
   else
     for _ in [0:clients] do

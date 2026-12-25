@@ -2691,8 +2691,10 @@ def stopsBriefly (P : Process) : Process :=
   { P with ending := P.ending.map fun send => { send with wait := 1000 } }
 
 /-- A wrong process: its ending gives the session's processes an hour after each signal, so that a
-kill of a program that ignores SIGHUP is told an hour later. The headline that a kill is told
-within the stop path's bound rejects it. -/
+kill of a program that ignores SIGHUP is told an hour later, and no client's patience covers the
+time its daemon answers nobody. The headline that a kill is told within the stop path's bound, the
+one that what a clock decides fits every client's patience and the one that what linger says of an
+ending is what happened reject it. -/
 @[expose]
 def stopsForAnHour (P : Process) : Process :=
   { P with ending := P.ending.map fun send => { send with wait := 3600000 } }
@@ -3038,14 +3040,6 @@ that a session stops exactly as asked rejects it. -/
 @[expose]
 def hupProgram (P : Process) : Process := { P with ending := Stop.hupProgram }
 
-/-- A wrong process: `P`, whose daemon drains its connections longer as its session ends, by the
-hang bound and by the margin a client's patience leaves past the path to its name's release
-(`Disk.marginMs`), so that a client's patience for an ending that covered `P`'s path covers it no
-longer. The headline that what linger says of an ending is what happened rejects it. -/
-@[expose]
-def slowDrain (P : Process) : Process :=
-  { P with drainTimeoutMs := P.drainTimeoutMs + Os.hangMs + Disk.marginMs }
-
 /-- A wrong process: its daemon's poll wakes every 100 ms, though it holds no deadline. The
 headline about what linger bounds rejects it. -/
 @[expose]
@@ -3096,11 +3090,11 @@ headline that every signal means what its standard says rejects it. -/
 @[expose]
 def alike (P : Process) : Process := { P with failureStatus := fun _ => 1 }
 
-/-- A wrong process: a start whose session's first writes are only slow answers that linger
-failed, as one whose write failed does, so that a slow disk, which a later start may outlast, reads
-as a failing one. The headline that every signal means what its standard says rejects it. -/
+/-- A wrong process: a start one of whose session's first writes failed answers that its time limit
+passed, so that a failing disk reads as a slow one, which a later start may outlast. The headline
+that every signal means what its standard says rejects it. -/
 @[expose]
-def lateFails (P : Process) : Process := { P with unsaved := fun _ => .failed }
+def failsLate (P : Process) : Process := { P with unsaved := .timedOut }
 
 /-- A wrong process: its daemon takes no byte its signal pipe carried for a stop, so that SIGTERM,
 as `kill` and a shutdown send it, leaves it running. The headlines that every signal means what its
@@ -3380,96 +3374,102 @@ def givesUp (P : Process) : Process := { P with takeover := Takeover.givesUp }
 @[expose]
 def readsLate (P : Process) : Process := { P with takeover := Takeover.readsLate }
 
-/-- A wrong process: a daemon waits an hour for its writes at each fence, so that a hung disk
-holds every client that waits on a fence for an hour. The headline that a fence's waits fit every
-client's patience rejects it. -/
+/-- A wrong process: an upgrade holds its session still for an hour while its writes are in flight,
+so that a disk that hangs holds up every answer and all output for an hour. The headline that what a
+clock decides of a daemon's disk fits every client's patience rejects it. -/
 @[expose]
-def waitsForAnHour (P : Process) : Process := { P with diskWaitMs := 3600000 }
+def stillForAnHour (P : Process) : Process := { P with stillMs := 3600000 }
 
-/-- A wrong process: a daemon waits a second for its writes at each fence, so that a loaded host
-fails starts and refuses upgrades that only took it longer. The headline that a fence's waits fit
-every client's patience rejects it. -/
+/-- A wrong process: an upgrade holds its session still for a tenth of a second at most, so that a
+loaded host refuses upgrades that only took it longer. The headline that what a clock decides of a
+daemon's disk fits every client's patience rejects it. -/
 @[expose]
-def waitsBriefly (P : Process) : Process := { P with diskWaitMs := 1000 }
+def stillBriefly (P : Process) : Process := { P with stillMs := 100 }
 
-/-- A wrong process: its fences tell `proceed` whatever they decided, so that a late write is
-waited on and never told. The headline that a late write is told rejects it. -/
+/-- A wrong process: a save that never ends is told late an hour after it was asked, so that a
+person types on for an hour in a session no disk holds, untold. The headline that what a clock
+decides of a daemon's disk fits every client's patience rejects it. -/
 @[expose]
-def proceedsSilently (P : Process) : Process :=
-  { P with
-    hear := fun g op =>
-      ((P.hear g op).1,
-        (P.hear g op).2.map fun act =>
-          match act with
-          | .next _ => .next .proceed
-          | act => act) }
+def lateAfterAnHour (P : Process) : Process := { P with lateMs := 3600000 }
 
-/-- A wrong process: its fences never hear the clock, so that a late write is waited on in
-silence for as long as it takes. The headline that a late write is told rejects it. -/
+/-- A wrong process: its fences go ahead over a write in flight, so that a name is given up while a
+write is on its way, which lands on the files of the next session of the name. The headline that the
+last write decides a fence rejects it. -/
 @[expose]
-def waitsOnDisk (P : Process) : Process :=
-  { P with
-    hear := fun g op =>
-      match op with
-      | .tick _ => (g, [])
-      | _ => P.hear g op }
+def goesAhead (P : Process) : Process :=
+  { P with fenceDecides := fun f w => some ((P.fenceDecides f w).getD true) }
 
-/-- A wrong process: its fences take a write that failed for one that landed, so that a start
-whose running record could not be placed runs a program under a name that still tells its last
-session's ending. The headline that a late write is told rejects it. -/
+/-- A wrong process: its fences refuse what they guard while a write is in flight, as linger's did
+once five seconds had passed, so that a disk that is only slow refuses a start. The headline that
+the last write decides a fence rejects it. -/
+@[expose]
+def refusesSlow (P : Process) : Process :=
+  { P with fenceDecides := fun f w => some ((P.fenceDecides f w).getD false) }
+
+/-- A wrong process: its fences take a write that failed for one that landed, so that a start whose
+running record could not be placed runs a program under a name that still tells its last session's
+ending. The headline that the last write decides a fence rejects it. -/
 @[expose]
 def ignoresFailures (P : Process) : Process :=
   { P with
-    hear := fun g op =>
-      match op with
-      | .fails k => P.hear g (.lands k)
-      | _ => P.hear g op }
+    fenceDecides := fun f w => P.fenceDecides f fun k => if w k = .failed then .landed else w k }
 
-/-- A wrong process: a release that decided to hold the name gives it up at once, so that a late
-write lands after another daemon took the name. The headline that a late write is told rejects
-it. -/
+/-- A wrong process: it holds its name for good once a write its release waited for failed, though
+no write is left to wait for, so that a full disk keeps every name whose session ended. The headline
+that the last write decides a fence rejects it. -/
 @[expose]
-def givesUpName (P : Process) : Process :=
+def holdsForGood (P : Process) : Process :=
   { P with
-    hear := fun g op =>
-      ((P.hear g op).1,
-        (P.hear g op).2 ++ if (P.hear g op).2.contains (.next .hold) then [.release] else []) }
+    fenceDecides := fun f w =>
+      if f = .release ∧ Disk.anyFailed f w = true then none else P.fenceDecides f w }
 
-/-- A wrong process: its fences undo nothing, so that a refused upgrade's handoff and a failed
-start's writes stay on disk. The headlines that a late write is told and that a late upgrade or
-start leaves nothing reject it. -/
+/-- A wrong process: giving the name up waits for no save of the final screen, so that the save
+that follows an ending's telling may be in flight when the next session takes the name. The
+headline that the last write decides a fence rejects it. -/
 @[expose]
-def keepsLateWrites (P : Process) : Process :=
+def releasesBeforeFinal (P : Process) : Process :=
   { P with
-    hear := fun g op =>
-      ((P.hear g op).1, (P.hear g op).2.filter fun act => !(act matches .undo _)) }
+    fenceDecides := fun f w =>
+      P.fenceDecides f fun k => if f = .release ∧ k = .final then .landed else w k }
 
-/-- A wrong process: a start that fails undoes all its writes at once, before they land. The
-headline that a late write is told rejects it. -/
+/-- A wrong process: an upgrade's exec waits for no line of its log, so that the lines its log's
+writer had yet to write are lost with the image, untold. The headline that the last write decides a
+fence rejects it. -/
 @[expose]
-def undoesEarly (P : Process) : Process :=
+def execsBeforeLog (P : Process) : Process :=
   { P with
-    hear := fun g op =>
-      ((P.hear g op).1,
-        (P.hear g op).2 ++
-          if (P.hear g op).2.contains (.next .fail) then
-            [.undo .checkpoint, .undo .record, .undo .final]
-          else []) }
+    fenceDecides := fun f w =>
+      P.fenceDecides f fun k => if f = .replace ∧ k = .log then .landed else w k }
 
-/-- A wrong process: its fences undo every write as it lands, in time or not. The headline that a
-late upgrade or start leaves nothing rejects it. -/
+/-- A wrong process: giving its name up waits for the lines of its log, so that a log that stalls
+holds the name up behind it. The headline that the last write decides a fence rejects it. -/
 @[expose]
-def undoesAlways (P : Process) : Process :=
+def releasesAfterLog (P : Process) : Process :=
   { P with
-    hear := fun g op =>
-      ((P.hear g op).1,
-        (P.hear g op).2 ++
-          match op with
-          | .lands k => [.undo k]
-          | _ => []) }
+    fenceDecides := fun f w =>
+      if f = .release ∧ w .log = .running then none else P.fenceDecides f w }
 
-/-- A wrong process: no fence bars an upgrade, so that a later upgrade's handoff queues behind a
-refused one's, whose undo removes it. The headline that a late write is told rejects it. -/
+/-- A wrong process: its end waits for no line of its log, so that the last lines its loop offered
+are lost with it. The headline that the last write decides a fence rejects it. -/
+@[expose]
+def exitsUndrained (P : Process) : Process :=
+  { P with fenceDecides := fun f w => if f = .exit then some true else P.fenceDecides f w }
+
+/-- A wrong process: it puts back nothing a refused step wrote, so that a refused upgrade's handoff
+and a failed start's writes stay on disk. The headline that what a fence refused leaves nothing
+rejects it. -/
+@[expose]
+def keepsRefused (P : Process) : Process := { P with putsBack := fun _ _ _ => false }
+
+/-- A wrong process: it puts back what a step that went ahead wrote too, so that a session that
+started runs under the record its name held before. The headline that what a fence refused leaves
+nothing rejects it. -/
+@[expose]
+def undoesAlways (P : Process) : Process := { P with putsBack := fun f _ k => P.putsBack f false k }
+
+/-- A wrong process: no upgrade is barred while an earlier one's handoff is in flight, so that a
+disk that stalls holds its session still once for each command that asks to hand it over. The
+headline that no file system holds up a daemon's loop rejects it. -/
 @[expose]
 def barsNothing (P : Process) : Process := { P with bars := fun _ => false }
 
@@ -3488,14 +3488,6 @@ it gives something up, and only there, rejects it. -/
 def releasesUnflushed (P : Process) : Process :=
   { P with
     fenceFlushes := fun f k => if f = .release ∧ k = .final then false else P.fenceFlushes f k }
-
-/-- A wrong process: giving the name up waits for no save of the final screen, so that the save
-that follows an ending's telling may be in flight when the next session takes the name. The
-headline that a log tells each line it drops, which states the writes each fence waits for,
-rejects it. -/
-@[expose]
-def releasesBeforeFinal (P : Process) : Process :=
-  { P with fenceWaits := fun f k => if f = .release ∧ k = .final then false else P.fenceWaits f k }
 
 /-- A wrong process: it naps for no time after a failed round, so that a failure that repeats at
 once spins the host's processor. The headline that a failed round ends no session rejects it. -/
@@ -3656,24 +3648,6 @@ rejects it. -/
 @[expose]
 def notesNone (P : Process) : Process :=
   { P with take := fun q => (P.take q).map fun r => (Loop.Entry.dropped 0 :: r.1, r.2) }
-
-/-- A wrong process: an upgrade's exec waits for no line of its log, so that the lines its log's
-writer had yet to write are lost with the image, untold. The headline that a log tells each line
-it drops rejects it. -/
-@[expose]
-def execsBeforeLog (P : Process) : Process :=
-  { P with fenceWaits := fun f k => if f = .replace ∧ k = .log then false else P.fenceWaits f k }
-
-/-- A wrong process: giving its name up waits for the lines of its log, so that a log that stalls
-holds the name up behind it. The headline that a log tells each line it drops rejects it. -/
-@[expose]
-def releasesAfterLog (P : Process) : Process :=
-  { P with fenceWaits := fun f k => if f = .release ∧ k = .log then true else P.fenceWaits f k }
-
-/-- A wrong process: its exit waits for no line of its log, so that the last lines its loop offered
-are lost with it. The headline that a log tells each line it drops rejects it. -/
-@[expose]
-def exitsUndrained (P : Process) : Process := { P with exitLogMs := 0 }
 
 end Process
 

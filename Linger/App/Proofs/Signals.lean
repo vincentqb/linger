@@ -176,7 +176,7 @@ theorem standard_holds : Standard cli Session.process Os.env := by
   · rw [cli_code]
     funext answer
     cases answer <;> rfl
-  · refine ⟨?_, fun _ => rfl⟩
+  · refine ⟨?_, rfl⟩
     funext failure
     cases failure <;> rfl
   · funext terminal noColor term

@@ -421,75 +421,77 @@ theorem saves_shown_rejects_after_end :
       rfl .checkpointFailed 1
   exact absurd k (by decide +kernel)
 
-theorem late_disk_told : Session.Disk.Told Session.process := Session.Disk.told_holds
+theorem last_write_decides : Session.Disk.LastWriteDecides Session.process := fun _ _ => rfl
 
-theorem late_disk_told_rejects_silent :
-    ¬Session.Disk.Told (Process.proceedsSilently Session.process) := by
+theorem last_write_decides_rejects_ahead :
+    ¬Session.Disk.LastWriteDecides (Process.goesAhead Session.process) := by
   intro h
-  have told := (h .release [.final] 0 [.tick Session.Disk.waitMs] fun k => by
-    cases k <;> decide +kernel).1
-  exact absurd told (by decide +kernel)
+  exact absurd (h .release fun _ => .running) (by decide)
 
-theorem late_disk_told_rejects_waiting :
-    ¬Session.Disk.Told (Process.waitsOnDisk Session.process) := by
+theorem last_write_decides_rejects_slow_refused :
+    ¬Session.Disk.LastWriteDecides (Process.refusesSlow Session.process) := by
   intro h
-  have told := (h .release [.final] 0 [.tick Session.Disk.waitMs] fun k => by
-    cases k <;> decide +kernel).1
-  exact absurd told (by decide +kernel)
+  exact absurd (h .begin fun _ => .running) (by decide)
 
-theorem late_disk_told_rejects_failure_ignored :
-    ¬Session.Disk.Told (Process.ignoresFailures Session.process) := by
+theorem last_write_decides_rejects_failure_ignored :
+    ¬Session.Disk.LastWriteDecides (Process.ignoresFailures Session.process) := by
   intro h
-  have told := (h .begin [.checkpoint] 0 [.fails .checkpoint] fun k => by
-    cases k <;> decide +kernel).1
-  exact absurd told (by decide +kernel)
+  exact absurd (h .begin fun _ => .failed) (by decide)
 
-theorem late_disk_told_rejects_given_up :
-    ¬Session.Disk.Told (Process.givesUpName Session.process) := by
+theorem last_write_decides_rejects_held_for_good :
+    ¬Session.Disk.LastWriteDecides (Process.holdsForGood Session.process) := by
   intro h
-  have released := (h .release [.record] 0 [.tick Session.Disk.waitMs] fun k => by
-    cases k <;> decide +kernel).2.2.1
-  exact absurd released (by decide +kernel)
+  exact absurd (h .release fun _ => .failed) (by decide)
 
-theorem late_disk_told_rejects_kept :
-    ¬Session.Disk.Told (Process.keepsLateWrites Session.process) := by
+theorem last_write_decides_rejects_before_final :
+    ¬Session.Disk.LastWriteDecides (Process.releasesBeforeFinal Session.process) := by
   intro h
-  have undone := (h .replace [.handoff] 0 [.tick Session.Disk.waitMs, .lands .handoff] fun k => by
-    cases k <;> decide +kernel).2.1 .handoff
-  exact absurd undone (by decide +kernel)
+  exact absurd (h .release fun k => if k = .final then .running else .landed) (by decide)
 
-theorem late_disk_told_rejects_early :
-    ¬Session.Disk.Told (Process.undoesEarly Session.process) := by
+theorem last_write_decides_rejects_exec_before_log :
+    ¬Session.Disk.LastWriteDecides (Process.execsBeforeLog Session.process) := by
   intro h
-  have undone := (h .begin [.checkpoint] 0 [.tick Session.Disk.waitMs] fun k => by
-    cases k <;> decide +kernel).2.1 .checkpoint
-  exact absurd undone (by decide +kernel)
+  exact absurd (h .replace fun k => if k = .log then .running else .landed) (by decide)
 
-theorem late_disk_told_rejects_unbarred :
-    ¬Session.Disk.Told (Process.barsNothing Session.process) := by
+theorem last_write_decides_rejects_release_after_log :
+    ¬Session.Disk.LastWriteDecides (Process.releasesAfterLog Session.process) := by
   intro h
-  have barred := (h .release [.final] 0 [.tick Session.Disk.waitMs] fun k => by
-    cases k <;> decide +kernel).2.2.2.2
-  exact absurd barred (by decide +kernel)
+  exact absurd (h .release fun k => if k = .log then .running else .landed) (by decide)
 
-theorem late_writes_undone : Session.Disk.Undone Session.process := Session.Disk.undone_holds
-
-theorem late_writes_undone_rejects_kept :
-    ¬Session.Disk.Undone (Process.keepsLateWrites Session.process) := by
+theorem last_write_decides_rejects_exit_undrained :
+    ¬Session.Disk.LastWriteDecides (Process.exitsUndrained Session.process) := by
   intro h
-  have kept :=
-    h .replace [.handoff] 0 [.tick Session.Disk.waitMs, .lands .handoff] (fun _ => none)
-      (fun _ => some [1]) (by decide +kernel) (fun k => by cases k <;> decide +kernel) .handoff
-      (by decide +kernel)
-  exact absurd kept (by decide +kernel)
+  exact absurd (h .exit fun _ => .running) (by decide)
 
-theorem late_writes_undone_rejects_always :
-    ¬Session.Disk.Undone (Process.undoesAlways Session.process) := by
+/-- A corollary of `last_write_decides`: a fence decides nothing while a save it flushes
+(`Disk.flushes`) is in flight, so that the name and the image are given up only once the device
+holds each save flushed for them, or its write failed, the flushed saves that follow what an ending
+and a start told among them (`flushes_follow`). -/
+theorem flushed_awaited (f : Session.Disk.Fence) (k : Session.Disk.Kind)
+    (w : Session.Disk.Kind → Session.Disk.Stands) (flushed : Session.Disk.flushes f k = true)
+    (running : w k = .running) : Session.process.fenceDecides f w = none := by
+  rw [last_write_decides f w, ← Option.not_isSome_iff_eq_none, Session.Disk.decides_isSome_iff]
+  intro over
+  refine over k ?_ running
+  revert flushed
+  cases f <;> cases k <;> decide
+
+theorem refused_leaves_nothing : Session.Disk.RefusedLeavesNothing Session.process :=
+  Session.Disk.refused_leaves_nothing_holds
+
+theorem refused_leaves_nothing_rejects_kept :
+    ¬Session.Disk.RefusedLeavesNothing (Process.keepsRefused Session.process) := by
   intro h
-  have undone :=
-    h .release [.final] 0 [.lands .final] (fun _ => none) (fun _ => some [1]) (by decide +kernel)
-      (fun k => by cases k <;> decide +kernel) .final (by decide +kernel)
-  exact absurd undone (by decide +kernel)
+  exact
+    absurd (h .replace false (fun _ => .landed) (fun _ => none) (fun _ => some [1]) .handoff)
+      (by decide)
+
+theorem refused_leaves_nothing_rejects_always :
+    ¬Session.Disk.RefusedLeavesNothing (Process.undoesAlways Session.process) := by
+  intro h
+  exact
+    absurd (h .begin true (fun _ => .landed) (fun _ => none) (fun _ => some [1]) .record)
+      (by decide)
 
 theorem flushes_follow : Session.Disk.FlushesFollow Session.process := rfl
 
@@ -595,78 +597,53 @@ theorem loop_off_disk_rejects_looks_long :
 theorem loop_off_disk_rejects_restarts_at_once :
     ¬Session.Loop.OffDisk (Process.restartsAtOnce Session.process) := by
   intro h
-  exact absurd (congrFun h.2.2.2 none) (by decide +kernel)
+  exact absurd (congrFun h.2.2.2.1 none) (by decide +kernel)
 
 theorem loop_off_disk_rejects_restarts_uncapped :
     ¬Session.Loop.OffDisk (Process.restartsUncapped Session.process) := by
   intro h
-  exact absurd (congrFun h.2.2.2 (some Session.Failures.napCapMs)) (by decide +kernel)
+  exact absurd (congrFun h.2.2.2.1 (some Session.Failures.napCapMs)) (by decide +kernel)
+
+theorem loop_off_disk_rejects_unbarred :
+    ¬Session.Loop.OffDisk (Process.barsNothing Session.process) := by
+  intro h
+  exact absurd (h.2.2.2.2 fun _ => .running) (by decide)
 
 theorem log_lines_told : Session.Loop.LinesTold Session.process := Session.Loop.lines_told_holds
 
 theorem log_lines_told_rejects_hoarding :
     ¬Session.Loop.LinesTold (Process.hoardsLines Session.process) := by
   intro h
-  exact absurd (h.2.1 (L := Unit) (fun _ => Session.Loop.logCap + 1) [.offer ()]).1
+  exact absurd (h.2 (L := Unit) (fun _ => Session.Loop.logCap + 1) [.offer ()]).1
     (by decide +kernel)
 
 theorem log_lines_told_rejects_silent :
     ¬Session.Loop.LinesTold (Process.dropsSilently Session.process) := by
   intro h
-  exact absurd (h.2.1 (L := Unit) (fun _ => Session.Loop.logCap + 1) [.offer ()]).2.2
+  exact absurd (h.2 (L := Unit) (fun _ => Session.Loop.logCap + 1) [.offer ()]).2.2
     (by decide +kernel)
 
 theorem log_lines_told_rejects_miscount :
     ¬Session.Loop.LinesTold (Process.miscountsDrops Session.process) := by
   intro h
-  exact absurd (h.2.1 (L := Unit) (fun _ => Session.Loop.logCap + 1) [.offer ()]).2.2
+  exact absurd (h.2 (L := Unit) (fun _ => Session.Loop.logCap + 1) [.offer ()]).2.2
     (by decide +kernel)
 
 theorem log_lines_told_rejects_room :
     ¬Session.Loop.LinesTold (Process.dropsWithRoom Session.process) := by
   intro h
-  exact absurd (h.2.1 (L := Unit) (fun _ => Session.Loop.logCap) [.offer ()]).2.2
+  exact absurd (h.2 (L := Unit) (fun _ => Session.Loop.logCap) [.offer ()]).2.2
     (by decide +kernel)
 
 theorem log_lines_told_rejects_eviction :
     ¬Session.Loop.LinesTold (Process.evictsQueued Session.process) := by
   intro h
-  exact absurd (h.2.1 (L := Unit) (fun _ => Session.Loop.logCap) [.offer (), .offer ()]).2.2
+  exact absurd (h.2 (L := Unit) (fun _ => Session.Loop.logCap) [.offer (), .offer ()]).2.2
     (by decide +kernel)
 
 theorem log_lines_told_rejects_zero_note :
     ¬Session.Loop.LinesTold (Process.notesNone Session.process) := by
   intro h
-  exact absurd (h.2.1 (L := Unit) (fun _ => 1) [.offer (), .take]).2.1 (by decide +kernel)
-
-theorem log_lines_told_rejects_exec :
-    ¬Session.Loop.LinesTold (Process.execsBeforeLog Session.process) := by
-  intro h
-  exact absurd (congrFun (congrFun h.2.2.1 .replace) .log) (by decide)
-
-theorem log_lines_told_rejects_release :
-    ¬Session.Loop.LinesTold (Process.releasesAfterLog Session.process) := by
-  intro h
-  exact absurd (congrFun (congrFun h.2.2.1 .release) .log) (by decide)
-
-theorem log_lines_told_rejects_exit :
-    ¬Session.Loop.LinesTold (Process.exitsUndrained Session.process) := by
-  intro h
-  exact absurd h.2.2.2 (by decide)
-
-theorem log_lines_told_rejects_before_final :
-    ¬Session.Loop.LinesTold (Process.releasesBeforeFinal Session.process) := by
-  intro h
-  exact absurd (congrFun (congrFun h.2.2.1 .release) .final) (by decide)
-
-/-- A corollary of `log_lines_told`, which states the writes each fence waits for: a fence waits
-for each save it flushes (`Disk.flushes`), so that the name and the image are given up only once
-the device holds each save flushed for them, the flushed saves that follow what an ending and a
-start told among them (`flushes_follow`). -/
-theorem flushed_awaited (f : Session.Disk.Fence) (k : Session.Disk.Kind)
-    (flushed : Session.Disk.flushes f k = true) : Session.process.fenceWaits f k = true := by
-  rw [log_lines_told.2.2.1]
-  revert flushed
-  cases f <;> cases k <;> decide
+  exact absurd (h.2 (L := Unit) (fun _ => 1) [.offer (), .take]).2.1 (by decide +kernel)
 
 end Linger

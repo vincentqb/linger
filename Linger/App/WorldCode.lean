@@ -157,9 +157,9 @@ def refusing {α : Type} (checks : IO α) (go : α → IO Answer) : IO Answer :=
 /-- Run `act`, one of linger's own entries that runs a session's daemon in this process, with the
 threads its image starts before its daemon's first round (`Daemon.Writers.start`), which make the
 calls of its loop that can wait on a disk or on another process, and give its answer once they
-stopped (`Daemon.Writers.stop`). When one did not end in time, as a log that takes no more holds
-its thread, the process exits at once with the code of that answer, `cli.uncaught`'s for a failure
-`act` threw, and writes nothing more, since its log may take no more. -/
+stopped (`Daemon.Writers.stop`), when its log holds each line offered it. When a call of one is not
+over, as a look that a stopped process holds up, the process exits at once without it, with the
+code of that answer: a failure `act` threw is said and answered as `main` says and answers one. -/
 private def daemonEntry (act : IO Answer) : IO Answer := do
   Linger.Session.Shell.Daemon.Writers.start
   let result ← act.toBaseIO
@@ -169,10 +169,13 @@ private def daemonEntry (act : IO Answer) : IO Answer := do
       return answer
     | .error err =>
       throw err
-  let answer :=
+  let answer ←
     match result with
-    | .ok answer => answer
-    | .error _ => Linger.App.cli.uncaught
+    | .ok answer =>
+      pure answer
+    | .error err =>
+      IO.eprint (Linger.App.cli.render { text := toString err })
+      pure Linger.App.cli.uncaught
   IO.Process.exit (Linger.App.cli.code answer).toUInt8
 
 /-- Run one session command and give its answer, whose code is its exit status: a command line is

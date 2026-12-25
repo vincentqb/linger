@@ -330,7 +330,7 @@ def dismiss (name : String) (deadline : Nat) : IO Bool := do
       -- the end records `dismiss` adds: the name's
       for ended in (Linger.Import.impl.dismiss records name).endings do
         unless records.endings.contains ended do
-          Record.save ended Linger.Import.impl.dismissal
+          Record.save ended (flush := true) Linger.Import.impl.dismissal
       return true
 
 /-- A failed live observation must not export a stale startup directory.

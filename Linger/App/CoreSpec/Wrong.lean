@@ -699,8 +699,8 @@ def Client.listensForAnHour {V : Type} (K : Client.Policy V) : Client.Policy V :
 
 /-- A wrong client: `K`, but a command whose daemon took its request waits an hour more for that
 daemon to say whether the program started, so that one whose daemon hung past its commit point, as
-one whose first writes wait on a FIFO does, says so an hour later. The headline that each wait is
-the one linger states rejects it. -/
+one a signal stopped does, says so an hour later. The headline that each wait is the one linger
+states rejects it. -/
 @[expose]
 def Client.waitsOnTakerForAnHour {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with takenWaitMs := 3600000 }
@@ -719,17 +719,17 @@ the one linger states rejects it. -/
 def Client.looksForAnHour {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with heldNameMs := 3600000 }
 
-/-- A wrong client: `K`, but it looks at a name held while its session ends for as long as linger
-did before its daemon waited for its disk, the drain and the stop sequence's waits, which a late
-write at a fence outlasts. The headline that a fence's waits fit every client's patience rejects
-it. -/
+/-- A wrong client: `K`, but it looks at a name held while its session ends for as long as the stop
+sequence's waits alone, which a program that outlasts each of them takes whole, so that it gives up
+on a daemon as that daemon begins to answer. The headline that what a clock decides of a daemon's
+disk fits every client's patience rejects it. -/
 @[expose]
 def Client.holdsForTheStop {V : Type} (K : Client.Policy V) : Client.Policy V :=
-  { K with heldNameMs := Session.drainTimeoutMs + (Session.Stop.ending.map (·.wait)).sum }
+  { K with heldNameMs := (Session.Stop.ending.map (·.wait)).sum }
 
 /-- A wrong client: `K`, but a command whose daemon took its request waits a second more for that
-daemon to say whether the program started, less than a start's late fence. The headline that
-a fence's waits fit every client's patience rejects it. -/
+daemon to say whether the program started, less than a loaded host takes to start one. The headline
+that what a clock decides of a daemon's disk fits every client's patience rejects it. -/
 @[expose]
 def Client.waitsOnTakerBriefly {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with takenWaitMs := 1000 }

@@ -281,34 +281,29 @@ private def stateFiles (e : Env) : IO (List String) := do
 
 /-- What a daemon begun as `__handed` and `words` did, handed `entries` on its descriptor 3 as a
 command hands its environment (`Start.handEnvironment`), its request's report at `report`, whose
-wait lock this holds and whose ticket it makes, as a command does, since a daemon removes a report
-no command waits for: the report, once the daemon wrote one within the hang bound, whether the
-daemon had ended, and what it said on standard error, at `said`. It waits until the daemon has
-reported, has ended or listens at `socket`, and leaves a daemon that started its session running.
-After a report that it started nothing it does as a command does, since that daemon waits for the
-command to take its report or end its wait (`reportTaken`): it takes the report, reads what the
-daemon said, ends its wait, deleting the lock's file as it holds it and letting the lock go, and
-then waits until the daemon has ended. Otherwise it reads what the daemon said once it is done,
-and its wait ends so. -/
+command this stands for (`standFor`), since a daemon starts nothing for a command that went and
+removes a report no command waits for: the report, once the daemon wrote one within the hang bound,
+whether the daemon had ended, and what it said on standard error, at `said`. It waits until the
+daemon has reported, has ended or listens at `socket`, and leaves a daemon that started its session
+running. After a report that it started nothing it does as a command does, since that daemon waits
+for the command to take its report or end its wait (`reportTaken`): it takes the report, reads what
+the daemon said, ends its wait, deleting the lock's file as it holds it and letting the lock go, and
+then waits until the daemon has ended. Otherwise it reads what the daemon said once it is done, and
+its wait ends so. -/
 private def handed (e : Env) (report said socket : String) (entries : List (List UInt8))
     (words : Array String) : IO (Option (Option Linger.Session.Start.Report) × Bool × String) := do
-  let lock := s!"{report}.wait"
-  let held ← Os.Shell.flock Linger.Os.Env.fileMode lock
-  if held < 0 then
-    throw (IO.userError s!"another process holds the wait lock {lock}")
-  let wait := held.toUInt64.toUInt32
+  let wait ← standFor report
   -- the wait ends once, as a command's does (`endWait`)
   let waiting ← IO.mkRef true
   let endWait : IO Unit := do
     if ← waiting.get then
       waiting.set false
       try
-        Os.Shell.unlinkHeld wait lock
+        Os.Shell.unlinkHeld wait s!"{report}.wait"
       catch _ =>
         pure ()
       Os.Shell.close wait
   try
-    IO.FS.writeFile s!"{report}.ticket" ""
     let child ←
       launch <|
           spawnGuarded

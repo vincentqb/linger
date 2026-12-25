@@ -3023,10 +3023,19 @@ end Attach
 
 namespace Disk
 
-/-- How long a daemon waits at a fence for its off-loop writes to land before it decides without
-them: five seconds. -/
+/-- How long after a daemon asked a save it tells that the save is late: five seconds, which decides
+nothing: each attached client's title says so (`Event.checkpointLate`), and the daemon goes on
+waiting for the save's end. -/
 @[expose]
-def waitMs : Nat := 5000
+def lateMs : Nat := 5000
+
+/-- The longest an upgrade holds its session still while the writes its exec waits for are in
+flight: five seconds, after which the daemon refuses the upgrade and serves on. An upgrade's fence
+alone waits by the clock: the image that takes the session over starts from the state the handoff
+holds, so that the daemon steps nothing between the handoff and the exec, and a disk that never
+answered would hold the session still for good. -/
+@[expose]
+def stillMs : Nat := 5000
 
 /-- The margin each client's patience keeps over the longest path to a fence's answer: one reply's
 silence (`replyMs`), the longest a client's last look waits for its answer. -/
@@ -3043,80 +3052,52 @@ inductive Kind where
   | record
   /-- The name's final screen: its save, or its removal. -/
   | final
-  /-- An upgrade's handoff. -/
+  /-- An upgrade's handoff: its save, or its removal. -/
   | handoff
   /-- The lines of the daemon's log that its loop handed its log's writer, on disk once the writer
   has written each, with the notes of those it dropped. -/
   | log
   deriving Repr, DecidableEq
 
-/-- The points at which a daemon waits for its writes before it goes on. -/
+/-- Every kind of a daemon's disk writes, each once. -/
+@[expose]
+def kinds : List Kind := [.checkpoint, .record, .final, .handoff, .log]
+
+/-- The points at which a daemon waits for its writes before it goes on, each named for what it
+guards. -/
 inductive Fence where
-  /-- Giving the name up, once the checkpoint, the end record and the final screen are on disk,
-  each save of them flushed. -/
-  | release
-  /-- An upgrade's exec, once each write in flight is on disk, its checkpoint, its handoff and the
-  lines of its log among them. -/
-  | replace
   /-- A new program's start, once its running record is in place and the name's earlier final
   screen is gone. -/
   | begin
+  /-- An upgrade's exec, once each write in flight is on disk, its checkpoint, its handoff and the
+  lines of its log among them. -/
+  | replace
+  /-- Giving the name up, once the checkpoint, the end record and the final screen are on disk, each
+  save of them flushed. -/
+  | release
+  /-- The end of the daemon's process, once its log holds each line its loop offered it. -/
+  | exit
   deriving Repr, DecidableEq
 
-/-- What a daemon does at a fence. -/
-inductive Next where
-  /-- Every write landed in time: what the fence guards goes ahead. -/
-  | proceed
-  /-- Keep the name, answering every request, until the last write lands. -/
-  | hold
-  /-- Refuse the upgrade, saying why, and keep serving in this image. -/
-  | refuse
-  /-- Start nothing, saying why, and undo the start's writes as each lands. -/
-  | fail
-  deriving Repr, DecidableEq
-
-/-- What a fence goes on to do, from whether every write it waits on landed in time. -/
-@[expose]
-def nextOf : Fence → Bool → Next
-  | _, true => .proceed
-  | .release, false => .hold
-  | .replace, false => .refuse
-  | .begin, false => .fail
-
-/-- Whether a fence that decided late undoes a write of a kind once it lands: a refused upgrade's
-handoff, and every write of a start that started nothing but the lines of its log, which no fence
-takes back. -/
-@[expose]
-def undoes : Fence → Kind → Bool
-  | .replace, .handoff => true
-  | _, .log => false
-  | .begin, _ => true
-  | _, _ => false
-
-/-- Whether a fence gives the name up, once every write it waits on landed: a release, whatever
-it decided, and a start that started nothing. -/
-@[expose]
-def releases : Fence → Next → Bool
-  | .release, _ => true
-  | .begin, .fail => true
-  | _, _ => false
-
-/-- Whether a fence waits for a write of a kind in flight: giving the name up, for each write in
-flight but the lines of its log, which its exit waits for (`Process.exitLogMs`); an upgrade's exec,
+/-- Whether a fence waits for a write of a kind in flight: a new program's start, for its running
+record and the removal of the name's earlier final screen, neither flushed to the device, and for no
+save: a start waits for no checkpoint, and its session's first save follows it; an upgrade's exec,
 for each write in flight, the lines of its log among them, so that the image it replaces loses no
-line of its log; and a new program's start, for its running record and the removal of the name's
-earlier final screen, neither flushed to the device, and for no save: a start waits for no
-checkpoint, and its session's first save follows it. Telling how a session ended waits for no
-write: its daemon answers of the ended session from memory for as long as it holds the name
-(`Next.hold`), and gives it up only once the final screen is on disk. -/
+line of its log; giving the name up, for each write in flight but the lines of its log, so that a
+log that stalls holds up no name; and the end of the daemon's process, for those lines, the writes
+that outlive its name. Telling how a session ended waits for no write: its daemon answers of the
+ended session from memory for as long as it holds the name, and gives it up only once the final
+screen is on disk. -/
 @[expose]
 def waitsFor : Fence → Kind → Bool
-  | .release, .log => false
-  | .release, _ => true
-  | .replace, _ => true
   | .begin, .record => true
   | .begin, .final => true
   | .begin, _ => false
+  | .replace, _ => true
+  | .release, .log => false
+  | .release, _ => true
+  | .exit, .log => true
+  | .exit, _ => false
 
 /-- Whether a save of a kind that a fence waits for is flushed to the device before the fence
 decides: a save of the checkpoint, the end record or the final screen at a fence that gives
@@ -3131,102 +3112,70 @@ removal. -/
 @[expose]
 def flushes : Fence → Kind → Bool
   | .begin, _ => false
+  | .exit, _ => false
   | _, .handoff => false
   | _, .log => false
-  | .release, _ => true
   | .replace, _ => true
+  | .release, _ => true
 
-/-- What a fence hears. -/
-inductive Op where
-  /-- The write of this kind is in place, flushed to the device where its fence flushes it
-  (`flushes`), and none of that kind is in flight any more. -/
-  | lands (k : Kind)
-  /-- The write of this kind failed, leaving the disk as it was, and none of that kind is in
-  flight any more. -/
-  | fails (k : Kind)
-  /-- The monotonic clock reads `now`. -/
-  | tick (now : Nat)
+/-- How the last write of a kind that a daemon asked stands. -/
+inductive Stands where
+  /-- It is in flight: it was asked, and it is not over. -/
+  | running
+  /-- It is over and in place, flushed to the device where its fence flushes it (`flushes`); or none
+  was asked. -/
+  | landed
+  /-- It is over and failed, leaving the disk as it was. -/
+  | failed
   deriving Repr, DecidableEq
 
-/-- What a fence asks of its daemon. -/
-inductive Act where
-  /-- Go on as this says. -/
-  | next (n : Next)
-  /-- Put back what the disk held of this kind before the fence. -/
-  | undo (k : Kind)
-  /-- Give the name up. -/
-  | release
-  deriving Repr, DecidableEq
-
-/-- The decision an act tells, if it tells one. -/
+/-- How many of the writes a fence waits for are in flight, of how the last write of each kind
+stands. -/
 @[expose]
-def Act.next? : Act → Option Next
-  | .next n => some n
-  | _ => none
+def inFlight (f : Fence) (w : Kind → Stands) : Nat :=
+  kinds.countP fun k => waitsFor f k && w k == .running
 
-/-- A fence's run, from a gate, as it hears `ops` one after another: the gate it leaves and the
-acts it asked, in order. -/
+/-- Whether a write a fence waits for failed, of how the last write of each kind stands. -/
 @[expose]
-def run {G : Type} (hear : G → Op → G × List Act) (g : G) : List Op → G × List Act
-  | [] => (g, [])
-  | op :: ops => ((run hear (hear g op).1 ops).1, (hear g op).2 ++ (run hear (hear g op).1 ops).2)
+def anyFailed (f : Fence) (w : Kind → Stands) : Bool :=
+  kinds.any fun k => waitsFor f k && w k == .failed
 
-/-- What a fence hears before its deadline: every op before the first tick at or past it. -/
+/-- Whether what a fence guards goes ahead though a write it waited for failed: giving the name up
+and the end of the process, which no later write would make good, and which the daemon's log tells;
+and neither a program's start nor an upgrade's exec, which a write that failed refuses. -/
 @[expose]
-def inTime (deadline : Nat) (ops : List Op) : List Op :=
-  ops.takeWhile fun op =>
-    match op with
-    | .tick now => decide (now < deadline)
-    | _ => true
+def survives : Fence → Bool
+  | .begin => false
+  | .replace => false
+  | .release => true
+  | .exit => true
 
-/-- Whether a fence hears a tick at or past its deadline. -/
+/-- **What a fence decides of its writes**, of how the last write of each kind stands, and of
+nothing else, no clock among it: nothing while one it waits for is in flight, however long that one
+takes, and once none is, whether what it guards goes ahead: it does when each landed, and, where one
+failed, as `survives` says. -/
 @[expose]
-def late (deadline : Nat) (ops : List Op) : Bool :=
-  ops.any fun op =>
-    match op with
-    | .tick now => decide (deadline ≤ now)
-    | _ => false
+def decides (f : Fence) (w : Kind → Stands) : Option Bool :=
+  if inFlight f w = 0 then some (survives f || !anyFailed f w) else none
 
-/-- Whether every write a fence waits on landed in `ops`. -/
+/-- Whether a fence whose guarded step was refused puts back a write of a kind that landed: a
+refused start's, its running record and the removal of the name's earlier final screen, so that the
+name holds what it held; and a refused upgrade's handoff, which no image will read. -/
 @[expose]
-def allLand (waits : List Kind) (ops : List Op) : Bool := waits.all fun k => ops.contains (.lands k)
+def undoes : Fence → Kind → Bool
+  | .begin, .record => true
+  | .begin, .final => true
+  | .replace, .handoff => true
+  | _, _ => false
 
-/-- Whether every write a fence waits on is over in `ops`: it landed or it failed. -/
+/-- What the disk holds of a kind once a fence's writes are over, of how the last write of each kind
+stands (`w`), what the disk held before the fence (`before`), what each write writes (`writes`) and
+whether the daemon then puts the kind's write back (`back`): a write that landed left its bytes, one
+that failed changed nothing, and a write put back leaves what was there before it. -/
 @[expose]
-def allDone (waits : List Kind) (ops : List Op) : Bool :=
-  waits.all fun k => ops.contains (.lands k) || ops.contains (.fails k)
-
-/-- Whether a write a fence waits on failed in `ops`. -/
-@[expose]
-def anyFails (waits : List Kind) (ops : List Op) : Bool :=
-  waits.any fun k => ops.contains (.fails k)
-
-/-- What a fence decides of what it heard, by its deadline: that its writes landed in time, once
-it heard anything and each landed before the deadline; that they did not, once it heard the
-deadline pass first or one of them fail before it; and nothing yet, otherwise. -/
-@[expose]
-def decision (waits : List Kind) (deadline : Nat) (ops : List Op) : Option Bool :=
-  if !ops.isEmpty && allLand waits (inTime deadline ops) then some true
-  else if late deadline ops || anyFails waits (inTime deadline ops) then some false else none
-
-/-- What the disk holds of each kind as a fence's run goes, from what it held before the fence
-(`before`) and what the fence's writes write (`writes`): a write that lands holds its bytes, one
-that fails changes nothing, and then each undo the fence asks puts back what was there before. -/
-@[expose]
-def files {G : Type} (hear : G → Op → G × List Act) (before writes : Kind → Option (List UInt8)) :
-    G → (Kind → Option (List UInt8)) → List Op → Kind → Option (List UInt8)
-  | _, held, [] => held
-  | g, held, op :: ops =>
-    files hear before writes (hear g op).1
-      ((hear g op).2.foldl
-        (fun disk act =>
-          match act with
-          | .undo k => fun j => if j = k then before k else disk j
-          | _ => disk)
-        (match op with
-        | .lands k => fun j => if j = k then writes k else held j
-        | _ => held))
-      ops
+def left (back : Kind → Bool) (w : Kind → Stands) (before writes : Kind → Option (List UInt8))
+    (k : Kind) : Option (List UInt8) :=
+  if w k = .landed ∧ back k = false then writes k else before k
 
 end Disk
 
@@ -3284,8 +3233,8 @@ def Call.writer : Call → Writer
 inductive Await where
   /-- It never waits for it: it hears the call's end in a later round. -/
   | never
-  /-- It waits for it only at a fence, which waits `Process.diskWaitMs` at most. -/
-  | fence
+  /-- It waits for it only before an upgrade's exec, this many milliseconds at most. -/
+  | upgrade (ms : Nat)
   /-- It waits for it this many milliseconds at most. -/
   | upTo (ms : Nat)
   deriving Repr, DecidableEq
@@ -3339,19 +3288,18 @@ at a name's socket whose connect failed comes to, what one ask of a daemon's `in
 what a start and a resume of a name come to, how a request's ticket decides whether its program runs
 and what the command that asked answers, and whether the daemon keeps the records of a request whose
 program did not run; the program, environment, reset, metadata and record fields a start gives and
-the status of a program that could not start and of a start whose first writes did not reach the
-disk; how a command hands its environment to the daemon it begins and how much of it the daemon
-reads, and how, and how long it waits for each part; the descriptors an upgrade's exec keeps,
-whether a binary takes a handoff and whether an upgrade proceeds, what a binary's probes print and
-how a daemon reads them, and how much of a probe's answer it reads and holds; what a session's
-daemon listens on, and which of its files' times it refreshes, and when; what a daemon that takes a
-session over from one that hands nothing over does next; how long its fences wait for its writes,
-what it holds of a fence, how a fence opens and what it does with what it hears, whether a fence
-bars an upgrade, which writes each fence waits for and whether they are flushed before it decides;
-and the threads it starts as its image
-starts and how long after a try to start one that failed it tries again, which of them its loop
-hands each call that can wait on a disk or on another process to and how it waits for each, how it
-holds the lines of its log for their writer, and how long its exit waits for the last of them. -/
+the status of a program that could not start and of a start one of whose first writes failed; how a
+command hands its environment to the daemon it begins and how much of it the daemon reads, and how,
+and how long it waits for each part; the descriptors an upgrade's exec keeps, whether a binary takes
+a handoff and whether an upgrade proceeds, what a binary's probes print and how a daemon reads them,
+and how much of a probe's answer it reads and holds; what a session's daemon listens on, and which
+of its files' times it refreshes, and when; what a daemon that takes a session over from one that
+hands nothing over does next; what its fences decide of its writes, whether those a fence waits for
+are flushed before it decides and which a refusal puts back, when it tells a save late,
+and how long an upgrade holds its session still for its writes and what bars one; and the threads it
+starts as its image starts and how long after a try to start one that failed it tries again, which
+of them its loop hands each call that can wait on a disk or on another process to and how it waits
+for each, and how it holds the lines of its log for their writer. -/
 structure Process where
   /-- The signals a session's ending sends its processes, in order, each to the program alone or
   to its whole group and with the time it then waits for them to end. -/
@@ -3450,9 +3398,9 @@ structure Process where
   reset : Spawn.Reset
   /-- The status `start` returns for a program that could not start, from why. -/
   failureStatus : Spawn.Failure → UInt8
-  /-- What a start answers whose session's first writes, before its program starts, did not reach
-  the disk, from whether its fence's deadline passed before they landed, rather than one failing. -/
-  unsaved : Bool → Linger.Os.Answer
+  /-- What a start answers when one of its session's first writes, which its program waits for,
+  failed. -/
+  unsaved : Linger.Os.Answer
   /-- What a session's `info` reports of its start, of its name, its program's pid, when it
   started, its command, the directory its program runs in and a resume's saved directory. -/
   metadata : String → String → String → String → String → Option String → List (String × String)
@@ -3518,20 +3466,19 @@ structure Process where
   /-- What a daemon that takes a session over from one that hands nothing over does next, of
   whether each step it ran passed, in order (`Takeover.next`). -/
   takeover : List Bool → Takeover.Next
-  /-- How long, in milliseconds, a daemon waits at a fence for its off-loop writes to land before
-  it decides without them. -/
-  diskWaitMs : Nat
-  /-- What a daemon holds of a fence it waits at. -/
-  Gate : Type
-  /-- The gate a fence opens with, of the writes in flight it waits on and when it began. -/
-  gateOf : Disk.Fence → List Disk.Kind → Nat → Gate
-  /-- What a fence does with what it hears: the gate it leaves and what it asks of its daemon, in
-  order. -/
-  hear : Gate → Disk.Op → Gate × List Disk.Act
-  /-- Whether a fence bars every upgrade while it holds this gate. -/
-  bars : Gate → Bool
-  /-- Whether a fence waits for a write of a kind in flight. -/
-  fenceWaits : Disk.Fence → Disk.Kind → Bool
+  /-- How long, in milliseconds, after a daemon asked a save it tells that the save is late. -/
+  lateMs : Nat
+  /-- The longest, in milliseconds, an upgrade holds its session still while the writes its exec
+  waits for are in flight, before the daemon refuses it. -/
+  stillMs : Nat
+  /-- What a fence decides of how the last write of each kind stands: nothing yet, `none`, or
+  whether what it guards goes ahead. -/
+  fenceDecides : Disk.Fence → (Disk.Kind → Disk.Stands) → Option Bool
+  /-- Whether a daemon puts back a write of a kind that landed at a fence, of whether what the fence
+  guards went ahead. -/
+  putsBack : Disk.Fence → Bool → Disk.Kind → Bool
+  /-- Whether a daemon refuses an upgrade at once, of how the last write of each kind stands. -/
+  bars : (Disk.Kind → Disk.Stands) → Bool
   /-- Whether a save of a kind that a fence waits for is flushed to the device before the fence
   decides. -/
   fenceFlushes : Disk.Fence → Disk.Kind → Bool
@@ -3553,9 +3500,6 @@ structure Process where
   /-- What a daemon's log's writer writes next of the lines held for it, and the lines it leaves,
   `none` when it has nothing to write. -/
   take : {L : Type} → Loop.Lines L → Option (List (Loop.Entry L) × Loop.Lines L)
-  /-- How long, in milliseconds, a daemon's exit waits for its log's writer to write the lines held
-  for it. -/
-  exitLogMs : Nat
 
 namespace Failures
 
@@ -3613,59 +3557,28 @@ end Failures
 
 namespace Disk
 
-/-- **A late write is told, never waited on in silence** (`late_disk_told`), of a daemon's process
-(`P`), whose fences open with the writes in flight they wait on and the time they began
-(`gateOf`), hear each write land or fail, once, and the clock (`hear`), and bar upgrades (`bars`):
-a fence decides once, as `decision` says by its deadline, `since + P.diskWaitMs`: when every write
-landed in time, what it guards proceeds, and otherwise, at the deadline or at once when a write
-fails, it goes on as `nextOf` says, holding the name, refusing an upgrade or starting nothing; it
-undoes each write that `undoes` names once that write landed and
-the fence decided late, exactly once; it gives the name up, where `releases` says it does, exactly
-once and as its last act, once every write it waits on is over; and it bars every upgrade exactly
-while it decided late and a write of it is in flight. -/
+/-- **The last write decides a fence** (`last_write_decides`), of a daemon's process (`P`): a fence
+decides once none of the writes it waits for (`waitsFor`) is in flight, and never before, of how
+each ended and of nothing else, as `decides` says. No clock decides one, so that a disk that is only
+slow refuses nothing, no fence goes ahead over a write in flight, and a write that will never land
+lets a release go once it failed; an upgrade's exec and the end of the process, which wait for the
+lines of the log, lose none of them; and giving the name up waits for none, so that a log that
+stalls holds up no name. -/
 @[expose, reducible]
-def Told (P : Process) : Prop :=
-  ∀ (f : Fence) (waits : List Kind) (since : Nat) (ops : List Op),
-    (∀ k, ops.count (.lands k) + ops.count (.fails k) ≤ 1) →
-      (run P.hear (P.gateOf f waits since) ops).2.filterMap Act.next? =
-          ((decision waits (since + P.diskWaitMs) ops).map (nextOf f)).toList ∧
-        (∀ k,
-          (run P.hear (P.gateOf f waits since) ops).2.count (.undo k) =
-            if
-                decision waits (since + P.diskWaitMs) ops = some false ∧
-                  undoes f k = true ∧ k ∈ waits ∧ Op.lands k ∈ ops then
-              1
-            else 0) ∧
-        (run P.hear (P.gateOf f waits since) ops).2.count .release =
-          (if
-              (decision waits (since + P.diskWaitMs) ops).map (fun b => releases f (nextOf f b)) =
-                  some true ∧
-                allDone waits ops = true then
-            1
-          else 0) ∧
-        (Act.release ∈ (run P.hear (P.gateOf f waits since) ops).2 →
-          (run P.hear (P.gateOf f waits since) ops).2.getLast? = some .release) ∧
-        P.bars (run P.hear (P.gateOf f waits since) ops).1 =
-          (decision waits (since + P.diskWaitMs) ops == some false && !allDone waits ops)
+def LastWriteDecides (P : Process) : Prop := ∀ f w, P.fenceDecides f w = decides f w
 
-/-- **A late upgrade or start leaves nothing** (`late_writes_undone`), of a daemon's process
-(`P`): once every write a fence waits on is over, each once, the disk holds, of each, what the
-write wrote when it landed, unless the fence decided late and undoes that kind, a refused
-upgrade's handoff and each write of a start that started nothing, and otherwise what it held
-before the fence; an ending's late record, final screen and checkpoint stay. -/
+/-- **What a fence refused leaves nothing** (`refused_leaves_nothing`), of a daemon's process (`P`):
+once a fence's writes are over, the disk holds, of each kind, what a write that landed wrote, and
+what it held before where the write failed, or where the daemon refused what the fence guards and
+the write is that step's own (`undoes`): a refused start leaves its name's record and final screen
+as they were, and a refused upgrade no handoff; and a step that went ahead, or a write that is not
+its own, as an ending's record or an upgrade's checkpoint, is never put back. -/
 @[expose, reducible]
-def Undone (P : Process) : Prop :=
-  ∀ (f : Fence) (waits : List Kind) (since : Nat) (ops : List Op)
-    (before writes : Kind → Option (List UInt8)),
-    allDone waits ops = true →
-      (∀ k, ops.count (.lands k) + ops.count (.fails k) ≤ 1) →
-      ∀ k ∈ waits,
-        files P.hear before writes (P.gateOf f waits since) before ops k =
-          if
-              Op.lands k ∈ ops ∧
-                ¬(decision waits (since + P.diskWaitMs) ops = some false ∧ undoes f k = true) then
-            writes k
-          else before k
+def RefusedLeavesNothing (P : Process) : Prop :=
+  ∀ (f : Fence) (ahead : Bool) (w : Kind → Stands) (before writes : Kind → Option (List UInt8))
+    (k : Kind),
+    left (P.putsBack f ahead) w before writes k =
+      if w k = .landed ∧ (ahead = true ∨ undoes f k = false) then writes k else before k
 
 /-- **A fence flushes where it gives something up, and only there** (`flushes_follow`), of a
 daemon's process (`P`): a save a fence waits for is flushed to the device before the fence decides
@@ -3680,12 +3593,14 @@ end Disk
 namespace Loop
 
 /-- How a daemon's loop waits for each call it hands off, of its process (`P`): for a write, only
-at a fence, which waits `P.diskWaitMs` at most (`late_disk_told`); for a refresh and a name, never;
-for a look, `lookMs` at most, and then it answers as for a look that failed; and for a probe, its
-answer and then its kill's end, `P.probeMs` each, as an upgrade's path counts them. -/
+before an upgrade's exec, `P.stillMs` at most, since the daemon steps no event between an upgrade's
+handoff and its exec, and at no other fence, where it goes on serving until the last write decides
+(`last_write_decides`); for a refresh and a name, never; for a look, `lookMs` at most, and then it
+answers as for a look that failed; and for a probe, its answer and then its kill's end, `P.probeMs`
+each, as an upgrade's path counts them. -/
 @[expose]
 def awaitsOf (P : Process) : Call → Await
-  | .write _ => .fence
+  | .write _ => .upgrade P.stillMs
   | .refresh => .never
   | .name => .never
   | .look => .upTo lookMs
@@ -3695,22 +3610,25 @@ def awaitsOf (P : Process) : Call → Await
 its loop would make that can wait on a disk or on another process, a write or a removal of its
 files, its log's lines among them, a refresh of their times, the name a line says, a look at its
 program's foreground and an upgrade's probe, it hands to one of the threads it starts as its image
-starts (`writers`), and makes none itself unless that thread
-could not start, as on a host at its limit of processes: it then makes that thread's calls itself
-until a try to start it again succeeds, and it tries again at a deadline of its poll, and not after
-a nap, as long after each try that failed as it naps after a failed round (`Failures.nap`), so that
-a host that stays at its limit costs it a try a second, and the thread is back within a second of
-the host's having room; calls that wait on different things, the disk and the device its saves flush
-to, the log, another process's memory or a binary it runs (`Call.writer`), go to different threads,
-so that none waits behind another; and its loop waits for a call only as `awaitsOf` says, so that a
-disk or a process that stalls holds up its answers to its clients and the output it relays no
-longer than that: at a fence, which steps no event while it waits, `P.diskWaitMs`; for a look,
-`lookMs`; and for an upgrade's probe, `P.probeMs + P.probeMs`. -/
+starts (`writers`), and makes none itself unless that thread could not start, as on a host at its
+limit of processes: it then makes that thread's calls itself until a try to start it again succeeds,
+and it tries again at a deadline of its poll, and not after a nap, as long after each try that
+failed as it naps after a failed round (`Failures.nap`), so that a host that stays at its limit
+costs it a try a second, and the thread is back within a second of the host's having room; calls
+that wait on different things, the disk and the device its saves flush to, the log, another
+process's memory or a binary it runs (`Call.writer`), go to different threads, so that none waits
+behind another; and its loop waits for a call only as `awaitsOf` says, so that a disk or a process
+that stalls holds up its answers to its clients and the output it relays no longer than that: before
+an upgrade's exec, `P.stillMs`; for a look, `lookMs`; and for an upgrade's probe, `P.probeMs +
+P.probeMs`; and while an upgrade's handoff, or its removal, is in flight, it refuses every other
+upgrade at once (`P.bars`), so that a disk that stalls holds the session still once, and not once
+for each command that asks to hand it over. -/
 @[expose, reducible]
 def OffDisk (P : Process) : Prop :=
   (∀ c : Call, ∃ w ∈ P.writers, P.callOn c = some w) ∧
     (∀ c c' : Call, c.writer ≠ c'.writer → P.callOn c ≠ P.callOn c') ∧
-    (∀ c : Call, P.awaits c = awaitsOf P c) ∧ P.restartAfter = Failures.nap P
+    (∀ c : Call, P.awaits c = awaitsOf P c) ∧
+    P.restartAfter = Failures.nap P ∧ ∀ w, P.bars w = (w .handoff == .running)
 
 /-- The bytes of the lines a daemon holds for its log, of a measure of each line's (`size`). -/
 @[expose]
@@ -3783,23 +3701,19 @@ def told {L : Type} (lines : List L) (kept : List Bool) : List (Entry L) :=
 hands each line of its log to its log's writer through a queue of at most `logCap` bytes, so that a
 log that stalls holds up no answer and fills no memory; a line joins the queue when it fits beside
 the lines it holds and is otherwise dropped, and a line that joined is never dropped later
-(`keptOf`); once the writer has written all the queue holds, its log holds each line that joined,
-in the order offered, and tells between any two of them, and after the last, as many lines dropped
-as were dropped there (`tally`, `told`), and no note of none dropped; an upgrade's exec waits for
-the lines of its log as for its checkpoint and its handoff (`Disk.waitsFor`), and its daemon offers
-its log no line from the fence's start to the exec, so that a log that is late refuses the upgrade,
-told, as a late checkpoint does (`late_disk_told`), and the image it replaces loses no line of its
-log; giving its name up waits for none of them, so that a log that stalls holds up no name; and its
-exit waits `Disk.waitMs` at most for the last lines of its log. -/
+(`keptOf`); once the writer has written all the queue holds, its log holds each line that joined, in
+the order offered, and tells between any two of them, and after the last, as many lines dropped as
+were dropped there (`tally`, `told`), and no note of none dropped. An upgrade's exec and the end of
+the daemon's process wait until the writer has written them all, and giving the name up waits for
+none of them (`last_write_decides`). -/
 @[expose, reducible]
 def LinesTold (P : Process) : Prop :=
   P.logCap = logCap ∧
-    (∀ {L : Type} (size : L → Nat) (ops : List (LineOp L)),
+    ∀ {L : Type} (size : L → Nat) (ops : List (LineOp L)),
       (runLines P size ops).1.bytes size ≤ P.logCap ∧
         Entry.dropped 0 ∉ (runLines P size ops).2 ∧
         tally (runLines P size (ops ++ List.replicate (ops.length + 1) LineOp.take)).2 =
-          tally (told (offered ops) (keptOf P.logCap size ops))) ∧
-    P.fenceWaits = Disk.waitsFor ∧ P.exitLogMs = Disk.waitMs
+          tally (told (offered ops) (keptOf P.logCap size ops))
 
 end Loop
 

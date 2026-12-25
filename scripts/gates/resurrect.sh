@@ -43,7 +43,7 @@ for tie in \
   'let some [(]_, panes[)] ← latest [|] return [[][]] return [(]Linger[.]Display[.]View[.]byName Linger[.]Display[.]listing[.]before [(]·[.]name[)] [(]Linger[.]Import[.]impl[.]listed records panes[)][)][.]map sourceRow' \
   'let contents ← capturedPane [(]← readArchive save[)] pane Paths[.]withSessionLockBy name deadline do match Linger[.]Import[.]impl[.]adopt [(]← recordsOf name[)] pane contents with [|] none => return [.]recorded [|] some ck => if ← Os[.]Shell[.]createFile Linger[.]Os[.]Env[.]fileMode [(]← Paths[.]ckptPath name[)] [(]Linger[.]Session[.]store[.]save ck[)] then return [.]written return [.]recorded' \
   'Paths[.]withSessionLockBy name deadline do let records ← recordsOf name if records[.]holds name then return false' \
-  'for ended in [(]Linger[.]Import[.]impl[.]dismiss records name[)][.]endings do unless records[.]endings[.]contains ended do Record[.]save ended Linger[.]Import[.]impl[.]dismissal return true' \
+  'for ended in [(]Linger[.]Import[.]impl[.]dismiss records name[)][.]endings do unless records[.]endings[.]contains ended do Record[.]save ended [(]flush := true[)] Linger[.]Import[.]impl[.]dismissal return true' \
   'let panes := panes[.]map fun pane => if pane[.]dir[.]isEmpty [|][|] [(]System[.]FilePath[.]mk pane[.]dir[)][.]isAbsolute then pane else [{] pane with dir := [(]origin / pane[.]dir[)][.]toString [}] return [.]ok [(]some [{] path, panes := named [(]panes[.]map [(]preparePane content panes[)][)] [}][)]'; do
   flat_has "$import_code" "$tie" \
     || fail "the save reader lost its proved listing, adoption, dismissal or export: $tie"
