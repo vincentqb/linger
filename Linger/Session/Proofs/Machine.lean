@@ -920,13 +920,13 @@ end Driver
 A driver that performs the model over a transition that keeps the ending protocol and the stop's
 discipline does, at every state the machine reaches before its session ended, what three headlines
 that `daemon_performs_model` (`Challenge.lean`) took the place of say: with every effect
-succeeding it hands the session the events `Handles` describes (`run_refines`), disconnects and
-failed saves keep it running (`run_feedback_alive`), and a stop ends the session
-(`run_stop_exits`). The model drops feedback no shallower than the event that asked for it, and
-neither protocol lets a machine ask for feedback the model would drop: an event that asks the stop
-and no exit is a message from a connection, deeper than every feedback, since only an ending or a
-writer's kill asks the stop and an ending asks the exit. Once an event ended the session the
-driver exits, and what its ended session answers is in `EndedAnswers`. -/
+succeeding it hands the session the events `Handles` describes (`run_refines`), disconnects
+keep it running (`run_feedback_alive`), and a stop ends the session (`run_stop_exits`). The model
+drops feedback no shallower than the event that asked for it, and neither protocol lets a machine
+ask for feedback the model would drop: an event that asks the stop and no exit is a message from a
+connection, deeper than every feedback, since only an ending or a writer's kill asks the stop and
+an ending asks the exit. Once an event ended the session the driver exits, and what its ended
+session answers is in `EndedAnswers`. -/
 
 /-- A driver that performs the model over the transition `step`: in every lawful monad it runs
 every batch as `Driver.spec` runs it, as `daemon_performs_model` (`Challenge.lean`) states of the
@@ -1042,15 +1042,14 @@ theorem refines (protocol : EndingProtocol boot load step peers terminal)
   | _ => simp [Driver.fedBack] at fed
 
 /-- **`run_feedback_alive`, at every state the machine reaches before its session ended**: a
-batch of disconnects and failed saves keeps an active driver that performs the model running. -/
+batch of disconnects keeps an active driver that performs the model running. -/
 theorem feedback_alive (protocol : EndingProtocol boot load step peers terminal)
     (h : Driver.Performs step D)
     (execute : S → World → (eff : Effect Plan) → Id (World × Driver.Reply eff)) {o : Origin V}
     {pre : List Event} (r : Driver.Result S World)
     (reached : reach boot load step o pre = some r.st) (unended : Trace.unended pre = true)
     (events : List Event) (running : r.exiting = false)
-    (failures : ∀ ev ∈ events, ev = .checkpointFailed ∨ ∃ id, ev = .closed id) :
-    (D execute r events).exiting = false := by
+    (failures : ∀ ev ∈ events, ∃ id, ev = .closed id) : (D execute r events).exiting = false := by
   have model : D execute r events = Driver.spec step execute r events := h execute r events
   rw [model]
   refine
@@ -1064,9 +1063,8 @@ theorem feedback_alive (protocol : EndingProtocol boot load step peers terminal)
     | stopped _ => exact absurd shallow (Nat.lt_irrefl 2)
     | signal _ => exact absurd shallow (by decide : ¬(3 : Nat) < 2)
     | _ => simp [Event.ends] at ending?
-  · rcases failures ev mem with rfl | ⟨_, rfl⟩
-    · decide
-    · exact Nat.lt_succ_self 1
+  · obtain ⟨_, rfl⟩ := failures ev mem
+    exact Nat.lt_succ_self 1
 
 /-- **`run_stop_exits`, at every state the machine reaches before its session ended**: once an
 event's effects stop the program, a driver that performs the model exits. -/
@@ -2192,55 +2190,56 @@ theorem loadBytes_resave
     store.load (store.save c) = some c := (h.2.2.2.2.2.2.2.2.2.1 b c loaded).2
 
 /-- **A record an older linger wrote reads as it meant then**, of a machine whose formats read
-back: of a checkpoint whose terminal counts no changes, a record of format 3 to 11, its format's
-header then the layout of today's record of the checkpoint past its counts, loads as today's
-record of the checkpoint does, with its labels as they meant then (`Checkpoint.labelsOf`). -/
+back: of an undated checkpoint whose terminal counts no changes, a record of format 3 to 11, its
+format's header then the layout of today's record of the checkpoint past its ask time and its
+counts, loads as today's record of the checkpoint does, with its labels as they meant then
+(`Checkpoint.labelsOf`). -/
 theorem older_record
     (h :
       FormatsRoundTrip codec boot load step peers infoFields handoffSave screen store init vtFeed
         resize quiesce fit decodable shaped plain stashed pushes takes erases afterSave)
     {v : Nat} (older : v ∈ [3, 4, 5, 6, 7, 8, 9, 10, 11]) (c : Checkpoint.Ckpt V)
-    (unpushed : pushes c.vt = 0) (untaken : takes c.vt = 0) (unerased : erases c.vt = 0)
-    (old : ByteArray)
-    (format : old.data.toList = Checkpoint.header v ++ (store.save c).data.toList.drop 8) :
+    (undated : c.asked = none) (unpushed : pushes c.vt = 0) (untaken : takes c.vt = 0)
+    (unerased : erases c.vt = 0) (old : ByteArray)
+    (format : old.data.toList = Checkpoint.header v ++ (store.save c).data.toList.drop 9) :
     store.load old =
       (store.load (store.save c)).map fun d =>
         { d with fields := Checkpoint.labelsOf v d.fields } :=
-  h.2.2.2.2.2.2.2.2.2.2.1 v c old older unpushed untaken unerased format
+  h.2.2.2.2.2.2.2.2.2.2.2.1 v c old older undated unpushed untaken unerased format
 
-/-- **A record an older linger wrote of a checkpoint the store keeps, whose fit is one a session
-can hold and whose terminal counts no changes, reads as that fit with its parser state forgotten
-and its labels as they meant then**, where the door admits what the store loads, of a machine
-whose formats read back. -/
+/-- **A record an older linger wrote of an undated checkpoint the store keeps, whose fit is one a
+session can hold and whose terminal counts no changes, reads as that fit with its parser state
+forgotten and its labels as they meant then**, where the door admits what the store loads, of a
+machine whose formats read back. -/
 theorem older_record_fit
     (h :
       FormatsRoundTrip codec boot load step peers infoFields handoffSave screen store init vtFeed
         resize quiesce fit decodable shaped plain stashed pushes takes erases afterSave)
     {v : Nat} (older : v ∈ [3, 4, 5, 6, 7, 8, 9, 10, 11]) (c : Checkpoint.Ckpt V)
-    (unpushed : pushes c.vt = 0) (untaken : takes c.vt = 0) (unerased : erases c.vt = 0)
-    (within : store.within c.vt = true)
+    (undated : c.asked = none) (unpushed : pushes c.vt = 0) (untaken : takes c.vt = 0)
+    (unerased : erases c.vt = 0) (within : store.within c.vt = true)
     (live : Terminal.Vt.Live init vtFeed resize quiesce (Checkpoint.Decoded store.load) (fit c.vt))
     (old : ByteArray)
-    (format : old.data.toList = Checkpoint.header v ++ (store.save c).data.toList.drop 8) :
+    (format : old.data.toList = Checkpoint.header v ++ (store.save c).data.toList.drop 9) :
     store.load old =
       some
         { c with
           vt := quiesce (fit c.vt), fields := Checkpoint.labelsOf v c.fields } := by
-  rw [h.older_record older c unpushed untaken unerased old format,
+  rw [h.older_record older c undated unpushed untaken unerased old format,
     h.loadBytes_saveBytes_fit c within live]
   rfl
 
 /-- **A record an older linger wrote counts no changes**, of a machine whose formats read back:
-every checkpoint of an older format that loads holds a terminal that counts no pushes, takes or
-erases. -/
+every checkpoint of a format before 12, which wrote no counts, that loads holds a terminal that
+counts no pushes, takes or erases. -/
 theorem older_uncounted
     (h :
       FormatsRoundTrip codec boot load step peers infoFields handoffSave screen store init vtFeed
         resize quiesce fit decodable shaped plain stashed pushes takes erases afterSave)
-    {v : Nat} (known : v ∈ Checkpoint.formats) (older : v < Checkpoint.version) (rest : List UInt8)
+    {v : Nat} (known : v ∈ Checkpoint.formats) (older : v < 12) (rest : List UInt8)
     {c : Checkpoint.Ckpt V} (loaded : store.load ⟨(Checkpoint.header v ++ rest).toArray⟩ = some c) :
     pushes c.vt = 0 ∧ takes c.vt = 0 ∧ erases c.vt = 0 :=
-  h.2.2.2.2.2.2.2.2.2.2.2.2.2.1 v known older rest c loaded
+  h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 v known older rest c loaded
 
 /-- **`record_reads_back`, which `formats_round_trip` states**: of a machine whose formats read
 back, a name's end record decodes back as the record it wrote. -/
@@ -2248,7 +2247,7 @@ theorem record_reads_back
     (h :
       FormatsRoundTrip codec boot load step peers infoFields handoffSave screen store init vtFeed
         resize quiesce fit decodable shaped plain stashed pushes takes erases afterSave) :
-    Record.ReadsBack store.writeRecord afterSave := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+    Record.ReadsBack store.writeRecord afterSave := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
 
 end FormatsRoundTrip
 

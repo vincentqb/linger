@@ -253,13 +253,46 @@ theorem step_tick_checkpoint_elapsed (s : State) (now : Nat)
   · omega
 
 /-- A failed save preserves the complete session and attempt clock while
-making it retryable, and the session tells it. No effect is emitted, so a storage failure cannot
-spin. -/
+making it retryable, and the session tells it, to its attached clients where what it tells
+changes (`showSaves`). It asks for no save, so a storage failure cannot spin. -/
 theorem step_checkpointFailed (s : State) :
     step s .checkpointFailed =
       ({ s with
           dirty := true, told := s.told.hear .checkpointFailed },
-        []) := rfl
+        showSaves s (s.told.hear .checkpointFailed)) := rfl
+
+/-- What a session tells its clients of its saves goes to attached clients alone, as a
+`Msg.saving` of the flags, and only before the session ended. -/
+theorem mem_showSaves {s : State} {told : Saves} {eff : Effect Plan} (h : eff ∈ showSaves s told) :
+    s.ended = none ∧
+      ∃ c ∈ s.clients, c.attached = true ∧ eff = .send c.id (.saving told.failed told.late) := by
+  unfold showSaves at h
+  split at h
+  · rename_i hc
+    simp only [List.mem_map, List.mem_filter] at h
+    obtain ⟨c, ⟨mem, att⟩, rfl⟩ := h
+    exact ⟨hc.1, c, mem, att, rfl⟩
+  · simp at h
+
+/-- How a save ended, a failure or a landing, and a save's deadline passing ask for nothing but
+what the session tells its attached clients of its saves (`showSaves`). -/
+theorem step_saves_effects (s : State) (ev : Event)
+    (save :
+      ev = .checkpointFailed ∨ (∃ wallS, ev = .checkpointSaved wallS) ∨ ev = .checkpointLate) :
+    (step s ev).2 = showSaves s (s.saves.hear ev) := by
+  rcases save with rfl | ⟨wallS, rfl⟩ | rfl <;> rfl
+
+/-- How a save ended, or its deadline passing, asks only for sends of `Msg.saving` to attached
+clients. -/
+theorem step_saves_sends (s : State) (ev : Event)
+    (save : ev = .checkpointFailed ∨ (∃ wallS, ev = .checkpointSaved wallS) ∨ ev = .checkpointLate)
+    (eff : Effect Plan) (h : eff ∈ (step s ev).2) :
+    s.ended = none ∧
+      ∃ c ∈ s.clients,
+        c.attached = true ∧
+          eff = .send c.id (.saving (s.saves.hear ev).failed (s.saves.hear ev).late) := by
+  rw [step_saves_effects s ev save] at h
+  exact mem_showSaves h
 
 /-! ### Work follows events
 
@@ -2629,12 +2662,14 @@ theorem step_exit_ends (s : State) (ev : Event) (seen : Bool) :
   | tick now =>
     simp only [step] at h
     split at h <;> simp at h
-  | checkpointFailed => simp [checkpointFailed_effects] at h
+  | checkpointFailed
+  | checkpointSaved _
+  | checkpointLate =>
+    obtain ⟨-, _, -, -, h⟩ := step_saves_sends s _ (by simp) _ h
+    cases h
   | observed o => simp [step] at h
   | notified d => simp [step] at h
   | dropped id bytes => simp [dropped_effects] at h
-  | checkpointSaved w => simp [step] at h
-  | checkpointLate => simp [step] at h
 
 /-- **A session ends only through an ending**: before the session ended, an event stops the daemon
 exactly when it ends the session (`Event.ends`): the end of the program, by itself or once the
@@ -3434,12 +3469,14 @@ theorem step_resizePty_source (s : State) (ev : Event) (cols rows : UInt32)
   | tick now =>
     simp only [step] at resized
     split at resized <;> simp at resized
-  | checkpointFailed => simp [checkpointFailed_effects] at resized
+  | checkpointFailed
+  | checkpointSaved _
+  | checkpointLate =>
+    obtain ⟨-, _, -, -, h⟩ := step_saves_sends s _ (by simp) _ resized
+    cases h
   | observed o => simp [step] at resized
   | notified d => simp [step] at resized
   | dropped i n => simp [step] at resized
-  | checkpointSaved w => simp [step] at resized
-  | checkpointLate => simp [step] at resized
 
 /-- **No pty resize has a zero dimension**: whatever event arrives, every resize the session asks
 for has positive dimensions, and is a size with no zero, clamped: the attach's or the resize's

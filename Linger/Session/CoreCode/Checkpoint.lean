@@ -47,7 +47,7 @@ part 4):
   screen is wider, and not to the current screen's width: a resize legitimately
   preserves rows wider than it.
 
-Format: `magic "LNGR" ++ version 12 ++ payload`. Bump the version on
+Format: `magic "LNGR" ++ version 13 ++ payload`. Bump the version on
 any layout change, and on any change in what a record's fields mean; old daemons refuse newer
 files (load = none), and a command then starts nothing over the file and keeps it
 (`Linger.App.Recovery.decide`), so a session is never lost to a format. A checkpoint is the
@@ -133,6 +133,14 @@ whole (`Vt.erases`), each a `wNat` (`wCounts`). A terminal with no counts saves 
 the bytes 0, 0 and 0, then version 11's payload, and each older version reads as that layout of a
 terminal with no counts (`rCounts`, `formats_round_trip`): every record of an older version that
 loads holds a terminal with no counts.
+
+Version 13 puts when the daemon asked for the checkpoint in front of version 12's layout: the
+time, in seconds since the epoch, after a tag of 1, or a tag of 0 for a checkpoint no daemon dated
+(`wAsked`), as a session's snapshot is. A time is held in exactly the bytes `wNat` writes of it
+(`rAsked`), ten at most below `2 ^ 64`, so that a listing reads it from a record's first
+`askedSpan` bytes alone (`askedOf`). An undated checkpoint saves as the tag, then the byte 0, then
+version 12's payload, and every record of an older version reads as undated (`rAskedOf`,
+`formats_round_trip`).
 -/
 
 namespace Linger.Session.Checkpoint
@@ -744,6 +752,25 @@ def rCounts (version : Nat) : R (Nat × Nat × Nat) := fun l =>
     let (erased, l) ← rNat l
     some ((pushed, taken, erased), l)
 
+/-- When the daemon asked for a checkpoint, which format version 13 writes in front of the
+history's counts: a tag of 0 for none, or a tag of 1 and the time, in seconds since the epoch,
+through `wNat` (`wOpt`). -/
+def wAsked (asked : Option Nat) : List UInt8 := wOpt wNat asked
+
+/-- Inverse of `wAsked` (`rt_asked`): `rOpt rNat`, but a time held in more bytes than `wNat` writes
+it in fails, so that the bytes that hold a time are those its writer gives it, ten at most below
+`2 ^ 64`. -/
+def rAsked : R (Option Nat) := fun l =>
+  match rOpt rNat l with
+  | some (some n, rest) =>
+    if (wNat n).length + rest.length + 1 = l.length then some (some n, rest) else none
+  | r => r
+
+/-- When the daemon asked for a checkpoint of format `version` (`rt_asked`): version 13's time
+(`rAsked`), and before version 13, which wrote none, none. -/
+def rAskedOf (version : Nat) : R (Option Nat) := fun l =>
+  if version < 13 then some (none, l) else rAsked l
+
 /-- The parser state is deliberately not persisted. A poll boundary can bisect
 an escape sequence or a UTF-8 character; loading discards that partial parser
 state while retaining the screen and modes. This is a format choice, separate
@@ -867,7 +894,10 @@ def rVt (version : Nat) (pushed taken erased : Nat) : R Vt := fun l => do
 /-! ## The checkpoint record -/
 
 /-- On-disk magic: `"LNGR"` and the format version. What `save` writes. -/
-public def magic : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 12] -- "LNGR" v12
+public def magic : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 13] -- "LNGR" v13
+
+/-- Format version 12's tag, which `load` still reads and `save` never writes. -/
+def magicV12 : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 12] -- "LNGR" v12
 
 /-- Format version 11's tag, which `load` still reads and `save` never writes. -/
 def magicV11 : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 11] -- "LNGR" v11
@@ -902,11 +932,18 @@ def magicV2 : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 2] -- "LNGR" v2
 /-- Format version 1's tag, which `load` still reads and `save` never writes. -/
 def legacyMagic : List UInt8 := [0x4C, 0x4E, 0x47, 0x52, 1] -- "LNGR" v1
 
-/-- The checkpoint record: `magic`, then the history's counts (`wCounts`), the terminal, the
-working directory and the fields. Loading the record of a live state returns it with its parser
-quiesced (`load_save_live`). -/
+/-- The checkpoint record: `magic`, then when the daemon asked for it (`wAsked`), the history's
+counts (`wCounts`), the terminal, the working directory and the fields. Loading the record of a live
+state returns it with its parser quiesced (`load_save_live`). -/
 def save (c : Ckpt Vt.Vt) : List UInt8 :=
-  magic ++ wCounts c.vt ++ wVt c.vt ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
+  magic ++ wAsked c.asked ++ wCounts c.vt ++ wVt c.vt ++ wStr c.cwd ++
+    wList (wPair wStr wStr) c.fields
+
+/-- The record format version 12 wrote: version 13's layout without the time in front, under its
+own tag, which an undated checkpoint writes as version 13 does past it. Never written; it states
+what an old checkpoint is (`load_saveV12`). -/
+def saveV12 (c : Ckpt Vt.Vt) : List UInt8 :=
+  magicV12 ++ wCounts c.vt ++ wVt c.vt ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
 
 /-- The record format version 11 wrote: version 12's layout without the history's counts in
 front, under its own tag, which a terminal with no counts writes as version 12 does past them.
@@ -971,49 +1008,52 @@ the stashed screen. Never written; it states what an old checkpoint is (`load_sa
 def saveV1 (c : Ckpt Vt.Vt) : List UInt8 :=
   legacyMagic ++ wVt c.vt 1 ++ wStr c.cwd ++ wList (wPair wStr wStr) c.fields
 
-/-- Strip the format tag, and say which format version it is: 12, 11, 10, 9, 8, 7, 6, 5, 4, 3,
-2 or 1. A **named stage** rather than the check inlined in `load`: with the decision inline,
+/-- Strip the format tag, and say which format version it is: 13, 12, 11, 10, 9, 8, 7, 6, 5, 4,
+3, 2 or 1. A **named stage** rather than the check inlined in `load`: with the decision inline,
 `load_save`'s round-trip proof carries it through the whole parser chain and times out at two
 million heartbeats, where naming it gives the round trip one rewrite (`stripMagic_magic`) and needs
 no raise at all. Measured both ways — the AGENTS.md rule to design code for provability, on the
 smallest possible thing. -/
 def stripMagic (l : List UInt8) : Option (Nat × List UInt8) :=
   match magic.isPrefixOf? l with
-  | some rest => some (12, rest)
+  | some rest => some (13, rest)
   | none =>
-    match magicV11.isPrefixOf? l with
-    | some rest => some (11, rest)
+    match magicV12.isPrefixOf? l with
+    | some rest => some (12, rest)
     | none =>
-      match magicV10.isPrefixOf? l with
-      | some rest => some (10, rest)
+      match magicV11.isPrefixOf? l with
+      | some rest => some (11, rest)
       | none =>
-        match magicV9.isPrefixOf? l with
-        | some rest => some (9, rest)
+        match magicV10.isPrefixOf? l with
+        | some rest => some (10, rest)
         | none =>
-          match magicV8.isPrefixOf? l with
-          | some rest => some (8, rest)
+          match magicV9.isPrefixOf? l with
+          | some rest => some (9, rest)
           | none =>
-            match magicV7.isPrefixOf? l with
-            | some rest => some (7, rest)
+            match magicV8.isPrefixOf? l with
+            | some rest => some (8, rest)
             | none =>
-              match magicV6.isPrefixOf? l with
-              | some rest => some (6, rest)
+              match magicV7.isPrefixOf? l with
+              | some rest => some (7, rest)
               | none =>
-                match magicV5.isPrefixOf? l with
-                | some rest => some (5, rest)
+                match magicV6.isPrefixOf? l with
+                | some rest => some (6, rest)
                 | none =>
-                  match magicV4.isPrefixOf? l with
-                  | some rest => some (4, rest)
+                  match magicV5.isPrefixOf? l with
+                  | some rest => some (5, rest)
                   | none =>
-                    match magicV3.isPrefixOf? l with
-                    | some rest => some (3, rest)
+                    match magicV4.isPrefixOf? l with
+                    | some rest => some (4, rest)
                     | none =>
-                      match magicV2.isPrefixOf? l with
-                      | some rest => some (2, rest)
-                      | none => (legacyMagic.isPrefixOf? l).map (1, ·)
+                      match magicV3.isPrefixOf? l with
+                      | some rest => some (3, rest)
+                      | none =>
+                        match magicV2.isPrefixOf? l with
+                        | some rest => some (2, rest)
+                        | none => (legacyMagic.isPrefixOf? l).map (1, ·)
 
 /-- The fields a record of format `version` holds, as they meant when it was written. Versions 5
-to 12 record them as the session last had them, its starter among them. A record before version 5
+to 13 record them as the session last had them, its starter among them. A record before version 5
 holds no starter: a label `started_by` there is one a person set while labels were generic, and it
 reads as no field. A record before version 4 that has no description reads with the description that
 the tmux import gives its labels, none for a session no import made: an import before a row had
@@ -1030,14 +1070,23 @@ def readFields (version : Nat) (labels : List (String × String)) : List (String
 garbage is rejected (a torn write is not a checkpoint). -/
 def load (l : List UInt8) : Option (Ckpt Vt.Vt) := do
   let (version, rest) ← stripMagic l
+  let (asked, rest) ← rAskedOf version rest
   let (counts, rest) ← rCounts version rest
   let (vt, rest) ← rVt version counts.1 counts.2.1 counts.2.2 rest
   let (cwd, rest) ← rStr rest
   let (labels, rest) ← rList (rPair rStr rStr) rest
   if rest.isEmpty then
-    some { vt, cwd, fields := readFields version labels }
+    some { vt, cwd, fields := readFields version labels, asked }
   else
     none
+
+/-- When the daemon asked for the checkpoint the bytes begin (`Store.asked`), read from its first
+bytes alone: format 13's tag, then its time (`rAsked`); none for bytes that begin with no tag of
+format 13, the one format that holds the time, or whose time does not read. -/
+public def askedOf (l : List UInt8) : Option Nat :=
+  match magic.isPrefixOf? l with
+  | some rest => (rAsked rest).bind (·.1)
+  | none => none
 
 /-! ## Writing into a byte array
 
@@ -1102,7 +1151,7 @@ def rowB (acc : ByteArray) (r : Row) : ByteArray := rleB cellB acc r.toList
 main screen's and the kept alternate screen's, goes through `rowB`. -/
 public def saveBytes (c : Ckpt Vt.Vt) : ByteArray :=
   let v := c.vt
-  let acc := (magic ++ wCounts v ++ wNat v.cols ++ wNat v.rows).toByteArray
+  let acc := (magic ++ wAsked c.asked ++ wCounts v ++ wNat v.cols ++ wNat v.rows).toByteArray
   let acc := listB rowB acc v.grid.toList
   let acc :=
     acc ++
@@ -1459,6 +1508,17 @@ def rCountsB (version : Nat) : RB (Nat × Nat × Nat) := fun b i =>
     let (erased, i) ← rNatB b i
     some ((pushed, taken, erased), i)
 
+/-- `rAsked` at a position. -/
+def rAskedB : RB (Option Nat) := fun b i =>
+  match rOptB rNatB b i with
+  | some (some n, j) =>
+    if (wNat n).length + (b.size - j) + 1 = b.size - i then some (some n, j) else none
+  | r => r
+
+/-- `rAskedOf` at a position. -/
+def rAskedOfB (version : Nat) : RB (Option Nat) := fun b i =>
+  if version < 13 then some (none, i) else rAskedB b i
+
 /-- `rVt` at a position: the same dimension check before reading any row, the same bounds on
 the three screens, the tab ruler and the history, and the same checked constructor. -/
 def rVtB (version : Nat) (pushed taken erased : Nat) : RB Vt := fun b i => do
@@ -1502,49 +1562,53 @@ def prefixB : List UInt8 → ByteArray → Nat → Option Nat
 /-- `stripMagic` on a byte array: the position after the tag, and which format version it is. -/
 def stripMagicB (b : ByteArray) : Option (Nat × Nat) :=
   match prefixB magic b 0 with
-  | some i => some (12, i)
+  | some i => some (13, i)
   | none =>
-    match prefixB magicV11 b 0 with
-    | some i => some (11, i)
+    match prefixB magicV12 b 0 with
+    | some i => some (12, i)
     | none =>
-      match prefixB magicV10 b 0 with
-      | some i => some (10, i)
+      match prefixB magicV11 b 0 with
+      | some i => some (11, i)
       | none =>
-        match prefixB magicV9 b 0 with
-        | some i => some (9, i)
+        match prefixB magicV10 b 0 with
+        | some i => some (10, i)
         | none =>
-          match prefixB magicV8 b 0 with
-          | some i => some (8, i)
+          match prefixB magicV9 b 0 with
+          | some i => some (9, i)
           | none =>
-            match prefixB magicV7 b 0 with
-            | some i => some (7, i)
+            match prefixB magicV8 b 0 with
+            | some i => some (8, i)
             | none =>
-              match prefixB magicV6 b 0 with
-              | some i => some (6, i)
+              match prefixB magicV7 b 0 with
+              | some i => some (7, i)
               | none =>
-                match prefixB magicV5 b 0 with
-                | some i => some (5, i)
+                match prefixB magicV6 b 0 with
+                | some i => some (6, i)
                 | none =>
-                  match prefixB magicV4 b 0 with
-                  | some i => some (4, i)
+                  match prefixB magicV5 b 0 with
+                  | some i => some (5, i)
                   | none =>
-                    match prefixB magicV3 b 0 with
-                    | some i => some (3, i)
+                    match prefixB magicV4 b 0 with
+                    | some i => some (4, i)
                     | none =>
-                      match prefixB magicV2 b 0 with
-                      | some i => some (2, i)
-                      | none => (prefixB legacyMagic b 0).map (1, ·)
+                      match prefixB magicV3 b 0 with
+                      | some i => some (3, i)
+                      | none =>
+                        match prefixB magicV2 b 0 with
+                        | some i => some (2, i)
+                        | none => (prefixB legacyMagic b 0).map (1, ·)
 
 /-- `load` on a byte array (`loadBytes_eq`): the same tag check, the same reader chain, and
 the same refusal of unread trailing bytes. -/
 public def loadBytes (b : ByteArray) : Option (Ckpt Vt.Vt) := do
   let (version, i) ← stripMagicB b
+  let (asked, i) ← rAskedOfB version b i
   let (counts, i) ← rCountsB version b i
   let (vt, i) ← rVtB version counts.1 counts.2.1 counts.2.2 b i
   let (cwd, i) ← rStrB b i
   let (labels, i) ← rListB (rPairB rStrB rStrB) b i
   if b.size ≤ i then
-    some { vt, cwd, fields := readFields version labels }
+    some { vt, cwd, fields := readFields version labels, asked }
   else
     none
 
@@ -1552,25 +1616,35 @@ end Linger.Session.Checkpoint
 
 namespace Linger.Session
 
+/-- The field that says when the daemon of a saved session asked for its checkpoint, of the first
+bytes of that checkpoint, of which it reads the first `askedSpan` alone (`Checkpoint.askedOf`):
+`lastsave`, the second since the epoch, as a live session's record says it (`Saves.fields`), and no
+field where they say no time. -/
+public def Record.lastsave (head : List UInt8) : List (String × String) :=
+  (Checkpoint.askedOf (head.take Checkpoint.askedSpan)).toList.map fun t => ("lastsave", toString t)
+
 /-- The row a listing shows a saved session with, no daemon answering for it, and the fields it
-adds, of what a read of its end record found: ended, with the status a shell reports and how its
-program ended (`outcomeFields`), where the record says that its program exited by itself;
-resumable, with how its program ended, where a signal linger did not send ended it or linger did
-not see how it ended (`Outcome.interrupts`), as an attach then resumes it; resumable, with the
-signal that stopped its daemon (`endingFields`), where a signal to its daemon saved it; resumable
-and no field, where there is no record, its bytes are no record, or it says the program had not
-ended or that a kill discarded what it kept; and unknown and no field where the read failed, which
-tells nothing of what is there. -/
+adds, of what a read of its end record found and of the first bytes of its checkpoint (`head`):
+ended, with the status a shell reports and how its program ended (`outcomeFields`), where the
+record says that its program exited by itself; resumable, with how its program ended, where a
+signal linger did not send ended it or linger did not see how it ended (`Outcome.interrupts`), as
+an attach then resumes it; resumable, with the signal that stopped its daemon (`endingFields`),
+where a signal to its daemon saved it; resumable and no field, where there is no record, its bytes
+are no record, or it says the program had not ended or that a kill discarded what it kept; and
+unknown and no field where the read failed, which tells nothing of what is there. A resumable
+row then says when its daemon asked for its checkpoint, where the checkpoint's first bytes say so
+(`Record.lastsave`). -/
 public def Record.savedRow :
-    Os.Found (List UInt8) → Linger.Display.Listing.Row × List (String × String)
-  | .failed _ => (.broken, [])
-  | .missing => (.stale, [])
-  | .found bytes =>
+    Os.Found (List UInt8) → List UInt8 → Linger.Display.Listing.Row × List (String × String)
+  | .failed _, _ => (.broken, [])
+  | .missing, head => (.stale, Record.lastsave head)
+  | .found bytes, head =>
     match Record.decode bytes with
     | some (.ended outcome) =>
-      (if outcome.interrupts then .stale else .ended outcome.status.toNat, outcomeFields outcome)
-    | some (.saved signal) => (.stale, endingFields (.saved signal))
-    | _ => (.stale, [])
+      if outcome.interrupts then (.stale, outcomeFields outcome ++ Record.lastsave head)
+      else (.ended outcome.status.toNat, outcomeFields outcome)
+    | some (.saved signal) => (.stale, endingFields (.saved signal) ++ Record.lastsave head)
+    | _ => (.stale, Record.lastsave head)
 
 /-- **linger's store**, what it keeps of a session on disk: a checkpoint saved by
 `Checkpoint.saveBytes` and loaded by `Checkpoint.loadBytes`, of a terminal within the bounds of
@@ -1585,5 +1659,6 @@ public def store : Checkpoint.Store Terminal.Vt.Vt where
   writeRecord := Record.encode
   published := Record.published
   savedRow := Record.savedRow
+  asked := Checkpoint.askedOf
 
 end Linger.Session

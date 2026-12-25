@@ -648,6 +648,14 @@ private def broadcast (s : State) (bytes after : List UInt8) : List (Effect Plan
     (if c.joined then outFrames after else outFrames bytes).map fun frame =>
       .send c.id (.output frame)
 
+/-- What each attached client is told as an event leaves the session telling `told` of its saves:
+the flags (`Msg.saving`) where they differ from those it told before and the session has not
+ended, and nothing otherwise (`saves_shown`). -/
+def showSaves (s : State) (told : Saves) : List (Effect Plan) :=
+  if s.ended = none ∧ told.flags ≠ s.told.flags then
+    s.clients.filter (·.attached) |>.map fun c => .send c.id (.saving told.failed told.late)
+  else []
+
 /-! ## Message handling (client → daemon) -/
 
 /-- Handle one client message, each request answered as it comes. A connection's rights are its
@@ -682,11 +690,12 @@ private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan)
             .replay c.id (Replay.start s.vt) :: ending.told.map (Effect.send c.id))
       | none =>
         let (s, effs) := resizeOwned s c
-        -- the repaint is of the screen as the attach's resize leaves it, after its size
+        -- the repaint is of the screen as the attach's resize leaves it, after its size, and
+        -- then the attach is told what the session tells of its saves (`saves_shown`)
         (s,
           effs ++ focusEffects typist before s ++
             [.send c.id (Outbox.sized Vt.Vt.colCount Vt.Vt.rowCount s.vt),
-              .replay c.id (Replay.start s.vt)])
+              .replay c.id (Replay.start s.vt), .send c.id (.saving s.told.failed s.told.late)])
   | .input bytes =>
     match s.ended with
     | some ending =>
@@ -804,7 +813,7 @@ private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan)
   -- daemon-to-client vocabulary arriving at the daemon is no request and is dropped;
   -- a tag this version does not know is a request it cannot serve, and is refused
   | .output _ | .exited _ | .ended _ | .saved _ | .infoReply _ | .done | .err _ | .dropped _ |
-    .missed _ _ | .sized _ _ => (s, [])
+    .missed _ _ | .sized _ _ | .saving _ _ => (s, [])
   | .unknown _ _ => (s, [.send c.id (.err "unknown message".toUTF8.toList)])
 
 /-- How a session ends, whatever ended it: the scanner's pending bytes reach the attached clients,
@@ -923,10 +932,11 @@ def step (s : State) (ev : Event) : State × List (Effect Plan) :=
   | .observed observation => ({ s with observed := some observation }, [])
   | .checkpointFailed =>
     -- Keep the attempt time: retry at the next cadence, without needing more
-    -- output and without spinning while storage remains unavailable; the record tells it
+    -- output and without spinning while storage remains unavailable; the record tells it, and
+    -- each attached client is told where it changes what they hold (`saves_shown`)
     ({ s with
         dirty := true, told := s.told.hear .checkpointFailed },
-      [])
+      showSaves s (s.told.hear .checkpointFailed))
   | .notified datagram =>
     ({ s with
         ready := s.ready || Notify.ready [datagram],
@@ -938,10 +948,11 @@ def step (s : State) (ev : Event) : State × List (Effect Plan) :=
     (s.countDrop id bytes, [])
   | .checkpointSaved wallS =>
     -- the save asked at `wallS` landed: the session's checkpoint holds its state as of then
-    ({ s with told := s.told.hear (.checkpointSaved wallS) }, [])
+    ({ s with told := s.told.hear (.checkpointSaved wallS) },
+      showSaves s (s.told.hear (.checkpointSaved wallS)))
   | .checkpointLate =>
     -- the save that runs passed its deadline: the record tells it late until it ends
-    ({ s with told := s.told.hear .checkpointLate }, [])
+    ({ s with told := s.told.hear .checkpointLate }, showSaves s (s.told.hear .checkpointLate))
 
 /-- Removing a client can only take focus away. -/
 private theorem focused_dropClient (s : State) (id : Nat) (h : (s.dropClient id).focused = true) :
@@ -1004,8 +1015,10 @@ theorem closed_effects (s : State) (id : Nat) :
       · exact .inr (.inl (hfocus eff h))
     · exact .inr (.inr (hinherit _ eff h))
 
-/-- A failed checkpoint marks the state dirty without immediately retrying. -/
-theorem checkpointFailed_effects (s : State) : (step s .checkpointFailed).2 = [] := by rfl
+/-- A failed checkpoint marks the state dirty without immediately retrying, and asks for nothing
+but what it tells the attached clients. -/
+theorem checkpointFailed_effects (s : State) :
+    (step s .checkpointFailed).2 = showSaves s (s.saves.hear .checkpointFailed) := by rfl
 
 /-- A drop of a connection's input is counted and asks for nothing. Used by the driver's
 termination argument. -/

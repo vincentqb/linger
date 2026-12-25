@@ -175,7 +175,7 @@ private def withPair (dir tag : String) (vt : Terminal.Vt.Vt)
       -- No program runs: its ending is settled, so no round reaps one.
       let rt : Rt Session.impl :=
         { st, listenFd := listener, ptyFd := idle, childPid := 0, ending := some .unknown,
-          conns := [{ fd }], owned, saveCkpt := fun _ => pure (), dropCkpt := pure () }
+          conns := [{ fd }], owned, saveCkpt := fun _ _ => pure (), dropCkpt := pure () }
       f rt peer fd
     finally
       unless closesPeer do
@@ -401,7 +401,7 @@ def stallFlood (dir : String) : IO Unit := do
         let st := (Session.step (.boot (Vt.Vt.init 80 24) [] []) (.connected fd.toNat)).1
         let mut rt : Rt Session.impl :=
           { st, listenFd := listener, ptyFd := master, childPid := pid, signals := some silent,
-            conns := [{ fd }], owned, saveCkpt := fun _ => pure (), dropCkpt := pure () }
+            conns := [{ fd }], owned, saveCkpt := fun _ _ => pure (), dropCkpt := pure () }
         rt ← deliver rt fd (Wire.encode (.attach .readOnly 0 0))
         let marked (v : Vt.Vt) : Bool :=
           has ((String.fromUTF8? (ByteArray.mk (Render.screenText v).toArray)).getD "") floodMark
@@ -677,7 +677,7 @@ def serveProbe (dir : String) : IO UInt32 := do
     if ((Session.infoFields st).lookup "exit").isSome then
       IO.FS.writeFile s!"{dir}/saved" ""
   serve Session.impl "tail" "tail" dir [bin.toString, "--delivery-child", s!"{dir}/go"]
-      (fun _ => saveEnded) saveEnded (IO.FS.writeFile s!"{dir}/exited" "")
+      (fun _ => saveEnded) (fun st _ => saveEnded st) (IO.FS.writeFile s!"{dir}/exited" "")
       (fun _ => pure (.ok (some (Terminal.Vt.Vt.init 20 5, dir, []))))
       { load := pure none, save := fun _ => pure (), saveIf := fun _ _ => pure (),
         restore := fun _ => pure (), loadFinal := pure none, saveFinal := fun _ => pure (),
@@ -761,7 +761,7 @@ def closeOrder (dir : String) : IO Unit := do
                  box :=
                    Session.outbox.repaint (Session.outbox.owing .empty false)
                      (Replay.start st.vt) }]
-            saveCkpt := fun s => saved.modify (· ++ [s.fields]) }
+            saveCkpt := fun s _ => saved.modify (· ++ [s.fields]) }
         let detach := Wire.encode .detachAll
         let later := Wire.encode (.resize 33 7)
         let rt ←
@@ -802,7 +802,7 @@ def failureFeedback (dir : String) : IO Unit :=
     let rt : Rt Session.impl :=
       { rt with
         st,
-        saveCkpt := fun st => do
+        saveCkpt := fun st _ => do
           saved.modify (· ++ [Session.infoFields st])
           throw (IO.userError "injected feedback save failure") }
     close peer
@@ -899,7 +899,7 @@ private def withProgram (dir tag : String)
         let st := (Session.step st (.connected waiter.toNat)).1
         let rt : Rt Session.impl :=
           { st, listenFd := listener, ptyFd := idle, childPid := child.pid, ptyOpen := false,
-            conns := [{ fd }, { fd := waiter }], owned, saveCkpt := fun _ => pure (),
+            conns := [{ fd }, { fd := waiter }], owned, saveCkpt := fun _ _ => pure (),
             dropCkpt := pure (),
             saveFinal := fun _ => do
               try
@@ -1037,7 +1037,7 @@ def terminalClose (dir : String) : IO Unit := do
       let mut rt : Rt Session.impl :=
         { st := Session.State.boot (Vt.Vt.init 20 5) [] [], listenFd := listener, ptyFd := master,
           childPid := pid, signals := some silent, owned := ← IO.mkRef [],
-          saveCkpt := fun _ => pure (), dropCkpt := pure () }
+          saveCkpt := fun _ _ => pure (), dropCkpt := pure () }
       let mut closing : Option (List Event) := none
       let deadline := (← IO.monoMsNow) + hangMs
       while closing.isNone && (← IO.monoMsNow) < deadline do
@@ -1093,7 +1093,7 @@ private def withRun (dir tag : String)
         let st := (Session.step (.boot (Vt.Vt.init 20 5) [] []) (.connected fd.toNat)).1
         let rt : Rt Session.impl :=
           { st, listenFd := listener, ptyFd := term, childPid := child.pid, ptyOpen := false,
-            conns := [{ fd }], owned, saveCkpt := fun _ => pure (), dropCkpt := pure () }
+            conns := [{ fd }], owned, saveCkpt := fun _ _ => pure (), dropCkpt := pure () }
         let latest ← IO.mkRef (← prepare rt path peer fd)
         ran.set true
         let raised ←
@@ -1239,7 +1239,7 @@ def failedRound (dir : String) : IO Unit := do
           term.set (some rt.ptyFd)
           -- no descriptor, which the loop's start fails to make nonblocking
           return { rt with
-              ptyFd := 0xFFFFFFFF, saveCkpt := fun _ => saved.set true,
+              ptyFd := 0xFFFFFFFF, saveCkpt := fun _ _ => saved.set true,
               saveRecord := fun record => records.modify (· ++ [record]) })
         (fun _ raised _ peer _ => do
           let got ← receive peer {}
@@ -1272,7 +1272,7 @@ def signalProbe (dir : String) : IO UInt32 := do
     { st := Session.State.boot (Vt.Vt.init 20 5) [] [], listenFd := listener, ptyFd := term,
       childPid := child.pid, ptyOpen := false, ending := some (.exited 0), exiting := true,
       owned := ← IO.mkRef [], signals := some sigRead, signalWrite := some sigWrite,
-      saveCkpt := fun _ => pure (), dropCkpt := pure () }
+      saveCkpt := fun _ _ => pure (), dropCkpt := pure () }
   Linger.Session.Shell.Daemon.run "signal" false (← IO.mkRef rt)
   close listener
   let mut locks : List (UInt32 × String) := []

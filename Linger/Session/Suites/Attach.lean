@@ -73,7 +73,7 @@ def closeFeedback (e : Env) : IO Unit := do
       let rt : Linger.Session.Shell.Daemon.Rt Linger.Session.impl :=
         { st, listenFd := listener, ptyFd := 0, childPid := 0, conns := [{ fd }],
           owned := ← IO.mkRef [fd], ending := if exiting then some (.exited 0) else none,
-          saveCkpt := fun _ => saved.modify (· + 1), dropCkpt := dropped.modify (· + 1) }
+          saveCkpt := fun _ _ => saved.modify (· + 1), dropCkpt := dropped.modify (· + 1) }
       try
         let after ←
           if exiting then
@@ -1495,7 +1495,7 @@ private def waitChecks (e : Env) : IO Unit := do
   -- With no daemon, kill discards a saved session, and then finds none.
   let savedPath := s!"{e.dir}/w-saved.ckpt"
   IO.FS.writeBinFile savedPath
-      (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 20 2, e.dir, []⟩)
+      (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 20 2, e.dir, [], none⟩)
   let (savedRc, _, _) ← e.cli #["kill", "w-saved"]
   let discarded := !(← System.FilePath.pathExists savedPath)
   let (absentRc, _, absentErr) ← e.cli #["kill", "w-saved"]

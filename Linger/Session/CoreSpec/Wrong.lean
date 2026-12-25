@@ -836,21 +836,20 @@ end Linger.Session
 
 namespace Linger.Session.Driver
 
-/-- What a reply says to a driver that never hears that a connection went away, that a save
-failed or that input was dropped: every transport effect delivered, every checkpoint saved and
-every input kept; a stop's reply, how the program ended, as it came. -/
+/-- What a reply says to a driver that never hears that a connection went away or that input was
+dropped: every transport effect delivered and every input kept; a stop's reply, how the program
+ended, as it came. -/
 @[expose]
 def unheard {Plan : Type} : (eff : Effect Plan) → Reply eff → Reply eff
-  | .send .., _ | .replay .., _ | .close .., _ | .checkpoint, _ | .typePty .., _ => false
+  | .send .., _ | .replay .., _ | .close .., _ | .typePty .., _ => false
   | .stopProgram, outcome => outcome
-  | .writePty .., same | .resizePty .., same | .restart .., same | .dropCheckpoint, same |
-    .finalScreen, same | .dropFinalScreen, same | .record _, same | .exit, same | .upgrade ..,
-    same => same
+  | .writePty .., same | .resizePty .., same | .restart .., same | .checkpoint, same |
+    .dropCheckpoint, same | .finalScreen, same | .dropFinalScreen, same | .record _, same | .exit,
+    same | .upgrade .., same => same
 
-/-- A wrong driver: `D`, which never hears that a connection went away or that a save failed
+/-- A wrong driver: `D`, which never hears that a connection went away or that input was dropped
 (`unheard`), as a daemon that ignored a failed write would: it keeps the record of a connection
-that hung up and never tries the save again. The headline that the driver performs the model is
-shown to reject it. -/
+that hung up. The headline that the driver performs the model is shown to reject it. -/
 @[expose]
 def deaf (D : Driver) : Driver where
   run := fun step => fun execute r events =>
@@ -909,14 +908,15 @@ field would. The headline that every format reads back is shown to reject it. -/
 @[expose]
 def forgetsDescription {V : Type} (S : Store V) : Store V :=
   { S with
-    load := fun b => (S.load b).map fun c => ⟨c.vt, c.cwd, c.fields.filter (·.1 != "description")⟩ }
+    load := fun b =>
+      (S.load b).map fun c => { c with fields := c.fields.filter (·.1 != "description") } }
 
 /-- A wrong store: `S`, reading every checkpoint as of its newest format, whatever version its
 bytes name, as a reader that never looked at the version would. The headline that every format
 reads back is shown to reject it. -/
 @[expose]
 def versionBlind {V : Type} (S : Store V) : Store V :=
-  { S with load := fun b => S.load (b.set! 4 12) }
+  { S with load := fun b => S.load (b.set! 4 13) }
 
 /-- A wrong store: `S`, refusing every checkpoint of format 5, as a reader that dropped the
 layout versions 6 to 11 extend, which version 12 holds after its counts, would. The headline that
@@ -967,9 +967,9 @@ def refusesTen {V : Type} (S : Store V) : Store V :=
     load := fun b =>
       if b.data.toList.take 5 = [0x4C, 0x4E, 0x47, 0x52, 10] then none else S.load b }
 
-/-- A wrong store: `S`, refusing every checkpoint of format 11, the newest older format, as a
-reader that dropped the layout version 12 holds after its counts would. The headline that every
-format reads back is shown to reject it. -/
+/-- A wrong store: `S`, refusing every checkpoint of format 11, as a reader that dropped the layout
+versions 12 and 13 hold after their counts would. The headline that every format reads back is
+shown to reject it. -/
 @[expose]
 def refusesEleven {V : Type} (S : Store V) : Store V :=
   { S with
@@ -1012,8 +1012,8 @@ def countsHistory {V : Type} (S : Store V) (scrollback : V → List Terminal.Vt.
       if formats.any fun v => decide (v < version) && headed v b.data.toList then
         (S.load b).bind fun c =>
           S.load
-            ⟨(header version ++ countBytes (scrollback c.vt).length ++ [0, 0] ++
-                  (S.save c).data.toList.drop 8).toArray⟩
+            ⟨(header version ++ [0] ++ countBytes (scrollback c.vt).length ++ [0, 0] ++
+                  (S.save c).data.toList.drop 9).toArray⟩
       else S.load b }
 
 /-- A wrong store: `S`, saving each checkpoint's terminal as it is once `feed` gave it DEL, which
@@ -1133,20 +1133,20 @@ headline that a listing shows a saved session as an attach finds it is shown to 
 @[expose]
 def listsInterruptedEnded {V : Type} (S : Store V) : Store V :=
   { S with
-    savedRow := fun found =>
+    savedRow := fun found head =>
       match found with
       | .found bytes =>
         match Record.decode bytes with
-        | some (.ended outcome) => (.ended outcome.status.toNat, (S.savedRow found).2)
-        | _ => S.savedRow found
-      | _ => S.savedRow found }
+        | some (.ended outcome) => (.ended outcome.status.toNat, (S.savedRow found head).2)
+        | _ => S.savedRow found head
+      | _ => S.savedRow found head }
 
 /-- A wrong store: `S`, but a saved session's row adds no field, so that a listing never says
 how its program ended or which signal saved it. The headline that a listing shows a saved
 session as an attach finds it is shown to reject it. -/
 @[expose]
 def listsBare {V : Type} (S : Store V) : Store V :=
-  { S with savedRow := fun found => ((S.savedRow found).1, []) }
+  { S with savedRow := fun found head => ((S.savedRow found head).1, []) }
 
 /-- A wrong store: `S`, but an end record whose read failed is listed as no record, resumable, as
 a reader that asked whether the file exists, and took every failure of that look for no file,
@@ -1155,10 +1155,31 @@ it. -/
 @[expose]
 def listsFailedAsMissing {V : Type} (S : Store V) : Store V :=
   { S with
-    savedRow := fun found =>
+    savedRow := fun found head =>
       match found with
-      | .failed _ => S.savedRow .missing
-      | _ => S.savedRow found }
+      | .failed _ => S.savedRow .missing head
+      | _ => S.savedRow found head }
+
+/-- A wrong store: `S`, but a saved session's row never says when its daemon asked for its
+checkpoint, as a listing that reads no checkpoint, or one from before checkpoints said when, would.
+The headline that a listing shows a saved session as an attach finds it is shown to reject it. -/
+@[expose]
+def listsUndated {V : Type} (S : Store V) : Store V :=
+  { S with savedRow := fun found _ => S.savedRow found [] }
+
+/-- A wrong store: `S`, but the row of a session whose program ended by itself also says when its
+daemon asked for its checkpoint, as a listing that dated every row it read a checkpoint for would,
+though an attach shows that session's result and discards it. The headline that a listing shows a
+saved session as an attach finds it is shown to reject it. -/
+@[expose]
+def listsEndedDated {V : Type} (S : Store V) : Store V :=
+  { S with
+    savedRow := fun found head =>
+      match S.savedRow found head with
+      | (.ended status, fields) =>
+        (.ended status,
+          fields ++ (S.asked (head.take askedSpan)).toList.map fun t => ("lastsave", toString t))
+      | row => row }
 
 /-- A wrong store: `S`, but the 1 in the byte of an end record of format 3 publishes progress
 under way, as linger build 215 meant it, and no command running, as every later build means it.
@@ -1196,6 +1217,47 @@ def padsSaved {V : Type} (S : Store V) : Store V :=
       match record with
       | .saved signal => S.writeRecord (.saved signal) ++ [0]
       | record => S.writeRecord record }
+
+/-- A wrong store: `S`, refusing every checkpoint of format 12, the newest older format, as a
+reader that dropped the layout version 13 holds after its time would. The headline that every
+format reads back is shown to reject it. -/
+@[expose]
+def refusesTwelve {V : Type} (S : Store V) : Store V :=
+  { S with
+    load := fun b =>
+      if b.data.toList.take 5 = [0x4C, 0x4E, 0x47, 0x52, 12] then none else S.load b }
+
+/-- A wrong store: `S`, which reads no time from a checkpoint's first bytes, as a listing that
+never told when the checkpoint of a session whose daemon is gone was asked would. The headline that
+every format reads back is shown to reject it. -/
+@[expose]
+def askedBlind {V : Type} (S : Store V) : Store V := { S with asked := fun _ => none }
+
+/-- A wrong store: `S`, saving every checkpoint undated, as a writer that kept no time of its ask
+would, so that a listing of a session whose daemon is gone cannot tell how old the state its
+checkpoint holds is. The headline that every format reads back is shown to reject it. -/
+@[expose]
+def savesUndated {V : Type} (S : Store V) : Store V :=
+  { S with save := fun c => S.save { c with asked := none } }
+
+/-- A wrong store: `S`, loading every checkpoint of an older format as asked at the epoch, as a
+reader that took the time an older format lacks for 0 would. The headline that every format reads
+back is shown to reject it. -/
+@[expose]
+def datesOlder {V : Type} (S : Store V) : Store V :=
+  { S with
+    load := fun b =>
+      if formats.any fun v => decide (v < version) && headed v b.data.toList then
+        (S.load b).map fun c => { c with asked := some 0 }
+      else S.load b }
+
+/-- A wrong store: `S`, but bytes it reads no time from, as no bytes and the record of an older
+format, read as asked at the epoch, as a reader that took a time it could not read for 0 would, so
+that a listing would date a session that kept no checkpoint. The headline that every format reads
+back is shown to reject it. -/
+@[expose]
+def datesUnheaded {V : Type} (S : Store V) : Store V :=
+  { S with asked := fun b => (S.asked b).orElse fun _ => some 0 }
 
 end Store
 
@@ -3590,6 +3652,12 @@ def exitsUndrained (P : Process) : Process := { P with exitLogMs := 0 }
 
 end Process
 
+/-- Whether an effect shows a connection its session's saves: a `saving` message sent to it. -/
+@[expose]
+def Effect.showsSaves {Plan : Type} : Effect Plan → Bool
+  | .send _ (.saving ..) => true
+  | _ => false
+
 namespace Machine
 
 /-- A wrong machine: `M` with each effect `drop` picks removed (`Session.without`). The headlines
@@ -3913,6 +3981,83 @@ headline that a session tells its saves as they went rejects it. -/
 @[expose]
 def savesAtBoot {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   tellsSaves { landed := some 0 } (fun v ev _ => v.hear ev) M
+
+/-- A wrong machine: `M`, which shows no connection its session's saves, as linger's daemons did
+before an attached client heard them, when only a listing told them. The headline that a session
+shows each attached client its saves as they change rejects it. -/
+@[expose]
+def savesUnshown {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with step := fun s ev => ((M.step s ev).1, (M.step s ev).2.filter (!·.showsSaves)) }
+
+/-- A wrong machine: `M`, which shows a client its session's saves only as they change, never as it
+attaches, as a daemon that took an attach for no change would, so that a client that attaches
+after a save failed shows no failure until the next save ends. The headline that a session shows
+each attached client its saves as they change rejects it. -/
+@[expose]
+def savesUnshownAtAttach {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    step := fun s ev =>
+      match ev with
+      | .msg _ (.attach ..) => ((M.step s ev).1, (M.step s ev).2.filter (!·.showsSaves))
+      | ev => M.step s ev }
+
+/-- A wrong machine: `M`, which also shows each attached connection its session's saves at every
+tick, whether or not they changed, as a daemon that sampled them would. The headline that a
+session shows each attached client its saves as they change rejects it. -/
+@[expose]
+def savesShownEachTick {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    step := fun s ev =>
+      match ev with
+      | .tick _ =>
+        ((M.step s ev).1,
+          (M.step s ev).2 ++
+            ((M.peers (M.step s ev).1).filter (·.attached)).map fun p =>
+              .send p.id (.saving (M.saves (M.step s ev).1).failed (M.saves (M.step s ev).1).late))
+      | ev => M.step s ev }
+
+/-- A wrong machine: `M`, which shows every connection a change of its session's saves, attached
+or not, as a daemon that told its whole roster would, so that a connection that never attached,
+as `ls` and `send` open, hears what only an attached client reads. The headline that a session
+shows each attached client its saves as they change rejects it. -/
+@[expose]
+def savesShownToAll {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    step := fun s ev =>
+      if (M.saves (M.step s ev).1).flags ≠ (M.saves s).flags then
+        ((M.step s ev).1,
+          (M.step s ev).2.filter (!·.showsSaves) ++
+            (M.peers (M.step s ev).1).map fun p =>
+              .send p.id (.saving (M.saves (M.step s ev).1).failed (M.saves (M.step s ev).1).late))
+      else M.step s ev }
+
+/-- A wrong machine: `M`, which shows a client its session's saves as they were before the event,
+as a daemon that told them before it heard how the save went would. The headline that a session
+shows each attached client its saves as they change rejects it. -/
+@[expose]
+def savesShownStale {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    step := fun s ev =>
+      ((M.step s ev).1,
+        (M.step s ev).2.map fun e =>
+          match e with
+          | .send to (.saving ..) => .send to (.saving (M.saves s).failed (M.saves s).late)
+          | e => e) }
+
+/-- A wrong machine: `M`, which shows each attached connection every change of its session's
+saves, the session ended or not, as a daemon that went on telling an ended session's saves to the
+clients it told the ending would. The headline that a session shows each attached client its saves
+as they change rejects it. -/
+@[expose]
+def savesShownAfterEnd {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    step := fun s ev =>
+      if (M.saves (M.step s ev).1).flags ≠ (M.saves s).flags then
+        ((M.step s ev).1,
+          (M.step s ev).2.filter (!·.showsSaves) ++
+            ((M.peers (M.step s ev).1).filter (·.attached)).map fun p =>
+              .send p.id (.saving (M.saves (M.step s ev).1).failed (M.saves (M.step s ev).1).late))
+      else M.step s ev }
 
 /-- A wrong machine: `M`, which also reads a program's notifications from its output
 (`Session.outputNotifies`). The headline that a session's fields come from their owners rejects

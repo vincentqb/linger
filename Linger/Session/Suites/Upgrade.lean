@@ -44,7 +44,9 @@ name cannot be read; and an image that cannot take the daemon lock serves withou
 signal then saves the session.
 An upgrade whose handoff the disk holds up past the replace fence's wait is refused once that wait
 has passed, and the daemon serves on, refusing every upgrade until the handoff lands, which it then
-removes.
+removes. An attached client's title says when the session's last save failed and when the one that
+runs is late, a client that attaches then says so too, and a new image tells each attached client
+what the save it landed changed, which a client of protocol level 8 skips and stays attached.
 
 A command that must speak a session's wire (`Api.Act.needsWire`), by a binary of a higher build,
 hands the daemon over to that binary first (`upgrade_continues`): an attach in either mode, a send
@@ -1365,14 +1367,251 @@ private def unreadUpgrade (e : Env) (next : String) : IO Unit := do
   finally
     e.killAll #["unread"]
 
+/-- The window title a terminal shows once it has been written `out`: the last one set in it. -/
+def titleOf (out : ByteArray) : String := ((Terminal.Vt.Vt.init 80 24).feed out.toList).windowTitle
+
+/-- The frames `bytes` holds from its start, each its tag and its bytes, as the wire lays a frame
+out (`Wire.encode`): the tag, the length of the payload in four bytes, least significant first, and
+the payload. A frame that the end of `bytes` cuts short is left out. -/
+private def framesOf (bytes : ByteArray) : List (UInt8 × ByteArray) :=
+  Id.run do
+    let mut frames : List (UInt8 × ByteArray) := []
+    let mut pos := 0
+    -- a frame takes five bytes at least
+    for _ in [0:bytes.size / 5] do
+      if bytes.size < pos + 5 then
+        break
+      let len := (List.range 4).foldr (fun k n => n * 256 + (bytes.get! (pos + 1 + k)).toNat) 0
+      if bytes.size < pos + 5 + len then
+        break
+      frames := frames ++ [(bytes.get! pos, bytes.extract pos (pos + 5 + len))]
+      pos := pos + 5 + len
+    return frames
+
+/-- Whether a client of protocol level 8 that read the frames `frames` was shown output that holds
+`text` after its session told that its last save failed and then that none failed and none is
+late: such a client knows no tag of level 9, so it skips each frame of the tag of `Wire.Msg.saving`
+whole, by its length, as it skips any frame of a tag it does not know (`Wire.Msg.unknown`), and
+decodes each other frame as this version decodes it. What each skipped frame told is the check's
+reading, which the client does not make. -/
+private def shownAsLevel8 (frames : List (UInt8 × ByteArray)) (text : String) : Bool :=
+  let skipped := (Linger.Session.Wire.encode (.saving false false)).head!
+  let (_, _, after) :=
+    frames.foldl (init := (false, false, ByteArray.empty))
+      fun (failed, cleared, after) (tag, raw) =>
+      match tag == skipped, cleared, (({} : Linger.Session.Wire.Decoder).feed raw.toList).2 with
+      | true, _, [.saving f l] => (failed || f, cleared || (failed && !f && !l), after)
+      | false, true, [.output bytes] => (failed, cleared, after ++ ByteArray.mk bytes.toArray)
+      | _, _, _ => (failed, cleared, after)
+  hasText after text
+
+/-- Ask the daemon behind `socket` for an upgrade to `target` as `askUpgrade` does, and again while
+it answers that the writes of an earlier upgrade are still on their way to the disk, under the hang
+guard (`await`): its last answer. -/
+private def askTaken (socket target : String) : IO (Option String) := do
+  let answer ← IO.mkRef (none : Option String)
+  discard <|
+      await "an ask of the upgrade that no earlier upgrade's writes refuse" do
+        let asked ← askUpgrade socket target
+        answer.set asked
+        return !asked.any (has · "still on their way")
+  answer.get
+
+/-- Let a write blocked in its open of the FIFO `fifo` go on, as a disk that at last takes it: move
+the FIFO aside, where no later write opens it, and read it to its end (`readFifo`), so that the write
+gives it its bytes and then fails, its temporary file gone, and a later write of its kind makes that
+file afresh. The reader's status, `none` when the FIFO could not be moved aside or the reader did
+not end within the hang guard. -/
+private def releaseFifo (fifo : String) : IO (Option UInt32) := do
+  let held := s!"{fifo}.held"
+  match ← (IO.FS.rename fifo held).toBaseIO with
+  | .error _ =>
+    return none
+  | .ok () =>
+    try
+      readFifo held
+    finally
+      discard <| (IO.FS.removeFile held).toBaseIO
+
+/-- An attached client's title tells what its session tells of its saves, across an upgrade too
+(`saves_shown`); the upgrades the check asks over the wire (`askUpgrade`), as a command that hands
+a daemon over asks them, ask the saves, since with a client attached a session saves on its own only
+at its cadence. While the session's checkpoint's temporary file is a directory, which the save's
+write cannot open, an upgrade's save fails and the upgrade is refused: the attached client's title
+says `(save failed)`, and so does that of a client that attaches then, told as it attaches. Once the
+directory is gone, the next upgrade's save lands and the daemon moves onto `next`, its new image
+telling each attached client that the session's saves keep up: the client's title says nothing of
+saves, and a client of protocol level 8, which knows no tag of level 9, skips the frame that tells
+it whole and stays attached, shown the session's output after it (`shownAsLevel8`). Then a write of
+the session's end record the disk holds up, here in a FIFO that nothing reads, which an OSC 133 `C`
+asks for, holds the next upgrade's save behind it: the upgrade is refused once the replace fence's
+wait has passed, and the title says `(save late)` until the save lands, once the record's write
+goes on (`releaseFifo`), and then nothing of saves. -/
+private def savesShown (e : Env) (next : String) : IO Unit := do
+  let name := "saves"
+  let socket := s!"{e.dir}/{name}.sock"
+  let tmp := s!"{e.dir}/{name}.ckpt.tmp"
+  let fifo := s!"{e.dir}/{name}.end.tmp"
+  let (startRc, _, _) ←
+    e.cli #["start", name, "/bin/sh", "-c", "read x; printf '\\033]133;C\\007'; exec cat"]
+  let daemon ← e.daemonPid name
+  let client ← e.spawn #["attach", name]
+  let seen ← IO.mkRef ByteArray.empty
+  let titled (text what : String) : IO Bool :=
+    client.awaitText seen (fun out => has (titleOf out) text) (what := what)
+  let untitled (what : String) : IO Bool :=
+    client.awaitText seen (fun out => !has (titleOf out) "(save") (what := what)
+  let title : IO String := do
+    return (titleOf (← seen.get)).quote
+  -- the client of level 8: attached as a client attaches, read-only and with no size
+  let older ←
+    match ← unixConnect socket with
+    | .ok fd =>
+      pure (some fd)
+    | .error _ =>
+      pure none
+  let heard ← IO.mkRef ByteArray.empty
+  let cut ← IO.mkRef false
+  let pull : IO Unit := do
+    let some fd := older | cut.set true
+    try
+      let (bytes, ended) ← drainUntilEnd fd 200
+      heard.modify (· ++ bytes)
+      if ended then
+        cut.set true
+    catch _ =>
+      cut.set true
+  try
+    let drawn ←
+      client.awaitText seen (hasBytes · Terminal.Render.syncEnd) (what :=
+          s!"the attach of {name} to draw")
+    if let some fd := older then
+      writeAll fd (ByteArray.mk (Linger.Session.Wire.encode (.attach .readOnly 0 0)).toArray)
+    let olderIn ←
+      await s!"a client of level 8 to be told the saves of {name} as it attaches" do
+          pull
+          return (← cut.get) ||
+              (framesOf (← heard.get)).any fun (tag, _) =>
+                tag == (Linger.Session.Wire.encode (.saving false false)).head!
+    let made ←
+      await s!"a directory to take the place of {tmp}" do
+          match ← (IO.FS.createDir tmp).toBaseIO with
+          | .ok () =>
+            return true
+          | .error _ =>
+            return false
+    let unsaved ← askUpgrade socket next
+    let failed ← titled "(save failed)" s!"the title of {name} to say that its save failed"
+    expect
+        (startRc == 0 && daemon.isSome && drawn && older.isSome && olderIn && made &&
+          unsaved.any (fun why => has why "checkpoint failed" && has why "keeps running") &&
+          failed)
+        s!"an upgrade whose save fails is refused, and an attached client's title says that the \
+          session's last save failed ({unsaved}; title {(← title)})"
+    let joiner ← e.spawn #["attach", name]
+    let joined ← IO.mkRef ByteArray.empty
+    let told ←
+      try
+        joiner.awaitText joined (fun out => has (titleOf out) "(save failed)") (what :=
+            s!"the title of a client that attached to {name} to say that its save failed")
+      finally
+        joiner.bye
+    expect told
+        s!"a client that attaches once the session's last save failed says so, told as it \
+          attaches (title {(titleOf (← joined.get)).quote})"
+    let removed ←
+      match ← (IO.FS.removeDir tmp).toBaseIO with
+      | .ok () =>
+        pure true
+      | .error _ =>
+        pure false
+    let upgraded ← askTaken socket next
+    let image ← imageOf (daemon.getD 0)
+    let kept ← e.daemonPid name
+    -- a title that never said so has nothing to stop saying
+    let clear ←
+      if failed then
+        untitled s!"the title of {name} to say nothing of saves once one landed"
+      else
+        pure false
+    expect (removed && upgraded.isNone && image.all (· == next) && kept == daemon && clear)
+        s!"once the save of an upgrade lands, the new image tells the attached client, whose \
+          title says nothing of saves ({upgraded}; title {(← title)})"
+    let fifoMade ←
+      await s!"a FIFO to take the place of {fifo}" do
+          return (← IO.Process.output { cmd := "mkfifo", args := #[fifo] }).exitCode == 0
+    let (sendRc, _, _) ← e.cli #["send", name, "go\n"]
+    let marked ←
+      await s!"the daemon of {name} to say that a command runs" do
+          return (← e.info name "running") == some "true"
+    let shown ←
+      await s!"a client of level 8 to be shown the output after the save that landed" do
+          pull
+          return (← cut.get) || shownAsLevel8 (framesOf (← heard.get)) "go"
+    let frames := framesOf (← heard.get)
+    expect (shown && !(← cut.get))
+        s!"a client of protocol level 8 attached across the upgrade skips the frame that tells \
+          it the session's saves keep up, whose tag it does not know, and stays attached, shown \
+          the output after it ({frames.length} frames, tags {(frames.map (·.1)).eraseDups}, \
+          cut={← cut.get})"
+    let waitMs := Linger.Session.process.diskWaitMs
+    let askedAt ← monotonicMs
+    let held ← askUpgrade socket next (waitMs + hangMs)
+    let tookMs := (← monotonicMs) - askedAt
+    let late ← titled "(save late)" s!"the title of {name} to say that its save is late"
+    expect
+        (fifoMade && sendRc == 0 && marked &&
+          held.any (fun why => has why "did not reach the disk" && has why "keeps running") &&
+          tookMs ≥ waitMs &&
+          late)
+        s!"an upgrade whose save a write of the session's end record holds up is refused once \
+          the replace fence's wait has passed, and an attached client's title says that the save \
+          is late ({held}, after {tookMs} ms; title {(← title)})"
+    let read ← releaseFifo fifo
+    let landed ←
+      if late then
+        untitled s!"the title of {name} to say nothing of saves once the late one landed"
+      else
+        pure false
+    expect (read == some 0 && landed)
+        s!"once the late save lands, the attached client's title says nothing of saves \
+          ({read}; title {(← title)})"
+  finally
+    client.bye
+    if let some fd := older then
+      close fd
+    -- a write still blocked in the FIFO goes on, so that the daemon can end
+    let planted ←
+      match ← (System.FilePath.mk fifo).symlinkMetadata.toBaseIO with
+      | .ok stat =>
+        pure (stat.type == .other)
+      | .error _ =>
+        pure false
+    if planted then
+      let held := s!"{fifo}.held"
+      match ← (IO.FS.rename fifo held).toBaseIO with
+      | .ok () =>
+        let reader ←
+          launch <|
+              IO.Process.spawn
+                { cmd := "/bin/sh", args := #["-c", "exec cat \"$1\" > /dev/null", "sh", held],
+                  stdin := .null, stdout := .null, stderr := .null }
+        reapOrKill reader 2000
+        discard <| (IO.FS.removeFile held).toBaseIO
+      | .error _ =>
+        pure ()
+    discard <| (IO.FS.removeDir tmp).toBaseIO
+    e.killAll #[name]
+
 /-- The upgrade suite. The hand-overs and the hand-over of a stopped daemon, which wait out a daemon
 stopped for a while, run beside the upgrades of the suite's directory (`together`), each in a
 directory of its own (`Env.apart`), since a listing there asks every session of its directory, as
 do the upgrades into an image that cannot take over its signal pipe, the upgrades that lose no
 session to what they look at, which change their directory beneath its daemons, the upgrade whose
 handoff is late, which waits out the replace fence, the upgrade whose new image refreshes its
-files' times, which sets them back first, and the upgrade asked while a connection reads none of
-its answers, whose daemon refuses it. -/
+files' times, which sets them back first, the upgrade asked while a connection reads none of
+its answers, whose daemon refuses it, and the upgrades whose saves an attached client's title
+tells, which hold up a write of their session's end record. -/
 def run : IO UInt32 :=
   Env.suite "upgrade" fun e => do
     let next := s!"{e.dir}/linger-next"
@@ -1382,6 +1621,6 @@ def run : IO UInt32 :=
           stoppedHandover (← e.apart "stopped"), unpipedUpgrade (← e.apart "unpiped") next,
           keptChecks (← e.apart "kept") next, lateHandoff (← e.apart "late") next,
           refreshChecks (← e.apart "refresh") next, unreadUpgrade (← e.apart "unread") next,
-          probedEnd (← e.apart "probed")]
+          probedEnd (← e.apart "probed"), savesShown (← e.apart "saves") next]
 
 end Linger.Session.Suites.Upgrade

@@ -24,17 +24,18 @@ namespace Linger.Session.Shell.Resume
 open Linger.Session.Checkpoint (Ckpt)
 
 /-- The checkpoint hook of one daemon, which runs the session machine `M`: write the session's
-snapshot, its terminal state and record fields, with its working directory to its checkpoint,
+snapshot, its terminal state and record fields, with its working directory and when the daemon asked
+for the save, the second since the epoch it is given (`Checkpoint.Ckpt.asked`), to its checkpoint,
 replacing the file whole and durably (`Os.Shell.replaceFile`): a crash leaves the previous
 checkpoint or this one, and this one once the hook returns. The directory is the live cwd of the
-program its metadata names, as the daemon reads it itself, running nothing (`Os.Shell.dirOf`),
-when readable; else the last one this hook read, as for the save after the program has ended,
-whose directory can no longer be read; else the snapshot's, the start directory the daemon
-recorded, which is always the one on a host without `/proc` (`Os.Lack.directory`). -/
+program its metadata names, as the daemon reads it itself, running nothing (`Os.Shell.dirOf`), when
+readable; else the last one this hook read, as for the save after the program has ended, whose
+directory can no longer be read; else the snapshot's, the start directory the daemon recorded, which
+is always the one on a host without `/proc` (`Os.Lack.directory`). -/
 def saver {Plan : Type} (M : Session.Machine Terminal.Vt.Vt Plan) (name : String) :
-    IO (M.State → IO Unit) := do
+    IO (M.State → Nat → IO Unit) := do
   let lastDir ← IO.mkRef ""
-  return fun st => do
+  return fun st wall => do
     let path ← Paths.ckptPath name
     -- live cwd beats the recorded start_dir: resume should reopen where
     -- the user actually was
@@ -48,7 +49,9 @@ def saver {Plan : Type} (M : Session.Machine Terminal.Vt.Vt Plan) (name : String
       lastDir.set live
     let known ← lastDir.get
     let snap := M.snapshot st
-    let ck : Ckpt Terminal.Vt.Vt := { snap with cwd := if known.isEmpty then snap.cwd else known }
+    let ck : Ckpt Terminal.Vt.Vt :=
+      { snap with
+        cwd := if known.isEmpty then snap.cwd else known, asked := some wall }
     let bytes := Linger.Session.store.save ck
     Os.Shell.replaceFile Linger.Os.Env.fileMode path bytes
 

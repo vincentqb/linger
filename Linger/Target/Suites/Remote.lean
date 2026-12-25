@@ -1221,7 +1221,7 @@ private def verbChecks (e : Env) (h : Hosts) : IO Unit := do
   expect (endsRc == 0 && waitRc == 7 && waitServed)
       s!"wait name@host answers as the far program ended ({waitRc})"
   IO.FS.writeBinFile s!"{h.far.dir}/rs.ckpt"
-      (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 40 5, h.far.dir, []⟩)
+      (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 40 5, h.far.dir, [], none⟩)
   let (resumeRc, _, _, resumeServed) ← h.viaServe e #["resume", "rs@far"]
   let resumed ← await "rs to run its program" (return (← h.far.info "rs" "pid").isSome)
   expect (resumeRc == 0 && resumeServed && resumed) "resume name@host resumes the far saved session"

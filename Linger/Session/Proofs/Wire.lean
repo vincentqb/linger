@@ -66,6 +66,11 @@ newer client's mode is refused rather than read as another. -/
 theorem decodeAttach_unknown (p : List UInt8) (h : p.head?.bind readMode = none) :
     decodeAttach p = .unknown 18 p := by simp [decodeAttach, h]
 
+/-- A flag's byte reads back as the same flag, whatever follows it. -/
+@[simp]
+theorem readFlag_flagByte (b : Bool) (rest : List UInt8) : readFlag (flagByte b :: rest) = b := by
+  cases b <;> rfl
+
 /-- An ending's two bytes read back as the same ending. -/
 @[simp]
 theorem readOutcome_outcomeBytes (o : Outcome) : readOutcome (outcomeBytes o) = o := by
@@ -396,6 +401,8 @@ theorem decodeMsg_roundtrip (m : Msg) (hm : m.WF) : decodeMsg m.tag m.payload = 
   | unknown t p => exact decodeMsg_unknown_of_not_knownTag t p hm.2
   | keys ks => simp [decodeMsg, Msg.tag, Msg.payload, decodeKeys_keysBytes ks hm.2]
   | missed entered kept => simp [decodeMsg, Msg.tag, Msg.payload, decodeMissed_natBytes]
+  | saving failed late =>
+    cases failed <;> cases late <;> simp [decodeMsg, Msg.tag, Msg.payload, readFlag, flagByte]
   | _ => simp [decodeMsg, Msg.tag, Msg.payload]
 
 /-! ## takeFrames, frame by frame -/
@@ -818,7 +825,11 @@ theorem fits_wf (m : Msg) (h : m.Fits) : m.WF := by
         intro same
         subst same
         simp at above
-      simp [knownTag, high, other, keys, missed, sized]
+      have saving : t ≠ 26 := by
+        intro same
+        subst same
+        simp at above
+      simp [knownTag, high, other, keys, missed, sized, saving]
   | keys ks => exact ⟨Nat.le_trans (keysBytes_length ks h) h, h⟩
   | missed entered kept =>
     refine ⟨?_, trivial⟩

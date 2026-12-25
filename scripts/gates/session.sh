@@ -523,7 +523,9 @@ code_grep '^[[:space:]]+let some [(]st, w[)] := bytes[.]bind [(]M[.]load ·[.]to
 # (`upgrade_continues`): `upgradeTo` reads the formats the binary prints as the process's
 # `readFormats` does and refuses before its writes as the process's `proceeds` does on them alone,
 # saves its checkpoint and writes the handoff off its loop, the handoff of the session as it is once
-# that save landed (`.checkpointSaved`), at a path it derives within the write, so that a directory
+# that save landed (`.checkpointSaved`), each connection owed, after what it was owed, the messages
+# that landing sends it, and refused when the landing asks for any other effect
+# (`impl_landing_sends`, `saves_shown`), at a path it derives within the write, so that a directory
 # linger refuses keeps its image as a full disk does, and waits for them and every other write in
 # flight, the log's lines among them, at the replace fence (`await`, `late_disk_told`,
 # `log_lines_told`), doing each undo it asks; when they do not all land in time, or one fails, it
@@ -541,8 +543,11 @@ for tie in \
   '[|] [.]ok answer => match Linger[.]Session[.]process[.]readFormats answer with [|] some formats => pure formats' \
   'unless Linger[.]Session[.]process[.]proceeds [(]some formats[)] [(]some true[)] do' \
   'if rt[.]replacing[.]any [(]Linger[.]Session[.]process[.]bars ·[.]gate[)] then return [(]rt, "the writes of an earlier upgrade are still on their way to the disk; try again"[)]' \
-  'let ask ← SaveAsk[.]now true let handoff ← match M[.]save [(]M[.]step rt[.]st [(][.]checkpointSaved ask[.]wall[)][)][.]1 world with [|] some handoff => pure handoff [|] none => return [(]rt, "the handoff would lose part of the session, so the session keeps running"[)]' \
-  'let rt ← rt[.]askSave [(]rt[.]saveWrite rt[.]st[)] ask let write ← Writers[.]handoff id [(]ByteArray[.]mk handoff[.]toArray[)] let rt := [{] rt with handoff := some write, handedOff := none [}] -- the lines of the log are among the writes the exec waits for, and from here to the exec the -- daemon offers it none, so that the image it replaces loses none of them let rt := [{] rt with logInFlight := ← Writers[.]logBusy [}] let waits := rt[.]busyFor [.]replace let [(]rt, w, acts, fedBack[)] ← await rt [.]replace waits let mut rt := rt for act in acts do if act == [.]undo [.]handoff then rt ← dropHandoff rt' \
+  'let ask ← SaveAsk[.]now true let [(]landed, effs[)] := M[.]step rt[.]st [(][.]checkpointSaved ask[.]wall[)]' \
+  'let some told := if h : effs[.]all Linger[.]Session[.]Driver[.]isSend then some [(]Linger[.]Session[.]Driver[.]toldWithin effs h[)] else none [|] return [(]rt, "the save'\''s landing asks for what a handoff cannot carry, so the session keeps running"[)]' \
+  'for c in rt[.]conns do let tells := told[.]flatMap fun [(]to, m[)] => if to == c[.]fd[.]toNat then Linger[.]Session[.]wire[.]encode m else [[][]] conns := conns [+][+] [[][{] fd := c[.]fd[.]toNat, owed := [(]← owedOf rt[.]paint [(]M[.]screen rt[.]st[)] c[)] [+][+] tells, closeBy := c[.]closeBy [}][]]' \
+  'let handoff ← match M[.]save landed world with [|] some handoff => pure handoff [|] none => return [(]rt, "the handoff would lose part of the session, so the session keeps running"[)]' \
+  'let rt ← rt[.]askSave [(]rt[.]saveWrite rt[.]st ask[.]wall[)] ask let write ← Writers[.]handoff id [(]ByteArray[.]mk handoff[.]toArray[)] let rt := [{] rt with handoff := some write, handedOff := none [}] -- the lines of the log are among the writes the exec waits for, and from here to the exec the -- daemon offers it none, so that the image it replaces loses none of them let rt := [{] rt with logInFlight := ← Writers[.]logBusy [}] let waits := rt[.]busyFor [.]replace let [(]rt, w, acts, fedBack[)] ← await rt [.]replace waits let mut rt := rt for act in acts do if act == [.]undo [.]handoff then rt ← dropHandoff rt' \
   'unless acts[.]contains [(][.]next [.]proceed[)] do let failed :=' \
   'return [(]← kept [{] rt with replacing := if w[.]unheard[.]isEmpty then none else some w [}] why[)] let some [(][.]ok path[)] := rt[.]handedOff [|] return [(]← kept rt "the handoff.s path is not known"[)] let asked ← Writers[.]probe exe #[[]"__handoff-takes", path[]] let taken := asked[.]toOption[.]bind Linger[.]Session[.]process[.]readTakes unless Linger[.]Session[.]process[.]proceeds [(]some formats[)] taken do return [(]← kept [(]← dropHandoff rt[)] s!"[{]exe[}] [{]untaken asked taken[}]"[)] -- the exec keeps every descriptor the handoff names [(] [)] let keep := [(][(]Linger[.]Session[.]process[.]kept world[)][.]map UInt32[.]ofNat[)][.]toArray try execImage exe' \
   'private def lookReplacing [(]rt : Rt M[)] : IO [(]Rt M[)] := do let some w := rt[.]replacing [|] return rt let [(]w, acts[)] := w[.]ends rt let mut rt := rt for act in acts do if act == [.]undo [.]handoff then rt ← dropHandoff rt return [{] rt with replacing := if w[.]unheard[.]isEmpty then none else some w [}]' \
@@ -812,7 +817,7 @@ for tie in \
   'finally if let some fd := daemonLock then close fd close listenFd unbindNotify notifyPath notifyFd discard <[|] [(]IO[.]FS[.]removeFile sockPath[)][.]toBaseIO finally unless ← started[.]get do putBack[[:space:]]+end Linger[.]Session[.]Shell[.]Daemon' \
   'finally if let some fd := [(]← latest[.]get[)][.]daemonLock then close fd close listenFd unbindNotify notifyPath notifyFd' \
   'locks := [(]rt[.]locks [+][+] rt[.]daemonLock[.]toList[)][.]map [(]·[.]toNat[)], conns,' \
-  'finally let mut rt ← latest[.]get for fd in ← rt[.]owned[.]modifyGet fun fds => [(]fds, [[][]][)] do close fd unless rt[.]recorded do report "[^"]*" rt ← rt[.]askSave [(]rt[.]saveWrite rt[.]st[)] [(]← SaveAsk[.]now true[)] discard <[|] stopProgram rt' \
+  'finally let mut rt ← latest[.]get for fd in ← rt[.]owned[.]modifyGet fun fds => [(]fds, [[][]][)] do close fd unless rt[.]recorded do report "[^"]*" let ask ← SaveAsk[.]now true rt ← rt[.]askSave [(]rt[.]saveWrite rt[.]st ask[.]wall[)] ask discard <[|] stopProgram rt' \
   'rt ← finishSaves rt for ended in ← rt[.]records[.]finish [.]record "the session.s record" do' \
   'let previous ← record[.]load let previousFinal ← try record[.]loadFinal catch err => report' \
   'let putFinalBack : IO Unit := do try record[.]restoreFinal previousFinal catch err => report' \
@@ -869,7 +874,7 @@ for part in 'Daemon[.](serve|adopt|RecordFile):6:5' 'Resume[.](saver|saveFirst|s
     || fail "a daemon or a checkpoint hook runs a session machine other than Linger.Session.impl, the machine the headlines state: $re"
 done
 for tie in \
-  '[(]saveCkpt : M[.]State → IO Unit[)] [(]dropCkpt : IO Unit[)] [(]record : Daemon[.]RecordFile M[)] :' \
+  '[(]saveCkpt : M[.]State → Nat → IO Unit[)] [(]dropCkpt : IO Unit[)] [(]record : Daemon[.]RecordFile M[)] :' \
   'Daemon[.]serveTaken M id [{] listenFd, ptyFd, program, locks := h[.]locks, daemonLock, sockPath [}] vt0 saved metadata'; do
   flat_has "$takeover_flat" "$tie" \
     || fail "the daemon that takes a session over serves a machine or a record file other than the ones it is handed: $tie"
@@ -1015,9 +1020,14 @@ for tie in \
   flat_has "$cli_code" "$tie" \
     || fail "offline reading or listing bypassed ownership: $tie"
 done
+# A listing reads a saved session's end record and its checkpoint's first bytes, at most
+# `Checkpoint.askedSpan` of them, both holding its locks, and lists what the reads found as linger's
+# store lists it (`saved_listed`); Linger.Session.Suites.Robust lists the date of a checkpoint
+# whose first bytes alone can be read.
 for tie in \
-  'let found : IO [(]Os[.]Found [(]List UInt8[)][)] := do try Record[.]foundListed listed catch err => return [.]failed [(]toString err[)] let record ← try listed[.]withSessionLockBy deadline [(]some <[$]> found[)] catch _ => pure none' \
-  '[|] some loaded => let [(]row, ending[)] := Linger[.]Session[.]store[.]savedRow loaded savedFields row ending[]]'; do
+  'let found : IO [(]Os[.]Found [(]List UInt8[)][)] := do try Record[.]foundListed listed catch err => return [.]failed [(]toString err[)] -- the checkpoint'\''s first bytes, read under the same lock, say when its daemon asked for it let record ← try listed[.]withSessionLockBy deadline do let found ← found return some [(]found, ← ckptHead listed[)] catch _ => pure none' \
+  'private def ckptHead [(]listed : Paths[.]Listed[)] : IO [(]List UInt8[)] := do try match ← Os[.]Shell[.]readHeadFound [(]← listed[.]ckptPath[)] Linger[.]Session[.]Checkpoint[.]askedSpan with [|] [.]found bytes => return bytes[.]data[.]toList [|] [.]missing [|] [.]failed _ => return [[][]] catch _ => return [[][]]' \
+  '[|] some [(]loaded, head[)] => let [(]row, ending[)] := Linger[.]Session[.]store[.]savedRow loaded head savedFields row ending[]]'; do
   flat_has "$inventory_code" "$tie" \
     || fail "offline reading or listing bypassed ownership, or lists a saved session other than as Session.store.savedRow lists what its read found (saved_listed): $tie"
 done
@@ -1170,14 +1180,16 @@ for bound in \
 done
 # The checkpoint hooks are `IO`, so no theorem sees them use the proved codec: write the
 # session's snapshot, its terminal and record fields, read through the observer the headline
-# theorems name, the session machine's `snapshot`, through the store's `save` (`saveBytes_eq`),
+# theorems name, the session machine's `snapshot`, with the second its daemon asked for the save,
+# which the hook is given (`Checkpoint.Ckpt.asked`), through the store's `save` (`saveBytes_eq`),
 # replacing the file whole and durably, find the program whose directory a save reads through the
 # machine's `metadata`, the start's (`fields_from_owners`), and hand the file's bytes to
 # `Recovery.decide`, which decodes them with `loadBytes` (`resume_restores`).
 resume_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Resume.lean)"
 for tie in \
   'let live ← match [(][(]M[.]metadata st[)][.]lookup "pid"[)][.]bind String[.]toNat[?] with [|] some p => Os[.]Shell[.]dirOf [(]UInt32[.]ofNat p[)] [|] none => pure ""' \
-  'let snap := M[.]snapshot st let ck : Ckpt Terminal[.]Vt[.]Vt := [{] snap with cwd := if known[.]isEmpty then snap[.]cwd else known [}] let bytes := Linger[.]Session[.]store[.]save ck Os[.]Shell[.]replaceFile Linger[.]Os[.]Env[.]fileMode path bytes' \
+  'def saver [{]Plan : Type[}] [(]M : Session[.]Machine Terminal[.]Vt[.]Vt Plan[)] [(]name : String[)] : IO [(]M[.]State → Nat → IO Unit[)] := do let lastDir ← IO[.]mkRef "" return fun st wall => do' \
+  'let snap := M[.]snapshot st let ck : Ckpt Terminal[.]Vt[.]Vt := [{] snap with cwd := if known[.]isEmpty then snap[.]cwd else known, asked := some wall [}] let bytes := Linger[.]Session[.]store[.]save ck Os[.]Shell[.]replaceFile Linger[.]Os[.]Env[.]fileMode path bytes' \
   'def lookCkpt [(]name : String[)] : IO [(]Os[.]Found ByteArray[)] := do Os[.]Shell[.]readFound [(]← Paths[.]ckptPath name[)]' \
   'def saveFinal [{]Plan : Type[}] [(]M : Session[.]Machine Terminal[.]Vt[.]Vt Plan[)] [(]name : String[)] [(]st : M[.]State[)] : IO Unit := do Os[.]Shell[.]replaceFile Linger[.]Os[.]Env[.]fileMode [(]← Paths[.]finalPath name[)] [(]Linger[.]Session[.]store[.]save [(]M[.]snapshot st[)][)]'; do
   flat_has "$resume_code" "$tie" \

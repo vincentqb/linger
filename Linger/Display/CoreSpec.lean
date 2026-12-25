@@ -426,13 +426,19 @@ def reachText (info : List (String × String)) : String :=
   | some "newer" => "(newer linger)"
   | _ => ""
 
-/-- What a row says of a session whose saves fall behind, as its daemon tells them: that its last
-save failed, `(save failed)`, else that the save that runs is late, `(save late)`; nothing while its
-saves keep up, nor for a row whose record tells none. -/
+/-- What a row or a title says of a session whose saves fall behind, of whether its last save
+failed and whether the one that runs is late: that its last save failed, `(save failed)`, else that
+the save that runs is late, `(save late)`; nothing while its saves keep up. -/
+@[expose]
+def savesText (failed late : Bool) : String :=
+  if failed then "(save failed)" else if late then "(save late)" else ""
+
+/-- What a row says of a session whose saves fall behind, as its daemon tells them (`savesText`):
+that its last save failed, `(save failed)`, else that the save that runs is late, `(save late)`;
+nothing while its saves keep up, nor for a row whose record tells none. -/
 @[expose]
 def saveText (info : List (String × String)) : String :=
-  if look info "savefailed" == "true" then "(save failed)"
-  else if look info "savelate" == "true" then "(save late)" else ""
+  savesText (look info "savefailed" == "true") (look info "savelate" == "true")
 
 /-- The fields of `info` that `keys` names, in their order: a cell built from them cannot read any
 other field. -/
@@ -984,6 +990,15 @@ def composed (session application summary : String) (capacity : Nat) : String :=
         (application.toList.map drawnChar))
   name ++ (if shown.isEmpty then "" else " · " ++ shown) ++ suffix
 
+/-- **The attention a terminal's title shows**, of the attention summary and whether the session's
+last save failed and whether the one that runs is late: what a row says of its saves
+(`Listing.savesText`), then the summary, a space apart, each when there is one, so that a title
+says of its session's saves what its row does, in the room a title keeps for the attention
+(`Title.composed`). -/
+@[expose]
+def attention (summary : String) (failed late : Bool) : String :=
+  " ".intercalate ([Listing.savesText failed late, summary].filter (!·.isEmpty))
+
 end Linger.Display.Title
 
 namespace Linger.Display.View
@@ -1090,8 +1105,8 @@ def Statuses.ofRow (S : Statuses) : Listing.Row → Status.Status
 
 /-- linger's listings: a row's fields and its status, a terminal listing, a row's text, columns,
 cells, caption and program, `ls --porcelain`'s text, the order of a listing's rows and of names,
-the rows a chooser leaves out, a terminal's title, the sessions an alert names and a
-notification. It lives in `Type 1`, since its order of rows takes rows of any type. -/
+the rows a chooser leaves out, a terminal's title and the attention it shows, the sessions an alert
+names and a notification. It lives in `Type 1`, since its order of rows takes rows of any type. -/
 structure Listings : Type 1 where
   /-- A row's fields, of its socket's name and its session's `info` answer. -/
   rowFields : String → List (String × String) → List (String × String)
@@ -1120,6 +1135,9 @@ structure Listings : Type 1 where
   /-- A terminal's title, of its session, its application's title, the attention summary and the
   title's capacity. -/
   compose : String → String → String → Nat → String
+  /-- The attention a terminal's title shows, of the attention summary and whether the session's
+  last save failed and whether the one that runs is late. -/
+  attention : String → Bool → Bool → String
   /-- The sessions an alert names, of when the client attached, when the latest ask it knows of
   each session began, when each session's ask in the current listing began, if it asks and its
   daemon dated it, and one's own session; times are milliseconds of the host's monotonic clock. -/

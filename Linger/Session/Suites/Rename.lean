@@ -200,8 +200,10 @@ private def raceChecks (e : Env) : IO Unit := do
 private def layoutChecks (e : Env) : IO Unit := do
   -- a checkpoint keyed by its name, as every linger before names could change saved one
   let vt := (Terminal.Vt.Vt.init 30 3).feedBytes "old-layout screen".toUTF8
-  IO.FS.writeBinFile s!"{e.dir}/legacy.ckpt" (Linger.Session.Checkpoint.saveBytes ⟨vt, e.dir, []⟩)
-  IO.FS.writeBinFile s!"{e.dir}/kept.ckpt" (Linger.Session.Checkpoint.saveBytes ⟨vt, e.dir, []⟩)
+  IO.FS.writeBinFile s!"{e.dir}/legacy.ckpt"
+      (Linger.Session.Checkpoint.saveBytes ⟨vt, e.dir, [], none⟩)
+  IO.FS.writeBinFile s!"{e.dir}/kept.ckpt"
+      (Linger.Session.Checkpoint.saveBytes ⟨vt, e.dir, [], none⟩)
   let names ← listed e
   let status ← e.state "legacy"
   let capture ← e.out #["capture", "legacy"]

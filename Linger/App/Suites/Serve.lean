@@ -1272,7 +1272,7 @@ private def everySession (e : Env) (p : Peer) : IO Unit := do
   let saved (name text : String) : IO Unit :=
     IO.FS.writeBinFile s!"{e.dir}/{name}.ckpt"
       (Linger.Session.Checkpoint.saveBytes
-        ⟨(Terminal.Vt.Vt.init 40 5).feed text.toUTF8.toList, e.dir, []⟩)
+        ⟨(Terminal.Vt.Vt.init 40 5).feed text.toUTF8.toList, e.dir, [], none⟩)
   saved "kept" "KEPT-MARK"
   p.say (request 90 "session/attach" (named "kept"))
   let resumed ← p.answer 90
@@ -1371,7 +1371,7 @@ private def movedChecks (e : Env) : IO Unit := do
   let gone := s!"{e.dir}/gone"
   IO.FS.writeBinFile s!"{e.dir}/moved.ckpt"
       (Linger.Session.Checkpoint.saveBytes
-        ⟨(Terminal.Vt.Vt.init 40 5).feed "MOVED-MARK".toUTF8.toList, gone, []⟩)
+        ⟨(Terminal.Vt.Vt.init 40 5).feed "MOVED-MARK".toUTF8.toList, gone, [], none⟩)
   let q ← Peer.start e (extra := #[("HOME", some home)])
   try
     q.greet "moved-suite"

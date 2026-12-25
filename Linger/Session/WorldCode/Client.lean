@@ -599,6 +599,9 @@ private def converse (name : String) (fd : UInt32) (sampler : Option Sampler) (r
         -- whether the daemon sent anything: one that closes first never let the attach in
         let mut heard := false
         let mut titleDirty := false
+        -- what the daemon last told of its session's saves, whether the last failed and whether
+        -- the one that runs is late (`Wire.Msg.saving`), which the title shows (`saves_shown`)
+        let mut saves : Bool × Bool := (false, false)
         let mut previous : Option (List (String × Linger.Display.Status.Attention)) := none
         let mut known : List (String × Nat) := []
         let mut alerts : List (List UInt8) := []
@@ -693,6 +696,14 @@ private def converse (name : String) (fd : UInt32) (sampler : Option Sampler) (r
                       receivedOutput := true
                       -- Reassert even if the application repeats the same OSC title.
                       titleDirty := true
+                    -- the last a read tells of the session's saves stands
+                    let told :=
+                      msgs.filterMap fun
+                        | .saving failed late => some (failed, late)
+                        | _ => none
+                    if let some flags := told.getLast? then
+                      titleDirty := titleDirty || flags != saves
+                      saves := flags
                     match msgs.find? Linger.Session.Wire.Msg.ends with
                     | some (.ended outcome) =>
                       result := .ended (.outcome outcome)
@@ -710,8 +721,8 @@ private def converse (name : String) (fd : UInt32) (sampler : Option Sampler) (r
                       pure ()
             if receivedOutput && titleDirty && !leaving then
               let title :=
-                Linger.Display.listing.compose name observer.windowTitle summary
-                  Terminal.Title.maxChars
+                Linger.Display.listing.compose name observer.windowTitle
+                  (Linger.Display.listing.attention summary saves.1 saves.2) Terminal.Title.maxChars
               let bytes := Terminal.Title.update observer title
               if !bytes.isEmpty then
                 writeAll stdoutFd (ByteArray.mk bytes.toArray)

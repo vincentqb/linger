@@ -338,6 +338,7 @@ def listing : Listings where
   before := View.before
   hidden := View.hidden
   compose := Title.compose
+  attention := Title.attention
   announce := Alert.announce
   notification := Alert.notification
   held := Alert.held

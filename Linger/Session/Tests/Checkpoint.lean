@@ -140,14 +140,15 @@ example :
 
 /-! ### The format tag
 
-`save` writes `"LNGR"` v12, and `load` reads it, `"LNGR"` v11, v10, v9, v8, v7, v6, v5, v4, v3, v2
-and v1 and nothing else.
+`save` writes `"LNGR"` v13, and `load` reads it, `"LNGR"` v12, v11, v10, v9, v8, v7, v6, v5, v4, v3,
+v2 and v1 and nothing else.
 The theorems are about the *constants*, so these pin the bytes — which is what catches someone
 editing four hex literals to the wrong value, a change no round-trip theorem can see. -/
 
 /-- The bytes themselves, spelled out. -/
 example :
-    (magic == [0x4C, 0x4E, 0x47, 0x52, 12] && magicV11 == [0x4C, 0x4E, 0x47, 0x52, 11] &&
+    (magic == [0x4C, 0x4E, 0x47, 0x52, 13] && magicV12 == [0x4C, 0x4E, 0x47, 0x52, 12] &&
+        magicV11 == [0x4C, 0x4E, 0x47, 0x52, 11] &&
         magicV10 == [0x4C, 0x4E, 0x47, 0x52, 10] &&
         magicV9 == [0x4C, 0x4E, 0x47, 0x52, 9] &&
         magicV8 == [0x4C, 0x4E, 0x47, 0x52, 8] &&
@@ -168,32 +169,35 @@ example :
     (let c : Ckpt Vt.Vt := { vt := Vt.init 4 2, cwd := "", fields := [] }
      let body := (save c).drop 5
      (load ([0x4C, 0x5A, 0x4D, 0x58, 1] ++ body)).isNone      -- "LZMX" v1
-       && (load ([0x4C, 0x4E, 0x47, 0x52, 13] ++ body)).isNone  -- "LNGR" v13
+       && (load ([0x4C, 0x4E, 0x47, 0x52, 14] ++ body)).isNone  -- "LNGR" v14
        && (load ([0x00, 0x00, 0x00, 0x00, 0] ++ body)).isNone) = true := by
   native_decide
 
-/-- Each tag needs its own layout: a version 12 body under a tag older than 3, and the reverse,
+/-- Each tag needs its own layout: a version 13 body under a tag older than 3, and the reverse,
 are refused, since version 2 adds a byte after each saved cursor and version 3 one after the
 modes; the tags of versions 3 to 11 take version 11's layout, which version 12 puts the history's
-three counts in front of, so that a version 12 body under tag 11 is refused too. -/
+three counts in front of and version 13 the time it was asked for in front of those, so that a
+version 13 body under tag 11 or 12 is refused too. -/
 example :
     (let c : Ckpt Vt.Vt := { vt := Vt.init 4 2, cwd := "", fields := [] }
-     (save c).take 8 == magic ++ [0, 0, 0]
-       && (load (legacyMagic ++ (save c).drop 8)).isNone
-       && (load (magicV2 ++ (save c).drop 8)).isNone
+     (save c).take 9 == magic ++ [0, 0, 0, 0]
+       && (load (legacyMagic ++ (save c).drop 9)).isNone
+       && (load (magicV2 ++ (save c).drop 9)).isNone
        && (load (magicV11 ++ (saveV1 c).drop 5)).isNone
        && (load (magicV11 ++ (saveV2 c).drop 5)).isNone
        && (load (magicV11 ++ (save c).drop 5)).isNone
+       && (load (magicV12 ++ (save c).drop 5)).isNone
        && (load (saveV1 c)).isSome && (load (saveV2 c)).isSome
-       && saveV3 c == magicV3 ++ (save c).drop 8 && (load (saveV3 c)).isSome
-       && saveV4 c == magicV4 ++ (save c).drop 8 && (load (saveV4 c)).isSome
-       && saveV5 c == magicV5 ++ (save c).drop 8 && (load (saveV5 c)).isSome
-       && saveV6 c == magicV6 ++ (save c).drop 8 && (load (saveV6 c)).isSome
-       && saveV7 c == magicV7 ++ (save c).drop 8 && (load (saveV7 c)).isSome
-       && saveV8 c == magicV8 ++ (save c).drop 8 && (load (saveV8 c)).isSome
-       && saveV9 c == magicV9 ++ (save c).drop 8 && (load (saveV9 c)).isSome
-       && saveV10 c == magicV10 ++ (save c).drop 8 && (load (saveV10 c)).isSome
-       && saveV11 c == magicV11 ++ (save c).drop 8 && (load (saveV11 c)).isSome) = true := by
+       && saveV3 c == magicV3 ++ (save c).drop 9 && (load (saveV3 c)).isSome
+       && saveV4 c == magicV4 ++ (save c).drop 9 && (load (saveV4 c)).isSome
+       && saveV5 c == magicV5 ++ (save c).drop 9 && (load (saveV5 c)).isSome
+       && saveV6 c == magicV6 ++ (save c).drop 9 && (load (saveV6 c)).isSome
+       && saveV7 c == magicV7 ++ (save c).drop 9 && (load (saveV7 c)).isSome
+       && saveV8 c == magicV8 ++ (save c).drop 9 && (load (saveV8 c)).isSome
+       && saveV9 c == magicV9 ++ (save c).drop 9 && (load (saveV9 c)).isSome
+       && saveV10 c == magicV10 ++ (save c).drop 9 && (load (saveV10 c)).isSome
+       && saveV11 c == magicV11 ++ (save c).drop 9 && (load (saveV11 c)).isSome
+       && saveV12 c == magicV12 ++ (save c).drop 6 && (load (saveV12 c)).isSome) = true := by
   native_decide
 
 /-! ### A record of cells the emulator no longer holds
@@ -302,9 +306,9 @@ string and `load_save_none_of_cols_zero` for the canonical junk value; these pin
 things the theorems do not show.
 
 The first two are the honest shape of the attack: a **real** checkpoint with **one byte
-flipped**, not a forged `Vt` serialised. The terminal starts at index 8, after the `"LNGR"`
-tag and the history's three counts, with LEB128 `cols` then `rows`, both single-byte at these
-dimensions —
+flipped**, not a forged `Vt` serialised. The terminal starts at index 9, after the `"LNGR"`
+tag, the byte of an undated record and the history's three counts, with LEB128 `cols` then `rows`,
+both single-byte at these dimensions —
 which the fixtures assert rather than assume, so a format change fails here loudly
 instead of silently patching some other field. -/
 
@@ -322,8 +326,8 @@ example :
 example :
     (let c : Ckpt Vt.Vt := { vt := Vt.init 4 2, cwd := "/tmp", fields := [("k", "v")] }
      let bytes := save c
-     bytes[8]? == some 4                       -- the byte being patched IS `cols`
-       && (load (bytes.set 8 0)).isNone) =
+     bytes[9]? == some 4                       -- the byte being patched IS `cols`
+       && (load (bytes.set 9 0)).isNone) =
       true := by
   native_decide
 
@@ -331,8 +335,8 @@ example :
 example :
     (let c : Ckpt Vt.Vt := { vt := Vt.init 4 2, cwd := "/tmp", fields := [("k", "v")] }
      let bytes := save c
-     bytes[9]? == some 2                       -- and this one IS `rows`
-       && (load (bytes.set 9 0)).isNone) =
+     bytes[10]? == some 2                      -- and this one IS `rows`
+       && (load (bytes.set 10 0)).isNone) =
       true := by
   native_decide
 
@@ -404,8 +408,8 @@ of three, whose replay is not the screen it came from. -/
 example :
     (let c : Ckpt Vt.Vt := { vt := Vt.init 4 2, cwd := "/tmp", fields := [("k", "v")] }
      let bytes := save c
-     bytes[9]? == some 2                       -- the byte being patched IS `rows`
-       && (load (bytes.set 9 3)).map (fun c => (c.vt.rows, c.vt.grid, c.vt.altKept)) ==
+     bytes[10]? == some 2                      -- the byte being patched IS `rows`
+       && (load (bytes.set 10 3)).map (fun c => (c.vt.rows, c.vt.grid, c.vt.altKept)) ==
          some (3, Array.replicate 3 (blankRow 4 {}), Array.replicate 3 (blankRow 4 {}))) =
       true := by
   native_decide
@@ -810,9 +814,10 @@ after the modes, and format versions 4 and 5 keep that layout under their own ta
 versions 6 to 9 extend it, and each writes a terminal that holds none of its additions as the
 version before it did, but the tag. Format version 10 keeps version 9's layout, its cells laid out
 at its own widths, format version 11 keeps version 10's, its cursors' bytes saying whether each
-holds and whether it waits, and format version 12 puts the history's three counts in front of it.
-The version 1 to 11 bytes below are what those writers wrote, so they pin that `saveV1` to
-`saveV11`, which `load_saveV1_live` to `load_saveV11_live` are about, are those formats. -/
+holds and whether it waits, format version 12 puts the history's three counts in front of it, and
+format version 13 puts in front of those when its daemon asked for the record. The version 1 to 12
+bytes below are what those writers wrote, so they pin that `saveV1` to `saveV12`, which
+`load_saveV1_live` to `load_saveV11_live` and `load_saveV12` are about, are those formats. -/
 
 /-- A record with indexed and RGB colours, nondefault modes, a blinking bar cursor, both cursors,
 a title, a line drawing set, a cwd and a label. -/
@@ -832,18 +837,18 @@ def goldenSix : Ckpt Vt.Vt := { golden with vt.modes.cursorBlink := false }
 load to, since neither format saved a shape. -/
 def goldenOwnShape : Ckpt Vt.Vt := { goldenSix with vt.modes.cursorShape := 0 }
 
-/-- Its bytes in format version 12: the history's counts, none, then, after the mouse protocol,
-1002, the byte of SGR's encoding with bit 1 set and the byte after it, of the encoding and the
-cursor's blinking, and the shape 5 after the modes; its alternate screen is the blank one a terminal
-starts with, so the bell's byte leaves bit 3 clear and no kept screen follows, and every row ends
-hard, so it leaves bit 4 clear and no ends follow. Change them only together with the version byte
-in `magic`. -/
+/-- Its bytes in format version 13: the byte 0 of a record no daemon dated, the history's counts,
+none, then, after the mouse protocol, 1002, the byte of SGR's encoding with bit 1 set and the byte
+after it, of the encoding and the cursor's blinking, and the shape 5 after the modes; its alternate
+screen is the blank one a terminal starts with, so the bell's byte leaves bit 3 clear and no kept
+screen follows, and every row ends hard, so it leaves bit 4 clear and no ends follow. Change them
+only together with the version byte in `magic`. -/
 def goldenBytes : List UInt8 :=
-  [76, 78, 71, 82, 12, 0, 0, 0, 3, 2, 2, 3, 1, 65, 0, 1, 1, 3, 2, 1, 2, 3, 1, 0, 1, 0, 1, 0, 1, 1,
-    66, 0, 1, 0, 0, 0, 1, 1, 0, 0, 1, 1, 1, 67, 0, 1, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 3, 32, 0, 1, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 1, 1, 234, 7, 3, 10,
-    1, 5, 0, 1, 3, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 116, 1, 0, 0, 0, 2,
-    47, 99, 1, 1, 107, 1, 118]
+  [76, 78, 71, 82, 13, 0, 0, 0, 0, 3, 2, 2, 3, 1, 65, 0, 1, 1, 3, 2, 1, 2, 3, 1, 0, 1, 0, 1, 0, 1,
+    1, 66, 0, 1, 0, 0, 0, 1, 1, 0, 0, 1, 1, 1, 67, 0, 1, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 3, 32, 0, 1,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 1, 1, 234, 7, 3,
+    10, 1, 5, 0, 1, 3, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 116, 1, 0, 0, 0,
+    2, 47, 99, 1, 1, 107, 1, 118]
 
 /-- The writer produces exactly those bytes, of a cursor that blinks. -/
 example : (golden.vt.modes.cursorBlink && (saveBytes golden).toList == goldenBytes) = true := by
@@ -851,6 +856,23 @@ example : (golden.vt.modes.cursorBlink && (saveBytes golden).toList == goldenByt
 
 /-- The reader decodes those bytes to the record, with its parser quiesced. -/
 example : ((loadBytes ⟨goldenBytes.toArray⟩).map saveBytes == some (saveBytes golden)) = true := by
+  native_decide
+
+/-- Its bytes in format version 12, as the version 12 writer wrote them. Never change them: they
+are the checkpoints version 12 left on disk. -/
+def goldenV12Bytes : List UInt8 :=
+  [76, 78, 71, 82, 12, 0, 0, 0, 3, 2, 2, 3, 1, 65, 0, 1, 1, 3, 2, 1, 2, 3, 1, 0, 1, 0, 1, 0, 1, 1,
+    66, 0, 1, 0, 0, 0, 1, 1, 0, 0, 1, 1, 1, 67, 0, 1, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 3, 32, 0, 1, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 1, 1, 234, 7, 3, 10,
+    1, 5, 0, 1, 3, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 116, 1, 0, 0, 0, 2,
+    47, 99, 1, 1, 107, 1, 118]
+
+/-- `saveV12` writes those bytes, and a version 12 checkpoint, which holds no time, loads to the
+record, which no daemon dated. -/
+example :
+    (golden.asked.isNone && saveV12 golden == goldenV12Bytes &&
+        (loadBytes ⟨goldenV12Bytes.toArray⟩).map saveBytes == some (saveBytes golden)) =
+      true := by
   native_decide
 
 /-- Its bytes in format version 11, as the version 11 writer wrote them. Never change them: they
@@ -892,12 +914,12 @@ off leaves it, and whose cursor DECSC saved holds there waiting to wrap. -/
 def goldenWaits : Ckpt Vt.Vt :=
   { vt := (Vt.init 2 1).feedBytes "ab\x1b7\x1b[?7l\rab".toUTF8, cwd := "", fields := [] }
 
-/-- Its bytes in format version 12: the history's counts, none, then the cursor's byte 2, a hold
-without a wait, at position 40, and the saved cursor's byte 1, a hold that waits. -/
+/-- Its bytes in format version 13: undated, the history's counts, none, then the cursor's byte 2, a
+hold without a wait, at position 41, and the saved cursor's byte 1, a hold that waits. -/
 def goldenWaitsBytes : List UInt8 :=
-  [76, 78, 71, 82, 12, 0, 0, 0, 2, 1, 1, 2, 1, 97, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 98, 0, 1, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 2, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 98, 0, 0]
+  [76, 78, 71, 82, 13, 0, 0, 0, 0, 2, 1, 1, 2, 1, 97, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 98, 0, 1,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 2, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 98, 0, 0]
 
 /-- The writer produces exactly those bytes, and the reader decodes them to the record. -/
 example :
@@ -910,19 +932,20 @@ example :
   native_decide
 
 /-- Every format reads a cursor's bytes 0 to 3 alike; it reads a byte above them as a hold that
-waits before format 11, as it read every byte but 0 as one, and formats 11 and 12 refuse the
+waits before format 11, as it read every byte but 0 as one, and formats 11 to 13 refuse the
 record. -/
 example :
     ([0, 1, 2, 3].all (fun b => rWait true [b] == rWait false [b] && (rWait false [b]).isSome) &&
         rWait false [4] == none &&
         rWait true [4] == some ((true, true), []) &&
         rWait true [255] == some ((true, true), []) &&
-        (load (goldenWaitsBytes.set 40 4)).isNone &&
-        (load (magicV11 ++ (goldenWaitsBytes.set 40 4).drop 8)).isNone &&
-        (load (magicV10 ++ (goldenWaitsBytes.set 40 4).drop 8)).map
+        (load (goldenWaitsBytes.set 41 4)).isNone &&
+        (load (magicV12 ++ (goldenWaitsBytes.set 41 4).drop 6)).isNone &&
+        (load (magicV11 ++ (goldenWaitsBytes.set 41 4).drop 9)).isNone &&
+        (load (magicV10 ++ (goldenWaitsBytes.set 41 4).drop 9)).map
             (fun c => (c.vt.cursor.pending, c.vt.cursor.armed)) ==
           some (true, true) &&
-        (load (magicV10 ++ goldenWaitsBytes.drop 8)).map save == some goldenWaitsBytes) =
+        (load (magicV10 ++ goldenWaitsBytes.drop 9)).map save == some goldenWaitsBytes) =
       true := by
   native_decide
 
@@ -984,16 +1007,17 @@ def goldenKept : Ckpt Vt.Vt :=
   { vt := (Vt.init 3 2).feedBytes "\x1b[?47h\x1b[1mAB\x1b[2;2H\x1b7\x1b[?47l".toUTF8
     cwd := "/k", fields := [] }
 
-/-- Its bytes in format version 12: the history's counts, none, then the bell's byte with bit 3 set,
-then the kept screen's rows, `AB` in bold over a blank, and what DECSC saved for it, the cursor at
-column 1 of row 1 and the bold pen. Change them only together with the version byte in `magic`. -/
+/-- Its bytes in format version 13: undated, the history's counts, none, then the bell's byte with
+bit 3 set, then the kept screen's rows, `AB` in bold over a blank, and what DECSC saved for it, the
+cursor at column 1 of row 1 and the bold pen. Change them only together with the version byte in
+`magic`. -/
 def goldenKeptBytes : List UInt8 :=
-  [76, 78, 71, 82, 12, 0, 0, 0, 3, 2, 2, 1, 3, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 32, 0, 1,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,
-    0, 1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 2, 3, 1, 65, 0,
-    1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 66, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 32, 0, 1, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 1, 3, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,
-    2, 47, 107, 0]
+  [76, 78, 71, 82, 13, 0, 0, 0, 0, 3, 2, 2, 1, 3, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 32, 0,
+    1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0,
+    0, 0, 1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 2, 3, 1, 65,
+    0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 66, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 32, 0, 1, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 1, 3, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0,
+    0, 2, 47, 107, 0]
 
 /-- The writer produces exactly those bytes of a record that keeps an alternate screen, and the
 reader decodes them to the record, its kept screen and that screen's DECSC slot among them. -/
@@ -1011,19 +1035,19 @@ pads, and the wrap pushes the soft row into the history. -/
 def goldenEnds : Ckpt Vt.Vt :=
   { vt := (Vt.init 3 3).feedBytes "abcd\r\n12中".toUTF8, cwd := "/e", fields := [] }
 
-/-- Its bytes in format version 12: the history's counts, the one row the wrap pushed, then the
-bell's byte with bit 4 set, beside bit 1 for the glyph REP repeats, then how the rows end, a byte
-each: the screen's, hard, padded and hard, none of a stashed or a kept screen, and the history's,
-soft. Change them only together with the version byte in `magic`. -/
+/-- Its bytes in format version 13: undated, the history's counts, the one row the wrap pushed, then
+the bell's byte with bit 4 set, beside bit 1 for the glyph REP repeats, then how the rows end, a
+byte each: the screen's, hard, padded and hard, none of a stashed or a kept screen, and the
+history's, soft. Change them only together with the version byte in `magic`. -/
 def goldenEndsBytes : List UInt8 :=
-  [76, 78, 71, 82, 12, 1, 0, 0, 3, 3, 3, 2, 1, 100, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 32, 0, 1, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 3, 1, 49, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 50, 0, 1, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 1, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 1, 173, 156, 1, 0, 2, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 1, 32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 0, 0, 0, 0, 1, 3, 1, 97,
-    0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 98, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 99, 0, 1, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 18, 173, 156, 1, 3, 0,
-    2, 0, 0, 0, 1, 1, 2, 47, 101, 0]
+  [76, 78, 71, 82, 13, 0, 1, 0, 0, 3, 3, 3, 2, 1, 100, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 32, 0, 1,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 1, 49, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 50, 0, 1, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 1, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 1, 173, 156, 1, 0, 2, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 1, 32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2,
+    2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 0, 0, 0, 0, 1, 3, 1,
+    97, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 98, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 99, 0, 1, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 18, 173, 156, 1, 3,
+    0, 2, 0, 0, 0, 1, 1, 2, 47, 101, 0]
 
 /-- The writer produces exactly those bytes of a record whose rows end each of the three ways, and
 the reader decodes them to the record, how each row ends among it. -/
@@ -1038,14 +1062,14 @@ example :
 /-- How the rows end is taken as written: a list of ends shorter or longer than the screen loads as
 it is, and a byte past 2, which names no end, is refused. -/
 example :
-    (let before := goldenEndsBytes.take 213
-     let after := goldenEndsBytes.drop 217
+    (let before := goldenEndsBytes.take 214
+     let after := goldenEndsBytes.drop 218
       let ends (bytes : List UInt8) := (loadBytes ⟨bytes.toArray⟩).map fun c => endsOf c.vt
-      (goldenEndsBytes.drop 213).take 4 == [3, 0, 2, 0] &&
+      (goldenEndsBytes.drop 214).take 4 == [3, 0, 2, 0] &&
         ends (before ++ [1, 1] ++ after) == some (some (#[End.soft], #[], #[], #[End.soft])) &&
         ends (before ++ [5, 1, 1, 1, 1, 1] ++ after) ==
           some (some (Array.replicate 5 End.soft, #[], #[], #[End.soft])) &&
-        (loadBytes ⟨(goldenEndsBytes.set 215 3).toArray⟩).isNone) =
+        (loadBytes ⟨(goldenEndsBytes.set 216 3).toArray⟩).isNone) =
       true := by
   native_decide
 
@@ -1189,11 +1213,11 @@ def originGolden : Ckpt Vt.Vt :=
 
 /-- Its bytes. -/
 def originBytes : List UInt8 :=
-  [76, 78, 71, 82, 12, 0, 0, 0, 3, 2, 2, 1, 3, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 32, 0, 1,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,
-    0, 1, 3, 0, 0, 0, 0, 0, 1, 2, 1, 3, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 32, 0, 1, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    1, 0, 0, 0, 0, 0, 0, 0]
+  [76, 78, 71, 82, 13, 0, 0, 0, 0, 3, 2, 2, 1, 3, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 32, 0,
+    1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0,
+    0, 0, 1, 3, 0, 0, 0, 0, 0, 1, 2, 1, 3, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 32, 0, 1, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 1, 0, 0, 0, 0, 0, 0, 0]
 
 /-- The writer produces those bytes, which carry both origin modes on, the reader keeps them,
 and the record in format version 1 loads with both off, as `load_saveV1_live` states. -/
@@ -1217,10 +1241,10 @@ def tailGolden : Ckpt Vt.Vt :=
 says follows, `2, 3` after each pen's struck-through text, `2, 5` after the slot's origin mode
 and `2, 120` after the bell. -/
 def tailBytes : List UInt8 :=
-  [76, 78, 71, 82, 12, 0, 0, 0, 3, 2, 2, 3, 1, 65, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 1, 120, 0, 1,
-    0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 1, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 32, 0, 1, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1,
-    3, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 2, 5, 0, 0, 0, 0, 2, 120, 0, 0]
+  [76, 78, 71, 82, 13, 0, 0, 0, 0, 3, 2, 2, 3, 1, 65, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 1, 120, 0,
+    1, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 1, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 32, 0, 1, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+    1, 3, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 3, 2, 5, 0, 0, 0, 0, 2, 120, 0, 0]
 
 /-- The writer produces those bytes and the reader keeps what they hold, and the record in format
 version 1 loads with the slot's character sets ASCII, G0 shifted in, as `load_saveV1_live`

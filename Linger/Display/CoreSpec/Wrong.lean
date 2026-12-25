@@ -858,6 +858,24 @@ def Listings.bidiTitle (L : Listings) : Listings :=
         String.ofList (application.toList.take (capacity - name.length - suffix.length - 3))
       name ++ (if shown.isEmpty then "" else " · " ++ shown) ++ suffix }
 
+/-- Wrong listings: `L`, but a title's attention that is its attention summary alone, as linger's
+titles were before an attached client heard its session's saves, so that a title says nothing of a
+save that failed while the session's row says `(save failed)`. The headline that a title's
+attention says of its session's saves what its row does is shown to reject them. -/
+@[expose]
+def Listings.savesUntitled (L : Listings) : Listings :=
+  { L with attention := fun summary _ _ => summary }
+
+/-- Wrong listings: `L`, but a title's attention that marks a save that failed or runs late with
+the mark of a session that asks, `⚑`, after the summary, as a title that took a failing save for
+an ask would, so that one mark means two things. The headline that a title's attention says of its
+session's saves what its row does is shown to reject them. -/
+@[expose]
+def Listings.savesFlagged (L : Listings) : Listings :=
+  { L with
+    attention := fun summary failed late =>
+      if failed || late then (if summary.isEmpty then "⚑" else summary ++ " ⚑") else summary }
+
 /-- Wrong listings: `L`, but alerts in each sample for every session whose ask began after the
 client attached (`Alert.everySample`). The headline that an alert fires once per ask is shown to
 reject them. -/

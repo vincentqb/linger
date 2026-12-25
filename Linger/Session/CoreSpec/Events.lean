@@ -201,7 +201,9 @@ inductive Event where
   /-- The daemon read the world, as it does before it answers a request: what `info` then
   reports of the session's present. -/
   | observed (observation : Observation)
-  /-- The last `.checkpoint` effect failed to save. -/
+  /-- A save of the session's checkpoint failed. The runtime hears it from the disk's writer once
+  the save ended, as it hears a save land, and of a save it could not hand to the writer in the
+  round that follows. -/
   | checkpointFailed
   /-- A save of the session's checkpoint landed: the one asked at `wallS`, by the real-time clock
   in seconds since the epoch, the moment whose state it holds. The runtime hears it once the save

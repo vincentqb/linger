@@ -3319,7 +3319,7 @@ private def colorChecks (e : Env) : IO Unit := do
           makeClosed state.toString
           if verb == "ls" then
             IO.FS.writeBinFile (state / "saved.ckpt")
-                (Linger.Session.Checkpoint.saveBytes ⟨Vt.init 20 2, f.root.toString, []⟩)
+                (Linger.Session.Checkpoint.saveBytes ⟨Vt.init 20 2, f.root.toString, [], none⟩)
           else
             f.writeSave (savedPane "saved" f.root.toString)
           let f := { f with env := f.env.push ("LINGER_DIR", some state.toString) }

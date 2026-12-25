@@ -284,7 +284,6 @@ theorem feedback_step_no_exit (st : State) (ev : Event) (h : eventDepth ev < 2) 
   | closed id =>
     intro hexit
     rcases Session.closed_effects st id .exit hexit with h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
-  | checkpointFailed => simp [Session.checkpointFailed_effects]
   | dropped id bytes => simp [Session.dropped_effects]
   | _ => simp [eventDepth] at h
 
@@ -303,6 +302,44 @@ theorem handle_feedback_keeps_alive (execute : Interpreter World) (r : Result St
     intro acc hacc follow hf
     have hlt := batch_feedback_decreases execute r ev follow hf
     exact ih follow hlt acc hacc (Nat.lt_trans hlt hdepth)
+
+/-- How a save ended, or its deadline passing, cannot request daemon exit either, whatever the
+interpreter reports: the session asks for nothing but sends, whose failures feed back only
+disconnects. -/
+theorem handle_saves_keeps_alive (execute : Interpreter World) (r : Result State World)
+    (ev : Event) (hactive : r.exiting = false)
+    (save :
+      ev = .checkpointFailed ∨ (∃ wallS, ev = .checkpointSaved wallS) ∨ ev = .checkpointLate) :
+    (handle step (m := Id) execute r ev).exiting = false := by
+  have sends := Session.step_saves_sends r.st ev save
+  have hnext : (batch execute r ev).1.exiting = false := by
+    have quiet : .exit ∉ (step r.st ev).2 := fun mem => by
+      obtain ⟨-, _, -, -, asked⟩ := sends _ mem
+      cases asked
+    simpa [batch] using quiet
+  have deep : ∀ eff ∈ (step r.st ev).2, effectDepth eff ≤ eventDepth ev := fun eff mem => by
+    obtain ⟨-, _, -, -, rfl⟩ := sends eff mem
+    rcases save with rfl | ⟨_, rfl⟩ | rfl <;> exact Nat.le_succ 2
+  have fed :
+      (batch execute r ev).2 =
+        ((step r.st ev).2.foldl
+            (fun (acc : World × List Event) eff =>
+              let answer := execute (step r.st ev).1 acc.1 eff
+              (answer.1, acc.2 ++ feedback eff answer.2))
+            (r.world, [])).2 :=
+    congrArg Prod.snd
+      (effects_in_order execute (step r.st ev).1 r.world (eventDepth ev) (step r.st ev).2 deep)
+  have shallow : ∀ follow ∈ (batch execute r ev).2, eventDepth follow < 2 := by
+    rw [fed]
+    refine foldl_feedback_shallow execute (step r.st ev).1 2 (step r.st ev).2 ?_ _ (by simp)
+    intro eff mem
+    obtain ⟨-, _, -, -, rfl⟩ := sends eff mem
+    exact Nat.le_refl 2
+  rw [handle_eq]
+  simp only [hactive, Bool.false_eq_true, ↓reduceIte, hnext]
+  apply List.foldlRecOn (motive := fun out : Result State World => out.exiting = false) _ _ hnext
+  intro acc hacc follow hf
+  exact handle_feedback_keeps_alive execute acc follow hacc (shallow follow hf)
 
 /-- Executing effects in order only adds feedback after what came before. -/
 theorem foldl_feedback_prefix (execute : Interpreter World) (st : State)
@@ -570,9 +607,10 @@ theorem run_feedback_alive (execute : Interpreter World) (r : Result State World
   induction events generalizing r with
   | nil => exact running
   | cons ev rest ih =>
-    have hdepth : eventDepth ev < 2 := by
-      rcases failures ev (by simp) with rfl | ⟨id, rfl⟩ <;> simp [eventDepth]
-    have hnext := handle_feedback_keeps_alive execute r ev running hdepth
+    have hnext : (handle step (m := Id) execute r ev).exiting = false := by
+      rcases failures ev (by simp) with rfl | ⟨id, rfl⟩
+      · exact handle_saves_keeps_alive execute r _ running (.inl rfl)
+      · exact handle_feedback_keeps_alive execute r _ running (Nat.lt_succ_self 1)
     have hrest :=
       ih (handle step (m := Id) execute r ev) hnext (fun e he => failures e (List.mem_cons_of_mem ev he))
     simp only [runBatch, running, Bool.false_eq_true, ↓reduceIte]
@@ -795,53 +833,47 @@ theorem run_performs : Performs step (Session.drive.run step) := fun execute r e
 /-! ### Drivers that do not perform the model
 
 The kills of `daemon_performs_model` (`Challenge.lean`) replace the driver with `deaf drive` and
-`restless drive`; a batch below, through the session's transition, runs differently under each
-than under the model. -/
+`restless drive`; a batch below runs differently under each than under the model, through a
+transition that keeps whether it heard a connection close under `deaf drive`, and through the
+session's under `restless drive`. -/
 
-/-- An executor under which every effect succeeds but a save, which fails. -/
-def saveFails : State → World → (eff : Effect Plan) → Id (World × Reply eff)
-  | _, world, .checkpoint => pure (world, true)
+/-- An executor under which every effect succeeds but a send, whose connection went away. -/
+def sendFails {S P : Type} : S → World → (eff : Effect P) → Id (World × Reply eff)
+  | _, world, .send .. => pure (world, true)
   | _, world, eff => pure (world, success .unknown eff)
 
-/-- **A driver deaf to a failed save does not perform the model**: from a session with unsaved
-output whose save is due, a tick asks for the save; when it fails, the model hands the session the
-failure, which leaves it unsaved, to retry, and `deaf drive` leaves it as if the save had
-succeeded. -/
+/-- A transition that asks for a send on every event but a connection's close, and keeps whether
+it heard one. -/
+def hears : Bool → Event → Bool × List (Effect Unit)
+  | _, .closed _ => (true, [])
+  | heard, _ => (heard, [.send 0 .done])
+
+/-- **A driver deaf to a connection that went away does not perform the model**: when the send an
+event asks for finds its connection gone, the model hands the transition the connection's close,
+and `deaf drive` never does. -/
 theorem deaf_differs :
-    ∃ (r : Result State Unit) (events : List Event),
-      (deaf Session.drive).run step (m := Id) saveFails r events ≠
-        spec step (m := Id) saveFails r events := by
-  let s₁ := (step (State.boot (Terminal.Vt.Vt.init 1 1) [] []) (.ptyOut [])).1
-  have due : (s₁.dirty && decide (ckptIntervalMs ≥ s₁.lastCkptMs + ckptIntervalMs)) = true := by
-    simp [s₁, step, State.boot]
-  have saves :=
-    Session.step_tick_checkpoint s₁ ckptIntervalMs
-      (Session.step_unended (State.boot (Terminal.Vt.Vt.init 1 1) [] []) (.ptyOut []) rfl rfl) due
-  have clean : (step s₁ (.tick ckptIntervalMs)).1.dirty = false := by simp_all [step]
-  refine ⟨{ st := s₁, world := () }, [.tick ckptIntervalMs], fun same => ?_⟩
-  have heard := congrArg (fun r : Result State Unit => r.st.dirty) same
+    ∃ (r : Result Bool Unit) (events : List Event),
+      (deaf Session.drive).run hears (m := Id) sendFails r events ≠
+        spec hears (m := Id) sendFails r events := by
+  refine ⟨{ st := false, world := () }, [.tick 0], fun same => ?_⟩
+  have heard := congrArg Result.st same
   simp only [deaf, Session.drive, run_spec, spec, List.foldlM_cons, List.foldlM_nil, bind_pure]
     at heard
-  simp [settle_eq, saves.1, performs, saveFails, feedback, unheard, Session.step_checkpointFailed,
-    eventDepth, Effect.exits] at heard
-  generalize (step s₁ (.tick ckptIntervalMs)).1 = s₂ at heard clean
-  change s₂.dirty = true at heard
-  rw [clean] at heard
-  cases heard
+  simp [settle_eq, performs, sendFails, hears, feedback, unheard, eventDepth, Effect.exits] at heard
 
 /-- **A driver that forgets it is exiting does not perform the model**: once an event asked the
 daemon to exit, the model settles nothing more, and `restless drive` settles the next event. -/
 theorem restless_differs :
     ∃ (r : Result State Unit) (events : List Event),
-      (restless Session.drive).run step (m := Id) saveFails r events ≠
-        spec step (m := Id) saveFails r events := by
+      (restless Session.drive).run step (m := Id) sendFails r events ≠
+        spec step (m := Id) sendFails r events := by
   refine
     ⟨{ st := State.boot (Terminal.Vt.Vt.init 1 1) [] [], world := (), exiting := true },
       [.checkpointFailed], fun same => ?_⟩
   have exited := congrArg Result.exiting same
-  rw [spec, settle_exited step saveFails _ rfl] at exited
+  rw [spec, settle_exited step sendFails _ rfl] at exited
   have alive :=
-    run_feedback_alive saveFails { st := State.boot (Terminal.Vt.Vt.init 1 1) [] [], world := () }
+    run_feedback_alive sendFails { st := State.boot (Terminal.Vt.Vt.init 1 1) [] [], world := () }
       [.checkpointFailed] rfl (by simp)
   simp only [restless, Session.drive, List.foldlM_cons, List.foldlM_nil, bind_pure] at exited
   rw [alive] at exited

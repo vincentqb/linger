@@ -582,7 +582,7 @@ def failedDiagnostics : IO Unit := do
   let rt : Linger.Session.Shell.Daemon.Rt Linger.Session.impl :=
     { st := Linger.Session.State.boot (Terminal.Vt.Vt.init 80 24) [] [], listenFd := 0, ptyFd := 0,
       childPid := 0, owned := ← IO.mkRef [],
-      saveCkpt := fun _ => throw (IO.userError "injected checkpoint save failure"),
+      saveCkpt := fun _ _ => throw (IO.userError "injected checkpoint save failure"),
       dropCkpt := throw (IO.userError "injected checkpoint delete failure") }
   let full :=
     (Linger.Session.Buf.bufOffer ptyInCap .empty (ByteArray.mk (Array.replicate ptyInCap 0))).1
@@ -690,7 +690,8 @@ def longHistory (_ : Unit) : Terminal.Vt.Vt :=
 
 /-- Save `vt` as the checkpoint of the session `name`, in this directory, as a detach does. -/
 def saveSession (e : Env) (name : String) (vt : Terminal.Vt.Vt) : IO Unit :=
-  IO.FS.writeBinFile s!"{e.dir}/{name}.ckpt" (Linger.Session.Checkpoint.saveBytes ⟨vt, e.dir, []⟩)
+  IO.FS.writeBinFile s!"{e.dir}/{name}.ckpt"
+    (Linger.Session.Checkpoint.saveBytes ⟨vt, e.dir, [], none⟩)
 
 /-- An offline reader holds both of a name's locks while it loads the name's checkpoint, and the
 daemon a `resume` starts meanwhile waits for them, up to the hang bound (`patient`), rather than
@@ -1322,7 +1323,7 @@ private def mainChecks (e : Env) : IO Unit := do
       peers := peers.push fd
   let rt : Linger.Session.Shell.Daemon.Rt Linger.Session.impl :=
     { st := Linger.Session.State.boot (Terminal.Vt.Vt.init 80 24) [] [], listenFd := lfd, ptyFd,
-      childPid := sleepPid, owned := ← IO.mkRef [], saveCkpt := fun _ => pure (),
+      childPid := sleepPid, owned := ← IO.mkRef [], saveCkpt := fun _ _ => pure (),
       dropCkpt := pure () }
   let (bounded, connected) ← Linger.Session.Shell.Daemon.pollRound rt
   expect
@@ -1357,7 +1358,7 @@ private def mainChecks (e : Env) : IO Unit := do
   let cutRt : Linger.Session.Shell.Daemon.Rt Linger.Session.impl :=
     { st, listenFd := cutListen, ptyFd := cutFd, childPid := 1,
       conns := [{ fd := cutFd, box := Linger.Session.outbox.owing full false }],
-      owned := ← IO.mkRef [cutFd], saveCkpt := fun _ => pure (), dropCkpt := pure () }
+      owned := ← IO.mkRef [cutFd], saveCkpt := fun _ _ => pure (), dropCkpt := pure () }
   let (cutRt', follow) ← Linger.Session.Shell.Daemon.runEffect cutRt (.send id .done)
   let peerByte ← Os.Shell.read cutPeer 1
   let pumped ← Linger.Session.Shell.Daemon.pump cutRt' follow
@@ -1634,7 +1635,10 @@ private def lateFinal (e : Env) : IO Unit := do
           pure (watching && sendRc == 0, told, toldMs, ← viewer.awaitExit)
         finally
           viewer.bye (sendDetach := false)
-      let logged := has (← e.log name) "the session's final screen is not on disk"
+      -- the log's writer writes the line off the loop, so the watcher may hear the status first
+      let logged ←
+        await s!"the log of {name} to say that the final screen is not on disk"
+            (return has (← e.log name) "the session's final screen is not on disk")
       let (waitRc, _, _) ← e.cli #["wait", name]
       let captured := has (← e.out #["capture", name]) "final-42"
       let held ← daemon.alive
@@ -1760,6 +1764,118 @@ private def lateSaveTold (e : Env) : IO Unit := do
             after > before)
           s!"{what} (late={late} after {lateMs} ms, failed={failedLate}, still={still}, \
           read={read}, landed={landed}, failed={failedLanded}, last save {before} then {after})"
+
+/-- A save at a session's cadence that fails is told in an attached client's title, and so is the
+one after it that lands (`saves_shown`): with a client attached, a session's checkpoint saves on its
+own only at its cadence (`ckptIntervalMs`), here while its temporary file is a directory, which the
+save's write cannot open, so that the save its cadence asks once its program wrote fails, which the
+daemon feeds back to the session (`collectSave`), and the client's title says `(save failed)`; once
+the directory is gone, the save of the next cadence lands, and the title says nothing of saves. -/
+private def cadenceTold (e : Env) : IO Unit := do
+  let name := "cadence"
+  let tmp := s!"{e.dir}/{name}.ckpt.tmp"
+  -- a cadence's save comes within its interval of the first change no save holds
+  let cadenceMs := Linger.Session.ckptIntervalMs + hangMs
+  let (startRc, _, _) ← e.cli #["start", name, "/bin/cat"]
+  let client ← e.spawn #["attach", name]
+  let seen ← IO.mkRef ByteArray.empty
+  let title : IO String := do
+    return (Linger.Session.Suites.Upgrade.titleOf (← seen.get)).quote
+  try
+    let drawn ←
+      client.awaitText seen (hasBytes · Terminal.Render.syncEnd) (what :=
+          s!"the attach of {name} to draw")
+    let made ←
+      await s!"a directory to take the place of {tmp}" do
+          match ← (IO.FS.createDir tmp).toBaseIO with
+          | .ok () =>
+            return true
+          | .error _ =>
+            return false
+    let (sendRc, _, _) ← e.cli #["send", name, "wrote\n"]
+    let failed ←
+      client.awaitText seen
+          (fun out => has (Linger.Session.Suites.Upgrade.titleOf out) "(save failed)") (what :=
+          s!"the title of {name} to say that the save of its cadence failed") (ms := cadenceMs)
+    let flagged ← e.info name "savefailed"
+    expect (startRc == 0 && drawn && made && sendRc == 0 && failed && flagged == some "true")
+        s!"a save at the session's cadence that fails is told in an attached client's title \
+          (savefailed={flagged}; title {(← title)})"
+    let removed ←
+      match ← (IO.FS.removeDir tmp).toBaseIO with
+      | .ok () =>
+        pure true
+      | .error _ =>
+        pure false
+    -- a title that never said so has nothing to stop saying
+    let landed ←
+      if failed then
+        client.awaitText seen (fun out => !has (Linger.Session.Suites.Upgrade.titleOf out) "(save")
+            (what := s!"the title of {name} to say nothing of saves once the next cadence's landed")
+            (ms := cadenceMs)
+      else
+        pure false
+    let unflagged ← e.info name "savefailed"
+    expect (removed && landed && unflagged == some "false")
+        s!"once the save of the next cadence lands, the attached client's title says nothing of \
+          saves (savefailed={unflagged}; title {(← title)})"
+  finally
+    client.bye
+    discard <| (IO.FS.removeDir tmp).toBaseIO
+    e.killAll #[name]
+
+/-- A listing reads when an offline session's checkpoint was asked for from the checkpoint's first
+bytes alone (`Record.lastsave`, `Checkpoint.askedSpan`), never its body: once the session's daemon
+is killed, as a crash kills it, its checkpoint is a FIFO whose writer writes the first bytes of a
+checkpoint dated later than the session's last save and then holds the FIFO open, so that a read
+of any more bytes would wait for the writer; `ls --porcelain` lists that date as the session's
+`lastsave` while the writer still holds the FIFO. -/
+private def headListed (e : Env) : IO Unit := do
+  let name := "head-listed"
+  let path := s!"{e.dir}/{name}.ckpt"
+  let aside := s!"{e.dir}/{name}.ckpt.aside"
+  let head := s!"{e.dir}/{name}.head"
+  let (startRc, _, _) ← e.cli #["start", name, "/bin/cat"]
+  let saved := (← e.info name "lastsave").bind (·.toNat?)
+  let crashed ← e.crashDaemon name
+  let dated := saved.getD 0 + 1000
+  let dateOnly : Linger.Session.Checkpoint.Ckpt Terminal.Vt.Vt :=
+    { vt := Terminal.Vt.Vt.init 20 2, cwd := e.dir, fields := [], asked := some dated }
+  IO.FS.writeBinFile head
+      ((Linger.Session.Checkpoint.saveBytes dateOnly).extract 0 Linger.Session.Checkpoint.askedSpan)
+  let moved ←
+    match ← (IO.FS.rename path aside).toBaseIO with
+    | .ok () =>
+      pure true
+    | .error _ =>
+      pure false
+  let made := (← IO.Process.output { cmd := "mkfifo", args := #[path] }).exitCode == 0
+  -- the writer holds the FIFO open well past the hang guard of the listing that reads it
+  let writer ←
+    launch <|
+        IO.Process.spawn
+          { cmd := "/bin/sh",
+            args :=
+              #["-c", "exec > \"$1\"; cat \"$2\"; exec sleep \"$3\"", "sh", path, head,
+                toString (outlastMs / 1000)],
+            stdin := .null, stdout := .null, stderr := .null }
+  try
+    let (lsRc, out, _) ← e.cli #["ls", "--porcelain", "--", name]
+    let holding := (← waitProcess writer 0).isNone
+    let listed :=
+      ((listingRecords out).find? (·.lookup "name" == some name)).bind (·.lookup "lastsave")
+    expect
+        (startRc == 0 && saved.isSome && crashed && moved && made && lsRc == 0 &&
+          listed == some (toString dated) &&
+          holding)
+        s!"a listing reads when an offline session's checkpoint was asked for from its first \
+          bytes alone (lastsave {listed} of {dated}, rc={lsRc}, the FIFO still held={holding})"
+  finally
+    reapOrKill writer 0
+    discard <| (IO.FS.removeFile path).toBaseIO
+    discard <| (IO.FS.rename aside path).toBaseIO
+    discard <| (IO.FS.removeFile head).toBaseIO
+    e.killAll #[name]
 
 /-- A session whose program ended by itself, which its daemon holds while the disk holds its end
 record up (`stallRecord`), ends once (`ended_answers`): a SIGTERM to the daemon during the hold
@@ -2593,6 +2709,12 @@ def failedRounds (e : Env) : IO Unit := do
           pure (true, true, true)
       let (sendRc, _, _) ← e.cli #["send", name, "after-rounds\n"]
       let reached ← e.awaitCapture name "after-rounds"
+      -- the log's writer writes that the loop runs again off the loop, after the round that ran,
+      -- so the input may reach the program before the line reaches the log
+      if measured then
+        discard <|
+            await "the daemon of failed-rounds to tell that its loop runs again"
+              (return has (← e.log name) "the session's loop runs again after")
       let log ← e.log name
       let failures := (log.splitOn "a round of the session's loop failed").length - 1
       let recovered := (log.splitOn "the session's loop runs again after").length - 1
@@ -3025,16 +3147,17 @@ private def stalledNames (e : Env) : IO Unit := do
 /-- The robust suite: runtime boundaries under adverse timing. Concurrent starts of one name,
 and a resume while another process holds the name's locks, exercise the operating system's
 lock contract. The checks that wait out a stopped daemon, a held name, a daemon's descriptor
-pressure, a write the disk holds up past a fence, a host at its limit of processes, or a log or a
-names directory that would hold up the loop run beside the rest (`together`), each in a
-directory of its own (`Env.apart`, and the pressure daemon's own), since a listing looks at every
-session of its directory. -/
+pressure, a write the disk holds up past a fence, a host at its limit of processes, a session's
+cadence of saves, or a log or a names directory that would hold up the loop run beside the rest
+(`together`), each in a directory of its own (`Env.apart`, and the pressure daemon's own), since a
+listing looks at every session of its directory. -/
 def run : IO UInt32 :=
   Env.suite "robust" fun e => do
     together
         [busyChecks (← e.apart "busy"), heldClaim (← e.apart "claim"), heldReads (← e.apart "held"),
           lateRecord (← e.apart "late-record"), lateFinal (← e.apart "late-final"),
           lateCheckpoint (← e.apart "late-ckpt"), lateSaveTold (← e.apart "late-save"),
+          cadenceTold (← e.apart "cadence"), headListed (← e.apart "head"),
           lateTwice (← e.apart "late-twice"), lateVisit (← e.apart "late-visit"),
           lateResume (← e.apart "late-resume"), lateSend (← e.apart "late-send"),
           lateClaim (← e.apart "late-claim"), lostKill (← e.apart "lost-kill"),

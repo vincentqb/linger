@@ -113,11 +113,14 @@ theorem step_quiet_no_record (s : State) (ev : Event) (quiet : (ev.ends true).is
   | tick now =>
     simp only [step]
     split <;> simp
-  | checkpointFailed => simp [checkpointFailed_effects]
+  | checkpointFailed
+  | checkpointSaved _
+  | checkpointLate =>
+    intro h
+    obtain ⟨-, _, -, -, h⟩ := step_saves_sends s _ (by simp) _ h
+    cases h
   | observed o => simp [step]
   | notified d => simp [step]
-  | checkpointSaved w => simp [step]
-  | checkpointLate => simp [step]
   | dropped i n => simp [step]
 
 /-- Once the session ended, an event that would end it asks only that the scanner's pending bytes
@@ -178,11 +181,15 @@ theorem step_record_iff_unended (s : State) (ev : Event) (r : Record) (unended :
   | tick now =>
     simp only [step]
     split <;> simp [Event.ends]
-  | checkpointFailed => simp [checkpointFailed_effects, Event.ends]
+  | checkpointFailed
+  | checkpointSaved _
+  | checkpointLate =>
+    simp only [Event.ends, reduceCtorEq, false_and, exists_false, iff_false]
+    intro h
+    obtain ⟨-, _, -, -, h⟩ := step_saves_sends s _ (by simp) _ h
+    cases h
   | observed o => simp [step, Event.ends]
   | notified d => simp [step, Event.ends]
-  | checkpointSaved w => simp [step, Event.ends]
-  | checkpointLate => simp [step, Event.ends]
   | dropped i n => simp [step, Event.ends]
 
 /-- **An end record says how the session ended, and only an ending leaves one**: along a trace
@@ -307,11 +314,15 @@ theorem step_final_screen (s : State) (ev : Event) (unended : s.ended = none) :
   | tick now =>
     simp only [reduceCtorEq, exists_false, iff_false, step]
     split <;> simp
-  | checkpointFailed => simp [checkpointFailed_effects]
+  | checkpointFailed
+  | checkpointSaved _
+  | checkpointLate =>
+    simp only [reduceCtorEq, exists_false, iff_false]
+    intro h
+    obtain ⟨-, _, -, -, h⟩ := step_saves_sends s _ (by simp) _ h
+    cases h
   | observed o => simp [step]
   | notified d => simp [step]
-  | checkpointSaved w => simp [step]
-  | checkpointLate => simp [step]
   | dropped i n => simp [step]
 
 /-- An event that does not end the session saves no final screen, whether the session ended
@@ -340,11 +351,14 @@ theorem step_quiet_no_final (s : State) (ev : Event) (quiet : (ev.ends true).isN
   | tick now =>
     simp only [step]
     split <;> simp
-  | checkpointFailed => simp [checkpointFailed_effects]
+  | checkpointFailed
+  | checkpointSaved _
+  | checkpointLate =>
+    intro h
+    obtain ⟨-, _, -, -, h⟩ := step_saves_sends s _ (by simp) _ h
+    cases h
   | observed o => simp [step]
   | notified d => simp [step]
-  | checkpointSaved w => simp [step]
-  | checkpointLate => simp [step]
   | dropped i n => simp [step]
 
 /-- Only a program's own end saves a final screen, whether the session ended before or not. -/
@@ -550,11 +564,15 @@ theorem step_untold (s : State) (ev : Event) (unended : s.ended = none)
   | tick now =>
     simp only [step]
     split <;> simp
-  | checkpointFailed => simp [checkpointFailed_effects]
+  | checkpointFailed
+  | checkpointSaved _
+  | checkpointLate =>
+    intro h
+    obtain ⟨-, _, -, -, h⟩ := step_saves_sends s _ (by simp) _ h
+    cases h
+    exact tells
   | observed o => simp [step]
   | notified d => simp [step]
-  | checkpointSaved w => simp [step]
-  | checkpointLate => simp [step]
   | dropped i n => simp [step]
 
 /-- An ending tells each client attached or waiting how the session ended, and nobody else
@@ -1609,11 +1627,20 @@ theorem step_stops_only (s : State) (ev : Event) (stops : (step s ev).2.any Effe
   | tick now =>
     simp only [step] at stops
     split at stops <;> (try split at stops) <;> simp [Effect.stops] at stops
+  | checkpointFailed =>
+    obtain ⟨e, mem, se⟩ := List.any_eq_true.mp stops
+    obtain ⟨-, _, -, -, rfl⟩ := step_saves_sends s _ (.inl rfl) e mem
+    cases se
+  | checkpointSaved wallS =>
+    obtain ⟨e, mem, se⟩ := List.any_eq_true.mp stops
+    obtain ⟨-, _, -, -, rfl⟩ := step_saves_sends s _ (.inr (.inl ⟨wallS, rfl⟩)) e mem
+    cases se
+  | checkpointLate =>
+    obtain ⟨e, mem, se⟩ := List.any_eq_true.mp stops
+    obtain ⟨-, _, -, -, rfl⟩ := step_saves_sends s _ (.inr (.inr rfl)) e mem
+    cases se
   | observed _
-  | checkpointFailed
   | notified _
-  | checkpointSaved _
-  | checkpointLate
   | dropped _ _ => simp [step] at stops
 
 /-- **Only a tick, a connection's leaving, a writer's `detachAll` and an ending save, and, before
@@ -1652,6 +1679,14 @@ theorem step_saves_only (s : State) (ev : Event) :
     exact
       ⟨List.any_eq_false.mpr fun e mem => by simp [(quiet e mem).1],
         List.any_eq_false.mpr fun e mem => by simp [(quiet e mem).2]⟩
+  have told :
+    ∀ ev : Event,
+      (ev = .checkpointFailed ∨ (∃ wallS, ev = .checkpointSaved wallS) ∨ ev = .checkpointLate) →
+        (step s ev).2.any Effect.saves = false ∧ (step s ev).2.any Effect.drops = false :=
+    fun ev save =>
+    none_of _ <| List.all_eq_true.mpr fun e mem => by
+      obtain ⟨-, _, -, -, rfl⟩ := step_saves_sends s ev save e mem
+      rfl
   cases ev with
   | childExited _
   | stopped _
@@ -1714,11 +1749,17 @@ theorem step_saves_only (s : State) (ev : Event) :
     dsimp only
     rw [(none_of _ (quiet _)).1, (none_of _ (quiet _)).2]
     exact ⟨nofun, fun _ => nofun⟩
+  | checkpointFailed =>
+    rw [(told _ (.inl rfl)).1, (told _ (.inl rfl)).2]
+    exact ⟨nofun, fun _ => nofun⟩
+  | checkpointSaved wallS =>
+    rw [(told _ (.inr (.inl ⟨wallS, rfl⟩))).1, (told _ (.inr (.inl ⟨wallS, rfl⟩))).2]
+    exact ⟨nofun, fun _ => nofun⟩
+  | checkpointLate =>
+    rw [(told _ (.inr (.inr rfl))).1, (told _ (.inr (.inr rfl))).2]
+    exact ⟨nofun, fun _ => nofun⟩
   | observed _
-  | checkpointFailed
   | notified _
-  | checkpointSaved _
-  | checkpointLate
   | dropped _ _ => simp [step]
 
 /-- A connection's close asks at most a save, the report that the program lost focus and the pty's
@@ -1977,11 +2018,13 @@ theorem step_afterEnd (s : State) (ended : s.ended.isSome = true) (ev : Event) :
     split
     · simp
     · rfl
-  | checkpointFailed => simp [checkpointFailed_effects]
+  | checkpointFailed | checkpointSaved _ | checkpointLate =>
+    rw [List.all_eq_true]
+    intro eff h
+    obtain ⟨unended, -⟩ := step_saves_sends s _ (by simp) eff h
+    simp [unended] at ended
   | observed o => rfl
   | notified d => rfl
-  | checkpointSaved w => rfl
-  | checkpointLate => rfl
   | dropped i n => rfl
 
 /-- An event that ends a session ends it with its program's end or with a signal's, either of which

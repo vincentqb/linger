@@ -1023,13 +1023,13 @@ theorem daemon_performs_model : Driver.PerformsModel Session.drive := by
 theorem daemon_performs_model_rejects_deaf : ¬Driver.PerformsModel (Driver.deaf Session.drive) := by
   intro h
   obtain ⟨r, events, differs⟩ := Driver.deaf_differs
-  exact differs (h Session.step Driver.saveFails r events)
+  exact differs (h Driver.hears Driver.sendFails r events)
 
 theorem daemon_performs_model_rejects_restless :
     ¬Driver.PerformsModel (Driver.restless Session.drive) := by
   intro h
   obtain ⟨r, events, differs⟩ := Driver.restless_differs
-  exact differs (h Session.step Driver.saveFails r events)
+  exact differs (h Session.step Driver.sendFails r events)
 
 theorem ended_answers : Session.EndedAnswers.of Session.impl :=
   Session.ended_answers_holds Handoff.load (fun _ _ _ h => Handoff.load_unended h)

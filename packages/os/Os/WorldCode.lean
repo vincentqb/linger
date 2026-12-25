@@ -672,6 +672,33 @@ def readFound (path : String) : IO (Os.Found ByteArray) := do
   | .error error =>
     return .failed (failedWords error)
 
+/-- What a read of at most `max` bytes from the start of the file at `path` finds, through Lean's
+runtime (`IO.FS.Handle.mk`, for reading, and `IO.FS.Handle.read`): its first `max` bytes, or all of
+them where it holds fewer, read without the rest of the file; nothing, only where the system says
+that no file is there, `ENOENT`; and otherwise that the read failed, in the system's words on one
+line (`failedWords`), as `readFound` says them. -/
+def readHeadFound (path : String) (max : Nat) : IO (Os.Found ByteArray) := do
+  checkCString "readHeadFound path" path
+  let read : IO ByteArray := do
+    let handle ← IO.FS.Handle.mk path .read
+    let mut got := ByteArray.empty
+    -- each round reads a byte at least, or the file has ended
+    for _ in [0:max] do
+      if max ≤ got.size then
+        break
+      let chunk ← handle.read (max - got.size).toUSize
+      if chunk.isEmpty then
+        break
+      got := got ++ chunk.extract 0 (max - got.size)
+    return got
+  match ← read.toBaseIO with
+  | .ok bytes =>
+    return .found bytes
+  | .error (.noFileOrDirectory ..) =>
+    return .missing
+  | .error error =>
+    return .failed (failedWords error)
+
 /-- What a look at `path` finds, through Lean's runtime (`System.FilePath.metadata`, stat(2), which
 follows a link): something; nothing, only where the system says that nothing is there, `ENOENT`;
 and otherwise that the look failed, in the system's words on one line (`failedWords`), which tells

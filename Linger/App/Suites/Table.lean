@@ -873,7 +873,7 @@ private def everySessionChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit 
   let saved (name text : String) : IO Unit :=
     IO.FS.writeBinFile s!"{e.dir}/{name}.ckpt"
       (Linger.Session.Checkpoint.saveBytes
-        ⟨(Terminal.Vt.Vt.init 40 5).feed text.toUTF8.toList, e.dir, []⟩)
+        ⟨(Terminal.Vt.Vt.init 40 5).feed text.toUTF8.toList, e.dir, [], none⟩)
   saved "kept" "KEPT-MARK"
   let p ← Pane.start panes e #["kept"]
   try

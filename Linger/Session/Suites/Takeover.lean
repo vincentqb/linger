@@ -461,7 +461,7 @@ private def killedChecks (e : Env) (takes : Bool) : IO Unit := do
   let fifo := s!"{e.dir}/{name}.ckpt"
   let source := s!"{e.dir}/{name}.src"
   IO.FS.writeBinFile source
-      (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 80 24, e.dir, []⟩)
+      (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 80 24, e.dir, [], none⟩)
   let made ← IO.Process.output { cmd := "mkfifo", args := #[fifo] }
   try
     besideAncient e name "taken" fun ancient ended => do

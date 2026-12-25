@@ -3896,10 +3896,11 @@ theorem formats_round_trip_rejects_fixed :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
-            (Checkpoint.Store.savesOnly Session.store ⟨Vt.Vt.init 1 1, "x", []⟩) Vt.Vt.init
-            Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape
-            Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes Vt.Vt.erases
-            afterSave := by
+            (Checkpoint.Store.savesOnly Session.store
+              { vt := Vt.Vt.init 1 1, cwd := "x", fields := [] })
+            Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes
+            Vt.Vt.erases afterSave := by
   sorry
 
 @[kills formats_round_trip]
@@ -4089,7 +4090,8 @@ theorem formats_round_trip_rejects_falls_back :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
-            (Checkpoint.Store.fallsBack Session.store ⟨Vt.Vt.feed (Vt.Vt.init 1 1) [0x1B], "", []⟩)
+            (Checkpoint.Store.fallsBack Session.store
+              { vt := Vt.Vt.feed (Vt.Vt.init 1 1) [0x1B], cwd := "", fields := [] })
             Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
             Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes
             Vt.Vt.erases afterSave := by
@@ -4242,6 +4244,56 @@ theorem formats_round_trip_rejects_asks_idle_two :
         Record.Kept afterSave →
           Session.FormatsRoundTrip.of Session.wire Session.impl
             (Checkpoint.Store.asksIdleTwo Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes Vt.Vt.erases afterSave := by
+  sorry
+
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_refuses_twelve :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.refusesTwelve Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes Vt.Vt.erases afterSave := by
+  sorry
+
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_asked_blind :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.askedBlind Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes Vt.Vt.erases afterSave := by
+  sorry
+
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_saves_undated :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.savesUndated Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes Vt.Vt.erases afterSave := by
+  sorry
+
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_dates_older :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.datesOlder Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+            Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
+            Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes Vt.Vt.erases afterSave := by
+  sorry
+
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_dates_unheaded :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire Session.impl
+            (Checkpoint.Store.datesUnheaded Session.store) Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
             Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable Vt.Vt.withShape Vt.Vt.withSavedOrigin
             Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes Vt.Vt.erases afterSave := by
   sorry
@@ -7021,6 +7073,32 @@ theorem saves_told_rejects_dated_at_ask :
 theorem saves_told_rejects_boot_saved :
     ¬Session.SavesTold.of (Session.Machine.savesAtBoot Session.impl) := by sorry
 
+theorem saves_shown : Session.SavesShown.of Session.impl := by sorry
+
+@[kills saves_shown]
+theorem saves_shown_rejects_unshown :
+    ¬Session.SavesShown.of (Session.Machine.savesUnshown Session.impl) := by sorry
+
+@[kills saves_shown]
+theorem saves_shown_rejects_unshown_at_attach :
+    ¬Session.SavesShown.of (Session.Machine.savesUnshownAtAttach Session.impl) := by sorry
+
+@[kills saves_shown]
+theorem saves_shown_rejects_each_tick :
+    ¬Session.SavesShown.of (Session.Machine.savesShownEachTick Session.impl) := by sorry
+
+@[kills saves_shown]
+theorem saves_shown_rejects_to_all :
+    ¬Session.SavesShown.of (Session.Machine.savesShownToAll Session.impl) := by sorry
+
+@[kills saves_shown]
+theorem saves_shown_rejects_stale :
+    ¬Session.SavesShown.of (Session.Machine.savesShownStale Session.impl) := by sorry
+
+@[kills saves_shown]
+theorem saves_shown_rejects_after_end :
+    ¬Session.SavesShown.of (Session.Machine.savesShownAfterEnd Session.impl) := by sorry
+
 theorem late_disk_told : Session.Disk.Told Session.process := by sorry
 
 @[kills late_disk_told]
@@ -7505,6 +7583,18 @@ theorem views_stable_rejects_framed_twice :
 theorem views_stable_rejects_padded_rows :
     ¬App.ViewsStable.on Terminal.ops (Selector.Machine.paddedRows Selector.impl) Session.impl
         Display.listing := by
+  sorry
+
+@[kills views_stable]
+theorem views_stable_rejects_saves_untitled :
+    ¬App.ViewsStable.on Terminal.ops Selector.impl Session.impl
+        (Display.Listings.savesUntitled Display.listing) := by
+  sorry
+
+@[kills views_stable]
+theorem views_stable_rejects_saves_flagged :
+    ¬App.ViewsStable.on Terminal.ops Selector.impl Session.impl
+        (Display.Listings.savesFlagged Display.listing) := by
   sorry
 
 theorem chooser_shows :
@@ -8063,6 +8153,18 @@ theorem saved_listed_rejects_bare :
 theorem saved_listed_rejects_failed :
     ¬App.SavedListed (Checkpoint.Store.listsFailedAsMissing Session.store)
         Session.impl.outcomeFields Session.impl.endingFields := by
+  sorry
+
+@[kills saved_listed]
+theorem saved_listed_rejects_undated :
+    ¬App.SavedListed (Checkpoint.Store.listsUndated Session.store) Session.impl.outcomeFields
+        Session.impl.endingFields := by
+  sorry
+
+@[kills saved_listed]
+theorem saved_listed_rejects_ended_dated :
+    ¬App.SavedListed (Checkpoint.Store.listsEndedDated Session.store) Session.impl.outcomeFields
+        Session.impl.endingFields := by
   sorry
 
 theorem kept_alike : App.KeptAlike App.client Session.process := by sorry

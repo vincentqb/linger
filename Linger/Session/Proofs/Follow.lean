@@ -152,7 +152,7 @@ theorem step_no_sized (s : State) (ev : Event) (message : ∀ id m, ev ≠ .msg 
         · cases hm
         · exact closeClient_no_sized s id to w h hm
   all_goals
-    simp only [step, conclude, flushOnly, broadcast]
+    simp only [step, conclude, flushOnly, broadcast, showSaves]
     repeat' split
   all_goals simp [told_no_sized]
 
@@ -453,7 +453,7 @@ theorem step_unresized (s : State) (ev : Event) (message : ∀ id m, ev ≠ .msg
   all_goals
     refine unresized_of (fun cols rows => ?_) (fun to since => ?_)
     all_goals
-      simp only [step, conclude, flushOnly, broadcast]
+      simp only [step, conclude, flushOnly, broadcast, showSaves]
       repeat' split
   all_goals simp
 

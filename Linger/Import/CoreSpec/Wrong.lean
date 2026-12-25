@@ -105,7 +105,7 @@ def Importer.commandsForAnHour (I : Importer V) : Importer V := { I with command
 no field. -/
 @[expose]
 def Importer.blank (I : Importer V) (screen : V) : Importer V :=
-  { I with checkpoint := fun _ _ => ⟨screen, "", []⟩ }
+  { I with checkpoint := fun _ _ => { vt := screen, cwd := "", fields := [] } }
 
 /-- A wrong import: one that records a pane's saved command line where the name of its foreground
 command belongs. -/

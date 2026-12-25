@@ -49,10 +49,11 @@ removed and cleared labels before the session record had fields of its own, and 
 the session before its name said what it is; they are retired too. Tag 22, of protocol level 5,
 counts the bytes of a connection's input the daemon dropped, tag 23, of protocol level 6,
 carries a client's key events, tag 24, of protocol level 7, tells a connection that fell behind
-what it missed of the history, and tag 25, of protocol level 8, tells a connection the size of the
-terminal the repaint after it shows. -/
+what it missed of the history, tag 25, of protocol level 8, tells a connection the size of the
+terminal the repaint after it shows, and tag 26, of protocol level 9, tells an attached client
+whether the session's last save failed and whether the one that runs is late. -/
 
-/-- A message's frame tag: 0 to 20 and 22 to 25 for the assigned messages, but 3 and 11 to 13,
+/-- A message's frame tag: 0 to 20 and 22 to 26 for the assigned messages, but 3 and 11 to 13,
 which are retired, and an `unknown` message's own tag. -/
 private def Msg.tag : Msg → UInt8
   | .input _ => 0
@@ -76,11 +77,12 @@ private def Msg.tag : Msg → UInt8
   | .keys _ => 23
   | .missed _ _ => 24
   | .sized _ _ => 25
+  | .saving _ _ => 26
   | .unknown t _ => t
 
 /-- Tags with an assigned meaning in this version. -/
 private def knownTag (t : UInt8) : Bool :=
-  (t ≤ 20 || t == 22 || t == 23 || t == 24 || t == 25) && t != 3 && (t < 11 || 13 < t)
+  (t ≤ 20 || t == 22 || t == 23 || t == 24 || t == 25 || t == 26) && t != 3 && (t < 11 || 13 < t)
 
 /-- A mode as one byte: 0 writable, 1 read-only. `readMode` inverts it (`readMode_modeByte`). -/
 def modeByte : Mode → UInt8
@@ -431,10 +433,18 @@ private def readKeys (l : List UInt8) : Option (List Key) := readKeysFrom [] l
 /-- A `keys` message's payload: its keys, one after another. -/
 private def keysBytes (ks : List Key) : List UInt8 := ks.flatMap keyBytes
 
+/-- A flag as one byte: 1 for true, 0 for false. `readFlag` inverts it (`readFlag_flagByte`). -/
+private def flagByte (b : Bool) : UInt8 := if b then 1 else 0
+
+/-- The flag the first of the bytes holds: true for any byte but 0, and false where there is none,
+as `readU32` reads a missing byte as zero, so that a short payload is read rather than refused. -/
+private def readFlag (l : List UInt8) : Bool := l.headD 0 != 0
+
 /-- A message's frame payload: the raw bytes it carries, its sizes, exit status or count through
 `writeU32`, after an attach's mode byte, an ending's two bytes, a signal's number, its keys
-(`keysBytes`), the two counts of a `missed` message (`natBytes`), or nothing. `decodeMsg`
-recovers a well-formed message from its tag and payload (`decodeMsg_roundtrip`). -/
+(`keysBytes`), the two counts of a `missed` message (`natBytes`), a `saving` message's two flags
+(`flagByte`), or nothing. `decodeMsg` recovers a well-formed message from its tag and payload
+(`decodeMsg_roundtrip`). -/
 private def Msg.payload : Msg → List UInt8
   | .input b | .output b | .infoReply b | .err b | .upgrade b => b
   | .resize c r | .sized c r => writeU32 c ++ writeU32 r
@@ -444,6 +454,7 @@ private def Msg.payload : Msg → List UInt8
   | .saved signal => [signal]
   | .keys ks => keysBytes ks
   | .missed entered kept => natBytes entered ++ natBytes kept
+  | .saving failed late => [flagByte failed, flagByte late]
   | .detachAll | .kill | .info | .history | .wait | .done | .screen => []
   | .unknown _ p => p
 
@@ -475,9 +486,10 @@ private def decodeMissed (p : List UInt8) : Msg :=
   | none => .unknown 24 p
 
 /-- Interpret one frame. Total: every (tag, payload) is some `Msg`; a saved session's payload
-reads its first byte as the signal, 0 when there is none. An if-chain rather than a literal match
-so fall-through to `unknown` is provable by `t ≠ 0, …, t ≠ 19` instead of match-compilation
-facts. -/
+reads its first byte as the signal, 0 when there is none, and a `saving` message's its first two
+as its flags (`readFlag`), a missing one false and any more ignored, as a size's. An if-chain
+rather than a literal match so fall-through to `unknown` is provable by `t ≠ 0, …, t ≠ 19`
+instead of match-compilation facts. -/
 private def decodeMsg (tag : UInt8) (p : List UInt8) : Msg :=
   if tag = 0 then .input p
   else
@@ -520,7 +532,10 @@ private def decodeMsg (tag : UInt8) (p : List UInt8) : Msg :=
                                         if tag = 24 then decodeMissed p
                                         else
                                           if tag = 25 then .sized (readU32 p) (readU32 (p.drop 4))
-                                          else .unknown tag p
+                                          else
+                                            if tag = 26 then
+                                              .saving (readFlag p) (readFlag (p.drop 1))
+                                            else .unknown tag p
 
 /-- A message the encoder may legally emit: payload within `maxPayload`, the keys of a `keys`
 message weighing at most a payload, and `unknown` only for genuinely unassigned tags (an `unknown`

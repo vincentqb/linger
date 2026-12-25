@@ -1002,10 +1002,10 @@ private theorem resume_restores_rejects_fresh_parts :
         Vt.Vt.Decodable State.boot Session.step (fun (_ : Option Vt.Vt) => Vt.Vt.init 1 1)
         State.terminal State.fieldList (fun s => (Session.snapshot s).cwd) Import.impl := by
   intro h
-  have fresh := (h.1 ⟨Vt.Vt.init 2 1, "", []⟩ (.init 2 1) []).1
+  have fresh := (h.1 ⟨Vt.Vt.init 2 1, "", [], none⟩ (.init 2 1) []).1
   obtain ⟨-, -, terminal, -, -, -⟩ :=
     Session.boot_observed (Vt.Vt.init 1 1)
-      (((Checkpoint.loadBytes (Checkpoint.saveBytes ⟨Vt.Vt.init 2 1, "", []⟩)).map (·.fields)).getD
+      (((Checkpoint.loadBytes (Checkpoint.saveBytes ⟨Vt.Vt.init 2 1, "", [], none⟩)).map (·.fields)).getD
         [])
       []
   simp only [store_load, store_save] at fresh
@@ -1021,7 +1021,7 @@ private theorem resume_restores_rejects_forgetful_parts :
         Vt.Vt.Decodable (fun vt _ metaKv => State.boot vt [] metaKv) Session.step Session.bootVt
         State.terminal State.fieldList (fun s => (Session.snapshot s).cwd) Import.impl := by
   intro h
-  have kept := (h.1 ⟨Vt.Vt.init 1 1, "", [("started_by", "a")]⟩ (.init 1 1) []).2
+  have kept := (h.1 ⟨Vt.Vt.init 1 1, "", [("started_by", "a")], none⟩ (.init 1 1) []).2
   rw [(Session.boot_observed _ _ _).2.2.2.2.1] at kept
   exact absurd kept (by decide)
 
@@ -1139,9 +1139,9 @@ private theorem resume_restores_rejects_final_first_parts :
         State.terminal State.fieldList (fun s => (Session.snapshot s).cwd) Import.impl := by
   intro h
   have empty : Checkpoint.loadBytes ByteArray.empty = none := rfl
-  have loaded := Checkpoint.loadBytes_saveBytes_live ⟨Vt.Vt.init 1 1, "", []⟩ (.init 1 1)
+  have loaded := Checkpoint.loadBytes_saveBytes_live ⟨Vt.Vt.init 1 1, "", [], none⟩ (.init 1 1)
   have shown :=
-    h.2.2.2.1 (.found ByteArray.empty) (.found (Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "", []⟩))
+    h.2.2.2.1 (.found ByteArray.empty) (.found (Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "", [], none⟩))
   simp [App.Client.finalFirst, App.client_shows, App.Capture.shows_exact, empty, loaded] at shown
 
 theorem resume_restores_rejects_final_first :
@@ -1153,8 +1153,8 @@ private theorem resume_restores_rejects_checkpoint_only_parts :
         Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.step Session.bootVt
         State.terminal State.fieldList (fun s => (Session.snapshot s).cwd) Import.impl := by
   intro h
-  have loaded := Checkpoint.loadBytes_saveBytes_live ⟨Vt.Vt.init 1 1, "", []⟩ (.init 1 1)
-  have shown := h.2.2.2.1 .missing (.found (Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "", []⟩))
+  have loaded := Checkpoint.loadBytes_saveBytes_live ⟨Vt.Vt.init 1 1, "", [], none⟩ (.init 1 1)
+  have shown := h.2.2.2.1 .missing (.found (Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "", [], none⟩))
   simp [App.Client.checkpointOnly, App.client_shows, App.Capture.shows_exact, loaded] at shown
 
 theorem resume_restores_rejects_checkpoint_only :
@@ -1250,7 +1250,7 @@ theorem unloaded_told_rejects_kill : ¬App.UnloadedTold (App.Client.suggestsKill
 theorem unloaded_told_rejects_newer_as_damaged :
     ¬App.UnloadedTold (App.Client.newerAsDamaged App.client) := by
   intro h
-  exact absurd (h.1 .checkpoint "a" "p" (.found ⟨#[0x4C, 0x4E, 0x47, 0x52, 13]⟩)) (by decide)
+  exact absurd (h.1 .checkpoint "a" "p" (.found ⟨#[0x4C, 0x4E, 0x47, 0x52, 14]⟩)) (by decide)
 
 theorem unloaded_told_rejects_unresolved_missing :
     ¬App.UnloadedTold (App.Client.unresolvedAsMissing App.client) := by

@@ -1,7 +1,7 @@
 # Contributing to linger
 
 Terminal session attachment, recovery and selection in Lean 4. The executable,
-namespaces and source tree use `linger` / `Linger`; checkpoints use `LNGR` v12, and v1 to v11 still load.
+namespaces and source tree use `linger` / `Linger`; checkpoints use `LNGR` v13, and v1 to v12 still load.
 
 ## Build and verify
 

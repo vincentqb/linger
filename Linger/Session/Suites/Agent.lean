@@ -372,7 +372,7 @@ private def handedPathChecks (e : Env) : IO Unit := do
   let refusal (name : String) : Linger.Session.Start.Report :=
     .failed Linger.Os.Answer.notDone.code.toUInt8 (Linger.Os.Env.unreadableWhy name).toUTF8.toList
   let save (name dir : String) : IO ByteArray := do
-    let bytes := Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 20 2, dir, []⟩
+    let bytes := Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 20 2, dir, [], none⟩
     IO.FS.writeBinFile s!"{e.dir}/{name}.ckpt" bytes
     return bytes
   let kept (name : String) (bytes : ByteArray) : IO Bool := do
@@ -576,7 +576,7 @@ private def startChecks (e : Env) : IO Unit := do
   expect (liveRc == 1 && has liveErr "is running" && (← e.info "st1" "pid") == pid)
       "start refuses a name a live session holds, and says so"
   let savedPath := s!"{e.dir}/stsv.ckpt"
-  let saved := Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 20 2, work, []⟩
+  let saved := Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 20 2, work, [], none⟩
   IO.FS.writeBinFile savedPath saved
   let (savedRc, savedErr) ← startIn e work #[] #["stsv", "true"]
   expect

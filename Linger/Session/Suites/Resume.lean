@@ -44,7 +44,7 @@ def checkpointRetry : IO Unit := do
   let rt : Linger.Session.Shell.Daemon.Rt Linger.Session.impl :=
     { st := Linger.Session.State.boot (Terminal.Vt.Vt.init 20 5) labels [], listenFd := 0,
       ptyFd := 0, childPid := 0, owned := ← IO.mkRef [],
-      saveCkpt := fun st => do
+      saveCkpt := fun st _ => do
         attempts.modify (· + 1)
         if (← attempts.get) == 1 then
           throw (IO.userError "injected save failure")
@@ -72,7 +72,7 @@ def savesTold : IO Unit := do
   let rt : Linger.Session.Shell.Daemon.Rt Linger.Session.impl :=
     { st := Linger.Session.State.boot (Terminal.Vt.Vt.init 20 5) [] [], listenFd := 0, ptyFd := 0,
       childPid := 0, owned := ← IO.mkRef [],
-      saveCkpt := fun _ => do
+      saveCkpt := fun _ _ => do
         attempts.modify (· + 1)
         if (← attempts.get) == 1 then
           throw (IO.userError "injected save failure"),
@@ -372,7 +372,7 @@ private def directoryChecks (e : Env) : IO Unit := do
   let gone := s!"{e.dir}/gone"
   let save (name dir : String) : IO Unit :=
     IO.FS.writeBinFile s!"{e.dir}/{name}.ckpt"
-      (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 40 5, dir, []⟩)
+      (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 40 5, dir, [], none⟩)
   save "rk" kept
   let (keptRc, _, _) ← e.cliEnv #[("HOME", some home)] #["resume", "rk"]
   expect
@@ -512,7 +512,7 @@ private def handedHomeChecks (e : Env) : IO Unit := do
   let gone := s!"{e.dir}/gone"
   let source := s!"{e.dir}/handed-home.src"
   IO.FS.writeBinFile source
-      (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 40 5, gone, []⟩)
+      (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 40 5, gone, [], none⟩)
   let locks := lockFiles e
   let ((bytesRc, _, bytesErr), bytesFed, bytesWrote, bytesLeft) ←
     overFifo e source "fh" (e.cliBytes #[] #[("HOME", "/\\377")] #["resume", "fh"])
@@ -553,7 +553,7 @@ private def lateChecks (e : Env) : IO Unit := do
   let fifo := s!"{a.dir}/late.ckpt"
   let source := s!"{a.dir}/late.src"
   IO.FS.writeBinFile source
-      (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 40 5, a.dir, []⟩)
+      (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 40 5, a.dir, [], none⟩)
   let made ← IO.Process.output { cmd := "mkfifo", args := #[fifo] }
   let begun ← Os.Shell.monotonicMs
   let fed ← IO.mkRef (none : Option UInt32)
@@ -618,7 +618,7 @@ private def attachLateChecks (e : Env) : IO Unit := do
   let fifo := s!"{a.dir}/lata.ckpt"
   let source := s!"{a.dir}/lata.src"
   IO.FS.writeBinFile source
-      (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 40 5, a.dir, []⟩)
+      (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 40 5, a.dir, [], none⟩)
   let made ← IO.Process.output { cmd := "mkfifo", args := #[fifo] }
   makeClosed s!"{a.dir}/logs"
   plantLine a "lata"
@@ -1485,7 +1485,7 @@ private def killedResumeChecks (e : Env) : IO Unit := do
   let fifo := s!"{a.dir}/{name}.ckpt"
   let source := s!"{a.dir}/{name}.src"
   IO.FS.writeBinFile source
-      (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 40 5, a.dir, []⟩)
+      (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 40 5, a.dir, [], none⟩)
   let made ← IO.Process.output { cmd := "mkfifo", args := #[fifo] }
   let fed ← IO.mkRef (none : Option UInt32)
   let (killed, ended) ←
@@ -1534,7 +1534,7 @@ private def attachEndedChecks (e : Env) : IO Unit := do
   let source := s!"{a.dir}/{name}.src"
   let shell := s!"{a.dir}/quick.sh"
   IO.FS.writeBinFile source
-      (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 40 5, a.dir, []⟩)
+      (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 40 5, a.dir, [], none⟩)
   -- the marker is an expansion, so only the program's output, not an echo, can show it
   IO.FS.writeFile shell s!"#!/bin/sh\nprintf '{name}-%s' $((6*7))\nexit 3\n"
   Os.Shell.chmod shell 0o755
@@ -1839,7 +1839,7 @@ private def attachGaveUpChecks (e : Env) : IO Unit := do
   let source := s!"{a.dir}/{name}.src"
   let opened := s!"{a.dir}/{name}.opened"
   IO.FS.writeBinFile source
-      (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 40 5, a.dir, []⟩)
+      (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 40 5, a.dir, [], none⟩)
   let made ← IO.Process.output { cmd := "mkfifo", args := #[fifo] }
   -- it opens the FIFO, which it can once the daemon opens it to read it, says so, and fills it
   -- once it reads a line
@@ -1930,7 +1930,7 @@ private def attachThrewChecks (e : Env) : IO Unit := do
   let socket := s!"{a.dir}/{name}.sock"
   let source := s!"{a.dir}/{name}.src"
   IO.FS.writeBinFile source
-      (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 40 5, a.dir, []⟩)
+      (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 40 5, a.dir, [], none⟩)
   let made ← IO.Process.output { cmd := "mkfifo", args := #[fifo] }
   let client ← a.spawn #["attach", name]
   let blocked ← IO.mkRef (none : Option String)
@@ -2155,6 +2155,8 @@ def readFailRun (e : Env) (cols rows : UInt32) : IO ReadFail := do
   let readRc ← reader.awaitExit "the attach of read-fail to exit"
   reader.bye (sendDetach := false)
   let readSockets ← e.dirNames ".sock"
+  -- the daemon tells the attach why before its log says it
+  discard <| await "the log of read-fail to say why" (return has (← e.log "read-fail") shown)
   let readLog ← e.log "read-fail"
   e.killAll #["read-fail"]
   IO.FS.removeDirAll readPath
@@ -2624,7 +2626,7 @@ private def mainChecks (e : Env) : IO Unit := do
   let slowPath := s!"{e.dir}/slow.ckpt"
   let slowSource := s!"{e.dir}/slow.src"
   IO.FS.writeBinFile slowSource
-      (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 40 5, e.dir, []⟩)
+      (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 40 5, e.dir, [], none⟩)
   let made ← IO.Process.output { cmd := "mkfifo", args := #[slowPath] }
   -- taken before the release starts its 4 s, so that however late the spawn returns, the
   -- daemon listens at least 4 s after it
@@ -2635,7 +2637,21 @@ private def mainChecks (e : Env) : IO Unit := do
           { cmd := "sh", args := #["-c", s!"sleep 4; cat '{slowSource}' > '{slowPath}'"],
             stdin := .null, stdout := .null, stderr := .null }
   let slow ← e.spawn #["attach", "slow"] cols rows
-  let attached ← e.awaitClients "slow" 1
+  -- it lists only once the attach's daemon holds the name's locks, so that no listing, which
+  -- reads a checkpoint's first bytes holding them, opens the FIFO: a FIFO gives its bytes to one
+  -- reader, where a disk gives every reader the file
+  let claimed ←
+    match ← requestDaemon e "__daemon" "slow" with
+    | some _ =>
+      await "the daemon of slow to hold the name's locks"
+          ((lockFiles e "slow").allM Os.Shell.lockHeld)
+    | none =>
+      pure false
+  let attached ←
+    if claimed then
+      e.awaitClients "slow" 1
+    else
+      pure false
   let slowMs := (← Os.Shell.monotonicMs) - slowStart
   let _ ← waitOrKill release hangMs
   slow.bye
@@ -2846,7 +2862,7 @@ private def threadlessChecks (e : Env) : IO Unit := do
   let source := s!"{a.dir}/{name}.src"
   let opened := s!"{a.dir}/{name}.opened"
   IO.FS.writeBinFile source
-      (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 40 5, a.dir, []⟩)
+      (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 40 5, a.dir, [], none⟩)
   let made ← IO.Process.output { cmd := "mkfifo", args := #[fifo] }
   -- the feeder opens the FIFO as the daemon opens it to load it, says so, and writes the
   -- checkpoint only once it is told to

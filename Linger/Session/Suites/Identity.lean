@@ -474,7 +474,7 @@ private def ownedChecks (e : Env) (name lock : String) : IO Unit := do
 names but its checkpoint: its emulator and the checkpoint's bytes. -/
 private def saveTerminal (e : Env) (name : String) : IO (Terminal.Vt.Vt × ByteArray) := do
   let vt := (Terminal.Vt.Vt.init 20 2).feedBytes "old\r\nmiddle\r\nscreen".toUTF8
-  let bytes := Linger.Session.Checkpoint.saveBytes ⟨vt, e.dir, [(name, "yes")]⟩
+  let bytes := Linger.Session.Checkpoint.saveBytes ⟨vt, e.dir, [(name, "yes")], none⟩
   IO.FS.writeBinFile s!"{e.dir}/{name}.ckpt" bytes
   return (vt, bytes)
 
@@ -577,7 +577,7 @@ private def runtimeChecks (e : Env) : IO Unit := do
   let readName := "held-other"
   let readVt := (Terminal.Vt.Vt.init 20 2).feedBytes "other\r\nreader".toUTF8
   IO.FS.writeBinFile s!"{stateDir}/{readName}.ckpt"
-      (Linger.Session.Checkpoint.saveBytes ⟨readVt, e.dir, []⟩)
+      (Linger.Session.Checkpoint.saveBytes ⟨readVt, e.dir, [], none⟩)
   let (hold, release) ←
     pathsHold [s!"{e.dir}/r1/linger/{readName}.lock", s!"{stateDir}/.locks/{readName}.lock"]
   let read ←
@@ -863,7 +863,8 @@ private def toldChecks (e : Env) : IO Unit := do
   let swept := ".00000000000000e5"
   let newer := ".00000000000000f6"
   let bytes :=
-    Linger.Session.Checkpoint.saveBytes ⟨(Terminal.Vt.Vt.init 20 2).feedBytes "kept".toUTF8, ns, []⟩
+    Linger.Session.Checkpoint.saveBytes
+      ⟨(Terminal.Vt.Vt.init 20 2).feedBytes "kept".toUTF8, ns, [], none⟩
   let bytesAt (path : String) : IO (Option (List UInt8)) := do
     try
       return some (← IO.FS.readBinFile path).data.toList
@@ -951,7 +952,8 @@ private def relinkChecks (e : Env) : IO Unit := do
   let names ← namespaceAt ns
   let extra := #[("LINGER_DIR", some ns)]
   let screen (text : String) : ByteArray :=
-    Linger.Session.Checkpoint.saveBytes ⟨(Terminal.Vt.Vt.init 20 2).feedBytes text.toUTF8, ns, []⟩
+    Linger.Session.Checkpoint.saveBytes
+      ⟨(Terminal.Vt.Vt.init 20 2).feedBytes text.toUTF8, ns, [], none⟩
   let bytesAt (path : String) : IO (Option (List UInt8)) := do
     try
       return some (← IO.FS.readBinFile path).data.toList

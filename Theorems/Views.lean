@@ -1108,7 +1108,7 @@ private theorem views_stable_rejects_suffixed_parts :
         Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
         (Display.Listings.suffixed Display.listing) := by
   intro h
-  have same := congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 "w") "w1"
+  have same := congrFun (congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2 "w") "w1"
   have suffixed : Display.View.before "wx" "w1x" = false := by decide +kernel
   have read : Display.View.before "w" "w1" = true := by decide +kernel
   have wx : ("w" ++ "x" : String) = "wx" := by simp
@@ -1215,6 +1215,45 @@ private theorem views_stable_rejects_padded_rows_parts :
 theorem views_stable_rejects_padded_rows :
     ¬App.ViewsStable.on Terminal.ops (Selector.Machine.paddedRows Selector.impl) Session.impl
         Display.listing := views_stable_rejects_padded_rows_parts
+
+private theorem views_stable_rejects_saves_untitled_parts :
+    ¬App.ViewsStable Selector.impl
+        (fun v : Vt.Vt =>
+          (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        (Display.Listings.savesUntitled Display.listing) := by
+  intro h
+  have k := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "" true false
+  simp [Display.Listings.savesUntitled, Display.Title.attention, Listing.savesText,
+    String.intercalate_singleton] at k
+
+theorem views_stable_rejects_saves_untitled :
+    ¬App.ViewsStable.on Terminal.ops Selector.impl Session.impl
+        (Display.Listings.savesUntitled Display.listing) :=
+  views_stable_rejects_saves_untitled_parts
+
+private theorem views_stable_rejects_saves_flagged_parts :
+    ¬App.ViewsStable Selector.impl
+        (fun v : Vt.Vt =>
+          (Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v ∧
+              v.getModes.insert = false ∧ v.getModes.wrap = true) ∧
+            v.atBoundary = true ∧
+            (Vt.stick v).top = 0 ∧
+            (Vt.stick v).bot = v.rowCount - 1 ∧ (Vt.stick v).g0 = false ∧ (Vt.stick v).g1 = false)
+        Vt.Vt.feed Vt.Vt.getRow Vt.Vt.colCount Vt.Vt.rowCount Session.step State.seen
+        (Display.Listings.savesFlagged Display.listing) := by
+  intro h
+  have k := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 "" true false
+  simp [Display.Listings.savesFlagged, Display.Title.attention, Listing.savesText,
+    String.isEmpty_iff, String.intercalate_singleton] at k
+
+theorem views_stable_rejects_saves_flagged :
+    ¬App.ViewsStable.on Terminal.ops Selector.impl Session.impl
+        (Display.Listings.savesFlagged Display.listing) := views_stable_rejects_saves_flagged_parts
 
 theorem chooser_shows :
     Selector.Picker.Shows.on Terminal.ops Selector.impl Display.status Display.listing Fuzzy.align
@@ -2262,8 +2301,8 @@ theorem listing_exact_rejects_ending_untold :
       (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [("state", "resumable"), ("signal", "15")])
   have text : ∀ s : String, toString s = s := fun _ => rfl
   simp [Display.Listings.endingUntold, Listing.cells, Listing.captionCell, Listing.stateText,
-    Listing.endingText, Listing.reachText, Listing.saveText, Listing.caption, Listing.notice,
-    Listing.lastText, Listing.look, Listing.only, Listing.cellSources, List.lookup,
+    Listing.endingText, Listing.reachText, Listing.saveText, Listing.savesText, Listing.caption,
+    Listing.notice, Listing.lastText, Listing.look, Listing.only, Listing.cellSources, List.lookup,
     Display.Status.ofName, Display.Status.ofAttentionName, text] at shown
 
 theorem listing_exact_rejects_saved_running :
@@ -2303,9 +2342,9 @@ theorem listing_exact_rejects_unnoticed :
     congrArg (fun cells => cells[0]?)
       (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [("attention", "asked"), ("notice", "n"), ("pid", "1")])
   simp [Display.Listings.unnoticed, Display.Listings.without, Listing.cells, Listing.captionCell,
-    Listing.stateText, Listing.reachText, Listing.saveText, Listing.caption, Listing.notice,
-    Listing.lastText, Listing.look, Listing.only, Listing.cellSources, Listing.dropKeys,
-    List.lookup, Display.Status.ofName, Display.Status.ofAttentionName] at shown
+    Listing.stateText, Listing.reachText, Listing.saveText, Listing.savesText, Listing.caption,
+    Listing.notice, Listing.lastText, Listing.look, Listing.only, Listing.cellSources,
+    Listing.dropKeys, List.lookup, Display.Status.ofName, Display.Status.ofAttentionName] at shown
 
 theorem listing_exact_rejects_unreached :
     ¬App.ListingExact (Display.Listings.unreached Display.listing) Display.status
@@ -2315,9 +2354,9 @@ theorem listing_exact_rejects_unreached :
     congrArg (fun cells => cells[0]?)
       (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [("reach", "older"), ("pid", "1")])
   simp [Display.Listings.unreached, Display.Listings.without, Listing.cells, Listing.captionCell,
-    Listing.stateText, Listing.reachText, Listing.saveText, Listing.caption, Listing.notice,
-    Listing.lastText, Listing.look, Listing.only, Listing.cellSources, Listing.dropKeys,
-    List.lookup, Display.Status.ofName, Display.Status.ofAttentionName] at shown
+    Listing.stateText, Listing.reachText, Listing.saveText, Listing.savesText, Listing.caption,
+    Listing.notice, Listing.lastText, Listing.look, Listing.only, Listing.cellSources,
+    Listing.dropKeys, List.lookup, Display.Status.ofName, Display.Status.ofAttentionName] at shown
 
 private theorem program_vim : Listing.program [("fg", "vim"), ("pid", "1")] = "vim" := by
   have fg : Listing.foreground [("fg", "vim"), ("pid", "1")] = "vim" := by decide
@@ -2486,33 +2525,36 @@ theorem named_as_listed_rejects_edited :
 
 theorem saved_listed :
     App.SavedListed Session.store Session.impl.outcomeFields Session.impl.endingFields := by
-  refine ⟨fun _ => rfl, fun record => ?_⟩
+  refine ⟨fun _ _ => rfl, fun record head => ?_⟩
   have row :
-    Session.store.savedRow (Os.Found.ofOption record) =
+    Session.store.savedRow (Os.Found.ofOption record) head =
       match record.bind Session.Record.decode with
       | some (.ended outcome) =>
-        (if outcome.interrupts then .stale else .ended outcome.status.toNat,
-          Session.outcomeFields outcome)
-      | some (.saved signal) => (.stale, Session.endingFields (.saved signal))
-      | _ => (.stale, []) := by
+        if outcome.interrupts then
+          (.stale, Session.outcomeFields outcome ++ Session.Record.lastsave head)
+        else (.ended outcome.status.toNat, Session.outcomeFields outcome)
+      | some (.saved signal) =>
+        (.stale, Session.endingFields (.saved signal) ++ Session.Record.lastsave head)
+      | _ => (.stale, Session.Record.lastsave head) := by
     cases record <;> rfl
   rw [row]
   unfold App.Recovery.visit Session.Record.listedFields
   generalize record.bind Session.Record.decode = r
   rcases r with _ | ((_ | outcome | _ | _))
-  · exact ⟨by simp, fun _ => by simp, by simp, rfl⟩
-  · exact ⟨by simp, fun _ => by simp, by simp, rfl⟩
+  · exact ⟨by simp, fun _ => by simp, by simp, by simp [Session.Record.lastsave]⟩
+  · exact ⟨by simp, fun _ => by simp, by simp, by simp [Session.Record.lastsave]⟩
   · cases hi : outcome.interrupts
-    · exact ⟨by simp [hi], fun _ => by simp [hi], by simp [hi], rfl⟩
-    · exact ⟨by simp [hi], fun _ => by simp [hi], by simp [hi], rfl⟩
-  · exact ⟨by simp, fun _ => by simp, by simp, rfl⟩
-  · exact ⟨by simp, fun _ => by simp, by simp, rfl⟩
+    · exact ⟨by simp [hi], fun _ => by simp [hi], by simp [hi], by simp [hi]⟩
+    · exact
+        ⟨by simp [hi], fun _ => by simp [hi], by simp [hi], by simp [hi, Session.Record.lastsave]⟩
+  · exact ⟨by simp, fun _ => by simp, by simp, by simp [Session.Record.lastsave]⟩
+  · exact ⟨by simp, fun _ => by simp, by simp, by simp [Session.Record.lastsave]⟩
 
 theorem saved_listed_rejects_interrupted :
     ¬App.SavedListed (Checkpoint.Store.listsInterruptedEnded Session.store)
         Session.impl.outcomeFields Session.impl.endingFields := by
   intro h
-  have stale := (h.2 (some (Session.Record.encode (.ended (.signaled 15))))).1
+  have stale := (h.2 (some (Session.Record.encode (.ended (.signaled 15)))) []).1
   simp [Checkpoint.Store.listsInterruptedEnded, Session.Record.decode_encode, App.Recovery.visit,
     Session.Outcome.interrupts, Os.Found.ofOption] at stale
 
@@ -2520,16 +2562,40 @@ theorem saved_listed_rejects_bare :
     ¬App.SavedListed (Checkpoint.Store.listsBare Session.store) Session.impl.outcomeFields
         Session.impl.endingFields := by
   intro h
-  have fields := (h.2 (some (Session.Record.encode (.ended (.exited 0))))).2.2.2
+  have fields := (h.2 (some (Session.Record.encode (.ended (.exited 0)))) []).2.2.2
   simp [Checkpoint.Store.listsBare, Session.Record.decode_encode, Session.Record.listedFields,
-    Os.Found.ofOption, Session.outcomeFields] at fields
+    Os.Found.ofOption, Session.outcomeFields, App.Recovery.visit,
+    Session.Outcome.interrupts] at fields
 
 theorem saved_listed_rejects_failed :
     ¬App.SavedListed (Checkpoint.Store.listsFailedAsMissing Session.store)
         Session.impl.outcomeFields Session.impl.endingFields := by
   intro h
-  have row := h.1 ""
+  have row := h.1 "" []
   simp [Checkpoint.Store.listsFailedAsMissing, Session.store, Session.Record.savedRow] at row
+
+theorem saved_listed_rejects_undated :
+    ¬App.SavedListed (Checkpoint.Store.listsUndated Session.store) Session.impl.outcomeFields
+        Session.impl.endingFields := by
+  intro h
+  have dated := Checkpoint.askedOf_saveBytes ⟨Vt.Vt.init 1 1, "", [], some 5⟩ (by decide)
+  have fields :=
+    (h.2 none (Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "", [], some 5⟩).data.toList).2.2.2
+  simp [Checkpoint.Store.listsUndated, Os.Found.ofOption, Session.Record.savedRow,
+    Session.Record.lastsave, Session.Record.listedFields, App.Recovery.visit, dated,
+    Checkpoint.askedOf_unheaded (b := []) rfl] at fields
+
+theorem saved_listed_rejects_ended_dated :
+    ¬App.SavedListed (Checkpoint.Store.listsEndedDated Session.store) Session.impl.outcomeFields
+        Session.impl.endingFields := by
+  intro h
+  have dated := Checkpoint.askedOf_saveBytes ⟨Vt.Vt.init 1 1, "", [], some 5⟩ (by decide)
+  have fields :=
+    (h.2 (some (Session.Record.encode (.ended (.exited 0))))
+        (Checkpoint.saveBytes ⟨Vt.Vt.init 1 1, "", [], some 5⟩).data.toList).2.2.2
+  simp [Checkpoint.Store.listsEndedDated, Session.Record.decode_encode, Os.Found.ofOption,
+    Session.Record.savedRow, Session.Record.listedFields, App.Recovery.visit,
+    Session.Outcome.interrupts, dated] at fields
 
 theorem kept_alike : App.KeptAlike App.client Session.process := App.kept_alike_holds
 

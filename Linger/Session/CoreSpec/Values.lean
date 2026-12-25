@@ -522,11 +522,14 @@ history meanwhile and how many of them the repaint holds (`Msg.missed`, tag 24),
 capture from an attached connection, whose output frames are then the session's alone; level 8
 also tells a client, right before each repaint, the size of the terminal it shows (`Msg.sized`,
 tag 25), and restarts each client with no size of its own as that size changes, so that such a
-client, as a watch is, follows the session's terminal at its size. A daemon that reports no level
-predates the field and drops an unknown message silently. An attach refuses a daemon of any
-earlier level, as one that reports none. -/
+client, as a watch is, follows the session's terminal at its size; level 9 also tells each attached
+client whether the session's last save failed and whether the one that runs is late, as it attaches
+and as either changes (`Msg.saving`, tag 26), so that its title tells them, which an older client
+reads as a message it does not know. A daemon that reports no level predates the
+field and drops an unknown message silently. An attach refuses a daemon of any earlier level, as
+one that reports none. -/
 @[expose]
-def protocol : Nat := 8
+def protocol : Nat := 9
 
 /-- Largest payload a frame may carry. Reads from the OS are ≤ 64 KiB, so honest senders stay
 far below; a frame claiming more is either corruption or an attack, and the decoder turns it
@@ -624,6 +627,11 @@ inductive Msg where
   restart that takes the place of an attach's repaint the client was not yet written follows that
   attach's size with its own. -/
   | sized (cols rows : UInt32)
+  /-- daemon → client: whether the session's last save failed and whether the one that runs is
+  late, as its record tells them (`Saves.flags`): sent to a client as it attaches, after its
+  repaint, and to each attached client as either changes, so that an attached client holds what
+  its session tells of its saves from its attach on. -/
+  | saving (failed late : Bool)
   /-- any tag this version does not know: skipped, never fatal. -/
   | unknown (tag : UInt8) (payload : List UInt8)
   deriving Repr, DecidableEq, Inhabited
@@ -668,7 +676,7 @@ weigh at most a payload (`Key.weight`), the counts of a `missed` message take at
 decimal digits, and an `unknown` message carries a tag this version leaves unassigned, 3, the
 attach of levels 1 and 2, 11 to 13, the label requests of versions before the session record had
 fields of its own, 21, the description request of versions before a session's name said what it
-is, or one above 25, so that it cannot read back as a known one. -/
+is, or one above 26, so that it cannot read back as a known one. -/
 @[expose]
 def Msg.Fits : Msg → Prop
   | .input bytes | .output bytes | .infoReply bytes | .err bytes | .upgrade bytes =>
@@ -678,7 +686,7 @@ def Msg.Fits : Msg → Prop
     (Nat.toDigits 10 entered).length + (Nat.toDigits 10 kept).length ≤ maxPayload
   | .unknown tag payload =>
     payload.length ≤ maxPayload ∧
-      (tag = 3 ∨ (11 ≤ tag.toNat ∧ tag.toNat ≤ 13) ∨ tag.toNat = 21 ∨ 26 ≤ tag.toNat)
+      (tag = 3 ∨ (11 ≤ tag.toNat ∧ tag.toNat ≤ 13) ∨ tag.toNat = 21 ∨ 27 ≤ tag.toNat)
   | _ => True
 
 /-- A request that looks at the session: an attach, which shows its screen, or a capture of

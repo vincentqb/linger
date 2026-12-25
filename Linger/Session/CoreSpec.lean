@@ -967,27 +967,28 @@ end Linger.Session.Start
 
 namespace Linger.Session.Driver
 
-/-- A transport operation reports whether its target disconnected; a checkpoint
-reports whether saving failed; a write of a connection's input whether it was dropped; stopping
-the program reports how it ended. Other effects cannot enqueue feedback. -/
+/-- A transport operation reports whether its target disconnected; a write of a connection's
+input whether it was dropped; stopping the program reports how it ended. Other effects cannot
+enqueue feedback: a checkpoint is handed to the disk's writer, which tells the session how its
+save ended in a later round (`Event.checkpointSaved`, `Event.checkpointFailed`), never as its
+reply. -/
 abbrev Reply {Plan : Type} : Effect Plan → Type
-  | .send .. | .replay .. | .close .. | .checkpoint | .typePty .. => Bool
+  | .send .. | .replay .. | .close .. | .typePty .. => Bool
   | .stopProgram => Outcome
   | _ => Unit
 
 /-- The reply of an effect that succeeded, when a stopped program ended as `ending` says: its
-target stayed connected, its checkpoint was saved, its input was kept, or its program ended that
-way. -/
+target stayed connected, its input was kept, or its program ended that way. -/
 @[expose]
 def success {Plan : Type} (ending : Outcome) : (eff : Effect Plan) → Reply eff
-  | .send .. | .replay .. | .close .. | .checkpoint | .typePty .. => false
+  | .send .. | .replay .. | .close .. | .typePty .. => false
   | .stopProgram => ending
-  | .restart .. | .writePty .. | .resizePty .. | .dropCheckpoint | .finalScreen | .dropFinalScreen |
-    .record _ | .exit | .upgrade .. => ()
+  | .restart .. | .writePty .. | .resizePty .. | .checkpoint | .dropCheckpoint | .finalScreen |
+    .dropFinalScreen | .record _ | .exit | .upgrade .. => ()
 
 /-- What an effect that succeeded feeds back to the session: a stop's reply, how its program
 ended, as the event `stopped ending`, and nothing for any other effect, since its target stayed
-connected and its checkpoint was saved. -/
+connected and its input was kept. -/
 @[expose]
 def fedBack {Plan : Type} (ending : Outcome) : Effect Plan → List Event
   | .stopProgram => [.stopped ending]
@@ -1032,25 +1033,24 @@ structure Result (S World : Type) where
   exiting : Bool := false
 
 /-- The events an effect's reply feeds back to the session: a transport effect whose connection
-went away feeds back its close, a save that failed the failure, a write of a connection's input
-that was dropped the drop, and the stop how the program ended. -/
+went away feeds back its close, a write of a connection's input that was dropped the drop, and the
+stop how the program ended. -/
 @[expose]
 def feedback {Plan : Type} : (eff : Effect Plan) → Reply eff → List Event
   | .send id _, gone => if gone then [.closed id] else []
   | .replay id _, gone => if gone then [.closed id] else []
   | .close id, gone => if gone then [.closed id] else []
-  | .checkpoint, failed => if failed then [.checkpointFailed] else []
   | .typePty id bytes, dropped => if dropped then [.dropped id bytes.length] else []
   | .stopProgram, outcome => [.stopped outcome]
-  | .restart .., _ | .writePty _, _ | .resizePty .., _ | .dropCheckpoint, _ | .finalScreen, _ |
-    .dropFinalScreen, _ | .record _, _ | .exit, _ | .upgrade .., _ => []
+  | .restart .., _ | .writePty _, _ | .resizePty .., _ | .checkpoint, _ | .dropCheckpoint, _ |
+    .finalScreen, _ | .dropFinalScreen, _ | .record _, _ | .exit, _ | .upgrade .., _ => []
 
 /-- How deep an event is in the chain of feedback: an event from outside, which may stop the
-program; the program's end once the daemon stopped it; a connection's close; a failed save or a
-dropped input. -/
+program, how a save ended among them; the program's end once the daemon stopped it; a connection's
+close; a dropped input. -/
 @[expose]
 def eventDepth : Event → Nat
-  | .checkpointFailed | .dropped .. => 0
+  | .dropped .. => 0
   | .closed _ => 1
   | .stopped _ => 2
   | _ => 3
@@ -1060,7 +1060,7 @@ def eventDepth : Event → Nat
 def effectDepth {Plan : Type} : Effect Plan → Nat
   | .stopProgram => 3
   | .send .. | .replay .. | .close .. => 2
-  | .checkpoint | .typePty .. => 1
+  | .typePty .. => 1
   | _ => 0
 
 /-- How the driver performs one event's effects: it asks `execute` for each in turn, with the
@@ -1146,9 +1146,9 @@ end Linger.Session.Driver
 
 namespace Linger.Session.Checkpoint
 
-/-- What a checkpoint holds, given the terminal type: the terminal, the working directory and
-the fields of the session's record. It derives no `Inhabited`: a default terminal is a choice, not a state the
-emulator reaches. -/
+/-- What a checkpoint holds, given the terminal type: the terminal, the working directory, the
+fields of the session's record and when its daemon asked for it. It derives no `Inhabited`: a
+default terminal is a choice, not a state the emulator reaches. -/
 structure Ckpt (V : Type) where
   /-- The terminal state; its parser state is not saved. -/
   vt : V
@@ -1156,6 +1156,11 @@ structure Ckpt (V : Type) where
   cwd : String
   /-- The fields of the session's record, as key/value pairs whose keys are `recordField`s. -/
   fields : List (String × String)
+  /-- When the daemon asked for this checkpoint, by the real-time clock in seconds since the
+  epoch: the moment whose state it holds, which a daemon writes as it saves its session's
+  checkpoint; none for one no daemon dated, as a session's snapshot (`Machine.snapshot`) and a
+  checkpoint of a format before 13 hold. -/
+  asked : Option Nat := none
 
 /-- `v` is the terminal of a checkpoint `load` returns for some bytes: a terminal a resumed
 session can start from. -/
@@ -1175,9 +1180,9 @@ def importDescription (labels : List (String × String)) : List (String × Strin
 /-- **What linger keeps of a session on disk**, given the terminal type: how a checkpoint is
 written (`save`) and read (`load`), and the terminals whose checkpoints it keeps (`within`), and
 how a name's end record is written (`writeRecord`), what a summary reads from it of what the
-session's daemon saw (`published`) and the row a listing shows a saved session with
-(`savedRow`); every reader of the file at a name's end record path reads it as the spec decodes it
-(`Record.decode`). -/
+session's daemon saw (`published`), the row a listing shows a saved session with (`savedRow`) and
+when a checkpoint's daemon asked for it, read from its first bytes (`asked`); every reader of the
+file at a name's end record path reads it as the spec decodes it (`Record.decode`). -/
 structure Store (V : Type) where
   /-- The bytes a checkpoint is saved as. -/
   save : Ckpt V → ByteArray
@@ -1194,13 +1199,25 @@ structure Store (V : Type) where
   record, so that the summary asks. -/
   published : List UInt8 → Option Seen
   /-- The row a listing shows a saved session with, no daemon answering for it, and the fields it
-  adds to the row, of what a read of its end record found: no record, its bytes, or a failure,
-  which tells nothing of what is there. -/
-  savedRow : Os.Found (List UInt8) → Linger.Display.Listing.Row × List (String × String)
+  adds to the row, of what a read of its end record found, no record, its bytes, or a failure,
+  which tells nothing of what is there, and of the first bytes of its checkpoint, of which it reads
+  at most `askedSpan`, which say when its daemon asked for it. -/
+  savedRow :
+    Os.Found (List UInt8) → List UInt8 → Linger.Display.Listing.Row × List (String × String)
+  /-- When the daemon asked for the checkpoint these bytes begin (`Ckpt.asked`), read from its
+  first `askedSpan` bytes, so that a listing need not read the rest of it: none for bytes that
+  begin no checkpoint that holds such a time. -/
+  asked : List UInt8 → Option Nat
 
 /-- The format of the checkpoints this version writes. -/
 @[expose]
-def version : Nat := 12
+def version : Nat := 13
+
+/-- The most bytes of a checkpoint that a reader of when its daemon asked for it reads
+(`Store.asked`): its header, then whether it holds that time and the time, below `2 ^ 64` seconds
+since the epoch, as the real-time clock gives one. -/
+@[expose]
+def askedSpan : Nat := 16
 
 /-- The formats of the checkpoints this version reads: every format from the first to the one it
 writes. -/
@@ -1252,7 +1269,8 @@ wrote it, and the bytes this version's store saves of the checkpoint each loads 
 linger that wrote it held, as its own decoder reads the bytes, with what a later format added at
 what a checkpoint without it loads as. The checkpoint of format 4, 5, 6, 7, 8, 9, 10, 11 or 12 is
 of the session whose handoff of format 4, 5, 8, 9, 10, 11, 12, 13 or 14 is frozen too, and saves as
-that handoff's snapshot does. A second of format 8, which build 535 wrote of characters build 537
+that handoff's snapshot does; the checkpoint of format 13, which holds when its daemon asked for
+it, saves as it was written. A second of format 8, which build 535 wrote of characters build 537
 widened (`Frozen.checkpoint535`), saves laid out at these widths, each row that holds one printed
 anew (`Frozen.saved535`), and so do a third of format 8 and a second of format 9, which builds 537
 and 541 wrote of characters this version widens (`Frozen.checkpoint537`, `Frozen.saved537`,
@@ -1271,6 +1289,7 @@ def references : List Reference :=
     { format := 10, bytes := Frozen.checkpoint10, saved := Frozen.snapshot12 },
     { format := 11, bytes := Frozen.checkpoint11, saved := Frozen.snapshot13 },
     { format := 12, bytes := Frozen.checkpoint12, saved := Frozen.snapshot14 },
+    { format := 13, bytes := Frozen.checkpoint13, saved := Frozen.checkpoint13 },
     { format := 8, bytes := Frozen.checkpoint535, saved := Frozen.saved535 },
     { format := 8, bytes := Frozen.checkpoint537, saved := Frozen.saved537 },
     { format := 9, bytes := Frozen.checkpoint541, saved := Frozen.saved541 }]
@@ -3944,6 +3963,18 @@ def Saves.fields (v : Saves) : List (String × String) :=
   [("savefailed", toString v.failed), ("savelate", toString v.late)] ++
     v.landed.toList.map fun wallS => ("lastsave", toString wallS)
 
+/-- What a session tells an attached client of its saves (`Wire.Msg.saving`): whether its last save
+failed and whether the one that runs is late, as its record tells them (`Saves.fields`). -/
+@[expose]
+def Saves.flags (v : Saves) : Bool × Bool := (v.failed, v.late)
+
+/-- What an effect tells the connection `id` of its session's saves: the flags a `saving` message
+sent to it carries (`Saves.flags`), and nothing for any other effect. -/
+@[expose]
+def Effect.savesTo {Plan : Type} (id : Nat) : Effect Plan → Option (Bool × Bool)
+  | .send to (.saving failed late) => if to = id then some (failed, late) else none
+  | _ => none
+
 /-! ## The session machine -/
 
 /-- **A session machine**: what a session's daemon runs, over a terminal of type `V` whose repaints
@@ -4066,6 +4097,28 @@ def SavesTold.of {V Plan : Type} (M : Machine V Plan) : Prop :=
             M.record s = M.metadata s ++ rest ∧
               rest.filter (fun kv => Saves.keys.contains kv.1) = (M.saves s).fields) ∧
           ∀ ev, M.saves (M.step s ev).1 = (M.saves s).hear ev
+
+/-- **A session shows each attached client its saves as they change** (`saves_shown`), of a session
+machine `M`: at every state a daemon runs, what an event tells a connection of the session's saves
+(`Effect.savesTo`) is, before the session ended, what the session tells of them once the event is
+over (`Saves.flags`), once, exactly where the connection is attached once the event is over and
+either it was not attached before it, so that it attached, or the event changed them; and nothing
+otherwise, nor anything once the session ended. So a client holds what its session tells of its
+saves from its attach on, hearing them once as it attaches and once at each change, and nothing
+while they stay as they were, as a view changes only on an event that changes its meaning. -/
+@[expose, reducible]
+def SavesShown.of {V Plan : Type} (M : Machine V Plan) : Prop :=
+  ∀ (o : Origin V) (pre : List Event) (s : M.State),
+    M.reach o pre = some s →
+      ∀ (ev : Event) (id : Nat),
+        (M.step s ev).2.filterMap (Effect.savesTo id) =
+          if
+              Trace.unended pre = true ∧
+                (M.client? (M.step s ev).1 id).any (·.attached) = true ∧
+                ((M.client? s id).any (·.attached) = false ∨
+                  (M.saves (M.step s ev).1).flags ≠ (M.saves s).flags) then
+            [(M.saves (M.step s ev).1).flags]
+          else []
 
 /-- **The screen is the program's output** (`ScreenIsOutput`), of a session machine `M`: its
 screen is its snapshot's terminal and its scanner its `scan`. -/

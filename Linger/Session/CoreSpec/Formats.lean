@@ -54,23 +54,31 @@ any connection; a handoff of a format this version does not read loads as nothin
 format it reads loads the terminal the store reads of the checkpoint record it begins with, after
 the record's count (`Handoff.count`); a checkpoint whose terminal is one the store keeps a
 checkpoint of and, fitted, is one a session can hold reads back as that terminal with its parser
-state forgotten, and one whose terminal the store keeps no checkpoint of loads as nothing; every
-checkpoint that loads holds a terminal the door admits, and saves and loads again exactly; format
-12 puts the three counts in front of format 11's layout, and each older format reads as that layout
-of a terminal with no counts: of a terminal with no counts, every record of format 3 to 11, whose
-layouts format 12 keeps or extends past the counts, reads as the record of format 12 of its terminal
-does, with its labels as they meant then (`Checkpoint.labelsOf`); a record of format 2, which holds
-no cursor shape, or of format 1, which holds no origin mode with either saved cursor either, is the
-record of format 12 of a terminal with no counts, past the counts, less each byte where it differs
-from that of the record of format 12 of that terminal with those fields set otherwise
+state forgotten, and as dated as it was (`Checkpoint.Ckpt.asked`), and one whose terminal the store
+keeps no checkpoint of loads as nothing; every checkpoint that loads holds a terminal the door
+admits, and saves and loads again exactly; format 13 puts when its daemon asked for the checkpoint
+in front of format 12's layout, and a record of format 12 reads as the record of format 13 of its
+checkpoint, undated, does; format 12 puts the three counts in front of format 11's layout, and each
+older format reads as that layout of a terminal with no counts: of an undated checkpoint of a
+terminal with no counts, every record of format 3 to 11, whose layouts format 12 keeps or extends
+past the counts, reads as the record of format 13 of that checkpoint does, with its labels as they
+meant then (`Checkpoint.labelsOf`); a record of format 2, which holds no cursor shape, or of format
+1, which holds no origin mode with either saved cursor either, is the record of format 13 of an
+undated checkpoint of a terminal with no counts, past the time and the counts, less each byte where
+it differs from that of the record of format 13 of that checkpoint with those fields set otherwise
 (`Checkpoint.common`): for format 2, its shape 0 against 1, and for format 1, also both saved
 cursors plain, origin mode off against on; the two records are of one length and differ at one byte
 for each such field, the shape and each saved cursor, of which a terminal holds two with its main
-screen stashed and else one, and the record of format 2 or 1 reads as the record of format 12 of
-the first terminal does, with its labels as they meant then; every record of an older format that
-loads holds a terminal with no counts; so that a record of any format loads laid out under this
-version's widths, as the door lays out a terminal, whatever columns its glyphs took when it was
-written; and a name's end record decodes back as the record linger wrote (`Record.ReadsBack`). -/
+screen stashed and else one, and the record of format 2 or 1 reads as the record of format 13 of
+the first checkpoint does, with its labels as they meant then; every record of a format before 12
+that loads holds a terminal with no counts, and every record of a format before 13 that loads holds
+a checkpoint no daemon dated; when its daemon asked for a checkpoint, a time below `2 ^ 64`
+seconds, is read from the first `Checkpoint.askedSpan` bytes of its record alone (`Store.asked`),
+of every checkpoint this version saves and of every record that loads, and no time from bytes that
+begin with no header of this version's format, as no bytes and the record of an older format do;
+so that a record of any format loads laid out under this version's widths, as the door lays out a
+terminal, whatever columns its glyphs took when it was written; and a name's end record decodes
+back as the record linger wrote (`Record.ReadsBack`). -/
 @[expose, reducible]
 def FormatsRoundTrip {V S W Plan : Type} (codec : Wire.Codec)
     (boot : V → List (String × String) → List (String × String) → S)
@@ -128,71 +136,88 @@ def FormatsRoundTrip {V S W Plan : Type} (codec : Wire.Codec)
         (store.within c.vt = false → store.load (store.save c) = none)) ∧
     (∀ (b : ByteArray) (c : Checkpoint.Ckpt V),
       store.load b = some c → decodable c.vt ∧ store.load (store.save c) = some c) ∧
+    (∀ (c : Checkpoint.Ckpt V) (old : ByteArray),
+      c.asked = none →
+        old.data.toList = Checkpoint.header 12 ++ (store.save c).data.toList.drop 6 →
+        store.load old = store.load (store.save c)) ∧
     (∀ (v : Nat) (c : Checkpoint.Ckpt V) (old : ByteArray),
       v ∈ [3, 4, 5, 6, 7, 8, 9, 10, 11] →
+        c.asked = none →
         pushes c.vt = 0 →
         takes c.vt = 0 →
         erases c.vt = 0 →
-        old.data.toList = Checkpoint.header v ++ (store.save c).data.toList.drop 8 →
+        old.data.toList = Checkpoint.header v ++ (store.save c).data.toList.drop 9 →
         store.load old =
           (store.load (store.save c)).map fun d =>
             { d with fields := Checkpoint.labelsOf v d.fields }) ∧
     (∀ (c : Checkpoint.Ckpt V) (a b : List UInt8),
-      pushes c.vt = 0 →
+      c.asked = none →
+        pushes c.vt = 0 →
         takes c.vt = 0 →
         erases c.vt = 0 →
-        a = (store.save { c with vt := shaped c.vt 0 }).data.toList.drop 8 →
-        b = (store.save { c with vt := shaped c.vt 1 }).data.toList.drop 8 →
+        a = (store.save { c with vt := shaped c.vt 0 }).data.toList.drop 9 →
+        b = (store.save { c with vt := shaped c.vt 1 }).data.toList.drop 9 →
         a.length = b.length ∧
           (Checkpoint.common a b).length + 1 = a.length ∧
           store.load ⟨(Checkpoint.header 2 ++ Checkpoint.common a b).toArray⟩ =
             (store.load (store.save { c with vt := shaped c.vt 0 })).map fun d =>
               { d with fields := Checkpoint.labelsOf 2 d.fields }) ∧
     (∀ (c : Checkpoint.Ckpt V) (a b : List UInt8),
-      pushes c.vt = 0 →
+      c.asked = none →
+        pushes c.vt = 0 →
         takes c.vt = 0 →
         erases c.vt = 0 →
-        a = (store.save { c with vt := plain (shaped c.vt 0) false }).data.toList.drop 8 →
-        b = (store.save { c with vt := plain (shaped c.vt 1) true }).data.toList.drop 8 →
+        a = (store.save { c with vt := plain (shaped c.vt 0) false }).data.toList.drop 9 →
+        b = (store.save { c with vt := plain (shaped c.vt 1) true }).data.toList.drop 9 →
         a.length = b.length ∧
           (Checkpoint.common a b).length + (if (stashed c.vt).isSome then 3 else 2) = a.length ∧
           store.load ⟨(Checkpoint.header 1 ++ Checkpoint.common a b).toArray⟩ =
             (store.load (store.save { c with vt := plain (shaped c.vt 0) false })).map fun d =>
               { d with fields := Checkpoint.labelsOf 1 d.fields }) ∧
     (∀ v ∈ Checkpoint.formats,
-      v < Checkpoint.version →
+      v < 12 →
         ∀ (rest : List UInt8) (c : Checkpoint.Ckpt V),
           store.load ⟨(Checkpoint.header v ++ rest).toArray⟩ = some c →
             pushes c.vt = 0 ∧ takes c.vt = 0 ∧ erases c.vt = 0) ∧
+    (∀ v ∈ Checkpoint.formats,
+      v < Checkpoint.version →
+        ∀ (rest : List UInt8) (c : Checkpoint.Ckpt V),
+          store.load ⟨(Checkpoint.header v ++ rest).toArray⟩ = some c → c.asked = none) ∧
+    (∀ (c : Checkpoint.Ckpt V),
+      c.asked.all (· < 2 ^ 64) = true →
+        store.asked ((store.save c).data.toList.take Checkpoint.askedSpan) = c.asked) ∧
+    (∀ (b : ByteArray) (c : Checkpoint.Ckpt V),
+      store.load b = some c →
+        c.asked.all (· < 2 ^ 64) = true →
+        store.asked (b.data.toList.take Checkpoint.askedSpan) = c.asked) ∧
+    (∀ b : List UInt8, Checkpoint.headed Checkpoint.version b = false → store.asked b = none) ∧
     Record.ReadsBack store.writeRecord afterSave
 
 /-- **Every format an older linger wrote reads as it meant then**, given a codec (`codec`), what a
-session machine shows of the state a handoff's bytes load (`loaded`, `Machine.loaded`), what
-linger keeps on disk (`store`), and the terminal with its cursor's shape set (`shaped`) and with
-both its saved cursors plain, their origin mode set (`plain`): the frames of the requests a linger
-sends an older daemon are those every linger that has them sends (`Wire.frozen`); every format of
-a handoff, from the first to this version's, has a frozen handoff (`Handoff.references`), and each
-loads as what its reference states; every format of a checkpoint, from the first to this version's,
-has a frozen checkpoint (`Checkpoint.references`), each loads as the checkpoint its reference saves
-as, each of format 2 or 1 is the record the round trip builds of that format (`FormatsRoundTrip`)
-of the checkpoint it loads as, with its labels as they were written: the records of format 12 of
-the checkpoint past the counts of a history with none, with the fields the format lacks set
-otherwise, less each byte where they differ
-(`Checkpoint.common`), so that the layout the round trip states of those formats is the one their
-writers wrote, and every checkpoint this version saves names this version's format; every format
-of an end record,
-from the first to the newest this version writes, has a frozen record (`Record.references`), each
-decodes as the record its reference states (`Record.decode`) and publishes what its reference says
-its daemon saw, every record this version writes names one of them, and each publishes what it says
-its daemon saw (`Record.seenOf`); and any bytes publish what the record `Record.decode` reads in
-them says its daemon saw, nothing of bytes that hold none, so that the bytes of a format no
-reference holds read as it meant too. A
-checkpoint's bytes are held to the references alone: this version's format is what its save and
-load agree on, as the round trip states (`FormatsRoundTrip`), and a later version's reference of it
-is taken from this version, so a save that differs from linger's away from the references changes
-no output. An end record's are held wherever they are read, since lingers of different builds read
-each other's records while their daemons run. A format added later adds its reference and raises
-its kind's `version`, and changes nothing here. -/
+session machine shows of the state a handoff's bytes load (`loaded`, `Machine.loaded`), what linger
+keeps on disk (`store`), and the terminal with its cursor's shape set (`shaped`) and with both its
+saved cursors plain, their origin mode set (`plain`): the frames of the requests a linger sends an
+older daemon are those every linger that has them sends (`Wire.frozen`); every format of a handoff,
+from the first to this version's, has a frozen handoff (`Handoff.references`), and each loads as
+what its reference states; every format of a checkpoint, from the first to this version's, has a
+frozen checkpoint (`Checkpoint.references`), each loads as the checkpoint its reference saves as,
+each of format 2 or 1 is the record the round trip builds of that format (`FormatsRoundTrip`) of the
+checkpoint it loads as, with its labels as they were written: the records of format 13 of the
+checkpoint past the time of a checkpoint no daemon dated and the counts of a history with none, with
+the fields the format lacks set otherwise, less each byte where they differ (`Checkpoint.common`),
+so that the layout the round trip states of those formats is the one their writers wrote, and every
+checkpoint this version saves names this version's format; every format of an end record, from the
+first to the newest this version writes, has a frozen record (`Record.references`), each decodes as
+the record its reference states (`Record.decode`) and publishes what its reference says its daemon
+saw, every record this version writes names one of them, and each publishes what it says its daemon
+saw (`Record.seenOf`); and any bytes publish what the record `Record.decode` reads in them says its
+daemon saw, nothing of bytes that hold none, so that the bytes of a format no reference holds read
+as it meant too. A checkpoint's bytes are held to the references alone: this version's format is
+what its save and load agree on, as the round trip states (`FormatsRoundTrip`), and a later
+version's reference of it is taken from this version, so a save that differs from linger's away from
+the references changes no output. An end record's are held wherever they are read, since lingers of
+different builds read each other's records while their daemons run. A format added later adds its
+reference and raises its kind's `version`, and changes nothing here. -/
 @[expose, reducible]
 def FormatsFrozen {V : Type} (codec : Wire.Codec) (loaded : List UInt8 → Option Handoff.Loaded)
     (store : Checkpoint.Store V) (shaped : V → Fin 7 → V) (plain : V → Bool → V) : Prop :=
@@ -211,8 +236,8 @@ def FormatsFrozen {V : Type} (codec : Wire.Codec) (loaded : List UInt8 → Optio
           store.load ⟨r.bytes.toArray⟩ = some { c with fields := Checkpoint.labelsOf 2 c.fields } ∧
             r.bytes =
               Checkpoint.header 2 ++
-                Checkpoint.common ((store.save { c with vt := shaped c.vt 0 }).data.toList.drop 8)
-                  ((store.save { c with vt := shaped c.vt 1 }).data.toList.drop 8)) ∧
+                Checkpoint.common ((store.save { c with vt := shaped c.vt 0 }).data.toList.drop 9)
+                  ((store.save { c with vt := shaped c.vt 1 }).data.toList.drop 9)) ∧
     (∀ r ∈ Checkpoint.references,
       r.format = 1 →
         ∃ c : Checkpoint.Ckpt V,
@@ -220,8 +245,8 @@ def FormatsFrozen {V : Type} (codec : Wire.Codec) (loaded : List UInt8 → Optio
             r.bytes =
               Checkpoint.header 1 ++
                 Checkpoint.common
-                  ((store.save { c with vt := plain (shaped c.vt 0) false }).data.toList.drop 8)
-                  ((store.save { c with vt := plain (shaped c.vt 1) true }).data.toList.drop 8)) ∧
+                  ((store.save { c with vt := plain (shaped c.vt 0) false }).data.toList.drop 9)
+                  ((store.save { c with vt := plain (shaped c.vt 1) true }).data.toList.drop 9)) ∧
     (∀ (c : Checkpoint.Ckpt V),
       Checkpoint.headed Checkpoint.version (store.save c).data.toList = true) ∧
     (∀ v ∈ Record.formats, ∃ r ∈ Record.references, r.format = v ∧ Record.headed v r.bytes = true) ∧

@@ -95,6 +95,11 @@ theorem setClient_blindHeld (s : State) (c : Peer) :
 theorem nextSeq_blindHeld (s : State) : s.blindHeld.nextSeq = s.nextSeq := by
   simp only [State.nextSeq, List.foldl_map]
 
+/-- What the session tells its attached clients of its saves reads no held text. -/
+theorem showSaves_blindHeld (s : State) (told : Saves) :
+    showSaves s.blindHeld told = showSaves s told := by
+  simp only [showSaves, List.filter_map, List.map_map, Function.comp_def]
+
 /-- The size owner the fold over records chooses reads alike when every record reads with its held
 text as spaces. -/
 theorem foldl_owner_blindHeld (l : List Peer) (acc : Option Peer) :
@@ -500,6 +505,9 @@ theorem step_blindHeld (s : State) (ev : Event) (hi : ∀ id bs, ev ≠ .msg id 
     bytes =>
     show (s.blindHeld.countDrop id bytes, []) = ((s.countDrop id bytes).blindHeld, [])
     rw [countDrop_blindHeld]
+  | checkpointFailed
+  | checkpointSaved _
+  | checkpointLate => exact Prod.ext rfl (showSaves_blindHeld s _)
   | _ => rfl
 
 /-- Two lists joined are empty exactly when both are. -/

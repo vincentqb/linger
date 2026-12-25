@@ -372,11 +372,21 @@ theorem step_mediated (s : State) (ev : Event) :
     simp only [step]
     split <;> rfl
   | observed observation => rfl
-  | checkpointFailed => rfl
+  | checkpointFailed =>
+    show _ = (resizedAt s.vt ((step s .checkpointFailed).2.filterMap Effect.ptySize), s.scan)
+    rw [quiet _ (by simp) (by simp) (by simp)]
+    rfl
   | notified datagram => rfl
   | dropped i n => rfl
-  | checkpointSaved wallS => rfl
-  | checkpointLate => rfl
+  | checkpointSaved
+    wallS =>
+    show _ = (resizedAt s.vt ((step s (.checkpointSaved wallS)).2.filterMap Effect.ptySize), s.scan)
+    rw [quiet _ (by simp) (by simp) (by simp)]
+    rfl
+  | checkpointLate =>
+    show _ = (resizedAt s.vt ((step s .checkpointLate).2.filterMap Effect.ptySize), s.scan)
+    rw [quiet _ (by simp) (by simp) (by simp)]
+    rfl
 
 /-- **The screen is the session's output** (`ScreenIsOutput`), booted or loaded however a
 handoff loads: at every state it reaches, each event leaves the screen and the scanner as
@@ -568,7 +578,7 @@ theorem step_no_type (s : State) (ev : Event) (message : ∀ id m, ev ≠ .msg i
     · exact List.not_mem_nil
     · exact closing i
   all_goals
-    simp only [step, conclude, flushOnly, broadcast]
+    simp only [step, conclude, flushOnly, broadcast, showSaves]
     repeat' split
   all_goals simp
 
@@ -584,7 +594,7 @@ theorem step_no_write (s : State) (ev : Event) (close : ∀ id, ev ≠ .closed i
   case msg id m => exact absurd rfl (message id m)
   case malformed id => exact absurd rfl (malformed id)
   all_goals
-    simp only [step, conclude, flushOnly, broadcast]
+    simp only [step, conclude, flushOnly, broadcast, showSaves]
     repeat' split
   all_goals simp
 
@@ -2410,20 +2420,25 @@ theorem repaint_shape {front quiet rest : List (Effect Plan)} {r : Effect Plan}
   simp [List.filter_append, f1, q1, q2, r1, r2, hr, hr']
 
 /-- Effects that ask no repaint, then effects that neither resize nor repaint, then the size a
-repaint shows and that repaint, resize and repaint as they resize, then that repaint. -/
-theorem repaint_shape_end {front quiet : List (Effect Plan)} {sz r : Effect Plan}
+repaint shows and that repaint, then more effects that neither resize nor repaint, resize and
+repaint as they resize, then that repaint. -/
+theorem repaint_shape_end {front quiet rest : List (Effect Plan)} {sz r : Effect Plan}
     (hf : ∀ e ∈ front, e.replays = false) (hq : ∀ e ∈ quiet, e.resizes = false ∧ e.replays = false)
     (hsz : sz.resizes = false ∧ sz.replays = false) (hr : r.replays = true)
-    (hr' : r.resizes = false) :
-    (front ++ quiet ++ [sz, r]).filter (fun e => e.resizes || e.replays) =
-      (front ++ quiet ++ [sz, r]).filter (·.resizes) ++ [r] := by
+    (hr' : r.resizes = false) (hrest : ∀ e ∈ rest, e.resizes = false ∧ e.replays = false) :
+    (front ++ quiet ++ sz :: r :: rest).filter (fun e => e.resizes || e.replays) =
+      (front ++ quiet ++ sz :: r :: rest).filter (·.resizes) ++ [r] := by
   have f1 : front.filter (fun e => e.resizes || e.replays) = front.filter (·.resizes) :=
     List.filter_congr fun e mem => by simp [hf e mem]
   have q1 : quiet.filter (fun e => e.resizes || e.replays) = [] :=
     List.filter_eq_nil_iff.mpr fun e mem => by simp [(hq e mem).1, (hq e mem).2]
   have q2 : quiet.filter (·.resizes) = [] :=
     List.filter_eq_nil_iff.mpr fun e mem => by simp [(hq e mem).1]
-  simp [List.filter_append, f1, q1, q2, hsz.1, hsz.2, hr, hr']
+  have r1 : rest.filter (fun e => e.resizes || e.replays) = [] :=
+    List.filter_eq_nil_iff.mpr fun e mem => by simp [(hrest e mem).1, (hrest e mem).2]
+  have r2 : rest.filter (·.resizes) = [] :=
+    List.filter_eq_nil_iff.mpr fun e mem => by simp [(hrest e mem).1]
+  simp [List.filter_append, f1, q1, q2, r1, r2, hsz.1, hsz.2, hr, hr']
 
 /-- The size a repaint shows, that repaint, then effects that neither resize nor repaint, resize
 and repaint as they resize, then that repaint. -/
@@ -2477,6 +2492,10 @@ theorem onMsg_repaints (s : State) (c : Peer) (m : Msg) :
         · exact ⟨rfl, rfl⟩
         · rfl
         · rfl
+        · intro e mem
+          rw [List.mem_singleton] at mem
+          subst mem
+          exact ⟨rfl, rfl⟩
     · rw [onMsg_attach_already s c mode cols rows ha]
       simp [attachesFresh, ha, Effect.resizes, Effect.replays]
   | _ =>
@@ -2532,7 +2551,7 @@ theorem step_no_replay (s : State) (ev : Event) (message : ∀ id m, ev ≠ .msg
         · cases h
         · exact closeClient_no_replay s id to plan h
   all_goals
-    simp only [step, conclude, flushOnly, broadcast]
+    simp only [step, conclude, flushOnly, broadcast, showSaves]
     repeat' split
   all_goals simp
 
@@ -2696,6 +2715,18 @@ theorem leads_shape {pre quiet : List (Effect Plan)} {sz r : Effect Plan} (hp : 
     List.dropWhile_append_of_pos fun e mem => by simp [hq e mem]]
   simp [szp, hsz]
 
+/-- Pty resizes, then restarts, then focus-in reports, then the size a repaint shows and that
+repaint lead, whatever follows them. -/
+theorem leads_shape_then {pre quiet rest : List (Effect Plan)} {sz r : Effect Plan}
+    (hp : Resized pre) (hq : ∀ e ∈ quiet, e.pty? = some focusIn) (hsz : sz.sizes = true)
+    (hr : r.replays = true) :
+    Repaint.leads (pre ++ quiet ++ sz :: r :: rest) = true ∧
+      ∃ e ∈ pre ++ quiet ++ sz :: r :: rest, e.replays = true := by
+  have split : pre ++ quiet ++ sz :: r :: rest = pre ++ quiet ++ [sz, r] ++ rest := by simp
+  obtain ⟨leads, e, mem, he⟩ := leads_shape hp hq hsz hr
+  rw [split, Repaint.leads_append ⟨e, mem, he⟩]
+  exact ⟨leads, e, List.mem_append_left _ mem, he⟩
+
 /-- **An attach of a connection not yet attached asks nothing before its repaint but the pty's
 resize, the restarts it owes, the focus-in report and the size the repaint shows**, before the
 session ended, from a connection the session holds a record of, and asks that repaint. -/
@@ -2719,7 +2750,7 @@ theorem onMsg_attach_leads (s : State) (unended : s.ended = none) {c : Peer}
   unfold onMsg
   dsimp only
   simp only [ha, Bool.false_eq_true, ↓reduceIte, setClient_ended, unended]
-  apply leads_shape (resizeOwned_resized _ _)
+  apply leads_shape_then (resizeOwned_resized _ _)
   · intro e mem
     unfold focusEffects at mem
     split at mem
@@ -2859,9 +2890,12 @@ theorem step_quiet_output (s : State) (ev : Event) (message : ∀ id m, ev ≠ .
     · cases mem
     · exact closing i e mem
   all_goals
-    simp only [step]
+    simp only [step, showSaves]
     repeat' split
   all_goals simp [Effect.isOutput]
+  all_goals
+    rintro _ _ _ _ rfl
+    rfl
 
 /-- **At every event that releases bytes, the output frames are those bytes** (`Output.released`),
 the same frames to each attached connection, in frames that fit, but to each that attached while

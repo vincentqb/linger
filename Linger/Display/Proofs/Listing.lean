@@ -1076,6 +1076,10 @@ theorem listing_hidden : listing.hidden = View.hidden := rfl
 @[simp]
 theorem listing_compose : listing.compose = Title.compose := rfl
 
+/-- linger's listings give the attention a title shows as `Title.attention` does. -/
+@[simp]
+theorem listing_attention : listing.attention = Title.attention := rfl
+
 /-- linger's listings name the sessions an alert names as `Alert.announce` does. -/
 @[simp]
 theorem listing_announce : listing.announce = Alert.announce := rfl

@@ -20,7 +20,6 @@ theorem step_depth (s : State) (ev : Event) :
     intro eff h
     rcases Session.closed_effects s id eff h with rfl | rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;>
       simp [effectDepth, eventDepth]
-  | checkpointFailed => simp [Session.checkpointFailed_effects]
   | dropped id bytes => simp [Session.dropped_effects]
   | stopped outcome =>
     intro eff h
@@ -69,6 +68,25 @@ private def handle {S P : Type} (step : S → Event → S × List (Effect P)) {m
   more.foldlM (fun r follow => handle step execute r follow.val) next
 termination_by eventDepth ev
 decreasing_by exact follow.property
+
+/-- Whether `eff` sends a message to a connection (`Effect.send`). -/
+def isSend {P : Type} : Effect P → Bool
+  | .send .. => true
+  | _ => false
+
+/-- The messages the effects `effs` send, each with the connection it is to, every other effect
+left out: the program runs it only through `toldWithin`, which takes the proof that `effs` holds no
+other, so that none is lost (`Theorems.Coverage.gated`). -/
+def toldOf {P : Type} (effs : List (Effect P)) : List (Nat × Wire.Msg) :=
+  effs.filterMap fun
+    | .send id m => some (id, m)
+    | _ => none
+
+/-- The messages the effects `effs` send (`toldOf`), of effects each of which sends one (`isSend`),
+so that none is left out: what an upgrade owes each connection of the landing it hands over, which
+linger's landing gives (`impl_landing_sends`), and the gate `toldOf` runs through. -/
+def toldWithin {P : Type} (effs : List (Effect P)) (_ : effs.all isSend = true) :
+    List (Nat × Wire.Msg) := toldOf effs
 
 /-- The daemon's finite-batch driver over the transition `step`, parameterized by its effect
 interpreter. The interpreter owns world state; only `step` owns session state. -/

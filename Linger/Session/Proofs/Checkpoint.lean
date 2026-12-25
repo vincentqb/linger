@@ -1118,6 +1118,195 @@ theorem rCounts_zero (l : List UInt8) : rCounts 12 ([0, 0, 0] ++ l) = some ((0, 
   rw [z]
   simp only [rCounts, Nat.lt_irrefl, ↓reduceIte, rt_nat, Option.bind_eq_bind, Option.bind_some]
 
+/-! ### When the daemon asked for a checkpoint
+
+Format 13 writes the time through `wOpt wNat` (`wAsked`), and reads it as `rOpt rNat` does but
+refuses a time held in more bytes than `wNat` writes it in (`rAsked`), so that the bytes that hold
+a time are exactly its writer's (`rAsked_canonical`): ten at most below `2 ^ 64`
+(`wAsked_length_le`), which a listing reads from a record's first `askedSpan` bytes alone. -/
+
+/-- A value `rOpt` reads followed a tag of 1. -/
+theorem rOpt_some {α : Type} {r : R α} {l rest : List UInt8} {a : α}
+    (h : rOpt r l = some (some a, rest)) : ∃ t, l = 1 :: t ∧ r t = some (a, rest) := by
+  unfold rOpt at h
+  split at h
+  · simp at h
+  · simp at h
+  · rename_i t
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨⟨b, r'⟩, read, same⟩ := h
+    simp only [Option.some.injEq, Prod.mk.injEq] at same
+    obtain ⟨rfl, rfl⟩ := same
+    exact ⟨t, rfl, read⟩
+  · simp at h
+
+/-- No value `rOpt` reads is a tag of 0. -/
+theorem rOpt_none {α : Type} {r : R α} {l rest : List UInt8} (h : rOpt r l = some (none, rest)) :
+    l = 0 :: rest := by
+  unfold rOpt at h
+  split at h
+  · simp at h
+  · simp only [Option.some.injEq, Prod.mk.injEq, true_and] at h
+    rw [h]
+  · simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨_, -, same⟩ := h
+    simp at same
+  · simp at h
+
+/-- A time reads back from the bytes `wAsked` writes of it, and so does no time. -/
+theorem rt_asked : RT wAsked rAsked := by
+  intro a rest
+  cases a with
+  | none => rfl
+  | some n =>
+    have read := rt_opt rt_nat (some n) rest
+    simp only [rAsked, wAsked, read]
+    simp [wOpt]
+
+/-- A record of a format before 13, which wrote no time, reads as undated, and reads nothing for
+it. -/
+theorem rAskedOf_old (version : Nat) (old : version < 13) (l : List UInt8) :
+    rAskedOf version l = some (none, l) := by simp only [rAskedOf, old, ↓reduceIte]
+
+/-- A record of format 13 reads its time as `rAsked` does. -/
+theorem rAskedOf_thirteen (l : List UInt8) : rAskedOf 13 l = rAsked l := by simp [rAskedOf]
+
+/-- A record of format 13 whose time is a tag of 0 is undated. -/
+theorem rAsked_undated (l : List UInt8) : rAsked (0 :: l) = some (none, l) := rfl
+
+/-- `rNat` reads at least one byte. -/
+theorem rNat_shorter {l rest : List UInt8} {n : Nat} (h : rNat l = some (n, rest)) :
+    rest.length < l.length := by
+  induction l generalizing n rest with
+  | nil => simp [rNat] at h
+  | cons b t ih =>
+    simp only [rNat] at h
+    split at h
+    · simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨-, rfl⟩ := h
+      simp
+    · split at h
+      · simp at h
+      · rename_i hi rest' read
+        simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨-, rfl⟩ := h
+        have := ih read
+        simp only [List.length_cons]
+        omega
+
+/-- A count read from exactly as many bytes as `wNat` writes of it was written by `wNat`. -/
+theorem rNat_canonical {l rest : List UInt8} {n : Nat} (h : rNat l = some (n, rest))
+    (len : l.length = (wNat n).length + rest.length) : l = wNat n ++ rest := by
+  induction l generalizing n rest with
+  | nil => simp [rNat] at h
+  | cons b t ih =>
+    simp only [rNat] at h
+    split at h
+    · rename_i small
+      simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      have hb : b.toNat < 128 := by simpa [UInt8.lt_iff_toNat_lt] using small
+      rw [wNat, dite_eq_left hb]
+      simp
+    · rename_i big
+      split at h
+      · simp at h
+      · rename_i hi rest' read
+        simp only [Option.some.injEq, Prod.mk.injEq] at h
+        obtain ⟨rfl, rfl⟩ := h
+        have hb : 128 ≤ b.toNat := by
+          simp only [UInt8.lt_iff_toNat_lt] at big
+          exact Nat.le_of_not_lt big
+        have hb' : b.toNat < 256 := b.toNat_lt
+        have shorter := rNat_shorter read
+        by_cases zero : hi = 0
+        · subst zero
+          have small : b.toNat - 128 + 128 * 0 < 128 := by omega
+          rw [wNat, dite_eq_left small] at len
+          simp only [List.length_cons, List.length_nil] at len
+          omega
+        · have large : ¬b.toNat - 128 + 128 * hi < 128 := by omega
+          have mod : (b.toNat - 128 + 128 * hi) % 128 = b.toNat - 128 := by omega
+          have div : (b.toNat - 128 + 128 * hi) / 128 = hi := by omega
+          rw [wNat, dite_eq_right large, mod, div] at len ⊢
+          simp only [List.length_cons] at len
+          rw [ih read (by omega)]
+          have byte : UInt8.ofNat (128 + (b.toNat - 128)) = b := by
+            rw [show 128 + (b.toNat - 128) = b.toNat by omega]
+            simp
+          simp [byte]
+
+/-- `wNat` writes a count below `128 ^ k`, for `k` at least 1, in at most `k` bytes. -/
+theorem wNat_length_le (n k : Nat) (pos : 0 < k) (h : n < 128 ^ k) : (wNat n).length ≤ k := by
+  induction n using wNat.induct generalizing k with
+  | case1 n small =>
+    rw [wNat, dite_eq_left small]
+    simp only [List.length_cons, List.length_nil]
+    omega
+  | case2 n large ih =>
+    rw [wNat, dite_eq_right large]
+    cases k with
+    | zero => omega
+    | succ
+      k =>
+      have below : n / 128 < 128 ^ k := by
+        rw [Nat.pow_succ] at h
+        omega
+      have pos' : 0 < k := by
+        cases k with
+        | zero =>
+          simp at below; omega
+        | succ k => omega
+      have := ih k pos' below
+      simp only [List.length_cons]
+      omega
+
+/-- A time below `2 ^ 64`, or none, takes at most eleven bytes. -/
+theorem wAsked_length_le (a : Option Nat) (h : a.all (· < 2 ^ 64) = true) :
+    (wAsked a).length ≤ 11 := by
+  cases a with
+  | none => simp [wAsked, wOpt]
+  | some n =>
+    simp only [Option.all_some, decide_eq_true_eq] at h
+    have := wNat_length_le n 10 (by omega) (by omega)
+    simp only [wAsked, wOpt, List.length_cons]
+    omega
+
+/-- The time a record of format 13 holds is held in exactly the bytes `wAsked` writes of it. -/
+theorem rAsked_canonical {l rest : List UInt8} {a : Option Nat} (h : rAsked l = some (a, rest)) :
+    l = wAsked a ++ rest := by
+  unfold rAsked at h
+  split at h
+  · rename_i n rest' opt
+    split at h
+    · rename_i len
+      simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      obtain ⟨t, rfl, read⟩ := rOpt_some opt
+      simp only [List.length_cons] at len
+      rw [rNat_canonical read (by omega)]
+      rfl
+    · simp at h
+  · rename_i r notSome
+    cases a with
+    | none =>
+      rw [rOpt_none h]; rfl
+    | some n => exact absurd h (notSome n rest)
+
+/-- Bytes begin with `p` exactly when they are `p` and the rest `isPrefixOf?` gives. -/
+theorem isPrefixOf?_eq_some_iff {p l r : List UInt8} : p.isPrefixOf? l = some r ↔ l = p ++ r := by
+  induction p generalizing l with
+  | nil => simp [List.isPrefixOf?, eq_comm]
+  | cons x ps ih =>
+    cases l with
+    | nil => simp [List.isPrefixOf?]
+    | cons y ys =>
+      simp only [List.isPrefixOf?, List.cons_append, List.cons.injEq]
+      by_cases same : x = y
+      · subst same
+        simp [ih]
+      · simp [same, Ne.symm same]
+
 /-- A fresh terminal holds no counts of its history. -/
 theorem init_uncounted (cols rows : Nat) :
     (Vt.init cols rows).pushes = 0 ∧
@@ -1448,7 +1637,17 @@ theorem rVt_counts {version pushed taken erased : Nat} {l : List UInt8} {v : Vt}
 `load_save_none_of_cols_zero` go through it instead of unfolding the decision into the
 parser chain. -/
 
-theorem stripMagic_magic (p : List UInt8) : stripMagic (magic ++ p) = some (12, p) := rfl
+theorem stripMagic_magic (p : List UInt8) : stripMagic (magic ++ p) = some (13, p) := rfl
+
+/-- Format version 13 reads the history's counts as version 12 did: its layout past the time in
+front is version 12's. -/
+theorem rCounts_thirteen : rCounts 13 = rCounts 12 := rfl
+
+/-- Format version 13 reads its terminal as version 12 did. -/
+theorem rVt_thirteen : rVt 13 = rVt 12 := rfl
+
+/-- Format version 12's tag. -/
+theorem stripMagic_v12 (p : List UInt8) : stripMagic (magicV12 ++ p) = some (12, p) := rfl
 
 /-- Format version 12 reads its terminal as version 11 did: its layout past the counts in front is
 version 11's. -/
@@ -1521,7 +1720,7 @@ were not produced by `save`. -/
 theorem load_decodable {l : List UInt8} {c : Ckpt Vt.Vt} (h : load l = some c) :
     c.vt.Decodable ∧ c.vt.quiesce = c.vt := by
   simp only [load, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
-  obtain ⟨⟨_, _⟩, -, ⟨_, _⟩, -, ⟨vt, _⟩, hvt, _, -, _, -, h⟩ := h
+  obtain ⟨⟨_, _⟩, -, ⟨_, _⟩, -, ⟨_, _⟩, -, ⟨vt, _⟩, hvt, _, -, _, -, h⟩ := h
   split at h
   · simp only [Option.some.injEq] at h
     subst h
@@ -1534,9 +1733,11 @@ theorem load_older_uncounted {l rest : List UInt8} {v : Nat} (old : v < 12)
     (hs : stripMagic l = some (v, rest)) {c : Ckpt Vt.Vt} (h : load l = some c) :
     c.vt.pushes = 0 ∧ c.vt.takes = 0 ∧ c.vt.erases = 0 := by
   simp only [load, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
-  obtain ⟨⟨version, r⟩, hm, ⟨counts, r'⟩, hc, ⟨vt, _⟩, hvt, _, -, _, -, h⟩ := h
+  obtain ⟨⟨version, r⟩, hm, ⟨asked, ra⟩, ha, ⟨counts, r'⟩, hc, ⟨vt, _⟩, hvt, _, -, _, -, h⟩ := h
   rw [hs, Option.some.injEq, Prod.mk.injEq] at hm
   obtain ⟨rfl, rfl⟩ := hm
+  rw [rAskedOf_old _ (by omega), Option.some.injEq, Prod.mk.injEq] at ha
+  obtain ⟨rfl, rfl⟩ := ha
   rw [rCounts_old _ old, Option.some.injEq, Prod.mk.injEq] at hc
   obtain ⟨rfl, rfl⟩ := hc
   split at h
@@ -1544,6 +1745,115 @@ theorem load_older_uncounted {l rest : List UInt8} {v : Nat} (old : v < 12)
     subst h
     exact rVt_counts hvt
   · exact absurd h (by simp)
+
+/-- The first bytes of bytes that begin with no tag of format 13 begin with none either. -/
+theorem isPrefixOf?_take_none {l : List UInt8} (n : Nat) (h : magic.isPrefixOf? l = none) :
+    magic.isPrefixOf? (l.take n) = none := by
+  cases hp : magic.isPrefixOf? (l.take n) with
+  | none => rfl
+  | some r =>
+    rw [isPrefixOf?_eq_some_iff] at hp
+    have whole : l = magic ++ (r ++ l.drop n) :=
+      calc
+        l = l.take n ++ l.drop n := (List.take_append_drop n l).symm
+        _ = magic ++ (r ++ l.drop n) := by rw [hp, List.append_assoc]
+    rw [whole, (isPrefixOf?_eq_some_iff).2 rfl] at h
+    simp at h
+
+/-- A record that begins with no tag of format 13 holds the tag of an older format. -/
+theorem stripMagic_lt {l rest : List UInt8} {v : Nat} (h : stripMagic l = some (v, rest))
+    (other : magic.isPrefixOf? l = none) : v < 13 := by
+  unfold stripMagic at h
+  rw [other] at h
+  simp only at h
+  repeat' split at h
+  all_goals
+    first
+    | (simp only [Option.some.injEq, Prod.mk.injEq] at h; omega)
+    | (simp only [Option.map_eq_some_iff, Prod.mk.injEq] at h; obtain ⟨_, -, h, -⟩ := h; omega)
+
+/-- **A record of an older format holds a checkpoint no daemon dated**: a record that begins with
+no tag of format 13, the one format that holds the time, loads, when it loads, undated. -/
+theorem load_undated {l : List UInt8} {c : Ckpt Vt.Vt} (h : load l = some c)
+    (other : magic.isPrefixOf? l = none) : c.asked = none := by
+  simp only [load, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+  obtain ⟨⟨version, r⟩, hm, ⟨asked, r'⟩, ha, ⟨_, _⟩, -, ⟨vt, _⟩, -, _, -, _, -, h⟩ := h
+  rw [rAskedOf_old _ (stripMagic_lt hm other), Option.some.injEq, Prod.mk.injEq] at ha
+  obtain ⟨rfl, rfl⟩ := ha
+  split at h
+  · simp only [Option.some.injEq] at h
+    subst h
+    rfl
+  · exact absurd h (by simp)
+
+/-- The time a record of format 13 holds is the one its first bytes past the tag hold. -/
+theorem load_dated {l r : List UInt8} {c : Ckpt Vt.Vt} (h : load l = some c)
+    (tagged : magic.isPrefixOf? l = some r) : ∃ rest, r = wAsked c.asked ++ rest := by
+  have hs : stripMagic l = some (13, r) := by
+    unfold stripMagic; rw [tagged]
+  simp only [load, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+  obtain ⟨⟨version, r1⟩, hm, ⟨asked, r2⟩, ha, ⟨_, _⟩, -, ⟨vt, _⟩, -, _, -, _, -, h⟩ := h
+  rw [hs, Option.some.injEq, Prod.mk.injEq] at hm
+  obtain ⟨rfl, rfl⟩ := hm
+  rw [rAskedOf_thirteen] at ha
+  split at h
+  · simp only [Option.some.injEq] at h
+    subst h
+    exact ⟨r2, rAsked_canonical ha⟩
+  · exact absurd h (by simp)
+
+/-- What `askedOf` reads of bytes that begin with format 13's tag. -/
+theorem askedOf_magic (l : List UInt8) : askedOf (magic ++ l) = (rAsked l).bind (·.1) := rfl
+
+/-- The first `askedSpan` bytes of a record of format 13 hold its time, below `2 ^ 64`, whole. -/
+theorem askedOf_wAsked (a : Option Nat) (bound : a.all (· < 2 ^ 64) = true) (rest : List UInt8) :
+    askedOf ((magic ++ (wAsked a ++ rest)).take askedSpan) = a := by
+  have len := wAsked_length_le a bound
+  have split :
+    (magic ++ (wAsked a ++ rest)).take askedSpan =
+      magic ++ (wAsked a ++ rest.take (11 - (wAsked a).length)) := by
+    rw [List.take_append, List.take_append, List.take_of_length_le (by simp [magic, askedSpan]),
+      List.take_of_length_le
+        (by
+          simp [magic, askedSpan]; omega)]
+    simp [magic, askedSpan]
+  rw [split, askedOf_magic, rt_asked]
+  rfl
+
+/-- **A checkpoint's first bytes say when its daemon asked for it**, a time below `2 ^ 64`. -/
+theorem askedOf_save (c : Ckpt Vt.Vt) (bound : c.asked.all (· < 2 ^ 64) = true) :
+    askedOf ((save c).take askedSpan) = c.asked := by
+  simp only [save, List.append_assoc]
+  exact askedOf_wAsked c.asked bound _
+
+/-- **A record's first bytes say when its daemon asked for the checkpoint it loads as**, a time
+below `2 ^ 64`, and none of a record of an older format. -/
+theorem askedOf_load {l : List UInt8} {c : Ckpt Vt.Vt} (h : load l = some c)
+    (bound : c.asked.all (· < 2 ^ 64) = true) : askedOf (l.take askedSpan) = c.asked := by
+  cases tagged : magic.isPrefixOf? l with
+  | none =>
+    rw [load_undated h tagged]
+    unfold askedOf
+    rw [isPrefixOf?_take_none askedSpan tagged]
+  | some r =>
+    obtain ⟨rest, hr⟩ := load_dated h tagged
+    rw [isPrefixOf?_eq_some_iff] at tagged
+    rw [tagged, hr]
+    exact askedOf_wAsked c.asked bound rest
+
+/-- Format 13's tag is its header. -/
+theorem magic_header : magic = header version := rfl
+
+/-- **Bytes that begin with no header of format 13 say no time**, as no bytes and the record of an
+older format do. -/
+theorem askedOf_unheaded {b : List UInt8} (h : headed version b = false) : askedOf b = none := by
+  unfold askedOf
+  cases hp : magic.isPrefixOf? b with
+  | none => rfl
+  | some r =>
+    rw [isPrefixOf?_eq_some_iff] at hp
+    subst hp
+    exact absurd h (by simp [headed, ← magic_header, List.take_left' (rfl : magic.length = 5)])
 
 /-- Acceptance at the file boundary preserves the checked state and parser reset established by
 `rVt`. -/
@@ -1612,8 +1922,9 @@ theorem load_save_append (c : Ckpt Vt.Vt) (h : Good c.vt) (hren : Renderable c.v
   unfold load save
   simp only [List.append_assoc]
   rw [stripMagic_magic]
-  simp only [rt_counts, rVt_twelve, rVt_eleven, rt_vt _ h hren htabs hh, rt_str,
-    rt_list (rt_pair rt_str rt_str), Option.bind_eq_bind, Option.bind_some]
+  simp only [rAskedOf_thirteen, rt_asked, rCounts_thirteen, rt_counts, rVt_thirteen, rVt_twelve,
+    rVt_eleven, rt_vt _ h hren htabs hh, rt_str, rt_list (rt_pair rt_str rt_str),
+    Option.bind_eq_bind, Option.bind_some]
   cases rest <;> rfl
 
 /-- The checkpoint round trip, top level: a checkpoint written by `save` loads back to
@@ -1651,7 +1962,8 @@ theorem load_save_fit (c : Ckpt Vt.Vt) (hw : within c.vt = true) (h : LiveReacha
   unfold load save
   simp only [List.append_assoc]
   rw [stripMagic_magic]
-  simp only [rt_counts, rVt_twelve, rVt_eleven,
+  simp only [rAskedOf_thirteen, rt_asked, rCounts_thirteen, rt_counts, rVt_thirteen, rVt_twelve,
+    rVt_eleven,
     rt_vt_fit c.vt hw (good_of_liveReachable h) (renderable_of_liveReachable h)
         (tabsOk_of_liveReachable h) (historyLaid_of_liveReachable h),
     rt_str, rt_list (rt_pair rt_str rt_str), Option.bind_eq_bind, Option.bind_some]
@@ -1663,20 +1975,37 @@ theorem load_save_outside (c : Ckpt Vt.Vt) (hw : within c.vt = false) : load (sa
   unfold load save
   simp only [List.append_assoc]
   rw [stripMagic_magic]
-  simp only [Option.bind_eq_bind, Option.bind_some, rt_counts, rVt_twelve, rVt_eleven]
+  simp only [Option.bind_eq_bind, Option.bind_some, rAskedOf_thirteen, rt_asked, rCounts_thirteen,
+    rt_counts, rVt_thirteen, rVt_twelve, rVt_eleven]
   rw [rt_vt_outside c.vt hw]
+  rfl
+
+/-- **A format version 12 checkpoint still loads.** The record version 12 wrote of a checkpoint,
+version 13's layout without the time in front, under its own tag, loads as the record of format 13
+of that checkpoint, undated, does. -/
+theorem load_saveV12 (c : Ckpt Vt.Vt) (undated : c.asked = none) :
+    load (saveV12 c) = load (save c) := by
+  unfold load save saveV12
+  simp only [List.append_assoc]
+  rw [stripMagic_magic, stripMagic_v12, undated]
+  simp only [Option.bind_eq_bind, Option.bind_some, rAskedOf_old 12 (by decide), rAskedOf_thirteen,
+    wAsked, wOpt, List.cons_append, List.nil_append, rAsked_undated, rCounts_thirteen, rVt_thirteen]
   rfl
 
 /-- **A format version 11 checkpoint still loads.** The record version 11 wrote of a state a live
 session can hold, version 11's layout under its own tag, which version 12 puts its counts in front
-of, loads to that state with no counts, its parser quiesced and its labels as they are. -/
+of, loads to that state undated, with no counts, its parser quiesced and its labels as they are. -/
 theorem load_saveV11_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
-    load (saveV11 c) = some { c with vt := (uncounted c.vt).quiesce } := by
+    load (saveV11 c) =
+      some
+        { c with
+          vt := (uncounted c.vt).quiesce, asked := none } := by
   rw [show saveV11 c = saveV11 c ++ [] from (List.append_nil _).symm]
   unfold load saveV11
   simp only [List.append_assoc]
   rw [stripMagic_v11]
-  simp only [Option.bind_eq_bind, Option.bind_some, rCounts_old 11 (by decide)]
+  simp only [Option.bind_eq_bind, Option.bind_some, rAskedOf_old 11 (by decide),
+    rCounts_old 11 (by decide)]
   rw [rVt_eleven,
     rt_vt_uncounted c.vt (good_of_liveReachable h) (renderable_of_liveReachable h)
       (tabsOk_of_liveReachable h) (historyLaid_of_liveReachable h)]
@@ -1684,15 +2013,19 @@ theorem load_saveV11_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
   rfl
 
 /-- **A format version 10 checkpoint still loads.** The record version 10 wrote of a state a live
-session can hold, version 11's layout under its own tag, loads to that state with no counts, its
+session can hold, version 11's layout under its own tag, loads to that state undated, with no counts, its
 parser quiesced and its labels as they are. -/
 theorem load_saveV10_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
-    load (saveV10 c) = some { c with vt := (uncounted c.vt).quiesce } := by
+    load (saveV10 c) =
+      some
+        { c with
+          vt := (uncounted c.vt).quiesce, asked := none } := by
   rw [show saveV10 c = saveV10 c ++ [] from (List.append_nil _).symm]
   unfold load saveV10
   simp only [List.append_assoc]
   rw [stripMagic_v10]
-  simp only [Option.bind_eq_bind, Option.bind_some, rCounts_old 10 (by decide)]
+  simp only [Option.bind_eq_bind, Option.bind_some, rAskedOf_old 10 (by decide),
+    rCounts_old 10 (by decide)]
   rw [rVt_ten,
     rt_vt_uncounted c.vt (good_of_liveReachable h) (renderable_of_liveReachable h)
       (tabsOk_of_liveReachable h) (historyLaid_of_liveReachable h)]
@@ -1700,15 +2033,19 @@ theorem load_saveV10_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
   rfl
 
 /-- **A format version 9 checkpoint still loads.** The record version 9 wrote of a state a live
-session can hold, version 10's layout under its own tag, loads to that state with no counts, its
+session can hold, version 10's layout under its own tag, loads to that state undated, with no counts, its
 parser quiesced and its labels as they are. -/
 theorem load_saveV9_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
-    load (saveV9 c) = some { c with vt := (uncounted c.vt).quiesce } := by
+    load (saveV9 c) =
+      some
+        { c with
+          vt := (uncounted c.vt).quiesce, asked := none } := by
   rw [show saveV9 c = saveV9 c ++ [] from (List.append_nil _).symm]
   unfold load saveV9
   simp only [List.append_assoc]
   rw [stripMagic_v9]
-  simp only [Option.bind_eq_bind, Option.bind_some, rCounts_old 9 (by decide)]
+  simp only [Option.bind_eq_bind, Option.bind_some, rAskedOf_old 9 (by decide),
+    rCounts_old 9 (by decide)]
   rw [rVt_nine,
     rt_vt_uncounted c.vt (good_of_liveReachable h) (renderable_of_liveReachable h)
       (tabsOk_of_liveReachable h) (historyLaid_of_liveReachable h)]
@@ -1717,14 +2054,18 @@ theorem load_saveV9_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
 
 /-- **A format version 8 checkpoint still loads.** The record version 8 wrote of a state a live
 session can hold, version 10's layout under its own tag, which version 9 extends, loads to that
-state with no counts, its parser quiesced and its labels as they are. -/
+state undated, with no counts, its parser quiesced and its labels as they are. -/
 theorem load_saveV8_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
-    load (saveV8 c) = some { c with vt := (uncounted c.vt).quiesce } := by
+    load (saveV8 c) =
+      some
+        { c with
+          vt := (uncounted c.vt).quiesce, asked := none } := by
   rw [show saveV8 c = saveV8 c ++ [] from (List.append_nil _).symm]
   unfold load saveV8
   simp only [List.append_assoc]
   rw [stripMagic_v8]
-  simp only [Option.bind_eq_bind, Option.bind_some, rCounts_old 8 (by decide)]
+  simp only [Option.bind_eq_bind, Option.bind_some, rAskedOf_old 8 (by decide),
+    rCounts_old 8 (by decide)]
   rw [rVt_eight,
     rt_vt_uncounted c.vt (good_of_liveReachable h) (renderable_of_liveReachable h)
       (tabsOk_of_liveReachable h) (historyLaid_of_liveReachable h)]
@@ -1733,14 +2074,18 @@ theorem load_saveV8_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
 
 /-- **A format version 7 checkpoint still loads.** The record version 7 wrote of a state a live
 session can hold, version 10's layout under its own tag, which versions 8 and 9 extend, loads to
-that state with no counts, its parser quiesced and its labels as they are. -/
+that state undated, with no counts, its parser quiesced and its labels as they are. -/
 theorem load_saveV7_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
-    load (saveV7 c) = some { c with vt := (uncounted c.vt).quiesce } := by
+    load (saveV7 c) =
+      some
+        { c with
+          vt := (uncounted c.vt).quiesce, asked := none } := by
   rw [show saveV7 c = saveV7 c ++ [] from (List.append_nil _).symm]
   unfold load saveV7
   simp only [List.append_assoc]
   rw [stripMagic_v7]
-  simp only [Option.bind_eq_bind, Option.bind_some, rCounts_old 7 (by decide)]
+  simp only [Option.bind_eq_bind, Option.bind_some, rAskedOf_old 7 (by decide),
+    rCounts_old 7 (by decide)]
   rw [rVt_seven,
     rt_vt_uncounted c.vt (good_of_liveReachable h) (renderable_of_liveReachable h)
       (tabsOk_of_liveReachable h) (historyLaid_of_liveReachable h)]
@@ -1749,14 +2094,18 @@ theorem load_saveV7_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
 
 /-- **A format version 6 checkpoint still loads.** The record version 6 wrote of a state a live
 session can hold, version 10's layout under its own tag, which versions 7 to 9 extend, loads to
-that state with no counts, its parser quiesced and its labels as they are. -/
+that state undated, with no counts, its parser quiesced and its labels as they are. -/
 theorem load_saveV6_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
-    load (saveV6 c) = some { c with vt := (uncounted c.vt).quiesce } := by
+    load (saveV6 c) =
+      some
+        { c with
+          vt := (uncounted c.vt).quiesce, asked := none } := by
   rw [show saveV6 c = saveV6 c ++ [] from (List.append_nil _).symm]
   unfold load saveV6
   simp only [List.append_assoc]
   rw [stripMagic_v6]
-  simp only [Option.bind_eq_bind, Option.bind_some, rCounts_old 6 (by decide)]
+  simp only [Option.bind_eq_bind, Option.bind_some, rAskedOf_old 6 (by decide),
+    rCounts_old 6 (by decide)]
   rw [rVt_six,
     rt_vt_uncounted c.vt (good_of_liveReachable h) (renderable_of_liveReachable h)
       (tabsOk_of_liveReachable h) (historyLaid_of_liveReachable h)]
@@ -1765,14 +2114,18 @@ theorem load_saveV6_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
 
 /-- **A format version 5 checkpoint still loads.** The record version 5 wrote of a state a live
 session can hold, version 10's layout under its own tag, which versions 6 to 9 extend, loads to
-that state with no counts, its parser quiesced and its labels as they are. -/
+that state undated, with no counts, its parser quiesced and its labels as they are. -/
 theorem load_saveV5_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
-    load (saveV5 c) = some { c with vt := (uncounted c.vt).quiesce } := by
+    load (saveV5 c) =
+      some
+        { c with
+          vt := (uncounted c.vt).quiesce, asked := none } := by
   rw [show saveV5 c = saveV5 c ++ [] from (List.append_nil _).symm]
   unfold load saveV5
   simp only [List.append_assoc]
   rw [stripMagic_v5]
-  simp only [Option.bind_eq_bind, Option.bind_some, rCounts_old 5 (by decide)]
+  simp only [Option.bind_eq_bind, Option.bind_some, rAskedOf_old 5 (by decide),
+    rCounts_old 5 (by decide)]
   rw [rVt_five,
     rt_vt_uncounted c.vt (good_of_liveReachable h) (renderable_of_liveReachable h)
       (tabsOk_of_liveReachable h) (historyLaid_of_liveReachable h)]
@@ -1780,36 +2133,38 @@ theorem load_saveV5_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
   rfl
 
 /-- **A format version 4 checkpoint still loads.** The record version 4 wrote of a state a live
-session can hold, version 10's layout under its own tag, loads to that state with no counts, its
+session can hold, version 10's layout under its own tag, loads to that state undated, with no counts, its
 parser quiesced and its labels as they meant then (`readFields`). -/
 theorem load_saveV4_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
     load (saveV4 c) =
       some
         { c with
-          vt := (uncounted c.vt).quiesce, fields := readFields 4 c.fields } := by
+          vt := (uncounted c.vt).quiesce, fields := readFields 4 c.fields, asked := none } := by
   rw [show saveV4 c = saveV4 c ++ [] from (List.append_nil _).symm]
   unfold load saveV4
   simp only [List.append_assoc]
   rw [stripMagic_v4]
-  simp only [Option.bind_eq_bind, Option.bind_some, rCounts_old 4 (by decide)]
+  simp only [Option.bind_eq_bind, Option.bind_some, rAskedOf_old 4 (by decide),
+    rCounts_old 4 (by decide)]
   rw [rt_vt_uncounted c.vt (good_of_liveReachable h) (renderable_of_liveReachable h)
       (tabsOk_of_liveReachable h) (historyLaid_of_liveReachable h)]
   simp only [rt_str, rt_list (rt_pair rt_str rt_str), Option.bind_some]
   rfl
 
 /-- **A format version 3 checkpoint still loads.** The record version 3 wrote of a state a live
-session can hold, version 10's layout under its own tag, loads to that state with no counts, its
+session can hold, version 10's layout under its own tag, loads to that state undated, with no counts, its
 parser quiesced and its labels as they meant then (`readFields`). -/
 theorem load_saveV3_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
     load (saveV3 c) =
       some
         { c with
-          vt := (uncounted c.vt).quiesce, fields := readFields 3 c.fields } := by
+          vt := (uncounted c.vt).quiesce, fields := readFields 3 c.fields, asked := none } := by
   rw [show saveV3 c = saveV3 c ++ [] from (List.append_nil _).symm]
   unfold load saveV3
   simp only [List.append_assoc]
   rw [stripMagic_v3, show wVt c.vt 3 = wVt c.vt from rfl]
-  simp only [Option.bind_eq_bind, Option.bind_some, rCounts_old 3 (by decide)]
+  simp only [Option.bind_eq_bind, Option.bind_some, rAskedOf_old 3 (by decide),
+    rCounts_old 3 (by decide)]
   rw [show rVt 3 = rVt 4 from rfl,
     rt_vt_uncounted c.vt (good_of_liveReachable h) (renderable_of_liveReachable h)
       (tabsOk_of_liveReachable h) (historyLaid_of_liveReachable h)]
@@ -1817,19 +2172,20 @@ theorem load_saveV3_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
   rfl
 
 /-- **A format version 2 checkpoint still loads.** The record version 2 wrote of a state a live
-session can hold loads to that state with no counts, its parser quiesced, the terminal's own cursor
+session can hold loads to that state undated, with no counts, its parser quiesced, the terminal's own cursor
 shape, which version 2 did not record, and its labels as they meant then (`readFields`). -/
 theorem load_saveV2_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
     load (saveV2 c) =
       some
         { c with
           vt := { (uncounted c.vt).quiesce with modes := { c.vt.modes with cursorShape := 0 } },
-          fields := readFields 2 c.fields } := by
+          fields := readFields 2 c.fields, asked := none } := by
   rw [show saveV2 c = saveV2 c ++ [] from (List.append_nil _).symm]
   unfold load saveV2
   simp only [List.append_assoc]
   rw [stripMagic_v2]
-  simp only [Option.bind_eq_bind, Option.bind_some, rCounts_old 2 (by decide)]
+  simp only [Option.bind_eq_bind, Option.bind_some, rAskedOf_old 2 (by decide),
+    rCounts_old 2 (by decide)]
   rw [rVtV2_live c.vt h]
   simp only [rt_str, rt_list (rt_pair rt_str rt_str), Option.bind_some]
   rfl
@@ -1846,6 +2202,7 @@ theorem load_saveV1_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt)
       some
         { c with
           fields := readFields 1 c.fields
+          asked := none
           vt :=
             { (uncounted c.vt).quiesce with
               modes := { c.vt.modes with cursorShape := 0 },
@@ -1856,7 +2213,8 @@ theorem load_saveV1_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt)
   unfold load saveV1
   simp only [List.append_assoc]
   rw [stripMagic_legacy]
-  simp only [Option.bind_eq_bind, Option.bind_some, rCounts_old 1 (by decide)]
+  simp only [Option.bind_eq_bind, Option.bind_some, rAskedOf_old 1 (by decide),
+    rCounts_old 1 (by decide)]
   rw [rVtV1_live c.vt h hin]
   simp only [rt_str, rt_list (rt_pair rt_str rt_str), Option.bind_some]
   rfl
@@ -1886,7 +2244,7 @@ theorem load_save_exact (c : Ckpt Vt.Vt) (hg : Good c.vt) (hren : Renderable c.v
   rw [load_save c hg hren htabs hh]
   congr 1
   cases c with
-  | mk vt cwd labels =>
+  | mk vt cwd labels asked =>
     simp only [Ckpt.mk.injEq, and_true]
     cases vt
     simp_all [Vt.quiesce]
@@ -2293,6 +2651,29 @@ theorem rCountsB_mirrors (version : Nat) : Mirrors (rCountsB version) (rCounts v
   · simp only [rCountsB, rCounts, old, ↓reduceIte, Option.bind_eq_bind, ← rNatB_mirrors,
       Option.bind_map, Option.map_bind, Function.comp_def, Option.map_some]
 
+theorem rAskedB_mirrors : Mirrors rAskedB rAsked := by
+  intro b i
+  have h := rOptB_mirrors rNatB_mirrors b i
+  unfold rAskedB rAsked
+  rw [← h]
+  cases rOptB rNatB b i with
+  | none => rfl
+  | some p =>
+    obtain ⟨o, j⟩ := p
+    cases o with
+    | none => rfl
+    | some
+      n =>
+      simp only [Option.map_some, List.length_drop, Array.length_toList, ByteArray.size_data]
+      split <;> rfl
+
+theorem rAskedOfB_mirrors (version : Nat) : Mirrors (rAskedOfB version) (rAskedOf version) := by
+  intro b i
+  by_cases old : version < 13
+  · simp only [rAskedOfB, rAskedOf, old, ↓reduceIte, Option.map_some]
+  · simp only [rAskedOfB, rAskedOf, old, ↓reduceIte]
+    exact rAskedB_mirrors b i
+
 theorem rVtB_mirrors (version pushed taken erased : Nat) :
     Mirrors (rVtB version pushed taken erased) (rVt version pushed taken erased) := by
   intro b i
@@ -2327,6 +2708,7 @@ position where it starts. -/
 theorem stripMagicB_mirrors (b : ByteArray) :
     (stripMagicB b).map (fun p => (p.1, b.data.toList.drop p.2)) = stripMagic b.data.toList := by
   have hp := prefixB_mirrors magic b 0
+  have h12 := prefixB_mirrors magicV12 b 0
   have h11 := prefixB_mirrors magicV11 b 0
   have h10 := prefixB_mirrors magicV10 b 0
   have h9 := prefixB_mirrors magicV9 b 0
@@ -2338,10 +2720,12 @@ theorem stripMagicB_mirrors (b : ByteArray) :
   have h3 := prefixB_mirrors magicV3 b 0
   have h2 := prefixB_mirrors magicV2 b 0
   have hl := prefixB_mirrors legacyMagic b 0
-  rw [List.drop_zero] at hp h11 h10 h9 h8 h7 h6 h5 h4 h3 h2 hl
+  rw [List.drop_zero] at hp h12 h11 h10 h9 h8 h7 h6 h5 h4 h3 h2 hl
   unfold stripMagicB stripMagic
-  rw [← hp, ← h11, ← h10, ← h9, ← h8, ← h7, ← h6, ← h5, ← h4, ← h3, ← h2, ← hl]
+  rw [← hp, ← h12, ← h11, ← h10, ← h9, ← h8, ← h7, ← h6, ← h5, ← h4, ← h3, ← h2, ← hl]
   cases prefixB magic b 0
+  case some => rfl
+  cases prefixB magicV12 b 0
   case some => rfl
   cases prefixB magicV11 b 0
   case some => rfl
@@ -2370,7 +2754,7 @@ returns on the array's bytes, so `load_good`, `load_live`, `load_save_live` and 
 theorem about `load` holds of what the runtime decodes. -/
 theorem loadBytes_eq (b : ByteArray) : loadBytes b = load b.data.toList := by
   simp only [loadBytes, load, ← stripMagicB_mirrors, Option.bind_eq_bind, Option.bind_map,
-    Function.comp_def, ← rCountsB_mirrors, ← rVtB_mirrors, ← rStrB_mirrors,
+    Function.comp_def, ← rAskedOfB_mirrors, ← rCountsB_mirrors, ← rVtB_mirrors, ← rStrB_mirrors,
     ← rListB_mirrors (rPairB_mirrors rStrB_mirrors rStrB_mirrors), List.isEmpty_iff,
     List.drop_eq_nil_iff, Array.length_toList, ByteArray.size_data]
 
@@ -2415,19 +2799,47 @@ theorem loadBytes_saveBytes_within (c : Ckpt Vt.Vt) :
 
 /-- **Every record of an older format that loads holds a terminal with no counts**: a record under
 the header of a format before version 12 loads, when it loads, to a terminal with none. -/
-theorem loadBytes_older_uncounted {v : Nat} (hv : v ∈ formats) (old : v < version)
-    (rest : List UInt8) {c : Ckpt Vt.Vt} (h : loadBytes ⟨(header v ++ rest).toArray⟩ = some c) :
+theorem loadBytes_older_uncounted {v : Nat} (hv : v ∈ formats) (old : v < 12) (rest : List UInt8)
+    {c : Ckpt Vt.Vt} (h : loadBytes ⟨(header v ++ rest).toArray⟩ = some c) :
     c.vt.pushes = 0 ∧ c.vt.takes = 0 ∧ c.vt.erases = 0 := by
   rw [loadBytes_eq] at h
   simp only at h
-  have old' : v < 12 := old
   obtain ⟨one, -⟩ := List.mem_range'_1.mp hv
   have hs : stripMagic (header v ++ rest) = some (v, rest) := by
     have :
       v = 1 ∨ v = 2 ∨ v = 3 ∨ v = 4 ∨ v = 5 ∨ v = 6 ∨ v = 7 ∨ v = 8 ∨ v = 9 ∨ v = 10 ∨ v = 11 := by
       omega
     rcases this with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
-  exact load_older_uncounted old' hs h
+  exact load_older_uncounted old hs h
+
+/-- **Every record of an older format that loads holds a checkpoint no daemon dated**: a record
+under the header of a format before version 13 loads, when it loads, undated. -/
+theorem loadBytes_older_undated {v : Nat} (hv : v ∈ formats) (old : v < version) (rest : List UInt8)
+    {c : Ckpt Vt.Vt} (h : loadBytes ⟨(header v ++ rest).toArray⟩ = some c) : c.asked = none := by
+  rw [loadBytes_eq] at h
+  simp only at h
+  have old' : v < 13 := old
+  obtain ⟨one, -⟩ := List.mem_range'_1.mp hv
+  have other : magic.isPrefixOf? (header v ++ rest) = none := by
+    have :
+      v = 1 ∨
+        v = 2 ∨
+        v = 3 ∨ v = 4 ∨ v = 5 ∨ v = 6 ∨ v = 7 ∨ v = 8 ∨ v = 9 ∨ v = 10 ∨ v = 11 ∨ v = 12 := by
+      omega
+    rcases this with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
+  exact load_undated h other
+
+/-- The time a checkpoint's record holds, below `2 ^ 64`, its first `askedSpan` bytes say. -/
+theorem askedOf_saveBytes (c : Ckpt Vt.Vt) (bound : c.asked.all (· < 2 ^ 64) = true) :
+    askedOf ((saveBytes c).data.toList.take askedSpan) = c.asked := by
+  rw [saveBytes_eq]
+  exact askedOf_save c bound
+
+/-- The time the checkpoint a file loads as holds, below `2 ^ 64`, its first `askedSpan` bytes
+say. -/
+theorem askedOf_loadBytes {b : ByteArray} {c : Ckpt Vt.Vt} (h : loadBytes b = some c)
+    (bound : c.asked.all (· < 2 ^ 64) = true) : askedOf (b.data.toList.take askedSpan) = c.asked :=
+  askedOf_load (by rwa [loadBytes_eq] at h) bound
 
 /-- A cell's fields as a record holds them, read with no cell rule. -/
 def rawCell : R Cell := fun l => do
@@ -2455,11 +2867,12 @@ theorem rt_rawRow : RT wRow rawRow := by
   unfold wRow rawRow
   simp only [rt_rle rt_rawCell, Option.bind_eq_bind, Option.bind_some]
 
-/-- The rows of a record's screen, read from its bytes past its tag, its history's counts and its
-dimensions with no door and no cell rule: what `save` wrote of them (`rawRows_save`), whatever
+/-- The rows of a record's screen, read from its bytes past its tag, its time, its history's counts
+and its dimensions with no door and no cell rule: what `save` wrote of them (`rawRows_save`), whatever
 the reader makes of them. -/
 def rawRows (l : List UInt8) : Option (List Row) := do
   let (version, l) ← stripMagic l
+  let (_, l) ← rAskedOf version l
   let (_, l) ← rCounts version l
   let (_, l) ← rNat l
   let (_, l) ← rNat l
@@ -2471,7 +2884,8 @@ theorem rawRows_save (c : Ckpt Vt.Vt) : rawRows (save c) = some c.vt.grid.toList
   unfold rawRows save wVt
   simp only [List.append_assoc]
   rw [stripMagic_magic]
-  simp only [Option.bind_eq_bind, Option.bind_some, rt_counts, rt_nat, rt_list rt_rawRow]
+  simp only [Option.bind_eq_bind, Option.bind_some, rAskedOf_thirteen, rt_asked, rCounts_thirteen,
+    rt_counts, rt_nat, rt_list rt_rawRow]
   rfl
 
 /-- **A record keeps the cells it was given**: two checkpoints whose screens hold other cells have
@@ -2484,21 +2898,40 @@ theorem saveBytes_ne_of_grid {c d : Ckpt Vt.Vt} (h : c.vt.grid ≠ d.vt.grid) :
   simp only [saveBytes_eq, List.toList_toArray, rawRows_save, Option.some.injEq] at rows
   exact Array.toList_inj.mp rows
 
-/-- Today's record past its tag: the history's counts, the terminal, the directory and the
-fields. -/
+/-- Today's record past its tag: when its daemon asked for it, the history's counts, the terminal,
+the directory and the fields. -/
 theorem save_drop (c : Ckpt Vt.Vt) :
     (save c).drop 5 =
-      wCounts c.vt ++ (wVt c.vt ++ (wStr c.cwd ++ wList (wPair wStr wStr) c.fields)) := by
-  rw [save, List.append_assoc, List.append_assoc, List.append_assoc]
+      wAsked c.asked ++
+        (wCounts c.vt ++ (wVt c.vt ++ (wStr c.cwd ++ wList (wPair wStr wStr) c.fields))) := by
+  rw [save, List.append_assoc, List.append_assoc, List.append_assoc, List.append_assoc]
   exact List.drop_left' rfl
 
-/-- Today's record of a terminal with no counts past its tag and those counts: the terminal, the
-directory and the fields, the layout of format 11. -/
-theorem save_drop_uncounted (c : Ckpt Vt.Vt) (hp : c.vt.pushes = 0) (ht : c.vt.takes = 0)
-    (he : c.vt.erases = 0) :
-    (save c).drop 8 = wVt c.vt ++ (wStr c.cwd ++ wList (wPair wStr wStr) c.fields) := by
-  rw [show 8 = 5 + 3 from rfl, ← List.drop_drop, save_drop, wCounts_zero hp ht he]
+/-- Today's record of an undated checkpoint past its tag and its time: the history's counts, the
+terminal, the directory and the fields, the layout of format 12 past its tag. -/
+theorem save_drop_undated (c : Ckpt Vt.Vt) (undated : c.asked = none) :
+    (save c).drop 6 =
+      wCounts c.vt ++ (wVt c.vt ++ (wStr c.cwd ++ wList (wPair wStr wStr) c.fields)) := by
+  rw [show 6 = 5 + 1 from rfl, ← List.drop_drop, save_drop, undated]
+  rfl
+
+/-- Today's record of an undated checkpoint of a terminal with no counts past its tag, its time and
+those counts: the terminal, the directory and the fields, the layout of format 11. -/
+theorem save_drop_uncounted (c : Ckpt Vt.Vt) (undated : c.asked = none) (hp : c.vt.pushes = 0)
+    (ht : c.vt.takes = 0) (he : c.vt.erases = 0) :
+    (save c).drop 9 = wVt c.vt ++ (wStr c.cwd ++ wList (wPair wStr wStr) c.fields) := by
+  rw [show 9 = 6 + 3 from rfl, ← List.drop_drop, save_drop_undated c undated, wCounts_zero hp ht he]
   exact List.drop_left' rfl
+
+/-- **A record of format 12 reads as today's does**: its format's header, then the layout of
+today's record of an undated checkpoint past its time, loads as that record. -/
+theorem loadBytes_twelve (c : Ckpt Vt.Vt) (old : ByteArray) (undated : c.asked = none)
+    (tagged : old.data.toList = header 12 ++ (saveBytes c).data.toList.drop 6) :
+    loadBytes old = loadBytes (saveBytes c) := by
+  rw [loadBytes_eq, loadBytes_eq, tagged, saveBytes_eq]
+  dsimp only
+  rw [save_drop_undated c undated, show header 12 = magicV12 from rfl, ← load_saveV12 c undated]
+  simp only [saveV12, List.append_assoc]
 
 /-- Labels with the key `k` dropped hold the same value under any other key. -/
 theorem lookup_filter_other (l : List (String × String)) {k k' : String} (h : k' ≠ k) :
@@ -2520,7 +2953,7 @@ theorem loadBytes_saveV3_live (c : Ckpt Vt.Vt) (h : LiveReachableVt c.vt) :
     loadBytes ⟨(saveV3 c).toArray⟩ =
       some
         { c with
-          vt := (uncounted c.vt).quiesce, fields := readFields 3 c.fields } := by
+          vt := (uncounted c.vt).quiesce, fields := readFields 3 c.fields, asked := none } := by
   rw [loadBytes_eq]
   exact load_saveV3_live c h
 
@@ -2551,8 +2984,8 @@ checkpoint, since the decoder's door leaves no partial parser state to forget. -
 theorem decoded_of_decodable {v : Vt.Vt} (h : v.Decodable) : Decoded loadBytes v := by
   have quiet : v.quiesce = v := quiesce_of_ofDecoded h
   exact
-    ⟨saveBytes ⟨v, "", []⟩, ⟨v, "", []⟩, by
-      rw [loadBytes_saveBytes_live ⟨v, "", []⟩ (.ofDecoded h), quiet], rfl⟩
+    ⟨saveBytes ⟨v, "", [], none⟩, ⟨v, "", [], none⟩, by
+      rw [loadBytes_saveBytes_live ⟨v, "", [], none⟩ (.ofDecoded h), quiet], rfl⟩
 
 /-- The terminals a session can hold are the same whether the decoder's door admits what
 `loadBytes` returns or every decodable state. -/
@@ -2565,21 +2998,21 @@ theorem save_split (c : Ckpt Vt.Vt) : save c = magic ++ (save c).drop 5 := by
   rw [save_drop]
   simp only [save, List.append_assoc]
 
-/-- Today's record of a checkpoint with its tag's version byte made 12, the format it names, is
+/-- Today's record of a checkpoint with its tag's version byte made 13, the format it names, is
 that record. -/
-theorem saveBytes_retag (c : Ckpt Vt.Vt) : (saveBytes c).set! 4 12 = saveBytes c := by
+theorem saveBytes_retag (c : Ckpt Vt.Vt) : (saveBytes c).set! 4 13 = saveBytes c := by
   rw [saveBytes_eq]
-  show (⟨((save c).toArray).set! 4 12⟩ : ByteArray) = _
+  show (⟨((save c).toArray).set! 4 13⟩ : ByteArray) = _
   simp only [Array.set!_eq_setIfInBounds, List.setIfInBounds_toArray]
   rfl
 
 /-- Today's record of a checkpoint past its tag under the header of a format, with the tag's version
-byte made 12, is today's record of it. -/
+byte made 13, is today's record of it. -/
 theorem header_retag (v : Nat) (c : Ckpt Vt.Vt) :
-    (⟨(header v ++ (saveBytes c).data.toList.drop 5).toArray⟩ : ByteArray).set! 4 12 =
+    (⟨(header v ++ (saveBytes c).data.toList.drop 5).toArray⟩ : ByteArray).set! 4 13 =
       saveBytes c := by
   rw [saveBytes_eq]
-  show (⟨((header v ++ (save c).drop 5).toArray).set! 4 12⟩ : ByteArray) = _
+  show (⟨((header v ++ (save c).drop 5).toArray).set! 4 13⟩ : ByteArray) = _
   conv =>
     rhs; rw [save_split]
   simp only [Array.set!_eq_setIfInBounds, List.setIfInBounds_toArray]
@@ -2603,17 +3036,21 @@ theorem readFields_labelsOf (version : Nat) (labels : List (String × String)) :
   · have four : ¬version < 4 := by omega
     simp [five, four]
 
-/-- A record whose tag names `version`, a format before 12, and whose terminal reads as that of a
-record of format 12 with no counts past its tag and counts, reads as that record with its labels as
-they meant then (`labelsOf`). -/
+/-- A record whose tag names `version`, a format before 12, and whose terminal reads as that of an
+undated record of format 13 with no counts past its tag, its time and its counts, reads as that
+record with its labels as they meant then (`labelsOf`). -/
 theorem load_relabel {l l' rest rest' : List UInt8} {version : Nat} (older : version < 12)
     (strip : stripMagic l = some (version, rest))
-    (strip' : stripMagic l' = some (12, [0, 0, 0] ++ rest'))
+    (strip' : stripMagic l' = some (13, [0, 0, 0, 0] ++ rest'))
     (same : rVt version 0 0 0 rest = rVt 12 0 0 0 rest') :
     load l = (load l').map fun d => { d with fields := labelsOf version d.fields } := by
   unfold load
   rw [strip, strip']
-  simp only [Option.bind_eq_bind, Option.bind_some, rCounts_old version older, rCounts_zero, same]
+  simp only [Option.bind_eq_bind, Option.bind_some, rAskedOf_old version (by omega),
+    rAskedOf_thirteen, List.cons_append, List.nil_append, rAsked_undated, rCounts_old version older,
+    rCounts_thirteen, rVt_thirteen, same]
+  rw [show (0 :: 0 :: 0 :: rest' : List UInt8) = [0, 0, 0] ++ rest' from rfl, rCounts_zero]
+  simp only [Option.bind_some]
   cases rVt 12 0 0 0 rest' with
   | none => rfl
   | some p =>
@@ -2630,16 +3067,19 @@ theorem load_relabel {l l' rest rest' : List UInt8} {version : Nat} (older : ver
         obtain ⟨labels, r3⟩ := r
         cases r3 <;> simp [readFields_labelsOf, labelsOf]
 
-/-- Today's record's tag names format 12. -/
-theorem stripMagic_save (c : Ckpt Vt.Vt) : stripMagic (save c) = some (12, (save c).drop 5) := by
+/-- Today's record's tag names format 13. -/
+theorem stripMagic_save (c : Ckpt Vt.Vt) : stripMagic (save c) = some (13, (save c).drop 5) := by
   have strip := stripMagic_magic ((save c).drop 5)
   rwa [← save_split] at strip
 
-/-- Today's record of a terminal with no counts: its tag names format 12, and its counts are three
-bytes of 0. -/
-theorem stripMagic_save_uncounted (c : Ckpt Vt.Vt) (hp : c.vt.pushes = 0) (ht : c.vt.takes = 0)
-    (he : c.vt.erases = 0) : stripMagic (save c) = some (12, [0, 0, 0] ++ (save c).drop 8) := by
-  rw [stripMagic_save, save_drop, save_drop_uncounted c hp ht he, wCounts_zero hp ht he]
+/-- Today's record of an undated checkpoint of a terminal with no counts: its tag names format 13,
+its time is a tag of 0, and its counts are three bytes of 0. -/
+theorem stripMagic_save_uncounted (c : Ckpt Vt.Vt) (undated : c.asked = none) (hp : c.vt.pushes = 0)
+    (ht : c.vt.takes = 0) (he : c.vt.erases = 0) :
+    stripMagic (save c) = some (13, [0, 0, 0, 0] ++ (save c).drop 9) := by
+  rw [stripMagic_save, save_drop, save_drop_uncounted c undated hp ht he, wCounts_zero hp ht he,
+    undated]
+  rfl
 
 /-- Today's record begins with today's tag. -/
 theorem saveBytes_tag (c : Ckpt Vt.Vt) : (saveBytes c).data.toList.take 5 = magic := by
@@ -2659,11 +3099,11 @@ theorem stripMagic_early {v : Nat} (hv : v ∈ [1, 2]) (p : List UInt8) :
   rcases hv with rfl | rfl <;> rfl
 
 /-- **A record of format 3 to 11 reads as today's does**: its format's header, then the layout of
-today's record of a checkpoint with no counts past its counts, loads as that record, with its
-labels as they meant then (`labelsOf`). -/
+today's record of an undated checkpoint with no counts past its time and its counts, loads as that
+record, with its labels as they meant then (`labelsOf`). -/
 theorem loadBytes_retagged {v : Nat} (hv : v ∈ [3, 4, 5, 6, 7, 8, 9, 10, 11]) (c : Ckpt Vt.Vt)
-    (hp : c.vt.pushes = 0) (ht : c.vt.takes = 0) (he : c.vt.erases = 0) (old : ByteArray)
-    (tagged : old.data.toList = header v ++ (saveBytes c).data.toList.drop 8) :
+    (undated : c.asked = none) (hp : c.vt.pushes = 0) (ht : c.vt.takes = 0) (he : c.vt.erases = 0)
+    (old : ByteArray) (tagged : old.data.toList = header v ++ (saveBytes c).data.toList.drop 9) :
     loadBytes old =
       (loadBytes (saveBytes c)).map fun d => { d with fields := labelsOf v d.fields } := by
   rw [loadBytes_eq, loadBytes_eq, tagged, saveBytes_eq]
@@ -2672,9 +3112,9 @@ theorem loadBytes_retagged {v : Nat} (hv : v ∈ [3, 4, 5, 6, 7, 8, 9, 10, 11]) 
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
     rcases hv with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> decide
   refine
-    load_relabel older (stripMagic_header hv ((save c).drop 8))
-      (stripMagic_save_uncounted c hp ht he) ?_
-  rw [save_drop_uncounted c hp ht he, rVt_twelve]
+    load_relabel older (stripMagic_header hv ((save c).drop 9))
+      (stripMagic_save_uncounted c undated hp ht he) ?_
+  rw [save_drop_uncounted c undated hp ht he, rVt_twelve]
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
   rcases hv with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rw [rVt_eleven] <;> rfl
 
@@ -2702,7 +3142,8 @@ theorem load_save_retitle (c : Ckpt Vt.Vt) (t : String) :
       (load (save c)).map fun d => { d with vt := { d.vt with title := Vt.titleFit t } } := by
   unfold load
   rw [stripMagic_save, stripMagic_save, save_drop, save_drop]
-  simp only [Option.bind_eq_bind, Option.bind_some, rt_counts, rVt_twelve, rVt_eleven]
+  simp only [Option.bind_eq_bind, Option.bind_some, rAskedOf_thirteen, rt_asked, rCounts_thirteen,
+    rt_counts, rVt_thirteen, rVt_twelve, rVt_eleven]
   rw [rVt_retitle]
   cases
     rVt 4 c.vt.pushed c.vt.taken c.vt.erased
@@ -2850,13 +3291,13 @@ theorem wNat_shape_one : wNat (1 : Fin 7).val = [1] := by
   rfl
 
 /-- **A record of format 2 is today's record of its terminal with the cursor's shape left out**:
-of today's records of a checkpoint with its cursor's shape 0 and 1, of one length and differing in
-one byte, the bytes they have in common under format 2's tag load as the first, with its labels as
-they meant then (`labelsOf`). -/
-theorem format2_common (c : Ckpt Vt.Vt) (a b : List UInt8) (hp : c.vt.pushes = 0)
-    (ht : c.vt.takes = 0) (he : c.vt.erases = 0)
-    (ha : a = (saveBytes { c with vt := c.vt.withShape 0 }).data.toList.drop 8)
-    (hb : b = (saveBytes { c with vt := c.vt.withShape 1 }).data.toList.drop 8) :
+of today's records of an undated checkpoint with its cursor's shape 0 and 1, past the time and the
+counts, of one length and differing in one byte, the bytes they have in common under format 2's
+tag load as the first, with its labels as they meant then (`labelsOf`). -/
+theorem format2_common (c : Ckpt Vt.Vt) (a b : List UInt8) (undated : c.asked = none)
+    (hp : c.vt.pushes = 0) (ht : c.vt.takes = 0) (he : c.vt.erases = 0)
+    (ha : a = (saveBytes { c with vt := c.vt.withShape 0 }).data.toList.drop 9)
+    (hb : b = (saveBytes { c with vt := c.vt.withShape 1 }).data.toList.drop 9) :
     a.length = b.length ∧
       (common a b).length + 1 = a.length ∧
       loadBytes ⟨(header 2 ++ common a b).toArray⟩ =
@@ -2864,8 +3305,8 @@ theorem format2_common (c : Ckpt Vt.Vt) (a b : List UInt8) (hp : c.vt.pushes = 0
           { d with fields := labelsOf 2 d.fields } := by
   rw [saveBytes_eq] at ha hb
   dsimp only at ha hb
-  rw [save_drop_uncounted { c with vt := c.vt.withShape 0 } hp ht he] at ha
-  rw [save_drop_uncounted { c with vt := c.vt.withShape 1 } hp ht he] at hb
+  rw [save_drop_uncounted { c with vt := c.vt.withShape 0 } undated hp ht he] at ha
+  rw [save_drop_uncounted { c with vt := c.vt.withShape 1 } undated hp ht he] at hb
   dsimp only at ha hb
   rw [wVt_shaped, wNat_shape_zero] at ha
   rw [wVt_shaped, wNat_shape_one] at hb
@@ -2885,23 +3326,23 @@ theorem format2_common (c : Ckpt Vt.Vt) (a b : List UInt8) (hp : c.vt.pushes = 0
     dsimp only
     refine
       load_relabel (by decide) (stripMagic_early (by decide) _)
-        (stripMagic_save_uncounted { c with vt := c.vt.withShape 0 } hp ht he) ?_
-    rw [save_drop_uncounted { c with vt := c.vt.withShape 0 } hp ht he, rVt_twelve, rVt_eleven,
-      rVt_fieldsV2, rVt_fields]
+        (stripMagic_save_uncounted { c with vt := c.vt.withShape 0 } undated hp ht he) ?_
+    rw [save_drop_uncounted { c with vt := c.vt.withShape 0 } undated hp ht he, rVt_twelve,
+      rVt_eleven, rVt_fieldsV2, rVt_fields]
     rfl
 
 /-- **A record of format 1 is today's record of its terminal with the cursor's shape and the
-saved cursors' origin modes left out**: of today's records of a checkpoint with its cursor's shape
-0 and its saved cursors plain with origin mode off, and with its cursor's shape 1 and its saved
-cursors plain with origin mode on, of one length and differing in two bytes, three while the
-alternate screen is shown, the bytes they have in common under format 1's tag load as the first,
-with its labels as they meant then (`labelsOf`). -/
-theorem format1_common (c : Ckpt Vt.Vt) (a b : List UInt8) (hp : c.vt.pushes = 0)
-    (ht : c.vt.takes = 0) (he : c.vt.erases = 0)
+saved cursors' origin modes left out**: of today's records of an undated checkpoint with its
+cursor's shape 0 and its saved cursors plain with origin mode off, and with its cursor's shape 1
+and its saved cursors plain with origin mode on, past the time and the counts, of one length and
+differing in two bytes, three while the alternate screen is shown, the bytes they have in common
+under format 1's tag load as the first, with its labels as they meant then (`labelsOf`). -/
+theorem format1_common (c : Ckpt Vt.Vt) (a b : List UInt8) (undated : c.asked = none)
+    (hp : c.vt.pushes = 0) (ht : c.vt.takes = 0) (he : c.vt.erases = 0)
     (ha :
-      a = (saveBytes { c with vt := (c.vt.withShape 0).withSavedOrigin false }).data.toList.drop 8)
+      a = (saveBytes { c with vt := (c.vt.withShape 0).withSavedOrigin false }).data.toList.drop 9)
     (hb :
-      b = (saveBytes { c with vt := (c.vt.withShape 1).withSavedOrigin true }).data.toList.drop 8) :
+      b = (saveBytes { c with vt := (c.vt.withShape 1).withSavedOrigin true }).data.toList.drop 9) :
     a.length = b.length ∧
       (common a b).length + (if c.vt.stashedCursor.isSome then 3 else 2) = a.length ∧
       loadBytes ⟨(header 1 ++ common a b).toArray⟩ =
@@ -2909,8 +3350,10 @@ theorem format1_common (c : Ckpt Vt.Vt) (a b : List UInt8) (hp : c.vt.pushes = 0
           fun d => { d with fields := labelsOf 1 d.fields } := by
   rw [saveBytes_eq] at ha hb
   dsimp only at ha hb
-  rw [save_drop_uncounted { c with vt := (c.vt.withShape 0).withSavedOrigin false } hp ht he] at ha
-  rw [save_drop_uncounted { c with vt := (c.vt.withShape 1).withSavedOrigin true } hp ht he] at hb
+  rw [save_drop_uncounted { c with vt := (c.vt.withShape 0).withSavedOrigin false } undated hp ht
+      he] at ha
+  rw [save_drop_uncounted { c with vt := (c.vt.withShape 1).withSavedOrigin true } undated hp ht
+      he] at hb
   dsimp only at ha hb
   rw [wVt_plain, wNat_shape_zero] at ha
   rw [wVt_plain, wNat_shape_one] at hb
@@ -2942,10 +3385,11 @@ theorem format1_common (c : Ckpt Vt.Vt) (a b : List UInt8) (hp : c.vt.pushes = 0
     dsimp only
     refine
       load_relabel (by decide) (stripMagic_early (by decide) _)
-        (stripMagic_save_uncounted { c with vt := (c.vt.withShape 0).withSavedOrigin false } hp ht
-          he)
+        (stripMagic_save_uncounted { c with vt := (c.vt.withShape 0).withSavedOrigin false } undated
+          hp ht he)
         ?_
-    rw [save_drop_uncounted { c with vt := (c.vt.withShape 0).withSavedOrigin false } hp ht he,
+    rw [save_drop_uncounted { c with vt := (c.vt.withShape 0).withSavedOrigin false } undated hp ht
+        he,
       rVt_twelve, rVt_eleven, rVt_fieldsV1, rVt_fields]
     dsimp only
     simp only [Vt.withSavedOrigin, Vt.withShape, Option.map_map]
@@ -2984,6 +3428,10 @@ theorem store_published : store.published = Record.published := rfl
 @[simp]
 theorem store_savedRow : store.savedRow = Record.savedRow := rfl
 
+/-- linger's store reads when a checkpoint's daemon asked for it as `Checkpoint.askedOf` does. -/
+@[simp]
+theorem store_asked : store.asked = Checkpoint.askedOf := rfl
+
 /-- The bytes a wrong store writes of a count are those a checkpoint writes of it. -/
 theorem countBytes_eq (n : Nat) : Checkpoint.Store.countBytes n = Checkpoint.wNat n := by
   induction n using Nat.strongRecOn with
@@ -2996,25 +3444,26 @@ theorem countBytes_eq (n : Nat) : Checkpoint.Store.countBytes n = Checkpoint.wNa
       rw [← ih (n / 128) (by omega), Checkpoint.Store.countBytes.eq_1]
 
 /-- A store that counts the rows of the history of a terminal it loads from a record of an older
-format as pushed onto it reads the record of format 10 of a quiet terminal a session can hold,
-each row of whose history was pushed onto it and none taken back or erased, as that terminal with
-its counts, which no record of format 10 holds. -/
-theorem countsHistory_older (c : Checkpoint.Ckpt Terminal.Vt.Vt)
+format as pushed onto it reads the record of format 10 of an undated checkpoint of a quiet terminal
+a session can hold, each row of whose history was pushed onto it and none taken back or erased, as
+that terminal with its counts, which no record of format 10 holds. -/
+theorem countsHistory_older (c : Checkpoint.Ckpt Terminal.Vt.Vt) (undated : c.asked = none)
     (h : Terminal.Vt.LiveReachableVt c.vt) (quiet : c.vt.quiet = true)
     (pushed : (Terminal.Vt.Vt.scrollback c.vt).length = c.vt.pushes) (taken : c.vt.takes = 0)
     (erased : c.vt.erases = 0) :
     (Checkpoint.Store.countsHistory store Terminal.Vt.Vt.scrollback).load
         ⟨(Checkpoint.header 10 ++
               (Checkpoint.saveBytes { c with vt := Checkpoint.uncounted c.vt }).data.toList.drop
-                8).toArray⟩ =
+                9).toArray⟩ =
       some c := by
   have layout :
-    (Checkpoint.saveBytes { c with vt := Checkpoint.uncounted c.vt }).data.toList.drop 8 =
+    (Checkpoint.saveBytes { c with vt := Checkpoint.uncounted c.vt }).data.toList.drop 9 =
       Checkpoint.wVt c.vt ++
         (Checkpoint.wStr c.cwd ++
           Checkpoint.wList (Checkpoint.wPair Checkpoint.wStr Checkpoint.wStr) c.fields) := by
     rw [Checkpoint.saveBytes_eq]
-    exact Checkpoint.save_drop_uncounted { c with vt := Checkpoint.uncounted c.vt } rfl rfl rfl
+    exact
+      Checkpoint.save_drop_uncounted { c with vt := Checkpoint.uncounted c.vt } undated rfl rfl rfl
   have older :
     Checkpoint.load
         (Checkpoint.header 10 ++
@@ -3031,22 +3480,22 @@ theorem countsHistory_older (c : Checkpoint.Ckpt Terminal.Vt.Vt)
       simp only [Checkpoint.saveV10, List.append_assoc]
       rfl
     rw [v10, Checkpoint.load_saveV10_live c h,
-      Terminal.Vt.quiesce_of_quiet (v := Checkpoint.uncounted c.vt) quiet]
+      Terminal.Vt.quiesce_of_quiet (v := Checkpoint.uncounted c.vt) quiet, undated]
   have current :
     Checkpoint.load
-        (Checkpoint.header Checkpoint.version ++ Checkpoint.wNat c.vt.pushes ++ [0, 0] ++
+        (Checkpoint.header Checkpoint.version ++ [0] ++ Checkpoint.wNat c.vt.pushes ++ [0, 0] ++
           (Checkpoint.wVt c.vt ++
             (Checkpoint.wStr c.cwd ++
               Checkpoint.wList (Checkpoint.wPair Checkpoint.wStr Checkpoint.wStr) c.fields))) =
       some c := by
     have today :
-      Checkpoint.header Checkpoint.version ++ Checkpoint.wNat c.vt.pushes ++ [0, 0] ++
+      Checkpoint.header Checkpoint.version ++ [0] ++ Checkpoint.wNat c.vt.pushes ++ [0, 0] ++
           (Checkpoint.wVt c.vt ++
             (Checkpoint.wStr c.cwd ++
               Checkpoint.wList (Checkpoint.wPair Checkpoint.wStr Checkpoint.wStr) c.fields)) =
         Checkpoint.save c := by
-      simp only [Checkpoint.save, Checkpoint.wCounts, taken, erased, Checkpoint.wNat_zero,
-        List.append_assoc]
+      simp only [Checkpoint.save, Checkpoint.wAsked, undated, Checkpoint.wOpt, Checkpoint.wCounts,
+        taken, erased, Checkpoint.wNat_zero, List.append_assoc]
       rfl
     rw [today, Checkpoint.load_save_live c h, Terminal.Vt.quiesce_of_quiet quiet]
   have headed :

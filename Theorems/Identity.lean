@@ -206,9 +206,9 @@ theorem titles_load_cut_rejects_split :
         (Checkpoint.Store.splitsTitles Vt.Vt.windowTitle Vt.Vt.withTitle Session.store)
         Vt.Vt.windowTitle Vt.Vt.withTitle := by
   intro h
-  have h0 := Checkpoint.load_save_live ⟨Vt.Vt.init 1 1, "", []⟩ (.init 1 1)
+  have h0 := Checkpoint.load_save_live ⟨Vt.Vt.init 1 1, "", [], none⟩ (.init 1 1)
   have e :=
-    h ⟨Vt.Vt.init 1 1, "", []⟩
+    h ⟨Vt.Vt.init 1 1, "", [], none⟩
       (String.ofList (List.replicate 2038 'a' ++ [0x1F1EB, 0x1F1F7].map Char.ofNat))
   rw [splits_title _ _ _ h0, splits_saved _ _ _ h0, flag_split, flag_fit, String.toList_ofList,
     flag_plain 2038 [0x1F1EB, 0x1F1F7] (by decide), Cut.titleCut_flag] at e

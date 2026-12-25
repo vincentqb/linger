@@ -302,13 +302,13 @@ theorem older_checkpoint (pane : Pane) (contents : Option String) :
     Linger.Session.Checkpoint.loadBytes
         ⟨(Linger.Session.Checkpoint.saveV3
               ⟨(checkpoint pane contents).vt, (checkpoint pane contents).cwd,
-                (checkpoint pane contents).fields.filter (·.1 != "description")⟩).toArray⟩ =
+                (checkpoint pane contents).fields.filter (·.1 != "description"), none⟩).toArray⟩ =
       some
         { checkpoint pane contents with
           vt := Linger.Session.Checkpoint.uncounted (checkpoint pane contents).vt } := by
   rw [Linger.Session.Checkpoint.loadBytes_saveV3_live
       ⟨(checkpoint pane contents).vt, (checkpoint pane contents).cwd,
-        (checkpoint pane contents).fields.filter (·.1 != "description")⟩
+        (checkpoint pane contents).fields.filter (·.1 != "description"), none⟩
       (checkpoint_live pane contents)]
   have window : (paneLabels pane contents).lookup "tmux.window-title" =
       some pane.details.windowTitle := by

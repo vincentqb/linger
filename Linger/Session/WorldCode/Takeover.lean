@@ -370,8 +370,8 @@ has ended, and the session boots from that screen with the `info` fields `D`'s a
 `settle` runs after each mark it tells. -/
 def run (M : Session.Machine Terminal.Vt.Vt Plan) (id report : String) (dpid : UInt32)
     (older : List (String × String) → Bool) (recover : IO Daemon.Recovered) (settle : IO Unit)
-    (saveCkpt : M.State → IO Unit) (dropCkpt : IO Unit) (record : Daemon.RecordFile M) : IO Unit :=
-  do
+    (saveCkpt : M.State → Nat → IO Unit) (dropCkpt : IO Unit) (record : Daemon.RecordFile M) :
+    IO Unit := do
   closeInherited
   ignoreSighup
   let told ← IO.mkRef ([] : List Mark)

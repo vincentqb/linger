@@ -2493,31 +2493,40 @@ def NamedAsListed {V : Type} (K : Client.Policy V) (L : Display.Listings) (S : D
 
 /-- **A listing shows a saved session as an attach finds it** (`saved_listed`), given linger's
 store (`store`) and the fields a program's outcome (`outcomeFields`) and a session's ending
-(`endingFields`) give, of what a read of the name's end record found (`Os.Found`), no daemon
-answering for it: of a read that failed, which tells nothing of what is there, the row that says
-the saved session cannot be read (`Display.Listing.Row.broken`) and no field, never a row that
-says what an attach would do; and of no record or its bytes, a row that says what a typist's
-attach does (`Recovery.visit`): resumable exactly where the attach runs it again, ended with a
-status exactly where it shows the result of a program that exited with that status by itself, and
-no other row; with the fields of how its program ended or of the signal that saved it, as the
-record says (`Session.Record.listedFields`). -/
+(`endingFields`) give, of what a read of the name's end record found (`Os.Found`) and of the first
+bytes of its checkpoint (`head`), no daemon answering for it: of a read that failed, which tells
+nothing of what is there, the row that says the saved session cannot be read
+(`Display.Listing.Row.broken`) and no field, never a row that says what an attach would do; and of
+no record or its bytes, a row that says what a typist's attach does (`Recovery.visit`): resumable
+exactly where the attach runs it again, ended with a status exactly where it shows the result of a
+program that exited with that status by itself, and no other row; with the fields of how its
+program ended or of the signal that saved it, as the record says (`Session.Record.listedFields`),
+and then, where the attach resumes it, when its daemon asked for its checkpoint, as a count of
+seconds since the epoch (`lastsave`), exactly where the checkpoint's first `askedSpan` bytes say
+so (`Session.Checkpoint.Store.asked`), which a listing reads without the rest of the checkpoint.
+No other row says when. -/
 @[expose, reducible]
 def SavedListed {V : Type} (store : Session.Checkpoint.Store V)
     (outcomeFields : Session.Outcome → List (String × String))
     (endingFields : Session.Ending → List (String × String)) : Prop :=
-  (∀ why, store.savedRow (.failed why) = (.broken, [])) ∧
-    ∀ record : Option (List UInt8),
-      ((store.savedRow (Os.Found.ofOption record)).1 = .stale ↔
+  (∀ why head, store.savedRow (.failed why) head = (.broken, [])) ∧
+    ∀ (record : Option (List UInt8)) (head : List UInt8),
+      ((store.savedRow (Os.Found.ofOption record) head).1 = .stale ↔
           Recovery.visit .typist record = [.resume]) ∧
         (∀ status,
-          (store.savedRow (Os.Found.ofOption record)).1 = .ended status ↔
+          (store.savedRow (Os.Found.ofOption record) head).1 = .ended status ↔
             ∃ outcome : Session.Outcome,
               Recovery.visit .typist record = [.show, .tell outcome, .discard] ∧
                 outcome.status.toNat = status) ∧
-        ((store.savedRow (Os.Found.ofOption record)).1 = .stale ∨
-          ∃ status, (store.savedRow (Os.Found.ofOption record)).1 = .ended status) ∧
-        (store.savedRow (Os.Found.ofOption record)).2 =
-          Session.Record.listedFields outcomeFields endingFields (record.bind Session.Record.decode)
+        ((store.savedRow (Os.Found.ofOption record) head).1 = .stale ∨
+          ∃ status, (store.savedRow (Os.Found.ofOption record) head).1 = .ended status) ∧
+        (store.savedRow (Os.Found.ofOption record) head).2 =
+          Session.Record.listedFields outcomeFields endingFields
+              (record.bind Session.Record.decode) ++
+            if Recovery.visit .typist record = [.resume] then
+              (store.asked (head.take Session.Checkpoint.askedSpan)).toList.map fun t =>
+                ("lastsave", toString t)
+            else []
 
 /-! ## What a name keeps, every command reads alike -/
 
@@ -2598,8 +2607,9 @@ that snapshot's row, so that a late daemon's row keeps what it last answered and
 sort, and every other row as it was listed; an alert's notification is one OSC 9 of the session's
 name and its notice, or `bell`, as a title shows text (`Display.noticeText`); a title is the
 session's name as a title shows it, then as much of the application's title as leaves room for the
-summary and ends between glyphs, then the summary (`Display.Title.composed`); and names compare as
-people read them (`Display.View.before`). -/
+summary and ends between glyphs, then the summary (`Display.Title.composed`); the attention a title
+shows says what the session's row says of its saves, then the attention summary
+(`Display.Title.attention`); and names compare as people read them (`Display.View.before`). -/
 @[expose, reducible]
 def ViewsStable {T Row S F : Type} (Sel : Selector.Machine) (ready : T → Prop)
     (feed : T → List UInt8 → T) (getRow : T → Nat → Row) (colCount rowCount : T → Nat)
@@ -2767,6 +2777,8 @@ def ViewsStable {T Row S F : Type} (Sel : Selector.Machine) (ready : T → Prop)
     (∀ (session application summary : String) (capacity : Nat),
       L.compose session application summary capacity =
         Display.Title.composed session application summary capacity) ∧
+    (∀ (summary : String) (failed late : Bool),
+      L.attention summary failed late = Display.Title.attention summary failed late) ∧
     L.before = Display.View.before
 
 end Linger.App

@@ -273,7 +273,8 @@ end record stays as the replaced image last wrote it, which says that the sessio
 it ended, since nobody ended it. Its socket's file and its notification socket go, and every
 descriptor the handoff named closes as the process ends. -/
 def adopt (M : Session.Machine Terminal.Vt.Vt Plan) (id path : String) (pid : UInt32)
-    (saveCkpt : M.State → IO Unit) (dropCkpt : IO Unit) (record : RecordFile M) : IO Unit := do
+    (saveCkpt : M.State → Nat → IO Unit) (dropCkpt : IO Unit) (record : RecordFile M) : IO Unit :=
+  do
   ignoreSighup
   let n ← Paths.handed id
   let sockPath ← n.socketPath
@@ -404,7 +405,8 @@ before the replaced daemon ended, so the first thing it does is the `try` whose 
 it took, as an upgraded image closes what it was handed (`adopt`), once the session ends. -/
 def serveTaken (M : Session.Machine Terminal.Vt.Vt Plan) (id : String) (taken : Taken)
     (vt0 : Terminal.Vt.Vt) (fields metadata : List (String × String)) (login : Bool)
-    (saveCkpt : M.State → IO Unit) (dropCkpt : IO Unit) (record : RecordFile M) : IO Unit := do
+    (saveCkpt : M.State → Nat → IO Unit) (dropCkpt : IO Unit) (record : RecordFile M) : IO Unit :=
+  do
   try
     setNonblock taken.listenFd
     try
@@ -609,10 +611,10 @@ name as it ends, a name no session holds (`Start.resumeOf`) or a checkpoint that
 Whichever command began it, it takes that command's ticket before the session is visible, and
 starts nothing when the command took it first (`Start.proceeds`). -/
 def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : String)
-    (argv : List String) (saveFirst : IO Bool → M.State → IO Unit) (saveCkpt : M.State → IO Unit)
-    (dropCkpt : IO Unit) (recover : Bool → IO Recovered) (record : RecordFile M) (client : String)
-    (start : Option Request := none) (resume : Bool := false)
-    (asks : Request := { take := pure true, tell := fun _ => pure () })
+    (argv : List String) (saveFirst : IO Bool → M.State → IO Unit)
+    (saveCkpt : M.State → Nat → IO Unit) (dropCkpt : IO Unit) (recover : Bool → IO Recovered)
+    (record : RecordFile M) (client : String) (start : Option Request := none)
+    (resume : Bool := false) (asks : Request := { take := pure true, tell := fun _ => pure () })
     (handed : Option (List (List UInt8)) := none) : IO Unit := do
   closeInherited
   let entries := handed.getD ((← environ).toList.map (·.data.toList))

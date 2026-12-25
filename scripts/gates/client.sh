@@ -258,7 +258,8 @@ code_grep '^[[:space:]]+let connected ← unixConnect path true$' Linger/Session
 # Title writes use the bounded, control-free encoder and the terminal's parser alone
 # (`Terminal.Vt.Parser`, `parser_agrees`). Observe raw application bytes only, reassert
 # repeated OSC titles, and defer every injected title until the parser and UTF-8 decoder are
-# idle.
+# idle. A title shows what the daemon last told of its session's saves in the attention's room
+# (`Title.attention`, `saves_shown`).
 # Attention is sampled in the client's process, on the attach's one sampler, a thread it starts
 # before its terminal is raw (`Sampler.start`), one sample at a time, and the sampler is joined
 # after the socket closes; a sample's notifications are written
@@ -281,7 +282,7 @@ for tie in \
   'let atEdge ← IO[.]mkRef true try' \
   'let lastWidth ← IO[.]mkRef cols[.]toNat let saved ← termRaw stdinFd' \
   'let size ← winsizeGet stdinFd lastWidth[.]set size[.]1[.]toNat if size != lastSize && !readOnly && room != 0 then' \
-  'if receivedOutput && titleDirty && !leaving then let title := Linger[.]Display[.]listing[.]compose name observer[.]windowTitle summary Terminal[.]Title[.]maxChars let bytes := Terminal[.]Title[.]update observer title if !bytes[.]isEmpty then writeAll stdoutFd [(]ByteArray[.]mk bytes[.]toArray[)] titleDirty := false' \
+  'if receivedOutput && titleDirty && !leaving then let title := Linger[.]Display[.]listing[.]compose name observer[.]windowTitle [(]Linger[.]Display[.]listing[.]attention summary saves[.]1 saves[.]2[)] Terminal[.]Title[.]maxChars let bytes := Terminal[.]Title[.]update observer title if !bytes[.]isEmpty then writeAll stdoutFd [(]ByteArray[.]mk bytes[.]toArray[)] titleDirty := false' \
   'try let leave := Terminal[.]Render[.]leaveFrom [(]← atEdge[.]get[)] [(]← lastWidth[.]get[)] writeAll stdoutFd [(]ByteArray[.]mk leave[.]toArray[)] finally try if ← heldBack[.]get then let held ← drained [(][(]← monotonicMs[)] [+] Linger[.]Session[.]process[.]replyMs[)] untaken[.]modify [(]· [+] held[)] finally termRestore stdinFd saved let told ← untaken[.]get if told > 0 then unsent told return result finally close fd' \
   'if !alerts[.]isEmpty && observer[.]atBoundary && !leaving then for alert in alerts do writeAll stdoutFd [(]ByteArray[.]mk alert[.]toArray[)] alerts := [[][]]' \
   'let since ← monotonicMs sendMsg fd [(][.]attach mode cols rows[)] while !leaving do' \

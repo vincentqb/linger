@@ -52,6 +52,7 @@ import all Linger.Session.Proofs.Lines
 import all Linger.Session.Proofs.Driver
 import all Linger.Session.Proofs.Record
 import all Linger.Session.Proofs.Session
+import all Linger.Session.Proofs.Shown
 import all Linger.Session.Proofs.Start
 import all Linger.Session.Proofs.Wire
 public import Linger.Session.CoreCode.Record
@@ -212,8 +213,8 @@ private theorem crash_costs_last_save_rejects_fresh_parts :
             State.terminal State.fieldList State.nextTick afterCrash := by
   intro h
   obtain ⟨_, fresh, -⟩ :=
-    (h _ keeps_new).1 true true ⟨Vt.Vt.init 1 1, "", []⟩ ⟨Vt.Vt.init 1 1, "", []⟩ (.init 1 1)
-      (.init 1 1)
+    (h _ keeps_new).1 true true ⟨Vt.Vt.init 1 1, "", [], none⟩ ⟨Vt.Vt.init 1 1, "", [], none⟩
+      (.init 1 1) (.init 1 1)
   cases fresh
 
 theorem crash_costs_last_save_rejects_fresh :
@@ -376,6 +377,49 @@ theorem saves_told_rejects_dated_at_ask :
 theorem saves_told_rejects_boot_saved :
     ¬Session.SavesTold.of (Session.Machine.savesAtBoot Session.impl) :=
   fun h => absurd (h.1 (Vt.Vt.init 1 1) [] []) (by decide +kernel)
+
+theorem saves_shown : Session.SavesShown.of Session.impl := saves_shown_holds
+
+theorem saves_shown_rejects_unshown :
+    ¬Session.SavesShown.of (Session.Machine.savesUnshown Session.impl) := by
+  intro h
+  have k := h (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] _ rfl (.msg 1 (.attach .writable 1 1)) 1
+  exact absurd k (by decide +kernel)
+
+theorem saves_shown_rejects_unshown_at_attach :
+    ¬Session.SavesShown.of (Session.Machine.savesUnshownAtAttach Session.impl) := by
+  intro h
+  have k := h (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] _ rfl (.msg 1 (.attach .writable 1 1)) 1
+  exact absurd k (by decide +kernel)
+
+theorem saves_shown_rejects_each_tick :
+    ¬Session.SavesShown.of (Session.Machine.savesShownEachTick Session.impl) := by
+  intro h
+  have k :=
+    h (.boot (Vt.Vt.init 1 1) [] []) [.connected 1, .msg 1 (.attach .writable 1 1)] _ rfl (.tick 0) 1
+  exact absurd k (by decide +kernel)
+
+theorem saves_shown_rejects_to_all :
+    ¬Session.SavesShown.of (Session.Machine.savesShownToAll Session.impl) := by
+  intro h
+  have k := h (.boot (Vt.Vt.init 1 1) [] []) [.connected 1] _ rfl .checkpointFailed 1
+  exact absurd k (by decide +kernel)
+
+theorem saves_shown_rejects_stale :
+    ¬Session.SavesShown.of (Session.Machine.savesShownStale Session.impl) := by
+  intro h
+  have k :=
+    h (.boot (Vt.Vt.init 1 1) [] []) [.connected 1, .msg 1 (.attach .writable 1 1)] _ rfl
+      .checkpointFailed 1
+  exact absurd k (by decide +kernel)
+
+theorem saves_shown_rejects_after_end :
+    ¬Session.SavesShown.of (Session.Machine.savesShownAfterEnd Session.impl) := by
+  intro h
+  have k :=
+    h (.boot (Vt.Vt.init 1 1) [] []) [.connected 1, .msg 1 (.attach .writable 1 1), .signal 15] _
+      rfl .checkpointFailed 1
+  exact absurd k (by decide +kernel)
 
 theorem late_disk_told : Session.Disk.Told Session.process := Session.Disk.told_holds
 

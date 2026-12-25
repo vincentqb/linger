@@ -171,9 +171,11 @@ theorem onMsg_fits (s : State) (c : Peer) (m : Msg) : ∀ e ∈ (onMsg s c m).2,
         intro e he
         rcases List.mem_cons.mp he with rfl | he
         · trivial
-        · rw [List.mem_singleton] at he
-          subst he
-          trivial
+        · rcases List.mem_cons.mp he with rfl | he
+          · trivial
+          · rw [List.mem_singleton] at he
+            subst he
+            trivial
   | input bytes =>
     simp only [onMsg]
     split
@@ -282,7 +284,8 @@ theorem onMsg_fits (s : State) (c : Peer) (m : Msg) : ∀ e ∈ (onMsg s c m).2,
   | err _
   | dropped _
   | missed _ _
-  | sized _ _ =>
+  | sized _ _
+  | saving _ _ =>
     simp only [onMsg]
     exact fits_nil
 
@@ -374,11 +377,14 @@ theorem step_fits (s : State) (ev : Event) : ∀ e ∈ (step s ev).2, e.Fits := 
       · exact fits_single trivial
     · exact fits_nil
   | observed observation => exact fits_nil
-  | checkpointFailed => exact fits_nil
+  | checkpointFailed
+  | checkpointSaved _
+  | checkpointLate =>
+    intro e he
+    obtain ⟨-, _, -, -, rfl⟩ := step_saves_sends s _ (by simp) e he
+    trivial
   | notified datagram => exact fits_nil
   | dropped id bytes => exact fits_nil
-  | checkpointSaved wallS => exact fits_nil
-  | checkpointLate => exact fits_nil
 
 /-! ## Every state a daemon runs keeps the bounds -/
 

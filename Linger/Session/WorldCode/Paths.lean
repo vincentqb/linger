@@ -548,6 +548,10 @@ def Listed.socketPath (n : Listed) : IO String := socketIn n.name true true
 def Listed.recordPath (n : Listed) : IO String := do
   pathIn (← stateDir) n.name ".end" true
 
+/-- The checkpoint of a session a listing named (`ckptPath`). -/
+def Listed.ckptPath (n : Listed) : IO String := do
+  pathIn (← stateDir) n.name ".ckpt" true
+
 /-- The name record of a session a listing named (`namePath`). -/
 def Listed.namePath (n : Listed) : IO String := do
   pathIn (← stateDir) n.name ".name" true

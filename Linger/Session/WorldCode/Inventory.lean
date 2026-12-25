@@ -366,14 +366,30 @@ private def sweepLocks (named : List String) : IO Unit := do
         pure ()
 
 /-- A saved session's listing row and the fields it adds, from reading its name's end record, as
-linger's store lists one (`Session.Record.savedRow`, `saved_listed`), of what `Record.load` gave: a
-read that threw, which tells nothing of what is there, lists it unknown. -/
-def savedRow (record : Except IO.Error (Option (List UInt8))) :
+linger's store lists one (`Session.Record.savedRow`, `saved_listed`), of what `Record.load` gave,
+and of the first bytes of its checkpoint (`head`), none unless given: a read that threw, which
+tells nothing of what is there, lists it unknown. -/
+def savedRow (record : Except IO.Error (Option (List UInt8))) (head : List UInt8 := []) :
     Linger.Display.Listing.Row × List (String × String) :=
   Linger.Session.store.savedRow
     (match record with
     | .error err => .failed (toString err)
     | .ok bytes => Os.Found.ofOption bytes)
+    head
+
+/-- The first bytes of the checkpoint of a session a listing named, at most
+`Checkpoint.askedSpan` of them, which say when its daemon asked for it (`Store.asked`), read
+without the rest of it (`Os.Shell.readHeadFound`): none where there is no checkpoint or its read
+failed, so that the listing says no time it could not read. -/
+private def ckptHead (listed : Paths.Listed) : IO (List UInt8) := do
+  try
+    match ← Os.Shell.readHeadFound (← listed.ckptPath) Linger.Session.Checkpoint.askedSpan with
+    | .found bytes =>
+      return bytes.data.toList
+    | .missing | .failed _ =>
+      return []
+  catch _ =>
+    return []
 
 /-- What a session's end record says its daemon saw, while that daemon holds the name, so a
 summary need not wake it; `none` leaves the summary to ask. A name lock held by a daemon is one that
@@ -414,14 +430,14 @@ def listingMs : Nat := 2000
 The IDs come from the directories, so no path here needs a spelling check, and each row is named as
 its ID shows in the names table, read once, as a command reads its name (`Names.shownOf`), never by
 the ID; an ID no name leads to is not listed, nor one whose key its name record leads elsewhere. A
-saved session is listed as linger's store lists what a read of its end record found
-(`Session.Record.savedRow`, `saved_listed`), read while holding its ID, which another process may
-hold while it reads, so its locks are tried again until the deadline its daemons share
-(`Paths.Listed.withSessionLockBy`), and one still held then is listed live with its status
-unknown. A description an older linger saved shows only while the session's name is its
-ID, so a rename ends it. With `statusOnly`, as for a summary, a row carries only its status, and a
-live session whose end record says what its daemon saw is read from the record without waking the
-daemon (`rowStatus_published`), with when its ask began, when the record dates it
+saved session is listed as linger's store lists what a read of its end record found and the first
+bytes of its checkpoint (`Session.Record.savedRow`, `saved_listed`), both read while holding its ID,
+which another process may hold while it reads, so its locks are tried again until the deadline its
+daemons share (`Paths.Listed.withSessionLockBy`), and one still held then is listed live with its
+status unknown. A description an older linger saved shows only while the session's name is its ID,
+so a rename ends it. With `statusOnly`, as for a summary, a row carries only its status, and a live
+session whose end record says what its daemon saw is read from the record without waking the daemon
+(`rowStatus_published`), with when its ask began, when the record dates it
 (`Linger.Display.Alert.startFields`). With `only`, just the rows of the names it holds. A live row
 whose daemon answered carries `reach` only as the caller words it of that answer, how the caller
 reaches the daemon, never as the daemon gave it. It writes nothing: a listing of every session
@@ -493,9 +509,12 @@ def localRows (stopAt : Option Nat := none) (statusOnly : Bool := false)
           Record.foundListed listed
         catch err =>
           return .failed (toString err)
+      -- the checkpoint's first bytes, read under the same lock, say when its daemon asked for it
       let record ←
         try
-          listed.withSessionLockBy deadline (some <$> found)
+          listed.withSessionLockBy deadline do
+              let found ← found
+              return some (found, ← ckptHead listed)
         catch _ =>
           pure none
       let savedFields := fun (row : Linger.Display.Listing.Row) extra =>
@@ -507,8 +526,8 @@ def localRows (stopAt : Option Nat := none) (statusOnly : Bool := false)
         rows ++
           [match record with
             | none => liveRow listed name []
-            | some loaded =>
-              let (row, ending) := Linger.Session.store.savedRow loaded
+            | some (loaded, head) =>
+              let (row, ending) := Linger.Session.store.savedRow loaded head
               savedFields row ending]
   return rows
 

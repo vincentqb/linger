@@ -5,9 +5,10 @@ daemon_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Daem
 # captured snapshot, bounded advances and one outbox a connection, the outbox
 # `outbox_exact` states, which holds what the daemon owes its client. The delivery
 # suite separately observes framing, prior/replay/live ordering and exit tails. Each repaint, an
-# attach's, follows the size it shows (`clients_follow_size`).
+# attach's, follows the size it shows (`clients_follow_size`), and an attach to a session that has
+# not ended is told its saves' flags after its repaint (`saves_shown`).
 session_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/CoreCode.lean)"
-flat_has "$session_code" '[(]s, effs [+][+] focusEffects typist before s [+][+] [[][.]send c[.]id [(]Outbox[.]sized Vt[.]Vt[.]colCount Vt[.]Vt[.]rowCount s[.]vt[)], [.]replay c[.]id [(]Replay[.]start s[.]vt[)][]][)]' \
+flat_has "$session_code" '[(]s, effs [+][+] focusEffects typist before s [+][+] [[][.]send c[.]id [(]Outbox[.]sized Vt[.]Vt[.]colCount Vt[.]Vt[.]rowCount s[.]vt[)], [.]replay c[.]id [(]Replay[.]start s[.]vt[)], [.]send c[.]id [(][.]saving s[.]told[.]failed s[.]told[.]late[)][]][)]' \
   && flat_has "$session_code" '[(]s, [.]send c[.]id [(]Outbox[.]sized Vt[.]Vt[.]colCount Vt[.]Vt[.]rowCount s[.]vt[)] :: [.]replay c[.]id [(]Replay[.]start s[.]vt[)] :: ending[.]told[.]map [(]Effect[.]send c[.]id[)][)]' \
   || fail "attach no longer captures its resulting snapshot"
 code_grep '^[[:space:]]+box : Outbox[.]Box := Session[.]outbox[.]owing [.]empty false$' 'Linger/Session/WorldCode/Daemon*.lean' > /dev/null \
@@ -215,8 +216,16 @@ flat_has "$daemon_code" 'if fenced then for c in rt[.]conns do if !c[.]closing t
   || fail "the daemon releases a connection's fences outside the round that raises the session's ending"
 [ "$(code_count 'read c[.]fd([^[:alnum:]_]|$)' 'Linger/Session/WorldCode/*.lean')" -eq 2 ] \
   || fail "the daemon reads a connection outside its round's one read and the ending's one more"
-flat_has "$daemon_code" 'if rt[.]conns[.]any fun c => Session[.]framer[.]holds c[.]framer && c[.]reads then deadlines := now :: deadlines deadlines := [(]rt[.]refreshedAt[.]getD now [+] Linger[.]Session[.]process[.]refreshMs[)] :: deadlines let timeout := Linger[.]Session[.]process[.]pollTimeout now deadlines' \
-  || fail "the poll must not wait while a connection the daemon reads holds a message in its framer"
+# Nor does the poll wait while the round holds events it collected before it polls, what it heard
+# of the session's saves (`collectSave`, `lateSave`), which come first among the round's events: a
+# quiet session's poll would hold them, and what they tell its clients, until some other event or
+# the next refresh. Linger.Session.Suites.Robust hears a failed save at a session's cadence told
+# in an attached client's title, and the next cadence's save land, with nothing else happening.
+flat_has "$daemon_code" 'if rt[.]conns[.]any fun c => Session[.]framer[.]holds c[.]framer && c[.]reads then deadlines := now :: deadlines -- the round steps the events it holds without waiting: a quiet session'\''s poll would hold them, -- and what they tell the session'\''s clients, until some other event or the next refresh if !held[.]isEmpty then deadlines := now :: deadlines deadlines := [(]rt[.]refreshedAt[.]getD now [+] Linger[.]Session[.]process[.]refreshMs[)] :: deadlines let timeout := Linger[.]Session[.]process[.]pollTimeout now deadlines' \
+  || fail "the poll must not wait while a connection the daemon reads holds a message in its framer, or while the round holds events it collected before it polls"
+flat_has "$daemon_code" 'let [(]rt, saved[)] ← collectSave rt let [(]rt, late[)] := lateSave rt now -- the events the round holds before it polls, which come first and which its poll does not wait -- for; the round'\''s other collections give none let held := saved [+][+] late' \
+  && flat_has "$daemon_code" 'revs ← poll fds evts timeout catch err => rt := rt[.]fails s!"[^"]*" let mut events : List Event := held' \
+  || fail "the events a round holds before it polls must be what it heard of the session's saves, and come first among its events"
 flat_has "$daemon_code" 'evts := evts[.]push [(][(]if c[.]closing [|][|] Session[.]framer[.]holds c[.]framer [|][|] waiting [|][|] !c[.]reads then 0 else POLLIN[)] [|][|][|] [(]if c[.]pending then POLLOUT else 0[)][)]' \
   || fail "a connection whose framer holds a message, or whose outbox holds replies and notices past outbufCap, or any while an upgrade waits, must not be polled for input"
 flat_has "$daemon_code" 'let mut rt := [{] rt with upgrades := [[][(]asker, exe[)][]] [}] for [(]other, _[)] in others do rt ← refuse rt other "another upgrade is under way" if !rt[.]exiting && rt[.]conns[.]any fun c => Session[.]framer[.]holds c[.]framer && c[.]reads then return rt rt := [{] rt with upgrades := [[][]] [}]' \
@@ -418,19 +427,19 @@ flat_has "$loop_code" 'open Os[.]Shell [(]POLLIN POLLOUT POLLERR POLLHUP close s
   || fail "the daemon's loop touches a file, starts a thread or a process or writes a standard stream itself"
 loop_disk="$(code_grep 'rt[.](saveCkpt|dropCkpt|saveFinal|dropFinal|saveRecord|refreshFiles|saveWrite|dropWrite|finalWrite|dropFinalWrite)([^[:alnum:]_]|$)' \
     'Linger/Session/WorldCode/Daemon/Loop.lean' | sed -E 's/^[^:]+:[0-9]+:[[:space:]]*//')"
-expected_loop_disk='rt.saveCkpt st
+expected_loop_disk='rt.saveCkpt st wall
 rt.dropCkpt
 rt.saveFinal st
 rt.dropFinal
 let records ← rt.records.ask .record (rt.saveRecord (.running (some seen)))
-let rt ← rt.askSave (rt.saveWrite st) (← SaveAsk.now true)
+let rt ← rt.askSave (rt.saveWrite st ask.wall) ask
 let rt ← rt.askSave rt.dropWrite (← SaveAsk.now false)
 let finals ← rt.finals.ask .final (rt.finalWrite st)
 let finals ← rt.finals.ask .final rt.dropFinalWrite
 let records ← rt.records.ask .record (rt.saveRecord r)
 let refreshing ← Writers.call .refresh rt.refreshFiles
-let rt ← rt.askSave (rt.saveWrite rt.st) ask
-rt ← rt.askSave (rt.saveWrite rt.st) (← SaveAsk.now true)'
+let rt ← rt.askSave (rt.saveWrite rt.st ask.wall) ask
+rt ← rt.askSave (rt.saveWrite rt.st ask.wall) ask'
 [ "$loop_disk" = "$expected_loop_disk" ] \
   || fail "the daemon's loop calls a closure of the session's files other than to hand it to the disk's writer:
 $loop_disk"
@@ -439,7 +448,7 @@ $loop_disk"
 flat_has "$loop_code" 'def Rt[.]askSave [(]rt : Rt M[)] [(]write : IO Unit[)] [(]ask : SaveAsk[)] : IO [(]Rt M[)] := do let saves ← rt[.]saves[.]ask [.]checkpoint write return [{] rt with saves, saveAsks := if rt[.]saves[.]running[.]isSome then [(]rt[.]saveAsks[.]1, some ask[)] else [(]some ask, none[)] [}]' \
   || fail "the daemon's loop hands a write of the checkpoint to other than the checkpoint's writer"
 for tie in \
-  'private def Rt[.]saveWrite [(]rt : Rt M[)] [(]st : M[.]State[)] : IO Unit := do try rt[.]saveCkpt st catch err =>' \
+  'private def Rt[.]saveWrite [(]rt : Rt M[)] [(]st : M[.]State[)] [(]wall : Nat[)] : IO Unit := do try rt[.]saveCkpt st wall catch err =>' \
   'private def Rt[.]dropWrite [(]rt : Rt M[)] : IO Unit := do try rt[.]dropCkpt catch err =>' \
   'private def Rt[.]finalWrite [(]rt : Rt M[)] [(]st : M[.]State[)] : IO Unit := do try rt[.]saveFinal st catch err =>' \
   'private def Rt[.]dropFinalWrite [(]rt : Rt M[)] : IO Unit := do try rt[.]dropFinal catch err =>' \
@@ -453,6 +462,18 @@ for tie in \
   'def remove [(]path : String[)] : IO [(]Task [(]Except IO[.]Error Unit[)][)] := call [(][.]write [.]handoff[)] do'; do
   flat_has "$daemon_code" "$tie" \
     || fail "a daemon's loop makes a call other than on the writer the session's process names, or waits for it other than as the process says: $tie"
+done
+# A save that fails is fed back to a session that has not ended as `.checkpointFailed`, never as
+# its effect's reply: a write that failed by the collection that hears it end, and a save that
+# raised before its writer took it (`saveRaised`) by the next one (`collectSave`), which the round
+# steps at once (`pollRound`), so that the session retries at its next cadence and tells its
+# attached clients (`saves_shown`).
+for tie in \
+  'let raised := if rt[.]saveRaised && !rt[.]recorded then [[]Event[.]checkpointFailed[]] else [[][]]' \
+  'match ended with [|] some [(][.]error err[)] => report s!"[^"]*" return [(]rt, [(]if rt[.]recorded then [[][]] else [[][.]checkpointFailed[]][)] [+][+] raised[)]' \
+  '[|] [.]checkpoint => do return [(][{] rt with saveRaised := true [}], [(][)][)]'; do
+  flat_has "$daemon_code" "$tie" \
+    || fail "a save that fails must be fed back to a session that has not ended: $tie"
 done
 for tie in \
   'private def daemonEntry [(]act : IO Answer[)] : IO Answer := do Linger[.]Session[.]Shell[.]Daemon[.]Writers[.]start let result ← act[.]toBaseIO if ← Linger[.]Session[.]Shell[.]Daemon[.]Writers[.]stop then' \
@@ -576,8 +597,8 @@ flat_has "$daemon_code" 'private def executeEffect [(]st : M[.]State[)] [(]rt : 
 # reads (`before_attach_untold`, over the world claim `Clock.Shared`, which its check and the
 # attach suite test).
 for tie in \
-  '[|] [.]checkpoint => do let rt ← rt[.]askSave [(]rt[.]saveWrite st[)] [(]← SaveAsk[.]now true[)] return [(][{] rt with asked := withKind rt[.]asked [.]checkpoint [}], false[)]' \
-  'private def Rt[.]saveWrite [(]rt : Rt M[)] [(]st : M[.]State[)] : IO Unit := do try rt[.]saveCkpt st catch err =>' \
+  '[|] [.]checkpoint => do let ask ← SaveAsk[.]now true let rt ← rt[.]askSave [(]rt[.]saveWrite st ask[.]wall[)] ask return [(][{] rt with asked := withKind rt[.]asked [.]checkpoint [}], [(][)][)]' \
+  'private def Rt[.]saveWrite [(]rt : Rt M[)] [(]st : M[.]State[)] [(]wall : Nat[)] : IO Unit := do try rt[.]saveCkpt st wall catch err =>' \
   'match Linger[.]Session[.]process[.]done w with [|] [(]w, some write[)] => return [(][{] w with running := some [(]← Writers[.]call [(][.]write k[)] write[)] [}], some ended[)]' \
   'let status := M[.]status rt[.]st let ask := Linger[.]Session[.]Record[.]askStart rt[.]ask status[.]asks now let seen := [{] status with askedAt := ask[.]join [}] if rt[.]published == some seen then return [{] rt with ask [}] let records ← rt[.]records[.]ask [.]record [(]rt[.]saveRecord [(][.]running [(]some seen[)][)][)] return [{] rt with records, published := some seen, ask [}]' \
   'let now ← monotonicMs let events ← observing rt. login events rt ← pump rt. [(]events [+][+] [[][.]tick now[]][)]' \
