@@ -833,7 +833,7 @@ private structure Untold where
 
 /-- What a command whose daemon took its request and then hung did, and what that daemon did once
 it could go on: the daemon's begin fence writes the temporary file of the name's end record
-(`Record.placeIf`), past the daemon's commit point, where a FIFO that nothing opens holds it in
+(`Record.writeIf`), past the daemon's commit point, where a FIFO that nothing opens holds it in
 its open until `run`, which runs the command, has ended and this opens the FIFO itself, for
 reading and writing, which waits for no other end; the write then refuses the FIFO, no regular
 file, and removes it (`Os.Shell.placeFile`), so that the daemon starts nothing, reports why, and

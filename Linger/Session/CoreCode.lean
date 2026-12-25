@@ -906,8 +906,8 @@ def step (s : State) (ev : Event) : State × List (Effect Plan) :=
     -- is discarded as a kill discards it; with nobody attached its last screen is saved, until a
     -- typist's attach shows it; a program a signal linger did not send ended, or whose end it did
     -- not see, leaves its session saved to resume, seen or not; either way the terminal it left
-    -- is the name's final screen, saved before anyone hears how it ended, so that whoever hears it
-    -- can capture what it left; once the session ended, the first ending stands (`flushOnly`)
+    -- is the name's final screen, in place before anyone hears how it ended, so that whoever hears
+    -- it can capture what it left; once the session ended, the first ending stands (`flushOnly`)
     let r := conclude s (s.ended.getD (.program outcome)) (!seenBy s.clients || outcome.interrupts)
     (r.1, if s.ended.isSome then flushOnly s else .stopProgram :: .finalScreen :: r.2)
   | .stopped outcome =>

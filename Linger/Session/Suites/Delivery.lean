@@ -701,8 +701,8 @@ def serveProbe (dir : String) : IO UInt32 := do
   serve Session.impl "tail" "tail" dir [bin.toString, "--delivery-child", s!"{dir}/go"]
       (fun _ st _ => saveEnded st) (IO.FS.writeFile s!"{dir}/exited" "")
       (fun _ => pure (.ok (some (Terminal.Vt.Vt.init 20 5, dir, []))))
-      { load := pure none, save := fun _ => pure (), placeIf := fun _ _ => pure (),
-        restore := fun _ => pure (), loadFinal := pure none, saveFinal := fun _ => pure (),
+      { load := pure none, save := fun _ => pure (), writeIf := fun _ _ _ => pure (),
+        restore := fun _ => pure (), loadFinal := pure none, saveFinal := fun _ _ => pure (),
         restoreFinal := fun _ => pure (), dropFinalIf := fun _ => pure () }
       "delivery-probe"
   return 0
@@ -885,16 +885,17 @@ session of its own: a control connection, `fd`, whose peer is `peer`, and one th
 session's end (`.wait`), whose peer is `watch`, as `linger wait` does. `stop` ends the program and
 waits until it has ended, unreaped, so that the next round finds its end, as the daemon's round
 finds its program's, and raises the session's ending: with no signal pipe every round asks after
-it, and with the terminal closed its end reads no last output. When the ending saves the final
+it, and with the terminal closed its end reads no last output. When the ending places the final
 screen, once it stopped the program and before it notifies the waiter and records how the session
 ended, `atEnd` takes what each peer has received by then, and nothing when a peer's connection was
-cut, which its peer reads as reset. The cleanup closes the daemon's ends the runtime's record of
+cut, which its peer reads as reset; `onSave` hears each save of the final screen the ending asks,
+with whether it is flushed, in order. The cleanup closes the daemon's ends the runtime's record of
 its open transports still holds, as `withPair`'s does. -/
 private def withProgram (dir tag : String)
     (f :
       Rt Session.impl →
-        UInt32 → UInt32 → UInt32 → IO.Ref (Option (Received × Received)) → IO Unit → IO Unit) :
-    IO Unit := do
+        UInt32 → UInt32 → UInt32 → IO.Ref (Option (Received × Received)) → IO Unit → IO Unit)
+    (onSave : Bool → IO Unit := fun _ => pure ()) : IO Unit := do
   let child ← startKept "sleep" #["300"] true
   try
     let path := s!"{dir}/{tag}.sock"
@@ -923,11 +924,15 @@ private def withProgram (dir tag : String)
           { st, listenFd := listener, ptyFd := idle, childPid := child.pid, ptyOpen := false,
             conns := [{ fd }, { fd := waiter }], owned, saveCkpt := fun _ _ => pure (),
             dropCkpt := pure (),
-            saveFinal := fun _ => do
-              try
-                atEnd.set (some (← receive peer {}, ← receive watch {}))
-              catch _ =>
-                pure () }
+            -- the save the ending waits for before it tells, which flushes nothing; the flushed
+            -- one that follows what it told takes nothing
+            saveFinal := fun flush _ => do
+              onSave flush
+              unless flush do
+                try
+                  atEnd.set (some (← receive peer {}, ← receive watch {}))
+                catch _ =>
+                  pure () }
         let rt ← deliver rt waiter (Wire.encode .wait)
         let stop : IO Unit := do
           discard <| Os.Shell.signalChild child.pid 9
@@ -964,6 +969,24 @@ def endingHeld (dir : String) : IO Unit :=
     expect (rt.exiting && rt.final.isSome && saved.isSome && told'.endings.length == 1)
         "delivery/ending-held/ended"
     expect (heard.dones == 3 && told.endings.isEmpty) "delivery/ending-held/every-fence-first"
+
+/-- The session's ending saves its final screen as the session's process says each fence's save
+is (`flushes_follow`): first the one its telling waits for, which flushes nothing, before it
+notifies the waiter, and then the flushed one, which giving the name up waits for, and no other. -/
+def endingSaves (dir : String) : IO Unit := do
+  let flags ← IO.mkRef ([] : List Bool)
+  withProgram dir "ending-saves"
+      (fun rt _ _ watch atEnd stop => do
+        stop
+        let (rt, events) ← pollRound rt (limitMs := some 100)
+        let rt ← pump rt events
+        let told := ((← atEnd.get).map (·.2)).getD {}
+        let told' ← receive watch told
+        expect
+            (rt.exiting && (← flags.get) == [false, true] && told.endings.isEmpty &&
+              told'.endings.length == 1)
+            "delivery/ending-saves/placed-then-flushed")
+      (onSave := fun flush => flags.modify (· ++ [flush]))
 
 /-- The session's ending reads a connection's socket once more for the fences it holds: two
 `info`s in one read, a round that answers the first, a third that the socket holds while the
@@ -1193,8 +1216,12 @@ def failedRound (dir : String) : IO Unit := do
           unless ← waitFor hangMs (return (← peekNohang rt.childPid) != .running) do
             throw (IO.userError "delivery/failed-round: the program did not end")
           let ptyIn := (Session.queue.offer ptyInCap Session.queue.empty typed).1
+          -- the save the tell fence waits for, which flushes nothing
           return { rt with
-              ptyIn, saveFinal := fun _ => takeNumber dir tag fd landed spares })
+              ptyIn,
+              saveFinal := fun flush _ =>
+                unless flush do
+                  takeNumber dir tag fd landed spares })
         (fun after raised _ peer fd => do
           let some (lock, path) ← landed.get | return
           let got ← receive peer {}
@@ -1358,9 +1385,10 @@ def run (only : Option String := none) : IO UInt32 := do
       ("shutdown-grace", fun dir => closeGrace dir true), ("slow-reader", slowReader),
       ("closing-bound", closingBound), ("close-order", closeOrder), ("large-batch", largeBatch),
       ("failure-feedback", failureFeedback), ("unwritable", unwritable),
-      ("ending-held", endingHeld), ("ending-socket", endingSocket), ("ending-input", endingInput),
-      ("ending-bound", endingBound), ("terminal-close", terminalClose),
-      ("failed-round", failedRound), ("signal-after", signalAfter), ("serve", serveTail)]
+      ("ending-held", endingHeld), ("ending-saves", endingSaves), ("ending-socket", endingSocket),
+      ("ending-input", endingInput), ("ending-bound", endingBound),
+      ("terminal-close", terminalClose), ("failed-round", failedRound),
+      ("signal-after", signalAfter), ("serve", serveTail)]
   if let some name := only then
     if !(checks.any (·.1 == name)) then
       throw (IO.userError s!"unknown delivery check '{name}'")

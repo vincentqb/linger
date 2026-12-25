@@ -3052,9 +3052,10 @@ inductive Kind where
 
 /-- The points at which a daemon waits for its writes before it goes on. -/
 inductive Fence where
-  /-- Telling how the session ended, once its final screen is on disk. -/
+  /-- Telling how the session ended, once its final screen is in place, flushed to no device. -/
   | tell
-  /-- Giving the name up, once the checkpoint and the end record are on disk. -/
+  /-- Giving the name up, once the checkpoint, the end record and the final screen are on disk,
+  each save of them flushed. -/
   | release
   /-- An upgrade's exec, once each write in flight is on disk, its checkpoint, its handoff and the
   lines of its log among them. -/
@@ -3068,7 +3069,7 @@ inductive Fence where
 inductive Next where
   /-- Every write landed in time: what the fence guards goes ahead. -/
   | proceed
-  /-- Tell the ending anyway, noting that the final screen is not on disk. -/
+  /-- Tell the ending anyway, noting that the final screen is not in place. -/
   | tellUnsaved
   /-- Keep the name, answering every request, until the last write lands. -/
   | hold
@@ -3105,8 +3106,9 @@ def releases : Fence → Next → Bool
   | .begin, .fail => true
   | _, _ => false
 
-/-- Whether a fence waits for a write of a kind in flight: telling an ending, for the final screen;
-giving the name up, for each write in flight but the lines of its log, which its exit waits for
+/-- Whether a fence waits for a write of a kind in flight: telling an ending, for the final screen,
+placed and flushed to no device, whose flushed save follows what it tells (`flushes`); giving the
+name up, for each write in flight but the lines of its log, which its exit waits for
 (`Process.exitLogMs`); an upgrade's exec, for each write in flight, the lines of its log among
 them, so that the image it replaces loses no line of its log; and a new program's start, for its
 running record and the removal of the name's earlier final screen, neither flushed to the device,
@@ -3122,9 +3124,29 @@ def waitsFor : Fence → Kind → Bool
   | .begin, .final => true
   | .begin, _ => false
 
+/-- Whether a save of a kind that a fence waits for is flushed to the device before the fence
+decides: a save of the checkpoint, the end record or the final screen at a fence that gives
+something up, the name or the image, which whoever takes it next finds on the device. A fence that
+answers a person, telling how a session ended or starting a program, waits for no flush: what it
+waits for is placed whole, where every process on the host reads it, so that a device slow to
+flush holds up no answer, and the flushed save of what an ending or a start that began placed
+follows the answer, which giving the name up waits for as for each write in flight (`waitsFor`); a
+start that began nothing puts back what the name held, and flushes nothing. An upgrade's handoff,
+which the image that replaces this one reads at once and which outlives no crash, and the lines of
+a log are flushed at no fence, and neither is a removal. -/
+@[expose]
+def flushes : Fence → Kind → Bool
+  | .tell, _ => false
+  | .begin, _ => false
+  | _, .handoff => false
+  | _, .log => false
+  | .release, _ => true
+  | .replace, _ => true
+
 /-- What a fence hears. -/
 inductive Op where
-  /-- The write of this kind is on disk, and none of that kind is in flight any more. -/
+  /-- The write of this kind is in place, flushed to the device where its fence flushes it
+  (`flushes`), and none of that kind is in flight any more. -/
   | lands (k : Kind)
   /-- The write of this kind failed, leaving the disk as it was, and none of that kind is in
   flight any more. -/
@@ -3218,15 +3240,18 @@ end Disk
 namespace Loop
 
 /-- What a daemon's loop asks of the system that can wait on a disk or on another process: a write
-of its files, a refresh of their times, the name that leads to its ID, a look at its program's
-foreground and an upgrade's probe of a binary. Its sockets, its program's terminal, its pipes, its
-signals and its clocks wait on neither, nor does a stop's read of the kernel's table of processes,
-which lists `/proc` and asks each process listed for its session, and reads no file of it
-(`Os.Shell.signalSession`), and its loop uses them itself. -/
+of its files, the placement an ending is told after, a refresh of their times, the name that leads
+to its ID, a look at its program's foreground and an upgrade's probe of a binary. Its sockets, its
+program's terminal, its pipes, its signals and its clocks wait on neither, nor does a stop's read of
+the kernel's table of processes, which lists `/proc` and asks each process listed for its session,
+and reads no file of it (`Os.Shell.signalSession`), and its loop uses them itself. -/
 inductive Call where
   /-- A write of this kind, or a removal: a save, the end record, the final screen, an upgrade's
   handoff, or lines of its log. -/
   | write (k : Disk.Kind)
+  /-- A placement of the final screen an ending leaves, flushed to no device, which telling the
+  ending waits for (`Disk.flushes`). -/
+  | place
   /-- A refresh of the times of the files it keeps where a cleaner may clean, its sockets and its
   locks (`Process.refreshed`). -/
   | refresh
@@ -3245,6 +3270,8 @@ calls its loop hands it, one at a time. -/
 inductive Writer where
   /-- The disk's: its saves, its records, its removals and its refreshes. -/
   | disk
+  /-- The placements': what an answer waits for, which flushes nothing. -/
+  | place
   /-- The log's: its lines, and the names they say. -/
   | log
   /-- A look's at its program's foreground. -/
@@ -3254,12 +3281,14 @@ inductive Writer where
   deriving Repr, DecidableEq
 
 /-- The writer each call is for, by what it waits on: the disk's writes and refreshes on the disk,
-the log's lines and the names they say on the log, a look on the foreground's process and a probe
-on the binary it runs. -/
+whose device a save flushes to, a placement on the file system alone, which no flush of the device
+holds up, the log's lines and the names they say on the log, a look on the foreground's process
+and a probe on the binary it runs. -/
 @[expose]
 def Call.writer : Call → Writer
   | .write .log => .log
   | .write _ => .disk
+  | .place => .place
   | .refresh => .disk
   | .name => .log
   | .look => .look
@@ -3332,7 +3361,8 @@ how a daemon reads them, and how much of a probe's answer it reads and holds; wh
 daemon listens on, and which of its files' times it refreshes, and when; what a daemon that takes a
 session over from one that hands nothing over does next; how long its fences wait for its writes,
 what it holds of a fence, how a fence opens and what it does with what it hears, whether a fence
-bars an upgrade and which writes each fence waits for; and the threads it starts as its image
+bars an upgrade, which writes each fence waits for and whether they are flushed before it decides;
+and the threads it starts as its image
 starts and how long after a try to start one that failed it tries again, which of them its loop
 hands each call that can wait on a disk or on another process to and how it waits for each, how it
 holds the lines of its log for their writer, and how long its exit waits for the last of them. -/
@@ -3516,6 +3546,12 @@ structure Process where
   bars : Gate → Bool
   /-- Whether a fence waits for a write of a kind in flight. -/
   fenceWaits : Disk.Fence → Disk.Kind → Bool
+  /-- Whether a save of a kind that a fence waits for is flushed to the device before the fence
+  decides. -/
+  fenceFlushes : Disk.Fence → Disk.Kind → Bool
+  /-- The call a save of the final screen that a fence waits for is, which names the thread it
+  runs on (`callOn`). -/
+  finalCall : Disk.Fence → Loop.Call
   /-- The threads a daemon starts as its image starts, before its first round. -/
   writers : List Loop.Writer
   /-- How long, in milliseconds, after a try to start one of those threads that failed, as on a
@@ -3648,17 +3684,27 @@ def Undone (P : Process) : Prop :=
             writes k
           else before k
 
+/-- **A fence flushes where it gives something up, and only there** (`flushes_follow`), of a
+daemon's process (`P`): a save a fence waits for is flushed to the device before the fence decides
+exactly where `flushes` says, at the fences that give the name or the image up, so that telling
+how a session ended and starting a program wait only until what they wait for is in place, and the
+flushed save of what each placed follows its answer. -/
+@[expose, reducible]
+def FlushesFollow (P : Process) : Prop := P.fenceFlushes = flushes
+
 end Disk
 
 namespace Loop
 
-/-- How a daemon's loop waits for each call it hands off, of its process (`P`): for a write, only
-at a fence, which waits `P.diskWaitMs` at most (`late_disk_told`); for a refresh and a name, never;
+/-- How a daemon's loop waits for each call it hands off, of its process (`P`): for a write and a
+placement, only at a fence, which waits `P.diskWaitMs` at most (`late_disk_told`); for a refresh
+and a name, never;
 for a look, `lookMs` at most, and then it answers as for a look that failed; and for a probe, its
 answer and then its kill's end, `P.probeMs` each, as an upgrade's path counts them. -/
 @[expose]
 def awaitsOf (P : Process) : Call → Await
   | .write _ => .fence
+  | .place => .fence
   | .refresh => .never
   | .name => .never
   | .look => .upTo lookMs
@@ -3666,23 +3712,35 @@ def awaitsOf (P : Process) : Call → Await
 
 /-- **No file system holds up a daemon's loop** (`loop_off_disk`), of its process (`P`): every call
 its loop would make that can wait on a disk or on another process, a write or a removal of its
-files, its log's lines among them, a refresh of their times, the name a line says, a look at its
-program's foreground and an upgrade's probe, it hands to one of the threads it starts as its image
-starts (`writers`), and makes none itself unless that thread could not start, as on a host at its
-limit of processes: it then makes that thread's calls itself until a try to start it again succeeds,
-and it tries again at a deadline of its poll, and not after a nap, as long after each try that
-failed as it naps after a failed round (`Failures.nap`), so that a host that stays at its limit
-costs it a try a second, and the thread is back within a second of the host's having room; calls
-that wait on different things, the disk, the log, another process's memory or a binary it runs
-(`Call.writer`), go to different threads, so that none waits behind another; and its loop waits for
-a call only as `awaitsOf` says, so that a disk or a process that stalls holds up its answers to its
-clients and the output it relays no longer than that: at a fence, which steps no event while it
-waits, `P.diskWaitMs`; for a look, `lookMs`; and for an upgrade's probe, `P.probeMs + P.probeMs`. -/
+files, its log's lines among them, the placement an ending is told after, a refresh of their times,
+the name a line says, a look at its program's foreground and an upgrade's probe, it hands to one of
+the threads it starts as its image starts (`writers`), and makes none itself unless that thread
+could not start, as on a host at its limit of processes: it then makes that thread's calls itself
+until a try to start it again succeeds, and it tries again at a deadline of its poll, and not after
+a nap, as long after each try that failed as it naps after a failed round (`Failures.nap`), so that
+a host that stays at its limit costs it a try a second, and the thread is back within a second of
+the host's having room; calls that wait on different things, the disk and the device its saves flush
+to, the file system alone, the log, another process's memory or a binary it runs (`Call.writer`), go
+to different threads, so that none waits behind another, a placement behind no flush
+(`placement_apart`); and its loop waits for a call only as `awaitsOf` says, so that a disk or a
+process that stalls holds up its answers to its clients and the output it relays no longer than
+that: at a fence, which steps no event while it waits, `P.diskWaitMs`; for a look, `lookMs`; and for
+an upgrade's probe, `P.probeMs + P.probeMs`. -/
 @[expose, reducible]
 def OffDisk (P : Process) : Prop :=
   (∀ c : Call, ∃ w ∈ P.writers, P.callOn c = some w) ∧
     (∀ c c' : Call, c.writer ≠ c'.writer → P.callOn c ≠ P.callOn c') ∧
     (∀ c : Call, P.awaits c = awaitsOf P c) ∧ P.restartAfter = Failures.nap P
+
+/-- **A final screen's save is a placement exactly where its fence flushes none**
+(`placement_apart`), of a daemon's process (`P`): the save of the final screen that a fence waits
+for is a placement, a call of its own, exactly where the fence flushes none (`Disk.flushes`), as
+telling how the session ended does, and a write of the disk's where the fence flushes it, so that
+the placement an ending is told after goes to a thread no flushed save goes to (`loop_off_disk`,
+`Call.writer`), and waits behind no flush under way. -/
+@[expose, reducible]
+def PlacementApart (P : Process) : Prop :=
+  ∀ f, P.finalCall f = if Disk.flushes f .final = true then .write .final else .place
 
 /-- The bytes of the lines a daemon holds for its log, of a measure of each line's (`size`). -/
 @[expose]

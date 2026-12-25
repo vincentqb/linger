@@ -99,20 +99,29 @@ def readCkpt (name : String) : IO (Option ByteArray) := do
 
 /-! ## The name's final screen
 
-`Paths.finalPath`, in the checkpoint's format and replaced whole and durably as a checkpoint is:
-the terminal a session's program left when it ended by itself (`Effect.finalScreen`), which a
-capture shows once the session has ended and nothing ever resumes. Only the daemon that holds the
-name writes it, before anyone hears how the program ended; the next session that takes the name,
+`Paths.finalPath`, in the checkpoint's format and replaced whole as a checkpoint is: the terminal
+a session's program left when it ended by itself (`Effect.finalScreen`), which a capture shows
+once the session has ended and nothing ever resumes. Only the daemon that holds the name writes
+it: in place, flushed to no device, before anyone hears how the program ended, and durably after,
+before it gives the name up (`flushes_follow`); the next session that takes the name,
 by a start or a rename, removes it, as a daemon that takes over an upgraded session removes one an
 older linger left, and a kill discards it. -/
 
-/-- Leave the snapshot of the session machine `M`'s state as the name's final screen, whole and
-durably: its terminal and record fields, with the directory the daemon recorded it started in,
-since its program has ended, so no live directory remains to read. -/
-def saveFinal {Plan : Type} (M : Session.Machine Terminal.Vt.Vt Plan) (name : String)
+/-- Leave the snapshot of the session machine `M`'s state as the name's final screen, whole: its
+terminal and record fields, with the directory the daemon recorded it started in, since its
+program has ended, so no live directory remains to read. Durably when `flush`
+(`Os.Shell.replaceFile`), and otherwise flushing nothing (`Os.Shell.placeFile`), as the save an
+ending waits for before it is told, which waits for no flush (`flushes_follow`): every process on
+the host then reads it, and a crash may leave none, or one the device never got, until the flushed
+save that follows it returns. -/
+def saveFinal {Plan : Type} (M : Session.Machine Terminal.Vt.Vt Plan) (name : String) (flush : Bool)
     (st : M.State) : IO Unit := do
-  Os.Shell.replaceFile Linger.Os.Env.fileMode (← Paths.finalPath name)
-      (Linger.Session.store.save (M.snapshot st))
+  let path ← Paths.finalPath name
+  let bytes := Linger.Session.store.save (M.snapshot st)
+  if flush then
+    Os.Shell.replaceFile Linger.Os.Env.fileMode path bytes
+  else
+    Os.Shell.placeFile Linger.Os.Env.fileMode path bytes
 
 /-- What a read of the name's final screen found (`Os.Shell.readFound`): its bytes; no file, which
 `ENOENT` alone says; or why the read failed, which never reads as no file. -/

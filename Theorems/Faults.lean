@@ -491,6 +491,23 @@ theorem late_writes_undone_rejects_always :
       (fun k => by cases k <;> decide +kernel) .final (by decide +kernel)
   exact absurd undone (by decide +kernel)
 
+theorem flushes_follow : Session.Disk.FlushesFollow Session.process := rfl
+
+theorem flushes_follow_rejects_tell :
+    ¬Session.Disk.FlushesFollow (Process.flushesToTell Session.process) := by
+  intro h
+  exact absurd (congrFun (congrFun h .tell) .final) (by decide)
+
+theorem flushes_follow_rejects_begin :
+    ¬Session.Disk.FlushesFollow (Process.flushesToBegin Session.process) := by
+  intro h
+  exact absurd (congrFun (congrFun h .begin) .record) (by decide)
+
+theorem flushes_follow_rejects_unflushed :
+    ¬Session.Disk.FlushesFollow (Process.releasesUnflushed Session.process) := by
+  intro h
+  exact absurd (congrFun (congrFun h .release) .final) (by decide)
+
 theorem failures_survived : Session.Failures.Survived Session.process :=
   ⟨rfl, rfl, rfl, rfl⟩
 
@@ -554,6 +571,10 @@ theorem loop_off_disk_rejects_probes :
     ¬Session.Loop.OffDisk (Process.probesOnLoop Session.process) :=
   loop_off_disk_rejects_on_loop .probe
 
+theorem loop_off_disk_rejects_places :
+    ¬Session.Loop.OffDisk (Process.placesOnLoop Session.process) :=
+  loop_off_disk_rejects_on_loop .place
+
 theorem loop_off_disk_rejects_no_writers :
     ¬Session.Loop.OffDisk (Process.startsNoWriters Session.process) := by
   intro h
@@ -569,6 +590,11 @@ theorem loop_off_disk_rejects_looks_behind_log :
     ¬Session.Loop.OffDisk (Process.looksBehindLog Session.process) := by
   intro h
   exact h.2.1 .look (.write .log) (by decide) rfl
+
+theorem loop_off_disk_rejects_places_behind_saves :
+    ¬Session.Loop.OffDisk (Process.placesBehindSaves Session.process) := by
+  intro h
+  exact h.2.1 .place (.write .checkpoint) (by decide) rfl
 
 theorem loop_off_disk_rejects_waits_on_log :
     ¬Session.Loop.OffDisk (Process.waitsOnLog Session.process) := by
@@ -589,6 +615,27 @@ theorem loop_off_disk_rejects_restarts_uncapped :
     ¬Session.Loop.OffDisk (Process.restartsUncapped Session.process) := by
   intro h
   exact absurd (congrFun h.2.2.2 (some Session.Failures.napCapMs)) (by decide +kernel)
+
+theorem placement_apart : Session.Loop.PlacementApart Session.process := fun _ => rfl
+
+theorem placement_apart_rejects_as_saves :
+    ¬Session.Loop.PlacementApart (Process.placesAsSaves Session.process) := by
+  intro h
+  exact absurd (h .tell) (by decide)
+
+theorem placement_apart_rejects_saves_placed :
+    ¬Session.Loop.PlacementApart (Process.savesAsPlacements Session.process) := by
+  intro h
+  exact absurd (h .release) (by decide)
+
+/-- A corollary of `placement_apart` and `loop_off_disk`: an ending is told behind no flush. No
+call that may wait on the device its saves flush to goes to the thread of the placement that
+telling an ending waits for. -/
+theorem told_behind_no_flush (c : Session.Loop.Call) (onDisk : c.writer = .disk) :
+    Session.process.callOn c ≠ Session.process.callOn (Session.process.finalCall .tell) := by
+  have placed : Session.process.finalCall .tell = .place := placement_apart .tell
+  rw [placed]
+  exact loop_off_disk.2.1 c .place (by rw [onDisk]; decide)
 
 theorem log_lines_told : Session.Loop.LinesTold Session.process := Session.Loop.lines_told_holds
 
@@ -641,5 +688,20 @@ theorem log_lines_told_rejects_exit :
     ¬Session.Loop.LinesTold (Process.exitsUndrained Session.process) := by
   intro h
   exact absurd h.2.2.2 (by decide)
+
+theorem log_lines_told_rejects_before_final :
+    ¬Session.Loop.LinesTold (Process.releasesBeforeFinal Session.process) := by
+  intro h
+  exact absurd (congrFun (congrFun h.2.2.1 .release) .final) (by decide)
+
+/-- A corollary of `log_lines_told`, which states the writes each fence waits for: a fence waits
+for each save it flushes (`Disk.flushes`), so that the name and the image are given up only once
+the device holds each save flushed for them, the flushed saves that follow what an ending and a
+start told among them (`flushes_follow`). -/
+theorem flushed_awaited (f : Session.Disk.Fence) (k : Session.Disk.Kind)
+    (flushed : Session.Disk.flushes f k = true) : Session.process.fenceWaits f k = true := by
+  rw [log_lines_told.2.2.1]
+  revert flushed
+  cases f <;> cases k <;> decide
 
 end Linger

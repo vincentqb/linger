@@ -114,15 +114,17 @@ structure RecordFile (M : Session.Machine Terminal.Vt.Vt Plan) where
   load : IO (Option (List UInt8))
   /-- Replace the record. -/
   save : Linger.Session.Record → IO Unit
-  /-- Replace the record, flushing nothing, unless the check it is given says no right before the
-  replacement's commit, which then throws and leaves the record as it was. -/
-  placeIf : IO Bool → Linger.Session.Record → IO Unit
+  /-- Replace the record, durably when the flag it is given first says to flush it and flushing
+  nothing otherwise, unless the check it is given says no right before the replacement's commit,
+  which then throws and leaves the record as it was. -/
+  writeIf : Bool → IO Bool → Linger.Session.Record → IO Unit
   /-- Put back the bytes `load` gave, or remove the record when it gave none. -/
   restore : Option (List UInt8) → IO Unit
   /-- The bytes of the name's final screen, or `none` when there is none. -/
   loadFinal : IO (Option ByteArray)
-  /-- Leave the session's terminal as the name's final screen. -/
-  saveFinal : M.State → IO Unit
+  /-- Leave the session's terminal as the name's final screen, durably when the flag it is given
+  says to flush it and flushing nothing otherwise. -/
+  saveFinal : Bool → M.State → IO Unit
   /-- Put back what `loadFinal` gave, or remove the final screen when it gave none. -/
   restoreFinal : Option ByteArray → IO Unit
   /-- Remove the final screen unless the check it is given says no right before the removal, which
@@ -576,7 +578,8 @@ claim's wait, and one that tells nothing then owns the name as far as this daemo
 says so. The name's end record says the program runs before it starts and how it ended before the
 locks are released. A start waits for no flush and for no save (`Process.begins`, `one_owner`): its
 first writes, the previous final screen's removal and the record that says its program runs, each
-flushed to no device (`RecordFile.placeIf`), wait at the begin fence (`beginFence`): one that fails
+flushed to no device, as the session's process says of the begin fence (`Process.fenceFlushes`,
+`flushes_follow`, `RecordFile.writeIf`), wait at the begin fence (`beginFence`): one that fails
 in time starts nothing, which its command hears as linger's own failure; writes that do not all
 land within the fence's wait start nothing, which its command hears at once as a time limit that
 ran out, 124 (`Process.unsaved`), while the daemon holds the name until they are over, putting back
@@ -848,9 +851,12 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
       -- A start waits for no flush and for no save: the begin fence waits for its two first
       -- writes alone, and the process begins the session's program whether or not a save on disk
       -- holds the session (`Process.begins`, `one_owner`), the checkpoint a resume loaded or, for
-      -- a new session, none yet, whose first save is its loop's (`run`).
+      -- a new session, none yet, whose first save is its loop's (`run`). The record is flushed
+      -- as the process says a save the begin fence waits for is, to no device (`flushes_follow`).
+      let flush := Linger.Session.process.fenceFlushes .begin .record
       let some _ ←
-        beginFence [(.final, record.dropFinalIf), (.record, (record.placeIf · (.running none)))]
+        beginFence
+            [(.final, record.dropFinalIf), (.record, (record.writeIf flush · (.running none)))]
             decided undo | return
       unless Linger.Session.process.begins restore.isSome do
         let why := "no save holds it"

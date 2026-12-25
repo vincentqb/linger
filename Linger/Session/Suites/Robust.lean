@@ -1610,15 +1610,19 @@ told ended at the fence's deadline all the same (`late_disk_told`): a watcher at
 hears the program's status, no sooner than the session's process waits at the fence and while the
 final screen is not on disk, and the daemon's log says so; its daemon then holds the name,
 answering `wait` with that status and a capture with the screen the program left, from memory,
-until the write is over: failed here, its temporary file gone (`readFifo`), which the daemon's log
-reports, and then the daemon lets the name go, and what the write carried holds that screen. -/
+until its writes are over: the one the fence waited for failed here, its temporary file gone
+(`readFifo`), which the daemon's log reports, and what it carried holds that screen; the flushed
+save that follows what the ending told (`flushes_follow`) then makes that file afresh and lands,
+and only then the daemon lets the name go, so that the final screen on disk holds that screen,
+which a capture shows with no daemon to answer. -/
 private def lateFinal (e : Env) : IO Unit := do
   let name := "late-final"
   let fifo := s!"{e.dir}/{name}.final.tmp"
   let sink := s!"{e.dir}/{name}.read"
   let what :=
     "a program's ending is told at the tell fence's deadline while its final screen is not on \
-      disk, and its daemon holds the name until that write is over"
+      disk, and its daemon holds the name until that write is over and the flushed save that \
+      follows it has left the final screen on disk"
   let (startRc, _, _) ←
     e.cli #["start", name, "/bin/sh", "-c", "read x; echo final-$((40+2)); exit 3"]
   let made ← plantFifo fifo
@@ -1646,6 +1650,9 @@ private def lateFinal (e : Env) : IO Unit := do
       let freed ← await s!"the daemon of {name} to let the name go" (gone daemon)
       let failed := has (← e.log name) "saving the final screen failed"
       let saved ← screenShows sink "final-42"
+      -- the flushed save, asked once the fence decided, landed before the name went
+      let kept ← screenShows s!"{e.dir}/{name}.final" "final-42"
+      let after := has (← e.out #["capture", name]) "final-42"
       expect
           (startRc == 0 && made && watched && told && toldMs ≥ Linger.Session.Disk.waitMs &&
             viewerCode == 3 &&
@@ -1656,10 +1663,74 @@ private def lateFinal (e : Env) : IO Unit := do
             read == some 0 &&
             freed &&
             failed &&
-            saved)
+            saved &&
+            kept &&
+            after)
           s!"{what} (told={told} in {toldMs} ms, viewer {viewerCode}, logged={logged}, wait \
           {waitRc}, captured={captured}, held={held}, read={read}, freed={freed}, \
-          failed={failed}, saved={saved})"
+          failed={failed}, saved={saved}, kept={kept}, after={after})"
+
+/-- A program that ends by itself while a save holds the disk's writer, its end record's, which
+the disk holds up (`stallRecord`), is told ended at once (`placement_apart`, `loop_off_disk`): the
+placement of its final screen, which the telling waits for, runs on the placements' thread, behind
+no save, so that a watcher attached at the end hears the program's status well within the tell
+fence's wait, with the final screen in place, which holds the screen the program left, and the
+daemon's log says nothing of a final screen that is not on disk. Once the record's write is over,
+the daemon lets the name go, the record says how the program ended, and a capture shows that
+screen with no daemon to answer. Only `/proc` shows that a thread of the daemon waits in its open
+of the FIFO as the program ends (`waitsInOpen`): where there is none, the check says SKIP. -/
+private def toldBehindSave (e : Env) : IO Unit := do
+  let name := "told-behind"
+  let fifo := s!"{e.dir}/{name}.end.tmp"
+  let what :=
+    "a program's ending is told at once, its final screen in place, while a save holds the disk's \
+      writer"
+  let stalled ← stallRecord e name "read y; echo final-$((40+2)); exit 3"
+  holding e name fifo what fun daemon => do
+      let waits ←
+        match ← waitsInOpen daemon.pid with
+        | none =>
+          pure none
+        | some _ =>
+          some <$>
+              await s!"a thread of the daemon of {name} to wait in its open of {fifo}"
+                (return (← waitsInOpen daemon.pid) == some true)
+      let viewer ← e.spawn #["attach", "--read-only", name]
+      let (watched, told, toldMs, viewerCode) ←
+        try
+          let watching ← e.awaitClients name 1
+          let shown ← IO.mkRef ByteArray.empty
+          let began ← Os.Shell.monotonicMs
+          let (sendRc, _, _) ← e.cli #["send", name, "go\n"]
+          let told ← viewer.awaitText shown (hasText · "ended (status 3)")
+          let toldMs := (← Os.Shell.monotonicMs) - began
+          pure (watching && sendRc == 0, told, toldMs, ← viewer.awaitExit)
+        finally
+          viewer.bye (sendDetach := false)
+      -- as the ending is told, the final screen is in place and the save still holds the writer
+      let placed ← screenShows s!"{e.dir}/{name}.final" "final-42"
+      let still ← waitsInOpen daemon.pid
+      let logged := has (← e.log name) "the session's final screen is not on disk"
+      let held ← daemon.alive
+      let read ← readFifo fifo s!"{e.dir}/{name}.read"
+      let freed ← await s!"the daemon of {name} to let the name go" (gone daemon)
+      let recorded ← recordEnded s!"{e.dir}/{name}.end" 3
+      let after := has (← e.out #["capture", name]) "final-42"
+      expectMeasured waits.isSome
+          (stalled && waits != some false && watched && told &&
+            toldMs < Linger.Session.Disk.waitMs &&
+            viewerCode == 3 &&
+            placed &&
+            still != some false &&
+            !logged &&
+            held &&
+            read == some 0 &&
+            freed &&
+            recorded &&
+            after)
+          s!"{what} (stalled={stalled}, waits in its open={waits} and then {still}, told={told} in \
+          {toldMs} ms, viewer {viewerCode}, placed={placed}, logged={logged}, held={held}, \
+          read={read}, freed={freed}, recorded={recorded}, after={after})"
 
 /-- A session a signal to its daemon saved, whose checkpoint the disk holds up past the release
 fence, keeps its name until the checkpoint's write is over (`late_disk_told`): its daemon says
@@ -3206,18 +3277,18 @@ def run : IO UInt32 :=
     together
         [busyChecks (← e.apart "busy"), heldClaim (← e.apart "claim"), heldReads (← e.apart "held"),
           lateRecord (← e.apart "late-record"), lateFinal (← e.apart "late-final"),
-          lateCheckpoint (← e.apart "late-ckpt"), lateSaveTold (← e.apart "late-save"),
-          cadenceTold (← e.apart "cadence"), headListed (← e.apart "head"),
-          lateTwice (← e.apart "late-twice"), lateVisit (← e.apart "late-visit"),
-          lateResume (← e.apart "late-resume"), lateSend (← e.apart "late-send"),
-          lateClaim (← e.apart "late-claim"), lostKill (← e.apart "lost-kill"),
-          stalledKill (← e.apart "stalled-kill"), unheldStart (← e.apart "unheld-start"),
-          lateBegin (← e.apart "late-begin"), lateResumeBegin (← e.apart "late-begin-resume"),
-          stoppedClaim (← e.apart "stopped-claim"), fullQueue (← e.apart "full"),
-          busyHolder (← e.apart "holder"), failedRounds (← e.apart "failed-rounds"),
-          threadlessCommand (← e.apart "threadless"), threadRestart (← e.apart "restart"),
-          stalledLog (← e.apart "stalled-log"), stalledNames (← e.apart "stalled-names"),
-          admissionPressure e, mainChecks e]
+          toldBehindSave (← e.apart "told-behind"), lateCheckpoint (← e.apart "late-ckpt"),
+          lateSaveTold (← e.apart "late-save"), cadenceTold (← e.apart "cadence"),
+          headListed (← e.apart "head"), lateTwice (← e.apart "late-twice"),
+          lateVisit (← e.apart "late-visit"), lateResume (← e.apart "late-resume"),
+          lateSend (← e.apart "late-send"), lateClaim (← e.apart "late-claim"),
+          lostKill (← e.apart "lost-kill"), stalledKill (← e.apart "stalled-kill"),
+          unheldStart (← e.apart "unheld-start"), lateBegin (← e.apart "late-begin"),
+          lateResumeBegin (← e.apart "late-begin-resume"), stoppedClaim (← e.apart "stopped-claim"),
+          fullQueue (← e.apart "full"), busyHolder (← e.apart "holder"),
+          failedRounds (← e.apart "failed-rounds"), threadlessCommand (← e.apart "threadless"),
+          threadRestart (← e.apart "restart"), stalledLog (← e.apart "stalled-log"),
+          stalledNames (← e.apart "stalled-names"), admissionPressure e, mainChecks e]
 
 /-- The robust suite's checks of a log and a names directory that would hold up the daemon's loop
 (`stalledLog`, `stalledNames`) alone, as `suites robust stalls` runs them. -/

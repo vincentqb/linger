@@ -141,19 +141,19 @@ that landed was asked, in seconds since the epoch, once one has; an upgrade carr
 
 ## Capture
 
-`linger capture NAME` prints a session's screen, and `--history` its scrollback too. What it
-prints depends on neither timing nor who was attached. A live session's daemon answers it. When
-a program ends by itself, its daemon keeps the screen it left as the name's final screen before
-anyone hears how it ended, and a capture shows that screen until the next session takes the name,
+`linger capture NAME` prints a session's screen, and `--history` its scrollback too. What it prints
+depends on neither timing nor who was attached. A live session's daemon answers it. When a program
+ends by itself, its daemon keeps the screen it left as the name's final screen before anyone hears
+how it ended, waiting for no flush, of that screen, which follows before the daemon lets the name
+go, or of any save under way, and a capture shows that screen until the next session takes the name,
 by a start or a rename, or a kill discards it. A kill leaves none, so a capture after a kill finds
 no session. A capture that meets a daemon as it ends, one that goes before it answers, is answered
 as if it came after the ending: it looks at the name again while the ending holds it. A name held
-for thirty seconds with no daemon answering gets the answer `wait` gives one, no answer, with
-status 125. An attach, or a `serve-table`, that meets a daemon as it ends, one that hangs up before
-it says what it is or closes the attach before it lets it in, looks at the name in the same way,
-then shows the screen the program left and says how it ended, as one that came after the ending
-does; a name held for thirty seconds with no daemon saying what it is refuses the attach, saying
-why.
+for thirty seconds with no daemon answering gets the answer `wait` gives one, no answer, with status
+125. An attach, or a `serve-table`, that meets a daemon as it ends, one that hangs up before it says
+what it is or closes the attach before it lets it in, looks at the name in the same way, then shows
+the screen the program left and says how it ended, as one that came after the ending does; a name
+held for thirty seconds with no daemon saying what it is refuses the attach, saying why.
 
 Another linger reading a session's files holds its name while it reads, which a loaded host
 slows, and so does a session as it ends. A command that reads them waits for such a holder:

@@ -371,7 +371,7 @@ for tie in \
   'rt := [{] rt with ptyOpen := false [}] closed := true' \
   'let stop := Linger[.]Session[.]process[.]stopOf heard let [(]fenced, told[)] := Linger[.]Session[.]process[.]endOfRound stop ended if fenced then for c in rt[.]conns do' \
   'events := events [+][+] fences events := events [+][+] told return [(]rt, events[)]' \
-  '[|] [.]record r => do let records ← rt[.]records[.]ask [.]record [(]rt[.]saveRecord r[)] return [(][{] rt with records, final := some r, recorded := true, asked := withKind rt[.]asked [.]record [}], [(][)][)]'; do
+  '[|] [.]record r => do let records ← rt[.]records[.]ask [(][.]write [.]record[)] [(]rt[.]saveRecord r[)] return [(][{] rt with records, final := some r, recorded := true, asked := withKind rt[.]asked [.]record [}], [(][)][)]'; do
   flat_has "$daemon_code" "$tie" \
     || fail "a stop signal ends a daemon other than as the session's event, or its end record is not the session's: $tie"
 done
@@ -392,11 +392,13 @@ done
     ':!Linger/*/WorldCode/Checks.lean' \
     | grep -vc '^Linger/Session/WorldCode/Daemon/Loop[.]lean:[0-9]*:  kill signalGroup signalSession signalRead ')" -eq 1 ] \
   || fail "the program reads the signal pipe other than once a round, in the daemon's poll, as Os.Signal.Piped's reads"
-# A daemon's checkpoint saves and record writes start on the disk's writer, as the process's `ask`
-# decides (`bounded`): while one runs, a later one waits in place of any that waited, so a slow
-# disk holds up no answer and writes never queue.
-flat_has "$daemon_code" 'def Offloop[.]ask [(]w : Offloop[)] [(]k : Linger[.]Session[.]Disk[.]Kind[)] [(]write : IO Unit[)] : IO Offloop := do match Linger[.]Session[.]process[.]ask w write with [|] [(]w, none[)] => return w [|] [(]w, some write[)] => return [{] w with running := some [(]← Writers[.]call [(][.]write k[)] write[)] [}]' \
-  || fail "an off-loop write starts other than as Session.process.ask decides, on the disk's writer"
+# A daemon's checkpoint saves and record writes start on the writer of the call each is, the
+# disk's, as the process's `ask` decides (`bounded`): while one runs, a later one waits in place
+# of any that waited, so a slow disk holds up no answer and writes never queue; each write is held
+# with its call, so that the one that waited starts on its own call's writer.
+flat_has "$daemon_code" 'def Offloop[.]ask [(]w : Offloop[)] [(]c : Linger[.]Session[.]Loop[.]Call[)] [(]write : IO Unit[)] : IO Offloop := do match Linger[.]Session[.]process[.]ask w [(]c, write[)] with [|] [(]w, none[)] => return w [|] [(]w, some [(]c, write[)][)] => return [{] w with running := some [(]← Writers[.]call c write[)] [}]' \
+  && flat_has "$daemon_code" 'abbrev Offloop : Type := Linger[.]Session[.]Offloop [(]Task [(]Except IO[.]Error Unit[)][)] [(]Linger[.]Session[.]Loop[.]Call × IO Unit[)]' \
+  || fail "an off-loop write starts other than as Session.process.ask decides, on the writer of the call it is"
 # No file system holds up a daemon's loop (`loop_off_disk`): each call its loop makes that can wait
 # on a disk or on another process, a write or a removal of its files, its log's lines among them, a
 # refresh of their times, the name a line says, a look at its program's foreground and an
@@ -429,14 +431,14 @@ loop_disk="$(code_grep 'rt[.](saveCkpt|dropCkpt|saveFinal|dropFinal|saveRecord|r
     'Linger/Session/WorldCode/Daemon/Loop.lean' | sed -E 's/^[^:]+:[0-9]+:[[:space:]]*//')"
 expected_loop_disk='rt.saveCkpt st wall
 rt.dropCkpt
-rt.saveFinal st
+rt.saveFinal flush st
 rt.dropFinal
-let records ← rt.records.ask .record (rt.saveRecord (.running (some seen)))
+(rt.finalWrite (Linger.Session.process.fenceFlushes f .final) st)
+let records ← rt.records.ask (.write .record) (rt.saveRecord (.running (some seen)))
 let rt ← rt.askSave (rt.saveWrite st ask.wall) ask
 let rt ← rt.askSave rt.dropWrite (← SaveAsk.now false)
-let finals ← rt.finals.ask .final (rt.finalWrite st)
-let finals ← rt.finals.ask .final rt.dropFinalWrite
-let records ← rt.records.ask .record (rt.saveRecord r)
+let finals ← rt.finals.ask (.write .final) rt.dropFinalWrite
+let records ← rt.records.ask (.write .record) (rt.saveRecord r)
 let refreshing ← Writers.call .refresh rt.refreshFiles
 let rt ← rt.askSave (rt.saveWrite rt.st ask.wall) ask
 rt ← rt.askSave (rt.saveWrite rt.st ask.wall) ask'
@@ -445,12 +447,12 @@ rt ← rt.askSave (rt.saveWrite rt.st ask.wall) ask'
 $loop_disk"
 # A write of the checkpoint reaches its writer through `Rt.askSave`, which hands it on as `saves`
 # does and keeps what the session is told of it beside it (`saves_told`).
-flat_has "$loop_code" 'def Rt[.]askSave [(]rt : Rt M[)] [(]write : IO Unit[)] [(]ask : SaveAsk[)] : IO [(]Rt M[)] := do let saves ← rt[.]saves[.]ask [.]checkpoint write return [{] rt with saves, saveAsks := if rt[.]saves[.]running[.]isSome then [(]rt[.]saveAsks[.]1, some ask[)] else [(]some ask, none[)] [}]' \
+flat_has "$loop_code" 'def Rt[.]askSave [(]rt : Rt M[)] [(]write : IO Unit[)] [(]ask : SaveAsk[)] : IO [(]Rt M[)] := do let saves ← rt[.]saves[.]ask [(][.]write [.]checkpoint[)] write return [{] rt with saves, saveAsks := if rt[.]saves[.]running[.]isSome then [(]rt[.]saveAsks[.]1, some ask[)] else [(]some ask, none[)] [}]' \
   || fail "the daemon's loop hands a write of the checkpoint to other than the checkpoint's writer"
 for tie in \
   'private def Rt[.]saveWrite [(]rt : Rt M[)] [(]st : M[.]State[)] [(]wall : Nat[)] : IO Unit := do try rt[.]saveCkpt st wall catch err =>' \
   'private def Rt[.]dropWrite [(]rt : Rt M[)] : IO Unit := do try rt[.]dropCkpt catch err =>' \
-  'private def Rt[.]finalWrite [(]rt : Rt M[)] [(]st : M[.]State[)] : IO Unit := do try rt[.]saveFinal st catch err =>' \
+  'private def Rt[.]finalWrite [(]rt : Rt M[)] [(]flush : Bool[)] [(]st : M[.]State[)] : IO Unit := do try rt[.]saveFinal flush st catch err =>' \
   'private def Rt[.]dropFinalWrite [(]rt : Rt M[)] : IO Unit := do try rt[.]dropFinal catch err =>' \
   'let some rt ← current[.]get [|] return [.]pure [(]← job[.]toBaseIO[)] let some w := [(]Linger[.]Session[.]process[.]callOn c[)][.]bind [(]List[.]lookup · rt[.]workers[)] [|] return [.]pure [(]← job[.]toBaseIO[)]' \
   'for w in Linger[.]Session[.]process[.]writers do match ← [(]Worker[.]start s!"[^"]*"[)][.]toBaseIO with [|] [.]ok worker => workers := workers [+][+] [[][(]w, worker[)][]] [|] [.]error err => absent := absent [+][+] [[]w[]] writeLine [(]missingLine err[)]' \
@@ -599,8 +601,8 @@ flat_has "$daemon_code" 'private def executeEffect [(]st : M[.]State[)] [(]rt : 
 for tie in \
   '[|] [.]checkpoint => do let ask ← SaveAsk[.]now true let rt ← rt[.]askSave [(]rt[.]saveWrite st ask[.]wall[)] ask return [(][{] rt with asked := withKind rt[.]asked [.]checkpoint [}], [(][)][)]' \
   'private def Rt[.]saveWrite [(]rt : Rt M[)] [(]st : M[.]State[)] [(]wall : Nat[)] : IO Unit := do try rt[.]saveCkpt st wall catch err =>' \
-  'match Linger[.]Session[.]process[.]done w with [|] [(]w, some write[)] => return [(][{] w with running := some [(]← Writers[.]call [(][.]write k[)] write[)] [}], some ended[)]' \
-  'let status := M[.]status rt[.]st let ask := Linger[.]Session[.]Record[.]askStart rt[.]ask status[.]asks now let seen := [{] status with askedAt := ask[.]join [}] if rt[.]published == some seen then return [{] rt with ask [}] let records ← rt[.]records[.]ask [.]record [(]rt[.]saveRecord [(][.]running [(]some seen[)][)][)] return [{] rt with records, published := some seen, ask [}]' \
+  'match Linger[.]Session[.]process[.]done w with [|] [(]w, some [(]c, write[)][)] => return [(][{] w with running := some [(]← Writers[.]call c write[)] [}], some ended[)]' \
+  'let status := M[.]status rt[.]st let ask := Linger[.]Session[.]Record[.]askStart rt[.]ask status[.]asks now let seen := [{] status with askedAt := ask[.]join [}] if rt[.]published == some seen then return [{] rt with ask [}] let records ← rt[.]records[.]ask [(][.]write [.]record[)] [(]rt[.]saveRecord [(][.]running [(]some seen[)][)][)] return [{] rt with records, published := some seen, ask [}]' \
   'let now ← monotonicMs let events ← observing rt. login events rt ← pump rt. [(]events [+][+] [[][.]tick now[]][)]' \
   'rt ← flushPty rt if !rt[.]exiting then rt ← publish rt now latest[.]set rt'; do
   flat_has "$daemon_code" "$tie" \

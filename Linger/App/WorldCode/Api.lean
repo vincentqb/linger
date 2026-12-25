@@ -228,7 +228,7 @@ private abbrev socketWaitCapMs : Nat := Linger.App.client.socketWaitCapMs
 
 /-- The name's end record on disk, as a daemon of linger's session machine keeps it. -/
 private def recordFile (name : String) : Daemon.RecordFile Session.impl :=
-  { load := Record.load name, save := Record.save name, placeIf := Record.placeIf name,
+  { load := Record.load name, save := Record.save name, writeIf := Record.writeIf name,
     restore := Record.restore name, loadFinal := Resume.readFinal name,
     saveFinal := Resume.saveFinal Session.impl name, restoreFinal := Resume.restoreFinal name,
     dropFinalIf := Resume.dropFinalIf name }

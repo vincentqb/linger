@@ -771,6 +771,7 @@ private theorem kill_told_within_parts (gone : UInt32 → Nat → Nat → Bool) 
   · rw [Session.Loop.off_disk_holds.2.2.1 c] at upTo
     cases c with
     | write k => simp [Session.Loop.awaitsOf] at upTo
+    | place => simp [Session.Loop.awaitsOf] at upTo
     | refresh => simp [Session.Loop.awaitsOf] at upTo
     | name => simp [Session.Loop.awaitsOf] at upTo
     | look =>

@@ -7139,6 +7139,20 @@ theorem late_writes_undone_rejects_kept :
 theorem late_writes_undone_rejects_always :
     ¬Session.Disk.Undone (Process.undoesAlways Session.process) := by sorry
 
+theorem flushes_follow : Session.Disk.FlushesFollow Session.process := by sorry
+
+@[kills flushes_follow]
+theorem flushes_follow_rejects_tell :
+    ¬Session.Disk.FlushesFollow (Process.flushesToTell Session.process) := by sorry
+
+@[kills flushes_follow]
+theorem flushes_follow_rejects_begin :
+    ¬Session.Disk.FlushesFollow (Process.flushesToBegin Session.process) := by sorry
+
+@[kills flushes_follow]
+theorem flushes_follow_rejects_unflushed :
+    ¬Session.Disk.FlushesFollow (Process.releasesUnflushed Session.process) := by sorry
+
 theorem failures_survived : Session.Failures.Survived Session.process := by sorry
 
 @[kills failures_survived]
@@ -7192,6 +7206,10 @@ theorem loop_off_disk_rejects_probes :
     ¬Session.Loop.OffDisk (Process.probesOnLoop Session.process) := by sorry
 
 @[kills loop_off_disk]
+theorem loop_off_disk_rejects_places :
+    ¬Session.Loop.OffDisk (Process.placesOnLoop Session.process) := by sorry
+
+@[kills loop_off_disk]
 theorem loop_off_disk_rejects_no_writers :
     ¬Session.Loop.OffDisk (Process.startsNoWriters Session.process) := by sorry
 
@@ -7202,6 +7220,10 @@ theorem loop_off_disk_rejects_looks_behind_saves :
 @[kills loop_off_disk]
 theorem loop_off_disk_rejects_looks_behind_log :
     ¬Session.Loop.OffDisk (Process.looksBehindLog Session.process) := by sorry
+
+@[kills loop_off_disk]
+theorem loop_off_disk_rejects_places_behind_saves :
+    ¬Session.Loop.OffDisk (Process.placesBehindSaves Session.process) := by sorry
 
 @[kills loop_off_disk]
 theorem loop_off_disk_rejects_waits_on_log :
@@ -7218,6 +7240,16 @@ theorem loop_off_disk_rejects_restarts_at_once :
 @[kills loop_off_disk]
 theorem loop_off_disk_rejects_restarts_uncapped :
     ¬Session.Loop.OffDisk (Process.restartsUncapped Session.process) := by sorry
+
+theorem placement_apart : Session.Loop.PlacementApart Session.process := by sorry
+
+@[kills placement_apart]
+theorem placement_apart_rejects_as_saves :
+    ¬Session.Loop.PlacementApart (Process.placesAsSaves Session.process) := by sorry
+
+@[kills placement_apart]
+theorem placement_apart_rejects_saves_placed :
+    ¬Session.Loop.PlacementApart (Process.savesAsPlacements Session.process) := by sorry
 
 theorem log_lines_told : Session.Loop.LinesTold Session.process := by sorry
 
@@ -7256,6 +7288,10 @@ theorem log_lines_told_rejects_release :
 @[kills log_lines_told]
 theorem log_lines_told_rejects_exit :
     ¬Session.Loop.LinesTold (Process.exitsUndrained Session.process) := by sorry
+
+@[kills log_lines_told]
+theorem log_lines_told_rejects_before_final :
+    ¬Session.Loop.LinesTold (Process.releasesBeforeFinal Session.process) := by sorry
 
 theorem status_declared : App.StatusDeclared Display.status Display.listing := by sorry
 
