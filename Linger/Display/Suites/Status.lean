@@ -711,7 +711,12 @@ def checkLate (e : Env) : IO Unit := do
           answered, through a listing and a sort: {during}"
     expect (listed && resumed && again) s!"and keeps it there once its daemon answers again: {rows}"
     let bytes := (← told.get).toList
-    let summaries := (runs ((titlesIn bytes).map summaryIn)).dropWhile (· != one)
+    -- the titles the client composed, which begin with its session's name: the screen its daemon
+    -- replays for an attach sets the program's own title, none here, which the client's follows
+    -- at once, and the client's first sample, which wakes no daemon, may come before that screen
+    -- ends
+    let composed := (titlesIn bytes).filter (·.startsWith "late-d")
+    let summaries := (runs (composed.map summaryIn)).dropWhile (· != one)
     let expected := [1, 2, 3].map fun n => Linger.Display.Status.summary (List.replicate n .asked)
     let osc9 := [0x1B, 0x5D, 0x39, 0x3B]
     let repeated := Linger.Display.listing.notification "late-b" ""

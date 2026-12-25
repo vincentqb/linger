@@ -241,10 +241,22 @@ static void spawn_reset(int dispositions, int mask, int descriptors, int huge_pa
         memset(&dfl, 0, sizeof dfl);
         dfl.sa_handler = SIG_DFL;
         sigemptyset(&dfl.sa_mask);
-        /* SIGKILL and SIGSTOP have no other disposition, and glibc refuses the two it keeps for
-         * itself, which nothing can have ignored: those calls fail and change nothing. */
-        for (int sig = 1; sig < NSIG; sig++)
-            if (sig != SIGKILL && sig != SIGSTOP) sigaction(sig, &dfl, NULL);
+        /* SIGKILL and SIGSTOP have no other disposition. The C library refuses the signals it
+         * keeps for itself, glibc 32 and 33, which a starter may have left ignored all the same:
+         * glibc's posix_spawn ignores them in the program it starts, as Lean's runtime starts a
+         * daemon's shell, and a daemon takes back only those its library then uses, so that on
+         * glibc 2.34 signal 32 stays ignored. On Linux the kernel's own call takes the ones the
+         * library refused: all zero is the default action, no flag and an empty mask in each
+         * layout of the kernel's struct, which none exceeds, and 8 the size of its mask. */
+        for (int sig = 1; sig < NSIG; sig++) {
+            if (sig == SIGKILL || sig == SIGSTOP) continue;
+            if (sigaction(sig, &dfl, NULL) == 0) continue;
+#ifdef __linux__
+            unsigned long kernel_dfl[8];
+            memset(kernel_dfl, 0, sizeof kernel_dfl);
+            syscall(SYS_rt_sigaction, sig, kernel_dfl, NULL, (size_t)8);
+#endif
+        }
     }
     if (mask) {
         sigset_t none;

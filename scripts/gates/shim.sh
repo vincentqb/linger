@@ -190,6 +190,15 @@ ip_imports="$(module_imports '*.lean' ':!*/WorldCode/Checks.lean' | awk -F: "$IM
 # and end the image with SIGHUP.
 flat_has "$shim_code" 'static lean_obj_res signal_pipe_failed[(]lean_obj_res err[)] [{] struct sigaction dfl; memset[(]&dfl, 0, sizeof dfl[)]; dfl[.]sa_handler = SIG_DFL; sigemptyset[(]&dfl[.]sa_mask[)]; for [(]size_t i = 0; i < sizeof piped_signals / sizeof piped_signals[[]0[]]; i[+][+][)] sigaction[(]piped_signals[[]i[]], &dfl, NULL[)]; unblock_piped[(][)]; return err; [}]' \
   || fail "a process that cannot make its signal pipe keeps a signal it ignored: the shim gives the five their default actions before it unblocks them no longer"
+# A started program finds no signal ignored, whatever started linger (`Spawn.Clean`): the shim
+# gives every signal its default action after fork, and on Linux the ones its C library refuses to
+# set, glibc its own 32 and 33, through the kernel's call, since glibc's posix_spawn ignores them
+# in the program it starts, as Lean's runtime starts a daemon's shell, and a daemon takes back
+# only those its library then uses: on glibc 2.34 a session's program began ignoring signal 32.
+# The agent suite reads a session's program's signals from /proc, and the remote suite a
+# transport's.
+flat_has "$shim_code" 'for [(]int sig = 1; sig < NSIG; sig[+][+][)] [{] if [(]sig == SIGKILL [|][|] sig == SIGSTOP[)] continue; if [(]sigaction[(]sig, &dfl, NULL[)] == 0[)] continue; #ifdef __linux__ unsigned long kernel_dfl[[]8[]]; memset[(]kernel_dfl, 0, sizeof kernel_dfl[)]; syscall[(]SYS_rt_sigaction, sig, kernel_dfl, NULL, [(]size_t[)]8[)]; #endif [}]' \
+  || fail "a started program keeps ignored a signal the C library refuses to set, glibc's own 32 and 33: the shim gives it its default action through the kernel's call no longer"
 # A listing that failed partway is a failure, never the names it read before (`Os.Dir.Whole`,
 # `Os.Shell.listFound`): the shim clears errno before each readdir(3) and reads it after one that
 # returns NULL, which POSIX sets only on a failure, never at the end of the directory. The os

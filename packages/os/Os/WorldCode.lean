@@ -765,20 +765,23 @@ def dedicated {α : Type} (what : String) (act : IO α) : IO (Task (Except IO.Er
 permission the log's mode does not give and what the program holds on descriptor 3, `0` for the
 shell's input and `-` for nothing, then the program and the program's words. It exits 127,
 starting nothing, unless the program is an executable file, at its path or, for a name without a
-slash, one `command -v` finds; else it ignores SIGHUP, closes descriptors 3 to 9, those a POSIX
-shell can name, and starts the program as an `&` job by `exec`, which runs a file and never a
-builtin or a function, its input `/dev/null` and its output and errors appended to the log, in a
-group whose redirection puts on descriptor 3 what the third word says, and writes the job's pid. A
-shell gives an `&` job `/dev/null` for input before any redirection of its own, so the shell's
-input reaches the job only on another descriptor, and a group's redirection, unlike one `exec`
-makes alone, stays open in every command the group runs, as POSIX says. The job opens the log under
-that umask, so that a log removed since `readyLog` made it is made again with no permission its
-mode does not give, and then takes back the shell's own umask before it execs. It first unsets any
-function the environment gave it by the name of a regular builtin it runs. -/
+slash, one `command -v` finds; else it ignores SIGHUP, SIGINT and SIGQUIT, closes descriptors 3
+to 9, those a POSIX shell can name, and starts the program as an `&` job by `exec`, which runs a
+file and never a builtin or a function, its input `/dev/null` and its output and errors appended to
+the log, in a group whose redirection puts on descriptor 3 what the third word says, and writes the
+job's pid. It ignores SIGINT and SIGQUIT itself: a shell without job control has an `&` job ignore
+them, as POSIX says, but bash's `exec` gives a job back the actions the shell began with, so that
+a job that execs ignores them only where its shell does. A shell gives an `&` job `/dev/null` for
+input before any redirection of its own, so the shell's input reaches the job only on another
+descriptor, and a group's redirection, unlike one `exec` makes alone, stays open in every command
+the group runs, as POSIX says. The job opens the log under that umask, so that a log removed since
+`readyLog` made it is made again with no permission its mode does not give, and then takes back the
+shell's own umask before it execs. It first unsets any function the environment gave it by the name
+of a regular builtin it runs. -/
 private def detachScript : String :=
   "log=$1 mask=$2 hand=$3; shift 3; unset -f command echo test umask; case $1 in " ++
     "*/*) test -f \"$1\" && test -x \"$1\" ;; *) command -v \"$1\" >/dev/null 2>&1 ;; " ++
-    "esac || exit 127; trap '' HUP; exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-; " ++
+    "esac || exit 127; trap '' HUP INT QUIT; exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-; " ++
     "own=$(umask); umask \"$mask\"; " ++
     "{ { umask \"$own\"; exec \"$@\"; } </dev/null >>\"$log\" 2>&1 & } 3<&\"$hand\"; " ++
     "echo \"$!\""
@@ -827,8 +830,8 @@ on `PATH`, and an executable file that is not an image runs as a shell script, a
 Its input is `/dev/null`, and its output and errors are appended to `logPath`, made with exactly the
 mode `logMode` where there is none and given that mode where there is one (`readyLog`), and made
 again with no permission that mode does not give should it be removed before the program opens it,
-or to `/dev/null` when `logPath` is empty; its umask is this process's. It starts with SIGHUP
-ignored, and SIGINT and SIGQUIT, as an `&` job of a shell without job control is, and every other
+or to `/dev/null` when `logPath` is empty; its umask is this process's. It starts with SIGHUP,
+SIGINT and SIGQUIT ignored, which the shell ignores before it starts it, and every other
 signal below 32 at its default action and none blocked, as Lean's runtime starts the shell whatever
 this process ignores or blocks, SIGPIPE among them, which the runtime ignores in it; above them, on
 glibc, it ignores glibc's own two, 32 and 33, as every program the runtime starts begins, and a

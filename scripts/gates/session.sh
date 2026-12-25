@@ -231,6 +231,13 @@ for tie in \
   flat_has "$os_shell_code" "$tie" \
     || fail "Os.Shell.holdThen no longer closes the listener it holds when its setup throws, or listenThen holds its listener other than through it: $tie"
 done
+# The shell that starts a daemon ignores SIGHUP, SIGINT and SIGQUIT itself before it starts it: a
+# shell without job control has an `&` job ignore the last two, but bash's `exec` gives a job back
+# the actions the shell began with, so a daemon the job execs would ignore them only where its
+# shell's `exec` keeps them, and lingertest's check of what a detached start leaves its program
+# fails where `/bin/sh` is bash.
+flat_has "$os_shell_code" '"esac [|][|] exit 127; trap .. HUP INT QUIT; exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-; " [+][+]' \
+  || fail "the shell that starts a detached program does not itself ignore SIGHUP, SIGINT and SIGQUIT, which bash's exec gives an & job back"
 listen_got="$(code_grep '(^|[^[:alnum:]_])unixListen([^[:alnum:]_]|$)' 'Linger/*.lean' 'packages/*.lean' \
     ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
     ':!packages/*/WorldCode/Checks.lean' | sed 's/^\([^:]*\):[0-9]*:[[:space:]]*/\1: /')"

@@ -1159,8 +1159,8 @@ blocks none, whatever its starter, which ignores SIGPIPE as Lean's runtime does,
 and it reads `/dev/null`,
 where its starter reads `/dev/zero`, writes the log, has its starter's umask, `0027`, which no log's
 mode leaves, and of what its starter held open across exec, descriptors 5 and 12 on `/dev/null`,
-which bash opens, holds 12 alone. Each check reads the program it reached, so none passes on a probe
-that started nothing. -/
+which bash opens, holds 12 alone, once its loader has closed what it reads. Each check reads the
+program it reached, so none passes on a probe that started nothing. -/
 def testDetachedState : IO Unit := do
   unless ← procfs do
     return
@@ -1220,21 +1220,34 @@ def testDetachedState : IO Unit := do
           (slept && ignored.map (· &&& 0x7FFFFFFF) == some 0x7 && ignored.any (· >>> 33 == 0) &&
             blocked == some 0 &&
             (statusMask own "SigIgn").any (· != 0x7))
-      let fds ←
-        if slept then
-          do
-            let names := (← System.FilePath.readDir s!"/proc/{pid}/fd").map (·.fileName)
-            pure ((names.filterMap String.toNat?).qsort (· < ·)).toList
-        else
-          pure []
-      let targets ←
-        fds.mapM fun fd => do
-            return (← readLink s!"/proc/{pid}/fd/{fd}").getD ""
       let log := (← IO.FS.realPath logPath).toString
+      -- a program just exec'd still holds what its loader reads, a library or a locale's file on
+      -- descriptor 3, so its descriptors are read until they are those it keeps, the program has
+      -- gone or the deadline has passed, and a failure tells the last ones read
+      let mut fds := []
+      let mut targets := []
+      let mut held := false
+      let mut gone := !slept
+      while !gone && !held && (← monotonicMs) < deadline do
+        let names ←
+          try
+            pure (some ((← System.FilePath.readDir s!"/proc/{pid}/fd").map (·.fileName)))
+          catch _ =>
+            pure none
+        match names with
+        | none =>
+          gone := true
+        | some names =>
+          fds := ((names.filterMap String.toNat?).qsort (· < ·)).toList
+          targets ←
+            fds.mapM fun fd => do
+                return (← readLink s!"/proc/{pid}/fd/{fd}").getD ""
+          held := fds == [0, 1, 2, 12] && targets == ["/dev/null", log, log, "/dev/null"]
+          unless held do
+            IO.sleep 20
       let umask :=
         (status.splitOn "\n").findSome? fun line =>
           (line.dropPrefix? "Umask:").map (·.toString.trimAscii.toString)
-      let held := fds == [0, 1, 2, 12] && targets == ["/dev/null", log, log, "/dev/null"]
       unless held && umask == some "0027" do
         IO.eprintln s!"detached program's descriptors: {fds} on {targets}, its log {log}; {umask}"
       check
