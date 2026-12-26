@@ -15,18 +15,18 @@ public import Linger.Session.CoreSpec
 The headlines `formats_round_trip` and `upgrade_continues` (`Challenge.lean`, parts 4 and 8) rest on
 `decode_encode`, `encode_header`, `decode_unknown`, `saveAt_isSome`, `saveAt_load`,
 `saveAt_continues`, `takes_eq` and `proceeds_iff` below. Each field codec inverts its writer
-whatever follows it (`RT`), as the checkpoint's do;
-the terminal's inverts its writer for a terminal a live session can hold whose parser is quiet,
-since the checkpoint codec it goes through forgets a partial sequence, and the scanner's for a
-scanner outside any sequence, the one state a daemon hands over (`rt_scan_ground`).
+whatever follows it (`RT`), as the checkpoint's do, the scanner's within a sequence too; the
+terminal's inverts its writer for every terminal a live session can hold (`rTerminal_wTerminal`):
+the checkpoint codec it goes through forgets a partial sequence, which the terminal then recalls
+from what follows the checkpoint (`Vt.recall_begun`).
 
 What a new image takes is `load`: `decode`, then a refusal of a session no daemon hands over
-(`valid`), whose checks are twins of the invariants every state a daemon runs keeps
-(`bounded_iff`, `held_iff`). A loaded session keeps them (`load_valid`, `load_wf`), so its trace
-does (`reach_kept`), and every handoff a daemon writes loads (`reach_load_encode`). A daemon
-writes one only through `save`, exactly when the handoff loses nothing of the trace that reached
-its state (`saveAt_isSome`); the new image loads it as that very state (`saveAt_load`), and so
-goes on as the old one would on every later trace (`saveAt_continues`). -/
+(`valid`), whose checks are twins of the invariants every state a daemon runs keeps (`bounded_iff`,
+`held_iff`, `piecesFit_iff`). A loaded session keeps them (`load_valid`, `load_wf`), so its trace
+does (`reach_kept`), and every handoff a daemon writes loads (`reach_load_encode`). A daemon writes
+one only through `save`, exactly when the session has not ended and the handoff holds no typed text
+(`saveAt_isSome`); the new image loads it as that very state (`saveAt_load`), and so goes on as the
+old one would on every later trace (`saveAt_continues`). -/
 
 namespace Linger.Session.Handoff
 
@@ -34,7 +34,7 @@ open Terminal
 open Linger.Session.Checkpoint
 
 /-- The formats this version reads, one by one. -/
-theorem formats_eq : formats = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] := rfl
+theorem formats_eq : formats = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] := rfl
 
 theorem rt_byte : RT wByte rByte := fun _ _ => rfl
 
@@ -64,52 +64,50 @@ theorem rt_decoder : RT wDecoder rDecoder := by
   simp only [wDecoder, rDecoder, List.append_assoc, rt_bytes, rt_bool, Option.bind_eq_bind,
     Option.bind_some]
 
-/-- A connection's record that is not marked as attached during a string (`Peer.joined`) and holds
-no part of a paste (`Peer.held`) reads back as it was, whatever follows it: a handoff keeps no mark
-and no paste, since a daemon hands a session over only outside a string, where no record is marked,
-and while no record holds part of a paste. -/
-theorem rt_client (c : Peer) (unjoined : c.joined = false) (unheld : c.held = "")
-    (rest : List UInt8) : rClient version (wClient c ++ rest) = some (c, rest) := by
-  cases c
-  dsimp only at unjoined unheld
-  subst unjoined unheld
+theorem rt_client : RT wClient (rClient version) := by
+  intro c rest
   simp only [wClient, rClient, List.append_assoc, rt_nat, rt_u32, rt_bool, rt_mode, rt_decoder,
-    version, Nat.reduceLT, Option.bind_eq_bind, Option.bind_some, List.isEmpty_nil, Bool.not_false,
-    Bool.and_self, ↓reduceIte]
+    rt_str, version, Nat.reduceLT, Option.bind_eq_bind, Option.bind_some, List.isEmpty_nil,
+    Bool.not_false, Bool.and_self, ↓reduceIte]
 
-/-- A counted list of elements, each of which its reader inverts while it meets `P`, reads back as
-it was, whatever follows it. -/
-theorem rt_listAux_of {α : Type} {w : α → List UInt8} {r : R α} {P : α → Prop}
-    (h : ∀ x, P x → ∀ rest, r (w x ++ rest) = some (x, rest)) :
-    ∀ (l : List α),
-      (∀ x ∈ l, P x) →
-        ∀ rest : List UInt8, rListAux r l.length (l.flatMap w ++ rest) = some (l, rest) := by
-  intro l
-  induction l with
-  | nil =>
-    intro _ rest
-    rfl
-  | cons x xs ih =>
-    intro hl rest
-    simp only [List.flatMap_cons, List.length_cons, rListAux, List.append_assoc,
-      h x (hl x List.mem_cons_self), ih (fun y hy => hl y (List.mem_cons_of_mem x hy)),
-      Option.bind_eq_bind, Option.bind_some]
+theorem rt_held : RT wHeld rHeld := by
+  intro kind rest
+  cases kind <;> rfl
 
-/-- A list of elements, each of which its reader inverts while it meets `P`, reads back as it was,
-whatever follows it. -/
-theorem rt_list_of {α : Type} {w : α → List UInt8} {r : R α} {P : α → Prop}
-    (h : ∀ x, P x → ∀ rest, r (w x ++ rest) = some (x, rest)) (l : List α) (hl : ∀ x ∈ l, P x)
-    (rest : List UInt8) : rList r (wList w l ++ rest) = some (l, rest) := by
-  unfold wList rList
-  simp only [List.append_assoc, rt_nat, Option.bind_eq_bind, Option.bind_some]
-  exact rt_listAux_of h l hl rest
+/-- **The scanner reads back as it was**, within any sequence and outside. -/
+theorem rt_scan : RT wScan rScan := by
+  intro sc
+  induction sc with
+  | c1 inner ih =>
+    intro rest
+    simp only [wScan, List.cons_append, rScan, ih, Option.map_some]
+  | _ =>
+    intro rest
+    simp only [wScan, List.cons_append, List.nil_append, List.append_assoc, rScan, rt_bytes,
+      rt_bool, rt_nat, rt_held, Option.map_some, Option.bind_eq_bind, Option.bind_some]
 
-/-- A scanner outside any sequence, the one state a daemon hands over, reads back as it was,
-whatever follows it. -/
-theorem rt_scan_ground {sc : Mediation.Scan} (ground : sc = .ground) (rest : List UInt8) :
-    rScan (wScan sc ++ rest) = some (sc, rest) := by
-  subst ground
-  rfl
+theorem rt_csi : RT wCsi rCsi := by
+  intro s rest
+  simp only [wCsi, rCsi, List.append_assoc, rt_byte, rt_list (rt_pair rt_nat rt_bool), rt_nat,
+    rt_bool, Option.bind_eq_bind, Option.bind_some, Array.toArray_toList]
+
+/-- A parser's state reads back as it was. -/
+theorem rt_parser : RT wParser rParser := by
+  intro p
+  induction p with
+  | c1 inner ih =>
+    intro rest
+    simp only [wParser, List.cons_append, rParser, ih, Option.map_some]
+  | _ =>
+    intro rest
+    simp only [wParser, List.cons_append, List.nil_append, List.append_assoc, rParser, rt_csi,
+      rt_bytes, rt_bool, Option.map_some, Option.bind_eq_bind, Option.bind_some,
+      Array.toArray_toList]
+
+theorem rt_begun : RT wBegun rBegun := by
+  intro b rest
+  simp only [wBegun, rBegun, List.append_assoc, rt_parser, rt_nat, Option.bind_eq_bind,
+    Option.bind_some]
 
 theorem rt_progress : RT wProgress rProgress := by
   intro p rest
@@ -142,37 +140,31 @@ theorem rt_saves : RT wSaves rSaves := by
   simp only [wSaves, rSaves, List.append_assoc, rt_bool, rt_opt rt_nat, Option.bind_eq_bind,
     Option.bind_some]
 
-/-- The terminal of a live session whose parser is quiet comes back as it was. -/
-theorem rTerminal_wTerminal (vt : Vt.Vt) (live : Vt.LiveReachableVt vt) (quiet : vt.quiesce = vt)
-    (rest : List UInt8) : rTerminal (wTerminal vt ++ rest) = some (vt, rest) := by
+/-- **The terminal of a live session comes back as it was**, within a sequence and outside. -/
+theorem rTerminal_wTerminal (vt : Vt.Vt) (live : Vt.LiveReachableVt vt) (rest : List UInt8) :
+    rTerminal version (wTerminal vt ++ rest) = some (vt, rest) := by
   unfold rTerminal wTerminal
-  rw [rt_bytes]
+  rw [List.append_assoc, rt_bytes]
   have back :
     (⟨(Checkpoint.saveBytes { vt, cwd := "", fields := [] }).data.toList.toArray⟩ : ByteArray) =
       Checkpoint.saveBytes { vt, cwd := "", fields := [] } := by
     simp
   simp only [Option.bind_eq_bind, Option.bind_some]
   rw [back, loadBytes_saveBytes_live { vt, cwd := "", fields := [] } live]
-  simp only [Option.bind_some, quiet]
+  simp only [version, Nat.reduceLT, ↓reduceIte, Option.bind_some, rt_begun, Vt.recall_begun live]
 
-/-- The state of a live session whose terminal's parser is quiet, whose scanner is outside any
-sequence and which marks no connection as attached during a string and holds no part of a paste
-comes back as it was, every field. -/
-theorem rState_wState (s : State) (live : Vt.LiveReachableVt s.vt) (quiet : s.vt.quiesce = s.vt)
-    (ground : s.scan = .ground) (unjoined : ∀ c ∈ s.clients, c.joined = false)
-    (unheld : ∀ c ∈ s.clients, c.held = "") (rest : List UInt8) :
+/-- The state of a live session comes back as it was, every field. -/
+theorem rState_wState (s : State) (live : Vt.LiveReachableVt s.vt) (rest : List UInt8) :
     rState version (wState s ++ rest) = some (s, rest) := by
-  have clients :
-    ∀ rest, rList (rClient 15) (wList wClient s.clients ++ rest) = some (s.clients, rest) :=
-    rt_list_of (P := fun c : Peer => c.joined = false ∧ c.held = "")
-      (fun c h rest => rt_client c h.1 h.2 rest) s.clients fun c mem =>
-      ⟨unjoined c mem, unheld c mem⟩
+  have terminal := rTerminal_wTerminal s.vt live
+  have clients := rt_list rt_client
+  have observed := rt_opt rt_observation
+  unfold version at terminal clients observed
   unfold rState wState
-  simp only [List.append_assoc, rTerminal_wTerminal s.vt live quiet, rt_scan_ground ground, clients,
-    rt_fields, rt_opt rt_ending, rt_bool, rt_nat, rt_opt rt_bytes, rt_opt rt_cmdline,
-    rt_opt rt_finished, rt_opt rt_nat, rt_opt rt_progress,
-    rt_opt (show RT wObservation (rObservation 15) from rt_observation), rt_saves, version,
-    Nat.reduceLT, ↓reduceIte, Option.bind_eq_bind, Option.bind_some]
+  simp only [List.append_assoc, version, terminal, rt_scan, clients, rt_fields, rt_opt rt_ending,
+    rt_bool, rt_nat, rt_opt rt_bytes, rt_opt rt_cmdline, rt_opt rt_finished, rt_opt rt_nat,
+    rt_opt rt_progress, observed, rt_saves, Nat.reduceLT, ↓reduceIte, Option.bind_eq_bind,
+    Option.bind_some]
 
 theorem rt_conn : RT wConn rConn := by
   intro c rest
@@ -185,12 +177,9 @@ theorem rt_world : RT wWorld (rWorld version) := by
     rt_list rt_conn, rt_bytes, rt_bool, rt_opt rt_nat, version, Nat.reduceLT, ↓reduceIte,
     Option.bind_eq_bind, Option.bind_some]
 
-/-- **Carried, not rebuilt.** The handoff of a live session whose terminal's parser is quiet, whose
-scanner is outside any sequence and which marks no connection as attached during a string and holds
-no part of a paste decodes as that session's state and what its daemon kept for it, every field. -/
-theorem decode_encode (s : State) (w : World) (live : Vt.LiveReachableVt s.vt)
-    (quiet : s.vt.quiesce = s.vt) (ground : s.scan = .ground)
-    (unjoined : ∀ c ∈ s.clients, c.joined = false) (unheld : ∀ c ∈ s.clients, c.held = "") :
+/-- **Carried, not rebuilt.** The handoff of a live session decodes as that session's state and what
+its daemon kept for it, every field. -/
+theorem decode_encode (s : State) (w : World) (live : Vt.LiveReachableVt s.vt) :
     decode (encode s w) = some (s, w) := by
   have strip :
     stripHeader (header version ++ (wState s ++ wWorld w)) =
@@ -200,8 +189,8 @@ theorem decode_encode (s : State) (w : World) (live : Vt.LiveReachableVt s.vt)
   rw [List.append_nil] at world
   unfold decode encode
   rw [List.append_assoc, strip]
-  simp only [Option.bind_eq_bind, Option.bind_some,
-    rState_wState s live quiet ground unjoined unheld, world, List.isEmpty_nil, ↓reduceIte]
+  simp only [Option.bind_eq_bind, Option.bind_some, rState_wState s live, world, List.isEmpty_nil,
+    ↓reduceIte]
 
 /-- A read whose every continuation that succeeds yields a state with terminal `vt` yields one
 with terminal `vt`. -/
@@ -212,23 +201,44 @@ theorem bind_vt {α : Type} {x : Option α} {f : α → Option (State × List UI
   | none => simp at h
   | some a => exact hf a s r h
 
-/-- The terminal a handoff holds is one a live session can hold, its parser quiet: it goes
-through the checkpoint codec, whose terminals are. -/
-theorem rTerminal_live {l rest : List UInt8} {vt : Vt.Vt} (h : rTerminal l = some (vt, rest)) :
-    Vt.LiveReachableVt vt ∧ vt.quiesce = vt := by
+/-- The terminal a handoff holds is one a live session can hold: it goes through the checkpoint
+codec, whose terminals are, and holds of a sequence begun only what a terminal holds
+(`Vt.recall_live`); and, that forgotten, it is the terminal of the checkpoint it begins with. -/
+theorem rTerminal_live {v : Nat} {l rest : List UInt8} {vt : Vt.Vt}
+    (h : rTerminal v l = some (vt, rest)) :
+    Vt.LiveReachableVt vt ∧
+      ∃ blob l',
+        rBytes l = some (blob, l') ∧
+          (Checkpoint.loadBytes ⟨blob.toArray⟩).map (·.vt) = some vt.quiesce ∧
+          (v < 16 → vt.quiesce = vt) := by
   simp only [rTerminal, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
-  obtain ⟨⟨blob, l'⟩, -, c, hc, h⟩ := h
-  simp only [Option.some.injEq, Prod.mk.injEq] at h
-  obtain ⟨rfl, -⟩ := h
-  rw [Checkpoint.loadBytes_eq] at hc
-  exact Checkpoint.load_accepted hc
+  obtain ⟨⟨blob, l1⟩, hb, c, hc, h⟩ := h
+  have accepted := Checkpoint.load_accepted (by rwa [Checkpoint.loadBytes_eq] at hc)
+  obtain ⟨begun, recalled, old⟩ : ∃ begun, c.vt.recall begun = some vt ∧ (v < 16 → begun = {}) := by
+    split at h
+    · obtain ⟨⟨begun, l2⟩, held, h⟩ := Option.bind_eq_some_iff.mp h
+      cases held
+      obtain ⟨w, recalled, h⟩ := Option.bind_eq_some_iff.mp h
+      cases h
+      exact ⟨{}, recalled, fun _ => rfl⟩
+    · rename_i new
+      obtain ⟨⟨begun, l2⟩, -, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨w, recalled, h⟩ := Option.bind_eq_some_iff.mp h
+      cases h
+      exact ⟨begun, recalled, fun old => absurd old new⟩
+  have same : vt.quiesce = c.vt := by rw [Vt.recall_quiesce recalled, accepted.2]
+  refine
+    ⟨Vt.recall_live accepted.1 recalled, blob, l1, hb, by
+      rw [hc, same]; rfl, fun early => ?_⟩
+  rw [old early, ← accepted.2] at recalled
+  rw [same, Vt.recall_none recalled, accepted.2]
 
 /-- The state a handoff holds has the terminal its first field holds. -/
 theorem rState_vt {v : Nat} {l rest : List UInt8} {s : State} (h : rState v l = some (s, rest)) :
-    ∃ l', rTerminal l = some (s.vt, l') := by
+    ∃ l', rTerminal v l = some (s.vt, l') := by
   unfold rState at h
   simp only [Option.bind_eq_bind] at h
-  cases ht : rTerminal l with
+  cases ht : rTerminal v l with
   | none => simp [ht] at h
   | some p =>
     obtain ⟨vt, l1⟩ := p
@@ -244,16 +254,16 @@ theorem rState_vt {v : Nat} {l rest : List UInt8} {s : State} (h : rState v l = 
       rw [← h.1]
 
 /-- **Live by construction**: the terminal of every session a handoff decodes to is one a live
-session can hold, its parser quiet. -/
+session can hold. -/
 theorem decode_live {l : List UInt8} {s : State} {w : World} (h : decode l = some (s, w)) :
-    Vt.LiveReachableVt s.vt ∧ s.vt.quiesce = s.vt := by
+    Vt.LiveReachableVt s.vt := by
   simp only [decode, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
   obtain ⟨⟨v, l1⟩, -, ⟨s', l2⟩, hs, ⟨w', l3⟩, -, h⟩ := h
   split at h
   · simp only [Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, -⟩ := h
     obtain ⟨l', ht⟩ := rState_vt hs
-    exact rTerminal_live ht
+    exact (rTerminal_live ht).1
   · cases h
 
 /-- The scanner check is `Mediation.Scan.Bounded`'s twin. -/
@@ -276,19 +286,26 @@ theorem held_iff (s : State) : held s = true ↔ Held s := by
   · have := h c mem
     cases e : c.attached <;> simp_all
 
+/-- The paste check is `Wire.pasteCap`'s bound on each record. -/
+theorem piecesFit_iff (s : State) :
+    piecesFit s = true ↔ ∀ c ∈ s.clients, c.held.utf8ByteSize ≤ Wire.pasteCap := by
+  simp only [piecesFit, List.all_eq_true, decide_eq_true_eq]
+
 /-- What `load` takes is what `decode` takes, less the sessions `valid` refuses. -/
 theorem load_eq_some {l : List UInt8} {s : State} {w : World} :
     load l = some (s, w) ↔ decode l = some (s, w) ∧ valid s = true := by simp [load]
 
-/-- **A loaded session is one a daemon hands over**: within the bounds every state keeps,
-unended, holding its connections as a boot's trace holds them, and its terminal one a live session
-can hold, its parser quiet. -/
+/-- **A loaded session is one a daemon hands over**: within the bounds every state keeps, unended,
+holding its connections as a boot's trace holds them, its terminal one a live session can hold, and
+no more of a paste with any connection than a paste's bytes. -/
 theorem load_valid {l : List UInt8} {s : State} {w : World} (h : load l = some (s, w)) :
-    Bounded s ∧ s.ended = none ∧ Held s ∧ Vt.LiveReachableVt s.vt ∧ s.vt.quiesce = s.vt := by
+    Bounded s ∧
+      s.ended = none ∧
+      Held s ∧ Vt.LiveReachableVt s.vt ∧ ∀ c ∈ s.clients, c.held.utf8ByteSize ≤ Wire.pasteCap := by
   obtain ⟨decoded, ok⟩ := load_eq_some.mp h
   simp only [valid, Bool.and_eq_true, Option.isNone_iff_eq_none] at ok
-  obtain ⟨⟨b, e⟩, c⟩ := ok
-  exact ⟨(bounded_iff s).mp b, e, (held_iff s).mp c, decode_live decoded⟩
+  obtain ⟨⟨⟨b, e⟩, c⟩, p⟩ := ok
+  exact ⟨(bounded_iff s).mp b, e, (held_iff s).mp c, decode_live decoded, (piecesFit_iff s).mp p⟩
 
 /-- A loaded session has not ended. -/
 theorem load_unended {l : List UInt8} {s : State} {w : World} (h : load l = some (s, w)) :
@@ -300,14 +317,14 @@ theorem load_wf {l : List UInt8} {s : State} {w : World} (h : load l = some (s, 
 
 /-- **Taken whole**: the handoff of a session a daemon hands over loads as that session and what
 the daemon kept for it. -/
-theorem load_encode (s : State) (w : World) (live : Vt.LiveReachableVt s.vt)
-    (quiet : s.vt.quiesce = s.vt) (ground : s.scan = .ground)
-    (unjoined : ∀ c ∈ s.clients, c.joined = false) (unheld : ∀ c ∈ s.clients, c.held = "")
-    (bounded : Bounded s) (held : Held s) (unended : s.ended = none) :
+theorem load_encode (s : State) (w : World) (live : Vt.LiveReachableVt s.vt) (bounded : Bounded s)
+    (held : Held s) (unended : s.ended = none)
+    (pieces : ∀ c ∈ s.clients, c.held.utf8ByteSize ≤ Wire.pasteCap) :
     load (encode s w) = some (s, w) := by
-  refine load_eq_some.mpr ⟨decode_encode s w live quiet ground unjoined unheld, ?_⟩
+  refine load_eq_some.mpr ⟨decode_encode s w live, ?_⟩
   simp only [valid, Bool.and_eq_true, Option.isNone_iff_eq_none]
-  exact ⟨⟨(bounded_iff s).mpr bounded, unended⟩, (held_iff s).mpr held⟩
+  exact
+    ⟨⟨⟨(bounded_iff s).mpr bounded, unended⟩, (held_iff s).mpr held⟩, (piecesFit_iff s).mpr pieces⟩
 
 /-- The start of every trace a daemon runs keeps the bounds, the screen invariant and the
 connections a boot's trace holds, and its terminal is one a live session can hold: a boot's
@@ -341,217 +358,36 @@ theorem reach_kept {o : Origin Vt.Vt} {pre : List Event} {s : State}
     ⟨run_preserves s0 pre (fun s ev _ h => step_bounded s ev h) bounded, run_held s0 pre held,
       run_vt_live s0 pre alive⟩
 
-/-- A read whose every continuation that succeeds yields an unmarked record yields one. -/
-theorem bind_joined {α : Type} {x : Option α} {f : α → Option (Peer × List UInt8)} {c : Peer}
-    {r : List UInt8} (h : x.bind f = some (c, r))
-    (hf : ∀ a c r, f a = some (c, r) → c.joined = false) : c.joined = false := by
-  cases x with
-  | none => simp at h
-  | some a => exact hf a c r h
-
-/-- A connection's record a handoff holds is not marked as attached during a string
-(`Peer.joined`). -/
-theorem rClient_joined {v : Nat} {l rest : List UInt8} {c : Peer}
-    (h : rClient v l = some (c, rest)) : c.joined = false := by
-  unfold rClient at h
-  simp only [Option.bind_eq_bind] at h
-  repeat'
-    (first
-      | (refine bind_joined h fun _ _ _ h => ?_)
-      | ((try dsimp only at h); split at h))
-  all_goals cases h <;> rfl
-
-/-- A read whose every continuation that succeeds yields a record that holds no text of a paste's
-pieces yields one. -/
-theorem bind_unheld {α : Type} {x : Option α} {f : α → Option (Peer × List UInt8)} {c : Peer}
-    {r : List UInt8} (h : x.bind f = some (c, r)) (hf : ∀ a c r, f a = some (c, r) → c.held = "") :
-    c.held = "" := by
-  cases x with
-  | none => simp at h
-  | some a => exact hf a c r h
-
-/-- A connection's record a handoff holds holds no text of a paste's pieces (`Peer.held`). -/
-theorem rClient_unheld {v : Nat} {l rest : List UInt8} {c : Peer}
-    (h : rClient v l = some (c, rest)) : c.held = "" := by
-  unfold rClient at h
-  simp only [Option.bind_eq_bind] at h
-  repeat'
-    (first
-      | (refine bind_unheld h fun _ _ _ h => ?_)
-      | ((try dsimp only at h); split at h))
-  all_goals cases h <;> rfl
-
-/-- Each element a counted read yields is one its element reader yields. -/
-theorem rListAux_all {α : Type} {r : R α} {P : α → Prop}
-    (hr : ∀ {l : List UInt8} {x : α} {rest : List UInt8}, r l = some (x, rest) → P x) (n : Nat)
-    {bytes rest : List UInt8} {xs : List α} (h : rListAux r n bytes = some (xs, rest)) :
-    ∀ x ∈ xs, P x := by
-  induction n generalizing bytes xs with
-  | zero =>
-    cases h
-    exact nofun
-  | succ n ih =>
-    simp only [rListAux, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
-    obtain ⟨⟨x, tail⟩, hx, ⟨ys, tail'⟩, hys, he⟩ := h
-    cases he
-    intro y mem
-    rcases List.mem_cons.mp mem with rfl | mem
-    · exact hr hx
-    · exact ih hys y mem
-
-/-- Each element a list read yields is one its element reader yields. -/
-theorem rList_all {α : Type} {r : R α} {P : α → Prop}
-    (hr : ∀ {l : List UInt8} {x : α} {rest : List UInt8}, r l = some (x, rest) → P x)
-    {bytes rest : List UInt8} {maxCount : Option Nat} {xs : List α}
-    (h : rList r bytes maxCount = some (xs, rest)) : ∀ x ∈ xs, P x := by
-  unfold rList at h
-  simp only [Option.bind_eq_bind, Option.bind_eq_some_iff] at h
-  obtain ⟨⟨n, tail⟩, -, h⟩ := h
-  split at h
-  · exact rListAux_all hr n h
-  · cases h
-
-/-- A read whose every continuation that succeeds yields a state with the records `cs` yields one
-with them. -/
-theorem bind_clients {α : Type} {x : Option α} {f : α → Option (State × List UInt8)}
-    {cs : List Peer} {s : State} {r : List UInt8} (h : x.bind f = some (s, r))
-    (hf : ∀ a s r, f a = some (s, r) → s.clients = cs) : s.clients = cs := by
-  cases x with
-  | none => simp at h
-  | some a => exact hf a s r h
-
-/-- The state a handoff holds holds only records its record reader yields (`rClient`). -/
-theorem rState_peers {v : Nat} {P : Peer → Prop}
-    (hp : ∀ {l : List UInt8} {c : Peer} {rest : List UInt8}, rClient v l = some (c, rest) → P c)
-    {l rest : List UInt8} {s : State} (h : rState v l = some (s, rest)) : ∀ c ∈ s.clients, P c := by
-  unfold rState at h
-  simp only [Option.bind_eq_bind] at h
-  cases ht : rTerminal l with
-  | none => simp [ht] at h
-  | some p =>
-    obtain ⟨vt, l1⟩ := p
-    rw [ht, Option.bind_some] at h
-    dsimp only at h
-    cases hs : rScan l1 with
-    | none => simp [hs] at h
-    | some p =>
-      obtain ⟨scan, l2⟩ := p
-      rw [hs, Option.bind_some] at h
-      dsimp only at h
-      cases hl : rList (rClient v) l2 with
-      | none => simp [hl] at h
-      | some p =>
-        obtain ⟨clients, l3⟩ := p
-        rw [hl, Option.bind_some] at h
-        dsimp only at h
-        suffices e : s.clients = clients by
-          rw [e]
-          exact rList_all hp hl
-        repeat'
-          (first
-            | (refine bind_clients h fun _ _ _ h => ?_)
-            | ((try dsimp only at h); split at h))
-        all_goals
-          simp only [Option.some.injEq, Prod.mk.injEq] at h
-          rw [← h.1]
-
-/-- The state a handoff holds marks no connection as attached during a string. -/
-theorem rState_unjoined {v : Nat} {l rest : List UInt8} {s : State}
-    (h : rState v l = some (s, rest)) : ∀ c ∈ s.clients, c.joined = false :=
-  rState_peers (P := fun c => c.joined = false) rClient_joined h
-
-/-- The state a handoff holds holds no text of a paste's pieces. -/
-theorem rState_unheld {v : Nat} {l rest : List UInt8} {s : State}
-    (h : rState v l = some (s, rest)) : ∀ c ∈ s.clients, c.held = "" :=
-  rState_peers (P := fun c => c.held = "") rClient_unheld h
-
-/-- A loaded session marks no connection as attached during a string (`Peer.joined`). -/
-theorem load_gated {l : List UInt8} {s : State} {w : World} (h : load l = some (s, w)) :
-    Gated s := by
-  obtain ⟨decoded, -⟩ := load_eq_some.mp h
-  simp only [decode, Option.bind_eq_bind, Option.bind_eq_some_iff] at decoded
-  obtain ⟨⟨v, l1⟩, -, ⟨s', l2⟩, hs, ⟨w', l3⟩, -, h⟩ := decoded
-  split at h
-  · simp only [Option.some.injEq, Prod.mk.injEq] at h
-    obtain ⟨rfl, -⟩ := h
-    exact fun _ => rState_unjoined hs
-  · cases h
-
-/-- A loaded session holds no text of a paste's pieces (`Peer.held`). -/
-theorem load_unheld {l : List UInt8} {s : State} {w : World} (h : load l = some (s, w)) :
-    ∀ c ∈ s.clients, c.held = "" := by
-  obtain ⟨decoded, -⟩ := load_eq_some.mp h
-  simp only [decode, Option.bind_eq_bind, Option.bind_eq_some_iff] at decoded
-  obtain ⟨⟨v, l1⟩, -, ⟨s', l2⟩, hs, ⟨w', l3⟩, -, h⟩ := decoded
-  split at h
-  · simp only [Option.some.injEq, Prod.mk.injEq] at h
-    obtain ⟨rfl, -⟩ := h
-    exact rState_unheld hs
-  · cases h
-
-/-- The start of every trace a daemon runs marks a connection as attached during a string only
-while its scanner passes one: a boot's holds no connection, and a loaded session's marks none. -/
-theorem start_gated {o : Origin Vt.Vt} {s : State} (started : o.start State.boot load = some s) :
-    Gated s := by
-  cases o with
-  | boot vt fields metadata =>
-    simp only [Origin.start, Option.some.injEq] at started
-    subst started
-    exact boot_gated vt fields metadata
-  | handed bytes =>
-    simp only [Origin.start, Option.map_eq_some_iff] at started
-    obtain ⟨⟨s', w⟩, loaded, rfl⟩ := started
-    exact load_gated loaded
-
-/-- **Every state a daemon runs marks a connection as attached during a string only while its
-scanner passes one** (`Peer.joined`), from a boot or from a handoff it loaded. -/
-theorem reach_gated {o : Origin Vt.Vt} {pre : List Event} {s : State}
-    (reached : reach State.boot load step o pre = some s) : Gated s := by
-  unfold reach at reached
-  obtain ⟨s0, started, rfl⟩ := Option.map_eq_some_iff.mp reached
-  rw [trace_step]
-  exact run_gated s0 pre (start_gated started)
-
 /-- **`load` takes every handoff a daemon writes.** A state a daemon reaches from a boot whose
-terminal a live session can hold, or from a handoff it loaded, hands its session over only
-unended, with its terminal's parser quiet, its scanner outside any sequence and no connection
-holding part of a paste, as `save` asks; its handoff then loads as that state and what the daemon
-kept for it. -/
+terminal a live session can hold, or from a handoff it loaded, that has not ended and holds no more
+of a paste with any connection than a paste's bytes hands its session over as itself: its handoff
+loads as that state and what the daemon kept for it. -/
 theorem reach_load_encode {o : Origin Vt.Vt} {pre : List Event} {s : State}
     (live : ∀ vt fields metadata, o = .boot vt fields metadata → Vt.LiveReachableVt vt)
     (reached : reach State.boot load step o pre = some s) (unended : s.ended = none)
-    (quiet : s.vt.quiesce = s.vt) (ground : s.scan = .ground)
-    (unheld : ∀ c ∈ s.clients, c.held = "") (w : World) : load (encode s w) = some (s, w) := by
+    (pieces : ∀ c ∈ s.clients, c.held.utf8ByteSize ≤ Wire.pasteCap) (w : World) :
+    load (encode s w) = some (s, w) := by
   obtain ⟨bounded, held, alive⟩ := reach_kept live reached
-  have unjoined : ∀ c ∈ s.clients, c.joined = false :=
-    reach_gated reached
-      (by
-        rw [ground]; rfl)
-  exact load_encode s w alive quiet ground unjoined unheld bounded held unended
+  exact load_encode s w alive bounded held unended pieces
 
-/-- A daemon saves a handoff exactly when the handoff loses nothing: the session unended, its
-terminal's parser quiet, its scanner outside any sequence, no connection holding part of a paste and
-no input owed to its program. -/
+/-- A daemon saves a handoff exactly when the session has not ended, no connection holds part of a
+paste and no input is owed to its program. -/
 theorem save_isSome (s : State) (w : World) :
-    (save s w).isSome =
-      (s.vt.quiet && s.scan == .ground && s.ended.isNone && s.clients.all (·.held.isEmpty) &&
-        w.ptyIn.isEmpty) := by
+    (save s w).isSome = (s.ended.isNone && s.clients.all (·.held.isEmpty) && w.ptyIn.isEmpty) := by
   unfold save
   split <;> simp_all
 
-/-- What a daemon saves is the handoff of its session and what it kept for it, of a session the
-handoff loses nothing of. -/
+/-- What a daemon saves is the handoff of its session and what it kept for it, of a session that has
+not ended, with no typed text in it. -/
 theorem save_eq_some {s : State} {w : World} {b : List UInt8} (h : save s w = some b) :
-    b = encode s w ∧
-      s.vt.quiet = true ∧
-      s.scan = .ground ∧ s.ended = none ∧ (∀ c ∈ s.clients, c.held = "") ∧ w.ptyIn = [] := by
+    b = encode s w ∧ s.ended = none ∧ (∀ c ∈ s.clients, c.held = "") ∧ w.ptyIn = [] := by
   unfold save at h
   split at h
   · rename_i ok
-    simp only [Bool.and_eq_true, beq_iff_eq, Option.isNone_iff_eq_none, List.isEmpty_iff] at ok
-    obtain ⟨⟨⟨⟨quiet, ground⟩, unended⟩, unheld⟩, owed⟩ := ok
+    simp only [Bool.and_eq_true, Option.isNone_iff_eq_none, List.isEmpty_iff] at ok
+    obtain ⟨⟨unended, unheld⟩, owed⟩ := ok
     exact
-      ⟨(Option.some.inj h).symm, quiet, ground, unended, fun c mem =>
+      ⟨(Option.some.inj h).symm, unended, fun c mem =>
         String.isEmpty_iff.mp (List.all_eq_true.mp unheld c mem), owed⟩
   · cases h
 
@@ -568,16 +404,13 @@ theorem start_unended {o : Origin Vt.Vt} {s : State} (started : o.start State.bo
     obtain ⟨⟨s', w⟩, loaded, rfl⟩ := started
     exact load_unended loaded
 
-/-- **A daemon saves a handoff exactly when the handoff loses nothing of its trace**: at the state
-it reaches from a boot or a handoff, exactly when its terminal's parser is quiet, its scanner is
-outside any sequence, no event of the trace ended the session, no connection holds part of a paste
-and no input is owed to its program; from a handoff it refuses, never. -/
+/-- **A daemon saves a handoff between any two bytes its program writes**: at the state it reaches
+from a boot or a handoff, exactly when no event of the trace ended the session, no connection holds
+part of a paste and no input is owed to its program; from a handoff it refuses, never. -/
 theorem saveAt_isSome (o : Origin Vt.Vt) (pre : List Event) (w : World) :
     (saveAt State.boot load step save o pre w).isSome =
       ((reach State.boot load step o pre).any
-          (fun s =>
-            s.terminal.quiet && s.scanner == .ground && Trace.unended pre &&
-              s.peers.all (·.held.isEmpty)) &&
+          (fun s => Trace.unended pre && s.peers.all (·.held.isEmpty)) &&
         w.ptyIn.isEmpty) := by
   unfold saveAt reach
   cases started : o.start State.boot load with
@@ -585,8 +418,7 @@ theorem saveAt_isSome (o : Origin Vt.Vt) (pre : List Event) (w : World) :
   | some s0 =>
     simp only [Option.map_some, Option.bind_some, Option.any_some]
     rw [save_isSome, trace_ended_isNone, start_unended started]
-    simp only [Trace.unended, State.terminal, State.scanner, State.peers, Option.isNone_none,
-      Bool.true_and, Bool.and_assoc]
+    simp only [Trace.unended, State.peers, Option.isNone_none, Bool.true_and]
 
 /-- **A handoff a daemon saves loads back as the very state it saved**: from a boot whose terminal
 a live session can hold, or from a handoff, the bytes the state a trace reached saves load as that
@@ -597,9 +429,13 @@ theorem saveAt_load {o : Origin Vt.Vt} {pre : List Event} {w : World} {b : List 
     ∃ s, reach State.boot load step o pre = some s ∧ load b = some (s, w) := by
   unfold saveAt at saved
   obtain ⟨s, reached, saves⟩ := Option.bind_eq_some_iff.mp saved
-  obtain ⟨rfl, quiet, ground, unended, unheld, -⟩ := save_eq_some saves
+  obtain ⟨rfl, unended, unheld, -⟩ := save_eq_some saves
   exact
-    ⟨s, reached, reach_load_encode live reached unended (Vt.quiesce_of_quiet quiet) ground unheld w⟩
+    ⟨s, reached,
+      reach_load_encode live reached unended
+        (fun c mem => by
+          rw [unheld c mem]; simp)
+        w⟩
 
 /-- **A loaded handoff behaves as its source on every continuation**: from a boot whose terminal a
 live session can hold, or from a handoff, the new image that loads the bytes the state a trace
@@ -645,10 +481,11 @@ theorem ended_after_load :
     reach_load_encode (o := .boot (Vt.Vt.init 1 1) [] []) (pre := [.connected 1])
       (fun _ _ _ h => by
         cases h; exact .init 1 1)
-      rfl rfl (Vt.quiesce_of_quiet rfl) rfl
+      rfl rfl
       (fun c mem => by
         change c ∈ [({ id := 1 } : Peer)] at mem
-        rw [List.mem_singleton.mp mem])
+        rw [List.mem_singleton.mp mem]
+        simp)
       w
   refine ⟨s, w, loaded, ?_⟩
   show (step e (.msg 1 .wait)).2.any (·.tells) = true
@@ -723,15 +560,17 @@ theorem stripHeader_header {v : Nat} (hv : v ∈ formats) (rest : List UInt8) :
   rw [formats_eq] at hv
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hv
   rcases hv with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
-      rfl <;>
+      rfl | rfl <;>
     rfl
 
-/-- **A handoff's terminal is the checkpoint it holds first**: of a handoff of a format this
-version reads that loads, the bytes counted after its header load as a checkpoint of the loaded
-session's terminal. -/
+/-- **A handoff's terminal is the checkpoint it holds first**, but for what it holds of a sequence
+begun: of a handoff of a format this version reads that loads, the bytes counted after its header
+load as a checkpoint of the loaded session's terminal with its partial parser state forgotten, which
+one of a format before 16 holds none of. -/
 theorem load_screen {v : Nat} {b rest : List UInt8} {r : State × World} (hv : v ∈ formats)
     (h : load (header v ++ count b.length ++ b ++ rest) = some r) :
-    (Checkpoint.loadBytes ⟨b.toArray⟩).map (·.vt) = some r.1.vt := by
+    (Checkpoint.loadBytes ⟨b.toArray⟩).map (·.vt) = some r.1.vt.quiesce ∧
+      (v < 16 → r.1.vt.quiesce = r.1.vt) := by
   obtain ⟨s, w⟩ := r
   obtain ⟨h, -⟩ := load_eq_some.1 h
   have bytes : count b.length ++ (b ++ rest) = wBytes b ++ rest := by
@@ -747,12 +586,10 @@ theorem load_screen {v : Nat} {b rest : List UInt8} {r : State × World} (hv : v
   · simp only [Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, -⟩ := h
     obtain ⟨l', ht⟩ := rState_vt hs
-    simp only [rTerminal, Option.bind_eq_bind, rt_bytes b rest, Option.bind_some] at ht
-    cases hc : Checkpoint.loadBytes ⟨b.toArray⟩ with
-    | none => simp [hc] at ht
-    | some c =>
-      simp only [hc, Option.bind_some, Option.some.injEq, Prod.mk.injEq] at ht
-      simp [ht.1]
+    obtain ⟨-, blob, l'', hb, screen, old⟩ := rTerminal_live ht
+    rw [rt_bytes b rest] at hb
+    cases hb
+    exact ⟨screen, old⟩
   · cases h
 
 end Linger.Session.Handoff
@@ -784,14 +621,15 @@ theorem readTakes_takesLine (took : Bool) : readTakes (takesLine took).toUTF8 = 
 
 /-- What this binary prints when asked which formats it reads, `Handoff.formats`, separated by
 spaces. -/
-theorem formatsText_eq : formatsText = "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15" := by
+theorem formatsText_eq : formatsText = "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16" := by
   rw [← String.toList_inj]
   simp [formatsText, Handoff.formats_eq, Nat.repr_of_lt, Nat.repr_of_ge, toString]
 
 /-- The words of the line this binary prints when asked which formats it reads. -/
 theorem formats_words :
     ((formatsText ++ "\n").split Char.isWhitespace).toStringList =
-      ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", ""] := by
+      ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
+        ""] := by
   rw [formatsText_eq]
   simp [String.toList_split_bool, List.splitOnP_cons_eq_ite_splitOnPPrepend,
     List.splitOnPPrepend_cons_eq_ite]
@@ -853,6 +691,14 @@ theorem fifteen_toNat? : "15".toNat? = some 15 := by
   rw [spelled]
   exact Nat.toNat?_repr 15
 
+/-- The word `16` reads as its number. -/
+theorem sixteen_toNat? : "16".toNat? = some 16 := by
+  have spelled : "16" = Nat.repr 16 := by
+    rw [← String.toList_inj]
+    simp [Nat.toDigits_of_base_le, Nat.toDigits_of_lt_base]
+  rw [spelled]
+  exact Nat.toNat?_repr 16
+
 /-- **A daemon reads the formats this binary prints as the formats it reads**: the line it prints
 when asked, `formatsText` and a newline, names `Handoff.formats`. -/
 theorem readFormats_formatsText :
@@ -864,7 +710,7 @@ theorem readFormats_formatsText :
     digit_toNat? 4 "4" (by decide) (by simp), digit_toNat? 5 "5" (by decide) (by simp),
     digit_toNat? 6 "6" (by decide) (by simp), digit_toNat? 7 "7" (by decide) (by simp),
     digit_toNat? 8 "8" (by decide) (by simp), digit_toNat? 9 "9" (by decide) (by simp), ten_toNat?,
-    eleven_toNat?, twelve_toNat?, thirteen_toNat?, fourteen_toNat?, fifteen_toNat?]
+    eleven_toNat?, twelve_toNat?, thirteen_toNat?, fourteen_toNat?, fifteen_toNat?, sixteen_toNat?]
 
 /-- A daemon holds what it has read of a probe's answer, all of it, exactly while it fits the cap,
 and refuses the binary once it passes it. -/

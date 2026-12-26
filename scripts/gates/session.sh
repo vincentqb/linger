@@ -554,7 +554,7 @@ for tie in \
   'if Linger[.]Session[.]process[.]bars rt[.]stands then return [(]rt, "the writes of an earlier upgrade are still on their way to the disk; try again"[)]' \
   'let ask ← SaveAsk[.]now true let [(]landed, effs[)] := M[.]step rt[.]st [(][.]checkpointSaved ask[.]wall[)]' \
   'let some told := if h : effs[.]all Linger[.]Session[.]Driver[.]isSend then some [(]Linger[.]Session[.]Driver[.]toldWithin effs h[)] else none [|] return [(]rt, "the save'\''s landing asks for what a handoff cannot carry, so the session keeps running"[)]' \
-  'for c in rt[.]conns do let tells := told[.]flatMap fun [(]to, m[)] => if to == c[.]fd[.]toNat then Linger[.]Session[.]wire[.]encode m else [[][]] conns := conns [+][+] [[][{] fd := c[.]fd[.]toNat, owed := [(]← owedOf rt[.]paint [(]M[.]screen rt[.]st[)] c[)] [+][+] tells, closeBy := c[.]closeBy [}][]]' \
+  'for c in rt[.]conns do let tells := told[.]flatMap fun [(]to, m[)] => if to == c[.]fd[.]toNat then Linger[.]Session[.]wire[.]encode m else [[][]] let some owed := ← owedOf rt[.]paint rt[.]standing c [|] return [(]rt, "[^"]*"[)] conns := conns [+][+] [[][{] fd := c[.]fd[.]toNat, owed := owed [+][+] tells, closeBy := c[.]closeBy [}][]]' \
   'let handoff ← match M[.]save landed world with [|] some handoff => pure handoff [|] none => return [(]rt, "the handoff would lose part of the session, so the session keeps running"[)]' \
   'let rt ← rt[.]askSave [(]rt[.]saveWrite rt[.]st ask[.]wall[)] ask let write ← Writers[.]handoff id [(]ByteArray[.]mk handoff[.]toArray[)] let mut rt := [{] rt with handoff := some write [}]' \
   'unless decided == some true do' \

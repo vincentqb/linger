@@ -86,11 +86,11 @@ its record, which its `info` answer lists, its status, its connections, the tick
 its scanner. -/
 @[expose, reducible]
 def UpgradeContinues.of {V Plan : Type} (init : Nat → Nat → V) (feed : V → List UInt8 → V)
-    (resize : V → Nat → Nat → V) (quiesce : V → V) (decodable : V → Prop) (quiet : V → Bool)
+    (resize : V → Nat → Nat → V) (quiesce : V → V) (decodable : V → Prop)
     (M : Session.Machine V Plan) (P : Session.Process) (K : Client.Policy V)
     (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat) : Prop :=
-  UpgradeContinues init feed resize quiesce decodable quiet M.boot M.load M.step M.save M.screen
-    M.own M.record M.status M.peers M.wake M.scan P K exec
+  UpgradeContinues init feed resize quiesce decodable M.boot M.load M.step M.save M.screen M.own
+    M.record M.status M.peers M.wake M.scan P K exec
 
 /-- **A view changes only on an event that changes its meaning** (`ViewsStable`), of a session
 machine `M`: how it steps and its status. -/

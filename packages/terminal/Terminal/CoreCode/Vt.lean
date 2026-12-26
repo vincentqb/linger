@@ -460,6 +460,42 @@ inductive PState where
   | c1 (inner : PState)
   deriving Repr, DecidableEq, Inhabited
 
+/-- Whether a control sequence's collection is one the parser makes: at most 30 parameters, each at
+most 65535, as the one it reads is, which is 0 until its first digit. -/
+def CsiState.fits (s : CsiState) : Bool :=
+  decide (s.params.size ≤ 30) && s.params.toList.all (fun p => decide (p.1 ≤ 65535)) &&
+    decide (s.cur ≤ 65535) &&
+    (s.haveCur || s.cur == 0)
+
+/-- Whether a parser's state is one the parser makes, behind a held C1 byte too: a control
+sequence's collection within its bounds (`CsiState.fits`), and an OSC's payload at most 2048 bytes,
+none of them BEL, ESC, CAN or SUB. -/
+def PState.fits : PState → Bool
+  | .csi s => s.fits
+  | .osc acc _ =>
+    decide (acc.size ≤ 2048) &&
+      acc.toList.all fun b => b != 0x07 && b != 0x1B && b != 0x18 && b != 0x1A
+  | .c1 inner => inner.fits
+  | .ground | .esc | .escInter _ | .str _ _ => true
+
+/-- What a terminal holds, between two bytes, of a sequence or a character begun and not ended: its
+parser's state, how many continuation bytes a UTF-8 character still expects, and the bits read of
+that character so far. A terminal between sequences and characters holds none (`{}`). -/
+structure Begun where
+  /-- The parser's state. -/
+  parser : PState := .ground
+  /-- How many continuation bytes a UTF-8 character still expects. -/
+  need : Nat := 0
+  /-- The bits read of that character so far. -/
+  bits : Nat := 0
+  deriving Repr, DecidableEq, Inhabited
+
+/-- Whether what a terminal holds of a sequence or a character begun is something a terminal holds:
+a parser's state it makes (`PState.fits`), and a character that expects at most three bytes, read in
+ground, with no bits when none is begun. -/
+def Begun.fits (b : Begun) : Bool :=
+  b.parser.fits && decide (b.need ≤ 3) && (if b.need == 0 then b.bits == 0 else b.parser == .ground)
+
 /-! ## The screen -/
 
 /-- Cursor position, its hold and its deferred wrap. -/
@@ -1102,13 +1138,37 @@ private def Vt.ofDecoded (cols rows : Nat) (grid : Array Row) (cursor : Cursor) 
     else none
   else none
 
-/-- `v` is a state the decoder's door admits: `Vt.ofDecoded` of its own record returns it.
-Every state the door returns is one (`Vt.decodable_of_ofDecoded`). -/
+/-- Forget partial parser state (what a checkpoint deliberately does not persist — see
+`Linger.Session.Checkpoint`). -/
+def Vt.quiesce (v : Vt) :
+    Vt := { v with
+    pstate := .ground, u8need := 0, u8acc := 0 }
+
+/-- What the terminal holds of a sequence or a character begun and not ended, which `Vt.quiesce`
+forgets and `Vt.recall` gives back. -/
+def Vt.begun (v : Vt) : Begun := { parser := v.pstate, need := v.u8need, bits := v.u8acc }
+
+/-- The terminal `v` with the sequence or character `b` begun, whatever it held of one: none when no
+terminal holds `b` (`Begun.fits`). A terminal quiesced recalls what it held as itself
+(`Vt.recall_begun`), and what a terminal a session can hold recalls is another (`Vt.recall_live`).
+-/
+def Vt.recall (v : Vt) (b : Begun) : Option Vt :=
+  if b.fits then
+    some
+      { v with
+        pstate := b.parser, u8need := b.need, u8acc := b.bits }
+  else none
+
+/-- `v` is a state the decoder's door admits: `Vt.ofDecoded` of its own record returns it with its
+partial parser state forgotten, and what it holds of a sequence or a character begun is something a
+terminal holds (`Begun.fits`), as `Vt.recall` checks. Every state the door returns is one
+(`Vt.decodable_of_ofDecoded`), and so is every one `Vt.recall` returns of one. -/
 def Vt.Decodable (v : Vt) : Prop :=
   Vt.ofDecoded v.cols v.rows v.grid v.cursor v.pen v.modes v.top v.bot v.tabs v.sb v.altGrid v.saved
-      v.title v.g0Line v.g1Line v.shiftOut v.bell v.last v.slots v.altKept v.altSaved v.ends
-      v.stashEnds v.keptEnds v.pushed v.taken v.erased =
-    some v
+        v.title v.g0Line v.g1Line v.shiftOut v.bell v.last v.slots v.altKept v.altSaved v.ends
+        v.stashEnds v.keptEnds v.pushed v.taken v.erased =
+      some v.quiesce ∧
+    v.begun.fits = true
 
 /-! ## Grid primitives (all total) -/
 
@@ -2644,16 +2704,6 @@ def Vt.feed (v : Vt) (bytes : List UInt8) : Vt := bytes.foldl Vt.step v
 /-- `Vt.feed`, with the scrollback emptied after every byte. -/
 def Vt.observe (v : Vt) (bytes : List UInt8) : Vt :=
   bytes.foldl (fun w b => { (w.step b) with sb := {} }) v
-
-/-- Forget partial parser state (what a checkpoint deliberately does
-not persist — see `Linger.Session.Checkpoint`). -/
-def Vt.quiesce (v : Vt) :
-    Vt := { v with
-    pstate := .ground, u8need := 0, u8acc := 0 }
-
-/-- Whether the parser holds no partial sequence and no partial character, so that `quiesce`
-changes nothing (`quiesce_of_quiet`): a checkpoint then keeps all of the terminal. -/
-def Vt.quiet (v : Vt) : Bool := v.pstate == .ground && v.u8need == 0 && v.u8acc == 0
 
 /-- Feed a `ByteArray` by converting at the call site.
 

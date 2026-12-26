@@ -30,8 +30,6 @@ namespace Linger
 
 open Linger.Session Linger.Target Terminal
 
-private theorem init_quiet : (Vt.Vt.init 1 1).quiesce = Vt.Vt.init 1 1 := Vt.quiesce_of_quiet rfl
-
 /-- A terminal a session can hold is its own fit, so what holds of every terminal whose fit a
 session can hold holds of it. -/
 private theorem live_fit {v : Vt.Vt} (h : Vt.LiveReachableVt v) : Vt.LiveReachableVt v.fit := by
@@ -273,7 +271,7 @@ private theorem formats_round_trip_rejects_unversioned_parts :
     Handoff.reach_load_encode (o := .boot (Vt.Vt.init 1 1) [] []) (pre := []) (s := s)
       (fun _ _ _ e => by
         cases e; exact .init 1 1)
-      rfl rfl init_quiet rfl (fun _ mem => nomatch mem) Handoff.someWorld] at refused
+      rfl rfl (fun _ mem => nomatch mem) Handoff.someWorld] at refused
   cases refused
 
 theorem formats_round_trip_rejects_unversioned :
@@ -775,8 +773,7 @@ private theorem formats_round_trip_rejects_stale_header_parts :
   have saved :
     Handoff.save (State.boot (Vt.Vt.init 1 1) [] []) Handoff.someWorld =
       some (Handoff.encode (State.boot (Vt.Vt.init 1 1) [] []) Handoff.someWorld) := by
-    have q : (Vt.Vt.init 1 1).quiet = true := rfl
-    simp [Handoff.save, State.boot, Handoff.someWorld, q]
+    simp [Handoff.save, State.boot, Handoff.someWorld]
   dsimp only at k
   rw [saved] at k
   simp [Handoff.headed, Handoff.header, Handoff.version, Handoff.magic] at k
@@ -808,14 +805,10 @@ private theorem formats_round_trip_rejects_falls_back_parts :
         ByteArray.empty =
       some ⟨Vt.Vt.feed (Vt.Vt.init 1 1) [0x1B], "", [], none⟩ := by
     simp [Checkpoint.Store.fallsBack, Session.store, refused]
-  have door := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.1 _ _ loaded).1
-  have esc : (Vt.Vt.feed (Vt.Vt.init 1 1) [0x1B]).pstate = .esc := by decide +kernel
-  unfold Vt.Vt.Decodable at door
-  obtain ⟨-, same, -⟩ := Vt.ofDecoded_eq_some door
-  have := congrArg (fun v : Vt.Vt => v.pstate) same
-  dsimp only at this
-  rw [Vt.confine_pstate, Vt.fit_pstate, esc] at this
-  cases this
+  have again := ((h some (fun _ => rfl)).2.2.2.2.2.2.2.2.2.1 _ _ loaded).2
+  have begun := congrArg (Option.map fun c : Checkpoint.Ckpt Vt.Vt => c.vt.atBoundary) again
+  revert begun
+  decide +kernel
 
 theorem formats_round_trip_rejects_falls_back :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),

@@ -24,18 +24,17 @@ emulator and closed under the things a live session does to one — feed pty byt
 attach, forget partial parser state (what a checkpoint save/load does), **and come off disk
 through the decoder's door**.
 
-The fifth rung is safe to add because `Vt.ofDecoded` decides `Renderable` and the ruler as
-well as `Good`: `ofDecoded_good`/`ofDecoded_renderable`/`ofDecoded_tabsOk` vouch
-for the three components the door decides, and `ofDecoded_u8Ok` and `ofDecoded_csiOk` for the
-parser state it resets: it *fixes* `u8need := 0` and `u8acc := 0` and starts the parser in
-ground.
+The fifth rung is safe to add because `Vt.ofDecoded` decides `Renderable` and the ruler as well as
+`Good`: `ofDecoded_good`/`ofDecoded_renderable`/`ofDecoded_tabsOk` vouch for the three components
+the door decides. It resets the parser, `u8need := 0`, `u8acc := 0` and ground, and `Vt.recall`
+gives back what a handoff holds of a sequence or a character begun, only where a terminal holds such
+a state (`Begun.fits`), which is what `U8Ok` and `CsiOk` say.
 
-The premise is the door's own conclusion (`Vt.Decodable`: `Vt.ofDecoded` of the state's
-own record returns it) and that is
-load-bearing rather than stylistic. A rung premised on `Good v` is too weak: `Good`
-implies neither the grid's shape nor a zeroed UTF-8 accumulator, so that rung breaks
-`renderable_of_liveReachable` and `u8Ok_of_liveReachable` — the two lemmas the relation
-exists to supply (`ofDecoded_u8Ok` quotes the error).
+The premise is the door's own conclusion (`Vt.Decodable`: `Vt.ofDecoded` of the state's own record
+returns it, with what it holds of a sequence begun given back) and that is load-bearing rather than
+stylistic. A rung premised on `Good v` is too weak: `Good` implies neither the grid's shape nor a
+UTF-8 accumulator within its bounds, so that rung breaks `renderable_of_liveReachable` and
+`u8Ok_of_liveReachable` — the two lemmas the relation exists to supply.
 
 What the rung widens, deliberately: every `*_of_liveReachable` lemma speaks
 of decoded states too, so every `Render.restore_*_reachable` theorem covers a receiver or
@@ -64,19 +63,22 @@ theorem decodable_of_ofDecoded {cols rows : Nat} {grid : Array Row} {cursor : Cu
         some v) :
     v.Decodable := by
   obtain ⟨-, hv, -⟩ := ofDecoded_eq_some h
-  have hq : v.quiesce = v := by
+  have none_begun : v.begun = {} := by
     rw [hv]
-    exact quiesce_eq_self (fit_pstate _) (fit_u8need _) (fit_u8acc _)
+    simp only [Vt.begun, confine_pstate, confine_u8need, confine_u8acc, fit_pstate, fit_u8need,
+      fit_u8acc]
   have hh : ∀ r ∈ v.sb.toList, Ref.laid r = true := by
     rw [hv]
     exact sb_laid_of_laidOut ((laidOut_confine _).trans (laidOut_fit _))
   have hj : v.endsJudged = true := by
     rw [hv]
     exact endsJudged_of_laidOut ((laidOut_confine _).trans (laidOut_fit _))
-  unfold Vt.Decodable
-  rw [ofDecoded_of_good (ofDecoded_good h) (ofDecoded_renderable h) (ofDecoded_tabsOk h) hh
-      (ofDecoded_narrow h) hj,
-    hq]
+  refine
+    ⟨ofDecoded_of_good (ofDecoded_good h) (ofDecoded_renderable h) (ofDecoded_tabsOk h) hh
+        (ofDecoded_narrow h) hj,
+      ?_⟩
+  rw [none_begun]
+  rfl
 
 /-- **The shape hypothesis, discharged.** Every state a live session can hold is
 one the row painter can express — so the replay theorem needs no side condition
@@ -91,7 +93,9 @@ theorem renderable_of_liveReachable {v : Vt} (h : LiveReachableVt v) : Renderabl
   | feed _ bytes ih => exact renderable_feed ih bytes
   | resize _ c r ih => exact renderable_resize ih c r
   | quiesce _ ih => exact renderable_quiesce ih
-  | ofDecoded hd => exact ofDecoded_renderable hd
+  | ofDecoded hd =>
+    have h := ofDecoded_renderable hd.1
+    exact ⟨h.main, h.alt, h.kept, h.keptEmpty⟩
 
 /-- …and `Good` likewise, so the two invariants travel together. -/
 theorem good_of_liveReachable {v : Vt} (h : LiveReachableVt v) : Good v := by
@@ -100,7 +104,7 @@ theorem good_of_liveReachable {v : Vt} (h : LiveReachableVt v) : Good v := by
   | feed _ bytes ih => exact Good.feed bytes ih
   | resize _ c r ih => exact Good.resize c r ih
   | quiesce _ ih => exact Good.set_ground (Good.set_u8 0 0 (by omega) ih)
-  | ofDecoded hd => exact ofDecoded_good hd
+  | ofDecoded hd => exact Good.of_quiesce (ofDecoded_good hd.1) hd.2
 
 /-- **The decoder invariant a live state carries.** Whenever no UTF-8 sequence is pending the
 accumulator is zero — `stepGround` zeroes it on the byte that *completes* a sequence, and
@@ -177,28 +181,12 @@ theorem u8Ok_step {v : Vt} (b : UInt8) (h : U8Ok v) : U8Ok (v.step b) := by
 theorem u8Ok_feed : ∀ (bs : List UInt8) {v : Vt}, U8Ok v → U8Ok (v.feed bs) := fun bs {v} h =>
   invariant_foldl U8Ok Vt.step (fun _ b hw => u8Ok_step b hw) bs v h
 
-/-- **The fourth component the resume rung needs, and the only one the door does not
-already claim.** `Vt.ofDecoded` *fixes* `u8need := 0` and `u8acc := 0` rather than
-validating them — parser state is deliberately not persisted (`Checkpoint.wVt`), so there
-is nothing on disk to check — which makes `U8Ok` immediate at the door.
-
-This is also the component that makes the premise's shape matter. `Good` bounds `u8need`
-and says nothing whatever about `u8acc`, so a rung premised on `Good v` cannot reach this
-claim: the attempt fails with `invalid ▸ notation, argument hg.u8Le has type
-v.u8need ≤ 3, equality expected`. -/
-theorem ofDecoded_u8Ok {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
-    {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
-    {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
-    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {altKept : Array Row}
-    {altSaved : Saved} {ends stashEnds keptEnds : Array End} {pushed taken erased : Nat} {v : Vt}
-    (h :
-      Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-          shiftOut bell last slots altKept altSaved ends stashEnds keptEnds pushed taken erased =
-        some v) :
-    U8Ok v := by
-  obtain ⟨-, rfl, -⟩ := ofDecoded_eq_some h
-  intro _
-  exact fit_u8acc _
+/-- What fits (`Begun.fits`) holds no bits of a character when none is begun: `Good` bounds `u8need`
+and says nothing about `u8acc`, so the door's rung takes this from what it checks. -/
+theorem u8Ok_of_fits {v : Vt} (fits : v.begun.fits = true) : U8Ok v := by
+  intro none
+  simp only [Begun.fits, Bool.and_eq_true] at fits
+  simpa [Vt.begun, none] using fits.2
 
 theorem u8Ok_of_liveReachable {v : Vt} (h : LiveReachableVt v) : U8Ok v := by
   induction h with
@@ -211,7 +199,7 @@ theorem u8Ok_of_liveReachable {v : Vt} (h : LiveReachableVt v) : U8Ok v := by
     exact ih
   | quiesce _ _ =>
     intro _; rfl
-  | ofDecoded hd => exact ofDecoded_u8Ok hd
+  | ofDecoded hd => exact u8Ok_of_fits hd.2
 
 /-- **…and the ruler.** The ruler
 premise of `Render.restore_tabs_any` — `v.tabs.size = v.cols` — is a fact about every
@@ -232,7 +220,9 @@ theorem tabsOk_of_liveReachable {v : Vt} (h : LiveReachableVt v) : TabsOk v := b
   | feed _ bytes ih => exact tabsOk_feed bytes ih
   | resize _ c r ih => exact tabsOk_resize c r ih
   | quiesce _ ih => exact tabsOk_quiesce ih
-  | ofDecoded hd => exact ofDecoded_tabsOk hd
+  | ofDecoded hd =>
+    have h := ofDecoded_tabsOk hd.1
+    exact h
 
 /-! ## Absolute vertical motion
 
@@ -589,19 +579,37 @@ theorem csiOk_step {v : Vt} (h : CsiOk v) (b : UInt8) : CsiOk (v.step b) := by
 theorem csiOk_feed : ∀ (bs : List UInt8) {v : Vt}, CsiOk v → CsiOk (v.feed bs) := fun bs {v} h =>
   invariant_foldl CsiOk Vt.step (fun _ b hw => csiOk_step hw b) bs v h
 
-/-- The decoder starts in ground state, so it needs no new acceptance condition. -/
-theorem ofDecoded_csiOk {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
-    {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
-    {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
-    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {altKept : Array Row}
-    {altSaved : Saved} {ends stashEnds keptEnds : Array End} {pushed taken erased : Nat} {v : Vt}
-    (h :
-      Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-          shiftOut bell last slots altKept altSaved ends stashEnds keptEnds pushed taken erased =
-        some v) :
-    CsiOk v := by
-  obtain ⟨-, rfl, -⟩ := ofDecoded_eq_some h
-  exact csiOk_of_plain (.inl (fit_pstate _))
+/-- A control sequence's collection that fits (`CsiState.fits`) has bounded values. -/
+theorem csiValuesOk_of_fits {s : CsiState} (h : s.fits = true) : CsiValuesOk s := by
+  simp only [CsiState.fits, Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true, beq_iff_eq,
+    List.all_eq_true] at h
+  obtain ⟨⟨⟨-, params⟩, cur⟩, empty⟩ := h
+  exact
+    ⟨cur, params, fun none => by
+      rw [none] at empty; simpa using empty⟩
+
+/-- A parser's state that fits (`PState.fits`) has bounded values. -/
+theorem PState.csiOk_of_fits : ∀ {p : PState}, p.fits = true → p.CsiOk
+  | .ground, _ | .esc, _ | .escInter _, _ | .osc _ _, _ | .str _ _, _ => trivial
+  | .csi _, h => csiValuesOk_of_fits h
+  | .c1 p, h => PState.csiOk_of_fits (p := p) h
+
+/-- A parser's state within the parser's caps whose values are bounded fits (`PState.fits`). -/
+theorem PState.fits_of : ∀ {p : PState}, p.Capped → p.CsiOk → p.fits = true
+  | .ground, _, _ | .esc, _, _ | .escInter _, _, _ | .str _ _, _, _ => rfl
+  | .csi s, size, ok => by
+    simp only [PState.fits, CsiState.fits, Bool.and_eq_true, decide_eq_true_eq, Bool.or_eq_true,
+      beq_iff_eq, List.all_eq_true]
+    refine ⟨⟨⟨size, ok.paramsLe⟩, ok.curLe⟩, ?_⟩
+    cases e : s.haveCur
+    · exact .inr (ok.emptyCur e)
+    · exact .inl rfl
+  | .osc acc _, capped, _ => by
+    simp only [PState.fits, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, bne_iff_ne]
+    refine ⟨capped.1, fun b mem => ?_⟩
+    obtain ⟨h1, h2, h3, h4⟩ := capped.2 b mem
+    exact ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩
+  | .c1 p, capped, ok => PState.fits_of (p := p) capped ok
 
 /-- Every reachable CSI state has bounded values and a zero accumulator whenever
 the current field is omitted. Arbitrary feeds, resize, quiesce and resume are covered. -/
@@ -615,7 +623,10 @@ theorem csiOk_of_liveReachable {v : Vt} (h : LiveReachableVt v) : CsiOk v := by
     rw [hw]
     exact ih
   | quiesce _ _ => exact csiOk_of_plain (.inl rfl)
-  | ofDecoded hd => exact ofDecoded_csiOk hd
+  | ofDecoded hd =>
+    have fits := hd.2
+    simp only [Begun.fits, Bool.and_eq_true] at fits
+    exact PState.csiOk_of_fits fits.1.1
 
 /-- Omitted fields in a live parser contribute zero, rather than losing their
 position or reusing the previous field's digits. -/
@@ -1702,19 +1713,12 @@ theorem u8Ground_step {v : Vt} (b : UInt8) (h : U8Ground v) : U8Ground (v.step b
 theorem u8Ground_feed : ∀ (bs : List UInt8) {v : Vt}, U8Ground v → U8Ground (v.feed bs) :=
   fun bs {v} h => invariant_foldl U8Ground Vt.step (fun _ b hw => u8Ground_step b hw) bs v h
 
-/-- The door fixes `pstate := .ground`, as it fixes the decoder (`ofDecoded_u8Ok`). -/
-theorem ofDecoded_u8Ground {cols rows : Nat} {grid : Array Row} {cursor : Cursor} {pen : Pen}
-    {modes : Modes} {top bot : Nat} {tabs : Array Bool} {sb : Ring}
-    {altGrid : Option (Array Row × Saved)} {saved : Saved} {title : String}
-    {g0Line g1Line shiftOut bell : Bool} {last : Option Char} {slots : Slots} {altKept : Array Row}
-    {altSaved : Saved} {ends stashEnds keptEnds : Array End} {pushed taken erased : Nat} {v : Vt}
-    (h :
-      Vt.ofDecoded cols rows grid cursor pen modes top bot tabs sb altGrid saved title g0Line g1Line
-          shiftOut bell last slots altKept altSaved ends stashEnds keptEnds pushed taken erased =
-        some v) :
-    U8Ground v := by
-  obtain ⟨-, rfl, -⟩ := ofDecoded_eq_some h
-  exact .inl (fit_u8need _)
+/-- What fits (`Begun.fits`) holds a character begun only in ground. -/
+theorem u8Ground_of_fits {v : Vt} (fits : v.begun.fits = true) : U8Ground v := by
+  simp only [Begun.fits, Bool.and_eq_true] at fits
+  by_cases none : v.u8need = 0
+  · exact .inl none
+  · exact .inr (by simpa [Vt.begun, none] using fits.2)
 
 /-- **A pending character is read in ground, in every state a live session can hold.** -/
 theorem u8Ground_of_liveReachable {v : Vt} (h : LiveReachableVt v) : U8Ground v := by
@@ -1727,7 +1731,7 @@ theorem u8Ground_of_liveReachable {v : Vt} (h : LiveReachableVt v) : U8Ground v 
     rw [hw]
     exact ih
   | quiesce _ _ => exact .inl rfl
-  | ofDecoded hd => exact ofDecoded_u8Ground hd
+  | ofDecoded hd => exact u8Ground_of_fits hd.2
 
 /-- A C0 control or DEL prints nothing, in any state. -/
 theorem prints_ctl (v : Vt) {b : UInt8} (h : b < 0x20 ∨ b = 0x7F) : v.prints b = false := by
@@ -2255,6 +2259,10 @@ theorem controls_observed :
         { rows := 3, top := 0, bot := 2, g0 := false, g1 := false, so := false, alt := true } ∧
       ((Vt.init 2 1).feed [0x1B]).atBoundary = false :=
   ⟨by decide +kernel, by decide +kernel, rfl, rfl, rfl, by decide +kernel⟩
+
+/-- Whether the parser holds no partial sequence and no partial character, so that `quiesce` changes
+nothing (`quiesce_of_quiet`): a checkpoint then keeps all of the terminal. -/
+def Vt.quiet (v : Vt) : Bool := v.pstate == .ground && v.u8need == 0 && v.u8acc == 0
 
 /-- A quiet parser is what `quiesce` leaves: forgetting the partial parser state of a terminal
 whose parser holds none changes nothing. -/

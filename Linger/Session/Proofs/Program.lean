@@ -400,65 +400,6 @@ theorem screen_is_output_holds {W : Type} (load : List UInt8 → Option (State �
   | none => rfl
   | some s => exact congrArg some (step_mediated s ev)
 
-/-- A run of resizes keeps the terminal's parser and decoder, so the scanner stays abreast of it. -/
-theorem abreast_resized {sc : Mediation.Scan} :
-    ∀ (sizes : List (Nat × Nat)) {v : Vt.Vt},
-      Mediation.Abreast sc v →
-        Mediation.Abreast sc (sizes.foldl (fun v size => v.resize size.1 size.2) v)
-  | [], _, h => h
-  | size :: sizes, _, h => abreast_resized sizes (Mediation.Abreast.resize h size.1 size.2)
-
-/-- An event that does not end the session keeps the scanner abreast of the terminal: a chunk of
-output feeds both, and any other event resizes the terminal alone, which keeps its parser. -/
-theorem step_abreast {s : State} {ev : Event} (h : Mediation.Abreast s.scanner s.terminal)
-    (unended : (ev.ends true).isNone = true) :
-    Mediation.Abreast (step s ev).1.scanner (step s ev).1.terminal := by
-  have hm := step_mediated s ev
-  cases ev
-  case ptyOut chunk =>
-    simp only [Mediated.after, Prod.mk.injEq] at hm
-    rw [hm.1, hm.2]
-    exact Mediation.Abreast.feed h chunk
-  case childExited | stopped | signal => simp [Event.ends] at unended
-  all_goals
-    simp only [Mediated.after, Prod.mk.injEq] at hm
-    rw [hm.1, hm.2]
-    exact abreast_resized _ h
-
-/-- A trace no event of which ends the session keeps the scanner abreast of the terminal. -/
-theorem trace_abreast {s : State} (h : Mediation.Abreast s.scanner s.terminal) :
-    ∀ {pre : List Event},
-      Trace.unended pre = true →
-        Mediation.Abreast (trace step s pre).1.scanner (trace step s pre).1.terminal
-  | [], _ => h
-  | ev :: evs, unended => by
-    simp only [Trace.unended, List.all_cons, Bool.and_eq_true] at unended
-    exact trace_abreast (step_abreast h unended.1) unended.2
-
-/-- **The scanner is outside any sequence whenever the terminal is quiet and the session
-unended**, at every state a daemon reaches from an origin that starts its scanner in step with its
-terminal (`Origin.InStep`), however a handoff loads: each event keeps the scanner abreast of the
-terminal's parser (`Mediation.Abreast`), and a scanner abreast of a quiet terminal is at ground. -/
-theorem reach_scanner_ground {W : Type} {load : List UInt8 → Option (State × W)} {o : Origin Vt.Vt}
-    (ins : o.InStep load Vt.Vt.quiet State.terminal State.scanner) {pre : List Event} {s : State}
-    (reached : reach State.boot load step o pre = some s) (unended : Trace.unended pre = true)
-    (quiet : s.terminal.quiet = true) : s.scanner = .ground := by
-  unfold reach at reached
-  obtain ⟨s0, started, rfl⟩ := Option.map_eq_some_iff.mp reached
-  have h0 : Mediation.Abreast s0.scanner s0.terminal := by
-    cases o with
-    | boot vt fields metadata =>
-      simp only [Origin.start, Option.some.injEq] at started
-      subst started
-      exact Mediation.abreast_quiet ins
-    | handed bytes =>
-      simp only [Origin.start, Option.map_eq_some_iff] at started
-      obtain ⟨r, loaded, rfl⟩ := started
-      obtain ⟨q, g⟩ := ins r loaded
-      rw [g]
-      exact Mediation.abreast_quiet q
-  exact Mediation.ground_of_abreast (trace_abreast h0 unended) quiet
-
 /-- A transition that keeps the state at a chunk of output (`mutesScreen`) leaves the screen as
 it was, though a printable byte moves the cursor of a fresh screen. -/
 theorem screen_is_output_rejects_muted_holds {W : Type} (load : List UInt8 → Option (State × W)) :
@@ -1576,12 +1517,11 @@ theorem step_held_bounded (s : State) (ev : Event) (held : Held s) (h : HeldBoun
 
 /-- **Every state a daemon runs keeps each record within `Wire.pasteCap` bytes of a paste's
 pieces**, booted or loaded from a handoff that holds its connections as a boot's trace does and
-holds no text of a paste. -/
+keeps each record within them. -/
 theorem reach_held_bounded {W : Type} {load : List UInt8 → Option (State × W)}
     (loaded : ∀ l s w, load l = some (s, w) → Held s)
-    (unheld : ∀ l s w, load l = some (s, w) → ∀ c ∈ s.clients, c.held = "") {o : Origin Vt.Vt}
-    {pre : List Event} {s : State} (reached : reach State.boot load step o pre = some s) :
-    HeldBounded s := by
+    (fits : ∀ l s w, load l = some (s, w) → HeldBounded s) {o : Origin Vt.Vt} {pre : List Event}
+    {s : State} (reached : reach State.boot load step o pre = some s) : HeldBounded s := by
   unfold reach at reached
   obtain ⟨s0, started, rfl⟩ := Option.map_eq_some_iff.mp reached
   rw [trace_step]
@@ -1594,21 +1534,19 @@ theorem reach_held_bounded {W : Type} {load : List UInt8 → Option (State × W)
     | handed bytes =>
       simp only [Origin.start, Option.map_eq_some_iff] at started
       obtain ⟨⟨s', w⟩, l, rfl⟩ := started
-      exact
-        ⟨loaded bytes s' w l, fun c mem => by
-          rw [unheld bytes s' w l c mem]; simp⟩
+      exact ⟨loaded bytes s' w l, fits bytes s' w l⟩
   exact
     (run_preserves s0 pre (P := fun s => Held s ∧ HeldBounded s)
         (fun s ev _ h => ⟨step_held s ev h.1, step_held_bounded s ev h.1 h.2⟩) h0).2
 
-/-- **The program hears exactly its input, its focus reports and its answers**
-(`HearsExactly`), booted or loaded from a handoff that holds its connections as a boot's trace
-holds them (`Held`), has not ended and holds no text of a paste, as `Handoff.load` asks; once an
-event ended the session, nothing. -/
+/-- **The program hears exactly its input, its focus reports and its answers** (`HearsExactly`),
+booted or loaded from a handoff that holds its connections as a boot's trace holds them (`Held`),
+has not ended and keeps each connection's part of a paste within `Wire.pasteCap` bytes
+(`HeldBounded`), as `Handoff.load` asks; once an event ended the session, nothing. -/
 theorem program_hears_exactly_holds {W : Type} (load : List UInt8 → Option (State × W))
     (loaded : ∀ l s w, load l = some (s, w) → Held s)
     (unended : ∀ l s w, load l = some (s, w) → s.ended = none)
-    (unheld : ∀ l s w, load l = some (s, w) → ∀ c ∈ s.clients, c.held = "") :
+    (fits : ∀ l s w, load l = some (s, w) → HeldBounded s) :
     HearsExactly State.boot load step State.client? State.peers State.terminal State.scanner
       Vt.Vt.getModes
       (fun s => (Vt.Vt.colCount (State.terminal s), Vt.Vt.rowCount (State.terminal s)))
@@ -1618,7 +1556,7 @@ theorem program_hears_exactly_holds {W : Type} (load : List UInt8 → Option (St
   | none => exact ⟨rfl, rfl⟩
   | some s =>
     have held := reach_held loaded reached
-    have bounded := reach_held_bounded loaded unheld reached
+    have bounded := reach_held_bounded loaded fits reached
     refine ⟨congrArg some ?_, ?_⟩
     · cases fresh : Trace.unended pre
       · simp only [Bool.cond_false]

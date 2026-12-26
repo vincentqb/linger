@@ -1151,6 +1151,9 @@ theorem init (cols rows : Nat) : WidthsOk (Vt.init cols rows) := of_empty rfl
 
 /-- `WidthsOk` holds of every state the door admits. -/
 theorem ofDecoded {v : Vt} (hd : v.Decodable) : WidthsOk v := by
+  refine WidthsOk.of_sb (v := v.quiesce) ?_ rfl rfl
+  obtain ⟨hd, -⟩ := hd
+  generalize v.quiesce = v at hd
   obtain ⟨-, hv, -⟩ := ofDecoded_eq_some hd
   have hl : v.laidOut = true := by
     rw [hv, laidOut_confine]; exact laidOut_fit _
@@ -1185,6 +1188,9 @@ theorem widthsOk_of_liveReachable {v : Vt} (h : LiveReachableVt v) : WidthsOk v 
 
 /-- **Every state the decoder's door admits keeps every padded end** (`PadsOk`). -/
 theorem padsOk_of_decodable (v : Vt) (hd : Vt.Decodable v) : PadsOk v := by
+  suffices h : PadsOk v.quiesce by exact ⟨h.hist, h.heads, h.shown, h.joint, h.stash, h.kept⟩
+  obtain ⟨hd, -⟩ := hd
+  generalize v.quiesce = v at hd ⊢
   obtain ⟨-, hv, -⟩ := ofDecoded_eq_some hd
   have hl : v.laidOut = true := by
     rw [hv, laidOut_confine]; exact laidOut_fit _

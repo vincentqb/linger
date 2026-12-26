@@ -2979,20 +2979,6 @@ theorem live_of_decoded {v : Vt.Vt}
     (h : Live Vt.init Vt.feed Vt.resize Vt.quiesce (Decoded loadBytes) v) : LiveReachableVt v :=
   Session.live_mono (fun _ ⟨_, _, loaded, same⟩ => same ▸ loadBytes_live loaded) h
 
-/-- Every decodable terminal is one `loadBytes` returns: the terminal of its own saved
-checkpoint, since the decoder's door leaves no partial parser state to forget. -/
-theorem decoded_of_decodable {v : Vt.Vt} (h : v.Decodable) : Decoded loadBytes v := by
-  have quiet : v.quiesce = v := quiesce_of_ofDecoded h
-  exact
-    ⟨saveBytes ⟨v, "", [], none⟩, ⟨v, "", [], none⟩, by
-      rw [loadBytes_saveBytes_live ⟨v, "", [], none⟩ (.ofDecoded h), quiet], rfl⟩
-
-/-- The terminals a session can hold are the same whether the decoder's door admits what
-`loadBytes` returns or every decodable state. -/
-theorem live_decoded_iff {v : Vt.Vt} :
-    Live Vt.init Vt.feed Vt.resize Vt.quiesce (Decoded loadBytes) v ↔ LiveReachableVt v :=
-  ⟨live_of_decoded, Session.live_mono fun _ h => .ofDecoded (decoded_of_decodable h)⟩
-
 /-- Today's record is its tag, then the rest of it. -/
 theorem save_split (c : Ckpt Vt.Vt) : save c = magic ++ (save c).drop 5 := by
   rw [save_drop]

@@ -442,6 +442,8 @@ theorem confine_rows (v : Vt) : v.confine.rows = v.rows := rfl
 
 theorem confine_u8need (v : Vt) : v.confine.u8need = v.u8need := rfl
 
+theorem confine_u8acc (v : Vt) : v.confine.u8acc = v.u8acc := rfl
+
 theorem confine_pstate (v : Vt) : v.confine.pstate = v.pstate := rfl
 
 theorem confine_last (v : Vt) : v.confine.last = v.last := rfl
@@ -1835,6 +1837,27 @@ theorem set_u8 {v : Vt} (n a : Nat) (hn : n ≤ 3) (h : Good v) :
 
 theorem set_sb {v : Vt} (r : Ring) (hr : r.size ≤ sbCap) (h : Good v) : Good { v with sb := r } :=
   { h with sbLe := hr }
+
+/-- A parser's state that fits (`PState.fits`) keeps the parser's caps. -/
+theorem capped_of_fits : ∀ {p : PState}, p.fits = true → p.Capped
+  | .ground, _ | .esc, _ | .escInter _, _ | .str _ _, _ => trivial
+  | .csi s, h => by
+    simp only [PState.fits, CsiState.fits, Bool.and_eq_true, decide_eq_true_eq] at h
+    exact h.1.1.1
+  | .osc acc _, h => by
+    simp only [PState.fits, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, bne_iff_ne] at h
+    refine ⟨h.1, fun b mem => ?_⟩
+    obtain ⟨⟨⟨a, b⟩, c⟩, d⟩ := h.2 b mem
+    exact ⟨a, b, c, d⟩
+  | .c1 p, h => capped_of_fits (p := p) h
+
+/-- **A terminal that is good with its partial parser state forgotten is good holding one that
+fits** (`Begun.fits`), since only two of the bounds are about that state. -/
+theorem of_quiesce {v : Vt} (h : Good v.quiesce) (fits : v.begun.fits = true) : Good v := by
+  simp only [Begun.fits, Bool.and_eq_true, decide_eq_true_eq] at fits
+  exact
+    { h with
+      u8Le := fits.1.2, capped := capped_of_fits fits.1.1 }
 
 /-! ## Per-parser-state steps -/
 

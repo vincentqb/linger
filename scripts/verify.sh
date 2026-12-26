@@ -417,7 +417,7 @@ fi
   resume:93:$resume_skips watch:53 title:19:$title_skips graphics:9 robust:85:$robust_skips \
   interop:78:$interop_skips recipes:35 status:51 terminal:41 overview:80:$overview_skips \
   remote:106:$remote_skips shells:3 identity:82 \
-  quiet:7:$quiet_skips upgrade:53:$upgrade_skips rename:24 api:13 \
+  quiet:7:$quiet_skips upgrade:60:$upgrade_skips rename:24 api:13 \
   serve:94:$serve_skips table:47 takeover:9:$takeover_skips \
   || fail "live suites (see $logs/linger-*.out)"
 defaults_after="$(default_listing)"

@@ -4589,13 +4589,26 @@ def resumesHanded {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
     load := fun bytes =>
       (M.load bytes).map fun r => (M.boot (M.screen r.1) (M.own r.1) (M.metadata r.1), r.2) }
 
-/-- A wrong machine: `M`, whose scanner always holds an ESC and which saves no handoff, as one
-that waits for its scanner to leave a sequence would when the scanner never leaves one. The
-headline that an upgrade carries the session over rejects it. -/
+/-- A wrong machine: `M`, which saves no handoff. The headline that an upgrade carries the session
+over rejects it. -/
 @[expose]
 def neverSaves {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
-  { M with
-    save := fun _ _ => none, scan := fun _ => .esc }
+  { M with save := fun _ _ => none }
+
+/-- A wrong machine: `M`, which saves a handoff only while its terminal is between sequences and
+characters (`between`), so that a program that stops within one keeps its daemon from handing its
+session over for as long as it likes. The headline that an upgrade carries the session over rejects
+it. -/
+@[expose]
+def savesBetween {V Plan : Type} (between : V → Bool) (M : Machine V Plan) : Machine V Plan :=
+  { M with save := fun s w => if between (M.screen s) then M.save s w else none }
+
+/-- A wrong machine: `M`, whose new image cancels, as it loads the handoff, the sequence or
+character its program had begun, so that the rest of it reads as text. The headline that an upgrade
+carries the session over rejects it. -/
+@[expose]
+def cancelsBegun {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with load := fun bytes => (M.load bytes).map fun r => ((M.step r.1 (.ptyOut [0x18])).1, r.2) }
 
 /-- A wrong machine: `M`, which loads a handoff of any format as one of this version's. The
 headline that every format linger writes reads back rejects it. -/

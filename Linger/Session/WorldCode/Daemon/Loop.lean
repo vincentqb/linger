@@ -1431,45 +1431,43 @@ private def untaken (asked : Except String ByteArray) (taken : Option Bool) : St
   | .ok _, some false => "does not take the session's handoff"
   | .ok _, _ => "answers neither yes nor no whether it takes the session's handoff"
 
-/-- Every byte the daemon still owes connection `c`, in order and framed as it would send them:
-each frame its outbox commits in turn, a repaint's steps with the history's paints `paint` and a
-restart's with the session's terminal `v`, until it holds nothing but marks. An upgrade hands the
-session over only while its terminal is quiet (`upgradeBlocked`), which leaves no string under way
-that a restart would wait for. -/
-private def owedOf (paint : Replay.Cache) (v : Terminal.Vt.Vt) (c : Conn) : IO (List UInt8) := do
+/-- Every byte the daemon still owes connection `c`, in order and framed as it would send them: each
+frame its outbox commits in turn, a repaint's steps with the history's paints `paint` and a
+restart's with the terminal it repaints, `at?` (`Rt.standing`), until it holds nothing but marks;
+none while it holds a restart that waits for the end of a string the program is within, which no
+bytes stand for yet. -/
+private def owedOf (paint : Replay.Cache) (at? : Option Terminal.Vt.Vt) (c : Conn) :
+    IO (Option (List UInt8)) := do
   let mut chunks : Array (List UInt8) := #[]
   let mut box := c.box
   repeat
     chunks := chunks.push (Session.outbox.pending box).toList
     box := Session.outbox.advance box (Session.outbox.pending box).size
-    match Session.outbox.fill (some v) (Replay.nextWith paint Linger.Session.outputChunk) box with
+    match Session.outbox.fill at? (Replay.nextWith paint Linger.Session.outputChunk) box with
     | none =>
       break
     | some next =>
       box := next
-  return chunks.toList.flatten
+  return if Session.outbox.busy box then none else some chunks.toList.flatten
 
 /-- Why the daemon cannot hand its session over now, if it cannot: the session is ending, or a kill
 waits for its program to end, which the handoff does not carry (`Rt.killed`), its program's terminal
-has closed, the program is partway through a control sequence or a character, which the handoff's
-terminal codec would forget (`Vt.quiet`), a connection's framer holds a message the session has not
-stepped, which the handoff does not carry and `upgradeAsked` waits for while the daemon reads that
-connection, or the daemon holds input a person typed, part of a frame a connection sent or bytes it
-still owes the program, which the handoff would record (`input_unrecorded`). -/
+has closed, a connection's framer holds a message the session has not stepped, which the handoff
+does not carry and `upgradeAsked` waits for while the daemon reads that connection, or the daemon
+holds input a person typed, part of a frame a connection sent or bytes it still owes the program,
+which the handoff would record (`input_unrecorded`). What the program has begun to write keeps none:
+the handoff holds the part of a sequence or a character read so far (`upgrade_continues`). -/
 private def upgradeBlocked (rt : Rt M) : Option String :=
   if rt.exiting || rt.ending.isSome || rt.killed then some "the session is ending"
   else
     if !rt.ptyOpen then some "the program's terminal has closed"
     else
-      if !(M.screen rt.st).quiet then
-        some "the program is partway through a control sequence; try again"
+      if rt.conns.any (Session.framer.holds ·.framer) then
+        some "a connection's requests are still being answered; try again"
       else
-        if rt.conns.any (Session.framer.holds ·.framer) then
-          some "a connection's requests are still being answered; try again"
-        else
-          if Session.queue.owed rt.ptyIn != 0 || rt.conns.any (!·.framer.decoder.buf.isEmpty) then
-            some "the program has input on its way; try again"
-          else none
+        if Session.queue.owed rt.ptyIn != 0 || rt.conns.any (!·.framer.decoder.buf.isEmpty) then
+          some "the program has input on its way; try again"
+        else none
 
 /-- Why the daemon refuses an upgrade to the binary at `exe` whose path is not absolute, which it
 says at once, before any look at the disk. -/
@@ -1551,10 +1549,11 @@ private def upgradeTo (id : String) (login : Bool) (rt : Rt M) (asker : Nat) (ex
   for c in rt.conns do
     let tells :=
       told.flatMap fun (to, m) => if to == c.fd.toNat then Linger.Session.wire.encode m else []
-    conns :=
-      conns ++
-        [{ fd := c.fd.toNat, owed := (← owedOf rt.paint (M.screen rt.st) c) ++ tells,
-           closeBy := c.closeBy }]
+    let some owed :=
+      ←
+        owedOf rt.paint rt.standing
+            c | return (rt, "a client's repaint waits for the program to end a string; try again")
+    conns := conns ++ [{ fd := c.fd.toNat, owed := owed ++ tells, closeBy := c.closeBy }]
   let world : Linger.Session.Handoff.World :=
     { listenFd := rt.listenFd.toNat, ptyFd := rt.ptyFd.toNat, childPid := rt.childPid.toNat,
       programFd := rt.programFd.map (·.fd.toNat), signals := (sigRead.toNat, sigWrite.toNat),

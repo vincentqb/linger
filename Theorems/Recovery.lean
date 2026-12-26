@@ -82,13 +82,13 @@ open Linger.Display Linger.Session Linger.Target Terminal
 
 theorem upgrade_continues (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat)
     (keeps : Os.Exec.Keeps exec) :
-    App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Vt.Vt.quiet Session.impl Session.process App.client exec := App.upgrade_continues_holds keeps
+    App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl Session.process App.client exec := App.upgrade_continues_holds keeps
 
 private theorem upgrade_continues_rejects_rebuilt_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step
+            State.boot Handoff.load Session.step
             (fun (s : State) (w : Handoff.World) =>
               Handoff.save (State.boot s.terminal s.fieldList []) w)
             State.terminal State.fieldList Session.infoFields State.seen State.peers State.nextTick
@@ -101,24 +101,25 @@ private theorem upgrade_continues_rejects_rebuilt_parts :
   decide
 
 theorem upgrade_continues_rejects_rebuilt :
-    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat), Os.Exec.Keeps exec → App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Vt.Vt.quiet (Session.Machine.rebuilt Session.impl) Session.process App.client exec :=
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat), Os.Exec.Keeps exec → App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable (Session.Machine.rebuilt Session.impl) Session.process App.client exec :=
   upgrade_continues_rejects_rebuilt_parts
 
 private theorem upgrade_continues_rejects_never_saves_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step (fun _ _ => none) State.terminal
-            State.fieldList Session.infoFields State.seen State.peers State.nextTick
-            (fun _ => .esc) Session.process App.client exec := by
+            State.boot Handoff.load Session.step (fun _ _ => none) State.terminal State.fieldList
+            Session.infoFields State.seen State.peers State.nextTick State.scanner Session.process
+            App.client exec := by
   intro h
-  have ground :=
-    (h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.1
-      (.boot (Vt.Vt.init 1 1) [] []) rfl [] (State.boot (Vt.Vt.init 1 1) [] []) rfl rfl rfl
-  cases ground
+  have saves :=
+    (h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).1
+      (.boot (Vt.Vt.init 1 1) [] []) [] Handoff.someWorld
+  revert saves
+  decide
 
 theorem upgrade_continues_rejects_never_saves :
-    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat), Os.Exec.Keeps exec → App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Vt.Vt.quiet (Session.Machine.neverSaves Session.impl) Session.process App.client exec :=
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat), Os.Exec.Keeps exec → App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable (Session.Machine.neverSaves Session.impl) Session.process App.client exec :=
   upgrade_continues_rejects_never_saves_parts
 
 /-- What a fresh 1 by 1 session saves after `pre`, when it saves anything: a handoff that loads
@@ -143,14 +144,14 @@ private theorem upgrade_continues_rejects_lossy_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step
+            State.boot Handoff.load Session.step
             (fun (s : State) (w : Handoff.World) =>
               Handoff.save s { w with conns := w.conns.map fun c => { c with owed := [] } })
             State.terminal State.fieldList Session.infoFields State.seen State.peers State.nextTick
             State.scanner Session.process App.client exec := by
   intro h
   have kept :=
-    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.1
+    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.1
         (.boot (Vt.Vt.init 1 1) [] []) (.init 1 1) [] []
         { Handoff.someWorld with conns := [{ fd := 8, owed := [0x41], closeBy := none }] }).1
   obtain ⟨b, saved, loaded⟩ :=
@@ -175,21 +176,21 @@ theorem upgrade_continues_rejects_lossy :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet (Session.Machine.dropsOwed Session.impl) Session.process App.client exec :=
+            (Session.Machine.dropsOwed Session.impl) Session.process App.client exec :=
   upgrade_continues_rejects_lossy_parts
 
 private theorem upgrade_continues_rejects_closing_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot
+            State.boot
             (fun bytes =>
               (Handoff.load bytes).map fun r => ((Session.step r.1 (.closed r.2.asker)).1, r.2))
             Session.step Handoff.save State.terminal State.fieldList Session.infoFields State.seen
             State.peers State.nextTick State.scanner Session.process App.client exec := by
   intro h
   have asked :=
-    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.1
+    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.1
         (.boot (Vt.Vt.init 1 1) [] []) (.init 1 1) [.connected 3] [.msg 3 (.input [0x41])]
         { Handoff.someWorld with asker := 3 }).2.1
   obtain ⟨b, saved, loaded⟩ :=
@@ -214,14 +215,14 @@ theorem upgrade_continues_rejects_closing :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet (Session.Machine.closesAsker Session.impl) Session.process App.client exec :=
+            (Session.Machine.closesAsker Session.impl) Session.process App.client exec :=
   upgrade_continues_rejects_closing_parts
 
 private theorem upgrade_continues_rejects_resumed_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot
+            State.boot
             (fun bytes =>
               (Handoff.load bytes).map fun r =>
                 (State.boot r.1.terminal r.1.fieldList r.1.metadata, r.2))
@@ -229,7 +230,7 @@ private theorem upgrade_continues_rejects_resumed_parts :
             State.peers State.nextTick State.scanner Session.process App.client exec := by
   intro h
   have shown :=
-    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.1
+    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.1
         (.boot (Vt.Vt.init 1 1) [] []) (.init 1 1) [.connected 3] [] Handoff.someWorld).2.2
   obtain ⟨b, saved, loaded⟩ :=
     saved_loads (pre := [.connected 3]) (w := Handoff.someWorld) (by decide)
@@ -255,92 +256,154 @@ theorem upgrade_continues_rejects_resumed :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet (Session.Machine.resumesHanded Session.impl) Session.process App.client exec :=
+            (Session.Machine.resumesHanded Session.impl) Session.process App.client exec :=
   upgrade_continues_rejects_resumed_parts
+
+private theorem upgrade_continues_rejects_between_parts :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            State.boot Handoff.load Session.step
+            (fun (s : State) (w : Handoff.World) =>
+              if s.terminal.atBoundary then Handoff.save s w else none)
+            State.terminal State.fieldList Session.infoFields State.seen State.peers State.nextTick
+            State.scanner Session.process App.client exec := by
+  intro h
+  have saves :=
+    (h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).1
+      (.boot (Vt.Vt.init 1 1) [] []) [.ptyOut [0x1B]] Handoff.someWorld
+  revert saves
+  decide +kernel
+
+theorem upgrade_continues_rejects_between :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            (Session.Machine.savesBetween Vt.Vt.atBoundary Session.impl) Session.process App.client
+            exec :=
+  upgrade_continues_rejects_between_parts
+
+private theorem upgrade_continues_rejects_cancelling_parts :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            State.boot
+            (fun bytes =>
+              (Handoff.load bytes).map fun r => ((Session.step r.1 (.ptyOut [0x18])).1, r.2))
+            Session.step Handoff.save State.terminal State.fieldList Session.infoFields State.seen
+            State.peers State.nextTick State.scanner Session.process App.client exec := by
+  intro h
+  have shown :=
+    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.1
+        (.boot (Vt.Vt.init 1 1) [] []) (.init 1 1) [.ptyOut [0x1B]] [] Handoff.someWorld).2.2
+  obtain ⟨b, saved, loaded⟩ :=
+    saved_loads (pre := [.ptyOut [0x1B]]) (w := Handoff.someWorld) (by decide +kernel)
+  have same :
+      Session.saveAt State.boot
+          (fun bytes =>
+            (Handoff.load bytes).map fun r => ((Session.step r.1 (.ptyOut [0x18])).1, r.2))
+          Session.step Handoff.save (.boot (Vt.Vt.init 1 1) [] []) [.ptyOut [0x1B]]
+          Handoff.someWorld =
+        Session.saveAt State.boot Handoff.load Session.step Handoff.save
+          (.boot (Vt.Vt.init 1 1) [] []) [.ptyOut [0x1B]] Handoff.someWorld :=
+    rfl
+  rw [same, saved] at shown
+  simp only [Option.map_some, Option.some.injEq, Session.reach, Session.Origin.start, loaded,
+    Prod.mk.injEq] at shown
+  obtain ⟨-, -, -, -, -, -, scanner⟩ := shown
+  revert scanner
+  decide +kernel
+
+theorem upgrade_continues_rejects_cancelling :
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
+        Os.Exec.Keeps exec →
+          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+            (Session.Machine.cancelsBegun Session.impl) Session.process App.client exec :=
+  upgrade_continues_rejects_cancelling_parts
 
 private theorem upgrade_continues_rejects_unconnected_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             (Process.dropsConns Session.process)
             App.client exec := by
   intro h
   have kept :=
-    (h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.1 0
+    (h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.1 0
       { listenFd := 3, ptyFd := 4, childPid := 1, signals := (5, 6), locks := [7], conns := [],
         ptyIn := [], login := false, asker := 0 }
   revert kept
   decide
 
 theorem upgrade_continues_rejects_unconnected :
-    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat), Os.Exec.Keeps exec → App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Vt.Vt.quiet Session.impl (Process.dropsConns Session.process) App.client exec :=
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat), Os.Exec.Keeps exec → App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl (Process.dropsConns Session.process) App.client exec :=
   upgrade_continues_rejects_unconnected_parts
 
 private theorem upgrade_continues_rejects_unprobed_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             (Process.unprobed Session.process)
             App.client exec := by
   intro h
   obtain ⟨⟨_, none_some, _⟩, _⟩ :=
-    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.1 none none).1
+    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.1 none none).1
       rfl
   cases none_some
 
 theorem upgrade_continues_rejects_unprobed :
-    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat), Os.Exec.Keeps exec → App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Vt.Vt.quiet Session.impl (Process.unprobed Session.process) App.client exec :=
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat), Os.Exec.Keeps exec → App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl (Process.unprobed Session.process) App.client exec :=
   upgrade_continues_rejects_unprobed_parts
 
 private theorem upgrade_continues_rejects_unasked_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             (Process.skipsTake Session.process) App.client exec := by
   intro h
   have formatsAlone : Upgrade.skipsTake Upgrade.proceeds (some [Handoff.version]) none = true :=
     (Upgrade.proceeds_iff (some [Handoff.version]) (some true)).2 ⟨⟨_, rfl, by simp⟩, rfl⟩
   obtain ⟨_, none_true⟩ :=
-    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.1
+    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.1
           (some [Handoff.version]) none).1
       formatsAlone
   cases none_true
 
 theorem upgrade_continues_rejects_unasked :
-    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat), Os.Exec.Keeps exec → App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Vt.Vt.quiet Session.impl (Process.skipsTake Session.process) App.client exec :=
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat), Os.Exec.Keeps exec → App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl (Process.skipsTake Session.process) App.client exec :=
   upgrade_continues_rejects_unasked_parts
 
 private theorem upgrade_continues_rejects_credulous_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             (Process.takesAll Session.process) App.client exec := by
   intro h
-  have empty := (h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.1 []
+  have empty := (h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.1 []
   simp [Process.takesAll, Upgrade.takesAll, Handoff.load_nil] at empty
 
 theorem upgrade_continues_rejects_credulous :
-    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat), Os.Exec.Keeps exec → App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Vt.Vt.quiet Session.impl (Process.takesAll Session.process) App.client exec :=
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat), Os.Exec.Keeps exec → App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl (Process.takesAll Session.process) App.client exec :=
   upgrade_continues_rejects_credulous_parts
 
 private theorem upgrade_continues_rejects_names_no_format_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             (Process.namesNoFormat Session.process) App.client exec := by
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have printed := parts.2.2.2.2.2.2.2.2.2.1
+  have printed := parts.2.2.2.2.2.2.2.2.1
   simp only [Process.namesNoFormat, Upgrade.formatsText_eq] at printed
   exact absurd printed (by decide)
 
@@ -348,19 +411,19 @@ theorem upgrade_continues_rejects_names_no_format :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet Session.impl (Process.namesNoFormat Session.process) App.client exec :=
+            Session.impl (Process.namesNoFormat Session.process) App.client exec :=
   upgrade_continues_rejects_names_no_format_parts
 
 private theorem upgrade_continues_rejects_reads_no_format_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             (Process.readsNoFormat Session.process) App.client exec := by
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have read := congrFun parts.2.2.2.2.2.2.2.2.2.2.1 (Upgrade.formatsText ++ "\n").toUTF8
+  have read := congrFun parts.2.2.2.2.2.2.2.2.2.1 (Upgrade.formatsText ++ "\n").toUTF8
   rw [Upgrade.readFormats_formatsText] at read
   simp [Process.readsNoFormat] at read
 
@@ -368,19 +431,19 @@ theorem upgrade_continues_rejects_reads_no_format :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet Session.impl (Process.readsNoFormat Session.process) App.client exec :=
+            Session.impl (Process.readsNoFormat Session.process) App.client exec :=
   upgrade_continues_rejects_reads_no_format_parts
 
 private theorem upgrade_continues_rejects_answers_nothing_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             (Process.answersNothing Session.process) App.client exec := by
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have said := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.1 true
+  have said := congrFun parts.2.2.2.2.2.2.2.2.2.2.1 true
   simp only [Process.answersNothing, Upgrade.takesLine] at said
   exact absurd said (by decide)
 
@@ -388,19 +451,19 @@ theorem upgrade_continues_rejects_answers_nothing :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet Session.impl (Process.answersNothing Session.process) App.client exec :=
+            Session.impl (Process.answersNothing Session.process) App.client exec :=
   upgrade_continues_rejects_answers_nothing_parts
 
 private theorem upgrade_continues_rejects_says_yes_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             (Process.saysYes Session.process) App.client exec := by
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have said := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.1 false
+  have said := congrFun parts.2.2.2.2.2.2.2.2.2.2.1 false
   simp only [Process.saysYes, Upgrade.takesLine] at said
   exact absurd said (by decide)
 
@@ -408,19 +471,19 @@ theorem upgrade_continues_rejects_says_yes :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet Session.impl (Process.saysYes Session.process) App.client exec :=
+            Session.impl (Process.saysYes Session.process) App.client exec :=
   upgrade_continues_rejects_says_yes_parts
 
 private theorem upgrade_continues_rejects_hears_nothing_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             (Process.hearsNothing Session.process) App.client exec := by
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have read := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.1 (Upgrade.takesLine true).toUTF8
+  have read := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.1 (Upgrade.takesLine true).toUTF8
   rw [Upgrade.readTakes_takesLine] at read
   simp [Process.hearsNothing] at read
 
@@ -428,19 +491,19 @@ theorem upgrade_continues_rejects_hears_nothing :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet Session.impl (Process.hearsNothing Session.process) App.client exec :=
+            Session.impl (Process.hearsNothing Session.process) App.client exec :=
   upgrade_continues_rejects_hears_nothing_parts
 
 private theorem upgrade_continues_rejects_hears_yes_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             (Process.hearsYes Session.process) App.client exec := by
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have read := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.1 (Upgrade.takesLine false).toUTF8
+  have read := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.1 (Upgrade.takesLine false).toUTF8
   rw [Upgrade.readTakes_takesLine] at read
   simp [Process.hearsYes] at read
 
@@ -448,7 +511,7 @@ theorem upgrade_continues_rejects_hears_yes :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet Session.impl (Process.hearsYes Session.process) App.client exec :=
+            Session.impl (Process.hearsYes Session.process) App.client exec :=
   upgrade_continues_rejects_hears_yes_parts
 
 /-- What a daemon of this version answers of its handoff and its build, when it reports build `n`:
@@ -463,12 +526,12 @@ private theorem upgrade_continues_rejects_kept_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             Session.process (App.Client.keeps App.client) exec := by
   intro h
   have kept :=
-    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.2.1
+    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.1
           (.attach .writable []) 1 [("handoff", Nat.repr Handoff.version), ("build", Nat.repr 0)]
           true).1.mpr
       ⟨rfl, by
@@ -477,19 +540,19 @@ private theorem upgrade_continues_rejects_kept_parts :
   exact absurd kept (by decide)
 
 theorem upgrade_continues_rejects_kept :
-    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat), Os.Exec.Keeps exec → App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Vt.Vt.quiet Session.impl Session.process (App.Client.keeps App.client) exec :=
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat), Os.Exec.Keeps exec → App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl Session.process (App.Client.keeps App.client) exec :=
   upgrade_continues_rejects_kept_parts
 
 private theorem upgrade_continues_rejects_equal_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             Session.process (App.Client.anyBuild App.client) exec := by
   intro h
   have equal :=
-    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.2.1
+    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.1
           (.attach .writable []) 1 [("handoff", Nat.repr Handoff.version), ("build", Nat.repr 1)]
           true).1.mp
       (by
@@ -499,19 +562,19 @@ private theorem upgrade_continues_rejects_equal_parts :
   exact absurd older (by decide)
 
 theorem upgrade_continues_rejects_equal :
-    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat), Os.Exec.Keeps exec → App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Vt.Vt.quiet Session.impl Session.process (App.Client.anyBuild App.client) exec :=
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat), Os.Exec.Keeps exec → App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl Session.process (App.Client.anyBuild App.client) exec :=
   upgrade_continues_rejects_equal_parts
 
 private theorem upgrade_continues_rejects_keeps_send_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             Session.process (App.Client.keepsSend App.client) exec := by
   intro h
   have kept :=
-    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.2.1
+    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.1
           (.deliver []) 1 [("handoff", Nat.repr Handoff.version), ("build", Nat.repr 0)]
           true).1.mpr
       ⟨rfl, by
@@ -520,19 +583,19 @@ private theorem upgrade_continues_rejects_keeps_send_parts :
   exact absurd kept (by decide)
 
 theorem upgrade_continues_rejects_keeps_send :
-    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat), Os.Exec.Keeps exec → App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Vt.Vt.quiet Session.impl Session.process (App.Client.keepsSend App.client) exec :=
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat), Os.Exec.Keeps exec → App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl Session.process (App.Client.keepsSend App.client) exec :=
   upgrade_continues_rejects_keeps_send_parts
 
 private theorem upgrade_continues_rejects_hands_listing_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             Session.process (App.Client.handsListing App.client) exec := by
   intro h
   have listed :=
-    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.2.1
+    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.1
           (.list .summary) 1 [("handoff", Nat.repr Handoff.version), ("build", Nat.repr 0)]
           true).1.mp
       (by
@@ -540,59 +603,59 @@ private theorem upgrade_continues_rejects_hands_listing_parts :
   exact absurd listed.1 (by decide)
 
 theorem upgrade_continues_rejects_hands_listing :
-    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat), Os.Exec.Keeps exec → App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Vt.Vt.quiet Session.impl Session.process (App.Client.handsListing App.client) exec :=
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat), Os.Exec.Keeps exec → App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl Session.process (App.Client.handsListing App.client) exec :=
   upgrade_continues_rejects_hands_listing_parts
 
 private theorem upgrade_continues_rejects_unreaching_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             Session.process (App.Client.unreaching App.client) exec := by
   intro h
   have reached :=
     congrFun
-      (congrFun (h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.2.2.1
+      (congrFun (h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.2.1
         1)
       []
   simp [App.Client.unreaching, App.Handover.Reach.of, App.Handover.Daemon.ofInfo,
     App.Handover.Daemon.hands, App.Handover.Daemon.older] at reached
 
 theorem upgrade_continues_rejects_unreaching :
-    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat), Os.Exec.Keeps exec → App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Vt.Vt.quiet Session.impl Session.process (App.Client.unreaching App.client) exec :=
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat), Os.Exec.Keeps exec → App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl Session.process (App.Client.unreaching App.client) exec :=
   upgrade_continues_rejects_unreaching_parts
 
 private theorem upgrade_continues_rejects_mute_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             Session.process (App.Client.mute App.client) exec := by
   intro h
   have said :=
     congrFun
       (congrFun
-        (h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.2.2.2.1 "a")
+        (h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.2.2.1 "a")
       []
   simp [App.Client.mute, App.Handover.Refusal.says, App.Handover.Refusal.of] at said
   exact absurd said.1.1.1.1 (by decide)
 
 theorem upgrade_continues_rejects_mute :
-    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat), Os.Exec.Keeps exec → App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Vt.Vt.quiet Session.impl Session.process (App.Client.mute App.client) exec :=
+    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat), Os.Exec.Keeps exec → App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl Session.process (App.Client.mute App.client) exec :=
   upgrade_continues_rejects_mute_parts
 
 private theorem upgrade_continues_rejects_trusting_pid_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             (Process.trustsPid Session.process) App.client exec := by
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2.1 []
+  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.1 []
   have wrong : (Process.trustsPid Session.process).takeover [] = .run .state := rfl
   have right : Takeover.next [] = .run .user := rfl
   rw [wrong, right] at step
@@ -602,19 +665,19 @@ theorem upgrade_continues_rejects_trusting_pid :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet Session.impl (Process.trustsPid Session.process) App.client exec :=
+            Session.impl (Process.trustsPid Session.process) App.client exec :=
   upgrade_continues_rejects_trusting_pid_parts
 
 private theorem upgrade_continues_rejects_any_user_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             (Process.anyUser Session.process) App.client exec := by
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2.1 []
+  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.1 []
   have wrong : (Process.anyUser Session.process).takeover [] = .run .listener := rfl
   have right : Takeover.next [] = .run .user := rfl
   rw [wrong, right] at step
@@ -624,19 +687,19 @@ theorem upgrade_continues_rejects_any_user :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet Session.impl (Process.anyUser Session.process) App.client exec :=
+            Session.impl (Process.anyUser Session.process) App.client exec :=
   upgrade_continues_rejects_any_user_parts
 
 private theorem upgrade_continues_rejects_any_terminal_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             (Process.anyTerminal Session.process) App.client exec := by
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [true, true, true]
+  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.1 [true, true, true]
   have wrong :
       (Process.anyTerminal Session.process).takeover [true, true, true] =
         .run .state := rfl
@@ -648,19 +711,19 @@ theorem upgrade_continues_rejects_any_terminal :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet Session.impl (Process.anyTerminal Session.process) App.client exec :=
+            Session.impl (Process.anyTerminal Session.process) App.client exec :=
   upgrade_continues_rejects_any_terminal_parts
 
 private theorem upgrade_continues_rejects_taking_early_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             (Process.takesEarly Session.process) App.client exec := by
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [true, true, true, true, true]
+  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.1 [true, true, true, true, true]
   have wrong :
       (Process.takesEarly Session.process).takeover [true, true, true, true, true] =
         .run .take := rfl
@@ -672,20 +735,20 @@ theorem upgrade_continues_rejects_taking_early :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet Session.impl (Process.takesEarly Session.process) App.client exec :=
+            Session.impl (Process.takesEarly Session.process) App.client exec :=
   upgrade_continues_rejects_taking_early_parts
 
 private theorem upgrade_continues_rejects_killing_first_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             (Process.killsFirst Session.process) App.client exec := by
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
   have step :=
-    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [true, true, true, true, true, true, true, true]
+    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.1 [true, true, true, true, true, true, true, true]
   have wrong :
       (Process.killsFirst Session.process).takeover
           [true, true, true, true, true, true, true, true] =
@@ -698,19 +761,19 @@ theorem upgrade_continues_rejects_killing_first :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet Session.impl (Process.killsFirst Session.process) App.client exec :=
+            Session.impl (Process.killsFirst Session.process) App.client exec :=
   upgrade_continues_rejects_killing_first_parts
 
 private theorem upgrade_continues_rejects_leaving_stopped_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             (Process.leavesStopped Session.process) App.client exec := by
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [true, true, true, true, true, true, false]
+  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.1 [true, true, true, true, true, true, false]
   have wrong :
       (Process.leavesStopped Session.process).takeover [true, true, true, true, true, true, false] =
         .quit := rfl
@@ -722,19 +785,19 @@ theorem upgrade_continues_rejects_leaving_stopped :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet Session.impl (Process.leavesStopped Session.process) App.client exec :=
+            Session.impl (Process.leavesStopped Session.process) App.client exec :=
   upgrade_continues_rejects_leaving_stopped_parts
 
 private theorem upgrade_continues_rejects_continuing_others_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             (Process.continuesOthers Session.process) App.client exec := by
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2.1 [false]
+  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.1 [false]
   have wrong : (Process.continuesOthers Session.process).takeover [false] = .resume := rfl
   have right : Takeover.next [false] = .quit := rfl
   rw [wrong, right] at step
@@ -744,19 +807,19 @@ theorem upgrade_continues_rejects_continuing_others :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet Session.impl (Process.continuesOthers Session.process) App.client exec :=
+            Session.impl (Process.continuesOthers Session.process) App.client exec :=
   upgrade_continues_rejects_continuing_others_parts
 
 private theorem upgrade_continues_rejects_giving_up_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             (Process.givesUp Session.process) App.client exec := by
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
-  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2.1 []
+  have step := congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.1 []
   have wrong : (Process.givesUp Session.process).takeover [] = .quit := rfl
   have right : Takeover.next [] = .run .user := rfl
   rw [wrong, right] at step
@@ -766,20 +829,20 @@ theorem upgrade_continues_rejects_giving_up :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet Session.impl (Process.givesUp Session.process) App.client exec :=
+            Session.impl (Process.givesUp Session.process) App.client exec :=
   upgrade_continues_rejects_giving_up_parts
 
 private theorem upgrade_continues_rejects_reading_late_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             (Process.readsLate Session.process) App.client exec := by
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
   have step :=
-    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.1
       [true, true, true, true, true, true, true, true, true, true]
   have wrong :
       (Process.readsLate Session.process).takeover
@@ -795,19 +858,19 @@ theorem upgrade_continues_rejects_reading_late :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet Session.impl (Process.readsLate Session.process) App.client exec :=
+            Session.impl (Process.readsLate Session.process) App.client exec :=
   upgrade_continues_rejects_reading_late_parts
 
 private theorem upgrade_continues_rejects_stranding_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             Session.process (App.Client.strands App.client) exec := by
   intro h
   have taken :=
-    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.2.1
+    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.1
           (.attach .writable []) 1 [] true).2.1.mpr
       ⟨rfl, by decide⟩
   exact absurd taken (by decide)
@@ -816,19 +879,19 @@ theorem upgrade_continues_rejects_stranding :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet Session.impl Session.process (App.Client.strands App.client) exec :=
+            Session.impl Session.process (App.Client.strands App.client) exec :=
   upgrade_continues_rejects_stranding_parts
 
 private theorem upgrade_continues_rejects_takes_listing_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             Session.process (App.Client.takesListing App.client) exec := by
   intro h
   have listed :=
-    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.2.1
+    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.1
           (.list .summary) 1 [] true).2.1.mp
       (by decide)
   exact absurd listed.1 (by decide)
@@ -837,19 +900,19 @@ theorem upgrade_continues_rejects_takes_listing :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet Session.impl Session.process (App.Client.takesListing App.client) exec :=
+            Session.impl Session.process (App.Client.takesListing App.client) exec :=
   upgrade_continues_rejects_takes_listing_parts
 
 private theorem upgrade_continues_rejects_takes_handing_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             Session.process (App.Client.takesHanding App.client) exec := by
   intro h
   have handed :=
-    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.2.1
+    ((h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)).2.2.2.2.2.1
           (.attach .writable []) 1 [("handoff", Nat.repr Handoff.version), ("build", Nat.repr 0)]
           true).1.mpr
       ⟨rfl, by
@@ -863,20 +926,20 @@ theorem upgrade_continues_rejects_takes_handing :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet Session.impl Session.process (App.Client.takesHanding App.client) exec :=
+            Session.impl Session.process (App.Client.takesHanding App.client) exec :=
   upgrade_continues_rejects_takes_handing_parts
 
 private theorem upgrade_continues_rejects_running_any_words_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             Session.process (App.Client.runsAnyWords App.client) exec := by
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
   have ran :=
-    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2
       { reach := .older, verified := true, argv := some ["rename", "a", "b"], id := "a",
         misread := false, self := false, images := true }
   exact absurd ran (by decide)
@@ -885,20 +948,20 @@ theorem upgrade_continues_rejects_running_any_words :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet Session.impl Session.process (App.Client.runsAnyWords App.client) exec :=
+            Session.impl Session.process (App.Client.runsAnyWords App.client) exec :=
   upgrade_continues_rejects_running_any_words_parts
 
 private theorem upgrade_continues_rejects_running_itself_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             Session.process (App.Client.runsItself App.client) exec := by
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
   have ran :=
-    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2
       { reach := .newer, verified := true, argv := some ["ls"], id := "a",
         misread := false, self := true, images := true }
   exact absurd ran (by decide)
@@ -907,20 +970,20 @@ theorem upgrade_continues_rejects_running_itself :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet Session.impl Session.process (App.Client.runsItself App.client) exec :=
+            Session.impl Session.process (App.Client.runsItself App.client) exec :=
   upgrade_continues_rejects_running_itself_parts
 
 private theorem upgrade_continues_rejects_running_unverified_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             Session.process (App.Client.runsUnverified App.client) exec := by
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
   have ran :=
-    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2
       { reach := .newer, verified := false, argv := some ["ls"], id := "a",
         misread := false, self := false, images := true }
   exact absurd ran (by decide)
@@ -929,20 +992,20 @@ theorem upgrade_continues_rejects_running_unverified :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet Session.impl Session.process (App.Client.runsUnverified App.client) exec :=
+            Session.impl Session.process (App.Client.runsUnverified App.client) exec :=
   upgrade_continues_rejects_running_unverified_parts
 
 private theorem upgrade_continues_rejects_running_misread_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             Session.process (App.Client.runsMisread App.client) exec := by
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
   have ran :=
-    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2
       { reach := .older, verified := true, argv := some ["attach", "a"], id := "a",
         misread := true, self := false, images := true }
   exact absurd ran (by decide)
@@ -951,20 +1014,20 @@ theorem upgrade_continues_rejects_running_misread :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet Session.impl Session.process (App.Client.runsMisread App.client) exec :=
+            Session.impl Session.process (App.Client.runsMisread App.client) exec :=
   upgrade_continues_rejects_running_misread_parts
 
 private theorem upgrade_continues_rejects_running_nothing_parts :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet State.boot Handoff.load Session.step Handoff.save State.terminal
+            State.boot Handoff.load Session.step Handoff.save State.terminal
             State.fieldList Session.infoFields State.seen State.peers State.nextTick State.scanner
             Session.process (App.Client.runsNothing App.client) exec := by
   intro h
   have parts := h (fun pid children kept => (pid, children, kept)) (fun _ _ _ => rfl)
   have ran :=
-    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+    congrFun parts.2.2.2.2.2.2.2.2.2.2.2.2.2
       { reach := .older, verified := true, argv := some ["attach", "a"], id := "a",
         misread := false, self := false, images := true }
   exact absurd ran (by decide)
@@ -973,7 +1036,7 @@ theorem upgrade_continues_rejects_running_nothing :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Vt.Vt.quiet Session.impl Session.process (App.Client.runsNothing App.client) exec :=
+            Session.impl Session.process (App.Client.runsNothing App.client) exec :=
   upgrade_continues_rejects_running_nothing_parts
 
 private theorem resume_restores_parts :

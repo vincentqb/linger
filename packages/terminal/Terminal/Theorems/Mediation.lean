@@ -270,6 +270,21 @@ theorem scan_capped_rejects_nested :
   have same := h (Vt.Vt.init 1 1) .ground [0x1B, 0x9B] rfl
   exact absurd same (by decide +kernel)
 
+theorem scan_in_step (v : Vt.Vt) (bytes : Render.Bytes) (between : v.atBoundary = true)
+    (ended : (v.feed bytes).atBoundary = true) : (Mediation.feed v .ground bytes).scan = .ground :=
+  Mediation.scan_in_step v bytes between ended
+
+theorem scan_in_step_rejects_hoarding :
+    ¬∀ (v : Vt.Vt) (bytes : Render.Bytes),
+        v.atBoundary = true →
+          (v.feed bytes).atBoundary = true →
+          (Stream.hoarding Mediation.feed v .ground bytes).scan = .ground := by
+  intro h
+  have ground :=
+    h (Vt.Vt.init 1 1) ([0x1B, 0x5D] ++ List.replicate 255 0x41 ++ [0x07]) (by decide +kernel)
+      (by decide +kernel)
+  exact absurd ground (by decide +kernel)
+
 theorem osc_whole (v : Vt.Vt) (p t : List UInt8)
     (plain : ∀ b ∈ p, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A)
     (ends : t = [0x07] ∨ t = [0x1B, 0x5C])

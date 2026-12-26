@@ -2003,18 +2003,19 @@ theorem handoff_versioned
       (v ∉ Handoff.formats → v < 256 → load (Handoff.header v ++ rest) = none) :=
   ⟨by decide, ((h.2.2.2.2.2.1 o pre s reached).2 w).1, h.2.2.2.2.2.2.1 v rest⟩
 
-/-- **A handoff loads the terminal of the checkpoint record it begins with**, of a machine whose
-formats read back: a handoff of a format this version reads, its header then the record's count
-(`Handoff.count`) and the record, loads a state whose screen is the terminal the store reads of
-the record. -/
+/-- **A handoff loads the terminal of the checkpoint record it begins with**, but for the sequence
+or character its program had begun, of a machine whose formats read back: a handoff of a format this
+version reads, its header then the record's count (`Handoff.count`) and the record, loads a state
+whose screen, that forgotten, is the terminal the store reads of the record, and one of a format
+before 16 a screen with nothing begun. -/
 theorem handoff_screen
     (h :
       FormatsRoundTrip codec boot load step peers infoFields handoffSave screen store init vtFeed
         resize quiesce fit decodable shaped plain stashed pushes takes erases afterSave)
     {v : Nat} (read : v ∈ Handoff.formats) {b rest : List UInt8} {r : S × W}
     (loaded : load (Handoff.header v ++ Handoff.count b.length ++ b ++ rest) = some r) :
-    (store.load ⟨b.toArray⟩).map (·.vt) = some (screen r.1) :=
-  h.2.2.2.2.2.2.2.1 v b rest r read loaded
+    (store.load ⟨b.toArray⟩).map (·.vt) = some (quiesce (screen r.1)) ∧
+      (v < 16 → quiesce (screen r.1) = screen r.1) := h.2.2.2.2.2.2.2.1 v b rest r read loaded
 
 /-- **A checkpoint of a terminal the store keeps whose fit is one a session can hold reads back
 as that fit with its parser state forgotten**, where the door admits what the store

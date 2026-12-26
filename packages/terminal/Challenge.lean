@@ -7146,6 +7146,24 @@ theorem scan_capped_rejects_nested :
             (Stream.nested Mediation.feed v s bytes).scan := by
   sorry
 
+theorem scan_in_step (v : Vt.Vt) (bytes : Render.Bytes) (between : v.atBoundary = true)
+    (ended : (v.feed bytes).atBoundary = true) :
+    (Mediation.feed v .ground bytes).scan = .ground := by sorry
+
+@[kills scan_in_step]
+theorem scan_in_step_rejects_hoarding :
+    ¬∀ (v : Vt.Vt) (bytes : Render.Bytes),
+        v.atBoundary = true →
+          (v.feed bytes).atBoundary = true →
+          (Stream.hoarding Mediation.feed v .ground bytes).scan = .ground := by
+  sorry
+
+@[witness scan_in_step]
+theorem scan_in_step_applies :
+    ∃ (v : Vt.Vt) (bytes : Render.Bytes) (_ : v.atBoundary = true),
+      (v.feed bytes).atBoundary = true := by
+  sorry
+
 theorem osc_whole (v : Vt.Vt) (p t : List UInt8)
     (plain : ∀ b ∈ p, b ≠ 0x07 ∧ b ≠ 0x1B ∧ b ≠ 0x18 ∧ b ≠ 0x1A)
     (ends : t = [0x07] ∨ t = [0x1B, 0x5C])

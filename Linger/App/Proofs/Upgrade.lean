@@ -13,17 +13,16 @@ import all Linger.Session.Proofs.Program
 
 /-! # What an upgrade carries over
 
-A daemon saves a handoff exactly when it loses nothing, its scanner is outside any sequence whenever
-its terminal is quiet and the session unended, from an origin that starts the scanner in step with
-the terminal, the new image loads the very state the old one saved and so goes on as it would on
-every later trace, the probes answer by the binary's own load, the exec keeps every descriptor the
-handoff names, a command hands a daemon over exactly when it must speak the session's wire and may,
-reaches it and says why it refuses one as the spec's do, and the probes print and a daemon reads
-them as the spec's do (`App.UpgradeContinues`). `upgrade_continues` takes the place of the headlines
-that stated the probes, the exec and an attach's plan alone, which are derived here of any parts
-that meet it, as is that a daemon upgrades to a binary of its own build exactly when that build's
-load resumes the handoff; and of any parts that meet `bounded`, that a daemon holds no more of a
-probe's answer than the cap (`App.Bounded`). -/
+A daemon saves a handoff exactly when its session is unended and no typed text would lie in it, the
+new image loads the very state the old one saved and so goes on as it would on every later trace,
+the probes answer by the binary's own load, the exec keeps every descriptor the handoff names, a
+command hands a daemon over exactly when it must speak the session's wire and may, reaches it and
+says why it refuses one as the spec's do, and the probes print and a daemon reads them as the spec's
+do (`App.UpgradeContinues`). `upgrade_continues` takes the place of the headlines that stated the
+probes, the exec and an attach's plan alone, which are derived here of any parts that meet it, as is
+that a daemon upgrades to a binary of its own build exactly when that build's load resumes the
+handoff; and of any parts that meet `bounded`, that a daemon holds no more of a probe's answer than
+the cap (`App.Bounded`). -/
 
 public section
 
@@ -37,13 +36,12 @@ would** (`upgrade_continues`), whatever exec keeps what it is asked to keep, as 
 theorem upgrade_continues_holds {exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat}
     (keeps : Os.Exec.Keeps exec) :
     UpgradeContinues Terminal.Vt.Vt.init Terminal.Vt.Vt.feed Terminal.Vt.Vt.resize
-      Terminal.Vt.Vt.quiesce Terminal.Vt.Vt.Decodable Terminal.Vt.Vt.quiet State.boot Handoff.load
-      step Handoff.save State.terminal State.fieldList infoFields State.seen State.peers
-      State.nextTick State.scanner process client exec := by
+      Terminal.Vt.Vt.quiesce Terminal.Vt.Vt.Decodable State.boot Handoff.load step Handoff.save
+      State.terminal State.fieldList infoFields State.seen State.peers State.nextTick State.scanner
+      process client exec := by
   rw [UpgradeContinues, client_handover, process_takes, process_proceeds, process_kept]
   refine
-    ⟨fun o pre w => Handoff.saveAt_isSome o pre w, fun _ ins _ _ reached unended quiet =>
-      reach_scanner_ground ins reached unended quiet, fun o live pre rest w => ?_, Upgrade.takes_eq,
+    ⟨fun o pre w => Handoff.saveAt_isSome o pre w, fun o live pre rest w => ?_, Upgrade.takes_eq,
       Upgrade.proceeds_iff, fun pid w => ?_, fun act b info took =>
       ⟨Handover.plan_eq_handOver act b info, Handover.plan_eq_takeOver act b info,
         Handover.after_plan act b info took⟩,
@@ -79,7 +77,7 @@ theorem Bounded.answer_held {V S H Pl : Type}
   exact ⟨Upgrade.gather_size, Upgrade.room_add⟩
 
 variable {V S F : Type} {init : Nat → Nat → V} {feed : V → List UInt8 → V}
-  {resize : V → Nat → Nat → V} {quiesce : V → V} {decodable : V → Prop} {quiet : V → Bool}
+  {resize : V → Nat → Nat → V} {quiesce : V → V} {decodable : V → Prop}
   {boot : V → List (String × String) → List (String × String) → S}
   {load : List UInt8 → Option (S × Handoff.World)} {step : S → Event → S × List F}
   {save : S → Handoff.World → Option (List UInt8)} {terminal : S → V}
@@ -92,13 +90,13 @@ names**, of any parts that meet `upgrade_continues`, by any exec that keeps what
 keep: the headline `upgrade_keeps` it took the place of. -/
 theorem UpgradeContinues.upgrade_keeps
     (h :
-      UpgradeContinues init feed resize quiesce decodable quiet boot load step save terminal
-        fieldList infoFields seen roster nextTick scanner P K exec)
+      UpgradeContinues init feed resize quiesce decodable boot load step save terminal fieldList
+        infoFields seen roster nextTick scanner P K exec)
     (keeps : Os.Exec.Keeps exec) (pid : Nat) (w : Handoff.World) :
     (exec pid [w.childPid] (P.kept w)).1 = pid ∧
       (exec pid [w.childPid] (P.kept w)).2.1 = [w.childPid] ∧
       ∀ fd ∈ w.fds, fd ∈ (exec pid [w.childPid] (P.kept w)).2.2 := by
-  have all := h.2.2.2.2.2.1 pid w
+  have all := h.2.2.2.2.1 pid w
   rw [keeps] at all ⊢
   exact ⟨rfl, rfl, fun fd mem => List.contains_iff_mem.mp (List.all_eq_true.mp all fd mem)⟩
 
@@ -107,13 +105,13 @@ proceeds exactly on both probes' yes**, of any parts that meet `upgrade_continue
 `upgrade_probes` it took the place of. -/
 theorem UpgradeContinues.upgrade_probes
     (h :
-      UpgradeContinues init feed resize quiesce decodable quiet boot load step save terminal
-        fieldList infoFields seen roster nextTick scanner P K exec)
+      UpgradeContinues init feed resize quiesce decodable boot load step save terminal fieldList
+        infoFields seen roster nextTick scanner P K exec)
     (bytes : List UInt8) (reported : Option (List Nat)) (taken : Option Bool) :
     P.takes bytes = (load bytes).isSome ∧
       (P.proceeds reported taken = true ↔
         (∃ formats, reported = some formats ∧ Handoff.version ∈ formats) ∧ taken = some true) :=
-  ⟨h.2.2.2.1 bytes, h.2.2.2.2.1 reported taken⟩
+  ⟨h.2.2.1 bytes, h.2.2.2.1 reported taken⟩
 
 /-- **A command hands a daemon over exactly when it must speak the session's wire and may, and
 takes the session over exactly when it must and the daemon hands nothing over**, of any parts that
@@ -121,8 +119,8 @@ meet `upgrade_continues`: the headline `attach_upgrades` it took the place of, o
 transition. -/
 theorem UpgradeContinues.attach_upgrades
     (h :
-      UpgradeContinues init feed resize quiesce decodable quiet boot load step save terminal
-        fieldList infoFields seen roster nextTick scanner P K exec)
+      UpgradeContinues init feed resize quiesce decodable boot load step save terminal fieldList
+        infoFields seen roster nextTick scanner P K exec)
     (act : Api.Act) (b : Nat) (info : List (String × String)) (took : Bool) :
     (K.handover act b info = .handOver ↔
         act.needsWire = true ∧
@@ -138,15 +136,15 @@ theorem UpgradeContinues.attach_upgrades
           K.handover act b info = .handOver ∧
             took = false ∧
             Handover.after (K.handover act b info) took (Handover.Daemon.ofInfo info) b =
-              (Handover.Daemon.ofInfo info).build) := h.2.2.2.2.2.2.1 act b info took
+              (Handover.Daemon.ofInfo info).build) := h.2.2.2.2.2.1 act b info took
 
 /-- **A listing, a capture, a detach, a resize, a wait and a kill never hand a daemon over, nor
 take its session over**, of any parts that meet `upgrade_continues`: their transitions read a
 daemon at any wire level alike, so they plan to keep it, whatever its build and its handoff. -/
 theorem UpgradeContinues.reads_keep
     (h :
-      UpgradeContinues init feed resize quiesce decodable quiet boot load step save terminal
-        fieldList infoFields seen roster nextTick scanner P K exec)
+      UpgradeContinues init feed resize quiesce decodable boot load step save terminal fieldList
+        infoFields seen roster nextTick scanner P K exec)
     (act : Api.Act) (b : Nat) (info : List (String × String)) (reads : act.needsWire = false) :
     K.handover act b info = .keep := by
   cases planned : K.handover act b info with
@@ -167,15 +165,14 @@ which the daemon reads in their UTF-8, is one the daemon hands its session to ex
 resumes a session from `bytes`. -/
 theorem UpgradeContinues.same_build_proceeds
     (h :
-      UpgradeContinues init feed resize quiesce decodable quiet boot load step save terminal
-        fieldList infoFields seen roster nextTick scanner P K exec)
+      UpgradeContinues init feed resize quiesce decodable boot load step save terminal fieldList
+        infoFields seen roster nextTick scanner P K exec)
     (bytes : List UInt8) :
     P.proceeds (P.readFormats (P.formatsText ++ "\n").toUTF8)
         (P.readTakes (P.takesLine (P.takes bytes)).toUTF8) =
       (load bytes).isSome := by
   obtain
-    ⟨-, -, -, takes, proceeds, -, -, -, -, formatsText, readFormats, takesLine, readTakes, -, -⟩ :=
-    h
+    ⟨-, -, takes, proceeds, -, -, -, -, formatsText, readFormats, takesLine, readTakes, -, -⟩ := h
   rw [formatsText, readFormats, takesLine, readTakes, Upgrade.readFormats_formatsText,
     Upgrade.readTakes_takesLine, takes bytes]
   apply Bool.eq_iff_iff.mpr

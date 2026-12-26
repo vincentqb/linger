@@ -1349,7 +1349,7 @@ def magic : List UInt8 := [0x4C, 0x4E, 0x47, 0x48]
 
 /-- The format of the handoffs this version writes. -/
 @[expose]
-def version : Nat := 15
+def version : Nat := 16
 
 /-- The formats of the handoffs this version reads: every format from the first to the one it
 writes, so that a newer version reads every older format, and a daemon hands its session only to
@@ -1399,20 +1399,25 @@ structure Loaded where
   world : World
   deriving DecidableEq
 
-/-- **A handoff an older linger wrote**, frozen: the format its header names, its bytes, and what
-a session machine shows of the state they load. -/
+/-- **A handoff an older linger wrote**, frozen: the format its header names, its bytes, what comes
+after they load, and what a session machine shows of the state they load once it came. -/
 structure Reference where
   /-- The format its header names. -/
   format : Nat
   /-- Its bytes, as a linger of that format wrote them (`Linger.Session.Frozen`). -/
   bytes : List UInt8
+  /-- The events after the load, none but of a handoff written while its program was within a
+  sequence: the rest of it, so that what the state then shows tells that it held what came before.
+  -/
+  after : List Event := []
   /-- What a session machine shows of the state they load, and of the world they load with. -/
   loaded : Loaded
 
-/-- **A handoff of each format**, from the first to this version's, as a linger that writes it
-wrote it, and what a session machine shows of the state each loads: what the linger that wrote it
-held, as its own decoder reads the bytes, with what a later format added at what a handoff without
-it loads as. -/
+/-- **A handoff of each format**, from the first to this version's, as a linger that writes it wrote
+it, and what a session machine shows of the state each loads: what the linger that wrote it held, as
+its own decoder reads the bytes, with what a later format added at what a handoff without it loads
+as. The handoff of format 16, whose program was within a control sequence as its daemon wrote it, is
+here twice: as it loads, and once the program ended the sequence. -/
 @[expose]
 def references : List Reference :=
   [{ format := 1, bytes := Frozen.handoff1,
@@ -2118,7 +2123,95 @@ def references : List Reference :=
             { listenFd := 13, ptyFd := 18, childPid := 80396, programFd := none,
               signals := (16, 17), locks := [3, 12, 14],
               conns := [{ fd := 19, owed := [], closeBy := none }], ptyIn := [], login := false,
-              asker := 19 } } }]
+              asker := 19 } } },
+    { format := 16, bytes := Frozen.handoff16,
+      loaded :=
+        {
+          peers :=
+            [{ id := 18, cols := 80, rows := 24, attached := false, mode := .writable, seq := 0,
+               waiting := false, dropped := 0 }],
+          snapshot := Frozen.snapshot16, scan := .csi [0x33, 0x5B, 0x1B],
+          status :=
+            { progress := none, running := false, unseen := false, asks := false, askedAt := none },
+          owned :=
+            { title := "t16", asks := false, notice := none,
+              commands := { running := none, finished := none },
+              observed :=
+                some
+                  { nowMs := 543001856, wallS := 1798251707, login := false,
+                    foreground :=
+                      some { pid := 1859387, argv := ["sleep", "7373"], dir := "/usr/include" },
+                    echo := some false },
+              ready := false, status := none, progress := none },
+          wake := some 543061311,
+          record :=
+            [("name", "w16"), ("pid", "1859387"), ("created", "1798251707"),
+              ("cmd",
+                "sh -c stty -echo; read x; printf '\\033]2;t16\\007v1\\r\\nv2\\r\\nv3\\033[3'; \
+                exec sleep 7373"),
+              ("start_dir", "/usr/include"), ("clients", "0"), ("unseen", "false"),
+              ("running", "false"), ("asks", "false"), ("behind", "0"), ("progress", "none"),
+              ("cols", "6"), ("rows", "3"), ("cursorx", "2"), ("cursory", "2"), ("alt", "false"),
+              ("outseq", "1"), ("savefailed", "false"), ("savelate", "false"),
+              ("lastsave", "1798251707"), ("title", "t16"), ("idle", "0"),
+              ("lastout", "1798251707"), ("fg", "sleep 7373"), ("fgpid", "1859387"),
+              ("fgdir", "/usr/include"), ("echo", "false"), ("ready", "false"),
+              ("started_by", "cli")],
+          metadata :=
+            [("name", "w16"), ("pid", "1859387"), ("created", "1798251707"),
+              ("cmd",
+                "sh -c stty -echo; read x; printf '\\033]2;t16\\007v1\\r\\nv2\\r\\nv3\\033[3'; \
+                exec sleep 7373"),
+              ("start_dir", "/usr/include")],
+          world :=
+            { listenFd := 12, ptyFd := 17, childPid := 1859387, programFd := none,
+              signals := (15, 16), locks := [3, 11, 13],
+              conns := [{ fd := 18, owed := [], closeBy := none }], ptyIn := [], login := false,
+              asker := 18 } } },
+    { format := 16, bytes := Frozen.handoff16, after := [.ptyOut [0x31, 0x6D, 0x72]],
+      loaded :=
+        {
+          peers :=
+            [{ id := 18, cols := 80, rows := 24, attached := false, mode := .writable, seq := 0,
+               waiting := false, dropped := 0 }],
+          snapshot := Frozen.snapshot16Ended, scan := .ground,
+          status :=
+            { progress := none, running := false, unseen := false, asks := false, askedAt := none },
+          owned :=
+            { title := "t16", asks := false, notice := none,
+              commands := { running := none, finished := none },
+              observed :=
+                some
+                  { nowMs := 543001856, wallS := 1798251707, login := false,
+                    foreground :=
+                      some { pid := 1859387, argv := ["sleep", "7373"], dir := "/usr/include" },
+                    echo := some false },
+              ready := false, status := none, progress := none },
+          wake := some 543061311,
+          record :=
+            [("name", "w16"), ("pid", "1859387"), ("created", "1798251707"),
+              ("cmd",
+                "sh -c stty -echo; read x; printf '\\033]2;t16\\007v1\\r\\nv2\\r\\nv3\\033[3'; \
+                exec sleep 7373"),
+              ("start_dir", "/usr/include"), ("clients", "0"), ("unseen", "false"),
+              ("running", "false"), ("asks", "false"), ("behind", "1"), ("progress", "none"),
+              ("cols", "6"), ("rows", "3"), ("cursorx", "3"), ("cursory", "2"), ("alt", "false"),
+              ("outseq", "2"), ("savefailed", "false"), ("savelate", "false"),
+              ("lastsave", "1798251707"), ("title", "t16"), ("idle", "0"),
+              ("lastout", "1798251707"), ("fg", "sleep 7373"), ("fgpid", "1859387"),
+              ("fgdir", "/usr/include"), ("echo", "false"), ("ready", "false"),
+              ("started_by", "cli")],
+          metadata :=
+            [("name", "w16"), ("pid", "1859387"), ("created", "1798251707"),
+              ("cmd",
+                "sh -c stty -echo; read x; printf '\\033]2;t16\\007v1\\r\\nv2\\r\\nv3\\033[3'; \
+                exec sleep 7373"),
+              ("start_dir", "/usr/include")],
+          world :=
+            { listenFd := 12, ptyFd := 17, childPid := 1859387, programFd := none,
+              signals := (15, 16), locks := [3, 11, 13],
+              conns := [{ fd := 18, owed := [], closeBy := none }], ptyIn := [], login := false,
+              asker := 18 } } }]
 
 end Linger.Session.Handoff
 
@@ -3983,15 +4076,15 @@ the first of its peers with that identifier, if any. -/
 def client? {V Plan : Type} (M : Machine V Plan) (s : M.State) (id : Nat) : Option Peer :=
   (M.peers s).find? (·.id == id)
 
-/-- What the machine `M` shows of the state a handoff's bytes load, and of the world they load
-with (`Handoff.Loaded`), given what linger keeps on disk (`store`): its connections, its snapshot
-as the store saves it, its scanner, its status, what its owners told it, the tick it asks for, its
-record but the fields the build that answers gives of itself (`Info.built`), its metadata and the
-world; none for bytes it refuses. -/
+/-- What the machine `M` shows of the state a handoff's bytes load, once the events `after` came,
+and of the world they load with (`Handoff.Loaded`), given what linger keeps on disk (`store`): its
+connections, its snapshot as the store saves it, its scanner, its status, what its owners told it,
+the tick it asks for, its record but the fields the build that answers gives of itself
+(`Info.built`), its metadata and the world; none for bytes it refuses. -/
 @[expose, reducible]
-def loaded {V Plan : Type} (M : Machine V Plan) (store : Checkpoint.Store V) (bytes : List UInt8) :
-    Option Handoff.Loaded :=
-  (M.load bytes).map fun r =>
+def loaded {V Plan : Type} (M : Machine V Plan) (store : Checkpoint.Store V) (bytes : List UInt8)
+    (after : List Event) : Option Handoff.Loaded :=
+  ((M.load bytes).map fun r => ((trace M.step r.1 after).1, r.2)).map fun r =>
     { peers := M.peers r.1, snapshot := (store.save (M.snapshot r.1)).data.toList,
       scan := M.scan r.1, status := M.status r.1, owned := M.owned r.1, wake := M.wake r.1,
       record := (M.record r.1).filter fun field => !Info.built.contains field.1,

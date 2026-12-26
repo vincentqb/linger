@@ -12,23 +12,22 @@ characters build 537 widened (`checkpoint535`), with what this version's store s
 at these widths (`saved535`), and two of characters this version widens: one more of format 8, which
 build 537 wrote (`checkpoint537`), and one of format 9, which build 541 wrote (`checkpoint541`),
 each with what this version's store saves of it laid out at these widths (`saved537`, `saved541`).
-Each holds a session of a few cells and a title, and all but those of the sessions w11, w12, w13 and
-w14 also a pen that is not the default, history beyond its rows and the cursor away from the end of
-its text; each handoff differs from the other handoffs, and each checkpoint from the other
-checkpoints, in its title. An older
-build's own code wrote every one: a daemon of its build wrote each, but the handoff of format 2 and
-the checkpoints of formats 1 and 3, which the build's own encoder, compiled from its sources, wrote
-of a terminal its own emulator reached; and of what each build's own decoder read, its own encoder
-wrote what this version's store saves past the header of format 13, the time of a checkpoint no
-daemon dated and the counts of a history with none, which formats 13 and 12 put in front of format
-11's layout, with the bytes format 6 adds to formats 1 and 2 at the values they load as, but
-`saved535`, `saved537` and `saved541`, which this version's store wrote, as no older build lays
-those records out so, and `snapshot9`, which this version's store wrote, as it keeps no meta key's
-eighth bit. And the names directories older lingers left, each file's name and its bytes, as the
-daemons of the build that kept each wrote them: of build 189, the first that kept one, compiled from
-its sources, and of builds 198, 243 and 439, with a key that begins with `-` as the last two took
-one through `serve`. And a name record of each format, as the build that first wrote it wrote it
-(`nameRecord1`). -/
+Each holds a session of a few cells and a title, and all but those of the sessions w11, w12, w13,
+w14 and w16 also a pen that is not the default, history beyond its rows and the cursor away from the
+end of its text; each handoff differs from the other handoffs, and each checkpoint from the other
+checkpoints, in its title. An older build's own code wrote every one: a daemon of its build wrote
+each, but the handoff of format 2 and the checkpoints of formats 1 and 3, which the build's own
+encoder, compiled from its sources, wrote of a terminal its own emulator reached; and of what each
+build's own decoder read, its own encoder wrote what this version's store saves past the header of
+format 13, the time of a checkpoint no daemon dated and the counts of a history with none, which
+formats 13 and 12 put in front of format 11's layout, with the bytes format 6 adds to formats 1 and
+2 at the values they load as, but `saved535`, `saved537` and `saved541`, which this version's store
+wrote, as no older build lays those records out so, and `snapshot9`, which this version's store
+wrote, as it keeps no meta key's eighth bit. And the names directories older lingers left, each
+file's name and its bytes, as the daemons of the build that kept each wrote them: of build 189, the
+first that kept one, compiled from its sources, and of builds 198, 243 and 439, with a key that
+begins with `-` as the last two took one through `serve`. And a name record of each format, as the
+build that first wrote it wrote it (`nameRecord1`). -/
 
 namespace Linger.Session.Frozen
 
@@ -1115,6 +1114,57 @@ def snapshot15 : List UInt8 :=
     0, 2, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 116, 49, 51, 0, 0,
     0, 2, 51, 12, 47, 117, 115, 114, 47, 105, 110, 99, 108, 117, 100, 101, 1, 10, 115, 116, 97, 114,
     116, 101, 100, 95, 98, 121, 3, 99, 108, 105]
+
+/-- A handoff of format 16, as the daemon of linger build 606 wrote it for an upgrade: the session
+w16, of 6×3 cells in `/usr/include`, whose program wrote a title, three rows and the first three
+bytes of a control sequence, `ESC [ 3`, with no client attached and the connection that asked. -/
+@[expose]
+def handoff16 : List UInt8 :=
+  [76, 78, 71, 72, 16, 191, 1, 76, 78, 71, 82, 13, 0, 0, 0, 0, 6, 3, 3, 3, 1, 118, 0, 1, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 1, 49, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    3, 1, 118, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 50, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 32, 0, 1,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 1, 118, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 51, 0, 1, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 4, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0,
+    0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 2, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 3, 116, 49, 54, 0, 0, 0, 2, 51, 0, 0, 3, 0, 0, 3, 0, 1, 0, 0, 0, 0, 2, 3, 51, 91, 27, 1,
+    18, 80, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 10, 115, 116, 97, 114, 116, 101, 100, 95, 98, 121,
+    3, 99, 108, 105, 5, 4, 110, 97, 109, 101, 3, 119, 49, 54, 3, 112, 105, 100, 7, 49, 56, 53, 57,
+    51, 56, 55, 7, 99, 114, 101, 97, 116, 101, 100, 10, 49, 55, 57, 56, 50, 53, 49, 55, 48, 55, 3,
+    99, 109, 100, 86, 115, 104, 32, 45, 99, 32, 115, 116, 116, 121, 32, 45, 101, 99, 104, 111, 59,
+    32, 114, 101, 97, 100, 32, 120, 59, 32, 112, 114, 105, 110, 116, 102, 32, 39, 92, 48, 51, 51,
+    93, 50, 59, 116, 49, 54, 92, 48, 48, 55, 118, 49, 92, 114, 92, 110, 118, 50, 92, 114, 92, 110,
+    118, 51, 92, 48, 51, 51, 91, 51, 39, 59, 32, 101, 120, 101, 99, 32, 115, 108, 101, 101, 112, 32,
+    55, 51, 55, 51, 9, 115, 116, 97, 114, 116, 95, 100, 105, 114, 12, 47, 117, 115, 114, 47, 105,
+    110, 99, 108, 117, 100, 101, 0, 1, 223, 149, 246, 130, 2, 0, 1, 1, 0, 0, 0, 0, 1, 1, 129, 150,
+    246, 130, 2, 1, 128, 154, 246, 130, 2, 187, 201, 188, 217, 6, 0, 1, 187, 190, 113, 2, 5, 115,
+    108, 101, 101, 112, 4, 55, 51, 55, 51, 12, 47, 117, 115, 114, 47, 105, 110, 99, 108, 117, 100,
+    101, 1, 0, 0, 0, 0, 0, 0, 0, 1, 187, 201, 188, 217, 6, 12, 17, 187, 190, 113, 15, 16, 3, 3, 11,
+    13, 1, 18, 0, 0, 0, 0, 18, 0]
+
+/-- The checkpoint this version's store saves of the session `handoff16` holds. -/
+@[expose]
+def snapshot16 : List UInt8 :=
+  [76, 78, 71, 82, 13, 0, 0, 0, 0, 6, 3, 3, 3, 1, 118, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 49, 0, 1,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 1, 118, 0, 1, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 1, 50, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    3, 1, 118, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 51, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 32, 0, 1,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,
+    0, 2, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 116, 49, 54, 0, 0,
+    0, 2, 51, 12, 47, 117, 115, 114, 47, 105, 110, 99, 108, 117, 100, 101, 1, 10, 115, 116, 97, 114,
+    116, 101, 100, 95, 98, 121, 3, 99, 108, 105]
+
+/-- The checkpoint this version's store saves of the session `handoff16` holds, once its program
+ended the sequence it had begun, which draws in red, and drew an `r`. -/
+@[expose]
+def snapshot16Ended : List UInt8 :=
+  [76, 78, 71, 82, 13, 0, 0, 0, 0, 6, 3, 3, 3, 1, 118, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 49, 0, 1,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 1, 118, 0, 1, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 1, 50, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    4, 1, 118, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 51, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 114, 0,
+    1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 3, 32, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 2, 0, 1, 1, 0, 0, 0,
+    0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 2, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 116, 49, 54, 0, 0, 0, 2, 114, 12, 47, 117, 115, 114, 47, 105, 110,
+    99, 108, 117, 100, 101, 1, 10, 115, 116, 97, 114, 116, 101, 100, 95, 98, 121, 3, 99, 108, 105]
 
 /-- A checkpoint of format 1, as the encoder of linger build 147, compiled from its
 sources, wrote it: 6×3 cells in `/opt`, with a starter. -/

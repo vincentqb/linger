@@ -251,6 +251,10 @@ theorem screenText_rows_applies :
     ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v :=
   ⟨Vt.Vt.init 1 1, .init 1 1⟩
 
+theorem scan_in_step_applies :
+    ∃ (v : Vt.Vt) (bytes : Render.Bytes) (_ : v.atBoundary = true),
+      (v.feed bytes).atBoundary = true := ⟨Vt.Vt.init 1 1, [], by decide +kernel, by decide +kernel⟩
+
 theorem history_rows_applies :
     ∃ (v : Vt.Vt), Vt.Live Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable v :=
   ⟨Vt.Vt.init 1 1, .init 1 1⟩

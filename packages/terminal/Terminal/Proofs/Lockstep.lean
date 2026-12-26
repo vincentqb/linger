@@ -14,12 +14,13 @@ import all Terminal.Proofs.Mediation
 
 /-! # The scanner keeps step with the terminal
 
-The mediator's scanner reads the terminal's output as the terminal's parser reads it: each state
-of the scanner goes with the parser states the terminal can be in when the scanner is in it
+The mediator's scanner reads the terminal's output as the terminal's parser reads it: each state of
+the scanner goes with the parser states the terminal can be in when the scanner is in it
 (`Abreast`), each byte keeps them so (`Abreast.step`), and so does every chunk the mediator feeds
 both (`Abreast.feed`) and a resize, which keeps the parser (`Abreast.resize`). A terminal between
-sequences and characters goes with ground (`abreast_quiet`), and with ground alone
-(`ground_of_abreast`): a scanner abreast of a quiet terminal holds no sequence. -/
+sequences and characters goes with ground (`abreast_boundary`), and with ground alone
+(`ground_of_abreast`): a scanner abreast of such a terminal holds no sequence, so the mediator ends
+every sequence where the terminal does (`scan_in_step`). -/
 
 namespace Terminal.Mediation
 
@@ -66,18 +67,18 @@ abbrev AbreastAt : Scan → PState → Nat → Prop
 /-- The scanner's state `s` is abreast of the terminal `v`. -/
 abbrev Abreast (s : Scan) (v : Vt) : Prop := AbreastAt s v.pstate v.u8need
 
-/-- A quiet terminal goes with ground, -/
-theorem abreast_quiet {v : Vt} (h : v.quiet = true) : Abreast .ground v := by
-  unfold Vt.quiet at h
+/-- A terminal between sequences and characters goes with ground, -/
+theorem abreast_boundary {v : Vt} (h : v.atBoundary = true) : Abreast .ground v := by
+  unfold Vt.atBoundary at h
   simp only [Bool.and_eq_true, beq_iff_eq] at h
-  exact h.1.1
+  exact h.1
 
 /-- …and with ground alone. -/
-theorem ground_of_abreast {s : Scan} {v : Vt} (h : Abreast s v) (hq : v.quiet = true) :
+theorem ground_of_abreast {s : Scan} {v : Vt} (h : Abreast s v) (hq : v.atBoundary = true) :
     s = .ground := by
-  unfold Vt.quiet at hq
+  unfold Vt.atBoundary at hq
   simp only [Bool.and_eq_true, beq_iff_eq] at hq
-  obtain ⟨⟨hp, hn⟩, -⟩ := hq
+  obtain ⟨hp, hn⟩ := hq
   revert h
   unfold Abreast
   rw [hp, hn]
@@ -906,6 +907,12 @@ theorem Abreast.feed {s : Scan} {v : Vt} (h : Abreast s v) (bytes : Bytes) :
   | cons b bs ih =>
     rw [scan_feed_cons]
     exact ih (Abreast.step h)
+
+/-- **The mediator ends every sequence where the terminal does**: fed from between sequences and
+characters to between sequences and characters again, its scanner is at ground. -/
+theorem scan_in_step (v : Vt) (bytes : Bytes) (between : v.atBoundary = true)
+    (ended : (v.feed bytes).atBoundary = true) : (feed v .ground bytes).scan = .ground :=
+  ground_of_abreast (Abreast.feed (abreast_boundary between) bytes) ended
 
 /-- **A resize keeps the scanner abreast of the terminal**: it keeps the parser and the
 decoder. -/

@@ -195,7 +195,7 @@ theorem program_hears_exactly :
     HearsExactly.of Session.impl Vt.Vt.getModes Vt.Vt.colCount Vt.Vt.rowCount Mediation.feed :=
   Session.program_hears_exactly_holds Handoff.load
     (fun _ _ _ loaded => (Handoff.load_valid loaded).2.2.1) (fun _ _ _ h => Handoff.load_unended h)
-    fun _ _ _ h => Handoff.load_unheld h
+    fun _ _ _ h => (Handoff.load_valid h).2.2.2.2
 
 theorem program_hears_exactly_rejects_raw :
     ¬HearsExactly.of (Session.Machine.forwardsRaw Session.impl) Vt.Vt.getModes Vt.Vt.colCount

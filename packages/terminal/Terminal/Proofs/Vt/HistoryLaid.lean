@@ -698,10 +698,12 @@ theorem init (cols rows : Nat) : HistoryRows (Vt.init cols rows) := of_empty rfl
 
 /-- The door's states are fits, which lay every row out, of a history it holds to 1000 cells. -/
 theorem ofDecoded {v : Vt} (hd : v.Decodable) : HistoryRows v := by
-  obtain ⟨-, hv, -⟩ := ofDecoded_eq_some hd
-  refine ⟨?_, ofDecoded_narrow hd⟩
-  rw [hv]
-  exact sb_laid_of_laidOut ((laidOut_confine _).trans (laidOut_fit _))
+  have h : HistoryRows v.quiesce := by
+    obtain ⟨-, hv, -⟩ := ofDecoded_eq_some hd.1
+    refine ⟨?_, ofDecoded_narrow hd.1⟩
+    rw [hv]
+    exact sb_laid_of_laidOut ((laidOut_confine _).trans (laidOut_fit _))
+  exact h.of_sb rfl
 
 end HistoryRows
 
@@ -742,6 +744,49 @@ theorem quiesce_decodable {v : Vt} (h : LiveReachableVt v) : v.quiesce.Decodable
     (ofDecoded_of_good (good_of_liveReachable h) (renderable_of_liveReachable h)
       (tabsOk_of_liveReachable h) (historyLaid_of_liveReachable h).laid
       (historyLaid_of_liveReachable h).narrow (historyLaid_of_liveReachable h).judged)
+
+/-- **What a terminal a session can hold holds of a sequence or a character begun fits**
+(`Begun.fits`), so that `Vt.recall` gives it back. -/
+theorem begun_fits {v : Vt} (h : LiveReachableVt v) : v.begun.fits = true := by
+  have good := good_of_liveReachable h
+  simp only [Begun.fits, Bool.and_eq_true, decide_eq_true_eq]
+  refine ⟨⟨PState.fits_of good.capped (csiOk_of_liveReachable h), good.u8Le⟩, ?_⟩
+  by_cases none : v.u8need = 0
+  · simp [Vt.begun, none, u8Ok_of_liveReachable h none]
+  · simp [Vt.begun, none, (u8Ground_of_liveReachable h).resolve_left none]
+
+/-- **A terminal recalls what it held**: a terminal a session can hold, its partial parser state
+forgotten, recalls the sequence or the character it held as itself. -/
+theorem recall_begun {v : Vt} (h : LiveReachableVt v) : v.quiesce.recall v.begun = some v := by
+  unfold Vt.recall
+  rw [ite_eq_left (begun_fits h)]
+  rfl
+
+/-- What a terminal recalls it forgets again, and is as it was with its partial parser state
+forgotten. -/
+theorem recall_quiesce {v w : Vt} {b : Begun} (recalled : v.recall b = some w) :
+    w.quiesce = v.quiesce := by
+  unfold Vt.recall at recalled
+  split at recalled
+  · cases recalled
+    rfl
+  · cases recalled
+
+/-- A terminal with its partial parser state forgotten that recalls none is as it was. -/
+theorem recall_none {v w : Vt} (recalled : v.quiesce.recall {} = some w) : w = v.quiesce := by
+  cases recalled
+  rfl
+
+/-- **What a terminal a session can hold recalls is a terminal a session can hold**: the decoder's
+door admits it, whatever sequence or character it recalls. -/
+theorem recall_live {v w : Vt} {b : Begun} (h : LiveReachableVt v)
+    (recalled : v.recall b = some w) : LiveReachableVt w := by
+  unfold Vt.recall at recalled
+  split at recalled
+  · rename_i fits
+    cases recalled
+    exact .ofDecoded ⟨(quiesce_decodable h).1, fits⟩
+  · cases recalled
 
 /-- **The fit reads neither the title, REP's character nor the parser's state, and keeps them**:
 fitting a state with them replaced is fitting it, then replacing them. -/

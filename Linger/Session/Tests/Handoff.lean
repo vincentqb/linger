@@ -19,17 +19,17 @@ decodes to a session no daemon hands over: an ended one, one with two records un
 an attached connection ranked at or above the next attach, and one past a bound every state keeps;
 it takes an unattached connection that is read-only, which a writer's `detachAll` leaves. `decode`
 takes each of them, and refuses a handoff whose record of a connection holds part of a frame or a
-failed decoder, which `load` refused before a state held no decoder. A daemon writes its scanner as
-ground, the one state it hands over; a handoff an older linger wrote with its scanner within a
-sequence loads with this scanner in the state that holds what that one held, and a sequence or a
-string that linger released as it came ends for clients with the CAN it owes them, at its end, at a
-cancel and when an escape abandons it. A handoff build 257's daemon wrote as it handed its session
-over to this build loads, and is written back in format 5, byte for byte but its header, its
-checkpoint's length and the counts of its history, none, which a checkpoint of format 12 holds, a
-count of dropped input, none, after each connection's record, and the flag that said a connection's
-last read had a request answered, which this build writes 0, since every request is answered; one
-build 321's daemon wrote for a daemon of its own build loads, and is written back in format 5, byte
-for byte but its header, its checkpoint's length and those counts.
+failed decoder, which `load` refused before a state held no decoder. A session partway through a
+sequence or a character, cut between any two of its bytes, is handed over whole; a handoff an older
+linger wrote with its scanner within a sequence loads with this scanner in the state that holds what
+that one held, and a sequence or a string that linger released as it came ends for clients with the
+CAN it owes them, at its end, at a cancel and when an escape abandons it. A handoff build 257's
+daemon wrote as it handed its session over to this build loads, and is written back as it was, byte
+for byte but its header, its checkpoint's length, what later formats put beside it, each none, and
+the flag that said a connection's last read had a request answered, which this build writes 0, since
+every request is answered; one build 321's daemon wrote for a daemon of its own build loads, and is
+written back as it was, byte for byte but its header, its checkpoint's length and what later formats
+put beside it.
 
 **Friend module**: the fixtures rig connections, fields and scanners directly, and decoders and
 scanners in the bytes of a handoff. -/
@@ -69,12 +69,13 @@ example :
 example : refused (Linger.Session.run attached [.childExited .unknown]).1 = true := by native_decide
 
 /-- The handoff of `s` with the decoder `d` in place of the empty one its last connection's record
-holds before its count of dropped input, none. -/
+holds before its count of dropped input, its mark of a string it joined during and its part of a
+paste, each none. -/
 def withDecoder (s : State) (d : Wire.Decoder) : List UInt8 :=
   let n :=
     (Handoff.header Handoff.version ++ Handoff.wTerminal s.vt ++ Handoff.wScan s.scan ++
           Checkpoint.wList Handoff.wClient s.clients).length -
-      (Checkpoint.wNat 0).length
+      (Checkpoint.wNat 0 ++ Checkpoint.wBool false ++ Checkpoint.wStr "").length
   let e := Handoff.encode s world
   e.take (n - (Handoff.wDecoder {}).length) ++ Handoff.wDecoder d ++ e.drop n
 
@@ -136,11 +137,12 @@ def withZeros (l : List UInt8) (start : Nat) : List Nat → List UInt8
   | [] => l.drop start
   | e :: es => (l.drop start).take (e - start) ++ [0] ++ withZeros l e es
 
-/-- A handoff of format 4, `old`, as a build of format 5 wrote its session back: format 5's header,
-and a count of dropped input, none, after each connection's record, each ending at an offset of
-`ends`, in order. -/
-def asFormat5 (old : List UInt8) (ends : List Nat) : List UInt8 :=
-  Handoff.header 5 ++ withZeros old 5 ends
+/-- A handoff of format 4, `old`, with what this version writes beside it, each none: three bytes,
+0, after its terminal, which ends at the offset `terminal`, for a sequence or a character begun, and
+three after each connection's record, each ending at an offset of `ends`, in order, for its count of
+dropped input, its mark of a string it joined during and its part of a paste. -/
+def withNone (old : List UInt8) (terminal : Nat) (ends : List Nat) : List UInt8 :=
+  Handoff.header 5 ++ withZeros old 5 ((terminal :: ends).flatMap (List.replicate 3))
 
 /-- Where `b` differs from `a`, byte by byte: each offset with the byte `a` holds there and the one
 `b` holds. -/
@@ -154,8 +156,8 @@ format 11 or older does not: the byte of an undated checkpoint, then the three c
 def uncounted (handoff : List UInt8) : List UInt8 := handoff.take 12 ++ handoff.drop 16
 
 /-- A handoff without what its session tells of its saves, the three bytes in front of what its
-daemon kept for it, `world`, that a handoff of format 15 holds and one of an older format does not:
-those of a session that tells none. -/
+daemon kept for it, `world`, that a handoff of format 15 or later holds and one of an older format
+does not: those of a session that tells none. -/
 def untold (handoff : List UInt8) (world : Handoff.World) : List UInt8 :=
   handoff.take (handoff.length - (Handoff.wWorld world).length - 3) ++
     handoff.drop (handoff.length - (Handoff.wWorld world).length)
@@ -195,22 +197,22 @@ def build257 : List UInt8 :=
           "6e2f73680973746172745f646972012f0001baa1efc507010909000000000901dba1efc50701dda1efc507a68a",
           "e9d806000193ca0501072f62696e2f7368012f0100000000000d1193ca050f10020b0c02120000130000000013"]).toList
 
-/-- This build takes the handoff build 257 wrote and writes it back as a build of format 5 did, its
-connections' records ending at offsets 1051 and 1061, with one byte more at its end, 0, for the
-program's pidfd it holds none of, byte for byte but four, the time of an undated checkpoint and
-the counts of a history with none (`uncounted`) and the saves of a session that tells none
-(`untold`): the handoff's version byte, at offset 4, which it writes 15, the checkpoint's length, at
-offset 5, four more, that of the checkpoint it holds, at offset 11, which it writes 13, and the flag
-that said connection 18's last read had a request answered, at offset 1048, which it writes 0: this
-build answers every request, and reads the flag as nothing. -/
+/-- This build takes the handoff build 257 wrote and writes it back as it was, its terminal ending
+at offset 1039 and its connections' records at offsets 1051 and 1061 (`withNone`), with one byte
+more at its end, 0, for the program's pidfd it holds none of, byte for byte but four, the time of an
+undated checkpoint and the counts of a history with none (`uncounted`) and the saves of a session
+that tells none (`untold`): the handoff's version byte, at offset 4, which it writes 16, the
+checkpoint's length, at offset 5, four more, that of the checkpoint it holds, at offset 11, which it
+writes 13, and the flag that said connection 18's last read had a request answered, at offset 1051,
+which it writes 0: this build answers every request, and reads the flag as nothing. -/
 example :
     ((Handoff.load build257).map fun r =>
-        (((asFormat5 build257 [1051, 1061] ++ [0]).length, (Handoff.encode r.1 r.2).length),
+        (((withNone build257 1039 [1051, 1061] ++ [0]).length, (Handoff.encode r.1 r.2).length),
           (Handoff.encode r.1 r.2).extract 12 16,
-          diffs (asFormat5 build257 [1051, 1061] ++ [0])
+          diffs (withNone build257 1039 [1051, 1061] ++ [0])
             (uncounted (untold (Handoff.encode r.1 r.2) r.2)))) =
       some
-        ((1218, 1225), [0, 0, 0, 0], [(4, 5, 15), (5, 136, 140), (11, 5, 13), (1048, 1, 0)]) := by
+        ((1225, 1232), [0, 0, 0, 0], [(4, 5, 16), (5, 136, 140), (11, 5, 13), (1051, 1, 0)]) := by
   native_decide
 
 /-- It takes the connections build 257 handed over: connection 18 attached and writable at 80 by
@@ -269,20 +271,20 @@ def build321 : List UInt8 :=
           "72745f646972012f0001b8baa2c607020f0f000000000f01a1bba2c60701a2bba2c607ed90e9d8060001c7b303",
           "01072f62696e2f7368012f0100000000000d11c7b3030f10020b0c02120000140000000014"]).toList
 
-/-- This build takes the handoff build 321 wrote for its own build and writes it back as a build of
-format 5 did, its connections' records ending at offsets 1493 and 1503, with one byte more at its
-end, 0, for the program's pidfd it holds none of, byte for byte but three, the time of an undated
-checkpoint and the counts of a history with none (`uncounted`) and the saves of a session that
-tells none (`untold`): the handoff's version byte, at offset 4, which it writes 15, the
-checkpoint's length, at offset 5, four more, and that of the checkpoint it holds, at offset 11,
-which it writes 13. -/
+/-- This build takes the handoff build 321 wrote for its own build and writes it back as it was, its
+terminal ending at offset 1481 and its connections' records at offsets 1493 and 1503 (`withNone`),
+with one byte more at its end, 0, for the program's pidfd it holds none of, byte for byte but three,
+the time of an undated checkpoint and the counts of a history with none (`uncounted`) and the saves
+of a session that tells none (`untold`): the handoff's version byte, at offset 4, which it writes
+16, the checkpoint's length, at offset 5, four more, and that of the checkpoint it holds, at offset
+11, which it writes 13. -/
 example :
     ((Handoff.load build321).map fun r =>
-        (((asFormat5 build321 [1493, 1503] ++ [0]).length, (Handoff.encode r.1 r.2).length),
+        (((withNone build321 1481 [1493, 1503] ++ [0]).length, (Handoff.encode r.1 r.2).length),
           (Handoff.encode r.1 r.2).extract 12 16,
-          diffs (asFormat5 build321 [1493, 1503] ++ [0])
+          diffs (withNone build321 1481 [1493, 1503] ++ [0])
             (uncounted (untold (Handoff.encode r.1 r.2) r.2)))) =
-      some ((1660, 1667), [0, 0, 0, 0], [(4, 5, 15), (5, 194, 198), (11, 5, 13)]) := by
+      some ((1667, 1674), [0, 0, 0, 0], [(4, 5, 16), (5, 194, 198), (11, 5, 13)]) := by
   native_decide
 
 /-- It takes the connections build 321 handed over: connection 18 attached and writable at 80 by
@@ -302,7 +304,7 @@ before the C1 controls were ignored wrote loads fitted, as a checkpoint does: th
 `Linger.Session.Checkpoint.Tests.legacyCells`, whose cells U+0085 and a narrow U+200E the
 emulator no longer holds, loads as blanks, with no character for REP, since U+200E takes no cell. -/
 example :
-    ((Handoff.rTerminal (Handoff.wBytes Checkpoint.Tests.legacyCells ++ [0xAA])).map fun r =>
+    ((Handoff.rTerminal 15 (Handoff.wBytes Checkpoint.Tests.legacyCells ++ [0xAA])).map fun r =>
         (r.1.grid == #[Terminal.Vt.blankRow 4 {}] && r.1.last == none && r.1.cursor.x == 2, r.2)) =
       some (true, [0xAA]) := by
   native_decide
@@ -323,13 +325,37 @@ def withScan (s : State) (k : List UInt8) : List UInt8 :=
 /-- With kind 0 in its place, it is the handoff a daemon writes. -/
 example : withScan attached [0] = Handoff.encode attached world := by native_decide
 
-/-- A daemon writes its scanner as kind 0, ground, whatever state it holds, and hands over only a
-session whose scanner is at ground. -/
+/-- What a program writes, a sequence or a string of each kind and a character of each length: a
+control sequence with parameters, a title ended by BEL and by ST, a request in a DCS, a string of
+each kind passed to clients, a C1 byte within a control sequence and as a sequence's start, an
+escape sequence with an intermediate byte, and text past ASCII. -/
+def written : List UInt8 :=
+  "\x1B[1;31mred\x1B[0m\x1B]2;a title\x07\x1B]0;another\x1B\\\x1BP+q544e\x1B\\".toUTF8.toList ++
+    "\x1B_Gi=1;AAAA\x1B\\\x1B^private\x1B\\\x1BXstart\x1B\\\x1BPq#0~~\x1B\\".toUTF8.toList ++
+    [Mediation.ESC, 0x5B, 0x33, 0x9B, 0x32, 0x6D, 0x9D, 0x32, 0x3B, 0x63, 0x9C] ++
+    "\x1B(0lqk\x1B(Bé—😀\r\n".toUTF8.toList
+
+/-- **A daemon hands its session over between any two bytes its program writes**: the new image
+holds the session as it stood, its terminal and its scanner within the sequence or the character, so
+that it shows clients of the rest, and draws of it, what the old one would. -/
 example :
-    (Handoff.wScan (.csi [0x5B, Mediation.ESC]) == [0] &&
-        (Handoff.save { attached with scan := .esc } world).isNone &&
-        (Handoff.save attached world).isSome) =
-      true := by
+    (List.range (written.length + 1)).all fun n =>
+        let s := (Reads.run attached [.ptyOut (written.take n)]).1
+        let rest := written.drop n
+        ((Handoff.save s world).bind Handoff.load).any fun r =>
+          let old := Mediation.feed s.vt s.scan rest
+          let new := Mediation.feed r.1.vt r.1.scan rest
+          Handoff.encode r.1 r.2 == Handoff.encode s world && new.visible == old.visible &&
+          new.replies == old.replies &&
+          Handoff.wTerminal new.vt == Handoff.wTerminal old.vt &&
+          new.scan == .ground := by
+  native_decide
+
+/-- Of the bytes of `written` a daemon stops between, most are within a sequence or a character. -/
+example :
+    ((List.range (written.length + 1)).filter fun n =>
+          (Reads.run attached [.ptyOut (written.take n)]).1.vt.begun != {}).length ≥
+      written.length / 2 := by
   native_decide
 
 /-- A control sequence past the scanner's cap, kind 2. -/

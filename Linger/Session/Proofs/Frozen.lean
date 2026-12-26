@@ -13,6 +13,7 @@ import all Linger.Session.CoreCode.Record
 import all Linger.Session.CoreCode.Wire
 import all Linger.Session.Proofs.Checkpoint
 import all Linger.Session.Proofs.Record
+import all Terminal.CoreCode.Mediation
 import all Terminal.CoreCode.Vt
 import all Init.Data.Repr
 import all Init.Data.String.Defs
@@ -35,15 +36,21 @@ namespace Linger.Session.FormatsFrozen
 
 open Terminal
 
-/-- A handoff's terminal, read by the checkpoint's list reader. -/
-def rTerminalList : Checkpoint.R Vt.Vt := fun l => do
+/-- A handoff's terminal, its checkpoint read by the checkpoint's list reader. -/
+def rTerminalList (v : Nat) : Checkpoint.R Vt.Vt := fun l => do
   let (blob, l) ← Handoff.rBytes l
   let c ← Checkpoint.load blob
-  some (c.vt, l)
+  let (b, l) ←
+    if v < 16 then
+      some ({}, l)
+    else
+      Handoff.rBegun l
+  let vt ← c.vt.recall b
+  some (vt, l)
 
 /-- A handoff's terminal reader is the list reader. -/
 theorem rTerminal_eq : Handoff.rTerminal = rTerminalList := by
-  funext l
+  funext v l
   simp only [Handoff.rTerminal, rTerminalList, Checkpoint.loadBytes_eq]
 
 /-- A byte of a number is the byte of its remainder by 256. -/
@@ -83,7 +90,8 @@ theorem handoffs_covered :
 /-- The handoff of format 1, as the daemon of linger build 179 wrote it, loads as its reference
 says. -/
 theorem handoff_one :
-    impl.loaded store (Handoff.references[0]).bytes = some (Handoff.references[0]).loaded := by
+    impl.loaded store (Handoff.references[0]).bytes (Handoff.references[0]).after =
+      some (Handoff.references[0]).loaded := by
   simp only [Machine.loaded, impl, store, Checkpoint.saveBytes_eq]
   unfold Handoff.load Handoff.decode Handoff.rState
   rw [rTerminal_eq]
@@ -91,7 +99,8 @@ theorem handoff_one :
 
 /-- The handoff of format 2 loads as its reference says. -/
 theorem handoff_two :
-    impl.loaded store (Handoff.references[1]).bytes = some (Handoff.references[1]).loaded := by
+    impl.loaded store (Handoff.references[1]).bytes (Handoff.references[1]).after =
+      some (Handoff.references[1]).loaded := by
   simp only [Machine.loaded, impl, store, Checkpoint.saveBytes_eq]
   unfold Handoff.load Handoff.decode Handoff.rState
   rw [rTerminal_eq]
@@ -99,7 +108,8 @@ theorem handoff_two :
 
 /-- The handoff of format 3 loads as its reference says. -/
 theorem handoff_three :
-    impl.loaded store (Handoff.references[2]).bytes = some (Handoff.references[2]).loaded := by
+    impl.loaded store (Handoff.references[2]).bytes (Handoff.references[2]).after =
+      some (Handoff.references[2]).loaded := by
   simp only [Machine.loaded, impl, store, Checkpoint.saveBytes_eq]
   unfold Handoff.load Handoff.decode Handoff.rState
   rw [rTerminal_eq]
@@ -107,7 +117,8 @@ theorem handoff_three :
 
 /-- The handoff of format 4 loads as its reference says. -/
 theorem handoff_four :
-    impl.loaded store (Handoff.references[3]).bytes = some (Handoff.references[3]).loaded := by
+    impl.loaded store (Handoff.references[3]).bytes (Handoff.references[3]).after =
+      some (Handoff.references[3]).loaded := by
   simp only [Machine.loaded, impl, store, Checkpoint.saveBytes_eq]
   unfold Handoff.load Handoff.decode Handoff.rState
   rw [rTerminal_eq]
@@ -115,7 +126,8 @@ theorem handoff_four :
 
 /-- The handoff of format 5 loads as its reference says. -/
 theorem handoff_five :
-    impl.loaded store (Handoff.references[4]).bytes = some (Handoff.references[4]).loaded := by
+    impl.loaded store (Handoff.references[4]).bytes (Handoff.references[4]).after =
+      some (Handoff.references[4]).loaded := by
   simp only [Machine.loaded, impl, store, Checkpoint.saveBytes_eq]
   unfold Handoff.load Handoff.decode Handoff.rState
   rw [rTerminal_eq]
@@ -123,7 +135,8 @@ theorem handoff_five :
 
 /-- The handoff of format 6 loads as its reference says. -/
 theorem handoff_six :
-    impl.loaded store (Handoff.references[5]).bytes = some (Handoff.references[5]).loaded := by
+    impl.loaded store (Handoff.references[5]).bytes (Handoff.references[5]).after =
+      some (Handoff.references[5]).loaded := by
   simp only [Machine.loaded, impl, store, Checkpoint.saveBytes_eq]
   unfold Handoff.load Handoff.decode Handoff.rState
   rw [rTerminal_eq]
@@ -131,7 +144,8 @@ theorem handoff_six :
 
 /-- The handoff of format 7 loads as its reference says. -/
 theorem handoff_seven :
-    impl.loaded store (Handoff.references[6]).bytes = some (Handoff.references[6]).loaded := by
+    impl.loaded store (Handoff.references[6]).bytes (Handoff.references[6]).after =
+      some (Handoff.references[6]).loaded := by
   simp only [Machine.loaded, impl, store, Checkpoint.saveBytes_eq]
   unfold Handoff.load Handoff.decode Handoff.rState
   rw [rTerminal_eq]
@@ -139,7 +153,8 @@ theorem handoff_seven :
 
 /-- The handoff of format 8 loads as its reference says. -/
 theorem handoff_eight :
-    impl.loaded store (Handoff.references[7]).bytes = some (Handoff.references[7]).loaded := by
+    impl.loaded store (Handoff.references[7]).bytes (Handoff.references[7]).after =
+      some (Handoff.references[7]).loaded := by
   simp only [Machine.loaded, impl, store, Checkpoint.saveBytes_eq]
   unfold Handoff.load Handoff.decode Handoff.rState
   rw [rTerminal_eq]
@@ -147,7 +162,8 @@ theorem handoff_eight :
 
 /-- The handoff of format 9 loads as its reference says. -/
 theorem handoff_nine :
-    impl.loaded store (Handoff.references[8]).bytes = some (Handoff.references[8]).loaded := by
+    impl.loaded store (Handoff.references[8]).bytes (Handoff.references[8]).after =
+      some (Handoff.references[8]).loaded := by
   simp only [Machine.loaded, impl, store, Checkpoint.saveBytes_eq]
   unfold Handoff.load Handoff.decode Handoff.rState
   rw [rTerminal_eq]
@@ -155,7 +171,8 @@ theorem handoff_nine :
 
 /-- The handoff of format 10 loads as its reference says. -/
 theorem handoff_ten :
-    impl.loaded store (Handoff.references[9]).bytes = some (Handoff.references[9]).loaded := by
+    impl.loaded store (Handoff.references[9]).bytes (Handoff.references[9]).after =
+      some (Handoff.references[9]).loaded := by
   simp only [Machine.loaded, impl, store, Checkpoint.saveBytes_eq]
   unfold Handoff.load Handoff.decode Handoff.rState
   rw [rTerminal_eq]
@@ -163,7 +180,8 @@ theorem handoff_ten :
 
 /-- The handoff of format 11 loads as its reference says. -/
 theorem handoff_eleven :
-    impl.loaded store (Handoff.references[10]).bytes = some (Handoff.references[10]).loaded := by
+    impl.loaded store (Handoff.references[10]).bytes (Handoff.references[10]).after =
+      some (Handoff.references[10]).loaded := by
   simp only [Machine.loaded, impl, store, Checkpoint.saveBytes_eq]
   unfold Handoff.load Handoff.decode Handoff.rState
   rw [rTerminal_eq]
@@ -171,7 +189,8 @@ theorem handoff_eleven :
 
 /-- The handoff of format 12 loads as its reference says. -/
 theorem handoff_twelve :
-    impl.loaded store (Handoff.references[11]).bytes = some (Handoff.references[11]).loaded := by
+    impl.loaded store (Handoff.references[11]).bytes (Handoff.references[11]).after =
+      some (Handoff.references[11]).loaded := by
   simp only [Machine.loaded, impl, store, Checkpoint.saveBytes_eq]
   unfold Handoff.load Handoff.decode Handoff.rState
   rw [rTerminal_eq]
@@ -179,7 +198,8 @@ theorem handoff_twelve :
 
 /-- The handoff of format 13 loads as its reference says. -/
 theorem handoff_thirteen :
-    impl.loaded store (Handoff.references[12]).bytes = some (Handoff.references[12]).loaded := by
+    impl.loaded store (Handoff.references[12]).bytes (Handoff.references[12]).after =
+      some (Handoff.references[12]).loaded := by
   simp only [Machine.loaded, impl, store, Checkpoint.saveBytes_eq]
   unfold Handoff.load Handoff.decode Handoff.rState
   rw [rTerminal_eq]
@@ -187,26 +207,47 @@ theorem handoff_thirteen :
 
 /-- The handoff of format 14 loads as its reference says. -/
 theorem handoff_fourteen :
-    impl.loaded store (Handoff.references[13]).bytes = some (Handoff.references[13]).loaded := by
+    impl.loaded store (Handoff.references[13]).bytes (Handoff.references[13]).after =
+      some (Handoff.references[13]).loaded := by
   simp only [Machine.loaded, impl, store, Checkpoint.saveBytes_eq]
   unfold Handoff.load Handoff.decode Handoff.rState
   rw [rTerminal_eq]
   decide +kernel
 
-/-- The handoff of format 15, as the daemon of this version wrote it, loads as its reference
-says. -/
+/-- The handoff of format 15 loads as its reference says. -/
 theorem handoff_fifteen :
-    impl.loaded store (Handoff.references[14]).bytes = some (Handoff.references[14]).loaded := by
+    impl.loaded store (Handoff.references[14]).bytes (Handoff.references[14]).after =
+      some (Handoff.references[14]).loaded := by
+  simp only [Machine.loaded, impl, store, Checkpoint.saveBytes_eq]
+  unfold Handoff.load Handoff.decode Handoff.rState
+  rw [rTerminal_eq]
+  decide +kernel
+
+/-- The handoff of format 16, as the daemon of this version wrote it within a control sequence,
+loads as its reference says, its scanner within the sequence… -/
+theorem handoff_sixteen :
+    impl.loaded store (Handoff.references[15]).bytes (Handoff.references[15]).after =
+      some (Handoff.references[15]).loaded := by
+  simp only [Machine.loaded, impl, store, Checkpoint.saveBytes_eq]
+  unfold Handoff.load Handoff.decode Handoff.rState
+  rw [rTerminal_eq]
+  decide +kernel
+
+/-- …and its terminal too: the rest of the sequence ends it. -/
+theorem handoff_sixteen_ended :
+    impl.loaded store (Handoff.references[16]).bytes (Handoff.references[16]).after =
+      some (Handoff.references[16]).loaded := by
   simp only [Machine.loaded, impl, store, Checkpoint.saveBytes_eq]
   unfold Handoff.load Handoff.decode Handoff.rState
   rw [rTerminal_eq]
   decide +kernel
 
 /-- **Every handoff reference loads as it says.** -/
-theorem handoffs_load : ∀ r ∈ Handoff.references, impl.loaded store r.bytes = some r.loaded := by
+theorem handoffs_load :
+    ∀ r ∈ Handoff.references, impl.loaded store r.bytes r.after = some r.loaded := by
   intro r mem
   obtain ⟨i, h, rfl⟩ := List.getElem_of_mem mem
-  have length : Handoff.references.length = 15 := rfl
+  have length : Handoff.references.length = 17 := rfl
   match i, h with
   | 0, _ => exact handoff_one
   | 1, _ => exact handoff_two
@@ -223,7 +264,9 @@ theorem handoffs_load : ∀ r ∈ Handoff.references, impl.loaded store r.bytes 
   | 12, _ => exact handoff_thirteen
   | 13, _ => exact handoff_fourteen
   | 14, _ => exact handoff_fifteen
-  | _ + 15, h => omega
+  | 15, _ => exact handoff_sixteen
+  | 16, _ => exact handoff_sixteen_ended
+  | _ + 17, h => omega
 
 /-- Every format of a checkpoint this version reads has a reference, headed as that format. -/
 theorem checkpoints_covered :
