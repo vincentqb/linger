@@ -261,8 +261,8 @@ def sweeps (e : Env) : IO Unit := do
     [s!"{stray}.sock", s!"{stray}.keys", s!"{stray}.notify", s!"logs/{stray}.log",
       s!"logs/{stray}.start-1-2", s!"logs/{stray}.start-1-2.wait", s!".locks/{stray}.lock"]
   let kept :=
-    [entry, s!"{entered}.end", "kept.end", "logs/notes.txt", "logs/--.log", s!"{locked}.end",
-      s!".locks/{locked}.lock", s!"{waited}.end", s!"logs/{waited}.start-3-4",
+    [entry, s!"{entered}.end", "kept.end", "a b.ckpt", "a b.sock", "logs/notes.txt", "logs/--.log",
+      s!"{locked}.end", s!".locks/{locked}.lock", s!"{waited}.end", s!"logs/{waited}.start-3-4",
       s!"logs/{waited}.start-3-4.wait", s!"{orphan}.end", s!"{orphan}.sock", s!"{orphan}.keys",
       s!"{orphan}.notify", s!"logs/{orphan}.log", s!".locks/{orphan}.lock", "older.end",
       "logs/older.log"]

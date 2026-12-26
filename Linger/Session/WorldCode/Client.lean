@@ -291,8 +291,7 @@ def sendMsg (fd : UInt32) (m : Msg) : IO Unit := do
 /-- Write `m`'s complete frame to `fd` with `writeAll`, which waits while a nonblocking `fd` is
 full with no deadline, as a blocking write waits for its reader: the backpressure of a writer on a
 thread of its own, whose wait holds up nothing but what it writes, as `serve`'s relayer of an
-attach's keys is, which drops none of them (`scripts/gates.sh`). Throws when the peer is gone or
-when the write fails. -/
+attach's keys is, which drops none of them. Throws when the peer is gone or when the write fails. -/
 def relayMsg (fd : UInt32) (m : Msg) : IO Unit :=
   writeAll fd (ByteArray.mk (Linger.Session.wire.encode m).toArray)
 

@@ -21,8 +21,7 @@ DAEMON-side, not by `Client.attach`'s guards:
 * guard B (resize suppression) and guard C (keystroke suppression) — BOTH are
   semantic no-ops. `onMsg .resize` never lets a watcher size the session and `onMsg .input`
   drops a watcher's input (`onMsg_input_readonly`), so removing either changes
-  no observable byte. They are defence in depth, held by grep gates in
-  `scripts/gates.sh` — the `SHIM_CAP` species of oracle.
+  no observable byte. They are defence in depth.
 
 So: do not add a check here claiming to catch B or C. It cannot. -/
 

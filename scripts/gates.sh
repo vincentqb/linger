@@ -31,35 +31,21 @@ fail() { printf 'GATE FAIL: %s\n' "$1" >&2; kill -s TERM "$$"; exit 1; }
 . scripts/gates/bundles.sh
 . scripts/gates/fields.sh
 . scripts/gates/layers.sh
-
 . scripts/gates/roles.sh
 
-. scripts/gates/resurrect.sh
-
-. scripts/gates/selector.sh
-. scripts/gates/app.sh
-. scripts/gates/client.sh
-
 . scripts/gates/vt.sh
-
 . scripts/gates/shim.sh
 
-. scripts/gates/runtime.sh
-
-. scripts/gates/daemon.sh
-
-. scripts/gates/commands.sh
-
 . scripts/gates/session.sh
+. scripts/gates/daemon.sh
+. scripts/gates/program.sh
 
 . scripts/gates/suites.sh
-
 . scripts/gates/tree.sh
-
 . scripts/gates/ci.sh
+
 . scripts/gates/timers.sh
 . scripts/gates/deadlines.sh
-. scripts/gates/output.sh
 . scripts/gates/stamp.sh
 
-printf 'gates OK — purity, the OS and unsafe surfaces, the Vt friend set, the runtime ties, declaration citations, and the ratchets\n'
+printf 'gates OK — purity, roles, the OS and unsafe surfaces, the Vt friend set, declaration citations, and the ratchets\n'

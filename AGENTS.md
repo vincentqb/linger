@@ -165,7 +165,9 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   `Challenge.lean`, from `Transparency.lean` to `Views.lean`, as `scripts/gates/proofs.sh` checks,
   and the witnesses' (`Witnesses.lean`), which `Solution.lean` imports for the comparator, and
   `Coverage.lean`, which checks the pure code's `@[csimp]` replacements, lists its definitions for
-  the emitter check and holds the call-site gates (`gated`) that `Verify/Coverage.lean` checks; the
+  the emitter check and holds what `Verify/Coverage.lean` checks: the definitions only a gate may
+  run (`gated`), and that `main` reaches each part of its bundles but those only statements read
+  (`statedOnly`), so that what a headline states is what runs; the
   library names each module of `Theorems/` as a root; `Verify/`: the verifier's harness, runner and
   own suites, and `Checks.lean`, the root of the `checks` executable, which runs the checks of
   linger's world claims.
@@ -266,10 +268,11 @@ size: Lean erases proofs regardless of file placement.
   loop or reply count in the model with a theorem (`repeatAtMost_eq_repeat`,
   `step_msg_one_reply`); `scripts/gates.sh` rejects a CSI loop that bypasses
   `Vt.repeatAtMost`.
-- Runtime uses of proved values need call-site gates, unless making the unproved
-  alternative private enforces it. IO behavior is tested, not proved. Start behavioral
-  fixes with a failing check and verify that new assertions detect a deliberate break;
-  a check of a failure or cleanup path also asserts that the path was reached.
+- IO behavior is tested, not proved. A source gate stays only where neither a test nor a proof
+  would see the break: a rule about the tree, a flush only a power cut would show, a race. It never
+  pins the text of code whose behavior a suite or a theorem covers. Start behavioral fixes with a
+  failing check and verify that new assertions detect a deliberate break; a check of a failure or
+  cleanup path also asserts that the path was reached.
 - A command exists only for an `Op` of `Linger/App/CoreSpec/Commands.lean`, with one spelling and
   each option one parameter of its `Api.Request`: adding one changes the owned `Op` and `Request`, a
   claim change (`commands_minimal`, `op_meaning`).
@@ -290,9 +293,9 @@ size: Lean erases proofs regardless of file placement.
 - Read SHELL, the one home (`Paths.home`: HOME where it is an absolute path, else the account's)
   for the state, remote hosts and a resume, and LINGER_NO_DETACH_KEY once,
   NO_COLOR and TERM once for each of `ls` and the chooser, and TERM once for an attach, into the
-  pure policies of `Linger/Os/CoreCode/Env.lean`, which `scripts/gates.sh` ties to each read, read
-  every variable that names a path through `Paths.readPath`, which refuses one that is not UTF-8,
-  and run every variable the program reads unset and empty in a suite.
+  pure policies of `Linger/Os/CoreCode/Env.lean`, read every variable that names a path through
+  `Paths.readPath`, which refuses one that is not UTF-8, and run every variable the program reads
+  unset and empty in a suite.
 - Raw OS access belongs in the `os` package: `packages/os/Os/` and `packages/os/c/shim.c`. Every
   `@[extern]` declaration stays private in `packages/os/Os/WorldSpec.lean`, which declares nothing
   else but the world claims the waits, the exec, what an exec takes and hands on, the pair of

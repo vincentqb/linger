@@ -90,6 +90,14 @@ run_cmd
     {ungated.size}"
   for (name, target) in ungated do
     fails := fails.push s!"`{name}` runs `{target}`, which only its gate may run (`gated`)"
+  let unreached ← liftIO unreachedParts
+  IO.println s!"parts of the bundles that main does not reach: {unreached.size}"
+  for part in unreached do
+    unless statedOnly.contains part do
+      fails := fails.push s!"the program runs no `{part}`, which a headline states"
+  for part in statedOnly do
+    unless unreached.contains part do
+      fails := fails.push s!"`{part}` is listed as read by statements only, but the program runs it"
   for msg in fails do
     IO.eprintln s!"COVERAGE FAIL: {msg}"
   IO.println s!"FAILURES: {fails.size}"

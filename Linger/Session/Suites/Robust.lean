@@ -2597,7 +2597,9 @@ past the claim's wait of a resume of the name meanwhile. That resume, which find
 answers and no saved session, begins a daemon that waits for the locks the start's holds and gives
 up once its claim's wait has passed, answering 125, saying that another process owns the session.
 Once the disk has the record, as a reader copies it from the FIFO into a regular file in its place
-(`readFifo`), the start answers that its program runs, which it does. -/
+(`readFifo`), the start answers that its program runs, which it does. A checkpoint that came while the
+start waited, past its look at the name's, stays as it is: the session's first save, which finds it
+there, replaces nothing and says so in the log (`start_keeps_saved`). -/
 private def lateBegin (e : Env) : IO Unit := do
   let name := "late-begin"
   let fifo := s!"{e.dir}/{name}.end.tmp"
@@ -2614,10 +2616,16 @@ private def lateBegin (e : Env) : IO Unit := do
     let resumeMs := (← Os.Shell.monotonicMs) - resumeBegan
     let waits := !(← IO.hasFinished start) && !(← System.FilePath.pathExists ran)
     let logged := has (← e.log name) Linger.Session.Shell.Daemon.firstWritesLine
+    let ckpt := s!"{e.dir}/{name}.ckpt"
+    IO.FS.writeFile ckpt "another's"
     let read ← readFifo fifo fifo
     let ((startRc, _, startErr), _) ← IO.ofExcept (← IO.wait start)
     let runs ← await s!"the program of {name} to run" (System.FilePath.pathExists ran)
     let live := (← e.info name "pid").isSome
+    let refused ←
+      await s!"the first save of {name} to find a checkpoint there"
+          (return has (← e.log name) s!"a checkpoint is already at {ckpt}")
+    let stays := (← IO.FS.readBinFile ckpt).data == "another's".toUTF8.data
     expect
         (made && locked && resumeRc == Linger.Os.Answer.code .failed &&
           has resumeErr (ownedLine name "resume") &&
@@ -2631,6 +2639,9 @@ private def lateBegin (e : Env) : IO Unit := do
         s!"{what} (locked={locked}, resume {resumeRc} in {resumeMs} ms {resumeErr.quote}, \
         waits={waits}, logged={logged}, read={read}, start {startRc} {startErr.quote}, \
         runs={runs}, live={live})"
+    expect (refused && stays)
+        s!"a new session's first save leaves a checkpoint that came since its start's look as it \
+          is, and says so in the log (said={refused}, as it was={stays})"
   finally
     freeFifo fifo
     e.killAll #[name]

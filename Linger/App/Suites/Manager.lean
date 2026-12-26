@@ -35,7 +35,7 @@ inspecting the opaque termios blob's padding.
 
 Synthetic failure, argv and terminal cases call `Linger.Selector.Shell.run` through
 the test probe with a fixture-owned absolute recorder path. These test the shared
-executors; public CLI checks and source gates cover entry-point wiring.
+executors; public CLI checks cover entry-point wiring.
 Help, argument validation, terminal dispatch and live attach/detach drive the
 actual `linger` binary with no `linger` on the fixture PATH.
 File handshakes hold a listing child open without sleeping in the test driver.
@@ -2113,6 +2113,23 @@ private def refreshChecks (e : Env) : IO Unit := do
             | _, _ => false
           return kept && (← s.selected "alpha" start) && (← acceptThenCancel s) &&
               (← f.visits) == attachVisit ["alpha"]
+  check e "refresh-unanswered"
+      "automatic refresh keeps the mark and the state a row shows while its daemon answers no listing"
+      fun f => do
+      let row (name : String) (status : Linger.Display.Status.Status) :=
+        [("name", name), ("state", "live")] ++ Linger.Display.Listing.statusFields status
+      f.listing (jsonListing [row "alpha" ⟨.asked, .idle⟩, row "beta" ⟨.none, .idle⟩])
+      withPrompt f.picker #[] fun s => do
+          unless ← s.untilRow "⚑ ⣀ alpha" do
+            return false
+          let start ← s.mark
+          f.listing (jsonListing [row "alpha" ⟨.none, .unknown⟩, row "beta" ⟨.none, .working⟩])
+          unless ← s.untilRow "⣷ beta" start do
+            return false
+          let after ← s.capture "unanswered-after"
+          let kept := (List.range after.rowCount).any fun k => has (rowText after k) "⚑ ⣀ alpha"
+          s.text "\x03"
+          return kept && (← restored s 130) && (← f.visits) == listed
   check e "refresh-keeps-order"
       "automatic refresh keeps the rows a visit shows where they are, a vanished row closing up and a new one last, until Ctrl-L sorts them again"
       fun f => do

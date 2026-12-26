@@ -80,56 +80,6 @@ cl_shared="$(code_grep '^[[:space:]]*(@[[][^]]*[]][[:space:]]*)?lean_lib[[:space
 [ -z "$cl_shared" ] \
   || fail "two of the checkout's packages declare a lean_lib named $cl_shared: Lake takes them for one library, so it may build, load or link only one of them"
 
-# Pure route proofs do not observe terminal IO or inspect `main`'s call sites, so these ties
-# keep its dispatch on the proved route; Linger.App.Suites.Manager,
-# Linger.Import.Suites.Recipes and Linger.Import.Suites.Interop exercise it in subprocesses.
-# Every route gives an answer, which `main` binds as one `Linger.Os.Answer`, so each executor
-# returns one, the selector reading a failed listing's status with the command line's reader
-# (`Linger.App.cli.ofCode`) and running the listing and the attach the command line writes
-# (`Linger.App.Commands.chooserList`, `chooserAttach`), and the process exits only with that answer's code
-# (`code_documented`), but for an answer a signal stopped, which ends the process by that signal,
-# once its executor has handed the terminal back, as a program that does not catch the signal
-# ends (`Os.Shell.raiseSignal`), and exits with the code only if the signal does not end it.
-# The chooser, `serve` and `serve-table` first refuse a variable they would read for a path whose
-# bytes are not UTF-8, the namespace's and the latest tmux-resurrect save's (`Paths.dirs`,
-# `Import.Shell.readable`), before they draw or write anything, and a refusal there, as one of the
-# namespace before a request or the version, is said and answered as `Api.perform` says and
-# answers one a request throws (`Shell.refusing`), so that one refusal answers alike wherever it
-# is met. An error no command catches is said as a command says one (`Linger.App.cli.render`,
-# which cli_one_meaning states) and answers the command line's `uncaught`, linger's own failure
-# (signals_standard). The source the session commands read adopts a saved pane for the command
-# its session runs (`Import.Shell.adopt`), which refuses first what that session's daemon would
-# refuse, no home where the pane's directory is gone (`Env.resumeIn`), and a HOME or a SHELL it
-# would read whose bytes are not UTF-8.
-# Before anything else `main` opts out of transparent huge pages (`Os.Shell.disableThp`), which
-# every process it starts inherits. Fold layout whitespace for `main`'s small dispatch. Reuse the backtick-aware
-# matcher below, so quoted prose cannot stand in for these call sites.
-entry_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode/Main.lean)"
-for tie in \
-  'def main [(]args : List String[)] : IO UInt32 := do Os[.]Shell[.]disableThp let answer : Linger[.]Os[.]Answer ← try match Linger[.]App[.]cli[.]route args with' \
-  'adopt name cmd deadline := [(]· matches [.]recorded[)] <[$]> Linger[.]Import[.]Shell[.]adopt name cmd deadline' \
-  '[|] [.]selector readOnly => Linger[.]App[.]Shell[.]refusing [(]do discard Linger[.]Session[.]Shell[.]Paths[.]dirs Linger[.]Session[.]Shell[.]Migrate[.]atStart Linger[.]Import[.]Shell[.]readable[)] fun _ => do Linger[.]Selector[.]Shell[.]run [(]← IO[.]appPath[)][.]toString Linger[.]Session[.]Shell[.]Names[.]nameOf Linger[.]App[.]cli[.]ofCode Linger[.]App[.]Commands[.]chooserList Linger[.]App[.]Commands[.]chooserAttach readOnly' \
-  '[|] [.]session argv => Linger[.]App[.]Shell[.]main source [(]fun env => do Linger[.]Import[.]Shell[.]readable Linger[.]App[.]Serve[.]Shell[.]run env[)] [(]fun env target readOnly => do Linger[.]Import[.]Shell[.]readable Linger[.]App[.]Serve[.]Shell[.]table env target readOnly[)] argv' \
-  'catch e => IO[.]eprint [(]Linger[.]App[.]cli[.]render [{] text := toString e [}][)] pure Linger[.]App[.]cli[.]uncaught if let [.]stopped signal := answer then try Os[.]Shell[.]raiseSignal signal catch _ => pure [(][)] return Linger[.]App[.]cli[.]code answer'; do
-  flat_has "$entry_code" "$tie" \
-    || fail "entry point bypassed its proved route or fixed IO boundary: $tie"
-done
-flat_has "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode.lean)" \
-    'def refusing [{]α : Type[}] [(]checks : IO α[)] [(]go : α → IO Answer[)] : IO Answer := do let read ← try checks catch err => IO[.]eprint [(]Linger[.]App[.]cli[.]render [{] text := err[.]toString [}][)] return Linger[.]App[.]cli[.]answer [(]if ← Os[.]Shell[.]isNoThread err then Linger[.]App[.]cli[.]noThread else [.]refused[)] go read' \
-  || fail "a refusal before a request, the chooser or the version is said or answered other than as Api.perform says and answers one a request throws (Shell.refusing)"
-# A refusal to start a thread, as none can start now (`Os.Shell.isNoThread`), is found as linger's
-# own failure, `cli.noThread`, which signals_standard holds to `unknown`, 125 on the command line:
-# by a request (`Api.perform`) and before one (`Shell.refusing`), and by a call of `serve`
-# (`Serve.Machine.unanswered`); every other error keeps its answer. A daemon's start needs no
-# thread of its own: its writers' threads start before it, and one that cannot leaves its calls to
-# the daemon itself (daemon.sh).
-api_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode/Api.lean)"
-flat_has "$api_code" 'catch err => say env err[.]toString return [{] found := if ← Os[.]Shell[.]isNoThread err then Linger[.]App[.]cli[.]noThread else [.]refused [}]' \
-  && [ "$(code_count 'cli[.]noThread' 'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*')" -eq 3 ] \
-  && [ "$(code_count 'isNoThread' 'Linger/*.lean' ':!Linger/*/Suites/*')" -eq 2 ] \
-  || fail "a refusal to start a thread is answered other than as linger's own failure (cli.noThread, signals_standard), or another error so"
-[ "$(code_count '(^|[^[:alnum:]_.])return([^[:alnum:]_]|$)' Linger/App/WorldCode/Main.lean)" -eq 1 ] \
-  || fail "Linger/App/WorldCode/Main.lean returns other than through its one exit, the code of its route's answer"
 
 # Every exit is an answer: `main` exits with the code of the answer its route gives (above), and
 # the executors it routes to answer in `Linger.Os.Answer`, the selector as the session commands

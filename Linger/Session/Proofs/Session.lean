@@ -1170,7 +1170,7 @@ disk; for bytes that do not decode it is the fresh screen, though the daemon the
 **Named rather than inlined**, for the reason `Vt.decodedOk` and `stripMagic` are named:
 the two claims below repeat it six times between them and would be unreadable spelled out.
 The daemon calls `bootVt` itself, so the model and the runtime share the fallback by
-construction: `scripts/gates.sh` ties the daemon's call. -/
+construction. -/
 def resumeVt (b : ByteArray) : Vt.Vt := bootVt ((Checkpoint.loadBytes b).map (·.vt))
 
 /-- **Both doors, in one step.** `bootVt`'s two branches are exactly the daemon's two

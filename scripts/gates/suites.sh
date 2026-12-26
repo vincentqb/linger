@@ -191,19 +191,6 @@ tmp_want="$(printf '%s\n' \
     "$(printf '%s\n' "$tmp_hits" | sed 's/^/    /')" >&2
   printf '  want exactly the helpers:\n%s\n' "$(printf '%s\n' "$tmp_want" | sed 's/^/    /')" >&2
   fail "a hard-coded temporary root: put scratch under TMPDIR (the shell expansion, or Verify.Harness.tempRoot) and a socket directory under Verify.Harness.socketRoot or scripts/verify.sh's socket_root"; }
-# A socket directory moved under the expansion or `tempRoot` passes that check, and fails
-# only where TMPDIR is long, as on macOS, which CI does not run on every push. So each
-# socket directory the suites and the verifier create is tied to its helper: every
-# suite's state directory (`Env.make`), Interop's fixture root, the sentinel session's and each
-# verification executable's own (`processRootOf`), whose tmux keeps its sockets there.
-code_grep '^  socketRoot / s!"linger-process-[{]pid[}]"$' Verify/Environment.lean >/dev/null \
-  || fail "Verify.Harness.processRootOf no longer roots a verification executable's own directory at Verify.Harness.socketRoot"
-code_grep '^  socketRoot / s!"linger-[{]slug[}]-[{]pid[}]"$' Verify/Harness.lean >/dev/null \
-  || fail "Env.dirOf no longer roots each suite's state directory at Verify.Harness.socketRoot"
-code_grep 'args := #[[]"-d", [(]socketRoot / s!"linger-i-[{]← Os[.]Shell[.]getpid[}]-XXXXXX"[)][.]toString[]]' \
-  Linger/Import/Suites/Interop.lean >/dev/null || fail "Linger.Import.Suites.Interop no longer creates its fixture root under Verify.Harness.socketRoot"
-code_grep '^sentinel_dir="[$][(]mktemp -d "[$]socket_root/linger-verify-sentinel[.]XXXXXX"[)]"$' scripts/verify.sh >/dev/null \
-  || fail "the verifier's sentinel directory is no longer made by mktemp under scripts/verify.sh's socket_root"
 # A scratch root at a name another user can predict, `linger-<slug>-<pid>` under the socket
 # root, is made with `mkdir` itself, which refuses whatever is there, a link included
 # (`Verify.Harness.makeOwn`, a shell's `mkdir`), and any other at a name nobody can predict

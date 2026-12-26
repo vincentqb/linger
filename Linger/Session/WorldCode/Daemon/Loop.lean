@@ -82,8 +82,8 @@ unsaved work, is saved, at its first tick, the session's first save (`serve`).
 
 `Linger/Session/Proofs/Outbox.lean` proves the outbox's cap and order.
 `packages/terminal/Terminal/Proofs/Replay.lean` proves the cursor's exact stream, progress and
-storage bound. Runtime scheduling and short-write handling are `IO`, so source gates tie these
-proved operations to their actual consumers.
+storage bound. Runtime scheduling and short-write handling are `IO`, which the delivery suite
+observes.
 
 Checkpoint effects are wired to checkpoint hooks from `Linger.Session.Shell.Resume`: the daemon
 knows *when*, that module knows *what*. No file system and no other process holds up the loop

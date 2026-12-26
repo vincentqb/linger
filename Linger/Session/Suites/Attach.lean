@@ -935,7 +935,8 @@ private def sigkillChecks : IO Unit := do
 
 /-- A daemon an earlier linger started, or an ending one, at `socketPath`, for one connection.
 `level-2` answers `info` as a daemon at wire level 2 does, with `wire` 2, and refuses the attach of
-this level as a message it does not know; `unleveled` answers `info` with no level, neither `wire`
+this level as a message it does not know; `newer` answers `info` as the daemon of a newer linger
+would, at the wire level after this one's; `unleveled` answers `info` with no level, neither `wire`
 nor the `protocol` a linger from before `wire` names it, and drops the attach without a reply, as a
 daemon from before the level was reported did; `silent` answers nothing, as a stopped daemon;
 `mute` answers the first `info` as this linger's daemon does and nothing after it, as a daemon
@@ -953,10 +954,11 @@ def olderDaemon (socketPath readyPath mode : String) : IO UInt32 := do
     try
       let fields :=
         "pid\t1\ncmd\tfixture\n" ++
-          if mode == "level-2" then "wire\t2\n"
-          else
-            if mode == "ending" || mode == "mute" then s!"wire\t{Linger.Session.Wire.protocol}\n"
-            else ""
+          match mode with
+          | "level-2" => "wire\t2\n"
+          | "newer" => s!"wire\t{Linger.Session.Wire.protocol + 1}\n"
+          | "ending" | "mute" => s!"wire\t{Linger.Session.Wire.protocol}\n"
+          | _ => ""
       let send (m : Linger.Session.Wire.Msg) : IO Unit := do
         -- a client that refused may close before the last write
         try
@@ -1095,6 +1097,9 @@ def olderDaemonChecks (e : Env) : IO Unit := do
   for (mode, said, options) in
     [("level-2", fun name => Linger.App.client.refusal name [("wire", "2")], #[]),
       ("unleveled", fun name => Linger.App.client.refusal name [], #[]),
+      ("newer", fun name =>
+        Linger.App.client.refusal name [("wire", toString (Linger.Session.Wire.protocol + 1))],
+        #[]),
       ("level-2", fun name => Linger.App.client.refusal name [("wire", "2")], #["--read-only"])] do
     let name := s!"older-{mode}{if options.isEmpty then "" else "-watched"}"
     let run ← olderRun e name mode options

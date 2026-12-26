@@ -4,9 +4,9 @@ import all Linger.Os.CoreCode.Env
 public import Linger.Os.CoreSpec
 
 /-! Environment policies, decided for every value of the variable, including unset
-and empty. The runtime reads each variable once into these functions, the fields of
-`Linger.Os.env`; source gates tie the reads, and the suites run the program with unset and empty
-values. -/
+and empty. The runtime reads each variable into these functions, the fields of `Linger.Os.env`,
+which `main` reaches (`Theorems.Coverage.unreachedParts`), and the suites run the program with unset
+and empty values. -/
 
 namespace Linger.Os.Env
 

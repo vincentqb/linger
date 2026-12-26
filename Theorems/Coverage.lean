@@ -246,6 +246,57 @@ public meta def ungatedUses (main : Lean.Name := `Linger.App.WorldCode.Main)
         found := found.push (privateToUserName name, target)
   return found.qsort (·.1.toString < ·.1.toString)
 
+/-- The parts of the program's bundles that only statements read: what a state holds back, what it
+was told of its saves, its handoff, whether a checkpoint decodes to it, whether an outbox shows a
+repaint, and the messages a framer holds. -/
+public meta def statedOnly : List Lean.Name :=
+  [`Linger.Session.impl.unheld, `Linger.Session.impl.saves, `Linger.Session.impl.save,
+    `Linger.Session.store.within, `Linger.Session.outbox.shows, `Linger.Session.framer.pending]
+
+/-- The parts of the program's bundles, the holes of `Challenge.lean`, that `main` does not reach:
+neither through the bundle, by the field's projection, nor by the name of the definition the bundle
+gives the field. What the headlines state of such a part says nothing of what runs, as of a wait
+that the daemon spells as a number of its own. A hole that is no bundle is an error. -/
+public meta def unreachedParts (main : Lean.Name := `Linger.App.WorldCode.Main) :
+    IO (Array Lean.Name) := do
+  let env ← importModules #[{ module := main }] {}
+  let holes :=
+    (← IO.FS.lines "Challenge.lean").filterMap fun line =>
+      if line.startsWith "def " && line.endsWith ":= sorry" then
+        (line.splitOn " ")[1]?.map (·.toName)
+      else none
+  -- each field's projection with what the bundles give it, and each part by name
+  let mut given : NameMap (Array Lean.Name) := {}
+  let mut parts : Array (Lean.Name × Lean.Name × Option Lean.Name) := #[]
+  for hole in holes do
+    let read := do
+      let ci ← env.find? hole
+      let type ← ci.type.getAppFn.constName?
+      return (type, (← getStructureInfo? env type).fieldNames, (← ci.value? true).getAppArgs)
+    let some (type, fields, args) := read
+      | throw (IO.userError s!"`{hole}` is no bundle of the program")
+    for field in fields, arg in args.extract (args.size - fields.size) args.size do
+      let proj := type ++ field
+      given := given.insert proj ((given.find? proj).getD #[] ++ arg.getUsedConstants)
+      parts := parts.push (hole ++ field, proj, arg.eta.getAppFn.constName?)
+  let mut reached : NameHashSet := {}
+  let mut todo := #[`main]
+  while !todo.isEmpty do
+    let name := todo.back!
+    todo := todo.pop
+    if reached.contains name then
+      continue
+    reached := reached.insert name
+    todo := todo ++ (given.find? name).getD #[]
+    unless holes.contains name do
+      if let some ci := env.find? name then
+        unless ci.isTheorem do
+          if let some value := ci.value? (allowOpaque := true) then
+            todo := todo ++ value.getUsedConstants
+  let runs (name : Lean.Name) := (`Linger).isPrefixOf name && reached.contains name
+  return parts.filterMap fun (part, proj, given?) =>
+      if reached.contains proj || given?.any runs then none else some part
+
 /-- Read the explicit definitions of the pure sources, require every pure module in the import
 closure and check that pure code reaches each `@[csimp]` replacement only through its
 specification, from definitions declared after the theorem.
