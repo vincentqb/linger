@@ -3,6 +3,7 @@ module
 -- The round-trip fixtures compare fields on both sides and run compiled under `native_decide`.
 import all Terminal.CoreCode.Vt
 import all Terminal.CoreCode.Render
+import all Terminal.CoreCode.Replay
 import all Terminal.CoreCode.Cut
 import all Terminal.CoreSpec
 import all Init.Data.Array.Basic
@@ -1084,6 +1085,16 @@ example :
             "" ==
           "two") =
       true := by
+  native_decide
+
+/-- The rows that scroll off at most a screen at a time are each painted as they go. A round that
+scrolls off more paints none and keeps no paint, and a repaint then paints all it takes. -/
+example :
+    let kept (c : Replay.Cache) := c.entries.size - c.first
+    let few := screen 4 2 "a\r\nb\r\nc\r\nd"
+    let many := feedStr few "\r\ne\r\nf\r\ng"
+    let c := (Replay.Cache.empty.follow (Vt.init 4 2)).follow few
+    (kept c, kept (c.follow many), kept (c.fill many)) = (2, 0, 5) := by
   native_decide
 
 end Terminal.Render.Tests

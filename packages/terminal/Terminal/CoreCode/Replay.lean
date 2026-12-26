@@ -374,8 +374,10 @@ private def CacheRec.append (c : Cache) (v : Vt) (k : Nat) : Cache :=
     { c with whole := c.whole || c.entries.size - c.first == r.data.size }
 
 /-- The cache for `v`, from the cache `c` of an earlier state of the same session: `c` with the
-paints of the rows appended since, when `v`'s history is `c`'s with rows appended at `c`'s width,
-else no paint. -/
+paints of the rows appended since, when `v`'s history is `c`'s with at most a screen of rows
+appended at `c`'s width, else no paint. More rows than that at once are a program that writes faster
+than anyone reads, which waits for no paint: the next repaint paints those it takes (`Cache.fill`).
+-/
 def Cache.follow (c : Cache) (v : Vt) : Cache :=
   let r := v.sb
   let blank : Cache :=
@@ -384,9 +386,7 @@ def Cache.follow (c : Cache) (v : Vt) : Cache :=
   else
     match pushedSince c.size c.start r.data.size r.start with
     | none => blank
-    | some k =>
-      if 0 < k ∧ r.data.size ≤ k then Cache.of v
-      else if c.apart r k then blank else if k = 0 then c else c.append v k
+    | some k => if v.rows < k ∨ c.apart r k then blank else if k = 0 then c else c.append v k
 
 /-- The cache for `v`, from the cache `c` of an earlier state of the same session, holding the
 paints of `v`'s newest history rows, as many as the replay's budget takes. -/
