@@ -769,29 +769,106 @@ private def Gathered.add (g : Gathered) (out : ScanStep) (heard : Heard) (mark :
 private def addedSince (size start : Nat) (after : Vt) : Bool :=
   size < after.sb.data.size || (size == after.sb.data.size && start != after.sb.start)
 
+/-- How many of the first bytes of `bs` are a run of plain text that the terminal takes at once
+(`Vt.plainRun`), the scanner between sequences, where it releases each as it is. -/
+private def Scan.plainRun (s : Scan) (v : Vt) (bs : Bytes) : Nat :=
+  match s with
+  | .ground => v.plainRun bs
+  | _ => 0
+
 /-- `feed` from `v` and `scan`, after the bytes `g` gathered, in one pass: what the scanner, the
 mediator and the history's count read of the terminal before a byte is read before its step, which
 then consumes the terminal, but at the end of a control sequence the terminal owns
-(`Scan.readsAfter`), whose answer reads the terminal after it too. -/
+(`Scan.readsAfter`), whose answer reads the terminal after it too. A run of plain text is laid at
+once (`Scan.plainRun`). -/
 private def feedOnto (v : Vt) (scan : Scan) (g : Gathered) : Bytes → Result Vt
   | [] =>
     { vt := v, scan, visible := g.visible.reverse, replies := g.replies.reverse, asks := g.asks,
       notice := g.notice, marks := g.marks.reverse, progress := g.progress, lines := g.lines,
       clips := g.clips.reverse }
   | b :: bs =>
-    let heard := scan.hears b
-    let mark := scan.mark b
-    let clip := scan.clip v b
-    let size := v.sb.data.size
-    let start := v.sb.start
-    if scan.readsAfter b then
-      let v' := v.step b
-      let out := scan.advance v v' b
-      feedOnto v' out.scan (g.add out heard mark clip (addedSince size start v')) bs
+    let k := scan.plainRun v (b :: bs)
+    if _ : k ≠ 0 then
+      feedOnto (v.layPlain (b :: bs) k) scan
+        { g with visible := ((b :: bs).take k).reverseAux g.visible } ((b :: bs).drop k)
     else
-      let out := scan.advance v v b
-      let v' := v.step b
-      feedOnto v' out.scan (g.add out heard mark clip (addedSince size start v')) bs
+      let heard := scan.hears b
+      let mark := scan.mark b
+      let clip := scan.clip v b
+      let size := v.sb.data.size
+      let start := v.sb.start
+      if scan.readsAfter b then
+        let v' := v.step b
+        let out := scan.advance v v' b
+        feedOnto v' out.scan (g.add out heard mark clip (addedSince size start v')) bs
+      else
+        let out := scan.advance v v b
+        let v' := v.step b
+        feedOnto v' out.scan (g.add out heard mark clip (addedSince size start v')) bs
+termination_by bs => bs.length
+decreasing_by
+  · simp only [List.length_drop, List.length_cons]; omega
+  · simp
+  · simp
+
+/-- A printable ASCII byte in ground is released as it is, and tells nothing else, where its step
+leaves the history as it was. -/
+private theorem feed_plain (v : Vt) (b : UInt8) (bs : List UInt8) (hb : plain b = true)
+    (hsb : (v.step b).sb = v.sb) :
+    feed v .ground (b :: bs) =
+      { feed (v.step b) .ground bs with visible := b :: (feed (v.step b) .ground bs).visible } := by
+  have hn : 0x20 ≤ b.toNat ∧ b.toNat < 0x7F := by
+    simpa [plain, UInt8.le_iff_toNat_le, UInt8.lt_iff_toNat_lt] using hb
+  have ne (c : UInt8) (hc : c.toNat < 0x20) : (b == c) = false := by
+    simp only [beq_eq_false_iff_ne, ne_eq, ← UInt8.toNat_inj]; omega
+  have hlow : b < 0x80 := by
+    rw [UInt8.lt_iff_toNat_lt]; exact Nat.lt_trans hn.2 (by decide)
+  have hadvance : Scan.advance .ground v (v.step b) b = { scan := .ground, visible := [b] } := by
+    show Scan.step .ground v (v.step b) b = _
+    unfold Scan.step
+    rw [ite_eq_right (by simp [ne 0x18 (by decide), ne 0x1A (by decide)])]
+    show groundStep _ b = _
+    unfold groundStep
+    unfold plain at hb
+    rw [ite_eq_right (by simp [ne ESC (by decide)]), ite_eq_left hlow, ite_eq_left hb]
+  have hlines : addedLines v (v.step b) = false := by simp [addedLines, hsb]
+  have hhears : Scan.hears .ground b = {} := by
+    unfold Scan.hears
+    rw [ite_eq_right (by simp [ne 0x18 (by decide), ne 0x1A (by decide)])]
+    simp [ne BEL (by decide)]
+  have hmark : Scan.mark .ground b = none := by
+    unfold Scan.mark; split <;> rfl
+  have hclip : Scan.clip .ground v b = none := by
+    unfold Scan.clip; split <;> rfl
+  simp [feed, hadvance, hlines, hhears, hmark, hclip]
+
+/-- The bytes a run counts are laid at once and released as they are. -/
+private theorem feed_run (k : Nat) :
+    ∀ (v : Vt) (bs : List UInt8),
+      v.RunsPlain →
+        k + 1 ≤ v.line.plainRun v.cursor.x (v.cols - 1 - v.cursor.x) bs →
+        feed v .ground bs =
+          { feed (v.layPlain bs (k + 1)) .ground (bs.drop (k + 1)) with
+            visible :=
+              bs.take (k + 1) ++ (feed (v.layPlain bs (k + 1)) .ground (bs.drop (k + 1))).visible
+            } := by
+  induction k with
+  | zero =>
+    intro v bs h hk
+    obtain ⟨b, rest, rfl, hb, hstep, -, -⟩ := h.step hk
+    rw [feed_plain v b rest hb
+        (by
+          rw [hstep]; rfl),
+      hstep]
+    rfl
+  | succ k ih =>
+    intro v bs h hk
+    obtain ⟨b, rest, rfl, hb, hstep, htail, hrest⟩ := h.step hk
+    rw [feed_plain v b rest hb
+        (by
+          rw [hstep]; rfl),
+      ih _ _ htail hrest, hstep, v.layPlain_succ]
+    rfl
 
 /-- `feedOnto` after the bytes `g` gathered is `feed`, with what `g` gathered before. -/
 private theorem feedOnto_eq (v : Vt) (scan : Scan) (g : Gathered) (bs : Bytes) :
@@ -804,21 +881,37 @@ private theorem feedOnto_eq (v : Vt) (scan : Scan) (g : Gathered) (bs : Bytes) :
         progress := (feed v scan bs).progress.or g.progress,
         lines := g.lines || (feed v scan bs).lines,
         clips := g.clips.reverse ++ (feed v scan bs).clips } := by
-  induction bs generalizing v scan g with
-  | nil => simp [feedOnto, feed]
-  | cons b bs ih =>
-    simp only [feedOnto]
-    split
-    · rw [ih]
-      simp [feed, Gathered.add, addedSince, addedLines, List.reverseAux_eq, Bool.or_assoc,
-        Option.or_assoc]
-    · rename_i hr
-      rw [Scan.advance_after scan v v (v.step b) b (by simpa using hr), ih]
-      simp [feed, Gathered.add, addedSince, addedLines, List.reverseAux_eq, Bool.or_assoc,
-        Option.or_assoc]
+  fun_induction feedOnto v scan g bs with
+  | case1 v scan g => simp [feed]
+  | case2 v scan g b bs k hk ih =>
+    rw [ih]
+    cases scan with
+    | ground =>
+      obtain ⟨hv, hrun⟩ := v.plainRun_spec (b :: bs) hk
+      have :=
+        feed_run (k - 1) v (b :: bs) hv
+          (by
+            rw [← hrun]; show k - 1 + 1 ≤ k; omega)
+      rw [show k - 1 + 1 = k by omega] at this
+      rw [this]
+      simp [List.reverseAux_eq]
+    | _ => exact absurd rfl hk
+  | case3 v scan g b bs k hk heard mark clip size start hr v' out
+    ih =>
+    rw [ih]
+    simp [feed, Gathered.add, addedSince, addedLines, List.reverseAux_eq, Bool.or_assoc,
+      Option.or_assoc, heard, mark, clip, size, start, v', out]
+  | case4 v scan g b bs k hk heard mark clip size start hr out v'
+    ih =>
+    rw [ih]
+    have hout : out = scan.advance v (v.step b) b :=
+      Scan.advance_after scan v v (v.step b) b (by simpa using hr)
+    simp [feed, Gathered.add, addedSince, addedLines, List.reverseAux_eq, Bool.or_assoc,
+      Option.or_assoc, heard, mark, clip, size, start, v', hout]
 
 /-- `feed` in one pass that consumes the terminal at each step (`feedOnto`), so that a terminal only
-the caller holds is updated in place and a chunk's states do not outlive their bytes. -/
+the caller holds is updated in place and a chunk's states do not outlive their bytes, and that lays
+a run of plain text at once. -/
 def feedLinear (v : Vt) (scan : Scan) (bytes : Bytes) : Result Vt := feedOnto v scan {} bytes
 
 /-- `feed` and `feedLinear` are the same function, so compiled code runs the latter. Global, so

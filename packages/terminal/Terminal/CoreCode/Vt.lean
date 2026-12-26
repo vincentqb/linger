@@ -2845,6 +2845,384 @@ def Vt.step (v : Vt) (b : UInt8) : Vt :=
     | .str sos esc => v.stepStr sos esc b
     | .c1 _ => { v with pstate := .ground })
 
+/-! ## Runs of plain text
+
+Most of what a program writes is printable ASCII, and while it stays on its row and beside no glyph
+of two columns, each byte of it changes that row, the cursor and REP's character alone
+(`Vt.step_plain`). `Vt.layPlain` lays a run of such bytes with the terminal taken apart once, where
+`Vt.step` takes it apart for each, and `Vt.plainRun` counts the bytes it may lay. -/
+
+/-- Whether `b` is printable ASCII. -/
+@[inline]
+private def plain (b : UInt8) : Bool := 0x20 ≤ b && b < 0x7F
+
+/-- The cell the printable ASCII byte `b` draws in pen `p`. -/
+private def plainCell (p : Pen) (b : UInt8) : Cell :=
+  { base := Char.ofNat b.toNat, marks := [], width := 1, pen := p }
+
+/-- How many of the first bytes of `bs`, at most `room`, are printable ASCII that `row` takes from
+column `x` on: the column three past each holds no half of a glyph of two columns, as those before
+it do not. -/
+private def Row.plainRun (row : Row) (x : Nat) : Nat → List UInt8 → Nat
+  | room + 1, b :: bs =>
+    if plain b && (row.at (x + 3)).width == 1 then row.plainRun (x + 1) room bs + 1 else 0
+  | _, _ => 0
+
+/-- How many of the first bytes of `bs` are printable ASCII that changes the cursor's row, short of
+its last column, the cursor and REP's character alone: from ground, in ASCII, with no wrap due and
+no insert mode, beside no glyph of two columns and under a row that ends without a pad. -/
+private def Vt.plainRun (v : Vt) (bs : List UInt8) : Nat :=
+  let x := v.cursor.x
+  let y := v.cursor.y
+  if h : y < v.grid.size then
+    if
+        v.pstate == .ground && v.u8need == 0 && !v.modes.insert && !v.cursor.armed &&
+          !((v.shiftOut && v.g1Line) || (!v.shiftOut && v.g0Line)) &&
+          !(y != 0 && v.rowEnd (y - 1) == .padded) &&
+          !(y == 0 && v.altGrid.isNone && v.sb.newestPadded) &&
+          (x == 0 || (v.grid[y].at (x - 1)).width == 1) &&
+          (v.grid[y].at (x + 1)).width == 1 &&
+          (v.grid[y].at (x + 2)).width == 1 then
+      v.grid[y].plainRun x (v.cols - 1 - x) bs
+    else 0
+  else 0
+
+/-- `row` with the first `k` bytes of `bs` drawn in pen `p` from column `x` on. -/
+private def Row.layPlain (p : Pen) (row : Row) (x : Nat) : Nat → List UInt8 → Row
+  | k + 1, b :: bs => Row.layPlain p (row.setIfInBounds x (plainCell p b)) (x + 1) k bs
+  | _, _ => row
+
+/-- The cell each byte draws in the default pen: a row holds these, and so allocates none. -/
+private def plainCells : Array Cell := Array.ofFn (n := 256) fun i => plainCell {} (UInt8.ofFin i)
+
+private theorem plainCells_get (b : UInt8) :
+    plainCells[b.toNat]'(by simp [plainCells, b.toNat_lt]) = plainCell {} b := by simp [plainCells]
+
+/-- `Row.layPlain` in the default pen, of the cells `plainCells` holds. -/
+private def Row.layShared (row : Row) (x : Nat) : Nat → List UInt8 → Row
+  | k + 1, b :: bs =>
+    Row.layShared (row.setIfInBounds x (plainCells[b.toNat]'(by simp [plainCells, b.toNat_lt])))
+      (x + 1) k bs
+  | _, _ => row
+
+private theorem Row.layShared_eq (row : Row) (x k : Nat) (bs : List UInt8) :
+    row.layShared x k bs = Row.layPlain {} row x k bs := by
+  induction k generalizing row x bs with
+  | zero => cases bs <;> rfl
+  | succ k ih =>
+    cases bs with
+    | nil => rfl
+    | cons b bs => simp only [Row.layShared, Row.layPlain, plainCells_get, ih]
+
+/-- `g` with the first `k` bytes of `bs` drawn in pen `p` on row `y` from column `x` on
+(`putAt`). -/
+@[noinline]
+private def layAt (g : Array Row) (x y : Nat) (p : Pen) (bs : List UInt8) (k : Nat) : Array Row :=
+  g.modify y fun row => if p = {} then row.layShared x k bs else Row.layPlain p row x k bs
+
+/-- The terminal once it took the first `k` bytes of `bs`, which `plainRun` counted. -/
+private def Vt.layPlain (v : Vt) (bs : List UInt8) (k : Nat) : Vt :=
+  { v with
+    grid := layAt v.grid v.cursor.x v.cursor.y v.pen bs k,
+    cursor :=
+      { v.cursor with
+        x := v.cursor.x + k, pending := false, armed := false },
+    last := (bs.drop (k - 1)).head?.map fun b => Char.ofNat b.toNat }
+
+/-- A column that holds a glyph of one column is mended already. -/
+private theorem Row.mendAt_narrow (row : Row) (x : Nat) (h : (row.at x).width = 1) :
+    row.mendAt x = row := by simp [Row.mendAt, Row.halfPair, h]
+
+/-- A row holds glyphs of one column where it did, and where one was written. -/
+private theorem Row.width_set (row : Row) (x j : Nat) (c : Cell) (hc : c.width = 1)
+    (h : j ≠ x → (row.at j).width = 1) : (Row.at (row.setIfInBounds x c) j).width = 1 := by
+  by_cases hj : j = x
+  · subst hj
+    by_cases hs : j < row.size
+    · simp [Row.at, hs, hc]
+    · have hd : (default : Cell).width = 1 := rfl
+      simp [Row.at, hs, hd]
+  · have := h hj
+    simpa [Row.at, Array.getElem?_setIfInBounds_ne (Ne.symm hj)] using this
+
+/-- A glyph of one column written where the columns beside it hold glyphs of one column breaks no
+pair. -/
+private theorem Row.mendNear_plain (row : Row) (x : Nat) (c : Cell) (hc : c.width = 1)
+    (before : x ≠ 0 → (row.at (x - 1)).width = 1)
+    (after : ∀ i, i < 3 → (row.at (x + 1 + i)).width = 1) :
+    Row.mendNear (row.setIfInBounds x c) x = row.setIfInBounds x c := by
+  have near (j : Nat) (hj : x - 1 ≤ j ∧ j ≤ x - 1 + 3) :
+    (Row.at (row.setIfInBounds x c) j).width = 1 := by
+    refine Row.width_set row x j c hc fun hne => ?_
+    by_cases hlt : j < x
+    · obtain rfl : j = x - 1 := by omega
+      exact before (by omega)
+    · have := after (j - (x + 1)) (by omega)
+      rwa [show x + 1 + (j - (x + 1)) = j by omega] at this
+  unfold Row.mendNear
+  rw [Row.mendAt_narrow _ _ (near _ (by omega)), Row.mendAt_narrow _ _ (near _ (by omega)),
+    Row.mendAt_narrow _ _ (near _ (by omega)), Row.mendAt_narrow _ _ (near _ (by omega))]
+
+/-- What `Vt.plainRun` asks of the terminal besides the columns by the cursor. -/
+private structure Vt.TakesPlain (v : Vt) : Prop where
+  ground : v.pstate = .ground
+  need : v.u8need = 0
+  insert : v.modes.insert = false
+  armed : v.cursor.armed = false
+  ascii : ((v.shiftOut && v.g1Line) || (!v.shiftOut && v.g0Line)) = false
+  above : (v.cursor.y != 0 && v.rowEnd (v.cursor.y - 1) == .padded) = false
+  newest : (v.cursor.y == 0 && v.altGrid.isNone && v.sb.newestPadded) = false
+
+/-- The character a printable ASCII byte is: it is drawn as itself in one column, joins no flag and
+is one REP repeats. -/
+private theorem plain_char {b : UInt8} (hb : plain b = true) :
+    printableChar (Char.ofNat b.toNat) = Char.ofNat b.toNat ∧
+      charWidth (Char.ofNat b.toNat) = 1 ∧
+      Ref.regional (Char.ofNat b.toNat) = false ∧ Vt.repeatable (Char.ofNat b.toNat) = true := by
+  have hb : 0x20 ≤ b.toNat ∧ b.toNat < 0x7F := by
+    simpa [plain, UInt8.le_iff_toNat_le, UInt8.lt_iff_toNat_lt] using hb
+  have hn : (Char.ofNat b.toNat).toNat = b.toNat := by
+    have : b.toNat.isValidChar := Or.inl (by omega)
+    simp [Char.ofNat, this, Char.ofNatAux, Char.toNat]
+  have hp : Render.Printable (Char.ofNat b.toNat) := by
+    unfold Render.Printable; rw [hn]; omega
+  have hw : charWidth (Char.ofNat b.toNat) = 1 := by
+    unfold charWidth Ref.width; rw [hn, ite_eq_left (by omega)]
+  refine ⟨?_, hw, ?_, ?_⟩
+  · unfold printableChar Render.scrub; rw [ite_eq_left hp]
+  · unfold Ref.regional; rw [hn]; simp; omega
+  · simp [Vt.repeatable, hp, hw]
+
+/-- A printable ASCII byte that `Vt.plainRun` counts first is stepped as `Vt.layPlain` lays it. -/
+private theorem Vt.step_plain (v : Vt) (b : UInt8) (bs : List UInt8) (h : v.TakesPlain)
+    (hb : plain b = true) (room : v.cursor.x + 1 < v.cols)
+    (before : v.cursor.x ≠ 0 → ((v.grid.getD v.cursor.y #[]).at (v.cursor.x - 1)).width = 1)
+    (after : ∀ i, i < 3 → ((v.grid.getD v.cursor.y #[]).at (v.cursor.x + 1 + i)).width = 1) :
+    v.step b = v.layPlain (b :: bs) 1 := by
+  obtain ⟨hchar, hwidth, hreg, hrep⟩ := plain_char hb
+  have hn : 0x20 ≤ b.toNat ∧ b.toNat < 0x7F := by
+    simpa [plain, UInt8.le_iff_toNat_le, UInt8.lt_iff_toNat_lt] using hb
+  have hres : v.resume b = v := by
+    unfold Vt.resume; rw [h.ground]
+  have habort : v.abortUtf8 b = v := by simp [Vt.abortUtf8, h.need]
+  have hprints : v.prints b = true := by
+    unfold plain at hb
+    simp [Vt.prints, h.ground, hb]
+  have hground : v.stepGround b = v.print (Char.ofNat b.toNat) := by
+    unfold Vt.stepGround
+    simp only [beq_iff_eq, ← UInt8.toNat_inj, UInt8.lt_iff_toNat_lt, UInt8.reduceToNat]
+    rw [ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by omega),
+      ite_eq_left (by omega)]
+    unfold Vt.acceptChar
+    rw [ite_eq_right (by omega), ite_eq_left (Or.inl (by omega))]
+  have hpc : v.printChar (Char.ofNat b.toNat) = Char.ofNat b.toNat := by
+    unfold Vt.printChar; rw [h.ascii]; simpa using hchar
+  have hflag : v.joinsFlag (Char.ofNat b.toNat) = false := by simp [Vt.joinsFlag, hreg]
+  have hgrid :
+    ((v.grid.modify v.cursor.y fun row => row.setIfInBounds v.cursor.x (plainCell v.pen b)).modify
+        v.cursor.y fun row => row.mendNear v.cursor.x) =
+      v.grid.modify v.cursor.y fun row => row.setIfInBounds v.cursor.x (plainCell v.pen b) := by
+    apply Array.ext (by simp)
+    intro i h1 h2
+    simp only [Array.getElem_modify]
+    split
+    · rename_i hi
+      subst hi
+      have hs : v.cursor.y < v.grid.size := by simpa using h2
+      refine Row.mendNear_plain _ _ _ rfl ?_ ?_
+      · simpa [Array.getD, hs] using before
+      · simpa [Array.getD, hs] using after
+    · rfl
+  have hlay :
+    layAt v.grid v.cursor.x v.cursor.y v.pen (b :: bs) 1 =
+      v.grid.modify v.cursor.y fun row => row.setIfInBounds v.cursor.x (plainCell v.pen b) := by
+    unfold layAt
+    congr 1
+    funext row
+    split
+    · rename_i hp
+      rw [Row.layShared_eq, hp]; simp [Row.layPlain]
+    · simp [Row.layPlain]
+  have hwrap : v.printWrap = v.clearPending := by
+    unfold Vt.printWrap; rw [ite_eq_right (by simp [h.armed])]
+  have hwide (w : Vt) : w.printWideWrap 1 = w := by
+    unfold Vt.printWideWrap; rw [ite_eq_right (by simp)]
+  have hshift : v.clearPending.printShift 1 = v.clearPending := by
+    unfold Vt.printShift; rw [ite_eq_right (by simp [Vt.clearPending, h.insert])]
+  let g := v.grid.modify v.cursor.y fun row => row.setIfInBounds v.cursor.x (plainCell v.pen b)
+  have hput :
+    v.clearPending.printPut (Char.ofNat b.toNat) 1 = { v.clearPending with grid := g } := by
+    unfold Vt.printPut
+    rw [ite_eq_right (by simp), ite_eq_right (by simp)]
+    exact congrArg (fun g => { v.clearPending with grid := g }) hgrid
+  have hadvance :
+    Vt.printAdvance { v.clearPending with grid := g } 1 =
+      { v with
+        grid := g,
+        cursor :=
+          { v.cursor with
+            x := v.cursor.x + 1, pending := false, armed := false } } := by
+    unfold Vt.printAdvance Vt.printEnds
+    simp only [Vt.clearPending, h.insert]
+    rw [ite_eq_right (by omega),
+      ite_eq_right
+        (by
+          simp; omega)]
+  unfold Vt.step
+  simp only [hres, habort, hprints, h.ground, hground]
+  unfold Vt.print
+  simp only [hpc, hwidth, hflag, hchar, hrep, hwrap, hwide, hshift, hput, hadvance]
+  rw [ite_eq_right (by simp)]
+  unfold Vt.unpadAbove Vt.layPlain Vt.settle
+  rw [hlay]
+  have habove := h.above
+  have hnewest := h.newest
+  unfold Vt.rowEnd at habove
+  simp only [Vt.rowEnd, Bool.true_and, habove, hnewest, Bool.false_and, Ring.softenNewest]
+  simp [g]
+
+/-- A run counts the columns after those it wrote as before. -/
+private theorem Row.plainRun_set (row : Row) (x j : Nat) (c : Cell) (room : Nat) (bs : List UInt8)
+    (h : x < j) : Row.plainRun (row.setIfInBounds x c) j room bs = row.plainRun j room bs := by
+  induction room generalizing j bs with
+  | zero => cases bs <;> rfl
+  | succ room ih =>
+    cases bs with
+    | nil => rfl
+    | cons b
+      bs =>
+      have hat : Row.at (row.setIfInBounds x c) (j + 3) = row.at (j + 3) := by
+        simp [Row.at, Array.getElem?_setIfInBounds_ne (show x ≠ j + 3 by omega)]
+      simp only [Row.plainRun, hat, ih (j + 1) bs (by omega)]
+
+/-- Laying the first byte of a run and then the others lays the run. -/
+private theorem Vt.layPlain_succ (v : Vt) (b : UInt8) (bs : List UInt8) (k : Nat) :
+    (v.layPlain (b :: bs) 1).layPlain bs (k + 1) = v.layPlain (b :: bs) (k + 2) := by
+  have hgrid :
+    layAt (layAt v.grid v.cursor.x v.cursor.y v.pen (b :: bs) 1) (v.cursor.x + 1) v.cursor.y v.pen
+        bs (k + 1) =
+      layAt v.grid v.cursor.x v.cursor.y v.pen (b :: bs) (k + 2) := by
+    unfold layAt
+    apply Array.ext (by simp)
+    intro i h1 h2
+    simp only [Array.getElem_modify]
+    split
+    · split
+      · rename_i hp
+        simp only [Row.layShared_eq, Row.layPlain]
+      · simp only [Row.layPlain]
+    · rfl
+  unfold Vt.layPlain
+  simp only [hgrid]
+  simp [Nat.add_assoc, Nat.add_comm 1]
+
+/-- What `Vt.plainRun` asks of the terminal, the columns by the cursor among it. -/
+private structure Vt.RunsPlain (v : Vt) : Prop extends v.TakesPlain where
+  before : v.cursor.x ≠ 0 → ((v.grid.getD v.cursor.y #[]).at (v.cursor.x - 1)).width = 1
+  next : ((v.grid.getD v.cursor.y #[]).at (v.cursor.x + 1)).width = 1
+  after : ((v.grid.getD v.cursor.y #[]).at (v.cursor.x + 2)).width = 1
+
+/-- The row a run is laid on. -/
+private def Vt.line (v : Vt) : Row := v.grid.getD v.cursor.y #[]
+
+private theorem Vt.plainRun_spec (v : Vt) (bs : List UInt8) (h : v.plainRun bs ≠ 0) :
+    v.RunsPlain ∧ v.plainRun bs = v.line.plainRun v.cursor.x (v.cols - 1 - v.cursor.x) bs := by
+  unfold Vt.plainRun at h ⊢
+  dsimp only at h ⊢
+  split at h
+  · rename_i hy
+    split at h
+    · rename_i hc
+      simp only [hy, hc, ↓reduceDIte, ↓reduceIte]
+      have hline : v.grid.getD v.cursor.y #[] = v.grid[v.cursor.y] := by simp [Array.getD, hy]
+      simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, Bool.or_eq_true] at hc
+      obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨c1, c2⟩, c3⟩, c4⟩, c5⟩, c6⟩, c7⟩, c8⟩, c9⟩, c10⟩ := hc
+      refine ⟨⟨⟨c1, c2, c3, c4, c5, ?_, ?_⟩, ?_, ?_, ?_⟩, ?_⟩
+      · simpa using c6
+      · simpa using c7
+      · rw [hline]; intro hx; exact c8.resolve_left hx
+      · rw [hline]; exact c9
+      · rw [hline]; exact c10
+      · unfold Vt.line; rw [hline]
+    · exact absurd rfl h
+  · exact absurd rfl h
+
+/-- The row a run is laid on, once its first byte is laid. -/
+private theorem Vt.line_layPlain (v : Vt) (b : UInt8) (bs : List UInt8) :
+    (v.layPlain (b :: bs) 1).line = v.line.setIfInBounds v.cursor.x (plainCell v.pen b) := by
+  have hgrid :
+    (v.layPlain (b :: bs) 1).line =
+      (v.grid.modify v.cursor.y fun row =>
+            if v.pen = {} then row.layShared v.cursor.x 1 (b :: bs)
+            else Row.layPlain v.pen row v.cursor.x 1 (b :: bs)).getD
+        v.cursor.y #[] :=
+    rfl
+  rw [hgrid]
+  unfold Vt.line
+  by_cases hy : v.cursor.y < v.grid.size
+  · simp only [Array.getD_eq_getD_getElem?, Array.getElem?_modify, hy, ↓reduceIte,
+      Array.getElem?_eq_getElem, Option.map_some, Option.getD_some]
+    split
+    · rename_i hp
+      simp only [Row.layShared_eq, Row.layPlain, hp]
+    · simp only [Row.layPlain]
+  · simp [Array.getD, hy]
+
+/-- Once the first byte of a run is laid the terminal takes the rest of it. -/
+private theorem Vt.RunsPlain.tail {v : Vt} {b : UInt8} {bs : List UInt8} (h : v.RunsPlain)
+    (far : (v.line.at (v.cursor.x + 3)).width = 1) : (v.layPlain (b :: bs) 1).RunsPlain := by
+  have hline := v.line_layPlain b bs
+  refine ⟨⟨h.ground, h.need, h.insert, rfl, h.ascii, h.above, h.newest⟩, fun _ => ?_, ?_, ?_⟩
+  · show ((v.layPlain (b :: bs) 1).line.at (v.cursor.x + 1 - 1)).width = 1
+    rw [hline]
+    exact Row.width_set _ _ _ _ rfl fun hne => absurd (by omega) hne
+  · show ((v.layPlain (b :: bs) 1).line.at (v.cursor.x + 1 + 1)).width = 1
+    rw [hline]
+    exact Row.width_set _ _ _ _ rfl fun _ => h.after
+  · show ((v.layPlain (b :: bs) 1).line.at (v.cursor.x + 1 + 2)).width = 1
+    rw [hline]
+    exact Row.width_set _ _ _ _ rfl fun _ => far
+
+/-- A run of at least one byte begins with one the terminal steps as it lays it, and the rest of
+the run follows on the row it leaves. -/
+private theorem Vt.RunsPlain.step {v : Vt} {bs : List UInt8} {k : Nat} (h : v.RunsPlain)
+    (hk : k + 1 ≤ v.line.plainRun v.cursor.x (v.cols - 1 - v.cursor.x) bs) :
+    ∃ b rest,
+      bs = b :: rest ∧
+        plain b = true ∧
+        v.step b = v.layPlain (b :: rest) 1 ∧
+        (v.step b).RunsPlain ∧
+        k ≤
+          (v.step b).line.plainRun (v.step b).cursor.x ((v.step b).cols - 1 - (v.step b).cursor.x)
+            rest := by
+  match hr : v.cols - 1 - v.cursor.x, bs with
+  | 0, bs =>
+    rw [hr] at hk; cases bs <;> simp [Row.plainRun] at hk
+  | room + 1, [] =>
+    rw [hr] at hk; simp [Row.plainRun] at hk
+  | room + 1, b :: rest =>
+    rw [hr] at hk
+    unfold Row.plainRun at hk
+    split at hk
+    · rename_i hc
+      simp only [Bool.and_eq_true, beq_iff_eq] at hc
+      obtain ⟨hb, far⟩ := hc
+      have hstep : v.step b = v.layPlain (b :: rest) 1 := by
+        refine v.step_plain b rest h.toTakesPlain hb (by omega) h.before fun i hi => ?_
+        rcases (by omega : i = 0 ∨ i = 1 ∨ i = 2) with rfl | rfl | rfl
+        · exact h.next
+        · exact h.after
+        · exact far
+      refine
+        ⟨b, rest, rfl, hb, hstep, by
+          rw [hstep]; exact h.tail far, ?_⟩
+      have hcols : (v.layPlain (b :: rest) 1).cols = v.cols := rfl
+      have hx : (v.layPlain (b :: rest) 1).cursor.x = v.cursor.x + 1 := rfl
+      rw [hstep, v.line_layPlain, hcols, hx, Row.plainRun_set _ _ _ _ _ _ (by omega),
+        show v.cols - 1 - (v.cursor.x + 1) = room by omega]
+      omega
+    · omega
+
 /-- Feed a chunk. Re-chunking invariance holds definitionally: `List.foldl_append`. -/
 def Vt.feed (v : Vt) (bytes : List UInt8) : Vt := bytes.foldl Vt.step v
 
