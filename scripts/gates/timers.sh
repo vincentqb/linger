@@ -156,14 +156,13 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     failedNapCapMs (1 s) (`Failures.nap`, `Rounds.after`).
 #   Session/WorldCode/Daemon, Daemon/Loop and Daemon/Writers: the worker's loop, until an event or a
 #     deadline, at the latest the next refresh of the times of the files it keeps where a cleaner
-#     may clean, an hour after the last (`refreshMs`), and while a write it handed the disk's thread
-#     is in flight, a look whether it ended every saveCheckMs (50 ms); an ended session's rounds
-#     until its name is free, each stepping every event (`endedRound`): until those its ending told
-#     read it, of at most saveCheckMs each, for at most drainTimeoutMs (10 s) (`drain`), and until
-#     its last writes are over and its program has ended, with no deadline, of at most
-#     releaseCheckMs (10 ms) each while a write is in flight, and of saveCheckMs once it has held
-#     the name for lateMs (5 s), when it says what it waits for, and with none but an event once
-#     that is the program's end alone (`release`); a writer's thread that could not start, tried
+#     may clean, an hour after the last (`refreshMs`), and when a save that runs is late, lateMs
+#     (5 s) after it was asked, which it tells (`lateSave`); the end of a call it handed a writer's
+#     thread is an event, which wakes it (`Writers.bell`); an ended session's rounds until its name
+#     is free, each stepping every event (`endedRound`): until those its ending told read it, for at
+#     most drainTimeoutMs (10 s) (`drain`), and until its last writes are over and its program has
+#     ended, with no deadline but when it has held the name for lateMs, as it then says what it
+#     waits for (`release`); a writer's thread that could not start, tried
 #     again at a deadline of the loop's poll and never after a nap, as long after each try that
 #     failed (`Process.restartAfter`, `Writers.restart`); a worker's start, for what its holder
 #     tells it, and an upgrade's last look, for the rest of what it told, with no timeout, since a
@@ -173,7 +172,7 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     deadline, saying once that it waits after a second in which it looks every millisecond; a
 #     loop's writes still in flight once it ended by an error, as a start's, looking every 10 ms in
 #     that second (`Offloop.finish`); the loop's wait for a call it handed a writer's thread
-#     (`Process.awaits`): a look at its program's foreground alone, every millisecond for at most
+#     (`Process.awaits`): a look at its program's foreground alone, whose end wakes it, for at most
 #     lookMs (100 ms); each probe of the binary an upgrade names, whether it reads the formats the
 #     session is handed in, every 10 ms for at most probeMs (10 s) for its end and its output's, and
 #     the reap of one that has not answered, killed with its process group, as often and as long; a

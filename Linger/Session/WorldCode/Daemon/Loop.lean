@@ -127,18 +127,6 @@ output it holds after its first mark and repaints its client, and the daemon rea
 client while the replies and notices its outbox holds pass it. -/
 def outbufCap : Nat := 4194304
 
-/-- How often a daemon whose off-loop write runs, a checkpoint's, the end record's or the final
-screen's, looks whether it has ended. A write usually ends within milliseconds; its end starts the
-write that waited for it, and tells the session how a save went, which retries a failed one and
-tells its attached clients, none of which needs it at once; the round that hears it steps it without
-waiting (`pollRound`). -/
-def saveCheckMs : Nat := 50
-
-/-- How often a daemon whose session ended looks whether the writes its name waits for are over
-(`release`), until it tells in its log that they are late, and every `saveCheckMs` from then on:
-whoever takes the name next waits for them. -/
-def releaseCheckMs : Nat := 10
-
 /-- A program that stops reading cannot grow the daemon either: past this many bytes it was given
 and has yet to read the newest whole `.input` frame is dropped, as a tty drops input when its own
 buffer fills (`IMAXBEL`). One frame is one read of the keyboard, so no UTF-8 sequence or escape is
@@ -527,19 +515,20 @@ def collectSave (rt : Rt M) (block : Bool := false) : IO (Rt M × List Event) :=
   | none =>
     return (rt, raised)
 
-/-- The session told that the save of its checkpoint that runs is late (`.checkpointLate`), once the
-process's `lateMs` passed since it was asked and it has not ended, once for each save, which decides
-nothing; and nothing once the session asked for its end record, as `collectSave` then tells it
-nothing. -/
+/-- When the save of the session's checkpoint that runs is told late, the process's `lateMs` after it
+was asked: none for one told already, and none once the session asked for its end record, as
+`collectSave` then tells it nothing. -/
+private def Rt.saveLateAt (rt : Rt M) : Option Nat :=
+  (rt.saveAsks.1.filter fun ask => ask.saves && !ask.late && !rt.recorded).map
+    (·.mono + Linger.Session.process.lateMs)
+
+/-- The session told that the save of its checkpoint that runs is late (`.checkpointLate`), once it
+is (`Rt.saveLateAt`) and it has not ended, once for each save, which decides nothing. -/
 def lateSave (rt : Rt M) (now : Nat) : Rt M × List Event :=
-  match rt.saveAsks.1 with
-  | some ask =>
-    if
-        ask.saves && !ask.late && !rt.recorded &&
-          decide (now ≥ ask.mono + Linger.Session.process.lateMs) then
-      ({ rt with saveAsks := (some { ask with late := true }, rt.saveAsks.2) }, [.checkpointLate])
-    else (rt, [])
-  | none => (rt, [])
+  if rt.saveLateAt.any (now ≥ ·) then
+    let told := rt.saveAsks.1.map ({ · with late := true })
+    ({ rt with saveAsks := (told, rt.saveAsks.2) }, [.checkpointLate])
+  else (rt, [])
 
 /-- Wait for the running write of the checkpoint and the one waiting for it, however the loop
 ended, before giving the name up: what a session leaves must be on disk while it still holds the
@@ -616,15 +605,6 @@ on `Rt.stands` says how each stands now. -/
 private def collectAll (rt : Rt M) : IO (Rt M × List Event) := do
   let (rt, events) ← collectSave rt
   return (← collectFinal (← collectRecord rt), events)
-
-/-- Retired transports still own buffers and a snapshot. Their deadline
-releases that ownership even while the rest of the session stays alive. -/
-private def expireConns (rt : Rt M) (now : Nat) : IO (Rt M) := do
-  let mut rt := rt
-  for c in rt.conns do
-    if c.closeBy.any (now ≥ ·) then
-      rt ← rt.closeConn c.fd
-  return rt
 
 /-- Try to flush one connection's outbox; `none` = its transport is broken. Once the outbox wrote
 all it committed, it commits its next frame (`Outbox.fill`), a restart's with the session's terminal
@@ -1020,15 +1000,16 @@ private def Rt.replacing (rt : Rt M) : IO Bool := do
 /-- One poll round: gather events from fd readiness. It first tries again to start the writers'
 threads that could not start, once the try is due (`Writers.restart`), refreshes the times of the
 files the daemon keeps where a cleaner may clean once they are due (`refreshRound`), and then sleeps
-until an event or its first deadline (`Session.pollTimeout`): the session's next tick, the next try
-to start those threads, a retired transport's drain, admission's retry, the next refresh, and a look
-at a write or a probe that runs off the loop; while a connection's framer holds a message, an item
-waits, or the round holds events it collected before it polls, a transport that failed and what it
-heard of the session's saves (`collectSave`, `lateSave`), it does not sleep. The caller may bound
-the wait with `limitMs`, as a release that holds the name does (`release`) and a suite that drives
-the round by hand does. A connection is read only while its framer holds nothing, and each gives one
-release of its framer a round (`framing_exact`); while an upgrade waits for the framers, no
-connection is read and none is admitted (`upgradeAsked`).
+until an event or its first deadline (`Session.pollTimeout`): the session's next tick, when a save
+that runs is late, the next try to start those threads, a retired transport's drain, admission's
+retry and the next refresh. The end of a write or a probe that runs off the loop is an event
+(`Writers.bell`), which the next round collects before it sleeps. While a connection's framer holds
+a message, an item waits, or the round holds events it collected before it polls, a transport that
+failed and what it heard of the session's saves (`collectSave`, `lateSave`), it does not sleep. The
+caller may bound the wait with `limitMs`, as a release that holds the name (`release`) and a suite
+that drives the round by hand do. A connection is read only while its framer holds nothing, and each
+gives one release of its framer a round (`framing_exact`); while an upgrade waits for the framers,
+no connection is read and none is admitted (`upgradeAsked`).
 
 What the program writes and tells, a stop its holder hears and the program's end come from the
 holder, as items, in the order it read them (`Rt.takeItems`), and while one that waited as the
@@ -1044,7 +1025,6 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
   let now ← monotonicMs
   let restartAt ← Writers.restart now
   let rt ← refreshRound rt now
-  let rt ← expireConns rt now
   -- a write that has ended feeds back first, and the one that waited for it starts; then a save
   -- that runs past its deadline is told late
   let (rt, saved) ← collectSave rt
@@ -1056,10 +1036,7 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
   -- an upgrade that waits for the framers reads from no connection and admits none, and so does a
   -- round that steps one item alone
   let waiting := rt.alone || (← rt.replacing)
-  let mut deadlines : List Nat := (M.wake rt.st).toList
-  -- the log's writer needs nothing of the loop as it ends
-  if !rt.upgrades.isEmpty || Linger.Session.Disk.kinds.any fun k => k != .log && rt.inFlight k then
-    deadlines := (now + saveCheckMs) :: deadlines
+  let mut deadlines : List Nat := (M.wake rt.st).toList ++ rt.saveLateAt.toList
   if let some limit := limitMs then
     deadlines := (now + limit) :: deadlines
   if let some due := restartAt then
@@ -1083,8 +1060,8 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
   -- snapshot: only these conns are in the poll set; accepts during
   -- this round join the NEXT one (revs stays index-aligned)
   let polled := rt.conns
-  let mut fds : Array UInt32 := #[rt.listenFd, rt.chan, rt.signals.getD closedFd]
-  let mut evts : Array UInt32 := #[(if accepting then POLLIN else 0), POLLIN, POLLIN]
+  let mut fds : Array UInt32 := #[rt.listenFd, rt.chan, rt.signals.getD closedFd, ← Writers.bell]
+  let mut evts : Array UInt32 := #[(if accepting then POLLIN else 0), POLLIN, POLLIN, POLLIN]
   for c in polled do
     fds := fds.push c.fd
     evts :=
@@ -1125,8 +1102,11 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
   rt := rt'
   let (output, ended) := items.span fun e => (e.ends true).isNone
   events := events ++ output
+  -- a call the loop handed off ended, which the next round collects before it sleeps
+  if revs[3]! &&& ready != 0 then
+    Writers.hear
   -- clients (the polled snapshot only), whose outboxes the round's end writes (`settle`)
-  let mut idx := 3
+  let mut idx := 4
   for c in polled do
     let r := revs[idx]!
     idx := idx + 1
@@ -1186,10 +1166,11 @@ program writes, but 1 MiB at most, so that a new worker has little to step again
 def notedCap (base : Nat) : Nat := min 1048576 (max 262144 (base / 2))
 
 /-- The end of a round: the worker says to its holder all it did, in one word, and only then does
-anyone outside see any of it: each client's outbox is written, and a connection that closed and is
-owed nothing closes. A worker that ends before that word leaves the session as its last round did,
-and what it had taken is told to the next one. A client whose transport failed is the next round's
-event. -/
+anyone outside see any of it: each client's outbox is written, and a connection that closed closes
+once it is owed nothing or its time to read what it is owed is over (`Conn.closeBy`), so that the
+round that lets the last one go is the last one a drain waits for (`drain`). A worker that ends
+before that word leaves the session as its last round did, and what it had taken is told to the next
+one. A client whose transport failed is the next round's event. -/
 def settle (rt : Rt M) : IO (Rt M) := do
   let note := if rt.stepped.isEmpty then .empty else Session.eventNotes.note rt.stepped.toList
   let round := { rt.round with note }
@@ -1207,6 +1188,7 @@ def settle (rt : Rt M) : IO (Rt M) := do
     rt := { rt with said := true }
   if rt.lost then
     return rt
+  let now ← monotonicMs
   for c in rt.conns do
     if c.pending then
       match ← flushConn rt.paint rt.standing c with
@@ -1217,7 +1199,7 @@ def settle (rt : Rt M) : IO (Rt M) := do
       | some c =>
         rt := rt.setConn c
     if let some c := rt.conn? c.fd then
-      if c.closing && !c.pending then
+      if c.closing && (!c.pending || c.closeBy.any (now ≥ ·)) then
         rt ← rt.closeConn c.fd
   return rt
 
@@ -1440,7 +1422,7 @@ def drain (rt : Rt M) : IO (Rt M) := do
   rt := { rt with exiting := true }
   let deadline := (← monotonicMs) + Linger.Session.process.drainTimeoutMs
   while !rt.lost && rt.conns.any (·.closeBy.any (· ≤ deadline)) do
-    rt ← endedRound (some saveCheckMs) rt
+    rt ← endedRound none rt
   return rt
 
 /-- What the log says of a session that ended and still holds its name, after its name: that its
@@ -1460,7 +1442,7 @@ write lands on the files of the name's next session. A write that failed holds n
 later one would make it good. A write a round asks meanwhile, as a kill's removal of what the
 session left, is waited for as well, and so are the connections answered meanwhile. Once it has held
 the name for `lateMs` it says so in its log, once, and what it waits for, which decides nothing;
-while it waits for the program alone it then sleeps until an event. -/
+else it sleeps until an event, as the end of a write is one (`Writers.bell`). -/
 private def release (id : String) (rt : Rt M) : IO (Rt M) := do
   let written (rt : Rt M) : Bool := (Linger.Session.process.fenceDecides .release rt.stands).isSome
   let over (rt : Rt M) : Bool := rt.lost || rt.ended && written rt
@@ -1473,10 +1455,7 @@ private def release (id : String) (rt : Rt M) : IO (Rt M) := do
       if !told && now ≥ lateAt then
         reportNamed id "linger: session '" (heldLine !rt.ended)
         told := true
-      let limit :=
-        if written rt then if told then none else some (lateAt - now)
-        else some (if told then saveCheckMs else releaseCheckMs)
-      rt ← endedRound limit rt
+      rt ← endedRound (if told then none else some (lateAt - now)) rt
     rt ← drain rt
   return rt
 

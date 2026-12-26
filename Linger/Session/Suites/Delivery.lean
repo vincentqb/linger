@@ -579,7 +579,11 @@ def closeGrace (dir : String) (shutdown : Bool) : IO Unit := do
       -- release is the outcome, and `hangMs` past the drain deadline only stops a hang.
       let began ← IO.monoMsNow
       if shutdown then
-        rt ← drain rt
+        let drained ← IO.asTask (drain rt) Task.Priority.dedicated
+        if ← waitFor (drainTimeoutMs + hangMs) (IO.hasFinished drained) then
+          rt ← IO.ofExcept (← IO.wait drained)
+        else
+          hung "the drain to let the nonreading client go" (drainTimeoutMs + hangMs)
       else
         while (rt.conn? fd).isSome && (← IO.monoMsNow) - began < drainTimeoutMs + hangMs do
           rt ← oneRound rt

@@ -19,7 +19,8 @@ and its refreshes; the log's, which writes the lines of its log and reads the na
 names directory; a look's at its program's foreground, which waits on the memory of the foreground's
 process; and an upgrade's probe, which runs the binary it names. The loop waits for a call only as
 the process says (`Process.awaits`, `waitOf`): for a look, `Loop.lookMs` at most, and for any other,
-never.
+never. The end of a call wakes the loop's poll, through the bell every call's end rings (`bell`), so
+that the loop looks at no clock to hear of one.
 
 While the loop runs, and once it has run, the loop hands each line of its log to the log's thread
 through a queue of at most `Process.logCap` bytes (`Process.offer`, `Process.take`), so that a log
@@ -109,8 +110,36 @@ private structure Worker where
   /-- Its thread, which ends once it is to end and has made every call handed to it. -/
   thread : Task (Except IO.Error Unit)
 
-/-- Start a writer on a thread of its own, `what` naming it (`Os.Shell.dedicated`), which throws
-when no thread can start. -/
+/-- The loop's bell, the end it polls and the end that is rung, once the loop has one (`hang`). -/
+private initialize ends : IO.Ref (Option (UInt32 × UInt32)) ←
+  IO.mkRef none
+
+/-- Make the bell that every call's end rings, for a loop that polls it (`bell`) in place of looking
+whether its calls ended. Throws when it cannot be made. -/
+def hang : IO Unit := do
+  let (heard, rung) ← socketPair
+  setNonblock heard
+  setNonblock rung
+  ends.set (some (heard, rung))
+
+/-- The end of the bell its loop polls, ready once a call ended since the loop last heard it
+(`hear`), or no descriptor while there is no bell. -/
+def bell : IO UInt32 := do
+  return (← ends.get).elim closedFd (·.1)
+
+/-- Hear the bell, so that it wakes the loop no more until another call ends. What ended is each
+call's task to say, which the loop looks at after it heard the bell and before it sleeps. -/
+def hear : IO Unit := do
+  discard <| (read (← bell) 4096).toBaseIO
+
+/-- Ring the bell: a byte, which waits for nobody, since a bell that takes no more holds some that
+wake the loop already. -/
+private def ring : BaseIO Unit := do
+  if let some (_, rung)← ends.get then
+    discard <| (write rung (ByteArray.mk #[0]) 0).toBaseIO
+
+/-- Start a writer on a thread of its own, `what` naming it (`Os.Shell.dedicated`), which rings the
+bell once it told each call's end, and throws when no thread can start. -/
 private def Worker.start (what : String) : IO Worker := do
   let held ← Std.Mutex.new ({} : Held)
   let wake ← Std.Condvar.new
@@ -135,6 +164,7 @@ private def Worker.start (what : String) : IO Worker := do
       -- a call is over before its end is told, so that who hears it finds the writer at rest
       held.atomically (modify fun now => { now with busy := false })
       tell
+      ring
   return { held, wake, thread := ← Os.Shell.dedicated what loop }
 
 /-- Hand `job` to the writer `w`, after the calls handed to it before. -/
@@ -151,8 +181,8 @@ private structure Log where
   draining : Bool := false
 
 /-- The writers a daemon's image started, each with what it is (`Process.writers`), the lines
-held for its log's thread, whether its loop has begun, and the look and the probe its loop handed
-off whose end it has yet to hear. -/
+held for its log's thread, whether its loop has begun, and the look its loop handed off whose end it
+has yet to hear. -/
 private structure Runtime where
   /-- The writers that started, each with what it is. -/
   workers : List (Linger.Session.Loop.Writer × Worker)
@@ -176,15 +206,18 @@ def waitOf (c : Linger.Session.Loop.Call) : Nat :=
 
 /-- Hand `job`, the call `c`, to the writer the session's process hands it to (`Process.callOn`),
 after the calls handed to it before: the task of its end, which the loop looks at, or waits for no
-longer than the process says (`waitOf`). With no such writer, before the image started its writers,
-once it stopped them, or while one could not start, until a try to start it again succeeds
-(`restart`), the loop makes the call itself, and the task has ended. -/
+longer than the process says (`waitOf`), and which rings the loop's bell (`bell`). With no such
+writer, before the image started its writers, once it stopped them, or while one could not start,
+until a try to start it again succeeds (`restart`), the loop makes the call itself, and the task has
+ended. -/
 def call {α : Type} (c : Linger.Session.Loop.Call) (job : IO α) : IO (Task (Except IO.Error α)) :=
   do
   let some rt ← current.get | return .pure (← job.toBaseIO)
-  let some w :=
-    (Linger.Session.process.callOn c).bind
-      (List.lookup · rt.workers) | return .pure (← job.toBaseIO)
+  let some w := (Linger.Session.process.callOn c).bind (List.lookup · rt.workers) |
+    do
+      let ended ← job.toBaseIO
+      ring
+      return .pure ended
   let promise ← IO.Promise.new
   w.hand do
       return promise.resolve (← job.toBaseIO)
@@ -249,8 +282,8 @@ def logBusy : IO Bool := do
       return (← get).draining
 
 /-- The foreground of the terminal `fd`, its pid, words and directory (`Os.Shell.foreground`), as
-the look's thread reads it (`Process.callOn`), waiting `Loop.lookMs` at most (`waitOf`), asking
-every millisecond: `none` for a look that failed or did not end in time, which stays in flight,
+the look's thread reads it (`Process.callOn`), waiting `Loop.lookMs` at most (`waitOf`) for the
+bell its end rings: `none` for a look that failed or did not end in time, which stays in flight,
 and the next look waits for it in place of starting another. -/
 def look (fd : UInt32) : IO (Option (UInt32 × List String × String)) := do
   let some rt ← current.get |
@@ -265,8 +298,13 @@ def look (fd : UInt32) : IO (Option (UInt32 × List String × String)) := do
     | none =>
       call .look (foreground fd)
   rt.looking.set (some task)
-  unless ← within (waitOf .look) 1 (IO.hasFinished task) do
-    return none
+  let deadline := (← monotonicMs) + waitOf .look
+  while !(← IO.hasFinished task) do
+    let now ← monotonicMs
+    if now ≥ deadline then
+      return none
+    discard <| poll #[← bell] #[POLLIN] (Int32.ofNat (deadline - now))
+    hear
   rt.looking.set none
   match ← IO.wait task with
   | .ok seen =>

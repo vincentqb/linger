@@ -949,6 +949,8 @@ def work (M : Session.Machine Terminal.Vt.Vt Plan) (id : String) (chan : UInt32)
         box := Session.outbox.owing (ByteArray.mk c.owed.toArray) (shown c.fd) }
   let failed :=
     (M.peers r.st).filterMap fun p => if conns.any (·.fd.toNat == p.id) then none else some p.id
+  -- after the descriptors handed over, so that it takes no number of one that is not open
+  Writers.hang
   let isOwn ← IO.mkRef start.own
   let save (st : M.State) (wall : Nat) : IO Unit := do
     saver (!(← isOwn.get)) st wall

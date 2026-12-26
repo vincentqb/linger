@@ -16,6 +16,7 @@ public import Linger.Session.CoreCode.Machine -- shake: keep (the compiler unfol
 import Linger.Session.WorldCode.Inventory
 import Linger.Session.WorldCode.Paths
 import Linger.Session.WorldCode.Client
+import Linger.Session.Suites.Quiet
 import Linger.Session.Suites.Upgrade
 public import Linger.Session.CoreSpec
 import Linger.Session.Suites.Worker
@@ -1807,6 +1808,43 @@ private def toldBehindSave (e : Env) : IO Unit := do
           {toldMs} ms, viewer {viewerCode}, held={held}, read={read}, freed={freed}, kept={kept}, \
           recorded={recorded}, after={after})"
 
+/-- A daemon whose write the disk holds up (`stallRecord`) sleeps until that write ends, and looks at
+no clock to hear of it (`Shell.Daemon.Writers.bell`): over a second it wakes for what its session is
+due at most. The end of the write wakes it, with nobody asking it anything: the write that waited
+behind that one follows, the record of the progress the program told meanwhile, and then it sleeps
+again. Only `/proc` counts
+wakeups: where there is none, the check says SKIP. -/
+private def sleepsBehindWrite (e : Env) : IO Unit := do
+  let name := "sleeps-behind"
+  let record := s!"{e.dir}/{name}.end"
+  let fifo := s!"{record}.tmp"
+  let what :=
+    "a daemon whose write the disk holds up sleeps until that write ends, which wakes it to make \
+      the write that waited, and sleeps again"
+  let stalled ← stallRecord e name "read y; printf '\\033]9;4;1;42\\007'; exec sleep 1000"
+  holding e name fifo what fun _ => do
+      let (sendRc, _, _) ← e.cli #["send", name, "go\n"]
+      let shown ←
+        await s!"the daemon of {name} to say that it heard the progress" do
+            return ((← e.info name "progress").getD "none") != "none"
+      let pids ← Quiet.processes e name
+      let settled ← await s!"the daemon of {name} to sleep" (Quiet.asleep pids)
+      -- kept, a claim about time: that nothing wakes the daemon while its write waits, which only
+      -- time passing shows
+      let woke ← Quiet.wakeupsOver pids 1000
+      let read ← readFifo fifo s!"{e.dir}/{name}.read"
+      let followed ←
+        await s!"the record of {name} to tell the progress" do
+            return (← recordAt record) matches some (.running (some { progress := some _, .. }))
+      let again ← await s!"the daemon of {name} to sleep again" (Quiet.asleep pids)
+      expectMeasured woke.isSome
+          (stalled && sendRc == 0 && shown && pids.length == 2 && settled && woke.all (· ≤ 3) &&
+            read == some 0 &&
+            followed &&
+            again)
+          s!"{what} (stalled={stalled}, shown={shown}, settled={settled}, woke {woke} times in 1 s, \
+          read={read}, followed={followed}, again={again})"
+
 /-- A session a signal to its daemon saved, whose checkpoint the disk holds up, keeps its name until
 the checkpoint's write is over (`last_write_decides`): its daemon says at once that the signal saved
 the session (`loop_off_disk`), sooner than a write is called late (`Session.Disk.lateMs`), and once
@@ -1858,8 +1896,9 @@ daemon waits for it, and no longer once it lands (`saves_told`): once the sessio
 landed, and the real-time clock has passed the second it was asked in, its end record is stalled as
 `stallRecord` stalls it, a write that holds the disk's writer, and a detach at a size the session
 did not have asks a save, which waits behind that write. No sooner than `Disk.lateMs` after the
-detach, the session's record says that the save is late and that none failed, and still says so as
-the record's write is let go; once that write goes on and fails (`readFifo`), the save lands: the
+detach, the daemon wakes with nobody asking it anything, where `/proc` counts its wakeups, and the
+first `info` after that says that the save is late and that none failed, as the session still says
+as the record's write is let go; once that write goes on and fails (`readFifo`), the save lands: the
 record says that it is no longer late and that none failed, and dates the last save later than the
 first. -/
 private def lateSaveTold (e : Env) : IO Unit := do
@@ -1889,10 +1928,19 @@ private def lateSaveTold (e : Env) : IO Unit := do
         finally
           client.bye (sendDetach := false)
       let left ← e.awaitClients name 0
-      let late ←
-        await s!"the daemon of {name} to say that its save is late"
-            (return (← e.info name "savelate") == some "true")
+      let pids ← Quiet.processes e name
+      let slept ← await s!"the daemon of {name} to sleep" (Quiet.asleep pids)
+      let sleeping ← Quiet.wakeups pids
+      let woke ←
+        await s!"the daemon of {name} to wake by itself" do
+            return sleeping.isNone || (← Quiet.wakeups pids) != sleeping
       let lateMs := (← Os.Shell.monotonicMs) - began
+      let late ←
+        if sleeping.isSome then
+          pure ((← e.info name "savelate") == some "true")
+        else
+          await s!"the daemon of {name} to say that its save is late"
+              (return (← e.info name "savelate") == some "true")
       let failedLate ← e.info name "savefailed"
       let still ← e.info name "savelate"
       let read ← readFifo fifo s!"{e.dir}/{name}.read"
@@ -1902,6 +1950,8 @@ private def lateSaveTold (e : Env) : IO Unit := do
       let after := ((← e.info name "lastsave").bind (·.toNat?)).getD 0
       expect
           (startRc == 0 && first && later && made && sendRc == 0 && asked && detached && left &&
+            slept &&
+            woke &&
             late &&
             lateMs ≥ Linger.Session.Disk.lateMs &&
             failedLate == some "false" &&
@@ -3148,7 +3198,8 @@ each time a try is due (`Writers.restart`), as a daemon's loop does at its poll'
 `restartTries` times, and then once `failedLogMs` after the start, when its log tells the try; it
 hands a call before and after, which it then makes itself (`Writers.call`). It says `restore` and
 waits for `restored`, once its parent gave its limit back, tries again, which starts them, hands a
-call, which a writer's thread makes, and stops them (`Writers.stop`). It writes what it found on
+call, which a writer's thread makes, and stops them (`Writers.stop`). The end of the first and of the
+last of these calls rings its loop's bell, which it then hears (`Writers.bell`). It writes what it found on
 standard output, a word and its values a line, and its log's lines on standard error, answering 0
 once it got so far, else 1. -/
 def restartProbe : IO UInt32 := do
@@ -3167,10 +3218,19 @@ def restartProbe : IO UInt32 := do
     match made with
     | .ok id => if id == caller then "caller" else "writer"
     | .error _ => "none"
+  -- whether the bell rings within `ms` milliseconds, and is still once heard
+  let rings (ms : Int32) : IO Bool := do
+    let look (ms : Int32) : IO Bool := do
+      return (← Os.Shell.poll #[← Daemon.Writers.bell] #[Os.Shell.POLLIN] ms)[0]! != 0
+    let rang ← look ms
+    Daemon.Writers.hear
+    return rang && !(← look 0)
+  Daemon.Writers.hang
   let before ← Os.Shell.monotonicMs
   Daemon.Writers.start
   let after ← Os.Shell.monotonicMs
   let first ← IO.wait (← Daemon.Writers.call .refresh tid)
+  let firstRang ← rings 0
   let some due ← Daemon.Writers.restart 0 | return 1
   let began := due - Linger.Session.process.restartAfter none
   line s!"began {before ≤ began && began ≤ after}"
@@ -3188,9 +3248,12 @@ def restartProbe : IO UInt32 := do
   unless (← stdin.getLine).trimAscii.toString == "restored" do
     return 1
   let ran ← Daemon.Writers.restart told
+  Daemon.Writers.hear
   let threaded ← IO.wait (← Daemon.Writers.call .refresh tid)
+  let threadedRang ← rings (Int32.ofNat hangMs)
   let stopped ← Daemon.Writers.stop
   line s!"calls {madeBy first} {madeBy late} {madeBy threaded}"
+  line s!"rang {firstRang} {threadedRang}"
   line s!"ran {ran.isNone} stopped {stopped}"
   return 0
 
@@ -3267,6 +3330,7 @@ private def threadRestart (e : Env) : IO Unit := do
           lines.contains s!"waits {" ".intercalate (waits.map toString)}" &&
           lines.contains s!"told {told}" &&
           lines.contains "calls caller caller writer" &&
+          lines.contains "rang true true" &&
           lines.contains "ran true stopped true" &&
           started.length == writers &&
           toldLines.length == writers &&
@@ -3526,21 +3590,21 @@ def run : IO UInt32 :=
         [busyChecks (← e.apart "busy"), frozenChecks (← e.apart "frozen"),
           heldClaim (← e.apart "claim"), heldReads (← e.apart "held"),
           lateRecord (← e.apart "late-record"), lateFinal (← e.apart "late-final"),
-          toldBehindSave (← e.apart "told-behind"), lateCheckpoint (← e.apart "late-ckpt"),
-          lateSaveTold (← e.apart "late-save"), cadenceTold (← e.apart "cadence"),
-          headListed (← e.apart "head"), lateTwice (← e.apart "late-twice"),
-          lateVisit (← e.apart "late-visit"), lateResume (← e.apart "late-resume"),
-          lateSend (← e.apart "late-send"), lateClaim (← e.apart "late-claim"),
-          lateSuccessor (← e.apart "late-successor"), lostKill (← e.apart "lost-kill"),
-          stalledKill (← e.apart "stalled-kill"), leftKill (← e.apart "left-kill"),
-          partedKill (← e.apart "parted-kill"), unheldStart (← e.apart "unheld-start"),
-          lateBegin (← e.apart "late-begin"), lateResumeBegin (← e.apart "late-begin-resume"),
-          stoppedClaim (← e.apart "stopped-claim"), fullQueue (← e.apart "full"),
-          quietWait (← e.apart "quiet-wait"), lateRename (← e.apart "late-rename"),
-          busyHolder (← e.apart "holder"), failedRounds (← e.apart "failed-rounds"),
-          threadlessCommand (← e.apart "threadless"), threadRestart (← e.apart "restart"),
-          stalledLog (← e.apart "stalled-log"), stalledNames (← e.apart "stalled-names"),
-          admissionPressure e, mainChecks e]
+          toldBehindSave (← e.apart "told-behind"), sleepsBehindWrite (← e.apart "sleeps-behind"),
+          lateCheckpoint (← e.apart "late-ckpt"), lateSaveTold (← e.apart "late-save"),
+          cadenceTold (← e.apart "cadence"), headListed (← e.apart "head"),
+          lateTwice (← e.apart "late-twice"), lateVisit (← e.apart "late-visit"),
+          lateResume (← e.apart "late-resume"), lateSend (← e.apart "late-send"),
+          lateClaim (← e.apart "late-claim"), lateSuccessor (← e.apart "late-successor"),
+          lostKill (← e.apart "lost-kill"), stalledKill (← e.apart "stalled-kill"),
+          leftKill (← e.apart "left-kill"), partedKill (← e.apart "parted-kill"),
+          unheldStart (← e.apart "unheld-start"), lateBegin (← e.apart "late-begin"),
+          lateResumeBegin (← e.apart "late-begin-resume"), stoppedClaim (← e.apart "stopped-claim"),
+          fullQueue (← e.apart "full"), quietWait (← e.apart "quiet-wait"),
+          lateRename (← e.apart "late-rename"), busyHolder (← e.apart "holder"),
+          failedRounds (← e.apart "failed-rounds"), threadlessCommand (← e.apart "threadless"),
+          threadRestart (← e.apart "restart"), stalledLog (← e.apart "stalled-log"),
+          stalledNames (← e.apart "stalled-names"), admissionPressure e, mainChecks e]
 
 /-- The robust suite's checks of a log and a names directory that would hold up the daemon's loop
 (`stalledLog`, `stalledNames`) alone, as `suites robust stalls` runs them. -/

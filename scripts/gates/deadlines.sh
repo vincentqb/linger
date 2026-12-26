@@ -11,9 +11,8 @@
 # after which its answer tells what a look that failed tells and the next answer looks again; a
 # cadence, which says only how often linger looks and decides nothing: serve's sampler's next
 # listing, sampleMs (1 s), the next ask of a daemon that a look told nothing of, askAgainMs (20 ms),
-# a daemon's next try at a connection it could not accept, acceptRetryMs (1 s), its look whether a
-# write ended, saveCheckMs (50 ms), and, while a name waits for its last writes and they are not
-# late, releaseCheckMs (10 ms), its next round after one that failed, or a holder's next worker once
+# a daemon's next try at a connection it could not accept, acceptRetryMs (1 s), its next round after
+# one that failed, or a holder's next worker once
 # two in a row failed, napMs (100 ms, doubling up to napCapMs, a second), and as long its next try
 # at a writer's thread that could not start (`Process.restartAfter`), its look for the end of a
 # program whose terminal closed, reapWaitMs (10 ms, doubling up to a second), and a talk's look
@@ -35,7 +34,7 @@ dl_patient="$(sed -n '/^def Patient /,/^$/p' Linger/App/CoreSpec.lean \
   | sed -E 's/^Os[.]hangMs ≤ //; s/ = $//; s/^.*[.]//' | sort -u)"
 [ -n "$dl_patient" ] || fail "Linger/App/CoreSpec.lean's \`Patient\` holds no field to the hang bound or to a wait linger states"
 dl_windows='listingMs titleSampleMs remoteQueryTimeoutMs lookMs'
-dl_cadences='sampleMs askAgainMs acceptRetryMs saveCheckMs releaseCheckMs napMs napCapMs reapWaitMs sliceMs'
+dl_cadences='sampleMs askAgainMs acceptRetryMs napMs napCapMs reapWaitMs sliceMs'
 dl_notices='lateMs tellMs'
 dl_keys='escapeMs'
 dl_cleanups='endGraceMs'
