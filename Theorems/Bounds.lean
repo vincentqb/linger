@@ -684,18 +684,8 @@ theorem patient_rejects_gives_up_on_queues :
     simp [Process.givesUpOnQueues, Start.asksAgain, Start.heardOf])
 
 theorem disk_waits_bounded : App.DiskWaitsBounded Session.process App.client := by
-  refine ⟨process_lateMs, process_stillMs, fun f => ?_⟩
+  refine ⟨process_lateMs, fun f => ?_, by decide⟩
   cases f <;> decide
-
-theorem disk_waits_bounded_rejects_hour :
-    ¬App.DiskWaitsBounded (Process.stillForAnHour Session.process) App.client := by
-  intro h
-  exact absurd h.2.1 (by decide)
-
-theorem disk_waits_bounded_rejects_brief :
-    ¬App.DiskWaitsBounded (Process.stillBriefly Session.process) App.client := by
-  intro h
-  exact absurd h.2.1 (by decide)
 
 theorem disk_waits_bounded_rejects_late :
     ¬App.DiskWaitsBounded (Process.lateAfterAnHour Session.process) App.client := by
@@ -705,37 +695,37 @@ theorem disk_waits_bounded_rejects_late :
 theorem disk_waits_bounded_rejects_brief_look :
     ¬App.DiskWaitsBounded Session.process (App.Client.looksBriefly App.client) := by
   intro h
-  exact absurd (h.2.2 .release) (by decide)
+  exact absurd (h.2.1 .release) (by decide)
 
 theorem disk_waits_bounded_rejects_brief_upgrade :
     ¬App.DiskWaitsBounded Session.process (App.Client.upgradesBriefly App.client) := by
   intro h
-  exact absurd (h.2.2 .replace) (by decide)
+  exact absurd h.2.2 (by decide)
 
 theorem disk_waits_bounded_rejects_brief_start :
     ¬App.DiskWaitsBounded Session.process (App.Client.startsBriefly App.client) := by
   intro h
-  exact absurd (h.2.2 .begin) (by decide)
+  exact absurd (h.2.1 .begin) (by decide)
 
 theorem disk_waits_bounded_rejects_brief_socket :
     ¬App.DiskWaitsBounded Session.process (App.Client.listensBriefly App.client) := by
   intro h
-  exact absurd (h.2.2 .begin) (by decide)
+  exact absurd (h.2.1 .begin) (by decide)
 
 theorem disk_waits_bounded_rejects_brief_taken :
     ¬App.DiskWaitsBounded Session.process (App.Client.waitsOnTakerBriefly App.client) := by
   intro h
-  exact absurd (h.2.2 .begin) (by decide)
+  exact absurd (h.2.1 .begin) (by decide)
 
 theorem disk_waits_bounded_rejects_hour_probe :
     ¬App.DiskWaitsBounded (Process.probesForAnHour Session.process) App.client := by
   intro h
-  exact absurd (h.2.2 .replace) (by decide)
+  exact absurd h.2.2 (by decide)
 
 theorem disk_waits_bounded_rejects_hour_claim :
     ¬App.DiskWaitsBounded (Process.claimsForAnHour Session.process) App.client := by
   intro h
-  exact absurd (h.2.2 .begin) (by decide)
+  exact absurd (h.2.1 .begin) (by decide)
 
 theorem patient_rejects_hour_look :
     ¬App.Patient Session.process Session.names (App.Client.looksForAnHour App.client) Import.impl
@@ -746,7 +736,7 @@ theorem patient_rejects_hour_look :
 
 theorem kill_waits_for_program : App.KillWaits.of Session.impl Session.process := by
   refine
-    ⟨fun look again => ?_, Session.Loop.off_disk_holds.1, fun c probe ms upTo => ?_, by decide,
+    ⟨fun look again => ?_, Session.Loop.off_disk_holds.1, fun c ms upTo => ?_, by decide,
       fun o pre s quiet reached => ?_⟩
   · rw [process_again, Start.asksAgain, Option.isNone_iff_eq_none] at again
     exact again
@@ -759,7 +749,7 @@ theorem kill_waits_for_program : App.KillWaits.of Session.impl Session.process :
       simp only [Session.Loop.awaitsOf, Session.Loop.Await.upTo.injEq] at upTo
       subst upTo
       decide
-    | probe => exact absurd rfl probe
+    | probe => simp [Session.Loop.awaitsOf] at upTo
   · have unended := Session.reach_unended (fun _ _ _ h => Handoff.load_unended h) quiet reached
     refine ⟨fun id m kills => ?_, fun outcome => ?_⟩
     · change Kill.only id (Session.step s (.msg id m)).2 = true
@@ -781,7 +771,7 @@ theorem kill_waits_for_program_rejects_saves_on_loop :
 theorem kill_waits_for_program_rejects_looks_long :
     ¬App.KillWaits.of Session.impl (Process.looksLong Session.process) := by
   intro h
-  exact absurd (h.2.2.1 .look (by simp) Os.hangMs (by simp [Process.looksLong])) (by decide)
+  exact absurd (h.2.2.1 .look Os.hangMs (by simp [Process.looksLong])) (by decide)
 
 theorem kill_waits_for_program_rejects_hour_nap :
     ¬App.KillWaits.of Session.impl (Process.napsForAnHour Session.process) := by

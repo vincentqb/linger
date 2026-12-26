@@ -71,13 +71,12 @@ seconds, so that no command gives up on a daemon whose session is only ending
 def heldNameMs : Nat := 45000
 
 /-- How long a command that hands its daemon over, an attach in either mode, a send or a rename,
-waits in silence for the daemon's answer to the upgrade it asks for: the daemon's probes of the new
-binary (`Session.Upgrade.probes`), each waiting for its answer and then for its kill's end
-(`Session.probeMs`), the longest it holds the session still for its writes (`Session.Disk.stillMs`)
-and one reply's margin (`Session.Disk.marginMs`): fifty-five seconds, their sum, so that the longest
-path to the daemon's answer fits it with that margin (`disk_waits_bounded`); and how long one that
-begins a daemon to take its session over from a daemon that hands nothing over waits for that daemon
-to serve the session or give up, through checks, waits and a stop each bounded by the hang bound. -/
+waits in silence for the daemon's answer to the upgrade it asks for: fifty-five seconds, past the
+daemon's probe of the new binary, its answer and then its kill's end (`Session.probeMs`), and as
+long as the longest path of the daemon of a linger before step 607 (`Disk.olderUpgradeMs`), with one
+reply's margin (`Session.Disk.marginMs`, `disk_waits_bounded`); and how long one that begins a
+daemon to take its session over from a daemon that hands nothing over waits for that daemon to serve
+the session or give up, through checks, waits and a stop each bounded by the hang bound. -/
 @[expose]
 def upgradeWaitMs : Nat := 55000
 

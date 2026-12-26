@@ -14,8 +14,9 @@ protocol shows of its connections (`State.peers`) and the state with no text of 
 status (`State.seen`), what its owners told it (`State.owned`), what it tells of its saves
 (`State.saves`) and the tick it asks for (`State.nextTick`); what its `info` answer lists, the
 metadata that begins it and the text it carries (`infoFields`, `State.metadata`, `infoText`); the
-record fields a program's outcome and a session's ending give (`outcomeFields`, `endingFields`);
-the terminal a boot starts from (`bootVt`); and how a state's handoff is saved (`Handoff.save`). -/
+record fields a program's outcome and a session's ending give (`outcomeFields`, `endingFields`); the
+terminal a boot starts from (`bootVt`); and how a state's handoff is saved (`Handoff.save`), and
+both as byte arrays (`Handoff.pack`, `Handoff.unpack`). -/
 
 namespace Linger.Session
 
@@ -43,5 +44,7 @@ def impl : Machine Terminal.Vt.Vt Terminal.Replay.Plan where
   endingFields := endingFields
   bootVt := bootVt
   save := Handoff.save
+  pack := Handoff.pack
+  unpack := Handoff.unpack
 
 end Linger.Session

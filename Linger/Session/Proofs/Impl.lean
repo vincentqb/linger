@@ -91,4 +91,12 @@ theorem impl_bootVt : impl.bootVt = bootVt := rfl
 @[simp]
 theorem impl_save : impl.save = Handoff.save := rfl
 
+/-- linger's session machine packs a session as `Handoff.pack` does. -/
+@[simp]
+theorem impl_pack : impl.pack = Handoff.pack := rfl
+
+/-- linger's session machine unpacks one as `Handoff.unpack` does. -/
+@[simp]
+theorem impl_unpack : impl.unpack = Handoff.unpack := rfl
+
 end Linger.Session

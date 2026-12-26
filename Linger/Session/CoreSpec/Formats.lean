@@ -30,28 +30,29 @@ def Record.ReadsBack (encode : Record → List UInt8)
 (`codec`): how a session's messages are framed (`encode`) and read from a stream (`feed`), how typed
 bytes are framed (`inputFrames`) and key events (`keyFrames`), which protocol levels an attach
 admits (`admits`) and how the fields of an older daemon's `info` answer read (`named`); how a
-session boots, loads a handoff and steps, its connections (`peers`) and the fields its `info` answer
-lists (`infoFields`); how a state's handoff is saved (`handoffSave`) and the state's terminal
-(`screen`); what linger keeps on disk (`store`): how a checkpoint is written (`save`) and read
-(`load`) and the terminals whose checkpoints it keeps (`within`), given the terminal's operations,
-how a terminal's cells read as the emulator holds them (`fit`), the states its decoder's door admits
-(`decodable`), the terminal with its cursor's shape set (`shaped`) and with both its saved cursors
-plain, their origin mode set (`plain`), what DECSC saved for a stashed main screen (`stashed`) and
-its history's counts, of rows pushed onto it (`pushes`), of rows taken back (`takes`) and of
-erasures (`erases`), and how a name's end record is written, where `afterSave` is what a reader
-finds once linger saved one. Messages that fit their frames read back exactly, however the stream is
-cut into chunks, from a decoder that read nothing (`start`), which has not failed (`failed`), and
-leave it as it started; a decoder that read any chunks is the one that read only what a decoder
-holds of their bytes (`Wire.held`), so that it keeps nothing of a frame it read; typed bytes go as
-`input` messages that fit, carrying them exactly and in order, and key events, each of which weighs
-at most a payload or is a paste of at most `Wire.pasteCap` bytes, go as `keys` messages that fit,
-whose keys mean them in order (`Wire.Key.joinFrom`) and end in no piece of a paste
-(`Wire.Key.isPiece`); an attach admits exactly this version's protocol; an older daemon's fields
-read under this version's names, its `protocol` as `wire` and every other field as it was; at every
-state a daemon runs, its `info` answer lists the wire's protocol, a handoff it saves begins with
-this version's header, and it saves none while it holds the text of a paste of any connection; a
-handoff of a format this version does not read loads as nothing, and one of a format it reads loads
-the terminal the store reads of the checkpoint record it begins with, after the record's count
+session boots, loads a handoff and steps and the fields its `info` answer lists (`infoFields`); how
+a state's handoff is saved (`handoffSave`), also in a byte array (`handoffPack`), and read from one
+(`handoffUnpack`), and the state's terminal (`screen`); what linger keeps on disk (`store`): how a
+checkpoint is written (`save`) and read (`load`) and the terminals whose checkpoints it keeps
+(`within`), given the terminal's operations, how a terminal's cells read as the emulator holds them
+(`fit`), the states its decoder's door admits (`decodable`), the terminal with its cursor's shape
+set (`shaped`) and with both its saved cursors plain, their origin mode set (`plain`), what DECSC
+saved for a stashed main screen (`stashed`) and its history's counts, of rows pushed onto it
+(`pushes`), of rows taken back (`takes`) and of erasures (`erases`), and how a name's end record is
+written, where `afterSave` is what a reader finds once linger saved one. Messages that fit their
+frames read back exactly, however the stream is cut into chunks, from a decoder that read nothing
+(`start`), which has not failed (`failed`), and leave it as it started; a decoder that read any
+chunks is the one that read only what a decoder holds of their bytes (`Wire.held`), so that it keeps
+nothing of a frame it read; typed bytes go as `input` messages that fit, carrying them exactly and
+in order, and key events, each of which weighs at most a payload or is a paste of at most
+`Wire.pasteCap` bytes, go as `keys` messages that fit, whose keys mean them in order
+(`Wire.Key.joinFrom`) and end in no piece of a paste (`Wire.Key.isPiece`); an attach admits exactly
+this version's protocol; an older daemon's fields read under this version's names, its `protocol` as
+`wire` and every other field as it was; at every state a daemon runs, its `info` answer lists the
+wire's protocol, and a handoff it saves begins with this version's header; it packs a state in a
+byte array (`handoffPack`) as it saves it, and unpacks one (`handoffUnpack`) as it loads its bytes;
+a handoff of a format this version does not read loads as nothing, and one of a format it reads
+loads the terminal the store reads of the checkpoint record it begins with, after the record's count
 (`Handoff.count`), but for what a checkpoint forgets (`quiesce`), the sequence or character its
 program had begun, which no handoff of a format before 16 holds; a checkpoint whose terminal is one
 the store keeps a checkpoint of and, fitted, is one a session can hold reads back as that terminal
@@ -84,8 +85,9 @@ as the record linger wrote (`Record.ReadsBack`). -/
 def FormatsRoundTrip {V S W Plan : Type} (codec : Wire.Codec)
     (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
-    (peers : S → List Peer) (infoFields : S → List (String × String))
-    (handoffSave : S → W → Option (List UInt8)) (screen : S → V) (store : Checkpoint.Store V)
+    (infoFields : S → List (String × String))
+    (handoffSave : S → W → Option (List UInt8)) (handoffPack : S → W → Option ByteArray)
+    (handoffUnpack : ByteArray → Option (S × W)) (screen : S → V) (store : Checkpoint.Store V)
     (init : Nat → Nat → V) (vtFeed : V → List UInt8 → V) (resize : V → Nat → Nat → V)
     (quiesce fit : V → V) (decodable : V → Prop) (shaped : V → Fin 7 → V) (plain : V → Bool → V)
     (stashed : V → Option Terminal.Vt.Ref.Saved) (pushes takes erases : V → Nat)
@@ -121,9 +123,9 @@ def FormatsRoundTrip {V S W Plan : Type} (codec : Wire.Codec)
     (∀ (o : Origin V) (pre : List Event) (s : S),
       reach boot load step o pre = some s →
         ("wire", toString Wire.protocol) ∈ infoFields s ∧
-          ∀ (w : W),
-            (handoffSave s w).all (Handoff.headed Handoff.version) = true ∧
-              ((peers s).any (!·.held.isEmpty) = true → handoffSave s w = none)) ∧
+          ∀ (w : W), (handoffSave s w).all (Handoff.headed Handoff.version) = true) ∧
+    (∀ (s : S) (w : W), (handoffPack s w).map (·.data.toList) = handoffSave s w) ∧
+    (∀ (b : ByteArray), handoffUnpack b = load b.data.toList) ∧
     (∀ (v : Nat) (rest : List UInt8),
       v ∉ Handoff.formats → v < 256 → load (Handoff.header v ++ rest) = none) ∧
     (∀ (v : Nat) (b rest : List UInt8) (r : S × W),
@@ -263,7 +265,7 @@ def FormatsFrozen {V : Type} (codec : Wire.Codec)
 
 /-- **Every format linger writes reads back to what it wrote, and names its version, and every
 format an older linger wrote reads as it meant then** (`FormatsRoundTrip`, `FormatsFrozen`), of a
-session machine `M`: its connections, its record, which its `info` answer lists, how it saves a
+session machine `M`: its record, which its `info` answer lists, how it saves, packs and unpacks a
 state's handoff, its screen, and what it shows of the state a handoff loads (`Machine.loaded`). -/
 @[expose, reducible]
 def FormatsRoundTrip.of {V Plan : Type} (codec : Wire.Codec) (M : Machine V Plan)
@@ -271,8 +273,8 @@ def FormatsRoundTrip.of {V Plan : Type} (codec : Wire.Codec) (M : Machine V Plan
     (resize : V → Nat → Nat → V) (quiesce fit : V → V) (decodable : V → Prop)
     (shaped : V → Fin 7 → V) (plain : V → Bool → V) (stashed : V → Option Terminal.Vt.Ref.Saved)
     (pushes takes erases : V → Nat) (afterSave : List UInt8 → Option (List UInt8)) : Prop :=
-  FormatsRoundTrip codec M.boot M.load M.step M.peers M.record M.save M.screen store init vtFeed
-      resize quiesce fit decodable shaped plain stashed pushes takes erases afterSave ∧
+  FormatsRoundTrip codec M.boot M.load M.step M.record M.save M.pack M.unpack M.screen store init
+      vtFeed resize quiesce fit decodable shaped plain stashed pushes takes erases afterSave ∧
     FormatsFrozen codec (M.loaded store) store shaped plain
 
 end Linger.Session

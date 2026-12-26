@@ -11,35 +11,47 @@ public section
 Work follows events: a daemon sleeps until something happens, its session's next tick
 (`Session.State.nextTick`) or the hourly refresh of the times of the files it keeps where a cleaner
 may clean (`files_outlast_cleaners`), so a session whose program is quiet and whose state is saved,
-its boot's among it, wakes its daemon for nothing within the hour, and a summary reads what each
-daemon published to its name's end record instead of asking it. That sleep rests on poll(2)
-waiting out its timeout (`Poll.Sleeps`), which the suite times first on polls of its own. Wakeups
-are the context switches `/proc` counts for every thread of the daemon; where there is no `/proc`
-(macOS) the counts are absent and those checks say SKIP (`Verify.Harness.expectMeasured`), as the
-resident-set check in `Linger.Session.Suites.Resume` does. -/
+its boot's among it, wakes its daemon, neither its holder nor its worker, for nothing within the
+hour, and a summary reads what each daemon published to its name's end record instead of asking it.
+That sleep rests on poll(2) waiting out its timeout (`Poll.Sleeps`), which the suite times first on
+polls of its own. Wakeups are the context switches `/proc` counts for every thread of the daemon's
+two processes; where there is no `/proc` (macOS) the counts are absent and those checks say SKIP
+(`Verify.Harness.expectMeasured`), as the resident-set check in `Linger.Session.Suites.Resume` does.
+-/
 
 namespace Linger.Session.Suites.Quiet
 
 open Verify.Harness
 
-/-- The context switches of every thread of `pid`, which only a wakeup adds to; `none` where
-there is no `/proc`. -/
-def wakeups (pid : UInt32) : IO (Option Nat) := do
+/-- The two processes of the daemon of the session `name`, its holder and its worker (`Env.served`);
+none when no daemon of the suite's own answers. -/
+def processes (e : Env) (name : String) : IO (List UInt32) := do
+  let some served ← e.served name | return []
+  served.close
+  return served.pids
+
+/-- The context switches of every thread of each of `pids`, which only a wakeup adds to; `none`
+where there is no `/proc` or no pid. -/
+def wakeups (pids : List UInt32) : IO (Option Nat) := do
   unless ← System.FilePath.pathExists "/proc/self/task" do
     return none
+  if pids.isEmpty then
+    return none
   let mut total := 0
-  for task in ← System.FilePath.readDir s!"/proc/{pid}/task" do
-    let status ← IO.FS.readFile (task.path / "status")
-    for line in status.splitOn "\n" do
-      if
-          line.startsWith "voluntary_ctxt_switches:" ||
-            line.startsWith "nonvoluntary_ctxt_switches:" then
-        total := total + ((line.splitOn ":").getLastD "").trimAscii.toString.toNat?.getD 0
+  for pid in pids do
+    for task in ← System.FilePath.readDir s!"/proc/{pid}/task" do
+      let status ← IO.FS.readFile (task.path / "status")
+      for line in status.splitOn "\n" do
+        if
+            line.startsWith "voluntary_ctxt_switches:" ||
+              line.startsWith "nonvoluntary_ctxt_switches:" then
+          total := total + ((line.splitOn ":").getLastD "").trimAscii.toString.toNat?.getD 0
   return some total
 
-/-- The connected stream sockets among the descriptors of `pid`, as `/proc/net/unix` lists them:
-each client connection it accepted or made and has not closed, whether or not its peer has closed
-its end; `none` where there is no `/proc`. -/
+/-- The client connections the daemon process `pid` accepted and has not closed, whether or not its
+peer has closed its end: the connected stream sockets among its descriptors that `/proc/net/unix`
+lists with a path, the listener's, which the socket pair a holder and its worker talk over has not;
+`none` where there is no `/proc`. -/
 def connectionsHeld (pid : UInt32) : IO (Option Nat) := do
   unless ← System.FilePath.pathExists "/proc/net/unix" do
     return none
@@ -50,47 +62,49 @@ def connectionsHeld (pid : UInt32) : IO (Option Nat) := do
     (listed.stdout.splitOn "socket:[").drop 1 |>.map fun rest =>
       String.ofList (rest.toList.takeWhile Char.isDigit)
   -- a row: number, references, protocol, flags, type (0001 a stream), state (03 connected), inode
+  -- and path
   let connected :=
     ((← IO.FS.readFile "/proc/net/unix").splitOn "\n").filterMap fun row =>
       match row.splitOn " " |>.filter (· != "") with
-      | _ :: _ :: _ :: _ :: kind :: state :: inode :: _ =>
+      | _ :: _ :: _ :: _ :: kind :: state :: inode :: _ :: _ =>
         if kind == "0001" && state == "03" then some inode else none
       | _ => none
   return some (inodes.filter connected.contains).length
 
-/-- Whether every thread of `pid` sleeps, `S` in its `/proc` stat: none runs, waits to run or waits
-on the disk, so each is back in the wait the next event ends; `none` where there is no `/proc`. -/
-def asleep (pid : UInt32) : IO (Option Bool) := do
+/-- Whether every thread of each of `pids` sleeps, `S` in its `/proc` stat: none runs, waits to run
+or waits on the disk, so each is back in the wait the next event ends; true where there is no
+`/proc`. -/
+def asleep (pids : List UInt32) : IO Bool := do
   unless ← System.FilePath.pathExists "/proc/self/task" do
-    return none
+    return true
   try
     let mut all := true
-    for task in ← System.FilePath.readDir s!"/proc/{pid}/task" do
-      -- the state follows the command's name, which may hold spaces and parentheses
-      let stat ← IO.FS.readFile (task.path / "stat")
-      let state := (((stat.splitOn ")").getLastD "").toList.dropWhile (· == ' ')).head?
-      all := all && state == some 'S'
-    return some all
+    for pid in pids do
+      for task in ← System.FilePath.readDir s!"/proc/{pid}/task" do
+        -- the state follows the command's name, which may hold spaces and parentheses
+        let stat ← IO.FS.readFile (task.path / "stat")
+        let state := (((stat.splitOn ")").getLastD "").toList.dropWhile (· == ' ')).head?
+        all := all && state == some 'S'
+    return all
   catch _ =>
     -- a thread that ended between the listing and the read: look again
-    return some false
+    return false
 
-/-- How many times the daemon `pid` woke in `ms` milliseconds; `none` where there is no `/proc`
+/-- How many times the processes `pids` woke in `ms` milliseconds; `none` where there is no `/proc`
 or no pid. -/
-def wakeupsOver (pid : Option UInt32) (ms : Nat) : IO (Option Nat) := do
-  let some pid := pid | return none
-  let some before ← wakeups pid | return none
+def wakeupsOver (pids : List UInt32) (ms : Nat) : IO (Option Nat) := do
+  let some before ← wakeups pids | return none
   IO.sleep ms.toUInt32
-  let some after ← wakeups pid | return none
+  let some after ← wakeups pids | return none
   return some (after - before)
 
-/-- How many times the daemon `pid` woke while `action` ran, and what `action` gave; the count is
-`none` where there is no `/proc` or no pid. -/
-def wakeupsDuring {α : Type} (pid : Option UInt32) (action : IO α) : IO (Option Nat × α) := do
-  let before ← pid.mapM wakeups
+/-- How many times the processes `pids` woke while `action` ran, and what `action` gave; the count
+is `none` where there is no `/proc` or no pid. -/
+def wakeupsDuring {α : Type} (pids : List UInt32) (action : IO α) : IO (Option Nat × α) := do
+  let before ← wakeups pids
   let result ← action
-  let after ← pid.mapM wakeups
-  return (match before.join, after.join with
+  let after ← wakeups pids
+  return (match before, after with
       | some b, some a => some (a - b)
       | _, _ => none,
       result)
@@ -137,7 +151,7 @@ private def pollChecks (e : Env) : IO Unit := do
   -- loaded host may run the probe's poll as late after its `ready` as it likes
   let polling ←
     await "the probe to sleep in its poll" do
-        return (← asleep probe.pid).getD true || (← hasEnded probe.pid)
+        return (← asleep [probe.pid]) || (← hasEnded probe.pid)
   -- kept, a claim about time: a poll with no timeout still waits half a second on, which only
   -- that span passing shows, and load only lengthens the span
   IO.sleep 500
@@ -175,24 +189,15 @@ def run : IO UInt32 :=
       e.cli
           #["start", "q-burst", "/bin/sh", "-c",
             "seq 100; echo QUIET-$((6*7)); printf '\\033]133;C\\007'; exec sleep 1000"]
-    let idlePid ← e.daemonPid "q-idle"
-    let burstPid ← e.daemonPid "q-burst"
-    let holding (pid : Option UInt32) (n : Nat) : IO Bool := do
-      match pid with
-      | some pid =>
-        return (← connectionsHeld pid).all (· == n)
-      | none =>
-        return true
-    let sleeping (pid : Option UInt32) : IO Bool := do
-      match pid with
-      | some pid =>
-        return (← asleep pid).all id
-      | none =>
-        return true
+    let idlePids ← processes e "q-idle"
+    let burstPids ← processes e "q-burst"
+    let holding (pids : List UInt32) (n : Nat) : IO Bool := do
+      let held ← pids.mapM connectionsHeld
+      return held.any (·.isNone) || held.reduceOption.sum == n
     -- each question that found a pid is a connection its daemon closes once it saw the asker go
     let answered ←
       await "each daemon to close the connections of the questions that found its pid" do
-          return (← holding idlePid 0) && (← holding burstPid 0)
+          return (← holding idlePids 0) && (← holding burstPids 0)
     -- a `send -` that waits for input: it wakes only for input, a reply or a close, and its idle
     -- connection asks the daemon nothing
     let sender0 ←
@@ -201,7 +206,7 @@ def run : IO UInt32 :=
             stdout := .null, stderr := .null }
     let (senderIn, sender) ← sender0.takeStdin
     -- its connection, the one q-idle's daemon then holds, is the last event either daemon sees
-    let accepted ← await "q-idle's daemon to accept the waiting send" (holding idlePid 1)
+    let accepted ← await "q-idle's daemon to accept the waiting send" (holding idlePids 1)
     let says (name : String) (seen : Linger.Session.Seen → Bool) : IO Bool := do
       match ← (IO.FS.readBinFile s!"{e.dir}/{name}.end").toBaseIO with
       | .ok bytes =>
@@ -216,9 +221,7 @@ def run : IO UInt32 :=
           return (← says "q-idle" (!·.unseen)) &&
               (← System.FilePath.pathExists s!"{e.dir}/q-idle.ckpt") &&
               (← says "q-burst" fun s => s.unseen && s.running) &&
-              (← sleeping idlePid) &&
-              (← sleeping burstPid) &&
-              (← sleeping (some sender.pid))
+              (← asleep (sender.pid :: idlePids ++ burstPids))
     let settled := answered && accepted && settled
     -- a burst read in more than one chunk is saved after the first and asks for its next save a
     -- save interval later, an event its daemon wakes for: each window says whether that save fell
@@ -230,16 +233,16 @@ def run : IO UInt32 :=
       | .error _ =>
         return none
     let saveWithin (before : Option IO.FS.SystemTime) : IO Bool := do
-      discard <| await "q-burst's daemon to sleep after the window" (sleeping burstPid)
+      discard <| await "q-burst's daemon to sleep after the window" (asleep burstPids)
       return (← savedAt) != before
     let beforeWindows ← savedAt
     let (idle, burst, sending) ←
       do
         -- kept, claims about time: what each window counts is that nothing happens over it, which
         -- only time passing shows, and an event that ended one would itself wake the daemon
-        let measured ← IO.asTask (wakeupsOver idlePid 3000) Task.Priority.dedicated
-        let sent ← IO.asTask (wakeupsOver (some sender.pid) 3000) Task.Priority.dedicated
-        let burst ← wakeupsOver burstPid 3000
+        let measured ← IO.asTask (wakeupsOver idlePids 3000) Task.Priority.dedicated
+        let sent ← IO.asTask (wakeupsOver [sender.pid] 3000) Task.Priority.dedicated
+        let burst ← wakeupsOver burstPids 3000
         pure (← IO.ofExcept (← IO.wait measured), burst, ← IO.ofExcept (← IO.wait sent))
     let savedInWindow ← saveWithin beforeWindows
     -- the sender's input stays open until here, so it was waiting throughout
@@ -251,18 +254,18 @@ def run : IO UInt32 :=
     -- the send's end is an event q-idle's daemon wakes for: the summaries come once it closed
     let parted ←
       await "q-idle's daemon to close the ended send's connection" do
-          return (← holding idlePid 0) && (← sleeping idlePid)
+          return (← holding idlePids 0) && (← asleep idlePids)
     -- the burst arrived while nobody looked, so a summary counts it, as asking would
     let beforeSummaries ← savedAt
     let (idleAsked, burstAsked, summaries) ←
       do
         let (idleAsked, (burstAsked, summaries)) ←
-          wakeupsDuring idlePid <|
-              wakeupsDuring burstPid <| (List.range 3).mapM fun _ => e.cli #["ls", "--summary"]
+          wakeupsDuring idlePids <|
+              wakeupsDuring burstPids <| (List.range 3).mapM fun _ => e.cli #["ls", "--summary"]
         pure (idleAsked, burstAsked, summaries)
     let savedInSummaries ← saveWithin beforeSummaries
     let history ← e.out #["capture", "--history", "q-burst"]
-    expectMeasured idle.isSome (settled && idleRc == 0 && idlePid.isSome && idle.all (· == 0))
+    expectMeasured idle.isSome (settled && idleRc == 0 && idlePids.length == 2 && idle.all (· == 0))
         s!"a session whose program prints nothing never wakes its daemon once its boot is saved \
           ({idle} in 3 s)"
     expectMeasured sending.isSome (settled && sending.all (· == 0))
@@ -272,12 +275,12 @@ def run : IO UInt32 :=
     if savedInWindow || savedInSummaries then
       hung "the windows to end before the burst's next save fell due" Linger.Session.ckptIntervalMs
     expectMeasured burst.isSome
-        (settled && !savedInWindow && burstRc == 0 && burstPid.isSome && burst.all (· == 0) &&
+        (settled && !savedInWindow && burstRc == 0 && burstPids.length == 2 && burst.all (· == 0) &&
           has history "QUIET-42")
         s!"a session whose output stopped and is saved sleeps ({burst} wakeups in 3 s)"
     let unread := Linger.Display.Status.summary [.unread] ++ "\n"
     expectMeasured (idleAsked.isSome && burstAsked.isSome)
-        (parted && !savedInSummaries && idlePid.isSome && burstPid.isSome &&
+        (parted && !savedInSummaries && idlePids.length == 2 && burstPids.length == 2 &&
           idleAsked.all (· == 0) &&
           burstAsked.all (· == 0) &&
           summaries.all (fun (rc, text, _) => rc == 0 && text == unread))

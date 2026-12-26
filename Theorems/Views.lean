@@ -99,7 +99,7 @@ import Std.Data.String.ToNat
 import Theorems.Identity
 import Theorems.Accounting
 
-/-! # Part 11 of `Challenge.lean`, views: the proofs of its headline theorems and their kills
+/-! # Part 12 of `Challenge.lean`, views: the proofs of its headline theorems and their kills
 
 `Challenge.lean` states them; each proof cites the component theorems it restates, and
 `Theorems.Solution` gathers every part for `./lake comparator`. -/

@@ -201,7 +201,7 @@ def build257 : List UInt8 :=
 at offset 1039 and its connections' records at offsets 1051 and 1061 (`withNone`), with one byte
 more at its end, 0, for the program's pidfd it holds none of, byte for byte but four, the time of an
 undated checkpoint and the counts of a history with none (`uncounted`) and the saves of a session
-that tells none (`untold`): the handoff's version byte, at offset 4, which it writes 16, the
+that tells none (`untold`): the handoff's version byte, at offset 4, which it writes 17, the
 checkpoint's length, at offset 5, four more, that of the checkpoint it holds, at offset 11, which it
 writes 13, and the flag that said connection 18's last read had a request answered, at offset 1051,
 which it writes 0: this build answers every request, and reads the flag as nothing. -/
@@ -212,7 +212,7 @@ example :
           diffs (withNone build257 1039 [1051, 1061] ++ [0])
             (uncounted (untold (Handoff.encode r.1 r.2) r.2)))) =
       some
-        ((1225, 1232), [0, 0, 0, 0], [(4, 5, 16), (5, 136, 140), (11, 5, 13), (1051, 1, 0)]) := by
+        ((1225, 1232), [0, 0, 0, 0], [(4, 5, 17), (5, 136, 140), (11, 5, 13), (1051, 1, 0)]) := by
   native_decide
 
 /-- It takes the connections build 257 handed over: connection 18 attached and writable at 80 by
@@ -276,7 +276,7 @@ terminal ending at offset 1481 and its connections' records at offsets 1493 and 
 with one byte more at its end, 0, for the program's pidfd it holds none of, byte for byte but three,
 the time of an undated checkpoint and the counts of a history with none (`uncounted`) and the saves
 of a session that tells none (`untold`): the handoff's version byte, at offset 4, which it writes
-16, the checkpoint's length, at offset 5, four more, and that of the checkpoint it holds, at offset
+17, the checkpoint's length, at offset 5, four more, and that of the checkpoint it holds, at offset
 11, which it writes 13. -/
 example :
     ((Handoff.load build321).map fun r =>
@@ -284,7 +284,7 @@ example :
           (Handoff.encode r.1 r.2).extract 12 16,
           diffs (withNone build321 1481 [1493, 1503] ++ [0])
             (uncounted (untold (Handoff.encode r.1 r.2) r.2)))) =
-      some ((1667, 1674), [0, 0, 0, 0], [(4, 5, 16), (5, 194, 198), (11, 5, 13)]) := by
+      some ((1667, 1674), [0, 0, 0, 0], [(4, 5, 17), (5, 194, 198), (11, 5, 13)]) := by
   native_decide
 
 /-- It takes the connections build 321 handed over: connection 18 attached and writable at 80 by

@@ -276,13 +276,18 @@ private def takenChecks (e : Env) (pidfds takes : Bool) : IO Unit := do
       if takes then
         let stamped ← Linger.Session.Suites.Upgrade.copyAsBuild e.bin newer 999
         let taker ← takerOf e.dir name
+        let serving : IO (Option UInt32) :=
+          match taker with
+          | some pid => workerOf pid
+          | none => pure none
+        let worker ← serving
         let after ← Linger.Session.Suites.Upgrade.runAs e newer #["send", name, "after\n"]
         let handed ←
           await s!"{name}'s daemon to report build 999" do
               return (← e.info name "build") == some "999"
         let shown ← e.awaitCapture name "got-after"
         let image ←
-          match taker with
+          match worker with
           | some pid =>
             Linger.Session.Suites.Upgrade.imageOf pid
           | none =>
@@ -290,9 +295,11 @@ private def takenChecks (e : Env) (pidfds takes : Bool) : IO Unit := do
         expect
             (stamped && after.any (·.1 == 0) && handed && shown &&
               (← e.info name "pid") == some (toString ancient.program) &&
+              worker == (← serving) &&
               image == some (← IO.FS.realPath newer).toString)
-            s!"the daemon that took a session over hands it over to a newer build as a daemon of \
-            this one does, in the same process, its program's pid kept ({taker}, {image})"
+            s!"the worker of the daemon that took a session over runs a newer build that asks, as \
+            a daemon of this one's does, in the same process, its program's pid kept \
+            ({worker}, {image})"
         let (killRc, _, _) ← e.cli #["kill", name]
         let programGone ← await s!"the program of {name} to end" (hasEnded ancient.program)
         let daemonGone ←
@@ -305,8 +312,8 @@ private def takenChecks (e : Env) (pidfds takes : Bool) : IO Unit := do
             s!"a kill ends the program a daemon took over and its session (exit {killRc})"
       else
         expectMeasured false true
-            "the daemon that took a session over hands it over to a newer build as a daemon of \
-            this one does, in the same process, its program's pid kept"
+            "the worker of the daemon that took a session over runs a newer build that asks, as \
+            a daemon of this one's does, in the same process, its program's pid kept"
         expectMeasured false true "a kill ends the program a daemon took over and its session"
 
 /-- A takeover that fails before it stops the daemon, as of a program that is not the daemon's

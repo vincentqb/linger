@@ -790,11 +790,11 @@ namespace Linger.App.Entry
 /-! ## What a session command line is -/
 
 /-- The first words of linger's own entries, a daemon and the steps of its start, resume, upgrade
-and handover, which linger writes for itself and no person types. -/
+and handover, and a session's worker, which linger writes for itself and no person types. -/
 @[expose]
 def internal : List String :=
-  ["__handed", "__dirs", "__daemon", "__start", "__resume", "__upgraded", "__handoff-formats",
-    "__handoff-takes"]
+  ["__handed", "__dirs", "__daemon", "__start", "__resume", "__work", "__upgraded",
+    "__handoff-formats", "__handoff-takes"]
 
 /-- What a session command line is (`top`). -/
 inductive Top where

@@ -75,6 +75,11 @@ def owedLen (b : Buf) : Nat := b.bytes.size
 (`bufSize_eq_owedLen`); allocator capacity and object overhead are not measured. -/
 private def bufSize (b : Buf) : Nat := b.bytes.size
 
+/-- Whether a queue that owes `owed` bytes takes a frame of `size` under `cap`: a session's worker,
+which counts what its holder's queue owes, asks it before it hands the holder a frame, so that it
+tells its client of a frame dropped. -/
+def admits (cap owed size : Nat) : Bool := decide (owed + size ≤ cap)
+
 /-- Offer bytes, dropping the whole frame if it would breach the cap — the
 **child-input** discipline (`.writePty`). Measures *before* appending, so the bound
 is unconditional and no partial frame is ever queued: one `.input` frame is one
@@ -84,7 +89,7 @@ and no escape. Reports whether the frame was dropped.
 Dropping the newest is what a tty does when its own input buffer fills
 (`IMAXBEL`); there is nothing to disconnect, because the child *is* the session. -/
 def bufOffer (cap : Nat) (b : Buf) (more : ByteArray) : Buf × Bool :=
-  if owedLen b + more.size > cap then (b, true) else ({ bytes := b.bytes ++ more }, false)
+  if admits cap (owedLen b) more.size then ({ bytes := b.bytes ++ more }, false) else (b, true)
 
 /-- Drop the `n` bytes the writer got out, clamped to what was owed. Called once
 per flush with the loop's total, so the written prefix is never retained. -/
@@ -110,6 +115,7 @@ def queue : Buf.Queue where
   B := Buf.Buf
   empty := Buf.Buf.empty
   offer := Buf.bufOffer
+  admits := Buf.admits
   advance := Buf.bufAdvance
   owed := Buf.owedLen
   pending := Buf.writeFrom

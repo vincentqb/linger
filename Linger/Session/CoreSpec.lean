@@ -1307,9 +1307,9 @@ structure Conn where
   closeBy : Option Nat
   deriving DecidableEq, Repr
 
-/-- What a daemon hands its new image beside the session's state: the descriptors it keeps open
-across the exec, by number, its program's id, what it still owes its program and its
-connections, and who asked. -/
+/-- What a daemon hands on beside the session's state, to the image that replaces it or to the next
+worker (`Hold.Start`): the descriptors it holds of the session, by number, its program's id, what it
+still owes its program and its connections, and who asked for the image. -/
 structure World where
   /-- The listening socket at the session's path. -/
   listenFd : Nat
@@ -1322,13 +1322,14 @@ structure World where
   it: the daemon hears its end and signals it through this descriptor. A handoff of a format
   before 8 holds none. -/
   programFd : Option Nat := none
-  /-- The signal pipe's read end and write end. -/
+  /-- The signal pipe's read end and write end, both 0 for none. -/
   signals : Nat × Nat
   /-- The descriptors that hold the session's locks. -/
   locks : List Nat
   /-- Every connection the daemon owns, in admission order. -/
   conns : List Conn
-  /-- The bytes the daemon still owes its program, in order. -/
+  /-- The bytes the daemon still owes its program, in order: none of a session whose holder keeps
+  them (`Hold.Start.owed`). -/
   ptyIn : List UInt8
   /-- Whether the session's program is its login shell: it started with no command. -/
   login : Bool
@@ -1336,8 +1337,9 @@ structure World where
   asker : Nat
   deriving DecidableEq, Repr
 
-/-- Every descriptor a handoff names, which its new image reads from: the listening socket, the
-pty, both ends of the signal pipe, the locks, every connection and the program's pidfd, if any. -/
+/-- Every descriptor a handoff names, which its new image serves the session with: the listening
+socket, the pty, both ends of the signal pipe, the locks, every connection and the program's pidfd,
+if any. -/
 @[expose]
 def World.fds (w : World) : List Nat :=
   [w.listenFd, w.ptyFd, w.signals.1, w.signals.2] ++ w.locks ++ w.conns.map (·.fd) ++
@@ -1347,9 +1349,13 @@ def World.fds (w : World) : List Nat :=
 @[expose]
 def magic : List UInt8 := [0x4C, 0x4E, 0x47, 0x48]
 
-/-- The format of the handoffs this version writes. -/
+/-- The format of the handoffs this version writes, in which a worker packs its session for its
+holder and for the image an upgrade replaces it with (`Machine.pack`). Its layout is format 16's: it
+is a format of its own since what the image that replaces a worker is started as is new too
+(`Hold.Talk.begins`), so that no worker replaces itself with a binary that would not take its place
+as one. -/
 @[expose]
-def version : Nat := 16
+def version : Nat := 17
 
 /-- The formats of the handoffs this version reads: every format from the first to the one it
 writes, so that a newer version reads every older format, and a daemon hands its session only to
@@ -2211,7 +2217,51 @@ def references : List Reference :=
             { listenFd := 12, ptyFd := 17, childPid := 1859387, programFd := none,
               signals := (15, 16), locks := [3, 11, 13],
               conns := [{ fd := 18, owed := [], closeBy := none }], ptyIn := [], login := false,
-              asker := 18 } } }]
+              asker := 18 } } },
+    { format := 17, bytes := Frozen.handoff17,
+      loaded :=
+        {
+          peers :=
+            [{ id := 16, cols := 80, rows := 24, attached := false, mode := .writable, seq := 0,
+               waiting := false, dropped := 0 }],
+          snapshot := Frozen.snapshot17, scan := .ground,
+          status :=
+            { progress := none, running := false, unseen := false, asks := false, askedAt := none },
+          owned :=
+            { title := "t17", asks := false, notice := none,
+              commands := { running := none, finished := none },
+              observed :=
+                some
+                  { nowMs := 555220279, wallS := 1798263926, login := false,
+                    foreground :=
+                      some { pid := 3385058, argv := ["sleep", "7474"], dir := "/usr/include" },
+                    echo := some false },
+              ready := false, status := none, progress := none },
+          wake := some 555279757,
+          record :=
+            [("name", "w17"), ("pid", "3385058"), ("created", "1798263925"),
+              ("cmd",
+                "sh -c stty -echo; read x; printf '\\033]2;t17\\007v1\\r\\nv2\\r\\nv3'; \
+                exec sleep 7474"),
+              ("start_dir", "/usr/include"), ("clients", "0"), ("unseen", "false"),
+              ("running", "false"), ("asks", "false"), ("behind", "0"), ("progress", "none"),
+              ("cols", "6"), ("rows", "3"), ("cursorx", "2"), ("cursory", "2"), ("alt", "false"),
+              ("outseq", "1"), ("savefailed", "false"), ("savelate", "false"),
+              ("lastsave", "1798263925"), ("title", "t17"), ("idle", "0"),
+              ("lastout", "1798263926"), ("fg", "sleep 7474"), ("fgpid", "3385058"),
+              ("fgdir", "/usr/include"), ("echo", "false"), ("ready", "false"),
+              ("started_by", "cli")],
+          metadata :=
+            [("name", "w17"), ("pid", "3385058"), ("created", "1798263925"),
+              ("cmd",
+                "sh -c stty -echo; read x; printf '\\033]2;t17\\007v1\\r\\nv2\\r\\nv3'; \
+                exec sleep 7474"),
+              ("start_dir", "/usr/include")],
+          world :=
+            { listenFd := 12, ptyFd := 17, childPid := 3385058, programFd := none,
+              signals := (14, 15), locks := [3, 11, 13],
+              conns := [{ fd := 16, owed := [], closeBy := none }], ptyIn := [], login := false,
+              asker := 16 } } }]
 
 end Linger.Session.Handoff
 
@@ -2220,9 +2270,10 @@ namespace Linger.Session.Upgrade
 /-! ## What an upgrade's probes print and how a daemon reads them
 
 Before a daemon replaces its image with the binary an upgrade names, it runs that binary as
-`__handoff-formats`, which prints the formats it reads, and as `__handoff-takes PATH`, which prints
-whether it takes the handoff written for it, and reads what each printed, holding no more of it than
-the cap. -/
+`__handoff-formats`, which prints the formats it reads, and reads what it printed, holding no more
+of it than the cap. The daemon of a linger before 607, which leaves its session in a file for the
+image that replaces it, then runs it as `__handoff-takes PATH`, which prints whether it takes the
+handoff there. -/
 
 /-- What a binary's probe prints: the formats it reads, in order, separated by spaces. -/
 @[expose]
@@ -2246,14 +2297,6 @@ or the line `no`. -/
 @[expose]
 def takesLine (took : Bool) : String := if took then "yes\n" else "no\n"
 
-/-- The answer a binary asked whether it takes a handoff printed, `bytes`: `some true` for exactly
-the line `yes`, `some false` for exactly the line `no`, and `none` for any other text
-(`answerText`, `readTakes_takesLine`). -/
-@[expose]
-def readTakes (bytes : ByteArray) : Option Bool :=
-  let text := answerText bytes
-  if text = takesLine true then some true else if text = takesLine false then some false else none
-
 /-- The most bytes a probe's answer holds. Every answer a build has given fits: the longest, the
 formats `1 2 3 4 5 6 7 8 9` and a newline, takes eighteen bytes, and a list of formats fits until it
 names a thousand of three digits. A daemon refuses a binary whose probe prints more, and kills it
@@ -2273,12 +2316,6 @@ while they fit the cap, or `none` once they pass it, when the daemon refuses the
 @[expose]
 def gather (held chunk : ByteArray) : Option ByteArray :=
   if held.size + chunk.size ≤ answerCap then some (held ++ chunk) else none
-
-/-- The probes an upgrade runs of the binary it names before its exec: which handoff formats it
-reads, and whether it takes the handoff. Each waits `probeMs` for its answer, and `probeMs` more
-for its kill's end. -/
-@[expose]
-def probes : Nat := 2
 
 end Linger.Session.Upgrade
 
@@ -2461,10 +2498,11 @@ def run {B : Type} (empty : B) (offer : Nat → B → ByteArray → B × Bool) (
       | .flush n => (advance h.1 n, h.2.1, h.2.2 ++ (pending h.1).extract 0 n))
     (empty, .empty, .empty)
 
-/-- **A byte queue**, as the daemon keeps a session's input to its program: its states (`B`) and
-the empty one (`empty`), a capped offer of a frame (`offer`), which says whether the queue refused
-it, a flush of the bytes written (`advance`), and the bytes it owes (`owed`) and holds
-(`pending`). -/
+/-- **A byte queue**, as a session's holder keeps its input to its program: its states (`B`) and the
+empty one (`empty`), a capped offer of a frame (`offer`), which says whether the queue refused it,
+and whether it takes a frame (`admits`), which the session's worker asks before it hands its holder
+one, a flush of the bytes written (`advance`), and the bytes it owes (`owed`) and holds (`pending`).
+-/
 structure Queue where
   /-- The queue's states. -/
   B : Type
@@ -2472,6 +2510,8 @@ structure Queue where
   empty : B
   /-- The queue once a frame is offered under the cap, and whether it refused the frame. -/
   offer : Nat → B → ByteArray → B × Bool
+  /-- Whether a queue under the cap that owes so many bytes takes a frame of so many. -/
+  admits : Nat → Nat → Nat → Bool
   /-- The queue once the given number of bytes written are dropped. -/
   advance : B → Nat → B
   /-- How many bytes the queue owes. -/
@@ -2482,10 +2522,11 @@ structure Queue where
 /-- **The program reads exactly the input its queue accepted** (`queue_exact`), of a queue (`Q`)
 that a session's input is kept in, which starts `empty`, takes capped offers (`offer`), flushes
 (`advance`), and owes (`owed`) and holds (`pending`) bytes, to a program that reads the bytes it is
-written as `reads` delivers them: after any operations under any cap, the bytes the queue handed
-the kernel, as a raw program reads them, followed by those it holds, are the input it accepted
-(`run`), so it accepts or refuses each frame whole; it refuses a frame exactly when holding it
-would pass the cap; and it owes what it holds, never more than the cap. -/
+written as `reads` delivers them: after any operations under any cap, the bytes the queue handed the
+kernel, as a raw program reads them, followed by those it holds, are the input it accepted (`run`),
+so it accepts or refuses each frame whole; it refuses a frame exactly when holding it would pass the
+cap, as whoever counts what it owes tells without it (`admits`); and it owes what it holds, never
+more than the cap. -/
 @[expose, reducible]
 def QueueExact (Q : Queue) (reads : Pty.Mode → ByteArray → ByteArray) : Prop :=
   ∀ (cap : Nat) (ops : List Op) (frame : ByteArray),
@@ -2494,6 +2535,7 @@ def QueueExact (Q : Queue) (reads : Pty.Mode → ByteArray → ByteArray) : Prop
         (run Q.empty Q.offer Q.advance Q.pending cap ops).2.1 ∧
       ((Q.offer cap (run Q.empty Q.offer Q.advance Q.pending cap ops).1 frame).2 = true ↔
         cap < Q.owed (run Q.empty Q.offer Q.advance Q.pending cap ops).1 + frame.size) ∧
+      (∀ owed size, Q.admits cap owed size = true ↔ owed + size ≤ cap) ∧
       Q.owed (run Q.empty Q.offer Q.advance Q.pending cap ops).1 =
         (Q.pending (run Q.empty Q.offer Q.advance Q.pending cap ops).1).size ∧
       Q.owed (run Q.empty Q.offer Q.advance Q.pending cap ops).1 ≤ cap
@@ -3099,14 +3141,6 @@ waiting for the save's end. -/
 @[expose]
 def lateMs : Nat := 5000
 
-/-- The longest an upgrade holds its session still while the writes its exec waits for are in
-flight: five seconds, after which the daemon refuses the upgrade and serves on. An upgrade's fence
-alone waits by the clock: the image that takes the session over starts from the state the handoff
-holds, so that the daemon steps nothing between the handoff and the exec, and a disk that never
-answered would hold the session still for good. -/
-@[expose]
-def stillMs : Nat := 5000
-
 /-- The margin each client's patience keeps over the longest path to a fence's answer: one reply's
 silence (`replyMs`), the longest a client's last look waits for its answer. -/
 @[expose]
@@ -3122,8 +3156,6 @@ inductive Kind where
   | record
   /-- The name's final screen: its save, or its removal. -/
   | final
-  /-- An upgrade's handoff: its save, or its removal. -/
-  | handoff
   /-- The lines of the daemon's log that its loop handed its log's writer, on disk once the writer
   has written each, with the notes of those it dropped. -/
   | log
@@ -3131,7 +3163,7 @@ inductive Kind where
 
 /-- Every kind of a daemon's disk writes, each once. -/
 @[expose]
-def kinds : List Kind := [.checkpoint, .record, .final, .handoff, .log]
+def kinds : List Kind := [.checkpoint, .record, .final, .log]
 
 /-- The points at which a daemon waits for its writes before it goes on, each named for what it
 guards. -/
@@ -3139,53 +3171,47 @@ inductive Fence where
   /-- A new program's start, once its running record is in place and the name's earlier final
   screen is gone. -/
   | begin
-  /-- An upgrade's exec, once each write in flight is on disk, its checkpoint, its handoff and the
-  lines of its log among them. -/
-  | replace
   /-- Giving the name up, once the checkpoint, the end record and the final screen are on disk, each
   save of them flushed. -/
   | release
-  /-- The end of the daemon's process, once its log holds each line its loop offered it. -/
+  /-- The end of a daemon's image, by its process's end or by the exec that replaces it, once its
+  log holds each line its loop offered it and none of its other writes is under way. -/
   | exit
   deriving Repr, DecidableEq
 
 /-- Whether a fence waits for a write of a kind in flight: a new program's start, for its running
 record and the removal of the name's earlier final screen, neither flushed to the device, and for no
-save: a start waits for no checkpoint, and its session's first save follows it; an upgrade's exec,
-for each write in flight, the lines of its log among them, so that the image it replaces loses no
-line of its log; giving the name up, for each write in flight but the lines of its log, so that a
-log that stalls holds up no name; and the end of the daemon's process, for those lines, the writes
-that outlive its name. Telling how a session ended waits for no write: its daemon answers of the
-ended session from memory for as long as it holds the name, and gives it up only once the final
-screen is on disk. -/
+save: a start waits for no checkpoint, and its session's first save follows it; giving the name up,
+for each write in flight but the lines of its log, so that a log that stalls holds up no name; and
+the end of a daemon's image, for every one: for those lines, so that none is lost with it, and for
+the others, since an exec first ends each thread of the image it replaces, and a thread that waits
+on a disk ends only once the disk answers, so that an exec over a write in flight would hold the
+session up for as long as the disk takes, while a daemon that waits for the write serves on. The
+image that replaces one saves its session anew as it starts. Telling how a session ended waits for
+no write: its daemon answers of the ended session from memory for as long as it holds the name, and
+gives it up only once the final screen is on disk. -/
 @[expose]
 def waitsFor : Fence → Kind → Bool
   | .begin, .record => true
   | .begin, .final => true
   | .begin, _ => false
-  | .replace, _ => true
   | .release, .log => false
   | .release, _ => true
-  | .exit, .log => true
-  | .exit, _ => false
+  | .exit, _ => true
 
 /-- Whether a save of a kind that a fence waits for is flushed to the device before the fence
-decides: a save of the checkpoint, the end record or the final screen at a fence that gives
-something up, the name or the image, which whoever takes it next finds on the device. A start of a
-program, which answers a person, waits for no flush: what it waits for is placed whole, where every
-process on the host reads it, so that a device slow to flush holds up no answer, and the flushed
-save of what a start that began placed follows the answer, which giving the name up waits for as
-for each write in flight (`waitsFor`); a start that began nothing puts back what the name held, and
-flushes nothing. An upgrade's handoff, which the image that replaces this one reads at once and
-which outlives no crash, and the lines of a log are flushed at no fence, and neither is a
-removal. -/
+decides: a save of the checkpoint, the end record or the final screen at the fence that gives the
+name up, which whoever takes it next finds on the device. A start of a program, which answers a
+person, waits for no flush: what it waits for is placed whole, where every process on the host reads
+it, so that a device slow to flush holds up no answer, and the flushed save of what a start that
+began placed follows the answer, which giving the name up waits for as for each write in flight
+(`waitsFor`); a start that began nothing puts back what the name held, and flushes nothing. The
+lines of a log are flushed at no fence, and neither is a removal. -/
 @[expose]
 def flushes : Fence → Kind → Bool
   | .begin, _ => false
   | .exit, _ => false
-  | _, .handoff => false
-  | _, .log => false
-  | .replace, _ => true
+  | .release, .log => false
   | .release, _ => true
 
 /-- How the last write of a kind that a daemon asked stands. -/
@@ -3211,12 +3237,11 @@ def anyFailed (f : Fence) (w : Kind → Stands) : Bool :=
   kinds.any fun k => waitsFor f k && w k == .failed
 
 /-- Whether what a fence guards goes ahead though a write it waited for failed: giving the name up
-and the end of the process, which no later write would make good, and which the daemon's log tells;
-and neither a program's start nor an upgrade's exec, which a write that failed refuses. -/
+and the end of an image, which no later write would make good, and which the daemon's log tells; and
+not a program's start, which a write that failed refuses. -/
 @[expose]
 def survives : Fence → Bool
   | .begin => false
-  | .replace => false
   | .release => true
   | .exit => true
 
@@ -3230,12 +3255,11 @@ def decides (f : Fence) (w : Kind → Stands) : Option Bool :=
 
 /-- Whether a fence whose guarded step was refused puts back a write of a kind that landed: a
 refused start's, its running record and the removal of the name's earlier final screen, so that the
-name holds what it held; and a refused upgrade's handoff, which no image will read. -/
+name holds what it held. -/
 @[expose]
 def undoes : Fence → Kind → Bool
   | .begin, .record => true
   | .begin, .final => true
-  | .replace, .handoff => true
   | _, _ => false
 
 /-- What the disk holds of a kind once a fence's writes are over, of how the last write of each kind
@@ -3257,8 +3281,8 @@ foreground and an upgrade's probe of a binary. Its sockets, its
 program's terminal, its pipes, its signals, those it sends its program among them, and its clocks
 wait on neither, and its loop uses them itself. -/
 inductive Call where
-  /-- A write of this kind, or a removal: a save, the end record, the final screen, an upgrade's
-  handoff, or lines of its log. -/
+  /-- A write of this kind, or a removal: a save, the end record, the final screen, or lines of its
+  log. -/
   | write (k : Disk.Kind)
   /-- A refresh of the times of the files it keeps where a cleaner may clean, its sockets and its
   locks (`Process.refreshed`). -/
@@ -3302,8 +3326,6 @@ def Call.writer : Call → Writer
 inductive Await where
   /-- It never waits for it: it hears the call's end in a later round. -/
   | never
-  /-- It waits for it only before an upgrade's exec, this many milliseconds at most. -/
-  | upgrade (ms : Nat)
   /-- It waits for it this many milliseconds at most. -/
   | upTo (ms : Nat)
   deriving Repr, DecidableEq
@@ -3361,15 +3383,14 @@ and record fields a start gives and the status of a program that could not start
 of whose first writes failed; how a command hands its environment to the daemon it begins and how
 much of it the daemon reads, and how, and how long it waits for each part; the descriptors an
 upgrade's exec keeps, whether a binary takes a handoff and whether an upgrade proceeds, what a
-binary's probes print and how a daemon reads them, and how much of a probe's answer it reads and
-holds; what a session's daemon listens on, and which of its files' times it refreshes, and when;
-what a daemon that takes a session over from one that hands nothing over does next; what its fences
-decide of its writes, whether those a fence waits for are flushed before it decides and which a
-refusal puts back, when it tells a save late, and how long an upgrade holds its session still for
-its writes and what bars one; and the threads it starts as its image starts and how long after a try
-to start one that failed it tries again, which of them its loop hands each call that can wait on a
-disk or on another process to and how it waits for each, and how it holds the lines of its log for
-their writer. -/
+binary's probes print and how a daemon reads the formats one reads, and how much of a probe's answer
+it reads and holds; what a session's daemon listens on, and which of its files' times it refreshes,
+and when; what a daemon that takes a session over from one that hands nothing over does next; what
+its fences decide of its writes, whether those a fence waits for are flushed before it decides and
+which a refusal puts back, and when it tells a save late; and the threads it starts as its image
+starts and how long after a try to start one that failed it tries again, which of them its loop
+hands each call that can wait on a disk or on another process to and how it waits for each, and how
+it holds the lines of its log for their writer. -/
 structure Process where
   /-- What a kill asks of the session's program, of whether a kill had asked it to end before. -/
   stop : Bool → Stop.Ask
@@ -3482,12 +3503,12 @@ structure Process where
   /-- The descriptors an upgrade's exec keeps open for the new image, of what the daemon hands
   it. -/
   kept : Handoff.World → List Nat
-  /-- Whether this binary takes a handoff's bytes over, as it answers a daemon that asks it before
-  the exec. -/
+  /-- Whether this binary takes a handoff's bytes over, as it answers the daemon of an older linger,
+  which asks it before the exec. -/
   takes : List UInt8 → Bool
-  /-- Whether a daemon hands its session to a binary whose probes answered the formats it reads
-  and whether it takes the handoff written for it, each `none` when it gave no such answer. -/
-  proceeds : Option (List Nat) → Option Bool → Bool
+  /-- Whether a daemon hands its session to a binary whose probe answered the formats it reads,
+  `none` when it gave no such answer. -/
+  proceeds : Option (List Nat) → Bool
   /-- What this binary prints when a daemon asks which handoff formats it reads. -/
   formatsText : String
   /-- The formats a daemon reads in what a binary printed when asked which it reads, `none` for an
@@ -3495,9 +3516,6 @@ structure Process where
   readFormats : ByteArray → Option (List Nat)
   /-- What this binary prints when a daemon asks whether it takes a handoff, of its answer. -/
   takesLine : Bool → String
-  /-- The answer a daemon reads in what a binary printed when asked whether it takes a handoff,
-  `none` for any other text. -/
-  readTakes : ByteArray → Option Bool
   /-- The most bytes a daemon holds of what a probe printed. -/
   answerCap : Nat
   /-- How many bytes a daemon reads next of what a probe printed, of what it holds of it. -/
@@ -3537,17 +3555,12 @@ structure Process where
   takeover : List Bool → Takeover.Next
   /-- How long, in milliseconds, after a daemon asked a save it tells that the save is late. -/
   lateMs : Nat
-  /-- The longest, in milliseconds, an upgrade holds its session still while the writes its exec
-  waits for are in flight, before the daemon refuses it. -/
-  stillMs : Nat
   /-- What a fence decides of how the last write of each kind stands: nothing yet, `none`, or
   whether what it guards goes ahead. -/
   fenceDecides : Disk.Fence → (Disk.Kind → Disk.Stands) → Option Bool
   /-- Whether a daemon puts back a write of a kind that landed at a fence, of whether what the fence
   guards went ahead. -/
   putsBack : Disk.Fence → Bool → Disk.Kind → Bool
-  /-- Whether a daemon refuses an upgrade at once, of how the last write of each kind stands. -/
-  bars : (Disk.Kind → Disk.Stands) → Bool
   /-- Whether a save of a kind that a fence waits for is flushed to the device before the fence
   decides. -/
   fenceFlushes : Disk.Fence → Disk.Kind → Bool
@@ -3596,6 +3609,17 @@ def nap (P : Process) : Option Nat → Nat
   | none => P.failedNapMs
   | some before => min P.failedNapCapMs (2 * before)
 
+/-- How soon after its start a session's worker that ended is one that failed (`soon`): 10 s. It
+decides only what the holder starts next and how long it naps before (`Hold.Effect.run`), so that
+one that ends at something every worker does as it begins is not started again and again. -/
+@[expose]
+def soonMs : Nat := 10000
+
+/-- Whether a session's worker that ended at `now` ended soon after it was started, or, one that an
+upgrade gave a new image, soon after that image said that it is here. -/
+@[expose]
+def soon (started now : Nat) : Bool := decide (now < started + soonMs)
+
 /-- Whether a daemon's log tells a failed round at `now`, of the one time it keeps, when its log
 last told one, `none` before it told any: the first, and then one at most each
 `Process.failedLogMs`, saying how many failed since the line before, so that neither a failure
@@ -3630,9 +3654,9 @@ namespace Disk
 decides once none of the writes it waits for (`waitsFor`) is in flight, and never before, of how
 each ended and of nothing else, as `decides` says. No clock decides one, so that a disk that is only
 slow refuses nothing, no fence goes ahead over a write in flight, and a write that will never land
-lets a release go once it failed; an upgrade's exec and the end of the process, which wait for the
-lines of the log, lose none of them; and giving the name up waits for none, so that a log that
-stalls holds up no name. -/
+lets a release go once it failed; the end of an image, by its process's end or by an exec, which
+waits for every write, loses no line of the log, and no exec stands still at a write that a disk
+holds up; and giving the name up waits for no line, so that a log that stalls holds up no name. -/
 @[expose, reducible]
 def LastWriteDecides (P : Process) : Prop := ∀ f w, P.fenceDecides f w = decides f w
 
@@ -3640,8 +3664,8 @@ def LastWriteDecides (P : Process) : Prop := ∀ f w, P.fenceDecides f w = decid
 once a fence's writes are over, the disk holds, of each kind, what a write that landed wrote, and
 what it held before where the write failed, or where the daemon refused what the fence guards and
 the write is that step's own (`undoes`): a refused start leaves its name's record and final screen
-as they were, and a refused upgrade no handoff; and a step that went ahead, or a write that is not
-its own, as an ending's record or an upgrade's checkpoint, is never put back. -/
+as they were; and a step that went ahead, or a write that is not its own, as an ending's record, is
+never put back. -/
 @[expose, reducible]
 def RefusedLeavesNothing (P : Process) : Prop :=
   ∀ (f : Fence) (ahead : Bool) (w : Kind → Stands) (before writes : Kind → Option (List UInt8))
@@ -3651,9 +3675,9 @@ def RefusedLeavesNothing (P : Process) : Prop :=
 
 /-- **A fence flushes where it gives something up, and only there** (`flushes_follow`), of a
 daemon's process (`P`): a save a fence waits for is flushed to the device before the fence decides
-exactly where `flushes` says, at the fences that give the name or the image up, so that starting a
-program waits only until what it waits for is in place, and the flushed save of what it placed
-follows its answer. -/
+exactly where `flushes` says, at the fence that gives the name up, so that starting a program waits
+only until what it waits for is in place, and the flushed save of what it placed follows its answer.
+-/
 @[expose, reducible]
 def FlushesFollow (P : Process) : Prop := P.fenceFlushes = flushes
 
@@ -3661,19 +3685,14 @@ end Disk
 
 namespace Loop
 
-/-- How a daemon's loop waits for each call it hands off, of its process (`P`): for a write, only
-before an upgrade's exec, `P.stillMs` at most, since the daemon steps no event between an upgrade's
-handoff and its exec, and at no other fence, where it goes on serving until the last write decides
-(`last_write_decides`); for a refresh and a name, never; for a look, `lookMs` at most, and then it
-answers as for a look that failed; and for a probe, its answer and then its kill's end, `P.probeMs`
-each, as an upgrade's path counts them. -/
+/-- How a daemon's loop waits for each call it hands off: for a look at its program's foreground,
+`lookMs` at most, and then it answers as for a look that failed; and for any other, a write, a
+refresh, a name or an upgrade's probe, never, since a later round hears its end, and it goes on
+serving meanwhile, at a fence too (`last_write_decides`). -/
 @[expose]
-def awaitsOf (P : Process) : Call → Await
-  | .write _ => .upgrade P.stillMs
-  | .refresh => .never
-  | .name => .never
+def awaitsOf : Call → Await
   | .look => .upTo lookMs
-  | .probe => .upTo (P.probeMs + P.probeMs)
+  | _ => .never
 
 /-- **No file system holds up a daemon's loop** (`loop_off_disk`), of its process (`P`): every call
 its loop would make that can wait on a disk or on another process, a write or a removal of its
@@ -3686,18 +3705,14 @@ failed as it naps after a failed round (`Failures.nap`), so that a host that sta
 costs it a try a second, and the thread is back within a second of the host's having room; calls
 that wait on different things, the disk and the device its saves flush to, the log, another
 process's memory or a binary it runs (`Call.writer`), go to different threads, so that none waits
-behind another; and its loop waits for a call only as `awaitsOf` says, so that a disk or a process
-that stalls holds up its answers to its clients and the output it relays no longer than that: before
-an upgrade's exec, `P.stillMs`; for a look, `lookMs`; and for an upgrade's probe, `P.probeMs +
-P.probeMs`; and while an upgrade's handoff, or its removal, is in flight, it refuses every other
-upgrade at once (`P.bars`), so that a disk that stalls holds the session still once, and not once
-for each command that asks to hand it over. -/
+behind another; and its loop waits for a call only as `awaitsOf` says, so that a process that stalls
+holds up its answers to its clients and the output it relays no longer than a look's `lookMs`, and a
+disk never does, an upgrade's among them. -/
 @[expose, reducible]
 def OffDisk (P : Process) : Prop :=
   (∀ c : Call, ∃ w ∈ P.writers, P.callOn c = some w) ∧
     (∀ c c' : Call, c.writer ≠ c'.writer → P.callOn c ≠ P.callOn c') ∧
-    (∀ c : Call, P.awaits c = awaitsOf P c) ∧
-    P.restartAfter = Failures.nap P ∧ ∀ w, P.bars w = (w .handoff == .running)
+    (∀ c : Call, P.awaits c = awaitsOf c) ∧ P.restartAfter = Failures.nap P
 
 /-- The bytes of the lines a daemon holds for its log, of a measure of each line's (`size`). -/
 @[expose]
@@ -3772,9 +3787,9 @@ log that stalls holds up no answer and fills no memory; a line joins the queue w
 the lines it holds and is otherwise dropped, and a line that joined is never dropped later
 (`keptOf`); once the writer has written all the queue holds, its log holds each line that joined, in
 the order offered, and tells between any two of them, and after the last, as many lines dropped as
-were dropped there (`tally`, `told`), and no note of none dropped. An upgrade's exec and the end of
-the daemon's process wait until the writer has written them all, and giving the name up waits for
-none of them (`last_write_decides`). -/
+were dropped there (`tally`, `told`), and no note of none dropped. The end of an image, by its
+process's end or by an exec, waits until the writer has written them all, and giving the name up
+waits for none of them (`last_write_decides`). -/
 @[expose, reducible]
 def LinesTold (P : Process) : Prop :=
   P.logCap = logCap ∧
@@ -4038,9 +4053,13 @@ structure Machine (V Plan : Type) where
   endingFields : Ending → List (String × String)
   /-- The terminal a boot starts from: a resume's loaded one, or a fresh one. -/
   bootVt : Option V → V
-  /-- The handoff a state saves, with what the old image keeps for it; none for a state a
-  handoff would lose part of. -/
+  /-- The handoff a state saves, with what the old image keeps for it; none for a state that ended.
+  -/
   save : State → Handoff.World → Option (List UInt8)
+  /-- `save`, in a byte array, as a worker packs its session for its holder. -/
+  pack : State → Handoff.World → Option ByteArray
+  /-- `load`, of a byte array. -/
+  unpack : ByteArray → Option (State × Handoff.World)
 
 namespace Machine
 

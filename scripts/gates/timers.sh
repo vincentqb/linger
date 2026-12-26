@@ -1,12 +1,13 @@
-# Suite fixed-sleep ratchet: load changes latency, never results, so a check waits for the event
-# it checks (`await`, `Client.awaitText`, `Client.awaitFrame`) under a hang guard only. The sleeps
-# left are negative-assertion windows, which load can make miss what they look for but never
-# fail, fixture pacing and lower bounds, which load only lengthens, and the harness's poll
-# intervals. Both ratchets count the suites, under Verify/ and each component's Suites/, but not
-# lingertest's shim smoke test, which they never counted. The quiet suite's windows are a
-# daemon's own wakeups, counted once every event before them was handled and every thread
-# sleeps, and a poll with no timeout that must keep waiting, which only time passing can show.
-SUITE_SLEEP_CAP=17
+# Suite fixed-sleep ratchet: load changes latency, never results, so a check waits for the event it
+# checks (`await`, `Client.awaitText`, `Client.awaitFrame`) under a hang guard only. The sleeps left
+# are negative-assertion windows, which load can make miss what they look for but never fail,
+# fixture pacing and lower bounds, which load only lengthens, and the harness's poll intervals; the
+# image of a worker that ends soon after its start lives over a second first (`--brief-worker`), a
+# lower bound. Both ratchets count the suites, under Verify/ and each component's Suites/, but not
+# lingertest's shim smoke test, which they never counted. The quiet suite's windows are a daemon's
+# own wakeups, counted once every event before them was handled and every thread sleeps, and a poll
+# with no timeout that must keep waiting, which only time passing can show.
+SUITE_SLEEP_CAP=18
 es_n="$(code_count 'IO[.]sleep([^[:alnum:]_]|$)' 'Verify/*' 'Linger/*/Suites/*' \
   ':!Linger/Os/Suites/Shim.lean')"
 [ "$es_n" -le "$SUITE_SLEEP_CAP" ] \
@@ -141,35 +142,41 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     byte of them for replySilenceMs (`Outbox.flush`), and, once its hold filled, what its
 #     terminal still holds, until it held nothing for 100 ms, for at most replyMs (10 s)
 #     (`drained`).
-#   Session/WorldCode/Daemon, Daemon/Loop and Daemon/Writers: the loop, until an event or a
+#   Session/WorldCode/Daemon/Hold: the holder's loop, until an event or a deadline: when its next
+#     worker is due, at once after one that ended, and, once two in a row failed, ending soon after
+#     their start or having said no round, as long after the last as a nap after a failed round
+#     (`Hold.Effect.run`, `Failures.soon`); the next try at its log's thread where that could not
+#     start, as below; and, on a host where it has no signal pipe, a look whether its program or a
+#     worker ended, once a second while the program's terminal is open and every reapWaitMs, 10 ms
+#     doubling up to a second, once it closed. After a round of its loop or of its worker's that
+#     failed, a nap of failedNapMs (100 ms), doubling while the rounds fail in a row up to
+#     failedNapCapMs (1 s) (`Failures.nap`, `Rounds.after`).
+#   Session/WorldCode/Daemon, Daemon/Loop and Daemon/Writers: the worker's loop, until an event or a
 #     deadline, at the latest the next refresh of the times of the files it keeps where a cleaner
-#     may clean, an hour after the last (`refreshMs`), and while a write it handed the disk's
-#     thread is in flight, a look whether it ended every saveCheckMs (50 ms); an ended session's
-#     rounds until its name is free, each stepping every event (`endedRound`): until those its
-#     ending told read it, of at most saveCheckMs each, for at most drainTimeoutMs (10 s)
-#     (`drain`), and until its last writes are over and its program has ended, with no deadline, of
-#     at most releaseCheckMs (10 ms) each while a write is in flight, and of saveCheckMs once it
-#     has held the name for lateMs (5 s), when it says what it waits for, and with none but an
-#     event once that is the program's end alone (`release`); after a round of either that failed,
-#     a nap of failedNapMs (100 ms), doubling while the rounds fail in a row up to failedNapCapMs
-#     (1 s) (`Failures.nap`); a writer's thread that could not start, tried again at a deadline of
-#     the loop's poll and never after a nap, as long after each try that failed
-#     (`Process.restartAfter`, `Writers.restart`); a held startup claim, while no daemon whose
-#     session is live holds the name, every 10 ms for at most claimWaitMs (10 s), each ask of a
-#     daemon's `info` then waiting no longer; a start's first writes, whose end wakes it, with no
-#     deadline, saying once
-#     that it waits after a second in which it looks every millisecond; a loop's writes still in
-#     flight once it ended by an error, as a start's, looking every 10 ms in that second
-#     (`Offloop.finish`); an upgrade's writes, every 10 ms for at most stillMs (5 s), since the
-#     session stands still meanwhile; the loop's wait for a call it handed a writer's thread
-#     (`Process.awaits`): a look at its program's foreground, every millisecond for at most lookMs
-#     (100 ms), and a probe, every 10 ms for at most twice probeMs (20 s); each probe of the binary
-#     an upgrade names, whether it reads the handoff's format and whether it takes the handoff,
-#     every 10 ms for at most probeMs (10 s) for its end and its output's, and the reap of one that
-#     has not answered, killed with its process group, as often and as long; a writer's thread
-#     waits for its next call with no timeout, and only a call or its daemon's end wakes it; and as
-#     the daemon ends, the end of its log's last line, which wakes it, with no deadline
-#     (`Writers.stop`).
+#     may clean, an hour after the last (`refreshMs`), and while a write it handed the disk's thread
+#     is in flight, a look whether it ended every saveCheckMs (50 ms); an ended session's rounds
+#     until its name is free, each stepping every event (`endedRound`): until those its ending told
+#     read it, of at most saveCheckMs each, for at most drainTimeoutMs (10 s) (`drain`), and until
+#     its last writes are over and its program has ended, with no deadline, of at most
+#     releaseCheckMs (10 ms) each while a write is in flight, and of saveCheckMs once it has held
+#     the name for lateMs (5 s), when it says what it waits for, and with none but an event once
+#     that is the program's end alone (`release`); a writer's thread that could not start, tried
+#     again at a deadline of the loop's poll and never after a nap, as long after each try that
+#     failed (`Process.restartAfter`, `Writers.restart`); a worker's start, for what its holder
+#     tells it, and an upgrade's last look, for the rest of what it told, with no timeout, since a
+#     holder that ends closes their channel (`Rt.listen`); a held startup claim, while no daemon
+#     whose session is live holds the name, every 10 ms for at most claimWaitMs (10 s), each ask of
+#     a daemon's `info` then waiting no longer; a start's first writes, whose end wakes it, with no
+#     deadline, saying once that it waits after a second in which it looks every millisecond; a
+#     loop's writes still in flight once it ended by an error, as a start's, looking every 10 ms in
+#     that second (`Offloop.finish`); the loop's wait for a call it handed a writer's thread
+#     (`Process.awaits`): a look at its program's foreground alone, every millisecond for at most
+#     lookMs (100 ms); each probe of the binary an upgrade names, whether it reads the formats the
+#     session is handed in, every 10 ms for at most probeMs (10 s) for its end and its output's, and
+#     the reap of one that has not answered, killed with its process group, as often and as long; a
+#     writer's thread waits for its next call with no timeout, and only a call or its daemon's end
+#     wakes it; and as the daemon ends, the end of its log's last line, which wakes it, with no
+#     deadline (`Writers.stop`).
 #   Session/WorldCode/Inventory: an info reply, as its asker waits (`Client.Waiting`), then, past
 #     its caller's deadline, reads of what waits, at most the reply's cap and a frame more; and a
 #     listing's, all of them in one poll until one brings something or a daemon that told nothing
@@ -222,7 +229,7 @@ Linger/App/WorldCode/Serve.lean: let revents ← poll fds (if now.opened then #[
 Linger/Import/WorldCode.lean: unless ← Os.Shell.nap deadline 10 do
 Linger/Selector/WorldCode.lean: let ready ← poll fds events 50
 Linger/Session/CoreSpec.lean: def nap (P : Process) : Option Nat → Nat
-Linger/Session/CoreSpec.lean: P.restartAfter = Failures.nap P ∧ ∀ w, P.bars w = (w .handoff == .running)
+Linger/Session/CoreSpec.lean: (∀ c : Call, P.awaits c = awaitsOf c) ∧ P.restartAfter = Failures.nap P
 Linger/Session/WorldCode/Client.lean: let revs ← poll fds events (left.getD (-1))
 Linger/Session/WorldCode/Client.lean: let gone ← poll w.left.toArray (w.left.toArray.map fun _ => POLLIN) (Int32.ofNat left)
 Linger/Session/WorldCode/Client.lean: let ready ← poll fds events 200
@@ -230,10 +237,11 @@ Linger/Session/WorldCode/Client.lean: let revs ← poll #[fd] #[POLLOUT] replySi
 Linger/Session/WorldCode/Client.lean: let ready ← poll #[stdinFd] #[POLLIN] 100
 Linger/Session/WorldCode/Client.lean: let revs ← poll #[stdinFd, fd] #[reads, writes] 200
 Linger/Session/WorldCode/Daemon.lean: nap deadline 10
-Linger/Session/WorldCode/Daemon/Loop.lean: let napped := Linger.Session.Failures.nap P (rt.streak.map (·.napped))
-Linger/Session/WorldCode/Daemon/Loop.lean: discard <| nap (now + napped) napped
-Linger/Session/WorldCode/Daemon/Loop.lean: revs ← poll fds evts timeout
-Linger/Session/WorldCode/Daemon/Loop.lean: unless ← nap deadline 10 do
+Linger/Session/WorldCode/Daemon/Hold.lean: let napped := Linger.Session.Failures.nap P (r.streak.map (·.napped))
+Linger/Session/WorldCode/Daemon/Hold.lean: discard <| nap (now + napped) napped
+Linger/Session/WorldCode/Daemon/Hold.lean: else some (Linger.Session.Failures.nap Linger.Session.process h.napped)
+Linger/Session/WorldCode/Daemon/Hold.lean: revs ← poll fds evts (P.pollTimeout now deadlines)
+Linger/Session/WorldCode/Daemon/Loop.lean: revs ← poll fds evts (P.pollTimeout now deadlines)
 Linger/Session/WorldCode/Daemon/Writers.lean: unless ← nap deadline step do
 Linger/Session/WorldCode/Daemon/Writers.lean: unless ← nap deadline 10 do
 Linger/Session/WorldCode/Inventory.lean: let revs ← poll fds (fds.map fun _ => POLLIN) (Int32.ofNat (min 0x7FFFFFFF left))

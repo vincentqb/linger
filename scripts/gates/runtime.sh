@@ -12,7 +12,12 @@
 # the CLI's info-reply accumulator, and two .extract compactions). `code_grep` prints
 # the hits, so each regex is spelled once: two copies of a pattern is two things to
 # keep in step.
-! code_grep '^[[:space:]]+[a-zA-Z_]+ : ByteArray' 'Linger/App/WorldCode.lean' 'Linger/App/WorldCode/Api.lean' 'packages/os/Os/WorldCode/Command.lean' 'Linger/Session/WorldCode/*' \
+# One field may hold bytes, `part`, in a session's holder and in its worker: how a word of their
+# talk begins that has yet to arrive whole. The talk's own reader gives it back with the words it
+# read, which `talk_exact` states, and each reads its channel into it and nothing else
+# (scripts/gates/daemon.sh).
+[ "$(code_count '^[[:space:]]+[a-zA-Z_]+ : ByteArray' 'Linger/App/WorldCode.lean' 'Linger/App/WorldCode/Api.lean' 'packages/os/Os/WorldCode/Command.lean' 'Linger/Session/WorldCode/*')" -eq 2 ] \
+  && [ "$(code_count '^  part : ByteArray := [.]empty$' 'Linger/Session/WorldCode/Daemon/Hold.lean' 'Linger/Session/WorldCode/Daemon/Loop.lean')" -eq 2 ] \
   || fail "a ByteArray field in a runtime shell (use Linger.Session.Buf, which is proved)"
 ! code_grep 'mut [a-zA-Z_]+ : ByteArray' 'Linger/App/WorldCode.lean' 'Linger/App/WorldCode/Api.lean' 'packages/os/Os/WorldCode/Command.lean' 'Linger/Session/WorldCode/*' \
   || fail "an accumulating ByteArray local in a runtime shell (use Linger.Session.Buf: it is capped)"

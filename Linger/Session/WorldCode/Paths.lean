@@ -1,6 +1,7 @@
 module
 
 import Linger.Os.CoreCode.Env
+import Linger.Session.CoreCode.Hold
 import Linger.Session.CoreCode.Names
 import Linger.Session.CoreCode.Process
 import Linger.Session.CoreCode.Sockets
@@ -265,13 +266,9 @@ def isNamed : IO Bool := do
 
 /-- The words that come first in the command line of a linger this process begins, a daemon or
 its new image, so that it works in this process's named namespace: `__dirs`, the sockets'
-directory and the state's, or none when the environment names it. -/
+directory and the state's, or none when the environment names it (`Hold.Talk.within`). -/
 def childArgs : IO (List String) := do
-  match ← named.get with
-  | some d =>
-    return ["__dirs", d.sockets, d.state]
-  | none =>
-    return []
+  return Session.talk.within ((← named.get).map fun d => (d.sockets, d.state))
 
 /-- The state directory an upgraded image works in, of its session's ID, `id`, and the path of the
 handoff it was handed, `path`: the directory that holds the `logs` that holds `<id>.handoff`, where

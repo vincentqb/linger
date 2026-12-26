@@ -20,6 +20,7 @@ import all Terminal.Proofs.Replay
 import all Linger.Session.Proofs.Resume
 import all Linger.Session.Proofs.Record
 import all Linger.Session.Proofs.Start
+import all Linger.Session.Proofs.Hold
 import all Linger.Display.Proofs.Status
 import all Linger.Display.Proofs.Title
 import all Linger.Display.Proofs.View
@@ -206,16 +207,12 @@ public meta def runtimeEmitters (defs : Array Lean.Name)
   return (refs.toList.map (fun n => (n.replacePrefix `Terminal .anonymous).toString)).toArray.qsort
       (· < ·)
 
-/-- The definitions the program runs only through a gate, each named with its gate by their
-logical names. The fit lays a record out at the dimensions it holds, so only `Vt.fitWithin`,
-which takes the door's proof that they are in range (`Vt.dimsOk`), runs it: a damaged record of
-huge dimensions cannot hang the door. The messages a list of effects sends leave its other effects
-out, so only `Driver.toldWithin`, which takes the proof that it holds no other (`Driver.isSend`),
-runs them: an upgrade that owes its connections what the landing it hands over tells them loses no
-effect of it, as linger's landing gives none but messages (`impl_landing_sends`). -/
+/-- The definitions the program runs only through a gate, each named with its gate by their logical
+names. The fit lays a record out at the dimensions it holds, so only `Vt.fitWithin`, which takes the
+door's proof that they are in range (`Vt.dimsOk`), runs it: a damaged record of huge dimensions
+cannot hang the door. -/
 public meta def gated : List (Lean.Name × Lean.Name) :=
-  [(`Terminal.Vt.Vt.fit, `Terminal.Vt.Vt.fitWithin),
-    (`Linger.Session.Driver.toldOf, `Linger.Session.Driver.toldWithin)]
+  [(`Terminal.Vt.Vt.fit, `Terminal.Vt.Vt.fitWithin)]
 
 /-- A module of the program's code: one whose role, the first component of its name in `roles`,
 is `CoreCode` or `WorldCode`, linger's or a package's. -/
@@ -374,7 +371,6 @@ end Linger.ReferenceProbe
         let bypass :=
           r#"module
 public import Terminal.CoreCode.Vt
-public import Linger.Session.CoreCode.Driver
 public section
 open Terminal.Vt
 private def Terminal.Vt.Vt.fitWithin (v : Vt) : Vt := Vt.fit v
@@ -385,7 +381,6 @@ def fit (n : Nat) : Nat := n
 def namesake : Nat := fit 0
 def stringDecoy : String := "Terminal.Vt.Vt.fit"
 theorem stated (v : Vt) : v.fit = v.fit := rfl
-def told := @Linger.Session.Driver.toldOf Unit
 end Linger.Probe
 "#
         let mut arts : NameMap ImportArtifacts := {}
@@ -423,7 +418,6 @@ end Linger.Probe
           ungated ==
             #[(`Linger.Probe.direct, `Terminal.Vt.Vt.fit),
               (`Linger.Probe.pointFree, `Terminal.Vt.Vt.fit),
-              (`Linger.Probe.told, `Linger.Session.Driver.toldOf),
               (`Terminal.Vt.Vt.fitWithin, `Terminal.Vt.Vt.fit)] do
           throw (IO.userError s!"gate bypass inventory mismatch: {ungated}")
   let parsed ← liftIO (Parser.testParseModule env "coverage fixture" fixture)

@@ -81,6 +81,11 @@ page, nor does a process it starts that keeps the opt-out, as fork and exec do. 
 nothing, and a refusal is ignored. -/
 def disableThp : IO Unit := discard Boundary.disableThp
 
+/-- From now on neither this process nor one it starts dumps a core: the soft limit of a core,
+setrlimit(2)'s RLIMIT_CORE, is 0, and the hard one stays, so that one that crashes is gone at once
+however much memory it holds, and the system still tells that it crashed. -/
+def noCore : IO Unit := Boundary.noCore
+
 /-- close(2); a close error is not actionable and is ignored. -/
 def close (fd : UInt32) : IO Unit := Boundary.close fd
 
@@ -259,7 +264,7 @@ exec the child makes only async-signal-safe calls. -/
 def trySpawnPiped (prog : String) (args : Array String) (isolated : Bool) :
     IO (Except SpawnFailure Piped) := do
   checkCommand "spawnPiped" prog args
-  match ← Boundary.spawnPiped prog args isolated with
+  match ← Boundary.spawnPiped prog args isolated true with
   | .ok (first, second) =>
     return .ok
         { pid := (first >>> 32).toUInt32, input := first.toUInt32,
@@ -1054,19 +1059,57 @@ that is not UTF-8 among them, which Lean's own listing (`Std.Internal.UV.System.
 into U+FFFD (`Os.Env.Lists`). -/
 def environ : IO (Array ByteArray) := Boundary.environ
 
+/-- `act`, an exec or a start of a program, with each of `keep` left open across it at its number:
+each closes on exec, as every descriptor linger opens does, but while `act` runs, and does again
+once it is over, so that no program this process starts later holds one. A descriptor that is not
+open fails before `act`. -/
+private def keeping {α : Type} (keep : Array UInt32) (act : IO α) : IO α := do
+  try
+    for fd in keep do
+      Boundary.closeOnExec fd false
+    act
+  finally
+    for fd in keep do
+      discard <| (Boundary.closeOnExec fd true).toBaseIO
+
 /-- Replace this process's program with the one at `prog`, run with `args` as its words after its
 name and with this process's environment, by `execve`, which keeps the process's id, its children
 and every descriptor not marked close-on-exec (the world claim `Os.Exec.Keeps`): each of `keep`
-is unmarked first, so it stays open at its number in the new image. SIGCHLD and the four stop
-signals are blocked in the calling thread first, whose mask every thread of the new image begins
-with, so one that comes before the new image calls `signalPipe` or `adoptSignalPipe` waits for
-it, pending, which the exec keeps; until the exec, the image's other threads take them, and their
-handlers write to the pipe. Returns only when the exec fails: each descriptor of `keep` is then
-marked close-on-exec again, as it was, and the mask is put back, and it throws with the reason,
-so the process carries on as it was. -/
+stays open at its number in the new image (`keeping`). SIGCHLD and the four stop signals are blocked
+in the calling thread first, whose mask every thread of the new image begins with, so one that comes
+before the new image calls `signalPipe` or `adoptSignalPipe` waits for it, pending, which the exec
+keeps; until the exec, the image's other threads take them, and their handlers write to the pipe.
+Returns only when the exec fails: each descriptor of `keep` is then marked close-on-exec again, as
+it was, and the mask is put back, and it throws with the reason, so the process carries on as it
+was. -/
 def execImage (prog : String) (args : Array String) (keep : Array UInt32) : IO Unit := do
   checkCommand "execImage" prog args
-  Boundary.execImage prog args keep
+  keeping keep (Boundary.execImage prog args)
+
+/-- Start the program at `prog` with `args` as this process's child, on its input, output and errors
+and with its environment, in its group, and give its pid, which stays the child's until this process
+reaps it (`reapNohang`), and the read end of the pipe on which it says that it could not start
+(`spawnReport`), which closes on exec and the caller closes. It holds each of `keep` open at its
+number (`keeping`), and nothing else this process holds past 2, whose descriptors all close on exec.
+It starts with every signal at its default action and none blocked.
+
+It does not wait for the child's exec, which waits for the file system that holds `prog`: a child
+that cannot start says so on that pipe and exits with 127, like any other end of it. It throws when
+no child could be made. -/
+def spawnKeeping (prog : String) (args : Array String) (keep : Array UInt32) :
+    IO (UInt32 × UInt32) := do
+  checkCommand "spawnKeeping" prog args
+  match ← keeping keep (Boundary.spawnPiped prog args false false) with
+  | .ok (first, _) =>
+    return ((first >>> 32).toUInt32, first.toUInt32)
+  | .error (_, why) =>
+    throw (IO.userError s!"{prog}: {why}")
+
+/-- Why the child whose report pipe's read end is `report` could not start (`spawnKeeping`): the
+step that failed and the operating system's words, `none` for one that has said nothing, as before
+its exec and after one that went. It never waits, and takes what it reads: a child that ended has
+said all it will. -/
+def spawnReport (report : UInt32) : IO (Option String) := Boundary.spawnReport report
 
 /-- Send `sig` to every process of the process group `pgid` at once, kill(2) of `-pgid`, and say
 whether the group had one. A `pgid` of 0 or 1 throws before the call: kill(2) reads `-1` as every

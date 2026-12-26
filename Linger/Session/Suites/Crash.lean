@@ -1,0 +1,764 @@
+module
+
+public import Verify.Harness
+import Linger.App.CoreCode.Client
+import Linger.Session.CoreCode.Checkpoint
+import Linger.Session.CoreCode.Hold
+import Linger.Session.Suites.Upgrade
+import Linger.Session.Suites.Worker
+
+public section
+
+/-! # Linger.Session.Suites.Crash — a session's worker ends at any instant and costs it nothing
+
+Two processes serve a session (`Linger/Session/CoreSpec/Hold.lean`): its holder, which keeps the
+program and its terminal, and its worker, which does all the rest. Each check here ends one of them
+with a signal it cannot hear, at an instant of the check's choosing, and looks at what the session
+then shows: what the program wrote and was typed, whole, in order and once; a sequence it was
+within; its end; the checkpoint a save was within; and what a command that was waiting is told. -/
+
+namespace Linger.Session.Suites.Crash
+
+open Verify.Harness
+open Os.Shell
+
+/-- SIGABRT, which ends a process as its own abort does. -/
+private def sigabrt : UInt32 := 6
+
+/-- End the worker of the holder `holder` with `sig`, SIGKILL unless a check says another, through a
+pin, once it has one, and wait until it is gone: its pid, or none when no worker was there, or the
+one there not gone, within the hang guard. -/
+private def killWorker (e : Env) (holder : UInt32) (sig : UInt32 := sigkill) : IO (Option UInt32) :=
+  do
+  let held ← IO.mkRef (none : Option Pin)
+  discard <|
+      await s!"the holder {holder} to have a worker" do
+        if let some pid← workerOf holder then
+          held.set (← pin pid (e.owns pid))
+        return (← held.get).isSome
+  let some worker ← held.get | return none
+  try
+    return if ← signalEnds worker sig s!"the worker {worker.pid}, killed, to be gone" then
+        some worker.pid
+      else none
+  finally
+    worker.close
+
+/-- How many children of the process `parent` have ended and are yet to be reaped. -/
+private def unreaped (parent : UInt32) : IO Nat := do
+  let out ← IO.Process.output { cmd := "ps", args := #["-A", "-o", "ppid=", "-o", "stat="] }
+  return ((lines out.stdout).filter fun line =>
+        match (line.splitOn " ").filter (· != "") with
+        | [ppid, stat] => ppid == toString parent && stat.startsWith "Z"
+        | _ => false).length
+
+/-- The end record of the session `name` of this directory, decoded, if it decodes. -/
+private def endOf (e : Env) (name : String) : IO (Option Linger.Session.Record) := do
+  return ((← (IO.FS.readBinFile s!"{e.dir}/{name}.end").toBaseIO).toOption.map (·.toList)).bind
+      Linger.Session.Record.decode
+
+/-- The numbers a text holds one a line, in order. -/
+private def numbers (text : String) : List Nat :=
+  (lines text).filterMap (·.trimAscii.toString.toNat?)
+
+/-- How many lines the storm's program writes, twenty at a time. -/
+private def stormLines : Nat := 3000
+
+/-- How many workers the storm kills. -/
+private def stormKills : Nat := 8
+
+/-- A program writes numbered lines while the check kills its session's worker over and over, each
+time once the program wrote a share more of them, and types a numbered word after each kill: the
+history holds every line, whole, in order and once, and the program reads every word, in order and
+once; and the holder, the same process as the program is, has reaped each of those workers. -/
+private def storm (e : Env) : IO Unit := do
+  let name := "storm"
+  let typed := s!"{e.dir}/storm.typed"
+  let script :=
+    s!"stty raw -echo opost onlcr; (i=0; while [ \"$i\" -lt {stormLines} ]; do i=$((i + 1)); " ++
+      "echo \"$i\"; if [ $((i % 20)) = 0 ]; then sleep 0.05; fi; done; echo done) & " ++
+      s!"exec cat > {shellQuote typed}"
+  try
+    let (startRc, _, _) ← e.cli #["start", name, "/bin/sh", "-c", script]
+    let some holder ← e.holderPid name | throw (IO.userError s!"no holder of '{name}'")
+    let program ← e.info name "pid"
+    let mut killed : List UInt32 := []
+    let mut refused : List String := []
+    let mut among := true
+    for k in [1:stormKills + 1] do
+      let share := k * stormLines / (stormKills + 2)
+      among :=
+        among &&
+          (←
+            await s!"the program of {name} to write its line {share}"
+                (return (numbers (← e.out #["capture", name])).any (share ≤ ·)))
+      if let some pid← killWorker e holder then
+        killed := killed ++ [pid]
+      let (rc, _, err) ← e.cli #["send", name, s!"<{k}>"]
+      if rc != 0 then
+        refused := refused ++ [s!"{k}: {rc} {err.trimAscii}"]
+    let ended ←
+      await s!"the history of {name} to hold its last line"
+          (return has (← e.out #["capture", "--history", name]) "done")
+    let wrote := numbers (← e.out #["capture", "--history", name])
+    let words := String.join ((List.range stormKills).map fun k => s!"<{k + 1}>")
+    let read ←
+      await s!"the program of {name} to read every word"
+          (return (← readText typed).length ≥ words.length)
+    let got ← readText typed
+    let whole := wrote == (List.range stormLines).map (· + 1)
+    expect
+        (startRc == 0 && ended && among && killed.length == stormKills &&
+          killed.eraseDups == killed)
+        s!"each of {stormKills} workers killed one after another, among the program's writes, was \
+          one of its own ({killed})"
+    expect whole
+        s!"the history holds every line the program wrote across those kills, in order and once \
+          ({wrote.length} of {stormLines})"
+    expect (refused.isEmpty && read && got == words)
+        s!"what each send typed after a kill reaches the program in order and once ({got}; \
+          {refused})"
+    let reaped ← await s!"{name}'s holder to reap its workers" (return (← unreaped holder) == 0)
+    expect
+        (program.isSome && (← e.info name "pid") == program && (← e.holderPid name) == holder &&
+          reaped)
+        "the program and its holder are the same across those kills, and it reaped each worker"
+  finally
+    e.killAll #[name]
+
+/-- A worker killed while its program is within a control sequence: the next one, which steps again
+what the session read since it was last packed, shows the sequence's end as the first would have. -/
+private def within (e : Env) : IO Unit := do
+  let name := "within"
+  let script := "stty -echo; printf 'n1 \\033[3'; read -r line; printf '1mred'; exec sleep 600"
+  try
+    let (startRc, _, _) ← e.cli #["start", name, "/bin/sh", "-c", script]
+    let begun ← e.awaitCapture name "n1"
+    let some holder ← e.holderPid name | throw (IO.userError s!"no holder of '{name}'")
+    let killed ← killWorker e holder
+    let (sendRc, _, _) ← e.cli #["send", name, "\n"]
+    let ended ← e.awaitCapture name "red"
+    let shown := ((lines (← e.out #["capture", name])).headD "").trimAscii.toString
+    expect (startRc == 0 && begun && killed.isSome && sendRc == 0 && ended && shown == "n1 red")
+        s!"a sequence the program was within as its session's worker was killed ends as it would \
+          have ({shown.quote})"
+  finally
+    e.killAll #[name]
+
+/-- A session started from a binary whose file is then removed: when its worker is killed, its
+holder starts the next one from its own image, which outlives the file on a host with `/proc`, and
+the session's log says why the binary's file gave none. -/
+private def removedBinary (e : Env) : IO Unit := do
+  let name := "removed"
+  let copy := s!"{e.dir}/removed-linger"
+  try
+    discard <| IO.Process.output { cmd := "cp", args := #[e.bin, copy] }
+    let started ← Upgrade.runAs e copy #["start", name, "/bin/cat"]
+    let (firstRc, _, _) ← e.cli #["send", name, "first\n"]
+    let first ← e.awaitCapture name "first"
+    let some holder ← e.holderPid name | throw (IO.userError s!"no holder of '{name}'")
+    IO.FS.removeFile copy
+    let outlives ← System.FilePath.pathExists "/proc/self/exe"
+    unless outlives do
+      -- the holder can start no worker without the file: put it back
+      discard <| IO.Process.output { cmd := "cp", args := #[e.bin, copy] }
+    let killed ← killWorker e holder
+    let (secondRc, _, _) ← e.cli #["send", name, "second\n"]
+    let second ← e.awaitCapture name "second"
+    let kept := has (← e.out #["capture", name]) "first"
+    expectMeasured outlives
+        ((started.map (·.1)) == some 0 && firstRc == 0 && first && killed.isSome && secondRc == 0 &&
+          second &&
+          kept)
+        "a session whose binary's file is gone gets its next worker from its holder's own image"
+    let why := "its worker could not start: execve: "
+    let told ←
+      if outlives then
+        await s!"the log of {name} to say {why}" (return has (← e.log name) why)
+      else
+        pure false
+    expectMeasured outlives told
+        "the log of a session whose binary's file is gone says why it gave no worker"
+  finally
+    e.killAll #[name]
+
+/-- An image an upgrade starts that ends after its first round, more than a second after its start,
+each time it is started (`briefWorker`): the holder starts it again, since it said a round, and then
+a worker of its own image, which serves the session on, though the workers before it ended far
+apart. -/
+private def briefImage (e : Env) : IO Unit := do
+  let name := "brief"
+  let target := s!"{e.dir}/brief-linger"
+  let runs := s!"{e.dir}/brief.runs"
+  let suites := (← IO.appPath).toString
+  try
+    IO.FS.writeFile target
+        ("#!/bin/bash\ncase \" $* \" in\n" ++
+          s!"*' __work '*) echo run >> {shellQuote runs}; exec {shellQuote suites} --brief-worker \"$0\" \"$@\" ;;\n" ++
+          s!"esac\nexec {shellQuote e.bin} \"$@\"\n")
+    discard <| IO.Process.output { cmd := "chmod", args := #["+x", target] }
+    let (startRc, _, _) ← e.cli #["start", name, "/bin/cat"]
+    let (firstRc, _, _) ← e.cli #["send", name, "first\n"]
+    let first ← e.awaitCapture name "first"
+    let answer ← Upgrade.askUpgrade s!"{e.dir}/{name}.sock" target
+    let (secondRc, _, _) ← e.cli #["send", name, "second\n"]
+    let second ← e.awaitCapture name "second"
+    let kept := has (← e.out #["capture", name]) "first"
+    let ran := (lines (← readText runs)).length
+    let image ← Upgrade.imageOf ((← e.daemonPid name).getD 0)
+    expect
+        (startRc == 0 && firstRc == 0 && first && answer == some "the connection closed" &&
+          secondRc == 0 &&
+          second &&
+          kept &&
+          ran == 2 &&
+          image.all (· == (← IO.FS.realPath e.bin).toString))
+        s!"an image that ends after its first round, each time, gives way to the holder's own \
+          ({answer}; it ran {ran} times; {image})"
+  finally
+    e.killAll #[name]
+
+/-- Upgrades to a binary that is gone once it answered which handoff formats it reads, so that each
+exec of it fails, while the program floods numbered lines: the worker says so and goes on, the same
+process, from where it was. What its holder told it as it packed the session, which a flood makes
+sure of, is told again, and the history holds each line once, in order, as far back as it goes; and
+the program reads what is typed next. -/
+private def failedExec (e : Env) : IO Unit := do
+  let name := "unexecuted"
+  let target := s!"{e.dir}/unexecuted-linger"
+  let stop := s!"{e.dir}/unexecuted.stop"
+  let script :=
+    s!"stty -echo; i=0; while [ ! -e {shellQuote stop} ] && [ \"$i\" -lt 2000000 ]; do " ++
+      "i=$((i + 1)); echo \"$i\"; done; echo \"wrote $i\"; exec cat"
+  try
+    let (startRc, _, _) ← e.cli #["start", name, "/bin/sh", "-c", script]
+    let begun ←
+      await s!"the program of {name} to write"
+          (return !(numbers (← e.out #["capture", name])).isEmpty)
+    let before ← e.daemonPid name
+    let mut answers : List (Option String) := []
+    let mut gone := true
+    for _ in [0:3] do
+      IO.FS.writeFile target ("#!/bin/bash\n" ++ s!"rm -- \"$0\"\nexec {shellQuote e.bin} \"$@\"\n")
+      discard <| IO.Process.output { cmd := "chmod", args := #["+x", target] }
+      answers := answers ++ [← Upgrade.askUpgrade s!"{e.dir}/{name}.sock" target]
+      gone := gone && !(← System.FilePath.pathExists target)
+    IO.FS.writeFile stop ""
+    let ended ← e.awaitCapture name "wrote"
+    let history ← e.out #["capture", "--history", name]
+    let (sendRc, _, _) ← e.cli #["send", name, "typed\n"]
+    let read ← e.awaitCapture name "typed"
+    let after ← e.daemonPid name
+    expect
+        (startRc == 0 && begun && gone &&
+          answers.all (·.any (has · "could not replace the daemon")) &&
+          sendRc == 0 &&
+          read &&
+          before.isSome &&
+          after == before)
+        s!"an upgrade whose exec fails leaves the session to the worker it asked ({answers}; \
+          {before}, {after})"
+    let kept := numbers history
+    let next := (kept.zip (kept.drop 1)).find? fun (one, other) => other != one + 1
+    expect
+        (ended && kept.length > 1 && next.isNone &&
+          has history s!"\nwrote {kept.getLast?.getD 0}\n")
+        s!"the history holds each line the program wrote across those upgrades once, in order \
+          ({kept.length} lines kept, from {kept.head?} to {kept.getLast?}; out of order {next})"
+  finally
+    e.killAll #[name]
+
+/-- The soft and the hard limit of the cores the running process `pid` dumps, as Linux's `/proc`
+says them, each a number of bytes or `unlimited`: none where it says none. -/
+private def coreLimits (pid : UInt32) : IO (Option (String × String)) := do
+  let key := "Max core file size"
+  let some line :=
+    (lines (← readText s!"/proc/{pid}/limits")).find? (·.startsWith key) | return none
+  match ((line.drop key.length).toString.splitOn " ").filter (!·.isEmpty) with
+  | soft :: hard :: _ =>
+    return some (soft, hard)
+  | _ =>
+    return none
+
+/-- A worker that aborts, as one that crashes does, dumps no core, which would hold its session up
+for as long as the system takes to write one: the next worker takes the session up. The soft limit
+of a core is 0 for the holder and its workers, and the hard one stays; the session's program keeps
+the limits its starter has. -/
+private def aborted (e : Env) : IO Unit := do
+  let name := "aborted"
+  try
+    let (startRc, _, _) ← e.cli #["start", name, "/bin/cat"]
+    let (firstRc, _, _) ← e.cli #["send", name, "first\n"]
+    let first ← e.awaitCapture name "first"
+    let some holder ← e.holderPid name | throw (IO.userError s!"no holder of '{name}'")
+    let killed ← killWorker e holder sigabrt
+    let (secondRc, _, _) ← e.cli #["send", name, "second\n"]
+    let second ← e.awaitCapture name "second"
+    let kept := has (← e.out #["capture", name]) "first"
+    expect
+        (startRc == 0 && firstRc == 0 && first && killed.isSome && secondRc == 0 && second && kept)
+        s!"a worker that aborts is gone at once, and the next one goes on from there ({killed})"
+    let own ← coreLimits (← IO.Process.getPID)
+    let program ← coreLimits ((← e.info name "pid").bind (·.toNat?) |>.getD 0).toUInt32
+    let of (pid : Option UInt32) : IO (Option (String × String)) := do
+      let some pid := pid | return none
+      coreLimits pid
+    let held ← of holder
+    let worked ← of (← workerOf holder)
+    let none' := own.map fun (_, hard) => ("0", hard)
+    expectMeasured own.isSome (held == none' && worked == none' && program == own)
+        s!"a session's holder and its workers dump no core, and its program keeps its starter's \
+          limit (holder {held}, worker {worked}, program {program}, the suite {own})"
+  finally
+    e.killAll #[name]
+
+/-- A worker whose holder keeps many notes of its rounds packs the session anew, on a thread of its
+own, and goes on meanwhile: it then says what it packed and how many of its rounds came after. Told
+all it said, linger's holder starts the next worker from that base and the notes of those rounds,
+and that worker takes up the very session this one goes on with, packed the same to a byte. -/
+private def packsAnew : IO Unit := do
+  let boot := Linger.Session.State.boot (Terminal.Vt.Vt.init 80 24) [] []
+  let world : Handoff.World :=
+    { listenFd := 5, ptyFd := 6, childPid := 1, signals := (0, 0), locks := [], conns := [],
+      ptyIn := [], login := false, asker := 0 }
+  let packed (st : Linger.Session.State) : ByteArray := (Session.impl.pack st world).getD .empty
+  let output (i : Nat) : List Event :=
+    [.ptyOut (String.join ((List.range 200).map (s!"round {i}, line {·}\r\n"))).toUTF8.toList]
+  let (channel, rounds, last) ←
+    Worker.withChannel fun channel => do
+        let mut rt ← Worker.runtime channel boot 0 0
+        let mut rounds := 0
+        while rt.packing.isNone && rounds < 1000 do
+          rt ← Shell.Daemon.rebase (← Worker.turn rt (output rounds))
+          rounds := rounds + 1
+        for i in [0:3] do
+          rt ← Worker.turn rt (output (rounds + i))
+        if let some (packing, _) := rt.packing then
+          discard <| IO.wait packing
+        rt ← Shell.Daemon.rebase rt
+        for i in [3:5] do
+          rt ← Shell.Daemon.rebase (← Worker.turn rt (output (rounds + i)))
+        return (channel, rounds, rt.st)
+  let heard :=
+    (← channel.said.get).foldl (fun kept word => (Session.holder.step kept (.said word)).1)
+      (Session.holder.begin "" true (packed boot))
+  let ended := (Session.holder.step heard (.died false)).1
+  let start :=
+    (Session.holder.step ended (.said (.here ""))).2.findSome? fun
+      | .tell (.start start) => some start
+      | _ => none
+  let resumed := start.bind (Session.worker.resume Session.impl)
+  let notes := (start.map (·.notes.length)).getD 0
+  let anew := start.any (·.base != packed boot)
+  let same := resumed.any fun r => packed r.st == packed last
+  expect (0 < rounds && rounds < 1000 && anew && notes == 5 && same)
+      s!"a worker that packed its session anew leaves the next one the very session it goes on with \
+        (after {rounds} rounds: anew={anew}, {notes} notes since, the same={same})"
+
+/-- A worker whose holder is gone, its channel closed, hears it in its next round, whether or not it
+has a word to say: its loop then ends the session with it (`Rt.lost`) and spins on the channel no
+more. -/
+private def unheld : IO Unit := do
+  let (ours, theirs) ← socketPair
+  let rt ←
+    try
+      close ours
+      let boot := Linger.Session.State.boot (Terminal.Vt.Vt.init 80 24) [] []
+      let none' := Shell.Daemon.closedFd
+      let rt ← Worker.runtime { chan := theirs, said := ← IO.mkRef #[] } boot none' none'
+      let (rt, _) ← Shell.Daemon.pollRound rt (some 100)
+      pure rt
+    finally
+      close theirs
+  expect rt.lost "a worker whose holder is gone hears it in its next round, with no word to say"
+
+/-- Pack a session whose one connection is owed `bytes` bytes, take it up again, and print how many
+bytes it is owed then (`owedWhole`). -/
+def takeOwed (bytes : String) : IO UInt32 := do
+  let owed := List.replicate (bytes.toNat?.getD 0) 0x61
+  let st := Linger.Session.State.boot (Terminal.Vt.Vt.init 80 24) [] []
+  let world : Handoff.World :=
+    { listenFd := 5, ptyFd := 6, childPid := 1, signals := (0, 0), locks := [],
+      conns := [{ fd := 7, owed, closeBy := none }], ptyIn := [], login := false, asker := 0 }
+  let some (_, back) := (Session.impl.pack st world).bind Session.impl.unpack | return 1
+  for c in back.conns do
+    IO.println (toString c.owed.length)
+  return 0
+
+/-- What a client is owed when its session's worker is replaced is taken up whole, however much it
+is: a megabyte of it, on a stack of eight, by a process of its own, which a stack that overflows
+ends (`takeOwed`). -/
+private def owedWhole : IO Unit := do
+  let taken ←
+    IO.Process.output
+        { cmd := "/bin/sh",
+          args := #["-c", "ulimit -c 0; exec \"$0\" --take-owed 1000000", (← IO.appPath).toString],
+          env := #[("LEAN_STACK_SIZE_KB", "8192")] }
+  expect (taken.exitCode == 0 && taken.stdout == "1000000\n")
+      s!"what a client is owed is taken up whole, however much it is \
+        ({taken.exitCode}, {taken.stdout.quote}, {taken.stderr.quote})"
+
+/-- What a worker does with the items that waited as it began, told to it here in its holder's
+place. It steps each in a round of its own, says before that round that it steps that item alone,
+and admits no client until it stepped them all; it then takes the items that came later together.
+Once three workers ended, each as it stepped the first alone, it passes that one over when it is
+output, and says nothing of it; it passes over no other item, and never the program's end. -/
+private def stepsAlone (e : Env) : IO Unit := do
+  let path := s!"{e.dir}/alone.sock"
+  let listener ← unixListen path
+  try
+    setNonblock listener
+    -- the words a worker says that takes up a session at whose first item `deaths` workers ended,
+    -- how many clients it serves after each round, where one waits from the first, and what the
+    -- session's screen then shows
+    let served (deaths : Nat) (waited later : List Event) : IO (List String × List Nat × String) :=
+      do
+      let caller ← connectedOr "a client of the worker" (← unixConnect path)
+      try
+        let (channel, clients, shown) ←
+          Worker.withChannel fun channel => do
+              let boot := Linger.Session.State.boot (Terminal.Vt.Vt.init 80 24) [] []
+              let start : Hold.Start :=
+                { deaths, own := true, ended := false, discarded := false, owed := 0,
+                  waiting := waited.length, base := .empty, notes := [] }
+              let begun := (← Worker.runtime channel boot listener listener).hears (.start start)
+              let mut rt := Worker.told begun (waited ++ later)
+              let mut clients : List Nat := []
+              for _ in [0:waited.length + 1] do
+                rt ← Worker.oneRound rt
+                clients := clients ++ [rt.conns.length]
+              for c in rt.conns do
+                close c.fd
+              let screen := ByteArray.mk (Terminal.Render.screenText rt.st.vt).toArray
+              return (channel, clients, (String.fromUTF8? screen).getD "")
+        let said :=
+          (← channel.said.get).toList.map fun
+            | .alone => "alone"
+            | .round r => s!"took {r.took}"
+            | _ => "another word"
+        return (said, clients, shown.trimAscii.toString)
+      finally
+        close caller
+    let out (text : String) : Event := .ptyOut text.toUTF8.toList
+    let first ← served 0 [out "a", out "b"] [out "c", out "d"]
+    let third ← served 2 [out "a", out "b"] [out "c", out "d"]
+    let fourth ← served 3 [out "a", out "b"] [out "c", out "d"]
+    let ending ← served 3 [.stopped (.signaled 15)] []
+    let each := (["alone", "took 1", "alone", "took 1", "took 2"], [0, 0, 1], "abcd")
+    expect (first == each && third == each)
+        s!"a worker steps each item that waited as it began alone, and says so before it does \
+          ({first}; {third})"
+    expect (fourth == (["took 1", "alone", "took 1", "took 2"], [0, 0, 1], "bcd"))
+        s!"a worker passes over the output at which three workers ended, and nothing after it \
+          ({fourth})"
+    expect (ending.1.take 2 == ["alone", "took 1"])
+        s!"a worker passes over no ending of the program, whatever ended at it ({ending})"
+  finally
+    close listener
+
+/-- Commands that wait at a worker which answers nobody, here a stopped one, until it is killed: the
+next worker answers them, and does what each asked once. -/
+private def waitingCommands (e : Env) : IO Unit := do
+  let name := "waiting"
+  let typed := s!"{e.dir}/waiting.typed"
+  try
+    let (startRc, _, _) ←
+      e.cli #["start", name, "/bin/sh", "-c", s!"stty raw -echo; exec cat > {shellQuote typed}"]
+    let some holder ← e.holderPid name | throw (IO.userError s!"no holder of '{name}'")
+    -- run `args` while the session's worker is stopped, until it says that it waits, and then kill
+    -- the worker: whether it said so, and its exit status
+    let across (args : Array String) (says : String) : IO (Bool × Option UInt32 × String) := do
+      let some stopped ← e.daemon name | return (false, none, "")
+      let command ←
+        try
+          discard <| stopped.signal sigstop
+          let command ← e.beside args
+          discard <| command.says says
+          pure command
+        finally
+          stopped.close
+      let waited := has (← command.said.get) says
+      let killed ← killWorker e holder
+      let (code, said) ← command.finish s!"{args.toList} to end"
+      return (waited && killed.isSome, code, said)
+    let sendSays := Linger.App.client.waitingSays name false
+    let (sendWaited, sendRc, sendSaid) ← across #["send", name, "once"] sendSays
+    let read ←
+      await s!"the program of {name} to read what was sent" (return !(← readText typed).isEmpty)
+    let got ← readText typed
+    expect
+        (startRc == 0 && !sendSays.isEmpty && sendWaited && sendRc == some 0 && read &&
+          got == "once")
+        s!"a send that waits at a stopped worker types its text once when that worker is killed \
+          ({sendRc}, {got.quote}; {sendSaid.quote})"
+    let killSays := (Linger.App.client.killSays name .held).getD ""
+    let (killWaited, killRc, killSaid) ← across #["kill", name] killSays
+    let record ← endOf e name
+    expect
+        (!killSays.isEmpty && killWaited && killRc == some 0 &&
+          record == some (.ended (.signaled 1)))
+        s!"a kill that waits at a stopped worker hangs the program up once when that worker is \
+          killed ({killRc}, {repr record}; {killSaid.quote})"
+  finally
+    e.killAll #[name]
+
+/-- A program that ends while its session has no worker to hear it, here since the worker is stopped
+until it is killed: the next worker tells how it ended, to a `wait` that began before as well. -/
+private def unheardEnd (e : Env) : IO Unit := do
+  let name := "unheard"
+  try
+    let (startRc, _, _) ← e.cli #["start", name, "/bin/cat"]
+    let some holder ← e.holderPid name | throw (IO.userError s!"no holder of '{name}'")
+    let some program ← e.program name | throw (IO.userError s!"no program of '{name}'")
+    let some worker ← e.daemon name | throw (IO.userError s!"no worker of '{name}'")
+    let wait ← e.beside #["wait", name]
+    try
+      discard <| worker.signal sigstop
+      discard <| program.signal sigkill
+      -- its holder asks how it ended and leaves it unreaped
+      let ended ← await "the program to have ended" (hasEnded program.pid)
+      let killed ← killWorker e holder
+      let (code, said) ← wait.finish s!"the wait for {name} to end"
+      let record ← endOf e name
+      expect
+          (startRc == 0 && ended && killed.isSome && code == some 137 &&
+            record == some (.ended (.signaled 9)))
+          s!"a program that ended while its session's worker heard nothing ends the session, which \
+            tells how ({code}, {repr record}; {said.quote})"
+    finally
+      program.close
+      worker.close
+  finally
+    e.killAll #[name]
+
+/-- A worker killed while it saves the session, here as it waits to open the checkpoint's temporary
+file, a FIFO nothing reads: the next worker saves the session at once, whole. -/
+private def withinSave (e : Env) : IO Unit := do
+  let name := "saving"
+  let path := s!"{e.dir}/{name}.ckpt"
+  let tmp := path ++ ".tmp"
+  -- whether the checkpoint shows `text`
+  let saved (text : String) : IO Bool := do
+    let .ok bytes ← (IO.FS.readBinFile path).toBaseIO | return false
+    return (Linger.Session.Checkpoint.loadBytes bytes).any fun ck =>
+        hasText (ByteArray.mk (Terminal.Render.screenText ck.vt).toArray) text
+  try
+    let (startRc, _, _) ← e.cli #["start", name, "/bin/cat"]
+    let first ← await s!"the first checkpoint of {name}" (System.FilePath.pathExists path)
+    let some holder ← e.holderPid name | throw (IO.userError s!"no holder of '{name}'")
+    discard <| await s!"{tmp} to be free" (return !(← System.FilePath.pathExists tmp))
+    let made ← IO.Process.output { cmd := "mkfifo", args := #[tmp] }
+    let (sendRc, _, _) ← e.cli #["send", name, "kept\n"]
+    let shown ← e.awaitCapture name "kept"
+    -- the last detach asks a save
+    let client ← e.spawn #["attach", name]
+    discard <| e.awaitClients name 1
+    client.detach
+    client.bye (sendDetach := false)
+    let worker := (← e.daemonPid name).getD 0
+    let reads := (← waitsInOpen worker).isSome
+    let waits ←
+      if reads then
+        await s!"the worker of {name} to wait to open {tmp}"
+            (return (← waitsInOpen worker) == some true)
+      else
+        pure false
+    let before ← saved "kept"
+    IO.FS.removeFile tmp
+    let killed ← killWorker e holder
+    let after ← await s!"the checkpoint of {name} to show what was sent" (saved "kept")
+    expectMeasured (reads && waits)
+        (startRc == 0 && first && made.exitCode == 0 && sendRc == 0 && shown && !before &&
+          killed == some worker &&
+          after)
+        s!"a worker killed within a save leaves the checkpoint before it, and the next one saves \
+          the session at once ({waits}, {before}, {killed}, {after})"
+  finally
+    e.killAll #[name]
+
+/-- A worker killed within its session's last writes, after it told everyone who waited how the
+session ended: the next one asks those writes again, so that the name keeps how the program ended
+and the screen it left, and then is free. A FIFO that nothing reads, where the end record's write
+opens its temporary file, holds the writes up until then; it is gone before the worker is. -/
+private def withinEnding (e : Env) : IO Unit := do
+  let name := "ending"
+  let tmp := s!"{e.dir}/{name}.end.tmp"
+  let script := "read -r line; echo \"left-$((6 * 7))\"; exit 3"
+  try
+    let (startRc, _, _) ← e.cli #["start", name, "/bin/sh", "-c", script]
+    let some holder ← e.holderPid name | throw (IO.userError s!"no holder of '{name}'")
+    let made ←
+      await s!"{tmp} to be a FIFO"
+          (return (← IO.Process.output { cmd := "mkfifo", args := #[tmp] }).exitCode == 0)
+    let (sendRc, _, _) ← e.cli #["send", name, "\n"]
+    let (waitRc, _, _) ← e.cli #["wait", name]
+    let before ← endOf e name
+    IO.FS.removeFile tmp
+    let killed ← killWorker e holder
+    let free ← await s!"the holder of {name} to end" (hasEnded holder)
+    let after ← endOf e name
+    let left := has (← e.out #["capture", name]) "left-42"
+    expect
+        (startRc == 0 && made && sendRc == 0 && waitRc == 3 && before matches some (.running _) &&
+          killed.isSome &&
+          free &&
+          after == some (.ended (.exited 3)) &&
+          left)
+        s!"a worker killed within its session's last writes leaves them to the next one, which \
+          keeps how the program ended and the screen it left ({waitRc}, {repr before}, {killed}, \
+          {free}, {repr after}, {left})"
+  finally
+    e.killAll #[name]
+
+/-- A session that a stop signal ended while its program runs on, ignoring the hang-up, killed and
+then left by its worker's end: the kill discarded what the ending kept, and the next worker, which
+asks the ending's writes again, discards it as well, so that the name keeps nothing to resume once
+the program has ended. -/
+private def discarded (e : Env) : IO Unit := do
+  let name := "discarded"
+  let path := s!"{e.dir}/{name}.ckpt"
+  let script := "trap '' HUP TERM; echo up; exec sleep 600"
+  try
+    let (startRc, _, _) ← e.cli #["start", name, "/bin/sh", "-c", script]
+    let up ← e.awaitCapture name "up"
+    let some served ← e.served name | throw (IO.userError s!"no daemon of '{name}'")
+    let some program ← e.program name | throw (IO.userError s!"no program of '{name}'")
+    try
+      discard <| served.holder.signal 15
+      let saved ←
+        await s!"the session {name} to end saved, its checkpoint written"
+            (return (← endOf e name) == some (.saved 15) && (← System.FilePath.pathExists path))
+      let (killRc, _, killErr) ← e.cli #["kill", name]
+      let dropped ←
+        await s!"the kill to discard what {name} left" (return !(← System.FilePath.pathExists path))
+      let killed ← killWorker e served.holder.pid
+      -- the next worker answers of the session as it ended
+      let answered := has (← e.out #["capture", name]) "up"
+      let next ← workerOf served.holder.pid
+      let runs ← program.alive
+      discard <| program.signal sigkill
+      let free ← await s!"the holder of {name} to end" (hasEnded served.holder.pid)
+      let left ← System.FilePath.pathExists path
+      let state ← e.field name "state"
+      expect
+          (startRc == 0 && up && saved && killRc == 0 && dropped && killed.isSome && answered &&
+            next.isSome &&
+            next != killed &&
+            runs &&
+            free &&
+            !left &&
+            state != some "resumable")
+          s!"a kill of a session that ended saved discards it for the workers that follow as well \
+            ({killRc} {killErr.trimAscii}, {killed}, {next}, {free}, {left}, {state})"
+    finally
+      program.close
+      served.close
+  finally
+    e.killAll #[name]
+
+/-- A worker gives the terminal its session's size as it starts, whatever size it has: here one the
+program set, which its session does not show. -/
+private def resized (e : Env) : IO Unit := do
+  let name := "sized"
+  let script :=
+    "stty -echo; while read -r line; do if [ \"$line\" = set ]; then stty cols 99 rows 33; fi; " ++
+      "echo \"$line: $(stty size)\"; done"
+  try
+    let (startRc, _, _) ← e.cli #["start", name, "/bin/sh", "-c", script]
+    let said (line : String) : IO (Option String) := do
+      let (sendRc, _, _) ← e.cli #["send", name, line ++ "\n"]
+      let shown ← e.awaitCapture name (line ++ ": ")
+      let sizes :=
+        (lines (← e.out #["capture", name])).filterMap fun row =>
+          if row.startsWith (line ++ ": ") then some (row.drop (line.length + 2)).trimAscii.toString
+          else none
+      return if sendRc == 0 && shown then sizes.head? else none
+    let first ← said "first"
+    let set ← said "set"
+    let some holder ← e.holderPid name | throw (IO.userError s!"no holder of '{name}'")
+    let killed ← killWorker e holder
+    let after ← said "after"
+    expect (startRc == 0 && first.isSome && set == some "33 99" && killed.isSome && after == first)
+        s!"a worker gives the terminal its session's size as it starts ({first}, {set}, {after})"
+  finally
+    e.killAll #[name]
+
+/-- A holder killed, which leaves its worker with no program to serve: the worker saves the session,
+which its name then keeps to resume, and ends, telling nobody how the session ended, so that `wait`
+says that it knows none, and the program hears that its terminal closed. And a stop signal to the
+holder ends the session saved, as one to its worker does, and `wait` says by which signal. -/
+private def holderEnds (e : Env) : IO Unit := do
+  let ended (name : String) (sig : UInt32) :
+    IO (Bool × Bool × Bool × Option Linger.Session.Record × Option String × UInt32 × Bool) := do
+    let (startRc, _, _) ← e.cli #["start", name, "/bin/cat"]
+    let (sendRc, _, _) ← e.cli #["send", name, "kept\n"]
+    let shown ← e.awaitCapture name "kept"
+    let some served ← e.served name | throw (IO.userError s!"no daemon of '{name}'")
+    let some program ← e.program name | throw (IO.userError s!"no program of '{name}'")
+    try
+      let sent ← served.holder.signal sig
+      let gone ←
+        await s!"the processes of {name} to end" do
+            let live ←
+              (served.holder :: served.worker.toList).filterM fun p =>
+                  return (← p.alive) && !(← hasEnded p.pid)
+            return live.isEmpty
+      let hungUp ← await s!"the program of {name} to end" (return !(← program.alive))
+      let record ← endOf e name
+      let state ← e.field name "state"
+      let (waitRc, _, _) ← e.cli #["wait", name]
+      let (resumeRc, _, _) ← e.cli #["resume", name]
+      let resumed := resumeRc == 0 && has (← e.out #["capture", name]) "kept"
+      return (startRc == 0 && sendRc == 0 && shown && sent, gone, hungUp, record, state, waitRc,
+          resumed)
+    finally
+      program.close
+      served.close
+      e.killAll #[name]
+  let (began, gone, hungUp, record, state, waited, resumed) ← ended "orphaned" sigkill
+  expect
+      (began && gone && hungUp && record matches some (.running _) && state == some "resumable" &&
+        waited == 125 &&
+        resumed)
+      s!"a session whose holder is killed is saved by its worker, which ends, and its program hears \
+        that its terminal closed ({gone}, {hungUp}, {repr record}, {state}, wait {waited}, \
+        {resumed})"
+  let (began, gone, hungUp, record, state, waited, resumed) ← ended "stopped" 15
+  expect
+      (began && gone && hungUp && record == some (.saved 15) && state == some "resumable" &&
+        waited == 143 &&
+        resumed)
+      s!"a stop signal to a session's holder ends the session saved ({gone}, {hungUp}, \
+        {repr record}, {state}, wait {waited}, {resumed})"
+
+/-- A worker, run with the words `args` as an image at the path `exe`, that says that it is here,
+hears where it starts, says one round in which it did nothing, and ends 1200 ms later
+(`briefImage`). -/
+def briefWorker (exe : String) (args : List String) : IO UInt32 := do
+  let some (_, chan, _) := Session.talk.begun (args.dropWhile (· != "__work")) | return 2
+  let chan := UInt32.ofNat chan
+  let say (word : Hold.Said) : IO Unit := do
+    for chunk in Session.talk.say word do
+      writeAll chan chunk
+  say (.here exe)
+  let mut part := ByteArray.empty
+  repeat
+    let some bytes ← read chan 65536 | return 1
+    let some (told, rest) := Session.talk.told (part ++ bytes) | return 1
+    if told.any (· matches .start _) then
+      break
+    part := rest
+  say (.round {})
+  -- the time from its start is what the holder reads of it, so the check waits it out
+  IO.sleep 1200
+  return 0
+
+/-- The checks of a session whose worker or holder ends at an instant they choose. -/
+def run : IO UInt32 :=
+  Env.suite "crash" fun e => do
+    together
+        [storm e, within e, removedBinary e, briefImage e, failedExec e, stepsAlone e, aborted e,
+          packsAnew, unheld, owedWhole, waitingCommands e, unheardEnd e, withinSave e,
+          withinEnding e, discarded e, resized e, holderEnds e]
+
+end Linger.Session.Suites.Crash

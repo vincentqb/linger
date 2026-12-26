@@ -957,6 +957,47 @@ def step (s : State) (ev : Event) : State × List (Effect Plan) :=
     -- the save that runs passed its deadline: the record tells it late until it ends
     ({ s with told := s.told.hear .checkpointLate }, showSaves s (s.told.hear .checkpointLate))
 
+/-- `step` with the terminal taken out of the state before the program's output is fed to it, so
+that a terminal only the caller holds is updated in place: `step` reads the state after it fed the
+terminal, which copies the history's rows, `sbCap` of them, for every piece of output. -/
+def stepInPlace (s : State) (ev : Event) : State × List (Effect Plan) :=
+  match ev with
+  | .ptyOut chunk =>
+    if s.clients.any (·.joined) then step s (.ptyOut chunk)
+    else
+      let vt := s.vt
+      let s := { s with vt := Terminal.Vt.Vt.init 1 1 }
+      let r := Terminal.Mediation.feed vt s.scan chunk
+      ({ s with
+          vt := r.vt, scan := r.scan, dirty := true, outSeq := s.outSeq + 1,
+          lookSeq := if s.clients.any (·.attached) then s.outSeq + 1 else s.lookSeq,
+          asking := !s.clients.any (·.attached) && (s.asking || r.asks),
+          notice := if s.clients.any (·.attached) then none else r.notice.or s.notice,
+          running := (r.marks.foldl hearMark (s.running, s.finished)).1,
+          finished :=
+            if s.clients.any (·.attached) then none
+            else (r.marks.foldl hearMark (s.running, s.finished)).2,
+          progress := r.progress.getD s.progress,
+          unseenLines := !s.clients.any (·.attached) && (s.unseenLines || r.lines) },
+        (if r.replies.isEmpty || s.ended.isSome then [] else [.writePty r.replies]) ++
+          broadcast s r.visible r.visible)
+  | ev => step s ev
+
+/-- `step` and `stepInPlace` are the same function, so compiled code runs the latter. Global, so
+callers in other modules run it too; a `@[csimp]` theorem must then be public. -/
+@[csimp]
+theorem step_eq_stepInPlace : @step = @stepInPlace := by
+  funext s ev
+  cases ev with
+  | ptyOut chunk =>
+    simp only [stepInPlace]
+    split
+    · rfl
+    · rename_i none
+      simp only [step, none]
+      rfl
+  | _ => rfl
+
 /-- Removing a client can only take focus away. -/
 private theorem focused_dropClient (s : State) (id : Nat) (h : (s.dropClient id).focused = true) :
     s.focused = true := by

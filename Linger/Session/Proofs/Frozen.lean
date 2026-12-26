@@ -242,12 +242,22 @@ theorem handoff_sixteen_ended :
   rw [rTerminal_eq]
   decide +kernel
 
+/-- The handoff of format 17, as the worker of this version packed it, loads as its reference says.
+-/
+theorem handoff_seventeen :
+    impl.loaded store (Handoff.references[17]).bytes (Handoff.references[17]).after =
+      some (Handoff.references[17]).loaded := by
+  simp only [Machine.loaded, impl, store, Checkpoint.saveBytes_eq]
+  unfold Handoff.load Handoff.decode Handoff.rState
+  rw [rTerminal_eq]
+  decide +kernel
+
 /-- **Every handoff reference loads as it says.** -/
 theorem handoffs_load :
     ∀ r ∈ Handoff.references, impl.loaded store r.bytes r.after = some r.loaded := by
   intro r mem
   obtain ⟨i, h, rfl⟩ := List.getElem_of_mem mem
-  have length : Handoff.references.length = 17 := rfl
+  have length : Handoff.references.length = 18 := rfl
   match i, h with
   | 0, _ => exact handoff_one
   | 1, _ => exact handoff_two
@@ -266,7 +276,8 @@ theorem handoffs_load :
   | 14, _ => exact handoff_fifteen
   | 15, _ => exact handoff_sixteen
   | 16, _ => exact handoff_sixteen_ended
-  | _ + 17, h => omega
+  | 17, _ => exact handoff_seventeen
+  | _ + 18, h => omega
 
 /-- Every format of a checkpoint this version reads has a reference, headed as that format. -/
 theorem checkpoints_covered :

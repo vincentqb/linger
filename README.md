@@ -129,14 +129,30 @@ attach runs it again, a read-only one shows it and keeps it, `start` refuses its
 result, which an attach at a terminal shows and then discards; a read-only attach, an attach
 through `serve` and a table show it and keep it.
 
+Two processes are a session's daemon. Its holder keeps the program and its terminal, reads one and
+writes the other, and decides nothing; its worker, the holder's child, keeps the screen, the files
+and the clients and answers every command. A worker that ends, by an error, a crash or a signal that
+nothing can hear, costs its clients their connections, with what they had typed that it had yet to
+take, and nothing else: the holder starts another, which goes on from the last round the first one
+finished, with everything the program wrote and was typed, each once and in order, and with the
+session saved again at once. A command that had yet to hear from the first one asks the next, and an
+attached client ends, for you to attach again. No worker dumps a core, which would hold the next one
+up. Once two in a row failed, ending within ten seconds of their start or before they served, the
+next one starts after a tenth of a second, which doubles while they keep failing, up to a second,
+and runs the holder's own binary and the one that last served in turn. A worker takes what waited
+for it as it began one piece at a time, so output or a notification at which three workers in a row
+ended is known, and passed over, as the log says. For the next worker the holder keeps in memory,
+and in no file, the session as its worker last packed it and what the program wrote and was typed
+since, a megabyte or little more. A holder never changes while its program runs, and one that ends,
+as by SIGKILL, takes its program's terminal with it: its worker saves the session to resume and
+tells nobody that it ended, so `ls` lists it as `(resumable)`, and `wait` exits 125.
+
 A daemon that the host's pressure keeps from polling, or from reading or writing its program's
 terminal, ends no session: it keeps what it read and tries again after a nap of a tenth of a
-second, which doubles while the failures last, up to a second, so the program at worst pauses
-while its output goes unread. It still hears a stop signal and its program's end meanwhile. Its
-log tells the first failure, then a line a minute at most with how many failed since, and that
-its loop runs again once it does. A daemon whose loop ends before its session did, by an error it
-has no answer for, saves the session to resume and tells nobody that it ended: `ls` lists it as
-`(resumable)`, and `wait` exits 125.
+second, which doubles while the failures last, up to a second, so the program at worst pauses while
+its output goes unread. It still hears a stop signal and its program's end meanwhile. Its log tells
+the first failure, then a line a minute at most with how many failed since, and that its loop runs
+again once it does.
 
 `start` answers once its program runs. It waits for no save, the first of which follows, but for
 two small writes: that the session runs, and that the final screen its name kept is gone. However
@@ -486,45 +502,51 @@ saved; and a `name@host` session, through its host's `serve`.
 ## Upgrades
 
 A command that must speak a session's wire, an attach in either mode, a send and a rename, first
-moves the session onto the linger that runs it, saying nothing, when the session's daemon was
-built at an earlier step, as `ls --porcelain NAME` reports in `build`, or reports no build, and
-can hand its session over: the daemon replaces its own image with that binary, keeping its
-process, its program, its terminal and every connection, so the program and attached clients see
-nothing happen. `linger attach NAME`, read-only or not, `linger serve-table NAME`, `linger send`,
-`linger rename` and `serve`'s `session/attach`, `session/table`, `session/screen`,
-`session/history`, `session/send` and `session/rename` hand it to the linger that runs them, and a
-command on a `name@host` session to the linger its host's `serve` runs. A daemon that refuses
-keeps running, and the command says why on one line among what it says. `ls`, the chooser,
-`capture`, `detach`, `resize`, `wait` and `kill` never hand a daemon over. A command that must speak
-a session's wire takes the session over instead from a daemon an older linger started that cannot
-hand it over: a daemon of this linger checks that the old one is the session's, this user's, the
-parent of the session's program and the holder of its terminal, neither stopped nor traced, stops
-it, takes its terminal, its socket and its locks, ends it with SIGKILL and serves the session,
-whose program goes on as before. The screen starts as the old daemon last saved it, or blank, up
-to that daemon's checkpoint interval old, until the program redraws or the terminal is resized,
-and a client attached to the old daemon loses its connection. A takeover that fails continues the
-daemon it stopped. A daemon whose wire this linger does not speak, as one it could not take over,
-or one a newer linger started, is refused by every command that must speak its wire, exit 1,
-saying which linger started it, at which wire level, and to use that linger or end the session
-with `linger kill NAME`, unless the linger that started it reads the command line as this one
-does: of a newer linger any command line, and of an older one `linger attach NAME` and
-`linger send NAME TEXT`, which then run that linger in this one's place, with the same words.
-Its record's `reach` is `older` or `newer`, and its row in `ls` says `(older linger)` or
-`(newer linger)`. A daemon this linger speaks to has `reach` `this`, and one that a command would
-move first `handover`. A takeover needs Linux 5.6 or later, with Yama's `ptrace_scope` at 0 where
-the kernel has Yama; on macOS it is unsupported, and the command is refused.
+moves the session onto the linger that runs it, saying nothing, when the session's daemon was built
+at an earlier step, as `ls --porcelain NAME` reports in `build`, or reports no build, and can hand
+its session over: the daemon's worker replaces its own image with that binary, keeping its process
+and every connection, while the holder keeps the program and its terminal, so the program and
+attached clients see nothing happen. `linger attach NAME`, read-only or not, `linger serve-table
+NAME`, `linger send`, `linger rename` and `serve`'s `session/attach`, `session/table`,
+`session/screen`, `session/history`, `session/send` and `session/rename` hand it to the linger that
+runs them, and a command on a `name@host` session to the linger its host's `serve` runs. A daemon
+that refuses keeps running, and the command says why on one line among what it says. `ls`, the
+chooser, `capture`, `detach`, `resize`, `wait` and `kill` never hand a daemon over. A command that
+must speak a session's wire takes the session over instead from a daemon an older linger started
+that cannot hand it over: a daemon of this linger checks that the old one is the session's, this
+user's, the parent of the session's program and the holder of its terminal, neither stopped nor
+traced, stops it, takes its terminal, its socket and its locks, ends it with SIGKILL and serves the
+session, whose program goes on as before. The screen starts as the old daemon last saved it, or
+blank, up to that daemon's checkpoint interval old, until the program redraws or the terminal is
+resized, and a client attached to the old daemon loses its connection. A takeover that fails
+continues the daemon it stopped. A daemon whose wire this linger does not speak, as one it could not
+take over, or one a newer linger started, is refused by every command that must speak its wire, exit
+1, saying which linger started it, at which wire level, and to use that linger or end the session
+with `linger kill NAME`, unless the linger that started it reads the command line as this one does:
+of a newer linger any command line, and of an older one `linger attach NAME` and `linger send NAME
+TEXT`, which then run that linger in this one's place, with the same words. Its record's `reach` is
+`older` or `newer`, and its row in `ls` says `(older linger)` or `(newer linger)`. A daemon this
+linger speaks to has `reach` `this`, and one that a command would move first `handover`. A takeover
+needs Linux 5.6 or later, with Yama's `ptrace_scope` at 0 where the kernel has Yama; on macOS it is
+unsupported, and the command is refused.
 
-Before a daemon replaces its image, it writes the session down for the new binary and asks that
-binary whether it takes it, by the binary's own reading of what was written; on anything but a yes
-within ten seconds it removes what it wrote, keeps running and says why. The session stands still
-from what it wrote to the new binary's first round, so it waits no longer than five seconds for
-its writes to reach the disk, then removes what it wrote and keeps running, saying why. The binary
-runs in a process group of its own, and its answer is complete only once it has ended and nothing
-it left in that group still holds its output open; one that has not answered within the ten
-seconds is killed with its group. A linger that predates the question never answers yes, so no
-session moves onto one. A command gives a daemon that said what it is a minute to answer the
-handover, and a takeover a minute, so a daemon a loaded host slows still moves; one that does not
-answer in time keeps running, and the command says why.
+Before a worker replaces its image, it asks that binary which forms of a session it reads, and on
+anything but an answer within ten seconds that names its own it keeps running and says why. The
+session serves on meanwhile. The worker then gives the holder the session whole and replaces its
+image, which takes the session back from the holder. An upgrade writes no file of its own, and waits
+for a write of the session's under way, since a disk that holds one up would hold the replacing up;
+the session serves on until then. It goes between any two bytes the program writes, but while a
+client's repaint waits for the program to end a string, when the worker keeps running and says so. A
+binary that ends before it served costs the connections alone, since the holder then starts a worker
+of the binary before it. The binary answers in a process group of its own, and its answer is
+complete only once it has ended and nothing it left in that group still holds its output open; one
+that has not answered within the ten seconds is killed with its group. A linger that predates the
+question never gives such an answer, so no session moves onto one. A command gives a daemon that
+said what it is a minute to answer the handover, and a takeover a minute, so a daemon a loaded host
+slows still moves; one that does not answer in time keeps running, and the command says why. The
+holder stays what it was, and a newer linger's takes over once the session is started again, as
+after a shutdown. A daemon of build 606 or earlier is one process, which hands its session over by
+its own means and becomes the holder.
 
 ## Names
 

@@ -9,27 +9,29 @@ import all Linger.Session.CoreCode
 
 public section
 
-/-! # Linger.Session.Handoff — the session a daemon hands the image that replaces it
+/-! # Linger.Session.Handoff — a session packed for the process that serves it next
 
-A daemon that upgrades replaces its own image with a newer linger's, by `execve`, which keeps its
-process, its program and its descriptors (the world claim `Os.Exec.Keeps`). The new image resumes
-from the handoff: the session's whole state and the descriptors and bytes the daemon kept for it
-(`World`), so the session goes on where the old image left it, carried rather than rebuilt. The
-terminal goes through the checkpoint codec, which keeps every field the emulator keeps but its
-partial parser state, and that state, what it holds of a sequence or a character begun and not ended
-(`Vt.begun`), goes after it (`wTerminal`); every other field is written here, the mediator's scanner
-within a sequence too, and the round trip is exact (`decode_encode`), so a daemon can hand its
-session over between any two bytes its program writes. A handoff begins with its format
+A session's worker packs the session for its holder, which starts the next worker from it, and for
+the newer linger's image that replaces the worker's own at an upgrade, by `execve`, which keeps its
+process and its descriptors (the world claim `Os.Exec.Keeps`). The next one resumes from the
+handoff: the session's whole state and the descriptors and connections the worker kept for it
+(`World`), so the session goes on where the last left it, carried rather than rebuilt. The terminal
+goes through the checkpoint codec, which keeps every field the emulator keeps but its partial parser
+state, and that state, what it holds of a sequence or a character begun and not ended (`Vt.begun`),
+goes after it (`wTerminal`); every other field is written here, the mediator's scanner within a
+sequence and the part of a paste a connection sent too, and the round trip is exact
+(`decode_encode`), so a session goes over between any two events. A handoff begins with its format
 (`Handoff.header`): a binary decodes the formats it lists (`Handoff.formats`) and refuses any other
-(`decode_unknown`). A daemon writes one only through `save`, which refuses an ended session, one
-that owes its program input, and one that holds part of a paste, whose text would then lie in a
-file. A state holds no part of a frame: each connection's framer holds it in front of the session,
-and the daemon starts no upgrade while one holds any, so the handoff writes each connection's
-decoder empty. The new image resumes only from a session a daemon hands over (`load`): one within
-the bounds every state keeps, unended, and holding its connections as a boot's trace holds them,
-none partway through a frame. A daemon hands its session only to a binary whose probe lists the
-format it writes and which, asked about the handoff written for it, answers that it takes it, its
-own `load` resuming a session from it (`Upgrade.takes`, `Upgrade.proceeds`). -/
+(`decode_unknown`). A daemon packs only through `save`, which refuses an ended session, whose
+effects its holder's notes hold; and the handoff lies in no file, but in the holder's memory, a
+paste's text with it. A state holds no part of a frame: each connection's framer holds it in front
+of the session, and a worker starts no upgrade while one holds any, so the handoff writes each
+connection's decoder empty. The next one resumes only from a session a daemon hands over (`load`):
+one within the bounds every state keeps, unended, and holding its connections as a boot's trace
+holds them, none partway through a frame. A worker hands its session only to a binary whose probe
+lists the format it packs in (`Upgrade.proceeds`); the daemon of an older linger, which wrote its
+handoff to a file, also asked the binary whether it takes that one, its own `load` resuming a
+session from it (`Upgrade.takes`). -/
 
 namespace Linger.Session.Handoff
 
@@ -48,8 +50,14 @@ def rByte : R UInt8 := fun l =>
 /-- Bytes as their count, then each. -/
 def wBytes (bs : List UInt8) : List UInt8 := wList wByte bs
 
-/-- Inverse of `wBytes`. -/
-def rBytes : R (List UInt8) := fun l => rList rByte l
+/-- Inverse of `wBytes`. It takes the bytes in a loop, so that no number of them, as those a
+connection that reads nothing is owed, needs a stack as deep as they are many. -/
+def rBytes : R (List UInt8) := fun l => do
+  let (n, rest) ← rNat l
+  if n ≤ rest.length then
+    some (rest.take n, rest.drop n)
+  else
+    none
 
 /-- A 32-bit number as a `Nat`. -/
 def wU32 (n : UInt32) : List UInt8 := wNat n.toNat
@@ -414,10 +422,9 @@ def rSaves : R Saves := fun l => do
   let (landed, l) ← rOpt rNat l
   some ({ failed, late, landed }, l)
 
-/-- The session's state, every field in the order the state declares them. -/
-def wState (s : State) : List UInt8 :=
-  wTerminal s.vt ++ wScan s.scan ++ wList wClient s.clients ++ wFields s.fields ++
-    wFields s.metaKv ++
+/-- Every field of the session's state but its terminal, in the order the state declares them. -/
+def wRest (s : State) : List UInt8 :=
+  wScan s.scan ++ wList wClient s.clients ++ wFields s.fields ++ wFields s.metaKv ++
     wOpt wEnding s.ended ++
     wBool s.dirty ++
     wNat s.lastCkptMs ++
@@ -437,13 +444,15 @@ def wState (s : State) : List UInt8 :=
     wOpt wProgress s.progress ++
     wSaves s.told
 
-/-- Inverse of `wState` in a handoff of format `v`. A handoff of a format before 4 holds whether
-output was recent, which no status reads now, after `tickOutSeq`, and neither lines in the history
-nor a declared progress: nothing then recorded either, so the session starts with none. One of a
-format before 15 holds nothing of the session's saves, which its daemon told nobody: the session
-tells none until one ends. -/
-def rState (v : Nat) : R State := fun l => do
-  let (vt, l) ← rTerminal v l
+/-- The session's state: its terminal, then the rest. -/
+def wState (s : State) : List UInt8 := wTerminal s.vt ++ wRest s
+
+/-- Inverse of `wRest` in a handoff of format `v`, of the terminal `vt`. A handoff of a format
+before 4 holds whether output was recent, which no status reads now, after `tickOutSeq`, and neither
+lines in the history nor a declared progress: nothing then recorded either, so the session starts
+with none. One of a format before 15 holds nothing of the session's saves, which its daemon told
+nobody: the session tells none until one ends. -/
+def rRest (v : Nat) (vt : Vt.Vt) : R State := fun l => do
   let (scan, l) ← rScan l
   let (clients, l) ← rList (rClient v) l
   let (fields, l) ← rFields l
@@ -473,6 +482,11 @@ def rState (v : Nat) : R State := fun l => do
         asking, notice, running, finished, tickOutSeq, lastOutMs, observed, ready, status,
         unseenLines, progress, told },
       l)
+
+/-- Inverse of `wState` in a handoff of format `v`. -/
+def rState (v : Nat) : R State := fun l => do
+  let (vt, l) ← rTerminal v l
+  rRest v vt l
 
 /-- One connection a daemon hands over. -/
 def wConn (c : Conn) : List UInt8 := wNat c.fd ++ wBytes c.owed ++ wOpt wNat c.closeBy
@@ -587,29 +601,64 @@ def kept (w : World) : List Nat :=
   [w.listenFd, w.ptyFd, w.signals.1, w.signals.2] ++ w.locks ++ w.conns.map (·.fd) ++
     w.programFd.toList
 
-/-- The handoff a daemon writes of its session `s`, with what it kept for it (`w`), between any two
-bytes its program wrote: the session unended, no connection's record holding part of a paste and no
-input owed to its program, since a handoff lies in a file, which no typed text goes into; none when
-one of them fails, and the daemon keeps its image. A state holds no part of a frame: a connection's
-framer holds it, and the daemon starts no upgrade while one holds any. The new image loads it as the
-very state saved (`saveAt_load`), so it goes on as the old one would (`upgrade_continues`). -/
+/-- The handoff of a session `s`, with what its daemon keeps for it (`w`), between any two bytes its
+program wrote: of an unended session, and none of one that ended. A state holds no part of a frame:
+a connection's framer holds it. A new image loads it as the very state saved (`saveAt_load`), so it
+goes on as the old one would (`upgrade_continues`). -/
 def save (s : State) (w : World) : Option (List UInt8) :=
-  if s.ended.isNone && s.clients.all (·.held.isEmpty) && w.ptyIn.isEmpty then some (encode s w)
-  else none
+  if s.ended.isNone then some (encode s w) else none
+
+/-! ## The handoff as a byte array
+
+`save` and `load` are the specification, over a list of bytes, a heap cell each. A worker packs its
+session again and again, for its holder, so `pack` and `unpack` read and write the same bytes in a
+`ByteArray`: the terminal's record, nearly all of them, through the checkpoint's own (`saveBytes`,
+`loadBytes`), and what little is left through the lists. `pack_eq` and `unpack_eq` prove that they
+are `save` and `load`. -/
+
+/-- `encode`, into a byte array (`encodeB_eq`). -/
+def encodeB (s : State) (w : World) : ByteArray :=
+  let terminal := Checkpoint.saveBytes { vt := s.vt, cwd := "", fields := [] }
+  natB (header version).toByteArray terminal.size ++ terminal ++
+    (wBegun s.vt.begun ++ wRest s ++ wWorld w).toByteArray
+
+/-- `save`, into a byte array (`pack_eq`). -/
+def pack (s : State) (w : World) : Option ByteArray :=
+  if s.ended.isNone then some (encodeB s w) else none
+
+/-- `load`, from a byte array (`unpack_eq`). -/
+def unpack (b : ByteArray) : Option (State × World) := do
+  let (v, l) ← stripHeader (b.extract 0 (magic.length + 1)).data.toList
+  guard l.isEmpty
+  let (size, i) ← rNatB b (magic.length + 1)
+  guard (i + size ≤ b.size)
+  let c ← Checkpoint.loadBytes (b.extract i (i + size))
+  let l := (b.extract (i + size) b.size).data.toList
+  let (begun, l) ←
+    if v < 16 then
+      some ({}, l)
+    else
+      rBegun l
+  let vt ← c.vt.recall begun
+  let (s, l) ← rRest v vt l
+  let (w, l) ← rWorld v l
+  if l.isEmpty && valid s then
+    some (s, w)
+  else
+    none
 
 end Linger.Session.Handoff
 
 namespace Linger.Session.Upgrade
 
-/-- Whether this binary takes the handoff `bytes` over: whether its load resumes a session from
-them (`Handoff.load`), as it answers a daemon that asks it before the exec (`takesLine`). -/
+/-- Whether this binary takes the handoff `bytes` over: whether its load resumes a session from them
+(`Handoff.load`), as it answers the daemon of an older linger, which asks it before the exec
+(`takesLine`). -/
 def takes (bytes : List UInt8) : Bool := (Handoff.load bytes).isSome
 
-/-- Whether a daemon hands its session to a binary whose probes answered `reported`, the formats
-it reads, and `taken`, whether it takes the handoff written for it, each `none` when it gave no
-such answer: exactly when it reads the format this version writes and answered that it takes the
-handoff (`proceeds_iff`). -/
-def proceeds (reported : Option (List Nat)) (taken : Option Bool) : Bool :=
-  reported.any (·.contains Handoff.version) && taken == some true
+/-- Whether a daemon hands its session to a binary whose probe answered `reported`, the formats it
+reads, `none` when it gave no such answer: exactly when it reads the format this version packs a
+session in (`proceeds_iff`). -/
+def proceeds (reported : Option (List Nat)) : Bool := reported.any (·.contains Handoff.version)
 
 end Linger.Session.Upgrade

@@ -18,6 +18,7 @@ import Linger.Session.WorldCode.Paths
 import Linger.Session.WorldCode.Client
 import Linger.Session.Suites.Upgrade
 public import Linger.Session.CoreSpec
+import Linger.Session.Suites.Worker
 
 public section
 
@@ -219,6 +220,8 @@ def admissionPressure (e : Env) : IO Unit := do
         (·.2) | throw (IO.userError "descriptor-pressure daemon did not report its child")
     let some pid := pidText.toNat? | throw (IO.userError "invalid child pid")
     child.set (some pid.toUInt32)
+    -- the clients are the worker's, whose holder has its own descriptors, as many as this
+    let serving := (← workerOf server.pid).getD server.pid
     let measured ← System.FilePath.pathExists "/proc/self/fd"
     let stateDir := (← IO.FS.realPath pressure.dir).toString
     -- what a write holds: `Os.Shell.replaceFile` writes a temporary file beside the one it
@@ -240,7 +243,7 @@ def admissionPressure (e : Env) : IO Unit := do
               !(← System.FilePath.pathExists s!"{pressure.dir}/pressure.ckpt.tmp")
           unless written && measured do
             return written
-          let (_, files) ← heldFiles server.pid
+          let (_, files) ← heldFiles serving
           before.set files
           return !files.any (writing ·.2)
     unless settled do
@@ -257,7 +260,7 @@ def admissionPressure (e : Env) : IO Unit := do
     let alone ←
       if exhausted && measured then
         await "the pressure daemon to hold exactly its own files at the limit" do
-            let (count, files) ← heldFiles server.pid
+            let (count, files) ← heldFiles serving
             return count == limit && files.all held.contains
       else
         pure false
@@ -591,13 +594,11 @@ private def pipelined (e : Env) : IO Unit := do
 /-- Diagnostic output can fail along with the operation it reports, such as
 when checkpoints and logs share a full filesystem. Exercise each recovery path. -/
 def failedDiagnostics : IO Unit := do
+  let rt ← Worker.still (Linger.Session.State.boot (Terminal.Vt.Vt.init 80 24) [] [])
   let rt : Linger.Session.Shell.Daemon.Rt Linger.Session.impl :=
-    { st := Linger.Session.State.boot (Terminal.Vt.Vt.init 80 24) [] [], listenFd := 0, ptyFd := 0,
-      childPid := 0, owned := ← IO.mkRef [],
+    { rt with
       saveCkpt := fun _ _ => throw (IO.userError "injected checkpoint save failure"),
       dropCkpt := throw (IO.userError "injected checkpoint delete failure") }
-  let full :=
-    (Linger.Session.Buf.bufOffer ptyInCap .empty (ByteArray.mk (Array.replicate ptyInCap 0))).1
   let cases : List (String × IO Bool) :=
     [("checkpoint save", do
         -- the save runs on its own thread; its failure is reported when the daemon collects it
@@ -616,8 +617,8 @@ def failedDiagnostics : IO Unit := do
         let (_, later) ← Linger.Session.Shell.Daemon.collectSave started true
         pure (now.isEmpty && later.isEmpty)),
       ("input backpressure", do
-        let (next, dropped) ← Linger.Session.Shell.Daemon.queuePty { rt with ptyIn := full } [0]
-        pure (dropped && next.ptyInFull && Linger.Session.Buf.owedLen next.ptyIn == ptyInCap))]
+        let (next, dropped) ← Linger.Session.Shell.Daemon.queuePty { rt with owed := ptyInCap } [0]
+        pure (dropped && next.ptyInFull && next.owed == ptyInCap && next.round.input.isEmpty))]
   let stderr ← IO.getStderr
   for (label, check) in cases do
     let attempts ← IO.mkRef (0 : Nat)
@@ -1454,17 +1455,14 @@ private def mainChecks (e : Env) : IO Unit := do
   let acceptPath := s!"{e.dir}/accept-bound.sock"
   let lfd ← Os.Shell.unixListen acceptPath
   Os.Shell.setNonblock lfd
-  let (sleepPid, ptyFd) ← launch <| Os.Shell.spawnPty 80 24 "" "sleep" #["600"]
-  Os.Shell.setNonblock ptyFd
   let mut peers : Array UInt32 := #[]
   for _ in List.range (2 * maxClients) do
     if let .ok fd← Os.Shell.unixConnect acceptPath then
       peers := peers.push fd
-  let rt : Linger.Session.Shell.Daemon.Rt Linger.Session.impl :=
-    { st := Linger.Session.State.boot (Terminal.Vt.Vt.init 80 24) [] [], listenFd := lfd, ptyFd,
-      childPid := sleepPid, owned := ← IO.mkRef [], saveCkpt := fun _ _ => pure (),
-      dropCkpt := pure () }
-  let (bounded, connected) ← Linger.Session.Shell.Daemon.pollRound rt
+  let (bounded, connected) ←
+    Worker.withChannel fun channel => do
+        let st := Linger.Session.State.boot (Terminal.Vt.Vt.init 80 24) [] []
+        Linger.Session.Shell.Daemon.pollRound (← Worker.runtime channel st lfd lfd)
   expect
       (peers.size == 2 * maxClients && bounded.conns.length ≤ maxClients &&
         connected.length ≤ maxClients)
@@ -1474,11 +1472,6 @@ private def mainChecks (e : Env) : IO Unit := do
   for fd in peers do
     Os.Shell.close fd
   Os.Shell.close lfd
-  Os.Shell.close ptyFd
-  discard <| Os.Shell.signalChild sleepPid 9
-  let _ ←
-    await "the killed sleep to be reaped" do
-        return (← Os.Shell.waitpidNohang sleepPid) != -1
   try
     IO.FS.removeFile acceptPath
   catch _ =>
@@ -1494,13 +1487,14 @@ private def mainChecks (e : Env) : IO Unit := do
   let st0 := Linger.Session.State.boot (Terminal.Vt.Vt.init 80 24) [] []
   let st := (Linger.Session.step st0 (.connected id)).1
   let full := ByteArray.mk (Array.replicate outbufCap (0 : UInt8))
-  let cutRt : Linger.Session.Shell.Daemon.Rt Linger.Session.impl :=
-    { st, listenFd := cutListen, ptyFd := cutFd, childPid := 1,
-      conns := [{ fd := cutFd, box := Linger.Session.outbox.owing full false }],
-      owned := ← IO.mkRef [cutFd], saveCkpt := fun _ _ => pure (), dropCkpt := pure () }
-  let (cutRt', follow) ← Linger.Session.Shell.Daemon.runEffect cutRt (.send id .done)
+  let (cutRt', follow, pumped) ←
+    Worker.withChannel fun channel => do
+        let cutRt ←
+          Worker.runtime channel st cutListen cutFd
+              [{ fd := cutFd, box := Linger.Session.outbox.owing full false }]
+        let (cutRt', follow) ← Linger.Session.Shell.Daemon.runEffect cutRt (.send id .done)
+        return (cutRt', follow, ← Worker.turn cutRt' follow)
   let peerByte ← Os.Shell.read cutPeer 1
-  let pumped ← Linger.Session.Shell.Daemon.pump cutRt' follow
   let held :=
     (cutRt'.conn? cutFd).any fun c =>
       match Linger.Session.outbox.held c.box with
@@ -2357,28 +2351,30 @@ private def lateSuccessor (e : Env) : IO Unit := do
             read={read}, {rc} {err.quote}, pid {before} then {after})"
 
 /-- A kill whose connection its daemon never answers, as the daemon ends with that connection in its
-queue, ends the session all the same: the daemon of a session a save of which landed is stopped, the
-kill connects and waits for its answer, and the daemon is killed, so that the kill's connection is
-lost: the kill asks again on a connection of its own, which no daemon takes (`askEnd`), and
-discards what the session left (`cmdKill`), answering 0 within `replyMs` of the daemon's end, and
-leaving no checkpoint, final screen or held lock, and a record that says that the session was
-discarded. The daemon is killed once the kill's connection waits for it to accept it (`waitingAt`),
-which only `/proc` shows: where there is none, the check says SKIP. -/
+queue, ends the session all the same: the worker of a session a save of which landed is stopped, the
+kill connects and waits for its answer, and the daemon is killed, both its processes
+(`Served.crash`), so that the kill's connection is lost: the kill asks again on a connection of its
+own, which no daemon takes (`askEnd`), and discards what the session left (`cmdKill`), answering 0
+within `replyMs` of the daemon's end, and leaving no checkpoint, final screen or held lock, and a
+record that says that the session was discarded. The daemon is killed once the kill's connection
+waits for it to accept it (`waitingAt`), which only `/proc` shows: where there is none, the check
+says SKIP. -/
 private def lostKill (e : Env) : IO Unit := do
   let name := "lost-kill"
   let what := "a kill whose connection its daemon ends without answering ends the session"
   let (startRc, _, _) ← e.cli #["start", name, "/bin/cat"]
   let saved ← await s!"the first save of {name} to land" (return (← e.info name "lastsave").isSome)
-  match ← e.daemon name with
+  match ← e.served name with
   | none =>
     expect false s!"{what} (no daemon of {name} answered)"
   | some daemon =>
+    let worker := daemon.worker.getD daemon.holder
     try
-      let sent ← daemon.signal Os.Shell.sigstop
-      let held ← await s!"the daemon of {name} to stop" (return sent && (← stopped daemon.pid))
+      let sent ← worker.signal Os.Shell.sigstop
+      let held ← await s!"the daemon of {name} to stop" (return sent && (← stopped worker.pid))
       let kill ← cliTask e #["kill", name]
       let reached ← awaitWaiting s!"the kill of {name} to reach its daemon" s!"{e.dir}/{name}.sock"
-      let ended ← signalEnds daemon Os.Shell.sigkill s!"the daemon of {name}, killed, to be gone"
+      let ended ← daemon.crash name
       let endedAt ← Os.Shell.monotonicMs
       let ((killRc, _, killErr), killed) ← IO.ofExcept (← IO.wait kill)
       let record ← recordAt s!"{e.dir}/{name}.end"
@@ -2396,7 +2392,7 @@ private def lostKill (e : Env) : IO Unit := do
           {killRc} {killed - endedAt} ms after its daemon's end {killErr.quote}, \
           dismissed={record matches some .dismissed}, left {left}, locks {locks})"
     finally
-      discard <| daemon.signal Os.Shell.sigcont
+      discard <| worker.signal Os.Shell.sigcont
       daemon.close
   e.killAll #[name]
 

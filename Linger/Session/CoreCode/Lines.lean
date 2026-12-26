@@ -9,8 +9,7 @@ public section
 How a daemon's loop offers its log a line (`offer`), which the lines it holds keep while their bytes
 stay within `logCap`, and drop otherwise, counting what they dropped; what the log's writer takes of
 them next (`take`): the first line held, after a note of the lines dropped just before it, or, with
-none held, a note of the lines dropped since the last; and how the loop waits for each call it hands
-off, of how long an upgrade's probe may take and an upgrade holds the session still for its writes
+none held, a note of the lines dropped since the last; how the loop waits for each call it hands off
 (`waits`); and how long after a try to start one of its threads that failed it tries again
 (`restartAfter`). -/
 
@@ -37,18 +36,16 @@ def take {L : Type} (q : Lines L) : Option (List (Entry L) × Lines L) :=
   | (n, l) :: rest => some (note n ++ [.line l], { q with queue := rest })
   | [] => if q.dropped = 0 then none else some ([.dropped q.dropped], { q with dropped := 0 })
 
-/-- How a daemon's loop waits for each call it hands off, of how long an upgrade's probe may take,
-`probeMs`, and how long an upgrade holds the session still for its writes, `stillMs`: a write only
-before an upgrade's exec, that long at most, a refresh and a read of a name never, a look at its
-program's foreground `lookMs` at most, and a probe as long as the probe may take, `probeMs`, and its
-kill and reap after it, `probeMs` more. -/
+/-- How a daemon's loop waits for each call it hands off: a look at its program's foreground
+`lookMs` at most, and a write, a refresh, a read of a name and an upgrade's probe never, whose end a
+later round hears. -/
 @[expose]
-def waits (probeMs stillMs : Nat) : Call → Await
-  | .write _ => .upgrade stillMs
+def waits : Call → Await
+  | .write _ => .never
   | .refresh => .never
   | .name => .never
   | .look => .upTo lookMs
-  | .probe => .upTo (probeMs + probeMs)
+  | .probe => .never
 
 /-- How long after a try to start one of a daemon's threads that failed its loop tries again, of
 how long it let pass before that try, `none` when that was its first: `Failures.napMs`, then

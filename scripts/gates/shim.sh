@@ -110,7 +110,13 @@
 # failure, never the names it read before (`Os.Shell.listFound`, `Os.Dir.Whole`), and no sweep,
 # prune or move takes a file for one a short listing missed; Lean core's listing reads no errno
 # once readdir(3) returns NULL.
-SHIM_CAP=50
+# 51: a process's limit on the core it dumps, set to none (setrlimit(2)'s soft RLIMIT_CORE), so that
+# a session's worker that crashes is gone at once: writing its memory to a disk, or to a collector
+# of cores, would hold its session up until that ends (`Os.Shell.noCore`); Lean core sets no limit.
+# 52: what a child says on its report pipe of an exec that failed, read apart from its start, so
+# that the start of a session's worker waits for no exec, which reads the binary from a disk
+# (`Os.Shell.spawnKeeping`, `Os.Shell.spawnReport`).
+SHIM_CAP=52
 shim_n="$(code_count 'LEAN_EXPORT' 'packages/os/c/shim.c')"
 [ "$shim_n" -le "$SHIM_CAP" ] \
   || fail "shim grew to $shim_n wrappers (cap $SHIM_CAP); justify the new syscall and bump the cap"

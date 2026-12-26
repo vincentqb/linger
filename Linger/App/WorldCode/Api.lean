@@ -593,9 +593,7 @@ def serveDaemon (report id name cwd client : String) (cmd : List String)
     resumes.set (recovered matches .ok (some _))
     return recovered
   try
-    let saver ← Resume.saver Session.impl id
-    Daemon.serve Session.impl id name cwd cmd saver (Resume.dropCkpt id) recover (recordFile id)
-        client (asks :=
+    Daemon.serve Session.impl id name cwd cmd recover (recordFile id) client (asks :=
         { req with
           tell := tells, heard := (heard.set <| some ·) })
         (handed := handed)
@@ -675,9 +673,8 @@ private def serveRequest (report id name verb : String) (serve : Daemon.Request 
 def serveStart (report id name cwd client : String) (argv : List String)
     (handed : Option (List (List UInt8))) : IO Answer := do
   serveRequest report id name "start" fun req => do
-      let saver ← Resume.saver Session.impl id
-      Daemon.serve Session.impl id name cwd argv saver (Resume.dropCkpt id)
-          (recoverFor { name, id }) (recordFile id) client (some req) (handed := handed)
+      Daemon.serve Session.impl id name cwd argv (recoverFor { name, id }) (recordFile id) client
+          (some req) (handed := handed)
 
 /-- The report a command named, once its daemon has written it, taken: read, and then removed, one
 unlink, which only one of the command and its daemon makes (`reportTaken`), so that the command
@@ -1036,14 +1033,18 @@ fields it saved. -/
 def serveResume (report id name cwd client : String) (handed : Option (List (List UInt8))) :
     IO Answer := do
   serveRequest report id name "resume" fun req => do
-      let saver ← Resume.saver Session.impl id
-      Daemon.serve Session.impl id name cwd [] saver (Resume.dropCkpt id) (recoverFor { name, id })
-          (recordFile id) client (some req) (resume := true) (handed := handed)
+      Daemon.serve Session.impl id name cwd [] (recoverFor { name, id }) (recordFile id) client
+          (some req) (resume := true) (handed := handed)
 
 /-- The daemon that takes over the session the image this one replaced handed over at `path`, as
 `__upgraded` runs it. -/
 def serveUpgraded (id path : String) : IO Unit := do
-  Daemon.adopt Session.impl id path ((← Resume.saver Session.impl id) false) (Resume.dropCkpt id)
+  Daemon.adopt Session.impl id path (recordFile id)
+
+/-- The worker of the session with ID `id`, which its holder began at the other end of `chan`,
+holding the session's connections when `held`, as `__work` runs it (`Daemon.work`). -/
+def serveWorker (id : String) (chan : UInt32) (held : Bool) : IO Unit := do
+  Daemon.work Session.impl id chan held (← Resume.saver Session.impl id) (Resume.dropCkpt id)
       (recordFile id)
 
 /-- The daemon a command began to take the session with ID `id` over from its daemon, the process
@@ -1057,8 +1058,7 @@ def serveTakeover (report id : String) (pid : UInt32) : IO Unit := do
   try
     Linger.Session.Shell.Takeover.run Session.impl id report pid
         (fun fields => Linger.App.client.reach Linger.App.cli.build fields == .older)
-        (recoverFor { name := ← Names.said id, id } false) (settle report)
-        ((← Resume.saver Session.impl id) false) (Resume.dropCkpt id) (recordFile id)
+        (recoverFor { name := ← Names.said id, id } false) (settle report) (recordFile id)
   finally
     settle report
 
@@ -3840,9 +3840,9 @@ def wait (env : Env) (targets : List String) (deadline : Option Nat := none) : I
 /-- What linger's processes of the namespace `Env.dirs` listen on or are bound to, each once, as
 `Os.Shell.listening` reports each of them (the world claim `Os.Listen.Reports`): this process and
 each live session's daemon, which the kernel names as the process at the other end of a connection
-to the session's socket (`Os.Shell.peerPid`). A daemon listens on its session's socket and is bound
-to the socket its program's notifications come to, two Unix sockets, and no linger process
-listens on an IP port. -/
+to the session's socket (`Os.Shell.peerPid`), its holder. A daemon listens on its session's socket
+and is bound to the socket its program's notifications come to, two Unix sockets, of which its
+worker holds the first and binds none of its own, and no linger process listens on an IP port. -/
 def listening (env : Env) : IO (List Os.Listen.Endpoint) :=
   Paths.withDirs env.dirs do
     let mut pids := [← getpid]

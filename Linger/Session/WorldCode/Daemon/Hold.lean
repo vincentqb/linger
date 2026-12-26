@@ -1,0 +1,588 @@
+module
+
+public import Os.WorldCode
+public import Linger.Session.CoreSpec.Hold
+public import Linger.Session.CoreCode.Buf
+public import Linger.Session.CoreCode.Hold
+import Os.CoreCode.Write
+import Linger.Session.CoreCode.Process
+import Linger.Session.WorldCode.Daemon.Writers
+
+public section
+
+/-! # Linger.Session.Shell.Daemon.Hold — the loop of a session's holder
+
+A session's holder is the daemon that started its program, or took it over: it keeps the program,
+its terminal, the socket its notifications come to and its own signal pipe, and nothing else of the
+session (`Linger/Session/CoreSpec/Hold.lean`). It starts a worker, its child, which holds the
+listener, the locks and the terminal's descriptor as well and does all the rest
+(`Daemon/Loop.lean`), and tells it what it reads, as linger's holder says (`Session.holder`), in
+linger's words (`Session.talk`). When the worker ends, however it ends, the holder starts another at
+once, and once two in a row failed it naps between them as after failed rounds
+(`Hold.Effect.run`). It decides nothing about the session: what the program is given, and when it is
+asked to end, its workers say.
+
+Nothing holds this loop up. The start of a worker waits for no file system: the child waits, whose
+exec reads its binary, and says on a pipe why it could not start (`Os.Shell.spawnKeeping`). A worker
+that crashes is gone at once, whatever memory it held, since none dumps a core (`Os.Shell.noCore`).
+The loop writes to its worker, which may be stopped or busy, only what the
+worker's socket takes at once, and keeps the rest; and it leaves the program's output in the
+terminal once it has read as much ahead of the worker as it does, as any slow reader of a terminal
+does. Its log's lines go to the log's thread, which it tries again to start while it cannot
+(`Writers`). -/
+
+namespace Linger.Session.Shell.Daemon
+
+open Os.Shell (POLLIN POLLOUT POLLERR POLLHUP close setNonblock read poll write socketPair
+  signalGroup signalChild sigcont signalRead peekNohang reapNohang monotonicMs spawnKeeping
+  spawnReport noCore nap)
+open Linger.Session (Event Outcome)
+open Linger.Session.Buf (Buf)
+
+/-! ## Rounds that fail -/
+
+/-- The poll rounds of a daemon that failed in a row, since the last that did not. -/
+structure Streak where
+  /-- When the first of them failed, on the monotonic clock. -/
+  since : Nat
+  /-- How long, in milliseconds, the loop napped after the last of them (`Failures.nap`). -/
+  napped : Nat
+  /-- How many of them failed. -/
+  count : Nat
+  /-- Whether the log told one of them, so that it tells when the loop runs again. -/
+  told : Bool
+
+/-- What a loop keeps of its rounds that failed (`Rounds.after`). -/
+structure Rounds where
+  /-- The first error the round at hand met that it has no answer for, if it met one: the round goes
+  on with what it read, and the loop then naps and tells it. -/
+  failure : Option String := none
+  /-- The rounds that failed in a row, while the last round failed. -/
+  streak : Option Streak := none
+  /-- When the log last told a failed round, on the monotonic clock, `none` before it told any
+  (`Failures.tells`): whether its failures persist or come and go, it tells one at most each
+  `failedLogMs`. -/
+  told : Option Nat := none
+  /-- How many rounds failed since the log last told one, which its next line says. -/
+  untold : Nat := 0
+
+/-- The rounds once the one at hand met `what`, an error it has no answer for. -/
+def Rounds.fails (r : Rounds) (what : String) : Rounds :=
+  { r with failure := r.failure <|> some what }
+
+/-- A count of failed rounds, as a log line says it. -/
+private def roundsText (n : Nat) : String :=
+  if n == 1 then "1 failed round" else s!"{n} failed rounds"
+
+/-- What a loop does after a round, of the error the round met, if any (`failures_survived`). A
+round that failed is one more of the rounds that failed in a row, after which the loop naps as the
+session's process says (`Failures.nap`), twice as long as after the round before when that one
+failed too, up to its cap, and the log tells it as the process says (`Failures.tells`), the first
+and then a line at most each `failedLogMs`, saying how many failed since the line before; the loop
+gives the session up only as the process says (`Failures.givesUp`), which never does, so that the
+program runs on, at worst pausing while its output goes unread. A round that did not fail ends the
+rounds that failed before it, and when the log told one of them, it says that the loop runs again.
+-/
+def Rounds.after (r : Rounds) : IO Rounds := do
+  let P := Linger.Session.process
+  let some err := r.failure |
+    do
+      if let some streak := r.streak then
+        if streak.told then
+          report s!"linger: the session's loop runs again after {roundsText streak.count}"
+      return { r with streak := none }
+  let now ← monotonicMs
+  let since := (r.streak.map (·.since)).getD now
+  if Linger.Session.Failures.givesUp P since now then
+    throw (IO.userError s!"the session's loop failed for {now - since} ms: {err}")
+  let untold := r.untold + 1
+  let tell := Linger.Session.Failures.tells P r.told now
+  if tell then
+    let more := if untold == 1 then "" else s!" ({untold} failed since the line before)"
+    report s!"linger: a round of the session's loop failed, and it tries again{more}: {err}"
+  let napped := Linger.Session.Failures.nap P (r.streak.map (·.napped))
+  discard <| nap (now + napped) napped
+  let streak : Streak :=
+    { since, napped, count := (r.streak.map (·.count)).getD 0 + 1,
+      told := tell || r.streak.any (·.told) }
+  return { failure := none, streak := some streak, told := if tell then some now else r.told,
+           untold := if tell then 0 else untold }
+
+/-- poll(2) skips a negative descriptor: a slot that watches nothing holds this one. -/
+def closedFd : UInt32 := 0xFFFFFFFF
+
+/-! ## The program -/
+
+/-- The session's program as its holder reaches it: its pid, and, of a program that is not its
+child, the pidfd it was taken over by. -/
+structure Program where
+  /-- The program's pid. -/
+  pid : UInt32
+  /-- The pidfd of a program that is not the holder's child, which says when it has ended and
+  reaches it alone, whatever process its pid names once its new parent has reaped it; `none` for the
+  holder's child. -/
+  taken : Option Os.Shell.Pidfd := none
+
+/-- Whether the program's pid is still its own, and so its process group's id and no one else's:
+always, of the holder's child, which stays unreaped until the holder ends, and of a program the
+holder took over, while its pidfd says that its new parent has not reaped it
+(`Os.Shell.Pidfd.alive`). A pidfd that cannot say answers no. -/
+private def Program.unreaped (program : Program) : IO Bool := do
+  match program.taken with
+  | none =>
+    return true
+  | some pidfd =>
+    try
+      pidfd.alive
+    catch _ =>
+      return false
+
+/-- How the program ended, if it has: its exit code or signal, or `unknown` when it is no longer
+ours to wait for, as a program the holder took over never is, whose pidfd says that it ended and
+nothing of how. The holder's child stays unreaped, so its zombie keeps its pid, which is its process
+group's id, until the holder ends. -/
+private def programEnd (program : Program) : IO (Option Outcome) := do
+  if let some pidfd := program.taken then
+    return if ← pidfd.ended then some .unknown else none
+  match ← peekNohang program.pid with
+  | .running =>
+    return none
+  | .exited code =>
+    return some (.exited code)
+  | .signaled signal =>
+    return some (.signaled signal)
+  | .unreapable =>
+    return some .unknown
+
+/-- Ask the program to end, as `ask` says: its signal to the program's process group at once
+(`Os.Shell.signalGroup`), by the program's pid, only while that is still its own
+(`Program.unreaped`), and after a hang-up SIGCONT, so that a stopped program hears it, as the
+system's own hang-up of a terminal does. Nothing else of the terminal session is signalled: a job in
+a group of its own hears what its shell tells it, and, in the terminal's foreground, what the system
+tells it as the program ends. The holder waits for nothing here: a poll round hears the program's
+end, whenever it comes. A signal that cannot be sent is reported. -/
+private def askProgram (program : Program) (ask : Linger.Session.Stop.Ask) : IO Unit := do
+  unless ← program.unreaped do
+    return
+  try
+    discard <| signalGroup program.pid ask.signal
+    if ask == .hangUp then
+      discard <| signalGroup program.pid sigcont
+  catch err =>
+    report s!"linger: signalling the program's process group failed: {err}"
+
+/-! ## The holder -/
+
+/-- What a holder holds of its session. -/
+structure Holding where
+  /-- The session's ID. -/
+  id : String
+  /-- The path of the holder's own image, which outlives the file it was started from: Linux's link
+  to it, and elsewhere the path it was started by. The holder keeps it from its start, so that it
+  looks up no file later. -/
+  own : String
+  /-- What it keeps for its workers, through linger's holder alone (`Session.holder`). -/
+  kept : Session.holder.State
+  /-- The nonblocking master of the program's terminal. -/
+  ptyFd : UInt32
+  /-- The session's program. -/
+  program : Program
+  /-- The read end of the holder's signal pipe (`Os.Shell.signalPipe`), which carries a 0 when a
+  child of it ends and the number of each stop signal it hears, or `none` when it could not be made:
+  every poll round then asks whether the program has ended, and a stop signal has its default
+  action. -/
+  signals : Option UInt32 := none
+  /-- The datagram socket at the path the program's `NOTIFY_SOCKET` names, or `none` when it could
+  not be made. -/
+  notifyFd : Option UInt32 := none
+  /-- The descriptors each worker holds as well, at the same numbers. -/
+  handed : Array UInt32
+  /-- The words that come first in a worker's command line (`Paths.childArgs`). -/
+  childArgs : List String := []
+  /-- What the program was given and has yet to read. It starts empty and is sealed, and its workers
+  keep it within `ptyInCap`, dropping what would pass it before they say it (`queuePty`), so that
+  this end drops none. -/
+  input : Buf := Session.queue.empty
+  /-- The holder's nonblocking end of its worker's channel, `none` while it has no worker. -/
+  chan : Option UInt32 := none
+  /-- The worker's pid. -/
+  worker : UInt32 := 0
+  /-- The read end of the pipe on which the worker says why it could not start
+  (`Os.Shell.spawnReport`), until it says that it is here. -/
+  starting : Option UInt32 := none
+  /-- The workers that ended and are yet to be reaped. -/
+  gone : List UInt32 := []
+  /-- What the channel has yet to take, in chunks. -/
+  out : Array ByteArray := #[]
+  /-- The first chunk the channel has yet to take whole. -/
+  next : Nat := 0
+  /-- How many of that chunk's bytes it took. -/
+  sent : Nat := 0
+  /-- The part of a word the channel gave. -/
+  part : ByteArray := .empty
+  /-- Whether the terminal can still be read. Its end of file is not the session's end: a program
+  can exit while its background jobs hold the terminal, and a program can close its terminal and
+  keep running. Only the program's own exit ends the session. -/
+  ptyOpen : Bool := true
+  /-- Whether the terminal last polled hung up, no process holding it open, so that nothing reads
+  what it is given until a read of it says that it closed. -/
+  hung : Bool := false
+  /-- How the program ended, once a wait has said. The program stays unreaped until the holder ends,
+  so its pid stays its own until then. -/
+  ending : Option Outcome := none
+  /-- Whether a kill has asked the program to end, which decides what the next kill asks of it
+  (`Process.stop`) and how the session is told of its end (`Process.programEnd`). -/
+  killed : Bool := false
+  /-- Without a signal pipe, how long the next poll waits for the program's end while its terminal
+  is closed. The end usually follows at once, so the wait starts at 10 ms; it doubles each round up
+  to a second. -/
+  reapWaitMs : Nat := 10
+  /-- The next worker, while it is to start: its binary (`Hold.Effect.run`), and when. -/
+  due : Option (Option String × Nat) := none
+  /-- When the worker was started, or its new image said that it is here, on the monotonic clock. -/
+  startedAt : Nat := 0
+  /-- How long the holder napped before it started the last worker, `none` for not at all. -/
+  napped : Option Nat := none
+  /-- When the log last told that a worker ended (`Failures.tells`). -/
+  told : Option Nat := none
+  /-- When the log last told why a worker could not start. -/
+  toldStart : Option Nat := none
+  /-- Whether the session is over, and the holder with it. -/
+  over : Bool := false
+  /-- The rounds that failed. -/
+  rounds : Rounds := {}
+
+/-- The most bytes the holder's small chunks to its worker join into. -/
+private def chunkCap : Nat := 65536
+
+/-- The holding once its channel also owes `bytes`: joined to the chunk before them while both are
+small, so that small words go in one write, and else a chunk of their own, which nothing copies. -/
+private def Holding.owe (h : Holding) (bytes : ByteArray) : Holding :=
+  if h.out.back?.any fun last => last.size + bytes.size ≤ chunkCap then
+    { h with out := h.out.modify (h.out.size - 1) (· ++ bytes) }
+  else { h with out := h.out.push bytes }
+
+/-- Do what the holder's machine says. -/
+private def Holding.perform (h : Holding) : Hold.Effect → IO Holding
+  | .tell word => do
+    if h.chan.isNone then
+      return h
+    return (Session.talk.tell word).foldl Holding.owe h
+  | .give bytes => do
+    -- its workers count what the program is owed and drop what would pass the cap
+    let (input, dropped) :=
+      Session.queue.offer (Session.queue.owed h.input + bytes.size) h.input bytes
+    if dropped then
+      report s!"linger: {bytes.size} bytes of input could not be queued"
+    return { h with input }
+  | .ask .stop => do
+    if h.ending.isNone then
+      askProgram h.program (Linger.Session.process.stop h.killed)
+    return { h with killed := true }
+  | .ask .hangUp => do
+    if h.ending.isNone then
+      askProgram h.program .hangUp
+    return h
+  | .run exe failed => do
+    let napped :=
+      if failed < 2 then none
+      else some (Linger.Session.Failures.nap Linger.Session.process h.napped)
+    return { h with
+        napped, due := some (exe, (← monotonicMs) + napped.getD 0) }
+  | .over => do
+    return { h with over := true }
+
+/-- What the holder's machine does about what it hears (`Session.holder`), done. -/
+private def Holding.hear (h : Holding) (e : Hold.Event) : IO Holding := do
+  let kept := h.kept
+  -- the machine alone holds what it keeps while it steps, so that it changes it in place
+  let h := { h with kept := Session.holder.begin "" false .empty }
+  let (kept, effects) := Session.holder.step kept e
+  effects.foldlM Holding.perform { h with kept }
+
+/-- The holder's machine hears that a worker ended or could not start, and whether it did soon after
+its start (`Failures.soon`). -/
+private def Holding.died (h : Holding) : IO Holding := do
+  h.hear (.died (Linger.Session.Failures.soon h.startedAt (← monotonicMs)))
+
+/-- Tell in the log why a worker could not start, a line at most each `failedLogMs`
+(`Failures.tells`), since a host that can start none refuses each try. -/
+private def Holding.tellUnstarted (h : Holding) (why : String) : IO Holding := do
+  let now ← monotonicMs
+  unless Linger.Session.Failures.tells Linger.Session.process h.toldStart now do
+    return h
+  reportNamed h.id "linger: session '" s!"': its worker could not start: {why}"
+  return { h with toldStart := some now }
+
+/-- Start a worker of the binary at `exe`, or of the holder's own image, on a channel of its own: it
+holds the session's descriptors (`handed`), and, with `conns`, the connections among them that this
+process was handed, which are then the worker's alone. It waits for no exec, and hears of one that
+failed as of any other end of a worker (`Holding.bury`). Where no child could be made, a worker
+ended. -/
+private def Holding.launch (h : Holding) (exe : Option String) (conns : Array UInt32 := #[]) :
+    IO Holding := do
+  let h := { h with startedAt := ← monotonicMs }
+  let started ←
+    (do
+          let (ours, theirs) ← socketPair
+          try
+            setNonblock ours
+            let words := h.childArgs ++ Session.talk.begins h.id theirs.toNat !conns.isEmpty
+            let (pid, starting) ←
+              spawnKeeping (exe.getD h.own) words.toArray (h.handed ++ conns ++ #[theirs])
+            return (ours, pid, starting)
+          catch err =>
+            close ours
+            throw err
+          finally
+            close theirs).toBaseIO
+  match started with
+  | .ok (ours, pid, starting) =>
+    return { h with
+        chan := some ours, worker := pid, starting := some starting, due := none, out := #[],
+        next := 0, sent := 0, part := .empty }
+  | .error err =>
+    let h ← h.tellUnstarted (toString err)
+    { h with due := none }.died
+
+/-- What the worker said of why it could not start, if it did: the pipe it says so on closes. -/
+private def Holding.unstarted (h : Holding) : IO (Holding × Option String) := do
+  let some starting := h.starting | return (h, none)
+  let why ← (spawnReport starting).toBaseIO
+  close starting
+  return ({ h with starting := none }, why.toOption.join)
+
+/-- The worker ended, or said what is no word, as `why` says, or could not start: it ends for good,
+and the holder's machine hears it. -/
+private def Holding.bury (h : Holding) (why : String) : IO Holding := do
+  let some chan := h.chan | return h
+  close chan
+  discard <| (signalChild h.worker 9).toBaseIO
+  let now ← monotonicMs
+  let (h, unstarted) ← h.unstarted
+  let mut h :=
+    { h with
+      chan := none, gone := h.gone ++ [h.worker], out := #[], next := 0 }
+  if let some why := unstarted then
+    h ← h.tellUnstarted why
+  else if !h.over && Linger.Session.Failures.tells Linger.Session.process h.told now then
+    reportNamed h.id "linger: session '" s!"': its worker {why}; another goes on from there"
+    h := { h with told := some now }
+  h.died
+
+/-- Write to the worker what its channel takes at once. -/
+private def Holding.flush (h : Holding) : IO Holding := do
+  let some chan := h.chan | return h
+  let mut h := h
+  while h.next < h.out.size do
+    let chunk := h.out[h.next]!
+    let written ←
+      try
+        write chan chunk (USize.ofNat h.sent)
+      catch _ =>
+        -- the channel broke with its worker, whose end the next read of it says
+        pure .full
+    match Os.Write.next chunk.size h.sent written with
+    | .write to =>
+      h := { h with sent := to }
+    | .done =>
+      h :=
+        { h with
+          next := h.next + 1, sent := 0 }
+    | .await | .gone =>
+      return h
+  return { h with
+      out := #[], next := 0 }
+
+/-- Write to the program what its terminal takes at once of what it was given, and count what it
+took. A full terminal and a gone program both stop it: the program's end is heard as such, and there
+is nothing to disconnect. -/
+private def Holding.feed (h : Holding) : IO Holding := do
+  if h.hung then
+    return h
+  let mut h := h
+  let mut wrote := 0
+  let owed := Session.queue.owed h.input
+  while wrote < owed do
+    let written ←
+      try
+        write h.ptyFd (Session.queue.pending h.input) (USize.ofNat wrote)
+      catch err =>
+        -- the round fails, and what it did not write waits for the next round's write
+        h := { h with rounds := h.rounds.fails s!"writing to the program's terminal failed: {err}" }
+        pure .full
+    match Os.Write.next owed wrote written with
+    | .write to =>
+      wrote := to
+    | .done =>
+      wrote := owed
+    | .await | .gone =>
+      break
+  if wrote == 0 then
+    return h
+  { h with input := Session.queue.advance h.input wrote }.hear (.took wrote)
+
+/-- How many reads of the terminal a round makes, and the program's last output may take once it has
+ended. -/
+private def readsPerRound : Nat := 16
+
+/-- Read what the terminal holds, a bounded number of reads, each an item, while the holder reads
+(`Holder.reads`), or, with `last`, whether or not it does. -/
+private def Holding.drain (h : Holding) (last : Bool := false) : IO Holding := do
+  let mut h := h
+  for _ in [0:readsPerRound] do
+    unless h.ptyOpen && (last || Session.holder.reads h.kept) do
+      break
+    match ← (read h.ptyFd (USize.ofNat chunkCap)).toBaseIO with
+    | .ok (some bytes) =>
+      if bytes.isEmpty then
+        break
+      h ← h.hear (.read (.ptyOut bytes.data.toList))
+    | .ok none =>
+      -- the terminal closed; the session lasts until its program ends
+      h := { h with ptyOpen := false }
+    | .error err =>
+      -- the terminal stays open, and the next round reads it again
+      h := { h with rounds := h.rounds.fails s!"reading the program's terminal failed: {err}" }
+      break
+  return h
+
+/-- One poll round: the holder reads what its worker says and does it, reads the program's output,
+its notifications, a stop and its end, telling its worker each, and writes to both what they take.
+It sleeps until one of them has something, until its next worker is due, or until the next try to
+start its log's thread where that could not start (`Writers.restart`). -/
+def Holding.round (h : Holding) : IO Holding := do
+  let P := Linger.Session.process
+  let now ← monotonicMs
+  let restartAt ← Writers.restart now
+  let mut h := h
+  if let some (exe, at?) := h.due then
+    if at? ≤ now then
+      h ← h.launch exe
+  let mut deadlines : List Nat := (h.due.map (·.2)).toList
+  if let some due := restartAt then
+    deadlines := due :: deadlines
+  -- without a pipe the program's end, and a worker's, are asked for
+  if h.signals.isNone && (h.ending.isNone || !h.gone.isEmpty) then
+    deadlines := (now + if h.ptyOpen then 1000 else h.reapWaitMs) :: deadlines
+  let reads := Session.holder.reads h.kept
+  let pty :=
+    (if reads then POLLIN else 0) |||
+      if Session.queue.owed h.input != 0 && !h.hung then POLLOUT else 0
+  let watchSignals := h.signals.isSome && (h.ending.isNone || !h.gone.isEmpty)
+  -- a program the daemon took over is not its child, whose end no signal tells: its pidfd does
+  let watchTaken := h.ending.isNone && h.program.taken.isSome
+  let owes := decide (h.next < h.out.size)
+  let fds : Array UInt32 :=
+    #[h.chan.getD closedFd, if h.ptyOpen && pty != 0 then h.ptyFd else closedFd,
+      if watchSignals then h.signals.getD closedFd else closedFd,
+      if reads then h.notifyFd.getD closedFd else closedFd,
+      if watchTaken then (h.program.taken.map (·.fd)).getD closedFd else closedFd]
+  let evts : Array UInt32 :=
+    #[POLLIN ||| (if owes then POLLOUT else 0), pty, POLLIN, POLLIN, POLLIN]
+  let some' : UInt32 := POLLIN ||| POLLHUP ||| POLLERR
+  -- a poll that fails finds nothing ready but the signal pipe and the program's pidfd, which the
+  -- round reads without waiting, so that a stop and the program's end are heard all the same
+  let mut revs : Array UInt32 :=
+    #[0, 0, if watchSignals then POLLIN else 0, 0, if watchTaken then POLLIN else 0]
+  try
+    revs ← poll fds evts (P.pollTimeout now deadlines)
+  catch err =>
+    h := { h with rounds := h.rounds.fails s!"its poll failed: {err}" }
+  -- the worker
+  if revs[0]! &&& some' != 0 then
+    if let some chan := h.chan then
+      match ← (read chan (USize.ofNat chunkCap)).toBaseIO with
+      | .ok (some bytes) =>
+        let part := h.part
+        h := { h with part := .empty }
+        match Session.talk.said (part ++ bytes) with
+        | some (words, part) =>
+          h := { h with part }
+          for word in words do
+            if let .here _ := word then
+              h := { (← h.unstarted).1 with startedAt := now }
+            h ← h.hear (.said word)
+        | none =>
+          h ← h.bury "said what is no word"
+      | _ =>
+        h ← h.bury "ended"
+  -- the program, whose terminal a round that asked nothing of it says nothing of
+  if fds[1]! != closedFd then
+    h := { h with hung := revs[1]! &&& POLLHUP != 0 }
+  let mut closed := false
+  if reads && revs[1]! &&& some' != 0 then
+    h ← h.drain
+    closed := !h.ptyOpen
+  if revs[3]! &&& POLLIN != 0 then
+    if let some fd := h.notifyFd then
+      try
+        -- each one datagram of at most `Notify.cap` bytes, of which the kernel discards the rest,
+        -- at most `Notify.perRound` a round; the rest wait for the next round
+        for _ in [0:Linger.Session.Notify.perRound] do
+          let some bytes ← read fd (USize.ofNat Linger.Session.Notify.cap) | continue
+          if bytes.isEmpty then
+            break
+          h ← h.hear (.read (.notified bytes.data.toList))
+      catch err =>
+        report s!"linger: reading the program's notifications failed: {err}"
+  -- the program's end, whatever still holds its terminal, and the daemon's stop: the pipe carries
+  -- each kind that came since the last read once, in the order the kinds came, a 0 for a child's
+  -- end and a stop signal's number (`Os.Shell.signalRead`, `Os.Signal.Piped`)
+  let mut heard : List UInt8 := []
+  let carried := watchSignals && revs[2]! &&& some' != 0
+  if carried then
+    if let .ok bytes← (signalRead (h.signals.getD closedFd)).toBaseIO then
+      heard := bytes.toList
+  let taken := watchTaken && revs[4]! &&& some' != 0
+  let mut ended : List Event := []
+  if h.ending.isNone && P.asks { piped := h.signals.isSome, carried, closed, taken } then
+    match ← (programEnd h.program).toBaseIO with
+    | .error err =>
+      -- the program runs on, as far as the holder knows, and a later round asks again
+      h := { h with rounds := h.rounds.fails s!"asking whether the program ended failed: {err}" }
+    | .ok none =>
+      if !h.ptyOpen then
+        h := { h with reapWaitMs := min 1000 (2 * h.reapWaitMs) }
+    | .ok (some outcome) =>
+      -- the output it left in the terminal comes first
+      h ← { h with ending := some outcome }.drain (last := true)
+      ended := [P.programEnd h.killed outcome]
+  -- a stop that came before every child's end comes first
+  for e in (P.endOfRound (P.stopOf heard) ended).2 do
+    h ← h.hear (.read e)
+  let gone ← h.gone.filterM fun pid => return (← reapNohang pid) == .running
+  h := { h with gone }
+  h ← h.feed
+  h.flush
+
+/-- Hold the session of `h` until a worker says that it is over: give the program `owed`, what the
+image this one replaced still owed it, as that image's last round would, start its first worker,
+with the connections `conns` this process was handed, which it then closes, and then a round after
+another. It does not wait for that worker's end, which waits for its log alone. However it ends, it
+closes the program's terminal, so that the system hangs up a program that still runs, and reaps the
+program, unless it took it over, whose new parent reaps it. From its start, the lines of its log go
+to the log's writer (`Writers.beginLoop`), and neither it nor what it starts dumps a core
+(`Os.Shell.noCore`): the program, which started before, keeps the limit it was given. -/
+def hold (h : Holding) (exe : String) (conns : List UInt32 := []) (owed : ByteArray := .empty) :
+    IO Unit := do
+  try
+    Writers.beginLoop
+    if let .error err← noCore.toBaseIO then
+      report s!"linger: a worker of the session that crashes may dump a core: {err}"
+    setNonblock h.ptyFd
+    let mut h := h
+    unless owed.isEmpty do
+      h ← h.hear (.said (.round { input := owed }))
+    h ← h.launch exe conns.toArray
+    for fd in conns do
+      close fd
+    while !h.over do
+      h ← h.round
+      h := { h with rounds := ← h.rounds.after }
+  finally
+    close h.ptyFd
+    if h.program.taken.isNone then
+      discard <| reapNohang h.program.pid
+
+end Linger.Session.Shell.Daemon

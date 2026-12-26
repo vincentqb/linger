@@ -1359,13 +1359,6 @@ it. -/
 @[expose]
 def takesAll (_ : List UInt8) : Bool := true
 
-/-- A wrong decision: `proceeds` as though the binary had answered that it takes the handoff,
-whatever it answered, so it hands the session over on the formats alone. The headline that an
-upgrade proceeds only on both probes' yes is shown to reject it. -/
-@[expose]
-def skipsTake (proceeds : Option (List Nat) → Option Bool → Bool) (reported : Option (List Nat))
-    (_ : Option Bool) : Bool := proceeds reported (some true)
-
 end Linger.Session.Upgrade
 
 namespace Linger.Session.Buf
@@ -1393,6 +1386,13 @@ shown to reject it. -/
 def uncounted (Q : Queue) : Queue :=
   { Q with
     owed := fun _ => 0, offer := fun cap b frame => Q.offer (cap + Q.owed b) b frame }
+
+/-- A wrong queue: `Q`, which says that every frame fits beside what it owes, so that a session's
+worker, which asks before it says a round, tells a client that input was taken which its holder's
+program is then owed past the cap. The headline that the program reads exactly the input its queue
+accepted is shown to reject it. -/
+@[expose]
+def admitsAll (Q : Queue) : Queue := { Q with admits := fun _ _ _ => true }
 
 end Queue
 
@@ -3057,16 +3057,16 @@ rejects it. -/
 @[expose]
 def dropsConns (P : Process) : Process := { P with kept := fun w => [w.listenFd, w.ptyFd] }
 
-/-- A wrong process: an upgrade proceeds whatever the binary's probes answered. The headline that
-an upgrade carries the session over rejects it. -/
+/-- A wrong process: an upgrade proceeds whatever the binary's probe answered. The headline that an
+upgrade carries the session over rejects it. -/
 @[expose]
-def unprobed (P : Process) : Process := { P with proceeds := fun _ _ => true }
+def unprobed (P : Process) : Process := { P with proceeds := fun _ => true }
 
-/-- A wrong process: an upgrade proceeds as `P`'s does as though the binary had answered that it
-takes the handoff, on the formats alone (`Upgrade.skipsTake`). The headline that an upgrade
-carries the session over rejects it. -/
+/-- A wrong process: an upgrade proceeds to every binary that names a handoff format, whichever, so
+that it hands the session to one that cannot read it. The headline that an upgrade carries the
+session over rejects it. -/
 @[expose]
-def skipsTake (P : Process) : Process := { P with proceeds := Upgrade.skipsTake P.proceeds }
+def anyFormat (P : Process) : Process := { P with proceeds := (·.isSome) }
 
 /-- A wrong process: this binary takes any bytes over, those no image loads included
 (`Upgrade.takesAll`). The headline that an upgrade carries the session over rejects it. -/
@@ -3285,17 +3285,6 @@ it. -/
 @[expose]
 def saysYes (P : Process) : Process := { P with takesLine := fun _ => "yes\n" }
 
-/-- A wrong process: its daemon reads no answer in what a binary printed when asked whether it takes
-a handoff, so that it refuses every upgrade. The headline that an upgrade carries the session over
-rejects it. -/
-@[expose]
-def hearsNothing (P : Process) : Process := { P with readTakes := fun _ => none }
-
-/-- A wrong process: its daemon reads a yes in whatever a binary printed when asked whether it takes
-a handoff, a no included. The headline that an upgrade carries the session over rejects it. -/
-@[expose]
-def hearsYes (P : Process) : Process := { P with readTakes := fun _ => some true }
-
 /-- A wrong process: its daemon holds no byte of a probe's answer, so that it refuses every
 upgrade. The headline of what linger bounds rejects it. -/
 @[expose]
@@ -3362,18 +3351,6 @@ def givesUp (P : Process) : Process := { P with takeover := Takeover.givesUp }
 @[expose]
 def readsLate (P : Process) : Process := { P with takeover := Takeover.readsLate }
 
-/-- A wrong process: an upgrade holds its session still for an hour while its writes are in flight,
-so that a disk that hangs holds up every answer and all output for an hour. The headline that what a
-clock decides of a daemon's disk fits every client's patience rejects it. -/
-@[expose]
-def stillForAnHour (P : Process) : Process := { P with stillMs := 3600000 }
-
-/-- A wrong process: an upgrade holds its session still for a tenth of a second at most, so that a
-loaded host refuses upgrades that only took it longer. The headline that what a clock decides of a
-daemon's disk fits every client's patience rejects it. -/
-@[expose]
-def stillBriefly (P : Process) : Process := { P with stillMs := 100 }
-
 /-- A wrong process: a save that never ends is told late an hour after it was asked, so that a
 person types on for an hour in a session no disk holds, untold. The headline that what a clock
 decides of a daemon's disk fits every client's patience rejects it. -/
@@ -3420,15 +3397,6 @@ def releasesBeforeFinal (P : Process) : Process :=
     fenceDecides := fun f w =>
       P.fenceDecides f fun k => if f = .release ∧ k = .final then .landed else w k }
 
-/-- A wrong process: an upgrade's exec waits for no line of its log, so that the lines its log's
-writer had yet to write are lost with the image, untold. The headline that the last write decides a
-fence rejects it. -/
-@[expose]
-def execsBeforeLog (P : Process) : Process :=
-  { P with
-    fenceDecides := fun f w =>
-      P.fenceDecides f fun k => if f = .replace ∧ k = .log then .landed else w k }
-
 /-- A wrong process: giving its name up waits for the lines of its log, so that a log that stalls
 holds the name up behind it. The headline that the last write decides a fence rejects it. -/
 @[expose]
@@ -3437,15 +3405,24 @@ def releasesAfterLog (P : Process) : Process :=
     fenceDecides := fun f w =>
       if f = .release ∧ w .log = .running then none else P.fenceDecides f w }
 
-/-- A wrong process: its end waits for no line of its log, so that the last lines its loop offered
-are lost with it. The headline that the last write decides a fence rejects it. -/
+/-- A wrong process: the end of an image, with its process or by an upgrade's exec, waits for no
+line of its log, so that the last lines its loop offered are lost with it. The headline that the
+last write decides a fence rejects it. -/
 @[expose]
 def exitsUndrained (P : Process) : Process :=
   { P with fenceDecides := fun f w => if f = .exit then some true else P.fenceDecides f w }
 
-/-- A wrong process: it puts back nothing a refused step wrote, so that a refused upgrade's handoff
-and a failed start's writes stay on disk. The headline that what a fence refused leaves nothing
-rejects it. -/
+/-- A wrong process: the end of an image waits for the lines of its log and for no other write, so
+that an upgrade's exec stands still, and its session with it, at a save that a disk holds up. The
+headline that the last write decides a fence rejects it. -/
+@[expose]
+def exitsOverSaves (P : Process) : Process :=
+  { P with
+    fenceDecides := fun f w =>
+      P.fenceDecides f fun k => if f = .exit ∧ k ≠ .log then .landed else w k }
+
+/-- A wrong process: it puts back nothing a refused step wrote, so that what a start that failed
+wrote stays on disk. The headline that what a fence refused leaves nothing rejects it. -/
 @[expose]
 def keepsRefused (P : Process) : Process := { P with putsBack := fun _ _ _ => false }
 
@@ -3454,12 +3431,6 @@ started runs under the record its name held before. The headline that what a fen
 nothing rejects it. -/
 @[expose]
 def undoesAlways (P : Process) : Process := { P with putsBack := fun f _ k => P.putsBack f false k }
-
-/-- A wrong process: no upgrade is barred while an earlier one's handoff is in flight, so that a
-disk that stalls holds its session still once for each command that asks to hand it over. The
-headline that no file system holds up a daemon's loop rejects it. -/
-@[expose]
-def barsNothing (P : Process) : Process := { P with bars := fun _ => false }
 
 /-- A wrong process: a new program's start waits until the device has flushed its running record,
 as linger's daemon did, so that a device slow to flush holds a start up, or refuses it. The
@@ -3518,10 +3489,6 @@ def recordsOnLoop (P : Process) : Process := callsOnLoop (.write .record) P
 @[expose]
 def finalsOnLoop (P : Process) : Process := callsOnLoop (.write .final) P
 
-/-- A wrong process: its loop writes and removes an upgrade's handoff itself (`callsOnLoop`). -/
-@[expose]
-def handsOffOnLoop (P : Process) : Process := callsOnLoop (.write .handoff) P
-
 /-- A wrong process: its loop writes the lines of its log itself (`callsOnLoop`). -/
 @[expose]
 def logsOnLoop (P : Process) : Process := callsOnLoop (.write .log) P
@@ -3567,6 +3534,20 @@ holds up its answers. The headline that no file system holds up a daemon's loop 
 @[expose]
 def waitsOnLog (P : Process) : Process :=
   { P with awaits := fun c => if c = .write .log then .upTo Loop.lookMs else P.awaits c }
+
+/-- A wrong process: its loop waits for the save of a checkpoint, for five seconds at most, as
+linger's daemon did before it replaced its image, so that a disk that stalls holds up every answer
+and all output that long. The headline that no file system holds up a daemon's loop rejects it. -/
+@[expose]
+def waitsOnDisk (P : Process) : Process :=
+  { P with awaits := fun c => if c = .write .checkpoint then .upTo 5000 else P.awaits c }
+
+/-- A wrong process: its loop waits for what a binary answers an upgrade's probe, as linger's daemon
+did, so that a binary that hangs as it starts holds up every answer and all output for as long as a
+probe may take. The headline that no file system holds up a daemon's loop rejects it. -/
+@[expose]
+def waitsOnProbe (P : Process) : Process :=
+  { P with awaits := fun c => if c = .probe then .upTo P.probeMs else P.awaits c }
 
 /-- A wrong process: its loop waits for a look at its program's foreground as long as the hang
 bound, so that a foreground whose memory is held up holds its answers up that long. The headline
@@ -3873,6 +3854,8 @@ def tickSaves {V Plan : Type} (M : Machine V Plan) : Machine V Plan where
   endingFields := M.endingFields
   bootVt := M.bootVt
   save s w := M.save s.1 w
+  pack s w := M.pack s.1 w
+  unpack bytes := (M.unpack bytes).map fun loaded => ((loaded.1, false), loaded.2)
 
 /-- A wrong machine: `M`, which takes no note of a `wait` (`Session.waitDeaf`). The ending
 protocol rejects it. -/
@@ -3920,6 +3903,8 @@ def tellsSaves {V Plan : Type} (start : Saves) (hear : Saves → Event → List 
   endingFields := M.endingFields
   bootVt := M.bootVt
   save s w := M.save s.1 w
+  pack s w := M.pack s.1 w
+  unpack bytes := (M.unpack bytes).map fun loaded => ((loaded.1, M.saves loaded.1), loaded.2)
 
 /-- A wrong machine: `M`, which tells no save that failed (`Saves.deaf`). The headline that a
 session tells its saves as they went rejects it. -/
@@ -4556,6 +4541,8 @@ def cleanBoot {V Plan : Type} (M : Machine V Plan) : Machine V Plan where
   endingFields := M.endingFields
   bootVt := M.bootVt
   save s w := M.save s.1 w
+  pack s w := M.pack s.1 w
+  unpack bytes := (M.unpack bytes).map fun loaded => ((loaded.1, true), loaded.2)
 
 /-- A wrong machine: `M`, whose handoff of a state is that of a boot from its screen and its own
 record fields alone. The headline that an upgrade carries the session over rejects it. -/
@@ -4594,6 +4581,19 @@ over rejects it. -/
 @[expose]
 def neverSaves {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with save := fun _ _ => none }
+
+/-- A wrong machine: `M`, which packs no session, so that its worker gives its holder no base and
+hands its session to no newer image. The headline that every format linger writes reads back rejects
+it. -/
+@[expose]
+def packsNone {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with pack := fun _ _ => none }
+
+/-- A wrong machine: `M`, which unpacks no session, so that no worker takes one up. The headline
+that every format linger writes reads back rejects it. -/
+@[expose]
+def unpacksNone {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with unpack := fun _ => none }
 
 /-- A wrong machine: `M`, which saves a handoff only while its terminal is between sequences and
 characters (`between`), so that a program that stops within one keeps its daemon from handing its

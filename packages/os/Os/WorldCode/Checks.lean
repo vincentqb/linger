@@ -9,33 +9,34 @@ meta import SoftwareChallenge.Attributes -- shake: keep
 
 /-! # The checks of the OS boundary's world claims
 
-`Os.Wait.Lasts` says that a sleep lasts at least as long as it was asked to, `Os.Exec.Keeps` that
-an exec keeps the process, its children and the descriptors it does not close, `Os.Exec.Within`
-that an exec takes at most `Os.Exec.argCap` bytes of words and environment, `Os.Env.Lists`
-that a program lists the environment its exec was given, byte for byte, `Os.Place.NoReplace`
-that a link or a rename that may not replace never replaces a name, `Os.Place.Durable` that a
-directory keeps what linger placed in it, or removed, through a crash once linger flushed it,
-`Os.Dir.Whole` that a listing that reports no error holds every name its directory holds throughout
-it, and `Os.Lock.Tells` that
-`fstat` and `stat` tell the file a descriptor holds from the one a path names, `Os.Signal.Group`
-that a signal to a process group reaches every member, `Os.Signal.Piped` that the signal pipe
-tells each kind of signal that came, none twice in a read, `Os.Dgram.Whole` that datagrams
-sent to a Unix socket's path arrive whole and in order, and `Os.Listen.Reports` that what
-`Os.Shell.listening` reports a process listens on is exactly what it holds. Each claim takes
-the behaviour it constrains as a parameter, which no Lean term computes, so its check, a test
-marked `@[tests claim]`, observes it: by sleeping and reading the monotonic clock around each
-sleep, by running a process that execs, by starting a shell with more environment than an exec
-takes, by starting this driver with an environment no Lean string holds, which it lists back
-(`environHelper`), by placing names in a directory of their own, eight at once onto one, by
-flushing what it placed and removed there and reading it back from a process started after, by
-listing a directory of thousands of files while a task of its own adds and removes others, by
-locking, deleting and creating lock files, by signalling a process group whose members note the
-signal, by signalling this driver, which reads its signal pipe, and makes one and execs itself
-(`pipedHelper`, `pipedExec`, `pipedAdopted`), by sending datagrams to a socket of its own, and
-by holding sockets of every kind the claim names, and connections, and closing them. Only this
-module of the boundary's imports Lean's TCP and UDP sockets, which it binds to the loopback
-address alone. No program module imports this one; the package's test driver, `oschecks`,
-runs its tests, and the programs its checks start. -/
+`Os.Wait.Lasts` says that a sleep lasts at least as long as it was asked to, `Os.Exec.Keeps` that an
+exec keeps the process, its children and the descriptors it does not close, `Os.Exec.Within` that an
+exec takes at most `Os.Exec.argCap` bytes of words and environment, `Os.Env.Lists` that a program
+lists the environment its exec was given, byte for byte, `Os.Place.NoReplace` that a link or a
+rename that may not replace never replaces a name, `Os.Place.Durable` that a directory keeps what
+linger placed in it, or removed, through a crash once linger flushed it, `Os.Dir.Whole` that a
+listing that reports no error holds every name its directory holds throughout it, and
+`Os.Lock.Tells` that `fstat` and `stat` tell the file a descriptor holds from the one a path names,
+`Os.Signal.Group` that a signal to a process group reaches every member, `Os.Signal.Piped` that the
+signal pipe tells each kind of signal that came, none twice in a read, `Os.Dgram.Whole` that
+datagrams sent to a Unix socket's path arrive whole and in order, `Os.Channel.Kept` that a pair of
+sockets gives what was written to it whatever became of the writer, and `Os.Listen.Reports` that
+what `Os.Shell.listening` reports a process listens on is exactly what it holds. Each claim takes
+the behaviour it constrains as a parameter, which no Lean term computes, so its check, a test marked
+`@[tests claim]`, observes it: by sleeping and reading the monotonic clock around each sleep, by
+running a process that execs, by starting a shell with more environment than an exec takes, by
+starting this driver with an environment no Lean string holds, which it lists back
+(`environHelper`), by placing names in a directory of their own, eight at once onto one, by flushing
+what it placed and removed there and reading it back from a process started after, by listing a
+directory of thousands of files while a task of its own adds and removes others, by locking,
+deleting and creating lock files, by signalling a process group whose members note the signal, by
+signalling this driver, which reads its signal pipe, and makes one and execs itself (`pipedHelper`,
+`pipedExec`, `pipedAdopted`), by sending datagrams to a socket of its own, by starting this driver
+to fill a pair of sockets and kill itself (`channelHelper`), and by holding sockets of every kind
+the claim names, and connections, and closing them. Only this module of the boundary's imports
+Lean's TCP and UDP sockets, which it binds to the loopback address alone. No program module imports
+this one; the package's test driver, `oschecks`, runs its tests, and the programs its checks start.
+-/
 
 namespace Os.Checks
 
@@ -521,6 +522,67 @@ public def checkExecWithin : IO Unit := do
     throw
         (IO.userError
           s!"an exec of one entry of {(entry 0).size} bytes did not start: {reprStr failure}")
+
+/-- `n` bytes that tell where each stands: none is the same as the one 256 before it. -/
+def channelBytes (n : Nat) : ByteArray := ⟨(Array.range n).map fun i => UInt8.ofNat (i % 251)⟩
+
+/-- What this driver does as the program `checkChannelKept` starts, with the end `fd` of a pair of
+sockets: it writes to it until it takes no more, says in the file `out` how many bytes it took, and
+kills itself. -/
+public def channelHelper (fd : UInt32) (out : String) : IO Unit := do
+  Os.Shell.setNonblock fd
+  let bytes := channelBytes (4 * 1024 * 1024)
+  let mut sent := 0
+  repeat
+    match ← Os.Shell.write fd bytes (USize.ofNat sent) with
+    | .wrote 0 | .full | .gone =>
+      break
+    | .wrote n =>
+      sent := sent + n
+  IO.FS.writeFile out (toString sent)
+  Os.Shell.kill (← Os.Shell.getpid) Os.Shell.sigkill
+
+/-- A pair of sockets gives what was written to it whatever became of the writer: this driver,
+started with one end of a pair, writes to it until it takes no more, and kills itself; once the
+check reaped it, and closed its own copy of that end, the reads of the other hold every byte that
+the writes took, in order, and then the end. -/
+@[tests Os.Channel.Kept]
+public def checkChannelKept : IO Unit := do
+  IO.FS.withTempDir fun dir => do
+      let out := (dir / "sent").toString
+      let (mine, theirs) ← Os.Shell.socketPair
+      try
+        let (pid, report) ←
+          try
+            Os.Shell.spawnKeeping (← IO.appPath).toString #["--channel", toString theirs, out]
+                #[theirs]
+          finally
+            Os.Shell.close theirs
+        Os.Shell.close report
+        let deadline := (← IO.monoMsNow) + hangMs
+        let mut ended := Os.Shell.Reaped.running
+        while ended == .running && (← IO.monoMsNow) < deadline do
+          IO.sleep 5
+          ended ← Os.Shell.reapNohang pid
+        unless ended == .signaled 9 do
+          throw (IO.userError s!"the writer {pid} did not end killed: {repr ended}")
+        let some sent := (← IO.FS.readFile out).toNat?
+          | throw (IO.userError "the writer said no number")
+        unless 0 < sent do
+          throw (IO.userError "the writer wrote nothing")
+        let mut read := ByteArray.empty
+        repeat
+          match ← Os.Shell.read mine 65536 with
+          | some bytes =>
+            read := read ++ bytes
+          | none =>
+            break
+        unless read == channelBytes sent do
+          throw
+              (IO.userError
+                s!"of {sent} bytes a killed process wrote, {read.size} were read, or others")
+      finally
+        Os.Shell.close mine
 
 /-- The number of SIGCHLD, which tells a process that a child ended and which the signal pipe tells
 as 0: 17 on Linux, 20 on macOS. -/

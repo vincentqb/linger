@@ -1,8 +1,10 @@
 module
 
-import Verify.Harness
-public import Linger.Session.WorldCode.Daemon
+public import Verify.Harness
+public import Linger.Session.WorldCode.Daemon.Hold
 public import Linger.Session.WorldCode.Daemon.Loop
+import Linger.Session.Suites.Worker
+import Linger.Session.CoreCode.Process
 public import Linger.Session.CoreCode.Machine
 import Linger.Session.Tests.Delivery
 import Linger.Session.Tests.Reads
@@ -17,6 +19,7 @@ open Verify.Harness
 open Os.Shell
 open Terminal
 open Linger.Session.Shell.Daemon
+open Linger.Session.Suites.Worker
 
 /-- What a peer has decoded from the real wire stream so far. -/
 structure Received where
@@ -106,10 +109,11 @@ def stall (rt : Rt Session.impl) (fd : UInt32) : IO (Rt Session.impl) := do
   return rt
 
 /-- What a connection's bytes do, read as the daemon reads them, through linger's framing
-(`Linger.Session.framer`): the connection's framer takes them, then gives one release a round,
-each pumped through the effect interpreter, until it holds nothing or the connection closes, which
-drops what it holds. A closing connection reads nothing, and one the runtime holds no transport
-for, which a check planted in the session only, reads through a framer of its own. -/
+(`Linger.Session.framer`): the connection's framer takes them, then gives one release a round, each
+pumped through the effect interpreter, until it holds nothing or the connection closes, which drops
+what it holds; a round's end then writes what the connection is owed (`turn`). A closing connection
+reads nothing, and one the runtime holds no transport for, which a check planted in the session
+only, reads through a framer of its own. -/
 def deliver (rt : Rt Session.impl) (fd : UInt32) (bytes : List UInt8) : IO (Rt Session.impl) := do
   let owned : Option Conn := rt.conn? fd
   if owned.any (·.closing) then
@@ -146,17 +150,16 @@ def collect (rt : Rt Session.impl) (peer : UInt32) (size : Nat) (wantEof : Bool 
     if rt.conns.isEmpty then
       IO.sleep 1
     else
-      let (rt', events) ← pollRound rt (limitMs := some 100)
-      rt ← pump rt' events
+      rt ← oneRound rt
   unless came do
     hung s!"{size} bytes{if wantEof then " and their end" else ""} to reach the peer"
   return (rt, r)
 
-/-- Run `f` over a session of one connection, over a socket pair: the client's end, `peer`, and the
-daemon's, `fd`. The cleanup closes the daemon's ends the runtime's record of its open transports
-still holds (`Rt.owned`), whatever `f` did or raised, and the client's end unless `f` closed it
-itself (`closesPeer`): the checks run beside each other (`together`), and a descriptor closed twice
-may close another check's, which the kernel gave the freed number meanwhile. -/
+/-- Run `f` over a worker of a session of one connection, over a socket pair: the client's end,
+`peer`, and the daemon's, `fd`. The cleanup closes the daemon's ends the runtime's record of its
+open transports still holds (`Rt.owned`), whatever `f` did or raised, and the client's end unless
+`f` closed it itself (`closesPeer`): the checks run beside each other (`together`), and a descriptor
+closed twice may close another check's, which the kernel gave the freed number meanwhile. -/
 private def withPair (dir tag : String) (vt : Terminal.Vt.Vt)
     (f : Rt Session.impl → UInt32 → UInt32 → IO Unit) (closesPeer : Bool := false) : IO Unit := do
   let path := s!"{dir}/{tag}.sock"
@@ -175,13 +178,10 @@ private def withPair (dir tag : String) (vt : Terminal.Vt.Vt)
       setNonblock peer
       setNonblock fd
       let st := (Session.step (.boot vt [] []) (.connected fd.toNat)).1
-      -- An independent idle listener fills the unused pty poll slot. New
-      -- clients may connect to `listener` without making this slot readable.
-      -- No program runs: its ending is settled, so no round reaps one.
-      let rt : Rt Session.impl :=
-        { st, listenFd := listener, ptyFd := idle, childPid := 0, ending := some .unknown,
-          conns := [{ fd }], owned, saveCkpt := fun _ _ => pure (), dropCkpt := pure () }
-      f rt peer fd
+      withChannel fun channel => do
+          -- an independent idle listener stands for the terminal, which no round reads
+          let rt ← runtime channel st listener idle [{ fd }]
+          f { rt with owned } peer fd
     finally
       unless closesPeer do
         close peer
@@ -204,8 +204,7 @@ private def largeReplay (dir : String) (marks : Bool) : IO Unit := do
       expect (repaint.size > outbufCap) s!"delivery/{label}/exceeds-cap"
       let request := Wire.encode (.attach .readOnly 0 0)
       writeAll peer (ByteArray.mk request.toArray)
-      let (rt, events) ← pollRound rt (limitMs := some 100)
-      let rt ← pump rt events
+      let rt ← oneRound rt
       let rt ← stall rt fd
       let ready ←
         if (rt.conn? fd).isSome then
@@ -214,7 +213,7 @@ private def largeReplay (dir : String) (marks : Bool) : IO Unit := do
           pure #[0]
       expect ((rt.conn? fd).isSome && ready[0]! &&& POLLOUT == 0)
           s!"delivery/{label}/stalled-client-retained"
-      let rt ← pump rt [.ptyOut live.toList]
+      let rt ← turn rt [.ptyOut live.toList]
       let began ← IO.monoMsNow
       let (rt, got) ← collect rt peer expected.size
       IO.println
@@ -238,10 +237,10 @@ private def exitTail (dir : String) : IO Unit :=
       let bytes := List.replicate Session.outputChunk (UInt8.ofNat (0x41 + i))
       expected := expected ++ ByteArray.mk bytes.toArray
       let (rt', feedback) ← runEffect rt (.send fd.toNat (.output bytes))
-      rt ← pump rt' feedback
+      rt ← turn rt' feedback
     rt ← stall rt fd
     expect ((rt.conn? fd).any (·.pending)) "delivery/exit/actually-stalled"
-    rt ← pump rt [.childExited (.signaled 9)]
+    rt ← turn rt [.childExited (.signaled 9)]
     let (_, got) ← collect rt peer expected.size true
     IO.println s!"delivery/exit: received {got.bytes.size} / {expected.size} output bytes"
     expect (got.bytes == expected) "delivery/exit/exact-tail"
@@ -276,7 +275,7 @@ def pendingWrap (dir : String) : IO Unit := do
       let expected := repaint ++ live
       withPair dir s!"pending-{slot}-{glyph}" vt fun rt peer fd => do
           let rt ← deliver rt fd (Wire.encode (.attach .readOnly 0 0))
-          let rt ← pump rt [.ptyOut live.toList]
+          let rt ← turn rt [.ptyOut live.toList]
           let (_, got) ← collect rt peer expected.size
           let received := (Vt.Vt.init 4 2).feed got.bytes.toList
           let continued := vt.feed live.toList
@@ -311,7 +310,8 @@ def duplicateEffect (dir : String) : IO Unit := do
   let vt := Terminal.Vt.Vt.init 20 5
   let expected := ByteArray.mk (Render.synced vt).toArray
   withPair dir "duplicate-effect" vt fun rt peer fd => do
-      let rt ← deliver rt fd (Wire.encode (.attach .readOnly 0 0))
+      -- the attach's round ends, which begins its repaint: one that has not begun gives way
+      let rt ← turn (← deliver rt fd (Wire.encode (.attach .readOnly 0 0))) []
       let (rt, feedback) ← runEffect rt (.replay fd.toNat (Replay.start vt))
       let (rt, got) ← collect rt peer (2 * expected.size)
       expect
@@ -331,9 +331,9 @@ def prefixOrder (dir : String) : IO Unit := do
       for _ in [:8] do
         let (rt', events) ←
           runEffect rt (.send fd.toNat (.output (List.replicate Session.outputChunk 0x41)))
-        rt ← pump rt' events
+        rt ← turn rt' events
       rt ← deliver rt fd (Wire.encode (.attach .readOnly 0 0))
-      rt ← pump rt [.ptyOut [0x5A]]
+      rt ← turn rt [.ptyOut [0x5A]]
       let expected := preceding ++ ByteArray.mk (Render.synced vt).toArray ++ "Z".toUTF8
       let (_, got) ← collect rt peer expected.size
       expect (got.bytes == expected && !got.eof && !got.decoder.errored)
@@ -377,7 +377,7 @@ def liveBound (dir : String) : IO Unit := do
         bounded := bounded && Session.Outbox.owed Session.outbox c.box ≤ outbufCap + frame
         restarted := restarted || (Session.outbox.held c.box).any (·.restarts)
         let (rt', feedback) ← runEffect rt (.send fd.toNat (.output chunk))
-        rt ← pump rt' feedback
+        rt ← turn rt' feedback
       expect (bounded && restarted && (rt.conn? fd).isSome) "delivery/bound/live-restarts"
 
 /-- The lines `stall`'s program prints, each of 63 `x`s and a newline: 6 MiB of them, half as
@@ -387,98 +387,103 @@ private def floodLines : Nat := 6 * 1024 * 1024 / 64
 /-- What `stall`'s program prints last, which its screen then shows. -/
 private def floodMark : String := "stall-marker"
 
-/-- A client that stops reading while its session's program prints far past its cap,
-`outbufCap`, is never cut: once it reads again it is still attached and shows the session's
-screen, its daemon having dropped the output it owed it past its cap, said so
-(`Wire.Msg.missed`) and repainted the session as it then stood. It was told the session's saves
-once, as it attached, after the repaint of the screen it attached to, and not again at the restart,
-which changes none of them (`saves_shown`). The program, `floodProbe`, prints under the daemon's
-real terminal, and the rounds, driven by hand, report the most output one round read, which is the
-most a client is owed past its cap between two of its daemon's looks at it. -/
+/-- The worker told what the terminal `master` holds, as its holder tells it what it reads: each
+read an item, at most sixteen, once the worker took those before, waiting for the first 100 ms at
+most. -/
+private def readAs (rt : Rt Session.impl) (master : UInt32) : IO (Rt Session.impl) := do
+  unless rt.items.size == 0 do
+    return rt
+  discard <| poll #[master] #[POLLIN] 100
+  let mut rt := rt
+  for _ in [:16] do
+    match ← (read master 65536).toBaseIO with
+    | .ok (some bytes) =>
+      if bytes.isEmpty then
+        break
+      rt := told rt [.ptyOut bytes.toList]
+    | _ =>
+      break
+  return rt
+
+/-- `stallFlood`'s rounds, of the worker `rt`, whose client `fd`, at the other end `peer`, reads
+nothing while the program at the terminal `master` prints, once `trigger` exists. -/
+private def stallRounds (rt : Rt Session.impl) (peer fd master : UInt32) (trigger : String) :
+    IO Unit := do
+  let boot := rt.st.vt
+  let mut rt ← deliver rt fd (Wire.encode (.attach .readOnly 0 0))
+  let marked (v : Vt.Vt) : Bool :=
+    has ((String.fromUTF8? (ByteArray.mk (Render.screenText v).toArray)).getD "") floodMark
+  -- the client reads nothing while the program prints
+  IO.FS.writeFile trigger ""
+  let mut largest := 0
+  let mut total := 0
+  let printedBy := (← IO.monoMsNow) + hangMs
+  while !marked rt.st.vt && (← IO.monoMsNow) < printedBy do
+    let (next, events) ← pollRound (← readAs rt master) (limitMs := some 0)
+    let read :=
+      events.foldl
+        (fun n event =>
+          match event with
+          | .ptyOut bytes => n + bytes.length
+          | _ => n)
+        0
+    largest := max largest read
+    total := total + read
+    rt ← turn next events
+  unless marked rt.st.vt do
+    hung "the daemon to read the stall's last line"
+  let kept := (rt.conn? fd).any (!·.closing)
+  -- the client reads again, until it shows what the session shows
+  let mut got : Received := {}
+  let mut client := Vt.Vt.init 80 24
+  let mut same := false
+  let readBy := (← IO.monoMsNow) + hangMs
+  while !got.eof && !same && (← IO.monoMsNow) < readBy do
+    let fed := got.bytes.size
+    -- a cut with bytes unread resets the connection, which ends it as the end of file does
+    got ←
+      try
+        receive peer got
+      catch _ =>
+        pure { got with eof := true }
+    client := client.feed (got.bytes.extract fed got.bytes.size).toList
+    same := marked rt.st.vt && Render.screenText client == Render.screenText rt.st.vt
+    if !same && !got.eof then
+      rt ← oneRound rt
+  unless same || got.eof do
+    hung "the stalled client to show the session's screen"
+  IO.println
+      s!"delivery/stall: the program printed {total} bytes, at most {largest} in one round; \
+      the client read {got.bytes.size} bytes of output and {got.missed.length} notices of \
+      output dropped"
+  expect (total > outbufCap) s!"delivery/stall/past-cap ({total} bytes)"
+  expect
+      (kept && (rt.conn? fd).any (!·.closing) && !got.eof && got.endings.isEmpty &&
+        got.errors.isEmpty)
+      "delivery/stall/still-attached"
+  expect same "delivery/stall/current-screen"
+  expect
+      (!got.missed.isEmpty && !got.decoder.errored && got.bounded &&
+        got.saving == [((Render.synced boot).length, false, false)])
+      "delivery/stall/told-dropped"
+
+/-- A client that stops reading while its session's program prints far past its cap, `outbufCap`, is
+never cut: once it reads again it is still attached and shows the session's screen, its daemon
+having dropped the output it owed it past its cap, said so (`Wire.Msg.missed`) and repainted the
+session as it then stood. It was told the session's saves once, as it attached, after the repaint of
+the screen it attached to, and not again at the restart, which changes none of them (`saves_shown`).
+The program, `floodProbe`, prints under a real terminal, which the check reads as the session's
+holder does (`readAs`), and the rounds, driven by hand, report the most output one round took, which
+is the most a client is owed past its cap between two of its daemon's looks at it. -/
 def stallFlood (dir : String) : IO Unit := do
-  let path := s!"{dir}/stall.sock"
-  let listener ← unixListen path
-  let silent ← unixListen s!"{path}.signals"
   let trigger := s!"{dir}/stall.go"
   let stop := s!"{dir}/stall.stop"
-  try
-    setNonblock listener
-    setNonblock silent
-    let peer ← connectedOr "the stalled client" (← unixConnect path)
-    let owned ← IO.mkRef ([] : List UInt32)
-    try
-      let accepted ← accept listener
-      if accepted < 0 then
-        throw (IO.userError "the stalled client was not accepted")
-      let fd := accepted.toUInt64.toUInt32
-      owned.set [fd]
-      setNonblock peer
-      setNonblock fd
+  withPair dir "stall" (Vt.Vt.init 80 24) fun rt peer fd => do
       let (pid, master) ←
         spawnPty 80 24 "" (← IO.appPath).toString #["--delivery-flood", trigger, stop]
       try
-        let boot := Vt.Vt.init 80 24
-        let st := (Session.step (.boot boot [] []) (.connected fd.toNat)).1
-        let mut rt : Rt Session.impl :=
-          { st, listenFd := listener, ptyFd := master, childPid := pid, signals := some silent,
-            conns := [{ fd }], owned, saveCkpt := fun _ _ => pure (), dropCkpt := pure () }
-        rt ← deliver rt fd (Wire.encode (.attach .readOnly 0 0))
-        let marked (v : Vt.Vt) : Bool :=
-          has ((String.fromUTF8? (ByteArray.mk (Render.screenText v).toArray)).getD "") floodMark
-        -- the client reads nothing while the program prints
-        IO.FS.writeFile trigger ""
-        let mut largest := 0
-        let mut total := 0
-        let printedBy := (← IO.monoMsNow) + hangMs
-        while !marked rt.st.vt && (← IO.monoMsNow) < printedBy do
-          let (next, events) ← pollRound rt (limitMs := some 100)
-          let read :=
-            events.foldl
-              (fun n event =>
-                match event with
-                | .ptyOut bytes => n + bytes.length
-                | _ => n)
-              0
-          largest := max largest read
-          total := total + read
-          rt ← pump next events
-        unless marked rt.st.vt do
-          hung "the daemon to read the stall's last line"
-        let kept := (rt.conn? fd).any (!·.closing)
-        -- the client reads again, until it shows what the session shows
-        let mut got : Received := {}
-        let mut client := Vt.Vt.init 80 24
-        let mut same := false
-        let readBy := (← IO.monoMsNow) + hangMs
-        while !got.eof && !same && (← IO.monoMsNow) < readBy do
-          let fed := got.bytes.size
-          -- a cut with bytes unread resets the connection, which ends it as the end of file does
-          got ←
-            try
-              receive peer got
-            catch _ =>
-              pure { got with eof := true }
-          client := client.feed (got.bytes.extract fed got.bytes.size).toList
-          same := marked rt.st.vt && Render.screenText client == Render.screenText rt.st.vt
-          if !same && !got.eof then
-            let (next, events) ← pollRound rt (limitMs := some 100)
-            rt ← pump next events
-        unless same || got.eof do
-          hung "the stalled client to show the session's screen"
-        IO.println
-            s!"delivery/stall: the program printed {total} bytes, at most {largest} in one round; \
-            the client read {got.bytes.size} bytes of output and {got.missed.length} notices of \
-            output dropped"
-        expect (total > outbufCap) s!"delivery/stall/past-cap ({total} bytes)"
-        expect
-            (kept && (rt.conn? fd).any (!·.closing) && !got.eof && got.endings.isEmpty &&
-              got.errors.isEmpty)
-            "delivery/stall/still-attached"
-        expect same "delivery/stall/current-screen"
-        expect
-            (!got.missed.isEmpty && !got.decoder.errored && got.bounded &&
-              got.saving == [((Render.synced boot).length, false, false)])
-            "delivery/stall/told-dropped"
+        setNonblock master
+        stallRounds rt peer fd master trigger
       finally
         IO.FS.writeFile stop ""
         unless ← waitFor hangMs (return (← peekNohang pid) != .running) do
@@ -486,15 +491,6 @@ def stallFlood (dir : String) : IO Unit := do
           discard <| await "the stall's program to end" (return (← peekNohang pid) != .running)
         discard (reapNohang pid)
         close master
-    finally
-      close peer
-      for own in ← owned.modifyGet fun fds => (fds, []) do
-        close own
-  finally
-    close listener
-    close silent
-    IO.FS.removeFile path
-    IO.FS.removeFile s!"{path}.signals"
 
 /-- A client that writes requests and reads none of their answers is never cut: once the answers
 it is owed pass its cap, `outbufCap`, its daemon reads no more of what it writes, and once it
@@ -534,7 +530,7 @@ def infoFlood (dir : String) : IO Unit :=
         gone := gone || result matches .gone
       written := written + wrote
       let (next, events) ← pollRound rt (limitMs := some 0)
-      rt ← pump next events
+      rt ← turn next events
       let steps := (events.filter fun event => event matches .msg _ .info).length
       stepped := stepped + steps
       idle := if wrote > 0 || steps > 0 then 0 else idle + 1
@@ -555,8 +551,7 @@ def infoFlood (dir : String) : IO Unit :=
         answered := got.dones
         lastAt ← IO.monoMsNow
       if !got.eof && got.dones < requests then
-        let (next, events) ← pollRound rt (limitMs := some 100)
-        rt ← pump next events
+        rt ← oneRound rt
     unless got.eof || got.dones ≥ requests do
       hung s!"the answers of {requests} infos"
     IO.println
@@ -577,18 +572,17 @@ def closeGrace (dir : String) (shutdown : Bool) : IO Unit := do
       for _ in [:16] do
         let (rt', feedback) ←
           runEffect rt (.send fd.toNat (.output (List.replicate Session.outputChunk 0x41)))
-        rt ← pump rt' feedback
+        rt ← turn rt' feedback
       let (rt', feedback) ← runEffect rt (.close fd.toNat)
-      rt ← pump rt' feedback
+      rt ← turn rt' feedback
       -- The peer never reads, so a close that kept it would keep it past any ceiling: the
       -- release is the outcome, and `hangMs` past the drain deadline only stops a hang.
       let began ← IO.monoMsNow
       if shutdown then
-        rt ← drain true (← IO.mkRef rt) rt
+        rt ← drain rt
       else
         while (rt.conn? fd).isSome && (← IO.monoMsNow) - began < drainTimeoutMs + hangMs do
-          let (rt', events) ← pollRound rt (limitMs := some 100)
-          rt ← pump rt' events
+          rt ← oneRound rt
         if (rt.conn? fd).isSome then
           hung "the nonreading client to be released" (drainTimeoutMs + hangMs)
       expect (rt.conn? fd).isNone
@@ -604,7 +598,7 @@ def slowReader (dir : String) : IO Unit := do
       for _ in [:16] do
         let (rt', feedback) ←
           runEffect rt (.send fd.toNat (.output (List.replicate Session.outputChunk 0x41)))
-        rt ← pump rt' feedback
+        rt ← turn rt' feedback
       let reader ←
         IO.asTask
             (do
@@ -612,7 +606,7 @@ def slowReader (dir : String) : IO Unit := do
               IO.sleep (Os.hangMs / 2).toUInt32
               drainUntilEnd peer)
             Task.Priority.dedicated
-      rt ← drain true (← IO.mkRef rt) rt
+      rt ← drain rt
       let (bytes, ended) ← IO.ofExcept (← IO.wait reader)
       unless ended do
         hung "the slow reader's end of file"
@@ -638,20 +632,19 @@ def closingBound (dir : String) : IO Unit := do
         let mut rt ← deliver rt fd (Wire.encode (.attach .readOnly 0 0))
         rt ← stall rt fd
         let (rt', more) ← runEffect rt (.close fd.toNat)
-        rt ← pump rt' more
+        rt ← turn rt' more
         let mut peak := rt.conns.length
         for _ in [:Session.maxClients + 2] do
           let peer ← connectedOr "closing-bound" (← unixConnect s!"{dir}/closing-bound.sock")
           peers.modify (peer :: ·)
           let old := rt.conns.map (·.fd)
-          let (rt', events) ← pollRound rt (limitMs := some 100)
-          rt ← pump rt' events
+          rt ← oneRound rt
           let added := rt.conns.filter (fun c => !old.contains c.fd)
           for c in added do
             rt ← deliver rt c.fd (Wire.encode (.attach .readOnly 0 0))
             rt ← stall rt c.fd
             let (rt', more) ← runEffect rt (.close c.fd.toNat)
-            rt ← pump rt' more
+            rt ← turn rt' more
           peak := max peak rt.conns.length
         expect (peak ≤ Session.maxClients) "delivery/bound/retired-connections"
       finally
@@ -690,40 +683,25 @@ def floodProbe (trigger stop : String) : IO UInt32 := do
     return 3
   return 0
 
-/-- Run the actual serving loop in a separate process with a private state dir.
-The checkpoint hook signals child exit when it deletes the ended session's checkpoint, which the
-attached reader saw end, before normal transport cleanup. -/
-def serveProbe (dir : String) : IO UInt32 := do
-  let bin ← IO.appPath
-  let saveEnded := fun (st : Session.State) => do
-    if ((Session.infoFields st).lookup "exit").isSome then
-      IO.FS.writeFile s!"{dir}/saved" ""
-  serve Session.impl "tail" "tail" dir [bin.toString, "--delivery-child", s!"{dir}/go"]
-      (fun _ st _ => saveEnded st) (IO.FS.writeFile s!"{dir}/exited" "")
-      (fun _ => pure (.ok (some (Terminal.Vt.Vt.init 20 5, dir, []))))
-      { load := pure none, save := fun _ _ => pure (), restore := fun _ => pure (),
-        loadFinal := pure none, saveFinal := fun _ _ => pure (), restoreFinal := fun _ => pure () }
-      "delivery-probe"
-  return 0
-
-private def serveTail (dir : String) : IO Unit := do
-  let dir := s!"{dir}/serve"
-  makeClosed dir
-  let bin ← IO.appPath
-  let server ←
-    spawnGuarded
-        { cmd := bin.toString, args := #["--delivery-server", dir]
-          env := #[("LINGER_DIR", some dir)]
-          stdin := .null, stdout := .null, stderr := .inherit }
+/-- An attached client of a real session that reads nothing as its program prints and ends gets the
+program's output whole once it reads, then its exit status, then its end of file, and the session's
+daemon then ends: the program, `childProbe`, prints what fits the client's cap but exceeds the
+socket's buffer once `go` exists, and the session's end record says how it ended while the client
+reads no byte. -/
+private def serveTail (e : Env) : IO Unit := do
+  let e ← e.apart "serve"
+  let go := s!"{e.dir}/go"
   let peer ← IO.mkRef (none : Option UInt32)
   try
-    if !(← awaitPath s!"{dir}/tail.sock") then
-      throw (IO.userError "delivery server did not create its socket")
-    let fd ← connectedOr "the delivery server's client" (← unixConnect s!"{dir}/tail.sock")
+    let (began, _, why) ← e.cli #["start", "tail", (← IO.appPath).toString, "--delivery-child", go]
+    if began != 0 then
+      throw (IO.userError s!"delivery: the served session did not start: {why}")
+    let daemon ← e.holder "tail"
+    let fd ← connectedOr "the served session's client" (← unixConnect s!"{e.dir}/tail.sock")
     peer.set (some fd)
     setNonblock fd
     writeAll fd (ByteArray.mk (Wire.encode (.attach .readOnly 0 0)).toArray)
-    let repaint := ByteArray.mk (Render.synced (Terminal.Vt.Vt.init 20 5)).toArray
+    let repaint := ByteArray.mk (Render.synced (Terminal.Vt.Vt.init 80 24)).toArray
     let mut got : Received := {}
     let attachedBy := (← IO.monoMsNow) + hangMs
     while !got.eof && got.bytes.size < repaint.size && (← IO.monoMsNow) < attachedBy do
@@ -732,13 +710,15 @@ private def serveTail (dir : String) : IO Unit := do
         IO.sleep 1
     if got.bytes.size < repaint.size then
       if !got.eof then
-        hung "the delivery server's initial repaint"
-      throw (IO.userError "delivery server did not finish initial attach")
-    -- The child's output fits the cap, but exceeds the kernel send buffer.
-    -- Wait for the daemon to observe EOF while the client reads no bytes.
-    IO.FS.writeFile s!"{dir}/go" ""
-    let exited ← awaitPath s!"{dir}/exited"
-    expect (exited && !(← System.FilePath.pathExists s!"{dir}/saved"))
+        hung "the served session's initial repaint"
+      throw (IO.userError "the served session did not finish its attach")
+    -- The child's output fits the cap, but exceeds the kernel send buffer. Wait for the daemon to
+    -- hear its end while the client reads no bytes.
+    IO.FS.writeFile go ""
+    let ended : IO Bool := do
+      let .ok record ← (IO.FS.readBinFile s!"{e.dir}/tail.end").toBaseIO | return false
+      return Session.Record.decode record.toList == some (.ended (.exited 7))
+    expect (← await "the served session's end record to say how it ended" ended)
         "delivery/serve/child-exit-observed"
     let deadline := (← IO.monoMsNow) + hangMs
     while !got.eof && (← IO.monoMsNow) < deadline do
@@ -746,20 +726,24 @@ private def serveTail (dir : String) : IO Unit := do
       if !got.eof then
         IO.sleep 1
     unless got.eof do
-      hung "the delivery server's stream to end"
+      hung "the served session's stream to end"
     let expected := repaint ++ ByteArray.mk (Array.replicate (16 * Session.outputChunk) 0x51)
     expect (got.bytes == expected) "delivery/serve/exact-tail"
     expect
         (got.exits == [(expected.size, 7)] && got.eof && !got.decoder.errored &&
           got.decoder.buf.isEmpty)
         "delivery/serve/status-then-eof"
-    let status ← awaitProcess server "the delivery server to end"
-    expect (status == some 0) "delivery/serve/process-drained"
+    match daemon with
+    | some daemon =>
+      expect (← await "the served session's daemon to end" (return !(← daemon.alive)))
+          "delivery/serve/process-drained"
+      daemon.close
+    | none =>
+      expect false "delivery/serve/process-drained"
   finally
     if let some fd := ← peer.get then
       close fd
-    reapOrKill server 0
-    IO.FS.removeDirAll dir
+    e.killAll #["tail"]
 
 /-- A retained transport is already logically closed. Exercise a request behind the close in the
 same read, which the framer drops with what it holds, a later read, which the daemon never makes
@@ -814,8 +798,10 @@ def largeBatch (dir : String) : IO Unit :=
         (!rt.exiting && rt.st.vt.colCount == 30 && rt.st.vt.rowCount == 6 && (rt.conn? fd).isSome)
         "delivery/large-batch/reaches-final-command"
 
-/-- A failed send causes logical disconnect; failure of the resulting save
-must settle before stale client input, leaving persistence eligible to retry. -/
+/-- A client whose transport fails is gone at the next round, which closes it before it reads
+anything more, and the failure of the save its leaving asks settles then, leaving persistence
+eligible to retry: what the client typed before it left, a resize that the same round read behind
+the output that failed, is stepped all the same. -/
 def failureFeedback (dir : String) : IO Unit :=
   withPair dir "failure-feedback" (Vt.Vt.init 20 5) (closesPeer := true) fun rt peer fd => do
     let st := (Tests.Reads.run rt.st [.bytes fd.toNat (Wire.encode (.attach .writable 20 5))]).1
@@ -828,38 +814,39 @@ def failureFeedback (dir : String) : IO Unit :=
           throw (IO.userError "injected feedback save failure") }
     close peer
     -- the round reads the program's output, then the connection's resize, which its framer
-    -- releases: stale once the output's send has lost the connection
+    -- releases: its end writes the output, which finds the client gone
     let some c := rt.conn? fd | throw (IO.userError "delivery/feedback: no connection")
-    let (framer, stale) :=
+    let (framer, last) :=
       Session.framer.release (Session.framer.take c.framer (Wire.encode (.resize 31 6))) fd.toNat
-    let rt ← pump (rt.setConn { c with framer }) (.ptyOut [0x41] :: stale)
+    let rt ← turn (rt.setConn { c with framer }) (.ptyOut [0x41] :: last)
+    let lost := rt.conns.isEmpty && rt.failed == [fd.toNat] && (rt.st.client? fd.toNat).isSome
+    let rt ← oneRound rt
     -- the save runs on its own thread, and its failure comes back as the next round's event
     let (rt, failed) ← collectSave rt true
-    let rt ← pump rt failed
+    let rt ← turn rt failed
     let first ← saved.get
     let correctState := fun fields : List (String × String) =>
       fields.contains ("clients", "0") && fields.contains ("outseq", "1")
     expect
-        (!rt.exiting && rt.conns.isEmpty && (rt.st.client? fd.toNat).isNone &&
-          rt.st.fields.isEmpty &&
-          rt.st.vt.colCount == 20 &&
+        (lost && !rt.exiting && (rt.st.client? fd.toNat).isNone && rt.st.fields.isEmpty &&
+          rt.st.vt.colCount == 31 &&
           first.length == 1 &&
           first.all correctState &&
           (match failed with
           | [.checkpointFailed] => true
           | _ => false))
         "delivery/feedback/disconnect-and-save-failure-settle"
-    let rt ← pump rt [.tick Session.ckptIntervalMs]
+    let rt ← turn rt [.tick Session.ckptIntervalMs]
     let (rt, _) ← collectSave rt true
     let retry ← saved.get
     expect (!rt.exiting && retry.length == 2 && retry.all correctState)
         "delivery/feedback/retry-at-later-cadence"
 
 /-- A write that fails for a reason other than its peer leaving loses that client, as a peer that
-left does, and nothing more (`Driver.Responds`): a client attaches over a descriptor every write
-refuses, a listener, and the driver hears its repaint fail as a disconnect instead of an error
-raised out of the daemon's loop. The other client keeps its connection, and the listener refuses
-connections afterwards: the failed write, and no other path, retired it. -/
+left does, and nothing more: a client attaches over a descriptor every write refuses, a listener,
+and the round's end finds its repaint fail, which the next round's session hears as a disconnect,
+instead of an error raised out of the daemon's loop. The other client keeps its connection, and the
+listener refuses connections afterwards: the failed write, and no other path, retired it. -/
 def unwritable (dir : String) : IO Unit :=
   withPair dir "unwritable" (Vt.Vt.init 20 5) fun rt _peer fd => do
     let path := s!"{dir}/unwritable-client.sock"
@@ -868,6 +855,7 @@ def unwritable (dir : String) : IO Unit :=
     let rt ← rt.admit { fd := bad }
     let rt ← pump rt [.connected id]
     let rt ← deliver rt bad (Wire.encode (.attach .readOnly 0 0))
+    let rt ← oneRound (← turn rt [])
     let probe ← unixConnect path
     let retired := probe matches .error _
     if let .ok probed := probe then
@@ -879,66 +867,59 @@ def unwritable (dir : String) : IO Unit :=
         "delivery/unwritable/client-lost"
     IO.FS.removeFile path
 
-/-- A session of two connections over socket pairs, beside a program that runs as the leader of a
-session of its own: a control connection, `fd`, whose peer is `peer`, and one that waits for the
-session's end (`.wait`), whose peer is `watch`, as `linger wait` does. `stop` ends the program and
-waits until it has ended, unreaped, so that the next round finds its end, as the daemon's round
-finds its program's, and raises the session's ending: with no signal pipe every round asks after
-it, and with the terminal closed its end reads no last output. `onSave` hears each save of the
-final screen the daemon asks, with whether it is flushed, in order. The cleanup closes the daemon's
-ends the runtime's record of its open transports still holds, as `withPair`'s does. -/
-private def withProgram (dir tag : String)
-    (f : Rt Session.impl → UInt32 → UInt32 → UInt32 → IO Unit → IO Unit)
+/-- A worker of a session of two connections over socket pairs: a control connection, `fd`, whose
+peer is `peer`, and one that waits for the session's end (`.wait`), whose peer is `watch`, as
+`linger wait` does. A check then has its holder tell it that the program ended (`endedNow`), which a
+holder tells once, after the program's last output, and the round that takes it raises the session's
+ending. `onSave` hears each save of the final screen the daemon asks, with whether it is flushed, in
+order. The cleanup closes the daemon's ends the runtime's record of its open transports still holds,
+as `withPair`'s does. -/
+private def withWaiter (dir tag : String) (f : Rt Session.impl → UInt32 → UInt32 → UInt32 → IO Unit)
     (onSave : Bool → IO Unit := fun _ => pure ()) : IO Unit := do
-  let child ← startKept "sleep" #["300"] true
+  let path := s!"{dir}/{tag}.sock"
+  let listener ← unixListen path
+  let idle ← unixListen s!"{path}.idle"
   try
-    let path := s!"{dir}/{tag}.sock"
-    let listener ← unixListen path
-    let idle ← unixListen s!"{path}.idle"
+    let pair : IO (UInt32 × UInt32) := do
+      let peer ← connectedOr "the delivery socket pair's peer" (← unixConnect path)
+      let accepted ← accept listener
+      if accepted < 0 then
+        throw (IO.userError "delivery socket pair was not accepted")
+      let fd := accepted.toUInt64.toUInt32
+      setNonblock peer
+      setNonblock fd
+      return (peer, fd)
+    let (peer, fd) ← pair
+    let (watch, waiter) ← pair
+    let owned ← IO.mkRef [fd, waiter]
     try
-      let pair : IO (UInt32 × UInt32) := do
-        let peer ← connectedOr "the delivery socket pair's peer" (← unixConnect path)
-        let accepted ← accept listener
-        if accepted < 0 then
-          throw (IO.userError "delivery socket pair was not accepted")
-        let fd := accepted.toUInt64.toUInt32
-        setNonblock peer
-        setNonblock fd
-        return (peer, fd)
-      let (peer, fd) ← pair
-      let (watch, waiter) ← pair
-      let owned ← IO.mkRef [fd, waiter]
-      try
-        setNonblock listener
-        setNonblock idle
-        let st := (Session.step (.boot (Vt.Vt.init 20 5) [] []) (.connected fd.toNat)).1
-        let st := (Session.step st (.connected waiter.toNat)).1
-        let rt : Rt Session.impl :=
-          { st, listenFd := listener, ptyFd := idle, childPid := child.pid, ptyOpen := false,
-            conns := [{ fd }, { fd := waiter }], owned, saveCkpt := fun _ _ => pure (),
-            dropCkpt := pure (), saveFinal := fun flush _ => onSave flush }
-        let rt ← deliver rt waiter (Wire.encode .wait)
-        let stop : IO Unit := do
-          discard <| Os.Shell.signalChild child.pid 9
-          discard <|
-              await "the session's program to end" do
-                return (← peekNohang child.pid) != .running
-        f rt peer fd watch stop
-      finally
-        close peer
-        close watch
-        for own in ← owned.modifyGet fun fds => (fds, []) do
-          close own
+      setNonblock listener
+      setNonblock idle
+      let st := (Session.step (.boot (Vt.Vt.init 20 5) [] []) (.connected fd.toNat)).1
+      let st := (Session.step st (.connected waiter.toNat)).1
+      withChannel fun channel => do
+          let rt ← runtime channel st listener idle [{ fd }, { fd := waiter }]
+          let rt : Rt Session.impl :=
+            { rt with
+              owned, saveFinal := fun flush _ => onSave flush }
+          f (← deliver rt waiter (Wire.encode .wait)) peer fd watch
     finally
-      close listener
-      close idle
-      IO.FS.removeFile path
-      IO.FS.removeFile s!"{path}.idle"
+      close peer
+      close watch
+      for own in ← owned.modifyGet fun fds => (fds, []) do
+        close own
   finally
-    retireKept child
+    close listener
+    close idle
+    IO.FS.removeFile path
+    IO.FS.removeFile s!"{path}.idle"
 
-/-- Step `events`, those of the round that found the program's end, as the daemon's pump does, the
-events before that end first: the runtime once it stepped them all, and what `peer` and `watch`
+/-- The worker once its holder told it that the session's program was ended by a signal. -/
+private def endedNow (rt : Rt Session.impl) : Rt Session.impl :=
+  told rt [.childExited (.signaled 9)]
+
+/-- Step `events`, those of the round that heard of the program's end, as the daemon's pump does,
+the events before that end first: the runtime once it stepped them all, and what `peer` and `watch`
 had received before the session heard of its program's end, which is when it tells how it ended. -/
 private def pumpEnding (rt : Rt Session.impl) (events : List Event) (peer watch : UInt32) :
     IO (Rt Session.impl × Received × Received) := do
@@ -946,19 +927,18 @@ private def pumpEnding (rt : Rt Session.impl) (events : List Event) (peer watch 
     events.span fun
       | .childExited _ => false
       | _ => true
-  let rt ← pump rt before
+  let rt ← turn rt before
   let heard ← receive peer {}
   let told ← receive watch {}
-  return (← pump rt ending, heard, told)
+  return (← turn rt ending, heard, told)
 
 /-- The session's ending answers the fences a connection's framer holds: three `info`s in one
 read, to a session whose program has ended, are each answered, though a round releases one
 request, and before the ending notifies the waiter and records how the session ended. -/
 def endingHeld (dir : String) : IO Unit :=
-  withProgram dir "ending-held" fun rt peer _ watch stop => do
-    stop
+  withWaiter dir "ending-held" fun rt peer _ watch => do
     writeAll peer (ByteArray.mk ([Wire.Msg.info, .info, .info].flatMap Wire.encode).toArray)
-    let (rt, events) ← pollRound rt (limitMs := some 100)
+    let (rt, events) ← pollRound (endedNow rt) (limitMs := some 100)
     let (rt, heard, told) ← pumpEnding rt events peer watch
     let told' ← receive watch told
     IO.println s!"delivery/ending-held: {heard.dones} of 3 fences answered before the ending"
@@ -971,11 +951,9 @@ asks none, and the one giving the name up waits for, flushed to the device (`flu
 asked as the release begins (`Rt.askDue`), once, however often the release asks what is due. -/
 def endingSaves (dir : String) : IO Unit := do
   let flags ← IO.mkRef ([] : List Bool)
-  withProgram dir "ending-saves"
-      (fun rt _ _ watch stop => do
-        stop
-        let (rt, events) ← pollRound rt (limitMs := some 100)
-        let rt ← pump rt events
+  withWaiter dir "ending-saves"
+      (fun rt _ _ watch => do
+        let rt ← oneRound (endedNow rt)
         let told ← receive watch {}
         -- the saves the ending's round asked, the waiter told
         let round ← flags.get
@@ -985,19 +963,17 @@ def endingSaves (dir : String) : IO Unit := do
             "delivery/ending-saves/told-then-saved")
       (onSave := fun flush => flags.modify (· ++ [flush]))
 
-/-- The session's ending reads a connection's socket once more for the fences it holds: two
-`info`s in one read, a round that answers the first, a third that the socket holds while the
-framer holds the second, so that no round reads it, and the program's end: the round that finds
-the end answers the second, reads the third and answers it too, before the ending notifies the
-waiter and records how the session ended. -/
+/-- The session's ending reads a connection's socket once more for the fences it holds: two `info`s
+in one read, a round that answers the first, a third that the socket holds while the framer holds
+the second, so that no round reads it, and the program's end: the round that hears the end answers
+the second, reads the third and answers it too, before the ending notifies the waiter and records
+how the session ended. -/
 def endingSocket (dir : String) : IO Unit :=
-  withProgram dir "ending-socket" fun rt peer _ watch stop => do
+  withWaiter dir "ending-socket" fun rt peer _ watch => do
     writeAll peer (ByteArray.mk ([Wire.Msg.info, .info].flatMap Wire.encode).toArray)
-    let (rt, events) ← pollRound rt (limitMs := some 100)
-    let rt ← pump rt events
+    let rt ← oneRound rt
     writeAll peer (ByteArray.mk (Wire.encode .info).toArray)
-    stop
-    let (rt, events) ← pollRound rt (limitMs := some 100)
+    let (rt, events) ← pollRound (endedNow rt) (limitMs := some 100)
     let (rt, heard, told) ← pumpEnding rt events peer watch
     let told' ← receive watch told
     IO.println s!"delivery/ending-socket: {heard.dones} of 3 fences answered before the ending"
@@ -1006,27 +982,24 @@ def endingSocket (dir : String) : IO Unit :=
           told'.endings.length == 1)
         "delivery/ending-socket/every-fence-first"
 
-/-- The session's ending answers no fence behind a message it did not step: an `info`, input and
-an `info` in one read, to a session whose program has ended, get the first answered, and the
-input, which no program reads, never reaches the terminal, so that the second, which would say it
-did, goes unanswered. -/
+/-- The session's ending answers no fence behind a message it did not step: an `info`, input and an
+`info` in one read, to a session whose program has ended, get the first answered, and the input,
+which no program reads, is given to none, so that the second, which would say it was, goes
+unanswered. -/
 def endingInput (dir : String) : IO Unit :=
-  withProgram dir "ending-input" fun rt peer _ watch stop => do
-    stop
+  withWaiter dir "ending-input" fun rt peer _ watch => do
     writeAll peer (ByteArray.mk ([Wire.Msg.info, .input [0x78], .info].flatMap Wire.encode).toArray)
-    let (rt, events) ← pollRound rt (limitMs := some 100)
+    let (rt, events) ← pollRound (endedNow rt) (limitMs := some 100)
     let (rt, before, _) ← pumpEnding rt events peer watch
     let heard ← receive peer before
     IO.println s!"delivery/ending-input: {heard.dones} of 2 fences answered"
-    expect (rt.exiting && heard.dones == 1 && Session.queue.owed rt.ptyIn == 0)
-        "delivery/ending-input/stops-at-input"
+    expect (rt.exiting && heard.dones == 1 && rt.owed == 0) "delivery/ending-input/stops-at-input"
 
 /-- The session's ending reads a connection once, whatever it keeps writing: a socket that holds
-more `info`s than two reads take, to a session whose program has ended, gives the round that finds
+more `info`s than two reads take, to a session whose program has ended, gives the round that hears
 the end its read and the ending's one more, and no further, and the ending comes in that round. -/
 def endingBound (dir : String) : IO Unit :=
-  withProgram dir "ending-bound" fun rt peer fd _ stop => do
-    stop
+  withWaiter dir "ending-bound" fun rt peer fd _ => do
     let fences := ByteArray.mk ((List.replicate 60000 Wire.Msg.info).flatMap Wire.encode).toArray
     let mut written := 0
     repeat
@@ -1037,7 +1010,7 @@ def endingBound (dir : String) : IO Unit :=
           break
       | _ =>
         break
-    let (rt, events) ← pollRound rt (limitMs := some 100)
+    let (rt, events) ← pollRound (endedNow rt) (limitMs := some 100)
     let infos :=
       events.countP fun
         | .msg id .info => id == fd.toNat
@@ -1046,115 +1019,55 @@ def endingBound (dir : String) : IO Unit :=
       events.any fun
         | .childExited _ => true
         | _ => false
-    let rt ← pump rt events
+    let rt ← turn rt events
     let twoReads := min written (2 * 65536)
     IO.println
         s!"delivery/ending-bound: {written} bytes of fences written, {infos} released in the \
-      round that found the end"
+      round that heard the end"
     expect (ends && infos * 5 ≤ twoReads + 8 && twoReads ≤ infos * 5 + 10)
         "delivery/ending-bound/one-more-read"
     expect rt.exiting "delivery/ending-bound/ended"
 
-/-- The round that reads the end of its program's terminal asks after the program's end, though
-the signal pipe carried nothing: a program that alone held a terminal of its own, a shell that
-exits at once, ends, unreaped, as one does whose SIGCHLD an upgrade's exec held, and a descriptor
-that never carries a byte, an idle listener, stands in the signal pipe's place, as the pipe such a
-SIGCHLD leaves does; the rounds driven by hand then read the terminal's end, and the round that
-reads it finds how the program ended (`Session.asksOf`). -/
+/-- The holder's round that reads the end of its program's terminal asks after the program's end,
+though the signal pipe carried nothing: a program that alone held a terminal of its own, a shell
+that exits at once, ends, unreaped, as one does whose SIGCHLD an upgrade's exec held, and a
+descriptor that never carries a byte, an idle listener, stands in the signal pipe's place, as the
+pipe such a SIGCHLD leaves does; the rounds driven by hand, of a holder that has no worker, then
+read the terminal's end, and the round that reads it finds how the program ended (`Session.asksOf`).
+-/
 def terminalClose (dir : String) : IO Unit := do
-  let path := s!"{dir}/terminal-close.sock"
-  let listener ← unixListen path
-  let silent ← unixListen s!"{path}.signals"
+  let silent ← unixListen s!"{dir}/terminal-close.signals"
   try
-    setNonblock listener
     setNonblock silent
     let (pid, master) ← spawnPty 80 24 "" "/bin/sh" #["-c", "exit 0"]
     try
+      setNonblock master
       discard <|
           await "the program that alone held its terminal to end" do
             return (← peekNohang pid) != .running
-      let mut rt : Rt Session.impl :=
-        { st := Session.State.boot (Vt.Vt.init 20 5) [] [], listenFd := listener, ptyFd := master,
-          childPid := pid, signals := some silent, owned := ← IO.mkRef [],
-          saveCkpt := fun _ _ => pure (), dropCkpt := pure () }
-      let mut closing : Option (List Event) := none
-      let deadline := (← IO.monoMsNow) + hangMs
-      while closing.isNone && (← IO.monoMsNow) < deadline do
-        let (next, events) ← pollRound rt (limitMs := some 100)
-        if rt.ptyOpen && !next.ptyOpen then
-          closing := some events
-        rt := next
-      let ended :=
-        (closing.getD []).any fun
-          | .childExited _ => true
-          | _ => false
+      let mut h : Holding :=
+        { id := "terminal-close", own := "/bin/false", kept := Session.holder.begin "" true .empty,
+          ptyFd := master, program := { pid }, signals := some silent, handed := #[] }
+      let mut closing : Option Bool := none
+      -- the program's end, or its terminal's, is there from the first round on, so none sleeps
+      for _ in [:64] do
+        if closing.isSome then
+          break
+        let next ← h.round
+        if h.ptyOpen && !next.ptyOpen then
+          closing := some next.ending.isSome
+        h := next
       IO.println
           s!"delivery/terminal-close: the round that read the terminal's end \
-          {if ended then "found" else "did not ask after"} the program's end"
+          {if closing == some true then "found" else "did not ask after"} the program's end"
       expect closing.isSome "delivery/terminal-close/read-the-end"
-      expect ended "delivery/terminal-close/asks"
+      expect (closing == some true && h.ending == some (.exited 0)) "delivery/terminal-close/asks"
     finally
       discard (reapNohang pid)
       close master
   finally
-    close listener
     close silent
-    IO.FS.removeFile path
-    IO.FS.removeFile s!"{path}.signals"
-
-/-- Run the daemon's loop (`Daemon.run`) over a session of one connection, as `withPair` makes
-one, its client's end `peer` and the daemon's `fd`, beside a program that runs as the leader of a
-session of its own and whose terminal is a listener of its own at `path`'s `.term`, which no write
-reaches and no read reads, and which `run` closes as it closes a terminal. `prepare` gives the
-runtime the loop starts from, and `judge` sees the runtime the loop's cleanup read, whether the
-loop raised, and the client's end, once the loop has ended; the cleanup then closes what of the
-session's connections the runtime's record still holds, none once the loop has ended. -/
-private def withRun (dir tag : String)
-    (prepare : Rt Session.impl → String → UInt32 → UInt32 → IO (Rt Session.impl))
-    (judge : Rt Session.impl → Bool → String → UInt32 → UInt32 → IO Unit) : IO Unit := do
-  let child ← startKept "sleep" #["300"] true
-  try
-    let path := s!"{dir}/{tag}.sock"
-    let listener ← unixListen path
-    let term ← unixListen s!"{path}.term"
-    let ran ← IO.mkRef false
-    try
-      let peer ← connectedOr "the delivery socket pair's peer" (← unixConnect path)
-      let accepted ← accept listener
-      if accepted < 0 then
-        throw (IO.userError "delivery socket pair was not accepted")
-      let fd := accepted.toUInt64.toUInt32
-      let owned ← IO.mkRef [fd]
-      try
-        setNonblock listener
-        setNonblock peer
-        setNonblock fd
-        let st := (Session.step (.boot (Vt.Vt.init 20 5) [] []) (.connected fd.toNat)).1
-        let rt : Rt Session.impl :=
-          { st, listenFd := listener, ptyFd := term, childPid := child.pid, ptyOpen := false,
-            conns := [{ fd }], owned, saveCkpt := fun _ _ => pure (), dropCkpt := pure () }
-        let latest ← IO.mkRef (← prepare rt path peer fd)
-        ran.set true
-        let raised ←
-          try
-            Linger.Session.Shell.Daemon.run tag false latest
-            pure false
-          catch _ =>
-            pure true
-        judge (← latest.get) raised path peer fd
-      finally
-        close peer
-        for own in ← owned.modifyGet fun fds => (fds, []) do
-          close own
-    finally
-      unless ← ran.get do
-        close term
-      close listener
-      IO.FS.removeFile path
-      IO.FS.removeFile s!"{path}.term"
-  finally
-    -- the loop's cleanup reaps the program it stopped
-    retireKept child
+    IO.FS.removeFile s!"{dir}/terminal-close.signals"
 
 /-- Open lock files under `dir`, `tag` naming them, until one takes the number `fd` had, keeping
 each that takes a lower number open, which the caller closes (`spares`): the kernel gives the lowest
@@ -1175,149 +1088,170 @@ private def takeNumber (dir tag : String) (fd : UInt32) (landed : IO.Ref (Option
       return
     spares.modify (lock :: ·)
 
-/-- A round that fails goes on with what it did, and the loop naps after it and tells it
-(`Rt.afterRound`); a loop that an error it has no answer for ends saves the session to resume
-(`Daemon.run`). A client writes bytes its framer cannot read, and its connection closes; the
-program, which ended before the round, ends the session in the same round, after the client, and the
-write of its end record, which this daemon, having started no writer, makes itself within the round,
-opens lock files until one takes the closed connection's number; and the round's write to the
-program then fails, its terminal refusing it. The round fails, which the log is told once, since no
-round of the ended session, which writes nothing to the program, fails after it, and the loop, which
-does not raise, ends with the session, the input it did not write still queued, and closes each
-connection once: the lock file's descriptor stays open. That takes another attempt, at most 8, when
-a descriptor another check opened meanwhile took the number. A round that admits a client and then
-fails to read the program's terminal, which a client waits on, keeps the client it admitted: every
-round fails to read the terminal, and the client's question is answered all the same, and its kill
-ends the session. A loop whose start fails, its terminal no descriptor, ends before its session
-asked for its end record: its cleanup saves a last checkpoint, writes no end record and closes the
-client's connection. -/
-def failedRound (dir : String) : IO Unit := do
-  let typed := "typed".toUTF8
+/-- The worker closes each of its connections once, whatever number the kernel gives another
+descriptor since: a client writes bytes its framer cannot read, and its connection closes; the
+session's program then ended, and the save of its final screen, which this daemon, having started no
+writer, makes itself as it gives the name up, opens lock files until one takes the closed
+connection's number; and the lock file's descriptor stays open once the loop (`Daemon.run`) has
+ended, whose last act closes what connections it still owns. That takes another attempt, at most 8,
+when a descriptor another check opened meanwhile took the number. -/
+def closedOnce (dir : String) : IO Unit := do
   let mut verdict := none
   for attempt in [:8] do
     let landed ← IO.mkRef (none : Option (UInt32 × String))
     let spares ← IO.mkRef ([] : List UInt32)
-    let judged ← IO.mkRef (none : Option (Bool × Bool))
-    let tag := s!"failed-closed-{attempt}"
-    withRun dir tag
-        (fun rt _ peer fd => do
-          -- a frame longer than any message, which the framer cannot read
-          writeAll peer
-              (ByteArray.mk
-                ((0 : UInt8) :: Wire.writeU32 (UInt32.ofNat (Wire.maxPayload + 1))).toArray)
-          -- the program ends before the loop's first round, which hears its end after the frame
-          discard <| signalChild rt.childPid 9
-          unless ← waitFor hangMs (return (← peekNohang rt.childPid) != .running) do
-            throw (IO.userError "delivery/failed-round: the program did not end")
-          let ptyIn := (Session.queue.offer ptyInCap Session.queue.empty typed).1
-          return { rt with
-              ptyIn,
-              saveRecord := fun
-                | .running _ => pure ()
-                | _ => takeNumber dir tag fd landed spares })
-        (fun after raised _ peer fd => do
-          let some (lock, path) ← landed.get | return
-          let got ← receive peer {}
-          let held ←
-            try
-              namesHeld lock path
-            catch _ =>
-              pure false
-          -- the round that ended the session failed, which the log was told, and no round after it
-          let failed :=
-            after.failTold.isSome && after.failUntold == 0 && after.streak.all (·.count == 1)
-          let kept := Session.queue.owed after.ptyIn == typed.size
-          judged.set (some (!raised && failed && kept && (after.conn? fd).isNone && got.eof, held))
-          if held then
-            close lock)
+    let judged ← IO.mkRef (none : Option Bool)
+    let tag := s!"closed-once-{attempt}"
+    withPair dir tag (Vt.Vt.init 20 5) fun rt peer fd => do
+        -- a frame longer than any message, which the framer cannot read
+        writeAll peer
+            (ByteArray.mk
+              ((0 : UInt8) :: Wire.writeU32 (UInt32.ofNat (Wire.maxPayload + 1))).toArray)
+        let rt : Rt Session.impl :=
+          { rt with saveFinal := fun _ _ => takeNumber dir tag fd landed spares }
+        Linger.Session.Shell.Daemon.run tag (endedNow rt)
+        let some (lock, path) ← landed.get | return
+        let held ←
+          try
+            namesHeld lock path
+          catch _ =>
+            pure false
+        judged.set (some held)
+        if held then
+          close lock
     for spare in ← spares.get do
       close spare
-    if let some judged← judged.get then
-      verdict := some judged
+    if let some held← judged.get then
+      verdict := some held
       break
-  let some (reached, held) := verdict
-    | throw (IO.userError "delivery/failed-round: no lock file took the closed connection's number")
-  expect reached "delivery/failed-round/closed-reached"
-  expect held "delivery/failed-round/closed-once"
-  let late ← IO.mkRef (none : Option UInt32)
-  let waiter ← IO.mkRef (none : Option UInt32)
-  try
-    withRun dir "failed-admitted"
-        (fun rt path _ _ => do
-          let w ← connectedOr "the failed round's waiter" (← unixConnect s!"{path}.term")
-          let c ← connectedOr "the failed round's late client" (← unixConnect path)
-          waiter.set (some w)
-          late.set (some c)
-          setNonblock c
-          -- a question, which the session answers, then a kill, which ends it
-          writeAll c (ByteArray.mk ([Wire.Msg.info, .kill].flatMap Wire.encode).toArray)
-          return { rt with ptyOpen := true })
-        (fun after raised _ _ _ => do
-          let some c ← late.get | return
-          let taken ← accept after.listenFd
-          if taken ≥ 0 then
-            close taken.toUInt64.toUInt32
-          -- the rounds still failed as the loop ended, and the first took the late client
-          expect (!raised && after.streak.isSome && after.conns.isEmpty && taken < 0)
-              "delivery/failed-round/admitted-reached"
-          -- a connection the daemon closed with the client's question unread resets
-          let got ←
-            try
-              receive c {}
-            catch _ =>
-              pure {}
-          expect (got.answered > 0 && got.dones == 1 && got.eof)
-              "delivery/failed-round/admitted-served")
-  finally
-    if let some c← late.get then
-      close c
-    if let some w← waiter.get then
-      close w
-  let saved ← IO.mkRef false
-  let records ← IO.mkRef ([] : List Linger.Session.Record)
-  let term ← IO.mkRef (none : Option UInt32)
-  try
-    withRun dir "failed-start"
-        (fun rt _ _ _ => do
-          term.set (some rt.ptyFd)
-          -- no descriptor, which the loop's start fails to make nonblocking
-          return { rt with
-              ptyFd := 0xFFFFFFFF, saveCkpt := fun _ _ => saved.set true,
-              saveRecord := fun record => records.modify (· ++ [record]) })
-        (fun _ raised _ peer _ => do
-          let got ← receive peer {}
-          expect (raised && got.eof) "delivery/failed-round/start-reached"
-          expect ((← saved.get) && (← records.get).isEmpty) "delivery/failed-round/start-saved")
-  finally
-    if let some t← term.get then
-      close t
+  let some held := verdict
+    | throw (IO.userError "delivery/closed-once: no lock file took the closed connection's number")
+  expect held "delivery/closed-once"
 
-/-- The probe of `signal-after`, in a process of its own, since a process makes its signal pipe
-once (`Os.Shell.signalPipe`): a daemon's loop that has ended, then a signal. It makes its signal
-pipe, lets a program of its own end, unreaped, and runs the loop (`Daemon.run`) over a session
-whose program has ended and which has no connection, so that the loop ends at once and its cleanup
-runs; then lock files under `dir` take the lowest free numbers, as descriptors the process opens
-next would, up to the number of the pipe's write end, and it sends itself SIGTERM, whose handler
-writes the signal's number to the pipe. Its status: 0 when the pipe carried the number and no lock
-file changed, 3 when a lock file took a byte, 4 when neither heard the signal within the hang
-bound. -/
+/-- A holder whose rounds fail goes on, napping after each and telling it (`Rounds.after`): one
+whose terminal every read and write refuses, a listener that a client waits on, so that each round
+finds it readable, hears its worker all the same, which the check plays at the other end of its
+channel. It tells the worker where to start, keeps the input it could not write, asks the program,
+which runs as the leader of a session of its own, to end once the worker asks it, and tells the
+worker that it did. -/
+def failedRound (dir : String) : IO Unit := do
+  let child ← startKept "sleep" #["300"] true
+  let path := s!"{dir}/failed-round.term"
+  let term ← unixListen path
+  let waiter ← connectedOr "the failed round's waiter" (← unixConnect path)
+  let (ours, theirs) ← socketPair
+  let typed := "typed".toUTF8
+  let say (word : Session.Hold.Said) : IO Unit := do
+    for chunk in Session.talk.say word do
+      writeAll theirs chunk
+  try
+    setNonblock ours
+    setNonblock theirs
+    let mut h : Holding :=
+      { id := "failed-round", own := "/bin/false",
+        kept := Session.holder.begin "" true "base".toUTF8, ptyFd := term,
+        program := { pid := child.pid }, handed := #[], chan := some ours }
+    say (.here "worker")
+    say (.round { input := typed })
+    let mut words : List Session.Hold.Told := []
+    let mut part := ByteArray.empty
+    let mut asked := false
+    let mut rounds := 0
+    let mut failed := 0
+    let deadline := (← IO.monoMsNow) + hangMs
+    let ending (w : Session.Hold.Told) : Bool :=
+      match w with
+      | .item note => (Session.eventNotes.events note).any (·.any (·.ends true |>.isSome))
+      | _ => false
+    while !words.any ending && (← IO.monoMsNow) < deadline do
+      h ← h.round
+      rounds := rounds + 1
+      if h.rounds.failure.isSome then
+        failed := failed + 1
+      h := { h with rounds := ← h.rounds.after }
+      if let some bytes← read theirs 65536 then
+        let some (more, rest) := Session.talk.told (part ++ bytes)
+          | throw (IO.userError "delivery/failed-round: the holder told what is no word")
+        words := words ++ more
+        part := rest
+      if !asked && !words.isEmpty then
+        say (.round { asks := [.stop] })
+        asked := true
+    unless words.any ending do
+      hung "the failed round's program to end"
+    expect
+        (failed == rounds && h.rounds.streak.any (·.count == rounds) &&
+          Session.queue.owed h.input == typed.size)
+        "delivery/failed-round/every-round-failed"
+    let started :=
+      match words.head? with
+      | some (.start s) => s.base == "base".toUTF8 && s.notes.isEmpty && !s.ended
+      | _ => false
+    expect (started && h.killed && words.length == 2) "delivery/failed-round/served"
+  finally
+    close ours
+    close theirs
+    close waiter
+    close term
+    IO.FS.removeFile path
+    retireKept child
+
+/-- A holder whose workers end as they start goes on trying, and waits longer before each try, as a
+loop does whose rounds fail (`Failures.nap`): it starts the second at once, and each after it no
+sooner than its nap after the one before. Its rounds are driven by hand here, over a listener no
+client calls in its terminal's place, and each of its workers is a program that ends at once. -/
+def failedWorkers (dir : String) : IO Unit := do
+  let child ← startKept "sleep" #["300"] true
+  let path := s!"{dir}/failed-workers.term"
+  let term ← unixListen path
+  let nap := Linger.Session.Failures.nap Linger.Session.process
+  let naps := [nap none, nap (some (nap none)), nap (some (nap (some (nap none))))]
+  try
+    let mut h : Holding :=
+      { id := "failed-workers", own := "/bin/false",
+        kept := Session.holder.begin "/bin/false" true .empty, ptyFd := term,
+        program := { pid := child.pid }, handed := #[], due := some (none, 0) }
+    let mut starts : List Nat := []
+    let deadline := (← IO.monoMsNow) + hangMs
+    let mut over := false
+    while !over && (← IO.monoMsNow) < deadline do
+      let next ← h.round
+      if next.worker != h.worker then
+        starts := starts ++ [next.startedAt]
+      h := next
+      -- the last of them has ended and is reaped, and the next is yet to start
+      over := starts.length ≥ naps.length + 2 && h.chan.isNone && h.gone.isEmpty
+    unless over do
+      hung "the holder's workers to end"
+    let gaps := (starts.zip (starts.drop 1)).map fun (one, next) => next - one
+    IO.println s!"delivery/failed-workers: {starts.length} workers, {gaps} ms from one to the next"
+    expect ((naps.zip (gaps.drop 1)).all fun (nap, gap) => nap ≤ gap)
+        "delivery/failed-workers/naps-between"
+  finally
+    close term
+    IO.FS.removeFile path
+    retireKept child
+
+/-- The probe of `signal-after`, in a process of its own, since a process makes its signal pipe once
+(`Os.Shell.signalPipe`): a worker's loop that has ended, then a signal. It makes its signal pipe and
+runs the loop (`Daemon.run`) over a session whose program has ended and which has no connection, so
+that the loop ends at once; then lock files under `dir` take the lowest free numbers, as descriptors
+the process opens next would, up to the number of the pipe's write end, and it sends itself SIGTERM,
+whose handler writes the signal's number to the pipe. Its status: 0 when the pipe carried the number
+and no lock file changed, 3 when a lock file took a byte, 4 when neither heard the signal within the
+hang bound. -/
 def signalProbe (dir : String) : IO UInt32 := do
   let (sigRead, sigWrite) ← signalPipe
-  let child ← startKept "true" #[] true
-  close child.output
-  close child.errors
-  unless ← waitFor hangMs (return (← peekNohang child.pid) != .running) do
-    return 4
   let path := s!"{dir}/signal.sock"
   let listener ← unixListen path
   let term ← unixListen s!"{path}.term"
-  let rt : Rt Session.impl :=
-    { st := Session.State.boot (Vt.Vt.init 20 5) [] [], listenFd := listener, ptyFd := term,
-      childPid := child.pid, ptyOpen := false, ending := some (.exited 0), exiting := true,
-      owned := ← IO.mkRef [], signals := some sigRead, signalWrite := some sigWrite,
-      saveCkpt := fun _ _ => pure (), dropCkpt := pure () }
-  Linger.Session.Shell.Daemon.run "signal" false (← IO.mkRef rt)
+  withChannel fun channel => do
+      let rt ← runtime channel (Session.State.boot (Vt.Vt.init 20 5) [] []) listener term
+      Linger.Session.Shell.Daemon.run "signal"
+          { rt with
+            ended := true, exiting := true, signals := some sigRead, signalWrite := some sigWrite }
   close listener
+  close term
   let mut locks : List (UInt32 × String) := []
   for i in [:64] do
     let lockPath := s!"{dir}/signal-{i}.lock"
@@ -1363,26 +1297,30 @@ def signalAfter (dir : String) : IO Unit := do
   expect (status == some 0 || status == some 3) "delivery/signal-after/heard"
   expect (status == some 0) "delivery/signal-after/pipe-only"
 
-/-- The checks of the delivery suite that wait out a grace, a slow reader or an ending, which run
-beside the rest (`together`): each runs its own daemon at a socket of its own. -/
+/-- The checks of the delivery suite that wait out a grace, a slow reader, an ending or naps, which
+run beside the rest (`together`): each runs its own daemon at a socket of its own. -/
 private def waiting : List String :=
-  ["close-grace", "shutdown-grace", "slow-reader", "ending-bound", "serve"]
+  ["close-grace", "shutdown-grace", "slow-reader", "ending-bound", "failed-workers", "serve"]
 
 /-- The delivery suite, or only the check named `only`. -/
 def run (only : Option String := none) : IO UInt32 := do
-  let checks : List (String × (String → IO Unit)) :=
-    [("colours", fun dir => largeReplay dir false), ("marks", fun dir => largeReplay dir true),
-      ("exit", exitTail), ("snapshot", snapshotOrder), ("pending-wrap", pendingWrap),
-      ("repeat", repeatedAttach), ("duplicate", duplicateEffect), ("prefix", prefixOrder),
-      ("title", titleChunks), ("live-bound", liveBound), ("stall", stallFlood),
-      ("info-flood", infoFlood), ("close-grace", fun dir => closeGrace dir false),
-      ("shutdown-grace", fun dir => closeGrace dir true), ("slow-reader", slowReader),
-      ("closing-bound", closingBound), ("close-order", closeOrder), ("large-batch", largeBatch),
-      ("failure-feedback", failureFeedback), ("unwritable", unwritable),
-      ("ending-held", endingHeld), ("ending-saves", endingSaves), ("ending-socket", endingSocket),
-      ("ending-input", endingInput), ("ending-bound", endingBound),
-      ("terminal-close", terminalClose), ("failed-round", failedRound),
-      ("signal-after", signalAfter), ("serve", serveTail)]
+  let checks : List (String × (Env → IO Unit)) :=
+    ([("colours", fun dir => largeReplay dir false), ("marks", fun dir => largeReplay dir true),
+            ("exit", exitTail), ("snapshot", snapshotOrder), ("pending-wrap", pendingWrap),
+            ("repeat", repeatedAttach), ("duplicate", duplicateEffect), ("prefix", prefixOrder),
+            ("title", titleChunks), ("live-bound", liveBound), ("stall", stallFlood),
+            ("info-flood", infoFlood), ("close-grace", fun dir => closeGrace dir false),
+            ("shutdown-grace", fun dir => closeGrace dir true), ("slow-reader", slowReader),
+            ("closing-bound", closingBound), ("close-order", closeOrder),
+            ("large-batch", largeBatch), ("failure-feedback", failureFeedback),
+            ("unwritable", unwritable), ("ending-held", endingHeld), ("ending-saves", endingSaves),
+            ("ending-socket", endingSocket), ("ending-input", endingInput),
+            ("ending-bound", endingBound), ("terminal-close", terminalClose),
+            ("closed-once", closedOnce), ("failed-round", failedRound),
+            ("failed-workers", failedWorkers), ("signal-after", signalAfter)] :
+          List (String × (String → IO Unit))).map
+      fun (name, check) => (name, fun e => check e.dir)
+  let checks := checks ++ [("serve", serveTail)]
   if let some name := only then
     if !(checks.any (·.1 == name)) then
       throw (IO.userError s!"unknown delivery check '{name}'")
@@ -1392,9 +1330,9 @@ def run (only : Option String := none) : IO UInt32 := do
       let chosen := checks.filter fun (name, _) => only.isNone || only == some name
       let (waits, rest) := chosen.partition fun (name, _) => waiting.contains name
       together
-          (waits.map (·.2 e.dir) ++
+          (waits.map (·.2 e) ++
             [do
               for (_, check) in rest do
-                check e.dir])
+                check e])
 
 end Linger.Session.Suites.Delivery

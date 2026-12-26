@@ -17,7 +17,9 @@ public import Linger.Selector.CoreSpec.Ops
 public import Linger.Selector.CoreSpec.Wrong
 public import Linger.Session.CoreSpec
 public import Linger.Session.CoreSpec.Formats
+public import Linger.Session.CoreSpec.Hold
 public import Linger.Session.CoreSpec.Wrong
+public import Linger.Session.CoreSpec.Wrong.Hold
 public import Linger.Target.CoreSpec
 public import Linger.Target.CoreSpec.Wrong
 public import Linger.Session.WorldSpec
@@ -69,6 +71,14 @@ def Linger.Session.impl : Session.Machine Vt.Vt Replay.Plan := sorry
 def Linger.Session.process : Session.Process := sorry
 
 def Linger.Session.drive : Session.Driver := sorry
+
+def Linger.Session.talk : Hold.Talk := sorry
+
+def Linger.Session.eventNotes : Hold.Notes := sorry
+
+def Linger.Session.holder : Hold.Holder := sorry
+
+def Linger.Session.worker : Hold.Worker := sorry
 
 def Linger.Session.store : Checkpoint.Store Vt.Vt := sorry
 
@@ -328,6 +338,12 @@ theorem queue_exact_rejects_refusing :
 theorem queue_exact_rejects_uncounted :
     ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
         Pty.Delivers reads → Buf.QueueExact (Buf.Queue.uncounted Session.queue) reads := by
+  sorry
+
+@[kills queue_exact]
+theorem queue_exact_rejects_admits_all :
+    ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
+        Pty.Delivers reads → Buf.QueueExact (Buf.Queue.admitsAll Session.queue) reads := by
   sorry
 
 theorem outbox_exact :
@@ -3838,6 +3854,26 @@ theorem formats_round_trip_rejects_any :
   sorry
 
 @[kills formats_round_trip]
+theorem formats_round_trip_rejects_packs_none :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire (Session.Machine.packsNone Session.impl)
+            Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes
+            Vt.Vt.erases afterSave := by
+  sorry
+
+@[kills formats_round_trip]
+theorem formats_round_trip_rejects_unpacks_none :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          Session.FormatsRoundTrip.of Session.wire (Session.Machine.unpacksNone Session.impl)
+            Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.fit Vt.Vt.Decodable
+            Vt.Vt.withShape Vt.Vt.withSavedOrigin Vt.Vt.stashedCursor Vt.Vt.pushes Vt.Vt.takes
+            Vt.Vt.erases afterSave := by
+  sorry
+
+@[kills formats_round_trip]
 theorem formats_round_trip_rejects_unread :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
@@ -6083,14 +6119,6 @@ theorem patient_rejects_gives_up_on_queues :
 theorem disk_waits_bounded : App.DiskWaitsBounded Session.process App.client := by sorry
 
 @[kills disk_waits_bounded]
-theorem disk_waits_bounded_rejects_hour :
-    ¬App.DiskWaitsBounded (Process.stillForAnHour Session.process) App.client := by sorry
-
-@[kills disk_waits_bounded]
-theorem disk_waits_bounded_rejects_brief :
-    ¬App.DiskWaitsBounded (Process.stillBriefly Session.process) App.client := by sorry
-
-@[kills disk_waits_bounded]
 theorem disk_waits_bounded_rejects_late :
     ¬App.DiskWaitsBounded (Process.lateAfterAnHour Session.process) App.client := by sorry
 
@@ -6152,6 +6180,261 @@ theorem kill_waits_for_program_rejects_untold :
 @[kills kill_waits_for_program]
 theorem kill_waits_for_program_rejects_recorded_early :
     ¬App.KillWaits.of (Session.Machine.recordsAlways Session.impl) Session.process := by sorry
+
+theorem talk_exact (read : List UInt8 → List UInt8) (kept : Os.Channel.Kept read) :
+    Hold.TalkExact Session.talk Session.eventNotes Session.wire read := by sorry
+
+@[kills talk_exact]
+theorem talk_exact_rejects_unheld :
+    ¬∀ (read : List UInt8 → List UInt8),
+        Os.Channel.Kept read →
+          Hold.TalkExact (Hold.Talk.forgetsHeld Session.talk) Session.eventNotes Session.wire
+            read := by
+  sorry
+
+@[kills talk_exact]
+theorem talk_exact_rejects_told_cut :
+    ¬∀ (read : List UInt8 → List UInt8),
+        Os.Channel.Kept read →
+          Hold.TalkExact (Hold.Talk.losesTold Session.talk) Session.eventNotes Session.wire
+            read := by
+  sorry
+
+@[kills talk_exact]
+theorem talk_exact_rejects_said_cut :
+    ¬∀ (read : List UInt8 → List UInt8),
+        Os.Channel.Kept read →
+          Hold.TalkExact (Hold.Talk.losesSaid Session.talk) Session.eventNotes Session.wire
+            read := by
+  sorry
+
+@[kills talk_exact]
+theorem talk_exact_rejects_events_lost :
+    ¬∀ (read : List UInt8 → List UInt8),
+        Os.Channel.Kept read →
+          Hold.TalkExact Session.talk (Hold.Notes.losesLast Session.eventNotes) Session.wire
+            read := by
+  sorry
+
+theorem talk_frozen : Hold.TalkFrozen Session.talk Session.eventNotes Session.wire := by sorry
+
+@[kills talk_frozen]
+theorem talk_frozen_rejects_undirected :
+    ¬Hold.TalkFrozen (Hold.Talk.forgetsDirs Session.talk) Session.eventNotes Session.wire := by
+  sorry
+
+@[kills talk_frozen]
+theorem talk_frozen_rejects_renamed :
+    ¬Hold.TalkFrozen (Hold.Talk.renames Session.talk) Session.eventNotes Session.wire := by sorry
+
+@[kills talk_frozen]
+theorem talk_frozen_rejects_told_renumbered :
+    ¬Hold.TalkFrozen (Hold.Talk.renumbersTold Session.talk) Session.eventNotes Session.wire := by
+  sorry
+
+@[kills talk_frozen]
+theorem talk_frozen_rejects_said_renumbered :
+    ¬Hold.TalkFrozen (Hold.Talk.renumbersSaid Session.talk) Session.eventNotes Session.wire := by
+  sorry
+
+@[kills talk_frozen]
+theorem talk_frozen_rejects_events_renumbered :
+    ¬Hold.TalkFrozen Session.talk (Hold.Notes.renumbered Session.eventNotes) Session.wire := by
+  sorry
+
+@[kills talk_frozen]
+theorem talk_frozen_rejects_asks_renumbered :
+    ¬Hold.TalkFrozen Session.talk (Hold.Notes.renumbersAsks Session.eventNotes)
+        (Wire.Codec.renumbersAsks Session.wire) := by
+  sorry
+
+theorem talk_refuses : Hold.TalkRefuses Session.talk Session.eventNotes Session.worker := by sorry
+
+@[kills talk_refuses]
+theorem talk_refuses_rejects_told_guess :
+    ¬Hold.TalkRefuses (Hold.Talk.guesses Session.talk) Session.eventNotes Session.worker := by sorry
+
+@[kills talk_refuses]
+theorem talk_refuses_rejects_said_guess :
+    ¬Hold.TalkRefuses (Hold.Talk.guessesSaid Session.talk) Session.eventNotes Session.worker := by
+  sorry
+
+@[kills talk_refuses]
+theorem talk_refuses_rejects_events_guess :
+    ¬Hold.TalkRefuses Session.talk (Hold.Notes.guesses Session.eventNotes) Session.worker := by
+  sorry
+
+@[kills talk_refuses]
+theorem talk_refuses_rejects_unread_note :
+    ¬Hold.TalkRefuses Session.talk Session.eventNotes
+        (Hold.Worker.skipsUnread Session.eventNotes Session.worker) := by
+  sorry
+
+theorem rounds_done_once : Hold.RoundsDoneOnce Session.holder := by sorry
+
+@[kills rounds_done_once]
+theorem rounds_done_once_rejects_repeating :
+    ¬Hold.RoundsDoneOnce (Hold.Holder.repeats Session.holder) := by sorry
+
+@[kills rounds_done_once]
+theorem rounds_done_once_rejects_hanging_up :
+    ¬Hold.RoundsDoneOnce (Hold.Holder.hangsUp Session.holder) := by sorry
+
+@[kills rounds_done_once]
+theorem rounds_done_once_rejects_asking_nothing :
+    ¬Hold.RoundsDoneOnce (Hold.Holder.asksNothing Session.holder) := by sorry
+
+@[kills rounds_done_once]
+theorem rounds_done_once_rejects_giving_nothing :
+    ¬Hold.RoundsDoneOnce (Hold.Holder.givesNothing Session.holder) := by sorry
+
+theorem holder_tells : Hold.HolderTells Session.eventNotes Session.holder := by sorry
+
+@[kills holder_tells]
+theorem holder_tells_rejects_forgetting_notes :
+    ¬Hold.HolderTells Session.eventNotes (Hold.Holder.forgetsNotes Session.holder) := by sorry
+
+@[kills holder_tells]
+theorem holder_tells_rejects_forgetting_items :
+    ¬Hold.HolderTells Session.eventNotes (Hold.Holder.forgetsItems Session.holder) := by sorry
+
+@[kills holder_tells]
+theorem holder_tells_rejects_telling_taken :
+    ¬Hold.HolderTells Session.eventNotes (Hold.Holder.tellsTaken Session.holder) := by sorry
+
+@[kills holder_tells]
+theorem holder_tells_rejects_talking_on :
+    ¬Hold.HolderTells Session.eventNotes (Hold.Holder.talksOn Session.holder) := by sorry
+
+@[kills holder_tells]
+theorem holder_tells_rejects_forgetting_deaths :
+    ¬Hold.HolderTells Session.eventNotes (Hold.Holder.forgetsDeaths Session.holder) := by sorry
+
+@[kills holder_tells]
+theorem holder_tells_rejects_blaming_items :
+    ¬Hold.HolderTells Session.eventNotes (Hold.Holder.blamesItems Session.holder) := by sorry
+
+@[kills holder_tells]
+theorem holder_tells_rejects_forgetting_discard :
+    ¬Hold.HolderTells Session.eventNotes (Hold.Holder.forgetsDiscard Session.holder) := by sorry
+
+theorem workers_cost_nothing {V Plan : Type} (M : Session.Machine V Plan) (exe : String)
+    (own : Bool) (base : ByteArray) (s₀ : M.State) (heard : List Hold.Event)
+    (began : (M.unpack base).map Prod.fst = some s₀)
+    (honest : Hold.AllHonest M Session.eventNotes s₀ (Hold.Ledger.begin exe own base) heard) :
+    Hold.WorkersCostNothing Session.eventNotes Session.worker M exe own base s₀ heard := by sorry
+
+@[kills workers_cost_nothing]
+theorem workers_cost_nothing_rejects_skipping_notes :
+    ¬∀ {V Plan : Type} (M : Session.Machine V Plan) (exe : String) (own : Bool) (base : ByteArray)
+        (s₀ : M.State) (heard : List Hold.Event),
+        (M.unpack base).map Prod.fst = some s₀ →
+          Hold.AllHonest M Session.eventNotes s₀ (Hold.Ledger.begin exe own base) heard →
+          Hold.WorkersCostNothing Session.eventNotes (Hold.Worker.skipsNotes Session.worker) M exe
+            own base s₀ heard := by
+  sorry
+
+@[kills workers_cost_nothing]
+theorem workers_cost_nothing_rejects_untold_ending :
+    ¬∀ {V Plan : Type} (M : Session.Machine V Plan) (exe : String) (own : Bool) (base : ByteArray)
+        (s₀ : M.State) (heard : List Hold.Event),
+        (M.unpack base).map Prod.fst = some s₀ →
+          Hold.AllHonest M Session.eventNotes s₀ (Hold.Ledger.begin exe own base) heard →
+          Hold.WorkersCostNothing Session.eventNotes (Hold.Worker.endsUntold Session.worker) M exe
+            own base s₀ heard := by
+  sorry
+
+@[kills workers_cost_nothing]
+theorem workers_cost_nothing_rejects_kept_discarded :
+    ¬∀ {V Plan : Type} (M : Session.Machine V Plan) (exe : String) (own : Bool) (base : ByteArray)
+        (s₀ : M.State) (heard : List Hold.Event),
+        (M.unpack base).map Prod.fst = some s₀ →
+          Hold.AllHonest M Session.eventNotes s₀ (Hold.Ledger.begin exe own base) heard →
+          Hold.WorkersCostNothing Session.eventNotes (Hold.Worker.keepsDiscarded Session.worker) M
+            exe own base s₀ heard := by
+  sorry
+
+@[witness workers_cost_nothing]
+theorem workers_cost_nothing_applies :
+    ∃ (V Plan : Type) (M : Session.Machine V Plan) (exe : String) (own : Bool) (base : ByteArray)
+      (s₀ : M.State) (heard : List Hold.Event) (_ : (M.unpack base).map Prod.fst = some s₀),
+      Hold.AllHonest M Session.eventNotes s₀ (Hold.Ledger.begin exe own base) heard := by
+  sorry
+
+theorem worker_follows : Hold.WorkerFollows Session.eventNotes Session.holder := by sorry
+
+@[kills worker_follows]
+theorem worker_follows_rejects_none :
+    ¬Hold.WorkerFollows Session.eventNotes (Hold.Holder.startsNone Session.holder) := by sorry
+
+@[kills worker_follows]
+theorem worker_follows_rejects_two :
+    ¬Hold.WorkerFollows Session.eventNotes (Hold.Holder.repeats Session.holder) := by sorry
+
+@[kills worker_follows]
+theorem worker_follows_rejects_same :
+    ¬Hold.WorkerFollows Session.eventNotes (Hold.Holder.startsSame Session.holder) := by sorry
+
+@[kills worker_follows]
+theorem worker_follows_rejects_trusting :
+    ¬Hold.WorkerFollows Session.eventNotes (Hold.Holder.trusts Session.holder) := by sorry
+
+@[kills worker_follows]
+theorem worker_follows_rejects_no_nap :
+    ¬Hold.WorkerFollows Session.eventNotes (Hold.Holder.napsNever Session.holder) := by sorry
+
+@[kills worker_follows]
+theorem worker_follows_rejects_ending_too :
+    ¬Hold.WorkerFollows Session.eventNotes (Hold.Holder.endsToo Session.holder) := by sorry
+
+theorem no_item_sticks : Hold.NoItemSticks Session.eventNotes Session.holder Session.worker := by
+  sorry
+
+@[kills no_item_sticks]
+theorem no_item_sticks_rejects_reading_never :
+    ¬Hold.NoItemSticks Session.eventNotes (Hold.Holder.readsNever Session.holder)
+        Session.worker := by
+  sorry
+
+@[kills no_item_sticks]
+theorem no_item_sticks_rejects_reading_always :
+    ¬Hold.NoItemSticks Session.eventNotes (Hold.Holder.readsAlways Session.holder)
+        Session.worker := by
+  sorry
+
+@[kills no_item_sticks]
+theorem no_item_sticks_rejects_taking_none :
+    ¬Hold.NoItemSticks Session.eventNotes Session.holder
+        (Hold.Worker.takesNone Session.worker) := by
+  sorry
+
+@[kills no_item_sticks]
+theorem no_item_sticks_rejects_taking_all :
+    ¬Hold.NoItemSticks Session.eventNotes Session.holder (Hold.Worker.takesAll Session.worker) := by
+  sorry
+
+@[kills no_item_sticks]
+theorem no_item_sticks_rejects_taking_all_soon :
+    ¬Hold.NoItemSticks Session.eventNotes Session.holder
+        (Hold.Worker.takesAllSoon Session.worker) := by
+  sorry
+
+@[kills no_item_sticks]
+theorem no_item_sticks_rejects_passing_nothing :
+    ¬Hold.NoItemSticks Session.eventNotes Session.holder
+        (Hold.Worker.passesNothing Session.worker) := by
+  sorry
+
+@[kills no_item_sticks]
+theorem no_item_sticks_rejects_passing_ends :
+    ¬Hold.NoItemSticks Session.eventNotes Session.holder
+        (Hold.Worker.passesEnds Session.worker) := by
+  sorry
+
+@[kills no_item_sticks]
+theorem no_item_sticks_rejects_passing_on :
+    ¬Hold.NoItemSticks Session.eventNotes Session.holder (Hold.Worker.passesOn Session.worker) := by
+  sorry
 
 theorem upgrade_continues (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat)
     (keeps : Os.Exec.Keeps exec) :
@@ -6233,11 +6516,11 @@ theorem upgrade_continues_rejects_unprobed :
   sorry
 
 @[kills upgrade_continues]
-theorem upgrade_continues_rejects_unasked :
+theorem upgrade_continues_rejects_any_format :
     ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
         Os.Exec.Keeps exec →
           App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Session.impl (Process.skipsTake Session.process) App.client exec := by
+            Session.impl (Process.anyFormat Session.process) App.client exec := by
   sorry
 
 @[kills upgrade_continues]
@@ -6326,22 +6609,6 @@ theorem upgrade_continues_rejects_says_yes :
         Os.Exec.Keeps exec →
           App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
             Session.impl (Process.saysYes Session.process) App.client exec := by
-  sorry
-
-@[kills upgrade_continues]
-theorem upgrade_continues_rejects_hears_nothing :
-    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
-        Os.Exec.Keeps exec →
-          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Session.impl (Process.hearsNothing Session.process) App.client exec := by
-  sorry
-
-@[kills upgrade_continues]
-theorem upgrade_continues_rejects_hears_yes :
-    ¬∀ (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat),
-        Os.Exec.Keeps exec →
-          App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
-            Session.impl (Process.hearsYes Session.process) App.client exec := by
   sorry
 
 @[kills upgrade_continues]
@@ -7047,16 +7314,16 @@ theorem last_write_decides_rejects_before_final :
     ¬Session.Disk.LastWriteDecides (Process.releasesBeforeFinal Session.process) := by sorry
 
 @[kills last_write_decides]
-theorem last_write_decides_rejects_exec_before_log :
-    ¬Session.Disk.LastWriteDecides (Process.execsBeforeLog Session.process) := by sorry
-
-@[kills last_write_decides]
 theorem last_write_decides_rejects_release_after_log :
     ¬Session.Disk.LastWriteDecides (Process.releasesAfterLog Session.process) := by sorry
 
 @[kills last_write_decides]
 theorem last_write_decides_rejects_exit_undrained :
     ¬Session.Disk.LastWriteDecides (Process.exitsUndrained Session.process) := by sorry
+
+@[kills last_write_decides]
+theorem last_write_decides_rejects_exit_over_saves :
+    ¬Session.Disk.LastWriteDecides (Process.exitsOverSaves Session.process) := by sorry
 
 theorem refused_leaves_nothing : Session.Disk.RefusedLeavesNothing Session.process := by sorry
 
@@ -7107,10 +7374,6 @@ theorem loop_off_disk_rejects_finals :
     ¬Session.Loop.OffDisk (Process.finalsOnLoop Session.process) := by sorry
 
 @[kills loop_off_disk]
-theorem loop_off_disk_rejects_handoffs :
-    ¬Session.Loop.OffDisk (Process.handsOffOnLoop Session.process) := by sorry
-
-@[kills loop_off_disk]
 theorem loop_off_disk_rejects_logs :
     ¬Session.Loop.OffDisk (Process.logsOnLoop Session.process) := by sorry
 
@@ -7147,6 +7410,14 @@ theorem loop_off_disk_rejects_waits_on_log :
     ¬Session.Loop.OffDisk (Process.waitsOnLog Session.process) := by sorry
 
 @[kills loop_off_disk]
+theorem loop_off_disk_rejects_waits_on_disk :
+    ¬Session.Loop.OffDisk (Process.waitsOnDisk Session.process) := by sorry
+
+@[kills loop_off_disk]
+theorem loop_off_disk_rejects_waits_on_probe :
+    ¬Session.Loop.OffDisk (Process.waitsOnProbe Session.process) := by sorry
+
+@[kills loop_off_disk]
 theorem loop_off_disk_rejects_looks_long :
     ¬Session.Loop.OffDisk (Process.looksLong Session.process) := by sorry
 
@@ -7157,10 +7428,6 @@ theorem loop_off_disk_rejects_restarts_at_once :
 @[kills loop_off_disk]
 theorem loop_off_disk_rejects_restarts_uncapped :
     ¬Session.Loop.OffDisk (Process.restartsUncapped Session.process) := by sorry
-
-@[kills loop_off_disk]
-theorem loop_off_disk_rejects_unbarred :
-    ¬Session.Loop.OffDisk (Process.barsNothing Session.process) := by sorry
 
 theorem log_lines_told : Session.Loop.LinesTold Session.process := by sorry
 

@@ -208,7 +208,7 @@ for tie in \
   'let [(]listenFd, daemonLock, notifyPath, notifyFd[)] ← listenThen sockPath do' \
   'let daemonLock ← Paths[.]takeDaemonLock id if daemonLock[.]isNone then report [(]daemonLockLine name[)] let notifyPath ← Paths[.]notifyPath id return [(]daemonLock, notifyPath, ← bindNotify notifyPath[)] try setNonblock listenFd' \
   'let n ← Paths[.]handed id let sockPath ← n[.]socketPath let notifyPath ← n[.]notifyPath' \
-  'let listenFd := UInt32[.]ofNat w[.]listenFd let [(]notifyFd, latest[)] ← holdThen listenFd do let notifyFd ← bindNotify notifyPath' \
+  'let listenFd := UInt32[.]ofNat w[.]listenFd let [(]notifyFd, signals, locks, daemonLock[)] ← holdThen listenFd do let notifyFd ← bindNotify notifyPath' \
   'try return some [(]← dgramBind path[)]'; do
   flat_has "$daemon_code" "$tie" \
     || fail "a session's daemon listens on a socket other than the two Session.listens lists (user_alone): $tie"
@@ -223,7 +223,9 @@ done
 # (`taken.listenFd`) stays in its takeover's hold, which `giveUp` closes on any failure, until the
 # daemon serves it: the takeover reads all it serves the session with before it ends the daemon it
 # took the listener from (`Session.Takeover.Step.ready`), so `serveTaken` begins with the `try`
-# that closes it. The shim's smoke tests check that a throwing setup leaves no listener.
+# that closes it. A session's worker holds the listener its holder starts it with, which stays the
+# holder's as well: one that fails before it serves leaves the connections that wait there to the
+# next. The shim's smoke tests check that a throwing setup leaves no listener.
 os_shell_code="$(awk '{ $1 = $1; printf "%s ", $0 }' packages/os/Os/WorldCode.lean)"
 for tie in \
   'def holdThen [{]α : Type[}] [(]fd : UInt32[)] [(]setup : IO α[)] : IO α := do try setup catch err => close fd throw err' \
@@ -251,7 +253,7 @@ listen_want="$(printf '%s\n' \
   printf '  lines that name unixListen:\n%s\n' "$(printf '%s\n' "$listen_got" | sed 's/^/    /')" >&2
   fail "the program listens other than through Os.Shell.listenThen, which closes the listener when what runs before the daemon serves it throws"; }
 for tie in \
-  'let latest ← IO[.]mkRef [(]← pump rt answered[)] return [(]notifyFd, latest[)] try serveLoop id w[.]login latest finally' \
+  'let [(]locks, daemonLock[)] ← handedLocks n [(]w[.]locks[.]map UInt32[.]ofNat[)] return [(]notifyFd, signals, locks, daemonLock[)] try let pid := UInt32[.]ofNat w[.]childPid holdSession M id true st' \
   '[(]record : RecordFile M[)] : IO Unit := do try setNonblock taken[.]listenFd'; do
   flat_has "$daemon_code" "$tie" \
     || fail "a listener a daemon was handed is held other than through Os.Shell.holdThen until the try that closes it once it serves, or one it took over is read before that try: $tie"
@@ -261,8 +263,10 @@ done
   && [ "$(code_count '(^|[^[:alnum:]_])holdThen([^[:alnum:]_]|$)' 'packages/*.lean' \
     ':!packages/*/WorldCode/Checks.lean')" -eq 2 ] \
   && [ "$(code_count 'w[.]listenFd' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
-    ':!Linger/*/WorldCode/Checks.lean')" -eq 1 ] \
-  || fail "Os.Shell.holdThen holds a listener other than listenThen's and the one an upgraded image was handed (adopt), or a handed listener is read elsewhere"
+    ':!Linger/*/WorldCode/Checks.lean')" -eq 3 ] \
+  && flat_has "$daemon_code" 'let handed := [(][[]w[.]listenFd, w[.]ptyFd[]] [+][+] w[.]locks[)][.]map UInt32[.]ofNat' \
+  && flat_has "$daemon_code" 'let w := r[.]world let listenFd := UInt32[.]ofNat w[.]listenFd let ptyFd := UInt32[.]ofNat w[.]ptyFd' \
+  || fail "Os.Shell.holdThen holds a listener other than listenThen's and the one an upgraded image was handed (adopt), or a handed listener is read other than there, as a holder hands it to its worker and as the worker takes it"
 ! code_grep '"[^"]*[.](sock|notify)"' 'Linger/*.lean' ':!Linger/Session/CoreCode/Sockets.lean' \
     ':!Linger/Session/CoreSpec.lean' ':!Linger/*/Suites/*' \
     ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
@@ -525,51 +529,41 @@ code_grep '^[[:space:]]+let some [(]st, w[)] := bytes[.]bind [(]M[.]load ·[.]to
 # (`upgrade_continues`, `formats_round_trip`): no program module encodes one itself.
 ! code_grep '(^|[^[:alnum:]_])Handoff[.]encode([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/Suites/*' \
   || fail "a program module encodes a handoff itself: write the one the session machine's save, Handoff.save, gives, which refuses a session the handoff would lose part of"
-# A daemon writes only the handoff `Handoff.save` gives, which refuses a session it would lose
-# part of, and replaces its image only with a binary that takes the handoff written for it
+# A worker replaces its image only with a binary that takes the format it packs its session in
 # (`upgrade_continues`): `upgradeTo` reads the formats the binary prints as the process's
-# `readFormats` does and refuses before its writes as the process's `proceeds` does on them alone,
-# saves its checkpoint and writes the handoff off its loop, the handoff of the session as it is once
-# that save landed (`.checkpointSaved`), each connection owed, after what it was owed, the messages
-# that landing sends it, and refused when the landing asks for any other effect
-# (`impl_landing_sends`, `saves_shown`), at a path it derives within the write, so that a directory
-# linger refuses keeps its image as a full disk does, and waits for them and every other write in
-# flight, the log's lines among them, at the replace fence (`Process.fenceDecides`,
-# `last_write_decides`). It steps nothing meanwhile, since the handoff holds the session as the new
-# image takes it over, so this one fence has a clock: with a write in flight once `stillMs` passed,
-# or one that failed, it keeps its image, serves on and puts the handoff back, whose removal
-# follows its write whenever that lands (`dropHandoff`, `Process.putsBack`,
-# `refused_leaves_nothing`), and bars every upgrade until both are over, as the process's `bars`
-# says of how they stand. Once every write landed it runs the binary as `__handoff-takes PATH`,
-# reads its answer as the process's `readTakes` does, decides by the process's `proceeds` on both
-# probes' answers and, on any answer but yes, removes the handoff and keeps its image, all before
-# its one exec, which keeps the process's `kept`; the routes print the process's `formatsText` and
-# answer by the binary's own load (the process's `takes`) in the process's `takesLine`.
-# Linger.Session.Suites.Upgrade refuses a target that declines, one that does not know the
-# question, a handoff that cannot be written, in a logs directory linger refuses, and one the disk
-# holds up past `stillMs`, refusing every upgrade until it lands, and then removing it.
+# `readFormats` does and refuses as the process's `proceeds` does on them alone, before it says
+# anything to its holder. It then packs the session as its last round left it, through the machine's
+# `pack`, each connection with all it is owed, says it as the new base, and pauses, so that the
+# holder keeps what it reads from then on for the new image; hears what the holder told before the
+# pause, which no round took and the holder tells again; and execs the binary once, keeping the
+# process's `kept` and its channel. It writes no file, and the round that begins it waited for each
+# write in flight (`Rt.replacing`, daemon.sh). One whose exec fails says that it is here and goes on
+# from what its holder then tells it, the start first. The new image takes the session up as any
+# worker does (`work`), and one that ends before its first round leaves the holder to start another,
+# of the binary that ran before (`worker_follows`, `workers_cost_nothing`). No program module but
+# these packs a session or takes one up from a packed one. The routes an older daemon asks print the
+# process's `formatsText` and answer by the binary's own load (the process's `takes`) in the
+# process's `takesLine`. Linger.Session.Suites.Upgrade refuses a target that names no format or
+# another, upgrades while linger refuses the logs directory and while a save is late, and goes on
+# with the image before it after a target that ends as it starts.
 for tie in \
   '[|] [.]ok answer => match Linger[.]Session[.]process[.]readFormats answer with [|] some formats => pure formats' \
-  'unless Linger[.]Session[.]process[.]proceeds [(]some formats[)] [(]some true[)] do' \
-  'if Linger[.]Session[.]process[.]bars rt[.]stands then return [(]rt, "the writes of an earlier upgrade are still on their way to the disk; try again"[)]' \
-  'let ask ← SaveAsk[.]now true let [(]landed, effs[)] := M[.]step rt[.]st [(][.]checkpointSaved ask[.]wall[)]' \
-  'let some told := if h : effs[.]all Linger[.]Session[.]Driver[.]isSend then some [(]Linger[.]Session[.]Driver[.]toldWithin effs h[)] else none [|] return [(]rt, "the save'\''s landing asks for what a handoff cannot carry, so the session keeps running"[)]' \
-  'for c in rt[.]conns do let tells := told[.]flatMap fun [(]to, m[)] => if to == c[.]fd[.]toNat then Linger[.]Session[.]wire[.]encode m else [[][]] let some owed := ← owedOf rt[.]paint rt[.]standing c [|] return [(]rt, "[^"]*"[)] conns := conns [+][+] [[][{] fd := c[.]fd[.]toNat, owed := owed [+][+] tells, closeBy := c[.]closeBy [}][]]' \
-  'let handoff ← match M[.]save landed world with [|] some handoff => pure handoff [|] none => return [(]rt, "the handoff would lose part of the session, so the session keeps running"[)]' \
-  'let rt ← rt[.]askSave [(]rt[.]saveWrite rt[.]st ask[.]wall[)] ask let write ← Writers[.]handoff id [(]ByteArray[.]mk handoff[.]toArray[)] let mut rt := [{] rt with handoff := some write [}]' \
-  'unless decided == some true do' \
-  'return [(]← refused rt why[)] let [.]ok path ← IO[.]wait write [|] return [(]← refused rt "the handoff.s path is not known"[)] let asked ← Writers[.]probe exe #[[]"__handoff-takes", path[]] let taken := asked[.]toOption[.]bind Linger[.]Session[.]process[.]readTakes unless Linger[.]Session[.]process[.]proceeds [(]some formats[)] taken do return [(]← refused rt s!"[{]exe[}] [{]untaken asked taken[}]"[)] -- the exec keeps every descriptor the handoff names [(] [)] let keep := [(][(]Linger[.]Session[.]process[.]kept world[)][.]map UInt32[.]ofNat[)][.]toArray try execImage exe' \
-  'private def dropHandoff [(]rt : Rt M[)] [(]write : Task [(]Except IO[.]Error String[)][)] : IO [(]Rt M[)] := do unless Linger[.]Session[.]process[.]putsBack [.]replace false [.]handoff do return rt return [{] rt with handoff := none, dropping := some [(]← Writers[.]remove write[)] [}]' \
-  'private def collectHandoff [(]rt : Rt M[)] [(]block : Bool := false[)] : IO [(]Rt M[)] := do let mut rt := rt if let some task := rt[.]dropping then if block [|][|] [(]← IO[.]hasFinished task[)] then discard <[|] IO[.]wait task rt := [{] rt with dropping := none [}] let some task := rt[.]handoff [|] return rt unless block [|][|] [(]← IO[.]hasFinished task[)] do return rt let ended ← IO[.]wait task' \
-  'let held := saved [+][+] late let rt ← collectRecord rt let rt ← collectFinal rt let rt ← collectHandoff rt' \
-  'rt ← collectHandoff rt [(]block := true[)]'; do
+  'unless Linger[.]Session[.]process[.]proceeds [(]some formats[)] do' \
+  'let world : Linger[.]Session[.]Handoff[.]World := [{] rt[.]world with signals, conns, asker [}] let some packed := M[.]pack rt[.]st world [|] return [(]rt, "[^"]*"[)] let mut rt ← [(]← rt[.]say [(][.]base 0 packed[)][)][.]say [.]pause rt := [{] rt with marked := false, packing := none, noted := [(]0, packed[.]size[)] [}] while !rt[.]marked [&][&] !rt[.]lost do rt ← rt[.]listen if rt[.]lost then return [(]rt, "[^"]*"[)] -- the exec keeps every descriptor the packed session names [(] [)] let keep := [(][(]Linger[.]Session[.]process[.]kept world[)][.]map UInt32[.]ofNat[)][.]toArray[.]push rt[.]chan let why ← try execImage exe [(]rt[.]childArgs [+][+] Session[.]talk[.]begins id rt[.]chan[.]toNat true[)][.]toArray keep pure "[^"]*" catch err => pure s!"[^"]*" rt ← rt[.]say [(][.]here rt[.]exe[)] -- what no round took is told again, [^{]* return [(][{] rt with items := [.]none, said := false [}], s!"[^"]*"[)]' \
+  'let some packed := task[.]get [|] return rt return [{] [(]← rt[.]say [(][.]base rounds packed[)][)] with noted := [(]bytes, packed[.]size[)] [}]' \
+  'let some base := M[.]pack st [{] w with ptyIn := [[][]] [}] [|] throw [(]IO[.]userError "[^"]*"[)]' \
+  'let some r := Session[.]worker[.]resume M start [|] throw [(]IO[.]userError "[^"]*"[)]'; do
   flat_has "$daemon_code" "$tie" \
-    || fail "a daemon execs a new image before that binary takes the handoff written for it, or past a replace fence other than the process's: $tie"
+    || fail "a worker execs a new image before that binary names the format of its packed session, or hands over other than the session its last round left, or a worker takes a session up other than from its holder: $tie"
 done
+[ "$(code_count '(^|[^[:alnum:]_])M[.](pack|unpack)([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*')" -eq 3 ] \
+  && [ "$(code_count 'Session[.](worker[.]resume|holder[.](begin|step)|talk[.](tell|say|told|said|begins|begun)|eventNotes[.](note|events))([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*')" -eq 15 ] \
+  && ! code_grep '(^|[^[:alnum:]_])Hold[.](note|eventsOf|eventOf|eventParts|begins|begun|tell|say|words|toldOf|saidOf|roundOf|startOf|State|step|resume|takes|passesOver)([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
+  || fail "a session is packed, or its holder and its worker keep what they hold or talk, elsewhere than in a daemon's few places, or by a part's own name: call it through Linger.Session.holder, worker, talk and eventNotes, which the headlines state"
 # The loop's module names `execImage` once more, in its list of the os package's calls
 # (`loop_off_disk`), which the count skips.
 [ "$(code_grep '(^|[^[:alnum:]_])execImage([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' \
-    | grep -vc '^Linger/Session/WorldCode/Daemon/Loop[.]lean:[0-9]*:  signalGroup sigcont .* execImage nap[)]$')" -eq 1 ] \
+    | grep -vc '^Linger/Session/WorldCode/Daemon/Loop[.]lean:[0-9]*:  accept signalRead .* execImage[)]$')" -eq 1 ] \
   || fail "a program module execs an image other than where an upgrade asks the binary first"
 for tie in \
   '[|] [[]"__handoff-takes", path[]] => let bytes := [(]← IO[.]FS[.]readBinFile path[)][.]toList IO[.]print [(]Linger[.]Session[.]process[.]takesLine [(]Linger[.]Session[.]process[.]takes bytes[)][)] return [.]done' \
@@ -590,55 +584,54 @@ done
 # A start waits for no flush and for no save (`one_owner`). The daemon's first writes, the previous
 # final screen's removal and the record that says its program runs, which flush nothing, as the
 # process says of a save the begin fence waits for (`Process.fenceFlushes`, `flushes_follow`,
-# `Os.Shell.placeFile`), run on the disk's writer, one after the other, and the daemon waits for
-# the last of them, however long the disk takes, since no clock decides that fence
-# (`Process.fenceDecides`, `last_write_decides`): it says once, a second later, that it still
-# waits, for whoever reads its log. Once they landed it takes its request's ticket, so that a
-# command whose own wait ran out while the disk was slow took it first and answered for certain
-# that nothing starts; and once one failed it tells why, linger's own failure
-# (`Process.unsaved`). The process's `begins` then decides from whether a save holds the session,
-# a resumed session's loaded checkpoint and, for a new session, none yet, before the socket
-# listens, the daemon lock is taken and the program starts, and linger's begins either
-# (`start_runs`). The daemon tells `start` that its program runs only once it started, and a
-# session that does not start, whatever kept it from starting, puts back each of its first writes
-# that landed, as the process says (`putBack`, `Process.putsBack`, `refused_leaves_nothing`),
-# flushing nothing, once its daemon stops listening, as the cleanup ties below pin. A new session's
-# first save is its loop's, at its first tick: until one landed, by a link that never replaces a
-# checkpoint, the daemon replaces and removes no checkpoint, since none is its own, and a resumed
-# session's is the one it loaded.
-# Linger.Session.Suites.Agent checks a start and an attach whose first save fails, which start,
-# Linger.Session.Suites.Robust a start whose saves the disk holds up, which answers at once,
-# Linger.Session.Suites.Resume a start, a resume and an attach whose first writes are late, those
-# whose command goes meanwhile, and that a started session's first save follows its start,
-# and Linger.App.Suites.Manager that a session the chooser creates is saved once its shell runs.
+# `Os.Shell.placeFile`), run on the disk's writer, one after the other, and the daemon waits for the
+# last of them, however long the disk takes, since no clock decides that fence
+# (`Process.fenceDecides`, `last_write_decides`): it says once, a second later, that it still waits,
+# for whoever reads its log. Once they landed it takes its request's ticket, so that a command whose
+# own wait ran out while the disk was slow took it first and answered for certain that nothing
+# starts; and once one failed it tells why, linger's own failure (`Process.unsaved`). The process's
+# `begins` then decides from whether a save holds the session, a resumed session's loaded checkpoint
+# and, for a new session, none yet, before the socket listens, the daemon lock is taken and the
+# program starts, and linger's begins either (`start_runs`). The daemon tells `start` that its
+# program runs only once it started, and a session that does not start, whatever kept it from
+# starting, puts back each of its first writes that landed, as the process says (`putBack`,
+# `Process.putsBack`, `refused_leaves_nothing`), flushing nothing, once its daemon stops listening,
+# as the cleanup ties below pin. A new session's first save is its loop's, at its first tick: until
+# one landed, by a link that never replaces a checkpoint, the daemon replaces and removes no
+# checkpoint, since none is its own, and a resumed session's is the one it loaded. Its holder keeps
+# whether it is, and tells each worker as it starts: one that follows a worker that said a round, or
+# ended, takes what is there as the session's own. Linger.Session.Suites.Agent checks a start and an
+# attach whose first save fails, which start, Linger.Session.Suites.Robust a start whose saves the
+# disk holds up, which answers at once, Linger.Session.Suites.Resume a start, a resume and an attach
+# whose first writes are late, those whose command goes meanwhile, and that a started session's
+# first save follows its start, and Linger.App.Suites.Manager that a session the chooser creates is
+# saved once its shell runs.
 for tie in \
   'let flush := Linger[.]Session[.]process[.]fenceFlushes [.]begin [.]record let removed ← Writers[.]call [(][.]write [.]final[)] [(]record[.]restoreFinal none[)] let placed ← Writers[.]call [(][.]write [.]record[)] do IO[.]ofExcept [(]← IO[.]wait removed[)] record[.]save flush [(][.]running none[)]' \
-  'let stands : IO [(]Linger[.]Session[.]Disk[.]Kind → Linger[.]Session[.]Disk[.]Stands[)] := do let first ← standsOf removed let second ← standsOf placed return fun [|] [.]final => first [|] [.]record => second [|] [.]checkpoint [|] [.]handoff [|] [.]log => [.]landed' \
+  'let stands : IO [(]Linger[.]Session[.]Disk[.]Kind → Linger[.]Session[.]Disk[.]Stands[)] := do let first ← standsOf removed let second ← standsOf placed return fun [|] [.]final => first [|] [.]record => second [|] [.]checkpoint [|] [.]log => [.]landed' \
   'let decided : IO [(]Option Bool[)] := do return Linger[.]Session[.]process[.]fenceDecides [.]begin [(]← stands[)]' \
   'unless ← within 1000 1 [(]return [(]← decided[)][.]isSome[)] do report firstWritesLine discard <[|] IO[.]wait placed' \
   'let putBack : IO Unit := do let stood ← stands for k in Linger[.]Session[.]Disk[.]kinds do if stood k == [.]landed && Linger[.]Session[.]process[.]putsBack [.]begin false k then try match k with [|] [.]final => record[.]restoreFinal previousFinal [|] [.]record => record[.]restore previous' \
   'unless [(]← decided[)] == some true do let why := match ← IO[.]wait placed with [|] [.]error err => toString err [|] [.]ok [(][)] => "[^"]*" tell [(][.]failed Linger[.]Session[.]process[.]unsaved[.]code[.]toUInt8 [(]didNot resumes why[)][.]toUTF8[.]toList[)] if start[.]isNone then report s!"linger: [{]didNot resumes why[}]" return' \
   'let started ← IO[.]mkRef false .* try unless [(]← decided[)] == some true do .* unless Linger[.]Session[.]process[.]runs [(]← [(]start[.]getD asks[)][.]take[)] do return .* unless Linger[.]Session[.]process[.]begins restore[.]isSome do .* let [(]listenFd, daemonLock, notifyPath, notifyFd[)] ← listenThen sockPath do .* trySpawnPty .* started[.]set true tell [.]started' \
   'unless Linger[.]Session[.]process[.]begins restore[.]isSome do let why := "no save holds it" tell [(][.]failed Linger[.]Session[.]process[.]unsaved[.]code[.]toUInt8 [(]didNot resumes why[)][.]toUTF8[.]toList[)] if start[.]isNone then report s!"linger: [{]didNot resumes why[}]" return let [(]listenFd, daemonLock, notifyPath, notifyFd[)] ← listenThen sockPath do' \
-  'let [.]ok [(]pid, ptyFd[)] := spawned [|] return started[.]set true tell [.]started let st := M[.]boot vt0 fields [(]metadata [(]toString pid[)][)]' \
-  'let own ← IO[.]mkRef restore[.]isSome let save [(]st : M[.]State[)] [(]wall : Nat[)] : IO Unit := do saver [(]![(]← own[.]get[)][)] st wall own[.]set true let drop : IO Unit := do if ← own[.]get then dropCkpt own[.]set false' \
-  'daemonLock, notifyFd, saveCkpt := save, dropCkpt := drop, saveRecord := record[.]save true,'; do
+  'let [.]ok [(]pid, ptyFd[)] := spawned [|] return started[.]set true tell [.]started let w : Linger[.]Session[.]Handoff[.]World := [{] listenFd := listenFd[.]toNat, ptyFd := ptyFd[.]toNat, childPid := pid[.]toNat, signals := [(]0, 0[)], locks := [(]locks [+][+] daemonLock[.]toList[)][.]map [(]·[.]toNat[)], conns := [[][]], ptyIn := [[][]], login := argv[.]isEmpty, asker := 0 [}] holdSession M id restore[.]isSome [(]M[.]boot vt0 fields [(]metadata [(]toString pid[)][)][)] w [{] pid [}] signals notifyFd finally' \
+  'let isOwn ← IO[.]mkRef start[.]own let save [(]st : M[.]State[)] [(]wall : Nat[)] : IO Unit := do saver [(]![(]← isOwn[.]get[)][)] st wall isOwn[.]set true let drop : IO Unit := do if ← isOwn[.]get then dropCkpt isOwn[.]set false' \
+  'signalWrite := signals[.]map [(]·[.]2[)], saveCkpt := save, dropCkpt := drop, saveRecord := record[.]save true,'; do
   flat_has "$daemon_code" "$tie" \
     || fail "a start waits for a flush or a save, begins before its first writes landed or by a clock, takes its request's ticket before they did, replaces or removes a checkpoint that is not its session's, or its daemon says it runs before it does: $tie"
 done
 # A new session's first checkpoint is placed by a link, which the file system refuses where a file
 # is there (`start_keeps_saved`): `Resume.saver`'s first save creates it through
-# `Os.Shell.createFile`, which links a flushed temporary sibling at the path, the one every save
-# of the checkpoint writes, finds `false` where a file is and leaves it as it was, and a daemon
-# saves a new session through it alone until one such save landed (`own`), each daemon of a
-# start, a resume and an attach given that saver whole, which it tells whether a save is its
-# session's first.
+# `Os.Shell.createFile`, which links a flushed temporary sibling at the path, the one every save of
+# the checkpoint writes, finds `false` where a file is and leaves it as it was, and a daemon saves a
+# new session through it alone until one such save landed (`isOwn`), its worker, whichever way the
+# session began, given that saver whole, which it tells whether a save is its session's first.
 flat_has "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Resume.lean)" 'let bytes := Linger[.]Session[.]store[.]save ck unless first do Os[.]Shell[.]replaceFile Linger[.]Os[.]Env[.]fileMode path bytes return match Linger[.]Session[.]process[.]firstSave with [|] [.]link => unless ← Os[.]Shell[.]createFile Linger[.]Os[.]Env[.]fileMode path bytes [(]sibling := some [(]path [+][+] "[.]tmp"[)][)] do throw' \
   && flat_has "$os_shell_code" 'match ← [(]IO[.]FS[.]hardLink tmp path[)][.]toBaseIO with [|] [.]ok [(][)] => pure true [|] [.]error [(][.]alreadyExists [.][.][)] => pure false [|] [.]error error => throw error' \
   && [ "$(code_count '(^|[^[:alnum:]_.])saver([^[:alnum:]_]|$)' 'Linger/Session/WorldCode/Daemon*.lean')" -eq 2 ] \
-  && [ "$(code_count ' saver [(]Resume[.]dropCkpt id[)]' Linger/App/WorldCode/Api.lean)" -eq 3 ] \
-  && [ "$(code_count 'Resume[.]saver Session[.]impl id' Linger/App/WorldCode/Api.lean)" -eq 5 ] \
-  && [ "$(code_count '[(][(]← Resume[.]saver Session[.]impl id[)] false[)]' Linger/App/WorldCode/Api.lean)" -eq 2 ] \
+  && [ "$(code_count 'Daemon[.]work Session[.]impl id chan held [(]← Resume[.]saver Session[.]impl id[)] [(]Resume[.]dropCkpt id[)]$' Linger/App/WorldCode/Api.lean)" -eq 1 ] \
+  && [ "$(code_count 'Resume[.]saver' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*')" -eq 1 ] \
   || fail "a new session's first checkpoint is placed other than by a link that never replaces a file there (start_keeps_saved)"
 [ "$(code_count 'process[.]begins' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*')" -eq 1 ] \
   && [ "$(code_count 'tell [.]started' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*')" -eq 1 ] \
@@ -726,7 +719,7 @@ takeover_told="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Ta
 flat_has "$cli_code" 'let wait ← try holdWait report catch err => unable s!"its daemon could not begin: [{]err[}]" return ← stranded env s fields [.]older false pin let taker ← try beginDaemon env log [[]"__take-over", report, s[.]id, toString d[.]pid[]] catch err => endWait report wait unable' \
   && flat_has "$cli_code" 'finally if let some t := takerFd then t[.]close endWait report wait' \
   && flat_has "$cli_code" 'discard <[|] [(]IO[.]FS[.]removeFile report[)][.]toBaseIO discard <[|] [(]IO[.]FS[.]removeFile s!"[{]report[}][.]tmp"[)][.]toBaseIO' \
-  && flat_has "$cli_code" '[(]settle report[)] [(][(]← Resume[.]saver Session[.]impl id[)] false[)] [(]Resume[.]dropCkpt id[)] [(]recordFile id[)] finally settle report' \
+  && flat_has "$cli_code" '[(]settle report[)] [(]recordFile id[)] finally settle report' \
   && flat_has "$takeover_told" 'pure false settle return wrote' \
   && flat_has "$takeover_told" 'let tell := tellAt report told settle' \
   || fail "a takeover's command holds its report's wait lock other than from before it begins the takeover's daemon until its wait ends, or that daemon tells a mark, or ends, without settling its report"
@@ -837,12 +830,13 @@ retrying="$(code_grep '(^|[^[:alnum:]_])with(Session)?Lock(Retrying|Held)([^[:al
 [ "$retrying" = 'Linger/Session/WorldCode/Daemon.lean' ] \
   || fail "only the daemon's startup claim may pass its own retry to a held lock: ${retrying:-no retrying claim}"
 for tie in \
-  'finally if let some fd := daemonLock then close fd close listenFd unbindNotify notifyPath notifyFd discard <[|] [(]IO[.]FS[.]removeFile sockPath[)][.]toBaseIO finally unless ← started[.]get do putBack[[:space:]]+end Linger[.]Session[.]Shell[.]Daemon' \
-  'finally if let some fd := [(]← latest[.]get[)][.]daemonLock then close fd close listenFd unbindNotify notifyPath notifyFd' \
-  'locks := [(]rt[.]locks [+][+] rt[.]daemonLock[.]toList[)][.]map [(]·[.]toNat[)], conns,' \
-  'finally let mut rt ← latest[.]get for fd in ← rt[.]owned[.]modifyGet fun fds => [(]fds, [[][]][)] do close fd unless rt[.]recorded do report "[^"]*" let ask ← SaveAsk[.]now true rt ← rt[.]askSave [(]rt[.]saveWrite rt[.]st ask[.]wall[)] ask close rt[.]ptyFd' \
+  'finally if let some fd := daemonLock then close fd close listenFd unbindNotify notifyPath notifyFd discard <[|] [(]IO[.]FS[.]removeFile sockPath[)][.]toBaseIO finally unless ← started[.]get do putBack[[:space:]]+/-- Take the session' \
+  'finally if let some fd := daemonLock then close fd close listenFd unbindNotify notifyPath notifyFd try IO[.]FS[.]removeFile sockPath catch _ => pure [(][)] for fd in locks do close fd' \
+  'locks := [(]locks [+][+] daemonLock[.]toList[)][.]map [(]·[.]toNat[)]' \
+  'finally close h[.]ptyFd if h[.]program[.]taken[.]isNone then discard <[|] reapNohang h[.]program[.]pid' \
+  'unless rt[.]lost do rt ← release id rt for fd in ← rt[.]owned[.]modifyGet fun fds => [(]fds, [[][]][)] do close fd if rt[.]lost [&][&] !rt[.]recorded then report "[^"]*" rt ← rt[.]saveNow' \
   'rt ← finishSaves rt for ended in ← rt[.]records[.]finish "the session.s record" do' \
-  'if rt[.]programFd[.]isNone then discard <[|] reapNohang rt[.]childPid[[:space:]]+end Linger[.]Session[.]Shell[.]Daemon' \
+  'run id rt for fd in listenFd :: ptyFd :: w[.]locks[.]map UInt32[.]ofNat do close fd discard <[|] rt[.]say [.]over' \
   'let previous ← record[.]load let previousFinal ← try record[.]loadFinal catch err => report' \
   '[(]resetOf Linger[.]Session[.]process[.]reset[)] [(]some [(][(]Linger[.]Session[.]process[.]programEnv id notifyPath entries[)][.]toArray[.]map List[.]toByteArray[)][)] if let [.]error reported := spawned then let failure := failureOf reported'; do
   flat_has "$daemon_code" "$tie" \
@@ -862,36 +856,37 @@ done
 # as the release begins, once (`Rt.askDue`), after the ending was told and its connections drained,
 # so that a telling waits for no write whichever thread makes the call, the loop itself where the
 # disk's writer could not start (`loop_off_disk`); a kill that discards the screen leaves none due,
-# and a loop an error ended before its release asks it as it ends. That save is flushed as the
-# session's process says of one the release waits for (`flushes_follow`), which, with the begin
-# fence's record, are the program's two readings of `Process.fenceFlushes`. The robust suite checks
-# that an ending is told while the disk holds up its final screen and while a save holds the disk's
-# writer, the table suite that a table ends as soon with that screen as its last frame, and the
-# delivery suite that the round of an ending asks no save of it before it notifies, in a daemon that
-# makes each call itself, and that the release asks one, flushed. Every daemon a command begins,
-# every one that adopts an upgraded image and every one that takes a session over keeps the
-# command's final screen, and can remove it (`dropFinal`). The attach suite captures sessions as
-# their programs end and after a kill. A daemon gives its name up only once its program
-# has ended and its last writes are over, however long either takes, and drained the connections of
-# those it told: its release (`release`) serves the ended session in rounds of the loop's own
-# (`endedRound`) until then, and the session's process alone says when the fence decided
-# (`Process.fenceDecides`, `last_write_decides`). A program outlives its session only when a signal
-# to the daemon ended it: the resume suite checks that it keeps its name until it ended.
+# in a worker that follows as well, which its round's `discards` tells (`Hold.Round`), and a loop
+# whose holder ended before its release asks it as it ends. That save is flushed as the session's
+# process says of one the release waits for (`flushes_follow`), which, with the begin fence's
+# record, are the program's two readings of `Process.fenceFlushes`. The robust suite checks that an
+# ending is told while the disk holds up its final screen and while a save holds the disk's writer,
+# the table suite that a table ends as soon with that screen as its last frame, and the delivery
+# suite that the round of an ending asks no save of it before it notifies, in a daemon that makes
+# each call itself, and that the release asks one, flushed. Every session's worker, however its
+# daemon began, keeps the command's final screen, and can remove it (`dropFinal`). The attach suite
+# captures sessions as their programs end and after a kill. A daemon gives its name up only once its
+# program has ended and its last writes are over, however long either takes, and drained the
+# connections of those it told: its release (`release`) serves the ended session in rounds of the
+# loop's own (`endedRound`) until then, and the session's process alone says when the fence decided
+# (`Process.fenceDecides`, `last_write_decides`). It ends sooner only when its holder does, which
+# keeps the name no more. A program outlives its session only when a signal to the daemon ended it:
+# the resume suite checks that it keeps its name until it ended.
 flat_has "$daemon_code" '[|] [.]finalScreen => do return [(][{] rt with finalDue := some st [}], [(][)][)]' \
   && flat_has "$daemon_code" 'def Rt[.]askDue [(]rt : Rt M[)] : IO [(]Rt M[)] := do let some st := rt[.]finalDue [|] return rt let finals ← rt[.]finals[.]ask [(][.]write [.]final[)] [(]rt[.]finalWrite [(]Linger[.]Session[.]process[.]fenceFlushes [.]release [.]final[)] st[)] return [{] rt with finals, finalDue := none [}]' \
-  && flat_has "$daemon_code" 'let written [(]rt : Rt M[)] : Bool := [(]Linger[.]Session[.]process[.]fenceDecides [.]release rt[.]stands[)][.]isSome let over [(]rt : Rt M[)] : Bool := rt[.]ending[.]isSome [&][&] written rt let mut rt ← [(]← drain login latest rt[)][.]askDue latest[.]set rt let lateAt := [(]← monotonicMs[)] [+] Linger[.]Session[.]process[.]lateMs let mut told := false while !over rt do while !over rt do let now ← monotonicMs if !told [&][&] now ≥ lateAt then reportNamed id "[^"]*" [(]heldLine rt[.]ending[.]isNone[)] told := true let limit := if written rt then if told then none else some [(]lateAt - now[)] else some [(]if told then saveCheckMs else releaseCheckMs[)] rt ← endedRound limit login latest rt rt ← drain login latest rt return rt' \
+  && flat_has "$daemon_code" 'let written [(]rt : Rt M[)] : Bool := [(]Linger[.]Session[.]process[.]fenceDecides [.]release rt[.]stands[)][.]isSome let over [(]rt : Rt M[)] : Bool := rt[.]lost [|][|] rt[.]ended [&][&] written rt let mut rt ← [(]← drain rt[)][.]askDue let lateAt := [(]← monotonicMs[)] [+] Linger[.]Session[.]process[.]lateMs let mut told := false while !over rt do while !over rt do let now ← monotonicMs if !told [&][&] now ≥ lateAt then reportNamed id "[^"]*" [(]heldLine !rt[.]ended[)] told := true let limit := if written rt then if told then none else some [(]lateAt - now[)] else some [(]if told then saveCheckMs else releaseCheckMs[)] rt ← endedRound limit rt rt ← drain rt return rt' \
   && flat_has "$daemon_code" 'rt ← rt[.]askDue for ended in ← rt[.]finals[.]finish "the session.s final screen" do' \
-  && flat_has "$daemon_code" '[|] [.]dropFinalScreen => do let finals ← rt[.]finals[.]ask [(][.]write [.]final[)] rt[.]dropFinalWrite return [(][{] rt with finals, finalDue := none [}], [(][)][)]' \
+  && flat_has "$daemon_code" '[|] [.]dropFinalScreen => do let finals ← rt[.]finals[.]ask [(][.]write [.]final[)] rt[.]dropFinalWrite return [(][{] rt with finals, finalDue := none, round := [{] rt[.]round with discards := true [}] [}], [(][)][)]' \
   && [ "$(code_count '(^|[^[:alnum:]_])askDue([^[:alnum:]_]|$)' 'Linger/Session/WorldCode/Daemon*.lean')" -eq 3 ] \
   && [ "$(code_count '(^|[^[:alnum:]_])finalDue([^[:alnum:]_]|$)' 'Linger/Session/WorldCode/Daemon*.lean')" -eq 5 ] \
   && flat_has "$daemon_code" 'private def Rt[.]finalWrite [(]rt : Rt M[)] [(]flush : Bool[)] [(]st : M[.]State[)] : IO Unit := do try rt[.]saveFinal flush st catch err =>' \
   && [ "$(code_count '(^|[^[:alnum:]_])fenceFlushes([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*')" -eq 2 ] \
   && [ "$(code_count '(^|[^[:alnum:]_.])rt[.]finals[.]ask([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*')" -eq 2 ] \
   || fail "the daemon no longer keeps the stepped state as the final screen when the step asks, and saves it, flushed, as the release begins, after the ending was told (loop_off_disk, flushes_follow)"
-[ "$(code_count 'saveFinal := record[.]saveFinal' 'Linger/Session/WorldCode/Daemon*.lean')" -eq 3 ] \
-  && [ "$(code_count 'dropFinal := record[.]restoreFinal none' 'Linger/Session/WorldCode/Daemon*.lean')" -eq 3 ] \
+[ "$(code_count 'saveFinal := record[.]saveFinal' 'Linger/Session/WorldCode/Daemon*.lean')" -eq 1 ] \
+  && [ "$(code_count 'dropFinal := record[.]restoreFinal none' 'Linger/Session/WorldCode/Daemon*.lean')" -eq 1 ] \
   || fail "a daemon serves without the final screen of its record file"
-flat_has "$daemon_code" 'rt ← rt[.]afterRound latest[.]set [(]← release id login latest rt[)]' \
+flat_has "$daemon_code" 'unless rt[.]lost do rt ← release id rt' \
   && [ "$(code_count '(^|[^[:alnum:]_.])release id ' 'Linger/Session/WorldCode/Daemon*.lean')" -eq 1 ] \
   || fail "the daemon gives its name up other than once its last writes are over, as its release does (last_write_decides)"
 # A live session has left no final screen, so a daemon that takes over an upgraded session removes
@@ -903,12 +898,12 @@ flat_has "$cli_code" "$tie" \
   || fail "a daemon's record file does not keep the name's final screen: $tie"
 # The daemon and its checkpoint hooks run the session machine they are handed, through its fields
 # alone, as the ties above pin, and the Lean API, the one program module that begins a daemon,
-# adopts an upgraded image, takes a session over or makes the hooks and the record file, hands
-# each linger's, `Linger.Session.impl`, the machine the headlines state; the daemon that takes a
-# session over serves it with the machine and the record file it is handed (`Takeover.run`), the
-# one other mention. Each part is `name:mentions:handed`.
+# adopts an upgraded image, takes a session over, runs a session's worker or makes the hooks and the
+# record file, hands each linger's, `Linger.Session.impl`, the machine the headlines state; the
+# daemon that takes a session over serves it with the machine and the record file it is handed
+# (`Takeover.run`), the one other mention. Each part is `name:mentions:handed`.
 takeover_flat="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Takeover.lean)"
-for part in 'Daemon[.](serve|adopt|RecordFile):6:5' 'Resume[.](saver|saveFinal):6:6' \
+for part in 'Daemon[.](serve|adopt|work|RecordFile):7:6' 'Resume[.](saver|saveFinal):2:2' \
     'Takeover[.]run:1:1'; do
   re="${part%%:*}" counts="${part#*:}"
   [ "$(code_count "(^|[^[:alnum:]_])$re([^[:alnum:]_]|\$)" 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*')" -eq "${counts%%:*}" ] \
@@ -916,7 +911,7 @@ for part in 'Daemon[.](serve|adopt|RecordFile):6:5' 'Resume[.](saver|saveFinal):
     || fail "a daemon or a checkpoint hook runs a session machine other than Linger.Session.impl, the machine the headlines state: $re"
 done
 for tie in \
-  '[(]saveCkpt : M[.]State → Nat → IO Unit[)] [(]dropCkpt : IO Unit[)] [(]record : Daemon[.]RecordFile M[)] :' \
+  '[(]settle : IO Unit[)] [(]record : Daemon[.]RecordFile M[)] : IO Unit := do' \
   'Daemon[.]serveTaken M id [{] listenFd, ptyFd, program, locks := h[.]locks, daemonLock, sockPath [}] vt0 saved metadata'; do
   flat_has "$takeover_flat" "$tie" \
     || fail "the daemon that takes a session over serves a machine or a record file other than the ones it is handed: $tie"
@@ -955,9 +950,9 @@ for tie in \
   flat_has "$record_code" "$tie" \
     || fail "an end record is written other than whole, durably through Os.Shell.replaceFile or, by a start, unflushed through Os.Shell.placeFile: $tie"
 done
-[ "$(code_count '(^|[^[:alnum:]_])[Rr]ecord[.]save([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*')" -eq 9 ] \
+[ "$(code_count '(^|[^[:alnum:]_])[Rr]ecord[.]save([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*')" -eq 7 ] \
   && [ "$(code_count '(^|[^[:alnum:]_.])Record[.]save [^ ]+ [(]flush := true[)]' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*')" -eq 4 ] \
-  && [ "$(code_count '(^|[^[:alnum:]_.])saveRecord := record[.]save true,' 'Linger/Session/WorldCode/Daemon*.lean')" -eq 3 ] \
+  && [ "$(code_count '(^|[^[:alnum:]_.])saveRecord := record[.]save true,' 'Linger/Session/WorldCode/Daemon*.lean')" -eq 1 ] \
   && [ "$(code_count '(^|[^[:alnum:]_.])record[.]save flush [(][.]running none[)]$' Linger/Session/WorldCode/Daemon.lean)" -eq 1 ] \
   || fail "a record is written without its flush other than as a start's begin fence says (Process.fenceFlushes, flushes_follow)"
 [ "$(code_count 'Os[.]Shell[.]placeFile' 'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/WorldCode/Checks.lean')" -eq 4 ] \
@@ -1120,11 +1115,11 @@ code_grep '^def monotonicMs : IO Nat := IO[.]monoMsNow$' 'packages/os/Os/WorldCo
   || fail "the monotonic clock no longer forwards Lean's Nat clock directly"
 code_grep '^[[:space:]]+let now ← monotonicMs$' 'Linger/Session/WorldCode/Daemon*.lean' > /dev/null \
   || fail "the daemon tick no longer reads the monotonic clock"
-code_grep "^[[:space:]]+rt ← pump rt' [(]events [+][+] [[][.]tick now[]][)]$" 'Linger/Session/WorldCode/Daemon*.lean' > /dev/null \
+code_grep "^[[:space:]]+rt ← pump rt [(]events [+][+] [[][.]tick now[]][)]$" 'Linger/Session/WorldCode/Daemon*.lean' > /dev/null \
   || fail "the daemon no longer forwards the monotonic value to the proved tick"
 
 # The daemon boots from its session machine's `bootVt`, the term the resume theorems quantify
-# over: `resume_restores` (Challenge.lean, part 8) states the resume over `Session.impl`'s `bootVt`,
+# over: `resume_restores` (Challenge.lean, part 9) states the resume over `Session.impl`'s `bootVt`,
 # the machine the Lean API hands the daemon.
 code_grep '^[[:space:]]+let vt0 := M[.]bootVt [(]restore[.]map [(]·[.]1[)][)]$' 'Linger/Session/WorldCode/Daemon*.lean' > /dev/null \
   || fail "Daemon.serve no longer boots from its machine's bootVt, which resume_restores covers"

@@ -13,15 +13,12 @@ public section
 
 /-! # Linger.Display.Listing — a `list` row's identity
 
-The headline `listing_exact` (`Challenge.lean`, part 11): a listed session's *identity* is
-a function of its socket filename alone, never of the `info` reply the daemon returns. A
-daemon too busy to answer within the poll window still lists under its
-real name; and — because that same row set is the porcelain a remote
-`-r` parses — a peer cannot rename or blank another session's row by
-crafting a reply. `Inventory.localRows` builds every local row through
-`rowFields`, so the property is *proved* (Linger/Display/Proofs/Listing.lean) rather
-than asserted at the call site.
--/
+The headline `listing_exact` (`Challenge.lean`, part 12): a listed session's *identity* is a
+function of its socket filename alone, never of the `info` reply the daemon returns. A daemon too
+busy to answer within the poll window still lists under its real name; and — because that same row
+set is the porcelain a remote `-r` parses — a peer cannot rename or blank another session's row by
+crafting a reply. `Inventory.localRows` builds every local row through `rowFields`, so the property
+is *proved* (Linger/Display/Proofs/Listing.lean) rather than asserted at the call site. -/
 
 namespace Linger.Display.Listing
 

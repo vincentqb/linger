@@ -2032,6 +2032,48 @@ def testExecFails : IO Unit := do
       finally
         close fd
 
+/-- The descriptors from 3 to 64 that a program started with `keep` kept (`spawnKeeping`) holds, as
+it finds them in `/dev/fd` and writes them to `out`, once it ended with status 0. -/
+def heldBy (out : String) (keep : Array UInt32) : IO (List String) := do
+  let script :=
+    "held=; n=3; while [ \"$n\" -le 64 ]; do if [ -e \"/dev/fd/$n\" ]; then held=\"$held $n\"; fi; \
+    n=$((n + 1)); done; printf '%s' \"$held\" > \"$1\""
+  let (pid, report) ← spawnKeeping "/bin/sh" #["-c", script, "sh", out] keep
+  close report
+  unless (← reap pid) == 0 do
+    return ["failed"]
+  return ((← IO.FS.readFile out).splitOn " ").filter (!·.isEmpty)
+
+/-- A program started with descriptors kept, as a session's holder starts its worker, holds each at
+its number, and nothing else this process opened: each closes on exec again once it started, so that
+no program started later holds it, and so does each kept for a program that cannot start, which the
+start does not wait to hear: that child ends with 127, and its pipe then says why. -/
+def testSpawnKeeping : IO Unit := do
+  IO.FS.withTempDir fun dir => do
+      let out := (dir / "held").toString
+      let (kept, peer) ← Os.Shell.socketPair
+      try
+        let before ← heldBy out #[]
+        let held ← heldBy out #[kept]
+        check "a program started with a descriptor kept holds it at its number, and no other"
+            (held.filter (!before.contains ·) == [toString kept] && before.all held.contains)
+        check "a descriptor kept for a program closes on exec again once it started"
+            ((← heldBy out #[]) == before)
+        let (pid, report) ← spawnKeeping (dir / "gone").toString #[] #[kept]
+        let (ended, why) ←
+          try
+            let ended ← reap pid
+            pure (ended, ← spawnReport report)
+          finally
+            close report
+        check "a start waits for no exec: a program that is gone is a child that ends and says why"
+            (ended == 127 && why.any (·.startsWith "execve: "))
+        check "what was kept for a program that is gone closes on exec again"
+            ((← heldBy out #[]) == before)
+      finally
+        close kept
+        close peer
+
 /-- A sleep lasts at least as long as asked (`Os.Wait.Lasts`), and a wait naps only until
 its deadline and then gives up: with the deadline ahead each nap sleeps and none goes past it,
 and a nap asked for once the deadline has passed reports so without sleeping. Each result goes
@@ -2111,6 +2153,7 @@ def allChecks : IO UInt32 := do
   testRuntimeAnswers
   testWaits
   testExecFails
+  testSpawnKeeping
   testAdoptHolds
   testPipeFails
   testPipeFailsIgnored

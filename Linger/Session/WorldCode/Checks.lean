@@ -672,32 +672,30 @@ def hungUp (listen : UInt32) (path : String) : IO Shell.Daemon.Conn := do
   close client
   return { fd := served.toUInt64.toUInt32 }
 
-/-- The daemon's effect executor answers every effect, the world it acts on failing: each kind of
+/-- A worker's effect executor answers every effect, the world it acts on failing: each kind of
 effect, run through `Daemon.runEffect` against clients that hung up, a terminal descriptor that is
-no terminal, checkpoint hooks that raise and a program in a terminal session of its own, returns its
-reply and the events the driver feeds back for it: a client gone, nothing, or the drop of a frame
-of input the program left no room for. It covers each kind of effect in one failing world, and a
-connection's input both with room for it in the queue of the program's input and with none; the
-claim is of every state, world and effect. A program that ignores the hang-up both a kill's first
-stop and a signal's effect send it is ended by a kill's second stop, whose answer, as the first's,
-waits for no end of the program. -/
+no terminal, checkpoint hooks that raise and a holder that is gone, returns its reply and the events
+the driver feeds back for it: a client closed, nothing, or the drop of a frame of input the program
+left no room for. It covers each kind of effect in one failing world, and a connection's input both
+with room for it beside what the program has yet to read and with none; the claim is of every state,
+world and effect. What the effects ask of the program and give it joins the round, in order, which
+the worker's holder does once the worker says it. -/
 @[tests Driver.Responds]
 public def checkDriverResponds : IO Unit := do
   IO.FS.withTempDir fun dir => do
       let path := (dir / "d.sock").toString
       let listen ← unixListen path
-      let set := (dir / "trapped").toString
-      let (pid, master) ←
-        spawnPty 80 24 "" "/bin/sh" #["-c", s!"trap '' HUP; : > {set}; exec sleep 60"]
-      let reaped ← IO.mkRef false
+      let gone : UInt32 := 0xFFFFFF
       try
-        await "the program to ignore a hang-up" (System.FilePath.pathExists set)
         let sent ← hungUp listen path
         let replayed ← hungUp listen path
         let closed ← hungUp listen path
         let st : State := Session.impl.boot (Terminal.Vt.Vt.init 80 24) [] []
         let rt : Shell.Daemon.Rt Session.impl :=
-          { st, listenFd := listen, ptyFd := 0xFFFFFF, childPid := pid,
+          { st, listenFd := listen, ptyFd := gone, chan := gone,
+            world :=
+              { listenFd := listen.toNat, ptyFd := gone.toNat, childPid := 1, signals := (0, 0),
+                locks := [], conns := [], ptyIn := [], login := false, asker := 0 },
             conns := [sent, replayed, closed],
             owned := ← IO.mkRef [sent.fd, replayed.fd, closed.fd],
             saveCkpt := fun _ _ => refute "the check's checkpoint fails",
@@ -708,21 +706,23 @@ public def checkDriverResponds : IO Unit := do
           unless fed events do
             refute s!"an effect was answered with the events {repr events}"
           return rt
-        let gone (c : Shell.Daemon.Conn) (events : List Event) : Bool :=
-          match events with
-          | [.closed id] => id == c.fd.toNat
-          | _ => false
-        let rt ← expect (.send sent.fd.toNat (.output [65])) rt (gone sent)
+        -- what a client is sent waits for the round to be said, and its hang-up shows then
+        let rt ← expect (.send sent.fd.toNat (.output [65])) rt (·.isEmpty)
         let rt ←
           expect (.replay replayed.fd.toNat (Terminal.Replay.start (Session.impl.screen st))) rt
-              (gone replayed)
-        let rt ← expect (.close closed.fd.toNat) rt (gone closed)
-        let rt ← expect (.send 0xFFFFFF (.output [66])) rt (·.isEmpty)
+              (·.isEmpty)
+        let rt ←
+          expect (.close closed.fd.toNat) rt fun
+              | [.closed id] => id == closed.fd.toNat
+              | _ => false
+        let rt ← expect (.send gone.toNat (.output [66])) rt (·.isEmpty)
         let rt ← expect (.writePty [1, 2, 3]) rt (·.isEmpty)
-        let rt ← expect (.typePty 7 [1, 2, 3]) rt (·.isEmpty)
-        -- the queue of the program's input holds the six bytes above, which nothing here writes
-        -- out: it keeps as many frames of the largest size as fit beside them, as of a paste, and
-        -- drops the next whole, which is fed back as the drop of its bytes
+        let rt ← expect (.typePty 7 [4, 5, 6]) rt (·.isEmpty)
+        unless rt.round.input == ⟨#[1, 2, 3, 4, 5, 6]⟩ do
+          refute "the round does not hold what the program is given, in order"
+        -- the round holds the six bytes above, which nothing here says: it keeps as many frames of
+        -- the largest size as fit beside them, as of a paste, and drops the next whole, which is
+        -- fed back as the drop of its bytes
         let frame := List.replicate Wire.maxPayload (0 : UInt8)
         let mut kept := rt
         for _ in List.range ((Shell.Daemon.ptyInCap - 6) / Wire.maxPayload) do
@@ -737,18 +737,13 @@ public def checkDriverResponds : IO Unit := do
         let rt ← expect (.record (.running none)) rt (·.isEmpty)
         let rt ← expect .stopProgram rt (·.isEmpty)
         let rt ← expect .hangUp rt (·.isEmpty)
-        unless (← peekNohang pid) == .running do
-          refute "a program that ignores a hang-up ended at the stop that asks it to end"
         let rt ← expect .stopProgram rt (·.isEmpty)
+        unless rt.round.asks == [.stop, .hangUp, .stop] do
+          refute "the round does not hold what the program is asked, in order"
         let rt ← expect .exit rt (·.isEmpty)
         unless rt.exiting do
           refute "the executor did not keep that an effect asked the daemon to exit"
-        reaped.set
-            (←
-              settle "the program the executor stopped to be reaped" do
-                  return (← reapNohang pid) != .running)
       finally
-        stop pid master (← reaped.get)
         close listen
 
 /-- The operating system grants a lock only when no one holds it: while one open of a lock file

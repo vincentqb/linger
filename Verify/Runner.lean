@@ -9,8 +9,9 @@ namespace Verify.Runner
 open Verify.Harness (below setsIn ownIn)
 
 /-- The words a linger process serves a session under, after its program, any `__handed` and any
-`__dirs`: its daemon's, whatever started it, and the image an upgrade carries it over to. -/
-def daemonVerbs : List String := ["__daemon", "__start", "__resume", "__upgraded"]
+`__dirs`: its daemon's, whatever started it, its worker's, and those of the image the upgrade of a
+daemon of a linger up to step 606 carries it over to. -/
+def daemonVerbs : List String := ["__daemon", "__start", "__resume", "__work", "__upgraded"]
 
 /-- Whether a scratch directory's name carries one of `pids`, as each suite names the directories
 it creates with its own pid: `linger-<slug>-<pid>` for its state directory (`Env.make`) and

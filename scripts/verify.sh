@@ -172,6 +172,9 @@ for twin in Terminal_Vt_Row_mendFast Terminal_Vt_Ring_pushFast Terminal_Vt_Vt_sc
     END { exit !n }' $program_c \
     || fail "compiled code no longer calls $twin: its @[csimp] replacement is gone"
 done
+# The loop calls the session's step through its bundle, which holds the twin as a closure.
+grep -qF '(void*)lp_linger_Linger_Session_stepInPlace,' .lake/build/ir/Linger/Session/CoreCode/Machine.c \
+  || fail "the session's bundle no longer holds stepInPlace: its @[csimp] replacement is gone"
 
 say "2. hygiene, source gates, formatting and semantic lint"
 # Semantic lint needs compiled imports. Use the same checks as pre-commit.
@@ -304,7 +307,7 @@ shim_n="$(grep -c '^PASS ' "$shim_out")"
 # where there is no /proc, as on macOS, the check of `environ`, the three of what a detached
 # start leaves its program and the one of what `awaitHanded` gives where nothing was handed do
 # not run
-if [ -d /proc/self ]; then shim_want=147; else shim_want=141; fi
+if [ -d /proc/self ]; then shim_want=151; else shim_want=145; fi
 [ "$shim_n" -eq "$shim_want" ] \
   || fail "lingertest ran $shim_n checks (expected exactly $shim_want)"
 
@@ -370,10 +373,10 @@ say "4. live suites (separate processes, at most four at once)"
 # what is there before and after, as `Verify.Runner.Left` reads it.
 if [ -d /proc/self ]; then
   agent_skips=0 resume_skips=0 robust_skips=0 title_skips=0 quiet_skips=0 upgrade_skips=0
-  interop_skips=0 overview_skips=0 remote_skips=0
+  interop_skips=0 overview_skips=0 remote_skips=0 crash_skips=0
 else
   agent_skips=3 resume_skips=4 robust_skips=8 title_skips=1 quiet_skips=4 upgrade_skips=1
-  interop_skips=1 overview_skips=4 remote_skips=1
+  interop_skips=1 overview_skips=4 remote_skips=1 crash_skips=4
 fi
 # A check of an opt-out of transparent huge pages reads /proc only on a kernel with them: the
 # attach suite's two, the agent suite's one and the remote suite's one say SKIP elsewhere.
@@ -413,11 +416,11 @@ else
 fi
 # shellcheck disable=SC2086  # each skip count is a number
 ./.lake/build/bin/suites --suites \
-  manager:173 delivery:63 attach:149:$attach_skips agent:92:$agent_skips \
+  manager:173 delivery:61 attach:149:$attach_skips agent:92:$agent_skips \
   resume:93:$resume_skips watch:53 title:19:$title_skips graphics:9 robust:85:$robust_skips \
   interop:78:$interop_skips recipes:35 status:51 terminal:41 overview:80:$overview_skips \
   remote:106:$remote_skips shells:3 identity:82 \
-  quiet:7:$quiet_skips upgrade:60:$upgrade_skips rename:24 api:13 \
+  quiet:7:$quiet_skips upgrade:62:$upgrade_skips crash:27:$crash_skips rename:24 api:13 \
   serve:94:$serve_skips table:47 takeover:9:$takeover_skips \
   || fail "live suites (see $logs/linger-*.out)"
 defaults_after="$(default_listing)"

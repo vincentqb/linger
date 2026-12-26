@@ -2477,9 +2477,15 @@ theorem rPenTailB_mirrors : Mirrors rPenTailB rPenTail := by
     · simp [rPenTailB, rPenTail, h, hc]
   · simp [rPenTailB, rPenTail, h, drop_ge h]
 
+theorem ownPen_eq (p : Pen) : ownPen p = p := by
+  unfold ownPen
+  split
+  · exact Eq.symm ‹_›
+  · rfl
+
 theorem rPenB_mirrors : Mirrors rPenB rPen := by
   intro b i
-  simp only [rPenB, rPen, Option.bind_eq_bind, ← rColorB_mirrors, ← rBoolB_mirrors,
+  simp only [rPenB, rPen, ownPen_eq, Option.bind_eq_bind, ← rColorB_mirrors, ← rBoolB_mirrors,
     ← rPenTailB_mirrors, Option.bind_map, Option.map_bind, Function.comp_def, Option.map_some]
 
 theorem rCellB_mirrors : Mirrors rCellB rCell := by

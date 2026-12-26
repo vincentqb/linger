@@ -18,6 +18,7 @@ import Linger.Session.CoreCode.Wire
 import Linger.Target.CoreCode.Name
 import Terminal.CoreSpec.Wrong
 public import Linger.Session.CoreSpec
+import Linger.Session.Suites.Worker
 
 public section
 
@@ -69,19 +70,18 @@ def closeFeedback (e : Env) : IO Unit := do
             [.connected fd.toNat,
               .bytes fd.toNat (Linger.Session.Wire.encode (.attach .writable 20 5)),
               .ptyOut "pending checkpoint".toUTF8.toList]).1
-      -- the daemon has seen how its program ended when it reports the end (`pollRound`); no
-      -- program runs here, so the stop the end asks for reports that pid 0 leads no session
-      let rt : Linger.Session.Shell.Daemon.Rt Linger.Session.impl :=
-        { st, listenFd := listener, ptyFd := 0, childPid := 0, conns := [{ fd }],
-          owned := ← IO.mkRef [fd], ending := if exiting then some (.exited 0) else none,
-          saveCkpt := fun _ _ => saved.modify (· + 1), dropCkpt := dropped.modify (· + 1) }
       try
         let after ←
-          if exiting then
-            Linger.Session.Shell.Daemon.pump rt
-                [.childExited (.exited 0), .tick Linger.Session.ckptIntervalMs]
-          else
-            Linger.Session.Suites.Delivery.deliver rt fd (Linger.Session.Wire.encode .detachAll)
+          Worker.withChannel fun channel => do
+              let rt ← Worker.runtime channel st listener listener [{ fd }]
+              let rt : Linger.Session.Shell.Daemon.Rt Linger.Session.impl :=
+                { rt with
+                  saveCkpt := fun _ _ => saved.modify (· + 1), dropCkpt := dropped.modify (· + 1) }
+              if exiting then
+                Worker.turn rt [.childExited (.exited 0), .tick Linger.Session.ckptIntervalMs]
+              else
+                let rt ← Delivery.deliver rt fd (Linger.Session.Wire.encode .detachAll)
+                Worker.turn rt []
         -- saves run on their own thread; wait for them as the daemon does before exiting
         let after ← Linger.Session.Shell.Daemon.finishSaves after
         let clients := (Linger.Session.infoFields after.st).lookup "clients"

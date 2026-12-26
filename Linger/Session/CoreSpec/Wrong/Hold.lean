@@ -1,0 +1,427 @@
+module
+
+public import Linger.Session.CoreSpec.Hold
+
+public section
+
+/-! # The wrong parts of a session's holder and its worker
+
+Each is what the headlines about the two reject (`Challenge.lean`), as the kills name them: a talk,
+a note, a holder's machine or a worker's start like the one it is given, but for one thing. -/
+
+namespace Linger.Session.Wire.Codec
+
+/-- The request that a renumbered wire carries in place of `m`: a detach of every client for a kill,
+and the other way round. -/
+@[expose]
+def swapAsks : Msg → Msg
+  | .kill => .detachAll
+  | .detachAll => .kill
+  | m => m
+
+/-- A wrong codec: `W`, with two requests numbered anew, both ends alike, so that each hears the
+other of its version, and reads a kill in the detach that a note of an older worker holds. The
+headline that the talk of a holder and its worker never changes rejects it. -/
+@[expose]
+def renumbersAsks (W : Codec) : Codec :=
+  { W with
+    encode := fun m => W.encode (swapAsks m),
+    feed := fun d chunk => ((W.feed d chunk).1, (W.feed d chunk).2.map swapAsks) }
+
+end Linger.Session.Wire.Codec
+
+namespace Linger.Session.Hold
+
+namespace Talk
+
+/-- A wrong talk: a command line linger writes for itself names no directory, so that a session kept
+in directories its caller named has a worker that looks for it where the environment says. The
+headline that the talk of a holder and its worker never changes rejects it. -/
+@[expose]
+def forgetsDirs (T : Talk) : Talk := { T with within := fun _ => T.within none }
+
+/-- A wrong talk: a worker that an upgrade starts is told of no connection it holds, so that every
+client leaves with the image it replaced. The headline that the two hear each other exactly rejects
+it. -/
+@[expose]
+def forgetsHeld (T : Talk) : Talk := { T with begins := fun id chan _ => T.begins id chan false }
+
+/-- A wrong talk: a worker's command line begins with another word, both ends alike, so that each
+begins the other of this version and a worker of this version knows none that a holder of the first
+begins. The headline that the talk of the two never changes rejects it. -/
+@[expose]
+def renames (T : Talk) : Talk :=
+  { T with
+    begins := fun id chan held => "" :: T.begins id chan held,
+    begun := fun words => T.begun words.tail }
+
+/-- A wrong talk: a worker forgets the part of a word that came before the rest, and reads the rest
+as though it began one. The headline that the two hear each other exactly rejects it. -/
+@[expose]
+def losesTold (T : Talk) : Talk := { T with told := fun b => (T.told b).map fun r => (r.1, .empty) }
+
+/-- A wrong talk: a holder forgets the part of a word that came before the rest, so that a round
+whose word came in two reads is lost. The headline that the two hear each other exactly rejects it.
+-/
+@[expose]
+def losesSaid (T : Talk) : Talk := { T with said := fun b => (T.said b).map fun r => (r.1, .empty) }
+
+/-- The word a renumbered talk tells in place of `word`: a mark for a read of no bytes, and the
+other way round. -/
+@[expose]
+def swapTold : Told → Told
+  | .mark => .took 0
+  | .took 0 => .mark
+  | word => word
+
+/-- A wrong talk: what a holder tells is numbered anew, both ends alike, so that each hears the
+other of this version and a worker of this version hears a mark in what a holder of the first tells
+as a read. The headline that the talk of the two never changes rejects it. -/
+@[expose]
+def renumbersTold (T : Talk) : Talk :=
+  { T with
+    tell := fun word => T.tell (swapTold word),
+    told := fun b => (T.told b).map fun r => (r.1.map swapTold, r.2) }
+
+/-- The word a renumbered talk says in place of `word`: a pause for the session's end, and the other
+way round. -/
+@[expose]
+def swapSaid : Said → Said
+  | .pause => .over
+  | .over => .pause
+  | word => word
+
+/-- A wrong talk: what a worker says is numbered anew, both ends alike, so that each hears the other
+of this version and a holder of the first version hears an upgrade's pause as the session's end. The
+headline that the talk of the two never changes rejects it. -/
+@[expose]
+def renumbersSaid (T : Talk) : Talk :=
+  { T with
+    say := fun word => T.say (swapSaid word),
+    said := fun b => (T.said b).map fun r => (r.1.map swapSaid, r.2) }
+
+/-- A wrong talk: a worker hears a mark in bytes that hold no word it knows, and acts on what a
+later holder told it otherwise. The headline that an end of the talk refuses what it does not know
+rejects it. -/
+@[expose]
+def guesses (T : Talk) : Talk :=
+  { T with told := fun b => some ((T.told b).getD ([.mark], .empty)) }
+
+/-- A wrong talk: a holder hears nothing in bytes that hold no word it knows, and goes on without
+what a later worker did. The headline that an end of the talk refuses what it does not know rejects
+it. -/
+@[expose]
+def guessesSaid (T : Talk) : Talk := { T with said := fun b => some ((T.said b).getD ([], .empty)) }
+
+end Talk
+
+namespace Notes
+
+/-- A wrong reading of notes: the last event of each is lost, so that the next worker takes up a
+session one event short. The headline that the two hear each other exactly rejects it. -/
+@[expose]
+def losesLast (N : Notes) : Notes := { N with events := fun b => (N.events b).map List.dropLast }
+
+/-- The event renumbered notes hold in place of `e`: a save that failed for one that is late, and
+the other way round. -/
+@[expose]
+def swap : Session.Event → Session.Event
+  | .checkpointFailed => .checkpointLate
+  | .checkpointLate => .checkpointFailed
+  | e => e
+
+/-- Wrong notes: their events are numbered anew, in writing and reading alike, so that what a holder
+of the first version keeps reads as other events. The headline that the talk of the two never
+changes rejects them. -/
+@[expose]
+def renumbered (N : Notes) : Notes where
+  note events := N.note (events.map swap)
+  events b := (N.events b).map (·.map swap)
+
+/-- The event that the notes of a renumbered wire hold in place of `e` (`Wire.Codec.swapAsks`). -/
+@[expose]
+def swapAsks : Session.Event → Session.Event
+  | .msg id m => .msg id (Wire.Codec.swapAsks m)
+  | e => e
+
+/-- Wrong notes: those of a wire whose requests are numbered anew (`Wire.Codec.renumbersAsks`), so
+that a kill noted by an older worker reads as a detach. The headline that the talk of the two never
+changes rejects them. -/
+@[expose]
+def renumbersAsks (N : Notes) : Notes where
+  note events := N.note (events.map swapAsks)
+  events b := (N.events b).map (·.map swapAsks)
+
+/-- Wrong notes: bytes that are no note read as no event, so that a worker takes a session up with a
+round of it missing. The headline that an end of the talk refuses what it does not know rejects
+them. -/
+@[expose]
+def guesses (N : Notes) : Notes := { N with events := fun b => some ((N.events b).getD []) }
+
+end Notes
+
+namespace Holder
+
+/-- A wrong holder: it does everything twice, so that the program is given each key twice and hung
+up twice for a kill. The headline that a round is done once rejects it. -/
+@[expose]
+def repeats (H : Holder) : Holder :=
+  { H with step := fun s e => ((H.step s e).1, (H.step s e).2 ++ (H.step s e).2) }
+
+/-- A wrong holder: it hangs the program up once its worker ends, as the end of its daemon did when
+one process served a session. The headline that a round is done once rejects it. -/
+@[expose]
+def hangsUp (H : Holder) : Holder :=
+  { H with
+    step := fun s e =>
+      match e with
+      | .died _ => ((H.step s e).1, .ask .hangUp :: (H.step s e).2)
+      | _ => H.step s e }
+
+/-- A wrong holder: it never asks of the program what a round asks, so that a kill whose worker
+ended right after it never ends the program. The headline that a round is done once rejects it. -/
+@[expose]
+def asksNothing (H : Holder) : Holder :=
+  { H with
+    step := fun s e =>
+      ((H.step s e).1,
+        (H.step s e).2.filter fun
+          | .ask _ => false
+          | _ => true) }
+
+/-- A wrong holder: it gives the program nothing of what a round gives it, so that all that people
+type is lost. The headline that a round is done once rejects it. -/
+@[expose]
+def givesNothing (H : Holder) : Holder :=
+  { H with
+    step := fun s e =>
+      ((H.step s e).1,
+        (H.step s e).2.filter fun
+          | .give _ => false
+          | _ => true) }
+
+/-- What an effect of a holder's tells with a start's notes left out. -/
+@[expose]
+def unnoted : Effect → Effect
+  | .tell (.start s) => .tell (.start { s with notes := [] })
+  | eff => eff
+
+/-- A wrong holder: it starts a worker from the last base alone, so that every round since then is
+undone by its worker's end, though the program and the clients saw it. The headline that a holder
+keeps for its next worker all that none before it finished rejects it. -/
+@[expose]
+def forgetsNotes (H : Holder) : Holder :=
+  { H with step := fun s e => ((H.step s e).1, (H.step s e).2.map unnoted) }
+
+/-- A wrong holder: it tells a worker that comes where to start and no item before it, so that the
+output its worker had yet to step is lost with it, and the program's end with that. The headline
+that a holder keeps for its next worker all that none before it finished rejects it. -/
+@[expose]
+def forgetsItems (H : Holder) : Holder :=
+  { H with
+    step := fun s e =>
+      match e with
+      | .said (.here _) => ((H.step s e).1, (H.step s e).2.take 1)
+      | _ => H.step s e }
+
+/-- A wrong holder: it counts no item as taken, so that a worker that comes steps again what the
+session stepped. The headline that a holder keeps for its next worker all that none before it
+finished rejects it. -/
+@[expose]
+def tellsTaken (H : Holder) : Holder :=
+  { H with
+    step := fun s e =>
+      match e with
+      | .said (.round r) => H.step s (.said (.round { r with took := 0 }))
+      | _ => H.step s e }
+
+/-- A wrong holder: it tells its worker what it reads after its pause too, so that what it tells
+while the worker's image is replaced is heard as though it came before the start. The headline that
+a holder keeps for its next worker all that none before it finished rejects it. -/
+@[expose]
+def talksOn (H : Holder) : Holder :=
+  { H with
+    step := fun s e =>
+      match e with
+      | .said .pause => (s, (H.step s e).2)
+      | _ => H.step s e }
+
+/-- What an effect of a holder's tells with a start's count of the workers before it left out. -/
+@[expose]
+def undied : Effect → Effect
+  | .tell (.start s) => .tell (.start { s with deaths := 0 })
+  | eff => eff
+
+/-- A wrong holder: it tells no worker how many ended at the item that waits first, so that output
+that ends a worker is passed over by none and ends every one. The headline that a holder keeps for
+its next worker all that none before it finished rejects it. -/
+@[expose]
+def forgetsDeaths (H : Holder) : Holder :=
+  { H with step := fun s e => ((H.step s e).1, (H.step s e).2.map undied) }
+
+/-- A wrong holder: it takes every worker that ended for one that the item that waits first ended,
+so that output is passed over because workers were killed, whatever they did as they were. The
+headline that a holder keeps for its next worker all that none before it finished rejects it. -/
+@[expose]
+def blamesItems (H : Holder) : Holder :=
+  { H with
+    step := fun s e =>
+      match e with
+      | .died _ => H.step (H.step s (.said .alone)).1 e
+      | _ => H.step s e }
+
+/-- What an effect of a holder's tells with a start's word of what was discarded left out. -/
+@[expose]
+def undiscarded : Effect → Effect
+  | .tell (.start s) => .tell (.start { s with discarded := false })
+  | eff => eff
+
+/-- A wrong holder: it tells no worker that what the session left was discarded, so that a session
+killed after its end is on the disk again once its worker ended. The headline that a holder keeps
+for its next worker all that none before it finished rejects it. -/
+@[expose]
+def forgetsDiscard (H : Holder) : Holder :=
+  { H with step := fun s e => ((H.step s e).1, (H.step s e).2.map undiscarded) }
+
+/-- A wrong holder: it starts no worker once one ended, so that a session whose worker crashed is
+served no more. The headline that a worker follows each that ends rejects it. -/
+@[expose]
+def startsNone (H : Holder) : Holder :=
+  { H with
+    step := fun s e =>
+      ((H.step s e).1,
+        (H.step s e).2.filter fun
+          | .run .. => false
+          | _ => true) }
+
+/-- A wrong holder: it starts each worker of the same binary, whatever became of the ones before it,
+so that a binary that is gone, or that fails, keeps the session from a worker. The headline that a
+worker follows each that ends rejects it. -/
+@[expose]
+def startsSame (H : Holder) : Holder :=
+  { H with
+    step := fun s e =>
+      match e with
+      | .died _ => H.step (H.step s (.said (.round {}))).1 (.died false)
+      | _ => H.step s e }
+
+/-- A wrong holder: it takes a worker for one that failed only when it ended soon after its start,
+so that a binary whose workers each end before they say a round, however long they take to, keeps
+the session from a worker. The headline that a worker follows each that ends rejects it. -/
+@[expose]
+def trusts (H : Holder) : Holder :=
+  { H with
+    step := fun s e =>
+      match e with
+      | .died soon => H.step (H.step s (.said (.round {}))).1 (.died soon)
+      | _ => H.step s e }
+
+/-- What an effect of a holder's does with how many workers failed left out. -/
+@[expose]
+def unnapped : Effect → Effect
+  | .run exe _ => .run exe 0
+  | eff => eff
+
+/-- A wrong holder: it starts each worker at once, however many failed in a row, so that a binary
+that fails as it starts keeps a processor busy. The headline that a worker follows each that ends
+rejects it. -/
+@[expose]
+def napsNever (H : Holder) : Holder :=
+  { H with step := fun s e => ((H.step s e).1, (H.step s e).2.map unnapped) }
+
+/-- A wrong holder: it ends with its worker, and the session with it. The headline that a worker
+follows each that ends rejects it. -/
+@[expose]
+def endsToo (H : Holder) : Holder :=
+  { H with
+    step := fun s e =>
+      match e with
+      | .died _ => ((H.step s e).1, [.over])
+      | _ => H.step s e }
+
+/-- A wrong holder: it reads nothing the program writes, so that a program that writes more than its
+terminal holds stops there. The headline that no item sticks rejects it. -/
+@[expose]
+def readsNever (H : Holder) : Holder := { H with reads := fun _ => false }
+
+/-- A wrong holder: it reads all that the program writes, however far behind its worker is, so that
+a program that writes faster than its worker steps fills its memory. The headline that no item
+sticks rejects it. -/
+@[expose]
+def readsAlways (H : Holder) : Holder := { H with reads := fun _ => true }
+
+end Holder
+
+namespace Worker
+
+/-- A wrong worker: it takes the session up from the last base alone, as though no round had
+followed. The headline that the end of a worker costs nothing rejects it. -/
+@[expose]
+def skipsNotes (W : Worker) : Worker :=
+  { W with resume := fun M s => W.resume M { s with notes := [] } }
+
+/-- A wrong worker: it takes a session that ended up as though the ending had asked nothing, so that
+a record or a checkpoint that its predecessor had yet to write is never written. The headline that
+the end of a worker costs nothing rejects it. -/
+@[expose]
+def endsUntold (W : Worker) : Worker :=
+  { W with resume := fun M s => (W.resume M s).map fun r => { r with ending := [] } }
+
+/-- A wrong worker: it starts a session whose files were discarded as though its ending were all it
+asked, so that a session killed after its end is on the disk again. The headline that the end of a
+worker costs nothing rejects it. -/
+@[expose]
+def keepsDiscarded (W : Worker) : Worker :=
+  { W with resume := fun M s => W.resume M { s with discarded := false } }
+
+/-- A wrong worker: it takes a session up though it cannot read a note of it, and leaves out the
+round. The headline that an end of the talk refuses what it does not know rejects it. -/
+@[expose]
+def skipsUnread (N : Notes) (W : Worker) : Worker :=
+  { W with
+    resume := fun M s =>
+      W.resume M { s with notes := s.notes.filter fun n => (N.events n).isSome } }
+
+/-- A wrong worker: it takes all it was told each round, so that an item that ends a worker ends the
+next with all that waits, and none is known for it. The headline that no item sticks rejects it. -/
+@[expose]
+def takesAll (W : Worker) : Worker := { W with takes := fun _ _ sizes => sizes.length }
+
+/-- A wrong worker: it takes one item alone and then all that wait, so that the second one that
+waits ends a worker with others, and is never known for it. The headline that no item sticks rejects
+it. -/
+@[expose]
+def takesAllSoon (W : Worker) : Worker :=
+  { W with takes := fun waited taken sizes => W.takes (min 1 waited) taken sizes }
+
+/-- A wrong worker: it takes none of the items that waited as it began, so that the session steps
+nothing its program does. The headline that no item sticks rejects it. -/
+@[expose]
+def takesNone (W : Worker) : Worker :=
+  { W with
+    takes := fun waited taken sizes => if taken < waited then 0 else W.takes waited taken sizes }
+
+/-- A wrong worker: it passes nothing over, so that output that ends a worker ends every one after
+it. The headline that no item sticks rejects it. -/
+@[expose]
+def passesNothing (W : Worker) : Worker := { W with passesOver := fun _ _ _ => false }
+
+/-- A wrong worker: once three ended at the item it starts with it passes that over whatever it is,
+the program's end among them, so that the session never ends. The headline that no item sticks
+rejects it. -/
+@[expose]
+def passesEnds (W : Worker) : Worker :=
+  { W with
+    passesOver := fun deaths taken e =>
+      W.passesOver deaths taken e || (taken == 0 && decide (lostAfter ≤ deaths)) }
+
+/-- A wrong worker: once three ended at the item it starts with it passes over every item it is
+told, so that the session loses all its program writes from then on. The headline that no item
+sticks rejects it. -/
+@[expose]
+def passesOn (W : Worker) : Worker :=
+  { W with passesOver := fun deaths _ e => W.passesOver deaths 0 e }
+
+end Worker
+
+end Linger.Session.Hold

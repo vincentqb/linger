@@ -3,8 +3,6 @@ module
 public import Linger.Session.CoreSpec
 import Linger.Session.CoreCode.Process
 import Os.WorldCode
-import Linger.Os.CoreCode.Env
-import Linger.Session.WorldCode.Paths
 import Linger.Session.WorldCode.Names
 import Std.Sync.Mutex
 
@@ -19,18 +17,17 @@ session's process says (`Process.writers`, `Process.callOn`), each of which make
 to it one at a time, in the order handed (`call`): the disk's, which makes its writes, its removals
 and its refreshes; the log's, which writes the lines of its log and reads the names they say in the
 names directory; a look's at its program's foreground, which waits on the memory of the foreground's
-process; and an upgrade's probes, which run the binary it names. The loop waits for a call only as
-the process says (`Process.awaits`, `waitOf`): for a write, only before an upgrade's exec, and that
-long at most; for a refresh and a name, never; for a look, `Loop.lookMs`, and for a probe, its
-answer and then its kill's end.
+process; and an upgrade's probe, which runs the binary it names. The loop waits for a call only as
+the process says (`Process.awaits`, `waitOf`): for a look, `Loop.lookMs` at most, and for any other,
+never.
 
 While the loop runs, and once it has run, the loop hands each line of its log to the log's thread
 through a queue of at most `Process.logCap` bytes (`Process.offer`, `Process.take`), so that a log
 that takes no more holds up nothing and fills no memory: a line that does not fit is dropped, and
 the log tells how many were dropped where (`log_lines_told`). Before the loop starts a line is
-written at once, as a start reports what the command that waits for it reads (`report`). The image's
-process ends only once its log holds every line its loop offered, however long the log takes
-(`stop`), so that no line is lost with it.
+written at once, as a start reports what the command that waits for it reads (`report`). The image
+ends, by its process's end (`stop`) or by the exec that replaces it (`logBusy`), only once its log
+holds every line its loop offered, however long the log takes, so that no line is lost with it.
 
 A thread that cannot start, as on a host at its limit of processes, is absent: the loop makes its
 calls itself, as it does before its image starts its threads and once it stopped them, and its
@@ -165,19 +162,16 @@ private structure Runtime where
   looping : IO.Ref Bool
   /-- The look the loop handed off whose end it has yet to hear (`look`). -/
   looking : IO.Ref (Option (Task (Except IO.Error (Option (UInt32 × List String × String)))))
-  /-- The probe the loop handed off whose end it has yet to hear (`probe`). -/
-  probing : IO.Ref (Option (Task (Except IO.Error (Except String ByteArray))))
 
 /-- The writers this image started, `none` before it started them and once it stopped them. -/
 private initialize current : IO.Ref (Option Runtime) ←
   IO.mkRef none
 
 /-- How long a daemon's loop waits for the call `c` it handed off, as the session's process says
-(`Process.awaits`): its milliseconds, of a write before an upgrade's exec alone, and else none. -/
+(`Process.awaits`): its milliseconds, 0 for a call it never waits for. -/
 def waitOf (c : Linger.Session.Loop.Call) : Nat :=
   match Linger.Session.process.awaits c with
   | .upTo ms => ms
-  | .upgrade ms => ms
   | .never => 0
 
 /-- Hand `job`, the call `c`, to the writer the session's process hands it to (`Process.callOn`),
@@ -247,8 +241,8 @@ def beginLoop : IO Unit := do
   if let some rt← current.get then
     rt.looping.set true
 
-/-- Whether the log's thread holds lines it has yet to write, or is writing them: a write of the
-log in flight, which an upgrade's exec waits for (`Disk.waitsFor`). -/
+/-- Whether the log's thread holds lines it has yet to write, or is writing them: a write of the log
+in flight, which the end of the image, by an upgrade's exec too, waits for (`Disk.Fence.exit`). -/
 def logBusy : IO Bool := do
   let some rt ← current.get | return false
   rt.log.atomically do
@@ -289,26 +283,25 @@ private def discardAll (fd : UInt32) : IO Unit := do
   finally
     close fd
 
-/-- The bytes the binary at `exe`, run with `args` and no input, printed, which the process's
-readers read (`Upgrade.readFormats`, `Upgrade.readTakes`), when it ended with status 0 and its
-output ended within the process's `probeMs`, the hang bound (`patient`), since a loaded host slows a
-probe's answer and never changes it, or why it gave no answer: it cannot be run, it printed more
-than an answer holds (`Upgrade.answerCap`), it did not answer in time, or it failed. The binary runs
-in a session and process group of its own, on pipes whose ends the daemon keeps
-(`Os.Shell.trySpawnPiped`), never through Lean's runtime, which reaps a program it starts in the
-background and takes the daemon's SIGCHLD from its signal pipe while it runs one; its input ends at
-once, and what it writes to its errors is read and dropped on a thread of its own, so that no write
-waits on a full pipe. The daemon reaps it only once it has answered, so that its pid stays its
-group's id: its answer ends when it has ended and its group has closed its output, which a child it
-left in the background holds open as long as it runs. The daemon reads that output a read at a time
-of what the cap leaves room for and a byte more (`Upgrade.room`), and holds no more of it than the
-cap (`Upgrade.gather_size`). As soon as a probe's output passes the cap, or once `probeMs` has
-passed and it has not answered, the probe is killed with its group, SIGKILL, and reaped within
-`probeMs` more (`within`), so that a probe's thread waits for none longer: a process that left the
-probe's group is not reached, and the probe's output and errors are read until that process closes
-them or the output passes the cap, which the daemon no longer waits for. A probe whose output or
-errors no thread can start to read (`Os.Shell.dedicated`) is killed and reaped so, and gives no
-answer. -/
+/-- The bytes the binary at `exe`, run with `args` and no input, printed, which the process's reader
+reads (`Upgrade.readFormats`), when it ended with status 0 and its output ended within the process's
+`probeMs`, the hang bound (`patient`), since a loaded host slows a probe's answer and never changes
+it, or why it gave no answer: it cannot be run, it printed more than an answer holds
+(`Upgrade.answerCap`), it did not answer in time, or it failed. The binary runs in a session and
+process group of its own, on pipes whose ends the daemon keeps (`Os.Shell.trySpawnPiped`), never
+through Lean's runtime, which reaps a program it starts in the background and takes the daemon's
+SIGCHLD from its signal pipe while it runs one; its input ends at once, and what it writes to its
+errors is read and dropped on a thread of its own, so that no write waits on a full pipe. The daemon
+reaps it only once it has answered, so that its pid stays its group's id: its answer ends when it
+has ended and its group has closed its output, which a child it left in the background holds open as
+long as it runs. The daemon reads that output a read at a time of what the cap leaves room for and a
+byte more (`Upgrade.room`), and holds no more of it than the cap (`Upgrade.gather_size`). As soon as
+a probe's output passes the cap, or once `probeMs` has passed and it has not answered, the probe is
+killed with its group, SIGKILL, and reaped within `probeMs` more (`within`), so that a probe's
+thread waits for none longer: a process that left the probe's group is not reached, and the probe's
+output and errors are read until that process closes them or the output passes the cap, which the
+daemon no longer waits for. A probe whose output or errors no thread can start to read
+(`Os.Shell.dedicated`) is killed and reaped so, and gives no answer. -/
 private def probeRun (exe : String) (args : Array String) : IO (Except String ByteArray) := do
   let child ←
     match ← (trySpawnPiped exe args true).toBaseIO with
@@ -385,42 +378,11 @@ private def probeRun (exe : String) (args : Array String) : IO (Except String By
   | _ =>
     return .error "ended with no status"
 
-/-- Probe the binary at `exe` with `args` on the probe's thread (`Process.callOn`), waiting at most
-`waitOf .probe`, its answer's `probeMs` and its kill's (`probeRun`), every 10 ms: its answer, or
-why it gave none. One that has not ended in time stays in flight, and while it does, no other
-probe starts. -/
-def probe (exe : String) (args : Array String) : IO (Except String ByteArray) := do
-  let some rt ← current.get | probeRun exe args
-  if let some task := ← rt.probing.get then
-    unless ← IO.hasFinished task do
-      return .error "cannot be asked while the probe of an earlier upgrade runs"
-    rt.probing.set none
-  let task ← call .probe (probeRun exe args)
-  rt.probing.set (some task)
-  unless ← within (waitOf .probe) 10 (IO.hasFinished task) do
-    return .error s!"did not answer within {waitOf .probe} ms"
-  rt.probing.set none
-  match ← IO.wait task with
-  | .ok answer =>
-    return answer
-  | .error err =>
-    return .error s!"cannot be run: {err}"
-
-/-- Write `bytes` as the handoff of the session `id` at the path it derives (`Paths.handoffPath`),
-on the disk's thread (`Process.callOn`): the task of the path it wrote, or of why it failed. -/
-def handoff (id : String) (bytes : ByteArray) : IO (Task (Except IO.Error String)) :=
-  call (.write .handoff) do
-    let path ← Paths.handoffPath id
-    Os.Shell.writeFile Linger.Os.Env.fileMode path bytes
-    pure path
-
-/-- Remove the handoff that `write` writes (`handoff`), on the disk's thread, which makes its calls
-in the order handed, so that the write is over by then, whenever this was asked: the task of the
-removal's end. A write that failed left none, and a removal that fails is ignored. -/
-def remove (write : Task (Except IO.Error String)) : IO (Task (Except IO.Error Unit)) :=
-  call (.write .handoff) do
-    if let .ok path← IO.wait write then
-      discard <| (IO.FS.removeFile path).toBaseIO
+/-- Probe the binary at `exe` with `args` on the probe's thread (`Process.callOn`): the task of its
+answer, or of why it gave none, which ends within its answer's `probeMs` and its kill's
+(`probeRun`). -/
+def probe (exe : String) (args : Array String) :
+    IO (Task (Except IO.Error (Except String ByteArray))) := call .probe (probeRun exe args)
 
 /-- What a writer's thread is named for. -/
 private def whose : Linger.Session.Loop.Writer → String
@@ -482,7 +444,7 @@ def start : IO Unit := do
   current.set
       (some
         { workers, log := ← Std.Mutex.new {}, looping := ← IO.mkRef false,
-          looking := ← IO.mkRef none, probing := ← IO.mkRef none })
+          looking := ← IO.mkRef none })
   let now ← monotonicMs
   let waits := Linger.Session.process.restartAfter none
   missing.set
@@ -541,12 +503,13 @@ def restart (now : Nat) : IO (Option Nat) := do
   return some (now + waits)
 
 /-- Stop this image's writers as its daemon ends: wait until its log holds every line its loop
-offered it, however long the log takes, as the session's process says of the end of a daemon's
-process (`Process.fenceDecides`, `Disk.Fence.exit`): the log's thread makes its calls in the order
-handed, so that one handed now is over once it wrote each line. Then let each writer end, and wait
-for the threads of those at rest, which end at once. Whether every thread ended: one whose call is
-not over, as a refresh a disk holds up or a look a stopped process does, ends with the process,
-which then exits without it. From then on the daemon's log takes each line at once. -/
+offered it, however long the log takes, as the session's process says of the end of a daemon's image
+(`Process.fenceDecides`, `Disk.Fence.exit`): the log's thread makes its calls in the order handed,
+so that one handed now is over once it wrote each line; every other write is over by then, which
+giving the name up waited for. Then let each writer end, and wait for the
+threads of those at rest, which end at once. Whether every thread ended: one whose call is not over,
+as a refresh a disk holds up or a look a stopped process does, ends with the process, which then
+exits without it. From then on the daemon's log takes each line at once. -/
 def stop : IO Bool := do
   let some rt ← current.get | return true
   let last ← call (.write .log) (pure ())

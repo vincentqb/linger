@@ -187,10 +187,6 @@ theorem process_readFormats : process.readFormats = Upgrade.readFormats := rfl
 @[simp]
 theorem process_takesLine : process.takesLine = Upgrade.takesLine := rfl
 
-/-- linger's session process reads whether a binary takes a handoff as `Upgrade.readTakes` does. -/
-@[simp]
-theorem process_readTakes : process.readTakes = Upgrade.readTakes := rfl
-
 /-- linger's session process holds at most `Upgrade.answerCap` bytes of a probe's answer. -/
 @[simp]
 theorem process_answerCap : process.answerCap = Upgrade.answerCap := rfl
@@ -247,19 +243,11 @@ theorem process_takeover : process.takeover = Takeover.next := rfl
 @[simp]
 theorem process_lateMs : process.lateMs = Disk.lateMs := rfl
 
-/-- linger's session process holds its session still for an upgrade's writes `Disk.stillMs` at most.
--/
-@[simp]
-theorem process_stillMs : process.stillMs = Disk.stillMs := rfl
-
 /-- linger's session process decides at a fence as `Disk.decides` says… -/
 theorem process_fenceDecides : process.fenceDecides = Disk.decides := rfl
 
-/-- …puts back what `Disk.putsBack` says… -/
+/-- …and puts back what `Disk.putsBack` says. -/
 theorem process_putsBack : process.putsBack = Disk.putsBack := rfl
-
-/-- …and bars an upgrade as `Disk.bars` says. -/
-theorem process_bars : process.bars = Disk.bars := rfl
 
 /-- linger's session process naps `Failures.napMs` after the first of the rounds that fail in a
 row. -/
@@ -276,6 +264,9 @@ theorem process_failedForMs : process.failedForMs = none := rfl
 
 /-- linger's session process flushes, before a fence decides, the saves `Disk.flushes` says. -/
 theorem process_fenceFlushes : process.fenceFlushes = Disk.flushes := rfl
+
+/-- linger's session process waits for a call another thread makes as `Loop.waits` says. -/
+theorem process_awaits : process.awaits = Loop.waits := rfl
 
 /-- linger's session process tries again to start a thread its daemon could not start as
 `Loop.restartAfter` says. -/

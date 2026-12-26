@@ -87,7 +87,7 @@ queued. -/
 cap: an offer that would breach it is refused whole. -/
 theorem bufOffer_bound (cap : Nat) (b : Buf) (more : ByteArray) (h : owedLen b ≤ cap) :
     owedLen (bufOffer cap b more).1 ≤ cap := by
-  unfold bufOffer owedLen at *
+  unfold bufOffer admits owedLen at *
   split <;> simp_all [ByteArray.size_append]
 
 /-- **The twin.** An accepted offer really is appended, in order — so the cap is
@@ -135,15 +135,20 @@ theorem buf_observed (cap n : Nat) (b : Buf) (more : ByteArray) :
         (if owedLen b + more.size > cap then owedLen b else owedLen b + more.size) ∧
       owedLen (bufAdvance b n) = owedLen b - n := by
   refine ⟨rfl, ?_, ?_, bufAdvance_wf b n⟩
-  · unfold bufOffer; split <;> simp_all
-  · unfold bufOffer; split <;> simp_all [owedLen, ByteArray.size_append]
+  · unfold bufOffer admits; split <;> simp_all
+  · unfold bufOffer admits
+    by_cases fits : owedLen b + more.size ≤ cap
+    · rw [decide_eq_true fits, ite_eq_right (Nat.not_lt.mpr fits)]
+      exact ByteArray.size_append
+    · rw [decide_eq_false fits, ite_eq_left (Nat.lt_of_not_le fits)]
+      rfl
 
 /-! ## The program reads what the queue accepted -/
 
 /-- The queue refuses a frame exactly when holding it would pass the cap. -/
 theorem bufOffer_refuses_iff (cap : Nat) (b : Buf) (more : ByteArray) :
     (bufOffer cap b more).2 = true ↔ cap < owedLen b + more.size := by
-  unfold bufOffer
+  unfold bufOffer admits
   split <;> simp_all
 
 /-- A byte array is its first `n` bytes followed by the rest. -/
@@ -177,7 +182,9 @@ queue (`Linger.Session.queue`), to a program that reads as the kernel delivers. 
 theorem queue_exact_holds (reads : Pty.Mode → ByteArray → ByteArray)
     (delivers : Pty.Delivers reads) : QueueExact queue reads := by
   intro cap ops frame
-  refine ⟨?_, bufOffer_refuses_iff cap _ frame, rfl, reachableIn_bound (run_reach ops)⟩
+  refine
+    ⟨?_, bufOffer_refuses_iff cap _ frame, fun _ _ => decide_eq_true_iff, rfl,
+      reachableIn_bound (run_reach ops)⟩
   rw [delivers]
   exact inputLife_exact (run_life ops)
 
@@ -206,8 +213,17 @@ theorem queue_exact_rejects_uncounted_holds :
     ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
         Pty.Delivers reads → QueueExact (Queue.uncounted queue) reads := by
   intro h
-  have owes := (h (fun _ written => written) (fun _ => rfl) 1 [.offer ⟨#[0x61]⟩] .empty).2.2.1
+  have owes := (h (fun _ written => written) (fun _ => rfl) 1 [.offer ⟨#[0x61]⟩] .empty).2.2.2.1
   exact absurd owes (by decide +kernel)
+
+/-- A queue that says that every frame fits (`Queue.admitsAll`) says so of a byte past a cap of
+none. -/
+theorem queue_exact_rejects_admits_all_holds :
+    ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
+        Pty.Delivers reads → QueueExact (Queue.admitsAll queue) reads := by
+  intro h
+  have fits := (h (fun _ written => written) (fun _ => rfl) 0 [] .empty).2.2.1 0 1
+  exact absurd (fits.mp rfl) (by decide)
 
 end Linger.Session.Buf
 
@@ -221,6 +237,9 @@ theorem queue_empty : queue.empty = Buf.Buf.empty := rfl
 
 /-- linger's queue offers a frame under the cap as `Buf.bufOffer` does. -/
 theorem queue_offer : queue.offer = Buf.bufOffer := rfl
+
+/-- linger's queue says whether it takes a frame as `Buf.admits` does. -/
+theorem queue_admits : queue.admits = Buf.admits := rfl
 
 /-- linger's queue drops the bytes written as `Buf.bufAdvance` does. -/
 theorem queue_advance : queue.advance = Buf.bufAdvance := rfl

@@ -11,6 +11,8 @@ import Linger.Session.WorldCode.Names
 import Linger.Session.WorldCode.Inventory
 import Linger.Session.WorldCode.Client
 import Linger.Session.CoreCode.Names
+import Linger.Session.CoreCode.Hold
+import Linger.Session.WorldCode.Daemon.Hold
 import Linger.Session.WorldCode.Daemon.Loop
 import Linger.Session.WorldCode.Daemon.Writers
 
@@ -18,13 +20,14 @@ public section
 
 /-! # Linger.Session.Shell.Daemon — a session's daemon
 
-A daemon serves one session: it claims the name's locks, then starts the session or resumes it, once
-its first writes are over, and runs its program (`serve`); an upgraded image takes over the session
-the image it replaced handed over (`adopt`), and a takeover's daemon one that a daemon which hands
-nothing over held (`serveTaken`). Each then serves the session in the poll loop (`run`,
+A daemon serves one session, in two processes. The first claims the name's locks, then starts the
+session or resumes it, once its first writes are over, and runs its program (`serve`); or takes over
+the session an older linger's daemon handed it, whose image it replaced (`adopt`), or one that a
+daemon which hands nothing over held (`serveTaken`). Each then first logs what the host keeps from
+it (`Os.Shell.lacks`) and becomes the session's holder (`holdSession`, `Daemon/Hold.lean`), which
+starts the second, its worker (`work`): that one serves the session in the poll loop (`run`,
 `Daemon/Loop.lean`), whose calls that can wait on a disk or on another process the writers its image
-starts make (`Daemon/Writers.lean`), and first logs what the host keeps from it (`Os.Shell.lacks`),
-once an image (`serveLoop`). -/
+starts make (`Daemon/Writers.lean`). -/
 
 namespace Linger.Session.Shell.Daemon
 
@@ -147,13 +150,25 @@ structure RecordFile (M : Session.Machine Terminal.Vt.Vt Plan) where
   /-- Put back what `loadFinal` gave, or remove the final screen when it gave none. -/
   restoreFinal : Option ByteArray → IO Unit
 
-/-- Serve the session from `latest` in the poll loop until it ends (`run`), first saying in the
-daemon's log what the host keeps from it (`Os.Shell.lacks`), once an image. -/
-private def serveLoop {M : Session.Machine Terminal.Vt.Vt Plan} (id : String) (login : Bool)
-    (latest : IO.Ref (Rt M)) : IO Unit := do
+/-- Hold the session of the machine `M` until it is over (`hold`), its workers starting from `st`
+with what `w` names: first saying in the daemon's log what the host keeps from it
+(`Os.Shell.lacks`). `own` says whether the checkpoint at the session's path is the session's own.
+Each worker holds the listener, the terminal and the locks `w` names, and the first the connections,
+if any; what `w` owes the program the holder gives it. -/
+private def holdSession (M : Session.Machine Terminal.Vt.Vt Plan) (id : String) (own : Bool)
+    (st : M.State) (w : Linger.Session.Handoff.World) (program : Program)
+    (signals notifyFd : Option UInt32) : IO Unit := do
   for lack in ← Os.Shell.lacks do
     report s!"linger: {lack.line}"
-  run id login latest
+  let some base :=
+    M.pack st { w with ptyIn := [] } | throw (IO.userError "an ended session has no worker")
+  let exe := (← IO.appPath).toString
+  let handed := ([w.listenFd, w.ptyFd] ++ w.locks).map UInt32.ofNat
+  hold
+      { id, own := if ← Os.Shell.procfs then "/proc/self/exe" else exe,
+        kept := Session.holder.begin exe own base, ptyFd := UInt32.ofNat w.ptyFd, program, signals,
+        notifyFd, handed := handed.toArray, childArgs := ← Paths.childArgs }
+      exe (w.conns.map (UInt32.ofNat ·.fd)) w.ptyIn.toByteArray
 
 /-- The request of the command that began this daemon, as `start`, `resume` and an attach do: the
 command waits a bounded time for the answer, and when that wait runs out it races this daemon for
@@ -288,9 +303,8 @@ the name's end record stays as the replaced image last wrote it, which says that
 never that it ended, since nobody ended it. Its socket's file and its notification socket go, and
 every descriptor the handoff named closes as the process ends, the master of the program's terminal
 among them, so that the system hangs the program up, which then ends in its own time. -/
-def adopt (M : Session.Machine Terminal.Vt.Vt Plan) (id path : String)
-    (saveCkpt : M.State → Nat → IO Unit) (dropCkpt : IO Unit) (record : RecordFile M) : IO Unit :=
-  do
+def adopt (M : Session.Machine Terminal.Vt.Vt Plan) (id path : String) (record : RecordFile M) :
+    IO Unit := do
   ignoreSighup
   let n ← Paths.handed id
   let sockPath ← n.socketPath
@@ -322,7 +336,7 @@ def adopt (M : Session.Machine Terminal.Vt.Vt Plan) (id path : String)
   catch err =>
     report s!"linger: removing an earlier session's final screen failed: {err}"
   let listenFd := UInt32.ofNat w.listenFd
-  let (notifyFd, latest) ←
+  let (notifyFd, signals, locks, daemonLock) ←
     holdThen listenFd do
         let notifyFd ← bindNotify notifyPath
         let sigRead := UInt32.ofNat w.signals.1
@@ -335,7 +349,7 @@ def adopt (M : Session.Machine Terminal.Vt.Vt Plan) (id path : String)
         let signals ←
           try
             adoptSignalPipe sigRead sigWrite
-            pure (some (sigRead, sigWrite))
+            pure (some sigRead)
           catch err =>
             match ← signalPipe.toBaseIO with
             | .ok (pipeRead, pipeWrite) =>
@@ -343,39 +357,25 @@ def adopt (M : Session.Machine Terminal.Vt.Vt Plan) (id path : String)
                   s!"linger: the signal pipe the image this one replaced handed over could not be \
                 taken over, so this image hears signals on a pipe of its own: {err}"
               discard <| (write pipeWrite (ByteArray.mk #[0]) 0).toBaseIO
-              pure (some (pipeRead, pipeWrite))
+              pure (some pipeRead)
             | .error made =>
               report
                   s!"linger: waiting for the program's end on a timer, and a stop signal ends the \
                 daemon at once: {err}; {made}"
               pure none
-        let shown (fd : Nat) : Bool := (M.peers st).any fun p => p.id == fd && p.attached
-        let conns : List Conn :=
-          w.conns.map fun c =>
-            { fd := UInt32.ofNat c.fd, closeBy := c.closeBy,
-              box := Session.outbox.owing (ByteArray.mk c.owed.toArray) (shown c.fd) }
         -- the handed locks hold the name, so its daemon lock is this image's to keep, or, from an
         -- image that held none, to take
         let (locks, daemonLock) ← handedLocks n (w.locks.map UInt32.ofNat)
-        let rt : Rt M :=
-          { st, listenFd, ptyFd := UInt32.ofNat w.ptyFd, childPid := UInt32.ofNat w.childPid,
-            programFd :=
-              w.programFd.map fun fd => { pid := UInt32.ofNat w.childPid, fd := UInt32.ofNat fd },
-            conns,
-            ptyIn :=
-              (Session.queue.offer ptyInCap Session.queue.empty (ByteArray.mk w.ptyIn.toArray)).1,
-            owned := ← IO.mkRef (conns.map (·.fd)), signals := signals.map (·.1),
-            signalWrite := signals.map (·.2), locks, daemonLock, notifyFd, saveCkpt, dropCkpt,
-            saveRecord := record.save true, saveFinal := record.saveFinal,
-            dropFinal := record.restoreFinal none, refreshFiles := refreshFiles id,
-            childArgs := ← Paths.childArgs }
-        let (rt, answered) ← runEffect rt (.send w.asker .done)
-        let latest ← IO.mkRef (← pump rt answered)
-        return (notifyFd, latest)
+        return (notifyFd, signals, locks, daemonLock)
   try
-    serveLoop id w.login latest
+    let pid := UInt32.ofNat w.childPid
+    holdSession M id true st
+        { w with
+          programFd := none, signals := (0, 0),
+          locks := (locks ++ daemonLock.toList).map (·.toNat) }
+        { pid, taken := w.programFd.map fun fd => { pid, fd := UInt32.ofNat fd } } signals notifyFd
   finally
-    if let some fd := (← latest.get).daemonLock then
+    if let some fd := daemonLock then
       close fd
     close listenFd
     unbindNotify notifyPath notifyFd
@@ -383,7 +383,7 @@ def adopt (M : Session.Machine Terminal.Vt.Vt Plan) (id path : String)
       IO.FS.removeFile sockPath
     catch _ =>
       pure ()
-    for fd in (← latest.get).locks do
+    for fd in locks do
       close fd
 
 /-- What a daemon took of a session it takes over from one that hands nothing over
@@ -419,8 +419,7 @@ before the replaced daemon ended, so the first thing it does is the `try` whose 
 it took, as an upgraded image closes what it was handed (`adopt`), once the session ends. -/
 def serveTaken (M : Session.Machine Terminal.Vt.Vt Plan) (id : String) (taken : Taken)
     (vt0 : Terminal.Vt.Vt) (fields metadata : List (String × String)) (login : Bool)
-    (saveCkpt : M.State → Nat → IO Unit) (dropCkpt : IO Unit) (record : RecordFile M) : IO Unit :=
-  do
+    (record : RecordFile M) : IO Unit := do
   try
     setNonblock taken.listenFd
     try
@@ -436,24 +435,20 @@ def serveTaken (M : Session.Machine Terminal.Vt.Vt Plan) (id : String) (taken : 
       report s!"linger: setting the terminal's size failed: {err}"
     let signals ←
       match ← signalPipe.toBaseIO with
-      | .ok fds =>
-        pure (some fds)
+      | .ok (sigRead, _) =>
+        pure (some sigRead)
       | .error err =>
         report
             s!"linger: waiting for the program's end on a timer, and a stop signal ends the \
               daemon at once: {err}"
         pure none
-    let latest ←
-      IO.mkRef
-          ({ st := M.boot vt0 fields metadata, listenFd := taken.listenFd, ptyFd := taken.ptyFd,
-             childPid := taken.program.pid, programFd := some taken.program, owned := ← IO.mkRef [],
-             signals := signals.map (·.1), signalWrite := signals.map (·.2), locks := taken.locks,
-             daemonLock := some taken.daemonLock, saveCkpt, dropCkpt,
-             saveRecord := record.save true, saveFinal := record.saveFinal,
-             dropFinal := record.restoreFinal none, refreshFiles := refreshFiles id,
-             childArgs := ← Paths.childArgs } :
-            Rt M)
-    serveLoop id login latest
+    let w : Linger.Session.Handoff.World :=
+      { listenFd := taken.listenFd.toNat, ptyFd := taken.ptyFd.toNat,
+        childPid := taken.program.pid.toNat, signals := (0, 0),
+        locks := (taken.locks ++ [taken.daemonLock]).map (·.toNat), conns := [], ptyIn := [], login,
+        asker := 0 }
+    holdSession M id true (M.boot vt0 fields metadata) w
+        { pid := taken.program.pid, taken := some taken.program } signals none
   finally
     close taken.daemonLock
     close taken.listenFd
@@ -563,8 +558,7 @@ name as it ends, a name no session holds (`Start.resumeOf`) or a checkpoint that
 Whichever command began it, it takes that command's ticket before the session is visible, and
 starts nothing when the command took it first (`Start.proceeds`). -/
 def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : String)
-    (argv : List String) (saver : Bool → M.State → Nat → IO Unit) (dropCkpt : IO Unit)
-    (recover : Bool → IO Recovered) (record : RecordFile M) (client : String)
+    (argv : List String) (recover : Bool → IO Recovered) (record : RecordFile M) (client : String)
     (start : Option Request := none) (resume : Bool := false)
     (asks : Request := { take := pure true, tell := fun _ => pure () })
     (handed : Option (List (List UInt8)) := none) : IO Unit := do
@@ -754,7 +748,7 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
         return fun
           | .final => first
           | .record => second
-          | .checkpoint | .handoff | .log => .landed
+          | .checkpoint | .log => .landed
       let decided : IO (Option Bool) := do
         return Linger.Session.process.fenceDecides .begin (← stands)
       -- the last write decides, and no clock: one the disk holds up longer than a second says so
@@ -772,7 +766,7 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
                 record.restoreFinal previousFinal
               | .record =>
                 record.restore previous
-              | .checkpoint | .handoff | .log =>
+              | .checkpoint | .log =>
                 pure ()
             catch err =>
               report s!"linger: putting back what the session's name kept failed: {err}"
@@ -825,8 +819,8 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
           -- action
           let signals ←
             match ← signalPipe.toBaseIO with
-            | .ok fds =>
-              pure (some fds)
+            | .ok (sigRead, _) =>
+              pure (some sigRead)
             | .error err =>
               report
                   s!"linger: waiting for the program's end on a timer, and a stop signal ends the \
@@ -851,32 +845,12 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
           let .ok (pid, ptyFd) := spawned | return
           started.set true
           tell .started
-          let st := M.boot vt0 fields (metadata (toString pid))
-          -- The session's checkpoint is its own once it loaded it, as a resume does, or placed
-          -- it, as a new session's first save does, by a link that never replaces a file there
-          -- (`start_keeps_saved`): until then no save of it replaces what the path names and its
-          -- ending removes nothing there, and once it removed its checkpoint it is its own no
-          -- more. Its saves and its removal run one at a time, on the disk's writer (`Offloop`).
-          let own ← IO.mkRef restore.isSome
-          let save (st : M.State) (wall : Nat) : IO Unit := do
-            saver (!(← own.get)) st wall
-            own.set true
-          let drop : IO Unit := do
-            if ← own.get then
-              dropCkpt
-              own.set false
-          -- The cleanup reads the runtime as each round left it, the program's ending included,
-          -- whatever fails after that round.
-          let latest ←
-            IO.mkRef
-                ({ st, listenFd, ptyFd, childPid := pid, owned := ← IO.mkRef [],
-                   signals := signals.map (·.1), signalWrite := signals.map (·.2), locks,
-                   daemonLock, notifyFd, saveCkpt := save, dropCkpt := drop,
-                   saveRecord := record.save true, saveFinal := record.saveFinal,
-                   dropFinal := record.restoreFinal none, refreshFiles := refreshFiles id,
-                   childArgs := ← Paths.childArgs } :
-                  Rt M)
-          serveLoop id argv.isEmpty latest
+          let w : Linger.Session.Handoff.World :=
+            { listenFd := listenFd.toNat, ptyFd := ptyFd.toNat, childPid := pid.toNat,
+              signals := (0, 0), locks := (locks ++ daemonLock.toList).map (·.toNat), conns := [],
+              ptyIn := [], login := argv.isEmpty, asker := 0 }
+          holdSession M id restore.isSome (M.boot vt0 fields (metadata (toString pid))) w { pid }
+              signals notifyFd
         finally
           if let some fd := daemonLock then
             close fd
@@ -886,5 +860,138 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
       finally
         unless ← started.get do
           putBack
+
+/-- Take the session of the machine `M` up from its holder, at the other end of `chan`, and serve it
+until it is over (`run`): the worker says that it is here, hears where it starts, and is then the
+session as the last round that any worker said left it (`Worker.resume`), with the descriptors that
+session was packed with, which it holds at the same numbers and of which no program it runs holds
+one (`Os.Shell.trySpawnPiped`). A connection it does not hold is one that closed with its
+predecessor, which its first round tells the session; one it holds is owed what it was owed. The
+terminal takes the session's size, where its predecessor may have set another. A session that has
+ended is served as an ended one, and the writes its ending asked are asked again
+(`Hold.Resumed.ending`), since its predecessor may have ended before they were over; for one that
+runs a save is asked, unless its first tick asks one, since a save its predecessor had asked may be
+lost.
+
+The session's checkpoint is its own once it loaded it, as a resume does, or placed it, as a new
+session's first save does, by a link that never replaces a file there (`start_keeps_saved`): until
+then no save of it replaces what the path names and its ending removes nothing there, and once it
+removed its checkpoint it is its own no more. A worker that follows another takes what is there as
+the session's own, which that one may have saved. Its saves and its removal run one at a time, on
+the disk's writer (`Offloop`).
+
+Once the session is over the worker lets go of the listener, the terminal and the locks, and then
+tells its holder so, which lets go of them in its turn: the name is free while the worker still
+waits for its log to take its last lines. -/
+def work (M : Session.Machine Terminal.Vt.Vt Plan) (id : String) (chan : UInt32) (held : Bool)
+    (saver : Bool → M.State → Nat → IO Unit) (dropCkpt : IO Unit) (record : RecordFile M) :
+    IO Unit := do
+  -- a stop signal ends a worker until its pipe is made, and its holder starts another
+  let own : IO (Option (UInt32 × UInt32)) := do
+    match ← signalPipe.toBaseIO with
+    | .ok fds =>
+      return some fds
+    | .error err =>
+      report s!"linger: a stop signal ends the session's worker at once: {err}"
+      return none
+  let mut signals ←
+    if held then
+      pure none
+    else
+      own
+  Writers.beginLoop
+  let exe := (← IO.appPath).toString
+  for chunk in Session.talk.say (.here exe) do
+    writeAll chan chunk
+  let mut part := ByteArray.empty
+  let mut words : List Linger.Session.Hold.Told := []
+  while words.isEmpty do
+    let some bytes ← read chan 65536 | throw (IO.userError "the session's holder ended")
+    let some (told, rest) :=
+      Session.talk.told
+        (part ++ bytes) | throw (IO.userError "the session's holder said what is no word")
+    part := rest
+    words := told
+  let .start start :: _ :=
+    words | throw (IO.userError "the session's holder did not say where to start")
+  let some r :=
+    Session.worker.resume M
+      start | throw (IO.userError "this image does not read the session its holder keeps")
+  let w := r.world
+  let listenFd := UInt32.ofNat w.listenFd
+  let ptyFd := UInt32.ofNat w.ptyFd
+  let conns := if held then w.conns else []
+  if held then
+    let ends := (UInt32.ofNat w.signals.1, UInt32.ofNat w.signals.2)
+    signals ←
+      if w.signals == (0, 0) then
+        own
+      else
+        try
+          adoptSignalPipe ends.1 ends.2
+          pure (some ends)
+        catch err =>
+          report
+              s!"linger: the signal pipe the last image handed over could not be taken over: {err}"
+          own
+  let shown (fd : Nat) : Bool := (M.peers r.st).any fun p => p.id == fd && p.attached
+  let conns : List Conn :=
+    conns.map fun c =>
+      { fd := UInt32.ofNat c.fd, closeBy := c.closeBy,
+        box := Session.outbox.owing (ByteArray.mk c.owed.toArray) (shown c.fd) }
+  let failed :=
+    (M.peers r.st).filterMap fun p => if conns.any (·.fd.toNat == p.id) then none else some p.id
+  let isOwn ← IO.mkRef start.own
+  let save (st : M.State) (wall : Nat) : IO Unit := do
+    saver (!(← isOwn.get)) st wall
+    isOwn.set true
+  let drop : IO Unit := do
+    if ← isOwn.get then
+      dropCkpt
+      isOwn.set false
+  -- a base said just before an exec holds what its connections were owed, which no later worker
+  -- needs: the session is packed anew at once (`rebase`)
+  let noted :=
+    if w.conns.any (!·.owed.isEmpty) then notedCap start.base.size
+    else (start.notes.map (·.size)).sum
+  let mut rt : Rt M :=
+    { st := r.st, listenFd, ptyFd, chan, part, noted := (noted, start.base.size),
+      world :=
+        { w with
+          conns := [], asker := 0 },
+      ended := start.ended, conns, owned := ← IO.mkRef (conns.map (·.fd)), failed,
+      signals := signals.map (·.1), signalWrite := signals.map (·.2), saveCkpt := save,
+      dropCkpt := drop, saveRecord := record.save true, saveFinal := record.saveFinal,
+      dropFinal := record.restoreFinal none, refreshFiles := refreshFiles id, exe,
+      childArgs := ← Paths.childArgs }
+  rt := words.foldl Rt.hears rt
+  let cols := UInt32.ofNat (Terminal.Vt.clampDim (M.screen r.st).colCount)
+  let rows := UInt32.ofNat (Terminal.Vt.clampDim (M.screen r.st).rowCount)
+  try
+    if (← winsizeGet ptyFd) != (cols, rows) then
+      winsizeSet ptyFd cols rows
+  catch err =>
+    report s!"linger: setting the terminal's size failed: {err}"
+  -- its first round, which tells the holder that it serves, comes before its first save, after
+  -- which the checkpoint is the session's own (`Hold.Start.own`)
+  rt ← settle rt
+  if r.ending.isEmpty then
+    let now ← monotonicMs
+    if (M.wake r.st).all (now < ·) then
+      rt ← rt.saveNow
+  else
+    for effect in r.ending do
+      match effect with
+      | .record _ | .checkpoint | .dropCheckpoint | .finalScreen | .dropFinalScreen | .exit =>
+        rt := (← runEffect rt effect).1
+      | _ =>
+        pure ()
+  if held && w.asker != 0 then
+    let (asked, events) ← runEffect rt (.send w.asker .done)
+    rt ← pump asked events
+  run id rt
+  for fd in listenFd :: ptyFd :: w.locks.map UInt32.ofNat do
+    close fd
+  discard <| rt.say .over
 
 end Linger.Session.Shell.Daemon

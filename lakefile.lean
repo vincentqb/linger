@@ -37,7 +37,7 @@ lean_exe lingertest where root := `Linger.Os.Suites.Shim
   #[`Theorems.Access, `Theorems.Accounting, `Theorems.Authority, `Theorems.Bounds,
     `Theorems.Coverage, `Theorems.Faults, `Theorems.Formats, `Theorems.Identity,
     `Theorems.Interfaces, `Theorems.Recovery, `Theorems.Signals, `Theorems.Solution,
-    `Theorems.Transparency, `Theorems.Views, `Theorems.Witnesses]
+    `Theorems.Transparency, `Theorems.Views, `Theorems.Witnesses, `Theorems.Workers]
   globs :=
   #[.submodules `Theorems, .submodules `Linger.App.Proofs, .submodules `Linger.Display.Proofs,
     .submodules `Linger.Import.Proofs, .submodules `Linger.Os.Proofs,

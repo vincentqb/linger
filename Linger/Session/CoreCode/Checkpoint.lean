@@ -1099,13 +1099,13 @@ their list writers. `saveBytes_eq` proves the bytes equal `save`'s, so the forma
 theorems are unchanged. -/
 
 /-- `wNat` into an accumulator (`natB_appends`). -/
-def natB (acc : ByteArray) (n : Nat) : ByteArray :=
+public def natB (acc : ByteArray) (n : Nat) : ByteArray :=
   if h : n < 128 then acc.push (UInt8.ofNat n)
   else natB (acc.push (UInt8.ofNat (128 + n % 128))) (n / 128)
 decreasing_by exact Nat.div_lt_self (by omega) (by omega)
 
 /-- `wBool` into an accumulator (`boolB_appends`). -/
-def boolB (acc : ByteArray) (b : Bool) : ByteArray := acc.push (if b then 1 else 0)
+public def boolB (acc : ByteArray) (b : Bool) : ByteArray := acc.push (if b then 1 else 0)
 
 /-- `wChar` into an accumulator (`charB_appends`). -/
 def charB (acc : ByteArray) (c : Char) : ByteArray := natB acc c.toNat
@@ -1185,10 +1185,10 @@ returns what `load` returns on the array's bytes, so every theorem about `load` 
 
 /-- Readers over a byte array: decode from a position, returning the value and the position
 after it. -/
-abbrev RB (α : Type) : Type := ByteArray → Nat → Option (α × Nat)
+public abbrev RB (α : Type) : Type := ByteArray → Nat → Option (α × Nat)
 
 /-- `rNat` at a position, for an encoding of any length. -/
-def rNatLongB (b : ByteArray) (i : Nat) : Option (Nat × Nat) :=
+public def rNatLongB (b : ByteArray) (i : Nat) : Option (Nat × Nat) :=
   if h : i < b.size then
     if b[i] < 128 then some (b[i].toNat, i + 1)
     else
@@ -1201,7 +1201,7 @@ termination_by b.size - i
 /-- `rNatLongB` unrolled once and inlined at every call. Most counts, codepoints and widths
 are one byte, so they decode at the call site; only a longer encoding calls `rNatLongB`. -/
 @[inline]
-def rNatB (b : ByteArray) (i : Nat) : Option (Nat × Nat) :=
+public def rNatB (b : ByteArray) (i : Nat) : Option (Nat × Nat) :=
   if h : i < b.size then
     if b[i] < 128 then some (b[i].toNat, i + 1)
     else
@@ -1212,7 +1212,7 @@ def rNatB (b : ByteArray) (i : Nat) : Option (Nat × Nat) :=
 
 /-- `rBool` at a position. -/
 @[inline]
-def rBoolB : RB Bool := fun b i => if h : i < b.size then some (b[i] != 0, i + 1) else none
+public def rBoolB : RB Bool := fun b i => if h : i < b.size then some (b[i] != 0, i + 1) else none
 
 /-- `rChar` at a position. -/
 @[inline]
@@ -1290,6 +1290,12 @@ def rPenTailB : RB (Bool × Bool × Bool) := fun b i =>
     else some ((b[i] &&& 1 != 0, false, false), i + 1)
   else none
 
+/-- `p`, the program's own default pen where it is that one (`ownPen_eq`). Every cell a program
+prints refers to its terminal's pen, and one read here would be counted by each character printed:
+at the price of a count that threads share, once a save took the session to the disk's writer. -/
+@[inline]
+def ownPen (p : Pen) : Pen := if p = {} then {} else p
+
 /-- `rPen` at a position. -/
 def rPenB : RB Pen := fun b i => do
   let (fg, i) ← rColorB b i
@@ -1302,7 +1308,9 @@ def rPenB : RB Pen := fun b i => do
   let (reverse, i) ← rBoolB b i
   let ((strike, conceal, doubleUnderline), i) ← rPenTailB b i
   some
-      ({ fg, bg, bold, dim, italic, underline, blink, reverse, strike, conceal, doubleUnderline },
+      (ownPen
+          { fg, bg, bold, dim, italic, underline, blink, reverse, strike, conceal,
+            doubleUnderline },
         i)
 
 /-- `rCell` at a position, which refuses what `rCell` refuses as it reads it (`cellWithin`). -/

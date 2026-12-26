@@ -7,6 +7,7 @@ import Linger.Display.CoreCode.Listing
 public import Linger.Os.CoreSpec
 public import Linger.App.WorldCode.Api
 import Linger.App.CoreCode.Cli
+import Linger.Session.CoreCode.Hold
 import Linger.Session.CoreCode.Process
 import Linger.Session.WorldCode.Daemon
 import Linger.Session.WorldCode.Daemon.Writers
@@ -222,6 +223,14 @@ def main (source : Linger.App.Api.Source) (server : Linger.App.Api.Env → IO Li
         | none =>
           serve
         return .done
+  | "__work" :: _ =>
+    match Linger.Session.talk.begun args with
+    | some (id, chan, held) =>
+      daemonEntry do
+          Linger.App.Api.serveWorker id (UInt32.ofNat chan) held
+          return .done
+    | none =>
+      return .usage
   | ["__take-over", report, id, pid] =>
     match pid.toNat? with
     | some pid =>

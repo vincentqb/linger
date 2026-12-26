@@ -79,25 +79,34 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   and a connection's `Framer`, whose framing is one bundle, `Linger.Session.framer`, of the spec's
   `Framing`, `Buf` queues, one bundle, `Linger.Session.queue`, what the daemon owes a client, its
   `Outbox`, one bundle, `Linger.Session.outbox`, of the spec's `Outbox`, `Checkpoint`s and end
-  `Record`s, whose store is one bundle, `Linger.Session.store`, the `Handoff` an upgrade carries to
-  the daemon's new image, the `Names` that lead to sessions' IDs, the `Claim`s of their locks and
-  the plan that moves an older linger's sessions into this one's state (`Migrate`), whose directory
-  is one bundle, `Linger.Session.names`, the `Sockets` a daemon listens on, and how a
-  daemon runs its program and itself, its `Start`, its ending, its polls, its off-loop writes and
-  its upgrade, one bundle, `Linger.Session.process` (`CoreCode/`);
-  `WorldCode/` holds the daemon, the attach client, checkpoint files, state paths, keyed by ID,
-  the names directory and the move of an older linger's sessions out of `/tmp`
-  (`WorldCode/Migrate.lean`). `CoreSpec/Migrate.lean`, which `CoreSpec.lean` imports, holds what
-  a move reads of the old place and the target and the plan it makes, which
-  `state_moves_whole` states. `CoreSpec/Names.lean`, which `CoreSpec.lean` imports, holds how
-  daemons and offline readers claim a session's locks and the names that lead to sessions' IDs,
-  with the names directory. `CoreSpec/Values.lean`, which `CoreSpec.lean` imports, holds the values
-  a session exchanges, a start's answer, how its processes end, the wire and the end record's
-  bytes. `CoreSpec/Formats.lean`, over `CoreSpec.lean`, states that every format linger writes
-  reads back, and reads what older lingers wrote. `CoreSpec/Frozen.lean` holds what older lingers
-  wrote, byte for byte, which `formats_round_trip` and `names_one_to_one` state read as each
-  meant; a new format adds its frozen reference there, from the build that writes it, and raises
-  its kind's `version`.
+  `Record`s, whose store is one bundle, `Linger.Session.store`, the `Handoff` a session packs into
+  for its next worker, how a session's holder and its worker talk, the notes of what a round did,
+  the holder's machine and a worker's start (`Hold`), four bundles, `Linger.Session.talk`,
+  `Linger.Session.eventNotes`, `Linger.Session.holder` and `Linger.Session.worker`, the `Names` that
+  lead to sessions' IDs, the `Claim`s of their locks and the plan that moves an older linger's
+  sessions into this one's state (`Migrate`), whose directory is one bundle, `Linger.Session.names`,
+  the `Sockets` a daemon listens on, and how a daemon runs its program and itself, its `Start`, its
+  ending, its polls, its off-loop writes and its upgrade, one bundle, `Linger.Session.process`
+  (`CoreCode/`); `WorldCode/` holds the daemon, its start, its adoption by a new image and its
+  worker's start (`WorldCode/Daemon.lean`), the loop of its holder (`Daemon/Hold.lean`), of its
+  worker (`Daemon/Loop.lean`) and the threads both hand calls to (`Daemon/Writers.lean`), the attach
+  client, checkpoint files, state paths, keyed by ID, the names directory and the move of an older
+  linger's sessions out of `/tmp` (`WorldCode/Migrate.lean`). `CoreSpec/Hold.lean`, over
+  `CoreSpec.lean`, holds what a session's holder and its worker tell each other and what each does
+  about it, with the eight headlines of part 8, and `CoreSpec/Wrong/Hold.lean` their wrong parts.
+  `CoreSpec/Migrate.lean`, which `CoreSpec.lean` imports, holds what a move reads of the old place
+  and the target and the plan it makes, which `state_moves_whole` states. `CoreSpec/Names.lean`,
+  which `CoreSpec.lean` imports, holds how daemons and offline readers claim a session's locks and
+  the names that lead to sessions' IDs, with the names directory. `CoreSpec/Values.lean`, which
+  `CoreSpec.lean` imports, holds the values a session exchanges, a start's answer, how its processes
+  end, the wire and the end record's bytes. `CoreSpec/Formats.lean`, over `CoreSpec.lean`, states
+  that every format linger writes reads back, and reads what older lingers wrote.
+  `CoreSpec/Frozen.lean` holds what older lingers wrote, byte for byte, which `formats_round_trip`
+  and `names_one_to_one` state read as each meant; a new format adds its frozen reference there,
+  from the build that writes it, and raises its kind's `version`. A note of what a round did is
+  frozen there too, and `CoreSpec/Hold.lean` spells the words a holder and its worker talk in byte
+  for byte, as `talk_frozen` states: a holder keeps to its first version while its program runs, so
+  a later linger's worker reads and says those words to it.
 - `Linger/Selector/`: interactive selection: `Key` bindings of the `input` package's keys and
   the `Picker`, which ranks names with the `fuzzy` package, one bundle, `Linger.Selector.impl`, of
   the spec's `Machine` (`CoreCode/Picker.lean`); `WorldCode.lean` runs the picker on a terminal.
@@ -166,22 +175,21 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   the bytes a program reads of a client's events (`Input`, `CoreCode/Encode.lean`), `terminal`,
   the VT toolkit (`Terminal`): the emulator `Vt`, `Render`, streaming `Replay`, child-facing
   `Mediation` and safe `Title` updates, and `os`, the operating system (`Os`): `WorldSpec.lean`
-  holds the foreign declarations and the world claims the bounded waits, an upgrade's exec, what
-  an exec takes and hands on, the names of sessions, a session's ending, the signals a daemon hears
-  and a report of what a process listens on rest on,
-  `c/shim.c` the C they bind, `WorldCode.lean` the checked surface callers use,
+  holds the foreign declarations and the world claims the bounded waits, an upgrade's exec, what an
+  exec takes and hands on, the pair of sockets a holder and its worker talk over, the names of
+  sessions, a session's ending, the signals a daemon hears and a report of what a process listens on
+  rest on, `c/shim.c` the C they bind, `WorldCode.lean` the checked surface callers use,
   `CoreCode/Wait.lean` the bounded wait, `CoreCode/Tool.lean` how long a tool it runs may take,
   `CoreCode/Write.lean` what a full write does after each attempt, `CoreCode/Listen.lean` how a
-  report reads the system's socket tables, `CoreCode/Lack.lean` what a host without `/proc`
-  keeps from a daemon, `CoreCode/Tail.lean` what a talk keeps of a command's standard error, and
-  `WorldCode/Command.lean` the commands it runs, each on pipes whose ends it keeps and reaped by
-  it, a transport's as a talk; its test
-  driver, `oschecks` (`OsChecks.lean`), runs the checks of its world claims, which wait under the
-  hang guard of `WorldCode/Checks/Guard.lean`, as linger's checks, suites and smoke tests do, and
-  start a program with an environment of their own as it gives one (`Os.Checks.envWith`). The
-  challenge library trusts every module outside linger's package, and linger's headlines may name a
-  package's parts, which its own headlines claim. Build one alone with `../../lake build` in its
-  directory; it shares linger's `.lake/packages`.
+  report reads the system's socket tables, `CoreCode/Lack.lean` what a host without `/proc` keeps
+  from a daemon, `CoreCode/Tail.lean` what a talk keeps of a command's standard error, and
+  `WorldCode/Command.lean` the commands it runs, each on pipes whose ends it keeps and reaped by it,
+  a transport's as a talk; its test driver, `oschecks` (`OsChecks.lean`), runs the checks of its
+  world claims, which wait under the hang guard of `WorldCode/Checks/Guard.lean`, as linger's
+  checks, suites and smoke tests do, and start a program with an environment of their own as it
+  gives one (`Os.Checks.envWith`). The challenge library trusts every module outside linger's
+  package, and linger's headlines may name a package's parts, which its own headlines claim. Build
+  one alone with `../../lake build` in its directory; it shares linger's `.lake/packages`.
 - ExactJSON ([vincentqb/exact-json](https://github.com/vincentqb/exact-json)), which linger requires
   from git, with its JSON-RPC (`ExactJSON.RPC`): every JSON text linger reads, `serve`'s lines, a
   host's replies and `ls --porcelain`, it reads as any JSON text (`Value.reader`, as `readSpec`
@@ -285,15 +293,14 @@ size: Lean erases proofs regardless of file placement.
   pure policies of `Linger/Os/CoreCode/Env.lean`, which `scripts/gates.sh` ties to each read, read
   every variable that names a path through `Paths.readPath`, which refuses one that is not UTF-8,
   and run every variable the program reads unset and empty in a suite.
-- Raw OS access belongs in the `os` package: `packages/os/Os/` and `packages/os/c/shim.c`.
-  Every `@[extern]` declaration stays private in `packages/os/Os/WorldSpec.lean`, which declares
-  nothing else but the world claims the waits, the exec, what an exec takes and hands on, the
-  names, the ending, the signals and the report of what a process listens on rest on, and
-  `packages/os/Os/WorldCode.lean`, the one
-  module that imports all of it, wraps each one in `Os.Shell`: it is the surface callers use.
-  Keep the shim to syscalls and errno.
-  Return `-errno` and avoid numeric errno values in Lean. A binding that takes a pid also
-  takes the proof `Os.Shell.checkPid` returns.
+- Raw OS access belongs in the `os` package: `packages/os/Os/` and `packages/os/c/shim.c`. Every
+  `@[extern]` declaration stays private in `packages/os/Os/WorldSpec.lean`, which declares nothing
+  else but the world claims the waits, the exec, what an exec takes and hands on, the pair of
+  sockets, the names, the ending, the signals and the report of what a process listens on rest on,
+  and `packages/os/Os/WorldCode.lean`, the one module that imports all of it, wraps each one in
+  `Os.Shell`: it is the surface callers use. Keep the shim to syscalls and errno. Return `-errno`
+  and avoid numeric errno values in Lean. A binding that takes a pid also takes the proof
+  `Os.Shell.checkPid` returns.
 - Validate session names without rewriting them before paths; fuzzy matching
   belongs only in interactive selection. Freeze each poll loop's fd set.
   Compose displays through `Title.compose` and `Status.summary` in the order
@@ -324,12 +331,14 @@ size: Lean erases proofs regardless of file placement.
 
 ## Scope and maintenance
 
-One daemon per session. No windows, tabs, splits, shared server, process-tree
-restoration, retained images or terminfo negotiation. An upgrade replaces a daemon's image in
-place and restores nothing. Creation in a selector
-must be an explicit highlighted choice. Attaching inside a session may nest;
-never silently switch sessions. Terminal handback clears the title; do not
-introduce a title stack. Keep documentation factual and concise.
+One daemon per session, two processes: its holder keeps the program and its terminal, does next to
+nothing else and never changes while the program runs, and its worker does the rest and may end at
+any instant, so what a session cannot lose goes to the holder before anyone sees it. No windows,
+tabs, splits, shared server, process-tree restoration, retained images or terminfo negotiation. An
+upgrade replaces a worker's image in place and restores nothing. Creation in a selector must be an
+explicit highlighted choice. Attaching inside a session may nest; never silently switch sessions.
+Terminal handback clears the title; do not introduce a title stack. Keep documentation factual and
+concise.
 
 Use one writer per tree and a separate worktree for another writer. Copy into
 a fresh destination. Commit verified changes as `step N: <summary>`, with N in the

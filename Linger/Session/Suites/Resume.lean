@@ -12,6 +12,7 @@ import Linger.App.CoreCode.Client
 import Linger.App.CoreCode.Cli
 public import Linger.Session.CoreCode.Machine -- shake: keep (the compiler unfolds `impl.State` publicly)
 public import Linger.Session.CoreSpec
+import Linger.Session.Suites.Worker
 
 public section
 
@@ -42,15 +43,14 @@ def checkpointRetry : IO Unit := do
   let attempts ← IO.mkRef (0 : Nat)
   let saved ← IO.mkRef ([] : List (String × String))
   let labels := [("description", "kept")]
+  let rt ← Worker.still (Linger.Session.State.boot (Terminal.Vt.Vt.init 20 5) labels [])
   let rt : Linger.Session.Shell.Daemon.Rt Linger.Session.impl :=
-    { st := Linger.Session.State.boot (Terminal.Vt.Vt.init 20 5) labels [], listenFd := 0,
-      ptyFd := 0, childPid := 0, owned := ← IO.mkRef [],
+    { rt with
       saveCkpt := fun st _ => do
         attempts.modify (· + 1)
         if (← attempts.get) == 1 then
           throw (IO.userError "injected save failure")
-        saved.set st.fields,
-      dropCkpt := pure () }
+        saved.set st.fields }
   let interval := Linger.Session.ckptIntervalMs
   let rt ← Linger.Session.Shell.Daemon.pump rt [.ptyOut [65], .tick interval]
   -- the save runs on its own thread; its failure comes back as the next round's event
@@ -70,14 +70,13 @@ not heard end is told late once the process's `lateMs` has passed since it was a
 once, and no longer once it lands. -/
 def savesTold : IO Unit := do
   let attempts ← IO.mkRef (0 : Nat)
+  let rt ← Worker.still (Linger.Session.State.boot (Terminal.Vt.Vt.init 20 5) [] [])
   let rt : Linger.Session.Shell.Daemon.Rt Linger.Session.impl :=
-    { st := Linger.Session.State.boot (Terminal.Vt.Vt.init 20 5) [] [], listenFd := 0, ptyFd := 0,
-      childPid := 0, owned := ← IO.mkRef [],
+    { rt with
       saveCkpt := fun _ _ => do
         attempts.modify (· + 1)
         if (← attempts.get) == 1 then
-          throw (IO.userError "injected save failure"),
-      dropCkpt := pure () }
+          throw (IO.userError "injected save failure") }
   let interval := Linger.Session.ckptIntervalMs
   let wait := Linger.Session.process.lateMs
   let told := fun (rt : Linger.Session.Shell.Daemon.Rt Linger.Session.impl) (key : String) =>
@@ -1362,9 +1361,10 @@ private def overtakenAttach (a : Env) (name : String) (finish : UInt32 → Strin
       whileStopped client do
           let some pid := daemon | return (false, false)
           finish pid fifo
+          -- the attach counts a daemon that ended among the living until it is reaped
           let gone ←
-            await s!"the daemon of {name} to end and let the name go" do
-                return (← hasEnded pid) && (← lockFree s!"{a.dir}/{name}.lock")
+            await s!"the daemon of {name} to end, reaped, and let the name go" do
+                return !(← Os.Shell.alive pid) && (← lockFree s!"{a.dir}/{name}.lock")
           try
             IO.FS.removeFile fifo
           catch _ =>
@@ -1954,13 +1954,13 @@ private def soon (ms : Nat) (p : IO Bool) : IO Bool := do
       return ← p
   return false
 
-/-- A crash while the daemon saves leaves the previous checkpoint or the new one at the path,
-whole, and an end record that decodes (`Disk.Durable`, whose flushes only a power cut could
-test, which no suite makes). Each save is the one a last detach asks for once the description
-changed. The daemon is killed with SIGKILL while a FIFO at the temporary sibling holds a save
-open before it writes a byte, and then, over a checkpoint of a full history ring, at three points
-of a save: just after it is asked for, once its temporary sibling appears, and once the new
-checkpoint is in place, when only the directory's flush may remain. -/
+/-- A crash while the daemon saves leaves the previous checkpoint or the new one at the path, whole,
+and an end record that decodes (`Disk.Durable`, whose flushes only a power cut could test, which no
+suite makes). Each save is the one a last detach asks for once the description changed. The daemon
+is killed (`Served.crash`) while a FIFO at the temporary sibling holds a save open before it writes
+a byte, and then, over a checkpoint of a full history ring, at three points of a save: just after it
+is asked for, once its temporary sibling appears, and once the new checkpoint is in place, when only
+the directory's flush may remain. -/
 private def durableChecks (e : Env) : IO Unit := do
   let name := "durable"
   let path := s!"{e.dir}/{name}.ckpt"
@@ -2011,7 +2011,7 @@ private def durableChecks (e : Env) : IO Unit := do
     let _ ← e.awaitClients name 1
     client.type s!"echo GEN-$(({gen}+0))\r"
     let _ ← client.awaitNeedle s!"GEN-{gen}"
-    let daemon ← e.daemon name
+    let daemon ← e.served name
     let gone ←
       try
         client.detach
@@ -2025,7 +2025,7 @@ private def durableChecks (e : Env) : IO Unit := do
             pure true
         match daemon with
         | some held =>
-          signalEnds held 9 "the killed daemon to be gone"
+          held.crash name
         | none =>
           pure false
       finally

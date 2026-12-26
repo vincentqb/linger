@@ -278,6 +278,11 @@ theorem queue_exact_rejects_uncounted :
         Pty.Delivers reads → Buf.QueueExact (Buf.Queue.uncounted Session.queue) reads :=
   Buf.queue_exact_rejects_uncounted_holds
 
+theorem queue_exact_rejects_admits_all :
+    ¬∀ (reads : Pty.Mode → ByteArray → ByteArray),
+        Pty.Delivers reads → Buf.QueueExact (Buf.Queue.admitsAll Session.queue) reads :=
+  Buf.queue_exact_rejects_admits_all_holds
+
 theorem outbox_exact :
     Session.Outbox.Exact Session.outbox Session.wire Replay.start Vt.Vt.colCount Vt.Vt.rowCount
       Vt.Vt.pushes Vt.Vt.takes Render.sbRows :=

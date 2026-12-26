@@ -81,16 +81,13 @@ def KillWaits.of {V Plan : Type} (M : Session.Machine V Plan) (P : Session.Proce
   KillWaits M.boot M.load M.step M.client? M.peers P
 
 /-- **An upgrade carries the session over** (`UpgradeContinues`), of a session machine `M`: how it
-boots, loads a handoff, steps and saves one, the terminal and record fields its snapshot holds,
-its record, which its `info` answer lists, its status, its connections, the tick it asks for and
-its scanner. -/
+boots, loads a handoff, steps and saves one. -/
 @[expose, reducible]
 def UpgradeContinues.of {V Plan : Type} (init : Nat → Nat → V) (feed : V → List UInt8 → V)
     (resize : V → Nat → Nat → V) (quiesce : V → V) (decodable : V → Prop)
     (M : Session.Machine V Plan) (P : Session.Process) (K : Client.Policy V)
     (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat) : Prop :=
-  UpgradeContinues init feed resize quiesce decodable M.boot M.load M.step M.save M.screen M.own
-    M.record M.status M.peers M.wake M.scan P K exec
+  UpgradeContinues init feed resize quiesce decodable M.boot M.load M.step M.save P K exec
 
 /-- **A view changes only on an event that changes its meaning** (`ViewsStable`), of a session
 machine `M`: how it steps and its status. -/

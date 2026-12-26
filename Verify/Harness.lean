@@ -2030,16 +2030,16 @@ def Env.program (e : Env) (name : String) (extra : Array (String × Option Strin
     return none
   pin program.toUInt32 (e.owns program.toUInt32)
 
-/-- The daemon behind `name`, pinned (`Os.Shell.pin`) once judged one of this suite's own
-(`Env.owns`), which the caller closes. `linger ls` is answered over `<LINGER_DIR>/<name>.sock`, so
-the reply comes from this directory's daemon. Its `pid` is the program's, and the daemon is the
-program's parent, read with `ps -o ppid=` (the same on Linux and macOS) while the program is pinned
-and owned (`Env.program`), and taken only once the pin still reaches it, so that the parent read is
-that program's, whose id no other process holds until it is reaped. `none` when no daemon answers,
-or when the program or its parent is not the suite's own. `getcwdOf` cannot identify it:
-`spawnDetached` does not chdir. Under the extra environment `extra`, the session is the one that
-environment's listing names. -/
-def Env.daemon (e : Env) (name : String) (extra : Array (String × Option String) := #[]) :
+/-- The holder of the session `name` (`Linger.Session.Hold`), the process that keeps its program and
+its terminal, pinned (`Os.Shell.pin`) once judged one of this suite's own (`Env.owns`), which the
+caller closes. `linger ls` is answered over `<LINGER_DIR>/<name>.sock`, so the reply comes from this
+directory's daemon. Its `pid` is the program's, and the holder is the program's parent, read with
+`ps -o ppid=` (the same on Linux and macOS) while the program is pinned and owned (`Env.program`),
+and taken only once the pin still reaches it, so that the parent read is that program's, whose id no
+other process holds until it is reaped. `none` when no daemon answers, or when the program or its
+parent is not the suite's own. `getcwdOf` cannot identify it: `spawnDetached` does not chdir. Under
+the extra environment `extra`, the session is the one that environment's listing names. -/
+def Env.holder (e : Env) (name : String) (extra : Array (String × Option String) := #[]) :
     IO (Option Pin) := do
   let some held ← e.program name extra | return none
   try
@@ -2050,6 +2050,74 @@ def Env.daemon (e : Env) (name : String) (extra : Array (String × Option String
     pin parent.toUInt32 (e.owns parent.toUInt32)
   finally
     held.close
+
+/-- The worker of the holder `holder`, which serves its session: its child that `ps` lists with the
+words that begin a worker (`Session.talk`); `none` while it has none, as between a worker's end and
+the next one's start, and of a daemon of a linger that serves its session itself, as those before
+step 607 do. -/
+def workerOf (holder : UInt32) : IO (Option UInt32) := do
+  let out ←
+    IO.Process.output { cmd := "ps", args := #["-A", "-o", "pid=", "-o", "ppid=", "-o", "args="] }
+  return (lines out.stdout).findSome? fun line =>
+      match (line.splitOn " ").filter (· != "") with
+      | pid :: parent :: words =>
+        if parent == toString holder && words.contains "__work" then pid.toNat?.map (·.toUInt32)
+        else none
+      | _ => none
+
+/-- The processes of the daemon of a session, each pinned (`Os.Shell.pin`) once judged one of this
+suite's own (`Env.owns`). -/
+structure Served where
+  /-- The one that keeps the session's program (`Env.holder`). -/
+  holder : Pin
+  /-- The one that serves the session (`workerOf`), `none` where the holder does. -/
+  worker : Option Pin
+
+/-- The pids of the daemon's processes, the holder's first. -/
+def Served.pids (s : Served) : List UInt32 := s.holder.pid :: (s.worker.map (·.pid)).toList
+
+/-- Close the pins. -/
+def Served.close (s : Served) : IO Unit := do
+  if let some worker := s.worker then
+    worker.close
+  s.holder.close
+
+/-- The processes of the daemon behind the session `name`, which the caller closes: `none` when no
+daemon answers, or when one of the processes they are found by is not the suite's own. -/
+def Env.served (e : Env) (name : String) (extra : Array (String × Option String) := #[]) :
+    IO (Option Served) := do
+  let some holder ← e.holder name extra | return none
+  let found : IO (Option Served) := do
+    let some pid ← workerOf holder.pid | return some { holder, worker := none }
+    unless ← holder.alive do
+      return none
+    return (← pin pid (e.owns pid)).map fun worker => { holder, worker := some worker }
+  match ← found.toBaseIO with
+  | .ok (some served) =>
+    return some served
+  | .ok none =>
+    holder.close
+    return none
+  | .error err =>
+    holder.close
+    throw err
+
+/-- The pid of the holder of the session `name`, its program's parent, judged one of this suite's
+own while pinned: for a check that compares it, as every worker of the session keeps it. -/
+def Env.holderPid (e : Env) (name : String) : IO (Option UInt32) := do
+  let some holder ← e.holder name | return none
+  holder.close
+  return some holder.pid
+
+/-- The daemon that serves the session `name`, pinned, which the caller closes: the worker of the
+session's holder, which answers its clients, keeps its terminal's screen and saves it, or, of a
+session that has no worker, its holder (`Env.served`). -/
+def Env.daemon (e : Env) (name : String) (extra : Array (String × Option String) := #[]) :
+    IO (Option Pin) := do
+  let some served ← e.served name extra | return none
+  let some worker := served.worker | return some served.holder
+  served.holder.close
+  return some worker
 
 /-- `f` with the daemon behind `name` pinned (`Env.daemon`), the pin closed after: `none` when no
 daemon of the suite's own answers. -/
@@ -2198,16 +2266,29 @@ def Env.daemonThreadsUserMs (e : Env) (name : String) : IO (Option (List (String
   finally
     held.close
 
-/-- SIGKILL the daemon behind `name` through its pin (`Env.daemon`), leaving its socket as a real
-crash does. `true` iff a daemon was found, pinned as the suite's own, signalled, and is gone after.
-The listing path—not the test harness—must classify and safely clean the stale socket. -/
+/-- SIGKILL the daemon's processes, the session `name`'s, through their pins, leaving its socket as
+a real crash does: whether each was signalled, and is gone after. The worker stops first
+(`sigstop`), so that it does not outlive its holder by the save it then makes: a crash takes both at
+once, and makes none. -/
+def Served.crash (s : Served) (name : String) : IO Bool := do
+  -- SIGKILL: no cleanup, no checkpoint drop — a crash, not an exit; the holder is the job of a
+  -- shell that has ended (init's child, not ours), so init reaps a SIGKILLed one, and then its
+  -- worker, which the pins then no longer reach
+  if let some worker := s.worker then
+    discard <| worker.signal sigstop
+  let ended ← signalEnds s.holder sigkill s!"the holder of '{name}', killed, to be gone"
+  let some worker := s.worker | return ended
+  return (← signalEnds worker sigkill s!"the worker of '{name}', killed, to be gone") && ended
+
+/-- SIGKILL the daemon behind `name` (`Served.crash`): `true` iff a daemon was found, pinned as the
+suite's own, signalled, and is gone after. The listing path—not the test harness—must classify and
+safely clean the stale socket. -/
 def Env.crashDaemon (e : Env) (name : String) : IO Bool := do
-  -- SIGKILL: no cleanup, no checkpoint drop — a crash, not an exit; the daemon is the job of a
-  -- shell that has ended (init's child, not ours), so init reaps a SIGKILLed one, which the pin
-  -- then no longer reaches
-  let ended ←
-    e.withDaemon name (signalEnds · sigkill s!"the daemon of '{name}', killed, to be gone")
-  return ended.getD false
+  let some served ← e.served name | return false
+  try
+    served.crash name
+  finally
+    served.close
 
 /-- A linger command that runs beside its check, which reads what the command says on its standard
 error while it runs (`Env.beside`). -/

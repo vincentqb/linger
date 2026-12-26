@@ -1,6 +1,6 @@
 # What the program writes to a terminal: every use of standard output's descriptor, each raw
 # write with whose bytes it writes (the ties above and below pin each argument). Linger's own
-# bytes are printers `writes_clean` (Challenge part 9) proves clean, and its titles and handback
+# bytes are printers `writes_clean` (Challenge part 10) proves clean, and its titles and handback
 # the sequences the terminal package's `writes_stated` states; the session's own are its output
 # and the repaint of its screen. A new write joins this list, and the headline when its bytes are
 # linger's own.

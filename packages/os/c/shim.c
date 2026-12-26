@@ -411,6 +411,15 @@ LEAN_EXPORT lean_obj_res linger_disable_thp(void) {
     return lean_io_result_mk_ok(lean_box_uint64((uint64_t)r));
 }
 
+/* linger_no_core : IO Unit  (soft RLIMIT_CORE 0, the hard one as it was) */
+LEAN_EXPORT lean_obj_res linger_no_core(void) {
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_CORE, &rl) < 0) return io_err("getrlimit");
+    rl.rlim_cur = 0;
+    if (setrlimit(RLIMIT_CORE, &rl) < 0) return io_err("setrlimit");
+    return io_ok_unit();
+}
+
 /* -------------------------------------------------------------------- */
 /* fds                                                                   */
 
@@ -801,26 +810,30 @@ static lean_obj_res piped_started(pid_t pid, int input, int output, int errors) 
     return lean_io_result_mk_ok(started);
 }
 
-/* linger_spawn_piped : @& String -> @& Array String -> Bool
+/* linger_spawn_piped : @& String -> @& Array String -> Bool -> Bool
  *                   -> IO (Except (UInt8 × String) (UInt64 × UInt64))
- * fork+execve a child with PATH lookup, its standard input, output and error
- * each a pipe, with this process's environment and directory. Returns
- * (pid<<32 | input, output<<32 | errors): this process's ends, the write end of
- * the child's input and the read ends of its output and error, each
- * close-on-exec, so no other program this process starts inherits one, and
+ * fork+execve a child with PATH lookup, with this process's environment and
+ * directory and, with `piped`, its standard input, output and error each a
+ * pipe. Returns (pid<<32 | input, output<<32 | errors): this process's ends,
+ * the write end of the child's input and the read ends of its output and error,
+ * each close-on-exec, so no other program this process starts inherits one, and
  * blocking. With `isolated` the child leads a new session and process group;
  * otherwise it shares this process's, and its terminal. As spawn_reset says,
  * the child starts with every signal at its default action, none blocked, its
  * opt-out of transparent huge pages cleared and no descriptor open but 0, 1
- * and 2.
+ * and 2. Without `piped` its input, output and error are this process's, and it
+ * keeps this process's opt-out and, at its number, each descriptor of this
+ * process's that is not close-on-exec; the call then returns once it forked,
+ * waiting for no exec, `input` the read end of the child's report pipe
+ * (linger_spawn_report) and the other ends 0xFFFFFFFF.
  *
- * A program that cannot start is answered Except.error (why, the OS's words) as
+ * With `piped`, a program that cannot start is answered Except.error (why, the OS's words) as
  * linger_spawn_pty answers it: why 2 no such program, 3 found but not runnable,
  * 4 found but given more words and environment than an exec takes (E2BIG). The
  * other setup failures throw. Between fork and exec the child makes only
  * async-signal-safe calls, everything it needs built before the fork. */
 LEAN_EXPORT lean_obj_res linger_spawn_piped(b_lean_obj_arg prog, b_lean_obj_arg args,
-                                         uint8_t isolated) {
+                                         uint8_t isolated, uint8_t piped) {
     /* argv/env must be materialized before fork: no allocation after. */
     size_t nargs = lean_array_size(args);
     char **argv = exec_argv(prog, args);
@@ -846,7 +859,7 @@ LEAN_EXPORT lean_obj_res linger_spawn_piped(b_lean_obj_arg prog, b_lean_obj_arg 
      * this process keeps the other. Both ends are above 2, the slots spawn_pipe
      * holds until the fork. */
     int in[2] = { -1, -1 }, out[2] = { -1, -1 }, err[2] = { -1, -1 };
-    if (cloexec_pipe(in) < 0 || cloexec_pipe(out) < 0 || cloexec_pipe(err) < 0) {
+    if (piped && (cloexec_pipe(in) < 0 || cloexec_pipe(out) < 0 || cloexec_pipe(err) < 0)) {
         int e = errno;
         close_ends(in); close_ends(out); close_ends(err);
         close(errPipe[0]); close(errPipe[1]);
@@ -868,15 +881,19 @@ LEAN_EXPORT lean_obj_res linger_spawn_piped(b_lean_obj_arg prog, b_lean_obj_arg 
     if (pid == 0) {
         /* child: no handler of this process's runs here once the dispositions are
          * reset, and dup2 leaves 0, 1 and 2 open across the exec */
-        spawn_reset(1, 1, 0, 1, errPipe[1], limit);
+        spawn_reset(1, 1, 0, piped, errPipe[1], limit);
         if (isolated && setsid() < 0) spawn_fail(errPipe[1], "setsid", errno);
-        if (dup2(in[0], 0) < 0 || dup2(out[1], 1) < 0 || dup2(err[1], 2) < 0)
+        if (piped && (dup2(in[0], 0) < 0 || dup2(out[1], 1) < 0 || dup2(err[1], 2) < 0))
             spawn_fail(errPipe[1], "dup2", errno);
-        spawn_reset(0, 0, 1, 0, errPipe[1], limit);
+        spawn_reset(0, 0, piped, 0, errPipe[1], limit);
         exec_search(argv, shargv, envp, path);
         spawn_fail(errPipe[1], "execve", errno);
     }
     close(errPipe[1]);
+    if (!piped) {
+        free(argv); free(shargv);
+        return piped_started(pid, errPipe[0], -1, -1);
+    }
     close(in[0]); close(out[1]); close(err[1]);
     struct spawn_err rec;
     int failed = spawn_report(errPipe[0], &rec);
@@ -894,6 +911,22 @@ LEAN_EXPORT lean_obj_res linger_spawn_piped(b_lean_obj_arg prog, b_lean_obj_arg 
         return io_err_code(buf, rec.code);
     }
     return piped_started(pid, in[1], out[0], err[0]);
+}
+
+/* linger_spawn_report : UInt32 -> IO (Option String)
+ * What a child that linger_spawn_piped forked without `piped` said on its
+ * report pipe, whose read end is `fd`: the step that failed and the OS's words,
+ * or none, for a child yet to exec, one whose exec went and one that was killed
+ * before. Never waits. */
+LEAN_EXPORT lean_obj_res linger_spawn_report(uint32_t fd) {
+    if (set_nonblock((int)fd) < 0) return io_err("fcntl");
+    struct spawn_err rec;
+    if (!spawn_report((int)fd, &rec)) return lean_io_result_mk_ok(lean_box(0));
+    char buf[160];
+    snprintf(buf, sizeof buf, "%s: %s", rec.stage, strerror(rec.code));
+    lean_object *said = lean_alloc_ctor(1, 1, 0);
+    lean_ctor_set(said, 0, lean_mk_string(buf));
+    return lean_io_result_mk_ok(said);
 }
 
 /* linger_winsize_get : UInt32 -> IO UInt64   (cols<<32 | rows) */
@@ -1615,53 +1648,35 @@ LEAN_EXPORT lean_obj_res linger_signal_read(uint32_t fd) {
     return lean_io_result_mk_ok(arr);
 }
 
-/* linger_exec_image : @& String -> @& Array String -> @& Array UInt32 -> IO Unit
+/* linger_close_on_exec : UInt32 -> Bool -> IO Unit
+ * Whether the descriptor fd closes as this process, or a child it forks, execs: fcntl's
+ * F_SETFD, whose one flag is FD_CLOEXEC. */
+LEAN_EXPORT lean_obj_res linger_close_on_exec(uint32_t fd, uint8_t closes) {
+    if (fcntl((int)fd, F_SETFD, closes ? FD_CLOEXEC : 0) < 0) return io_err("fcntl(F_SETFD)");
+    return lean_io_result_mk_ok(lean_box(0));
+}
+
+/* linger_exec_image : @& String -> @& Array String -> IO Unit
  * Replace this process's image with the program at `prog`, by execve, with `args` after it as
  * its words and this process's environment. execve keeps the process's id, its children and
- * every descriptor not marked close-on-exec: each of `keep` is unmarked first, so it stays open
- * at its number. The signals the signal pipe carries are blocked in the calling thread first
- * (block_piped), whose mask the new image begins with, every thread of it, so one that comes
- * before the new image installs its handlers waits for them, pending, which the exec keeps,
- * instead of taking its default action (linger_signal_pipe unblocks them); until the exec ends
- * them, the image's other threads take them as before, and their handlers write to the pipe the
- * new image adopts. Returns only when the exec fails: it then marks close-on-exec again on each of
- * `keep` it unmarked, puts the mask back as it was, and fails with execve's errno, so the image
- * carries on as it was. */
-LEAN_EXPORT lean_obj_res linger_exec_image(b_lean_obj_arg prog, b_lean_obj_arg args,
-                                         b_lean_obj_arg keep) {
+ * every descriptor not marked close-on-exec (linger_close_on_exec). The signals the signal pipe
+ * carries are blocked in the calling thread first (block_piped), whose mask the new image begins
+ * with, every thread of it, so one that comes before the new image installs its handlers waits
+ * for them, pending, which the exec keeps, instead of taking its default action
+ * (linger_signal_pipe unblocks them); until the exec ends them, the image's other threads take
+ * them as before, and their handlers write to the pipe the new image adopts. Returns only when
+ * the exec fails: it then puts the mask back as it was and fails with execve's errno, so the
+ * image carries on as it was. */
+LEAN_EXPORT lean_obj_res linger_exec_image(b_lean_obj_arg prog, b_lean_obj_arg args) {
     char **argv = exec_argv(prog, args);
     if (!argv) return io_msg("exec: out of memory");
-    size_t n = lean_array_size(keep);
-    int *cleared = calloc(n + 1, sizeof(int));
-    if (!cleared) {
-        free(argv);
-        return io_msg("exec: out of memory");
-    }
     sigset_t before;
     pthread_sigmask(SIG_SETMASK, NULL, &before);
     block_piped();
-    int e = 0;
-    size_t done = 0;
-    for (; done < n; done++) {
-        int fd = (int)lean_unbox_uint32(lean_array_get_core(keep, done));
-        int flags = fcntl(fd, F_GETFD);
-        if (flags < 0 || fcntl(fd, F_SETFD, flags & ~FD_CLOEXEC) < 0) {
-            e = errno;
-            break;
-        }
-        cleared[done] = flags & FD_CLOEXEC;
-    }
     extern char **environ;
-    if (!e) {
-        execve(lean_string_cstr(prog), argv, environ);
-        e = errno;
-    }
-    for (size_t i = 0; i < done; i++) {
-        int fd = (int)lean_unbox_uint32(lean_array_get_core(keep, i));
-        if (cleared[i]) fcntl(fd, F_SETFD, FD_CLOEXEC);
-    }
+    execve(lean_string_cstr(prog), argv, environ);
+    int e = errno;
     pthread_sigmask(SIG_SETMASK, &before, NULL);
-    free(cleared);
     free(argv);
     return io_err_code("execve", e);
 }

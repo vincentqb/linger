@@ -367,15 +367,4 @@ theorem saves_shown_holds : SavesShown.of impl := by
   · have hend := reach_unended (fun _ _ _ l => Handoff.load_unended l) fresh reached
     exact ite_cond_congr (propext ⟨fun h => ⟨rfl, h.2⟩, fun h => ⟨hend, h.2⟩⟩)
 
-/-- **A landing asks for nothing but messages**, of linger's session machine: each effect of a
-save's landing (`.checkpointSaved`) sends a connection a message (`Driver.isSend`), what it tells an
-attached client of the session's saves (`showSaves`), so that an upgrade, which hands the landing
-over and steps nothing before its exec, leaves the new image to owe each of them
-(`Driver.toldWithin`) and loses none. -/
-theorem impl_landing_sends (s : State) (wall : Nat) :
-    (impl.step s (.checkpointSaved wall)).2.all Driver.isSend = true :=
-  List.all_eq_true.mpr fun eff h => by
-    obtain ⟨-, -, -, -, rfl⟩ := step_saves_sends s _ (.inr (.inl ⟨wall, rfl⟩)) eff h
-    rfl
-
 end Linger.Session

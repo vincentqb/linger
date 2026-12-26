@@ -30,7 +30,9 @@ the file a descriptor holds from the one a path names, which a lock that its hol
 rests on (`Os.Shell.flock`), `Signal.Group` that a signal to a process group reaches every
 member, which a session's ending rests on (`Os.Shell.signalGroup`), `Signal.Piped` that the
 signal pipe's reads tell each kind of signal that came, none twice in a read, which a daemon's
-stop rests on (`Os.Shell.signalRead`), and `Listen.Reports` that what `Os.Shell.listening`
+stop rests on (`Os.Shell.signalRead`), `Channel.Kept` that a pair of sockets gives what was written
+to it whatever became of the writer, which a session that outlives its worker rests on
+(`Os.Shell.socketPair`), and `Listen.Reports` that what `Os.Shell.listening`
 reports a process listens on is exactly what it holds, which says that linger listens on no IP
 port. -/
 
@@ -41,6 +43,9 @@ private opaque ignoreSighup : IO Unit
 
 @[extern "linger_disable_thp"]
 private opaque disableThp : IO Int64
+
+@[extern "linger_no_core"]
+private opaque noCore : IO Unit
 
 @[extern "linger_close"]
 private opaque close (fd : UInt32) : IO Unit
@@ -64,8 +69,11 @@ private opaque spawnPty (cols rows : UInt32) (cwd : @& String) (prog : @& String
     (dispositions mask descriptors hugePages : Bool) : IO (Except (UInt8 × String) UInt64)
 
 @[extern "linger_spawn_piped"]
-private opaque spawnPiped (prog : @& String) (args : @& Array String) (isolated : Bool) :
+private opaque spawnPiped (prog : @& String) (args : @& Array String) (isolated piped : Bool) :
     IO (Except (UInt8 × String) (UInt64 × UInt64))
+
+@[extern "linger_spawn_report"]
+private opaque spawnReport (fd : UInt32) : IO (Option String)
 
 @[extern "linger_winsize_get"]
 private opaque winsizeGet (fd : UInt32) : IO UInt64
@@ -135,9 +143,11 @@ private opaque signalRead (fd : UInt32) : IO ByteArray
 @[extern "linger_environ"]
 private opaque environ : IO (Array ByteArray)
 
+@[extern "linger_close_on_exec"]
+private opaque closeOnExec (fd : UInt32) (closes : Bool) : IO Unit
+
 @[extern "linger_exec_image"]
-private opaque execImage (prog : @& String) (args : @& Array String) (keep : @& Array UInt32) :
-    IO Unit
+private opaque execImage (prog : @& String) (args : @& Array String) : IO Unit
 
 @[extern "linger_kill_group"]
 private opaque killGroup (pgid sig : UInt32) (valid : 1 < pgid ∧ pgid ≤ 0x7FFFFFFF) : IO Bool
@@ -383,6 +393,19 @@ def Whole (received : Nat → List (List UInt8) → List (List UInt8)) : Prop :=
   ∀ cap sent, (∀ d ∈ sent, d.length ≤ cap) → received cap sent = sent
 
 end Os.Dgram
+
+namespace Os.Channel
+
+/-- A pair of stream sockets (`Os.Shell.socketPair`) gives at one end what was written to the other,
+whatever became of the process that wrote it. `read written` is what the reads of one end hold, in
+order, until they come to the end of its input, once every process that held the other end has
+ended, killed or not, of the bytes `written` that the writes to that end took, in order: exactly
+those bytes. A byte that a write took and no read holds, as though it had gone with its writer,
+falsifies it, and so does one that a read holds twice, out of its order, or that no write took. -/
+@[expose, reducible]
+def Kept (read : List UInt8 → List UInt8) : Prop := ∀ written, read written = written
+
+end Os.Channel
 
 namespace Os.Listen
 

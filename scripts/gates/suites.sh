@@ -29,11 +29,15 @@
 # the process meant:
 #   the shim's tests of the bindings themselves, a kill(2) refused before the call, and the checks
 #   of the claim of a group's signal;
-#   a signal to the process itself;
+#   a signal to the process itself, the delivery suite's, the shim's and the end of the helper that
+#   holds one end of the channel whose claim is checked (`checkChannelKept`);
 #   the group of a child not yet reaped, whose leader keeps its id: the hang guard's, the
 #   harness's, the shim's and the checks';
-#   a shell's own child, which only that shell reaps: the program an upgraded image is handed
-#   (`__upgraded`'s last word) and the job a shell starts before it execs (`checkExecKeeps`);
+#   a shell's own child, which only that shell reaps: the job a shell starts before it execs
+#   (`checkExecKeeps`);
+#   the program of a session, which the target of an upgrade ends before it runs linger and which
+#   its parent, the session's holder or the image an older daemon became, has yet to reap
+#   (`endFirst`);
 #   the remote suite's transports, which signal their parent once `ps` says it still is, a
 #   window as wide as `ps` takes, in which that parent could end and its pid go to another.
 # The list spells each `kill` as `k[i]ll`, which the gate above does not take for a signal.
@@ -48,10 +52,7 @@ signals_want="$(printf '%s\n' \
   'Linger/Os/Suites/Shim.lean: discard <| signalGroup leader 9' \
   'Linger/Os/Suites/Shim.lean: k[i]ll (← getpid) sig' \
   'Linger/Session/Suites/Delivery.lean: k[i]ll (← getpid) 15' \
-  'Linger/Session/Suites/Upgrade.lean: "*'\'' __upgraded '\''*) for a; do pid=$a; done; k[i]ll -9 \"$pid\" ;;\n" ++' \
-  'Linger/Session/Suites/Upgrade.lean: "*'\'' __upgraded '\''*) for a; do pid=$a; done; k[i]ll -9 \"$pid\" ;;\n" ++' \
-  'Linger/Session/Suites/Upgrade.lean: "*'\'' __upgraded '\''*) for a; do pid=$a; done; k[i]ll -9 \"$pid\" ;;\n" ++' \
-  'Linger/Session/Suites/Upgrade.lean: ("for a; do pid=$a; done; k[i]ll -9 \"$pid\"; n=0; " ++' \
+  'Linger/Session/Suites/Upgrade.lean: ("k[i]ll -9 \"$pid\"; n=0; " ++' \
   'Linger/Session/WorldCode/Checks.lean: "k[i]ll \"$1\"'\'' sh \"$child\"\n"' \
   'Linger/Session/WorldCode/Checks.lean: unless ← signalGroup pid first do' \
   'Linger/Session/WorldCode/Checks.lean: discard <| (signalGroup pid 9).toBaseIO' \
@@ -62,6 +63,7 @@ signals_want="$(printf '%s\n' \
   'packages/os/Os/WorldCode/Checks.lean: "k[i]ll \"$1\"'\'' sh \"$child\"\n"' \
   'packages/os/Os/WorldCode/Checks.lean: unless ← Os.Shell.signalGroup pid 15 do' \
   'packages/os/Os/WorldCode/Checks.lean: discard <| (Os.Shell.signalGroup pid 9).toBaseIO' \
+  'packages/os/Os/WorldCode/Checks.lean: Os.Shell.k[i]ll (← Os.Shell.getpid) Os.Shell.sigk[i]ll' \
   'packages/os/Os/WorldCode/Checks/Guard.lean: discard <| (Os.Shell.signalGroup child.pid 9).toBaseIO')"
 [ "$signals_got" = "$signals_want" ] || {
   printf '  lines that signal a process:\n%s\n' "$(printf '%s\n' "$signals_got" | sed 's/^/    /')" >&2
@@ -111,7 +113,7 @@ main_arms() {                                # main_arms FILE: the branches of F
       else { sub(/^  [|] /, "", line); sub(/[[:space:]]*=>.*$/, "", line); print line } }' \
   | tr '\n' ' '
 }
-suites_probes='--probe --winsize-probe --title-probe --title-attach-probe --paths-probe --poll-probe --malformed-server --env-probe --notify --info-server --stream-info-server --nonblocking-stdout --fill-stdout --restart-probe --ancient-daemon send --older-daemon --cutting-daemon --held-daemon --previous-daemon --fence-daemon --notice-probe --discovery-ssh --discovery-leaf --discovery-info --delivery-child --delivery-server --delivery-flood --delivery-signals --api-probe --wait-probe --manager-probe --runner-probe'
+suites_probes='--probe --winsize-probe --title-probe --title-attach-probe --paths-probe --poll-probe --malformed-server --env-probe --notify --info-server --stream-info-server --nonblocking-stdout --fill-stdout --restart-probe --ancient-daemon send --handing-daemon --keeping --brief-worker --take-owed --older-daemon --cutting-daemon --held-daemon --previous-daemon --fence-daemon --notice-probe --discovery-ssh --discovery-leaf --discovery-info --delivery-child --delivery-flood --delivery-signals --api-probe --wait-probe --manager-probe --runner-probe'
 [ "$(main_arms Verify/Main.lean)" = "$suites_probes --suites words " ] \
   || fail "Verify/Main.lean's main has a branch that is neither a probe named in scripts/gates/suites.sh, the batch runner nor a suite run through Verify.Harness.onAllowlist: $(main_arms Verify/Main.lean)"
 [ "$(main_arms Verify/Checks.lean)" = "--clock-probe --holder --children-piped _ " ] \

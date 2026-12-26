@@ -7,21 +7,25 @@ public import Linger.App.CoreCode.Serve
 public import Linger.App.CoreCode.Screener
 public import Linger.App.CoreCode.RemoteClient
 public import Terminal.CoreCode.Ops
+public import Linger.Session.CoreSpec.Hold
+public import Linger.Session.CoreCode.Hold
+import all Linger.Session.Proofs.Hold
 import all Linger.App.Proofs.Signals
 import all Linger.App.Proofs.Passed.Kills
 
 /-! # The witnesses of the headline theorems' hypotheses
 
-A headline whose hypotheses are about a hole has a witness in `Challenge.lean`, marked
-`@[witness headline]`: the existence of inputs that meet them, up to the last that mentions a hole,
-so that the headline is not true only because nothing meets its hypotheses. Two headlines'
-hypotheses are about a hole: `table_history`'s, of the looks linger's connection tells a table,
-and `remote_table_joined`'s, of the looks it takes of a host's frames; a table's first look and
-frame meets each. Four of those that rest on a world claim have a witness too, that some behaviour
-meets each claim it rests on: `environment_exact`, of how a program lists its environment,
-`handed_fits`, of what an exec takes, `stop_heard`, of what a signal pipe's reads hold, and
-`end_heard`, of those reads and of whether a terminal's master reads its end. Each is proved here
-by the behaviour or the run the kills use too; `Theorems.Solution` gathers them for
+A headline whose hypotheses are about a hole has a witness in `Challenge.lean`, marked `@[witness
+headline]`: the existence of inputs that meet them, up to the last that mentions a hole, so that the
+headline is not true only because nothing meets its hypotheses. Three headlines' hypotheses are
+about a hole: `table_history`'s, of the looks linger's connection tells a table, and
+`remote_table_joined`'s, of the looks it takes of a host's frames, each of which a table's first
+look and frame meets, and `workers_cost_nothing`'s, of what a session's workers say of it, which one
+that says the note of an event it stepped meets. Four of those that rest on a world claim have a
+witness too, that some behaviour meets each claim it rests on: `environment_exact`, of how a program
+lists its environment, `handed_fits`, of what an exec takes, `stop_heard`, of what a signal pipe's
+reads hold, and `end_heard`, of those reads and of whether a terminal's master reads its end. Each
+is proved here by the behaviour or the run the kills use too; `Theorems.Solution` gathers them for
 `./lake comparator`. -/
 
 public section
@@ -39,6 +43,12 @@ theorem remote_table_joined_applies :
       ∃ ev ∈ evs, (ev.look? key).isSome),
       App.Serve.Table.Relayed.of App.Serve.remote App.Serve.impl key evs frames :=
   App.Serve.Table.Relayed.applies
+
+theorem workers_cost_nothing_applies :
+    ∃ (V Plan : Type) (M : Session.Machine V Plan) (exe : String) (own : Bool) (base : ByteArray)
+      (s₀ : M.State) (heard : List Session.Hold.Event) (_ : (M.unpack base).map Prod.fst = some s₀),
+      Session.Hold.AllHonest M Session.eventNotes s₀ (Session.Hold.Ledger.begin exe own base) heard :=
+  Session.Hold.workers_cost_nothing_applies_holds
 
 theorem environment_exact_applies :
     ∃ listed : List (List UInt8) → List (List UInt8), Os.Env.Lists listed := ⟨id, fun _ _ => rfl⟩

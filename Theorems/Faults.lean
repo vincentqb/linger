@@ -69,7 +69,8 @@ import all Terminal.Proofs.Render.Sticky
 import all Terminal.Proofs.Replay
 import all Terminal.Proofs.Vt.State
 
-/-! # Part 10 of `Challenge.lean`, graceful under load and faults: the proofs of its headline theorems and their kills
+/-! # Part 11 of `Challenge.lean`, graceful under load and faults: the proofs of its headline
+theorems and their kills
 
 `Challenge.lean` states them; each proof cites the component theorems it restates, and
 `Theorems.Solution` gathers every part for `./lake comparator`. -/
@@ -448,11 +449,6 @@ theorem last_write_decides_rejects_before_final :
   intro h
   exact absurd (h .release fun k => if k = .final then .running else .landed) (by decide)
 
-theorem last_write_decides_rejects_exec_before_log :
-    ¬Session.Disk.LastWriteDecides (Process.execsBeforeLog Session.process) := by
-  intro h
-  exact absurd (h .replace fun k => if k = .log then .running else .landed) (by decide)
-
 theorem last_write_decides_rejects_release_after_log :
     ¬Session.Disk.LastWriteDecides (Process.releasesAfterLog Session.process) := by
   intro h
@@ -462,6 +458,11 @@ theorem last_write_decides_rejects_exit_undrained :
     ¬Session.Disk.LastWriteDecides (Process.exitsUndrained Session.process) := by
   intro h
   exact absurd (h .exit fun _ => .running) (by decide)
+
+theorem last_write_decides_rejects_exit_over_saves :
+    ¬Session.Disk.LastWriteDecides (Process.exitsOverSaves Session.process) := by
+  intro h
+  exact absurd (h .exit fun k => if k = .checkpoint then .running else .landed) (by decide)
 
 /-- A corollary of `last_write_decides`: a fence decides nothing while a save it flushes
 (`Disk.flushes`) is in flight, so that the name and the image are given up only once the device
@@ -483,7 +484,7 @@ theorem refused_leaves_nothing_rejects_kept :
     ¬Session.Disk.RefusedLeavesNothing (Process.keepsRefused Session.process) := by
   intro h
   exact
-    absurd (h .replace false (fun _ => .landed) (fun _ => none) (fun _ => some [1]) .handoff)
+    absurd (h .begin false (fun _ => .landed) (fun _ => none) (fun _ => some [1]) .record)
       (by decide)
 
 theorem refused_leaves_nothing_rejects_always :
@@ -544,10 +545,6 @@ theorem loop_off_disk_rejects_finals :
     ¬Session.Loop.OffDisk (Process.finalsOnLoop Session.process) :=
   loop_off_disk_rejects_on_loop (.write .final)
 
-theorem loop_off_disk_rejects_handoffs :
-    ¬Session.Loop.OffDisk (Process.handsOffOnLoop Session.process) :=
-  loop_off_disk_rejects_on_loop (.write .handoff)
-
 theorem loop_off_disk_rejects_logs :
     ¬Session.Loop.OffDisk (Process.logsOnLoop Session.process) :=
   loop_off_disk_rejects_on_loop (.write .log)
@@ -589,6 +586,16 @@ theorem loop_off_disk_rejects_waits_on_log :
   intro h
   exact absurd (h.2.2.1 (.write .log)) (by decide +kernel)
 
+theorem loop_off_disk_rejects_waits_on_disk :
+    ¬Session.Loop.OffDisk (Process.waitsOnDisk Session.process) := by
+  intro h
+  exact absurd (h.2.2.1 (.write .checkpoint)) (by decide +kernel)
+
+theorem loop_off_disk_rejects_waits_on_probe :
+    ¬Session.Loop.OffDisk (Process.waitsOnProbe Session.process) := by
+  intro h
+  exact absurd (h.2.2.1 .probe) (by decide +kernel)
+
 theorem loop_off_disk_rejects_looks_long :
     ¬Session.Loop.OffDisk (Process.looksLong Session.process) := by
   intro h
@@ -597,17 +604,12 @@ theorem loop_off_disk_rejects_looks_long :
 theorem loop_off_disk_rejects_restarts_at_once :
     ¬Session.Loop.OffDisk (Process.restartsAtOnce Session.process) := by
   intro h
-  exact absurd (congrFun h.2.2.2.1 none) (by decide +kernel)
+  exact absurd (congrFun h.2.2.2 none) (by decide +kernel)
 
 theorem loop_off_disk_rejects_restarts_uncapped :
     ¬Session.Loop.OffDisk (Process.restartsUncapped Session.process) := by
   intro h
-  exact absurd (congrFun h.2.2.2.1 (some Session.Failures.napCapMs)) (by decide +kernel)
-
-theorem loop_off_disk_rejects_unbarred :
-    ¬Session.Loop.OffDisk (Process.barsNothing Session.process) := by
-  intro h
-  exact absurd (h.2.2.2.2 fun _ => .running) (by decide)
+  exact absurd (congrFun h.2.2.2 (some Session.Failures.napCapMs)) (by decide +kernel)
 
 theorem log_lines_told : Session.Loop.LinesTold Session.process := Session.Loop.lines_told_holds
 

@@ -1320,31 +1320,32 @@ namespace Disk
 /-- The longest a daemon's path to a fence's answer waits by the clock, of its process (`P`), its
 writes apart, which no clock bounds (`Session.Disk.decides`): a start's, the wait for its name's
 locks, after which its first writes are the daemon's own, since a command whose wait runs out while
-they are in flight takes its request's ticket, so that its daemon starts nothing; an upgrade's, its
-probes of the binary, each its answer and its kill's end, and then the longest it holds the session
-still for its writes; none for a release, before which its daemon answers every request of its
-session, ended or ending, until the name is free; and none for the end of the process, which no
-client waits for. -/
+they are in flight takes its request's ticket, so that its daemon starts nothing; none for a
+release, before which its daemon answers every request of its session, ended or ending, until the
+name is free; and none for the end of an image, which no client waits for by a clock. -/
 @[expose]
 def path (P : Session.Process) : Session.Disk.Fence → Nat
   | .begin => P.claimWaitMs
-  | .replace => Session.Upgrade.probes * (P.probeMs + P.probeMs) + P.stillMs
   | .release | .exit => 0
 
 /-- Each fence's races, of a daemon's process (`P`) and linger's client (`K`): the longest wait by
 the clock on the path to what a client waits for, and that client's patience: a start,
 `startWaitMs`, an attach that began a daemon, `socketWaitCapMs`, and either, for a daemon past its
-commit point, whose path waits by no clock, `takenWaitMs`; a command that hands its daemon over,
-`upgradeWaitMs`; and a command on a name held while its session ends, whose daemon answers it then,
-`heldNameMs`. -/
+commit point, whose path waits by no clock, `takenWaitMs`; and a command on a name held while its
+session ends, whose daemon answers it then, `heldNameMs`. -/
 @[expose]
 def races {V : Type} (P : Session.Process) (K : Client.Policy V) :
     Session.Disk.Fence → List (Nat × Nat)
   | .begin =>
     [(path P .begin, K.startWaitMs), (path P .begin, K.socketWaitCapMs), (0, K.takenWaitMs)]
-  | .replace => [(path P .replace, K.upgradeWaitMs)]
   | .release => [(path P .release, K.heldNameMs)]
   | .exit => []
+
+/-- The longest that the daemon of a linger before step 607 takes to answer an upgrade: it probes
+the binary twice, each probe ten seconds for its answer and as many for its kill's end, and then
+holds its session still for its writes for five at most. -/
+@[expose]
+def olderUpgradeMs : Nat := 45000
 
 end Disk
 
@@ -1760,29 +1761,32 @@ def Patient {V : Type} (P : Session.Process) (N : Session.Names.Directory) (K : 
 
 /-- **What a clock decides of a daemon's disk fits every client's patience** (`disk_waits_bounded`),
 of a daemon's process (`P`) and linger's client (`K`): a save that has not ended is told late
-`Session.Disk.lateMs` after it was asked, which decides nothing; an upgrade holds its session still
-for its writes `Session.Disk.stillMs` at most; and for each fence, the longest wait by the clock on
-its path, the locks', or the probes' and an upgrade's own, plus `Session.Disk.marginMs`, is at most
-the patience of each client that waits for its answer (`Disk.races`), so that no client gives up on
-a daemon whose disk is only slow, but a start, whose command then says that nothing starts, which no
-slow disk makes false. -/
+`Session.Disk.lateMs` after it was asked, which decides nothing; for each fence, the longest wait by
+the clock on its path, the locks', plus `Session.Disk.marginMs`, is at most the patience of each
+client that waits for its answer (`Disk.races`), so that no client gives up on a daemon whose disk
+is only slow, but a start, whose command then says that nothing starts, which no slow disk makes
+false; and so is an upgrade's by the clock, its probe of the binary, its answer and its kill's end,
+and that of an older linger's daemon (`Disk.olderUpgradeMs`), against the patience of a command that
+hands its daemon over (`upgradeWaitMs`). That command alone may give up on a slow disk, which holds
+a write under way up for longer (`Session.Disk.waitsFor`): the session is then as it was, and goes
+to the new binary once the write is over. -/
 @[expose, reducible]
 def DiskWaitsBounded {V : Type} (P : Session.Process) (K : Client.Policy V) : Prop :=
   P.lateMs = Session.Disk.lateMs ∧
-    P.stillMs = Session.Disk.stillMs ∧
-    ∀ f, ∀ race ∈ Disk.races P K f, race.1 + Session.Disk.marginMs ≤ race.2
+    (∀ f, ∀ race ∈ Disk.races P K f, race.1 + Session.Disk.marginMs ≤ race.2) ∧
+    max (P.probeMs + P.probeMs) Disk.olderUpgradeMs + Session.Disk.marginMs ≤ K.upgradeWaitMs
 
 /-- **A kill waits for its program and for nothing else** (`kill_waits_for_program`), of a session
 machine, how it boots, how it loads a handoff and its transition, observed through the record an
 identifier finds (`client?`) and its connections (`peers`), and of the daemon's process (`P`): a
 command asks its session's daemon again only after a look that told nothing of the daemon
 (`P.heard`), so that whatever a look tells ends its asking; the daemon's loop hands each call that
-may wait to a writer's thread, waits for one, but an upgrade's probe, and naps after a failed round,
-for at most half the time a look waits for its answer (`P.replyMs`); at every state before the
-session ended a writer's kill asks exactly the stop and closes its connection; and at every such
-state, however long after a kill and whatever came between, the program's end after a kill tells at
-once how the session ended and asks for its end record, as the ending's effects say, no write to a
-disk before it (`Session.Ending.effects`). -/
+may wait to a writer's thread, waits for one, and naps after a failed round, for at most half the
+time a look waits for its answer (`P.replyMs`); at every state before the session ended a writer's
+kill asks exactly the stop and closes its connection; and at every such state, however long after a
+kill and whatever came between, the program's end after a kill tells at once how the session ended
+and asks for its end record, as the ending's effects say, no write to a disk before it
+(`Session.Ending.effects`). -/
 @[expose, reducible]
 def KillWaits {V S W Plan : Type} (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × W)) (step : S → Session.Event → S × List (Session.Effect Plan))
@@ -1790,7 +1794,7 @@ def KillWaits {V S W Plan : Type} (boot : V → List (String × String) → List
     (P : Session.Process) : Prop :=
   (∀ look, P.again look = true → P.heard look = none) ∧
     (∀ c : Session.Loop.Call, ∃ w ∈ P.writers, P.callOn c = some w) ∧
-    (∀ c : Session.Loop.Call, c ≠ .probe → ∀ ms, P.awaits c = .upTo ms → 2 * ms ≤ P.replyMs) ∧
+    (∀ (c : Session.Loop.Call) (ms : Nat), P.awaits c = .upTo ms → 2 * ms ≤ P.replyMs) ∧
     2 * P.failedNapCapMs ≤ P.replyMs ∧
     ∀ (o : Session.Origin V) (pre : List Session.Event) (s : S),
       Session.Trace.unended pre = true →
@@ -2168,71 +2172,48 @@ def Handover.Exact (plan : Api.Act → Nat → List (String × String) → Hando
             Handover.after (plan act b info) took (Handover.Daemon.ofInfo info) b =
               (Handover.Daemon.ofInfo info).build)
 
-/-- **An upgrade carries the session over, and its new image goes on as the old one would**, given
-the terminal's operations and the states its decoder's door admits (`decodable`), how a session
-boots, loads a handoff, steps and saves a handoff, what a session shows (its terminal, its record
-fields, its `info` answer, the status it has seen, its connections, when it asks to be woken and its
-scanner), the session's process (`P`), which tells whether a binary takes a handoff, whether an
-upgrade proceeds, the descriptors an upgrade's exec keeps, and what a binary's probes print and how
-a daemon reads what they printed, linger's client (`K`), whose `handover` plans what a command does
-with a daemon before it speaks to it, whose `reach` tells how the command reaches the daemon, whose
-`refusal` what it says when it refuses one for its wire level and whose `runsImage` whether it runs
-the image of a daemon it can neither hand over nor take over, and how an exec treats the descriptors
-it keeps (`exec`): a daemon saves a handoff exactly when its session is unended and no text a person
-typed would lie in it, no connection holding part of a paste and no input owed to its program,
-between any two bytes its program writes, within a sequence or a character too; from a boot whose
-terminal a live session can hold, or from a handoff, the bytes it saves load back to the world it
-saved, and the new image then asks for the effects the old one would ask for on every later trace of
-events and shows after it what the old one would show; a binary takes a handoff exactly when its own
-load resumes a session from it; an upgrade proceeds exactly when the binary names the format this
-version writes and answers that it takes the handoff; the exec keeps every descriptor the handoff
-names; a command hands a daemon over exactly when it must speak the session's wire and may, and
-takes the session over exactly when it must and the daemon hands nothing over (`Handover.Exact`),
-tells how it reaches the daemon as `Handover.Reach.of` does, and says why it refuses one as
-`Handover.Refusal.says` does; a binary prints the formats it reads and whether it takes a handoff as
-`Session.Upgrade.formatsText` and `Session.Upgrade.takesLine` do, and a daemon reads what a binary
-printed as `Session.Upgrade.readFormats` and `Session.Upgrade.readTakes` do; a takeover runs its
-steps as `Session.Takeover.next` orders them; and a command runs the image of a daemon it can
-neither hand over nor take over as `Handover.runsImage` decides. -/
+/-- **An upgrade carries the session over, whole, at any instant**, given the terminal's operations
+and the states its decoder's door admits (`decodable`), how a session boots, loads a handoff, steps
+and saves a handoff, the session's process (`P`), which tells whether a binary takes a handoff,
+whether an upgrade proceeds, the descriptors an upgrade's exec keeps, and what a binary's probes
+print and how a daemon reads what one printed, linger's client (`K`), whose `handover` plans what a
+command does with a daemon before it speaks to it, whose `reach` tells how the command reaches the
+daemon, whose `refusal` what it says when it refuses one for its wire level and whose `runsImage`
+whether it runs the image of a daemon it can neither hand over nor take over, and how an exec treats
+the descriptors it keeps (`exec`): a daemon saves a handoff exactly when its session is unended,
+between any two bytes its program writes, within a sequence or a character, and any two pieces of a
+paste; from a boot whose terminal a live session can hold, or from a handoff, the bytes it saves
+load as the very state it saved and the world it saved it with, so that the new image asks for the
+effects the old one would ask for on every later trace of events and shows after it what the old one
+would show; a binary takes a handoff exactly when its own load resumes a session from it; an upgrade
+proceeds exactly when the binary names the format this version writes; the exec keeps every
+descriptor the handoff names; a command hands a daemon over exactly when it must speak the session's
+wire and may, and takes the session over exactly when it must and the daemon hands nothing over
+(`Handover.Exact`), tells how it reaches the daemon as `Handover.Reach.of` does, and says why it
+refuses one as `Handover.Refusal.says` does; a binary prints the formats it reads and whether it
+takes a handoff as `Session.Upgrade.formatsText` and `Session.Upgrade.takesLine` do, and a daemon
+reads the formats a binary printed as `Session.Upgrade.readFormats` does; a takeover runs its steps
+as `Session.Takeover.next` orders them; and a command runs the image of a daemon it can neither hand
+over nor take over as `Handover.runsImage` decides. -/
 @[expose, reducible]
 def UpgradeContinues {V S F : Type} (init : Nat → Nat → V) (feed : V → List UInt8 → V)
     (resize : V → Nat → Nat → V) (quiesce : V → V) (decodable : V → Prop)
     (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × Session.Handoff.World)) (step : S → Session.Event → S × List F)
-    (save : S → Session.Handoff.World → Option (List UInt8)) (terminal : S → V)
-    (fieldList infoFields : S → List (String × String)) (seen : S → Session.Seen)
-    (peers : S → List Session.Peer) (nextTick : S → Option Nat)
-    (scanner : S → Terminal.Mediation.Scan) (P : Session.Process) (K : Client.Policy V)
-    (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat) : Prop :=
+    (save : S → Session.Handoff.World → Option (List UInt8)) (P : Session.Process)
+    (K : Client.Policy V) (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat) : Prop :=
   (∀ (o : Session.Origin V) (pre : List Session.Event) (w : Session.Handoff.World),
       (Session.saveAt boot load step save o pre w).isSome =
-        ((Session.reach boot load step o pre).any
-            (fun s => Session.Trace.unended pre && (peers s).all (·.held.isEmpty)) &&
-          w.ptyIn.isEmpty)) ∧
+        ((Session.reach boot load step o pre).isSome && Session.Trace.unended pre)) ∧
     (∀ (o : Session.Origin V),
       o.holds (Terminal.Vt.Live init feed resize quiesce decodable) →
-        ∀ (pre rest : List Session.Event) (w : Session.Handoff.World),
-          (Session.saveAt boot load step save o pre w).map (fun b => (load b).map Prod.snd) =
-              (Session.saveAt boot load step save o pre w).map (fun _ => some w) ∧
-            (Session.saveAt boot load step save o pre w).map
-                (fun b => Session.traceAfter boot load step (.handed b) [] rest) =
-              (Session.saveAt boot load step save o pre w).map
-                (fun _ => Session.traceAfter boot load step o pre rest) ∧
-            (Session.saveAt boot load step save o pre w).map
-                (fun b =>
-                  (Session.reach boot load step (.handed b) rest).map fun s =>
-                    (terminal s, fieldList s, infoFields s, seen s, peers s, nextTick s,
-                      scanner s)) =
-              (Session.saveAt boot load step save o pre w).map
-                (fun _ =>
-                  (Session.reach boot load step o (pre ++ rest)).map fun s =>
-                    (terminal s, fieldList s, infoFields s, seen s, peers s, nextTick s,
-                      scanner s))) ∧
+        ∀ (pre : List Session.Event) (w : Session.Handoff.World) (b : List UInt8),
+          Session.saveAt boot load step save o pre w = some b →
+            load b = (Session.reach boot load step o pre).map fun s => (s, w)) ∧
     (∀ (bytes : List UInt8), P.takes bytes = (load bytes).isSome) ∧
-    (∀ (reported : Option (List Nat)) (taken : Option Bool),
-      P.proceeds reported taken = true ↔
-        (∃ formats, reported = some formats ∧ Session.Handoff.version ∈ formats) ∧
-          taken = some true) ∧
+    (∀ (reported : Option (List Nat)),
+      P.proceeds reported = true ↔
+        ∃ formats, reported = some formats ∧ Session.Handoff.version ∈ formats) ∧
     (∀ (pid : Nat) (w : Session.Handoff.World),
       w.fds.all (exec pid [w.childPid] (P.kept w)).2.2.contains = true) ∧
     Handover.Exact K.handover ∧
@@ -2241,7 +2222,6 @@ def UpgradeContinues {V S F : Type} (init : Nat → Nat → V) (feed : V → Lis
     P.formatsText = Session.Upgrade.formatsText ∧
     P.readFormats = Session.Upgrade.readFormats ∧
     P.takesLine = Session.Upgrade.takesLine ∧
-    P.readTakes = Session.Upgrade.readTakes ∧
     P.takeover = Session.Takeover.next ∧ K.runsImage = Handover.runsImage
 
 /-! ## What each listing shows -/

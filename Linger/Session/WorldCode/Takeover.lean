@@ -374,8 +374,7 @@ has ended, and the session boots from that screen with the `info` fields `D`'s a
 `settle` runs after each mark it tells. -/
 def run (M : Session.Machine Terminal.Vt.Vt Plan) (id report : String) (dpid : UInt32)
     (older : List (String × String) → Bool) (recover : IO Daemon.Recovered) (settle : IO Unit)
-    (saveCkpt : M.State → Nat → IO Unit) (dropCkpt : IO Unit) (record : Daemon.RecordFile M) :
-    IO Unit := do
+    (record : Daemon.RecordFile M) : IO Unit := do
   closeInherited
   ignoreSighup
   let told ← IO.mkRef ([] : List Mark)
@@ -560,7 +559,7 @@ def run (M : Session.Machine Terminal.Vt.Vt Plan) (id report : String) (dpid : U
           (field "start_dir") (fields.lookup "saved_dir")
       discard <| tell .served
       Daemon.serveTaken M id { listenFd, ptyFd, program, locks := h.locks, daemonLock, sockPath }
-          vt0 saved metadata (fields.lookup "login" == some "true") saveCkpt dropCkpt record
+          vt0 saved metadata (fields.lookup "login" == some "true") record
       return
   d.close
   refuse "its steps did not end"
