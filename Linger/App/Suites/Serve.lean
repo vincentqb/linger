@@ -1917,12 +1917,11 @@ private def fenceChecks (e : Env) (p : Peer) : IO Unit := do
 
 /-- A subscription's id names one attach at a time: an attach detached while its daemon reads
 nothing answers its key that its daemon did not confirm it, and another attach under the same id
-opens while the first one's connection is still open, its daemon having read nothing; once that
-daemon reads what was written to it and answers each `info` there, `serve` lets the connection go
-and takes none of those answers for the second attach's, whose key stays unanswered while its own
-daemon reads nothing, and once it reads is answered `done` once, after its frames and an `info`.
-The daemon is the fence's (`fenceDaemon`), whose phase `first` has its first writable attach read
-and every later one hold. -/
+opens while the first one's connection is still open, its daemon having read nothing; that daemon
+reads all that was written to it, though `serve` let the connection go, and `serve` takes no answer
+there for the second attach's, whose key stays unanswered while its own daemon reads nothing, and
+once it reads is answered `done` once, after its frames and an `info`. The daemon is the fence's
+(`fenceDaemon`), whose phase `first` has its first writable attach read and every later one hold. -/
 private def reuseChecks (e : Env) (p : Peer) : IO Unit := do
   let name := "reused"
   let base := s!"{e.dir}/{name}"
@@ -1971,10 +1970,8 @@ private def reuseChecks (e : Env) (p : Peer) : IO Unit := do
           return (← recordOf base).contains "parted" || !(← p.answersTo [3705]).isEmpty
     let early ← answers [3705]
     let record ← recordOf base
-    expect
-        (firstReads && settled && early.isEmpty &&
-          record == ["input:old-key", "info", "info", "parted"])
-        s!"once the first attach's daemon reads what was written to it and answers each info, serve lets its connection go, and the key of the attach under the same id stays unanswered ({early}, {record})"
+    expect (firstReads && settled && early.isEmpty && record == ["input:old-key", "info", "parted"])
+        s!"the first attach's daemon reads all that was written to it before serve let its connection go, and the key of the attach under the same id stays unanswered ({early}, {record})"
     let released ← phaseTo base "read"
     let _ ← p.answerAll "the answer to the second attach's key" [3705]
     let typed ← answers [3705]
@@ -2703,6 +2700,83 @@ private def endedChecks (e : Env) : IO Unit := do
     e.killAll #[watched, asked]
     reapOrKill q.child 1000
 
+/-- What a client opened on a session ends as the client closes it, and `serve` as its input ends,
+though the session's daemon answers nothing all the while, as one that a signal stopped: each wait
+of a follow on its session's daemon ends as its watch does. In the check, a screen, a history, an
+attach and a table are opened twice over on a session, its daemon is stopped (SIGSTOP), and one more
+of each is asked for, which waits for the daemon's answer; closing each of the second and the third
+four, by `sessions/unsubscribe`, is answered `done`, and so are the requests that waited; and once
+the input ends, with the first four open, each of them sends its last update, with `closed`, and
+`serve` exits 0, as it does only once nothing follows a session, the daemon stopped still. -/
+private def frozenChecks (e : Env) : IO Unit := do
+  let q ← Peer.ready e "frozen-suite"
+  let name := "frozen"
+  let done := some ("done", "0")
+  let kinds :=
+    [("session/screen", "session/screen/changed"), ("session/history", "session/history/changed"),
+      ("session/attach", "session/output"), ("session/table", "session/table/changed")]
+  -- the four, asked for under the ids from `first` on
+  let ask (first : Nat) : IO Unit :=
+    for ((method, _), i) in kinds.zipIdx do
+      q.say (request (first + i) method (named name))
+  let answers (first count : Nat) : IO (List (Option (String × String))) :=
+    (List.range' first count).mapM fun id => answerOf <$> q.answer id
+  let (kept, closed, late, closing) := (10, 20, 30, 40)
+  try
+    let (started, _, _) ← e.cli #["start", name, "/bin/sh", "-c", "printf FROZEN; read line"]
+    ask kept
+    ask closed
+    let opened := (← answers kept 4) ++ (← answers closed 4)
+    let judged ←
+      e.withDaemon name fun held => do
+          try
+            let halted ←
+              if ← held.signal sigstop then
+                await s!"the daemon of {name} to stop" (stopped held.pid)
+              else
+                pure false
+            ask late
+            -- the path: the last four wait for the answer of a daemon that gives none
+            discard <| nap ((← monotonicMs) + 500) 500
+            let waited :=
+              (← q.lines.get).all fun line =>
+                match Json.parse line with
+                | .ok message =>
+                  (List.range' late 4).all fun id => textAt? message ["id"] != some (toString id)
+                | .error _ => true
+            for (id, i) in (List.range' closed 4 ++ List.range' late 4).zipIdx do
+              q.say
+                  (request (closing + i) "sessions/unsubscribe" (.obj [("subscription", .int id)]))
+            let closes ← answers closing 8
+            let lates ← answers late 4
+            q.input.set none
+            let rc ← waitOrKill q.child hangMs
+            let still ← stopped held.pid
+            return (halted && waited, closes ++ lates, rc, still)
+          finally
+            discard <| held.signal sigcont
+    let _ ← await "the output of serve to end" q.ended.get
+    let updates ←
+      kinds.zipIdx.mapM fun ((_, method), i) => do
+          return (← q.notes method).any fun note =>
+              textAt? note ["params", "subscription"] == some (toString (kept + i)) &&
+                textAt? note ["params", "closed", "answer"] == some "done"
+    let (waited, answered, rc, still) := judged.getD (false, [], none, false)
+    expect
+        (started == 0 && opened.length == 8 && opened.all (· == done) && waited &&
+          answered.length == 12 &&
+          answered.all (· == done) &&
+          updates.all id &&
+          rc == some 0 &&
+          still)
+        s!"what follows a session whose daemon answers nothing ends as its client closes it, and, \
+          once the input ends, sends its last update, closed, and serve exits 0, the daemon \
+          stopped still ({opened}, waited={waited}, {answered}, updates {updates}, {rc}, \
+          stopped={still})"
+  finally
+    e.killAll #[name]
+    reapOrKill q.child 1000
+
 /-- Once its input ends after its output closed, `serve` exits all the same, finding `refused`, as
 once writing failed. In the check, `serve` writes to a fifo, which `cat` reads for the check; a
 screen and a history are open on a session when `cat` goes, and then the input ends, so that the
@@ -2877,17 +2951,20 @@ private def peerChecks (e : Env) : IO Unit := do
 
 /-- The suite: the peer's checks, and beside them (`together`) the hang-up checks, which wait out a
 daemon's drain, the checks of an input that cannot be read and an output that takes nothing
-(`stalledChecks`), which wait out a client's silence, and the check of a call for which no thread
-can start (`threadlessChecks`), each in a directory of their own (`Env.apart`), whose sessions no
-listing or subscription of the peer's sees. -/
+(`stalledChecks`), which wait out a client's silence, the check of a call for which no thread can
+start (`threadlessChecks`) and that of a session whose daemon answers nothing (`frozenChecks`), each
+in a directory of their own (`Env.apart`), whose sessions no listing or subscription of the peer's
+sees. -/
 def run : IO UInt32 :=
   Env.suite "serve" fun e => do
     let hangUp ← e.apart "hangup"
     let stalled ← e.apart "stalled"
     let threadless ← e.apart "threadless"
+    let frozen ← e.apart "frozen"
     try
       together
-          [hangUpChecks hangUp, peerChecks e, stalledChecks stalled, threadlessChecks threadless]
+          [hangUpChecks hangUp, peerChecks e, stalledChecks stalled, threadlessChecks threadless,
+            frozenChecks frozen]
     finally
       e.endSessions
 

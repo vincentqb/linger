@@ -755,9 +755,10 @@ private def groupWaitChecks (e : Env) : IO Unit := do
           pure false
         | .ok control =>
           try
+            let waiting ←
+              Linger.Session.Shell.Client.Waiting.quietly (some ((← Os.Shell.monotonicMs) + hangMs))
             let answered ←
-              Linger.Session.Shell.Client.oneShotOn control .info (fun _ => pure ()) (silenceMs :=
-                  Int32.ofNat hangMs)
+              Linger.Session.Shell.Client.oneShotOn control .info (fun _ => pure ()) waiting
             pure (answered matches .done)
           finally
             Os.Shell.close control
@@ -1006,13 +1007,11 @@ def olderDaemon (socketPath readyPath mode : String) : IO UInt32 := do
     Os.Shell.close lfd
 
 /-- What an attach of a session whose daemon an earlier linger started showed (`olderRun`). -/
-structure OlderRun where
+private structure OlderRun where
   /-- The attach's exit status; `-1` when it outlived the hang guard. -/
   code : Int64
   /-- What it printed, read to its end of file. -/
   output : ByteArray
-  /-- How long it took, in ms from its spawn to its end of file. -/
-  ms : Nat
   /-- How the fixture daemon ended: 0 when it was sent no attach. -/
   served : Option UInt32
 
@@ -1043,33 +1042,59 @@ private def besideOlder {α : Type} (e : Env) (name mode : String) (action : IO 
 
 /-- Attach, with `options`, to the session `name`, whose fixture daemon, an earlier linger's,
 answers `info` as `mode` says (`--older-daemon`). -/
-def olderRun (e : Env) (name mode : String) (options : Array String) : IO OlderRun := do
-  let ((code, output, ms), served) ←
+private def olderRun (e : Env) (name mode : String) (options : Array String) : IO OlderRun := do
+  let ((code, output), served) ←
     besideOlder e name mode do
-        let start ← Os.Shell.monotonicMs
         let client ← e.spawn (#["attach"] ++ options ++ #[name])
         try
           -- refused, the client exits, so this reads to its end of file
           let output ← drain client.fd hangMs
-          let ms := (← Os.Shell.monotonicMs) - start
-          return (← client.awaitExit s!"the attach of {name} to exit", output, ms)
+          return (← client.awaitExit s!"the attach of {name} to exit", output)
         finally
           client.bye
-  return { code, output, ms, served }
+  return { code, output, served }
+
+/-- What a command did in a terminal beside the fixture daemon of a session, an earlier linger's,
+that answers it nothing more (`olderLeft`). -/
+private structure OlderLeft where
+  /-- Whether it said what it says as it waits. -/
+  told : Bool
+  /-- How it ended, once ^C interrupted it. -/
+  ended : Option Os.Shell.Reaped
+  /-- How the fixture ended: 0 when it was sent neither an attach nor input. -/
+  served : Option UInt32
+
+/-- Run `linger` with `args` in a terminal beside the fixture daemon of the session `name`, an
+earlier linger's, which answers as `mode` says (`--older-daemon`), wait for it to say `says`, as it
+waits for that daemon, and interrupt it with ^C, as a person who leaves it does. -/
+private def olderLeft (e : Env) (name mode : String) (args : Array String) (says : String) :
+    IO OlderLeft := do
+  let command := s!"linger {" ".intercalate args.toList}"
+  let ((told, ended), served) ←
+    besideOlder e name mode do
+        let client ← e.spawn args
+        try
+          let told ←
+            client.awaitText (← IO.mkRef ByteArray.empty) (hasText · says) (what :=
+                s!"{command} to say that it waits")
+          client.type "\x03"
+          return (told, ← client.awaitEnding s!"{command} to end once interrupted")
+        finally
+          client.bye (sendDetach := false)
+  return { told, ended, served }
 
 /-- A session whose daemon an earlier linger started, which cannot hand its session over, and from
 which a takeover fails, as it does from this fixture, which serves one connection, is refused, by a
 writable attach and by a watcher alike, as linger's client words it of the session and its level
-(`Linger.App.client.refusal`), and is sent no attach: a level-2 daemon refuses the attach
-of this level as a message it does not know, and one from before the level was reported drops it
-without a reply, so an attach sent blind shows a bare refusal or waits for the detach key. That a
-silent daemon is refused once its `info` answer is overdue, `Client.replySilenceMs`, is a claim
-about time, the perf suite's. -/
+(`Linger.App.client.refusal`), and is sent no attach: a level-2 daemon refuses the attach of this
+level as a message it does not know, and one from before the level was reported drops it without a
+reply, so an attach sent blind shows a bare refusal or waits for the detach key. Of a daemon that
+answers nothing, an attach says that it waits, and waits until it does or the person leaves it with
+^C, having sent no attach (`answers_true`). -/
 def olderDaemonChecks (e : Env) : IO Unit := do
   for (mode, said, options) in
     [("level-2", fun name => Linger.App.client.refusal name [("wire", "2")], #[]),
       ("unleveled", fun name => Linger.App.client.refusal name [], #[]),
-      ("silent", fun _ => "did not say which wire level it speaks", #[]),
       ("level-2", fun name => Linger.App.client.refusal name [("wire", "2")], #["--read-only"])] do
     let name := s!"older-{mode}{if options.isEmpty then "" else "-watched"}"
     let run ← olderRun e name mode options
@@ -1080,6 +1105,11 @@ def olderDaemonChecks (e : Env) : IO Unit := do
         s!"attach {String.intercalate " " (options.toList ++ [name])} refuses a daemon an older \
           linger started, naming the session and its level, and without attaching (exit \
           {run.code}, daemon {run.served})"
+  let name := "older-silent"
+  let left ← olderLeft e name "silent" #["attach", name] (Linger.App.client.waitingSays name false)
+  expect (left.told && left.ended == some (.signaled 2) && left.served == some 0)
+      s!"an attach to a daemon that answers nothing says that it waits, and waits until ^C ends it, \
+        having sent no attach (told={left.told}, {repr left.ended}, daemon {left.served})"
 
 /-- The exit status and standard error of a send that heard `heard` of the daemon of the session
 `name`, of the `total` bytes it sent, as linger's client answers and says it
@@ -1106,37 +1136,39 @@ private def olderSend (e : Env) (name mode : String) :
 /-- A send asks its daemon's wire level, an `info` request, before it writes anything, and writes
 only once the daemon said that it speaks this linger's, as an attach does: to a session whose daemon
 an earlier linger started, from which a takeover fails, as it does from this fixture, it is refused,
-naming the session and its level, and sends nothing; to
-one that answers nothing, as a stopped daemon, it answers late once the answer is overdue,
-`Client.replySilenceMs`, saying that nothing was sent, and sends nothing; and to one that answers
-the level and then nothing, it answers that it could not find out, saying that what it sent, which
-reached the daemon, may or may not have reached the session, each as linger's client answers and
-says it (`sendAnswer`). -/
+naming the session and its level, and sends nothing, as linger's client answers and says it
+(`sendAnswer`); to one that answers nothing, as a stopped daemon, it says that nothing answers for
+the session yet, and waits, and, once the person leaves it with ^C, has sent nothing; and to one
+that answers the level and then nothing, it says that it asked the session, which has not answered,
+and waits so too, so that who leaves it knows which (`Connect.says`). -/
 private def olderSendChecks (e : Env) : IO Unit := do
   let refused := (sendAnswer "" 0 (.cut 0 "")).1
   let leveled (fields : List (String × String)) : String → UInt32 × String → Bool :=
     fun name (code, err) =>
     code == refused &&
       has err (Linger.App.cli.render { text := Linger.App.client.refusal name fields })
-  let exactly (heard : String → Linger.App.Send.Heard) : String → UInt32 × String → Bool :=
-    fun name answer => answer == sendAnswer name olderTyped.utf8ByteSize (heard name)
-  for (mode, said, typed, what) in
-    [("level-2", leveled [("wire", "2")], 0,
+  for (mode, said, what) in
+    [("level-2", leveled [("wire", "2")],
         "is refused by a daemon an older linger started, naming the session and its level"),
-      ("unleveled", leveled [], 0,
-        "is refused by a daemon that names no level, naming the session"),
-      ("silent", exactly fun _ => .unanswered, 0,
-        "answers late at a daemon that answers nothing, saying that nothing was sent"),
-      ("mute", exactly fun name => .unconfirmed 0 (Linger.App.Api.sendSilent name), 4,
-        "answers that it could not find out at a daemon that answers its level and then \
-            nothing, saying so")] do
+      ("unleveled", leveled [],
+        "is refused by a daemon that names no level, naming the session")] do
     let name := s!"older-{mode}"
     let (answer, served) ← olderSend e name mode
-    let given :=
-      if typed == 0 then "sending its daemon nothing" else "having sent its daemon what it typed"
-    expect (answer.any (said name) && served == some typed)
-        s!"a send to {name} {what}, {given} \
+    expect (answer.any (said name) && served == some 0)
+        s!"a send to {name} {what}, sending its daemon nothing \
           ({answer.map fun (code, err) => (code, err.trimAscii.toString)}, daemon {served})"
+  for (mode, asked, typed, what) in
+    [("silent", false, 0,
+        "says that it waits at a daemon that answers nothing, and, left with ^C, has sent it \
+            nothing"),
+      ("mute", true, 4,
+        "says that it asked, and waits, at a daemon that answers its level and then nothing, and, \
+            left with ^C, has sent it what it typed")] do
+    let name := s!"older-{mode}"
+    let left ←
+      olderLeft e name mode #["send", name, olderTyped] (Linger.App.client.waitingSays name asked)
+    expect (left.told && left.ended == some (.signaled 2) && left.served == some typed)
+        s!"a send to {name} {what} (told={left.told}, {repr left.ended}, daemon {left.served})"
 
 /-- A session whose daemon closes the attach's connection before it lets the attach in, as an
 ending daemon closes the connections it has not let attach, is looked at again, by a writable attach

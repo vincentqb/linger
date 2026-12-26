@@ -478,6 +478,85 @@ private def killChecks (e : Env) : IO Unit := do
   finally
     lost.retire
 
+/-- How many connections `losing` loses: more than one, since a command that asks for more than one
+thing connects more than once. -/
+private def losses : Nat := 3
+
+/-- Run `ask`, a command at the live session with ID `id`, while the first `losses` connections to
+the session's socket are lost before any answer, as a daemon that ends leaves the connections it has
+not answered: this check listens at the session's path in its daemon's place, takes each connection
+and closes it, the last once it put the daemon's socket back, so that the next ask reaches the
+daemon, until `ask` is over. How many connections came, and what `ask` gave. -/
+private def losing {α : Type} (e : Env) (id : String) (ask : IO α) : IO (Nat × α) := do
+  let socket := s!"{e.dir}/{id}.sock"
+  let aside := s!"{e.dir}/{id}.aside"
+  IO.FS.rename socket aside
+  let restore : IO Unit := do
+    if ← System.FilePath.pathExists aside then
+      IO.FS.rename aside socket
+  try
+    let listener ← unixListen socket
+    try
+      setNonblock listener
+      let over ← IO.mkRef false
+      let lost ←
+        IO.asTask (prio := .dedicated) do
+            let mut came := 0
+            while came < losses && !(← over.get) do
+              if let some fd← acceptWithin listener 100 then
+                came := came + 1
+                if came == losses then
+                  restore
+                close fd
+            restore
+            return came
+      let gave ← ask.toBaseIO
+      over.set true
+      let came ← IO.ofExcept (← IO.wait lost)
+      return (came, ← IO.ofExcept gave)
+    finally
+      close listener
+  finally
+    restore
+
+/-- A connection lost before its daemon answered tells a command nothing (`Start.heardOf`): each
+command whose first ones are lost so (`losing`) asks again, and answers as if it had lost none. The
+session is the only one of a state directory of its own, since a listing asks every daemon of its
+directory. -/
+private def lostChecks (e : Env) : IO Unit := do
+  let own ← e.apart "lost"
+  let name := "lost"
+  let mark := "kept-here"
+  let (startRc, _, _) ← own.cli #["start", name, "/bin/sh", "-c", s!"echo {mark}; exec cat"]
+  let shown ← own.awaitCapture name mark
+  expect (startRc == 0 && shown)
+      s!"a session whose commands lose a connection runs (exit {startRc})"
+  let answers (_ said : String) : Bool := said.isEmpty
+  for (args, fits) in
+    [(#["ls", "--porcelain"], fun out _ => (records out).any (·.1 == "pid")),
+      (#["ls", "--porcelain", name], fun out _ => (records out).any (·.1 == "pid")),
+      (#["capture", name], fun out _ => has out mark), (#["send", name, "x"], answers),
+      (#["resize", name, "90", "30"], answers), (#["detach", name], answers),
+      (#["rename", name, "lost-b"], answers)] do
+    let (came, (code, out, said)) ← losing own name (own.cli args)
+    expect (came == losses && code == Linger.Os.Answer.code .done && fits out said)
+        s!"{" ".intercalate args.toList} asks again as often as its connection is lost before an answer \
+          (lost {came}, exit {code}, {out.trimAscii.toString.quote}, {said.trimAscii.toString.quote})"
+  for options in [#[], #["--read-only"]] do
+    let (came, seen, code) ←
+      losing own name do
+          let client ← own.spawn (#["attach"] ++ options ++ #["lost-b"])
+          try
+            let seen ← client.awaitNeedle mark
+            client.detach
+            return (seen, ← client.awaitExit "an attach that lost a connection to exit")
+          finally
+            client.bye (sendDetach := false)
+    expect (came == losses && seen && code == 0)
+        s!"attach {" ".intercalate (options.toList ++ ["lost-b"])} asks again as often as its \
+          connection is lost before an answer (lost {came}, shown {seen}, exit {code})"
+  own.killAll #["lost-b", name]
+
 /-- State is bounded by what it means: after any command, every lock file names a session or
 an ending. A command on a name no record names leaves no lock file of it, a name with an ending
 keeps them, as one does once a kill discarded its saved session, which leaves an end record that
@@ -1186,7 +1265,7 @@ def run : IO UInt32 :=
       together
           [killChecks e, targetChecks e, ownedChecks e "owned" s!"{e.dir}/.locks/owned.lock",
             runtimeChecks e, elsewhereChecks e, unreadChecks e, toldChecks e, relinkChecks e,
-            freedChecks e]
+            freedChecks e, lostChecks e]
     finally
       e.killAll #["a_b", "saved", "owned", "ended", "race0", "race1", "race2", "race3"]
       let _ ← e.cliEnv (splitEnv e 2) #["kill", "held-other"]

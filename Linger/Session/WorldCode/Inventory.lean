@@ -3,7 +3,7 @@ module
 import Os.WorldCode
 public import Linger.Session.CoreCode
 public import Linger.Session.CoreCode.Buf -- shake: keep (the compiler unfolds `queue.B` publicly)
-import Linger.Session.WorldCode.Client
+public import Linger.Session.WorldCode.Client
 import Linger.Session.WorldCode.Paths
 public import Linger.Session.WorldCode.Names
 import Linger.Session.WorldCode.Record
@@ -17,10 +17,13 @@ public section
 
 /-! # Linger.Session.Shell.Inventory — which local sessions exist, and in what state
 
-One info conversation per live socket under an absolute deadline, a bounded number at once,
-and a failed-connect socket removed only under its name lock; then each checkpoint whose
-name no live session confirmed. A summary asks only the daemons whose end record does not say
-what they saw. The listing, the prompt summary, `ls NAME` and `ls --resurrect` all read
+What a daemon's `info` answers, which is what every look at a session reads: one session's for a
+command that asks its daemon for something (`meet`), which asks until a look tells something of the
+daemon, and once for a look a process takes holding a lock (`lookFor`); and a listing's, one info
+conversation per live socket under an absolute deadline, a bounded number at once, each asked again
+while it tells nothing, and a failed-connect socket removed only under its name lock; then each
+checkpoint whose name no live session confirmed. A summary asks only the daemons whose end record
+does not say what they saw. The listing, the prompt summary, `ls NAME` and `ls --resurrect` all read
 sessions through this module. -/
 
 namespace Linger.Session.Shell.Inventory
@@ -31,9 +34,8 @@ open Os.Shell
 A peer exceeding the producer's policy has not supplied a usable answer. -/
 abbrev infoReplyCap : Nat := Linger.Session.infoReplyCap
 
-/-- Why `readInfo` failed when the daemon completed no answer within the window: its silence, which
-a caller may tell from every other failure, each of which the daemon's answer brought about. -/
-def infoSilent : String := "no reply completed within the info deadline"
+/-- Why an info conversation gave no answer when its wait ended first: the daemon's silence. -/
+private def infoSilent : String := "no reply completed before the wait for it ended"
 
 /-- An info conversation's reading so far: the decoder of what its daemon wrote, the bytes of the
 answer it gathered, and how many bytes it read once its window had passed. -/
@@ -120,34 +122,27 @@ private def Reading.look (r : Reading) (fd : UInt32) (late : Bool) : IO (Option 
       return none
     return some (r.feed bs late)
 
-/-- Read the answer of a daemon asked for its `info` on the connection `fd`, bounded by an absolute
-request window, which ends the wait and not the reading: once it has passed, the reader reads what
-waits, however many reads that takes, and waits for nothing more, so that how late it looks changes
-when it answers, never what. What it reads after the window is at most the reply's cap and one frame
-more, so a peer that keeps writing cannot extend it. Only `done` completes an answer; a failed
-prefix is never returned as info. The answer is read as this linger names its fields (`Wire.named`):
-a daemon an earlier linger started names its wire level `protocol`, which an attach, a watch, a
-listing and `serve`'s records read as its `wire`. With no window, the window is the process's
-`replyMs`, the hang bound (`patient`), as for `upgrade` and `rename`, which refuse a daemon that
-does not answer within it. What the conversation came to: the answer's fields, or why it gave none,
-with what that tells of the daemon (`Start.Look`): a connection lost before an answer completed,
-`lost`, as one whose read or write failed; no answer within the window, `silent` (`infoSilent`); the
-daemon's telling how its session ended first, `ending`; and any other answer, which is no answer
-this linger reads, `refused`. -/
-def readAnswer (fd : UInt32) (stopAt : Option Nat := none) :
+/-- Read the answer of a daemon asked for its `info` on the connection `fd`, waiting for it as
+`waiting` waits. A wait its caller bounds ends the waiting and not the reading: once it has ended,
+the reader reads what waits, however many reads that takes, and waits for nothing more, so that how
+late it looks changes when it answers, never what. What it reads then is at most the reply's cap and
+one frame more, so a peer that keeps writing cannot extend it. Only `done` completes an answer; a
+failed prefix is never returned as info. The answer is read as this linger names its fields
+(`Wire.named`): a daemon an earlier linger started names its wire level `protocol`, which an attach,
+a watch, a listing and `serve`'s records read as its `wire`. What the conversation came to: the
+answer's fields, or why it gave none, with what that tells of the daemon (`Start.Look`): a
+connection lost before an answer completed, `lost`, as one whose read or write failed; no answer
+before the wait ended, `silent`; the daemon's telling how its session ended first, `ending`; and any
+other answer, which is no answer this linger reads, `refused`. -/
+private def readAnswer (fd : UInt32) (waiting : Client.Waiting) :
     IO (Except (Linger.Session.Start.Look × String) (List (String × String))) := do
-  let deadline := stopAt.getD ((← monotonicMs) + Linger.Session.process.replyMs)
   let mut reading : Reading := {}
   repeat
-    let now ← monotonicMs
-    let late := now ≥ deadline
+    let late := waiting.stopAt.any (· ≤ (← monotonicMs))
     if late && reading.lateBytes > infoReplyCap + Linger.Session.Wire.maxPayload then
       break
-    let revs ← poll #[fd] #[POLLIN] (Int32.ofNat (min 100 (deadline - now)))
-    if revs[0]! == 0 then
-      if late then
-        break
-      continue
+    unless ← waiting.ready fd POLLIN do
+      break
     match ← reading.look fd late with
     | none =>
       if late then
@@ -159,77 +154,83 @@ def readAnswer (fd : UInt32) (stopAt : Option Nat := none) :
   return .error (.silent, infoSilent)
 
 /-- One connected info conversation: ask the daemon on `fd` for its `info`, and read its answer as
-`readAnswer` does, within the window that ends at `stopAt`; a connection lost, `lost`, when the ask
-cannot be written. -/
-def askInfo (fd : UInt32) (stopAt : Option Nat := none) :
+`readAnswer` does, waiting for it as `waiting` waits; a connection lost, `lost`, when the ask cannot
+be written. -/
+def askInfo (fd : UInt32) (waiting : Client.Waiting) :
     IO (Except (Linger.Session.Start.Look × String) (List (String × String))) := do
   try
     Client.sendMsg fd .info
   catch err =>
     return .error (.lost, toString err)
-  readAnswer fd stopAt
-
-/-- `askInfo`'s answer, or, when it gave none, a failure that says why. -/
-def readInfo (fd : UInt32) (stopAt : Option Nat := none) : IO (List (String × String)) := do
-  match ← askInfo fd stopAt with
-  | .ok fields =>
-    return fields
-  | .error (_, why) =>
-    throw (IO.userError why)
-
-/-- What one ask of a daemon's `info` on the connection `fd`, within the window that ends at
-`stopAt`, heard of it (`askInfo`): its answer, `answered`, or what the conversation that gave none
-tells. -/
-def lookAt (fd : UInt32) (stopAt : Option Nat := none) : IO Linger.Session.Start.Look := do
-  match ← askInfo fd stopAt with
-  | .ok fields =>
-    return .answered fields
-  | .error (look, _) =>
-    return look
+  readAnswer fd waiting
 
 /-- What one ask of the `info` of the daemon that answers for the session `id`, on a connection of
-its own, within the window that ends at `stopAt`, heard of it (`lookAt`), and of a connect that
-fails, the look its failure comes to (`Process.unreached`): `busy` when a process listens on the
-socket with its queue of connections full, as a stopped daemon's fills, and `absent` when no daemon
-takes the connection. -/
+its own, waited for until `stopAt`, heard of it (`askInfo`): its answer, `answered`, or what the
+conversation that gave none tells; and of a connect that fails, the look its failure comes to
+(`Process.unreached`): `busy` when a process listens on the socket with its queue of connections
+full, as a stopped daemon's fills, and `absent` when no daemon takes the connection. For a look a
+process takes while it holds a lock, which others wait for: a command that asks a session's daemon
+for something looks until a look tells something of it (`meet`). -/
 def lookFor (id : String) (stopAt : Nat) : IO Linger.Session.Start.Look := do
   match ← Client.reach id with
   | .error failure =>
     return Linger.Session.process.unreached failure
   | .ok fd =>
     try
-      lookAt fd (some stopAt)
+      match ← askInfo fd (← Client.Waiting.quietly (some stopAt)) with
+      | .ok fields =>
+        return .answered fields
+      | .error (look, _) =>
+        return look
     finally
       close fd
 
-/-- One info conversation over a connection `connect` opens, nonblocking, with one try; `none` when
-it opens none and the look its failure comes to (`Process.unreached`) is heard as no daemon's
-(`Process.heard`), so that its caller may take the socket for a dead session's. A failure heard
-otherwise, as a busy listener's, whose queue of connections is full, is an unavailable connection,
-as every failure is when `retainUnavailable` and the conversation has a deadline. -/
-private def queryWith (connect : IO (Except Os.Connect.Failure UInt32)) (stopAt : Option Nat)
-    (retainUnavailable : Bool) : IO (Option (Except IO.Error (List (String × String)))) := do
-  if let some deadline := stopAt then
-    if (← monotonicMs) ≥ deadline then
-      return some (.error (IO.userError "overview deadline reached"))
-  match ← connect with
-  | .error failure =>
-    let heard := Linger.Session.process.heard (Linger.Session.process.unreached failure)
-    if stopAt.isSome && retainUnavailable || heard != some .nobody then
-      return some (.error (IO.userError "overview connection unavailable"))
-    return none
-  | .ok fd =>
-    try
-      let info ← (readInfo fd stopAt).toBaseIO
-      return some info
-    finally
-      close fd
+/-- What a command met at a session's socket (`meet`). -/
+inductive Met where
+  /-- Its daemon answered `info` with these fields on this connection, which the command asks for
+  the rest and then closes. -/
+  | answered (fd : UInt32) (fields : List (String × String))
+  /-- Its daemon answered what is no answer this linger reads, as `why` says. -/
+  | refused (why : String)
+  /-- No daemon answers for the session: nothing takes a connection there, or its daemon told how
+  the session ended before it answered. -/
+  | gone
+  /-- The wait ended first: its caller's deadline passed, or whoever asked has left. -/
+  | left
 
-/-- Keep connection absence separate from an info failure: listing must retain
-a connected peer, while `get` must report its unanswered request. -/
-def queryInfo (name : String) (stopAt : Option Nat := none) (retainUnavailable : Bool := true) :
-    IO (Option (Except IO.Error (List (String × String)))) :=
-  queryWith (Client.reach name) stopAt retainUnavailable
+/-- **Meet the daemon of the session `id`** before asking it for anything: connect to its socket,
+let `connected` see the connection, and ask the daemon for its `info`, again while a look tells
+nothing of it (`Process.again`), its connection lost, its queue of connections full or no answer
+yet, waiting as `waiting` waits, `askAgainMs` from one ask to the next. A command asks for the rest
+on the connection on which the daemon answered, so that nothing it asks waits in the queue of a
+daemon that answers nobody, as one SIGSTOP stopped, to be done once whoever asked has left; and it
+takes no daemon that is slow, or that it lost, for one that is not there. -/
+def meet (id : String) (waiting : Client.Waiting)
+    (connected : UInt32 → IO Unit := fun _ => pure ()) : IO Met := do
+  waiting.renew
+  repeat
+    match ← Client.reach id with
+    | .error failure =>
+      unless Linger.Session.process.again (Linger.Session.process.unreached failure) do
+        return .gone
+    | .ok fd =>
+      let asked ←
+        try
+          connected fd
+          askInfo fd waiting
+        catch err =>
+          close fd
+          throw err
+      match asked with
+      | .ok fields =>
+        return .answered fd fields
+      | .error (look, why) =>
+        close fd
+        unless Linger.Session.process.again look do
+          return if Linger.Session.process.heard look == some .live then .refused why else .gone
+    unless ← waiting.again do
+      return .left
+  return .gone
 
 /-- `Client.reach` to a session a listing named, whose spelling needs no check. -/
 private def connectListed (n : Paths.Listed) : IO (Except Os.Connect.Failure UInt32) := do
@@ -248,8 +249,8 @@ private structure Asking where
   /-- What it read so far. -/
   reading : Reading := {}
 
-/-- What a listing's info conversation that came to `answer` gives, as `queryWith` gives it: the
-answer's fields, or a failure that says why it gave none. -/
+/-- What a listing's info conversation that came to `answer` gives: the answer's fields, or a
+failure that says why it gave none. -/
 private def given (answer : Except (Linger.Session.Start.Look × String) (List (String × String))) :
     Option (Except IO.Error (List (String × String))) :=
   match answer with
@@ -257,50 +258,69 @@ private def given (answer : Except (Linger.Session.Start.Look × String) (List (
   | .error (_, why) => some (.error (IO.userError why))
 
 /-- The info conversations of a listing's sessions against one deadline, `localQueryLimit` at a
-time, all in this thread, which starts none: each round opens connections, one nonblocking try
-each, while there is room and time, as `queryWith` does, and asks each its daemon's `info`; then it
-polls every conversation under way, the set frozen for the round, until something waits on one or
-a tenth of a second passes, and reads what waits on each as one conversation reads it (`askInfo`),
-ending those that came to something. Results keep their positions in `names`; every connection is
-closed, even on error. -/
+time, all in this thread, which starts none: each round opens connections, one nonblocking try each,
+while there is room and time, and asks each its daemon's `info`; then it polls every conversation
+under way, the set frozen for the round, until something waits on one, a session it has room for is
+due to be asked again or the deadline passes, and reads what waits on each as one conversation reads
+it (`askInfo`), ending those that came to something. A session whose look told nothing of its
+daemon, its connection lost or its queue of connections full (`Process.again`), is asked again
+`askAgainMs` later, until the deadline, so that a daemon that ends as the listing asks it is listed
+as it is, and not as live. `none` of a session whose socket no daemon listens on, so that its caller
+may take the socket for a dead session's; one that was not heard by the deadline, or, when
+`retainUnavailable`, that took no connection, is an unavailable one, as its failure says. Results
+keep their positions in `names`; every connection is closed, even on error. -/
 private def queryInfos (names : Array Paths.Listed) (deadline : Nat) (retainUnavailable : Bool) :
     IO (Array (Option (Except IO.Error (List (String × String))))) := do
   let unknown := some (.error (IO.userError "overview deadline reached"))
+  let unavailable := some (.error (IO.userError "overview connection unavailable"))
   let mut results := Array.replicate names.size unknown
   -- the connections open, which a `finally` closes, and which sees no `let mut` the loop changes
   let held ← IO.mkRef (#[] : Array UInt32)
   let mut asking : Array Asking := #[]
   let mut next := 0
+  -- the sessions whose looks told nothing, to ask again from the time beside them
+  let mut again : List (Nat × Nat) := []
   try
-    while next < names.size || !asking.isEmpty do
-      while next < names.size && asking.size < localQueryLimit && (← monotonicMs) < deadline do
-        let index := next
-        next := next + 1
+    while next < names.size || !asking.isEmpty || !again.isEmpty do
+      while asking.size < localQueryLimit && (← monotonicMs) < deadline do
+        let now ← monotonicMs
+        let mut index := next
+        if next < names.size then
+          next := next + 1
+        else
+          let some (first, _) := again.find? (·.2 ≤ now) | break
+          index := first
+          again := again.filter (·.1 != first)
         let some listed := names[index]? | break
         match ← connectListed listed with
         | .error failure =>
-          let heard := Linger.Session.process.heard (Linger.Session.process.unreached failure)
+          let look := Linger.Session.process.unreached failure
+          if Linger.Session.process.again look then
+            again := again ++ [(index, now + Client.askAgainMs)]
           results :=
             results.set! index
-              (if retainUnavailable || heard != some .nobody then
-                some (.error (IO.userError "overview connection unavailable"))
+              (if retainUnavailable || Linger.Session.process.heard look != some .nobody then
+                unavailable
               else none)
         | .ok fd =>
           held.modify (·.push fd)
           match ← (Client.sendMsg fd .info).toBaseIO with
           | .error err =>
             results := results.set! index (given (.error (.lost, toString err)))
+            again := again ++ [(index, now + Client.askAgainMs)]
             held.modify (·.filter (· != fd))
             close fd
           | .ok () =>
             asking := asking.push { index, fd }
-      -- none under way: every session was asked, or the deadline passed first
-      if asking.isEmpty then
-        break
       let now ← monotonicMs
       let late := now ≥ deadline
+      -- none under way: every session was heard, or the deadline passed first
+      if asking.isEmpty && (again.isEmpty || late) then
+        break
+      let due := if asking.size < localQueryLimit then again.map (·.2) else []
       let fds := asking.map (·.fd)
-      let revs ← poll fds (fds.map fun _ => POLLIN) (Int32.ofNat (min 100 (deadline - now)))
+      let left := due.foldl min deadline - now
+      let revs ← poll fds (fds.map fun _ => POLLIN) (Int32.ofNat (min 0x7FFFFFFF left))
       let mut still : Array Asking := #[]
       let mut ended : Array UInt32 := #[]
       for i in [0:asking.size] do
@@ -322,6 +342,9 @@ private def queryInfos (names : Array Paths.Listed) (deadline : Nat) (retainUnav
         match heard with
         | some (.finished answer) =>
           results := results.set! a.index (given answer)
+          if let .error (look, _) := answer then
+            if Linger.Session.process.again look then
+              again := again ++ [(a.index, now + Client.askAgainMs)]
           ended := ended.push a.fd
         | some (.more reading) =>
           still := still.push { a with reading }

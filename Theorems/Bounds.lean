@@ -446,13 +446,12 @@ theorem handed_fits_rejects_hands_nothing :
 theorem patient :
     App.Patient Session.process Session.names App.client Import.impl Display.listing := by
   refine
-      ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun _ _ _ => ?_,
-          fun _ _ => ?_, fun _ _ _ => ?_⟩ <;>
+      ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, fun _ => ?_, fun _ _ => ?_,
+          fun _ _ _ => ?_⟩ <;>
     simp only [process_claimWaitMs, process_probeMs, process_handedWaitMs, process_replyMs,
       names_lockWaitMs, App.client_summaryMs, App.client_startWaitMs, App.client_socketWaitCapMs,
       App.client_takenWaitMs, App.client_upgradeWaitMs, App.client_heldNameMs, Import.impl_exportMs,
-      Import.impl_commandMs, process_drainTimeoutMs, process_connectWaitMs, process_dial,
-      names_onLock, Claim.move_eq_moveOf, listing_held]
+      Import.impl_commandMs, process_drainTimeoutMs, process_again, names_onLock, Claim.move_eq_moveOf, listing_held]
   all_goals first | decide | rfl
 
 theorem patient_rejects_brief_claim :
@@ -546,18 +545,18 @@ theorem patient_rejects_brief_drain :
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, brief, -⟩ := h
   exact absurd brief (by decide)
 
-theorem patient_rejects_brief_connect :
-    ¬App.Patient (Process.connectsBriefly Session.process) Session.names App.client Import.impl
+theorem patient_rejects_loses_answers :
+    ¬App.Patient (Process.losesAnswers Session.process) Session.names App.client Import.impl
         Display.listing := by
   intro h
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, brief, -⟩ := h
-  exact absurd brief (by decide)
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, again, -⟩ := h
+  exact absurd (again .lost) (by simp [Process.losesAnswers, Start.asksAgain, Start.heardOf])
 
 theorem patient_rejects_waits_out_owner :
     ¬App.Patient Session.process (Names.Directory.waitsOutOwner Session.names) App.client
         Import.impl Display.listing := by
   intro h
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, moves, -⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, moves, -⟩ := h
   exact absurd (moves (some .daemon) false) (by
     simp only [Names.Directory.waitsOutOwner, names_onLock, Option.map_some, Claim.move_eq_moveOf]
     decide)
@@ -566,7 +565,7 @@ theorem patient_rejects_unheld :
     ¬App.Patient Session.process Session.names App.client Import.impl
         (Display.Listings.unheld Display.listing) := by
   intro h
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, held⟩ := h
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, held⟩ := h
   exact absurd (held (fun _ => ⟨.none, .unknown⟩) (some [("a", .asked)])
     [[("name", "a"), ("state", "live")]]) (by decide)
 
@@ -661,26 +660,28 @@ theorem patient_rejects_hour_drain :
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, hour, -⟩ := h
   exact absurd hour (by decide)
 
-theorem patient_rejects_hour_connect :
-    ¬App.Patient (Process.connectsForAnHour Session.process) Session.names App.client Import.impl
+theorem patient_rejects_gives_up_on_silence :
+    ¬App.Patient (Process.givesUpOnSilence Session.process) Session.names App.client Import.impl
         Display.listing := by
   intro h
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, hour, -⟩ := h
-  exact absurd hour (by decide)
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, again, -⟩ := h
+  exact absurd (again .silent) (by
+    simp [Process.givesUpOnSilence, Start.asksAgain, Start.heardOf])
 
-theorem patient_rejects_dials_forever :
-    ¬App.Patient (Process.dialsForever Session.process) Session.names App.client Import.impl
+theorem patient_rejects_asks_forever :
+    ¬App.Patient (Process.asksForever Session.process) Session.names App.client Import.impl
         Display.listing := by
   intro h
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, dial, -⟩ := h
-  exact absurd (dial 0 Os.hangMs .busy) (by decide)
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, again, -⟩ := h
+  exact absurd (again .absent) (by decide)
 
-theorem patient_rejects_dials_absent :
-    ¬App.Patient (Process.dialsAbsent Session.process) Session.names App.client Import.impl
+theorem patient_rejects_gives_up_on_queues :
+    ¬App.Patient (Process.givesUpOnQueues Session.process) Session.names App.client Import.impl
         Display.listing := by
   intro h
-  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, dial, -⟩ := h
-  exact absurd (dial 0 0 .busy) (by decide)
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, again, -⟩ := h
+  exact absurd (again .busy) (by
+    simp [Process.givesUpOnQueues, Start.asksAgain, Start.heardOf])
 
 theorem disk_waits_bounded : App.DiskWaitsBounded Session.process App.client := by
   refine ⟨process_lateMs, process_stillMs, fun f => ?_⟩
@@ -745,12 +746,10 @@ theorem patient_rejects_hour_look :
 
 theorem kill_waits_for_program : App.KillWaits.of Session.impl Session.process := by
   refine
-    ⟨fun since now failure dial => ?_, Session.Loop.off_disk_holds.1, fun c probe ms upTo => ?_,
-      by decide, fun o pre s quiet reached => ?_⟩
-  · rw [process_dial] at dial
-    rw [process_connectWaitMs]
-    cases failure <;> simp [Start.dialOf] at dial
-    exact ⟨rfl, by omega⟩
+    ⟨fun look again => ?_, Session.Loop.off_disk_holds.1, fun c probe ms upTo => ?_, by decide,
+      fun o pre s quiet reached => ?_⟩
+  · rw [process_again, Start.asksAgain, Option.isNone_iff_eq_none] at again
+    exact again
   · rw [Session.Loop.off_disk_holds.2.2.1 c] at upTo
     cases c with
     | write k => simp [Session.Loop.awaitsOf] at upTo
@@ -768,10 +767,10 @@ theorem kill_waits_for_program : App.KillWaits.of Session.impl Session.process :
       simp [Kill.only]
     · exact Session.step_ending_effects s (.stopped outcome) unended rfl
 
-theorem kill_waits_for_program_rejects_dials_forever :
-    ¬App.KillWaits.of Session.impl (Process.dialsForever Session.process) := by
+theorem kill_waits_for_program_rejects_asks_forever :
+    ¬App.KillWaits.of Session.impl (Process.asksForever Session.process) := by
   intro h
-  exact absurd (h.1 0 Os.hangMs .busy rfl).2 (by decide)
+  exact absurd (h.1 .absent rfl) (by decide)
 
 theorem kill_waits_for_program_rejects_saves_on_loop :
     ¬App.KillWaits.of Session.impl (Process.savesOnLoop Session.process) := by

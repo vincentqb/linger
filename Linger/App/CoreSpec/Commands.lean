@@ -689,20 +689,17 @@ inductive Found where
   | done
   /-- No session has the name it was given. -/
   | missing
-  /-- It did not do what was asked, and says why: the daemon refused or went silent, the
-  connection was lost, the session ended first, another process holds the name, or a session
-  holds a name the request was to take. -/
+  /-- It did not do what was asked, and says why: the daemon refused, the connection was lost, the
+  session ended first, another process holds the name, or a session holds a name the request was to
+  take. -/
   | refused
   /-- An operand is not one linger takes: a malformed target or name, or a size outside the
   emulator's. -/
   | invalid
-  /-- Its deadline passed first, or a daemon did not answer in time, so that nothing was done: the
-  daemon it began, which started nothing, the one it was to send keys to, which it sent nothing,
-  the one it asked, whose queue of connections stayed full, as the queue of a daemon that takes
-  no connection stays, so that it took none of the command's (`Session.connectWaitMs`), or a
-  host's `serve`, which gave no answer within `Patience.remoteWaitMs` to a command that asked it
+  /-- Its deadline passed first, or a daemon it began did not answer in time and so started nothing,
+  or a host's `serve` gave no answer within `Patience.remoteWaitMs` to a command that asked it
   nothing that changes anything there (`Serve.Remote.reads`), or wrote nothing for that long while
-  `wait` awaited its answer (`Serve.Remote.noticed`). -/
+  `wait` awaited its answer (`Serve.Remote.noticed`), so that nothing was done. -/
   | late
   /-- The daemon it began took its request and did not say, within the waits linger states
   (`Patience.takenWaitMs`), whether the program started: that daemon decides it, and the command
@@ -1050,6 +1047,21 @@ def decide (heldNameMs : Nat) (deadline heldSince : Option Nat) (now : Nat) : He
 
 end Linger.App.Wait
 
+namespace Linger.App.Connect
+
+/-- **What a command says as it waits for the daemon of the session `name`**, which it does for as
+long as the daemon answers nothing (`Session.Start.asksAgain`), as one that a loaded host slows or
+that SIGSTOP stopped does: before the daemon answered its `info`, that no answer has come yet, when
+a person who leaves it leaves everything as it was, since it has asked for nothing else; and once it
+`asked` the daemon for what it is to do, that the daemon has not answered that, which may or may not
+be done, when a person who leaves it cannot tell. -/
+@[expose]
+def says (name : String) (asked : Bool) : String :=
+  if asked then s!"asked session '{name}', which has not answered yet; waiting for it"
+  else s!"no answer from session '{name}' yet; waiting for it"
+
+end Linger.App.Connect
+
 namespace Linger.App.Kill
 
 /-- What one look at a name tells `kill` once the daemon it asked to end the session has taken the
@@ -1084,14 +1096,15 @@ inductive Next where
   deriving Repr, DecidableEq
 
 /-- **What a kill says of what a look heard**, of the session's name: while it waits, that it waits
-for the session to end, which a kill again ends by force (`Session.Stop.Ask.force`), or that
-nothing answers for the session yet; and of a newer session that took the name, that the one it
-asked ended and that the name is not free. Nothing of an ending, which its answer, `done`, says. -/
+for the session to end, which a kill again ends by force (`Session.Stop.Ask.force`), or that nothing
+answers for the session yet, as every command does (`Connect.says`); and of a newer session that
+took the name, that the one it asked ended and that the name is not free. Nothing of an ending,
+which its answer, `done`, says. -/
 @[expose]
 def says (name : String) : Heard → Option String
   | .asked =>
     some s!"waiting for session '{name}' to end; `linger kill {name}` again ends it by force"
-  | .held => some s!"no answer from session '{name}' yet; waiting for it"
+  | .held => some (Connect.says name false)
   | .newer => some s!"session '{name}' ended; the name now belongs to a newer session"
   | .free | .ended => none
 
@@ -1171,20 +1184,13 @@ inductive Heard where
   many bytes of what it wrote, the most it told, 0 when it told none; for `send -`, standard input
   then ended with no byte more. -/
   | confirmed (dropped : Nat)
-  /-- The daemon answered nothing in time, so that `send` sent nothing: its queue of connections
-  stayed full for as long as a command connects again (`Session.connectWaitMs`), it did not answer
-  the request for its wire level within the reply budget, or, once it did, took none of what `send`
-  then had to send within it. -/
-  | unanswered
-  /-- `send` knows what it sent, and it is not all it was to send, as `why` says: before `send`
-  sent anything, the daemon said that it speaks another wire level, or none, or it refused or hung
-  up; or, every fence `send` wrote answered, having told it that it dropped this many of their
-  bytes, the daemon refused, went or was found gone, or, once `send` had sent some, took none of
-  the bytes it wrote next within the reply budget, while `send` had more to send. -/
+  /-- `send` knows what it sent, and it is not all it was to send, as `why` says: before `send` sent
+  anything, the daemon said that it speaks another wire level, or none, or it refused or hung up;
+  or, every fence `send` wrote answered, having told it that it dropped this many of their bytes,
+  the daemon refused, went or was found gone while `send` had more to send. -/
   | cut (dropped : Nat) (why : String)
-  /-- `send` wrote bytes no `done` confirmed: the daemon did not answer their fence, or took no
-  more of them, within the reply budget, or it refused the fence, hung up or its session ended
-  before it answered, as `why` says, so that what `send` wrote may or may not have reached the
+  /-- `send` wrote bytes no `done` confirmed: the daemon refused their fence, hung up or its session
+  ended before it answered, as `why` says, so that what `send` wrote may or may not have reached the
   session; the daemon had told it that it dropped this many bytes of what it wrote before. -/
   | unconfirmed (dropped : Nat) (why : String)
   /-- No daemon answers for the session: none listens on its socket, or none answered once the
@@ -1215,29 +1221,12 @@ answers for it or its daemon says that its session ended, one line for both. -/
 @[expose]
 def says (name : String) (total : Nat) : Heard → List String
   | .confirmed count => dropped name count total
-  | .unanswered => [s!"no answer from '{name}': nothing was sent"]
   | .cut count why => dropped name count total ++ [why]
   | .unconfirmed count why =>
     dropped name count total ++ [why ++ ": what was sent may or may not have reached it"]
   | .gone | .ended => [s!"no session '{name}'"]
 
 end Linger.App.Send
-
-namespace Linger.App.Connect
-
-/-- **What a command says once the daemon of the session `name` took none of its connections**, its
-queue of connections full for as long as a command connects again (`Session.connectWaitMs`), as the
-queue of a daemon that takes no connection stays, stopped, stuck or holding as many clients as it
-takes (`Session.maxClients`): that the daemon did not answer, and that nothing was done, since
-the command sent it nothing, which it answers as a daemon that did not answer in time
-(`Api.Found.late`). `send` says it as it says of any daemon that answered nothing in time
-(`Send.says`), and `wait` looks again, as at a daemon that said nothing in time
-(`Wait.Heard.silent`), until its deadline. -/
-@[expose]
-def says (name : String) : String :=
-  s!"no answer from '{name}': its daemon took no connection, so nothing was done"
-
-end Linger.App.Connect
 
 namespace Linger.App.Capture
 
@@ -1614,9 +1603,9 @@ holds and an attach with a saved session, whether an attach that found no sessio
 the steps of a capture of a saved session, the phases it runs them in and what it shows, what a
 command does with the session's daemon before it speaks to it, how it reaches the daemon, what it
 says when it refuses it and whether it runs the daemon's image in its place, what `send` answers and
-says of what it heard, what a command answers and says once its daemon took none of its connections,
-what an attach says of what it typed that its daemon did not take, and how long its commands wait
-for a daemon. linger's is `Linger.App.client`. -/
+says of what it heard, what a command says as it waits for its session's daemon, what an attach says
+of what it typed that its daemon did not take, and how long its commands wait for a daemon. linger's
+is `Linger.App.client`. -/
 structure Client.Policy (V : Type) where
   /-- How long a command looks at a name another process holds while no daemon answers on it:
   `wait`, which looks again after each look, and every command whose answer rests on the name's
@@ -1679,11 +1668,9 @@ structure Client.Policy (V : Type) where
   /-- What `send` says of what it heard of the daemon of the session of a name, of the bytes it
   sent (`Send.says`). -/
   sendSays : String → Nat → Send.Heard → List String
-  /-- What a command answers once its session's daemon took none of its connections for as long
-  as a command connects again (`Session.Start.Dial.late`). -/
-  unconnected : Api.Found
-  /-- What a command says then of the session of a name (`Connect.says`). -/
-  unconnectedSays : String → String
+  /-- What a command says as it waits for the daemon of the session of a name, of whether it has
+  asked the daemon for what it is to do (`Connect.says`). -/
+  waitingSays : String → Bool → String
   /-- What an attach says once it left holding bytes typed for the session of a name that its
   daemon did not take, of how many (`Attach.says`). -/
   unsentSays : String → Nat → String

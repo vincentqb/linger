@@ -1571,18 +1571,19 @@ private def attachReadChecks (e : Env) : IO Unit := do
         since, exits 0 and leaves nothing of its request in the logs directory, as it attaches and \
         after ({steps}; left {attached} attached, {after} after)"
 
-/-- Listen at `path` on a task of its own and hang up on every connection at once, as a daemon that
-ends hangs up on those it has not answered, until `stop` is set, or until `Wait.heldNameMs` and
-the hang guard have passed: the task gives how many it hung up on. The listener closes as the task
-ends, and its path stays. -/
-private def hangingUp (path : String) (stop : IO.Ref Bool) : IO (Task (Except IO.Error Nat)) := do
+/-- Listen at `path` on a task of its own and hang up on the first `count` connections at once, as a
+daemon that ends hangs up on those it has not answered, and then go, as it does: the task gives how
+many it hung up on, fewer when `stop` is set, or the hang guard has passed, first. The listener
+closes as the task ends, and its path stays. -/
+private def hangingUp (path : String) (count : Nat) (stop : IO.Ref Bool) :
+    IO (Task (Except IO.Error Nat)) := do
   let lfd ← Os.Shell.unixListen path
   Os.Shell.setNonblock lfd
   let serve : IO Nat := do
     try
-      let deadline := (← Os.Shell.monotonicMs) + Linger.App.client.heldNameMs + hangMs
+      let deadline := (← Os.Shell.monotonicMs) + hangMs
       let mut closed := 0
-      while !(← stop.get) && (← Os.Shell.monotonicMs) < deadline do
+      while closed < count && !(← stop.get) && (← Os.Shell.monotonicMs) < deadline do
         if let some fd← acceptWithin lfd 100 then
           Os.Shell.close fd
           closed := closed + 1
@@ -1594,11 +1595,12 @@ private def hangingUp (path : String) (stop : IO.Ref Bool) : IO (Task (Except IO
 /-- An attach that gives up on a name held past `Wait.heldNameMs` takes the ticket of the daemon it
 began as it answers, so that the daemon, which has not reached its commit point by then, starts
 nothing once it could, and no session appears after the answer (`cmdAttach`). The daemon holds the
-name while it reads the name's checkpoint, a FIFO, which a feeder opens once the daemon does,
-past its look at the name's socket, and fills only once the attach has answered; while it reads, a
-listener at the name's socket hangs up on every connection, as an ending daemon hangs up on those
-it has not answered (`hangingUp`). It runs in a directory of its own, beside the rest
-(`together`). -/
+name while it reads the name's checkpoint, a FIFO, which a feeder opens once the daemon does, past
+its look at the name's socket, and fills only once the attach has answered; while it reads, a
+listener at the name's socket hangs up on the attach's first connections, as an ending daemon hangs
+up on those it has not answered, and goes (`hangingUp`), so that the attach, whose wait for the
+daemon it began was over once one listened, finds the name held and no daemon there. It runs in a
+directory of its own, beside the rest (`together`). -/
 private def attachGaveUpChecks (e : Env) : IO Unit := do
   let a ← e.apart "attach-gave-up"
   let name := "atsg"
@@ -1606,6 +1608,7 @@ private def attachGaveUpChecks (e : Env) : IO Unit := do
   let socket := s!"{a.dir}/{name}.sock"
   let source := s!"{a.dir}/{name}.src"
   let opened := s!"{a.dir}/{name}.opened"
+  let losses := 3
   IO.FS.writeBinFile source
       (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 40 5, a.dir, [], none⟩)
   let made ← IO.Process.output { cmd := "mkfifo", args := #[fifo] }
@@ -1629,7 +1632,7 @@ private def attachGaveUpChecks (e : Env) : IO Unit := do
       let reading ←
         await s!"the daemon of {name} to open its checkpoint" (System.FilePath.pathExists opened)
       if reading then
-        listener.set (some (← hangingUp socket stop))
+        listener.set (some (← hangingUp socket losses stop))
       -- the attach's give-up, then only a hang
       let shown ←
         drainToEnd client.fd s!"the attach of {name} to give up"
@@ -1675,7 +1678,8 @@ private def attachGaveUpChecks (e : Env) : IO Unit := do
       pure ()
   a.endSessions
   expect
-      (made.exitCode == 0 && daemon.isSome && reading && ending == some (.exited 1) && hungUp > 0 &&
+      (made.exitCode == 0 && daemon.isSome && reading && ending == some (.exited 1) &&
+        hungUp == losses &&
         (← fed.get) == some 0 &&
         ended &&
         !listened &&

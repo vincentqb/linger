@@ -18,16 +18,18 @@ An attached terminal that stops reading, one stopped or behind a slow link, is n
 its daemon would owe it more than 4 MiB of output, the daemon drops the output it has not written,
 and when the terminal reads again repaints the session as it then stands, its history included, as
 an attach does; it never drops the session's ending.
-No command waits forever on a daemon that takes no connection, stopped, stuck or holding as many
-clients as it takes: it connects again for 10 s, then exits 124, `no answer from 'NAME': its
-daemon took no connection, so nothing was done`, and a send says `no answer from 'NAME': nothing
-was sent`, while `wait` looks again until the session ends. An attached client whose daemon takes
-nothing holds up to 1 MiB of what is typed and then reads its terminal no further, so that a paste
-waits there, as it waits on any slow program, and none of it is dropped; a detach key typed behind
-such a paste waits with it, and a signal still ends the client. As it leaves, the client gives its
-daemon 10 s to take what it holds and, once it held that much, reads what its terminal still
-holds, so that none of it reaches the shell that ran the attach, and says `N bytes typed for 'NAME'
-were not sent: its daemon did not take them in time`.
+A command that asks a session's daemon for something waits until it answers, however long the
+daemon is stopped, stuck or as full of clients as it can be, and asks again when it loses the
+connection before the answer. After a second it says so once: `no answer from session 'NAME' yet;
+waiting for it`, when it has asked for nothing that changes the session, or `asked session 'NAME',
+which has not answered yet; waiting for it`. Ctrl-C leaves it, and `timeout 5 linger ...` bounds it
+in a script. Only a view goes on without the daemon: `ls` lists its session with the status `?`.
+An attached client whose daemon takes nothing holds up to 1 MiB of what is typed and then reads its
+terminal no further, so that a paste waits there, as it waits on any slow program, and none of it is
+dropped; a detach key typed behind such a paste waits with it, and a signal still ends the client.
+As it leaves, the client gives its daemon 10 s to take what it holds and, once it held that much,
+reads what its terminal still holds, so that none of it reaches the shell that ran the attach, and
+says `N bytes typed for 'NAME' were not sent: its daemon did not take them in time`.
 An attach starts no thread once its terminal is raw, and hands the terminal back without starting
 a process or a thread, so that an attach whose process can start no more, at its limit of
 processes, still detaches and leaves the terminal as it found it; any other command that cannot
@@ -177,14 +179,14 @@ lists the session as live with its status `?`.
 
 `linger send NAME TEXT` types its text into a session, and
 `linger send NAME -` its standard input, byte for byte, until that input ends. It exits 0 when the
-session's daemon took all it was given, 1 when it knows that not all was taken, 124 when the daemon
-answered nothing in time and nothing was sent, and 125 when it cannot tell. A send first asks the
-daemon its wire level, an `info` request, and writes nothing until the daemon said that it speaks
-this linger's, having first moved a session an earlier build started onto this linger, as an
-attach does (see Upgrades): a session whose daemon this linger does not speak to gets exit 1, as
-an attach does, saying on one line which linger started it, at which wire level, and to use that
-linger or end the session with `linger kill NAME`, and a daemon that answers nothing for 10 s, as
-a stopped one, gets exit 124, `no answer from 'NAME': nothing was sent`. A send then writes an
+session's daemon took all it was given, 1 when it knows that not all was taken, and 125 when it
+cannot tell. A send first asks the daemon its wire level, an `info` request, and writes nothing
+until the daemon said that it speaks this linger's, having first moved a session an earlier build
+started onto this linger, as an attach does (see Upgrades): a session whose daemon this linger does
+not speak to gets exit 1, as an attach does, saying on one line which linger started it, at which
+wire level, and to use that linger or end the session with `linger kill NAME`. A send left while it
+says `no answer from session 'NAME' yet` sent nothing; one left once it says `asked session 'NAME'`
+may have. A send then writes an
 `info` request after what it types, on the same connection, and the daemon answers that only once
 it stepped every frame before it, first telling how many bytes of the connection's keys it
 dropped: as for `session/input`, it drops, whole, each frame of keys that
@@ -203,11 +205,10 @@ ends once its daemon confirmed
 all `send -` wrote leaves `send -` to exit only at its input's next byte or end: 0 at its end,
 though the session ended first, and 1 at a byte more, which can no longer reach it; with its input
 held open, it waits for that input, as it does while the session runs, since only the input can
-say whether all it was given reached the session. A session that ends before its daemon confirmed
-all `send -` wrote gets exit 125 at once, and so does a send whose daemon took what it wrote and
-then answered nothing for 10 s, `no answer from 'NAME': what was sent may or may not have reached
-it`, or 1 once the daemon told it that it dropped keys. `session/send` answers as `send` exits,
-with what it said.
+say whether all it was given reached the session. A session that ends, or a daemon that goes, before
+it confirmed all a send wrote gets exit 125 at once, saying that `what was sent may or may not have
+reached it`, or 1 once the daemon told it that it dropped keys. `session/send` answers as `send`
+exits, with what it said.
 
 ## A Lean library
 
@@ -521,9 +522,9 @@ its writes to reach the disk, then removes what it wrote and keeps running, sayi
 runs in a process group of its own, and its answer is complete only once it has ended and nothing
 it left in that group still holds its output open; one that has not answered within the ten
 seconds is killed with its group. A linger that predates the question never answers yes, so no
-session moves onto one. A command gives a daemon 10 s to say what it is and a minute to answer the
-handover, and a takeover a minute, so a daemon a loaded host slows still moves; one that answers
-neither in time, as a stopped one, keeps running, and the command says why.
+session moves onto one. A command gives a daemon that said what it is a minute to answer the
+handover, and a takeover a minute, so a daemon a loaded host slows still moves; one that does not
+answer in time keeps running, and the command says why.
 
 ## Names
 
@@ -533,10 +534,10 @@ the session was created. A new session's ID is its name; a name whose ID a renam
 holds gets a fresh one. `rename` refuses a name a live or saved session has, an ended one `ls`
 still lists included, and a session whose daemon this linger does not speak to, once it moved one
 an earlier build started onto this linger (see Upgrades). A name whose session's ending was seen
-it takes as a start does, and the final screen that session left goes. `rename` waits up to 10 s
-for the session's daemon to say what it is, and for another rename to let the names go, and
-refuses, changing nothing, when either takes longer. It asks the daemon before it takes the names,
-so that a rename that waits on a daemon holds up no other.
+it takes as a start does, and the final screen that session left goes. `rename` waits for the
+session's daemon to say what it is, as every command does, and up to 10 s for another rename to let
+the names go, and refuses, changing nothing, when that takes longer. It asks the daemon before it
+takes the names, so that a rename that waits on a daemon holds up no other.
 
 A command that starts nothing says why and, once it answers, leaves nothing of its request: a new
 session's name, files and daemon's log go, and a saved session stays as it was. Of a daemon that
@@ -591,9 +592,10 @@ Past that, linger takes the link as lost: it ends the command's transport, with 
 transport shares the terminal, says each line the transport wrote on standard error, prefixed with
 the host, then `no answer from linger serve on 'HOST' within 300 s, so linger ended its transport:
 it changed nothing there`, or `it cannot tell what was done there` once it wrote some of a request
-that changes something, and exits 124. While `wait` or `kill` waits for its answer, a host of build
-587 or later writes every 30 s that it still works on it, and at the first such notice a kill says
-what it waits for. One that hears nothing from the host for 5 minutes takes the link as lost in the
+that changes something, and exits 124. While a command waits for its answer, a host of build 587 or
+later writes every 30 s that it still works on it, and at the first such notice the command says
+what it waits for, but for a `wait`, whose name says it, and a `send -`. A `wait` or a `kill` that
+hears nothing from the host for 5 minutes takes the link as lost in the
 same way: it ends the transport, says each line the transport wrote on standard error, prefixed with
 the host, then `linger serve on 'HOST' wrote nothing for 300 s, so linger ended its transport: it
 changed nothing there`, or, for a kill, `it cannot tell what was done there`, and exits 124; on a

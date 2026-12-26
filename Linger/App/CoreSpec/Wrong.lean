@@ -568,36 +568,25 @@ def Client.confirmsDrops {V : Type} (K : Client.Policy V) : Client.Policy V :=
       | .confirmed _ => .done
       | heard => K.send heard }
 
-/-- A wrong client: one whose `send` answers that it could not find out when its daemon answered
-nothing in time, so that nothing was sent, as one that wrote before it heard the daemon's wire level
-would have to. -/
-@[expose]
-def Client.unsentUnknown {V : Type} (K : Client.Policy V) : Client.Policy V :=
-  { K with
-    send := fun
-      | .unanswered => .unknown
-      | heard => K.send heard }
-
 /-- A wrong client: one whose `send` says nothing of what it heard, neither the bytes its daemon
 dropped nor why it sent nothing, or not all. -/
 @[expose]
 def Client.untold {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with sendSays := fun _ _ _ => [] }
 
-/-- A wrong client: one that answers that no session holds the name of a session whose daemon took
-none of its connections, its queue full, as one that took a full queue for a socket no daemon
-listens on would, though that daemon lives and its session runs. The headline that what linger says
-is what happened rejects it. -/
+/-- A wrong client: one that says nothing as it waits for its session's daemon, so that a command to
+a stopped daemon stands still with no word of why. The headline that what linger says is what
+happened rejects it. -/
 @[expose]
-def Client.unconnectedMissing {V : Type} (K : Client.Policy V) : Client.Policy V :=
-  { K with unconnected := .missing }
+def Client.waitsMute {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with waitingSays := fun _ _ => "" }
 
-/-- A wrong client: one that says nothing of a daemon that took none of its connections, so that a
-command answers late with no word of why. The headline that what linger says is what happened
-rejects it. -/
+/-- A wrong client: one that says as it waits for its session's daemon that no answer has come yet
+though it has asked the daemon for what it is to do, so that a person who leaves a `send` then takes
+what was sent for not sent. The headline that what linger says is what happened rejects it. -/
 @[expose]
-def Client.unconnectedUntold {V : Type} (K : Client.Policy V) : Client.Policy V :=
-  { K with unconnectedSays := fun _ => "" }
+def Client.waitsUnasked {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with waitingSays := fun name _ => K.waitingSays name false }
 
 /-- A wrong client: one that says nothing of the bytes typed for a session that an attach left
 holding and its daemon did not take, so that a person who leaves a daemon that reads nothing is

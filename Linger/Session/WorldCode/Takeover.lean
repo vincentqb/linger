@@ -298,11 +298,12 @@ private def giveUp (d : Pidfd) (h : Held) : IO Unit := do
     catch err =>
       Daemon.report s!"linger: continuing the daemon {d.pid} failed: {err}"
 
-/-- The daemon at the other end of `fd`, a connection to the session's socket, and its `info`
-answer there: the process that listens at the socket must be `dpid`, the one the command that began
-this daemon found, and this user's, pinned by a pidfd before it answers on `fd` and not reaped
-since, so that the pidfd is of the process that answered, and its answer that of a daemon this
-linger takes over (`older`); or why not. -/
+/-- The daemon at the other end of `fd`, a connection to the session's socket, and its `info` answer
+there: the process that listens at the socket must be `dpid`, the one the command that began this
+daemon found, and this user's, pinned by a pidfd before it answers on `fd` and not reaped since, so
+that the pidfd is of the process that answered, and its answer that of a daemon this linger takes
+over (`older`), given within the process's `replyMs`, since the command that began this daemon waits
+for it; or why not. -/
 private def identify (fd dpid : UInt32) (older : List (String × String) → Bool) :
     IO (Except String (Pidfd × List (String × String))) := do
   let untold := "the system does not tell which process listens at the session's socket"
@@ -317,12 +318,14 @@ private def identify (fd dpid : UInt32) (older : List (String × String) → Boo
       pure d
     | .error why =>
       return .error s!"the process {pid} cannot be pinned: {withheldText why}"
+  let bound := (← monotonicMs) + Linger.Session.process.replyMs
   let fields ←
-    try
-      Inventory.readInfo fd
-    catch err =>
+    match ← Inventory.askInfo fd (← Client.Waiting.quietly (some bound)) with
+    | .ok fields =>
+      pure fields
+    | .error (_, why) =>
       d.close
-      return .error s!"its daemon did not answer: {err}"
+      return .error s!"its daemon did not answer: {why}"
   unless older fields do
     d.close
     return .error "its daemon hands its session over or speaks this linger's wire"
@@ -382,11 +385,11 @@ def run (M : Session.Machine Terminal.Vt.Vt Plan) (id report : String) (dpid : U
     discard <| tell (.refused why)
   let sockPath ← Paths.socketPath id
   let fd ←
-    match ← Client.dial id with
+    match ← Client.reach id with
     | .ok fd =>
       pure fd
-    | .error .late =>
-      return ← refuse "its daemon took no connection in time"
+    | .error .busy =>
+      return ← refuse "its daemon's queue of connections is full"
     | .error _ =>
       return ← refuse "no daemon answers at the session's socket"
   let identified ← identify fd dpid older

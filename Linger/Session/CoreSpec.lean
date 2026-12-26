@@ -2941,21 +2941,18 @@ one it killed to end: the hang bound. `patient` holds a process's `probeMs` to i
 @[expose]
 def probeMs : Nat := Os.hangMs
 
-/-- How long a command waits in silence for a daemon's reply, its `info` answer or a request's,
-before it takes the daemon as hung: the hang bound. A daemon that renders a long history on a
-loaded host is silent while it works. `patient` holds a process's `replyMs` to it. -/
+/-- How long a look at a name that others wait for waits for the daemon that listens there to answer
+its `info`, before it tells nothing of it (`Start.Look.silent`): the hang bound. Such a look is
+taken holding the name's locks or the names lock, as a daemon that claims a name, a resume that asks
+whether any session holds it and a rename onto it take one, or by a daemon that takes a session
+over, whose command waits for it. One that told nothing decides nothing (`Start.heardOf`): the claim
+of the name's locks does, which a daemon holds for its life. It is also how long an attach client
+that leaves gives its daemon to take what it holds, and how long `serve`, its client gone, gives an
+output that takes nothing. A command that asks a session's daemon for anything, holding nothing,
+waits for its answer as long as that takes (`Start.asksAgain`). `patient` holds a process's
+`replyMs` to it. -/
 @[expose]
 def replyMs : Nat := Os.hangMs
-
-/-- How long a command connects again to a daemon whose queue of connections is full, as the queue
-of a daemon that takes no connection fills, stopped, stuck or holding `maxClients` clients, before
-it gives up on it (`Start.dialOf`): the hang bound, since a loaded host slows a daemon's accepts
-and never changes them. A command sends a
-daemon nothing before one of its connections is taken, so that past this wait it answers that the
-daemon did not answer in time and that nothing was done. `patient` holds a process's
-`connectWaitMs` to it. -/
-@[expose]
-def connectWaitMs : Nat := Os.hangMs
 
 /-- How long a daemon waits for each part of the environment the command that begins it hands it:
 the hang bound, past which it takes the command as stopped, as one SIGSTOP stopped is, and starts
@@ -3433,15 +3430,12 @@ structure Process where
   /-- How long, in milliseconds, a daemon waits for each probe of the binary an upgrade names to
   answer, before it refuses the upgrade, and then for one it killed to end. -/
   probeMs : Nat
-  /-- How long, in milliseconds, a command waits in silence for a daemon's reply, its `info`
-  answer or a request's, before it takes the daemon as hung. -/
+  /-- How long, in milliseconds, a look at a name that others wait for, as one taken holding its
+  locks, waits for the daemon that listens there to answer, before it tells nothing of it. -/
   replyMs : Nat
-  /-- How long, in milliseconds, a command connects again to a daemon whose queue of connections
-  is full before it gives up on it. -/
-  connectWaitMs : Nat
-  /-- What a command that asks a daemon does after a connect to its socket failed, of when it first
-  tried, the time now and how the connect failed (`Start.dialOf`). -/
-  dial : Nat → Nat → Os.Connect.Failure → Start.Dial
+  /-- Whether a command asks its session's daemon again, of what one look at it heard
+  (`Start.asksAgain`). -/
+  again : Start.Look → Bool
   /-- How many bytes an attach client reads next of its terminal, of how many bytes of frames it
   holds that its connection has not yet taken (`Attach.room`). -/
   attachRoom : Nat → Nat

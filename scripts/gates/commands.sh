@@ -52,10 +52,10 @@ flat_has "$cli_code" 'private def findNamed [(]env : Env[)] [(]name : String[)] 
   || fail "a command finds the session a name leads to other than through findNamed, which refuses a name whose entry a read of the names directory tells nothing of (unread_refused)"
 # A send, of text or of `session/send`'s bytes, and `send -` first ask the daemon its wire level, an
 # `info` request, on the connection they then write on, and write nothing until it said that it
-# speaks this linger's, as `reachOn` reaches it, having first handed an older daemon over to this
-# binary (`upgrade_continues`), and say what they heard otherwise (`unreached`): a daemon that
-# answers no `info` within `replySilenceMs`, as a stopped one, is sent nothing, and one of another
-# level, which may tell no drop, is refused. Then a
+# speaks this linger's, as `reachOn` reaches it for both (`sendBy`), having first handed an older
+# daemon over to this binary (`upgrade_continues`), and say what they heard otherwise: a daemon that
+# answers no `info`, as a stopped one, is sent nothing, however long the send waits for it, and one
+# of another level, which may tell no drop, is refused. Then a
 # send writes its frames and their fence, an `info` request, and `send -` each read's frames and
 # their fence, at once, on that connection: a daemon writes the `done` that ends an `info`'s answer
 # only once it stepped every frame before it (`Framer.run_stream`), having told first how many bytes
@@ -65,40 +65,40 @@ flat_has "$cli_code" 'private def findNamed [(]env : Env[)] [(]name : String[)] 
 # `Linger.App.client.sendSays`, `answers_true`): done only once the `done` of its every fence came
 # and the daemon told it that it dropped nothing, `send -`'s counted as they come, with the most drop
 # told. Each write waits for the daemon to take its bytes, and each `done` for the daemon to say it,
-# at most `replySilenceMs` of silence, after which the send answers that what it wrote may or may not
-# have reached the session. A daemon that goes, or a session that ends, before `send -`'s stdin
+# as long as that takes, with no clock, the send telling once that it waits and that it asked the
+# daemon already (`Env.waits`). A daemon that goes, or a session that ends, before `send -`'s stdin
 # does, once every fence was answered, leaves the verdict to stdin's next event: done at its end and
 # not done at a byte more, whichever of the two endings came first. A send to a name no daemon
 # answers for, or to a daemon whose `info` says that its session ended, writes nothing and answers
 # that no session has the name, for both alike (`Send.Heard.gone`, `Send.Heard.ended`).
-# Linger.Session.Suites.Robust sends text and standard input to a stopped daemon and to one whose
+# Linger.Session.Suites.Robust sends text and standard input to a stopped daemon, which gets them
+# once it runs on, and to one whose
 # program reads none of it, Linger.Session.Suites.Attach to daemons of other levels, to one that
 # answers nothing and to one that answers its level and then nothing, and
 # Linger.Session.Suites.Agent an `exit` that ends a session's shell before stdin ends, and a byte
 # more once its daemon was killed.
 for tie in \
-  'def writeWithin [(]fd : UInt32[)] [(]bytes : ByteArray[)] [(]silenceMs : Int32 := replySilenceMs[)] : IO [(]Option [(]Drained × Bool[)][)] := do' \
-  '[|] [.]await => let revs ← poll #[[]fd[]] #[[]POLLOUT[]] silenceMs if revs[[]0[]]! == 0 then return some [(][.]silent, off > 0[)]' \
+  'def writeWithin [(]fd : UInt32[)] [(]bytes : ByteArray[)] [(]waiting : Waiting[)] : IO [(]Option [(]Drained × Bool[)][)] := do' \
+  '[|] [.]await => unless ← waiting[.]ready fd POLLOUT do return some [(][.]silent, off > 0[)]' \
   '[|] [.]gone => return some [(][.]lost "connection lost", off > 0[)]' \
   'def fenced [(]ms : List Msg[)] : ByteArray := ByteArray[.]mk [(][(]ms [+][+] [[]Msg[.]info[]][)][.]flatMap Linger[.]Session[.]wire[.]encode[)][.]toArray' \
-  'if fences == 0 then return [(][.]done, dropped[)] let told ← IO[.]mkRef dropped let ended ← drainReplies fd true [(]fun _ => pure [(][)][)] silenceMs dec fences fun bytes => told[.]modify [(]max · bytes[.]toNat[)] return [(]ended, ← told[.]get[)]' \
+  'if fences == 0 then return [(][.]done, dropped[)] let told ← IO[.]mkRef dropped let ended ← drainReplies fd true [(]fun _ => pure [(][)][)] waiting dec fences fun bytes => told[.]modify [(]max · bytes[.]toNat[)] return [(]ended, ← told[.]get[)]' \
   '[|] [.]done => if untilDone then left := left - 1 if left == 0 then return [.]done' \
   '[|] [.]dropped bytes => told bytes'; do
   flat_has "$client_code" "$tie" \
-    || fail "a send no longer awaits, within replySilenceMs, the done of the fence written with its frames, and the drops its daemon tells: $tie"
+    || fail "a send no longer awaits the done of the fence written with its frames, and the drops its daemon tells, as its caller waits: $tie"
 done
 for tie in \
-  'private def unreached [(]name : String[)] : Reached → Linger[.]App[.]Send[.]Heard [|] [.]refused fields => [.]cut 0 [(]Linger[.]App[.]client[.]refusal name fields[)] [|] [.]unheard why silent => if silent then [.]unanswered else [.]cut 0 s!"session .[{]name[}]. did not say which wire level it speaks [(][{]why[}][)]" [|] [.]spoken [.][.] => [.]unanswered [|] [.]unconnected => [.]unanswered [|] [.]gone => [.]gone' \
-  '[|] [.]silent => if total == 0 then [.]unanswered else [.]cut dropped [(]sendWhy name [.]silent[)] [|] ended => [.]cut dropped [(]sendWhy name ended[)]' \
-  'setNonblock fd if let some [(]ended, wrote[)][[:space:]]*← Client[.]writeWithin fd bytes then return if wrote then [.]unconfirmed 0 [(]sendWhy name ended[)] else unwritten name 0 0 ended match ← Client[.]confirmed fd Linger[.]Session[.]wire[.]start 1 with [|] [(][.]done, dropped[)] => return [.]confirmed dropped [|] [(]ended, dropped[)] => return [.]unconfirmed dropped [(]sendWhy name ended[)]' \
+  'private def sendOn [(]name : String[)] [(]fd : UInt32[)] [(]bytes : ByteArray[)] [(]waiting : Client[.]Waiting[)] : IO Linger[.]App[.]Send[.]Heard := do setNonblock fd if let some [(]ended, wrote[)]← Client[.]writeWithin fd bytes waiting then return if wrote then [.]unconfirmed 0 [(]sendWhy name ended[)] else [.]cut 0 [(]sendWhy name ended[)] match ← Client[.]confirmed fd Linger[.]Session[.]wire[.]start 1 waiting with [|] [(][.]done, dropped[)] => return [.]confirmed dropped [|] [(]ended, dropped[)] => return [.]unconfirmed dropped [(]sendWhy name ended[)]' \
   'for line in Linger[.]App[.]client[.]sendSays name total heard do say env line return Linger[.]App[.]client[.]send heard' \
-  'match ← Client[.]dial s[.]id with [|] [.]error [.]late => sent env s[.]name bytes[.]length [.]unanswered [|] [.]error _ => sent env s[.]name bytes[.]length [.]gone [|] [.]ok fd => match ← reachOn env s act fd with [|] [.]spoken fd fields => try if endedIn fields then sent env s[.]name bytes[.]length [.]ended else sent env s[.]name bytes[.]length [(]← sendOn s[.]name fd [(]Client[.]fenced [(]Linger[.]Session[.]wire[.]inputFrames bytes[)][)][)] finally close fd [|] other => sent env s[.]name bytes[.]length [(]unreached s[.]name other[)]' \
-  'let fd ← match ← Client[.]dial s[.]id with [|] [.]ok fd => pure fd [|] [.]error [.]late => return ← sent env s[.]name 0 [.]unanswered [|] [.]error _ => return ← sent env s[.]name 0 [.]gone match ← reachOn env s [.]pipe fd with [|] [.]spoken fd fields => if endedIn fields then try sent env s[.]name 0 [.]ended finally close fd else pipeOn env s fd [|] other => sent env s[.]name 0 [(]unreached s[.]name other[)]' \
+  'private def sendBy [(]env : Env[)] [(]s : Names[.]Ref[)] [(]act : Act[)] [(]total : Nat[)] [(]talk : UInt32 → IO Found[)] : IO Found := do match ← reachOn env s act [(]← env[.]waits s[.]name[)] with [|] [.]spoken fd fields => try if endedIn fields then sent env s[.]name total [.]ended else talk fd finally close fd' \
+  '[|] [.]refused fields => sent env s[.]name total [(][.]cut 0 [(]Linger[.]App[.]client[.]refusal s[.]name fields[)][)] [|] [.]unheard why => sent env s[.]name total [(][.]cut 0 s!"[^"]*"[)] [|] [.]gone [|] [.]left => sent env s[.]name total [.]gone' \
+  'private def requireLiveSend [(]env : Env[)] [(]s : Names[.]Ref[)] [(]act : Act[)] [(]bytes : List UInt8[)] : IO Found := sendBy env s act bytes[.]length fun fd => do let frames := Client[.]fenced [(]Linger[.]Session[.]wire[.]inputFrames bytes[)] sent env s[.]name bytes[.]length [(]← sendOn s[.]name fd frames [(]← env[.]waits s[.]name [(]asked := true[)][)][)]' \
   'private def endedIn [(]info : List [(]String × String[)][)] : Bool := Linger[.]Session[.]process[.]heard [(][.]answered info[)] == some [.]ended' \
-  'pipeOn [(]env : Env[)] [(]s : Names[.]Ref[)] [(]fd : UInt32[)] : IO Found := do try setNonblock fd let mut dec : Linger[.]Session[.]Wire[.]Decoder := Linger[.]Session[.]wire[.]start' \
+  'private def cmdSendStdin [(]env : Env[)] [(]s : Names[.]Ref[)] : IO Found := sendBy env s [.]pipe 0 fun fd => do let waiting ← env[.]waits s[.]name [(]asked := true[)] setNonblock fd let mut dec : Linger[.]Session[.]Wire[.]Decoder := Linger[.]Session[.]wire[.]start' \
   '[|] [.]done => awaited := awaited - 1 [|] [.]dropped bytes => dropped := max dropped bytes[.]toNat' \
-  'if let some [(]ended, wrote[)][[:space:]]*← Client[.]writeWithin fd fence then return ← sent env s[.]name [(]if wrote then total [+] bs[.]size else total[)] [(]if wrote [|][|] awaited != 0 then [.]unconfirmed dropped [(]sendWhy s[.]name ended[)] else unwritten s[.]name total dropped ended[)] awaited := awaited [+] 1 total := total [+] bs[.]size' \
-  'let [(]ended, told[)] ← Client[.]confirmed fd dec awaited [(]dropped := dropped[)] sent env s[.]name total [(]match ended with [|] [.]done => [.]confirmed told [|] ended => [.]unconfirmed told [(]sendWhy s[.]name ended[)][)] finally close fd' \
+  'if let some [(]ended, wrote[)]← Client[.]writeWithin fd fence waiting then return ← sent env s[.]name [(]if wrote then total [+] bs[.]size else total[)] [(]if wrote [|][|] awaited != 0 then [.]unconfirmed dropped [(]sendWhy s[.]name ended[)] else [.]cut dropped [(]sendWhy s[.]name ended[)][)] awaited := awaited [+] 1 total := total [+] bs[.]size' \
+  'let [(]ended, told[)] ← Client[.]confirmed fd dec awaited waiting [(]dropped := dropped[)] sent env s[.]name total [(]match ended with [|] [.]done => [.]confirmed told [|] ended => [.]unconfirmed told [(]sendWhy s[.]name ended[)][)]' \
   'private def whenGone [(]name : String[)] [(]awaited dropped : Nat[)] [(]why : Client[.]Drained[)] : IO Linger[.]App[.]Send[.]Heard := if awaited == 0 then stdinDecides dropped [(]sendWhy name why[)] else pure [(][.]unconfirmed dropped [(]sendWhy name why[)][)]' \
   'match ← read stdinFd 65536 with [|] none => return [.]confirmed dropped [|] some bs => if !bs[.]isEmpty then return [.]cut dropped why return [.]cut dropped why' \
   'match received with [|] none => return ← sent env s[.]name total [(]← whenGone s[.]name awaited dropped [(][.]lost "connection lost"[)][)]' \
@@ -110,8 +110,10 @@ for tie in \
   flat_has "$cli_code" "$tie" \
     || fail "a send answers or says other than as Linger.App.client decides of its daemon's level and of the done of each fence written with its frames: $tie"
 done
-# Every send and `send -` asks its daemon's level first: one connection each, through `reachOn`.
-[ "$(code_count 'match ← reachOn env s (act|[.]pipe) fd with' Linger/App/WorldCode/Api.lean)" -eq 2 ] \
+# Every send and `send -` asks its daemon's level first: both go through `sendBy`, which reaches the
+# daemon through `reachOn`, and write nowhere else.
+[ "$(code_count 'reachOn env s act ' Linger/App/WorldCode/Api.lean)" -eq 1 ] \
+  && [ "$(code_count 'sendBy env s ' Linger/App/WorldCode/Api.lean)" -eq 2 ] \
   && [ "$(code_count 'Client[.]writeWithin' Linger/App/WorldCode/Api.lean)" -eq 2 ] \
   || fail "a send writes on a connection whose daemon's level it did not ask first (reachOn)"
 # A command line reaches its operation only through its request (`cli_one_meaning`): the session CLI
@@ -199,13 +201,13 @@ for tie in \
   'match parsed[.]host with [|] none => localAction parsed[.]name [|] some host => remoteRequest env request parsed[.]name host' \
   'let some targets := names[.]mapM Linger[.]Target[.]Remote[.]parseTarget [|] invalidTarget env let mut found : Found := [.]done' \
   'found ← match target[.]host with [|] none => waitNamed env m deadline target[.]name [|] some host => [(]·[.]found[)] <[$]> remoteRequest env [(][.]wait names[)] target[.]name host' \
-  'let [(]heard, why[)] ← hear env s m silenceMs match Linger[.]App[.]client[.]wait deadline heldSince [(]← monotonicMs[)] heard with' \
+  'let [(]heard, why[)] ← hear env s m waiting match Linger[.]App[.]client[.]wait deadline heldSince [(]← monotonicMs[)] heard with' \
   'heldSince := since if let some first := since then discard <[|] nap [(]first [+] Linger[.]App[.]client[.]heldNameMs[)] 20' \
   'let interactive := request[.]op == [.]attach && env[.]tty[.]isNone if interactive && [(]![(]← stdinIsTty[)] [|][|] ![(]← [(]← IO[.]getStdout[)][.]isTty[)][)] then' \
   'let transport := Linger[.]Target[.]Remote[.]transportFor [(]← remote[.]config[)] host match request, env[.]input with' \
   '[|] [.]attach readOnly _ command, _ => return [{] found := ← remoteAttach env remote transport readOnly name host command [}]' \
   '[|] [.]send _ [.]stdin, none => remoteReply env request host [(]← Linger[.]App[.]Remote[.]stream transport remote[.]terminal env[.]client name [(]read stdinFd 65536[)] Linger[.]App[.]Serve[.]remote[.]answerMs[)]' \
-  '[|] _, input => match Linger[.]App[.]Serve[.]remote[.]call request name [(][(]input[.]map [(]·[.]toList[)][)][.]getD [[][]][)] with [|] some [(]method, params[)] => let told ← IO[.]mkRef false let pending : IO Unit := do if request[.]op == [.]kill [&][&] ![(]← told[.]get[)] then told[.]set true if let some text := Linger[.]App[.]client[.]killSays s!"[^"]*" [.]asked then env[.]tell [{] text [}] remoteReply env request host [(]← Linger[.]App[.]Remote[.]ask transport remote[.]terminal env[.]client method params Linger[.]App[.]Serve[.]remote[.]answerMs Linger[.]App[.]Serve[.]remote[.]deadMs pending[)]' \
+  '[|] _, input => match Linger[.]App[.]Serve[.]remote[.]call request name [(][(]input[.]map [(]·[.]toList[)][)][.]getD [[][]][)] with [|] some [(]method, params[)] => let told ← IO[.]mkRef false let pending : IO Unit := do unless ← told[.]get do told[.]set true let said := match request[.]op with [|] [.]wait => none [|] [.]kill => Linger[.]App[.]client[.]killSays s!"[{]name[}]@[{]host[}]" [.]asked [|] _ => some [(]Linger[.]App[.]client[.]waitingSays s!"[{]name[}]@[{]host[}]" true[)] if let some text := said then env[.]tell [{] text [}] remoteReply env request host [(]← Linger[.]App[.]Remote[.]ask transport remote[.]terminal env[.]client method params Linger[.]App[.]Serve[.]remote[.]answerMs Linger[.]App[.]Serve[.]remote[.]deadMs pending[)]' \
   '[|] [.]answered answer shows => for line in Linger[.]App[.]Serve[.]remote[.]said host shows do say env line if let some build := Linger[.]App[.]Serve[.]remote[.]sendUncounted request asked[.]wrote answer then say env [(]Serve[.]Remote[.]sendUnconfirmed host build[)] return [{] found := [.]unknown [}] return [{] found := Linger[.]App[.]Serve[.]remote[.]found answer shows, shown := remoteShown request host shows [}]' \
   '[|] [.]refused => say env [(]remoteRefusal host[)] return [{] found := [.]refused [}]' \
   '[|] [.]silent => if asked[.]unwelcomed then say env [(]remoteUnwelcomed host[)] return [{] found := [.]refused [}] for line in Linger[.]App[.]Serve[.]remote[.]unheard host asked[.]errors do say env line return [{] found := [.]refused [}]' \

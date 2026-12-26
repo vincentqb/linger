@@ -114,28 +114,51 @@ printf '%s\n' "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode.lean)"
   | CG_RE='(^|[[:space:]])private def usage : String := String[.]intercalate "[\\]n" Linger[.]App[.]cli[.]helpLines([[:space:]]|$)' \
     awk "$CODE_AWK" >/dev/null \
   || fail "help no longer prints the command line's help lines (cli.helpLines)"
-# Every one-shot request is given up after replySilenceMs of silence; only `wait` passes its own
-# budget, its deadline's, or none when it has none, since it waits for a program to end, and a
-# command that hands its daemon over its own, `upgradeWaitMs`, since the new image answers only
-# once it serves.
-printf '%s\n' "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Client.lean)" \
-  | CG_RE='(^|[[:space:]])def oneShot [(]name : String[)] [(]m : Msg[)] [(]sink : ByteArray → IO Unit[)] [(]untilDone : Bool := true[)] [(]silenceMs : Int32 := replySilenceMs[)] : IO [(]Except Linger[.]Session[.]Start[.]Dial Drained[)] := do([[:space:]]|$)' \
-    awk "$CODE_AWK" >/dev/null \
-  || fail "a one-shot request must default to the reply silence budget"
-[ "$(code_count 'silenceMs := ' 'Linger/App/*.lean' 'Linger/Session/WorldCode/*.lean')" -eq 2 ] \
-  && code_grep '[(]silenceMs := upgradeWaitMs[)]' Linger/App/WorldCode/Api.lean >/dev/null \
-  || fail "only wait and a handover may choose a one-shot request's silence budget"
-# Each of those waits is one `patient` holds to the hang bound: the silence budget is the
-# process's `replyMs`, and the wait of `start` and `resume` for their daemon's report, an attach's
-# for the socket or the report of a daemon it spawned and a handover's for its daemon's answer are
-# linger's client's.
+# A command asks a daemon for something only on the connection on which the daemon answered its
+# `info` (`Inventory.meet`), so that nothing it asks waits in the queue of a daemon that answers
+# nobody, as a stopped one, to be done once the person left: each request of a conversation
+# (`Client.oneShotOn`, which takes the connection and makes none) is one of the five below, the
+# first of a daemon that `reachOn` met, and each write of a send is on a connection `reachOn` met
+# (`sendBy`, tied in commands.sh); and the program connects to a session's socket only to meet its
+# daemon (`meet`, `lookFor`, a listing's `connectListed`), to ask whether one listens (`listens`),
+# to look at a killed session's name again, whose daemon answers its `info` there first (`look`), to
+# ask which process listens (`listening`), and for a takeover, to see that the daemon it stopped
+# takes no connection. It waits for each answer as long as it takes, telling once that it waits
+# (`Env.waits`), but a handover's, `upgradeWaitMs`, after which it meets the daemon anew, and
+# `wait`'s, whose caller may give it a deadline, telling nothing while the session runs on.
+for tie in \
+  'def oneShotOn [(]fd : UInt32[)] [(]m : Msg[)] [(]sink : ByteArray → IO Unit[)] [(]waiting : Waiting[)] [(]untilDone : Bool := true[)] : IO Drained := do let frame := ByteArray[.]mk [(]Linger[.]Session[.]wire[.]encode m[)][.]toArray if let some [(]ended, _[)]← writeWithin fd frame waiting then return ended drainReplies fd untilDone sink waiting' \
+  'let waiting ← Client[.]Waiting[.]quietly [(]some [(][(]← monotonicMs[)] [+] Linger[.]App[.]client[.]upgradeWaitMs[)][)] match ← Client[.]oneShotOn fd [(][.]upgrade env[.]exe[.]toUTF8[.]toList[)] unshown waiting with [|] [.]done => return none' \
+  'match ← meet s[.]id waiting with [|] [.]gone [|] [.]left => return none [|] [.]refused why => return some [(][.]refused s!"[^"]*"[)] [|] [.]answered fd fields => let answer ← try if endedIn fields [&][&] !ended then pure none else some <[$]> Client[.]oneShotOn fd m sink [(]← env[.]waits s[.]name [(]asked := true[)][)] finally close fd' \
+  'if answer matches some [(][.]lost _[)] [&][&] !lost then lost := true again else return answer' \
+  'match ← meet s[.]id waiting with [|] [.]left => return [(][.]silent, ""[)] [|] [.]refused why => return [(][.]refused, s!"[^"]*"[)] [|] [.]answered fd _ => let ended ← try Client[.]oneShotOn fd m unshown [{] waiting with due := ← IO[.]mkRef none [}] [(]untilDone := false[)] finally close fd' \
+  'match ← meet s[.]id [{] [(]← env[.]waits s[.]name[)] with tell := held [}] with [|] [.]answered fd info => try let ended ← Client[.]oneShotOn fd m unshown [(]← env[.]waits s[.]name [(]asked := true[)][)] return some [(]tookOf [(]startOf info[)] ended[)] finally close fd' \
+  'let waiting ← Client[.]Waiting[.]quietly due match ← askInfo fd waiting with [|] [.]error _ => return [.]held [|] [.]ok info => if startOf info != some start then return [.]newer if endedIn info then return [.]ended match ← Client[.]oneShotOn fd [.]wait unshown waiting [(]untilDone := false[)] with'; do
+  case "$tie" in
+    'def oneShotOn'*) flat_has "$client_code" "$tie" ;;
+    *) flat_has "$cli_code" "$tie" ;;
+  esac || fail "a command asks a daemon for something other than on the connection on which it answered its info, waiting as it says it waits: $tie"
+done
+[ "$(code_count 'Client[.]oneShotOn fd' 'Linger/*.lean' ':!Linger/*/Suites/*')" -eq 5 ] \
+  && [ "$(code_grep 'Client[.]reach ' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' ':!Linger/*/WorldCode/Checks.lean' \
+    | sed -E 's/^([^:]+):[0-9]+:[[:space:]]*/\1: /')" = 'Linger/App/WorldCode/Api.lean: match ← Client.reach s.id with
+Linger/App/WorldCode/Api.lean: match ← Client.reach id with
+Linger/App/WorldCode/Api.lean: let .ok fd ← Client.reach listed.name | continue
+Linger/Session/WorldCode/Inventory.lean: match ← Client.reach id with
+Linger/Session/WorldCode/Inventory.lean: match ← Client.reach id with
+Linger/Session/WorldCode/Takeover.lean: match ← Client.reach id with' ] \
+  || fail "a command connects to a session's daemon, or asks it for something, other than where it meets it (Inventory.meet)"
+# Each wait a clock ends is one `patient` holds to the hang bound: what an attach that leaves gives
+# its daemon is the process's `replyMs`, and the wait of `start` and `resume` for their daemon's
+# report, an attach's for the socket or the report of a daemon it spawned and a handover's for its
+# daemon's answer are linger's client's.
 flat_has "$client_code" 'def replySilenceMs : Int32 := Int32[.]ofNat Linger[.]Session[.]process[.]replyMs' \
-  || fail "the reply silence budget is not the process's replyMs, which patient states"
+  || fail "what an attach that leaves waits for its daemon is not the process's replyMs, which patient states"
 for tie in \
   'private abbrev socketWaitCapMs : Nat := Linger[.]App[.]client[.]socketWaitCapMs' \
   'private abbrev startWaitMs : Nat := Linger[.]App[.]client[.]startWaitMs' \
   'private abbrev takenWaitMs : Nat := Linger[.]App[.]client[.]takenWaitMs' \
-  'private def upgradeWaitMs : Int32 := Int32[.]ofNat Linger[.]App[.]client[.]upgradeWaitMs'; do
+  'let deadline := [(]← monotonicMs[)] [+] Linger[.]App[.]client[.]upgradeWaitMs repeat let marks ←'; do
   flat_has "$cli_code" "$tie" \
     || fail "a command waits for a daemon other than as linger's client says, which patient states: $tie"
 done
@@ -155,18 +178,19 @@ done
 # said it stopped it and did not say it continued it, has ended, and the daemon is still stopped
 # and the session's.
 for tie in \
-  'match Linger[.]App[.]client[.]handover act Linger[.]App[.]cli[.]build fields with [|] [.]handOver => close fd if let some why[[:space:]]*← handOver env s then say env s!"kept the older daemon: [{]why[}]" reconnect env s [|] [.]takeOver => close fd takeOver env s fields pin [|] [.]keep => spokenOn env s fd fields pin' \
+  'match Linger[.]App[.]client[.]handover act Linger[.]App[.]cli[.]build fields with [|] [.]handOver => let kept ← try handOver env fd finally close fd if let some why := kept then say env s!"[^"]*" reconnect env s waiting [|] [.]takeOver => close fd takeOver env s fields pin waiting [|] [.]keep => spokenOn env s fd fields pin' \
   'if Linger[.]App[.]client[.]runsImage stuck then let name := [(][(]← cmdlineOf [(]← getpid[)][)][.]head[?][)][.]getD "linger" say env [(]runsImageSaid s[.]name[)] try execFd image name argv[.]toArray' \
   'if takerEnded && marks[.]contains [.]stopped && !marks[.]contains [.]resumed then' \
   'if stopped && [(]← holds s d[)] then try discard <[|] d[.]signal sigcont' \
-  'let request := Msg[.]upgrade env[.]exe[.]toUTF8[.]toList match ← Client[.]oneShot s[.]id request unshown [(]silenceMs := upgradeWaitMs[)] with [|] [.]ok [.]done => return none' \
+  'match ← Client[.]oneShotOn fd [(][.]upgrade env[.]exe[.]toUTF8[.]toList[)] unshown waiting with [|] [.]done => return none' \
   'private def reachWord [(]info : List [(]String × String[)][)] : Option String := some [(]Linger[.]App[.]client[.]reach Linger[.]App[.]cli[.]build info[)][.]word'; do
   flat_has "$cli_code" "$tie" \
     || fail "a command reaches its daemon other than as Linger.App.client's handover, reach and refusal decide: $tie"
 done
-[ "$(code_count 'Msg[.]upgrade' 'Linger/*.lean' ':!Linger/*/Suites/*')" -eq 1 ] \
-  && [ "$(code_count 'handOver env s' Linger/App/WorldCode/Api.lean)" -eq 1 ] \
-  && [ "$(code_count 'reachOn env s' Linger/App/WorldCode/Api.lean)" -eq 5 ] \
+[ "$(code_count '[.]upgrade env' 'Linger/*.lean' ':!Linger/*/Suites/*')" -eq 1 ] \
+  && [ "$(code_count 'Msg[.]upgrade' 'Linger/*.lean' ':!Linger/*/Suites/*')" -eq 0 ] \
+  && [ "$(code_count 'handOver env ' Linger/App/WorldCode/Api.lean)" -eq 1 ] \
+  && [ "$(code_count 'reachOn env s' Linger/App/WorldCode/Api.lean)" -eq 4 ] \
   && [ "$(code_count 'Linger[.]App[.]client[.]refusal' 'Linger/*.lean' ':!Linger/*/Suites/*')" -eq 4 ] \
   && [ "$(code_count '[.]refused fields' Linger/App/WorldCode/Api.lean)" -eq 9 ] \
   && [ "$(code_count 'execFd' 'Linger/*.lean' ':!Linger/*/Suites/*')" -eq 1 ] \

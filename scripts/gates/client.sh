@@ -1,26 +1,33 @@
-# An attach, writable or watching, goes only to a daemon that says in an info answer on the
-# attach's own connection, within the one-shot reply budget, that it speaks this version's
-# protocol (`formats_round_trip`), as the one `reachOn` hears it, the daemon pinned by a pidfd
-# before it answers (`pinnedHear`), which first hands an older daemon over to this binary, or
-# takes its session over from one too old to hand it over, and hears the daemon on a new
-# connection (`upgrade_continues`); the chooser runs `linger attach`.
-# Linger.Session.Suites.Attach checks the refusals against older
-# daemons' answers and against silence, which is refused once the budget passed. A daemon that hangs up, or says its session ended, before it says what it is, or
-# that closes the attach before it lets it in (`Client.Outcome.unanswered`), having sent it
-# nothing, as an ending one does, is no refusal: the attach looks at the name again until a daemon
-# answers for it or it is free, for at most `Wait.heldNameMs`, so that one that came as its session
-# ended tells how it ended, and past that it is refused, saying why, as it is at once when a daemon
-# that answers elsewhere holds the name, as one of another runtime directory does (`heldWaits`).
+# A command that asks a session's daemon for anything first meets it (`Inventory.meet`): it asks the
+# daemon for its `info` on a connection of its own, again, on a new one, while a look tells nothing of
+# the daemon, exactly as the process decides (`Process.again`), its connection lost, its queue of
+# connections full or no answer yet, with no clock (`patient`), pausing 20 ms from one ask to the
+# next, telling once that it waits (`Env.waits`), and leaving only at its caller's deadline or once
+# whoever asked has left. It asks for the rest on the connection on which the daemon answered, so
+# that nothing it asks waits in the queue of a daemon that answers nobody, to be done once whoever
+# asked has left: an attach, a watch, a send and a rename through `reachOn`, which has the daemon
+# pinned by a pidfd before it answers (`pinnedMeet`), first hands an older daemon over to this
+# binary, or takes its session over from one too old to hand it over, meets the daemon that answers
+# then on a new connection (`upgrade_continues`), and goes on only with one that says that it speaks
+# this version's protocol (`formats_round_trip`); the chooser runs `linger attach`.
+# Linger.Session.Suites.Attach checks the refusals against older daemons' answers, and that an attach
+# and a send wait for a daemon that answers nothing, having sent it nothing; Suites.Identity that each
+# command asks again as often as its connection is lost; and Suites.Robust that each waits out a
+# stopped daemon and a full queue. A daemon that closes the attach before it lets it in
+# (`Client.Outcome.unanswered`), having sent it nothing but its `info`, as an ending one does, is no
+# refusal: the attach looks at the name again until a daemon answers for it or it is free, for at
+# most `Wait.heldNameMs`, so that one that came as its session ended tells how it ended, and past
+# that it is refused, saying why, as it is at once when a daemon that answers elsewhere holds the
+# name, as one of another runtime directory does (`heldWaits`).
 for tie in \
-  'private def hearInfo [(]fd : UInt32[)] : IO [(]Except IO[.]Error [(]List [(]String × String[)][)] × Bool[)] := do let stopAt := [(]← monotonicMs[)] [+] Client[.]replySilenceMs[.]toNatClampNeg let heard ← [(]Inventory[.]readInfo fd [(]some stopAt[)][)][.]toBaseIO return [(]heard, stopAt ≤ [(]← monotonicMs[)][)]' \
-  'private def pinnedHear [(]fd : UInt32[)] [(]k : List [(]String × String[)] → Pin → IO Reached[)] : IO Reached := do let pin ← pinPeer fd try let [(]heard, silent[)] ← hearInfo fd match heard with [|] [.]error why => close fd return [.]unheard why[.]toString silent [|] [.]ok fields => k fields pin' \
-  'private def reachOn [(]env : Env[)] [(]s : Names[.]Ref[)] [(]act : Act[)] [(]fd : UInt32[)] : IO Reached := do pinnedHear fd fun fields pin => do match' \
+  'private def pinnedMeet [(]s : Names[.]Ref[)] [(]waiting : Client[.]Waiting[)] [(]k : UInt32 → List [(]String × String[)] → Pin → IO Reached[)] : IO Reached := do let pin ← IO[.]mkRef [(]Pin[.]unpinned false "[^"]*"[)] let unpin : IO Unit := do if let some p := [(]← pin[.]get[)][.]pidfd[?] then p[.]close pin[.]set [(][.]unpinned false "[^"]*"[)] try let met ← meet s[.]id waiting fun fd => do unpin pin[.]set [(]← pinPeer fd[)] match met with [|] [.]answered fd fields => k fd fields [(]← pin[.]get[)] [|] [.]refused why => return [.]unheard why [|] [.]gone => return [.]gone [|] [.]left => return [.]left finally unpin' \
+  'private def reachOn [(]env : Env[)] [(]s : Names[.]Ref[)] [(]act : Act[)] [(]waiting : Client[.]Waiting[)] : IO Reached := pinnedMeet s waiting fun fd fields pin => do match Linger[.]App[.]client[.]handover act Linger[.]App[.]cli[.]build fields with' \
   'private def spokenOn [(]env : Env[)] [(]s : Names[.]Ref[)] [(]fd : UInt32[)] [(]fields : List [(]String × String[)][)] [(]pin : Pin[)] : IO Reached := do let level := [(]fields[.]lookup "wire"[)][.]bind String[.]toNat[?] if Linger[.]Session[.]wire[.]admits level then return [.]spoken fd fields close fd if Linger[.]App[.]client[.]reach Linger[.]App[.]cli[.]build fields == [.]newer then return ← stranded env s fields [.]newer true pin return [.]refused fields' \
-  'private def reconnect [(]env : Env[)] [(]s : Names[.]Ref[)] : IO Reached := do match ← Client[.]dial s[.]id with [|] [.]ok fd => pinnedHear fd fun fields pin => spokenOn env s fd fields pin [|] [.]error [.]late => return [.]unconnected [|] [.]error _ => return [.]gone' \
-  '[|] [.]spoken fd _ => do let outcome ← match env[.]tty with [|] some tty => tty[.]attach name fd mode [(]some mirror[)] [|] none => Client[.]attach name fd [(]attentionSample name[)] [(]mode == [.]readOnly[)] [(]unsentSaid env name[)] if let [.]unanswered := outcome then return [.]error s!"session .[{]name[}]. closed the attach before it let it in" return [.]ok [(][.]ok outcome[)] [|] [.]refused fields => do say env [(]Linger[.]App[.]client[.]refusal name fields[)] return [.]ok [(][.]error [.]refused[)] [|] [.]unheard why silent => do' \
-  'let unsaid := s!"session .[{]name[}]. did not say which wire level it speaks [(][{]why[}][)]" if !silent then return [.]error unsaid say env unsaid return [.]ok [(][.]error [.]refused[)] [|] [.]unconnected => do return [.]ok [(][.]error [(]← unconnected env name[)][)] [|] [.]gone => do return [.]ok [(][.]error [(]← noSession env name[)][)]' \
-  'let reached ← reachOn env s [(][.]attach mode command[)] fd if reached matches [.]spoken _ _ then spoke attachReached env s[.]name mode mirror reached' \
-  'match attached with [|] [.]ok result => return ← attachEnded env s[.]name result [|] [.]error why => let now ← monotonicMs let first := heldSince[.]getD now heldSince := some first let mut looking := true while looking do if first [+] Linger[.]App[.]client[.]heldNameMs ≤ [(]← monotonicMs[)] then say env why return ← attachEnded env s[.]name [(][.]error [.]refused[)] if ← nameFree s then looking := false else if ← listens s then looking := false else unless ← heldWaits s [(]first [+] Linger[.]App[.]client[.]heldNameMs[)] do say env why return ← attachEnded env s[.]name [(][.]error [.]refused[)]'; do
+  'private def reconnect [(]env : Env[)] [(]s : Names[.]Ref[)] [(]waiting : Client[.]Waiting[)] : IO Reached := pinnedMeet s waiting fun fd fields pin => spokenOn env s fd fields pin' \
+  '[|] [.]handOver => let kept ← try handOver env fd finally close fd if let some why := kept then say env s!"[^"]*" reconnect env s waiting [|] [.]takeOver => close fd takeOver env s fields pin waiting' \
+  '[|] [.]spoken fd _ => do let outcome ← match env[.]tty with [|] some tty => tty[.]attach name fd mode [(]some mirror[)] [|] none => Client[.]attach name fd [(]attentionSample name[)] [(]mode == [.]readOnly[)] [(]unsentSaid env name[)] if let [.]unanswered := outcome then return some [(][.]error s!"[^"]*"[)] return some [(][.]ok [(][.]ok outcome[)][)] [|] [.]refused fields => do say env [(]Linger[.]App[.]client[.]refusal name fields[)] return some [(][.]ok [(][.]error [.]refused[)][)] [|] [.]unheard why => do say env s!"[^"]*" return some [(][.]ok [(][.]error [.]refused[)][)] [|] [.]gone => pure none [|] [.]left => pure [(]some [(][.]ok [(][.]ok [.]detached[)][)][)]' \
+  'let reached ← reachOn env s [(][.]attach mode command[)] waiting if let [.]spoken _ fields := reached then spoke fields attachReached env s[.]name mode mirror reached' \
+  'match attached with [|] [.]ok result => return ← attachEnded env s[.]name result [|] [.]error why => let first := heldSince[.]getD [(]← monotonicMs[)] heldSince := some first let deadline := first [+] Linger[.]App[.]client[.]heldNameMs let mut looking := true while looking do if deadline ≤ [(]← monotonicMs[)] then say env why return ← attachEnded env s[.]name [(][.]error [.]refused[)] if ← nameFree s then looking := false else if ← listens s then discard <[|] nap deadline 20 looking := false else unless ← heldWaits s deadline do say env why return ← attachEnded env s[.]name [(][.]error [.]refused[)]'; do
   flat_has "$cli_code" "$tie" \
     || fail "an attach bypasses its daemon's protocol level (wire.admits): $tie"
 done
@@ -37,7 +44,8 @@ done
 # which the attach holds from before it begins that daemon until a daemon speaks to it, said what
 # it is and that it speaks this linger's wire level, or it ends (`endBegan`), and at each look the
 # attach waits for that daemon as `start` waits for its own (`awaitReport`), within
-# `socketWaitCapMs`, looking first for a daemon that answers on the name's socket: it says what the
+# `socketWaitCapMs`, looking first for a daemon that listens on the name's socket (`listens`), which
+# it then meets as every command does: it says what the
 # daemon reported and finds of it what `start` finds of its own (`startStatus`), but of a name no
 # session holds, which it finds as `resume` does (`toldLine`), and of a daemon that ended without
 # saying, which left a checkpoint that does not decode as it is (`undecoded`); it puts back what
@@ -61,12 +69,14 @@ done
 # another command's daemon once theirs ended, one that gives up on a held name and one that fails,
 # which leave no request behind.
 flat_has "$cli_code" 'if Linger[.]App[.]client[.]starts [(]← began[.]get[)][.]isSome then refuseBeforeStart s cmd let report ← Paths[.]startReportPath s[.]id s!"[{]← getpid[}]-[{]← IO[.]rand 0 0xFFFFFFFF[}]" let [(]pid, wait[)] ← spawnDaemon env s report cwd cmd began[.]set [(]some [(]pid, report, some wait[)][)]' \
-  && flat_has "$cli_code" '[(]began : IO[.]Ref [(]Option [(]UInt32 × String × Option UInt32[)][)][)] : IO Found := do let mut heldSince : Option Nat := none repeat' \
+  && flat_has "$cli_code" 'private def attachLooks [(]env : Env[)] [(]s : Names[.]Ref[)] [(]mode : Linger[.]Session[.]Mode[)] [(]cmd : List String[)] [(]began : IO[.]Ref [(]Option [(]UInt32 × String × Option UInt32[)][)][)] : IO Found := do let waiting ← env[.]waits s[.]name' \
+  && flat_has "$cli_code" 'let mut heldSince : Option Nat := none repeat let attached : Except String [(]Except Found Client[.]Outcome[)] ← match ← attachSpoken env s mode cmd waiting spoke with [|] some attached => pure attached [|] none =>' \
   && flat_has "$cli_code" 'IO Found := do let began ← IO[.]mkRef [(]none : Option [(]UInt32 × String × Option UInt32[)][)] try attachLooks env s mode cmd began finally if let some [(]_, report, _[)]← began[.]get then discard <[|] takeTicket report endBegan began' \
   && flat_has "$cli_code" 'let some [(]pid, report, _[)] ← began[.]get [|] throw [(]IO[.]userError s!"daemon for .[{]s[.]name[}]. did not come up [(]see [{]log[}][)]"[)]' \
-  && flat_has "$cli_code" 'match ← awaitReport pid report socketWaitCapMs [(]do return [(]← Client[.]reach s[.]id[)][.]toOption[)] with [|] [.]answered fd => sayMoved env s return [.]ok fd [|] waited =>' \
+  && flat_has "$cli_code" 'match ← awaitReport pid report socketWaitCapMs [(]listens s[)] with [|] [.]answered => return [.]ok [(][)] [|] waited =>' \
+  && flat_has "$cli_code" 'if ← listens s then return [.]ok [(][)]' \
   && flat_has "$cli_code" 'let ending ← endingOf log waited endBegan began awaitDaemonEnd pid waited if let [.]told [(]some [(][.]missing line[)][)] := waited then return [.]error [(][.]error [(]← toldLine env line s!"no session .[{]s[.]name[}]." [.]missing[)][)] if waited matches [.]took false [|] [.]silent then putBackUnsaved s[.]id if waited matches [.]silent then if let some outcome[[:space:]]*← lookAgain then return [.]error [(][.]ok outcome[)] if waited matches [.]took false [|] [.]silent then if let some [(]answer, ckpt[)]← undecoded s[.]id then return [.]error [(][.]error [(]← refused env s answer ckpt[)][)] Names[.]dropOwn s[.]id return [.]error [(][.]error [(]← startStatus env s log waited ending socketWaitCapMs[)][)]' \
-  && flat_has "$cli_code" 'let lookAgain : IO [(]Option Client[.]Outcome[)] := do match ← [(]visitOffline env s false[)][.]toBaseIO with [|] [.]ok [(][.]ok [(][.]ok [(]some outcome[)][)][)] => pure [(]some outcome[)] [|] _ => pure none match ← connectUpsert env s cmd began lookAgain with [|] [.]ok fd => attachSpoken env s fd mode cmd [(]spoke := endBegan began[)] [|] [.]error result => pure [(][.]ok result[)]' \
+  && flat_has "$cli_code" 'let lookAgain : IO [(]Option Client[.]Outcome[)] := do match ← [(]visitOffline env s false[)][.]toBaseIO with [|] [.]ok [(][.]ok [(][.]ok [(]some outcome[)][)][)] => pure [(]some outcome[)] [|] _ => pure none match ← connectUpsert env s cmd began lookAgain with [|] [.]ok [(][)] => continue [|] [.]error result => pure [(][.]ok result[)]' \
   && flat_has "$cli_code" 'beginDaemon env log [[]"__take-over", report, s[.]id, toString d[.]pid[]]' \
   && [ "$(code_count 'spawnDaemon env' Linger/App/WorldCode/Api.lean)" -eq 1 ] \
   && [ "$(code_count 'connectUpsert env' Linger/App/WorldCode/Api.lean)" -eq 1 ] \
@@ -74,8 +84,8 @@ flat_has "$cli_code" 'if Linger[.]App[.]client[.]starts [(]← began[.]get[)][.]
   && [ "$(code_count 'beginRequest env' Linger/App/WorldCode/Api.lean)" -eq 3 ] \
   && [ "$(code_count 'beginDaemon env' Linger/App/WorldCode/Api.lean)" -eq 2 ] \
   || fail "a command begins a daemon other than once at most: an attach as Linger.App.client.starts decides (starts_once), start and resume once each"
-# An attach ends its wait for the daemon it began once, as a daemon first speaks to it on a look
-# that begins no daemon or on one that does, as it answers with no daemon speaking to it, before
+# An attach ends its wait for the daemon it began once, as a daemon first speaks to it, when it says
+# where a resumed session runs, as it answers with no daemon speaking to it, before
 # it waits for a daemon whose report it took to end (`connectUpsert`), or as the attach ends,
 # whichever comes first: a daemon says that it speaks this linger's wire level only once its
 # program runs (`Daemon.serve`), and so reports nothing, or is another command's, which leaves the
@@ -84,10 +94,10 @@ flat_has "$cli_code" 'if Linger[.]App[.]client[.]starts [(]← began[.]get[)][.]
 # reads the logs directory as an attach that reached another command's daemon attaches, and as its
 # own daemon, which it gave up on, ends.
 flat_has "$cli_code" 'private def endBegan [(]began : IO[.]Ref [(]Option [(]UInt32 × String × Option UInt32[)][)][)] : IO Unit := do if let some [(]pid, report, some wait[)]← began[.]get then began[.]set [(]some [(]pid, report, none[)][)] endWait report wait' \
-  && flat_has "$cli_code" 'let reached ← reachOn env s [(][.]attach mode command[)] fd if reached matches [.]spoken _ _ then spoke attachReached env s[.]name mode mirror reached' \
-  && flat_has "$cli_code" 'match ← Client[.]dial s[.]id with [|] [.]ok fd => attachSpoken env s fd mode cmd [(]spoke := endBegan began[)] [|] [.]error [.]late => pure [(][.]ok [(][.]error [(]← unconnected env s[.]name[)][)][)] [|] [.]error _ => adoptPane env s[.]name cmd' \
-  && [ "$(code_count 'endBegan began' Linger/App/WorldCode/Api.lean)" -eq 4 ] \
-  && [ "$(code_count '[(]spoke := ' Linger/App/WorldCode/Api.lean)" -eq 2 ] \
+  && flat_has "$cli_code" 'let reached ← reachOn env s [(][.]attach mode command[)] waiting if let [.]spoken _ fields := reached then spoke fields attachReached env s[.]name mode mirror reached' \
+  && flat_has "$cli_code" 'let spoke [(]info : List [(]String × String[)][)] : IO Unit := do if [(]← began[.]get[)] matches some [(]_, _, some _[)] then sayMoved env s info endBegan began' \
+  && [ "$(code_count 'endBegan began' Linger/App/WorldCode/Api.lean)" -eq 3 ] \
+  && [ "$(code_count 'attachSpoken env' Linger/App/WorldCode/Api.lean)" -eq 1 ] \
   || fail "an attach ends its wait for the daemon it began other than once a daemon spoke to it or as it ends"
 # An attach whose daemon closes the connection before it sent anything was never let in, for the
 # attach client and for `serve`'s attaches and tables alike (`Client.Outcome.unanswered`).
@@ -102,9 +112,11 @@ flat_has "$serve_code" 'let some bytes := chunk [|] return if heard then [.]lost
   || fail "Client.attach is called outside attachReached, whose daemon reachOn first asked its protocol level, and remoteAttach, on its bridge"
 # The session inventory the listing, the prompt summary and the importer share. Every info answer
 # it reads, an attach's, a watch's and a listing's, it reads as this linger names its fields
-# (`formats_round_trip`). An info answer asked with no window is given the process's `replyMs`,
-# which `patient` holds to the hang bound, and a listing's daemons, all together, `listingMs`
-# unless its caller gives it a window or a wait of its own. It takes sessions' sockets and
+# (`formats_round_trip`), waiting for each as its asker waits (`Client.Waiting`): a command that
+# meets its session's daemon (`meet`) with no clock, asking again while a look tells nothing of it
+# (`Process.again`); a look that others wait for, taken holding a lock, once, until its deadline
+# (`lookFor`); and a listing's daemons, all together, `listingMs` unless its caller gives it a window
+# or a wait of its own, each asked again within it. It takes sessions' sockets and
 # checkpoints in the listings' order of names (`views_stable`), each by the name a command reads
 # it by (`Names.shows`, `unread_refused`), its name record read only where no entry leads to it.
 # A live
@@ -116,17 +128,17 @@ flat_has "$serve_code" 'let some bytes := chunk [|] return if heard then [.]lost
 inventory_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Inventory.lean)"
 for tie in \
   'let some fields := fields[?] [|] return [.]error [(][.]refused, "invalid info record"[)] return [.]ok [(]Linger[.]Session[.]wire[.]named fields[)]' \
-  'if let some deadline := stopAt then if [(]← monotonicMs[)] ≥ deadline then return some [(][.]error [(]IO[.]userError "overview deadline reached"[)][)] match ← connect with [|] [.]error failure => let heard := Linger[.]Session[.]process[.]heard [(]Linger[.]Session[.]process[.]unreached failure[)] if stopAt[.]isSome && retainUnavailable [|][|] heard != some [.]nobody then return some [(][.]error [(]IO[.]userError "overview connection unavailable"[)][)] return none [|] [.]ok fd => try let info ← [(]readInfo fd stopAt[)][.]toBaseIO return some info finally close fd' \
-  'def readAnswer [(]fd : UInt32[)] [(]stopAt : Option Nat := none[)] : IO [(]Except [(]Linger[.]Session[.]Start[.]Look × String[)] [(]List [(]String × String[)][)][)] := do let deadline := stopAt[.]getD [(][(]← monotonicMs[)] [+] Linger[.]Session[.]process[.]replyMs[)]' \
-  'def askInfo [(]fd : UInt32[)] [(]stopAt : Option Nat := none[)] : IO [(]Except [(]Linger[.]Session[.]Start[.]Look × String[)] [(]List [(]String × String[)][)][)] := do try Client[.]sendMsg fd [.]info catch err => return [.]error [(][.]lost, toString err[)] readAnswer fd stopAt' \
+  'match ← Client[.]reach id with [|] [.]error failure => return Linger[.]Session[.]process[.]unreached failure [|] [.]ok fd => try match ← askInfo fd [(]← Client[.]Waiting[.]quietly [(]some stopAt[)][)] with [|] [.]ok fields => return [.]answered fields [|] [.]error [(]look, _[)] => return look finally close fd' \
+  'def meet [(]id : String[)] [(]waiting : Client[.]Waiting[)] [(]connected : UInt32 → IO Unit := fun _ => pure [(][)][)] : IO Met := do waiting[.]renew repeat match ← Client[.]reach id with [|] [.]error failure => unless Linger[.]Session[.]process[.]again [(]Linger[.]Session[.]process[.]unreached failure[)] do return [.]gone [|] [.]ok fd => let asked ← try connected fd askInfo fd waiting catch err => close fd throw err match asked with [|] [.]ok fields => return [.]answered fd fields [|] [.]error [(]look, why[)] => close fd unless Linger[.]Session[.]process[.]again look do return if Linger[.]Session[.]process[.]heard look == some [.]live then [.]refused why else [.]gone unless ← waiting[.]again do return [.]left' \
+  'private def readAnswer [(]fd : UInt32[)] [(]waiting : Client[.]Waiting[)] : IO [(]Except [(]Linger[.]Session[.]Start[.]Look × String[)] [(]List [(]String × String[)][)][)] := do let mut reading : Reading := [{][}] repeat let late := waiting[.]stopAt[.]any [(]· ≤ [(]← monotonicMs[)][)] if late [&][&] reading[.]lateBytes > infoReplyCap [+] Linger[.]Session[.]Wire[.]maxPayload then break unless ← waiting[.]ready fd POLLIN do break match ← reading[.]look fd late with [|] none => if late then break [|] some [(][.]more next[)] => reading := next [|] some [(][.]finished answer[)] => return answer return [.]error [(][.]silent, infoSilent[)]' \
+  'def askInfo [(]fd : UInt32[)] [(]waiting : Client[.]Waiting[)] : IO [(]Except [(]Linger[.]Session[.]Start[.]Look × String[)] [(]List [(]String × String[)][)][)] := do try Client[.]sendMsg fd [.]info catch err => return [.]error [(][.]lost, toString err[)] readAnswer fd waiting' \
   '[(]waitMs : Nat := listingMs[)] : IO [(]List [(]List [(]String × String[)][)][)] := do let deadline := stopAt[.]getD [(][(]← monotonicMs[)] [+] waitMs[)]' \
-  'repeat let now ← monotonicMs let late := now ≥ deadline if late && reading[.]lateBytes > infoReplyCap [+] Linger[.]Session[.]Wire[.]maxPayload then break let revs ← poll #[[]fd[]] #[[]POLLIN[]] [(]Int32[.]ofNat [(]min 100 [(]deadline - now[)][)][)] if revs[[]0[]]! == 0 then if late then break continue match ← reading[.]look fd late with' \
   'if late && a[.]reading[.]lateBytes > infoReplyCap [+] Linger[.]Session[.]Wire[.]maxPayload then heard := some [(][.]finished [(][.]error [(][.]silent, infoSilent[)][)][)] else if ready == 0 then if late then heard := some [(][.]finished [(][.]error [(][.]silent, infoSilent[)][)][)] else match ← a[.]reading[.]look a[.]fd late with' \
-  'queryWith [(]Client[.]reach name[)] stopAt retainUnavailable' \
   'let sockets := [(]Linger[.]Display[.]View[.]byName Linger[.]Display[.]listing[.]before [(]·[.]2[)] [(]← named [(]← Paths[.]listSocketNames[)][)][)][.]toArray' \
   'let ckpts := Linger[.]Display[.]View[.]byName Linger[.]Display[.]listing[.]before [(]·[.]2[)] [(]← named [(]← Paths[.]listCkptNames[)][)]' \
   'let named [(]ids : List Paths[.]Listed[)] : IO [(]List [(]Paths[.]Listed × String[)][)] := ids[.]filterMapM fun listed => do let some name ← Names[.]shownOf table listed[.]name [(]recordListed listed[)] [|] return none return if only[.]all [(]·[.]contains name[)] then some [(]listed, name[)] else none' \
-  'match ← connectListed listed with [|] [.]error failure => let heard := Linger[.]Session[.]process[.]heard [(]Linger[.]Session[.]process[.]unreached failure[)] results := results[.]set! index [(]if retainUnavailable [|][|] heard != some [.]nobody then some [(][.]error [(]IO[.]userError "overview connection unavailable"[)][)] else none[)]' \
+  'match ← connectListed listed with [|] [.]error failure => let look := Linger[.]Session[.]process[.]unreached failure if Linger[.]Session[.]process[.]again look then again := again [+][+] [[][(]index, now [+] Client[.]askAgainMs[)][]] results := results[.]set! index [(]if retainUnavailable [|][|] Linger[.]Session[.]process[.]heard look != some [.]nobody then unavailable else none[)]' \
+  'results := results[.]set! a[.]index [(]given answer[)] if let [.]error [(]look, _[)] := answer then if Linger[.]Session[.]process[.]again look then again := again [+][+] [[][(]a[.]index, now [+] Client[.]askAgainMs[)][]]' \
   'let infos ← queryInfos [(]asked[.]map [(]·[.]1[)][)] deadline stopAt[.]isSome' \
   'let free ← try listed[.]withLockBy deadline [(]pure true[)] catch _ => pure false return if free then none else some seen' \
   'match ← publishedSeen listed deadline with' \
@@ -169,7 +181,7 @@ done
   && flat_has "$cli_code" 'private def refuseBeforeStart [(]s : Names[.]Ref[)] [(]cmd : List String[)] : IO Unit := do if let some dir← resumesHome s then discard <[|] IO[.]ofExcept [(]Linger[.]Os[.]Env[.]resumeIn s[.]name [(]← Paths[.]home[)] dir false[)] if cmd[.]isEmpty then discard <[|] Paths[.]pathVar "SHELL"' \
   && flat_has "$cli_code" 'if ← Paths[.]thereAt [(]← Paths[.]ckptPath s[.]id[)] then refuseBeforeStart s [[][]] else if ← noneHolds s then return ← noSession env s[.]name let report ← Paths[.]startReportPath' \
   && flat_has "$cli_code" 'private def adoptPane [(]env : Env[)] [(]name : String[)] [(]cmd : List String[)] : IO Unit := do if ← env[.]source[.]adopt name cmd [(][(]← monotonicMs[)] [+] Linger[.]App[.]client[.]heldNameMs[)] then' \
-  && flat_has "$cli_code" 'private def cmdResume [(]env : Env[)] [(]s : Names[.]Ref[)] : IO Found := do adoptPane env s[.]name [[][]] match ← heardOf s with' \
+  && flat_has "$cli_code" 'private def cmdResume [(]env : Env[)] [(]s : Names[.]Ref[)] : IO Found := do adoptPane env s[.]name [[][]] match ← heardOf s[.]id [(]← env[.]waits s[.]name[)] with' \
   || fail "SHELL is read other than by a daemon, of what its command handed it, and by that command before it begins the daemon or adopts a saved pane for a session that runs its shell"
 # A command reads its session's checkpoint before it begins the daemon only to refuse first a HOME
 # its resume would read (`resumesHome`), and only a regular file: the daemon alone loads one that
@@ -247,8 +259,8 @@ for tie in \
     || fail "discovery lost its bounded task or process ownership: $tie"
 done
 for tie in \
-  'while next < names[.]size && asking[.]size < localQueryLimit && [(]← monotonicMs[)] < deadline do' \
-  'let fds := asking[.]map [(]·[.]fd[)] let revs ← poll fds [(]fds[.]map fun _ => POLLIN[)] [(]Int32[.]ofNat [(]min 100 [(]deadline - now[)][)][)]' \
+  'while asking[.]size < localQueryLimit && [(]← monotonicMs[)] < deadline do' \
+  'let due := if asking[.]size < localQueryLimit then again[.]map [(]·[.]2[)] else [[][]] let fds := asking[.]map [(]·[.]fd[)] let left := due[.]foldl min deadline - now let revs ← poll fds [(]fds[.]map fun _ => POLLIN[)] [(]Int32[.]ofNat [(]min 0x7FFFFFFF left[)][)]' \
   'asking := still held[.]set [(]still[.]map [(]·[.]fd[)][)] for fd in ended do close fd return results finally for fd in ← held[.]get do close fd'; do
   flat_has "$inventory_code" "$tie" \
     || fail "discovery lost its bounded task or process ownership: $tie"

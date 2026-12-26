@@ -2687,9 +2687,9 @@ linger states rejects it. -/
 @[expose]
 def probesForAnHour (P : Process) : Process := { P with probeMs := 3600000 }
 
-/-- A wrong process: a command waits an hour in silence for a daemon's reply before it takes the
-daemon as hung, so that a command to a hung daemon says so an hour later. The headline that each
-wait is the one linger states rejects it. -/
+/-- A wrong process: a look whose answer decides whether a daemon begins waits an hour for a daemon
+that answers nothing, so that a `start` of a name a hung daemon holds says so an hour later. The
+headline that each wait is the one linger states rejects it. -/
 @[expose]
 def repliesForAnHour (P : Process) : Process := { P with replyMs := 3600000 }
 
@@ -2705,30 +2705,33 @@ and its name, an hour. The headline that each wait is the one linger states reje
 @[expose]
 def drainsForAnHour (P : Process) : Process := { P with drainTimeoutMs := 3600000 }
 
-/-- A wrong process: a command gives up on a daemon whose queue of connections has stayed full for
-a second, though a daemon a loaded host slows takes longer to take a connection. The headline that
-no verdict rests on a wait shorter than the hang bound rejects it. -/
+/-- A wrong process: a command takes the loss of its connection before the daemon answered for the
+daemon's answer, as linger did, so that one that comes as its session ends says that the connection
+was lost, or that a session that ended is live. The headline that each wait is the one linger states
+rejects it. -/
 @[expose]
-def connectsBriefly (P : Process) : Process := { P with connectWaitMs := 1000 }
+def losesAnswers (P : Process) : Process :=
+  { P with again := fun look => P.again look && look != .lost }
 
-/-- A wrong process: a command connects again for an hour to a daemon whose queue of connections
-is full, so that a command to a stopped daemon says so an hour later. The headline that each wait
-is the one linger states rejects it. -/
+/-- A wrong process: a command gives up on a daemon that answered nothing within one look, as linger
+did after ten seconds, so that what it answers of a daemon a loaded host slows, or one SIGSTOP
+stopped, is how slow it was. The headline that each wait is the one linger states rejects it. -/
 @[expose]
-def connectsForAnHour (P : Process) : Process := { P with connectWaitMs := 3600000 }
+def givesUpOnSilence (P : Process) : Process :=
+  { P with again := fun look => P.again look && look != .silent }
 
-/-- A wrong process: a command connects again to a daemon whose queue of connections is full for
-as long as it stays full, as a blocking connect waits on Linux, so that a command to a stopped
-daemon never answers. The headline that each wait is the one linger states rejects it. -/
+/-- A wrong process: a command gives up on a daemon whose queue of connections is full, as one
+nonblocking connect read alone would, so that `kill` and an attach take a live session's daemon for
+none. The headline that each wait is the one linger states rejects it. -/
 @[expose]
-def dialsForever (P : Process) : Process :=
-  { P with dial := fun _ _ failure => if failure = .busy then .again else .absent }
+def givesUpOnQueues (P : Process) : Process :=
+  { P with again := fun look => P.again look && look != .busy }
 
-/-- A wrong process: a command reads a full queue of connections as a socket no daemon listens on,
-as one nonblocking connect read alone would, so that `kill` and an attach take a live session's
-daemon for none. The headline that each wait is the one linger states rejects it. -/
+/-- A wrong process: a command asks again whatever its look heard, so that one that names a session
+no daemon answers for never answers. The headlines that each wait is the one linger states and that
+a kill waits for its program and for nothing else reject it. -/
 @[expose]
-def dialsAbsent (P : Process) : Process := { P with dial := fun _ _ _ => .absent }
+def asksForever (P : Process) : Process := { P with again := fun _ => true }
 
 /-- A wrong process: an attach client reads a whole read of its terminal however much it holds that
 its connection has not taken, so that a daemon that reads nothing leaves it holding all a person

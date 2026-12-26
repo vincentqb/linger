@@ -6,27 +6,29 @@ public section
 
 /-! # Linger.App.Patience — how long linger's commands wait for a daemon
 
-A command that waits for a daemon waits as long as this module states, never less than the hang
-bound, `Os.hangMs`, before it gives up on it, since a loaded host slows a daemon's answer and never
-changes it, and `patient` holds linger's client to each of these waits: `ls --summary` asks the
-daemons it counts all together and waits for them `summaryMs`; `start` and `resume` wait for their
-daemon's report at most `startWaitMs`, and an attach for the socket or the report of a daemon it
-spawned at most `socketWaitCapMs`, and past either a command waits on only while a daemon that took
-its request lives, until that daemon reports or ends, and at most `takenWaitMs` more, after which it
-says that it cannot tell whether the program started; `wait`, and every command that reads a name's
-files, looks at a name another process holds, answering nobody, `heldNameMs`, longer than the daemon
-of an earlier build does as its session ends; and a command that hands its daemon over, before it
-speaks the session's wire to it, waits in silence for the daemon's answer `upgradeWaitMs`, the
-longest path to that answer and a margin, as long as one that begins a daemon to take its session
-over waits for that daemon to serve it or give up. Each of these two holds the waits on its path and
-a margin, as `disk_waits_bounded` states. `kill` waits for the session's program to end as long as
-that takes, and says so (`Kill.says`). A command on a `name@host` session waits for each answer it
-awaits of its host's `serve` `remoteWaitMs`, longer than any of these, which `one_request` holds
-linger's remote client to. A host's `serve` that has yet to answer a client and has written it
-nothing for `noticeMs` writes it that it still works on its requests (`pending_noticed`), so that a
-`wait` or a `kill` on a `name@host` session, whose answer comes when its session ends, finds a lost
-link once the host has written nothing for `remoteWaitMs`, a silence that a live link, which holds a
-line at most `lagMs`, never reaches (`dead_links_found`). -/
+A command that asks its session's daemon for something waits for the answer as long as that takes,
+with no time of its own, and says so (`Connect.says`), since a loaded host slows a daemon's answer
+and never changes it (`Session.Start.asksAgain`). Every other wait of a command for a daemon lasts
+as long as this module states, never less than the hang bound, `Os.hangMs`, and `patient` holds
+linger's client to each of these waits: `ls --summary` asks the daemons it counts all together and
+waits for them `summaryMs`; `start` and `resume` wait for their daemon's report at most
+`startWaitMs`, and an attach for the socket or the report of a daemon it spawned at most
+`socketWaitCapMs`, and past either a command waits on only while a daemon that took its request
+lives, until that daemon reports or ends, and at most `takenWaitMs` more, after which it says that
+it cannot tell whether the program started; `wait`, and every command that reads a name's files,
+looks at a name another process holds, answering nobody, `heldNameMs`, longer than the daemon of an
+earlier build does as its session ends; and a command that hands its daemon over, before it speaks
+the session's wire to it, waits in silence for the daemon's answer `upgradeWaitMs`, the longest path
+to that answer and a margin, as long as one that begins a daemon to take its session over waits for
+that daemon to serve it or give up. Each of these two holds the waits on its path and a margin, as
+`disk_waits_bounded` states. `kill` waits for the session's program to end as long as that takes,
+and says so (`Kill.says`). A command on a `name@host` session waits for each answer it awaits of its
+host's `serve` `remoteWaitMs`, longer than any of these, which `one_request` holds linger's remote
+client to. A host's `serve` that has yet to answer a client and has written it nothing for
+`noticeMs` writes it that it still works on its requests (`pending_noticed`), so that a `wait` or a
+`kill` on a `name@host` session, whose answer comes when its session ends, finds a lost link once
+the host has written nothing for `remoteWaitMs`, a silence that a live link, which holds a line at
+most `lagMs`, never reaches (`dead_links_found`). -/
 
 namespace Linger.App.Patience
 
@@ -79,17 +81,18 @@ to serve the session or give up, through checks, waits and a stop each bounded b
 @[expose]
 def upgradeWaitMs : Nat := 55000
 
-/-- How long a command on a `name@host` session waits for its host's `serve` to answer each
-request it awaits of it, from when linger begins to write the request: five minutes. A command on
-the host waits for its own daemons at most as this module states, the longest `upgradeWaitMs`, and
-a path there adds a few of those waits, so that a host that is only slow answers within it, as
-does a transport that first asks its user for a password; past it, linger takes the link as lost,
-ends the transport, and says that the host gave no answer in time, so that no lost link holds a
-command for the hours a connection takes to fail. The answers of `wait` and `kill`, which come as
-their session ends, and the conversation of an attach or a table, which a person leaves with the
-detach key, wait for none (`Serve.Remote.unawaited`); but `wait` and `kill` take the link of a host
-that notices them (`Serve.Remote.noticed`) as lost once the host has written nothing for as long,
-end the transport, and say that the host wrote nothing for that long. -/
+/-- How long a command on a `name@host` session waits for its host's `serve` to answer each request
+it awaits of it, from when linger begins to write the request: five minutes. A command on the host
+waits for a daemon it begins or hands over at most as this module states, the longest
+`upgradeWaitMs`, and a path there adds a few of those waits, so that a host that is only slow
+answers within it, as does a transport that first asks its user for a password; past it, linger
+takes the link as lost, or the session there as one that does not answer, ends the transport, and
+says that the host gave no answer in time, so that no lost link holds a command for the hours a
+connection takes to fail. The answers of `wait` and `kill`, which come as their session ends, and
+the conversation of an attach or a table, which a person leaves with the detach key, wait for none
+(`Serve.Remote.unawaited`); but `wait` and `kill` take the link of a host that notices them
+(`Serve.Remote.noticed`) as lost once the host has written nothing for as long, end the transport,
+and say that the host wrote nothing for that long. -/
 @[expose]
 def remoteWaitMs : Nat := 300000
 

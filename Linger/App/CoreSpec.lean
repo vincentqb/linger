@@ -1372,24 +1372,23 @@ session did not end, and what it says of each look is `Kill.says`; a send answer
 its daemon confirmed all it wrote, answering with `done` each `info` request it wrote after its
 frames, which a daemon does only once it stepped them all, and told it that it dropped none of their
 bytes (`Send.Heard`); not done when the daemon told it that it dropped some, or it knows that not
-all it was to send was sent; late when the daemon answered nothing in time, so that nothing was
-sent; that it could not find out when it wrote what its daemon did not confirm, with no drop told;
-that no session holds the name, `missing`, as a shell answers for a command it cannot find, when no
-daemon answers for it, and the same when its daemon says that its session ended, whether it exited
-or holds the name for its last writes, one meaning for both; and what it says of each is
-`Send.says`; a command whose daemon took none of its connections for as long as it connects again
-(`Session.Start.Dial.late`), to which it sent nothing, answers late, as of a daemon that did not
-answer in time, and says so (`Connect.says`), never that no session holds the name of one whose
-daemon lives; an attach that left holding bytes typed for its session that its daemon did not take
-says how many (`Attach.says`); a visit by a watcher shows a session, telling how its program ended
-when its record says, and discards nothing; a writer's visit resumes a saved or running session, a
-name with no record and a session whose program a signal ended or whose end linger did not see
-(`Session.Outcome.interrupts`), and shows a program's exit and tells it, which only a typist's then
-discards; and the fields of a program's ending are its outcome's, distinct endings showing distinct
-fields. A wait decides after each look as the spec's does (`Wait.decide`), giving up on a held name
-once `K.heldNameMs` passed, and a visit does with a record's bytes what the spec's does
-(`Recovery.visit`), reading them as the spec reads them (`Session.Record.decode`), bytes no record
-has among them, as a damaged record's or a newer linger's. -/
+all it was to send was sent; that it could not find out when it wrote what its daemon did not
+confirm, with no drop told; that no session holds the name, `missing`, as a shell answers for a
+command it cannot find, when no daemon answers for it, and the same when its daemon says that its
+session ended, whether it exited or holds the name for its last writes, one meaning for both; and
+what it says of each is `Send.says`; a command that waits for its session's daemon, which it does
+for as long as the daemon answers nothing (`Session.Start.asksAgain`), says so, and whether it has
+asked the daemon by then for anything but which daemon it is (`Connect.says`); an attach that left
+holding bytes typed for its session that its daemon did not take says how many (`Attach.says`); a
+visit by a watcher shows a session, telling how its program ended when its record says, and discards
+nothing; a writer's visit resumes a saved or running session, a name with no record and a session
+whose program a signal ended or whose end linger did not see (`Session.Outcome.interrupts`), and
+shows a program's exit and tells it, which only a typist's then discards; and the fields of a
+program's ending are its outcome's, distinct endings showing distinct fields. A wait decides after
+each look as the spec's does (`Wait.decide`), giving up on a held name once `K.heldNameMs` passed,
+and a visit does with a record's bytes what the spec's does (`Recovery.visit`), reading them as the
+spec reads them (`Session.Record.decode`), bytes no record has among them, as a damaged record's or
+a newer linger's. -/
 @[expose, reducible]
 def AnswersTrue {V W : Type} (store : Session.Checkpoint.Store V) (I : Import.Importer W)
     (K : Client.Policy V) (outcomeFields : Session.Outcome → List (String × String))
@@ -1434,14 +1433,13 @@ def AnswersTrue {V W : Type} (store : Session.Checkpoint.Store V) (I : Import.Im
           (if heard = .free ∨ heard = .newer ∨ heard = .ended then .answer .done else .again) ∧
         ∀ name, K.killSays name heard = Kill.says name heard) ∧
     ((∀ dropped, K.send (.confirmed dropped) = if dropped = 0 then .done else .refused) ∧
-      K.send .unanswered = .late ∧
       (∀ dropped why, K.send (.cut dropped why) = .refused) ∧
       (∀ dropped why,
         K.send (.unconfirmed dropped why) = if dropped = 0 then .unknown else .refused) ∧
       K.send .gone = .missing ∧
       K.send .ended = K.send .gone ∧
       ∀ name total heard, K.sendSays name total heard = Send.says name total heard) ∧
-    (K.unconnected = .late ∧ ∀ name, K.unconnectedSays name = Connect.says name) ∧
+    (∀ name asked, K.waitingSays name asked = Connect.says name asked) ∧
     (∀ name unsent, K.unsentSays name unsent = Attach.says name unsent) ∧
     (∀ o, endingFields (.program o) = outcomeFields o) ∧
     (∀ e₁ e₂, endingFields e₁ = endingFields e₂ → e₁ = e₂) ∧
@@ -1698,38 +1696,38 @@ def HandedFits (starts : List (List UInt8) → List (List UInt8) → Bool) (P : 
 /-! ## What linger waits for -/
 
 /-- **No verdict linger gives rests on a wait shorter than the hang bound, each wait is the one
-linger states, and no wait waits for a daemon** (`patient`), given the session's process (`P`),
-which tells how long a starting daemon waits for its name's locks, a daemon for each probe of the
-binary an upgrade names and for each part of the environment the command that begins it hands it, a
-command for a daemon's reply and how long and how it connects again to a daemon whose queue of
-connections is full, and a daemon for a connection it closes to take what it is owed, the names
-directory (`N`), which
-tells how long a rename waits for the names lock another rename holds and what a process does about
-a session's lock it tried, from who holds it, linger's client (`K`), which tells how long
-`ls --summary` waits for the daemons it asks, `start` and `resume` for their daemon's report, an
-attach for the socket or the report of a daemon it spawned, each of these three how much longer
-for a daemon that took its request, a command that hands its daemon over for the daemon's answer,
-and a command for a name another process holds, as an offline reader holds it,
-linger's import (`I`), which tells how long `ls --resurrect` waits for each live daemon and how
-long each command an import runs may take, and listings (`L`), which tell what an attached
-client's sample counts: each of those waits is the one linger states,
+linger states, no wait waits for a daemon, and no time ends a command's wait for its session**
+(`patient`), given the session's process (`P`), which tells how long a starting daemon waits for its
+name's locks, a daemon for each probe of the binary an upgrade names and for each part of the
+environment the command that begins it hands it, how long a look that others wait for, as one taken
+holding a name's locks, waits for a daemon's answer, whether a command asks its session's daemon
+again, of what a look at it heard, and how long a daemon waits for a connection it closes to take
+what it is owed, the names directory (`N`), which tells how long a rename waits for the names lock
+another rename holds and what a process does about a session's lock it tried, from who holds it,
+linger's client (`K`), which tells how long `ls --summary` waits for the daemons it asks, `start`
+and `resume` for their daemon's report, an attach for the socket or the report of a daemon it
+spawned, each of these three how much longer for a daemon that took its request, a command that
+hands its daemon over for the daemon's answer, and a command for a name another process holds, as an
+offline reader holds it, linger's import (`I`), which tells how long `ls --resurrect` waits for each
+live daemon and how long each command an import runs may take, and listings (`L`), which tell what
+an attached client's sample counts: each of those waits is the one linger states,
 `Session.claimWaitMs`, `Session.probeMs`, `Session.handedWaitMs`, `Session.replyMs`,
 `Session.drainTimeoutMs`, `Session.Names.lockWaitMs`, `Patience.summaryMs`, `Patience.startWaitMs`,
 `Patience.socketWaitCapMs`, `Patience.takenWaitMs`, `Patience.upgradeWaitMs`, `Patience.heldNameMs`,
-`Import.Resurrect.exportMs`, `Import.Resurrect.commandMs` and `Session.connectWaitMs`, so that
-linger takes a silent peer as hung when it says it does, and
-each of those waits is at least the hang bound, `Os.hangMs`, past which a silent peer is taken as
-hung, since a loaded host slows an answer and never changes it; a command that finds its daemon's
-queue of connections full connects again until it has been full for `Session.connectWaitMs` since
-its first try, and then gives up on the daemon, to which it sent nothing, and goes on with any
-other failed connect as with no daemon (`Session.Start.dialOf`), so that no command waits on a
-stopped or stuck daemon past it, and takes no live daemon for none; a process that finds a session's
-lock held tries it again only while a process that lets it go holds it, as an offline reader does
-once it has read, until the deadline of the read that waits, and gives up at once on a lock a daemon
-holds, in whichever runtime directory, since a daemon holds its name for its life and no wait would
-end (`Claim.moveOf`); and a sample, whose window is shorter, is a provisional view: a live row whose
-daemon gave no answer within it, whose status is unknown, counts what the sample before counted for
-its name, so that a late daemon changes no count and is told no second time. -/
+`Import.Resurrect.exportMs` and `Import.Resurrect.commandMs`, so that linger takes a silent peer as
+hung when it says it does, and each of those waits is at least the hang bound, `Os.hangMs`, past
+which a silent peer is taken as hung, since a loaded host slows an answer and never changes it; a
+command that asks its session's daemon for anything asks again exactly while its looks tell nothing
+of the daemon, a connection lost before the answer, a full queue of connections or silence, whatever
+the time (`Session.Start.asksAgain`), so that no clock makes a command's answer about a session, a
+daemon that is only slow gives the answer it would have given at once, and a command takes no live
+daemon for none; a process that finds a session's lock held tries it again only while a process that
+lets it go holds it, as an offline reader does once it has read, until the deadline of the read that
+waits, and gives up at once on a lock a daemon holds, in whichever runtime directory, since a daemon
+holds its name for its life and no wait would end (`Claim.moveOf`); and a sample, whose window is
+shorter, is a provisional view: a live row whose daemon gave no answer within it, whose status is
+unknown, counts what the sample before counted for its name, so that a late daemon changes no count
+and is told no second time. -/
 @[expose, reducible]
 def Patient {V : Type} (P : Session.Process) (N : Session.Names.Directory) (K : Client.Policy V)
     (I : Import.Importer V) (L : Display.Listings) : Prop :=
@@ -1747,9 +1745,7 @@ def Patient {V : Type} (P : Session.Process) (N : Session.Names.Directory) (K : 
     I.exportMs = Import.Resurrect.exportMs ∧
     I.commandMs = Import.Resurrect.commandMs ∧
     P.drainTimeoutMs = Session.drainTimeoutMs ∧
-    P.connectWaitMs = Session.connectWaitMs ∧
-    (∀ since now failure,
-      P.dial since now failure = Session.Start.dialOf P.connectWaitMs since now failure) ∧
+    (∀ look, P.again look = Session.Start.asksAgain look) ∧
     (∀ holder expired, N.onLock holder expired = Session.Claim.moveOf holder expired) ∧
     ∀ (status : List (String × String) → Display.Status.Status)
       (previous : Option (List (String × Display.Status.Attention)))
@@ -1779,21 +1775,20 @@ def DiskWaitsBounded {V : Type} (P : Session.Process) (K : Client.Policy V) : Pr
 /-- **A kill waits for its program and for nothing else** (`kill_waits_for_program`), of a session
 machine, how it boots, how it loads a handoff and its transition, observed through the record an
 identifier finds (`client?`) and its connections (`peers`), and of the daemon's process (`P`): a
-command connects again only while its daemon's queue of connections is full, for at most
-`P.connectWaitMs`; the daemon's loop hands each call that may wait to a writer's thread, waits for
-one, but an upgrade's probe, and naps after a failed round, for at most half the time a command
-waits for its answer (`P.replyMs`); at every state before the session ended a writer's kill asks
-exactly the stop and closes its connection; and at every such state, however long after a kill and
-whatever came between, the program's end after a kill tells at once how the session ended and asks
-for its end record, as the ending's effects say, no write to a disk before it
-(`Session.Ending.effects`). -/
+command asks its session's daemon again only after a look that told nothing of the daemon
+(`P.heard`), so that whatever a look tells ends its asking; the daemon's loop hands each call that
+may wait to a writer's thread, waits for one, but an upgrade's probe, and naps after a failed round,
+for at most half the time a look waits for its answer (`P.replyMs`); at every state before the
+session ended a writer's kill asks exactly the stop and closes its connection; and at every such
+state, however long after a kill and whatever came between, the program's end after a kill tells at
+once how the session ended and asks for its end record, as the ending's effects say, no write to a
+disk before it (`Session.Ending.effects`). -/
 @[expose, reducible]
 def KillWaits {V S W Plan : Type} (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × W)) (step : S → Session.Event → S × List (Session.Effect Plan))
     (client? : S → Nat → Option Session.Peer) (peers : S → List Session.Peer)
     (P : Session.Process) : Prop :=
-  (∀ since now failure,
-      P.dial since now failure = .again → failure = .busy ∧ now < since + P.connectWaitMs) ∧
+  (∀ look, P.again look = true → P.heard look = none) ∧
     (∀ c : Session.Loop.Call, ∃ w ∈ P.writers, P.callOn c = some w) ∧
     (∀ c : Session.Loop.Call, c ≠ .probe → ∀ ms, P.awaits c = .upTo ms → 2 * ms ≤ P.replyMs) ∧
     2 * P.failedNapCapMs ≤ P.replyMs ∧

@@ -9,6 +9,7 @@ import Linger.Session.WorldCode.Client
 import Linger.Session.CoreCode.Checkpoint
 import Linger.App.CoreCode.Api
 import Linger.App.CoreCode.Cli
+import Linger.App.CoreCode.Client
 import Linger.App.CoreCode.RemoteClient
 import Linger.App.CoreCode.Serve
 import Linger.App.Suites.Serve
@@ -1966,11 +1967,12 @@ private def boundChecks (e : Env) (h : Hosts) : IO Unit := do
         has missingErr "no answer from linger serve on 'missing'")
       s!"a transport whose program does not exist is told by its path, in the operating system's words, and then that its host did not answer ({missingRc}, {missingErr})"
 
-/-- A kill at a host waits for the host's answer as long as its session takes to end, and tells, as a
-local one does and once, that it waits for it when the host's `serve` writes that it still works on
-it (`Effect.pending`): a fake host shakes hands, writes that notice twice, and answers `done` once
-the check saw the kill tell it. -/
-private def waitingKillChecks (e : Env) (h : Hosts) : IO Unit := do
+/-- A command at a host waits for the host's answer, a kill's as long as its session takes to end,
+and tells, as a local one does and once, that it waits for it when the host's `serve` writes that it
+still works on it (`Effect.pending`), but for a `wait`, which says nothing of a session that runs on:
+a fake host shakes hands, writes that notice twice, and answers `done`, once the check saw the
+command tell it. -/
+private def waitingChecks (e : Env) (h : Hosts) : IO Unit := do
   let root := (System.FilePath.mk e.dir) / "transport"
   let go := root / "waiting.go"
   let pending :=
@@ -1992,6 +1994,18 @@ private def waitingKillChecks (e : Env) (h : Hosts) : IO Unit := do
       let (code, said) ← kill.finish "the kill at a host that still works on it to end"
       expect (told && code == some 0 && (said.splitOn (killWaits "x@waiting")).length == 2)
           s!"a kill at a host that writes that it still works on it says once that it waits for the session, and answers as the host does ({code}, {said.trimAscii})"
+      IO.FS.removeFile go
+      let line := Linger.App.client.waitingSays "x@waiting" true
+      let resize ← e.beside #["resize", "x@waiting", "80", "24"] h.procPath
+      let told ← resize.says line
+      IO.FS.writeFile go ""
+      let (code, said) ← resize.finish "the resize at a host that still works on it to end"
+      expect (told && code == some 0 && (said.splitOn line).length == 2)
+          s!"a resize at a host that writes that it still works on it says once that it asked the session and waits for it, and answers as the host does ({code}, {said.trimAscii})"
+      -- the notices come before the answer, so that the wait has read both once it ends
+      let (code, _, said) ← e.cliEnv h.procPath #["wait", "x@waiting"]
+      expect (code == 0 && said.isEmpty)
+          s!"a wait at a host that writes that it still works on it says nothing of it ({code}, {said.trimAscii})"
 
 /-- Shell lines with which a transport, as it answers, records under the prefix `probe` what it
 was started with: where `/proc` tells them, the signals a program it starts blocks and ignores,
@@ -2502,7 +2516,7 @@ private def hostChecks (e : Env) : IO Unit := do
     countChecks e hosts
     refusalChecks e hosts
     boundChecks e hosts
-    waitingKillChecks e hosts
+    waitingChecks e hosts
     startChecks e hosts
     pipeChecks e hosts
     fileChecks e hosts remotes query configured

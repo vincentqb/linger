@@ -115,83 +115,95 @@ def malformedServer (socketPath readyPath : String) : IO UInt32 := do
     pure ()
   return rc
 
-/-- Two info conversations, one for the named listing and one for the whole one. Failure modes
-first send plausible fields: neither a partial label nor a healthy-looking
-prefix may be mistaken for a completed answer. The socket path stays for the
-caller to check that listing did not unlink a connected peer. -/
+/-- One info conversation of `infoServer`'s on `fd`, as its `mode` says: whether it was asked, in a
+mode it knows. Failure modes first send plausible fields: neither a partial label nor a
+healthy-looking prefix may be mistaken for a completed answer. -/
+private def infoConversation (fd : UInt32) (mode : String) : IO Bool := do
+  let ready ← Os.Shell.poll #[fd] #[Os.Shell.POLLIN] (Int32.ofNat hangMs)
+  if ready[0]! == 0 then
+    return false
+  let _ ← Os.Shell.read fd 65536
+  try
+    if mode != "empty" then
+      Linger.Session.Shell.Client.sendMsg fd
+          (.infoReply "pid\t1\ncmd\tfixture\nlabel.partial\tvalue\n".toUTF8.toList)
+    match mode with
+    | "eof" =>
+      pure ()
+    | "timeout" =>
+      -- silent until the client gives up and closes, as a hung daemon is: one that waited on would
+      -- outlast the hang guard of the listing that asked it
+      let _ ← Os.Shell.poll #[fd] #[Os.Shell.POLLIN] (Int32.ofNat outlastMs)
+    | "refused" =>
+      Linger.Session.Shell.Client.sendMsg fd (.err "info refused\x1b[31m".toUTF8.toList)
+    | "malformed" =>
+      Os.Shell.writeAll fd
+          (ByteArray.mk
+            ((0 : UInt8) ::
+                Linger.Session.Wire.writeU32
+                  (UInt32.ofNat (Linger.Session.Wire.maxPayload + 1))).toArray)
+    | "exited" =>
+      Linger.Session.Shell.Client.sendMsg fd (.exited 17)
+    | "utf8" =>
+      Linger.Session.Shell.Client.sendMsg fd (.infoReply [0xFF])
+      Linger.Session.Shell.Client.sendMsg fd .done
+    | "record" =>
+      Linger.Session.Shell.Client.sendMsg fd (.infoReply "broken record\n".toUTF8.toList)
+      Linger.Session.Shell.Client.sendMsg fd .done
+    | "cap" =>
+      let fieldStart := "padding\t".toUTF8.toList
+      let payload :=
+        fieldStart ++
+          List.replicate (Linger.Session.Wire.maxPayload - fieldStart.length - 1)
+            (UInt8.ofNat 120) ++
+          [10]
+      for _ in
+        [:Linger.Session.Shell.Inventory.infoReplyCap / Linger.Session.Wire.maxPayload + 1] do
+        Linger.Session.Shell.Client.sendMsg fd (.infoReply payload)
+      Linger.Session.Shell.Client.sendMsg fd .done
+    | "complete" =>
+      Linger.Session.Shell.Client.sendMsg fd (.infoReply "label.second\tanother\n".toUTF8.toList)
+      Linger.Session.Shell.Client.sendMsg fd .done
+    | "failed-info" =>
+      Linger.Session.Shell.Client.sendMsg fd (.infoReply "exit\t7\n".toUTF8.toList)
+      Linger.Session.Shell.Client.sendMsg fd .done
+    | "unread-info" =>
+      Linger.Session.Shell.Client.sendMsg fd
+          (.infoReply "exit\t7\nrunning\tfalse\nunseen\ttrue\n".toUTF8.toList)
+      Linger.Session.Shell.Client.sendMsg fd .done
+    | "empty" =>
+      Linger.Session.Shell.Client.sendMsg fd .done
+    | _ =>
+      return false
+  catch _ =>
+    -- A client may reject the frame and close before the last write.
+    pure ()
+  return true
+
+/-- Two info conversations, one for the named listing and one for the whole one
+(`infoConversation`); and in the mode `eof`, each of which a listing asks for again, its connection
+lost, as many as come until the file at `readyPath`, which says that the peer listens, is gone. The
+socket path stays for the caller to check that listing did not unlink a connected peer. -/
 def infoServer (socketPath readyPath mode : String) : IO UInt32 := do
   let lfd ← Os.Shell.unixListen socketPath
   Os.Shell.setNonblock lfd
+  let converse (fd : UInt32) : IO Bool := do
+    try
+      infoConversation fd mode
+    finally
+      Os.Shell.close fd
   try
     IO.FS.writeFile readyPath "ready"
+    if mode == "eof" then
+      while ← System.FilePath.pathExists readyPath do
+        if let some fd← acceptWithin lfd 50 then
+          unless ← converse fd do
+            return 1
+      return 0
     for _ in [:2] do
       let some fd ← acceptWithin lfd hangMs | return 1
-      try
-        let ready ← Os.Shell.poll #[fd] #[Os.Shell.POLLIN] (Int32.ofNat hangMs)
-        if ready[0]! == 0 then
-          return 1
-        let _ ← Os.Shell.read fd 65536
-        let _ ←
-          try
-            if mode != "empty" then
-              Linger.Session.Shell.Client.sendMsg fd
-                  (.infoReply "pid\t1\ncmd\tfixture\nlabel.partial\tvalue\n".toUTF8.toList)
-            match mode with
-            | "eof" =>
-              pure ()
-            | "timeout" =>
-              -- silent until the client gives up and closes, as a hung daemon is: one that
-              -- waited on would outlast the hang guard of the listing that asked it
-              let _ ← Os.Shell.poll #[fd] #[Os.Shell.POLLIN] (Int32.ofNat outlastMs)
-            | "refused" =>
-              Linger.Session.Shell.Client.sendMsg fd (.err "info refused\x1b[31m".toUTF8.toList)
-            | "malformed" =>
-              Os.Shell.writeAll fd
-                  (ByteArray.mk
-                    ((0 : UInt8) ::
-                        Linger.Session.Wire.writeU32
-                          (UInt32.ofNat (Linger.Session.Wire.maxPayload + 1))).toArray)
-            | "exited" =>
-              Linger.Session.Shell.Client.sendMsg fd (.exited 17)
-            | "utf8" =>
-              Linger.Session.Shell.Client.sendMsg fd (.infoReply [0xFF])
-              Linger.Session.Shell.Client.sendMsg fd .done
-            | "record" =>
-              Linger.Session.Shell.Client.sendMsg fd (.infoReply "broken record\n".toUTF8.toList)
-              Linger.Session.Shell.Client.sendMsg fd .done
-            | "cap" =>
-              let fieldStart := "padding\t".toUTF8.toList
-              let payload :=
-                fieldStart ++
-                  List.replicate (Linger.Session.Wire.maxPayload - fieldStart.length - 1)
-                    (UInt8.ofNat 120) ++
-                  [10]
-              for _ in
-                [:Linger.Session.Shell.Inventory.infoReplyCap / Linger.Session.Wire.maxPayload +
-                    1] do
-                Linger.Session.Shell.Client.sendMsg fd (.infoReply payload)
-              Linger.Session.Shell.Client.sendMsg fd .done
-            | "complete" =>
-              Linger.Session.Shell.Client.sendMsg fd
-                  (.infoReply "label.second\tanother\n".toUTF8.toList)
-              Linger.Session.Shell.Client.sendMsg fd .done
-            | "failed-info" =>
-              Linger.Session.Shell.Client.sendMsg fd (.infoReply "exit\t7\n".toUTF8.toList)
-              Linger.Session.Shell.Client.sendMsg fd .done
-            | "unread-info" =>
-              Linger.Session.Shell.Client.sendMsg fd
-                  (.infoReply "exit\t7\nrunning\tfalse\nunseen\ttrue\n".toUTF8.toList)
-              Linger.Session.Shell.Client.sendMsg fd .done
-            | "empty" =>
-              Linger.Session.Shell.Client.sendMsg fd .done
-            | _ =>
-              return 1
-          catch _ =>
-            -- A client may reject the frame and close before the last write.
-            pure ()
-        pure ()
-      finally
-        Os.Shell.close fd
+      unless ← converse fd do
+        return 1
     return 0
   finally
     Os.Shell.close lfd
@@ -210,6 +222,7 @@ private def checkInfo (e : Env) (mode : String) (failed : Bool) : IO Unit := do
       throw (IO.userError s!"{mode} info server did not become ready")
     let (rc, out, err) := (← e.cliTimeout #["ls", "--porcelain", name]).getD (1, "", "hung")
     let (lrc, listing, _) := (← e.cliTimeout #["ls", "--porcelain"]).getD (1, "", "hung")
+    IO.FS.removeFile readyPath
     let serverRc ← awaitProcess server s!"the {mode} info server to end"
     let recs := records listing
     let named := records out
@@ -238,7 +251,6 @@ private def checkInfo (e : Env) (mode : String) (failed : Bool) : IO Unit := do
   finally
     reapOrKill server 0
     IO.FS.removeFile socketPath
-    IO.FS.removeFile readyPath
 
 /-- `start` from `cwd`, with `extra` on top of the suite's environment: exit status and stderr. -/
 private def startIn (e : Env) (cwd : String) (extra : Array (String × Option String))

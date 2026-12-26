@@ -320,34 +320,20 @@ def unreachedOf : Os.Connect.Failure → Look
   | .missing => .absent
   | .failed => .absent
 
-/-- What a command that asks a daemon does after one connect to the daemon's socket failed. A
-command sends a daemon nothing before the daemon's queue has taken one of its connections. -/
-inductive Dial where
-  /-- Connect again: a process listens on the socket, and its queue of connections was full. -/
-  | again
-  /-- Give up on the daemon: its queue of connections stayed full for as long as a command
-  connects again, as the queue of a daemon that takes no connection stays, stopped, stuck or
-  holding as many clients as it takes, so that the command sent it nothing and answers that it did
-  not answer in time. -/
-  | late
-  /-- Go on as with a name no daemon answers for: no process listens on the socket, nothing is
-  there, or what is there takes no connection. -/
-  | absent
-  deriving Repr, DecidableEq
-
-/-- **What a command does after a connect to its daemon's socket failed** as `failure` at `now`,
-having first tried at `since`, both on the monotonic clock, of how long it connects again,
-`waitMs`: again while a full queue has not been full for `waitMs` since the first try, and then it
-gives up on the daemon; any other failure is a socket no daemon listens on, as a look reads it
-(`unreachedOf`). XNU refuses a connection to a full queue as it refuses one to a socket nothing
+/-- **Whether a command asks its session's daemon again after a look at it**, one ask of the
+daemon's `info` (`Look`): exactly when the look told nothing of it (`heardOf`), its connection lost
+before the answer, its queue of connections full or no answer yet. A command asks a daemon for its
+`info` first, and for anything else only on the connection on which the daemon answered, so that a
+look that told nothing changed nothing, and looking again repeats nothing. No time is among what
+decides it: a daemon a loaded host slows, or one SIGSTOP stopped, answers once it runs, and one
+whose session ended takes no connection once it let the name go, so that a command that stopped
+asking after some time would answer how loaded the host is. A command waits for a daemon that
+answers nothing as long as that takes, and tells the person at the command line so
+(`App.Connect.says`). XNU refuses a connection to a full queue as it refuses one to a socket nothing
 listens on (`Os.Connect.Failure.refused`), so that there a full queue reads as no daemon, and a
 command finds the name held by its daemon. -/
 @[expose]
-def dialOf (waitMs since now : Nat) : Os.Connect.Failure → Dial
-  | .busy => if since + waitMs ≤ now then .late else .again
-  | .refused => .absent
-  | .missing => .absent
-  | .failed => .absent
+def asksAgain (look : Look) : Bool := (heardOf look).isNone
 
 /-! ### A request's answer
 

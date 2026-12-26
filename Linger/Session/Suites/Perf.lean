@@ -6,7 +6,6 @@ import Linger.Display.Suites.Status
 import Linger.Session.Suites.Resume
 import Linger.Session.Suites.Robust
 import Linger.Session.Suites.Attach
-import Linger.Session.WorldCode.Client
 import Linger.Target.Suites.Remote
 import Linger.App.WorldCode.Api
 
@@ -19,23 +18,21 @@ remote discovery, a summary among stalled peers and a session's ending produce, 
 speed (`Linger.Session.Suites.Resume.scaleRun`, `Linger.Session.Suites.Robust.hostileRun`,
 `Linger.Session.Suites.Robust.burstRun`, `Linger.Display.Suites.Title.idleRun`,
 `Linger.Display.Suites.Status.deadlineRun`, `Linger.Target.Suites.Remote`'s `barrierRun`,
-`deadlineRun` and `cancelRun`, `Linger.Session.Suites.Attach`'s `olderRun`, `stubbornKillRun` and
-`sigkillRun`, and `Linger.Session.Suites.Resume.readFailRun`); this suite runs the same workloads
-and reports what they cost. Discovery's costs are those of its speed, which its deadline turns into
-results: overlapping local and remote queries, a completed job's slot given to the next host, and a
-cancelled chooser that does not wait for its listing, each within `remoteQueryTimeoutMs`, the
-deadline: a result the deadline cut short is a cost over it, which fails only when strict, and its
-label says what the deadline cut. A summary among stalled peers ends within half the time one reply
-window for each would take, and, when strict, counts the responsive peer behind them, which
-answers within the shared window. An attach refuses a silent daemon once its `info` answer is
-overdue, `Client.replySilenceMs`, within a second more, and a second kill ends a program that
-ignores the first one's hang-up within a second; SIGKILL ends a process within a second, far
-within the hang bound its claim states (`Signal.Ends`); an attach whose daemon cannot read its
-checkpoint gives up long before the 30 s cap of its wait. First, and without a budget, it prints
-what each call of `Os.Shell` that Lean's runtime answers costs (`callsRun`). Each cost prints with
-its budget and the host's one-minute load average, so a slow run says how busy the host was.
-Budgets are about five times the cost measured when they were set, so on an idle host only a
-pathological regression exceeds one.
+`deadlineRun` and `cancelRun`, `Linger.Session.Suites.Attach`'s `stubbornKillRun` and `sigkillRun`,
+and `Linger.Session.Suites.Resume.readFailRun`); this suite runs the same workloads and reports what
+they cost. Discovery's costs are those of its speed, which its deadline turns into results:
+overlapping local and remote queries, a completed job's slot given to the next host, and a cancelled
+chooser that does not wait for its listing, each within `remoteQueryTimeoutMs`, the deadline: a
+result the deadline cut short is a cost over it, which fails only when strict, and its label says
+what the deadline cut. A summary among stalled peers ends within half the time one reply window for
+each would take, and, when strict, counts the responsive peer behind them, which answers within the
+shared window. A second kill ends a program that ignores the first one's hang-up within a second;
+SIGKILL ends a process within a second, far within the hang bound its claim states (`Signal.Ends`);
+an attach whose daemon cannot read its checkpoint gives up long before the 30 s cap of its wait.
+First, and without a budget, it prints what each call of `Os.Shell` that Lean's runtime answers
+costs (`callsRun`). Each cost prints with its budget and the host's one-minute load average, so a
+slow run says how busy the host was. Budgets are about five times the cost measured when they were
+set, so on an idle host only a pathological regression exceeds one.
 
 `suites perf` reports: a cost over its budget says so and fails nothing. `suites perf strict`
 fails it. In either mode a workload that did not complete fails, since its cost would measure
@@ -168,10 +165,6 @@ def run (strict : Bool) : IO UInt32 :=
         s!"a chooser cancelled while its discovery is pending ends\
           {if cancel.pending then "" else ", cancelled once its discovery had ended"}"
         (cancel.code == 130 && (cancel.pending || !strict)) (some cancel.lived) deadline
-    let silence := Linger.Session.Shell.Client.replySilenceMs.toNatClampNeg
-    let older ← Linger.Session.Suites.Attach.olderRun e "older-silent-perf" "silent" #[]
-    cost strict "attach refuses a silent daemon once its info answer is overdue"
-        (older.code == 1 && older.served == some 0) (some older.ms) (silence + 1000)
     let stubborn ← Linger.Session.Suites.Attach.stubbornKillRun e
     cost strict "a second kill ends a program that ignores the first one's hang-up" stubborn.killed
         (some stubborn.forced.ms) 1000

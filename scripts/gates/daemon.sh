@@ -547,9 +547,10 @@ replace_span="$(printf '%s\n' "$loop_code" | sed -n 's/.* let write ← Writers[
 # claim `Wait.Lasts`, which its check tests): at least 1 ms and at most its step, never past its
 # deadline, and `false` once that has passed, when the wait reports what it missed; or, with no
 # deadline, through `Os.Shell.pause`. Of linger's modules `kill` alone pauses, since it waits for a
-# program to end for as long as that takes, and says so: before it asks again a daemon that let its
-# connection go without an answer, and before it looks again at a name that a process holds and no
-# daemon answers for; `start`, `resume` or an attach waiting on a daemon that took the request's
+# program to end for as long as that takes, and says so: before it looks again at a name that a
+# process holds and no daemon answers for. A command that waits for its daemon polls the connection
+# (`Client.Waiting.ready`), or, before it asks again a daemon that told it nothing, nothing for 20 ms
+# (`Client.Waiting.again`); `start`, `resume` or an attach waiting on a daemon that took the request's
 # ticket (`awaitReport`) naps at most `takenWaitMs` past its wait, after which the command says that
 # it cannot tell whether the program started. The os package's waits that pause are a process
 # waiting to be continued once it stopped itself in its terminal's background (`stopSelf`), and a
@@ -566,10 +567,9 @@ sleeps="$(code_grep '(^|[^A-Za-z0-9_.])IO[.]sleep([^A-Za-z0-9_]|$)' 'Linger/*.le
 code_grep '^[[:space:]]+match Os[.]Wait[.]next deadline step [(]← monotonicMs[)] with$' \
   packages/os/Os/WorldCode.lean >/dev/null \
   || fail "Os.Shell.nap sleeps other than as Os.Wait.next decides"
-[ "$(code_count '(^|[^A-Za-z0-9_])pause [0-9]' 'Linger/*.lean')" -eq 2 ] \
-  && flat_has "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode/Api.lean)" 'if due ≤ [(]← monotonicMs[)] then waits pause 20 return none' \
+[ "$(code_count '(^|[^A-Za-z0-9_])pause [0-9]' 'Linger/*.lean')" -eq 1 ] \
   && flat_has "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/App/WorldCode/Api.lean)" '[|] [.]again => if due[.]all [(]· ≤ [(]← monotonicMs[)][)] then waits heard due := none if heard == [.]held then pause 20' \
-  || fail "a wait of linger's modules, but kill's two, sleeps with no deadline"
+  || fail "a wait of linger's modules, but kill's one, sleeps with no deadline"
 # A resume runs in its saved directory, else in the one home, HOME when it is an absolute path,
 # else the account's, else nowhere (resumeDir_absent, env_homeDir_eq): the daemon reads the
 # HOME of the command that began it, which that command handed it, and the account's home

@@ -474,8 +474,8 @@ flat_has "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Invento
   && [ "$(code_count '(^|[^[:alnum:]_.])tidy([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*')" -eq 2 ] \
   || fail "a listing of every session prunes the entries of the sessions that are not there and sweeps the files no name leads to other than once its rows are shown (Inventory.tidy), before it lets go of the locks of every ID nothing names (records_named, entries_recorded)"
 # A start takes a name only by the process's `result` (`start_one_owner`), a held name kept by
-# the session `Start.planOf` names, decided before the program's start, by the command and again
-# by the daemon holding the name, which reads a saved session's checkpoint and end record only to
+# the session `Start.planOf` names, decided before the program's start, by the command, once the
+# daemon that holds the name answered (`heardOf`), and again by the daemon holding the name, which reads a saved session's checkpoint and end record only to
 # say its line (`savedLine`), and never resumes a checkpoint; a resume runs only a saved session's
 # program, by the process's `resumes` (`one_owner`, as `Start.resumeOf` says), or nothing, and the
 # command begins no daemon for a name the same finds no session holding (`noneHolds`). Every other
@@ -493,7 +493,7 @@ for tie in \
   flat_has "$daemon_code" "$tie" \
     || fail "a start took a name outside Session.process.result, or a resume started anything but a saved session: $tie"
 done
-flat_has "$cli_code" 'if let some heard[[:space:]]*← heardOf s then if let [.]held plan := Linger[.]Session[.]process[.]result heard false none then unless plan == [.]ending do return ← startRefused env s let report ← Paths[.]startReportPath s[.]id' \
+flat_has "$cli_code" 'if let some heard[[:space:]]*← heardOf s[.]id [(]← env[.]waits s[.]name[)] then if let [.]held plan := Linger[.]Session[.]process[.]result heard false none then unless plan == [.]ending do return ← startRefused env s let report ← Paths[.]startReportPath s[.]id' \
   || fail "start began a daemon for a name other than as Session.process.result decides"
 [ "$(code_count '(process|Start)[.](plan|result)([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/Suites/*' ':!Linger/*/CoreSpec.lean' ':!Linger/Session/CoreCode/Start.lean' ':!Linger/Session/CoreCode/Process.lean')" -eq 2 ] \
   || fail "a start is decided outside the command's and the daemon's Session.process.result"
@@ -646,11 +646,11 @@ flat_has "$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Resume.
 # The daemon writes its report whole, to a temporary sibling it renames onto the report
 # (`writeReport`), and before it ends; the command looks for it as soon as it is there
 # (`awaitReport`), so it never reads half of one, and an attach looks first for a daemon that
-# answers on the name's socket. Each look asks first whether the daemon lives, so that the look
+# listens on the name's socket (`listens`), which it then meets. Each look asks first whether the daemon lives, so that the look
 # after its end sees all that came before it, and then the command takes the ticket, which a daemon
 # that ended before its commit point left; an attach that reaches another daemon once its own has
 # ended takes its own's ticket and removes its report, and one that reads its own's report once that
-# daemon has ended takes another daemon that answers, as its next look would. A command whose daemon
+# daemon has ended takes another daemon that listens, as its next look would. A command whose daemon
 # took the ticket waits on while it lives at most `takenWaitMs` more, and then says that it cannot
 # tell whether the program started (`said` is `none`). An attach waits so for the daemon it began,
 # within `socketWaitCapMs` (`connectUpsert`), and takes that daemon's ticket however it ends
@@ -690,10 +690,10 @@ for tie in \
   'private def holdWait [(]report : String[)] : IO UInt32 := do let fd ← Os[.]Shell[.]flock Linger[.]Os[.]Env[.]fileMode [(]waitPath report[)] if fd < 0 then throw' \
   'private def endWait [(]report : String[)] [(]fd : UInt32[)] : IO Unit := do try Os[.]Shell[.]unlinkHeld fd [(]waitPath report[)] catch _ => pure [(][)] close fd try if Linger[.]Session[.]Start[.]Report[.]decode [(]← IO[.]FS[.]readBinFile report[)][.]toList matches some [.]started then IO[.]FS[.]removeFile report catch _ => pure [(][)]' \
   'private def settle [(]report : String[)] : IO Unit := do try unless ← Os[.]Shell[.]lockHeld [(]waitPath report[)] do try IO[.]FS[.]removeFile report catch _ => pure [(][)] if ← System[.]FilePath[.]pathExists [(]waitPath report[)] then let fd ← Os[.]Shell[.]flock Linger[.]Os[.]Env[.]fileMode [(]waitPath report[)] if fd ≥ 0 then let held := fd[.]toUInt64[.]toUInt32 try Os[.]Shell[.]unlinkHeld held [(]waitPath report[)] finally close held catch _ => pure [(][)]' \
-  'repeat let ended := ![(]← alive pid[)] if let some fd← answers then unless ← alive pid do discard <[|] takeTicket report try IO[.]FS[.]removeFile report catch _ => pure [(][)] return [.]answered fd if let some told← takeReport report then unless ← alive pid do if let some fd← answers then return [.]answered fd return [.]told told if ended then return if ← takeTicket report then [.]took false else [.]silent if bounded then unless ← nap deadline 10 do if ← takeTicket report then return [.]took true bounded := false else unless ← nap [(]deadline [+] takenWaitMs[)] 10 do return [.]untold return [.]silent' \
-  'match ← awaitReport pid report socketWaitCapMs [(]do return [(]← Client[.]reach s[.]id[)][.]toOption[)] with [|] [.]answered fd => sayMoved env s return [.]ok fd' \
+  'repeat let ended := ![(]← alive pid[)] if ← answers then unless ← alive pid do discard <[|] takeTicket report try IO[.]FS[.]removeFile report catch _ => pure [(][)] return [.]answered if let some told← takeReport report then unless ← alive pid do if ← answers then return [.]answered return [.]told told if ended then return if ← takeTicket report then [.]took false else [.]silent if bounded then unless ← nap deadline 10 do if ← takeTicket report then return [.]took true bounded := false else unless ← nap [(]deadline [+] takenWaitMs[)] 10 do return [.]untold return [.]silent' \
+  'match ← awaitReport pid report socketWaitCapMs [(]listens s[)] with [|] [.]answered => return [.]ok [(][)]' \
   'let said := if waited matches [.]untold then none else some [(]waited matches [.]told [(]some [.]started[)][)] match Linger[.]Session[.]process[.]answer [(]waited matches [.]took _[)] said, waited with [|] [.]started, _ => return [.]done [|] [.]notStarted,' \
-  'let runs := waited matches [.]told [(]some [.]started[)] [|][|] waited matches [.]told [(]some [.]running[)] let said := if waited matches [.]untold then none else some runs match Linger[.]Session[.]process[.]answer [(]waited matches [.]took _[)] said, waited with [|] [.]started, [.]told [(]some [.]started[)] => do sayMoved env s return [.]done [|] [.]started, _ => return [.]done [|] [.]notStarted,' \
+  'let runs := waited matches [.]told [(]some [.]started[)] [|][|] waited matches [.]told [(]some [.]running[)] let said := if waited matches [.]untold then none else some runs match Linger[.]Session[.]process[.]answer [(]waited matches [.]took _[)] said, waited with [|] [.]started, [.]told [(]some [.]started[)] => do if let [.]answered fd info← meet s[.]id [(]← env[.]waits s[.]name[)] then close fd sayMoved env s info return [.]done [|] [.]started, _ => return [.]done [|] [.]notStarted,' \
   'let [(]pid, wait[)] ← beginRequest env s report log [(][[]"__start", report, s[.]id, s[.]name, cwd, env[.]client[]] [+][+] argv[)] let [(]waited, ending[)] ← try let waited ← awaitReport pid report pure [(]waited, ← endingOf log waited[)] finally endWait report wait awaitDaemonEnd pid waited if waited matches [.]took false [|] [.]silent then putBackUnsaved s[.]id Names[.]dropOwn s[.]id startStatus env s log waited ending' \
   'let [(]pid, wait[)] ← beginRequest env s report log [[]"__resume", report, s[.]id, s[.]name, cwd, env[.]client[]] let [(]waited, ending[)] ← try let waited ← awaitReport pid report pure [(]waited, ← endingOf log waited[)] finally endWait report wait awaitDaemonEnd pid waited if waited matches [.]took false [|] [.]silent then putBackUnsaved s[.]id Names[.]dropOwn s[.]id resumeStatus env s log waited ending' \
   'let ends := match waited with [|] [.]told [(]some [.]started[)] => false [|] [.]told _ => true [|] _ => false if ends then let deadline := [(]← monotonicMs[)] [+] takenWaitMs while ← alive pid do unless ← nap deadline 10 do return' \
@@ -997,7 +997,8 @@ flat_has "$inventory_code" '[(]·[.]bind Linger[.]Session[.]store[.]published[)]
 # (`Process.unreached`, which `one_owner` pins to `Start.unreachedOf`): a socket whose queue of
 # connections is full, as a stopped daemon's fills, is busy, which tells nothing of the session, and
 # never absent.
-flat_has "$inventory_code" 'def lookFor [(]id : String[)] [(]stopAt : Nat[)] : IO Linger[.]Session[.]Start[.]Look := do match ← Client[.]reach id with [|] [.]error failure => return Linger[.]Session[.]process[.]unreached failure [|] [.]ok fd => try lookAt fd [(]some stopAt[)] finally close fd' \
+flat_has "$inventory_code" 'def lookFor [(]id : String[)] [(]stopAt : Nat[)] : IO Linger[.]Session[.]Start[.]Look := do match ← Client[.]reach id with [|] [.]error failure => return Linger[.]Session[.]process[.]unreached failure [|] [.]ok fd => try match ← askInfo fd [(]← Client[.]Waiting[.]quietly [(]some stopAt[)][)] with [|] [.]ok fields => return [.]answered fields [|] [.]error [(]look, _[)] => return look finally close fd' \
+  && flat_has "$inventory_code" '[|] [.]error failure => unless Linger[.]Session[.]process[.]again [(]Linger[.]Session[.]process[.]unreached failure[)] do return [.]gone' \
   || fail "a look at a name's socket reads a failed connect otherwise than as the process reads it (Process.unreached, one_owner)"
 ! code_grep '(^|[^[:alnum:]_.])((Linger[.])?Session[.])?Record[.]published([^[:alnum:]_]|$)' 'Linger/*/WorldCode.lean' 'Linger/*/WorldCode/*' \
   || fail "a runtime shell reads what a daemon published by Record.published: read it through Linger.Session.store, the store the headlines state"
@@ -1048,10 +1049,11 @@ flat_has "$paths_code" 'def thereAt [(]path : String[)] : IO Bool := do return !
 # itself left (`step_final_screen`), and renders what `Capture.shows` decides of what it read
 # (`resume_restores`), deciding nothing itself; of a name it finds no screen of whose pane the
 # latest tmux-resurrect save has, it says so, as `wait` does (`paneLine`), reading the save once it
-# let the locks go. A daemon that went before it answered, or a name
+# let the locks go. It asks a daemon that answers for the session, one whose session ended among them
+# (`askLive`), before it reads the name's files. A daemon that went before it answered, or a name
 # held, as an ending daemon holds it, is looked at again for `Wait.heldNameMs`, and then the capture
-# could not find out, as `wait` could not; a daemon that lost the conversation and still answers
-# `info` is asked once more, and a second loss is its answer, so no live daemon renders a reply it
+# could not find out, as `wait` could not; a daemon that lost the conversation is asked once more,
+# if it answers `info` then, and a second loss is its answer, so no live daemon renders a reply it
 # cuts for every look. The robust suite resumes a session while a capture of it waits on a pipe
 # nobody reads, and the attach suite captures sessions as their programs end and a daemon that cuts
 # every capture. An attach that finds no daemon reads the name's record and checkpoint holding both
@@ -1061,17 +1063,12 @@ for tie in \
   'private def runHolding [(]s : Names[.]Ref[)] [(]plan : List Linger[.]App[.]Capture[.]Step[)] [(]run : Linger[.]App[.]Capture[.]Step → IO Unit[)] : IO Unit := do for phase in Linger[.]App[.]client[.]phases plan do match phase with [|] [.]locked inside => Paths[.]withSessionLock s[.]id [(]inside[.]forM run[)] [|] [.]unlocked step => run step' \
   'try runHolding s Linger[.]App[.]client[.]capture fun step => do entered[.]set true match step with [|] [.]load => match ← Resume[.]lookCkpt s[.]id with [|] [.]missing => files[.]set [(][.]missing, ← Resume[.]lookFinal s[.]id[)] [|] saved => files[.]set [(]saved, [.]missing[)] [|] [.]render =>' \
   '[|] [.]write => match ← shown[.]get with [|] [.]session bytes => sink [(]ByteArray[.]mk bytes[.]toArray[)] found[.]set [.]done [|] [.]refusal [.]missing why => say env [(]if [(]← env[.]source[.]row s[.]name[)][.]isSome then paneLine s[.]name else why[)] found[.]set [.]missing [|] [.]refusal said why => say env why found[.]set said [|] [.]acquire [|] [.]release => pure [(][)] catch err => if ← entered[.]get then throw err return [.]held err[.]toString return [.]read [(]← found[.]get[)]' \
-  'private def answers [(]id : String[)] : IO Bool := do match ← queryInfo id [(]some [(][(]← monotonicMs[)] [+] Client[.]replySilenceMs[.]toNatClampNeg[)][)] [(]retainUnavailable := false[)] with [|] some [(][.]ok _[)] => return true [|] _ => return false' \
-  'match ← Client[.]oneShot s[.]id m sink with [|] [.]ok [(][.]lost why[)] => if ← answers s[.]id then if cut then say env' \
-  'cut := true offline := false [|] [.]ok [.]silent => silent := true [|] [.]ok [(][.]exited _[)] =>' \
-  '[|] [.]ok result => let found ← requestStatus env s[.]name result return [{] found, shown := [.]bytes [(]← out[.]get[)] [}] [|] [.]error [.]late => return [{] found := ← unconnected env s[.]name, shown := [.]bytes ByteArray[.]empty [}] [|] [.]error _ => pure [(][)] if offline then out[.]set ByteArray[.]empty match ← readOffline env s render sink with [|] [.]read found => return [{] found, shown := [.]bytes [(]← out[.]get[)] [}] [|] [.]held why => if silent then say env' \
-  'let now ← monotonicMs let first := heldSince[.]getD now if first [+] Linger[.]App[.]client[.]heldNameMs ≤ now then say env' \
-  'heldSince := some first unless ← heldWaits s [(]first [+] Linger[.]App[.]client[.]heldNameMs[)] do say env s!"no answer for .[{]s[.]name[}].: [{]why[}]" return [{] found := [.]unknown, shown := [.]bytes ByteArray[.]empty [}]' \
+  'if let some answer← askLive env s m sink [(]again := out[.]set ByteArray[.]empty[)] [(]ended := true[)] then unless answer matches [.]exited _ do let found ← requestStatus env s[.]name answer if answer matches [.]lost _ then out[.]set ByteArray[.]empty return [{] found, shown := [.]bytes [(]← out[.]get[)] [}] out[.]set ByteArray[.]empty' \
+  'match ← readOffline env s render sink with [|] [.]read found => return [{] found, shown := [.]bytes [(]← out[.]get[)] [}] [|] [.]held why => let now ← monotonicMs let first := heldSince[.]getD now heldSince := some first let deadline := first [+] Linger[.]App[.]client[.]heldNameMs let waits ← if deadline ≤ now then pure false else heldWaits s deadline unless waits do say env s!"[^"]*" return [{] found := [.]unknown, shown := [.]bytes ByteArray[.]empty [}]' \
   'private def heldWaits [(]s : Names[.]Ref[)] [(]deadline : Nat[)] : IO Bool := do match ← Paths[.]heldMove [(]← Paths[.]socketPath s[.]id[)] [(]← Paths[.]daemonLockPath s[.]id[)] deadline with [|] [.]wait => discard <[|] nap deadline 20 return true [|] _ => listens s' \
-  'if mode == [.]readOnly then match ← Client[.]dial s[.]id with [|] [.]ok fd => attachSpoken env s fd mode cmd [|] [.]error [.]late => pure [(][.]ok [(][.]error [(]← unconnected env s[.]name[)][)][)] [|] [.]error _ => match ← visitOffline env s true with' \
+  'if mode == [.]readOnly then match ← visitOffline env s true with [|] [.]error why => pure [(][.]error why[)]' \
   'Os[.]Found ByteArray[)] ← try let visit := do entered[.]set true let record ← [(]Record[.]load s[.]id[)][.]toBaseIO let viewer : Linger[.]App[.]Visit[.]Viewer := if readOnly then [.]watcher else if env[.]tty[.]isNone then [.]typist else [.]agent let steps := Linger[.]App[.]client[.]visit viewer record[.]toOption[.]join if steps == [[][.]resume[]] then return [.]ok [(]steps, record, [.]missing[)] return [.]ok [(]steps, record, ← Resume[.]lookCkpt s[.]id[)]' \
   'if ← s[.]holdsClaim then visit else Paths[.]withSessionLock s[.]id visit catch err => if ← entered[.]get then throw err pure [(][.]error err[.]toString[)]' \
-  '[|] [.]error _ => match ← visitOffline env s true with [|] [.]error why => pure [(][.]error why[)]' \
   'adoptPane env s[.]name cmd match ← [(]visitOffline env s false[)][.]toBaseIO with [|] [.]ok [(][.]error why[)] => pure [(][.]error why[)]' \
   'Paths[.]withSessionLockBy s[.]id [(][(]← monotonicMs[)] [+] Linger[.]App[.]client[.]heldNameMs[)] do if [(]← Resume[.]readCkpt s[.]id[)][.]map [(]·[.]data[)] == some shown[.]data then Resume[.]dropCkpt s[.]id'; do
   flat_has "$cli_code" "$tie" \

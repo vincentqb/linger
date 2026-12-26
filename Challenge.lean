@@ -5501,14 +5501,6 @@ theorem answers_true_rejects_confirms_drops :
   sorry
 
 @[kills answers_true]
-theorem answers_true_rejects_unsent_unknown :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
-        Record.Kept afterSave →
-          App.AnswersTrue.of Session.store Import.impl (App.Client.unsentUnknown App.client)
-            Session.impl afterSave := by
-  sorry
-
-@[kills answers_true]
 theorem answers_true_rejects_untold :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
@@ -5669,18 +5661,18 @@ theorem answers_true_rejects_ended_said_sent :
   sorry
 
 @[kills answers_true]
-theorem answers_true_rejects_unconnected_missing :
+theorem answers_true_rejects_waits_mute :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue.of Session.store Import.impl (App.Client.unconnectedMissing App.client)
+          App.AnswersTrue.of Session.store Import.impl (App.Client.waitsMute App.client)
             Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
-theorem answers_true_rejects_unconnected_untold :
+theorem answers_true_rejects_waits_unasked :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue.of Session.store Import.impl (App.Client.unconnectedUntold App.client)
+          App.AnswersTrue.of Session.store Import.impl (App.Client.waitsUnasked App.client)
             Session.impl afterSave := by
   sorry
 
@@ -5969,8 +5961,8 @@ theorem patient_rejects_brief_drain :
   sorry
 
 @[kills patient]
-theorem patient_rejects_brief_connect :
-    ¬App.Patient (Process.connectsBriefly Session.process) Session.names App.client Import.impl
+theorem patient_rejects_loses_answers :
+    ¬App.Patient (Process.losesAnswers Session.process) Session.names App.client Import.impl
         Display.listing := by
   sorry
 
@@ -6071,20 +6063,20 @@ theorem patient_rejects_hour_drain :
   sorry
 
 @[kills patient]
-theorem patient_rejects_hour_connect :
-    ¬App.Patient (Process.connectsForAnHour Session.process) Session.names App.client Import.impl
+theorem patient_rejects_gives_up_on_silence :
+    ¬App.Patient (Process.givesUpOnSilence Session.process) Session.names App.client Import.impl
         Display.listing := by
   sorry
 
 @[kills patient]
-theorem patient_rejects_dials_forever :
-    ¬App.Patient (Process.dialsForever Session.process) Session.names App.client Import.impl
+theorem patient_rejects_asks_forever :
+    ¬App.Patient (Process.asksForever Session.process) Session.names App.client Import.impl
         Display.listing := by
   sorry
 
 @[kills patient]
-theorem patient_rejects_dials_absent :
-    ¬App.Patient (Process.dialsAbsent Session.process) Session.names App.client Import.impl
+theorem patient_rejects_gives_up_on_queues :
+    ¬App.Patient (Process.givesUpOnQueues Session.process) Session.names App.client Import.impl
         Display.listing := by
   sorry
 
@@ -6133,8 +6125,8 @@ theorem disk_waits_bounded_rejects_hour_claim :
 theorem kill_waits_for_program : App.KillWaits.of Session.impl Session.process := by sorry
 
 @[kills kill_waits_for_program]
-theorem kill_waits_for_program_rejects_dials_forever :
-    ¬App.KillWaits.of Session.impl (Process.dialsForever Session.process) := by sorry
+theorem kill_waits_for_program_rejects_asks_forever :
+    ¬App.KillWaits.of Session.impl (Process.asksForever Session.process) := by sorry
 
 @[kills kill_waits_for_program]
 theorem kill_waits_for_program_rejects_saves_on_loop :

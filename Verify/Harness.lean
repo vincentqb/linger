@@ -1632,6 +1632,83 @@ def Env.cliTimeout (e : Env) (args : Array String) (ms : Nat := hangMs) :
   | some c =>
     return some (c, ← IO.ofExcept (← IO.wait out), ← IO.ofExcept (← IO.wait err))
 
+/-- A command a check runs while what it waits for answers nothing (`Env.heldUp`). -/
+structure Ask where
+  /-- The command's arguments. -/
+  args : Array String
+  /-- What it says on standard error as it waits. -/
+  says : String
+  /-- What it reads of its standard input, which then ends. -/
+  input : String := ""
+  /-- Extra environment on top of `procEnv`. -/
+  extra : Array (String × Option String) := #[]
+
+/-- What a command did that a check ran while what it waits for answered nothing (`Env.heldUp`). -/
+structure HeldUp where
+  /-- The command's arguments, in one line, for a check's label. -/
+  args : String
+  /-- Whether it had said once, and only once, what it says as it waits, and still ran, when what it
+  waits for was let go. -/
+  waited : Bool
+  /-- Its exit status, none for one that outlived the hang guard. -/
+  code : Option UInt32
+  /-- Its standard output. -/
+  out : String
+  /-- Its standard error. -/
+  err : String
+
+/-- Run each command of `asks` at once, `linger` with its arguments, while what they wait for
+answers nothing, which the caller holds; once each has said what it says as it waits, and `ms` have
+passed, let what they wait for go with `release`, run whatever the commands did, and wait for each
+to end under the hang guard: what each did, in the order of `asks`. A command that says nothing, or
+that ends before the release, waited for nothing. -/
+def Env.heldUp (e : Env) (asks : List Ask) (ms : Nat) (release : IO Unit) : IO (List HeldUp) := do
+  let began ← monotonicMs
+  let running ←
+    asks.mapM fun ask => do
+        let child ←
+          launch
+              (spawnGuarded
+                { cmd := e.bin, args := ask.args, cwd := some e.home, env := e.procEnv ++ ask.extra,
+                  stdin := .piped, stdout := .piped, stderr := .piped })
+        let (input, rest) ← child.takeStdin
+        let child : IO.Process.Child ⟨.null, .piped, .piped⟩ := rest
+        -- a command that reads none of it may have ended first
+        try
+          input.putStr ask.input
+          input.flush
+        catch _ =>
+          pure ()
+        let said ← IO.mkRef ""
+        let lines : IO Unit := do
+          repeat
+            let line ← child.stderr.getLine
+            if line.isEmpty then
+              break
+            said.modify (· ++ line)
+        let err ← IO.asTask lines Task.Priority.dedicated
+        let out ← IO.asTask child.stdout.readToEnd Task.Priority.dedicated
+        return (ask, child, said, err, out)
+  let waited ←
+    try
+      for (ask, child, said, _, _) in running do
+        discard <|
+            await s!"linger {" ".intercalate ask.args.toList} to say that it waits"
+              (return has (← said.get) ask.says || (← hasEnded child.pid))
+      discard <| waitFor (began + ms - (← monotonicMs)) (return false)
+      running.mapM fun (ask, child, said, _, _) => do
+          return ((← said.get).splitOn ask.says).length == 2 && !(← hasEnded child.pid)
+    finally
+      release
+  (running.zip waited).mapM fun ((ask, child, said, err, out), waited) => do
+      let args := " ".intercalate ask.args.toList
+      let code ← awaitProcess child s!"linger {args} to end"
+      if code.isNone then
+        -- the reads are not waited for, since a descendant may still hold a pipe
+        return { args, waited, code, out := "", err := ← said.get }
+      discard <| IO.wait err
+      return { args, waited, code, out := ← IO.ofExcept (← IO.wait out), err := ← said.get }
+
 /-- One POSIX shell word, for the `/bin/sh` scripts the suites write: a quote in it closes the
 single-quoted region, emits an escaped quote and reopens it. -/
 def shellQuote (s : String) : String :=

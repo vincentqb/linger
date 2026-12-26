@@ -25,7 +25,8 @@ capture of a saved session, the phases it runs them in and what it shows (`Captu
 does with the session's daemon before it speaks to it (`Handover.plan`), how it reaches the daemon
 (`Handover.Reach.of`), what it says when it refuses one (`Handover.Refusal.says`) and whether it
 runs the image of a daemon it can neither hand over nor take over (`Handover.runsImage`), what
-`send` answers and says of what it heard (`Send`), and how long its commands wait for a daemon
+`send` answers and says of what it heard (`Send`), what a command says as it waits for its session's
+daemon (`Connect.says`), and how long its commands wait for a daemon they begin or hand over
 (`Patience`). -/
 
 namespace Linger.App
@@ -57,8 +58,7 @@ def client : Client.Policy Terminal.Vt.Vt where
   runsImage := Handover.runsImage
   send := Send.decide
   sendSays := Send.says
-  unconnected := .late
-  unconnectedSays := Connect.says
+  waitingSays := Connect.says
   unsentSays := Attach.says
   summaryMs := Patience.summaryMs
   startWaitMs := Patience.startWaitMs

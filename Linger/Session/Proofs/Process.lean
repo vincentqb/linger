@@ -227,17 +227,13 @@ theorem process_claimWaitMs : process.claimWaitMs = claimWaitMs := rfl
 @[simp]
 theorem process_probeMs : process.probeMs = probeMs := rfl
 
-/-- linger's session process waits `replyMs` in silence for a daemon's reply. -/
+/-- A look of linger's session process waits `replyMs` for a daemon's answer. -/
 @[simp]
 theorem process_replyMs : process.replyMs = replyMs := rfl
 
-/-- linger's session process connects again to a full queue of connections for `connectWaitMs`. -/
+/-- linger's session process asks a daemon again as `Start.asksAgain` says. -/
 @[simp]
-theorem process_connectWaitMs : process.connectWaitMs = connectWaitMs := rfl
-
-/-- linger's session process decides after a failed connect as `Start.dialOf` does. -/
-@[simp]
-theorem process_dial : process.dial = Start.dialOf connectWaitMs := rfl
+theorem process_again : process.again = Start.asksAgain := rfl
 
 /-- linger's attach client reads its terminal as `Attach.room` says. -/
 @[simp]

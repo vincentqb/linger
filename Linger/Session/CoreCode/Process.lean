@@ -30,7 +30,8 @@ whether an upgrade proceeds, what a binary's probes print and how a daemon reads
 of a probe's answer it reads and holds (`Handoff.kept`, `Upgrade`); what a session's daemon listens
 on (`listens`), and which of its files' times it refreshes, and when (`Refresh`); how long a daemon
 waits for its name's locks, for an upgrade's probes and for each part of the environment a command
-hands it, and a command for a daemon's reply (`claimWaitMs`, `probeMs`, `handedWaitMs`, `replyMs`);
+hands it, and a look that others wait for for a daemon's answer (`claimWaitMs`, `probeMs`,
+`handedWaitMs`, `replyMs`), and whether a command asks a daemon again, of what a look at it heard;
 what a daemon that takes a session over from one that hands nothing over does next
 (`Takeover.next`); what each of its fences decides of how its off-loop writes stand, which of them
 it waits for, which saves it flushes before it decides and which a refusal puts back, when it tells
@@ -107,8 +108,7 @@ def process : Process where
   claimWaitMs := claimWaitMs
   probeMs := probeMs
   replyMs := replyMs
-  connectWaitMs := connectWaitMs
-  dial := Start.dialOf connectWaitMs
+  again := Start.asksAgain
   attachRoom := Attach.room
   takeover := Takeover.next
   lateMs := Disk.lateMs

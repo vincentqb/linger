@@ -136,6 +136,16 @@ def streamInfoServer (socketPath readyPath : String) : IO UInt32 := do
       pure ()
     return 0
 
+/-- What the daemon at the other end of `fd` answers an `info`, waited for until `deadline` on the
+monotonic clock (`Inventory.askInfo`); a failure that says why when it gave no answer. -/
+private def infoOn (fd : UInt32) (deadline : Nat) : IO (List (String × String)) := do
+  let waiting ← Linger.Session.Shell.Client.Waiting.quietly (some deadline)
+  match ← Linger.Session.Shell.Inventory.askInfo fd waiting with
+  | .ok fields =>
+    return fields
+  | .error (_, why) =>
+    throw (IO.userError why)
+
 /-- What the process `pid` holds open, from `/proc`: how many descriptors, and the number and path of
 each one on a file or a directory; the rest are connections, pipes, devices and the runtime's
 events, which name no path. A descriptor that closes while this reads is not counted, and one whose
@@ -201,11 +211,9 @@ def admissionPressure (e : Env) : IO Unit := do
     -- an answer on the control connection comes from a round of the daemon's loop that began
     -- after the request was sent
     let answered : IO Nat := do
-      let _ ←
-        Linger.Session.Shell.Inventory.readInfo control (some ((← Os.Shell.monotonicMs) + hangMs))
+      let _ ← infoOn control ((← Os.Shell.monotonicMs) + hangMs)
       Os.Shell.monotonicMs
-    let initial ←
-      Linger.Session.Shell.Inventory.readInfo control (some ((← Os.Shell.monotonicMs) + hangMs))
+    let initial ← infoOn control ((← Os.Shell.monotonicMs) + hangMs)
     let some pidText :=
       initial.find? (·.1 == "pid") |>.map
         (·.2) | throw (IO.userError "descriptor-pressure daemon did not report its child")
@@ -287,8 +295,7 @@ def admissionPressure (e : Env) : IO Unit := do
         s!"sustained descriptor pressure reports once and preserves the daemon ({shown})"
     let usable ←
       try
-        let current ←
-          Linger.Session.Shell.Inventory.readInfo control (some ((← Os.Shell.monotonicMs) + hangMs))
+        let current ← infoOn control ((← Os.Shell.monotonicMs) + hangMs)
         Linger.Session.Shell.Client.sendMsg control
             (.input s!"printf alive > {shellQuote marker}\n".toUTF8.toList)
         let ran ← await s!"{marker} to exist" (System.FilePath.pathExists marker)
@@ -370,7 +377,7 @@ def hostileRun (e : Env) : IO Hostile := do
         let info ←
           try
             awaitBy s!"{name} to answer info after the history flood" fun deadline =>
-                Linger.Session.Shell.Inventory.readInfo other (some deadline)
+                infoOn other deadline
           finally
             Os.Shell.close other
         pure (info.any fun fields => (fields.lookup "pid").isSome, (← Os.Shell.monotonicMs) - start)
@@ -434,8 +441,7 @@ def burstRun (e : Env) : IO Burst := do
         let start ← Os.Shell.monotonicMs
         Os.Shell.writeAll fd burst
         let answered ←
-          awaitBy s!"{name} to answer info after the burst" fun deadline =>
-              Linger.Session.Shell.Inventory.readInfo fd (some deadline)
+          awaitBy s!"{name} to answer info after the burst" fun deadline => infoOn fd deadline
         pure (answered.isSome, (← Os.Shell.monotonicMs) - start)
       finally
         Os.Shell.close fd
@@ -989,61 +995,184 @@ private def sendPiped (e : Env) (name payload : String) : IO (Option (UInt32 × 
   let some code ← awaitProcess sender s!"linger send {name} - to end" | return none
   return some (code, ← IO.ofExcept (← IO.wait err))
 
-/-- What a send of text and one of standard input, run at once to the session `name` while its
-daemon is stopped, answered: each exit status and what it said on standard error, `none` for one
-that outlived the hang guard. -/
-private structure Stopped where
-  /-- The send of text's. -/
-  text : Option (UInt32 × String)
-  /-- The send of standard input's. -/
-  piped : Option (UInt32 × String)
+/-- What a command says on standard error as it waits for the daemon of the session `name`, which
+has answered nothing yet (`Env.waits`), as the command line renders linger's client's line
+(`Client.Policy.waitingSays`). -/
+private def waitsLine (name : String) : String :=
+  Linger.App.cli.render { text := Linger.App.client.waitingSays name false }
 
-/-- The command `send` types into the session while its daemon is stopped, given as text, and the
-line its shell prints when it runs it, which the command's own echo does not hold. -/
-private def stoppedText : String × String := ("echo text-$((20+1))\n", "text-21")
+/-- How long a check holds what every command waits for: past the ten seconds after which a command
+once gave up on a daemon that says nothing. -/
+private def pastSilenceMs : Nat := Linger.Session.process.replyMs + 1000
 
-/-- The command `send -` types into the session while its daemon is stopped, and the line its
-shell prints when it runs it. -/
-private def stoppedPiped : String × String := ("echo piped-$((40+2))\n", "piped-42")
+/-- **Every command that asks a session's daemon for something waits for it** (`answers_true`):
+while the daemon is stopped, as SIGSTOP stops one, a send of text and one of standard input, a
+capture, a resize, a detach, a rename, a start and a resume each say once that nothing answers for
+the session yet, and wait, past the ten seconds after which they once gave up; and once the daemon
+runs again each does its work: what the sends typed reaches the program, the capture shows the
+screen, the session takes its size and its new name, the start answers that the session is running,
+and the resume leaves it as it is, neither having begun a daemon meanwhile. Stopped again, it has an attach say so and wait, which shows the
+session once the daemon runs again; and stopped once more, a kill and a wait say so and wait too,
+the kill having asked it for nothing, and once it runs again the kill ends the session and the wait
+answers how it ended. -/
+private def frozenChecks (e : Env) : IO Unit := do
+  let name := "frozen"
+  let renamed := "thawed"
+  let done := Linger.Os.Answer.code .done
+  e.typeIn name #["echo ready-$((1+1))"]
+  let ready ← e.awaitCapture name "ready-2"
+  let pid ← e.info name "pid"
+  let some daemon ←
+    e.daemon name | throw (IO.userError s!"no daemon answered for {name}: nothing to stop")
+  let stop : IO Bool := do
+    return (← daemon.signal Os.Shell.sigstop) &&
+        (← await s!"the daemon of {name} to stop" (stopped daemon.pid))
+  let run : IO Unit := discard <| daemon.signal Os.Shell.sigcont
+  let failing (ran : List (HeldUp × UInt32)) : List String :=
+    ran.filterMap fun (did, code) =>
+      if did.waited && did.code == some code then none
+      else some s!"{did.args}: waited={did.waited}, {did.code} {did.err.quote}"
+  -- the requests under way for a daemon of the commands' own, whose wait locks are there
+  let begun ← IO.mkRef ([] : List String)
+  try
+    let held ← stop
+    let commands : List (Array String × String × UInt32) :=
+      [(#["send", name, "echo text-$((20+1))\n"], "", done),
+        (#["send", name, "-"], "echo piped-$((40+2))\n", done), (#["capture", name], "", done),
+        (#["resize", name, "90", "25"], "", done), (#["detach", name], "", done),
+        (#["rename", name, renamed], "", done),
+        (#["start", name, "/bin/sh"], "", Linger.Os.Answer.code .notDone),
+        (#["resume", name], "", done)]
+    let ran ←
+      e.heldUp (commands.map fun (args, input, _) => { args, input, says := waitsLine name })
+          pastSilenceMs do
+          try
+            for file in ← System.FilePath.readDir s!"{e.dir}/logs" do
+              if file.fileName.endsWith ".wait" then
+                begun.modify (file.fileName :: ·)
+          finally
+            run
+    let judged := ran.zip (commands.map (·.2.2))
+    let out (verb : String) : HeldUp :=
+      (ran.find? (·.args.startsWith verb)).getD
+        { args := verb, waited := false, code := none, out := "", err := "" }
+    let typed ←
+      await s!"a capture of {renamed} to show what the sends typed" do
+          let screen ← e.out #["capture", renamed]
+          return has screen "text-21" && has screen "piped-42"
+    let sized := (← e.info renamed "cols", ← e.info renamed "rows")
+    let same := (← e.info renamed "pid") == pid
+    expect
+        (ready && pid.isSome && held && (failing judged).isEmpty && (← begun.get).isEmpty &&
+          typed &&
+          sized == (some "90", some "25") &&
+          has (out "capture").out "ready-2" &&
+          has (out "start").err s!"session '{name}' is running" &&
+          same)
+        s!"each command that asks a stopped daemon for something says once that it waits, waits \
+          past {pastSilenceMs / 1000} s, beginning no daemon, and does its work once the daemon \
+          runs again (failed {failing judged}, began {← begun.get}, typed={typed}, sized {sized}, \
+          same program={same})"
+    let attachHeld ← stop
+    let client ← e.spawn #["attach", renamed]
+    let (told, shown) ←
+      try
+        let seen ← IO.mkRef ByteArray.empty
+        let told ←
+          client.awaitText seen (hasText · (waitsLine renamed).trimAscii.toString) (what :=
+              s!"the attach of {renamed} to say that it waits")
+        run
+        let shown ←
+          client.awaitText seen (hasText · "ready-2") (what :=
+              s!"the attach of {renamed} to show its screen")
+        pure (told, shown)
+      finally
+        run
+        client.bye
+    expect (attachHeld && told && shown)
+        s!"an attach to a stopped daemon says that it waits, and shows the session once the daemon \
+          runs again (held={attachHeld}, told={told}, shown={shown})"
+    let heldAgain ← stop
+    let held := (Linger.App.client.killSays renamed .held).getD ""
+    let ended ←
+      e.heldUp
+          [{ args := #["kill", renamed], says := Linger.App.cli.render { text := held } },
+            { args := #["wait", renamed], says := waitsLine renamed }]
+          0 run
+    let judged := ended.zip [done, 129]
+    let left ←
+      [".ckpt", ".final", ".sock"].filterM fun ext =>
+          System.FilePath.pathExists s!"{e.dir}/{name}{ext}"
+    expect (heldAgain && (failing judged).isEmpty && left.isEmpty)
+        s!"a kill and a wait of a session whose daemon is stopped say so and wait, and once it \
+          runs again the kill ends the session and the wait answers how it ended \
+          (failed {failing judged}, left {left})"
+  finally
+    run
+    daemon.close
+    e.killAll #[name, renamed]
 
-/-- Send `stoppedText` and `stoppedPiped` to the session `name`, whose daemon a SIGSTOP stopped,
-both at once: what each answered. -/
-private def sendStopped (e : Env) (name : String) : IO Stopped := do
-  let text ←
-    IO.asTask
-        ((·.map fun (code, _, err) => (code, err)) <$> e.cliTimeout #["send", name, stoppedText.1])
-        Task.Priority.dedicated
-  let piped ← IO.asTask (sendPiped e name stoppedPiped.1) Task.Priority.dedicated
-  return { text := ← IO.ofExcept (← IO.wait text), piped := ← IO.ofExcept (← IO.wait piped) }
+/-- A wait says nothing while its session runs on (`answers_true`): its daemon answered it, and the
+session's end, however late, is what it waits for. -/
+private def quietWait (e : Env) : IO Unit := do
+  let name := "quiet-wait"
+  let go := s!"{e.home}/{name}.go"
+  let (startRc, _, _) ← e.cli #["start", name, "/bin/sh", "-c", s!"{untilExists e.home go}; exit 3"]
+  let wait ← e.beside #["wait", name]
+  -- kept as a window: nothing marks the line a wait must not say, and load can only make the window
+  -- miss one; it is longer than a silent daemon takes to be told
+  let spoke ← waitFor 2500 (return !(← wait.said.get).isEmpty)
+  let waits := !(← wait.ended)
+  IO.FS.writeFile go ""
+  let (code, said) ← wait.finish s!"the wait of {name} to end"
+  expect (startRc == 0 && !spoke && waits && code == some 3 && said.isEmpty)
+      s!"a wait whose session runs on says nothing, and answers how its program ended \
+        (start {startRc}, spoke={spoke}, waited={waits}, {code} {said.quote})"
+  e.killAll #[name]
 
-/-- The command a send types into the session once its daemon runs again, after the sends to it
-while it was stopped, and the line its shell prints when it runs it. -/
-private def stoppedAfter : String × String := ("echo after-$((30+3))\n", "after-33")
-
-/-- A send to a daemon that cannot answer, as a SIGSTOP stopped one, of text and of standard input:
-each asks the daemon's wire level, an `info` request, before it writes anything, which the daemon
-does not answer while it is stopped, and so answers late once nothing came for
-`Client.replySilenceMs`, saying that nothing was sent, as linger's client answers and says it
-(`sendAnswer`); once the daemon runs again, nothing either typed reaches its program, and a send
-then does. -/
-private def stoppedAnswers (e : Env) (name : String) (stopped : Stopped) : IO Unit := do
-  let (late, said) := sendAnswer name 0 .unanswered
-  for (form, answer) in [("text", stopped.text), ("standard input", stopped.piped)] do
-    expect (answer.any fun (code, err) => code == late && err == said)
-        s!"a send of {form} to a stopped daemon answers late once its reply budget passed, \
-          saying that nothing was sent \
-          ({answer.map fun (code, err) => (code, err.trimAscii.toString)})"
-  let (afterCode, _, _) ← e.cli #["send", name, stoppedAfter.1]
-  let after ←
-    await s!"a capture of {name} to show {stoppedAfter.2}"
-        (return has (← e.out #["capture", name]) stoppedAfter.2)
-  let screen ← e.out #["capture", name]
-  expect (afterCode == 0 && after && !has screen stoppedText.2 && !has screen stoppedPiped.2)
-      s!"nothing sent to a stopped daemon reaches its program once it runs again, and a send then \
-        does (exit {afterCode})"
+/-- A rename asks the daemon of the name it takes once more as it holds the names lock, which every
+other rename waits for, and gives up on one that says nothing then after the hang bound (`held`),
+changing nothing: a fake daemon on the name's socket answers the first ask that its session ended,
+and the next, which comes under the lock, never. -/
+private def lateRename (e : Env) : IO Unit := do
+  let name := "late-rename"
+  let taken := "late-taken"
+  let (startRc, _, _) ← e.cli #["start", name, "/bin/cat"]
+  let pid ← e.info name "pid"
+  let listener ← Os.Shell.unixListen s!"{e.dir}/{taken}.sock"
+  Os.Shell.setNonblock listener
+  let asks ← IO.mkRef (#[] : Array UInt32)
+  let daemon ←
+    IO.asTask (prio := .dedicated) do
+        let some first ← acceptWithin listener hangMs | return
+        asks.modify (·.push first)
+        discard <| Os.Shell.poll #[first] #[Os.Shell.POLLIN] hangMs.toInt32
+        Linger.Session.Shell.Client.sendMsg first (.infoReply "pid\t1\nexit\t7\n".toUTF8.toList)
+        Linger.Session.Shell.Client.sendMsg first .done
+        let some second ← acceptWithin listener hangMs | return
+        asks.modify (·.push second)
+  try
+    let began ← Os.Shell.monotonicMs
+    let (code, _, said) ← e.cli #["rename", name, taken]
+    let took := (← Os.Shell.monotonicMs) - began
+    IO.ofExcept (← IO.wait daemon)
+    let asked := (← asks.get).size
+    expect
+        (startRc == 0 && pid.isSome && asked == 2 && took ≥ Linger.Session.process.replyMs &&
+          code == Linger.Os.Answer.code .notDone &&
+          has said s!"session '{taken}' exists" &&
+          (← e.info name "pid") == pid)
+        s!"a rename gives up on a daemon that says nothing as it holds the names lock, and changes \
+          nothing (asked {asked} times, {code} {said.trimAscii.toString.quote} in {took} ms)"
+  finally
+    for fd in ← asks.get do
+      Os.Shell.close fd
+    Os.Shell.close listener
+    discard <| (IO.FS.removeFile s!"{e.dir}/{taken}.sock").toBaseIO
+  e.killAll #[name]
 
 /-- A busy daemon, one stopped, lists under its name, marked unknown, keeps its socket, and answers
-what was sent to it once it runs again: the only session of its directory. -/
+once it runs again: the only session of its directory. -/
 private def busyChecks (e : Env) : IO Unit := do
   -- ── 1. busy daemon still lists correctly ──────────────────────────────────
   e.typeIn "busy" #["echo hi"]
@@ -1056,7 +1185,6 @@ private def busyChecks (e : Env) : IO Unit := do
   let out ← e.out #["ls"]
   let porc ← e.out #["ls", "--porcelain"]
   let socks ← e.dirNames ".sock"
-  let stopped ← sendStopped e "busy"
   discard <| held.signal Os.Shell.sigcont
   held.close
   -- the leading glyph is the status column: a daemon that did not answer within
@@ -1079,7 +1207,6 @@ private def busyChecks (e : Env) : IO Unit := do
         recs.contains ("status", Linger.Display.Status.name .unknown))
       "porcelain carries the name for a busy daemon"
   expect (socks == ["busy.sock"]) s!"busy daemon keeps its socket ({socks})"
-  stoppedAnswers e "busy" stopped
   expect ((← e.cli #["send", "busy", "echo x\n"]).1 == 0) "busy daemon still reachable afterwards"
   e.killAll #["busy"]
   let _ ←
@@ -1300,8 +1427,7 @@ private def mainChecks (e : Env) : IO Unit := do
         Linger.Session.Shell.Client.sendMsg daemon
             (.infoReply s!"padding\t{padding}\n".toUTF8.toList)
         Linger.Session.Shell.Client.sendMsg daemon .done
-        let read ←
-          (Linger.Session.Shell.Inventory.readInfo reader (some (← Os.Shell.monotonicMs))).toBaseIO
+        let read ← (infoOn reader (← Os.Shell.monotonicMs)).toBaseIO
         let (answered, how) :=
           match read with
           | .ok fields =>
@@ -2573,16 +2699,64 @@ private def lateResumeBegin (e : Env) : IO Unit := do
     freeFifo fifo
     e.killAll #[name]
 
-/-- A start of a name whose live daemon is stopped, so that it tells nothing (`Process.heard`),
-neither to the start's own ask nor to the ask of the daemon the start begins as it claims the
-name's locks, waits through both, the one-shot reply budget and the claim's wait, and then answers
-125, saying that another process owns the session, and starts nothing: once the daemon runs again,
-its session runs on. -/
+/-- What the daemon that a start of `name`, whose ID it is, begins reports, and how many
+milliseconds it takes to, run in the place of its command, whose request it stands for (`standFor`),
+with `extra` over its environment: a command asks the name's daemon first and begins none before it
+answers (`Api.heardOf`), so that only a daemon that stops answering once the command asked it meets
+the claim of the daemon the command begins (`claimRetry`). The report is taken as the command takes
+it, so that the daemon ends (`reportTaken`); none for a daemon that reported nothing under the hang
+guard. -/
+private def claimed (e : Env) (name : String) (extra : Array (String × Option String) := #[]) :
+    IO (Option Linger.Session.Start.Report × Nat) := do
+  let report := s!"{e.dir}/{name}-{← IO.rand 0 0xFFFFFFFF}.report"
+  let waiting ← standFor report
+  let began ← Os.Shell.monotonicMs
+  let daemon ←
+    launch <|
+        spawnGuarded
+          { cmd := e.bin, args := #["__start", report, name, name, e.dir, "cli", "/bin/sh"],
+            cwd := some e.home, env := e.procEnv ++ extra, stdin := .null, stdout := .null,
+            stderr := .null }
+  try
+    let told ←
+      await s!"the daemon a start of {name} began to report" (System.FilePath.pathExists report)
+    let took := (← Os.Shell.monotonicMs) - began
+    let said ←
+      if told then
+        let bytes ← IO.FS.readBinFile report
+        IO.FS.removeFile report
+        pure (Linger.Session.Start.Report.decode bytes.toList)
+      else
+        pure none
+    discard <| awaitProcess daemon s!"the daemon a start of {name} began to end"
+    return (said, took)
+  finally
+    Os.Shell.close waiting
+    reapOrKill daemon 0
+
+/-- What a daemon that a start began reported (`claimed`), for a check to judge and to show: its
+failure's status, none unless it failed, and the line it gave. -/
+private def reported : Option Linger.Session.Start.Report → Option UInt32 × String
+  | some (.failed status line) =>
+    (some status.toUInt32, (String.fromUTF8? (ByteArray.mk line.toArray)).getD "")
+  | some other => (none, (repr other).pretty)
+  | none => (none, "it reported nothing")
+
+/-- Whether a daemon a start of `name` began reported that another process owns the session,
+linger's own failure, on the line `ownedLine` gives. -/
+private def owned (name : String) (said : Option Linger.Session.Start.Report) : Bool :=
+  let (status, line) := reported said
+  status == some (Linger.Os.Answer.code .failed) && line.startsWith (ownedLine name "start")
+
+/-- The daemon a start begins for a name whose live daemon is stopped, so that it tells nothing
+(`Process.heard`) to the claim of the name's locks (`claimed`), waits as long as the claim's wait
+and then reports that another process owns the session, and starts nothing: once the daemon runs
+again, its session runs on. -/
 private def stoppedClaim (e : Env) : IO Unit := do
   let name := "stopped-claim"
   let what :=
-    "a start of a name whose daemon is stopped waits for it, then answers that another process \
-      owns the session"
+    "the daemon a start begins for a name whose daemon is stopped waits for it as long as a claim \
+      waits, then reports that another process owns the session"
   let (startRc, _, _) ← e.cli #["start", name, "/bin/sh", "-c", "exec sleep 1000"]
   let pid ← e.info name "pid"
   match ← e.daemon name with
@@ -2592,20 +2766,17 @@ private def stoppedClaim (e : Env) : IO Unit := do
     try
       let sent ← daemon.signal Os.Shell.sigstop
       let held ← await s!"the daemon of {name} to stop" (return sent && (← stopped daemon.pid))
-      let began ← Os.Shell.monotonicMs
-      let (againRc, _, againErr) ←
+      let (said, took) ←
         try
-          e.cli #["start", name, "/bin/sh", "-c", "exec sleep 1000"]
+          claimed e name
         finally
           discard <| daemon.signal Os.Shell.sigcont
-      let againMs := (← Os.Shell.monotonicMs) - began
       let runs ← await s!"the session {name} to run on" (return (← e.info name "pid") == pid)
       expect
-          (startRc == 0 && pid.isSome && held && againRc == Linger.Os.Answer.code .failed &&
-            has againErr (ownedLine name "start") &&
-            againMs ≥ Linger.Session.process.replyMs + Linger.Session.process.claimWaitMs &&
+          (startRc == 0 && pid.isSome && held && owned name said &&
+            took ≥ Linger.Session.process.claimWaitMs &&
             runs)
-          s!"{what} (start {againRc} in {againMs} ms {againErr.quote}, runs={runs})"
+          s!"{what} ({reported said} in {took} ms, runs={runs})"
     finally
       daemon.close
   e.killAll #[name]
@@ -2617,69 +2788,50 @@ private def queueContext (e : Env) (state : String) : Array (String × Option St
   #[("LINGER_DIR", none), ("XDG_RUNTIME_DIR", some s!"{e.dir}/run"),
     ("XDG_STATE_HOME", some s!"{e.dir}/{state}")]
 
-/-- What one command of `fullQueue`'s that asks the daemon of the session `full` answered, run in
-the context `context`: its exit status, what it said on standard error and how long it took. -/
-private def askedFull (e : Env) (context : Array (String × Option String)) (args : Array String) :
-    IO (UInt32 × String × Nat) := do
-  let began ← Os.Shell.monotonicMs
-  let (code, _, err) ← e.cliEnv context args
-  return (code, err, (← Os.Shell.monotonicMs) - began)
-
-/-- The commands that ask the daemon of the session `full` something in `fullQueue`, each with what
-it answers, as linger's client answers it, once the daemon took none of its connections for
-`connectWaitMs`: its exit status and what it says on standard error. A send says it as it says of
-any daemon that answered nothing in time (`sendAnswer`); every other command says that the daemon
-took no connection (`Linger.App.client.unconnectedSays`), and finds what the client finds of such a
-daemon (`Linger.App.client.unconnected`). -/
-private def unconnectedAsks : List (Array String × UInt32 × String) :=
-  let told :=
-    (Linger.App.cli.code (Linger.App.cli.answer Linger.App.client.unconnected),
-      Linger.App.cli.render { text := Linger.App.client.unconnectedSays "full" })
-  [(#["kill", "full"], told), (#["rename", "full", "renamed"], told), (#["capture", "full"], told),
-    (#["resize", "full", "80", "24"], told), (#["detach", "full"], told),
-    (#["send", "full", "x"], sendAnswer "full" 0 .unanswered),
-    (#["send", "full", "-"], sendAnswer "full" 0 .unanswered)]
-
 /-- A daemon whose queue of connections is full, as a stopped daemon's fills, keeps its name once
-its socket lock file is gone, as a cleaner that ages the files of its directory takes it: `ls`
-keeps its socket and lists it, its status unknown, a start of its name from a context that shares
-its runtime directory and keeps a state directory of its own refuses, saying that another process
-owns the session, and the daemon answers with its program once it runs again, the start's daemon
-having found the queue full as it dropped the ID (`Paths.unheardAt`). While the queue is full,
-each command that asks the daemon something, run at once, connects again for `connectWaitMs` and
-then answers as linger's client answers a daemon that took no connection, saying so
-(`unconnectedAsks`). Stopped once more, its queue drained, the daemon queues the connections it
-does not answer, and another such start refuses so too, its daemon's connect to the socket
-accepted as it drops the ID, and the daemon answers with its program once it runs again. A
-nonblocking connect to a full queue fails at once, which Linux tells apart
-(`Os.Connect.Failure.busy`) and macOS refuses as it refuses a socket nothing listens on, so the
-checks, the last of which follows the first three, are skipped there. -/
+its socket lock file is gone, as a cleaner that ages the files of its directory takes it: `ls` keeps
+its socket and lists it, its status unknown, and the daemon a start of its name begins, in a context
+that shares its runtime directory and keeps a state directory of its own (`claimed`), reports that
+another process owns the session, having found the queue full as it dropped the ID
+(`Paths.unheardAt`), and the daemon answers with its program once it runs again. While the queue is
+full, each command that asks the daemon something, run at once, a start of its name from that other
+context among them, says once that it waits, and waits, past the ten seconds after which it once
+gave up, and does its work once the daemon runs again and its queue drains (`Process.again`).
+Stopped once more, its queue drained, the daemon queues the connections it does not answer, and
+another such start's daemon refuses so too, its connect to the socket accepted as it drops the ID,
+and the daemon answers with its program once it runs again. A nonblocking connect to a full queue
+fails at once, which Linux tells apart (`Os.Connect.Failure.busy`) and macOS refuses as it refuses a
+socket nothing listens on, so the checks, the last of which follows the first three, are skipped
+there. -/
 private def fullQueue (e : Env) : IO Unit := do
   let listed :=
     "ls keeps the socket of a daemon whose queue of connections is full, its socket lock file \
       gone, and lists it, its status unknown"
   let refused :=
-    "a start of the name of a daemon whose queue of connections is full, from a context that \
-      shares its runtime directory and keeps a state directory of its own, refuses, and the \
-      daemon answers with its program once it runs again"
+    "the daemon a start of the name of a daemon whose queue of connections is full begins, in a \
+      context that shares its runtime directory and keeps a state directory of its own, refuses, \
+      and the daemon answers with its program once it runs again"
   let queued :=
-    "a start of the name of a daemon stopped with room in its queue of connections, its socket \
-      lock file gone, from a context that shares its runtime directory and keeps a state \
-      directory of its own, refuses, and the daemon answers with its program once it runs again"
-  let unconnected :=
-    "each command that asks a daemon whose queue of connections is full something connects again \
-      for as long as the process connects, and then answers as linger's client answers a daemon \
-      that took no connection, saying so"
+    "the daemon a start of the name of a daemon stopped with room in its queue of connections \
+      begins, its socket lock file gone, in a context that shares its runtime directory and keeps \
+      a state directory of its own, refuses, and the daemon answers with its program once it runs \
+      again"
+  let waiting :=
+    s!"each command that asks a daemon whose queue of connections is full something says once that \
+      it waits, waits past {pastSilenceMs / 1000} s, and does its work once the queue drains"
   if System.Platform.isOSX then
     expectMeasured false true listed
-    expectMeasured false true unconnected
+    expectMeasured false true waiting
     expectMeasured false true refused
     expectMeasured false true queued
     return
   let home := queueContext e "a"
   let other := queueContext e "b"
   let socket := s!"{e.dir}/run/linger/full.sock"
-  e.typeInEnv home "full" #["true"]
+  e.typeInEnv home "full" #["echo full-$((1+1))"]
+  let ready ←
+    await "a capture of full to show full-2" do
+        return has (← e.cliEnv home #["capture", "full"]).2.1 "full-2"
   let program ← e.info "full" "pid" home
   let some held ←
     e.daemon "full" home | throw (IO.userError "no daemon answered for 'full' — nothing to SIGSTOP")
@@ -2706,33 +2858,45 @@ private def fullQueue (e : Env) : IO Unit := do
         ((← System.FilePath.pathExists socket) && recs.contains ("name", "full") &&
           recs.contains ("status", Linger.Display.Status.name .unknown))
         s!"{listed} ({listing.trimAscii.toString.replace "\n" "; "})"
-    let asks ←
-      unconnectedAsks.mapM fun (args, _) =>
-          IO.asTask (askedFull e home args) Task.Priority.dedicated
-    let mut answered : Array (Array String × Bool × UInt32 × String × Nat) := #[]
-    for ((args, code, said), ask) in unconnectedAsks.zip asks do
-      let (rc, err, ms) ← IO.ofExcept (← IO.wait ask)
-      answered :=
-        answered.push
-          (args, rc == code && err == said && ms ≥ Linger.Session.process.connectWaitMs, rc,
-            err.trimAscii.toString, ms)
-    expect (answered.all (·.2.1))
-        s!"{unconnected} ({answered.toList.filterMap fun (args, ok, rc, err, ms) =>
-            if ok then none else some s!"{" ".intercalate args.toList}: {rc} {err.quote} {ms} ms"})"
-    let (startRc, _, startErr) ← e.cliEnv other #["start", "full", "/bin/sh"]
-    for fd in ← fillers.get do
-      Os.Shell.close fd
-    fillers.set #[]
-    discard <| held.signal Os.Shell.sigcont
-    let after ← e.info "full" "pid" home
+    let done := Linger.Os.Answer.code .done
+    let asks : List (Ask × UInt32) :=
+      ([(#["capture", "full"], home, "", done), (#["resize", "full", "80", "24"], home, "", done),
+              (#["detach", "full"], home, "", done),
+              (#["send", "full", "echo sent-$((40+1))\n"], home, "", done),
+              (#["send", "full", "-"], home, "echo piped-$((40+2))\n", done),
+              (#["start", "full", "/bin/sh"], other, "", Linger.Os.Answer.code .notDone)] :
+            List (Array String × Array (String × Option String) × String × UInt32)).map
+        fun (args, extra, input, code) => ({ args, extra, input, says := waitsLine "full" }, code)
+    let claim ← IO.asTask (claimed e "full" other) Task.Priority.dedicated
+    let claimSaid ← IO.mkRef (none : Option Linger.Session.Start.Report)
+    let ran ←
+      e.heldUp (asks.map (·.1)) pastSilenceMs do
+          -- the claim of the start's daemon is over before the queue drains
+          if let .ok (said, _)← IO.wait claim then
+            claimSaid.set said
+          for fd in ← fillers.get do
+            Os.Shell.close fd
+          fillers.set #[]
+          discard <| held.signal Os.Shell.sigcont
+    let failed :=
+      (ran.zip (asks.map (·.2))).filterMap fun (did, code) =>
+        if did.waited && did.code == some code then none
+        else some s!"{did.args}: waited={did.waited}, {did.code} {did.err.quote}"
+    let typed ←
+      await "a capture of full to show what the sends typed" do
+          let screen := (← e.cliEnv home #["capture", "full"]).2.1
+          return has screen "sent-41" && has screen "piped-42"
     expect
-        (startRc == Linger.Os.Answer.code .failed && has startErr (ownedLine "full" "start") &&
-          program.isSome &&
-          after == program)
-        s!"{refused} (start {startRc} {startErr.quote}, program {program} then {after})"
-    -- stopped once more, its queue drained, the daemon queues each connection and answers none:
-    -- the start's ask and its daemon's look go unanswered, and that daemon's drop of the ID finds
-    -- its connect to the socket accepted (`Paths.unheardAt`)
+        (ready && failed.isEmpty && typed && (ran.head?.any fun did => has did.out "full-2") &&
+          (ran.getLast?.any fun did => has did.err "session 'full' is running"))
+        s!"{waiting} (failed {failed}, typed={typed})"
+    let after ← e.info "full" "pid" home
+    let said ← claimSaid.get
+    expect (owned "full" said && program.isSome && after == program)
+        s!"{refused} ({reported said}, program {program} then {after})"
+    -- stopped once more, its queue drained, the daemon queues each connection and answers none: the
+    -- look of the start's daemon goes unanswered, and that daemon's drop of the ID finds its
+    -- connect to the socket accepted (`Paths.unheardAt`)
     let stoppedAgain ←
       if after == program then
         let sent ← held.signal Os.Shell.sigstop
@@ -2742,25 +2906,21 @@ private def fullQueue (e : Env) : IO Unit := do
           pure false
       else
         pure false
-    let (againRc, _, againErr) ←
+    let again ←
       if stoppedAgain then
         try
-          e.cliEnv other #["start", "full", "/bin/sh"]
+          (·.1) <$> claimed e "full" other
         finally
           discard <| held.signal Os.Shell.sigcont
       else
-        pure ((0 : UInt32), "", "")
+        pure none
     let last ←
       if stoppedAgain then
         e.info "full" "pid" home
       else
         pure none
-    expect
-        (stoppedAgain && againRc == Linger.Os.Answer.code .failed &&
-          has againErr (ownedLine "full" "start") &&
-          program.isSome &&
-          last == program)
-        s!"{queued} (stopped again={stoppedAgain}, start {againRc} {againErr.quote}, program \
+    expect (stoppedAgain && owned "full" again && program.isSome && last == program)
+        s!"{queued} (stopped again={stoppedAgain}, {reported again}, program \
           {program} then {last})"
   finally
     for fd in ← fillers.get do
@@ -3349,7 +3509,8 @@ listing looks at every session of its directory. -/
 def run : IO UInt32 :=
   Env.suite "robust" fun e => do
     together
-        [busyChecks (← e.apart "busy"), heldClaim (← e.apart "claim"), heldReads (← e.apart "held"),
+        [busyChecks (← e.apart "busy"), frozenChecks (← e.apart "frozen"),
+          heldClaim (← e.apart "claim"), heldReads (← e.apart "held"),
           lateRecord (← e.apart "late-record"), lateFinal (← e.apart "late-final"),
           toldBehindSave (← e.apart "told-behind"), lateCheckpoint (← e.apart "late-ckpt"),
           lateSaveTold (← e.apart "late-save"), cadenceTold (← e.apart "cadence"),
@@ -3361,6 +3522,7 @@ def run : IO UInt32 :=
           partedKill (← e.apart "parted-kill"), unheldStart (← e.apart "unheld-start"),
           lateBegin (← e.apart "late-begin"), lateResumeBegin (← e.apart "late-begin-resume"),
           stoppedClaim (← e.apart "stopped-claim"), fullQueue (← e.apart "full"),
+          quietWait (← e.apart "quiet-wait"), lateRename (← e.apart "late-rename"),
           busyHolder (← e.apart "holder"), failedRounds (← e.apart "failed-rounds"),
           threadlessCommand (← e.apart "threadless"), threadRestart (← e.apart "restart"),
           stalledLog (← e.apart "stalled-log"), stalledNames (← e.apart "stalled-names"),

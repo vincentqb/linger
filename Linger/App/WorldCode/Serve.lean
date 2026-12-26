@@ -43,18 +43,19 @@ that cannot be read ends as one that ended does, and `serve` then finds `refused
 A watch, an attach or a table a line opens is followed as the watch the step opened is
 (`Machine.watching`), the one its call opens (`Call.watch?`), never by its method's name. A watch of
 a session's terminal, `session/screen` or `session/history`, attaches to the session read-only on a
-thread of its own, as `attach --read-only` does once its daemon has said it speaks
-this version's protocol (`Api.watch`), with no size of its own, so that the daemon restarts it at
-each size the session's terminal takes, and keeps a mirror of the terminal with linger's own
-emulator, fed what the daemon sends the watcher: each repaint, at the size the daemon says it
-shows, up to its closing `Render.syncEnd`, then the output as it comes, with the history emptied as
-it goes, the lines that leave the top kept for a history's log. Output is the event: after a read
-that brought some, the watcher asks the daemon for its `info` on the same connection, whose answer
-comes after that output, and once it comes, outside a repaint, hands the step the screen the mirror
-renders there and the lines that left since (`Event.watched`). The writer sends each watch's update
-in its turn when nothing else waits (`Event.flush`). A watch ends with its session, its connection
-or its subscription: an `info` request on its connection wakes it when the step closes it, and when
-standard input ends.
+thread of its own, as `attach --read-only` does once its daemon has said it speaks this version's
+protocol (`Api.watch`), with no size of its own, so that the daemon restarts it at each size the
+session's terminal takes, and keeps a mirror of the terminal with linger's own emulator, fed what
+the daemon sends the watcher: each repaint, at the size the daemon says it shows, up to its closing
+`Render.syncEnd`, then the output as it comes, with the history emptied as it goes, the lines that
+leave the top kept for a history's log. Output is the event: after a read that brought some, the
+watcher asks the daemon for its `info` on the same connection, whose answer comes after that output,
+and once it comes, outside a repaint, hands the step the screen the mirror renders there and the
+lines that left since (`Event.watched`). The writer sends each watch's update in its turn when
+nothing else waits (`Event.flush`). A watch ends with its session, its connection or its
+subscription: a descriptor each of its waits on its daemon polls wakes it when the step closes it,
+and when standard input ends, so that it ends whatever its daemon does (`leaving`), and so do an
+attach and a table.
 
 An attach, `session/attach`, attaches to the session, writable unless asked to be read-only, on a
 thread of its own, through `Api.perform`, as `attach` does, a saved session resumed, on a terminal
@@ -161,6 +162,48 @@ private def Room.lost (r : Room) (fd : UInt32) : Room :=
 /-- The room once writing failed. -/
 private def Room.failed (r : Room) : Room := { r with broken := true }
 
+/-- A wake of a loop that polls: a pair of sockets, `woken`, which the loop polls, and `waking`,
+which any thread writes a byte to without waiting, and whether the pair is open, which every wake
+and the close read under one lock: a thread that wakes the loop once the pair has closed, as one the
+loop started may when the loop ends by an error, writes to no descriptor, though the pair's numbers
+may be other descriptors' by then. -/
+structure Waker where
+  /-- The end the loop polls, and reads when it goes on after a wake. -/
+  woken : UInt32
+  /-- The end a wake writes a byte to, nonblocking. -/
+  waking : UInt32
+  /-- Whether the pair is open, under the lock every wake and the close take. -/
+  opened : Std.Mutex Bool
+
+/-- A waker whose pair is open. -/
+def Waker.new : IO Waker := do
+  let (woken, waking) ← socketPair
+  try
+    setNonblock waking
+  catch err =>
+    Os.Shell.close woken
+    Os.Shell.close waking
+    throw err
+  return { woken, waking, opened := ← Std.Mutex.new true }
+
+/-- Wake the loop, while the pair is open: one attempt to write a byte, since a pair too full to
+take one already holds a wake; once the pair has closed, nothing. -/
+def Waker.wake (w : Waker) : IO Unit :=
+  w.opened.atomically do
+    if ← get then
+      try
+        discard <| write w.waking (ByteArray.mk #[1]) 0
+      catch _ =>
+        pure ()
+
+/-- Close the pair, once: a wake that comes later writes nothing. -/
+def Waker.close (w : Waker) : IO Unit :=
+  w.opened.atomically do
+    if ← get then
+      set false
+      Os.Shell.close w.woken
+      Os.Shell.close w.waking
+
 /-- What a connection's threads share: its state, what decides whether there is room for another
 line (`Room`), whether a sampler runs, and how far its ending stands. -/
 private structure Shared where
@@ -195,6 +238,9 @@ private structure Shared where
   whether each message the step forwarded on it and the bridge has not yet written is a request
   (`Remote.Asks.kinds`). -/
   followed : List (Id × Nat × IO.Ref (List Bool)) := []
+  /-- What wakes each follow, and each table's mirror, once its watch closed, by the number of the
+  follow, while it runs (`leaving`). -/
+  leaves : List (Nat × Waker) := []
   /-- How many watches, attaches and tables have been followed, the number of the next. -/
   follows : Nat := 0
   /-- Since when, on the monotonic clock, the connection wrote nothing: since it started, since
@@ -248,13 +294,14 @@ private def askWatcher (key : Id) : Std.AtomicT Shared IO Unit := do
   | _ =>
     pure ()
 
-/-- Wake what follows the watch under `key` to let its connections go: its watcher, asked for its
-daemon's `info` (`askWatcher`), and the connection its attach or its table converses over, asked
-for its `info` too, after what waits for it, whose answer wakes it. -/
-private def wakeWatch (wake : Std.Condvar) (key : Id) : Std.AtomicT Shared IO Unit := do
-  askWatcher key
-  if let some fd := (← get).attached.lookup key then
-    reroom wake (·.queue [] [(fd, [.info])])
+/-- Wake the follow that holds the watch under `key`, and its table's mirror, to let their
+connections go (`leaving`). -/
+private def wakeWatch (key : Id) : Std.AtomicT Shared IO Unit := do
+  let s ← get
+  if let some (number, _) := s.followed.lookup key then
+    for (holder, waker) in s.leaves do
+      if holder == number then
+        waker.wake
 
 /-- Step the connection with `ev`, queue what the step writes, wake what follows each watch the
 step closed, and give back what it performs, each with the client it performs it as. What the step
@@ -285,7 +332,7 @@ private def stepShared (wake : Std.Condvar) (ev : Event) :
   reroom wake (·.queue sent relayed)
   for (key, _) in shared.state.watches do
     if (Linger.App.Serve.impl.watching state key).isNone then
-      wakeWatch wake key
+      wakeWatch key
       modify fun s =>
           { s with
             followed :=
@@ -420,6 +467,34 @@ private def watchClosed (id : Id) (number : Nat) : Std.AtomicT Shared IO Bool :=
   let s ← get
   return !(← holds id number) || s.ended || s.room.broken
 
+/-- Run `act` for the follow numbered `number` of the watch under `id`, or for its table's mirror,
+given a descriptor that can be read once the watch closed for that follow (`watchClosed`) and that
+nothing reads, which each of its waits on a session's daemon polls beside the connection: a follow
+ends as its watch does, whatever its session's daemon does, as one that a signal stopped answers
+nobody. The step that closes the watch wakes it (`wakeWatch`), as the connection's ending does
+(`Machine.finish`), and one that comes after either is woken at once. -/
+private def leaving {α : Type} (conn : Std.Mutex Shared) (id : Id) (number : Nat)
+    (act : UInt32 → IO α) : IO α := do
+  let waker ← Waker.new
+  try
+    conn.atomically do
+        modify fun s => { s with leaves := s.leaves ++ [(number, waker)] }
+        if ← watchClosed id number then
+          waker.wake
+    act waker.woken
+  finally
+    conn.atomically
+        (modify fun s =>
+          { s with
+            leaves := s.leaves.filter fun (entry : Nat × Waker) => entry.2.woken != waker.woken })
+    waker.close
+
+/-- Wait until the connection `fd` brings something, or the watch it serves closed, which `woken`
+tells (`leaving`): whether the connection does, which is read first when both do. -/
+private def heardFrom (fd woken : UInt32) : IO Bool := do
+  let revents ← poll #[fd, woken] #[POLLIN, POLLIN] (-1)
+  return (revents[0]?.getD 0) != 0
+
 /-- Hand the step a watch's look, the screen the mirror renders and the lines that left it, while
 the follow numbered `number` holds the watch (`holds`). -/
 private def look (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (number : Nat)
@@ -446,18 +521,18 @@ with no size of its own, as a client that takes the session's does, so that its 
 whenever the session's terminal changes size (`Effect.restart`), mirror each repaint and the output
 that follows it as `kind` keeps them, laid out at the size the daemon says the repaint shows
 (`Wire.Msg.sized`), and, after a read that brought output, ask for `info` and take a look once its
-answer comes, which `onLook` hands the step: the mirror, the lines that left it since the last
-look, for a history, the clipboard writes its program asked for since, for a table, and whether the
+answer comes, which `onLook` hands the step: the mirror, the lines that left it since the last look,
+for a history, the clipboard writes its program asked for since, for a table, and whether the
 session ended, so that the look is the last, at the screen the output before the ending left. Once
 the daemon tells it that it missed output (`Wire.Msg.missed`), having fallen behind or seen the
-terminal change size, it takes the repaint that follows as it takes the first, and a history's
-watch then keeps the rows the daemon said entered the history meanwhile (`Screener.resumed`). What
-the watch found once it is over, and `done` once it closed for that follow: the connection is the
-watch's while the follow numbered `number` holds the watch (`holds`), it is registered only then,
-and one that holds it no more leaves it closed. -/
+terminal change size, it takes the repaint that follows as it takes the first, and a history's watch
+then keeps the rows the daemon said entered the history meanwhile (`Screener.resumed`). What the
+watch found once it is over, and `done` once it closed for that follow, which `woken` tells
+(`leaving`): the connection is the watch's while the follow numbered `number` holds the watch
+(`holds`), it is registered only then, and one that holds it no more leaves it closed. -/
 private def followOn (conn : Std.Mutex Shared) (id : Id) (number : Nat) (kind : Mirror)
     (onLook : Terminal.Vt.Vt → Log Line → List (Option Terminal.Mediation.Clip) → Bool → IO Unit)
-    (fd : UInt32) (fields : List (String × String)) : IO Api.Found := do
+    (woken fd : UInt32) (fields : List (String × String)) : IO Api.Found := do
   let some cols := (fields.lookup "cols").bind String.toNat? | return .refused
   let some rows := (fields.lookup "rows").bind String.toNat? | return .refused
   let held ←
@@ -482,7 +557,10 @@ private def followOn (conn : Std.Mutex Shared) (id : Id) (number : Nat) (kind : 
   let mut restart : Option (Terminal.Vt.Vt × Nat × Nat) := none
   let mut repaint : Array UInt8 := #[]
   repeat
-    let _ ← poll #[fd] #[POLLIN] (-1)
+    unless ← heardFrom fd woken do
+      if ← conn.atomically (watchClosed id number) then
+        return .done
+      continue
     let chunk ←
       try
         read fd 65536
@@ -592,25 +670,27 @@ private def followOn (conn : Std.Mutex Shared) (id : Id) (number : Nat) (kind : 
 /-- Follow the session `watched` leads to, as the follow numbered `number`, over one connection,
 which its daemon restarts whenever the session's terminal changes size, its mirror keeping its
 output as `kind` says, each look as `onLook` hands it the step (`followOn`); what the watch found
-once it is over, and `done` once it closed for that follow. -/
+once it is over, and `done` once it closed for that follow, though its daemon answers nothing
+(`leaving`). -/
 private def follow (conn : Std.Mutex Shared) (id : Id) (number : Nat) (kind : Mirror)
     (onLook : Terminal.Vt.Vt → Log Line → List (Option Terminal.Mediation.Clip) → Bool → IO Unit)
-    (watched : Api.Watched) : IO Api.Found := do
-  if ← conn.atomically (watchClosed id number) then
-    return .done
-  let some (fd, fields) ← watched.connect | return .refused
-  try
-    followOn conn id number kind onLook fd fields
-  catch _ =>
-    pure .refused
-  finally
-    conn.atomically
-        (modify fun s =>
-          { s with
-            watchers :=
-              s.watchers.filter fun (entry : Id × UInt32 × Bool) =>
-                entry.1 != id || entry.2.1 != fd })
-    close fd
+    (watched : Api.Watched) : IO Api.Found :=
+  leaving conn id number fun woken => do
+    let connected ← watched.connect woken
+    let closed ← conn.atomically (watchClosed id number)
+    let some (fd, fields) := connected | return if closed then .done else .refused
+    try
+      followOn conn id number kind onLook woken fd fields
+    catch _ =>
+      pure .refused
+    finally
+      conn.atomically
+          (modify fun s =>
+            { s with
+              watchers :=
+                s.watchers.filter fun (entry : Id × UInt32 × Bool) =>
+                  entry.1 != id || entry.2.1 != fd })
+      close fd
 
 /-- End the follow numbered `number` of the watch, the attach or the table `id`, which found `found`
 and said `said`: while the follow holds it (`holds`), tell the step how it ended
@@ -664,17 +744,16 @@ private def endingIn (messages : List Linger.Session.Wire.Msg) :
   | some (.err msg) => some (.refused (Linger.Session.Shell.Client.replyText "attach refused" msg))
   | _ => none
 
-/-- Write what the steps relay on the connection `fd` of the attach or the table `id`, and the
-`info` requests that wake it, in the order they were queued (`Room.relays`), one message after
-another, until the connection is let go and nothing waits for it. What it takes leaves room, which
-wakes a reader that waits for some (`reroom`), so that it reads on though the daemon sends nothing
-back. Each write waits for the daemon to take it with no deadline (`Client.relayMsg`), on this
-thread alone: a daemon that reads nothing, as a stopped one, holds back what waits for its
-connection, which the room then holds back, losing none of it. A write that fails, its daemon
-having closed the connection as the keys came, loses them: what waits for the connection is
-dropped, and the attach or the table, while the connection is still its own, parts, so that every
-control its link awaits is answered that its daemon did not confirm it (`Link.settle`) and a later
-one is refused. -/
+/-- Write what the steps relay on the connection `fd` of the attach or the table `id`, in the order
+they were queued (`Room.relays`), one message after another, until the connection is let go and
+nothing waits for it. What it takes leaves room, which wakes a reader that waits for some
+(`reroom`), so that it reads on though the daemon sends nothing back. Each write waits for the
+daemon to take it with no deadline (`Client.relayMsg`), on this thread alone: a daemon that reads
+nothing, as a stopped one, holds back what waits for its connection, which the room then holds back,
+losing none of it. A write that fails, its daemon having closed the connection as the keys came,
+loses them: what waits for the connection is dropped, and the attach or the table, while the
+connection is still its own, parts, so that every control its link awaits is answered that its
+daemon did not confirm it (`Link.settle`) and a later one is refused. -/
 private def relayer (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (fd : UInt32) :
     IO Unit := do
   repeat
@@ -701,27 +780,27 @@ private def relayer (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (fd
 /-- Converse with a session's daemon over `fd`, as the attach or the table `id`: attach in `mode`
 with no size of its own (`Msg.attach`, 0×0), as a terminal that has none yet does, until the
 subscriber says its size, and hand the step each read of the connection, which decodes an attach's
-and sends what an attach client writes of it to the subscriber, and answers the controls the
-daemon confirmed (`Event.read`), reading no further while `attachHold` bytes wait for the
-subscriber; the connection's relayer writes the attach, then the subscriber's keys and size the
-step relays, a control's followed by an `info` when none is in flight (`Near.fence`), and the
-`info` that covers the controls relayed while one was (`Link.heard`) (`relayer`). The attach ends
-when the step holds it no more, the attach's end or its subscriber's having closed it, when a read
-ends it, as it ends an attach client (`endingIn`), or when the daemon closes the connection, which
-is lost, or `unanswered` when it sent nothing first, as an ending daemon closes the connections it
-has not let attach. The first read answers an attach's request. `onAttached` runs once the
-connection is registered, its attach queued, and `onLetIn` once the daemon let the attach in, at the
-first read that brings a message that does not end the attach, its repaint. Each read is handed the
-step with what the request said by then, kept in `said` (`Event.read`), which a read that ends the
-attach shows in its `closed`. The connection is the attach's or the table's while the follow
-numbered `number` holds it (`holds`): it is registered only then, and a read, as its parting, is
-handed the step only then, so that a connection a closed attach or table still holds open tells
+and sends what an attach client writes of it to the subscriber, and answers the controls the daemon
+confirmed (`Event.read`), reading no further while `attachHold` bytes wait for the subscriber; the
+connection's relayer writes the attach, then the subscriber's keys and size the step relays, a
+control's followed by an `info` when none is in flight (`Near.fence`), and the `info` that covers
+the controls relayed while one was (`Link.heard`) (`relayer`). The attach ends when the step holds
+it no more, the attach's end or its subscriber's having closed it, which `woken` tells (`leaving`),
+when a read ends it, as it ends an attach client (`endingIn`), or when the daemon closes the
+connection, which is lost, or `unanswered` when it sent nothing first, as an ending daemon closes
+the connections it has not let attach. The first read answers an attach's request. `onAttached` runs
+once the connection is registered, its attach queued, and `onLetIn` once the daemon let the attach
+in, at the first read that brings a message that does not end the attach, its repaint. Each read is
+handed the step with what the request said by then, kept in `said` (`Event.read`), which a read that
+ends the attach shows in its `closed`. The connection is the attach's or the table's while the
+follow numbered `number` holds it (`holds`): it is registered only then, and a read, as its parting,
+is handed the step only then, so that a connection a closed attach or table still holds open tells
 nothing to a later one with the same id; one that holds it no more lets the connection go. When no
 thread can start to relay on the connection (`Os.Shell.dedicated`), it parts and is let go at once,
 and the attach throws the refusal, which its request finds. -/
 private def converseOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (number : Nat)
-    (said : IO.Ref (Log String)) (fd : UInt32) (mode : Linger.Session.Mode) (onAttached : IO Unit)
-    (onLetIn : IO Unit) : IO Linger.Session.Shell.Client.Outcome := do
+    (said : IO.Ref (Log String)) (woken fd : UInt32) (mode : Linger.Session.Mode)
+    (onAttached : IO Unit) (onLetIn : IO Unit) : IO Linger.Session.Shell.Client.Outcome := do
   -- what converses writable from now on relays on the connection registered here, after the
   -- attach, and it is there before anything that follows the attach starts
   let held ←
@@ -763,7 +842,8 @@ private def converseOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) 
             (watchClosed id number)
       if closed then
         return .detached
-      let _ ← poll #[fd] #[POLLIN] (-1)
+      unless ← heardFrom fd woken do
+        continue
       let chunk ←
         try
           read fd 65536
@@ -832,14 +912,15 @@ private def showOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (num
 
 /-- Follow an attach or a table of the session its request names, as the follow numbered `number`,
 as `attach` attaches to it (`Api.perform`), on the terminal `tty`, with what it says kept in `said`
-for its result, then end the follow (`unfollow`). A bridge to a host's session speaks for the step
-(`Api.Tty.asks`): it reads the kinds of what the step forwards on it, `kinds`, and hands the step
-the host's answers (`Event.replied`) while the follow holds the attach or the table, so that no
-answer of a bridge that is ending is taken for a control of a later attach or table with the same
-id. -/
+for its result, then end the follow (`unfollow`). The terminal, and each wait of the attach's for
+its session's daemon (`Api.Env.left`), are given the descriptor that tells them that the attach or
+the table closed (`leaving`). A bridge to a host's session speaks for the step (`Api.Tty.asks`): it
+reads the kinds of what the step forwards on it, `kinds`, and hands the step the host's answers
+(`Event.replied`) while the follow holds the attach or the table, so that no answer of a bridge that
+is ending is taken for a control of a later attach or table with the same id. -/
 private def followWith (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id)
     (number : Nat) (kinds : IO.Ref (List Bool)) (said : IO.Ref (Log String)) (request : Api.Request)
-    (tty : Api.Tty) : IO Unit := do
+    (tty : UInt32 → Api.Tty) : IO Unit := do
   let asks : Linger.App.Remote.Asks :=
     { kinds
       replied := fun answer => do
@@ -848,12 +929,15 @@ private def followWith (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Con
               discard <| stepShared wake (.replied id answer)
         wake.notifyAll }
   let env :=
-    { env with
-      say := fun s => said.modify (Linger.App.Serve.screen.push saidCap · s.text),
-      tty := some { tty with asks := some asks } }
+    { env with say := fun s => said.modify (Linger.App.Serve.screen.push saidCap · s.text) }
   let found ←
     try
-      (·.found) <$> Api.perform env request
+      leaving conn id number fun woken =>
+          (·.found) <$>
+            Api.perform
+              { env with
+                left := some woken, tty := some { tty woken with asks := some asks } }
+              request
     catch _ =>
       pure .unknown
   unfollow conn wake id number found (← said.get)
@@ -865,8 +949,9 @@ what it says kept for its result and for each read of its stream, then tell the 
 private def followAttach (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id)
     (number : Nat) (kinds : IO.Ref (List Bool)) (request : Api.Request) : IO Unit := do
   let said ← IO.mkRef ({} : Log String)
-  followWith env conn wake id number kinds said request
-      { attach := fun _ fd mode _ => converseOn conn wake id number said fd mode (pure ()) (pure ())
+  followWith env conn wake id number kinds said request fun woken =>
+      { attach := fun _ fd mode _ =>
+          converseOn conn wake id number said woken fd mode (pure ()) (pure ())
         view := fun _ vt hold => showOn conn wake id number said vt hold }
 
 /-- A table's look at the terminal `v`, whose grid is `grid`, the look before at the terminal
@@ -926,7 +1011,7 @@ answered by it; a kill leaves none. A mirror for which no thread
 can start (`Os.Shell.dedicated`) looks at nothing, and the table throws the refusal, which its
 request finds. -/
 private def tableOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (number : Nat)
-    (gate : Std.Mutex (Bool × Option Table.Look)) (said : IO.Ref (Log String)) (fd : UInt32)
+    (gate : Std.Mutex (Bool × Option Table.Look)) (said : IO.Ref (Log String)) (woken fd : UInt32)
     (mode : Linger.Session.Mode) (mirror : Option Api.Watched) :
     IO Linger.Session.Shell.Client.Outcome := do
   let mirrored ← IO.mkRef (none : Option (Task (Except IO.Error Unit)))
@@ -970,7 +1055,7 @@ private def tableOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (nu
         conn.atomically (modify fun s => { s with mirrors := s.mirrors - 1 })
         wake.notifyAll
         throw err
-  let outcome ← converseOn conn wake id number said fd mode onAttached onLetIn
+  let outcome ← converseOn conn wake id number said woken fd mode onAttached onLetIn
   -- the daemon sends its last output to every client before it closes their connections: the
   -- mirror's last look is the screen the program left, which only a mirror that did not see the
   -- session end lacks
@@ -1011,8 +1096,8 @@ private def followTable (env : Api.Env) (conn : Std.Mutex Shared) (wake : Std.Co
   -- with what passed at every look before it
   let gate ← Std.Mutex.new (false, (none : Option Table.Look))
   let said ← IO.mkRef ({} : Log String)
-  followWith env conn wake id number kinds said request
-      { attach := fun _ fd mode mirror => tableOn conn wake id number gate said fd mode mirror
+  followWith env conn wake id number kinds said request fun woken =>
+      { attach := fun _ fd mode mirror => tableOn conn wake id number gate said woken fd mode mirror
         view := fun _ vt hold => tableShow conn wake id number vt hold
         looks :=
           some fun look =>
@@ -1249,14 +1334,14 @@ private def asking (s : State) : Bool := s.watches.any fun (_, w) => (Follow.of?
 line it read was answered, its lines waiting on no ticket and no listing (`awaiting`), every watch,
 attach and table it holds answered (`asking`) and every control that awaits its daemon's
 confirmation or its host's answer answered, or `Client.replySilenceMs` after input ended, when each
-attach and table that still awaits one parts, which answers it that none came (`Link.settle`), it
-is ending: it wakes each watch, attach and table to let its connections go, and each follow tells
-the step how it ended, which writes its end (`unfollow`). Once it holds no watch, no follow runs
-and no message waits, it has drained, and the writer, which wrote every message, stops; then it
-waits for the sampler, the follows and the tables' mirrors: `done`, or `refused` when its output
-failed or closed first, which ends the waits for the answers and for the drain. When no thread can
-start to time the silence (`Os.Shell.dedicated`), it passed at once, which it says on `env`'s
-standard error. -/
+attach and table that still awaits one parts, which answers it that none came (`Link.settle`), it is
+ending: it wakes each follow and each table's mirror to let its connections go (`leaving`), and each
+follow tells the step how it ended, which writes its end (`unfollow`). Once it holds no watch, no
+follow runs and no message waits, it has drained, and the writer, which wrote every message, stops;
+then it waits for the sampler, the follows and the tables' mirrors: `done`, or `refused` when its
+output failed or closed first, which ends the waits for the answers and for the drain. When no
+thread can start to time the silence (`Os.Shell.dedicated`), it passed at once, which it says on
+`env`'s standard error. -/
 private def Machine.finish (m : Machine) (env : Api.Env) : IO Api.Found := do
   discard <| m.conn.atomically (stepShared m.wake .ended)
   if ← m.conn.atomically (return awaits (← get).state) then
@@ -1283,9 +1368,8 @@ private def Machine.finish (m : Machine) (env : Api.Env) : IO Api.Found := do
           if w.link?.any (!·.settle.isEmpty) then
             discard <| stepShared m.wake (.parted key none)
         modify fun s => { s with ended := true }
-        let s ← get
-        for key in (s.watchers.map (·.1) ++ s.attached.map (·.1)).eraseDups do
-          wakeWatch m.wake key)
+        for (_, waker) in (← get).leaves do
+          waker.wake)
   m.wake.notifyAll
   -- once every watch ended, its end queued, and every follow is over, the connection drained: the
   -- writer writes what waits and stops, as it does once writing failed
@@ -1320,48 +1404,6 @@ private def readLines (woken : Option UInt32) (stop : IO Bool)
       for line in ended do
         hear (Received.read Linger.App.Serve.json.readLine line)
   return false
-
-/-- A wake of a loop that polls: a pair of sockets, `woken`, which the loop polls and reads, and
-`waking`, which any thread writes a byte to without waiting, and whether the pair is open, which
-every wake and the close read under one lock: a thread that wakes the loop once the pair has
-closed, as one the loop started may when the loop ends by an error, writes to no descriptor, though
-the pair's numbers may be other descriptors' by then. -/
-structure Waker where
-  /-- The end the loop polls and reads. -/
-  woken : UInt32
-  /-- The end a wake writes a byte to, nonblocking. -/
-  waking : UInt32
-  /-- Whether the pair is open, under the lock every wake and the close take. -/
-  opened : Std.Mutex Bool
-
-/-- A waker whose pair is open. -/
-def Waker.new : IO Waker := do
-  let (woken, waking) ← socketPair
-  try
-    setNonblock waking
-  catch err =>
-    Os.Shell.close woken
-    Os.Shell.close waking
-    throw err
-  return { woken, waking, opened := ← Std.Mutex.new true }
-
-/-- Wake the loop, while the pair is open: one attempt to write a byte, since a pair too full to
-take one already holds a wake; once the pair has closed, nothing. -/
-def Waker.wake (w : Waker) : IO Unit :=
-  w.opened.atomically do
-    if ← get then
-      try
-        discard <| write w.waking (ByteArray.mk #[1]) 0
-      catch _ =>
-        pure ()
-
-/-- Close the pair, once: a wake that comes later writes nothing. -/
-def Waker.close (w : Waker) : IO Unit :=
-  w.opened.atomically do
-    if ← get then
-      set false
-      Os.Shell.close w.woken
-      Os.Shell.close w.waking
 
 /-- The connection's clock: each time the connection wrote nothing for `noticeMs`, since it
 started, since its writer last wrote a message or since the clock last ticked, the step hears the
