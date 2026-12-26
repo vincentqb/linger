@@ -69,9 +69,8 @@ theorem Ref.Screen.type_repeatable (s : Ref.Screen) (c : Char) (hc : Vt.repeatab
             pen := s.pen } with
         last := some c } := by
   have hw : Ref.width c ≠ 0 ∧ Ref.width (Ref.decGraphic c) ≠ 0 := by
-    unfold Vt.repeatable charWidth at hc
-    simp only [Bool.and_eq_true, bne_iff_ne, ne_eq] at hc
-    exact ⟨hc.1.2, hc.2⟩
+    have hc' : charWidth c ≠ 0 := ((repeatable_iff c).mp hc).2
+    exact ⟨hc', fun h => hc' ((charWidth_decGraphic c).symm.trans h)⟩
   have hd : Ref.regional (Ref.decGraphic c) = false := (Ref.regional_decGraphic c).trans hr
   unfold Ref.Screen.type
   dsimp only

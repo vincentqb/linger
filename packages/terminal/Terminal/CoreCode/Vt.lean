@@ -55,8 +55,114 @@ linger ignores as xterm ignores those its `CNTRL` class holds, so that after one
 repeat, though linger attaches it as a mark? -/
 private def isFormatter (c : Nat) : Bool := Ref.inRanges Ref.formatting c
 
-/-- Columns a glyph occupies: the spec's `Ref.width`. -/
+/-- Columns a glyph occupies: the spec's `Ref.width`. Compiled code runs `charWidthFast`. -/
 def charWidth (c : Char) : Nat := Ref.width c
+
+/-- Whether `c` lies in one of the intervals `t[lo]` to `t[hi - 1]`, which are in order and apart
+(`Ordered`), found by halves. -/
+private def within (t : Array (Nat × Nat)) (c lo hi : Nat) (h : hi ≤ t.size) : Bool :=
+  if hlt : lo < hi then
+    let m := (lo + hi) / 2
+    have hm : m < t.size := by omega
+    if c < t[m].1 then within t c lo m (Nat.le_of_lt hm)
+    else if t[m].2 < c then within t c (m + 1) hi h else true
+  else false
+termination_by hi - lo
+
+/-- The intervals of the spec's `Ref.zeroWidth`, which `charWidthFast` searches. -/
+private def zeroWidths : Array (Nat × Nat) := Ref.zeroWidth.toArray
+
+/-- The intervals of the spec's `Ref.wide`, which `charWidthFast` searches. -/
+private def wides : Array (Nat × Nat) := Ref.wide.toArray
+
+/-- `charWidth` as compiled code runs it: the spec walks each table from its first interval, some
+five hundred of them for a character of one column past U+0300, a box's lines among them, where
+this halves each table (`within`). Public, with its `@[csimp]` theorem, because a global `@[csimp]`
+theorem must be public. -/
+def charWidthFast (c : Char) : Nat :=
+  let n := c.toNat
+  if n < 0x300 then 1
+  else
+    if within zeroWidths n 0 zeroWidths.size (Nat.le_refl _) then 0
+    else if within wides n 0 wides.size (Nat.le_refl _) then 2 else 1
+
+/-- The intervals of `t` are in order and apart, and none is empty. -/
+private abbrev Ordered (t : List (Nat × Nat)) : Prop := t.Pairwise (·.2 < ·.1) ∧ ∀ p ∈ t, p.1 ≤ p.2
+
+/-- Of two of a table's intervals in order, the first ends before the second begins. -/
+private theorem Ordered.lt {t : Array (Nat × Nat)} (ht : Ordered t.toList) {i j : Nat} (hij : i < j)
+    (hj : j < t.size) : t[i].2 < t[j].1 :=
+  List.pairwise_iff_getElem.mp ht.1 i j (Nat.lt_trans hij hj) hj hij
+
+/-- None of a table's intervals in order is empty. -/
+private theorem Ordered.le {t : Array (Nat × Nat)} (ht : Ordered t.toList) {i : Nat}
+    (hi : i < t.size) : t[i].1 ≤ t[i].2 := ht.2 _ (List.getElem_mem hi)
+
+/-- `within` finds exactly the numbers that lie in one of the intervals it is given. -/
+private theorem within_iff (t : Array (Nat × Nat)) (ht : Ordered t.toList) (c lo hi : Nat)
+    (h : hi ≤ t.size) :
+    within t c lo hi h = true ↔
+      ∃ (i : Nat) (hi' : i < t.size), lo ≤ i ∧ i < hi ∧ t[i].1 ≤ c ∧ c ≤ t[i].2 := by
+  fun_induction within t c lo hi h with
+  | case1 lo hi h hlt m hm hc ih =>
+    rw [ih]
+    constructor
+    · rintro ⟨i, hi', h1, h2, h3⟩
+      exact ⟨i, hi', h1, by omega, h3⟩
+    · rintro ⟨i, hi', h1, h2, h3, h4⟩
+      refine ⟨i, hi', h1, ?_, h3, h4⟩
+      rcases Nat.lt_trichotomy i m with hlt' | heq | hgt
+      · exact hlt'
+      · subst heq; omega
+      · have := ht.lt hgt hi'
+        have := ht.le hm
+        omega
+  | case2 lo hi h hlt m hm hc hc' ih =>
+    rw [ih]
+    constructor
+    · rintro ⟨i, hi', h1, h2, h3⟩
+      exact ⟨i, hi', by omega, h2, h3⟩
+    · rintro ⟨i, hi', h1, h2, h3, h4⟩
+      refine ⟨i, hi', ?_, h2, h3, h4⟩
+      rcases Nat.lt_trichotomy i m with hlt' | heq | hgt
+      · have := ht.lt hlt' hm
+        have := ht.le hm
+        omega
+      · subst heq; omega
+      · exact hgt
+  | case3 lo hi h hlt m hm hc hc' =>
+    simp only [true_iff]
+    exact ⟨m, hm, by omega, by omega, by omega, by omega⟩
+  | case4 lo hi h hlt =>
+    simp only [Bool.false_eq_true, false_iff]
+    rintro ⟨i, -, h1, h2, -⟩
+    omega
+
+/-- Searching a whole table by halves is walking it (`Ref.inRanges`), when its intervals are in
+order. -/
+private theorem within_eq (t : List (Nat × Nat)) (ht : Ordered t) (c : Nat) :
+    within t.toArray c 0 t.toArray.size (Nat.le_refl _) = Ref.inRanges t c := by
+  rw [Bool.eq_iff_iff, within_iff _ (by simpa using ht)]
+  simp only [Ref.inRanges, List.any_eq_true, Bool.and_eq_true, decide_eq_true_eq]
+  constructor
+  · rintro ⟨i, hi, -, -, h1, h2⟩
+    exact ⟨t[i], List.getElem_mem (by simpa using hi), by simpa using h1, by simpa using h2⟩
+  · rintro ⟨p, hp, h1, h2⟩
+    obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hp
+    exact
+      ⟨i, by simpa using hi, Nat.zero_le _, by simpa using hi, by simpa using h1, by simpa using h2⟩
+
+private theorem zeroWidth_ordered : Ordered Ref.zeroWidth := by decide +kernel
+
+private theorem wide_ordered : Ordered Ref.wide := by decide +kernel
+
+/-- `charWidth` and `charWidthFast` are the same function, so compiled code runs the latter.
+Global, so callers in other modules run it too; a `@[csimp]` theorem must then be public. -/
+@[csimp]
+theorem charWidth_eq_charWidthFast : @charWidth = @charWidthFast := by
+  funext c
+  unfold charWidth Ref.width charWidthFast zeroWidths wides
+  simp only [within_eq _ zeroWidth_ordered, within_eq _ wide_ordered]
 
 /-- The codepoint a cell is allowed to store: a C0 or C1 control or DEL becomes U+FFFD
 (`Render.scrub`).
@@ -777,12 +883,12 @@ private def Vt.decodedRenderable (cols : Nat) (grid : Array Row) (tabs : Array B
     | none => Vt.decodedWide cols altKept
     | some (g, _) => Vt.decodedWide cols g && altKept.isEmpty)
 
-/-- A character REP may repeat: a printable one (`Render.Printable`) that takes a cell in either
-character set, as `Vt.print` draws it. `print` keeps only such a character for REP, and the door
-keeps a restored one only when it is one (`Vt.ofDecoded`), so that what an emulator with other
-widths wrote, or a damaged record, loads with none, as a fresh terminal holds. -/
-def Vt.repeatable (c : Char) : Bool :=
-  decide (Render.Printable c) && charWidth c != 0 && charWidth (Ref.decGraphic c) != 0
+/-- A character REP may repeat: a printable one (`Render.Printable`) that takes a cell, which it
+does in either character set `Vt.print` draws it in (`charWidth_decGraphic`). `print` keeps only
+such a character for REP, and the door keeps a restored one only when it is one (`Vt.ofDecoded`), so
+that what an emulator with other widths wrote, or a damaged record, loads with none, as a fresh
+terminal holds. -/
+def Vt.repeatable (c : Char) : Bool := decide (Render.Printable c) && charWidth c != 0
 
 /-- The rows of grid `g`, `rows` of them, each with how it ends as `es` records it (`endOf`), a
 missing row blank in pen `p`, as `Vt.getRow` and `Vt.rowEnd` read them. -/
@@ -1052,6 +1158,46 @@ private def Vt.unpadAbove (v : Vt) (y : Nat) (on : Bool := true) : Vt :=
         (on && y == 0 && v.altGrid.isNone && v.sb.newestPadded &&
           !Ref.padsBefore (v.sb.data.getD v.sb.newestAt #[]) (v.getRow 0)) }
 
+/-- `unpadAbove` as compiled code runs it: a row whose neighbour above ends otherwise, as almost
+every row does, leaves the terminal as it is, and nothing is built. -/
+private def Vt.unpadAboveFast (v : Vt) (y : Nat) (on : Bool := true) : Vt :=
+  if on then
+    if y == 0 then
+      if
+          v.altGrid.isNone && v.sb.newestPadded &&
+            !Ref.padsBefore (v.sb.data.getD v.sb.newestAt #[]) (v.getRow 0) then
+        { v with sb := v.sb.softenNewest true }
+      else v
+    else
+      if v.rowEnd (y - 1) == .padded && !Ref.padsBefore (v.getRow (y - 1)) (v.getRow y) then
+        { v with ends := setEndAt v.ends (y - 1) .soft }
+      else v
+  else v
+
+/-- `Vt.unpadAbove` and `Vt.unpadAboveFast` are the same function, so compiled code runs the
+latter: local, as `unpadAbove` is private, and before every caller. -/
+private theorem Vt.unpadAbove_eq_fast : @Vt.unpadAbove = @Vt.unpadAboveFast := by
+  funext v y on
+  unfold Vt.unpadAbove Vt.unpadAboveFast
+  cases on
+  · simp [Ring.softenNewest]
+  · by_cases hy : y = 0
+    · subst hy
+      simp only [Bool.true_and, bne_self_eq_false, Bool.false_and, beq_self_eq_true, ↓reduceIte,
+        Bool.false_eq_true]
+      split
+      · rename_i h; simp only [h]
+      · rename_i h
+        simp only [Bool.not_eq_true] at h
+        simp only [h, Ring.softenNewest, Bool.false_eq_true, ↓reduceIte]
+    · have hb : (y == 0) = false := by simpa using hy
+      have hn : (y != 0) = true := by simpa using hy
+      simp only [hb, hn, Bool.true_and, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
+        Ring.softenNewest]
+      split <;> rfl
+
+attribute [local csimp] Vt.unpadAbove_eq_fast
+
 /-- Scroll rows [top, bot] up by one, no questions asked about the current region: the grid, how
 its rows end and the history, never the cursor (`Ref.Screen.scrollUp`). Rows that move together
 keep how they end, and the blank row ends hard. The row the scroll leaves over the blank one keeps
@@ -1296,7 +1442,9 @@ private def Vt.printWideWrap (v : Vt) (w : Nat) : Vt :=
   if w == 2 && 2 ≤ v.cols && v.cursor.x + 1 ≥ v.cols && v.modes.wrap then v.wrapEarly v.pen else v
 
 /-- A row ending with a pad ends soft once a print takes the pad's place: one that covers the
-last column, or one in insert mode, which shifts the pad off the row. Only how the rows end. -/
+last column, or one in insert mode, which shifts the pad off the row. Only how the rows end.
+Inlined, so that `printAdvance`, which reads only the ends, builds no terminal for them. -/
+@[inline]
 private def Vt.printEnds (v : Vt) (w : Nat) : Vt :=
   { v with
     ends :=

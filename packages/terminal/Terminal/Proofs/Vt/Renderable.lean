@@ -890,14 +890,11 @@ theorem decGraphic_high (c : Char) (h : 0x7F ≤ c.toNat) : Ref.decGraphic c = c
     | rfl
     | (subst_vars; revert h; decide)
 
-/-- A character REP may repeat is a printable one of a cell: DEC Special Graphics draws it in as
-many columns (`charWidth_decGraphic`). -/
+/-- A character REP may repeat is a printable one of a cell. -/
 theorem repeatable_iff (c : Char) :
     Vt.repeatable c = true ↔ Render.Printable c ∧ charWidth c ≠ 0 := by
   unfold Vt.repeatable
-  rw [charWidth_decGraphic]
   simp only [Bool.and_eq_true, decide_eq_true_eq, bne_iff_ne, ne_eq]
-  exact ⟨fun h => ⟨h.1.1, h.2⟩, fun h => ⟨⟨h.1, h.2⟩, h.2⟩⟩
 
 /-- **A character that takes a cell is one REP may repeat**, as `print` keeps it: as it came,
 made printable, whichever character set draws it. -/

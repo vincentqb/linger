@@ -868,22 +868,19 @@ private def stopCommitted (a : Env) (name : String) (daemon : Os.Shell.Pin) (fif
     if lock ≥ 0 then
       Os.Shell.close lock.toUInt64.toUInt32
 
-/-- Stop the daemon of an attach of the name `name` in `a`, pinned as `daemon` and held in its
-session's first write (`atFirstWrite`), as one that hangs right past its commit point: the daemon
-listens right after that point, where nothing holds it, and an attach finds a daemon that listens,
-so this stops it before the point, once its log says that it waits for that write
-(`firstWritesLine`), and then takes the request's ticket, as the daemon does there. Whether the
-daemon was seen stopped so and the ticket was there to take. -/
-private def stopUnheard (a : Env) (name : String) (daemon : Os.Shell.Pin) : IO Bool := do
+/-- Take the ticket of the request of the name `name` in `a` in its daemon's place, which its
+session's first write holds (`atFirstWrite`): the daemon takes it right past its commit point, so
+that it then hangs as one that took its request and has yet to listen. The ticket is taken once the
+daemon's log says that it waits for that write (`firstWritesLine`). Whether it said so and the
+ticket was there to take. -/
+private def takeUnheard (a : Env) (name : String) : IO Bool := do
   let writes ←
     await s!"the daemon of {name} to say that it waits for its first writes"
         (return has (← a.log name) Linger.Session.Shell.Daemon.firstWritesLine)
-  let sent := writes && (← daemon.signal Os.Shell.sigstop)
-  let held ← await s!"the daemon of {name} to stop" (return sent && (← stopped daemon.pid))
   let tickets := (← startFiles a name).filter (·.endsWith ".ticket")
   for ticket in tickets do
     IO.FS.removeFile s!"{a.dir}/logs/{ticket}"
-  return held && tickets.length == 1
+  return writes && tickets.length == 1
 
 /-- What a request of the name `name` in `a` whose session never ran left once its daemon, pinned as
 `daemon`, has ended, which this waits for: nothing, or, each named, that daemon, where it runs on,
@@ -1015,10 +1012,10 @@ private def untoldStartChecks (e : Env) : IO Unit := do
             ended={ended}, wait {waited}, said {said}, left {left}: {err.quote})"
 
 /-- A request's answer is true (`one_owner`): an attach whose daemon took its request and hangs
-before it listens (`stopUnheard`) answers 124 once its wait for the socket and the wait for a daemon
+before it listens (`takeUnheard`) answers 124 once its wait for the socket and the wait for a daemon
 that took the request, `takenWaitMs`, have passed, on `start`'s line, that it cannot tell whether
-the program started; that daemon, once it runs again and its first write lands, starts nothing,
-since the request's ticket is gone, and leaves nothing of the session (`leftOf`). -/
+the program started; that daemon, once its first write lands, starts nothing, since the request's
+ticket is gone, and leaves nothing of the session (`leftOf`). -/
 private def untoldAttachChecks (e : Env) : IO Unit := do
   let a ← e.apart "untold-attach"
   let name := "unta"
@@ -1033,22 +1030,20 @@ private def untoldAttachChecks (e : Env) : IO Unit := do
   let begun ← Os.Shell.monotonicMs
   atFirstWrite a "__daemon" name what (a.spawn #["attach", name]) (·.bye (sendDetach := false))
       fun client daemon fifo => do
-      let stop ← stopUnheard a name daemon
+      let taken ← takeUnheard a name
       -- the attach's waits, then only a hang
       let (shown, ended) ← attachEnds client name (waits + hangMs)
       let waitedMs := (← Os.Shell.monotonicMs) - begun
-      let sent ← daemon.signal Os.Shell.sigcont
       let read ← readFifo fifo fifo
       let left ← leftOf a name daemon
       expect
-          (stop && has shown line &&
+          (taken && has shown line &&
             ended == some (.exited (Linger.Os.Answer.code .timedOut).toUInt8) &&
             waitedMs ≥ waits &&
-            sent &&
             read == some 0 &&
             left.isEmpty)
-          s!"{what} (stopped={stop}, {repr ended}, {waitedMs} ms, sent={sent}, read={read}, left \
-            {left}: {shown.quote})"
+          s!"{what} (taken={taken}, {repr ended}, {waitedMs} ms, read={read}, left {left}: \
+            {shown.quote})"
 
 /-- A command that goes calls its request off (`one_owner`, `refused_leaves_nothing`): a start a
 person interrupts with ^C while the disk holds up its session's first write ends by SIGINT, and its
@@ -1177,7 +1172,7 @@ private def unsaidChecks (e : Env) : IO Unit := do
           s!"{what} (stopped={stop}, sent={sent}, {started.map (·.1)}, left {left}: {err.quote})"
 
 /-- An attach's ending is told once (`told_once`), as a start's is (`unsaidChecks`): an attach whose
-daemon took its request and is killed before it listens (`stopUnheard`), once the record that says
+daemon took its request and is killed before it listens (`takeUnheard`), once the record that says
 that the session runs is in place, which this writes as that daemon's first write would have,
 answers 125 on start's line, that its daemon ended without saying whether the session started,
 quoting the last line of that daemon's log, each control of it a visible mark (`plantedEnding`), and
@@ -1198,7 +1193,7 @@ private def unsaidAttachChecks (e : Env) : IO Unit := do
       the record that says it runs included"
   atFirstWrite a "__daemon" name what (a.spawn #["attach", name]) (·.bye (sendDetach := false))
       fun client daemon _ => do
-      let stop ← stopUnheard a name daemon
+      let taken ← takeUnheard a name
       IO.FS.writeBinFile s!"{a.dir}/{name}.end"
           (ByteArray.mk (Linger.Session.store.writeRecord (.running none)).toArray)
       let runs ← runsRecorded a name
@@ -1210,12 +1205,12 @@ private def unsaidAttachChecks (e : Env) : IO Unit := do
             (Linger.App.client.socketWaitCapMs + Linger.App.client.takenWaitMs + hangMs)
       let left ← leftOf a name daemon
       expect
-          (stop && runs && sent &&
+          (taken && runs && sent &&
             ended == some (.exited (Linger.Os.Answer.code .failed).toUInt8) &&
             has shown line &&
             !has shown plantedLine &&
             left.isEmpty)
-          s!"{what} (stopped={stop}, recorded={runs}, sent={sent}, {repr ended}, left {left}: \
+          s!"{what} (taken={taken}, recorded={runs}, sent={sent}, {repr ended}, left {left}: \
             {shown.quote})"
 
 /-- A command that goes calls its request off (`one_owner`), and what its daemon had written goes

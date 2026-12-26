@@ -1100,9 +1100,16 @@ private def frozenChecks (e : Env) : IO Unit := do
             { args := #["wait", renamed], says := waitsLine renamed }]
           0 run
     let judged := ended.zip [done, 129]
-    let left ←
-      [".ckpt", ".final", ".sock"].filterM fun ext =>
-          System.FilePath.pathExists s!"{e.dir}/{name}{ext}"
+    -- the daemon lets the name go, which is all `kill` waits for, before it removes its socket
+    let left ← IO.mkRef ([] : List String)
+    discard <|
+        await s!"the daemon of {name} to leave no file of its session" do
+          left.set
+              (←
+                [".ckpt", ".final", ".sock"].filterM fun ext =>
+                    System.FilePath.pathExists s!"{e.dir}/{name}{ext}")
+          return (← left.get).isEmpty
+    let left ← left.get
     expect (heldAgain && (failing judged).isEmpty && left.isEmpty)
         s!"a kill and a wait of a session whose daemon is stopped say so and wait, and once it \
           runs again the kill ends the session and the wait answers how it ended \
