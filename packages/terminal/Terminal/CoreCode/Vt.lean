@@ -1190,6 +1190,36 @@ def Vt.getCell (v : Vt) (x y : Nat) : Cell := (v.getRow y).getD x default
 private def Vt.mendRow (v : Vt) (x y : Nat) : Vt :=
   { v with grid := v.grid.modify y (·.mendNear x) }
 
+/-- `g` with `c` at column `x` of row `y`. Never inlined, like each function below that says so: a
+terminal built from its value is taken apart only as the next one is built, and so in place when
+only the caller holds it, where a test between the two has each of its fields counted. -/
+@[noinline]
+private def putAt (g : Array Row) (x y : Nat) (c : Cell) : Array Row :=
+  g.modify y (·.setIfInBounds x c)
+
+/-- `putCell` as compiled code runs it (`putAt`). -/
+private def Vt.putCellFast (v : Vt) (x y : Nat) (c : Cell) : Vt :=
+  { v with grid := putAt v.grid x y c }
+
+/-- `Vt.putCell` and `Vt.putCellFast` are the same function, so compiled code runs the latter:
+local, as `putCell` is private, and before every caller. -/
+private theorem Vt.putCell_eq_fast : @Vt.putCell = @Vt.putCellFast := rfl
+
+attribute [local csimp] Vt.putCell_eq_fast
+
+/-- `g` with the pairs at column `x` of row `y` repaired (`putAt`). -/
+@[noinline]
+private def mendAt (g : Array Row) (x y : Nat) : Array Row := g.modify y (·.mendNear x)
+
+/-- `mendRow` as compiled code runs it (`mendAt`). -/
+private def Vt.mendRowFast (v : Vt) (x y : Nat) : Vt := { v with grid := mendAt v.grid x y }
+
+/-- `Vt.mendRow` and `Vt.mendRowFast` are the same function, so compiled code runs the latter:
+local, as `mendRow` is private, and before every caller. -/
+private theorem Vt.mendRow_eq_fast : @Vt.mendRow = @Vt.mendRowFast := rfl
+
+attribute [local csimp] Vt.mendRow_eq_fast
+
 /-- The ends of a screen `rows` high, row `y` ending `f y`. -/
 private def endsBy (rows : Nat) (f : Nat → End) : Array End :=
   Array.ofFn (n := rows) fun y => f y.val
@@ -1285,10 +1315,23 @@ private def Vt.scrollUpPush (v : Vt) (top bot : Nat) (allowSb : Bool) (e : End) 
       pushed := if top == 0 && v.altGrid.isNone && allowSb then v.pushed + 1 else v.pushed }
   w.unpadAbove top (!(top == 0 && allowSb))
 
-/-- `scrollUpPush` in place: what it reads of `v` is read first, and the history is taken out of
-the state before the evicted row is pushed onto it, so that a state and a history only the caller
-holds are updated in place, where `scrollUpPush`, which still reads `v` as it pushes, copies the
-history's arrays for every row it pushes. -/
+/-- The state with the grid `g`, its rows ending as `ends` says, and `evicted`, which ends `e`,
+pushed onto its history when `into` (`putAt`): the history is taken out of the state first, so that
+one only the caller holds is updated in place. -/
+@[noinline]
+private def Vt.scrolled (v : Vt) (g : Array Row) (ends : Array End) (into : Bool) (evicted : Row)
+    (e : End) : Vt :=
+  let sb := v.sb
+  let w : Vt :=
+    { v with
+      grid := g, ends, sb := {} }
+  { w with
+    sb := if into then sb.push evicted e else sb,
+    pushed := if into then w.pushed + 1 else w.pushed }
+
+/-- `scrollUpPush` in place: what it reads of `v` is read first, so that a state and a history only
+the caller holds are updated in place (`scrolled`), where `scrollUpPush`, which still reads `v` as
+it pushes, copies the history's arrays for every row it pushes. -/
 private def Vt.scrollUpPushFast (v : Vt) (top bot : Nat) (allowSb : Bool) (e : End) : Vt :=
   let evicted := v.getRow top
   let g :=
@@ -1301,16 +1344,8 @@ private def Vt.scrollUpPushFast (v : Vt) (top bot : Nat) (allowSb : Bool) (e : E
         if y + 1 < bot then v.rowEnd (y + 1)
         else if allowSb then Ref.unpadded (v.rowEnd bot) else .hard
       else if y = bot then .hard else v.rowEnd y
-  let into := top == 0 && v.altGrid.isNone && allowSb
-  let sb := v.sb
-  let w : Vt :=
-    { v with
-      grid := g, ends, sb := {} }
-  let w : Vt :=
-    { w with
-      sb := if into then sb.push evicted e else sb,
-      pushed := if into then w.pushed + 1 else w.pushed }
-  w.unpadAbove top (!(top == 0 && allowSb))
+  (v.scrolled g ends (top == 0 && v.altGrid.isNone && allowSb) evicted e).unpadAbove top
+    (!(top == 0 && allowSb))
 
 /-- `Vt.scrollUpPush` and `Vt.scrollUpPushFast` are the same function, so compiled code runs the
 latter: local, as `scrollUpPush` is private, and before every caller. -/
@@ -1389,6 +1424,21 @@ private def Vt.lineFeed (v : Vt) : Vt :=
   else
     if v.cursor.y + 1 < v.rows then { v with cursor := { v.cursor with y := v.cursor.y + 1 } }
     else v
+
+/-- The state with the cursor a row down (`putAt`). -/
+@[noinline]
+private def Vt.rowDown (v : Vt) : Vt := { v with cursor := { v.cursor with y := v.cursor.y + 1 } }
+
+/-- `lineFeed` as compiled code runs it (`rowDown`). -/
+private def Vt.lineFeedFast (v : Vt) : Vt :=
+  let v := v.clearPending
+  if v.cursor.y == v.bot then v.scrollUp else if v.cursor.y + 1 < v.rows then v.rowDown else v
+
+/-- `Vt.lineFeed` and `Vt.lineFeedFast` are the same function, so compiled code runs the latter:
+local, as `lineFeed` is private, and before every caller. -/
+private theorem Vt.lineFeed_eq_fast : @Vt.lineFeed = @Vt.lineFeedFast := rfl
+
+attribute [local csimp] Vt.lineFeed_eq_fast
 
 /-- RI: up one; scrolls down at the region top. -/
 private def Vt.reverseIndex (v : Vt) : Vt :=
@@ -1571,6 +1621,45 @@ private def Vt.printAdvance (v : Vt) (w : Nat) : Vt :=
         { v.cursor with
           x := nx, pending := false, armed := false },
       ends := (v.printEnds w).ends }
+
+/-- `printEnds` as compiled code runs it: a print that takes no pad's place, as almost none does,
+leaves the terminal as it is. Never inlined: `printAdvanceFast` then takes the terminal apart once
+nothing reads it any more, and so in place. -/
+@[noinline]
+private def Vt.printEndsFast (v : Vt) (w : Nat) : Vt :=
+  if (v.modes.insert || v.cursor.x + w ≥ v.cols) && v.rowEnd v.cursor.y == .padded then
+    { v with ends := setEndAt v.ends v.cursor.y .soft }
+  else v
+
+private theorem Vt.printEnds_eq_fast (v : Vt) (w : Nat) : v.printEnds w = v.printEndsFast w := by
+  unfold Vt.printEnds Vt.printEndsFast
+  split <;> rfl
+
+/-- `printAdvance` in place: how the rows end is settled first, so that a terminal only the caller
+holds is updated in place, where `printAdvance`, which still reads `v` as it builds the next one,
+counts each of its fields for every character. -/
+private def Vt.printAdvanceFast (v : Vt) (w : Nat) : Vt :=
+  let v := v.printEndsFast w
+  if v.cursor.x + w ≥ v.cols then
+    { v with
+      cursor :=
+        { v.cursor with
+          x := v.cols - 1, pending := true, armed := v.modes.wrap || v.cursor.armed } }
+  else
+    { v with
+      cursor :=
+        { v.cursor with
+          x := v.cursor.x + w, pending := false, armed := false } }
+
+/-- `Vt.printAdvance` and `Vt.printAdvanceFast` are the same function, so compiled code runs the
+latter: local, as `printAdvance` is private, and before every caller. -/
+private theorem Vt.printAdvance_eq_fast : @Vt.printAdvance = @Vt.printAdvanceFast := by
+  funext v w
+  unfold Vt.printAdvance Vt.printAdvanceFast
+  rw [← Vt.printEnds_eq_fast]
+  rfl
+
+attribute [local csimp] Vt.printAdvance_eq_fast
 
 /-- The codepoint a print actually stores: charset translation, DEC Special Graphics as the
 VT100's table has it (`Ref.decGraphic`), then control neutralization. A named stage so a proof
@@ -2417,6 +2506,41 @@ private def Vt.stepGround (v : Vt) (b : UInt8) : Vt :=
                       u8need := 3, u8acc := b.toNat - 0xF0 }
                   else v.print '\uFFFD'
 
+/-- The state with the UTF-8 decoder holding `acc` and awaiting `need` bytes (`putAt`). -/
+@[noinline]
+private def Vt.holdUtf8 (v : Vt) (need acc : Nat) :
+    Vt := { v with
+    u8need := need, u8acc := acc }
+
+/-- `stepGround` as compiled code runs it: what a byte of a UTF-8 character leaves is built in
+place (`holdUtf8`). -/
+private def Vt.stepGroundFast (v : Vt) (b : UInt8) : Vt :=
+  if b == 0x1B then { v with pstate := .esc }
+  else
+    if b < 0x20 then v.ctl b
+    else
+      if b == 0x7F then v
+      else
+        if b < 0x80 then v.acceptChar b.toNat
+        else
+          if v.u8need != 0 then
+            let acc := min (v.u8acc * 64 + (b.toNat - 0x80)) 2097151
+            if v.u8need == 1 then Vt.acceptChar (v.holdUtf8 0 0) acc
+            else v.holdUtf8 (v.u8need - 1) acc
+          else
+            if b < 0xC2 then v.print '\uFFFD'
+            else
+              if b < 0xE0 then v.holdUtf8 1 (b.toNat - 0xC0)
+              else
+                if b < 0xF0 then v.holdUtf8 2 (b.toNat - 0xE0)
+                else if b < 0xF5 then v.holdUtf8 3 (b.toNat - 0xF0) else v.print '\uFFFD'
+
+/-- `Vt.stepGround` and `Vt.stepGroundFast` are the same function, so compiled code runs the
+latter: local, as `stepGround` is private, and before `step`. -/
+private theorem Vt.stepGround_eq_fast : @Vt.stepGround = @Vt.stepGroundFast := rfl
+
+attribute [local csimp] Vt.stepGround_eq_fast
+
 /-- After ESC, reading the byte folded (`fold`): CAN and SUB cancel it, a C1 byte or FF meets
 `Vt.high`, and a C0 control executes with the ESC still pending, as DEC's parser and xterm read
 it. -/
@@ -2682,6 +2806,29 @@ sequences and characters, a control, DEL, an orphan UTF-8 byte or a sequence's l
 among them, leaves it none, as in xterm; any other keeps what the step left. -/
 private abbrev Vt.settle (prints : Bool) (w : Vt) : Vt :=
   { w with last := if w.pstate == .ground && w.u8need == 0 && !prints then none else w.last }
+
+/-- `w` with no character for REP to repeat (`putAt`). -/
+@[noinline]
+private def Vt.forget (w : Vt) : Vt := { w with last := none }
+
+/-- `settle` as compiled code runs it: a step that leaves REP's character as it is, as each that
+prints does, leaves the terminal as it is, and nothing is built. -/
+private def Vt.settleFast (prints : Bool) (w : Vt) : Vt :=
+  if !prints && w.u8need == 0 && w.pstate == .ground then w.forget else w
+
+/-- `Vt.settle` and `Vt.settleFast` are the same function, so compiled code runs the latter:
+local, as `settle` is private, and before `step`. -/
+private theorem Vt.settle_eq_fast : @Vt.settle = @Vt.settleFast := by
+  funext prints w
+  have h :
+    (w.pstate == .ground && w.u8need == 0 && !prints) =
+      (!prints && w.u8need == 0 && w.pstate == .ground) := by
+    cases prints <;> cases w.pstate == .ground <;> cases w.u8need == 0 <;> rfl
+  unfold Vt.settle Vt.settleFast Vt.forget
+  rw [h]
+  split <;> rfl
+
+attribute [local csimp] Vt.settle_eq_fast
 
 /-- The single-byte step, the emulator's one transition: `feed` folds it. A held C1 byte meets
 the byte first (`Vt.resume`), then the decoder (`Vt.abortUtf8`); a C1 byte held within another

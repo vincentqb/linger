@@ -164,7 +164,9 @@ trap - EXIT HUP TERM
 # check the generated C: each fast twin is still called, outside its own boxed wrapper. A symbol
 # is `lp_<package>_<name>`, whichever package compiled it.
 for twin in Terminal_Vt_Row_mendFast Terminal_Vt_Ring_pushFast Terminal_Vt_Vt_scrollUpPushFast \
-    Terminal_Render_rowAnsiLinear Terminal_Mediation_feedLinear; do
+    Terminal_Vt_Vt_unpadAboveFast Terminal_Vt_Vt_putCellFast Terminal_Vt_Vt_mendRowFast \
+    Terminal_Vt_Vt_lineFeedFast Terminal_Vt_Vt_printAdvanceFast Terminal_Vt_Vt_stepGroundFast \
+    Terminal_Vt_Vt_settleFast Terminal_Render_rowAnsiLinear Terminal_Mediation_feedLinear; do
   # shellcheck disable=SC2086  # one path per word
   awk -v twin="$twin" '
     /^(LEAN_EXPORT|static) .*[)][{]$/ { fn = $0 }
