@@ -280,6 +280,12 @@ def trySpawnPiped (prog : String) (args : Array String) (isolated : Bool) :
   | .error (_, why) =>
     return .error (.notRunnable why)
 
+/-- Open the other end of the pty whose master is open on `master`, by its name (ptsname(3)):
+close-on-exec, and never this process's controlling terminal. While it is open the terminal has not
+closed, so that once no program holds it a read of `master` finds nothing, and never the end, until
+one opens it again. Throws when `master` is no pty's master or its other end does not open. -/
+def ptyPeer (master : UInt32) : IO UInt32 := Boundary.ptyPeer master
+
 /-- (cols, rows) of the tty behind `fd`. Throws when TIOCGWINSZ fails, for example on a
 descriptor that is not a terminal. -/
 def winsizeGet (fd : UInt32) : IO (UInt32 × UInt32) := do

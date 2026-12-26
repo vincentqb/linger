@@ -116,7 +116,10 @@
 # 52: what a child says on its report pipe of an exec that failed, read apart from its start, so
 # that the start of a session's worker waits for no exec, which reads the binary from a disk
 # (`Os.Shell.spawnKeeping`, `Os.Shell.spawnReport`).
-SHIM_CAP=52
+# 53: the other end of a pty by its name (ptsname(3)), opened as no controlling terminal of the
+# opener's (open(2) with O_NOCTTY), so that a session's holder keeps its program's terminal open and
+# hears a program that closed it and opens it again (`Os.Shell.ptyPeer`); Lean core names no pty.
+SHIM_CAP=53
 shim_n="$(code_count 'LEAN_EXPORT' 'packages/os/c/shim.c')"
 [ "$shim_n" -le "$SHIM_CAP" ] \
   || fail "shim grew to $shim_n wrappers (cap $SHIM_CAP); justify the new syscall and bump the cap"

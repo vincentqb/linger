@@ -309,7 +309,7 @@ shim_n="$(grep -c '^PASS ' "$shim_out")"
 # where there is no /proc, as on macOS, the check of `environ`, the three of what a detached
 # start leaves its program and the one of what `awaitHanded` gives where nothing was handed do
 # not run
-if [ -d /proc/self ]; then shim_want=151; else shim_want=145; fi
+if [ -d /proc/self ]; then shim_want=152; else shim_want=146; fi
 [ "$shim_n" -eq "$shim_want" ] \
   || fail "lingertest ran $shim_n checks (expected exactly $shim_want)"
 
@@ -422,7 +422,7 @@ fi
   resume:93:$resume_skips watch:53 title:19:$title_skips graphics:9 robust:86:$robust_skips \
   interop:78:$interop_skips recipes:35 status:51 terminal:41 overview:80:$overview_skips \
   remote:106:$remote_skips shells:3 identity:82 \
-  quiet:7:$quiet_skips upgrade:62:$upgrade_skips crash:27:$crash_skips keyboard:16 rename:24 \
+  quiet:7:$quiet_skips upgrade:62:$upgrade_skips crash:27:$crash_skips keyboard:17 rename:24 \
   api:13 serve:94:$serve_skips table:47 takeover:9:$takeover_skips \
   || fail "live suites (see $logs/linger-*.out)"
 defaults_after="$(default_listing)"

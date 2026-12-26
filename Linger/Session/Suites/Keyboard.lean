@@ -263,6 +263,35 @@ private def interrupted (e : Env) : IO Unit := do
   finally
     e.killAll #[name]
 
+/-- A program none of whose processes holds its terminal for a while, as one that sends its output to
+a file, is heard once one opens it again, as to ask for a password: it reads what was typed meanwhile
+and what is typed then, and runs on however much it writes. Its terminal closes only as it ends,
+since its holder keeps it open (`Os.Shell.ptyPeer`). -/
+private def reopened (e : Env) : IO Unit := do
+  let name := "reopened"
+  let file (what : String) := s!"{e.dir}/{name}.{what}"
+  let script :=
+    s!"echo up; exec < /dev/null > /dev/null 2>&1; : > {shellQuote (file "shut")}\n" ++
+      s!"{untilExists e.dir (file "go")}\n" ++
+      "exec < /dev/tty > /dev/tty 2>&1; echo back; read early; read late\n" ++
+      s!"echo \"$early $late\" > {shellQuote (file "typed")}\n" ++
+      s!"yes | head -c 1000000; : > {shellQuote (file "done")}; exec sleep 1000"
+  try
+    let (up, served) ← started e name #["/bin/sh", "-c", script]
+    served.close
+    let shut ← awaitPath (file "shut")
+    let (earlyRc, _, _) ← e.cli #["send", name, "early\r"]
+    IO.FS.writeFile (file "go") ""
+    let back ← e.awaitCapture name "back"
+    let (lateRc, _, _) ← e.cli #["send", name, "late\r"]
+    let ran ← awaitPath (file "done")
+    let got ← readText (file "typed")
+    expect (up && shut && earlyRc == 0 && back && lateRc == 0 && ran && got == "early late\n")
+        s!"a program that closed its terminal and opened it again is heard, reads what was typed \
+          meanwhile and what is typed then, and runs on (heard {back}, read {got.quote}, ran {ran})"
+  finally
+    e.killAll #[name]
+
 /-- A person types and detaches at once while the session's worker is stopped: the attach leaves,
 and the program reads what they typed, before the worker runs again. -/
 private def leavesWhole (e : Env) : IO Unit := do
@@ -652,8 +681,8 @@ private def lostConnections (e : Env) : IO Unit := do
 def run : IO UInt32 :=
   Env.suite "keyboard" fun e => do
     together
-        [linesServed e, sentFirst e, typedAcross e, interrupted e, leavesWhole e, heldBack e,
-          watchedAcross e, endedAway e false, endedAway e true, detachedElsewhere e,
+        [linesServed e, sentFirst e, typedAcross e, interrupted e, reopened e, leavesWhole e,
+          heldBack e, watchedAcross e, endedAway e false, endedAway e true, detachedElsewhere e,
           lostConnections (← e.apart "lost")]
 
 end Linger.Session.Suites.Keyboard

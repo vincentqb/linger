@@ -75,6 +75,9 @@ private opaque spawnPiped (prog : @& String) (args : @& Array String) (isolated 
 @[extern "linger_spawn_report"]
 private opaque spawnReport (fd : UInt32) : IO (Option String)
 
+@[extern "linger_pty_peer"]
+private opaque ptyPeer (master : UInt32) : IO UInt32
+
 @[extern "linger_winsize_get"]
 private opaque winsizeGet (fd : UInt32) : IO UInt64
 

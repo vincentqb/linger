@@ -23,6 +23,10 @@ rounds (`Hold.Effect.run`). It decides nothing about the session: what the progr
 people type on their lines, each a connection to the keyboard, and what its workers say, and when
 the program is asked to end, its workers say.
 
+The holder keeps the program's terminal open itself (`Os.Shell.ptyPeer`), so that it closes only as
+the program ends: a program may close it in each of its processes and open it again, as one that
+sends its output to a file does to ask for a password, and is then heard, and hears what was typed.
+
 Nothing holds this loop up. The start of a worker waits for no file system: the child waits, whose
 exec reads its binary, and says on a pipe why it could not start (`Os.Shell.spawnKeeping`). A worker
 that crashes is gone at once, whatever memory it held, since none dumps a core (`Os.Shell.noCore`).
@@ -37,7 +41,7 @@ namespace Linger.Session.Shell.Daemon
 
 open Os.Shell (POLLIN POLLOUT POLLERR POLLHUP closedFd close setNonblock read poll write accept
   socketPair signalGroup signalChild sigcont signalRead peekNohang reapNohang monotonicMs
-  spawnKeeping spawnReport noCore nap)
+  spawnKeeping spawnReport ptyPeer noCore nap)
 open Linger.Session (Event Outcome)
 open Linger.Session.Buf (Buf)
 
@@ -248,9 +252,9 @@ structure Holding where
   sent : Nat := 0
   /-- The part of a word the channel gave. -/
   part : ByteArray := .empty
-  /-- Whether the terminal can still be read. Its end of file is not the session's end: a program
-  can exit while its background jobs hold the terminal, and a program can close its terminal and
-  keep running. Only the program's own exit ends the session. -/
+  /-- Whether the terminal can still be read. It closes only where the holder does not keep it open
+  (`keepOpen`), or as the program ends, where the system then revokes it, as macOS does. Its end of
+  file is not the session's end: only the program's own exit ends the session. -/
   ptyOpen : Bool := true
   /-- Whether the terminal last polled hung up, no process holding it open, so that nothing reads
   what it is given until a read of it says that it closed. -/
@@ -663,6 +667,19 @@ def Holding.round (h : Holding) : IO Holding := do
   h := { h with gone }
   h.flush
 
+/-- Keep the program's terminal open from the holder's side (`Os.Shell.ptyPeer`): the descriptor of
+its other end, which the caller closes. Without a signal pipe the terminal's closing is what says
+soon that the program ended (`Process.asks`), so it is left to close. -/
+private def Holding.keepOpen (h : Holding) : IO (Option UInt32) := do
+  if h.signals.isNone then
+    return none
+  match ← (ptyPeer h.ptyFd).toBaseIO with
+  | .ok peer =>
+    return some peer
+  | .error err =>
+    report s!"linger: a program that closes its terminal and opens it again is not heard: {err}"
+    return none
+
 /-- Hold the session of `h` until a worker says that it is over: give the program `owed`, what the
 image this one replaced still owed it, as that image's last round would, start its first worker,
 with the connections `conns` this process was handed, which it then closes, and then a round after
@@ -673,6 +690,7 @@ to the log's writer (`Writers.beginLoop`), and neither it nor what it starts dum
 (`Os.Shell.noCore`): the program, which started before, keeps the limit it was given. -/
 def hold (h : Holding) (exe : String) (conns : List UInt32 := []) (owed : ByteArray := .empty) :
     IO Unit := do
+  let peer ← h.keepOpen
   try
     Writers.beginLoop
     if let .error err← noCore.toBaseIO then
@@ -691,6 +709,8 @@ def hold (h : Holding) (exe : String) (conns : List UInt32 := []) (owed : ByteAr
       close fd
   finally
     close h.ptyFd
+    if let some fd := peer then
+      close fd
     if h.program.taken.isNone then
       discard <| reapNohang h.program.pid
 

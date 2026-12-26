@@ -64,17 +64,17 @@ $group_signals"
 # that can wait on a disk or on another process goes to the writer the session's process names for
 # it. Each module lists what it calls of the os package, which waits on neither: polls, reads and
 # writes of the descriptors it holds, its signals, its terminal's ioctls, the clocks, an upgrade's
-# exec and, the holder's, the start of a worker, whose exec the child waits for. Neither reads,
-# writes or looks up a file, writes a standard stream or starts a process but that worker or a
-# thread but the packing's, which reads nothing but memory, and the worker's calls the closures of
-# the session's files only to hand them to the disk's writer. Linger.Session.Suites.Robust stalls
-# the log and a read of the names directory; these see every call.
+# exec and, the holder's, its terminal's other end, a device, and the start of a worker, whose exec
+# the child waits for. Neither reads, writes or looks up a file, writes a standard stream or starts a
+# process but that worker or a thread but the packing's, which reads nothing but memory, and the
+# worker's calls the closures of the session's files only to hand them to the disk's writer.
+# Linger.Session.Suites.Robust stalls the log and a read of the names directory; these see every call.
 loop_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Daemon/Loop.lean)"
 hold_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Daemon/Hold.lean)"
 loop_opens='open Os.Shell (POLLIN POLLOUT POLLERR POLLHUP closedFd close read poll write writeAll winsizeSet'
 hold_opens='open Os.Shell (POLLIN POLLOUT POLLERR POLLHUP closedFd close setNonblock read poll write accept'
 flat_has "$loop_code" 'open Os[.]Shell [(]POLLIN POLLOUT POLLERR POLLHUP closedFd close read poll write writeAll winsizeSet signalRead echoOf monotonicMs realtimeS execImage[)]' \
-  && flat_has "$hold_code" 'open Os[.]Shell [(]POLLIN POLLOUT POLLERR POLLHUP closedFd close setNonblock read poll write accept socketPair signalGroup signalChild sigcont signalRead peekNohang reapNohang monotonicMs spawnKeeping spawnReport noCore nap[)]' \
+  && flat_has "$hold_code" 'open Os[.]Shell [(]POLLIN POLLOUT POLLERR POLLHUP closedFd close setNonblock read poll write accept socketPair signalGroup signalChild sigcont signalRead peekNohang reapNohang monotonicMs spawnKeeping spawnReport ptyPeer noCore nap[)]' \
   && [ "$(code_count '(^|[^[:alnum:]_.])open Os([[:space:]]|[.]|$)' 'Linger/Session/WorldCode/Daemon/Loop.lean')" -eq 1 ] \
   && [ "$(code_count '(^|[^[:alnum:]_.])open Os([[:space:]]|[.]|$)' 'Linger/Session/WorldCode/Daemon/Hold.lean')" -eq 1 ] \
   && [ -z "$(code_grep '(^|[^[:alnum:]_])Os[.]Shell([^[:alnum:]_]|$)' 'Linger/Session/WorldCode/Daemon/Loop.lean' \

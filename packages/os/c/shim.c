@@ -929,6 +929,17 @@ LEAN_EXPORT lean_obj_res linger_spawn_report(uint32_t fd) {
     return lean_io_result_mk_ok(said);
 }
 
+/* linger_pty_peer : UInt32 -> IO UInt32
+ * The other end of the pty whose master is open on fd, by its name, for reading
+ * and writing, close-on-exec, and never the caller's controlling terminal. */
+LEAN_EXPORT lean_obj_res linger_pty_peer(uint32_t fd) {
+    const char *name = ptsname((int)fd);
+    if (!name) return io_err("ptsname");
+    int peer = open(name, O_RDWR | O_NOCTTY | O_CLOEXEC);
+    if (peer < 0) return io_err("open(pty peer)");
+    return lean_io_result_mk_ok(lean_box_uint32((uint32_t)peer));
+}
+
 /* linger_winsize_get : UInt32 -> IO UInt64   (cols<<32 | rows) */
 LEAN_EXPORT lean_obj_res linger_winsize_get(uint32_t fd) {
     struct winsize ws;

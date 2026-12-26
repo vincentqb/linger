@@ -742,6 +742,28 @@ def testTermOrphaned : IO Unit :=
     Os.Shell.close master
     let _ ← reap pid
 
+/-- While the other end of a pty is open here (`ptyPeer`), a read of its master finds nothing once
+its program closed it, and the end only once it is closed here too. -/
+def testPtyPeer : IO Unit :=
+  IO.FS.withTempDir fun dir => do
+    let shut := dir / "shut"
+    let (pid, master) ←
+      spawnPty 80 24 "/" "/bin/sh"
+          #["-c", "exec < /dev/null > /dev/null 2>&1; : > \"$0\"; exec sleep 1000", shut.toString]
+    let peer ← ptyPeer master
+    setNonblock master
+    let deadline := (← monotonicMs) + hangMs
+    while !(← shut.pathExists) && (← monotonicMs) < deadline do
+      IO.sleep 20
+    let held ← read master 65536
+    Os.Shell.close peer
+    let ended ← read master 65536
+    check "a pty whose other end is held here is open though its program closed it, and then closed"
+        ((← shut.pathExists) && held.any (·.isEmpty) && ended.isNone)
+    Os.Shell.close master
+    discard <| signalChild pid 9
+    let _ ← reap pid
+
 /-- A zero-length read is not EOF: `read(fd, buf, 0)` returns 0 without testing
 for end of file, and `none` publicly means EOF.
 
@@ -2123,6 +2145,7 @@ def allChecks : IO UInt32 := do
   testTermBackground
   testTermIgnored
   testTermOrphaned
+  testPtyPeer
   testForeground
   testWords
   testUnreadableDir
