@@ -19,12 +19,12 @@ listing that reports no error holds every name its directory holds throughout it
 `Os.Lock.Tells` that `fstat` and `stat` tell the file a descriptor holds from the one a path names,
 `Os.Signal.Group` that a signal to a process group reaches every member, `Os.Signal.Piped` that the
 signal pipe tells each kind of signal that came, none twice in a read, `Os.Dgram.Whole` that
-datagrams sent to a Unix socket's path arrive whole and in order, `Os.Channel.Kept` that a pair of
-sockets gives what was written to it whatever became of the writer, and `Os.Listen.Reports` that
-what `Os.Shell.listening` reports a process listens on is exactly what it holds. Each claim takes
-the behaviour it constrains as a parameter, which no Lean term computes, so its check, a test marked
-`@[tests claim]`, observes it: by sleeping and reading the monotonic clock around each sleep, by
-running a process that execs, by starting a shell with more environment than an exec takes, by
+datagrams sent to a Unix socket's path arrive whole and in order, `Os.Channel.Kept` that a connected
+pair of sockets gives what was written to it whatever became of the writer, and `Os.Listen.Reports`
+that what `Os.Shell.listening` reports a process listens on is exactly what it holds. Each claim
+takes the behaviour it constrains as a parameter, which no Lean term computes, so its check, a test
+marked `@[tests claim]`, observes it: by sleeping and reading the monotonic clock around each sleep,
+by running a process that execs, by starting a shell with more environment than an exec takes, by
 starting this driver with an environment no Lean string holds, which it lists back
 (`environHelper`), by placing names in a directory of their own, eight at once onto one, by flushing
 what it placed and removed there and reading it back from a process started after, by listing a
@@ -32,11 +32,11 @@ directory of thousands of files while a task of its own adds and removes others,
 deleting and creating lock files, by signalling a process group whose members note the signal, by
 signalling this driver, which reads its signal pipe, and makes one and execs itself (`pipedHelper`,
 `pipedExec`, `pipedAdopted`), by sending datagrams to a socket of its own, by starting this driver
-to fill a pair of sockets and kill itself (`channelHelper`), and by holding sockets of every kind
-the claim names, and connections, and closing them. Only this module of the boundary's imports
-Lean's TCP and UDP sockets, which it binds to the loopback address alone. No program module imports
-this one; the package's test driver, `oschecks`, runs its tests, and the programs its checks start.
--/
+to fill a pair of sockets and kill itself (`channelHelper`), by filling a connection and closing it
+before the other end reads, and by holding sockets of every kind the claim names, and connections,
+and closing them. Only this module of the boundary's imports Lean's TCP and UDP sockets, which it
+binds to the loopback address alone. No program module imports this one; the package's test driver,
+`oschecks`, runs its tests, and the programs its checks start. -/
 
 namespace Os.Checks
 
@@ -583,6 +583,50 @@ public def checkChannelKept : IO Unit := do
                 s!"of {sent} bytes a killed process wrote, {read.size} were read, or others")
       finally
         Os.Shell.close mine
+
+/-- A connection gives what was written to it, and then the end, once its writer closed it, whatever
+was unread then: this process connects to a socket of its own, writes to the connection until it
+takes no more and closes it, and the reads of the socket that then takes the connection hold every
+byte that the writes took, in order, and then the end. -/
+@[tests Os.Channel.Kept]
+public def checkConnectionKept : IO Unit := do
+  IO.FS.withTempDir fun dir => do
+      let path := (dir / "line").toString
+      let listener ← Os.Shell.unixListen path
+      try
+        let .ok caller ←
+          Os.Shell.unixConnect path true | throw (IO.userError "the connection was refused")
+        let bytes := channelBytes (4 * 1024 * 1024)
+        let mut sent := 0
+        try
+          repeat
+            match ← Os.Shell.write caller bytes (USize.ofNat sent) with
+            | .wrote 0 | .full | .gone =>
+              break
+            | .wrote n =>
+              sent := sent + n
+        finally
+          Os.Shell.close caller
+        unless 0 < sent do
+          throw (IO.userError "the connection took nothing")
+        let taken ← Os.Shell.accept listener
+        unless 0 ≤ taken do
+          throw (IO.userError s!"the listener accepted nothing: {taken}")
+        let taken := taken.toNatClampNeg.toUInt32
+        let mut read := ByteArray.empty
+        try
+          repeat
+            match ← Os.Shell.read taken 65536 with
+            | some more =>
+              read := read ++ more
+            | none =>
+              break
+        finally
+          Os.Shell.close taken
+        unless read == channelBytes sent do
+          throw (IO.userError s!"of {sent} bytes written, {read.size} were read, or others")
+      finally
+        Os.Shell.close listener
 
 /-- The number of SIGCHLD, which tells a process that a child ended and which the signal pipe tells
 as 0: 17 on Linux, 20 on macOS. -/

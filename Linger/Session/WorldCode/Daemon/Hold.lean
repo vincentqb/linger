@@ -13,29 +13,31 @@ public section
 /-! # Linger.Session.Shell.Daemon.Hold — the loop of a session's holder
 
 A session's holder is the daemon that started its program, or took it over: it keeps the program,
-its terminal, the socket its notifications come to and its own signal pipe, and nothing else of the
-session (`Linger/Session/CoreSpec/Hold.lean`). It starts a worker, its child, which holds the
-listener, the locks and the terminal's descriptor as well and does all the rest
-(`Daemon/Loop.lean`), and tells it what it reads, as linger's holder says (`Session.holder`), in
-linger's words (`Session.talk`). When the worker ends, however it ends, the holder starts another at
-once, and once two in a row failed it naps between them as after failed rounds
-(`Hold.Effect.run`). It decides nothing about the session: what the program is given, and when it is
-asked to end, its workers say.
+its terminal, the session's keyboard, the socket the program's notifications come to and its own
+signal pipe, and nothing else of the session (`Linger/Session/CoreSpec/Hold.lean`). It starts a
+worker, its child, which holds the listener, the locks and the terminal's descriptor as well and
+does all the rest (`Daemon/Loop.lean`), and tells it what it reads, as linger's holder says
+(`Session.holder`), in linger's words (`Session.talk`). When the worker ends, however it ends, the
+holder starts another at once, and once two in a row failed it naps between them as after failed
+rounds (`Hold.Effect.run`). It decides nothing about the session: what the program is given is what
+people type on their lines, each a connection to the keyboard, and what its workers say, and when
+the program is asked to end, its workers say.
 
 Nothing holds this loop up. The start of a worker waits for no file system: the child waits, whose
 exec reads its binary, and says on a pipe why it could not start (`Os.Shell.spawnKeeping`). A worker
 that crashes is gone at once, whatever memory it held, since none dumps a core (`Os.Shell.noCore`).
-The loop writes to its worker, which may be stopped or busy, only what the
-worker's socket takes at once, and keeps the rest; and it leaves the program's output in the
-terminal once it has read as much ahead of the worker as it does, as any slow reader of a terminal
-does. Its log's lines go to the log's thread, which it tries again to start while it cannot
+The loop writes to its worker, which may be stopped or busy, only what the worker's socket takes at
+once, and keeps the rest; it leaves the program's output in the terminal once it has read as much
+ahead of the worker as it does, as any slow reader of a terminal does; and it leaves what is typed
+on its lines, whose clients then wait, once the program has as much of it yet to read as the holder
+keeps. Its log's lines go to the log's thread, which it tries again to start while it cannot
 (`Writers`). -/
 
 namespace Linger.Session.Shell.Daemon
 
-open Os.Shell (POLLIN POLLOUT POLLERR POLLHUP close setNonblock read poll write socketPair
-  signalGroup signalChild sigcont signalRead peekNohang reapNohang monotonicMs spawnKeeping
-  spawnReport noCore nap)
+open Os.Shell (POLLIN POLLOUT POLLERR POLLHUP closedFd close setNonblock read poll write accept
+  socketPair signalGroup signalChild sigcont signalRead peekNohang reapNohang monotonicMs
+  spawnKeeping spawnReport noCore nap)
 open Linger.Session (Event Outcome)
 open Linger.Session.Buf (Buf)
 
@@ -108,8 +110,25 @@ def Rounds.after (r : Rounds) : IO Rounds := do
   return { failure := none, streak := some streak, told := if tell then some now else r.told,
            untold := if tell then 0 else untold }
 
-/-- poll(2) skips a negative descriptor: a slot that watches nothing holds this one. -/
-def closedFd : UInt32 := 0xFFFFFFFF
+/-! ## The connections a listener takes -/
+
+/-- Retry admission without spinning on a readable listener under resource pressure. -/
+def acceptRetryMs : Nat := 1000
+
+/-- The next connection a client opened to the nonblocking listener `fd`, nonblocking itself, or
+`none` when none waits. A failure throws, as that of a process that has no descriptor left for it,
+and leaves no connection open. -/
+def takeConn (fd : UInt32) : IO (Option UInt32) := do
+  let taken ← accept fd
+  if taken < 0 then
+    return none
+  let conn := taken.toUInt64.toUInt32
+  try
+    setNonblock conn
+  catch err =>
+    close conn
+    throw err
+  return some conn
 
 /-! ## The program -/
 
@@ -195,13 +214,22 @@ structure Holding where
   /-- The datagram socket at the path the program's `NOTIFY_SOCKET` names, or `none` when it could
   not be made. -/
   notifyFd : Option UInt32 := none
+  /-- The session's keyboard, the nonblocking socket on which each client that types opens a line of
+  its own, or `none` when it could not be made: what people type then comes through the worker. -/
+  keysFd : Option UInt32 := none
+  /-- The open lines, each the nonblocking descriptor of its connection, whose number names it to
+  the holder's machine. -/
+  lines : List UInt32 := []
+  /-- When the next line may be taken, after one could not be. -/
+  acceptAfter : Option Nat := none
   /-- The descriptors each worker holds as well, at the same numbers. -/
   handed : Array UInt32
   /-- The words that come first in a worker's command line (`Paths.childArgs`). -/
   childArgs : List String := []
-  /-- What the program was given and has yet to read. It starts empty and is sealed, and its workers
-  keep it within `ptyInCap`, dropping what would pass it before they say it (`queuePty`), so that
-  this end drops none. -/
+  /-- What the program was given and has yet to read. It starts empty and is sealed. This end drops
+  none of it: the workers keep what their rounds give within `ptyInCap`, dropping what would pass it
+  before they say it (`queuePty`), and what is typed stays on its line once the program has as much
+  of it yet to read as the holder keeps (`Session.holder.hears`). -/
   input : Buf := Session.queue.empty
   /-- The holder's nonblocking end of its worker's channel, `none` while it has no worker. -/
   chan : Option UInt32 := none
@@ -252,8 +280,13 @@ structure Holding where
   /-- The rounds that failed. -/
   rounds : Rounds := {}
 
-/-- The most bytes the holder's small chunks to its worker join into. -/
+/-- The most bytes the holder's small chunks to its worker join into, and one read of its takes. -/
 private def chunkCap : Nat := 65536
+
+/-- How many lines the holder keeps open at once, more than the clients a session lets in
+(`maxClients`). One more waits at the keyboard for one of them to close, and what is typed on it
+with it. -/
+def linesCap : Nat := 64
 
 /-- The holding once its channel also owes `bytes`: joined to the chunk before them while both are
 small, so that small words go in one write, and else a chunk of their own, which nothing copies. -/
@@ -269,7 +302,8 @@ private def Holding.perform (h : Holding) : Hold.Effect → IO Holding
       return h
     return (Session.talk.tell word).foldl Holding.owe h
   | .give bytes => do
-    -- its workers count what the program is owed and drop what would pass the cap
+    -- the workers count what their rounds gave and drop what would pass their cap, and what is
+    -- typed waits on its line: nothing is dropped here
     let (input, dropped) :=
       Session.queue.offer (Session.queue.owed h.input + bytes.size) h.input bytes
     if dropped then
@@ -291,6 +325,12 @@ private def Holding.perform (h : Holding) : Hold.Effect → IO Holding
         napped, due := some (exe, (← monotonicMs) + napped.getD 0) }
   | .over => do
     return { h with over := true }
+  | .answer line typed => do
+    let fd := UInt32.ofNat line
+    -- a client that is gone reads no answer
+    discard <| (write fd (Session.talk.answer typed) 0).toBaseIO
+    close fd
+    return { h with lines := h.lines.erase fd }
 
 /-- What the holder's machine does about what it hears (`Session.holder`), done. -/
 private def Holding.hear (h : Holding) (e : Hold.Event) : IO Holding := do
@@ -422,9 +462,72 @@ private def Holding.feed (h : Holding) : IO Holding := do
     return h
   { h with input := Session.queue.advance h.input wrote }.hear (.took wrote)
 
-/-- How many reads of the terminal a round makes, and the program's last output may take once it has
-ended. -/
+/-- How many reads of the terminal, and of the worker's channel, a round makes, and the program's
+last output may take once it has ended. -/
 private def readsPerRound : Nat := 16
+
+/-- Hear the words the worker's channel holds, all of them: a pair of sockets holds less than a
+round reads. So what a round gave the program, which its client may have seen done, comes before
+what that client then typed, which the holder reads after. -/
+private def Holding.listen (h : Holding) : IO Holding := do
+  let mut h := h
+  for _ in [0:readsPerRound] do
+    let some chan := h.chan | break
+    match ← (read chan (USize.ofNat chunkCap)).toBaseIO with
+    | .ok (some bytes) =>
+      let part := h.part
+      h := { h with part := .empty }
+      match Session.talk.said (part ++ bytes) with
+      | some (words, part) =>
+        h := { h with part }
+        for word in words do
+          if let .here _ := word then
+            h := { (← h.unstarted).1 with startedAt := ← monotonicMs }
+          h ← h.hear (.said word)
+      | none =>
+        h ← h.bury "said what is no word"
+      if bytes.size < chunkCap then
+        break
+    | _ =>
+      h ← h.bury "ended"
+  return h
+
+/-- Take the lines that clients opened, while there is room for them (`linesCap`). When one cannot
+be taken, they wait at the keyboard, with what is typed on them, for the next try, `acceptRetryMs`
+later. -/
+private def Holding.admit (h : Holding) : IO Holding := do
+  let some keysFd := h.keysFd | return h
+  let mut h := h
+  for _ in [h.lines.length:linesCap] do
+    match ← (takeConn keysFd).toBaseIO with
+    | .ok (some fd) =>
+      h ←
+        { h with
+                lines := h.lines ++ [fd], acceptAfter := none }.hear
+            (.opened fd.toNat)
+    | .ok none =>
+      break
+    | .error err =>
+      if h.acceptAfter.isNone then
+        report s!"linger: what is typed on a new line waits; retrying: {err}"
+      h := { h with acceptAfter := some ((← monotonicMs) + acceptRetryMs) }
+      break
+  return h
+
+/-- Read what was typed on `lines`, the lines that have something to read, one read of each, in the
+order of their turns, while the holder reads them (`Session.holder.hears`): the last may have typed
+as much as it keeps. A line whose client types no more on it, or is gone, is answered. -/
+private def Holding.hearTyping (h : Holding) (lines : List UInt32) : IO Holding := do
+  let mut h := h
+  for fd in lines do
+    if (Session.holder.hears h.kept).contains fd.toNat then
+      match ← (read fd (USize.ofNat chunkCap)).toBaseIO with
+      | .ok (some bytes) =>
+        unless bytes.isEmpty do
+          h ← h.hear (.typed fd.toNat bytes)
+      | _ =>
+        h ← h.hear (.left fd.toNat)
+  return h
 
 /-- Read what the terminal holds, a bounded number of reads, each an item, while the holder reads
 (`Holder.reads`), or, with `last`, whether or not it does. -/
@@ -447,9 +550,10 @@ private def Holding.drain (h : Holding) (last : Bool := false) : IO Holding := d
       break
   return h
 
-/-- One poll round: the holder reads what its worker says and does it, reads the program's output,
-its notifications, a stop and its end, telling its worker each, and writes to both what they take.
-It sleeps until one of them has something, until its next worker is due, or until the next try to
+/-- One poll round: the holder reads what its worker says and does it, reads what is typed and gives
+it to the program at once, reads the program's output, its notifications, a stop and its end,
+telling its worker each, and writes to the worker what it takes. It sleeps until one of them has
+something, until its next worker is due, until it may take a line again, or until the next try to
 start its log's thread where that could not start (`Writers.restart`). -/
 def Holding.round (h : Holding) : IO Holding := do
   let P := Linger.Session.process
@@ -473,43 +577,47 @@ def Holding.round (h : Holding) : IO Holding := do
   -- a program the daemon took over is not its child, whose end no signal tells: its pidfd does
   let watchTaken := h.ending.isNone && h.program.taken.isSome
   let owes := decide (h.next < h.out.size)
+  -- the keyboard while there is room for a line, and the lines the holder reads: one it leaves
+  -- unread, whose client may be gone, would never let the poll sleep
+  let admits := h.lines.length < linesCap && h.acceptAfter.all (now ≥ ·)
+  if let some retryAt := h.acceptAfter then
+    if now < retryAt then
+      deadlines := retryAt :: deadlines
+  let lines := (Session.holder.hears h.kept).map UInt32.ofNat
   let fds : Array UInt32 :=
     #[h.chan.getD closedFd, if h.ptyOpen && pty != 0 then h.ptyFd else closedFd,
-      if watchSignals then h.signals.getD closedFd else closedFd,
-      if reads then h.notifyFd.getD closedFd else closedFd,
-      if watchTaken then (h.program.taken.map (·.fd)).getD closedFd else closedFd]
+        if watchSignals then h.signals.getD closedFd else closedFd,
+        if reads then h.notifyFd.getD closedFd else closedFd,
+        if watchTaken then (h.program.taken.map (·.fd)).getD closedFd else closedFd,
+        if admits then h.keysFd.getD closedFd else closedFd] ++
+      lines.toArray
   let evts : Array UInt32 :=
-    #[POLLIN ||| (if owes then POLLOUT else 0), pty, POLLIN, POLLIN, POLLIN]
+    #[POLLIN ||| (if owes then POLLOUT else 0), pty, POLLIN, POLLIN, POLLIN, POLLIN] ++
+      Array.replicate lines.length POLLIN
   let some' : UInt32 := POLLIN ||| POLLHUP ||| POLLERR
   -- a poll that fails finds nothing ready but the signal pipe and the program's pidfd, which the
   -- round reads without waiting, so that a stop and the program's end are heard all the same
   let mut revs : Array UInt32 :=
-    #[0, 0, if watchSignals then POLLIN else 0, 0, if watchTaken then POLLIN else 0]
+    ((Array.replicate fds.size 0).set! 2 (if watchSignals then POLLIN else 0)).set! 4
+      (if watchTaken then POLLIN else 0)
   try
     revs ← poll fds evts (P.pollTimeout now deadlines)
   catch err =>
     h := { h with rounds := h.rounds.fails s!"its poll failed: {err}" }
-  -- the worker
+  -- the worker, whose words come before what is typed (`Holding.listen`)
   if revs[0]! &&& some' != 0 then
-    if let some chan := h.chan then
-      match ← (read chan (USize.ofNat chunkCap)).toBaseIO with
-      | .ok (some bytes) =>
-        let part := h.part
-        h := { h with part := .empty }
-        match Session.talk.said (part ++ bytes) with
-        | some (words, part) =>
-          h := { h with part }
-          for word in words do
-            if let .here _ := word then
-              h := { (← h.unstarted).1 with startedAt := now }
-            h ← h.hear (.said word)
-        | none =>
-          h ← h.bury "said what is no word"
-      | _ =>
-        h ← h.bury "ended"
+    h ← h.listen
   -- the program, whose terminal a round that asked nothing of it says nothing of
   if fds[1]! != closedFd then
     h := { h with hung := revs[1]! &&& POLLHUP != 0 }
+  -- what is typed, which the program is given before the round reads any more of its output
+  if revs[5]! &&& some' != 0 then
+    h ← h.admit
+  h ←
+    h.hearTyping
+        ((lines.zip (revs.toList.drop 6)).filterMap fun (fd, r) =>
+          if r &&& some' != 0 then some fd else none)
+  h ← h.feed
   let mut closed := false
   if reads && revs[1]! &&& some' != 0 then
     h ← h.drain
@@ -553,7 +661,6 @@ def Holding.round (h : Holding) : IO Holding := do
     h ← h.hear (.read e)
   let gone ← h.gone.filterM fun pid => return (← reapNohang pid) == .running
   h := { h with gone }
-  h ← h.feed
   h.flush
 
 /-- Hold the session of `h` until a worker says that it is over: give the program `owed`, what the
@@ -580,6 +687,8 @@ def hold (h : Holding) (exe : String) (conns : List UInt32 := []) (owed : ByteAr
     while !h.over do
       h ← h.round
       h := { h with rounds := ← h.rounds.after }
+    for fd in h.lines do
+      close fd
   finally
     close h.ptyFd
     if h.program.taken.isNone then

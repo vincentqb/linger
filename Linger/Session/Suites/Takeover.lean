@@ -252,7 +252,10 @@ private def takenChecks (e : Env) (pidfds takes : Bool) : IO Unit := do
       let failed := has err (Linger.App.Api.takeoverFailed name "")
       if takes then
         let killed ← ended
-        let shown ← e.awaitCapture name "got-probe"
+        let line ← e.line name
+        writeAll line "typed\n".toUTF8
+        close line
+        let shown ← ["got-probe", "got-typed"].allM (e.awaitCapture name)
         expect
             (rc == 0 && !failed && killed == some (128 + 9) &&
               (← e.info name "pid") == some (toString ancient.program) &&
@@ -261,8 +264,8 @@ private def takenChecks (e : Env) (pidfds takes : Bool) : IO Unit := do
               !(← hasEnded ancient.program))
             s!"a send to a session whose daemon a linger from before handoffs started takes the \
             session over: the replaced daemon ends by SIGKILL, and a daemon of this build serves \
-            the same program, which its record names and whose output its screen shows \
-            (exit {rc}, the old daemon {killed}: {err.trimAscii})"
+            the same program, which its record names, which reads what is typed at its keyboard and \
+            whose output its screen shows (exit {rc}, the old daemon {killed}: {err.trimAscii})"
       else
         let cond :=
           if pidfds then rc == 3 && has out (fallbackProbe.fallbackLine ["send", name, "probe\n"])

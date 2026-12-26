@@ -2102,6 +2102,11 @@ def Env.served (e : Env) (name : String) (extra : Array (String × Option String
     holder.close
     throw err
 
+/-- A line to the keyboard of the session `name`, as an attach opens one, which the caller closes:
+what is written there is typed at the session, with no worker of its between. -/
+def Env.line (e : Env) (name : String) : IO UInt32 := do
+  connectedOr s!"a line to '{name}'" (← unixConnect s!"{e.dir}/{name}.keys")
+
 /-- The pid of the holder of the session `name`, its program's parent, judged one of this suite's
 own while pinned: for a check that compares it, as every worker of the session keeps it. -/
 def Env.holderPid (e : Env) (name : String) : IO (Option UInt32) := do

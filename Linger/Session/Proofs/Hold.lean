@@ -21,8 +21,8 @@ their kills, which `Theorems/Workers.lean` states.
 * `talk_exact`, `talk_frozen`, `talk_refuses`: what a position of the bytes holds (`At`), each
   reader of the format at it, a note of any events a connection's bytes brought read back, a word
   whole and a word cut short, each word's bytes and each event's, and bytes of no kind known.
-* `rounds_done_once`, `holder_tells`, `worker_follows`: the holder's machine keeps to the ledger of
-  what it heard (`Ledger.hear`), step by step (`Keeps`).
+* `asked_done_once`, `typing_waits_for_program`, `lines_answered`, `holder_tells`, `worker_follows`:
+  the holder's machine keeps to the ledger of what it heard (`Ledger.hear`), step by step (`Keeps`).
 * `workers_cost_nothing`: a base and the notes since lead to the session that every round said led
   to (`Tells`).
 * `no_item_sticks`: when a holder reads, how much a worker takes and what it passes over. -/
@@ -816,11 +816,44 @@ theorem note_size (e : Session.Event) : (eventParts e).2.size < (note [e]).size 
 theorem begun_begins (id : String) (chan : Nat) (held : Bool) :
     begun (begins id chan held) = some (id, chan, held) := by cases held <;> simp [begins, begun]
 
+theorem answer_bytes (typed : Nat) : (answer typed).data.toList = wNat typed := natB_bytes typed
+
+theorem answered_answer (typed : Nat) : answered (answer typed) = some typed := by
+  have h : At (answer typed) 0 (wNat typed ++ []) := by
+    have := at_start (answer typed)
+    rwa [answer_bytes, ← List.append_nil (wNat typed)] at this
+  obtain ⟨j, read, -⟩ := rNatB_at h
+  simp [answered, read]
+
+/-- Less than a number is read as none. -/
+theorem answered_part {typed n : Nat} (short : n < (answer typed).size) :
+    answered ((answer typed).data.toList.take n).toByteArray = none := by
+  cases read : rNatB ((answer typed).data.toList.take n).toByteArray 0 with
+  | none => simp [answered, read]
+  | some p =>
+    exfalso
+    have reads := rNatB_mirrors ((answer typed).data.toList.take n).toByteArray 0
+    rw [read, toByteArray_toList, List.drop_zero, answer_bytes] at reads
+    have whole := rNat_more (more := (wNat typed).drop n) reads.symm
+    have all := rt_nat typed []
+    rw [List.append_nil] at all
+    rw [List.take_append_drop, all] at whole
+    simp only [Option.some.injEq, Prod.mk.injEq] at whole
+    have none := (List.append_eq_nil_iff.mp whole.2.symm).2
+    have long := List.drop_eq_nil_iff.mp none
+    rw [← bytes_length, answer_bytes] at short
+    omega
+
 /-- **A holder and its worker hear each other exactly.** -/
 theorem talk_exact_holds (read : List UInt8 → List UInt8) (kept : Os.Channel.Kept read) :
     TalkExact talk eventNotes wire read :=
-  ⟨heardWhole kept told_framed, heardWhole kept said_framed, begun_begins, fun events fed =>
-    eventsOf_note events fed⟩
+  ⟨heardWhole kept told_framed, heardWhole kept said_framed, fun typed =>
+    ⟨by
+      rw [kept]
+      exact (congrArg answered (toByteArray_back (answer typed))).trans (answered_answer typed),
+      fun n short => by
+      rw [kept]; exact answered_part short⟩,
+    begun_begins, fun events fed => eventsOf_note events fed⟩
 
 /-- What the bytes that say one word are. -/
 theorem bytesOf_one {α : Type} (say : α → List ByteArray) (w : α) :
@@ -859,11 +892,14 @@ theorem note1_bytes : note asked1 = Frozen.note1.toByteArray := by decide +kerne
 /-- **The talk of a holder and its worker never changes.** -/
 theorem talk_frozen_holds : TalkFrozen talk eventNotes wire := by
   refine
-    ⟨rfl, fun _ _ => rfl, fun _ _ _ => rfl, fun word => ?_, fun word => ?_, fun events => ?_, ?_⟩
+    ⟨rfl, fun _ _ => rfl, fun _ _ _ => rfl, fun word => ?_, fun word => ?_, fun typed => ?_,
+      fun events => ?_, ?_⟩
   · change bytesOf tell [word] = word.bytes
     rw [bytesOf_one, (told_framed word).bytes, told_bytes]
   · change bytesOf say [word] = word.bytes
     rw [bytesOf_one, (said_framed word).bytes, said_bytes]
+  · change (answer typed).data.toList = _
+    rw [answer_bytes, Handoff.count_eq_wNat]
   · change (note events).data.toList = _
     rw [note_bytes, List.flatMap_map]
     simp only [event_bytes]
@@ -948,26 +984,57 @@ theorem talk_refuses_holds : TalkRefuses talk eventNotes worker := by
 
 /-! ## The holder -/
 
-theorem roundsOf_cons (e : Event) (heard : List Event) :
-    roundsOf (e :: heard) = roundsOf [e] ++ roundsOf heard := by
-  simp only [roundsOf, List.filterMap_cons, List.filterMap_nil]
-  split <;> simp
+/-- What closes lines does nothing to the program. -/
+theorem answers_deeds (lines : List (Nat × Nat)) :
+    (lines.map fun line => Effect.answer line.1 line.2).flatMap Effect.deeds = [] := by
+  induction lines with
+  | nil => rfl
+  | cons line lines ih => simpa [Effect.deeds] using ih
 
-/-- **What a round does to the program is done once**, whatever state the holder is in. -/
-theorem step_deeds (s : State) (e : Event) :
-    (step s e).2.flatMap Effect.deeds = (roundsOf [e]).flatMap Round.deeds := by
+/-- Bytes that are none give no byte. -/
+theorem empty_list {b : ByteArray} (none : b.isEmpty = true) : b.data.toList = [] := by
+  rw [← List.length_eq_zero_iff, bytes_length]
+  simpa [ByteArray.isEmpty] using none
+
+/-- What closes lines tells no worker anything. -/
+theorem answers_told (lines : List (Nat × Nat)) :
+    (lines.map fun line => Effect.answer line.1 line.2).filterMap Effect.told? = [] := by
+  induction lines with
+  | nil => rfl
+  | cons line lines ih =>
+    rw [List.map_cons, List.filterMap_cons]
+    exact ih
+
+/-- What closes lines starts no worker and does not end the holder. -/
+theorem answers_staffs (lines : List (Nat × Nat)) :
+    (lines.map fun line => Effect.answer line.1 line.2).filter Effect.staffs = [] := by
+  induction lines with
+  | nil => rfl
+  | cons line lines ih => simpa [Effect.staffs] using ih
+
+/-- What closes lines answers each of them. -/
+theorem answers_answered (lines : List (Nat × Nat)) :
+    (lines.map fun line => Effect.answer line.1 line.2).filterMap Effect.answer? = lines := by
+  induction lines with
+  | nil => rfl
+  | cons line lines ih => simpa [Effect.answer?] using ih
+
+/-- **What is asked of the program is done as it is heard, once**, whatever state the holder is in.
+-/
+theorem step_deeds (s : State) (e : Event) : (step s e).2.flatMap Effect.deeds = e.deeds := by
   cases e with
   | read item =>
     simp only [step]
     split
     · rfl
-    · split <;> rfl
+    · rw [List.flatMap_append, answers_deeds]
+      split <;> rfl
   | said word =>
     cases word with
     | here
       exe =>
       simp only [step, List.flatMap_cons, Effect.deeds, List.nil_append, List.flatMap_map]
-      simp [roundsOf]
+      simp [Event.deeds]
     | alone => rfl
     | round
       r =>
@@ -978,11 +1045,8 @@ theorem step_deeds (s : State) (e : Event) :
       simp only [step, List.flatMap_append, asks]
       split
       · rename_i none
-        have : r.input.data.toList = [] := by
-          rw [← List.length_eq_zero_iff, bytes_length]
-          simpa [ByteArray.isEmpty] using none
-        simp [roundsOf, Round.deeds, this]
-      · simp [roundsOf, Round.deeds, Effect.deeds]
+        simp [Event.deeds, Round.deeds, empty_list none]
+      · simp [Event.deeds, Round.deeds, Effect.deeds]
     | base after packed => rfl
     | pause => rfl
     | over => rfl
@@ -992,17 +1056,110 @@ theorem step_deeds (s : State) (e : Event) :
   | died soon =>
     simp only [step]
     split <;> rfl
+  | opened line =>
+    simp only [step]
+    split <;> rfl
+  | typed line input =>
+    simp only [step]
+    split
+    · rename_i none
+      simp [Event.deeds, empty_list none]
+    · simp [Event.deeds, Effect.deeds]
+  | left line =>
+    simp only [step]
+    rw [answers_deeds]
+    rfl
 
-theorem rounds_done_once_holds : RoundsDoneOnce holder := by
+theorem asked_done_once_holds : AskedDoneOnce holder := by
   intro exe own base heard
   change (trace step (State.begin exe own base) heard).2.flatMap Effect.deeds = _
   generalize State.begin exe own base = s
   induction heard generalizing s with
   | nil => rfl
-  | cons e heard
-    ih =>
-    rw [roundsOf_cons, List.flatMap_append, ← ih (step s e).1, ← step_deeds s e]
+  | cons e heard ih =>
+    rw [List.flatMap_cons, ← ih (step s e).1, ← step_deeds s e]
     simp only [trace, List.flatMap_append]
+
+/-- The bytes that runs stand for: of each, whether it was typed. -/
+def spread (runs : List (Bool × Nat)) : List Bool :=
+  runs.flatMap fun run => List.replicate run.2 run.1
+
+theorem spread_cons (run : Bool × Nat) (runs : List (Bool × Nat)) :
+    spread (run :: runs) = List.replicate run.2 run.1 ++ spread runs := rfl
+
+theorem spread_queued (typed : Bool) (n : Nat) (runs : List (Bool × Nat)) :
+    spread (queued typed n runs) = spread runs ++ List.replicate n typed := by
+  induction runs with
+  | nil =>
+    simp only [queued]
+    split
+    · rename_i none
+      simp [none, spread]
+    · simp [spread]
+  | cons run rest ih =>
+    obtain ⟨kind, m⟩ := run
+    cases rest with
+    | nil =>
+      simp only [queued]
+      split
+      · rename_i same
+        simp [spread, same, List.replicate_append_replicate]
+      · split
+        · rename_i none
+          simp [none]
+        · simp [spread]
+    | cons next
+      rest =>
+      have on :
+        queued typed n ((kind, m) :: next :: rest) = (kind, m) :: queued typed n (next :: rest) :=
+        rfl
+      rw [on, spread_cons, ih, ← List.append_assoc, ← spread_cons]
+
+theorem spread_readOf (n : Nat) (runs : List (Bool × Nat)) :
+    spread (readOf n runs).1 = (spread runs).drop n ∧
+      (readOf n runs).2 = ((spread runs).take n).count false := by
+  induction runs generalizing n with
+  | nil => simp [readOf, spread]
+  | cons run rest ih =>
+    obtain ⟨typed, m⟩ := run
+    simp only [readOf]
+    split
+    · rename_i part
+      rw [spread_cons, spread_cons]
+      refine ⟨?_, ?_⟩
+      · rw [List.drop_append_of_le_length
+            (by
+              simp; omega)]
+        simp
+      · rw [List.take_append_of_le_length
+            (by
+              simp; omega),
+          List.take_replicate, show min n m = n by omega]
+        cases typed <;> simp [List.count_replicate]
+    · rename_i whole
+      obtain ⟨left, others⟩ := ih (n - m)
+      rw [spread_cons, List.drop_append, List.take_append]
+      refine ⟨?_, ?_⟩
+      · simp only [List.length_replicate, List.drop_replicate, left]
+        simp [show m - n = 0 by omega]
+      · simp only [others, List.length_replicate, List.take_replicate, List.count_append,
+          show min n m = m by omega]
+        cases typed <;> simp [List.count_replicate]
+
+theorem countOf_spread (typed : Bool) (runs : List (Bool × Nat)) :
+    countOf typed runs = (spread runs).count typed := by
+  have from_ (n : Nat) :
+    runs.foldl (fun n run => if run.1 = typed then n + run.2 else n) n =
+      n + (spread runs).count typed := by
+    induction runs generalizing n with
+    | nil => rfl
+    | cons run rest
+      ih =>
+      rw [List.foldl_cons, ih, spread_cons, List.count_append, List.count_replicate]
+      by_cases same : run.1 = typed
+      · simp [same, Nat.add_assoc]
+      · simp [same]
+  rw [countOf, from_, Nat.zero_add]
 
 theorem Waiting.toList_eq (w : Waiting) : w.toList = w.all.toList.drop w.gone := by
   have within := w.within
@@ -1040,7 +1197,8 @@ structure Keeps (s : State) (l : Ledger) : Prop where
   own : s.own = l.own
   ended : s.ended = l.ended
   discarded : s.discarded = l.discarded
-  owed : s.owed = l.owed
+  queue : spread s.queue = l.queue
+  lines : s.lines = l.lines
   talking : s.talking = l.talking
   served : s.served = l.served
   alone : s.alone = l.alone
@@ -1069,6 +1227,12 @@ theorem Keeps.drops {s : State} {l : Ledger} (h : Keeps s l) (e : Session.Event)
 
 theorem Keeps.next {s : State} {l : Ledger} (h : Keeps s l) : s.next = l.next := by
   simp only [State.next, Ledger.next, h.failed, h.exe]
+
+theorem Keeps.owed {s : State} {l : Ledger} (h : Keeps s l) : countOf false s.queue = l.owed := by
+  rw [countOf_spread, h.queue, Ledger.owed]
+
+theorem Keeps.hears {s : State} {l : Ledger} (h : Keeps s l) : s.hears = l.hears := by
+  simp only [State.hears, Ledger.hears, countOf_spread, h.queue, h.lines]
 
 theorem Keeps.start {s : State} {l : Ledger} (h : Keeps s l) : s.start = l.start := by
   have waiting : s.items.size = l.waiting.length := by
@@ -1114,7 +1278,8 @@ theorem Keeps.round {s : State} {l : Ledger} (h : Keeps s l) (r : Round) :
       own := rfl
       ended := h.ended
       discarded := by simp only [State.round, Ledger.hear, h.discarded]
-      owed := by simp only [State.round, Ledger.hear, h.owed]
+      queue := by simp only [State.round, Ledger.hear, spread_queued, h.queue]
+      lines := h.lines
       talking := h.talking
       served := rfl
       alone := rfl
@@ -1165,7 +1330,8 @@ theorem Keeps.step {s : State} {l : Ledger} (h : Keeps s l) (e : Event) :
         { h with
           items := by simp [Waiting.toList_push, h.items]
           held := by simp [Ledger.held, h.held, eventNotes]
-          ended := by simp [h.ended] }
+          ended := by simp [h.ended]
+          lines := by simp only [h.lines] }
   | said word =>
     cases word with
     | here exe =>
@@ -1195,8 +1361,34 @@ theorem Keeps.step {s : State} {l : Ledger} (h : Keeps s l) (e : Event) :
       omega
     | pause => exact { h with talking := rfl }
     | over => exact { h with over := rfl }
-  | took bytes => exact { h with owed := by simp only [Hold.step, Ledger.hear, h.owed] }
+  | took bytes =>
+    exact
+      { h with
+        queue := by simp only [Hold.step, Ledger.hear, (spread_readOf bytes s.queue).1, h.queue] }
   | died soon => exact h.died soon
+  | opened line =>
+    by_cases over : l.ended = true
+    · have same : (Hold.step s (.opened line)).1 = s := by simp [Hold.step, h.ended, over]
+      have still : l.hear eventNotes (.opened line) = l := by simp [Ledger.hear, over]
+      rw [same, still]
+      exact h
+    · have more : (Hold.step s (.opened line)).1 = { s with lines := s.lines ++ [(line, 0)] } := by
+        simp only [Hold.step]
+        rw [ite_eq_right
+            (by
+              rw [h.ended]; exact over)]
+      have heard :
+        l.hear eventNotes (.opened line) = { l with lines := l.lines ++ [(line, 0)] } := by
+        simp only [Ledger.hear]
+        rw [ite_eq_right over]
+      rw [more, heard]
+      exact { h with lines := congrArg (· ++ [(line, 0)]) h.lines }
+  | typed line input =>
+    exact
+      { h with
+        queue := by simp only [Hold.step, Ledger.hear, spread_queued, h.queue]
+        lines := by simp only [Hold.step, Ledger.hear, h.lines] }
+  | left line => exact { h with lines := by simp only [Hold.step, Ledger.hear, h.lines] }
 
 theorem Keeps.trace {s : State} {l : Ledger} (h : Keeps s l) (heard : List Event) :
     Keeps (Session.trace Hold.step s heard).1 (heard.foldl (Ledger.hear eventNotes) l) := by
@@ -1225,7 +1417,8 @@ theorem holder_tells_holds : HolderTells eventNotes holder := by
       simp [dropped]
     · rename_i dropped
       simp only [Bool.not_eq_true] at dropped
-      simp only [dropped, Bool.not_false, Bool.and_true]
+      simp only [dropped, Bool.not_false, Bool.and_true, List.filterMap_append, answers_told,
+        List.append_nil]
       split <;> rfl
   | said word =>
     cases word with
@@ -1250,12 +1443,23 @@ theorem holder_tells_holds : HolderTells eventNotes holder := by
     | base _ _
     | pause
     | over => rfl
-  | took bytes =>
-    simp only [step, Ledger.tells, kept.talking]
+  | took
+    bytes =>
+    have some_ (l : List Bool) : (l.count false != 0) = l.contains false := by
+      rw [Bool.eq_iff_iff]
+      simp [List.count_eq_zero]
+    simp only [step, Ledger.tells, kept.talking, (spread_readOf bytes s.queue).2, kept.queue, some_]
     split <;> rfl
   | died soon =>
     simp only [step, Ledger.tells]
     split <;> rfl
+  | opened line =>
+    simp only [step, Ledger.tells]
+    split <;> rfl
+  | typed line input =>
+    simp only [step, Ledger.tells]
+    split <;> rfl
+  | left line => exact answers_told _
 
 /-! ## A worker follows each that ends -/
 
@@ -1270,7 +1474,8 @@ theorem worker_follows_holds : WorkerFollows eventNotes holder := by
     simp only [step, Ledger.staffs]
     split
     · rfl
-    · split <;> rfl
+    · simp only [List.filter_append, answers_staffs, List.append_nil]
+      split <;> rfl
   | said word =>
     cases word with
     | here
@@ -1311,6 +1516,80 @@ theorem worker_follows_holds : WorkerFollows eventNotes holder := by
       (if l.over then [] else [Effect.run _ _]).filter Effect.staffs =
         if l.over then [] else [.run _ _]
     split <;> rfl
+  | opened line =>
+    simp only [step, Ledger.staffs]
+    split <;> rfl
+  | typed line input =>
+    simp only [step, Ledger.staffs]
+    split <;> rfl
+  | left line => exact answers_staffs _
+
+/-! ## What is typed -/
+
+theorem typing_waits_for_program_holds : TypingWaitsForProgram eventNotes holder :=
+  fun exe own base heard => (keeps_after exe own base heard).hears
+
+/-- A session loses no event that ends it. -/
+theorem end_kept {e : Session.Event} (ends : isEnd e = true) : losable e = false := by
+  cases e <;>
+    first
+    | rfl
+    | cases ends
+
+theorem lines_answered_holds : LinesAnswered eventNotes holder := by
+  intro exe own base heard e
+  have kept := keeps_after exe own base heard
+  generalize holder.after exe own base heard = s at kept ⊢
+  generalize Ledger.after eventNotes exe own base heard = l at kept ⊢
+  change (step s e).2.filterMap Effect.answer? = _
+  cases e with
+  | read item =>
+    simp only [step, Ledger.answers]
+    split
+    · rename_i dropped
+      split
+      · rename_i ends
+        simp [end_kept ends] at dropped
+      · rfl
+    · simp only [List.filterMap_append, answers_answered, kept.lines]
+      split <;> rfl
+  | said word =>
+    cases word with
+    | here
+      exe =>
+      simp only [step, Ledger.answers, List.filterMap_cons, Effect.answer?,
+        List.filterMap_eq_nil_iff]
+      intro x mem
+      obtain ⟨item, -, rfl⟩ := List.mem_map.mp mem
+      rfl
+    | round r =>
+      simp only [step, Ledger.answers, List.filterMap_eq_nil_iff, List.mem_append]
+      intro x mem
+      rcases mem with mem | mem
+      · obtain ⟨item, -, rfl⟩ := List.mem_map.mp mem
+        rfl
+      · split at mem
+        · cases mem
+        · rw [List.mem_singleton] at mem
+          subst mem
+          rfl
+    | alone
+    | base _ _
+    | pause
+    | over => rfl
+  | took bytes =>
+    simp only [step, Ledger.answers]
+    split <;> rfl
+  | died soon =>
+    simp only [step, Ledger.answers]
+    split <;> rfl
+  | opened line =>
+    simp only [step, Ledger.answers, kept.ended]
+    split <;> rfl
+  | typed line input =>
+    simp only [step, Ledger.answers]
+    split <;> rfl
+  | left line => simp only [step, Ledger.answers, answers_answered, kept.lines]
 
 /-! ## No item sticks -/
 
@@ -1495,6 +1774,13 @@ theorem Tells.step {s₀ : M.State} {l : Ledger} (h : Tells M s₀ l) {e : Event
     | _ => exact ⟨h.short, h.reads, h.base, h.running⟩
   | took bytes => exact ⟨h.short, h.reads, h.base, h.running⟩
   | died soon => exact ⟨h.short, h.reads, h.base, h.running⟩
+  | opened line =>
+    simp only [Ledger.hear]
+    split
+    · exact h
+    · exact ⟨h.short, h.reads, h.base, h.running⟩
+  | typed line input => exact ⟨h.short, h.reads, h.base, h.running⟩
+  | left line => exact ⟨h.short, h.reads, h.base, h.running⟩
 
 theorem Tells.trace {s₀ : M.State} {l : Ledger} (h : Tells M s₀ l) (heard : List Event)
     (honest : AllHonest M eventNotes s₀ l heard) :
@@ -1562,7 +1848,7 @@ theorem talk_exact_rejects_unheld_holds :
     ¬∀ read : List UInt8 → List UInt8,
         Os.Channel.Kept read → TalkExact (Talk.forgetsHeld talk) eventNotes wire read := by
   intro h
-  have := ((of_kept h).2.2.1 "" 0 true).symm.trans (begun_begins "" 0 false)
+  have := ((of_kept h).2.2.2.1 "" 0 true).symm.trans (begun_begins "" 0 false)
   simp at this
 
 theorem talk_exact_rejects_told_cut_holds :
@@ -1587,11 +1873,17 @@ theorem talk_exact_rejects_said_cut_holds :
   revert cut
   decide +kernel
 
+theorem talk_exact_rejects_answer_cut_holds :
+    ¬∀ read : List UInt8 → List UInt8,
+        Os.Channel.Kept read → TalkExact (Talk.readsCut talk) eventNotes wire read := by
+  intro h
+  exact absurd (((of_kept h).2.2.1 0).2 0 (by decide +kernel)) (by simp [Talk.readsCut])
+
 theorem talk_exact_rejects_events_lost_holds :
     ¬∀ read : List UInt8 → List UInt8,
         Os.Channel.Kept read → TalkExact talk (Notes.losesLast eventNotes) wire read := by
   intro h
-  have noted := (of_kept h).2.2.2 [.checkpointLate] (by simp)
+  have noted := (of_kept h).2.2.2.2 [.checkpointLate] (by simp)
   simp only [Notes.losesLast, eventNotes, eventsOf_note [.checkpointLate] (by simp)] at noted
   simp at noted
 
@@ -1614,16 +1906,20 @@ theorem talk_frozen_rejects_said_renumbered_holds :
   intro h
   exact absurd (h.2.2.2.2.1 .pause) (by decide +kernel)
 
+theorem talk_frozen_rejects_recounted_holds : ¬TalkFrozen (Talk.recounts talk) eventNotes wire := by
+  intro h
+  exact absurd (h.2.2.2.2.2.1 0) (by decide +kernel)
+
 theorem talk_frozen_rejects_events_renumbered_holds :
     ¬TalkFrozen talk (Notes.renumbered eventNotes) wire := by
   intro h
-  exact absurd (h.2.2.2.2.2.1 [.checkpointLate]) (by decide +kernel)
+  exact absurd (h.2.2.2.2.2.2.1 [.checkpointLate]) (by decide +kernel)
 
 theorem talk_frozen_rejects_asks_renumbered_holds :
     ¬TalkFrozen talk (Notes.renumbersAsks eventNotes) (Wire.Codec.renumbersAsks wire) := by
   intro h
-  have noted := h.2.2.2.2.2.2
-  simp only [Notes.renumbersAsks, talk_frozen_holds.2.2.2.2.2.2] at noted
+  have noted := h.2.2.2.2.2.2.2
+  simp only [Notes.renumbersAsks, talk_frozen_holds.2.2.2.2.2.2.2] at noted
   simp [asked1, Notes.swapAsks, Wire.Codec.swapAsks] at noted
 
 /-- The bytes of one frame of no word and no event known. -/
@@ -1647,23 +1943,79 @@ theorem talk_refuses_rejects_events_guess_holds :
 
 /-! ## The wrong holders and workers -/
 
-theorem rounds_done_once_rejects_repeating_holds : ¬RoundsDoneOnce (Holder.repeats holder) := by
+theorem asked_done_once_rejects_repeating_holds : ¬AskedDoneOnce (Holder.repeats holder) := by
   intro h
   exact absurd (h "" false .empty [.said (.round { asks := [.stop] })]) (by decide +kernel)
 
-theorem rounds_done_once_rejects_hanging_up_holds : ¬RoundsDoneOnce (Holder.hangsUp holder) := by
+theorem asked_done_once_rejects_hanging_up_holds : ¬AskedDoneOnce (Holder.hangsUp holder) := by
   intro h
   exact absurd (h "" false .empty [.died false]) (by decide +kernel)
 
-theorem rounds_done_once_rejects_asking_nothing_holds :
-    ¬RoundsDoneOnce (Holder.asksNothing holder) := by
+theorem asked_done_once_rejects_asking_nothing_holds :
+    ¬AskedDoneOnce (Holder.asksNothing holder) := by
   intro h
   exact absurd (h "" false .empty [.said (.round { asks := [.stop] })]) (by decide +kernel)
 
-theorem rounds_done_once_rejects_giving_nothing_holds :
-    ¬RoundsDoneOnce (Holder.givesNothing holder) := by
+theorem asked_done_once_rejects_giving_nothing_holds :
+    ¬AskedDoneOnce (Holder.givesNothing holder) := by
   intro h
   exact absurd (h "" false .empty [.said (.round { input := ⟨#[13]⟩ })]) (by decide +kernel)
+
+theorem asked_done_once_rejects_typing_nothing_holds :
+    ¬AskedDoneOnce (Holder.typesNothing holder) := by
+  intro h
+  exact absurd (h "" false .empty [.typed 0 ⟨#[13]⟩]) (by decide +kernel)
+
+theorem asked_done_once_rejects_typing_through_workers_holds :
+    ¬AskedDoneOnce (Holder.typesThroughWorkers holder) := by
+  intro h
+  exact absurd (h "" false .empty [.typed 0 ⟨#[13]⟩]) (by decide +kernel)
+
+theorem typing_waits_for_program_rejects_through_workers_holds :
+    ¬TypingWaitsForProgram eventNotes (Holder.typesThroughWorkers holder) := by
+  intro h
+  exact absurd (h "" false .empty [.opened 0]) (by decide +kernel)
+
+theorem typing_waits_for_program_rejects_unturned_holds :
+    ¬TypingWaitsForProgram eventNotes (Holder.keepsTurns holder) := by
+  intro h
+  exact absurd (h "" false .empty [.opened 0, .opened 1, .typed 0 ⟨#[13]⟩]) (by decide +kernel)
+
+/-- A byte array of as many bytes as a holder keeps typed for its program. -/
+theorem typed_much : ∃ input : ByteArray, typeAhead ≤ input.size :=
+  ⟨⟨Array.replicate typeAhead 0⟩, by simp [ByteArray.size]⟩
+
+theorem typing_waits_for_program_rejects_unbounded_holds :
+    ¬TypingWaitsForProgram eventNotes (Holder.hearsAlways holder) := by
+  intro h
+  obtain ⟨input, much⟩ := typed_much
+  have held := h "" false .empty [.opened 0, .typed 0 input]
+  have full : (Ledger.after eventNotes "" false .empty [.opened 0, .typed 0 input]).hears = [] := by
+    simp [Ledger.after, Ledger.begin, Ledger.hear, Ledger.hears, much]
+  rw [full] at held
+  have one :
+    (Holder.hearsAlways holder).hears
+        ((Holder.hearsAlways holder).after "" false .empty [.opened 0, .typed 0 input]) =
+      [0] := by
+    simp [Holder.hearsAlways, Holder.after, trace, holder, State.begin, step]
+  rw [one] at held
+  cases held
+
+theorem lines_answered_rejects_none_holds :
+    ¬LinesAnswered eventNotes (Holder.answersNone holder) := by
+  intro h
+  exact absurd (h "" false .empty [.opened 0] (.left 0)) (by decide +kernel)
+
+theorem lines_answered_rejects_uncounted_holds :
+    ¬LinesAnswered eventNotes (Holder.countsNothing holder) := by
+  intro h
+  exact absurd (h "" false .empty [.opened 0, .typed 0 ⟨#[13]⟩] (.left 0)) (by decide +kernel)
+
+theorem lines_answered_rejects_left_open_holds :
+    ¬LinesAnswered eventNotes (Holder.leavesOpen holder) := by
+  intro h
+  exact
+    absurd (h "" false .empty [.opened 0] (.read (.childExited (.exited 0)))) (by decide +kernel)
 
 /-- A round that noted an event. -/
 def noted : Event := .said (.round { note := note [.checkpointLate] })
@@ -1689,7 +2041,11 @@ theorem holder_tells_rejects_telling_taken_holds :
 theorem holder_tells_rejects_talking_on_holds :
     ¬HolderTells eventNotes (Holder.talksOn holder) := by
   intro h
-  exact absurd (h "" false .empty [.said (.here ""), .said .pause] (.took 1)) (by decide +kernel)
+  exact
+    absurd
+      (h "" false .empty [.said (.here ""), .said (.round { input := ⟨#[13]⟩ }), .said .pause]
+        (.took 1))
+      (by decide +kernel)
 
 theorem holder_tells_rejects_forgetting_deaths_holds :
     ¬HolderTells eventNotes (Holder.forgetsDeaths holder) := by
@@ -1708,6 +2064,12 @@ theorem holder_tells_rejects_forgetting_discard_holds :
   exact
     absurd (h "" false .empty [.said (.round { discards := true })] (.said (.here "")))
       (by decide +kernel)
+
+theorem holder_tells_rejects_telling_typed_holds :
+    ¬HolderTells eventNotes (Holder.tellsTyped holder) := by
+  intro h
+  exact
+    absurd (h "" false .empty [.said (.here ""), .typed 0 ⟨#[13]⟩] (.took 1)) (by decide +kernel)
 
 /-- What a daemon keeps for a session that keeps nothing. -/
 def noWorld : Handoff.World :=
@@ -1772,7 +2134,8 @@ theorem stepped_start (e : Session.Event) :
     have := note_size e
     simp only [ByteArray.isEmpty, beq_eq_false_iff_ne, ne_eq]
     omega
-  simp [Ledger.after, Ledger.begin, Ledger.hear, Ledger.start, stepped, full, Ledger.advances]
+  simp [Ledger.after, Ledger.begin, Ledger.hear, Ledger.start, Ledger.owed, stepped, full,
+    Ledger.advances]
 
 /-- The kill of a worker that takes a session up otherwise than linger's: one shows it in a session
 that counts, of some history. -/
@@ -2013,6 +2376,12 @@ theorem talk_told : talk.told = Hold.words Hold.toldOf := rfl
 /-- linger's holder reads its worker's words as `Hold.saidOf` reads each frame. -/
 theorem talk_said : talk.said = Hold.words Hold.saidOf := rfl
 
+/-- What linger's holder says on a line as it closes it is `Hold.answer`. -/
+theorem talk_answer : talk.answer = Hold.answer := rfl
+
+/-- What a line's client reads of it is `Hold.answered`. -/
+theorem talk_answered : talk.answered = Hold.answered := rfl
+
 /-- linger's notes hold events as `Hold.note` writes them. -/
 theorem eventNotes_note : eventNotes.note = Hold.note := rfl
 
@@ -2030,6 +2399,9 @@ theorem holder_step : holder.step = Hold.step := rfl
 
 /-- linger's holder reads its program as `Hold.State.reads` says. -/
 theorem holder_reads : holder.reads = Hold.State.reads := rfl
+
+/-- linger's holder reads the lines `Hold.State.hears` lists. -/
+theorem holder_hears : holder.hears = Hold.State.hears := rfl
 
 /-- linger's worker takes a session up as `Hold.resume` does. -/
 theorem worker_resume {V Plan : Type} (M : Machine V Plan) : worker.resume M = Hold.resume M := rfl

@@ -260,6 +260,12 @@ def words {α : Type} (r : UInt8 → ByteArray → Option α) (b : ByteArray) :
   let (whole, rest) := frames b
   (whole.mapM fun f => r f.1 f.2).map fun words => (words, rest)
 
+/-- What the holder says on a line as it closes it. -/
+def answer (typed : Nat) : ByteArray := natB .empty typed
+
+/-- Inverse of `answer`, of what a line's client read. -/
+def answered (b : ByteArray) : Option Nat := (rNatB b 0).map (·.1)
+
 /-! ## What waits -/
 
 /-- Items in the order they came, each as a note, of which the first is taken first. Those taken
@@ -297,6 +303,29 @@ def Waiting.drop (w : Waiting) (n : Nat) : Waiting :=
     { all := w.all, gone := w.gone + n, within := by omega }
   else { all := w.all.extract (w.gone + n) w.all.size, gone := 0, within := Nat.zero_le _ }
 
+/-! ## What the program has yet to read -/
+
+/-- The runs `runs` once `n` more bytes follow them, which were typed or not: each run is how many
+bytes of one kind follow one another, and whether they were typed. -/
+def queued (typed : Bool) (n : Nat) : List (Bool × Nat) → List (Bool × Nat)
+  | [] => if n = 0 then [] else [(typed, n)]
+  | [(kind, m)] =>
+    if kind = typed then [(kind, m + n)] else if n = 0 then [(kind, m)] else [(kind, m), (typed, n)]
+  | run :: rest => run :: queued typed n rest
+
+/-- The runs once the program read their first `n` bytes, and how many of those were not typed. -/
+def readOf : Nat → List (Bool × Nat) → List (Bool × Nat) × Nat
+  | _, [] => ([], 0)
+  | n, (typed, m) :: rest =>
+    if n < m then ((typed, m - n) :: rest, if typed then 0 else n)
+    else
+      let (left, others) := readOf (n - m) rest
+      (left, (if typed then 0 else m) + others)
+
+/-- How many bytes of the runs are typed, or are not. -/
+def countOf (typed : Bool) (runs : List (Bool × Nat)) : Nat :=
+  runs.foldl (fun n run => if run.1 = typed then n + run.2 else n) 0
+
 /-! ## The holder -/
 
 /-- What a holder keeps. -/
@@ -315,8 +344,11 @@ structure State where
   ended : Bool := false
   /-- Whether what the session left as it ended was discarded since. -/
   discarded : Bool := false
-  /-- How many bytes the program was given and has yet to read. -/
-  owed : Nat := 0
+  /-- What the program was given and has yet to read, in the order it reads it: runs of bytes that
+  were typed, or that rounds gave it, and how many bytes each is. -/
+  queue : List (Bool × Nat) := []
+  /-- The open lines, in the order of their turns, each with how many bytes were typed on it. -/
+  lines : List (Nat × Nat) := []
   /-- Whether the worker hears each thing as the holder does: from when it says that it is here
   until its pause or its end. -/
   talking : Bool := false
@@ -349,10 +381,15 @@ def State.lost (s : State) : Bool := decide (lostAfter ≤ s.stuck)
 /-- Whether it reads the program's output. -/
 def State.reads (s : State) : Bool := !s.full || s.lost
 
+/-- The lines it reads what is typed on. -/
+def State.hears (s : State) : List Nat :=
+  if typeAhead ≤ countOf true s.queue then [] else s.lines.map (·.1)
+
 /-- Where a worker starts now. -/
 def State.start (s : State) : Start :=
-  { deaths := s.deaths, own := s.own, ended := s.ended, discarded := s.discarded, owed := s.owed,
-    waiting := s.items.size, base := s.base, notes := s.notes.toList }
+  { deaths := s.deaths, own := s.own, ended := s.ended, discarded := s.discarded,
+    owed := countOf false s.queue, waiting := s.items.size, base := s.base,
+    notes := s.notes.toList }
 
 /-- The binary the next worker runs: the last one that said a round, and, once two workers in a row
 failed, the holder's own image and that one, each in turn. -/
@@ -366,8 +403,8 @@ def State.round (s : State) (r : Round) : State :=
   let advances := r.took != 0 || s.items.size == 0
   { s with
     items := s.items.drop r.took, held := s.held - taken, notes, own := true,
-    discarded := s.discarded || r.discards, owed := s.owed + r.input.size, served := true,
-    alone := false, deaths := if advances then 0 else s.deaths,
+    discarded := s.discarded || r.discards, queue := queued false r.input.size s.queue,
+    served := true, alone := false, deaths := if advances then 0 else s.deaths,
     stuck := if advances then 0 else s.stuck, exe := s.here.getD s.exe }
 
 /-- What the holder keeps once its worker ended, `soon` after its start or not. -/
@@ -383,9 +420,13 @@ def step (s : State) : Event → State × List Effect
     if losable e && s.full && s.lost then (s, [])
     else
       let item := note [e]
+      let ends := isEnd e
+      let closed := if ends then s.lines else []
       ({ s with
-          items := s.items.push item, held := s.held + item.size, ended := s.ended || isEnd e },
-        if s.talking then [.tell (.item item)] else [])
+          items := s.items.push item, held := s.held + item.size, ended := s.ended || ends,
+          lines := if ends then [] else s.lines },
+        (if s.talking then [.tell (.item item)] else []) ++
+          closed.map fun line => .answer line.1 line.2)
   | .said (.here exe) =>
     ({ s with
         talking := true, served := false, alone := false, here := some exe },
@@ -400,10 +441,23 @@ def step (s : State) : Event → State × List Effect
   | .said .pause => ({ s with talking := false }, [.tell .mark])
   | .said .over => ({ s with over := true }, [.over])
   | .took bytes =>
-    ({ s with owed := s.owed - bytes }, if s.talking then [.tell (.took bytes)] else [])
+    let (queue, others) := readOf bytes s.queue
+    ({ s with queue }, if s.talking && others != 0 then [.tell (.took others)] else [])
   | .died soon =>
     let s := s.died soon
     (s, if s.over then [] else [.run s.next s.failed])
+  | .opened line =>
+    if s.ended then (s, [.answer line 0]) else ({ s with lines := s.lines ++ [(line, 0)] }, [])
+  | .typed line input =>
+    ({ s with
+        queue := queued true input.size s.queue,
+        lines :=
+          s.lines.filter (·.1 != line) ++
+            (s.lines.filter (·.1 == line)).map fun typed => (line, typed.2 + input.size) },
+      if input.isEmpty then [] else [.give input])
+  | .left line =>
+    ({ s with lines := s.lines.filter (·.1 != line) },
+      (s.lines.filter (·.1 == line)).map fun typed => .answer typed.1 typed.2)
 
 /-! ## A worker's start -/
 
@@ -451,6 +505,8 @@ def talk : Hold.Talk where
   say := Hold.say
   told := Hold.words Hold.toldOf
   said := Hold.words Hold.saidOf
+  answer := Hold.answer
+  answered := Hold.answered
 
 /-- **linger's notes**, a frame an event. -/
 @[expose]
@@ -465,6 +521,7 @@ def holder : Hold.Holder where
   begin := Hold.State.begin
   step := Hold.step
   reads := Hold.State.reads
+  hears := Hold.State.hears
 
 /-- **linger's worker**, as it takes a session up and what its holder tells it. -/
 @[expose]

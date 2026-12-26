@@ -28,8 +28,7 @@ private def sigabrt : UInt32 := 6
 /-- End the worker of the holder `holder` with `sig`, SIGKILL unless a check says another, through a
 pin, once it has one, and wait until it is gone: its pid, or none when no worker was there, or the
 one there not gone, within the hang guard. -/
-private def killWorker (e : Env) (holder : UInt32) (sig : UInt32 := sigkill) : IO (Option UInt32) :=
-  do
+def killWorker (e : Env) (holder : UInt32) (sig : UInt32 := sigkill) : IO (Option UInt32) := do
   let held ← IO.mkRef (none : Option Pin)
   discard <|
       await s!"the holder {holder} to have a worker" do
@@ -366,7 +365,7 @@ private def unheld : IO Unit := do
       close ours
       discard <| poll #[theirs] #[POLLIN] 30000
       let boot := Linger.Session.State.boot (Terminal.Vt.Vt.init 80 24) [] []
-      let none' := Shell.Daemon.closedFd
+      let none' := Os.Shell.closedFd
       let rt ← Worker.runtime { chan := theirs, said := ← IO.mkRef #[] } boot none' none'
       let (rt, _) ← Shell.Daemon.pollRound rt (some 0)
       pure rt

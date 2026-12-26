@@ -52,7 +52,8 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     often and as long from the look that first found it held, each only while no daemon
 #     holds the name (`heldWaits`); the final screen of a session a table did not see end, every
 #     10 ms while its ending daemon holds the name, for at most heldNameMs (45 s)
-#     (`finalScreen`); `send -` wakes only for input,
+#     (`finalScreen`), and how a session that an attach lost ended, as often and as long
+#     (`endedMeanwhile`); `send -` wakes only for input,
 #     replies and closes, and, once its daemon went having answered every fence, for input alone,
 #     with no timeout, and waits for its daemon as `send` does; `wait`
 #     looks at a held name every 20 ms for at most heldNameMs (45 s) from the look that first
@@ -137,15 +138,17 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     (`Waiting.again`); each
 #     frame that begins a conversation, an `info` or an attach, for at most replyMs (10 s), since
 #     its connection has room for it (`sendMsg`); a saved view and an attach, every 200 ms for a
-#     resize, and an attach's title
-#     sample once a second; an attach's leave, for the frames it holds, until its daemon took no
-#     byte of them for replySilenceMs (`Outbox.flush`), and, once its hold filled, what its
+#     resize, and an attach's title sample once a second; an attach between two connections, or one
+#     with no line yet, while the queue of the socket it connects to is full, askAgainMs from one
+#     try to the next; an attach's leave, for what it holds, until its line or its connection took
+#     no byte of it for replySilenceMs (`Outbox.flush`), and, once its hold filled, what its
 #     terminal still holds, until it held nothing for 100 ms, for at most replyMs (10 s)
 #     (`drained`).
 #   Session/WorldCode/Daemon/Hold: the holder's loop, until an event or a deadline: when its next
 #     worker is due, at once after one that ended, and, once two in a row failed, ending soon after
 #     their start or having said no round, as long after the last as a nap after a failed round
-#     (`Hold.Effect.run`, `Failures.soon`); the next try at its log's thread where that could not
+#     (`Hold.Effect.run`, `Failures.soon`); the next try at a line it could not take from its
+#     keyboard, acceptRetryMs (1 s) after; the next try at its log's thread where that could not
 #     start, as below; and, on a host where it has no signal pipe, a look whether its program or a
 #     worker ended, once a second while the program's terminal is open and every reapWaitMs, 10 ms
 #     doubling up to a second, once it closed. After a round of its loop or of its worker's that
@@ -195,7 +198,7 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     reads, every 10 ms until the deadline of the read that waits for them: heldNameMs (45 s)
 #     from its start for a command's, and the deadline a listing shares with the daemons it asks
 #     for a listing's and a summary's.
-timers="$(code_grep '(IO[.]sleep [^[:space:]]|← poll [^[:space:]]|Os[.]Shell[.]poll [^[:space:]]|(^|[[:space:].])nap [^[:space:]]|(^|[[:space:].])pause ([0-9]|[[:alpha:]_][[:alnum:]_]*$))' 'Linger/*.lean' \
+timers="$(code_grep '(IO[.]sleep [^[:space:]]|← poll [^[:space:]]|^[[:space:]]+poll (#|fds )|Os[.]Shell[.]poll [^[:space:]]|(^|[[:space:].])nap [^[:space:]]|(^|[[:space:].])pause ([0-9]|[[:alpha:]_][[:alnum:]_]*$))' 'Linger/*.lean' \
     ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
     'packages/*.lean' ':!packages/*/Suites/*' ':!packages/*/Proofs/*' ':!packages/*/Tests/*' \
     ':!packages/*/WorldCode/Checks.lean' ':!packages/*/WorldCode/Checks/*' \
@@ -207,6 +210,7 @@ Linger/App/WorldCode/Api.lean: unless ← nap deadline 10 do
 Linger/App/WorldCode/Api.lean: unless ← nap deadline 5 do
 Linger/App/WorldCode/Api.lean: unless ← nap deadline 10 do
 Linger/App/WorldCode/Api.lean: if ← nap deadline 10 then
+Linger/App/WorldCode/Api.lean: unless ← nap deadline 10 do
 Linger/App/WorldCode/Api.lean: discard <| nap deadline 20
 Linger/App/WorldCode/Api.lean: discard <| nap deadline 20
 Linger/App/WorldCode/Api.lean: let _ ← poll #[stdinFd] #[POLLIN] (-1)
@@ -235,7 +239,7 @@ Linger/Session/WorldCode/Client.lean: let gone ← poll w.left.toArray (w.left.t
 Linger/Session/WorldCode/Client.lean: let ready ← poll fds events 200
 Linger/Session/WorldCode/Client.lean: let revs ← poll #[fd] #[POLLOUT] replySilenceMs
 Linger/Session/WorldCode/Client.lean: let ready ← poll #[stdinFd] #[POLLIN] 100
-Linger/Session/WorldCode/Client.lean: let revs ← poll #[stdinFd, fd] #[reads, writes] 200
+Linger/Session/WorldCode/Client.lean: let revs ← poll fds evts (if trying then Int32.ofNat askAgainMs else 200)
 Linger/Session/WorldCode/Daemon.lean: nap deadline 10
 Linger/Session/WorldCode/Daemon/Hold.lean: let napped := Linger.Session.Failures.nap P (r.streak.map (·.napped))
 Linger/Session/WorldCode/Daemon/Hold.lean: discard <| nap (now + napped) napped

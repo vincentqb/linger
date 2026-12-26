@@ -24,12 +24,14 @@ connection before the answer. After a second it says so once: `no answer from se
 waiting for it`, when it has asked for nothing that changes the session, or `asked session 'NAME',
 which has not answered yet; waiting for it`. Ctrl-C leaves it, and `timeout 5 linger ...` bounds it
 in a script. Only a view goes on without the daemon: `ls` lists its session with the status `?`.
-An attached client whose daemon takes nothing holds up to 1 MiB of what is typed and then reads its
-terminal no further, so that a paste waits there, as it waits on any slow program, and none of it is
-dropped; a detach key typed behind such a paste waits with it, and a signal still ends the client.
-As it leaves, the client gives its daemon 10 s to take what it holds and, once it held that much,
-reads what its terminal still holds, so that none of it reaches the shell that ran the attach, and
-says `N bytes typed for 'NAME' were not sent: its daemon did not take them in time`.
+What you type at an attach, Ctrl-C included, goes straight to the process that holds the session's
+program, and so reaches the program while the rest of the session is busy, stopped or starting
+again. Once the program has 4 MiB of it yet to read, the client holds up to 1 MiB more and then
+reads its terminal no further, so that a paste waits there, as it waits on any slow program, and
+none of it is dropped; a detach key typed behind such a paste waits with it, and a signal still ends
+the client. As it leaves, the client gives its daemon 10 s to take what it holds and, once it held
+that much, reads what its terminal still holds, so that none of it reaches the shell that ran the
+attach, and says `N bytes typed for 'NAME' were not sent: its daemon did not take them in time`.
 An attach starts no thread once its terminal is raw, and hands the terminal back without starting
 a process or a thread, so that an attach whose process can start no more, at its limit of
 processes, still detaches and leaves the terminal as it found it; any other command that cannot
@@ -40,10 +42,10 @@ A command takes its options before its operands, each at most once and none with
 session's name never starts with `-`, and a size is written in plain decimal. Help and the version
 go to standard output and exit 0, and a usage error goes to standard error and exits 2.
 `linger --version` prints, on its first line, what linger is, as `linger 0.1.0 build N serve 1`:
-its version, its build, the step of linger's history it was built at, and the protocol version
-its `serve` speaks; then the socket and state directories it uses. linger keeps them its user's
-alone: every directory it makes there is 0700 and every file it writes there 0600, whatever the
-umask, and a session's daemon listens on two Unix sockets in the socket directory and on no IP port.
+its version, its build, the step of linger's history it was built at, and the protocol version its
+`serve` speaks; then the socket and state directories it uses. linger keeps them its user's alone:
+every directory it makes there is 0700 and every file it writes there 0600, whatever the umask, and
+a session's daemon listens on three Unix sockets in the socket directory and on no IP port.
 [Configuration recipes](recipes/README.md).
 
 ## Command endings
@@ -130,22 +132,26 @@ result, which an attach at a terminal shows and then discards; a read-only attac
 through `serve` and a table show it and keep it.
 
 Two processes are a session's daemon. Its holder keeps the program and its terminal, reads one and
-writes the other, and decides nothing; its worker, the holder's child, keeps the screen, the files
-and the clients and answers every command. A worker that ends, by an error, a crash or a signal that
-nothing can hear, costs its clients their connections, with what they had typed that it had yet to
-take, and nothing else: the holder starts another, which goes on from the last round the first one
+writes the other, gives the program what is typed at an attach, and decides nothing; its worker, the
+holder's child, keeps the screen, the files and the clients and answers every command. A worker that
+ends, by an error, a crash or a signal that nothing can hear, costs its clients their connections
+and nothing else: the holder starts another, which goes on from the last round the first one
 finished, with everything the program wrote and was typed, each once and in order, and with the
 session saved again at once. A command that had yet to hear from the first one asks the next, and an
-attached client ends, for you to attach again. No worker dumps a core, which would hold the next one
-up. Once two in a row failed, ending within ten seconds of their start or before they served, the
-next one starts after a tenth of a second, which doubles while they keep failing, up to a second,
-and runs the holder's own binary and the one that last served in turn. A worker takes what waited
-for it as it began one piece at a time, so output or a notification at which three workers in a row
-ended is known, and passed over, as the log says. For the next worker the holder keeps in memory,
-and in no file, the session as its worker last packed it and what the program wrote and was typed
-since, a megabyte or little more. A holder never changes while its program runs, and one that ends,
-as by SIGKILL, takes its program's terminal with it: its worker saves the session to resume and
-tells nobody that it ended, so `ls` lists it as `(resumable)`, and `wait` exits 125.
+attached client attaches to the next by itself and shows the session again, ending, its connection
+lost, only once three workers in a row ended before they had shown it whole. What a `send` or a
+client of `serve` had given the first one that it had yet to take goes with it, and the `send` says
+that it cannot tell. No worker dumps a core, which would hold the next one up. Once two in a row
+failed, ending within ten seconds of their start or before they served, the next one starts after a
+tenth of a second, which doubles while they keep failing, up to a second, and runs the holder's own
+binary and the one that last served in turn. A worker takes what waited for it as it began one piece
+at a time, so output or a notification at which three workers in a row ended is known, and passed
+over, as the log says. For the next worker the holder keeps in memory, and in no file, the session
+as its worker last packed it and what the program wrote and was sent since, a megabyte or little
+more, and, of what is typed, what the program has yet to read. A holder never changes while its
+program runs, and one that ends, as by SIGKILL, takes its program's terminal with it: its worker
+saves the session to resume and tells nobody that it ended, so `ls` lists it as `(resumable)`, and
+`wait` exits 125.
 
 A daemon that the host's pressure keeps from polling, or from reading or writing its program's
 terminal, ends no session: it keeps what it read and tries again after a nap of a tenth of a
@@ -545,8 +551,9 @@ question never gives such an answer, so no session moves onto one. A command giv
 said what it is a minute to answer the handover, and a takeover a minute, so a daemon a loaded host
 slows still moves; one that does not answer in time keeps running, and the command says why. The
 holder stays what it was, and a newer linger's takes over once the session is started again, as
-after a shutdown. A daemon of build 606 or earlier is one process, which hands its session over by
-its own means and becomes the holder.
+after a shutdown; what is typed at a session that builds 607 to 609 started goes through its worker
+until then. A daemon of build 606 or earlier is one process, which hands its session over by its own
+means and becomes the holder.
 
 ## Names
 

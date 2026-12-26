@@ -1276,8 +1276,9 @@ private def keptChecks (e : Env) (next : String) : IO Unit := do
     let openedGone ← endedBy openedDaemon "the daemon of opened to end"
     let freed ←
       await "the holder of opened to remove its sockets' files" do
-          return !(← System.FilePath.pathExists s!"{e.dir}/opened.sock") &&
-              !(← System.FilePath.pathExists s!"{e.dir}/opened.notify")
+          return (←
+                ["sock", "keys", "notify"].filterM fun suffix =>
+                    System.FilePath.pathExists s!"{e.dir}/opened.{suffix}").isEmpty
     let openedEnded ← endOf e "opened"
     expect
         (openedRc == 0 && opened.isNone && openedSendRc == 0 && openedServes && sameDaemon &&
@@ -1409,7 +1410,8 @@ private def besideHanding {α : Type} (e : Env) (name target : String) (f : Hand
 
 /-- A daemon of a linger up to step 606 hands its session over to this one (`handingDaemon`): the
 image it becomes, the same process, holds the session, its program its child and the same process,
-gives the program what the daemon still owed it, and starts a worker that serves the session, which
+gives the program what the daemon still owed it and what is typed at the session's keyboard, which
+the image makes, and starts a worker that serves the session, which
 answers the connection that asked and closes it when the session does, which the image holds no
 more; the handoff goes, and so does the final screen an earlier session left under its ID, which an
 older linger that began the session did not remove. A kill then ends the program, the session and
@@ -1423,7 +1425,10 @@ private def handedOver (e : Env) (next : String) : IO Unit := do
       let worker ← e.daemonPid name
       let images := (← imageOf older.daemon, ← imageOf (worker.getD 0))
       let (sendRc, _, _) ← e.cli #["send", name, "carried\n"]
-      let shown ← ["owed", "carried"].allM (e.awaitCapture name)
+      let line ← e.line name
+      writeAll line "typed\n".toUTF8
+      close line
+      let shown ← ["owed", "carried", "typed"].allM (e.awaitCapture name)
       let left ←
         [s!"{e.dir}/logs/{name}.handoff", earlier].filterM fun (path : String) =>
             System.FilePath.pathExists path
@@ -1438,9 +1443,10 @@ private def handedOver (e : Env) (next : String) : IO Unit := do
             shown &&
             left.isEmpty)
           s!"a daemon of a linger up to step 606 hands its session over: the image it becomes holds \
-            the session's program, its child, gives it the input still owed to it and starts a \
-            worker that serves the session, which alone holds the connection that asked, and the \
-            handoff and an earlier session's final screen go ({older.answer}, closed \
+            the session's program, its child, gives it the input still owed to it and what is \
+            typed at its keyboard, and starts a worker that serves the session, which alone holds \
+            the connection that asked, and the handoff and an earlier session's final screen go \
+            ({older.answer}, closed \
             {older.closes}; daemon {older.daemon}, holder {holder}, worker {worker}, {images}; send \
             {sendRc}, shown {shown}, left {left})"
       let (killRc, _, _) ← e.cli #["kill", name]
@@ -1502,7 +1508,7 @@ private def handedUnloaded (e : Env) (next : String) : IO Unit := do
   let programGone ← await s!"the program of {name} to end" (hasEnded program)
   let record ← endOf e name
   let sockets ←
-    [s!"{e.dir}/{name}.sock", s!"{e.dir}/{name}.notify"].filterM fun (path : String) =>
+    ["sock", "keys", "notify"].map (s!"{e.dir}/{name}.{·}") |>.filterM fun (path : String) =>
         System.FilePath.pathExists path
   let told := has (← e.log name) "session '?': the handoff"
   expect
@@ -1575,7 +1581,7 @@ private def timesOf (path : String) : IO (Option (Int × Int)) := do
 
 /-- A new image refreshes the times of the files its daemon keeps where a cleaner may clean, its
 sockets and its locks, in its first poll round (`files_outlast_cleaners`): the suite sets the times
-of each of the five files the session's process lists a day back, and reads them so, and once the
+of each of the six files the session's process lists a day back, and reads them so, and once the
 session's daemon has moved onto `next`, each file's times are the upgrade's or later. -/
 private def refreshChecks (e : Env) (next : String) : IO Unit := do
   try
@@ -1583,7 +1589,7 @@ private def refreshChecks (e : Env) (next : String) : IO Unit := do
     let files := Linger.Session.process.refreshed e.dir e.dir "refresh"
     let dayAgo := (← realtimeS).toNat - 86400
     let ago : Int := dayAgo
-    let mut backdated := files.length == 5
+    let mut backdated := files.length == 6
     for path in files do
       let set ← setTimes path (some dayAgo)
       backdated := backdated && set && (← timesOf path) == some (ago, ago)
@@ -1608,7 +1614,7 @@ to twice the cap, and reads none until the upgrade is answered; an ordinary clie
 then, reach the program, which writes them to a file; and once the connection reads it hears every
 answer, from the same daemon on the same image, its program running on. -/
 private def unreadUpgrade (e : Env) (next : String) : IO Unit := do
-  let keys := s!"{e.dir}/unread.keys"
+  let keys := s!"{e.dir}/unread.typed"
   let socket := s!"{e.dir}/unread.sock"
   -- each answer holds the whole history, some fifty kilobytes of it
   let script :=

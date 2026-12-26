@@ -151,18 +151,18 @@ def setupFailed {α : Type} (result : Except IO.Error α) : Bool :=
   | .error err => toString err == "setup failed"
   | .ok _ => false
 
-/-- `listenThen` runs its setup holding the listener it takes and gives back the listener, still
-listening, and what the setup returned; when the setup throws, it closes the listener and throws
-what the setup threw, so that a connect to the path, where the socket stays, is refused, as
+/-- `listenThen` runs its setup of the listener it takes, holding it, and gives back the listener,
+still listening, and what the setup returned; when the setup throws, it closes the listener and
+throws what the setup threw, so that a connect to the path, where the socket stays, is refused, as
 `holdThen` does with a listener its caller took, as a daemon is handed one or takes one over. -/
 def testListenThen : IO Unit := do
   let dir ← Verify.Harness.makeOwn (Verify.Harness.socketRoot / s!"linger-listen-{← getpid}")
   try
     let kept := s!"{dir}/kept.sock"
-    let (lfd, given) ← listenThen kept (pure 7)
+    let (lfd, given) ← listenThen kept fun fd => pure (fd, 7)
     let cfd ← unixConnect kept
     check "listenThen gives back its listener, still listening, and what its setup returned"
-        (given == 7 && cfd matches .ok _)
+        (given == (lfd, 7) && cfd matches .ok _)
     if let .ok fd := cfd then
       Os.Shell.close fd
     Os.Shell.close lfd
@@ -171,7 +171,7 @@ def testListenThen : IO Unit := do
       ran.set true
       throw (IO.userError "setup failed")
     let thrown := s!"{dir}/thrown.sock"
-    let said ← (listenThen thrown setup).toBaseIO
+    let said ← (listenThen thrown fun _ => setup).toBaseIO
     check "listenThen throws what its setup threw, once the setup ran"
         ((← ran.get) && setupFailed said)
     let after ← unixConnect thrown

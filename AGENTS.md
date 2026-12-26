@@ -93,7 +93,7 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   client, checkpoint files, state paths, keyed by ID, the names directory and the move of an older
   linger's sessions out of `/tmp` (`WorldCode/Migrate.lean`). `CoreSpec/Hold.lean`, over
   `CoreSpec.lean`, holds what a session's holder and its worker tell each other and what each does
-  about it, with the eight headlines of part 8, and `CoreSpec/Wrong/Hold.lean` their wrong parts.
+  about it, with the ten headlines of part 8, and `CoreSpec/Wrong/Hold.lean` their wrong parts.
   `CoreSpec/Migrate.lean`, which `CoreSpec.lean` imports, holds what a move reads of the old place
   and the target and the plan it makes, which `state_moves_whole` states. `CoreSpec/Names.lean`,
   which `CoreSpec.lean` imports, holds how daemons and offline readers claim a session's locks and
@@ -331,14 +331,14 @@ size: Lean erases proofs regardless of file placement.
 
 ## Scope and maintenance
 
-One daemon per session, two processes: its holder keeps the program and its terminal, does next to
-nothing else and never changes while the program runs, and its worker does the rest and may end at
-any instant, so what a session cannot lose goes to the holder before anyone sees it. No windows,
-tabs, splits, shared server, process-tree restoration, retained images or terminfo negotiation. An
-upgrade replaces a worker's image in place and restores nothing. Creation in a selector must be an
-explicit highlighted choice. Attaching inside a session may nest; never silently switch sessions.
-Terminal handback clears the title; do not introduce a title stack. Keep documentation factual and
-concise.
+One daemon per session, two processes: its holder keeps the program and its terminal, gives the
+program what is typed at an attach, on a socket of its own, the keyboard, does next to nothing else
+and never changes while the program runs, and its worker does the rest and may end at any instant,
+so what a session cannot lose goes to the holder before anyone sees it. No windows, tabs, splits,
+shared server, process-tree restoration, retained images or terminfo negotiation. An upgrade
+replaces a worker's image in place and restores nothing. Creation in a selector must be an explicit
+highlighted choice. Attaching inside a session may nest; never silently switch sessions. Terminal
+handback clears the title; do not introduce a title stack. Keep documentation factual and concise.
 
 Use one writer per tree and a separate worktree for another writer. Copy into
 a fresh destination. Commit verified changes as `step N: <summary>`, with N in the

@@ -1185,13 +1185,14 @@ def Trace.unended (pre : List Event) : Bool := pre.all fun ev => (ev.ends true).
 /-- **What a writer's `detachAll` asks**, from the connection `id`, at a state whose connections
 are `roster`, after what it writes the program, where `unsaved` says whether the state holds a
 change no save holds: a save when it detaches an attached connection from such a state, as the last
-attached connection's leaving asks one; then the close of every attached connection, in roster
-order, its own among them when it is attached, and then `done` to it. -/
+attached connection's leaving asks one; then to tell every attached connection, in roster order,
+that it is detached, and to close it, its own among them when it is attached, so that no client
+takes that close for its worker's end and comes back; and then `done` to it. -/
 @[expose]
 def DetachAll.effects {Plan : Type} (roster : List Peer) (unsaved : Bool) (id : Nat) :
     List (Effect Plan) :=
   (if unsaved && roster.any (·.attached) then [.checkpoint] else []) ++
-    (roster.filter (·.attached)).map (fun p => Effect.close p.id) ++
+    (roster.filter (·.attached)).flatMap (fun p => [Effect.send p.id .detached, .close p.id]) ++
     [.send id .done]
 
 /-- **The ending protocol** (`ending_protocol`), of a machine, how it boots, how it loads a
@@ -1230,24 +1231,24 @@ def EndingProtocol {V S W T Plan : Type}
 
 /-- **What a connection may do** (`writers_only`), of a machine, how it boots, how it loads a
 handoff and its transition, observed through the record an identifier finds (`client?`), its
-connections (`roster`), its terminal, the terminal's size (`size`), the modes it holds (`modes`)
-and the tick it asks for (`wake`): at every state the machine reaches, a message from a connection
-that cannot write (`Rights.inert`), and bytes from it its framer cannot read, ask only effects
-addressed to it and saves (`Effect.only`); a message this version does not know (`Unknown.is`),
-from a connection the state holds a record of, asks exactly its refusal; every event leaves a
-connection the rights `Rights.after` gives it, keeps the records in the order their connections
-connected, a new connection's last (`Event.joins`), and asks the pty exactly the sizes the size
-rule owes it (`Size.owed`), read from the messages and never from the effects; an event leaves the
-terminal the size the rule gives it (`Size.after`), from an origin whose terminal a live session
-can hold (`live`), and, before the session ended, the records the rule reads, their sizes and their
-order (`Size.records`); once an event ended the session (`Trace.unended`), no event asks the pty a
-size or changes the terminal's; a message of either kind leaves the terminal as it was; and so do
-bytes a framer cannot read, whoever sent them, but for the size their connection's leaving gives
-the pty; and a writer's `detachAll` asks, after what it writes the program, the save its state's
-tick would ask when it falls due, if it detaches an attached connection, as the last attached
-connection's leaving asks it, then exactly the close of every attached connection and then `done`
-(`DetachAll.effects`), and its `upgrade`, from a connection not attached, asks exactly the upgrade
-it names before the session ended. -/
+connections (`roster`), its terminal, the terminal's size (`size`), the modes it holds (`modes`) and
+the tick it asks for (`wake`): at every state the machine reaches, a message from a connection that
+cannot write (`Rights.inert`), and bytes from it its framer cannot read, ask only effects addressed
+to it and saves (`Effect.only`); a message this version does not know (`Unknown.is`), from a
+connection the state holds a record of, asks exactly its refusal; every event leaves a connection
+the rights `Rights.after` gives it, keeps the records in the order their connections connected, a
+new connection's last (`Event.joins`), and asks the pty exactly the sizes the size rule owes it
+(`Size.owed`), read from the messages and never from the effects; an event leaves the terminal the
+size the rule gives it (`Size.after`), from an origin whose terminal a live session can hold
+(`live`), and, before the session ended, the records the rule reads, their sizes and their order
+(`Size.records`); once an event ended the session (`Trace.unended`), no event asks the pty a size or
+changes the terminal's; a message of either kind leaves the terminal as it was; and so do bytes a
+framer cannot read, whoever sent them, but for the size their connection's leaving gives the pty;
+and a writer's `detachAll` asks, after what it writes the program, the save its state's tick would
+ask when it falls due, if it detaches an attached connection, as the last attached connection's
+leaving asks it, then exactly to tell every attached connection that it is detached and to close it,
+and then `done` (`DetachAll.effects`), and its `upgrade`, from a connection not attached, asks
+exactly the upgrade it names before the session ended. -/
 @[expose, reducible]
 def WritersOnly {V S W T Plan : Type} [DecidableEq Plan]
     (boot : V → List (String × String) → List (String × String) → S)

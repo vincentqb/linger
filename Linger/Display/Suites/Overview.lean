@@ -258,13 +258,14 @@ def sweeps (e : Env) : IO Unit := do
   let waited := ".00000000000000d1"
   let entry := s!"names/{Linger.Session.names.entryFile "older"}"
   let gone :=
-    [s!"{stray}.sock", s!"{stray}.notify", s!"logs/{stray}.log", s!"logs/{stray}.start-1-2",
-      s!"logs/{stray}.start-1-2.wait", s!".locks/{stray}.lock"]
+    [s!"{stray}.sock", s!"{stray}.keys", s!"{stray}.notify", s!"logs/{stray}.log",
+      s!"logs/{stray}.start-1-2", s!"logs/{stray}.start-1-2.wait", s!".locks/{stray}.lock"]
   let kept :=
     [entry, s!"{entered}.end", "kept.end", "logs/notes.txt", "logs/--.log", s!"{locked}.end",
       s!".locks/{locked}.lock", s!"{waited}.end", s!"logs/{waited}.start-3-4",
-      s!"logs/{waited}.start-3-4.wait", s!"{orphan}.end", s!"{orphan}.sock", s!"{orphan}.notify",
-      s!"logs/{orphan}.log", s!".locks/{orphan}.lock", "older.end", "logs/older.log"]
+      s!"logs/{waited}.start-3-4.wait", s!"{orphan}.end", s!"{orphan}.sock", s!"{orphan}.keys",
+      s!"{orphan}.notify", s!"logs/{orphan}.log", s!".locks/{orphan}.lock", "older.end",
+      "logs/older.log"]
   -- the re-links, by the name each gives and its session's ID, in the order a listing makes them:
   -- a key's first, then the fresh IDs', each in order
   let relinks :=

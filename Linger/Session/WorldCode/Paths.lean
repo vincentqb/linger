@@ -452,31 +452,38 @@ private def pathIn (dir name suffix : String) (listed : Bool) : IO String := do
 `ensureDir` and rejecting an existing entry spelled differently (`checkSpelling`). -/
 private def namedPath (dir name suffix : String) : IO String := pathIn dir name suffix false
 
-/-- The socket of the session `name` that takes connections when `stream`, and the datagram one
-otherwise, as the process bundle's `listens` lists them in `socketDir`
-(`Linger.Session.process`, `Session.listenPath`), so that the daemon listens on what the bundle
-lists (`user_alone`) and nothing else. A name a listing read is taken as spelled, as `pathIn`
+/-- The socket `socket` of the session `name`, as the process bundle's `listens` lists it in
+`socketDir` (`Linger.Session.process`, `Session.listenPath`), so that the daemon listens on what the
+bundle lists (`user_alone`) and nothing else. A name a listing read is taken as spelled, as `pathIn`
 takes one; any other must pass `checkName`, and then `checkSpelling` after `ensureDir` creates
 the directory. -/
-private def socketIn (name : String) (stream listed : Bool) : IO String := do
+private def socketIn (name : String) (socket : Linger.Session.Socket) (listed : Bool) : IO String :=
+  do
   let dir ← socketDir
   if listed then
-    return Linger.Session.listenPath (Linger.Session.process.listens dir name) stream
+    return Linger.Session.listenPath (Linger.Session.process.listens dir name) socket
   let name ← checkName name
   ensureDir dir
-  let path := Linger.Session.listenPath (Linger.Session.process.listens dir name) stream
+  let path := Linger.Session.listenPath (Linger.Session.process.listens dir name) socket
   checkSpelling path
   return path
 
 /-- The session's socket, `<name>.sock` in `socketDir`. -/
-def socketPath (name : String) : IO String := socketIn name true false
+def socketPath (name : String) : IO String := socketIn name .clients false
+
+/-- The session's keyboard, `<name>.keys` in `socketDir`, on which each client that types has a line
+of its own to the session's holder (`Session.holder`). -/
+def keysPath (name : String) : IO String := socketIn name .keys false
+
+/-- The keyboard of a session a listing named. -/
+def Listed.keysPath (n : Listed) : IO String := socketIn n.name .keys true
 
 /-- The socket the session's daemon reads its program's `sd_notify` notifications from,
 `<name>.notify` in `socketDir`, which its program's `NOTIFY_SOCKET` names. -/
-def notifyPath (name : String) : IO String := socketIn name false false
+def notifyPath (name : String) : IO String := socketIn name .notify false
 
 /-- The notification socket of a session a listing named. -/
-def Listed.notifyPath (n : Listed) : IO String := socketIn n.name false true
+def Listed.notifyPath (n : Listed) : IO String := socketIn n.name .notify true
 
 /-- The session's checkpoint, `<name>.ckpt` in `stateDir`. -/
 def ckptPath (name : String) : IO String := do
@@ -539,7 +546,7 @@ def handoffPath (name : String) : IO String := do
   namedPath ((← stateDir) ++ "/logs") name ".handoff"
 
 /-- The socket of a session a listing named. -/
-def Listed.socketPath (n : Listed) : IO String := socketIn n.name true true
+def Listed.socketPath (n : Listed) : IO String := socketIn n.name .clients true
 
 /-- The end record of a session a listing named. -/
 def Listed.recordPath (n : Listed) : IO String := do

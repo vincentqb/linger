@@ -912,23 +912,31 @@ theorem conclude_last (s : State) (ending : Ending) (keep : Bool) :
   simp
 
 /-- **`detach-all`'s whole purpose, as an equation.** The verb detaches every record at once, so
-that the closes it asks for find none attached and owe the pty no size; before the session ended,
-a program that asked for focus reports hears that nobody can type, and a change no save holds is
-saved, as the last attached connection's leaving saves it; then one `.close` per
-*attached* client — the filter is the claim, since a control connection (`linger send`,
-`linger info`) must survive a detach-all it did not ask for — and a `.done` to the requester last,
-after the closes, so the caller's own socket is not shut before its reply is queued. Dropping the
-filter, reordering the `.done`, or closing the roster instead of the attached subset each break
-it. -/
+that the closes it asks for find none attached and owe the pty no size; before the session ended, a
+program that asked for focus reports hears that nobody can type, and a change no save holds is
+saved, as the last attached connection's leaving saves it; then, for each *attached* client, the
+word that it is detached and its `.close` — the filter is the claim, since a control connection
+(`linger send`, `linger info`) must survive a detach-all it did not ask for — and a `.done` to the
+requester last, after the closes, so the caller's own socket is not shut before its reply is queued.
+Dropping the filter, reordering the `.done`, or closing the roster instead of the attached subset
+each break it. -/
 theorem onMsg_detachAll (s : State) (c : Peer) (control : c.mode = .writable) :
     onMsg s c .detachAll =
       ({ detachEvery s with dirty := s.dirty && !s.detachSaves },
         (if s.ended.isSome then [] else focusEffects true s.focused (detachEvery s)) ++
           (if s.detachSaves then [.checkpoint] else []) ++
-          (s.clients.filter (·.attached) |>.map (fun c' => Effect.close c'.id)) ++
+          (s.clients.filter (·.attached) |>.flatMap
+            (fun c' => [Effect.send c'.id .detached, .close c'.id])) ++
           [.send c.id .done]) := by
   simp only [onMsg, control]
   rfl
+
+/-- A `detach-all` closes each attached connection. -/
+theorem detachAll_closes {l : List Peer} {c : Peer} (mem : c ∈ l) (attached : c.attached = true) :
+    Effect.close c.id ∈
+      (l.filter (·.attached)).flatMap fun c' =>
+        [Effect.send (Plan := Plan) c'.id .detached, .close c'.id] :=
+  List.mem_flatMap.mpr ⟨c, List.mem_filter.mpr ⟨mem, attached⟩, by simp⟩
 
 /-- The record `detachEvery` leaves of a connection is its own, detached. -/
 theorem detachEvery_client? (s : State) (id : Nat) :

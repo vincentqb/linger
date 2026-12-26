@@ -3007,12 +3007,14 @@ end Linger.Session.Takeover
 namespace Linger.Session
 
 /-- What the daemon of the session with ID `id` listens on or is bound to in the directory `dir`:
-its socket, `<id>.sock`, a stream socket that takes its clients' connections, and the socket its
-program's notifications come to, `<id>.notify`, a datagram socket: two Unix sockets in `dir`, and
-nothing else. -/
+its socket, `<id>.sock`, a stream socket that takes its clients' connections, its keyboard,
+`<id>.keys`, a stream socket on which each client that types has a line of its own
+(`Hold.Event.opened`), and the socket its program's notifications come to, `<id>.notify`, a datagram
+socket: three Unix sockets in `dir`, and nothing else. -/
 @[expose]
 def listensOf (dir id : String) : List Os.Listen.Endpoint :=
-  [.unix (dir ++ "/" ++ id ++ ".sock") true, .unix (dir ++ "/" ++ id ++ ".notify") false]
+  [.unix (dir ++ "/" ++ id ++ ".sock") true, .unix (dir ++ "/" ++ id ++ ".keys") true,
+    .unix (dir ++ "/" ++ id ++ ".notify") false]
 
 /-- The signals that stop a daemon as the system stops linger at logout or shutdown, by number,
 the same on Linux and macOS: SIGHUP, SIGINT, SIGQUIT and SIGTERM. -/
@@ -3905,17 +3907,17 @@ end Linger.Session.Cleaner
 
 namespace Linger.Session.Refresh
 
-/-- The files whose times the daemon of the session with ID `id` refreshes, in the sockets
-directory `sockets` and the state directory `state`: its socket and its notifications' socket,
-which it listens on (`listensOf`), and its socket lock, beside them, and its checkpoint lock and
-its daemon lock, in `state`'s `.locks`. These are what it keeps for its life in directories a
-cleaner may clean: the sockets directory is below XDG_RUNTIME_DIR or `/tmp` unless LINGER_DIR
-names another, and the state directory may be below `/tmp` too. -/
+/-- The files whose times the daemon of the session with ID `id` refreshes, in the sockets directory
+`sockets` and the state directory `state`: its socket, its keyboard and its notifications' socket,
+which it listens on (`listensOf`), and its socket lock, beside them, and its checkpoint lock and its
+daemon lock, in `state`'s `.locks`. These are what it keeps for its life in directories a cleaner
+may clean: the sockets directory is below XDG_RUNTIME_DIR or `/tmp` unless LINGER_DIR names another,
+and the state directory may be below `/tmp` too. -/
 @[expose]
 def filesOf (sockets state id : String) : List String :=
-  [sockets ++ "/" ++ id ++ ".sock", sockets ++ "/" ++ id ++ ".notify",
-    sockets ++ "/" ++ id ++ ".lock", state ++ "/.locks/" ++ id ++ ".lock",
-    state ++ "/.locks/" ++ id ++ ".daemon"]
+  [sockets ++ "/" ++ id ++ ".sock", sockets ++ "/" ++ id ++ ".keys",
+    sockets ++ "/" ++ id ++ ".notify", sockets ++ "/" ++ id ++ ".lock",
+    state ++ "/.locks/" ++ id ++ ".lock", state ++ "/.locks/" ++ id ++ ".daemon"]
 
 /-- Whether a daemon refreshes its files' times in a poll round at `now`, in milliseconds of the
 monotonic clock, given when it last did, `last`: in its first round, `none`, as a new image's

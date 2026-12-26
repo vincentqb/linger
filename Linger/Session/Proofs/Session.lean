@@ -2797,8 +2797,8 @@ theorem onMsg_resizes_le (s : State) (c : Peer) (m : Msg) :
     dsimp only
     repeat' split
   all_goals
-    simp_all [Effect.resizes, List.filter_append, List.filter_map, Function.comp_def,
-      filter_false_nil]
+    simp_all [Effect.resizes, List.filter_append, List.filter_map, List.filter_flatMap,
+      List.map_const', Function.comp_def, filter_false_nil]
 
 /-- **One reply per message, as the headline states it**: the frames one message's step renders
 are one run closed by `done`, and it resizes the pty at most once. -/

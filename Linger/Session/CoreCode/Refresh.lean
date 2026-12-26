@@ -27,11 +27,11 @@ passed since the last. -/
 def refreshDue (last : Option Nat) (now : Nat) : Bool := last.all (· + refreshMs ≤ now)
 
 /-- The files whose times the daemon of the session with ID `id` refreshes: in the sockets
-directory `sockets`, its socket, its notifications' socket and its socket lock, and in the state
-directory `state`, its checkpoint lock and its daemon lock, as `Paths` names them. -/
+directory `sockets`, its socket, its keyboard, its notifications' socket and its socket lock, and in
+the state directory `state`, its checkpoint lock and its daemon lock, as `Paths` names them. -/
 def refreshed (sockets state id : String) : List String :=
-  [sockets ++ "/" ++ id ++ socketSuffix, sockets ++ "/" ++ id ++ notifySuffix,
-    sockets ++ "/" ++ id ++ ".lock", state ++ "/.locks/" ++ id ++ ".lock",
-    state ++ "/.locks/" ++ id ++ ".daemon"]
+  [sockets ++ "/" ++ id ++ socketSuffix, sockets ++ "/" ++ id ++ keysSuffix,
+    sockets ++ "/" ++ id ++ notifySuffix, sockets ++ "/" ++ id ++ ".lock",
+    state ++ "/.locks/" ++ id ++ ".lock", state ++ "/.locks/" ++ id ++ ".daemon"]
 
 end Linger.Session

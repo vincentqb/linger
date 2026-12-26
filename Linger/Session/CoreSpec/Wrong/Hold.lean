@@ -113,6 +113,20 @@ it. -/
 @[expose]
 def guessesSaid (T : Talk) : Talk := { T with said := fun b => some ((T.said b).getD ([], .empty)) }
 
+/-- A wrong talk: a client reads an answer cut short as one that says that nothing was typed, so
+that it tells whoever typed that all of it was lost. The headline that the two ends hear each other
+exactly rejects it. -/
+@[expose]
+def readsCut (T : Talk) : Talk := { T with answered := fun b => some ((T.answered b).getD 0) }
+
+/-- A wrong talk: the count on a line is one more than what was typed, both ends alike, so that each
+reads the other of this version and a later client reads one byte too few of a holder of the first.
+The headline that the talk of the two never changes rejects it. -/
+@[expose]
+def recounts (T : Talk) : Talk :=
+  { T with
+    answer := fun typed => T.answer (typed + 1), answered := fun b => (T.answered b).map (· - 1) }
+
 end Talk
 
 namespace Notes
@@ -163,13 +177,14 @@ end Notes
 namespace Holder
 
 /-- A wrong holder: it does everything twice, so that the program is given each key twice and hung
-up twice for a kill. The headline that a round is done once rejects it. -/
+up twice for a kill. The headline that what is asked of the program is done once rejects it. -/
 @[expose]
 def repeats (H : Holder) : Holder :=
   { H with step := fun s e => ((H.step s e).1, (H.step s e).2 ++ (H.step s e).2) }
 
 /-- A wrong holder: it hangs the program up once its worker ends, as the end of its daemon did when
-one process served a session. The headline that a round is done once rejects it. -/
+one process served a session. The headline that what is asked of the program is done once rejects
+it. -/
 @[expose]
 def hangsUp (H : Holder) : Holder :=
   { H with
@@ -179,7 +194,8 @@ def hangsUp (H : Holder) : Holder :=
       | _ => H.step s e }
 
 /-- A wrong holder: it never asks of the program what a round asks, so that a kill whose worker
-ended right after it never ends the program. The headline that a round is done once rejects it. -/
+ended right after it never ends the program. The headline that what is asked of the program is done
+once rejects it. -/
 @[expose]
 def asksNothing (H : Holder) : Holder :=
   { H with
@@ -189,8 +205,9 @@ def asksNothing (H : Holder) : Holder :=
           | .ask _ => false
           | _ => true) }
 
-/-- A wrong holder: it gives the program nothing of what a round gives it, so that all that people
-type is lost. The headline that a round is done once rejects it. -/
+/-- A wrong holder: it gives the program nothing at all, so that what a program's questions are
+answered is lost, and all that people type. The headline that what is asked of the program is done
+once rejects it. -/
 @[expose]
 def givesNothing (H : Holder) : Holder :=
   { H with
@@ -199,6 +216,98 @@ def givesNothing (H : Holder) : Holder :=
         (H.step s e).2.filter fun
           | .give _ => false
           | _ => true) }
+
+/-- A wrong holder: it gives the program nothing of what is typed on its lines. The headline that
+what is asked of the program is done once rejects it. -/
+@[expose]
+def typesNothing (H : Holder) : Holder :=
+  { H with
+    step := fun s e =>
+      match e with
+      | .typed .. => ((H.step s e).1, [])
+      | _ => H.step s e }
+
+/-- A wrong holder: it reads its lines only while a worker is here, and gives the program nothing of
+what is typed meanwhile, so that what people type is lost, or waits, once a worker ends or cannot
+start. The headline that what is asked of the program is done once rejects it, and so does the one
+that typing waits for the program alone. -/
+@[expose]
+def typesThroughWorkers (H : Holder) : Holder where
+  State := Bool × H.State
+  begin exe own base := (false, H.begin exe own base)
+  step s e :=
+    match e with
+    | .said (.here _) => ((true, (H.step s.2 e).1), (H.step s.2 e).2)
+    | .died _ => ((false, (H.step s.2 e).1), (H.step s.2 e).2)
+    | .typed .. => ((s.1, (H.step s.2 e).1), if s.1 then (H.step s.2 e).2 else [])
+    | _ => ((s.1, (H.step s.2 e).1), (H.step s.2 e).2)
+  reads s := H.reads s.2
+  hears s := if s.1 then H.hears s.2 else []
+
+/-- A wrong holder: a line that something is typed on keeps its turn, so that one on which much is
+typed keeps every other one waiting. The headline that typing waits for the program alone rejects
+it. -/
+@[expose]
+def keepsTurns (H : Holder) : Holder where
+  State := List Nat × H.State
+  begin exe own base := ([], H.begin exe own base)
+  step s e :=
+    match e with
+    | .opened line => ((s.1 ++ [line], (H.step s.2 e).1), (H.step s.2 e).2)
+    | _ => ((s.1, (H.step s.2 e).1), (H.step s.2 e).2)
+  reads s := H.reads s.2
+  hears s := s.1.filter (H.hears s.2).contains
+
+/-- A wrong holder: it reads all that is typed, however much of it the program has yet to read, so
+that what is typed for a program that reads nothing fills its memory. The headline that typing waits
+for the program alone rejects it. -/
+@[expose]
+def hearsAlways (H : Holder) : Holder where
+  State := List Nat × H.State
+  begin exe own base := ([], H.begin exe own base)
+  step s e :=
+    match e with
+    | .opened line => ((s.1 ++ [line], (H.step s.2 e).1), (H.step s.2 e).2)
+    | _ => ((s.1, (H.step s.2 e).1), (H.step s.2 e).2)
+  reads s := H.reads s.2
+  hears s := s.1
+
+/-- A wrong holder: it answers no line, so that a client that has typed all it had waits for good
+to hear that the program was given it. The headline that each line is answered rejects it. -/
+@[expose]
+def answersNone (H : Holder) : Holder :=
+  { H with
+    step := fun s e =>
+      ((H.step s e).1,
+        (H.step s e).2.filter fun
+          | .answer .. => false
+          | _ => true) }
+
+/-- What an effect of a holder's says on a line with the count left out. -/
+@[expose]
+def uncounted : Effect → Effect
+  | .answer line _ => .answer line 0
+  | eff => eff
+
+/-- A wrong holder: it says on every line that nothing was typed on it, so that a client takes all
+it typed for lost. The headline that each line is answered rejects it. -/
+@[expose]
+def countsNothing (H : Holder) : Holder :=
+  { H with step := fun s e => ((H.step s e).1, (H.step s e).2.map uncounted) }
+
+/-- A wrong holder: it leaves its lines open once the program ended, so that a client that types for
+a program that is gone waits for good. The headline that each line is answered rejects it. -/
+@[expose]
+def leavesOpen (H : Holder) : Holder :=
+  { H with
+    step := fun s e =>
+      match e with
+      | .read _ =>
+        ((H.step s e).1,
+          (H.step s e).2.filter fun
+            | .answer .. => false
+            | _ => true)
+      | _ => H.step s e }
 
 /-- What an effect of a holder's tells with a start's notes left out. -/
 @[expose]
@@ -244,6 +353,17 @@ def talksOn (H : Holder) : Holder :=
     step := fun s e =>
       match e with
       | .said .pause => (s, (H.step s e).2)
+      | _ => H.step s e }
+
+/-- A wrong holder: it tells its worker what the program read of what was typed too, as though
+rounds had given it, so that the worker takes what they gave for read and gives more than it may.
+The headline that a holder keeps for its next worker all that none before it finished rejects it. -/
+@[expose]
+def tellsTyped (H : Holder) : Holder :=
+  { H with
+    step := fun s e =>
+      match e with
+      | .typed _ input => H.step s (.said (.round { input }))
       | _ => H.step s e }
 
 /-- What an effect of a holder's tells with a start's count of the workers before it left out. -/

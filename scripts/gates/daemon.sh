@@ -33,7 +33,7 @@ code_grep '^[[:space:]]+match Session[.]outbox[.]fill at[?] [(]Replay[.]nextWith
 # Every client's outbox is written at a round's end alone (`settle`), and only once the round's word
 # is whole with the session's holder (`Session.talk`): so what a client sees of a round is what the
 # next worker takes the session up from, and a worker that ends before it said its round showed
-# nobody any of it (`rounds_done_once`, `workers_cost_nothing`). The word is said in one place, the
+# nobody any of it (`asked_done_once`, `workers_cost_nothing`). The word is said in one place, the
 # note of every event the round stepped in it. A restart's repaint shows the session's terminal as
 # it stands once its scanner passes no string (`Rt.standing`), which a flush passes the outbox,
 # after the events of its round have run. Linger.Session.Suites.Crash kills workers at any instant
@@ -88,13 +88,19 @@ flat_has "$daemon_code" 'h ← h[.]launch exe conns[.]toArray for fd in conns do
 # No worker holds its holder's loop up, however stopped or busy it is: the holder's end of their
 # channel never blocks, nor does its end of the program's terminal, and what either does not take
 # at once waits for a later round (`Holding.flush`, `Holding.feed`). The loop polls the terminal's
-# output and the program's notifications only while it reads them, since a poll that looks for what
-# the round then leaves unread would never sleep.
+# output, the program's notifications and each line people type on only while it reads them
+# (`Session.holder.reads`, `Session.holder.hears`), and the keyboard only while it takes a line,
+# since a poll that looks for what the round then leaves unread would never sleep. It hears what its
+# worker said before what is typed, so that what a `send` was told it gave comes before what is
+# typed after (Linger.Session.Suites.Keyboard).
 for tie in \
   'let [(]ours, theirs[)] ← socketPair try setNonblock ours' \
   'try Writers[.]beginLoop if let [.]error err← noCore[.]toBaseIO then report s!"[^"]*" setNonblock h[.]ptyFd' \
   'let reads := Session[.]holder[.]reads h[.]kept let pty := [(]if reads then POLLIN else 0[)] [|][|][|] if Session[.]queue[.]owed h[.]input != 0 [&][&] !h[.]hung then POLLOUT else 0' \
-  'if reads then h[.]notifyFd[.]getD closedFd else closedFd,'; do
+  'if reads then h[.]notifyFd[.]getD closedFd else closedFd,' \
+  'let admits := h[.]lines[.]length < linesCap && h[.]acceptAfter[.]all [(]now ≥ ·[)] if let some retryAt := h[.]acceptAfter then if now < retryAt then deadlines := retryAt :: deadlines let lines := [(]Session[.]holder[.]hears h[.]kept[)][.]map UInt32[.]ofNat' \
+  'if admits then h[.]keysFd[.]getD closedFd else closedFd[]] [+][+] lines[.]toArray' \
+  'for fd in lines do if [(]Session[.]holder[.]hears h[.]kept[)][.]contains fd[.]toNat then match ← [(]read fd [(]USize[.]ofNat chunkCap[)][)][.]toBaseIO with [|] [.]ok [(]some bytes[)] => unless bytes[.]isEmpty do h ← h[.]hear [(][.]typed fd[.]toNat bytes[)] [|] _ => h ← h[.]hear [(][.]left fd[.]toNat[)]'; do
   flat_has "$daemon_code" "$tie" \
     || fail "a session's holder may wait for its worker or its program, or polls for what it does not read: $tie"
 done
@@ -155,7 +161,7 @@ printf '%s\n' "$daemon_code" \
 # program running, and that its log tells the failure once and the recovery once.
 for tie in \
   'let mut revs := [(]Array[.]replicate fds[.]size 0[)][.]set! 2 [(]if rt[.]signals[.]isSome then POLLIN else 0[)] try revs ← poll fds evts [(]P[.]pollTimeout now deadlines[)] catch err => rt := rt[.]fails s!"[^"]*"' \
-  'let mut revs : Array UInt32 := #[[]0, 0, if watchSignals then POLLIN else 0, 0, if watchTaken then POLLIN else 0[]] try revs ← poll fds evts [(]P[.]pollTimeout now deadlines[)] catch err => h := [{] h with rounds := h[.]rounds[.]fails s!"[^"]*" [}]' \
+  'let mut revs : Array UInt32 := [(][(]Array[.]replicate fds[.]size 0[)][.]set! 2 [(]if watchSignals then POLLIN else 0[)][)][.]set! 4 [(]if watchTaken then POLLIN else 0[)] try revs ← poll fds evts [(]P[.]pollTimeout now deadlines[)] catch err => h := [{] h with rounds := h[.]rounds[.]fails s!"[^"]*" [}]' \
   '[|] [.]error err => -- the terminal stays open, and the next round reads it again h := [{] h with rounds := h[.]rounds[.]fails s!"[^"]*" [}] break' \
   'match ← [(]programEnd h[.]program[)][.]toBaseIO with [|] [.]error err => -- the program runs on, as far as the holder knows, and a later round asks again h := [{] h with rounds := h[.]rounds[.]fails s!"[^"]*" [}]' \
   'catch err => -- the round fails, and what it did not write waits for the next round.s write h := [{] h with rounds := h[.]rounds[.]fails s!"[^"]*" [}] pure [.]full' \
@@ -373,7 +379,7 @@ for tie in \
   'private def failureOf : SpawnFailure → Linger[.]Session[.]Spawn[.]Failure [|] [.]directory why => [.]directory why [|] [.]notFound why => [.]notFound why [|] [.]notRunnable why => [.]notRunnable why [|] [.]tooBig why => [.]notRunnable why' \
   'if let [.]error reported := spawned then let failure := failureOf reported' \
   'let fields := match restore with [|] some [(]_, saved[)] => saved [|] none => Linger[.]Session[.]process[.]started client let metadata [(]pid : String[)] := Linger[.]Session[.]process[.]metadata name pid [(]toString created[)] [(]String[.]intercalate " " [(]prog :: args[.]toList[)][)] cwd [(]saved[.]map fun [(]_, dir, _[)] => dir[)]' \
-  'holdSession M id restore[.]isSome [(]M[.]boot vt0 fields [(]metadata [(]toString pid[)][)][)] w [{] pid [}] signals notifyFd'; do
+  'holdSession M id restore[.]isSome [(]M[.]boot vt0 fields [(]metadata [(]toString pid[)][)][)] w [{] pid [}] signals keysFd notifyFd'; do
   flat_has "$daemon_code" "$tie" \
     || fail "a session starts outside the process's environment, reset, failureStatus, metadata or started: $tie"
 done
@@ -394,7 +400,7 @@ done
 # it cannot send it reports. It waits for nothing there: it hears the program's end as it hears any
 # end, at a poll round, and tells its session the end the process's `programEnd` says, a killed
 # session's or its own program's. The holder does all of it, and asks of the program what its
-# worker's rounds said, each once (`rounds_done_once`): the worker, which steps the session, only
+# worker's rounds said, each once (`asked_done_once`): the worker, which steps the session, only
 # says what the session asked (`Rt.asks`), and reaches no program.
 for tie in \
   'private def askProgram [(]program : Program[)] [(]ask : Linger[.]Session[.]Stop[.]Ask[)] : IO Unit := do unless ← program[.]unreaped do return try discard <[|] signalGroup program[.]pid ask[.]signal if ask == [.]hangUp then discard <[|] signalGroup program[.]pid sigcont catch err => report s!"[^"]*"' \
@@ -501,10 +507,10 @@ flat_has "$daemon_code" 'def Offloop[.]ask [(]w : Offloop[)] [(]c : Linger[.]Ses
 # the daemon answers all the same.
 loop_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Daemon/Loop.lean)"
 hold_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Daemon/Hold.lean)"
-loop_opens='open Os.Shell (POLLIN POLLOUT POLLERR POLLHUP close setNonblock read poll write writeAll winsizeSet'
-hold_opens='open Os.Shell (POLLIN POLLOUT POLLERR POLLHUP close setNonblock read poll write socketPair'
-flat_has "$loop_code" 'open Os[.]Shell [(]POLLIN POLLOUT POLLERR POLLHUP close setNonblock read poll write writeAll winsizeSet accept signalRead echoOf monotonicMs realtimeS execImage[)]' \
-  && flat_has "$hold_code" 'open Os[.]Shell [(]POLLIN POLLOUT POLLERR POLLHUP close setNonblock read poll write socketPair signalGroup signalChild sigcont signalRead peekNohang reapNohang monotonicMs spawnKeeping spawnReport noCore nap[)]' \
+loop_opens='open Os.Shell (POLLIN POLLOUT POLLERR POLLHUP closedFd close read poll write writeAll winsizeSet'
+hold_opens='open Os.Shell (POLLIN POLLOUT POLLERR POLLHUP closedFd close setNonblock read poll write accept'
+flat_has "$loop_code" 'open Os[.]Shell [(]POLLIN POLLOUT POLLERR POLLHUP closedFd close read poll write writeAll winsizeSet signalRead echoOf monotonicMs realtimeS execImage[)]' \
+  && flat_has "$hold_code" 'open Os[.]Shell [(]POLLIN POLLOUT POLLERR POLLHUP closedFd close setNonblock read poll write accept socketPair signalGroup signalChild sigcont signalRead peekNohang reapNohang monotonicMs spawnKeeping spawnReport noCore nap[)]' \
   && [ "$(code_count '(^|[^[:alnum:]_.])open Os([[:space:]]|[.]|$)' 'Linger/Session/WorldCode/Daemon/Loop.lean')" -eq 1 ] \
   && [ "$(code_count '(^|[^[:alnum:]_.])open Os([[:space:]]|[.]|$)' 'Linger/Session/WorldCode/Daemon/Hold.lean')" -eq 1 ] \
   && [ -z "$(code_grep '(^|[^[:alnum:]_])Os[.]Shell([^[:alnum:]_]|$)' 'Linger/Session/WorldCode/Daemon/Loop.lean' \
@@ -691,7 +697,7 @@ flat_has "$daemon_code" 'if let some retryAt := rt[.]acceptAfter then if now < r
   || fail "admission retry no longer bounds the next poll deadline"
 code_grep '^[[:space:]]+rt := [{] rt with acceptAfter := some [(][(]← monotonicMs[)] [+] acceptRetryMs[)] [}]$' 'Linger/Session/WorldCode/Daemon*.lean' > /dev/null \
   || fail "admission failures must renew their retry deadline"
-flat_has "$daemon_code" 'try setNonblock fd catch err => close fd throw err' \
+flat_has "$daemon_code" 'try setNonblock conn catch err => close conn throw err' \
   || fail "failed client setup must release its accepted descriptor"
 flat_has "$daemon_code" 'rt ← rt[.]admit [{] fd [}] rt := [{] rt with acceptAfter := none [}]' \
   || fail "successful admission must clear the failure latch"

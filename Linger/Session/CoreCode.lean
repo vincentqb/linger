@@ -755,12 +755,14 @@ private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan)
       -- every attached connection is detached at once, before its close: the pty keeps its size;
       -- before the session ended, a program that asked for focus reports hears that nobody can
       -- type, and a change no save holds is saved, as the last attached connection's leaving
-      -- saves it (`dropConnection`)
+      -- saves it (`dropConnection`); and each is told why it closes, so that its client does not
+      -- come back
       let t := detachEvery s
       ({ t with dirty := s.dirty && !s.detachSaves },
         (if s.ended.isSome then [] else focusEffects true s.focused t) ++
           (if s.detachSaves then [.checkpoint] else []) ++
-          (s.clients.filter (·.attached) |>.map (fun c' => Effect.close c'.id)) ++
+          (s.clients.filter (·.attached) |>.flatMap
+            (fun c' => [Effect.send c'.id .detached, .close c'.id])) ++
           [.send c.id .done])
   | .kill =>
     -- the runtime asks the program to end, and its end, whenever it comes, ends the session
@@ -816,7 +818,7 @@ private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan)
   -- daemon-to-client vocabulary arriving at the daemon is no request and is dropped;
   -- a tag this version does not know is a request it cannot serve, and is refused
   | .output _ | .exited _ | .ended _ | .saved _ | .infoReply _ | .done | .err _ | .dropped _ |
-    .missed _ _ | .sized _ _ | .saving _ _ => (s, [])
+    .missed _ _ | .sized _ _ | .saving _ _ | .detached => (s, [])
   | .unknown _ _ => (s, [.send c.id (.err "unknown message".toUTF8.toList)])
 
 /-- How a session ends, whatever ended it: the scanner's pending bytes reach the attached clients,

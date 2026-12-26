@@ -432,12 +432,12 @@ theorem onMsg_blindHeld (s : State) (c : Peer) (m : Msg) (hi : ∀ bs, m ≠ .in
           (if s.ended.isSome then []
               else focusEffects true s.blindHeld.focused (detachEvery s.blindHeld)) ++
               (if s.blindHeld.detachSaves then [.checkpoint] else []) ++
-              ((s.clients.map Peer.blindHeld).filter (·.attached) |>.map fun c' =>
-                Effect.close c'.id) ++
+              ((s.clients.map Peer.blindHeld).filter (·.attached) |>.flatMap fun c' =>
+                [Effect.send c'.id .detached, .close c'.id]) ++
               [.send c.id .done] =
             _
         rw [detachEvery_blindHeld, focusEffects_blindHeld, focused_blindHeld, detachSaves_blindHeld,
-          List.filter_map, List.map_map]
+          List.filter_map, List.flatMap_map]
         rfl
   | info =>
     unfold onMsg

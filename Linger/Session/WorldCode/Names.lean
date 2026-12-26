@@ -405,17 +405,17 @@ private def probedHeld (path : String) : IO Bool := do
     return true
 
 /-- **Remove the files `gone` of the session ID `id`**, as its caller does holding the ID's locks:
-nothing where a command holds the wait lock of one of its reports (`Os.Shell.lockHeld`), as one
-that began a request of the ID does until it reads no more of it, a probe that fails counting as
-one held (`probedHeld`), which gives way to that command (`Names.Outcome.yielded`); and otherwise
-each of the files but its lock files, which go as its locks are let go, once nothing names the ID
+nothing where a command holds the wait lock of one of its reports (`Os.Shell.lockHeld`), as one that
+began a request of the ID does until it reads no more of it, a probe that fails counting as one held
+(`probedHeld`), which gives way to that command (`Names.Outcome.yielded`); and otherwise each of the
+files but its lock files, which go as its locks are let go, once nothing names the ID
 (`Locks.release`), a wait lock's holding it, as a daemon deletes one, one already gone counting as
-removed; and so do its socket and its notification socket, but only where the look proves that
-nothing listens there (`Paths.unheardAt`). Holding the ID's locks proves nothing of the sockets: a
-daemon of another state directory that shares this runtime directory listens on the same socket,
-and once a cleaner took the socket's lock file from its path, this process locks a new file there
-while that daemon still holds the old one. What it cannot remove it says, in the system's words
-(`Names.Outcome.failed`). -/
+removed; and so do its keyboard, its notification socket and its socket, but only where the look
+proves that nothing listens there (`Paths.unheardAt`). Holding the ID's locks proves nothing of the
+sockets: a daemon of another state directory that shares this runtime directory listens on the same
+socket, and once a cleaner took the socket's lock file from its path, this process locks a new file
+there while that daemon still holds the old one. What it cannot remove it says, in the system's
+words (`Names.Outcome.failed`). -/
 private def removeHeld (id : String) (gone : List Linger.Session.Migrate.File) :
     IO Linger.Session.Names.Outcome := do
   let state ← Paths.stateDir
@@ -442,7 +442,7 @@ private def removeHeld (id : String) (gone : List Linger.Session.Migrate.File) :
           failed := some (toString err)
   unless gone.isEmpty do
     if ← Paths.unheardAt id then
-      for path in [← Paths.socketPath id, ← Paths.notifyPath id] do
+      for path in [← Paths.keysPath id, ← Paths.notifyPath id, ← Paths.socketPath id] do
         discard <| (IO.FS.removeFile path).toBaseIO
   match failed with
   | some why =>

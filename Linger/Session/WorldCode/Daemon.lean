@@ -154,10 +154,11 @@ structure RecordFile (M : Session.Machine Terminal.Vt.Vt Plan) where
 with what `w` names: first saying in the daemon's log what the host keeps from it
 (`Os.Shell.lacks`). `own` says whether the checkpoint at the session's path is the session's own.
 Each worker holds the listener, the terminal and the locks `w` names, and the first the connections,
-if any; what `w` owes the program the holder gives it. -/
+if any; what `w` owes the program the holder gives it, which alone holds the keyboard `keysFd` and
+the socket `notifyFd`. -/
 private def holdSession (M : Session.Machine Terminal.Vt.Vt Plan) (id : String) (own : Bool)
     (st : M.State) (w : Linger.Session.Handoff.World) (program : Program)
-    (signals notifyFd : Option UInt32) : IO Unit := do
+    (signals keysFd notifyFd : Option UInt32) : IO Unit := do
   for lack in ← Os.Shell.lacks do
     report s!"linger: {lack.line}"
   let some base :=
@@ -167,7 +168,7 @@ private def holdSession (M : Session.Machine Terminal.Vt.Vt Plan) (id : String) 
   hold
       { id, own := if ← Os.Shell.procfs then "/proc/self/exe" else exe,
         kept := Session.holder.begin exe own base, ptyFd := UInt32.ofNat w.ptyFd, program, signals,
-        notifyFd, handed := handed.toArray, childArgs := ← Paths.childArgs }
+        notifyFd, keysFd, handed := handed.toArray, childArgs := ← Paths.childArgs }
       exe (w.conns.map (UInt32.ofNat ·.fd)) w.ptyIn.toByteArray
 
 /-- The request of the command that began this daemon, as `start`, `resume` and an attach do: the
@@ -214,19 +215,27 @@ private def failureText (failure : Linger.Session.Spawn.Failure) (prog cwd : Str
   | .notFound _ => s!"{prog}: not found"
   | .notRunnable why => s!"{prog}: cannot be run: {why}"
 
-/-- The session's notification socket, bound afresh at `path`, the path its program's
-`NOTIFY_SOCKET` names: a file left there, which only a daemon of the session leaves, goes first.
-`none`, reported, when it cannot be bound; the program's notifications then go unread. -/
-private def bindNotify (path : String) : IO (Option UInt32) := do
+/-- A socket of the session's, made afresh at `path` by `make`: a file left there, which only a
+daemon of the session leaves, goes first. `none`, reported with what comes of its lack, when it
+cannot be made. -/
+private def bindAt (path lack : String) (make : IO UInt32) : IO (Option UInt32) := do
+  discard <| (IO.FS.removeFile path).toBaseIO
   try
-    IO.FS.removeFile path
-  catch _ =>
-    pure ()
-  try
-    return some (← dgramBind path)
+    return some (← make)
   catch err =>
-    report s!"linger: the program's notifications go unread: {err}"
+    report s!"linger: {lack}: {err}"
     return none
+
+/-- The session's keyboard, which listens at `path`, nonblocking, and on which each client that
+types opens a line of its own. Without it what people type goes through the session's worker. -/
+private def bindKeys (path : String) : IO (Option UInt32) :=
+  bindAt path "what is typed goes through the session's worker" do
+    return (← listenThen path setNonblock).1
+
+/-- The session's notification socket, bound at `path`, the path its program's `NOTIFY_SOCKET`
+names. Without it the program's notifications go unread. -/
+private def bindNotify (path : String) : IO (Option UInt32) :=
+  bindAt path "the program's notifications go unread" (dgramBind path)
 
 /-- Refresh the times of the files the daemon of the session `id` keeps where a cleaner may clean,
 as the session's process lists them (`Session.process.refreshed`) in its namespace's directories
@@ -236,14 +245,12 @@ private def refreshFiles (id : String) : IO Unit := do
   for path in Linger.Session.process.refreshed dirs.sockets dirs.state id do
     discard <| Os.Shell.setTimes path none
 
-/-- Close the session's notification socket and remove its file, as the session ends. -/
-private def unbindNotify (path : String) (fd : Option UInt32) : IO Unit := do
+/-- Close the socket `fd` of the session's, its keyboard or its notifications', and remove its file
+at `path`, as the session ends. -/
+private def unbind (path : String) (fd : Option UInt32) : IO Unit := do
   if let some fd := fd then
     close fd
-  try
-    IO.FS.removeFile path
-  catch _ =>
-    pure ()
+  discard <| (IO.FS.removeFile path).toBaseIO
 
 /-- The locks an image this one replaced handed over, split into the name's two locks and its daemon
 lock, the one whose descriptor holds the file the session's daemon lock path names
@@ -292,22 +299,23 @@ The exec already happened, and the image holds the session's program, which ends
 descriptor of its terminal's master closes, so nothing the image looks at again ends the session:
 it derives the session's paths from the ID as the image it replaced spelled them, once the ID is a
 key, with no second look at their directories (`Paths.handed`), which one changed since would
-refuse, and serves without what it cannot have, its notification socket or its daemon lock, saying
-so (`bindNotify`, `handedLocks`).
+refuse, and serves without what it cannot have, its keyboard, its notification socket or its daemon
+lock, saying so (`bindKeys`, `bindNotify`, `handedLocks`).
 
 A handoff this image does not load, one that does not decode, which a probe that named its format
 makes unlikely but cannot exclude, or one that decodes to a session no daemon hands over, leaves
 no half-session: the image cannot serve the session's program, and keeps the session to resume: the
 checkpoint the replaced image saved just before its exec stays, for the first attach to resume, and
 the name's end record stays as the replaced image last wrote it, which says that the session runs,
-never that it ended, since nobody ended it. Its socket's file and its notification socket go, and
-every descriptor the handoff named closes as the process ends, the master of the program's terminal
-among them, so that the system hangs the program up, which then ends in its own time. -/
+never that it ended, since nobody ended it. Its sockets' files go, and every descriptor the handoff
+named closes as the process ends, the master of the program's terminal among them, so that the
+system hangs the program up, which then ends in its own time. -/
 def adopt (M : Session.Machine Terminal.Vt.Vt Plan) (id path : String) (record : RecordFile M) :
     IO Unit := do
   ignoreSighup
   let n ← Paths.handed id
   let sockPath ← n.socketPath
+  let keysPath ← n.keysPath
   let notifyPath ← n.notifyPath
   let bytes ←
     try
@@ -324,11 +332,9 @@ def adopt (M : Session.Machine Terminal.Vt.Vt Plan) (id path : String) (record :
       report
           s!"linger: session '{← Names.said id}': the handoff from the image this one replaced does not \
             load; its program's terminal closes, and the session can be resumed from its checkpoint"
-      try
-        IO.FS.removeFile sockPath
-      catch _ =>
-        pure ()
-      unbindNotify notifyPath none
+      unbind keysPath none
+      unbind notifyPath none
+      unbind sockPath none
   -- a live session has left no final screen, so one under its ID is an earlier session's, which
   -- an older linger that began this one did not remove
   try
@@ -336,9 +342,10 @@ def adopt (M : Session.Machine Terminal.Vt.Vt Plan) (id path : String) (record :
   catch err =>
     report s!"linger: removing an earlier session's final screen failed: {err}"
   let listenFd := UInt32.ofNat w.listenFd
-  let (notifyFd, signals, locks, daemonLock) ←
+  let (keysFd, notifyFd, signals, locks, daemonLock) ←
     holdThen listenFd do
-        let notifyFd ← bindNotify notifyPath
+        -- what was handed over is taken before anything new is opened, which would take the number
+        -- of a handed descriptor that is gone, and pass for it
         let sigRead := UInt32.ofNat w.signals.1
         let sigWrite := UInt32.ofNat w.signals.2
         -- the handed pipe, or, when its ends cannot be taken over, a pipe of this image's own,
@@ -366,23 +373,21 @@ def adopt (M : Session.Machine Terminal.Vt.Vt Plan) (id path : String) (record :
         -- the handed locks hold the name, so its daemon lock is this image's to keep, or, from an
         -- image that held none, to take
         let (locks, daemonLock) ← handedLocks n (w.locks.map UInt32.ofNat)
-        return (notifyFd, signals, locks, daemonLock)
+        return (← bindKeys keysPath, ← bindNotify notifyPath, signals, locks, daemonLock)
   try
     let pid := UInt32.ofNat w.childPid
     holdSession M id true st
         { w with
           programFd := none, signals := (0, 0),
           locks := (locks ++ daemonLock.toList).map (·.toNat) }
-        { pid, taken := w.programFd.map fun fd => { pid, fd := UInt32.ofNat fd } } signals notifyFd
+        { pid, taken := w.programFd.map fun fd => { pid, fd := UInt32.ofNat fd } } signals keysFd
+        notifyFd
   finally
     if let some fd := daemonLock then
       close fd
-    close listenFd
-    unbindNotify notifyPath notifyFd
-    try
-      IO.FS.removeFile sockPath
-    catch _ =>
-      pure ()
+    unbind keysPath keysFd
+    unbind notifyPath notifyFd
+    unbind sockPath (some listenFd)
     for fd in locks do
       close fd
 
@@ -404,28 +409,32 @@ structure Taken where
   daemonLock : UInt32
   /-- The path of the session's socket, which the daemon removes as it stops listening. -/
   sockPath : String
+  /-- The path of the session's keyboard, which the replaced daemon had none of. -/
+  keysPath : String
 
 /-- Serve, as `run` does, the session of the machine `M` a daemon took over from one that hands
-nothing over (`Shell.Takeover`): its program, which is not this daemon's child, on the terminal,
-at the socket and under the locks `taken` holds, the daemon lock among them, the session booted
-from `vt0`, the replaced daemon's last checkpoint or a blank screen, with the record fields
-`fields` and the `info` fields `metadata` the replaced daemon's answer gave (`Machine.boot`),
-`login` when that answer said the program is the session's login shell. The terminal takes
-`vt0`'s size when it has another, which the program hears as SIGWINCH. A live session leaves no
-final screen, so one under its ID is an earlier session's, which goes. The daemon binds no
-notification socket, which the program's environment names none of, and hears the program's end
-on its pidfd (`pollRound`). It reads nothing anew before it serves: the takeover read all it needs
+nothing over (`Shell.Takeover`): its program, which is not this daemon's child, on the terminal, at
+the socket and under the locks `taken` holds, the daemon lock among them, the session booted from
+`vt0`, the replaced daemon's last checkpoint or a blank screen, with the record fields `fields` and
+the `info` fields `metadata` the replaced daemon's answer gave (`Machine.boot`), `login` when that
+answer said the program is the session's login shell. The terminal takes `vt0`'s size when it has
+another, which the program hears as SIGWINCH. A live session leaves no final screen, so one under
+its ID is an earlier session's, which goes. The daemon listens on a keyboard of its own, binds no
+notification socket, which the program's environment names none of, and hears the program's end on
+its pidfd (`Holding.round`). It reads nothing anew before it serves: the takeover read all it needs
 before the replaced daemon ended, so the first thing it does is the `try` whose cleanup closes what
 it took, as an upgraded image closes what it was handed (`adopt`), once the session ends. -/
 def serveTaken (M : Session.Machine Terminal.Vt.Vt Plan) (id : String) (taken : Taken)
     (vt0 : Terminal.Vt.Vt) (fields metadata : List (String × String)) (login : Bool)
     (record : RecordFile M) : IO Unit := do
+  let mut keysFd := none
   try
     setNonblock taken.listenFd
     try
       record.restoreFinal none
     catch err =>
       report s!"linger: removing an earlier session's final screen failed: {err}"
+    keysFd ← bindKeys taken.keysPath
     let cols := UInt32.ofNat (Terminal.Vt.clampDim vt0.colCount)
     let rows := UInt32.ofNat (Terminal.Vt.clampDim vt0.rowCount)
     try
@@ -448,11 +457,11 @@ def serveTaken (M : Session.Machine Terminal.Vt.Vt Plan) (id : String) (taken : 
         locks := (taken.locks ++ [taken.daemonLock]).map (·.toNat), conns := [], ptyIn := [], login,
         asker := 0 }
     holdSession M id true (M.boot vt0 fields metadata) w
-        { pid := taken.program.pid, taken := some taken.program } signals none
+        { pid := taken.program.pid, taken := some taken.program } signals keysFd none
   finally
     close taken.daemonLock
-    close taken.listenFd
-    discard <| (IO.FS.removeFile taken.sockPath).toBaseIO
+    unbind taken.keysPath keysFd
+    unbind taken.sockPath (some taken.listenFd)
     for fd in taken.locks do
       close fd
 
@@ -703,10 +712,7 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
           shell := value
       -- The socket lock excludes another cooperating listener, even if connect
       -- failed for a reason other than a stale socket. Only a holder deletes a lock file.
-      try
-        IO.FS.removeFile sockPath
-      catch _ =>
-        pure ()
+      discard <| (IO.FS.removeFile sockPath).toBaseIO
       let (prog, args) := Linger.Session.process.programOf (Linger.Os.Env.shellOf shell) argv
       -- Preserve the checkpoint's terminal state and dimensions. Clamp only at
       -- the syscall boundary; resizing the restored VT would reset its margins.
@@ -802,16 +808,18 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
           if start.isNone then
             report s!"linger: {didNot resumes why}"
           return
-        let (listenFd, daemonLock, notifyPath, notifyFd) ←
-          listenThen sockPath do
+        let (listenFd, daemonLock, keysPath, keysFd, notifyPath, notifyFd) ←
+          listenThen sockPath fun _ => do
               -- a failure here closes the listener (`listenThen`), which, left open, would take the
               -- connection by which this daemon's caller asks whether a live daemon holds the name,
               -- and so answer that one does
               let daemonLock ← Paths.takeDaemonLock id
               if daemonLock.isNone then
                 report (daemonLockLine name)
+              let keysPath ← Paths.keysPath id
               let notifyPath ← Paths.notifyPath id
-              return (daemonLock, notifyPath, ← bindNotify notifyPath)
+              return (daemonLock, keysPath, ← bindKeys keysPath, notifyPath,
+                  ← bindNotify notifyPath)
         try
           setNonblock listenFd
           -- before the program starts, so its end always reaches the pipe; without one, every
@@ -850,13 +858,13 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
               signals := (0, 0), locks := (locks ++ daemonLock.toList).map (·.toNat), conns := [],
               ptyIn := [], login := argv.isEmpty, asker := 0 }
           holdSession M id restore.isSome (M.boot vt0 fields (metadata (toString pid))) w { pid }
-              signals notifyFd
+              signals keysFd notifyFd
         finally
           if let some fd := daemonLock then
             close fd
-          close listenFd
-          unbindNotify notifyPath notifyFd
-          discard <| (IO.FS.removeFile sockPath).toBaseIO
+          unbind keysPath keysFd
+          unbind notifyPath notifyFd
+          unbind sockPath (some listenFd)
       finally
         unless ← started.get do
           putBack

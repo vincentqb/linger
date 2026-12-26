@@ -809,27 +809,10 @@ theorem fits_wf (m : Msg) (h : m.Fits) : m.WF := by
     · have high : ¬t ≤ 20 := by
         simp only [UInt8.le_iff_toNat_le, UInt8.reduceToNat]
         omega
-      have other : t ≠ 22 := by
-        intro same
-        subst same
-        simp at above
-      have keys : t ≠ 23 := by
-        intro same
-        subst same
-        simp at above
-      have missed : t ≠ 24 := by
-        intro same
-        subst same
-        simp at above
-      have sized : t ≠ 25 := by
-        intro same
-        subst same
-        simp at above
-      have saving : t ≠ 26 := by
-        intro same
-        subst same
-        simp at above
-      simp [knownTag, high, other, keys, missed, sized, saving]
+      have past : ¬t ≤ 27 := by
+        simp only [UInt8.le_iff_toNat_le, UInt8.reduceToNat]
+        omega
+      simp [knownTag, high, past]
   | keys ks => exact ⟨Nat.le_trans (keysBytes_length ks h) h, h⟩
   | missed entered kept =>
     refine ⟨?_, trivial⟩

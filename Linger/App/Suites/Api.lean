@@ -164,8 +164,8 @@ private def apiChecks (e : Env) : IO Unit := do
       s!"start finds done, in the namespace the caller names and not LINGER_DIR's ({said "start"}, \
         ready {said "ready"})"
   expect (said "listening" == some (endpoints (Linger.Session.listens e.dir "api")))
-      s!"linger's processes listen on the session's socket and its notifications' alone, on no \
-        IP port ({said "listening"})"
+      s!"linger's processes listen on the session's socket, its keyboard and its notifications' \
+        socket alone, on no IP port ({said "listening"})"
   expect
       (said "send" == some "Linger.App.Api.Found.done" && said "got" == some "true" &&
         said "capture" == some "Linger.App.Api.Found.done")

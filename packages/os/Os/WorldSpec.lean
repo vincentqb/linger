@@ -30,11 +30,11 @@ the file a descriptor holds from the one a path names, which a lock that its hol
 rests on (`Os.Shell.flock`), `Signal.Group` that a signal to a process group reaches every
 member, which a session's ending rests on (`Os.Shell.signalGroup`), `Signal.Piped` that the
 signal pipe's reads tell each kind of signal that came, none twice in a read, which a daemon's
-stop rests on (`Os.Shell.signalRead`), `Channel.Kept` that a pair of sockets gives what was written
-to it whatever became of the writer, which a session that outlives its worker rests on
-(`Os.Shell.socketPair`), and `Listen.Reports` that what `Os.Shell.listening`
-reports a process listens on is exactly what it holds, which says that linger listens on no IP
-port. -/
+stop rests on (`Os.Shell.signalRead`), `Channel.Kept` that a connected pair of sockets gives what
+was written to it whatever became of the writer, which a session that outlives its worker rests on
+(`Os.Shell.socketPair`), and one that keeps what a client typed before it left (`Os.Shell.accept`),
+and `Listen.Reports` that what `Os.Shell.listening` reports a process listens on is exactly what it
+holds, which says that linger listens on no IP port. -/
 
 namespace Os.Boundary
 
@@ -396,12 +396,14 @@ end Os.Dgram
 
 namespace Os.Channel
 
-/-- A pair of stream sockets (`Os.Shell.socketPair`) gives at one end what was written to the other,
+/-- Two connected stream sockets, a pair (`Os.Shell.socketPair`) or a connection and the socket that
+took it (`Os.Shell.unixConnect`, `Os.Shell.accept`), give at one end what was written to the other,
 whatever became of the process that wrote it. `read written` is what the reads of one end hold, in
 order, until they come to the end of its input, once every process that held the other end has
-ended, killed or not, of the bytes `written` that the writes to that end took, in order: exactly
-those bytes. A byte that a write took and no read holds, as though it had gone with its writer,
-falsifies it, and so does one that a read holds twice, out of its order, or that no write took. -/
+closed it or ended, killed or not, of the bytes `written` that the writes to that end took, in
+order: exactly those bytes. A byte that a write took and no read holds, as though it had gone with
+its writer, falsifies it, and so does one that a read holds twice, out of its order, or that no
+write took. -/
 @[expose, reducible]
 def Kept (read : List UInt8 → List UInt8) : Prop := ∀ written, read written = written
 

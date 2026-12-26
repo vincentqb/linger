@@ -89,7 +89,7 @@ done
 # which decide nothing, since it then waits for their end; its look for the end of a program whose
 # terminal is open, once a second, and the doubling of reapWaitMs up to a second, cadences; and the
 # reap of a tool killed once its patience ran out, for at most a second, cleanup after the verdict.
-dl_sites="$(code_grep '(monotonicMs[)]|[^[:alnum:]_.]now) [+] (if [^[:space:]]+ then )?[0-9]|[[:alnum:]]Ms := min [0-9]|- [[:alnum:]_.]+ ≥ [0-9]|[.]stop [[:alnum:]_]+ [0-9]|(^|[^[:alnum:]_.])within [0-9]|← poll .* [1-9][0-9]*$|min [0-9]+ [(]deadline - now[)]|let [[:alnum:]_]*Ms( : [[:alnum:]]+)? := [0-9]' 'Linger/*.lean' \
+dl_sites="$(code_grep '(monotonicMs[)]|[^[:alnum:]_.]now) [+] (if [^[:space:]]+ then )?[0-9]|[[:alnum:]]Ms := min [0-9]|- [[:alnum:]_.]+ ≥ [0-9]|[.]stop [[:alnum:]_]+ [0-9]|(^|[^[:alnum:]_.])within [0-9]|← poll .* [1-9][0-9]*[)]*$|min [0-9]+ [(]deadline - now[)]|let [[:alnum:]_]*Ms( : [[:alnum:]]+)? := [0-9]' 'Linger/*.lean' \
     ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
     'packages/*.lean' ':!packages/*/Suites/*' ':!packages/*/Proofs/*' ':!packages/*/Tests/*' \
     ':!packages/*/WorldCode/Checks.lean' ':!packages/*/WorldCode/Checks/*' ':!packages/*/Challenge.lean' \
@@ -103,7 +103,7 @@ Linger/Selector/WorldCode.lean: Os.Shell.Command.stop pending 1000
 Linger/Session/WorldCode/Client.lean: let ready ← poll fds events 200
 Linger/Session/WorldCode/Client.lean: let ready ← poll #[stdinFd] #[POLLIN] 100
 Linger/Session/WorldCode/Client.lean: nextSummary := (← monotonicMs) + 1000
-Linger/Session/WorldCode/Client.lean: let revs ← poll #[stdinFd, fd] #[reads, writes] 200
+Linger/Session/WorldCode/Client.lean: let revs ← poll fds evts (if trying then Int32.ofNat askAgainMs else 200)
 Linger/Session/WorldCode/Daemon.lean: unless ← within 1000 1 (return (← decided).isSome) do
 Linger/Session/WorldCode/Daemon/Hold.lean: deadlines := (now + if h.ptyOpen then 1000 else h.reapWaitMs) :: deadlines
 Linger/Session/WorldCode/Daemon/Hold.lean: h := { h with reapWaitMs := min 1000 (2 * h.reapWaitMs) }

@@ -50,10 +50,11 @@ the session before its name said what it is; they are retired too. Tag 22, of pr
 counts the bytes of a connection's input the daemon dropped, tag 23, of protocol level 6,
 carries a client's key events, tag 24, of protocol level 7, tells a connection that fell behind
 what it missed of the history, tag 25, of protocol level 8, tells a connection the size of the
-terminal the repaint after it shows, and tag 26, of protocol level 9, tells an attached client
-whether the session's last save failed and whether the one that runs is late. -/
+terminal the repaint after it shows, tag 26, of protocol level 9, tells an attached client whether
+the session's last save failed and whether the one that runs is late, and tag 27, of protocol level
+10, tells it that a command detached it. -/
 
-/-- A message's frame tag: 0 to 20 and 22 to 26 for the assigned messages, but 3 and 11 to 13,
+/-- A message's frame tag: 0 to 20 and 22 to 27 for the assigned messages, but 3 and 11 to 13,
 which are retired, and an `unknown` message's own tag. -/
 private def Msg.tag : Msg → UInt8
   | .input _ => 0
@@ -78,11 +79,12 @@ private def Msg.tag : Msg → UInt8
   | .missed _ _ => 24
   | .sized _ _ => 25
   | .saving _ _ => 26
+  | .detached => 27
   | .unknown t _ => t
 
 /-- Tags with an assigned meaning in this version. -/
 private def knownTag (t : UInt8) : Bool :=
-  (t ≤ 20 || t == 22 || t == 23 || t == 24 || t == 25 || t == 26) && t != 3 && (t < 11 || 13 < t)
+  (t ≤ 20 || 22 ≤ t && t ≤ 27) && t != 3 && (t < 11 || 13 < t)
 
 /-- A mode as one byte: 0 writable, 1 read-only. `readMode` inverts it (`readMode_modeByte`). -/
 def modeByte : Mode → UInt8
@@ -455,7 +457,7 @@ private def Msg.payload : Msg → List UInt8
   | .keys ks => keysBytes ks
   | .missed entered kept => natBytes entered ++ natBytes kept
   | .saving failed late => [flagByte failed, flagByte late]
-  | .detachAll | .kill | .info | .history | .wait | .done | .screen => []
+  | .detachAll | .kill | .info | .history | .wait | .done | .screen | .detached => []
   | .unknown _ p => p
 
 /-- The attach a tag-18 payload carries: its mode byte, then the size, or `unknown` when the
@@ -535,7 +537,7 @@ private def decodeMsg (tag : UInt8) (p : List UInt8) : Msg :=
                                           else
                                             if tag = 26 then
                                               .saving (readFlag p) (readFlag (p.drop 1))
-                                            else .unknown tag p
+                                            else if tag = 27 then .detached else .unknown tag p
 
 /-- A message the encoder may legally emit: payload within `maxPayload`, the keys of a `keys`
 message weighing at most a payload, and `unknown` only for genuinely unassigned tags (an `unknown`

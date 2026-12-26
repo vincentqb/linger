@@ -6209,6 +6209,14 @@ theorem talk_exact_rejects_said_cut :
   sorry
 
 @[kills talk_exact]
+theorem talk_exact_rejects_answer_cut :
+    ¬∀ (read : List UInt8 → List UInt8),
+        Os.Channel.Kept read →
+          Hold.TalkExact (Hold.Talk.readsCut Session.talk) Session.eventNotes Session.wire
+            read := by
+  sorry
+
+@[kills talk_exact]
 theorem talk_exact_rejects_events_lost :
     ¬∀ (read : List UInt8 → List UInt8),
         Os.Channel.Kept read →
@@ -6236,6 +6244,10 @@ theorem talk_frozen_rejects_told_renumbered :
 theorem talk_frozen_rejects_said_renumbered :
     ¬Hold.TalkFrozen (Hold.Talk.renumbersSaid Session.talk) Session.eventNotes Session.wire := by
   sorry
+
+@[kills talk_frozen]
+theorem talk_frozen_rejects_recounted :
+    ¬Hold.TalkFrozen (Hold.Talk.recounts Session.talk) Session.eventNotes Session.wire := by sorry
 
 @[kills talk_frozen]
 theorem talk_frozen_rejects_events_renumbered :
@@ -6270,23 +6282,64 @@ theorem talk_refuses_rejects_unread_note :
         (Hold.Worker.skipsUnread Session.eventNotes Session.worker) := by
   sorry
 
-theorem rounds_done_once : Hold.RoundsDoneOnce Session.holder := by sorry
+theorem asked_done_once : Hold.AskedDoneOnce Session.holder := by sorry
 
-@[kills rounds_done_once]
-theorem rounds_done_once_rejects_repeating :
-    ¬Hold.RoundsDoneOnce (Hold.Holder.repeats Session.holder) := by sorry
+@[kills asked_done_once]
+theorem asked_done_once_rejects_repeating :
+    ¬Hold.AskedDoneOnce (Hold.Holder.repeats Session.holder) := by sorry
 
-@[kills rounds_done_once]
-theorem rounds_done_once_rejects_hanging_up :
-    ¬Hold.RoundsDoneOnce (Hold.Holder.hangsUp Session.holder) := by sorry
+@[kills asked_done_once]
+theorem asked_done_once_rejects_hanging_up :
+    ¬Hold.AskedDoneOnce (Hold.Holder.hangsUp Session.holder) := by sorry
 
-@[kills rounds_done_once]
-theorem rounds_done_once_rejects_asking_nothing :
-    ¬Hold.RoundsDoneOnce (Hold.Holder.asksNothing Session.holder) := by sorry
+@[kills asked_done_once]
+theorem asked_done_once_rejects_asking_nothing :
+    ¬Hold.AskedDoneOnce (Hold.Holder.asksNothing Session.holder) := by sorry
 
-@[kills rounds_done_once]
-theorem rounds_done_once_rejects_giving_nothing :
-    ¬Hold.RoundsDoneOnce (Hold.Holder.givesNothing Session.holder) := by sorry
+@[kills asked_done_once]
+theorem asked_done_once_rejects_giving_nothing :
+    ¬Hold.AskedDoneOnce (Hold.Holder.givesNothing Session.holder) := by sorry
+
+@[kills asked_done_once]
+theorem asked_done_once_rejects_typing_nothing :
+    ¬Hold.AskedDoneOnce (Hold.Holder.typesNothing Session.holder) := by sorry
+
+@[kills asked_done_once]
+theorem asked_done_once_rejects_typing_through_workers :
+    ¬Hold.AskedDoneOnce (Hold.Holder.typesThroughWorkers Session.holder) := by sorry
+
+theorem typing_waits_for_program :
+    Hold.TypingWaitsForProgram Session.eventNotes Session.holder := by sorry
+
+@[kills typing_waits_for_program]
+theorem typing_waits_for_program_rejects_through_workers :
+    ¬Hold.TypingWaitsForProgram Session.eventNotes
+        (Hold.Holder.typesThroughWorkers Session.holder) := by
+  sorry
+
+@[kills typing_waits_for_program]
+theorem typing_waits_for_program_rejects_unturned :
+    ¬Hold.TypingWaitsForProgram Session.eventNotes (Hold.Holder.keepsTurns Session.holder) := by
+  sorry
+
+@[kills typing_waits_for_program]
+theorem typing_waits_for_program_rejects_unbounded :
+    ¬Hold.TypingWaitsForProgram Session.eventNotes (Hold.Holder.hearsAlways Session.holder) := by
+  sorry
+
+theorem lines_answered : Hold.LinesAnswered Session.eventNotes Session.holder := by sorry
+
+@[kills lines_answered]
+theorem lines_answered_rejects_none :
+    ¬Hold.LinesAnswered Session.eventNotes (Hold.Holder.answersNone Session.holder) := by sorry
+
+@[kills lines_answered]
+theorem lines_answered_rejects_uncounted :
+    ¬Hold.LinesAnswered Session.eventNotes (Hold.Holder.countsNothing Session.holder) := by sorry
+
+@[kills lines_answered]
+theorem lines_answered_rejects_left_open :
+    ¬Hold.LinesAnswered Session.eventNotes (Hold.Holder.leavesOpen Session.holder) := by sorry
 
 theorem holder_tells : Hold.HolderTells Session.eventNotes Session.holder := by sorry
 
@@ -6301,6 +6354,10 @@ theorem holder_tells_rejects_forgetting_items :
 @[kills holder_tells]
 theorem holder_tells_rejects_telling_taken :
     ¬Hold.HolderTells Session.eventNotes (Hold.Holder.tellsTaken Session.holder) := by sorry
+
+@[kills holder_tells]
+theorem holder_tells_rejects_telling_typed :
+    ¬Hold.HolderTells Session.eventNotes (Hold.Holder.tellsTyped Session.holder) := by sorry
 
 @[kills holder_tells]
 theorem holder_tells_rejects_talking_on :

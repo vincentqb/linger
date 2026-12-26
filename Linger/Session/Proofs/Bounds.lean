@@ -226,8 +226,9 @@ theorem onMsg_fits (s : State) (c : Peer) (m : Msg) : ∀ e ∈ (onMsg s c m).2,
         · exact fits_single trivial
         · exact fits_nil
       · intro e he
-        obtain ⟨c', -, rfl⟩ := List.mem_map.mp he
-        trivial
+        obtain ⟨c', -, he⟩ := List.mem_flatMap.mp he
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at he
+        rcases he with rfl | rfl <;> trivial
   | kill =>
     simp only [onMsg]
     split
@@ -290,7 +291,8 @@ theorem onMsg_fits (s : State) (c : Peer) (m : Msg) : ∀ e ∈ (onMsg s c m).2,
   | dropped _
   | missed _ _
   | sized _ _
-  | saving _ _ =>
+  | saving _ _
+  | detached =>
     simp only [onMsg]
     exact fits_nil
 

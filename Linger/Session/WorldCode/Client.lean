@@ -14,6 +14,7 @@ import Linger.Target.CoreCode.Remote
 import Linger.Display.CoreCode.Listing
 public import Linger.Display.CoreSpec
 import Linger.Display.CoreCode.Status
+import Linger.Session.CoreCode.Hold
 import Linger.Session.CoreCode.Process
 import Linger.Session.WorldCode.Paths
 
@@ -21,12 +22,15 @@ public section
 
 /-! # Linger.Session.Shell.Client — attach and one-shot conversations
 
-The attach client is deliberately dumb: raw mode, forward stdin bytes
-as `input` frames (watching for the detach key), write `output` frames
-to stdout, resize on terminal size change (checked each poll round), and
+The attach client is deliberately dumb: raw mode, forward stdin bytes (watching for the detach
+key), write `output` frames to stdout, resize on terminal size change (checked each poll round), and
 report detach, child exit, a saved session, daemon refusal, transport loss, or a signal that
-ended it distinctly. SIGTERM, SIGHUP and SIGINT (`Os.Shell.handbackSignals`) end it as a detach
-does, handing the terminal back first, and it reports which of them came.
+ended it distinctly. What a person types goes, as it is, on a line of the client's own to the
+session's keyboard, whose holder gives it to the program, so that no worker stands between them.
+What they see comes on a connection to the session's worker; when that ends, as the worker's end
+ends it, the client connects again and shows the session as it then stands. SIGTERM, SIGHUP and
+SIGINT (`Os.Shell.handbackSignals`) end it as a detach does, handing the terminal back first, and it
+reports which of them came.
 
 Detach key: `ctrl-\`, as a terminal sends it by default (0x1C), with xterm's `modifyOtherKeys`
 (`CSI 27;5;92~`) or under the kitty keyboard protocol (`CSI 92;5u`, pressed or repeated); set
@@ -38,13 +42,12 @@ namespace Linger.Session.Shell.Client
 open Os.Shell
 open Linger.Session.Wire (Msg Decoder)
 
-/-- Connect once to the socket of the session `name`, nonblocking: the connected descriptor, which
-stays nonblocking, its caller owning each wait on it, or why none connected (`Os.Connect.Failure`),
-which the attempt reports at once while a live listener's queue of connections is full, so a
-caller reads a failure as the process reads a look whose connect failed (`Process.unreached`),
-never as proof of absence. -/
-def reach (name : String) : IO (Except Os.Connect.Failure UInt32) := do
-  let path ← Paths.socketPath name
+/-- Connect once to the socket at `path`, one of a session's (`Paths`), nonblocking: the connected
+descriptor, which stays nonblocking, its caller owning each wait on it, or why none connected
+(`Os.Connect.Failure`), which the attempt reports at once while a live listener's queue of
+connections is full, so a caller reads a failure as the process reads a look whose connect failed
+(`Process.unreached`), never as proof of absence. -/
+private def connectTo (path : String) : IO (Except Os.Connect.Failure UInt32) := do
   let connected ← unixConnect path true
   if let .ok fd := connected then
     try
@@ -53,6 +56,30 @@ def reach (name : String) : IO (Except Os.Connect.Failure UInt32) := do
       close fd
       throw err
   return connected
+
+/-- Connect once to the socket of the session with ID `id` (`connectTo`), where its worker answers.
+-/
+def reach (id : String) : IO (Except Os.Connect.Failure UInt32) := do
+  connectTo (← Paths.socketPath id)
+
+/-- Open a line on the keyboard of the session with ID `id` (`connectTo`): its holder gives the
+program what is written there, as it is. -/
+def openLine (id : String) : IO (Except Os.Connect.Failure UInt32) := do
+  connectTo (← Paths.keysPath id)
+
+/-- How an attach that has a connection to its session connects to it once more, each try once. -/
+structure Reaches where
+  /-- To its worker (`reach`), once the connection it had ended. -/
+  view : IO (Except Os.Connect.Failure UInt32)
+  /-- To its keyboard (`openLine`), once the session let the attach in. -/
+  line : IO (Except Os.Connect.Failure UInt32)
+
+/-- How an attach connects once more to the session of this host with ID `id`. -/
+def Reaches.of (id : String) : Reaches := { view := reach id, line := openLine id }
+
+/-- For an attach whose one connection is all there is, as one through a bridge: what is typed goes
+on it, and the attach ends with it. -/
+def Reaches.never : Reaches := { view := pure (.error .missing), line := pure (.error .missing) }
 
 /-- **How a command waits for its session's daemon.** A wait has no time of its own, since a loaded
 host slows a daemon's answer and never changes it (`Start.asksAgain`): it lasts until the daemon
@@ -501,9 +528,10 @@ private def Sampler.stop (s : Sampler) : IO Unit := do
   s.wake.notifyAll
   discard <| IO.wait s.thread
 
-/-- The frames an attach client made that its connection has not yet taken, in the order it made
-them, each with how many bytes typed for the session it carries, and how many bytes of the first
-the connection took. -/
+/-- What an attach client is to write on one of its connections that the connection has not yet
+taken, in the order the client made it: frames, or bytes typed for the session as they are, each
+with how many bytes typed for the session it carries, and how many bytes of the first the
+connection took. -/
 private structure Outbox where
   /-- The frames, each whole, with the bytes typed for the session each carries. -/
   frames : List (ByteArray × Nat) := []
@@ -520,8 +548,17 @@ whole frame. -/
 private def Outbox.typed (o : Outbox) : Nat := o.frames.foldl (fun n frame => n + frame.2) 0
 
 /-- `o` with `m`'s frame after its others, carrying `typed` bytes typed for the session. -/
-private def Outbox.add (o : Outbox) (m : Msg) (typed : Nat) : Outbox :=
+private def Outbox.add (o : Outbox) (m : Msg) (typed : Nat := 0) : Outbox :=
   { o with frames := o.frames ++ [(ByteArray.mk (Linger.Session.wire.encode m).toArray, typed)] }
+
+/-- `o` with `bytes`, typed for the session, after its others, as they are. -/
+private def Outbox.type (o : Outbox) (bytes : ByteArray) : Outbox :=
+  { o with frames := o.frames ++ [(bytes, bytes.size)] }
+
+/-- `o` with what `typed` holds, bytes typed for the session, after its others, in the frames that
+carry them to a worker. -/
+private def Outbox.frame (o typed : Outbox) : Outbox :=
+  typed.frames.foldl (fun o (bytes, n) => o.add (.input bytes.toList) n) o
 
 /-- Write what of `o` the nonblocking connection `fd` takes at once, frame after frame, each from
 where the last attempt stopped, as `Os.Write.next` decides after each, never waiting: what `o`
@@ -590,18 +627,73 @@ private def drained (deadline : Nat) : IO Nat := do
       break
   return count
 
-/-- One attach over the socket `fd`, which it owns: the terminal's keys and size go to the daemon,
-and the session's output, its title and other sessions' notifications to the terminal. It ends at
-a detach, the session's end, a lost connection or a signal of `handbackSignals`, and hands the
-terminal back. It holds the frames of what it read that its connection has not taken, writing
-them as the connection takes them, and reads its terminal only while what it holds leaves room
-(`Attach.room`), so that a daemon that reads nothing holds the terminal back and loses nothing of
-it; leaving, it gives its daemon `replySilenceMs` of silence to take what it holds, reads what its
-terminal still holds while it is raw, for at most `replyMs`, when it held it back, so that the
-shell that ran the attach reads nothing typed for the session, and tells `unsent` how many bytes of
-both its daemon did not take, once the terminal is handed back, when there are any. -/
-private def converse (name : String) (fd : UInt32) (sampler : Option Sampler) (readOnly : Bool)
-    (unsent : Nat → IO Unit) : IO Outcome := do
+/-- Where what a person types for the session of an attach goes. -/
+private inductive Typing where
+  /-- Nowhere yet: the client holds it until the session lets it in. -/
+  | waits
+  /-- To the program, on this line to the session's keyboard, of which the holder said `said`. -/
+  | line (fd : UInt32) (said : ByteArray)
+  /-- To the session's worker, in frames on the client's connection: the session has no keyboard, as
+  one an older linger's daemon holds has none, or a bridge reaches it. -/
+  | frames
+  /-- Nowhere: the holder closed the line, as it does once the program ended. -/
+  | over
+
+/-- The client's line, while it has one. -/
+private def Typing.fd : Typing → Option UInt32
+  | .line fd _ => some fd
+  | _ => none
+
+/-- Whether a connect that failed so is tried again, the session's queue of connections being full
+(`Process.again`), and else nothing there takes one. -/
+private def queued (failure : Os.Connect.Failure) : Bool :=
+  Linger.Session.process.again (Linger.Session.process.unreached failure)
+
+/-- Where what is typed goes, once it may go: on a line, which it opens, or in frames where there is
+no keyboard; none while the keyboard's queue of connections is full, for another try after
+`askAgainMs`. -/
+private def Reaches.typing (again : Reaches) : IO (Option Typing) := do
+  match ← again.line with
+  | .ok fd =>
+    return some (.line fd .empty)
+  | .error failure =>
+    return if queued failure then none else some .frames
+
+/-- How many connections in a row may end before the session's repaint on them was whole and get
+another: a client whose repaint ends every worker of its session would else end one after another
+for good, and every other client's connection with each. -/
+def futileCap : Nat := 3
+
+/-- One attach, which begins on the connection `first`: the terminal's keys and size go to the
+session, and the session's output, its title and other sessions' notifications to the terminal. It
+ends at a detach, by its key or by another command, the session's end, the loss of the session or a
+signal of `handbackSignals`, and hands the terminal back. It owns its connections.
+
+What is typed goes on a line to the session's keyboard, which the client opens once the session let
+it in, holding till then what is typed, so that the program reads it after the session took the
+terminal's size; where there is no keyboard it goes on the client's connection, in frames. A client
+that types on its line says so on its connection, with an empty `input`, at which the session takes
+its size, as it does of the client that typed last. When its connection ends, the client connects
+once more (`Reaches.view`) and attaches at the size its terminal has by then, the session's repaint
+going on from what the terminal shows, unless nothing takes another connection, `futileCap` in a row
+ended before the session's repaint on them was whole, which its saves' flags follow
+(`Msg.saving`), or what is typed goes on the connection, where some of it may be lost: the attach
+then ends, its connection lost.
+
+It holds what its connection and its line have not taken, writing it as they take it, and reads its
+terminal only while what it holds leaves room (`Attach.room`), so that a program that reads nothing
+holds the terminal back and loses nothing of it; leaving, it gives them `replySilenceMs` of silence
+to take what is typed, reads what its terminal still holds while it is raw, for at most `replyMs`,
+when it held it back, so that the shell that ran the attach reads nothing typed for the session, and
+tells `unsent` how many bytes of both they did not take, once the terminal is handed back, when
+there are any. -/
+private def converse (name : String) (first : UInt32) (again : Reaches) (sampler : Option Sampler)
+    (readOnly : Bool) (unsent : Nat → IO Unit) : IO Outcome := do
+  -- the connections it has open, which it closes as it ends
+  let opened ← IO.mkRef [first]
+  let release (fd : UInt32) : IO Unit := do
+    opened.modify (·.erase fd)
+    close fd
   try
     watching handbackSignals Outcome.stopped fun stops => do
         let detachEnabled :=
@@ -615,17 +707,31 @@ private def converse (name : String) (fd : UInt32) (sampler : Option Sampler) (r
         let lastWidth ← IO.mkRef cols.toNat
         let saved ← termRaw stdinFd
         let mut lastSize := (cols, rows)
-        let mut dec : Decoder := Linger.Session.wire.start
         let mut result : Outcome := .detached
         let mut leaving := false
+        -- the client's connection, none between two; what it decoded of it and has yet to write
+        -- there; whether the session's repaint on it is whole, and how many before it, in a row,
+        -- ended before theirs was
+        let mut view := some first
+        let mut dec : Decoder := Linger.Session.wire.start
+        let mut outbox := Outbox.add {} (.attach mode cols rows)
+        let mut whole := false
+        let mut futile := 0
+        -- where what is typed goes, and what has yet to go there; whether the session has yet to
+        -- hear that this client typed; and how many bytes the line that closed had not taken
+        let mut typing := Typing.waits
+        let mut keys : Outbox := {}
+        let mut typed := false
+        let mut late := 0
         let mut nextSummary : Nat := 0
         -- whether the sampler was asked for a sample the client has not yet taken
         let mut outstanding := false
         let mut summary := ""
         let mut observer := Terminal.Vt.Parser.of (Terminal.Vt.Vt.init 1 1)
         let mut receivedOutput := false
-        -- whether the daemon sent anything: one that closes first never let the attach in
-        let mut heard := false
+        -- whether the session said anything: one that closes the first connection before it does
+        -- never let the attach in
+        let mut letIn := false
         let mut titleDirty := false
         -- what the daemon last told of its session's saves, whether the last failed and whether
         -- the one that runs is late (`Wire.Msg.saving`), which the title shows (`saves_shown`)
@@ -633,10 +739,8 @@ private def converse (name : String) (fd : UInt32) (sampler : Option Sampler) (r
         let mut previous : Option (List (String × Linger.Display.Status.Attention)) := none
         let mut known : List (String × Nat) := []
         let mut alerts : List (List UInt8) := []
-        -- the frames the connection has not taken, which the client writes as it takes them
-        let mut outbox : Outbox := {}
         -- whether the client held its terminal back, its hold full, and how many bytes typed for
-        -- the session its daemon did not take, for the leave, which a `finally` ends
+        -- the session it could not pass on, for the leave, which a `finally` ends
         let heldBack ← IO.mkRef false
         let untaken ← IO.mkRef 0
         -- whether the terminal sits between the program's sequences and characters, as the
@@ -650,7 +754,6 @@ private def converse (name : String) (fd : UInt32) (sampler : Option Sampler) (r
           -- it, is no news, its daemon having dated it by the clock this process reads
           -- (`before_attach_untold`, over the world claim `Clock.Shared`)
           let since ← monotonicMs
-          sendMsg fd (.attach mode cols rows)
           while !leaving do
             if let some s := sampler then
               if outstanding then
@@ -671,21 +774,37 @@ private def converse (name : String) (fd : UInt32) (sampler : Option Sampler) (r
               if !outstanding && (← monotonicMs) ≥ nextSummary then
                 s.ask since previous known
                 outstanding := true
-            let room := Linger.Session.process.attachRoom outbox.held
+            if view.isNone then
+              match ← again.view with
+              | .ok fd =>
+                opened.modify (fd :: ·)
+                view := some fd
+                lastSize ← winsizeGet stdinFd
+                dec := Linger.Session.wire.start
+                outbox := Outbox.add {} (.attach mode lastSize.1 lastSize.2)
+                whole := false
+              | .error failure =>
+                unless queued failure do
+                  result := .lost "connection lost"
+                  break
+            let room := Linger.Session.process.attachRoom (outbox.held + keys.held)
             if room == 0 then
               heldBack.set true
             let reads := if room == 0 then 0 else POLLIN
-            let writes := if outbox.frames.isEmpty then POLLIN else POLLIN ||| POLLOUT
-            let revs ← poll #[stdinFd, fd] #[reads, writes] 200
+            let events (o : Outbox) := if o.frames.isEmpty then POLLIN else POLLIN ||| POLLOUT
+            let trying := view.isNone || letIn && !readOnly && typing matches .waits
+            let fds := #[stdinFd, view.getD closedFd, typing.fd.getD closedFd]
+            let evts := #[reads, events outbox, events keys]
+            let revs ← poll fds evts (if trying then Int32.ofNat askAgainMs else 200)
             if let some signal← stops.came then
               result := .stopped signal
               leaving := true
               continue
             let size ← winsizeGet stdinFd
             lastWidth.set size.1.toNat
-            if size != lastSize && !readOnly && room != 0 then
+            if size != lastSize && !readOnly && room != 0 && view.isSome then
               lastSize := size
-              outbox := outbox.add (.resize size.1 size.2) 0
+              outbox := outbox.add (.resize size.1 size.2)
             if room == 0 && revs[0]! &&& (POLLHUP ||| POLLERR) != 0 then
               leaving := true
             else if room != 0 && revs[0]! &&& (POLLIN ||| POLLHUP ||| POLLERR) != 0 then
@@ -696,24 +815,65 @@ private def converse (name : String) (fd : UInt32) (sampler : Option Sampler) (r
                 if !bs.isEmpty then
                   let (out, detach) := splitDetach bs detachEnabled
                   if !out.isEmpty && !readOnly then
-                    outbox := outbox.add (.input out.toList) out.size
+                    match typing with
+                    | .waits | .line .. =>
+                      keys := keys.type out
+                      typed := true
+                    | .frames =>
+                      outbox := outbox.add (.input out.toList) out.size
+                    | .over =>
+                      pure ()
                   if detach then
                     leaving := true
-            outbox := (← outbox.push fd).1
-            if revs[1]! &&& (POLLIN ||| POLLHUP ||| POLLERR) != 0 then
-              match ← read fd 65536 with
-              | none =>
-                result := if heard then .lost "connection lost" else .unanswered
-                leaving := true
-              | some bs =>
-                if !bs.isEmpty then
-                  heard := true
+            if let some fd := typing.fd then
+              keys := (← keys.push fd).1
+              if typed && outbox.frames.isEmpty then
+                outbox := outbox.add (.input [])
+                typed := false
+            if let some fd := view then
+              outbox := (← outbox.push fd).1
+            -- the holder says how much of what was typed it gave the program as it closes the line
+            if let .line fd said := typing then
+              if revs[2]! &&& (POLLIN ||| POLLHUP ||| POLLERR) != 0 then
+                let more := (← (read fd 64).toBaseIO).toOption.join
+                let said := said ++ more.getD .empty
+                if more.isNone || (Session.talk.answered said).isSome then
+                  release fd
+                  typing := .over
+                  late := keys.held
+                  keys := {}
+                else
+                  typing := .line fd said
+            if let some fd := view then
+              if revs[1]! &&& (POLLIN ||| POLLHUP ||| POLLERR) != 0 then
+                -- a daemon that stopped accepting resets the connection rather than closing it
+                match (← (read fd 65536).toBaseIO).toOption.join with
+                | none =>
+                  release fd
+                  view := none
+                  futile := if whole then 0 else futile + 1
+                  if leaving then
+                    pure ()
+                  else if !letIn then
+                    result := .unanswered
+                    leaving := true
+                  else if typing matches .frames || futileCap ≤ futile then
+                    result := .lost "connection lost"
+                    leaving := true
+                  else if !observer.atBoundary then
+                    -- the connection ended inside a sequence or a character of the program's, which
+                    -- CAN ends, and which the next one's repaint does not go on with
+                    writeAll stdoutFd (ByteArray.mk #[0x18])
+                    observer := observer.feed [0x18]
+                    atEdge.set observer.atBoundary
+                | some bs =>
                   let (dec', msgs) := Linger.Session.wire.feed dec bs.toList
                   dec := dec'
                   if Linger.Session.wire.failed dec then
                     result := .lost "invalid response from daemon"
                     leaving := true
-                  else if !leaving then
+                  else if !leaving && !msgs.isEmpty then
+                    letIn := true
                     -- what the client writes of a read's messages, `Wire.shown`, is what a
                     -- `serve` attach streams (`subscriptions_exact`)
                     let shown := Linger.Session.Wire.shown msgs
@@ -730,6 +890,7 @@ private def converse (name : String) (fd : UInt32) (sampler : Option Sampler) (r
                         | .saving failed late => some (failed, late)
                         | _ => none
                     if let some flags := told.getLast? then
+                      whole := true
                       titleDirty := titleDirty || flags != saves
                       saves := flags
                     match msgs.find? Linger.Session.Wire.Msg.ends with
@@ -746,7 +907,16 @@ private def converse (name : String) (fd : UInt32) (sampler : Option Sampler) (r
                       result := .refused (replyText "attach refused" msg)
                       leaving := true
                     | _ =>
-                      pure ()
+                      leaving := msgs.contains Msg.detached
+            -- once the session let the client in, or as it leaves having typed before that
+            if !readOnly && typing matches .waits && (letIn || leaving && !keys.frames.isEmpty) then
+              if let some way← again.typing then
+                typing := way
+                if let some fd := way.fd then
+                  opened.modify (fd :: ·)
+                else
+                  outbox := outbox.frame keys
+                  keys := {}
             if receivedOutput && titleDirty && !leaving then
               let title :=
                 Linger.Display.listing.compose name observer.windowTitle
@@ -759,11 +929,15 @@ private def converse (name : String) (fd : UInt32) (sampler : Option Sampler) (r
               for alert in alerts do
                 writeAll stdoutFd (ByteArray.mk alert.toArray)
               alerts := []
-          -- a client that leaves holding frames gives its daemon `replySilenceMs` of silence to
-          -- take them, unless the daemon ended the session, refused the attach or is gone
+          -- a client that leaves holding what was typed gives its line, or its connection, a
+          -- `replySilenceMs` of silence to take it, unless the session ended, refused the attach or
+          -- is gone
           if result matches .detached | .stopped _ then
-            outbox ← outbox.flush fd
-          untaken.set outbox.typed
+            if let some fd := typing.fd then
+              keys ← keys.flush fd
+            else if let some fd := view.filter fun _ => outbox.typed > 0 then
+              outbox ← outbox.flush fd
+          untaken.set (late + keys.held + outbox.typed)
         finally
           -- These cleanups are nested, not sequential: a broken stdout must not
           -- prevent termios restoration, and neither failure may leak the socket.
@@ -782,24 +956,26 @@ private def converse (name : String) (fd : UInt32) (sampler : Option Sampler) (r
           unsent told
         return result
   finally
-    close fd
+    for fd in ← opened.get do
+      close fd
 
-/-- Interactive attach. `readOnly` attaches read-only: output mirrors, keyboard is not
+/-- Interactive attach to the session `name` on the connection `fd`, which it owns, and on those it
+then makes `again` (`converse`). `readOnly` attaches read-only: output mirrors, keyboard is not
 forwarded, detach key still works. The title appends
 `sample`'s attention summary, and the terminal hears its notifications: each sample is made on the
 attach's one sampler, a thread started before the terminal is raw (`Sampler.start`), so that the
 attach starts no thread while it is, and an attach whose process can start none shows no sample.
 The sampler is joined after the socket closes, so the daemon sees a detach at once and no sample
 outlives the attachment. Once the terminal is handed back, `unsent` hears how many bytes typed for
-the session its daemon did not take, when it did not take some (`converse`). -/
-def attach (name : String) (fd : UInt32)
+the session it did not take, when it did not take some. -/
+def attach (name : String) (fd : UInt32) (again : Reaches)
     (sample :
       Nat →
         Option (List (String × Linger.Display.Status.Attention)) → List (String × Nat) → IO Sample)
     (readOnly : Bool := false) (unsent : Nat → IO Unit := fun _ => pure ()) : IO Outcome := do
   let sampler ← Sampler.start sample
   try
-    converse name fd sampler readOnly unsent
+    converse name fd again sampler readOnly unsent
   finally
     if let some s := sampler then
       s.stop

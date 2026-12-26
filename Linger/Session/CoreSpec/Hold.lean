@@ -9,10 +9,13 @@ public section
 Two processes serve a session. Its **holder** is the one that started the session's program: it
 keeps what nothing brings back, the program and its terminal, reads what the program writes and
 writes what the program is given, and does nothing else, so that it has next to nothing to fail at
-and its image never changes while the program runs. Its **worker**, the holder's child, does all the
-rest: it runs the session machine, serves the clients, and saves. It may end at any instant, killed,
-crashed or replaced by a newer image, and costs the session nothing: the holder keeps what the
-worker's last round left, and starts another worker from it.
+and its image never changes while the program runs. What people type comes straight to it, on the
+session's keyboard, a socket on which each client has a line of its own, so that no worker stands
+between them and the program: a line carries what its client types as it is, its end says that the
+client types no more, and the holder then answers how much it gave the program. Its **worker**, the
+holder's child, does all the rest: it runs the session machine, serves the clients, and saves. It
+may end at any instant, killed, crashed or replaced by a newer image, and costs the session nothing:
+the holder keeps what the worker's last round left, and starts another worker from it.
 
 The two talk over a pair of sockets, in words. The holder tells a worker where to start (`Start`),
 then each item it reads, an event of the session's, as it reads it. Each round, the worker steps the
@@ -62,7 +65,7 @@ structure Start where
   ended : Bool
   /-- Whether what the session left as it ended was discarded since (`Round.discards`). -/
   discarded : Bool
-  /-- How many bytes the program was given and has yet to read. -/
+  /-- How many bytes that rounds gave the program it has yet to read. -/
   owed : Nat
   /-- How many items wait, which no round took: they follow this word. -/
   waiting : Nat
@@ -79,7 +82,7 @@ inductive Told where
   | start (s : Start)
   /-- An item the holder read: one event of the session's, as a note holds it. -/
   | item (note : ByteArray)
-  /-- The program read this many more bytes of what it was given. -/
+  /-- The program read this many more bytes of what rounds gave it. -/
   | took (bytes : Nat)
   /-- Nothing more, until the worker says that it is here. -/
   | mark
@@ -124,6 +127,11 @@ structure Talk where
   told : ByteArray → Option (List Told × ByteArray)
   /-- The words of the worker's that bytes hold, and what follows them. -/
   said : ByteArray → Option (List Said × ByteArray)
+  /-- The bytes the holder says on a line as it closes it, of how many bytes were typed on it. -/
+  answer : Nat → ByteArray
+  /-- How many bytes were typed on a line, as its client reads it of what the holder said on it,
+  none of an answer that is not whole. -/
+  answered : ByteArray → Option Nat
 
 /-- **How a note holds a session's events**, a round's, or an item's one: the bytes of the events,
 and the events of the bytes, none for bytes that are no note. -/
@@ -154,6 +162,12 @@ round's worth. -/
 @[expose]
 def readAhead : Nat := 65536
 
+/-- How many bytes typed a holder keeps for a program that has yet to read them: once as many wait,
+it leaves what more is typed on the lines it was typed on, whose clients then wait, and drops none
+of it. 4 MiB. -/
+@[expose]
+def typeAhead : Nat := 4194304
+
 /-- How many workers may end in a row as each steps the first item that waits alone before the next
 passes it over, when the session can lose it (`losable`); and how many may end in a row and get
 nowhere before a holder that has read as far ahead as it does drops what more the program writes,
@@ -175,6 +189,12 @@ inductive Event where
   /-- Its worker ended, or could not start, and `soon`, when it did so soon after its start
   (`Failures.soon`). -/
   | died (soon : Bool)
+  /-- A client opened this line, a connection of its own to the session's keyboard, by number. -/
+  | opened (line : Nat)
+  /-- A client typed this on this line. -/
+  | typed (line : Nat) (input : ByteArray)
+  /-- The client of this line types no more on it. -/
+  | left (line : Nat)
 
 /-- What a holder does about it. -/
 inductive Effect where
@@ -189,6 +209,9 @@ inductive Effect where
   | run (exe : Option String) (failed : Nat)
   /-- It ends. -/
   | over
+  /-- It says on this line how many bytes were typed on it, all of which the program was given, and
+  closes it. -/
+  | answer (line : Nat) (typed : Nat)
   deriving DecidableEq
 
 /-- **A holder's machine**, which keeps a session for its workers. -/
@@ -203,6 +226,8 @@ structure Holder where
   /-- Whether it reads the program's output now: not while its worker has yet to take much of what
   it read before. -/
   reads : State → Bool
+  /-- The lines it reads what is typed on now, in the order it reads them. -/
+  hears : State → List Nat
 
 /-! ## A worker's start -/
 
@@ -251,8 +276,11 @@ structure Ledger where
   ended : Bool := false
   /-- Whether what the session left as it ended was discarded since. -/
   discarded : Bool := false
-  /-- How many bytes the program was given and has yet to read. -/
-  owed : Nat := 0
+  /-- The bytes the program was given and has yet to read, in the order it reads them: of each,
+  whether it was typed, and not given by a round. -/
+  queue : List Bool := []
+  /-- The open lines, in the order of their turns, each with how many bytes were typed on it. -/
+  lines : List (Nat × Nat) := []
   /-- Whether a worker hears each thing as the holder does: from when it says that it is here until
   its pause or its end. -/
   talking : Bool := false
@@ -309,14 +337,26 @@ and one kill does not take a session back from the binary it was upgraded to. -/
 def next (l : Ledger) : Option String :=
   if l.failed < 2 || l.failed % 2 = 1 then some l.exe else none
 
-/-- What the history comes to once the holder heard this too. -/
+/-- How many bytes that rounds gave the program it has yet to read. -/
+@[expose]
+def owed (l : Ledger) : Nat := l.queue.count false
+
+/-- The lines the holder reads now, in the order of their turns: every open one, and none while the
+program has yet to read as much of what was typed as the holder keeps for it (`typeAhead`). -/
+@[expose]
+def hears (l : Ledger) : List Nat :=
+  if typeAhead ≤ l.queue.count true then [] else l.lines.map (·.1)
+
+/-- What the history comes to once the holder heard this too: the program's end closes every line,
+and a line that something was typed on comes last in turn. -/
 @[expose]
 def hear (N : Notes) (l : Ledger) : Event → Ledger
   | .read e =>
     if l.drops N e then l
     else
       { l with
-        waiting := l.waiting ++ [e], ended := l.ended || isEnd e }
+        waiting := l.waiting ++ [e], ended := l.ended || isEnd e,
+        lines := if isEnd e then [] else l.lines }
   | .said (.here exe) =>
     { l with
       talking := true, served := false, alone := false, here := some exe }
@@ -325,20 +365,29 @@ def hear (N : Notes) (l : Ledger) : Event → Ledger
     { l with
       noted := if r.note.isEmpty then l.noted else l.noted ++ [r.note],
       since := if r.note.isEmpty then l.since else l.since + 1, waiting := l.waiting.drop r.took,
-      own := true, discarded := l.discarded || r.discards, owed := l.owed + r.input.size,
-      served := true, alone := false, deaths := if l.advances r then 0 else l.deaths,
-      stuck := if l.advances r then 0 else l.stuck, exe := l.here.getD l.exe }
+      own := true, discarded := l.discarded || r.discards,
+      queue := l.queue ++ List.replicate r.input.size false, served := true, alone := false,
+      deaths := if l.advances r then 0 else l.deaths, stuck := if l.advances r then 0 else l.stuck,
+      exe := l.here.getD l.exe }
   | .said (.base after packed) =>
     { l with
       base := packed, since := min after l.since }
   | .said .pause => { l with talking := false }
   | .said .over => { l with over := true }
-  | .took bytes => { l with owed := l.owed - bytes }
+  | .took bytes => { l with queue := l.queue.drop bytes }
   | .died soon =>
     { l with
       talking := false, served := false, alone := false, here := none,
       deaths := if l.alone then l.deaths + 1 else l.deaths, stuck := l.stuck + 1,
       failed := if soon || !l.served then l.failed + 1 else 0 }
+  | .opened line => if l.ended then l else { l with lines := l.lines ++ [(line, 0)] }
+  | .typed line input =>
+    { l with
+      queue := l.queue ++ List.replicate input.size true,
+      lines :=
+        l.lines.filter (·.1 != line) ++
+          (l.lines.filter (·.1 == line)).map fun typed => (line, typed.2 + input.size) }
+  | .left line => { l with lines := l.lines.filter (·.1 != line) }
 
 /-- What all a holder heard comes to, from how it began. -/
 @[expose]
@@ -352,14 +401,28 @@ def start (l : Ledger) : Start :=
     waiting := l.waiting.length, base := l.base, notes := l.noted.drop (l.noted.length - l.since) }
 
 /-- What the holder tells its worker as it hears this: where it starts and each item that waits, as
-it says that it is here; each item it keeps and each of the program's reads, as they come, while the
-worker hears them; and the mark it asked for. -/
+it says that it is here; each item it keeps and how much the program read of what rounds gave it, as
+they come, while the worker hears them; and the mark it asked for. Of what is typed it tells
+nothing. -/
 @[expose]
 def tells (N : Notes) (l : Ledger) : Event → List Told
   | .said (.here _) => .start l.start :: l.waiting.map fun e => .item (N.note [e])
   | .read e => if l.talking && !l.drops N e then [.item (N.note [e])] else []
-  | .took bytes => if l.talking then [.took bytes] else []
+  | .took bytes =>
+    if l.talking && (l.queue.take bytes).contains false then
+      [.took ((l.queue.take bytes).count false)]
+    else []
   | .said .pause => [.mark]
+  | _ => []
+
+/-- What the holder says on its lines as it hears this, on each how many bytes were typed on it, as
+it closes them: on one whose client types no more, on every one once the program ended, and at once
+on one that is opened after that. -/
+@[expose]
+def answers (l : Ledger) : Event → List (Nat × Nat)
+  | .read e => if isEnd e then l.lines else []
+  | .opened line => if l.ended then [(line, 0)] else []
+  | .left line => l.lines.filter (·.1 == line)
   | _ => []
 
 /-- What the holder does about its worker as it hears this: once one ended, it starts another, but
@@ -567,13 +630,18 @@ def HeardWhole {α : Type} (say : α → List ByteArray) (read : List UInt8 → 
 notes (`N`), of the wire's codec (`C`) and of what the reads of a channel give of the bytes that
 went into it (`read`): each word one says the other hears whole or not at all, so that a round its
 worker's end cut short did not happen, and one it said whole did, however soon after it the worker
-ended; a worker's command line says which session it serves, on which end of the channel, and
-whether it holds the session's connections; and a note gives back every event it was written of,
-each message one that a connection's bytes brought. -/
+ended; what the holder says on a line as it closes it, its client reads whole or not at all; a
+worker's command line says which session it serves, on which end of the channel, and whether it
+holds the session's connections; and a note gives back every event it was written of, each message
+one that a connection's bytes brought. -/
 @[expose, reducible]
 def TalkExact (T : Talk) (N : Notes) (C : Wire.Codec) (read : List UInt8 → List UInt8) : Prop :=
   HeardWhole T.tell read T.told ∧
     HeardWhole T.say read T.said ∧
+    (∀ (typed : Nat),
+      T.answered (read (T.answer typed).data.toList).toByteArray = some typed ∧
+        ∀ n < (T.answer typed).size,
+          T.answered (read ((T.answer typed).data.toList.take n)).toByteArray = none) ∧
     (∀ (id : String) (chan : Nat) (held : Bool),
       T.begun (T.begins id chan held) = some (id, chan, held)) ∧
     ∀ (events : List Session.Event),
@@ -582,10 +650,11 @@ def TalkExact (T : Talk) (N : Notes) (C : Wire.Codec) (read : List UInt8 → Lis
 
 /-- **The talk of a holder and its worker never changes** (`talk_frozen`), of linger's words (`T`)
 and notes (`N`) and the wire's codec (`C`): the command line a holder begins a worker with, each
-word either end says and each event of a note are, byte for byte, those of the talk's first version
-(`Told.bytes`, `Said.bytes`, `eventBytes`), which a holder speaks for as long as its program runs,
-whatever linger its workers become; and a note of the messages that build 607's clients send reads
-as those messages (`asked1`), whatever the wire has become since. -/
+word either end says, the count a holder says on a line and each event of a note are, byte for byte,
+those of the talk's first version (`Told.bytes`, `Said.bytes`, `eventBytes`), which a holder speaks
+for as long as its program runs, whatever linger its workers and its clients become; and a note of
+the messages that build 607's clients send reads as those messages (`asked1`), whatever the wire has
+become since. -/
 @[expose, reducible]
 def TalkFrozen (T : Talk) (N : Notes) (C : Wire.Codec) : Prop :=
   T.within none = [] ∧
@@ -594,6 +663,7 @@ def TalkFrozen (T : Talk) (N : Notes) (C : Wire.Codec) : Prop :=
       T.begins id chan held = ["__work", id, toString chan] ++ if held then ["held"] else []) ∧
     (∀ (word : Told), bytesOf T.tell [word] = word.bytes) ∧
     (∀ (word : Said), bytesOf T.say [word] = word.bytes) ∧
+    (∀ (typed : Nat), (T.answer typed).data.toList = Handoff.count typed) ∧
     (∀ (events : List Session.Event), (N.note events).data.toList = events.flatMap (eventBytes C)) ∧
     N.events Frozen.note1.toByteArray = some asked1
 
@@ -628,22 +698,51 @@ def Effect.deeds : Effect → List (Ask ⊕ UInt8)
   | .give input => input.data.toList.map Sum.inr
   | _ => []
 
-/-- The rounds a holder heard, in order. -/
+/-- What a holder that hears this is asked to do to the session's program, in order: what a round
+does to it, and to give it what is typed. -/
 @[expose]
-def roundsOf (heard : List Event) : List Round :=
-  heard.filterMap fun
-    | .said (.round r) => some r
-    | _ => none
+def Event.deeds : Event → List (Ask ⊕ UInt8)
+  | .said (.round r) => r.deeds
+  | .typed _ input => input.data.toList.map Sum.inr
+  | _ => []
 
-/-- **What a round does to the program is done once, in order, whatever becomes of the worker that
-said it** (`rounds_done_once`), of a holder's machine (`H`): over everything a holder hears, workers
-that end anywhere among it, what it asks of the program and each byte it gives it are those of the
-rounds it heard, in order, none lost, none repeated and none of its own. -/
+/-- **What is asked of the program is done once, in order, whatever becomes of the workers**
+(`asked_done_once`), of a holder's machine (`H`): over everything a holder hears, workers that end
+anywhere among it, what it asks of the program and each byte it gives it are, each as the holder
+hears of it, those of the rounds it heard and those typed on its lines, in order, none lost, none
+repeated and none of its own. -/
 @[expose, reducible]
-def RoundsDoneOnce (H : Holder) : Prop :=
+def AskedDoneOnce (H : Holder) : Prop :=
   ∀ (exe : String) (own : Bool) (base : ByteArray) (heard : List Event),
-    (trace H.step (H.begin exe own base) heard).2.flatMap Effect.deeds =
-      (roundsOf heard).flatMap Round.deeds
+    (trace H.step (H.begin exe own base) heard).2.flatMap Effect.deeds = heard.flatMap Event.deeds
+
+/-- **Typing waits for the program alone** (`typing_waits_for_program`), of a holder's machine (`H`)
+and of linger's notes (`N`): whatever becomes of its workers and of what the program writes, a
+holder reads what is typed on every open line, each in its turn, so that no line keeps another
+waiting for more than one read, unless the program has yet to read `typeAhead` bytes typed before;
+what is typed then stays on its line, and none of it is dropped. -/
+@[expose, reducible]
+def TypingWaitsForProgram (N : Notes) (H : Holder) : Prop :=
+  ∀ (exe : String) (own : Bool) (base : ByteArray) (heard : List Event),
+    H.hears (H.after exe own base heard) = (Ledger.after N exe own base heard).hears
+
+/-- What an effect of a holder's says on a line, if anything. -/
+@[expose]
+def Effect.answer? : Effect → Option (Nat × Nat)
+  | .answer line typed => some (line, typed)
+  | _ => none
+
+/-- **Each line is told how much of what was typed on it the program was given** (`lines_answered`),
+of a holder's machine (`H`) and of linger's notes (`N`): over everything a holder hears, workers
+that end anywhere among it, a line is answered once, as its client types no more on it or as the
+program ends, with how many bytes were typed on it, all of which the program was given
+(`asked_done_once`); one opened once the program ended is answered none; and no line is answered
+otherwise (`Ledger.answers`). -/
+@[expose, reducible]
+def LinesAnswered (N : Notes) (H : Holder) : Prop :=
+  ∀ (exe : String) (own : Bool) (base : ByteArray) (heard : List Event) (e : Event),
+    (H.step (H.after exe own base heard) e).2.filterMap Effect.answer? =
+      (Ledger.after N exe own base heard).answers e
 
 /-- What an effect of a holder's tells its worker, if anything. -/
 @[expose]
@@ -655,9 +754,10 @@ def Effect.told? : Effect → Option Told
 linger's notes (`N`) and a holder's machine (`H`): over everything a holder hears, workers that end
 anywhere among it, a worker that says that it is here is told where to start (`Ledger.start`), the
 last base any worker said and the note of each round since, whether the checkpoint is the session's
-own, whether the program ended, whether what the session left was discarded and what the program is
-owed; then every item that no round took, in order, each once; and then each as the holder reads
-it, until its pause, which a mark answers, or its end (`Ledger.tells`). -/
+own, whether the program ended, whether what the session left was discarded and what the program has
+yet to read of what rounds gave it; then every item that no round took, in order, each once; and
+then each as the holder reads it, until its pause, which a mark answers, or its end
+(`Ledger.tells`). -/
 @[expose, reducible]
 def HolderTells (N : Notes) (H : Holder) : Prop :=
   ∀ (exe : String) (own : Bool) (base : ByteArray) (heard : List Event) (e : Event),

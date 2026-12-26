@@ -108,8 +108,8 @@ until then. -/
 
 namespace Linger.Session.Shell.Daemon
 
-open Os.Shell (POLLIN POLLOUT POLLERR POLLHUP close setNonblock read poll write writeAll winsizeSet
-  accept signalRead echoOf monotonicMs realtimeS execImage)
+open Os.Shell (POLLIN POLLOUT POLLERR POLLHUP closedFd close read poll write writeAll winsizeSet
+  signalRead echoOf monotonicMs realtimeS execImage)
 open Linger.Session (Event Effect maxClients)
 open Terminal
 open Terminal.Replay (Plan)
@@ -126,9 +126,6 @@ private def writeBox (fd : UInt32) (b : Outbox.Box) (sent : Nat) : IO Os.Write.R
 output it holds after its first mark and repaints its client, and the daemon reads no request of a
 client while the replies and notices its outbox holds pass it. -/
 def outbufCap : Nat := 4194304
-
-/-- Retry admission without spinning on a readable listener under resource pressure. -/
-def acceptRetryMs : Nat := 1000
 
 /-- How often a daemon whose off-loop write runs, a checkpoint's, the end record's or the final
 screen's, looks whether it has ended. A write usually ends within milliseconds; its end starts the
@@ -1112,15 +1109,7 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
     -- the kernel backlog until a slot is released.
     for _ in List.range (maxClients - rt.conns.length) do
       try
-        let a ← accept rt.listenFd
-        if a < 0 then
-          break
-        let fd := a.toUInt64.toUInt32
-        try
-          setNonblock fd
-        catch err =>
-          close fd
-          throw err
+        let some fd ← takeConn rt.listenFd | break
         rt ← rt.admit { fd }
         rt := { rt with acceptAfter := none }
         events := events ++ [.connected fd.toNat]

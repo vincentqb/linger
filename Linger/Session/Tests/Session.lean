@@ -403,7 +403,7 @@ example :
 decoder so the promise is checked end to end, and they are what fails if an arm is rewired rather
 than merely reshaped. -/
 
-/-- **`detach-all` closes the attached clients and spares a control connection.**
+/-- **`detach-all` tells the attached clients, closes them and spares a control connection.**
 Clients 1 and 2 attach; client 3 never does — it is the `linger detach` control
 connection, and it is the one asking. The `.attached` filter is the claim: drop it
 and client 3 closes its own socket before its `.done` is read. -/
@@ -411,8 +411,9 @@ example :
     (let (_, effs) := run [.connected 1, .bytes 1 (encode (.attach .writable 80 24)),
                            .connected 2, .bytes 2 (encode (.attach .writable 80 24)),
                            .connected 3, .bytes 3 (encode .detachAll)]
-     effs.contains (.close 1) && effs.contains (.close 2)
-       && !effs.contains (.close 3)
+     effs.contains (.send 1 .detached) && effs.contains (.close 1)
+       && effs.contains (.send 2 .detached) && effs.contains (.close 2)
+       && !effs.contains (.send 3 .detached) && !effs.contains (.close 3)
        && effs.contains (.send 3 .done)) = true := by native_decide
 
 /-- A close requested by an attached sender stops the rest of its decoded
@@ -424,7 +425,7 @@ example :
           encode (.resize 21 6)
       let r := run [.bytes 1 packet] s
       r.1.fields.isEmpty && r.1.vt.colCount == 20 && r.1.vt.rowCount == 5 &&
-        r.2 == [.close 1, .send 1 .done]) =
+        r.2 == [.send 1 .detached, .close 1, .send 1 .done]) =
       true := by
   native_decide
 
@@ -432,7 +433,7 @@ example :
 example :
     (let s := (run [.connected 1, .bytes 1 (encode (.attach .writable 20 5)), .connected 2]).1
      let r := run [.bytes 2 (encode .detachAll ++ encode (.input [0x78]))] s
-     r.2 == [.close 1, .send 2 .done, .typePty 2 [0x78]]) = true := by
+     r.2 == [.send 1 .detached, .close 1, .send 2 .done, .typePty 2 [0x78]]) = true := by
   native_decide
 
 /-- **`detach-all` keeps the pty's size.** Writers 1 and 2 attach at 30×10 and 20×5, and 1 types

@@ -359,23 +359,17 @@ private def queryInfos (names : Array Paths.Listed) (deadline : Nat) (retainUnav
     for fd in ← held.get do
       close fd
 
-/-- Remove a failed-connect socket, and the notification socket beside it, only while holding its
-name lock, which another process may hold while it reads, so it is tried again until `deadline`,
-the listing's (`Paths.Listed.withLockBy`). `false` means another owner holds the lock then or the
-probe itself failed; both fail closed. With the sockets gone, its name's lock files go too when
-nothing else names it (`Paths.Listed.withSessionLock`). -/
+/-- Remove a failed-connect socket, and before it the keyboard and the notification socket beside
+it, which are the same dead session's, so that none is left where no socket leads a listing to it:
+only while holding its name lock, which another process may hold while it reads, so it is tried
+again until `deadline`, the listing's (`Paths.Listed.withLockBy`). `false` means another owner holds
+the lock then or the probe itself failed; both fail closed. With the sockets gone, its name's lock
+files go too when nothing else names it (`Paths.Listed.withSessionLock`). -/
 private def removeStaleSocket (n : Paths.Listed) (deadline : Nat) : IO Bool := do
   try
     n.withLockBy deadline do
-        try
-          IO.FS.removeFile (← n.socketPath)
-        catch _ =>
-          pure ()
-        -- the notification socket beside it is the same dead session's
-        try
-          IO.FS.removeFile (← n.notifyPath)
-        catch _ =>
-          pure ()
+        for path in [← n.keysPath, ← n.notifyPath, ← n.socketPath] do
+          discard <| (IO.FS.removeFile path).toBaseIO
     try
       n.withSessionLock (pure ())
     catch _ =>

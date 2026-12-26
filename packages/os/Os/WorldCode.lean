@@ -101,6 +101,10 @@ def read (fd : UInt32) (max : USize) : IO (Option ByteArray) := do
     throw (IO.userError "read: max must be positive (0 cannot distinguish EOF)")
   Boundary.read fd max
 
+/-- No descriptor: poll(2) skips a negative one, so that a slot of a poll that watches nothing holds
+this. -/
+def closedFd : UInt32 := 0xFFFFFFFF
+
 /-- poll(2). `fds` and `events` are parallel arrays; returns `revents`
 per fd (all zero on timeout or EINTR). `timeoutMs < 0` waits forever.
 Fails if the arrays differ in length, exceed 4096 fds or poll(2) itself fails — the
@@ -310,11 +314,12 @@ def holdThen {α : Type} (fd : UInt32) (setup : IO α) : IO α := do
     close fd
     throw err
 
-/-- Listen at `path` (`unixListen`) and run `setup` holding the listener (`holdThen`): the listener
-and what `setup` returned, or, when `setup` throws, the listener closed and what `setup` threw. -/
-def listenThen {α : Type} (path : String) (setup : IO α) : IO (UInt32 × α) := do
+/-- Listen at `path` (`unixListen`) and run `setup` of the listener, holding it (`holdThen`): the
+listener and what `setup` returned, or, when `setup` throws, the listener closed and what `setup`
+threw. -/
+def listenThen {α : Type} (path : String) (setup : UInt32 → IO α) : IO (UInt32 × α) := do
   let fd ← unixListen path
-  return (fd, ← holdThen fd setup)
+  return (fd, ← holdThen fd (setup fd))
 
 /-- A datagram socket bound at `path`, close-on-exec and nonblocking, which `read` reads one
 datagram at a time: `some` an empty array when none waits, and `none` for an empty one. Throws on

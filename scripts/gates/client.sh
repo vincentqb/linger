@@ -18,15 +18,20 @@
 # refusal: the attach looks at the name again until a daemon answers for it or it is free, for at
 # most `Wait.heldNameMs`, so that one that came as its session ended tells how it ended, and past
 # that it is refused, saying why, as it is at once when a daemon that answers elsewhere holds the
-# name, as one of another runtime directory does (`heldWaits`).
+# name, as one of another runtime directory does (`heldWaits`). An attach that lost its session, no
+# daemon taking another connection, ends as the session did when that ended meanwhile, as its end
+# record says once the name is free (`endedMeanwhile`), and else says that its connection is lost.
+# Linger.Session.Suites.Keyboard ends a program while no worker serves its attach.
 for tie in \
   'private def pinnedMeet [(]s : Names[.]Ref[)] [(]waiting : Client[.]Waiting[)] [(]k : UInt32 → List [(]String × String[)] → Pin → IO Reached[)] : IO Reached := do let pin ← IO[.]mkRef [(]Pin[.]unpinned false "[^"]*"[)] let unpin : IO Unit := do if let some p := [(]← pin[.]get[)][.]pidfd[?] then p[.]close pin[.]set [(][.]unpinned false "[^"]*"[)] try let met ← meet s[.]id waiting fun fd => do unpin pin[.]set [(]← pinPeer fd[)] match met with [|] [.]answered fd fields => k fd fields [(]← pin[.]get[)] [|] [.]refused why => return [.]unheard why [|] [.]gone => return [.]gone [|] [.]left => return [.]left finally unpin' \
   'private def reachOn [(]env : Env[)] [(]s : Names[.]Ref[)] [(]act : Act[)] [(]waiting : Client[.]Waiting[)] : IO Reached := pinnedMeet s waiting fun fd fields pin => do match Linger[.]App[.]client[.]handover act Linger[.]App[.]cli[.]build fields with' \
   'private def spokenOn [(]env : Env[)] [(]s : Names[.]Ref[)] [(]fd : UInt32[)] [(]fields : List [(]String × String[)][)] [(]pin : Pin[)] : IO Reached := do let level := [(]fields[.]lookup "wire"[)][.]bind String[.]toNat[?] if Linger[.]Session[.]wire[.]admits level then return [.]spoken fd fields close fd if Linger[.]App[.]client[.]reach Linger[.]App[.]cli[.]build fields == [.]newer then return ← stranded env s fields [.]newer true pin return [.]refused fields' \
   'private def reconnect [(]env : Env[)] [(]s : Names[.]Ref[)] [(]waiting : Client[.]Waiting[)] : IO Reached := pinnedMeet s waiting fun fd fields pin => spokenOn env s fd fields pin' \
   '[|] [.]handOver => let kept ← try handOver env fd finally close fd if let some why := kept then say env s!"[^"]*" reconnect env s waiting [|] [.]takeOver => close fd takeOver env s fields pin waiting' \
-  '[|] [.]spoken fd _ => do let outcome ← match env[.]tty with [|] some tty => tty[.]attach name fd mode [(]some mirror[)] [|] none => Client[.]attach name fd [(]attentionSample name[)] [(]mode == [.]readOnly[)] [(]unsentSaid env name[)] if let [.]unanswered := outcome then return some [(][.]error s!"[^"]*"[)] return some [(][.]ok [(][.]ok outcome[)][)] [|] [.]refused fields => do say env [(]Linger[.]App[.]client[.]refusal name fields[)] return some [(][.]ok [(][.]error [.]refused[)][)] [|] [.]unheard why => do say env s!"[^"]*" return some [(][.]ok [(][.]error [.]refused[)][)] [|] [.]gone => pure none [|] [.]left => pure [(]some [(][.]ok [(][.]ok [.]detached[)][)][)]' \
-  'let reached ← reachOn env s [(][.]attach mode command[)] waiting if let [.]spoken _ fields := reached then spoke fields attachReached env s[.]name mode mirror reached' \
+  '[|] [.]spoken fd _ => do let outcome ← match env[.]tty with [|] some tty => tty[.]attach s[.]name fd mode [(]some mirror[)] [|] none => let ended ← Client[.]attach s[.]name fd [(][.]of s[.]id[)] [(]attentionSample s[.]name[)] [(]mode == [.]readOnly[)] [(]unsentSaid env s[.]name[)] if ended matches [.]lost _ then pure [(][(]← endedMeanwhile env s [(]mode == [.]readOnly[)][)][.]getD ended[)] else pure ended if let [.]unanswered := outcome then return some [(][.]error s!"[^"]*"[)] return some [(][.]ok [(][.]ok outcome[)][)] [|] [.]refused fields => do say env [(]Linger[.]App[.]client[.]refusal s[.]name fields[)] return some [(][.]ok [(][.]error [.]refused[)][)] [|] [.]unheard why => do say env s!"[^"]*" return some [(][.]ok [(][.]error [.]refused[)][)] [|] [.]gone => pure none [|] [.]left => pure [(]some [(][.]ok [(][.]ok [.]detached[)][)][)]' \
+  'let reached ← reachOn env s [(][.]attach mode command[)] waiting if let [.]spoken _ fields := reached then spoke fields attachReached env s mode mirror reached' \
+  'let free ← nameFree s match Linger[.]Session[.]Record[.]settled [(]← Record[.]load s[.]id[)] with [|] some [(]some [(][.]program outcome[)][)] => if free then if let [.]ok [(][.]ok [(]some seen[)][)][[:space:]]*← visitOffline env s readOnly then return some seen return some [(][.]ended [(][.]outcome outcome[)][)] [|] some [(]some [(][.]saved signal[)][)] => return some [(][.]ended [(][.]saved signal[)][)] [|] _ => if free then return none' \
+  'if ← listens s then return none unless ← nap deadline 10 do return none return none' \
   'match attached with [|] [.]ok result => return ← attachEnded env s[.]name result [|] [.]error why => let first := heldSince[.]getD [(]← monotonicMs[)] heldSince := some first let deadline := first [+] Linger[.]App[.]client[.]heldNameMs let mut looking := true while looking do if deadline ≤ [(]← monotonicMs[)] then say env why return ← attachEnded env s[.]name [(][.]error [.]refused[)] if ← nameFree s then looking := false else if ← listens s then discard <[|] nap deadline 20 looking := false else unless ← heldWaits s deadline do say env why return ← attachEnded env s[.]name [(][.]error [.]refused[)]'; do
   flat_has "$cli_code" "$tie" \
     || fail "an attach bypasses its daemon's protocol level (wire.admits): $tie"
@@ -94,16 +99,20 @@ flat_has "$cli_code" 'if Linger[.]App[.]client[.]starts [(]← began[.]get[)][.]
 # reads the logs directory as an attach that reached another command's daemon attaches, and as its
 # own daemon, which it gave up on, ends.
 flat_has "$cli_code" 'private def endBegan [(]began : IO[.]Ref [(]Option [(]UInt32 × String × Option UInt32[)][)][)] : IO Unit := do if let some [(]pid, report, some wait[)]← began[.]get then began[.]set [(]some [(]pid, report, none[)][)] endWait report wait' \
-  && flat_has "$cli_code" 'let reached ← reachOn env s [(][.]attach mode command[)] waiting if let [.]spoken _ fields := reached then spoke fields attachReached env s[.]name mode mirror reached' \
+  && flat_has "$cli_code" 'let reached ← reachOn env s [(][.]attach mode command[)] waiting if let [.]spoken _ fields := reached then spoke fields attachReached env s mode mirror reached' \
   && flat_has "$cli_code" 'let spoke [(]info : List [(]String × String[)][)] : IO Unit := do if [(]← began[.]get[)] matches some [(]_, _, some _[)] then sayMoved env s info endBegan began' \
   && [ "$(code_count 'endBegan began' Linger/App/WorldCode/Api.lean)" -eq 3 ] \
   && [ "$(code_count 'attachSpoken env' Linger/App/WorldCode/Api.lean)" -eq 1 ] \
   || fail "an attach ends its wait for the daemon it began other than once a daemon spoke to it or as it ends"
 # An attach whose daemon closes the connection before it sent anything was never let in, for the
-# attach client and for `serve`'s attaches and tables alike (`Client.Outcome.unanswered`).
+# attach client and for `serve`'s attaches and tables alike (`Client.Outcome.unanswered`). Once let
+# in, the attach client loses its session only as nothing takes another connection of it, after
+# `futileCap` in a row that ended before the session's repaint on them was whole, or where it types
+# on the connection that ended, which may have lost some of it.
+client_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Client.lean)"
 flat_has "$serve_code" 'let some bytes := chunk [|] return if heard then [.]lost "connection lost" else [.]unanswered heard := true' \
-  && code_grep 'result := if heard then [.]lost "connection lost" else [.]unanswered' Linger/Session/WorldCode/Client.lean >/dev/null \
-  && [ "$(code_count 'heard := true' Linger/Session/WorldCode/Client.lean)" -eq 1 ] \
+  && flat_has "$client_code" 'if leaving then pure [(][)] else if !letIn then result := [.]unanswered leaving := true else if typing matches [.]frames [|][|] futileCap ≤ futile then result := [.]lost "connection lost" leaving := true' \
+  && [ "$(code_count 'letIn := true' Linger/Session/WorldCode/Client.lean)" -eq 1 ] \
   || fail "an attach whose daemon closed the connection before it sent anything is taken for a lost connection"
 # A remote attach's client converses with the host's `session/attach` through its bridge, which the
 # host's `serve` has shaken hands for, and whose far end checks its daemon's level as this one does.
@@ -286,20 +295,23 @@ code_grep '^[[:space:]]+let connected ← unixConnect path true$' Linger/Session
 # the program's sequences and characters, through a reference the loop sets, since a `finally` sees
 # no `let mut` the loop changes: no prefix of it changes the title (`leave_titles_last`). Its tab
 # stops are for the width the client last read of its terminal, through another (`lastWidth`).
-# Linger.Session.Suites.Attach detaches from inside a title the program left unfinished.
-client_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Client.lean)"
+# Linger.Session.Suites.Attach detaches from inside a title the program left unfinished. The first
+# connection's `attach` waits in the client's outbox until the loop writes it, once the terminal is
+# raw and the client read its clock.
 for tie in \
   'let mut observer := Terminal[.]Vt[.]Parser[.]of [(]Terminal[.]Vt[.]Vt[.]init 1 1[)]' \
-  'while !leaving do if let some s := sampler then if outstanding then if let some made[[:space:]]*← s[.]take then outstanding := false let fresh ← match made with [|] [.]ok sampled => previous := some sampled[.]statuses known := sampled[.]known alerts := [(]alerts [+][+] sampled[.]alerts[)][.]take alertCap pure sampled[.]summary [|] [.]error _ => pure [(]String[.]singleton [(]Linger[.]Display[.]status[.]icon [.]unknown[)][)] titleDirty := titleDirty [|][|] fresh != summary summary := fresh nextSummary := [(]← monotonicMs[)] [+] 1000 if !outstanding && [(]← monotonicMs[)] ≥ nextSummary then s[.]ask since previous known outstanding := true let room := Linger[.]Session[.]process[.]attachRoom outbox[.]held if room == 0 then heldBack[.]set true let reads := if room == 0 then 0 else POLLIN let writes := if outbox[.]frames[.]isEmpty then POLLIN else POLLIN [|][|][|] POLLOUT let revs ← poll #[[]stdinFd, fd[]] #[[]reads, writes[]] 200' \
+  'while !leaving do if let some s := sampler then if outstanding then if let some made[[:space:]]*← s[.]take then outstanding := false let fresh ← match made with [|] [.]ok sampled => previous := some sampled[.]statuses known := sampled[.]known alerts := [(]alerts [+][+] sampled[.]alerts[)][.]take alertCap pure sampled[.]summary [|] [.]error _ => pure [(]String[.]singleton [(]Linger[.]Display[.]status[.]icon [.]unknown[)][)] titleDirty := titleDirty [|][|] fresh != summary summary := fresh nextSummary := [(]← monotonicMs[)] [+] 1000 if !outstanding && [(]← monotonicMs[)] ≥ nextSummary then s[.]ask since previous known outstanding := true if view[.]isNone then match ← again[.]view with [|] [.]ok fd => opened[.]modify [(]fd :: ·[)] view := some fd lastSize ← winsizeGet stdinFd dec := Linger[.]Session[.]wire[.]start outbox := Outbox[.]add [{][}] [(][.]attach mode lastSize[.]1 lastSize[.]2[)] whole := false [|] [.]error failure => unless queued failure do result := [.]lost "connection lost" break let room := Linger[.]Session[.]process[.]attachRoom [(]outbox[.]held [+] keys[.]held[)] if room == 0 then heldBack[.]set true let reads := if room == 0 then 0 else POLLIN let events [(]o : Outbox[)] := if o[.]frames[.]isEmpty then POLLIN else POLLIN [|][|][|] POLLOUT let trying := view[.]isNone [|][|] letIn && !readOnly && typing matches [.]waits let fds := #[[]stdinFd, view[.]getD closedFd, typing[.]fd[.]getD closedFd[]] let evts := #[[]reads, events outbox, events keys[]] let revs ← poll fds evts [(]if trying then Int32[.]ofNat askAgainMs else 200[)]' \
   'writeAll stdoutFd [(]ByteArray[.]mk shown[.]toArray[)] observer := observer[.]feed shown atEdge[.]set observer[.]atBoundary receivedOutput := true' \
   'let atEdge ← IO[.]mkRef true try' \
   'let lastWidth ← IO[.]mkRef cols[.]toNat let saved ← termRaw stdinFd' \
-  'let size ← winsizeGet stdinFd lastWidth[.]set size[.]1[.]toNat if size != lastSize && !readOnly && room != 0 then' \
+  'let size ← winsizeGet stdinFd lastWidth[.]set size[.]1[.]toNat if size != lastSize && !readOnly && room != 0 && view[.]isSome then' \
   'if receivedOutput && titleDirty && !leaving then let title := Linger[.]Display[.]listing[.]compose name observer[.]windowTitle [(]Linger[.]Display[.]listing[.]attention summary saves[.]1 saves[.]2[)] Terminal[.]Title[.]maxChars let bytes := Terminal[.]Title[.]update observer title if !bytes[.]isEmpty then writeAll stdoutFd [(]ByteArray[.]mk bytes[.]toArray[)] titleDirty := false' \
-  'try let leave := Terminal[.]Render[.]leaveFrom [(]← atEdge[.]get[)] [(]← lastWidth[.]get[)] writeAll stdoutFd [(]ByteArray[.]mk leave[.]toArray[)] finally try if ← heldBack[.]get then let held ← drained [(][(]← monotonicMs[)] [+] Linger[.]Session[.]process[.]replyMs[)] untaken[.]modify [(]· [+] held[)] finally termRestore stdinFd saved let told ← untaken[.]get if told > 0 then unsent told return result finally close fd' \
+  'try let leave := Terminal[.]Render[.]leaveFrom [(]← atEdge[.]get[)] [(]← lastWidth[.]get[)] writeAll stdoutFd [(]ByteArray[.]mk leave[.]toArray[)] finally try if ← heldBack[.]get then let held ← drained [(][(]← monotonicMs[)] [+] Linger[.]Session[.]process[.]replyMs[)] untaken[.]modify [(]· [+] held[)] finally termRestore stdinFd saved let told ← untaken[.]get if told > 0 then unsent told return result finally for fd in ← opened[.]get do close fd' \
   'if !alerts[.]isEmpty && observer[.]atBoundary && !leaving then for alert in alerts do writeAll stdoutFd [(]ByteArray[.]mk alert[.]toArray[)] alerts := [[][]]' \
-  'let since ← monotonicMs sendMsg fd [(][.]attach mode cols rows[)] while !leaving do' \
-  'def attach [(]name : String[)] [(]fd : UInt32[)] [(]sample : Nat → Option [(]List [(]String × Linger[.]Display[.]Status[.]Attention[)][)] → List [(]String × Nat[)] → IO Sample[)] [(]readOnly : Bool := false[)] [(]unsent : Nat → IO Unit := fun _ => pure [(][)][)] : IO Outcome := do let sampler ← Sampler[.]start sample try converse name fd sampler readOnly unsent finally if let some s := sampler then s[.]stop' \
+  'let mut outbox := Outbox[.]add [{][}] [(][.]attach mode cols rows[)] let mut whole := false let mut futile := 0' \
+  'let since ← monotonicMs while !leaving do' \
+  'if let some fd := view then outbox := [(]← outbox[.]push fd[)][.]1' \
+  'def attach [(]name : String[)] [(]fd : UInt32[)] [(]again : Reaches[)] [(]sample : Nat → Option [(]List [(]String × Linger[.]Display[.]Status[.]Attention[)][)] → List [(]String × Nat[)] → IO Sample[)] [(]readOnly : Bool := false[)] [(]unsent : Nat → IO Unit := fun _ => pure [(][)][)] : IO Outcome := do let sampler ← Sampler[.]start sample try converse name fd again sampler readOnly unsent finally if let some s := sampler then s[.]stop' \
   'let loop : IO Unit := do repeat let asked ← state[.]atomicallyOnce wake [(]do return [(]← get[)][.]done [|][|] [(]← get[)][.]asked[.]isSome[)] do let now ← get set [{] now with asked := none [}] return if now[.]done then none else now[.]asked let some [(]since, previous, known[)] := asked [|] return let made ← [(]sample since previous known[)][.]toBaseIO state[.]atomically [(]modify fun now => [{] now with given := some made [}][)] match ← [(]Os[.]Shell[.]dedicated "the attach'\''s sampler" loop[)][.]toBaseIO with'; do
   flat_has "$client_code" "$tie" \
     || fail "attached title lost its observer, sampler or handback contract: $tie"
@@ -309,8 +321,8 @@ done
 # loop, so the terminal is handed back on the same path, and the answer is the first that came,
 # even during the handback (`Os.Shell.watching`). Linger.Session.Suites.Attach sends each.
 for tie in \
-  'IO Outcome := do try watching handbackSignals Outcome[.]stopped fun stops => do let detachEnabled' \
-  'let revs ← poll #[[]stdinFd, fd[]] #[[]reads, writes[]] 200 if let some signal[[:space:]]*← stops[.]came then result := [.]stopped signal leaving := true continue' \
+  'try watching handbackSignals Outcome[.]stopped fun stops => do let detachEnabled' \
+  'let revs ← poll fds evts [(]if trying then Int32[.]ofNat askAgainMs else 200[)] if let some signal[[:space:]]*← stops[.]came then result := [.]stopped signal leaving := true continue' \
   'IO Outcome := watching handbackSignals Outcome[.]stopped fun stops => do let lastWidth ← IO[.]mkRef 0 let saved ← termRaw stdinFd let sizes ← resizes try' \
   'let ready ← poll fds events 200 if let some signal[[:space:]]*← stops[.]came then return [.]stopped signal'; do
   flat_has "$client_code" "$tie" \
@@ -324,7 +336,7 @@ done
 # process can start none, as under a limit of processes, still detaches and hands its terminal back
 # (Linger.Session.Suites.Attach), where a task's thread that cannot start would end the process
 # with the terminal raw. A view of a saved session starts none either.
-converse_code="$(printf '%s\n' "$client_code" | sed -n 's/.*private def converse \(.*\)[/]-- Interactive attach[.].*/\1/p')"
+converse_code="$(printf '%s\n' "$client_code" | sed -n 's/.*private def converse \(.*\)[/]-- Interactive attach to the session .*/\1/p')"
 view_code="$(printf '%s\n' "$client_code" | sed -n 's/.*\(def viewSaved .*\)[/]-- What one attention sample tells.*/\1/p')"
 [ -n "$converse_code" ] && [ -n "$view_code" ] \
   || fail "the attach's conversation (converse) or a saved view (viewSaved) is not where the gate reads it"
@@ -352,10 +364,11 @@ starts="$(code_grep 'asTask|mapTask|bindTask|Task[.](spawn|map|bind)|Process[.](
   || fail "a terminal is set raw other than by an attach, a saved view or the chooser"
 ! code_grep 'IO[.]Process|Command[.]|spawnDetached|spawnPty|appPath' Linger/Session/WorldCode/Client.lean \
   || fail "the attach client starts a process other than its terminal's stty; it samples title attention in its own process"
-[ "$(code_count 'observer := observer[.]feed' Linger/Session/WorldCode/Client.lean)" -eq 1 ] \
-  || fail "title observer must consume application output exactly once"
-[ "$(code_count '(^|[[:space:]])observer([[:space:]]+:[^=]*)?[[:space:]]*(:=|←)' Linger/Session/WorldCode/Client.lean)" -eq 2 ] \
-  || fail "title observer may only initialize once and consume application output"
+[ "$(code_count 'observer := observer[.]feed shown$' Linger/Session/WorldCode/Client.lean)" -eq 1 ] \
+  && [ "$(code_count 'observer := observer[.]feed' Linger/Session/WorldCode/Client.lean)" -eq 2 ] \
+  || fail "title observer must consume application output, and the CAN that ends what a lost connection cut, each exactly once"
+[ "$(code_count '(^|[[:space:]])observer([[:space:]]+:[^=]*)?[[:space:]]*(:=|←)' Linger/Session/WorldCode/Client.lean)" -eq 3 ] \
+  || fail "title observer may only initialize once and consume what its terminal is written"
 awk '
   /receivedOutput := true/ { output = 1; next }
   output && /^[[:space:]]*--/ { next }
@@ -363,3 +376,16 @@ awk '
   END { exit (checked != 1 || bad) }
 ' Linger/Session/WorldCode/Client.lean \
   || fail "repeated application titles no longer trigger reassertion"
+# What a person types at an attach goes on a line of its own to the session's keyboard, which a
+# read-only attach never opens, and in frames on its connection only where nothing listens there
+# (`Process.again`). A connection that ended inside a sequence of the program's leaves the terminal
+# there, which CAN ends before the next one's repaint (`feed_cancels`).
+# Linger.Session.Suites.Keyboard stops and kills workers under a person's attach, and plays a
+# session that loses its clients' connections.
+for tie in \
+  'private def Reaches[.]typing [(]again : Reaches[)] : IO [(]Option Typing[)] := do match ← again[.]line with [|] [.]ok fd => return some [(][.]line fd [.]empty[)] [|] [.]error failure => return if queued failure then none else some [.]frames' \
+  'if !readOnly && typing matches [.]waits && [(]letIn [|][|] leaving && !keys[.]frames[.]isEmpty[)] then if let some way[[:space:]]*← again[.]typing then typing := way if let some fd := way[.]fd then opened[.]modify [(]fd :: ·[)] else outbox := outbox[.]frame keys keys := [{][}]' \
+  'writeAll stdoutFd [(]ByteArray[.]mk #[[]0x18[]][)] observer := observer[.]feed [[]0x18[]] atEdge[.]set observer[.]atBoundary'; do
+  flat_has "$client_code" "$tie" \
+    || fail "an attach types other than on a line to the keyboard, or in frames where there is none, or its next repaint goes on with a sequence its last connection cut: $tie"
+done

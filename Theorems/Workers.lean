@@ -41,6 +41,12 @@ theorem talk_exact_rejects_said_cut :
           Hold.TalkExact (Hold.Talk.losesSaid Session.talk) Session.eventNotes Session.wire
             read := Hold.talk_exact_rejects_said_cut_holds
 
+theorem talk_exact_rejects_answer_cut :
+    ¬∀ (read : List UInt8 → List UInt8),
+        Os.Channel.Kept read →
+          Hold.TalkExact (Hold.Talk.readsCut Session.talk) Session.eventNotes Session.wire
+            read := Hold.talk_exact_rejects_answer_cut_holds
+
 theorem talk_exact_rejects_events_lost :
     ¬∀ (read : List UInt8 → List UInt8),
         Os.Channel.Kept read →
@@ -65,6 +71,10 @@ theorem talk_frozen_rejects_told_renumbered :
 theorem talk_frozen_rejects_said_renumbered :
     ¬Hold.TalkFrozen (Hold.Talk.renumbersSaid Session.talk) Session.eventNotes Session.wire :=
   Hold.talk_frozen_rejects_said_renumbered_holds
+
+theorem talk_frozen_rejects_recounted :
+    ¬Hold.TalkFrozen (Hold.Talk.recounts Session.talk) Session.eventNotes Session.wire :=
+  Hold.talk_frozen_rejects_recounted_holds
 
 theorem talk_frozen_rejects_events_renumbered :
     ¬Hold.TalkFrozen Session.talk (Hold.Notes.renumbered Session.eventNotes) Session.wire :=
@@ -94,23 +104,62 @@ theorem talk_refuses_rejects_unread_note :
         (Hold.Worker.skipsUnread Session.eventNotes Session.worker) :=
   Hold.talk_refuses_rejects_unread_note_holds
 
-theorem rounds_done_once : Hold.RoundsDoneOnce Session.holder := Hold.rounds_done_once_holds
+theorem asked_done_once : Hold.AskedDoneOnce Session.holder := Hold.asked_done_once_holds
 
-theorem rounds_done_once_rejects_repeating :
-    ¬Hold.RoundsDoneOnce (Hold.Holder.repeats Session.holder) :=
-  Hold.rounds_done_once_rejects_repeating_holds
+theorem asked_done_once_rejects_repeating :
+    ¬Hold.AskedDoneOnce (Hold.Holder.repeats Session.holder) :=
+  Hold.asked_done_once_rejects_repeating_holds
 
-theorem rounds_done_once_rejects_hanging_up :
-    ¬Hold.RoundsDoneOnce (Hold.Holder.hangsUp Session.holder) :=
-  Hold.rounds_done_once_rejects_hanging_up_holds
+theorem asked_done_once_rejects_hanging_up :
+    ¬Hold.AskedDoneOnce (Hold.Holder.hangsUp Session.holder) :=
+  Hold.asked_done_once_rejects_hanging_up_holds
 
-theorem rounds_done_once_rejects_asking_nothing :
-    ¬Hold.RoundsDoneOnce (Hold.Holder.asksNothing Session.holder) :=
-  Hold.rounds_done_once_rejects_asking_nothing_holds
+theorem asked_done_once_rejects_asking_nothing :
+    ¬Hold.AskedDoneOnce (Hold.Holder.asksNothing Session.holder) :=
+  Hold.asked_done_once_rejects_asking_nothing_holds
 
-theorem rounds_done_once_rejects_giving_nothing :
-    ¬Hold.RoundsDoneOnce (Hold.Holder.givesNothing Session.holder) :=
-  Hold.rounds_done_once_rejects_giving_nothing_holds
+theorem asked_done_once_rejects_giving_nothing :
+    ¬Hold.AskedDoneOnce (Hold.Holder.givesNothing Session.holder) :=
+  Hold.asked_done_once_rejects_giving_nothing_holds
+
+theorem asked_done_once_rejects_typing_nothing :
+    ¬Hold.AskedDoneOnce (Hold.Holder.typesNothing Session.holder) :=
+  Hold.asked_done_once_rejects_typing_nothing_holds
+
+theorem asked_done_once_rejects_typing_through_workers :
+    ¬Hold.AskedDoneOnce (Hold.Holder.typesThroughWorkers Session.holder) :=
+  Hold.asked_done_once_rejects_typing_through_workers_holds
+
+theorem typing_waits_for_program : Hold.TypingWaitsForProgram Session.eventNotes Session.holder :=
+  Hold.typing_waits_for_program_holds
+
+theorem typing_waits_for_program_rejects_through_workers :
+    ¬Hold.TypingWaitsForProgram Session.eventNotes
+        (Hold.Holder.typesThroughWorkers Session.holder) :=
+  Hold.typing_waits_for_program_rejects_through_workers_holds
+
+theorem typing_waits_for_program_rejects_unturned :
+    ¬Hold.TypingWaitsForProgram Session.eventNotes (Hold.Holder.keepsTurns Session.holder) :=
+  Hold.typing_waits_for_program_rejects_unturned_holds
+
+theorem typing_waits_for_program_rejects_unbounded :
+    ¬Hold.TypingWaitsForProgram Session.eventNotes (Hold.Holder.hearsAlways Session.holder) :=
+  Hold.typing_waits_for_program_rejects_unbounded_holds
+
+theorem lines_answered : Hold.LinesAnswered Session.eventNotes Session.holder :=
+  Hold.lines_answered_holds
+
+theorem lines_answered_rejects_none :
+    ¬Hold.LinesAnswered Session.eventNotes (Hold.Holder.answersNone Session.holder) :=
+  Hold.lines_answered_rejects_none_holds
+
+theorem lines_answered_rejects_uncounted :
+    ¬Hold.LinesAnswered Session.eventNotes (Hold.Holder.countsNothing Session.holder) :=
+  Hold.lines_answered_rejects_uncounted_holds
+
+theorem lines_answered_rejects_left_open :
+    ¬Hold.LinesAnswered Session.eventNotes (Hold.Holder.leavesOpen Session.holder) :=
+  Hold.lines_answered_rejects_left_open_holds
 
 theorem holder_tells : Hold.HolderTells Session.eventNotes Session.holder := Hold.holder_tells_holds
 
@@ -125,6 +174,10 @@ theorem holder_tells_rejects_forgetting_items :
 theorem holder_tells_rejects_telling_taken :
     ¬Hold.HolderTells Session.eventNotes (Hold.Holder.tellsTaken Session.holder) :=
   Hold.holder_tells_rejects_telling_taken_holds
+
+theorem holder_tells_rejects_telling_typed :
+    ¬Hold.HolderTells Session.eventNotes (Hold.Holder.tellsTyped Session.holder) :=
+  Hold.holder_tells_rejects_telling_typed_holds
 
 theorem holder_tells_rejects_talking_on :
     ¬Hold.HolderTells Session.eventNotes (Hold.Holder.talksOn Session.holder) :=

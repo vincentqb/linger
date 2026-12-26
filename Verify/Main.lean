@@ -23,6 +23,7 @@ import Linger.Target.Suites.Shells
 import Verify.Ci
 import Verify.Hygiene
 import Linger.Session.Suites.Identity
+import Linger.Session.Suites.Keyboard
 import Linger.Session.Suites.Quiet
 import Linger.Session.Suites.Upgrade
 import Linger.Session.Suites.Crash
@@ -61,10 +62,10 @@ def suites : List (String × IO UInt32) :=
     ("status", Linger.Display.Suites.Status.run), ("table", Linger.App.Suites.Table.run),
     ("rename", Linger.Session.Suites.Rename.run), ("robust", Linger.Session.Suites.Robust.run),
     ("takeover", Linger.Session.Suites.Takeover.run), ("title", Linger.Display.Suites.Title.run),
-    ("crash", Linger.Session.Suites.Crash.run), ("hygiene", Verify.Hygiene.run),
-    ("agent", Linger.Session.Suites.Agent.run), ("delivery", Linger.Session.Suites.Delivery.run),
-    ("quiet", Linger.Session.Suites.Quiet.run), ("overview", Linger.Session.Suites.Paths.run),
-    ("recipes", Linger.Import.Suites.Recipes.run),
+    ("crash", Linger.Session.Suites.Crash.run), ("keyboard", Linger.Session.Suites.Keyboard.run),
+    ("hygiene", Verify.Hygiene.run), ("agent", Linger.Session.Suites.Agent.run),
+    ("delivery", Linger.Session.Suites.Delivery.run), ("quiet", Linger.Session.Suites.Quiet.run),
+    ("overview", Linger.Session.Suites.Paths.run), ("recipes", Linger.Import.Suites.Recipes.run),
     ("graphics", Linger.Terminal.Suites.Graphics.run),
     ("terminal", Linger.Terminal.Suites.Mediation.run), ("shells", Linger.Target.Suites.Shells.run),
     ("api", Linger.App.Suites.Api.run),
@@ -137,6 +138,8 @@ def main (args : List String) : IO UInt32 := do
     Linger.Session.Suites.Crash.briefWorker exe args
   | ["--take-owed", bytes] =>
     Linger.Session.Suites.Crash.takeOwed bytes
+  | "--losing-session" :: base :: turns =>
+    Linger.Session.Suites.Keyboard.losingSession base turns
   | ["--older-daemon", socketPath, readyPath, mode] =>
     Linger.Session.Suites.Attach.olderDaemon socketPath readyPath mode
   | ["--cutting-daemon", socketPath, readyPath, countPath] =>

@@ -383,6 +383,7 @@ def run (M : Session.Machine Terminal.Vt.Vt Plan) (id report : String) (dpid : U
     Daemon.report s!"linger: session '{← Names.said id}' was not taken over: {why}"
     discard <| tell (.refused why)
   let sockPath ← Paths.socketPath id
+  let keysPath ← Paths.keysPath id
   let fd ←
     match ← Client.reach id with
     | .ok fd =>
@@ -558,8 +559,9 @@ def run (M : Session.Machine Terminal.Vt.Vt Plan) (id report : String) (dpid : U
         Linger.Session.process.metadata name (toString program.pid) (field "created") (field "cmd")
           (field "start_dir") (fields.lookup "saved_dir")
       discard <| tell .served
-      Daemon.serveTaken M id { listenFd, ptyFd, program, locks := h.locks, daemonLock, sockPath }
-          vt0 saved metadata (fields.lookup "login" == some "true") record
+      Daemon.serveTaken M id
+          { listenFd, ptyFd, program, locks := h.locks, daemonLock, sockPath, keysPath } vt0 saved
+          metadata (fields.lookup "login" == some "true") record
       return
   d.close
   refuse "its steps did not end"

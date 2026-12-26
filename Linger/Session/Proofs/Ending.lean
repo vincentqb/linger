@@ -718,7 +718,7 @@ theorem onMsg_heard (s : State) (c : Peer) (m : Msg) (hc : s.client? c.id = some
       · cases ha : c.attached
         · simpa [ha] using heard
         · refine absurd (List.mem_append_left _ (List.mem_append_right _ ?_)) kept
-          exact List.mem_map.mpr ⟨c, List.mem_filter.mpr ⟨client?_mem hc, ha⟩, rfl⟩
+          exact detachAll_closes (client?_mem hc) ha
     · refine ⟨c, ?_, heard⟩
       unfold onMsg
       simp [hmode, hc]
@@ -921,9 +921,8 @@ theorem step_heard (s : State) (ev : Event) (id : Nat)
             cases ha : d.attached
             · simpa [ha] using heard
             · refine absurd (List.mem_append_left _ (List.mem_append_right _ ?_)) kept
-              exact
-                List.mem_map.mpr
-                  ⟨d, List.mem_filter.mpr ⟨client?_mem hd, ha⟩, by rw [client?_id hd]⟩
+              rw [← client?_id hd]
+              exact detachAll_closes (client?_mem hd) ha
         · have e : onMsg s c .detachAll = (s, [.send c.id (.err "read-only".toUTF8.toList)]) := by
             unfold onMsg
             simp [hmode]
@@ -1536,13 +1535,11 @@ theorem feedMsgs_stops_reached (id : Nat) (msgs : List Msg) (acc : State × List
             simp [Kill.reached, reached]
           · exfalso
             have closed : Effect.close id ∈ acc.2 ++ (onMsg acc.1 c .detachAll).2 := by
-              rw [onMsg_detachAll _ _ hm]
+              rw [onMsg_detachAll _ _ hm, ← he]
               exact
                 List.mem_append_right _
                   (List.mem_append_left _
-                    (List.mem_append_right _
-                      (List.mem_map.mpr
-                        ⟨c, List.mem_filter.mpr ⟨client?_mem found, attached⟩, by rw [he]⟩)))
+                    (List.mem_append_right _ (detachAll_closes (client?_mem found) attached)))
             rw [feedMsgs_after_close id rest _ closed] at stops
             simp [List.any_append, quiet, unstopped (by simp)] at stops
         · have refused :

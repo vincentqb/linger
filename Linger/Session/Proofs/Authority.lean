@@ -1778,7 +1778,8 @@ theorem dropWhile_unwritten {l : List (Effect Plan)} (h : ∀ e ∈ l, e.pty? = 
       ↓reduceIte]
 
 /-- **A writer's `detachAll`, after its pty writes, asks the save a tick at the session's next wake
-would ask, then closes every attached connection and answers `done`** (`DetachAll.effects`). -/
+would ask, then tells every attached connection that it is detached, closes it, and answers
+`done`** (`DetachAll.effects`). -/
 theorem detachAll_effects (s : State) {c : Peer} (hc : s.client? c.id = some c)
     (writer : c.mode = .writable) :
     (step s (.msg c.id .detachAll)).2.dropWhile (·.pty?.isSome) =
@@ -1800,19 +1801,19 @@ theorem detachAll_effects (s : State) {c : Peer} (hc : s.client? c.id = some c)
     ∀
       e ∈
         (if s.detachSaves then [Effect.checkpoint] else []) ++
-          ((s.clients.filter (·.attached)).map (fun c' => Effect.close (Plan := Plan) c'.id) ++
+          ((s.clients.filter (·.attached)).flatMap
+              (fun c' => [Effect.send (Plan := Plan) c'.id .detached, .close c'.id]) ++
             [.send c.id .done]),
       e.pty? = none := by
     intro e mem
-    simp only [List.mem_append, List.mem_map, List.mem_singleton] at mem
-    rcases mem with mem | ⟨_, -, rfl⟩ | rfl
+    simp only [List.mem_append, List.mem_flatMap, List.mem_cons, List.not_mem_nil, or_false] at mem
+    rcases mem with mem | ⟨_, -, rfl | rfl⟩ | rfl
     · split at mem
       · rw [List.mem_singleton] at mem
         subst mem
         rfl
       · cases mem
-    · rfl
-    · rfl
+    all_goals rfl
   rw [step_msg_some hc, onMsg_detachAll s c writer, nextTick_saves]
   simp only [List.append_assoc]
   rw [List.dropWhile_append_of_pos front, dropWhile_unwritten unwritten]

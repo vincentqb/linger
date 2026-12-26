@@ -9,9 +9,11 @@ paths_code="$(awk '{ $1 = $1; printf "%s ", $0 }' Linger/Session/WorldCode/Paths
 for tie in \
   'if Linger[.]Session[.]Names[.]validKey key then return key throw' \
   'if listed then return s!"[{]dir[}]/[{]name[}][{]suffix[}]" let name ← checkName name ensureDir dir let path := s!"[{]dir[}]/[{]name[}][{]suffix[}]" checkSpelling path return path' \  'def namedPath [(]dir name suffix : String[)] : IO String := pathIn dir name suffix false' \
-  'private def socketIn [(]name : String[)] [(]stream listed : Bool[)] : IO String := do let dir ← socketDir if listed then return Linger[.]Session[.]listenPath [(]Linger[.]Session[.]process[.]listens dir name[)] stream let name ← checkName name ensureDir dir let path := Linger[.]Session[.]listenPath [(]Linger[.]Session[.]process[.]listens dir name[)] stream checkSpelling path return path' \
-  'def socketPath [(]name : String[)] : IO String := socketIn name true false' \
-  'def Listed[.]socketPath [(]n : Listed[)] : IO String := socketIn n[.]name true true' \
+  'private def socketIn [(]name : String[)] [(]socket : Linger[.]Session[.]Socket[)] [(]listed : Bool[)] : IO String := do let dir ← socketDir if listed then return Linger[.]Session[.]listenPath [(]Linger[.]Session[.]process[.]listens dir name[)] socket let name ← checkName name ensureDir dir let path := Linger[.]Session[.]listenPath [(]Linger[.]Session[.]process[.]listens dir name[)] socket checkSpelling path return path' \
+  'def socketPath [(]name : String[)] : IO String := socketIn name [.]clients false' \
+  'def keysPath [(]name : String[)] : IO String := socketIn name [.]keys false' \
+  'def Listed[.]socketPath [(]n : Listed[)] : IO String := socketIn n[.]name [.]clients true' \
+  'def Listed[.]keysPath [(]n : Listed[)] : IO String := socketIn n[.]name [.]keys true' \
   'def ckptPath [(]name : String[)] : IO String := do namedPath [(]← stateDir[)] name "[.]ckpt"' \
   'def lockPath [(]name : String[)] : IO String := do namedPath [(]← socketDir[)] name "[.]lock"' \
   'def stateLockPath [(]name : String[)] : IO String := do namedPath [(][(]← stateDir[)] [+][+] "/[.]locks"[)] name "[.]lock"' \
@@ -35,8 +37,8 @@ for tie in \
   'private def heldRetry [(]sockPath daemonPath : String[)] [(]deadline : Nat[)] : IO Bool := do match ← heldMove sockPath daemonPath deadline with [|] [.]wait => Os[.]Shell[.]nap deadline 10 [|] _ => return false' \
   'def withSessionLockBy [{]α : Type[}] [(]name : String[)] [(]deadline : Nat[)] [(]action : IO α[)] : IO α := do withSessionLockRetrying name [(]heldRetry [(]← socketPath name[)] [(]← daemonLockPath name[)] deadline[)] action' \
   'def Listed[.]withLockBy [{]α : Type[}] [(]n : Listed[)] [(]deadline : Nat[)] [(]action : IO α[)] : IO α := do let path ← pathIn [(]← socketDir[)] n[.]name "[.]lock" true withLockRetrying path [(]heldRetry [(]← n[.]socketPath[)] [(]← n[.]daemonLockPath[)] deadline[)] action [(]listed := true[)]' \
-  'def notifyPath [(]name : String[)] : IO String := socketIn name false false' \
-  'def Listed[.]notifyPath [(]n : Listed[)] : IO String := socketIn n[.]name false true' \
+  'def notifyPath [(]name : String[)] : IO String := socketIn name [.]notify false' \
+  'def Listed[.]notifyPath [(]n : Listed[)] : IO String := socketIn n[.]name [.]notify true' \
   'def lockFilesGo [(]name socket notify checkpoint ending : String[)] : IO Bool := do let only := fun [(]present : Bool[)] => if present then [[]name[]] else [[][]] let records : Linger[.]Session[.]Records := [{] sockets := only [(]← thereAt socket[)], notifies := only [(]← thereAt notify[)], checkpoints := only [(]← thereAt checkpoint[)], endings := only [(]← thereAt ending[)], entries := only [(]← entryLeadsTo name[)], locks := [[]name[]] [}] return ![(]Linger[.]Session[.]names[.]release records name[)][.]locks[.]contains name' \
   'def withLock [{]α : Type[}] [(]path : String[)] [(]action : IO α[)] : IO α := withLockRetrying path [(]pure false[)] action' \
   'def withSessionLockRetrying [{]α : Type[}] [(]name : String[)] [(]retry : IO Bool[)] [(]action : IO α[)] : IO α := do withOwnership [(]← lockPath name[)] [(]stateLockPath name[)] [(]daemonLockPath name[)] retry false [(]release name[)] fun _ => action' \
@@ -110,8 +112,8 @@ path_vars='getEnv "(LINGER_DIR|HOME|SHELL|XDG_[A-Z_]+)"'
 # What linger keeps and listens on is its user's alone (`user_alone`): the directories it keeps
 # its sessions in are `Linger.Os.Env.dirMode` and every file it writes there
 # `Linger.Os.Env.fileMode`, whatever the umask, it keeps nothing in a directory it has not judged
-# as `Linger.Os.Env.dirUse` does, and a session's daemon listens on the two Unix sockets
-# `Session.listens` lists. The api suite runs linger under a umask that takes nothing away and
+# as `Linger.Os.Env.dirUse` does, and a session's daemon listens on the three Unix sockets
+# `Session.listens` lists, its clients', its keyboard and its notifications'. The api suite runs linger under a umask that takes nothing away and
 # finds no other mode in its directories, the smoke tests run each writer under one that takes
 # everything away, and Linger.Session.Suites.Paths plants each kind of directory the judgement
 # tells apart. These tie what runs to the parts: each writer of the os package takes the mode it
@@ -122,7 +124,7 @@ path_vars='getEnv "(LINGER_DIR|HOME|SHELL|XDG_[A-Z_]+)"'
 # each directory above it and found a file of a session there (`Shell.Migrate.run`), makes no file
 # or directory and sets no mode another way, and spells no mode outside `Linger.Os.Env`, the
 # policy's code and the wrong policies
-# `Linger.Os.CoreSpec.Wrong` gives `user_alone`'s kills; and its daemon binds only the two
+# `Linger.Os.CoreSpec.Wrong` gives `user_alone`'s kills; and its daemon binds only the three
 # sockets `Paths` names by `Session.listenPath` of the process bundle's `listens`, which
 # `user_alone` states is `Session.listensOf`, whose names no other program module spells but the
 # reference itself.
@@ -199,19 +201,24 @@ done
 [ "$(code_count '(^|[^[:alnum:]_])0o[0-7]' Linger/Os/CoreSpec.lean)" -eq 3 ] \
   || fail "Linger/Os/CoreSpec.lean spells a mode other than the bits Env.dirPolicy and Env.ownerLacks judge a named directory by (user_alone)"
 [ "$(code_count '(^|[^[:alnum:]_])(listenThen|dgramBind)([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Suites/*' \
-    ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean')" -eq 2 ] \
-  || fail "the program binds a socket other than the two of a session's daemon, which Session.listens lists (user_alone)"
+    ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean')" -eq 3 ] \
+  || fail "the program binds a socket other than the three of a session's daemon, which Session.listens lists (user_alone)"
 [ "$(code_count '(^|[^[:alnum:]_])bindNotify([^[:alnum:]_]|$)' 'Linger/Session/WorldCode/Daemon*.lean')" -eq 3 ] \
-  || fail "a session's daemon binds its notifications' socket other than at the path Paths gives it, Paths.notifyPath or, in an upgraded image, Paths.Listed.notifyPath (user_alone)"
+  && [ "$(code_count '(^|[^[:alnum:]_])bindKeys([^[:alnum:]_]|$)' 'Linger/Session/WorldCode/Daemon*.lean')" -eq 4 ] \
+  || fail "a session's daemon binds its keyboard or its notifications' socket other than at the paths Paths gives it (user_alone)"
 for tie in \
   'let sockPath ← Paths[.]socketPath id let some heard := Linger[.]Session[.]process[.]heard [(]← Inventory[.]lookFor id deadline[)] [|] do' \
-  'let [(]listenFd, daemonLock, notifyPath, notifyFd[)] ← listenThen sockPath do' \
-  'let daemonLock ← Paths[.]takeDaemonLock id if daemonLock[.]isNone then report [(]daemonLockLine name[)] let notifyPath ← Paths[.]notifyPath id return [(]daemonLock, notifyPath, ← bindNotify notifyPath[)] try setNonblock listenFd' \
-  'let n ← Paths[.]handed id let sockPath ← n[.]socketPath let notifyPath ← n[.]notifyPath' \
-  'let listenFd := UInt32[.]ofNat w[.]listenFd let [(]notifyFd, signals, locks, daemonLock[)] ← holdThen listenFd do let notifyFd ← bindNotify notifyPath' \
-  'try return some [(]← dgramBind path[)]'; do
+  'let [(]listenFd, daemonLock, keysPath, keysFd, notifyPath, notifyFd[)] ← listenThen sockPath fun _ => do' \
+  'let daemonLock ← Paths[.]takeDaemonLock id if daemonLock[.]isNone then report [(]daemonLockLine name[)] let keysPath ← Paths[.]keysPath id let notifyPath ← Paths[.]notifyPath id return [(]daemonLock, keysPath, ← bindKeys keysPath, notifyPath, ← bindNotify notifyPath[)] try setNonblock listenFd' \
+  'let n ← Paths[.]handed id let sockPath ← n[.]socketPath let keysPath ← n[.]keysPath let notifyPath ← n[.]notifyPath' \
+  'let listenFd := UInt32[.]ofNat w[.]listenFd let [(]keysFd, notifyFd, signals, locks, daemonLock[)] ← holdThen listenFd do' \
+  'let [(]locks, daemonLock[)] ← handedLocks n [(]w[.]locks[.]map UInt32[.]ofNat[)] return [(]← bindKeys keysPath, ← bindNotify notifyPath, signals, locks, daemonLock[)]' \
+  'keysFd ← bindKeys taken[.]keysPath' \
+  'private def bindAt [(]path lack : String[)] [(]make : IO UInt32[)] : IO [(]Option UInt32[)] := do discard <[|] [(]IO[.]FS[.]removeFile path[)][.]toBaseIO try return some [(]← make[)] catch err => report s!"[^"]*" return none' \
+  'private def bindKeys [(]path : String[)] : IO [(]Option UInt32[)] := bindAt path "what is typed goes through the session'\''s worker" do return [(]← listenThen path setNonblock[)][.]1' \
+  'private def bindNotify [(]path : String[)] : IO [(]Option UInt32[)] := bindAt path "the program'\''s notifications go unread" [(]dgramBind path[)]'; do
   flat_has "$daemon_code" "$tie" \
-    || fail "a session's daemon listens on a socket other than the two Session.listens lists (user_alone): $tie"
+    || fail "a session's daemon listens on a socket other than the three Session.listens lists (user_alone): $tie"
 done
 # A listener is held only through the os package's bracket, `Os.Shell.holdThen`, which closes it
 # when what runs between taking it and serving it throws: left open, a daemon's listener would take
@@ -229,7 +236,7 @@ done
 os_shell_code="$(awk '{ $1 = $1; printf "%s ", $0 }' packages/os/Os/WorldCode.lean)"
 for tie in \
   'def holdThen [{]α : Type[}] [(]fd : UInt32[)] [(]setup : IO α[)] : IO α := do try setup catch err => close fd throw err' \
-  'def listenThen [{]α : Type[}] [(]path : String[)] [(]setup : IO α[)] : IO [(]UInt32 × α[)] := do let fd ← unixListen path return [(]fd, ← holdThen fd setup[)]'; do
+  'def listenThen [{]α : Type[}] [(]path : String[)] [(]setup : UInt32 → IO α[)] : IO [(]UInt32 × α[)] := do let fd ← unixListen path return [(]fd, ← holdThen fd [(]setup fd[)][)]'; do
   flat_has "$os_shell_code" "$tie" \
     || fail "Os.Shell.holdThen no longer closes the listener it holds when its setup throws, or listenThen holds its listener other than through it: $tie"
 done
@@ -253,8 +260,8 @@ listen_want="$(printf '%s\n' \
   printf '  lines that name unixListen:\n%s\n' "$(printf '%s\n' "$listen_got" | sed 's/^/    /')" >&2
   fail "the program listens other than through Os.Shell.listenThen, which closes the listener when what runs before the daemon serves it throws"; }
 for tie in \
-  'let [(]locks, daemonLock[)] ← handedLocks n [(]w[.]locks[.]map UInt32[.]ofNat[)] return [(]notifyFd, signals, locks, daemonLock[)] try let pid := UInt32[.]ofNat w[.]childPid holdSession M id true st' \
-  '[(]record : RecordFile M[)] : IO Unit := do try setNonblock taken[.]listenFd'; do
+  'return [(]← bindKeys keysPath, ← bindNotify notifyPath, signals, locks, daemonLock[)] try let pid := UInt32[.]ofNat w[.]childPid holdSession M id true st' \
+  '[(]record : RecordFile M[)] : IO Unit := do let mut keysFd := none try setNonblock taken[.]listenFd'; do
   flat_has "$daemon_code" "$tie" \
     || fail "a listener a daemon was handed is held other than through Os.Shell.holdThen until the try that closes it once it serves, or one it took over is read before that try: $tie"
 done
@@ -267,7 +274,7 @@ done
   && flat_has "$daemon_code" 'let handed := [(][[]w[.]listenFd, w[.]ptyFd[]] [+][+] w[.]locks[)][.]map UInt32[.]ofNat' \
   && flat_has "$daemon_code" 'let w := r[.]world let listenFd := UInt32[.]ofNat w[.]listenFd let ptyFd := UInt32[.]ofNat w[.]ptyFd' \
   || fail "Os.Shell.holdThen holds a listener other than listenThen's and the one an upgraded image was handed (adopt), or a handed listener is read other than there, as a holder hands it to its worker and as the worker takes it"
-! code_grep '"[^"]*[.](sock|notify)"' 'Linger/*.lean' ':!Linger/Session/CoreCode/Sockets.lean' \
+! code_grep '"[^"]*[.](sock|keys|notify)"' 'Linger/*.lean' ':!Linger/Session/CoreCode/Sockets.lean' \
     ':!Linger/Session/CoreSpec.lean' ':!Linger/*/Suites/*' \
     ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
   || fail "a program module spells a session's socket itself: Paths names each by Session.listenPath of the process bundle's listens (user_alone)"
@@ -438,7 +445,7 @@ flat_has "$names_code" 'let mut fd ← Os[.]Shell[.]flock Linger[.]Os[.]Env[.]fi
 # connections full and with room.
 for tie in \
   'let waits := gone[.]filter [(]·[.]name[.]endsWith "[.]wait"[)] if ← waits[.]anyM fun f => probedHeld [(]pathOf state f[)] then return [.]yielded let mut failed : Option String := none for f in gone[.]filter [(]·[.]dir != "[.]locks"[)] do' \
-  'unless gone[.]isEmpty do if ← Paths[.]unheardAt id then for path in [[]← Paths[.]socketPath id, ← Paths[.]notifyPath id[]] do' \
+  'unless gone[.]isEmpty do if ← Paths[.]unheardAt id then for path in [[]← Paths[.]keysPath id, ← Paths[.]notifyPath id, ← Paths[.]socketPath id[]] do' \
   'def sweepReplaced [(]id : String[)] : IO Unit := do try let listing ← stateListing let read ← readAll discard <[|] removeHeld id [(]Linger[.]Session[.]names[.]sweep read [[][]] [[]id[]] [(]listingFor listing id[)] [[][]][)] catch _ => pure [(][)]' \
   'private def readsNow : IO Linger[.]Session[.]Names[.]Reads := do let listing ← stateListing let read ← readAll return [{] read, listing, contents := ← contentsOf listing [}]' \
   'def sweep [(]between : IO Unit := pure [(][)][)] : IO Told := do try let first ← readsNow if [(]Linger[.]Session[.]names[.]writes first [(]some first[)][)][.]isEmpty then return toldBy [(]Linger[.]Session[.]names[.]told first none [[][]][)] first[.]read let made ← withLockBy [(]← Os[.]Shell[.]monotonicMs[)] do let since ← Os[.]Shell[.]monotonicMs let held ← readsNow between return [(]held, ← makeAll held since [(]Linger[.]Session[.]names[.]writes first [(]some held[)][)][)] match made with [|] some [(]held, outcomes[)] => return toldBy [(]Linger[.]Session[.]names[.]told first [(]some held[)] outcomes[)] held[.]read [|] none => return toldBy [(]Linger[.]Session[.]names[.]told first none [[][]][)] first[.]read catch _ => return [{][}]' \
@@ -563,7 +570,7 @@ done
 # The loop's module names `execImage` once more, in its list of the os package's calls
 # (`loop_off_disk`), which the count skips.
 [ "$(code_grep '(^|[^[:alnum:]_])execImage([^[:alnum:]_]|$)' 'Linger/*.lean' ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' \
-    | grep -vc '^Linger/Session/WorldCode/Daemon/Loop[.]lean:[0-9]*:  accept signalRead .* execImage[)]$')" -eq 1 ] \
+    | grep -vc '^Linger/Session/WorldCode/Daemon/Loop[.]lean:[0-9]*:  signalRead .* execImage[)]$')" -eq 1 ] \
   || fail "a program module execs an image other than where an upgrade asks the binary first"
 for tie in \
   '[|] [[]"__handoff-takes", path[]] => let bytes := [(]← IO[.]FS[.]readBinFile path[)][.]toList IO[.]print [(]Linger[.]Session[.]process[.]takesLine [(]Linger[.]Session[.]process[.]takes bytes[)][)] return [.]done' \
@@ -579,7 +586,7 @@ done
 # has run out, and then answers that nothing starts; otherwise it waits for the daemon's report,
 # and says the program runs only by the process's `answer`. Linger.Session.Suites.Resume checks
 # both sides, of a resume and an attach.
-[ "$(code_count '[.]take[)]|process[.]runs|listenThen' 'Linger/Session/WorldCode/Daemon*.lean')" -eq 2 ] \
+[ "$(code_count '[.]take[)]|process[.]runs|listenThen sockPath' 'Linger/Session/WorldCode/Daemon*.lean')" -eq 2 ] \
   || fail "a daemon takes its request's ticket and listens only at its one commit point"
 # A start waits for no flush and for no save (`one_owner`). The daemon's first writes, the previous
 # final screen's removal and the record that says its program runs, which flush nothing, as the
@@ -613,9 +620,9 @@ for tie in \
   'unless ← within 1000 1 [(]return [(]← decided[)][.]isSome[)] do report firstWritesLine discard <[|] IO[.]wait placed' \
   'let putBack : IO Unit := do let stood ← stands for k in Linger[.]Session[.]Disk[.]kinds do if stood k == [.]landed && Linger[.]Session[.]process[.]putsBack [.]begin false k then try match k with [|] [.]final => record[.]restoreFinal previousFinal [|] [.]record => record[.]restore previous' \
   'unless [(]← decided[)] == some true do let why := match ← IO[.]wait placed with [|] [.]error err => toString err [|] [.]ok [(][)] => "[^"]*" tell [(][.]failed Linger[.]Session[.]process[.]unsaved[.]code[.]toUInt8 [(]didNot resumes why[)][.]toUTF8[.]toList[)] if start[.]isNone then report s!"linger: [{]didNot resumes why[}]" return' \
-  'let started ← IO[.]mkRef false .* try unless [(]← decided[)] == some true do .* unless Linger[.]Session[.]process[.]runs [(]← [(]start[.]getD asks[)][.]take[)] do return .* unless Linger[.]Session[.]process[.]begins restore[.]isSome do .* let [(]listenFd, daemonLock, notifyPath, notifyFd[)] ← listenThen sockPath do .* trySpawnPty .* started[.]set true tell [.]started' \
-  'unless Linger[.]Session[.]process[.]begins restore[.]isSome do let why := "no save holds it" tell [(][.]failed Linger[.]Session[.]process[.]unsaved[.]code[.]toUInt8 [(]didNot resumes why[)][.]toUTF8[.]toList[)] if start[.]isNone then report s!"linger: [{]didNot resumes why[}]" return let [(]listenFd, daemonLock, notifyPath, notifyFd[)] ← listenThen sockPath do' \
-  'let [.]ok [(]pid, ptyFd[)] := spawned [|] return started[.]set true tell [.]started let w : Linger[.]Session[.]Handoff[.]World := [{] listenFd := listenFd[.]toNat, ptyFd := ptyFd[.]toNat, childPid := pid[.]toNat, signals := [(]0, 0[)], locks := [(]locks [+][+] daemonLock[.]toList[)][.]map [(]·[.]toNat[)], conns := [[][]], ptyIn := [[][]], login := argv[.]isEmpty, asker := 0 [}] holdSession M id restore[.]isSome [(]M[.]boot vt0 fields [(]metadata [(]toString pid[)][)][)] w [{] pid [}] signals notifyFd finally' \
+  'let started ← IO[.]mkRef false .* try unless [(]← decided[)] == some true do .* unless Linger[.]Session[.]process[.]runs [(]← [(]start[.]getD asks[)][.]take[)] do return .* unless Linger[.]Session[.]process[.]begins restore[.]isSome do .* let [(]listenFd, daemonLock, keysPath, keysFd, notifyPath, notifyFd[)] ← listenThen sockPath fun _ => do .* trySpawnPty .* started[.]set true tell [.]started' \
+  'unless Linger[.]Session[.]process[.]begins restore[.]isSome do let why := "no save holds it" tell [(][.]failed Linger[.]Session[.]process[.]unsaved[.]code[.]toUInt8 [(]didNot resumes why[)][.]toUTF8[.]toList[)] if start[.]isNone then report s!"linger: [{]didNot resumes why[}]" return let [(]listenFd, daemonLock, keysPath, keysFd, notifyPath, notifyFd[)] ← listenThen sockPath fun _ => do' \
+  'let [.]ok [(]pid, ptyFd[)] := spawned [|] return started[.]set true tell [.]started let w : Linger[.]Session[.]Handoff[.]World := [{] listenFd := listenFd[.]toNat, ptyFd := ptyFd[.]toNat, childPid := pid[.]toNat, signals := [(]0, 0[)], locks := [(]locks [+][+] daemonLock[.]toList[)][.]map [(]·[.]toNat[)], conns := [[][]], ptyIn := [[][]], login := argv[.]isEmpty, asker := 0 [}] holdSession M id restore[.]isSome [(]M[.]boot vt0 fields [(]metadata [(]toString pid[)][)][)] w [{] pid [}] signals keysFd notifyFd finally' \
   'let isOwn ← IO[.]mkRef start[.]own let save [(]st : M[.]State[)] [(]wall : Nat[)] : IO Unit := do saver [(]![(]← isOwn[.]get[)][)] st wall isOwn[.]set true let drop : IO Unit := do if ← isOwn[.]get then dropCkpt isOwn[.]set false' \
   'signalWrite := signals[.]map [(]·[.]2[)], saveCkpt := save, dropCkpt := drop, saveRecord := record[.]save true,'; do
   flat_has "$daemon_code" "$tie" \
@@ -830,8 +837,9 @@ retrying="$(code_grep '(^|[^[:alnum:]_])with(Session)?Lock(Retrying|Held)([^[:al
 [ "$retrying" = 'Linger/Session/WorldCode/Daemon.lean' ] \
   || fail "only the daemon's startup claim may pass its own retry to a held lock: ${retrying:-no retrying claim}"
 for tie in \
-  'finally if let some fd := daemonLock then close fd close listenFd unbindNotify notifyPath notifyFd discard <[|] [(]IO[.]FS[.]removeFile sockPath[)][.]toBaseIO finally unless ← started[.]get do putBack[[:space:]]+/-- Take the session' \
-  'finally if let some fd := daemonLock then close fd close listenFd unbindNotify notifyPath notifyFd try IO[.]FS[.]removeFile sockPath catch _ => pure [(][)] for fd in locks do close fd' \
+  'finally if let some fd := daemonLock then close fd unbind keysPath keysFd unbind notifyPath notifyFd unbind sockPath [(]some listenFd[)] finally unless ← started[.]get do putBack[[:space:]]+/-- Take the session' \
+  'finally if let some fd := daemonLock then close fd unbind keysPath keysFd unbind notifyPath notifyFd unbind sockPath [(]some listenFd[)] for fd in locks do close fd' \
+  'private def unbind [(]path : String[)] [(]fd : Option UInt32[)] : IO Unit := do if let some fd := fd then close fd discard <[|] [(]IO[.]FS[.]removeFile path[)][.]toBaseIO' \
   'locks := [(]locks [+][+] daemonLock[.]toList[)][.]map [(]·[.]toNat[)]' \
   'finally close h[.]ptyFd if h[.]program[.]taken[.]isNone then discard <[|] reapNohang h[.]program[.]pid' \
   'unless rt[.]lost do rt ← release id rt for fd in ← rt[.]owned[.]modifyGet fun fds => [(]fds, [[][]][)] do close fd if rt[.]lost [&][&] !rt[.]recorded then report "[^"]*" rt ← rt[.]saveNow' \
@@ -912,7 +920,7 @@ for part in 'Daemon[.](serve|adopt|work|RecordFile):7:6' 'Resume[.](saver|saveFi
 done
 for tie in \
   '[(]settle : IO Unit[)] [(]record : Daemon[.]RecordFile M[)] : IO Unit := do' \
-  'Daemon[.]serveTaken M id [{] listenFd, ptyFd, program, locks := h[.]locks, daemonLock, sockPath [}] vt0 saved metadata'; do
+  'Daemon[.]serveTaken M id [{] listenFd, ptyFd, program, locks := h[.]locks, daemonLock, sockPath, keysPath [}] vt0 saved metadata'; do
   flat_has "$takeover_flat" "$tie" \
     || fail "the daemon that takes a session over serves a machine or a record file other than the ones it is handed: $tie"
 done
@@ -1127,18 +1135,20 @@ code_grep '^[[:space:]]+let vt0 := M[.]bootVt [(]restore[.]map [(]·[.]1[)][)]$'
 # Read-only attachment's client-side guards. Read-only
 # is enforced DAEMON-side: the attach carries the mode, `onMsg .attach` records it
 # whatever the size, and `onMsg .input`/`onMsg .resize` then drop a watcher's
-# keystrokes and never let it size the session (`onMsg_input_readonly`). So these
-# two `!readOnly` call sites are defence in depth and a pty test CANNOT see them —
-# remove either and not one observable byte changes. That makes a grep the only
-# honest oracle, the same species as SHIM_CAP above; faking it as a pty assertion
-# would be decoration. `Linger/Session/Suites/Watch.lean` covers guard A (the mode
-# the attach carries), which IS observable.
+# keystrokes and never let it size the session (`onMsg_input_readonly`). So the
+# resize guard is defence in depth and a pty test CANNOT see it — remove it and not
+# one observable byte changes. That makes a grep the only honest oracle, the same
+# species as SHIM_CAP above; faking it as a pty assertion would be decoration. What a
+# writable client types goes past the daemon's worker, on a line to its keyboard, which
+# a read-only one never opens (scripts/gates/client.sh): Linger.Session.Suites.Keyboard
+# types at one. `Linger/Session/Suites/Watch.lean` covers the mode the attach carries.
 code_grep 'if size != lastSize && !readOnly' 'Linger/Session/WorldCode/Client.lean' > /dev/null \
   || fail "Client.attach lost its read-only resize guard (a watcher would fight the user's size)"
 code_grep 'if !out.isEmpty && !readOnly' 'Linger/Session/WorldCode/Client.lean' > /dev/null \
   || fail "Client.attach lost its read-only input guard (a watcher would forward keystrokes)"
 code_grep '^[[:space:]]+let mode : Linger[.]Session[.]Mode := if readOnly then [.]readOnly else [.]writable$' 'Linger/Session/WorldCode/Client.lean' > /dev/null \
-  && code_grep '^[[:space:]]+sendMsg fd [(][.]attach mode cols rows[)]$' 'Linger/Session/WorldCode/Client.lean' > /dev/null \
+  && code_grep '^[[:space:]]+let mut outbox := Outbox[.]add [{][}] [(][.]attach mode cols rows[)]$' 'Linger/Session/WorldCode/Client.lean' > /dev/null \
+  && code_grep '^[[:space:]]+outbox := Outbox[.]add [{][}] [(][.]attach mode lastSize[.]1 lastSize[.]2[)]$' 'Linger/Session/WorldCode/Client.lean' > /dev/null \
   || fail "Client.attach no longer sends the mode its caller asked for (the wire's only read-only bit)"
 # The detach key follows Env.detachEnabled: always in a read-only view, whose saved
 # form passes that value, true, directly (detachEnabled_readOnly), and for writable
