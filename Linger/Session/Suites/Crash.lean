@@ -357,16 +357,18 @@ private def packsAnew : IO Unit := do
 
 /-- A worker whose holder is gone, its channel closed, hears it in its next round, whether or not it
 has a word to say: its loop then ends the session with it (`Rt.lost`) and spins on the channel no
-more. -/
+more. The round comes once the channel tells that it closed: a program that another check starts at
+that instant holds the holder's end too, until its exec. -/
 private def unheld : IO Unit := do
   let (ours, theirs) ← socketPair
   let rt ←
     try
       close ours
+      discard <| poll #[theirs] #[POLLIN] 30000
       let boot := Linger.Session.State.boot (Terminal.Vt.Vt.init 80 24) [] []
       let none' := Shell.Daemon.closedFd
       let rt ← Worker.runtime { chan := theirs, said := ← IO.mkRef #[] } boot none' none'
-      let (rt, _) ← Shell.Daemon.pollRound rt (some 100)
+      let (rt, _) ← Shell.Daemon.pollRound rt (some 0)
       pure rt
     finally
       close theirs

@@ -629,16 +629,18 @@ private def expireConns (rt : Rt M) (now : Nat) : IO (Rt M) := do
       rt ← rt.closeConn c.fd
   return rt
 
-/-- Try to flush one connection's outbox; `none` = peer gone. Once the outbox wrote all it
-committed, it commits its next frame (`Outbox.fill`), a restart's with the session's terminal at
-`at?`, none while the session passes a string (`Rt.standing`), and a repaint's steps with the
+/-- Try to flush one connection's outbox; `none` = its transport is broken. Once the outbox wrote
+all it committed, it commits its next frame (`Outbox.fill`), a restart's with the session's terminal
+at `at?`, none while the session passes a string (`Rt.standing`), and a repaint's steps with the
 history's paints `paint`.
 
 The write offset is a **local** `Nat`, and the outbox's `advance` is called once when the write loop
-stops. Each attempt's outcome is decided as `Os.Write.next` says: a gone peer means the caller must
-close the fd and feed `.closed` back into the machine, while a full socket waits for the POLLOUT
-that resumes it. A write that fails for any other reason loses the peer the same way, reported: a
-client's broken transport costs that client alone, never the session. -/
+stops. Each attempt's outcome is decided as `Os.Write.next` says: a gone peer is owed nothing more,
+and its connection stays, since what it sent before it went is still to be read, as the last keys of
+a client that left as it typed them are, and closes at the end of that (`pollRound`), while a full
+socket waits for the POLLOUT that resumes it. A write that fails for any other reason means the
+caller must close the fd and feed `.closed` back into the machine, reported: a client's broken
+transport costs that client alone, never the session. -/
 def flushConn (paint : Replay.Cache) (at? : Option Terminal.Vt.Vt) (c : Conn) : IO (Option Conn) :=
   do
   let mut c := c
@@ -667,7 +669,7 @@ def flushConn (paint : Replay.Cache) (at? : Option Terminal.Vt.Vt) (c : Conn) : 
           writeBox c.fd c.box wrote
         catch err =>
           report s!"linger: writing to a client failed; dropping it: {err}"
-          pure .gone
+          return none
       match Os.Write.next owed wrote written with
       | .write to =>
         wrote := to
@@ -676,7 +678,7 @@ def flushConn (paint : Replay.Cache) (at? : Option Terminal.Vt.Vt) (c : Conn) : 
       | .await =>
         break
       | .gone =>
-        return none
+        return some { c with box := Session.outbox.owing .empty false }
     c := { c with box := Session.outbox.advance c.box wrote }
     if wrote < owed then
       break

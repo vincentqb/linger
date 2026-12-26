@@ -798,10 +798,10 @@ def largeBatch (dir : String) : IO Unit :=
         (!rt.exiting && rt.st.vt.colCount == 30 && rt.st.vt.rowCount == 6 && (rt.conn? fd).isSome)
         "delivery/large-batch/reaches-final-command"
 
-/-- A client whose transport fails is gone at the next round, which closes it before it reads
-anything more, and the failure of the save its leaving asks settles then, leaving persistence
-eligible to retry: what the client typed before it left, a resize that the same round read behind
-the output that failed, is stepped all the same. -/
+/-- A client that left is owed nothing more once a write to it fails, and what it sent before it
+left is stepped all the same: a resize the same round read behind the output that failed, then one
+its socket still held, which the next round reads. The round after that finds its end, closes it,
+and settles the failure of the save its leaving asks, leaving persistence eligible to retry. -/
 def failureFeedback (dir : String) : IO Unit :=
   withPair dir "failure-feedback" (Vt.Vt.init 20 5) (closesPeer := true) fun rt peer fd => do
     let st := (Tests.Reads.run rt.st [.bytes fd.toNat (Wire.encode (.attach .writable 20 5))]).1
@@ -812,6 +812,7 @@ def failureFeedback (dir : String) : IO Unit :=
         saveCkpt := fun st _ => do
           saved.modify (· ++ [Session.infoFields st])
           throw (IO.userError "injected feedback save failure") }
+    writeAll peer (ByteArray.mk (Wire.encode (.resize 32 7)).toArray)
     close peer
     -- the round reads the program's output, then the connection's resize, which its framer
     -- releases: its end writes the output, which finds the client gone
@@ -819,7 +820,11 @@ def failureFeedback (dir : String) : IO Unit :=
     let (framer, last) :=
       Session.framer.release (Session.framer.take c.framer (Wire.encode (.resize 31 6))) fd.toNat
     let rt ← turn (rt.setConn { c with framer }) (.ptyOut [0x41] :: last)
-    let lost := rt.conns.isEmpty && rt.failed == [fd.toNat] && (rt.st.client? fd.toNat).isSome
+    let left :=
+      (rt.conn? fd).any (!·.pending) && rt.failed.isEmpty && (rt.st.client? fd.toNat).isSome &&
+        rt.st.vt.colCount == 31
+    let rt ← oneRound rt
+    let heard := (rt.st.client? fd.toNat).isSome && rt.st.vt.colCount == 32
     let rt ← oneRound rt
     -- the save runs on its own thread, and its failure comes back as the next round's event
     let (rt, failed) ← collectSave rt true
@@ -828,8 +833,9 @@ def failureFeedback (dir : String) : IO Unit :=
     let correctState := fun fields : List (String × String) =>
       fields.contains ("clients", "0") && fields.contains ("outseq", "1")
     expect
-        (lost && !rt.exiting && (rt.st.client? fd.toNat).isNone && rt.st.fields.isEmpty &&
-          rt.st.vt.colCount == 31 &&
+        (left && heard && !rt.exiting && rt.conns.isEmpty && (rt.st.client? fd.toNat).isNone &&
+          rt.st.fields.isEmpty &&
+          rt.st.vt.colCount == 32 &&
           first.length == 1 &&
           first.all correctState &&
           (match failed with
@@ -842,8 +848,8 @@ def failureFeedback (dir : String) : IO Unit :=
     expect (!rt.exiting && retry.length == 2 && retry.all correctState)
         "delivery/feedback/retry-at-later-cadence"
 
-/-- A write that fails for a reason other than its peer leaving loses that client, as a peer that
-left does, and nothing more: a client attaches over a descriptor every write refuses, a listener,
+/-- A write that fails for a reason other than its peer leaving loses that client, and nothing more:
+a client attaches over a descriptor every write refuses, a listener,
 and the round's end finds its repaint fail, which the next round's session hears as a disconnect,
 instead of an error raised out of the daemon's loop. The other client keeps its connection, and the
 listener refuses connections afterwards: the failed write, and no other path, retired it. -/

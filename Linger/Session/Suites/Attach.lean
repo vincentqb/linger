@@ -1651,6 +1651,71 @@ private def patienceChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   expect (viewing && viewerTold && viewerCode == 137)
       s!"an attached client hears how the killed program ended (rc={viewerCode})"
 
+/-- How many bytes typed for the session `name` an attach that wrote `said` told that its daemon did
+not take (`Linger.App.client.unsentSays`), none when it told of none. -/
+private def toldUnsent (name said : String) : Option Nat :=
+  (said.splitOn "linger: ").findSome? fun line =>
+    ((line.splitOn " ").head?.bind String.toNat?).filter fun n =>
+      has line (Linger.App.client.unsentSays name n)
+
+/-- A paste, and a detach right after it, at an attach whose worker is stopped and so reads nothing
+of either, while the session's terminal is written to: once the worker runs again, the session's
+program reads every byte of the paste but those the attach said were not taken, as it says of those
+its connection has no room for. The worker reads them of a client that has left, a round's share at
+a time, and what the terminal shows meanwhile finds nobody to show it to. A marker sent once that
+client's connection is gone ends what the program reads of the paste. -/
+private def leftPasteChecks (e : Env) (cols rows : UInt32) : IO Unit := do
+  let name := "left-paste"
+  let gotPath := s!"{e.dir}/{name}.got"
+  let go := s!"{e.dir}/{name}.go"
+  let wrote := s!"{e.dir}/{name}.wrote"
+  -- what it writes at `go` is more than its terminal holds unread, so that the session has some of
+  -- it by the time it is written
+  e.typeIn name
+      #[s!"stty raw echo; (while [ ! -e {go} ]; do sleep 0.05; done; seq 1 5000; : > {wrote}) & \
+          exec cat > {gotPath}"]
+  let client ← e.spawn #["attach", name] cols rows
+  let some held ← e.daemon name | throw (IO.userError s!"no daemon answered for '{name}'")
+  -- more than a worker reads of a connection in a round, and less than one holds on Linux
+  let paste := ByteArray.mk (Array.replicate 100000 0x61)
+  try
+    let reading ←
+      await s!"the program of {name} to read its terminal raw" (System.FilePath.pathExists gotPath)
+    let attached ← e.awaitClients name 1
+    unless ← held.signal Os.Shell.sigstop do
+      throw (IO.userError s!"the daemon of '{name}' had ended before it could be stopped")
+    unless ← await s!"the daemon of '{name}' to stop" (stopped held.pid) do
+      throw (IO.userError s!"the daemon of '{name}' did not stop")
+    let pasted ← client.put paste s!"the attach of {name} to take a paste"
+    client.detach
+    let said ←
+      drainToEnd client.fd s!"the attach of {name} to end its output" (ms :=
+          hangMs + Linger.Session.process.replyMs)
+    let code ← client.awaitExit s!"the attach of {name} to exit"
+    IO.FS.writeFile go ""
+    let written ← await s!"the program of {name} to write" (System.FilePath.pathExists wrote)
+    let continued ← held.signal Os.Shell.sigcont
+    let gone ← e.awaitClients name 0
+    let (sentRc, _, _) ← e.cli #["send", name, "Z"]
+    let marked ←
+      await s!"the program of {name} to read the marker" do
+          return (← IO.FS.readBinFile gotPath).data.contains 0x5A
+    let taken :=
+      (← IO.FS.readBinFile gotPath).data.foldl (fun n b => if b == 0x61 then n + 1 else n) 0
+    let told := (toldUnsent name (String.fromUTF8! said)).getD 0
+    expect
+        (reading && attached && pasted && code == 0 && written && continued && gone &&
+          sentRc == 0 &&
+          marked &&
+          taken + told == paste.size)
+        s!"a paste right before a detach reaches the program whole, but what the attach says did \
+          not go (pasted {paste.size}, the program read {taken}, said {told}; exit {code})"
+  finally
+    discard <| held.signal Os.Shell.sigcont
+    client.bye (sendDetach := false)
+    e.killAll #[name]
+    held.close
+
 /-- A paste into an attach whose daemon takes nothing, as a stopped one takes nothing, past what the
 attach holds (`Attach.holdCap`): the attach reads its terminal no further, so that the paste waits
 in the terminal, and once a signal ends it, it gives its daemon `replyMs` to take what it holds,
@@ -1709,10 +1774,7 @@ private def heldPasteChecks (e : Env) (cols rows : UInt32) : IO Unit := do
       else
         pure ""
     let err ← readText errPath
-    let told :=
-      (err.splitOn "linger: ").findSome? fun said =>
-        ((said.splitOn " ").head?.bind String.toNat?).filter fun n =>
-          has said (Linger.App.client.unsentSays name n)
+    let told := toldUnsent name err
     -- the daemon runs again and reads what the attach's connection took, to its end, and then the
     -- marker, which the program reads after all of it
     let continued ← held.signal Os.Shell.sigcont
@@ -2573,6 +2635,7 @@ def run : IO UInt32 :=
           olderSendChecks (← e.apart "sent"), stubbornKillChecks e, stoppedKillChecks e,
           savingKillChecks e, groupExitChecks e, groupWaitChecks e,
           patienceChecks (← e.apart "patience") cols rows,
+          leftPasteChecks (← e.apart "left-paste") cols rows,
           heldPasteChecks (← e.apart "held-paste") cols rows,
           threadlessChecks (← e.apart "threadless") cols rows,
           threadlessRemoteChecks (← e.apart "threadless-remote") cols rows, mainChecks e cols rows]
