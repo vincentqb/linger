@@ -51,9 +51,10 @@ def outputThenPrompt (text line : String) : Bool :=
 primitive is needed: core spawns with `stdin := .piped`, `takeStdin`s the handle
 away from the `Child`, writes, flushes, and then drops it — and dropping the last
 reference is what closes the pipe. That close is load-bearing, not hygiene:
-`cmdSendStdin` in `Linger.App.Shell` has **no timeout on purpose** ("a slow
-producer feeding a pipe is legitimate"), so a sender that kept the handle open
-would hang here instead of failing.
+a send reads its standard input with **no timeout on purpose**
+(`Linger.Session.Shell.Client.typeOn`), since a slow producer feeding a pipe is
+legitimate, so a sender that kept the handle open would hang here instead of
+failing.
 
 `putStr` writes the payload's UTF-8, and every payload below is ASCII or a single
 C0 byte, so the pipe carries exactly those bytes. A payload that is not valid
@@ -1076,6 +1077,31 @@ private def rawChecks (e : Env) : IO Unit := do
         {payload.size} bytes, the same up to byte {differs})"
   e.killAll #["raw"]
 
+/-- Send `last`, which ends its program, a shell, to the session `name` as standard input, and once
+the session's daemon is gone go on with `more` and end the input: whether the daemon went while the
+input was open, and how the send ended, its exit status and what it said. -/
+private def sentAcrossEnd (e : Env) (name last more : String) :
+    IO (Bool × Option UInt32 × String) := do
+  e.typeIn name #["true"]
+  let some daemon ← e.daemonPid name | throw (IO.userError s!"no daemon answered for '{name}'")
+  let (gone, send) ←
+    do
+      let (input, send) ← e.sending name
+      input.putStr last
+      input.flush
+      let gone ←
+        await s!"the daemon of '{name}', its shell exited, to be gone"
+            (return !(← Os.Shell.alive daemon))
+      -- the handle's last use: the send's input ends once it goes out of scope, after this, and one
+      -- that ended before takes no more
+      try
+        input.putStr more
+        input.flush
+      catch _ =>
+        pure ()
+      pure (gone, send)
+  return (gone, ← send.finish s!"the send of {last.quote} to {name} to end")
+
 /-- In the cooked mode a terminal starts in, the line discipline turns ^C into SIGINT for the
 foreground job, which never reads it: what an interactive shell relies on, and which the claim
 the raw check exercises, `Pty.Delivers`, says nothing of. `send -` of ^C to the session `name`
@@ -1249,76 +1275,47 @@ def run : IO UInt32 :=
     cookedChecks e "ag"
     expect ((← sendStdin e "ag" "") == 0) "send - with empty stdin exits 0"
     expect ((← sendStdin e "nosuch" "x") == 127) "send - on a missing session exits 127"
-    -- Keep stdin open and idle, then crash the daemon once it showed what the sender wrote,
-    -- which it confirmed. What stdin gives next decides: a byte more can no longer reach the
-    -- session, which the sender says whether it heard its daemon go first or found it gone.
-    -- The sender writes once the program runs, which the typed line says first, `""` keeping
-    -- its echo apart: until the line runs, the shell's line editor may hold the terminal, which
-    -- then echoes only what the editor reads, and the editor reads no further than the line.
+    -- A send whose session's processes are killed under it, once the terminal showed what it typed,
+    -- hears no count of that, and ends saying so, though its input is still open.
+    -- It types once the program runs, which the typed line says first, `""` keeping its echo apart:
+    -- until the line runs, the shell's line editor may hold the terminal, which then echoes only
+    -- what the editor reads, and the editor reads no further than the line.
     e.typeIn "send-lost" #["echo", "SLEEP\"\"ING-NOW;", "sleep", "600"]
     let running ←
       await "a capture of send-lost to show SLEEPING-NOW"
           (return has (← e.out #["capture", "send-lost"]) "SLEEPING-NOW")
-    let sender0 ←
-      spawnGuarded
-          { cmd := e.bin, args := #["send", "send-lost", "-"], env := e.procEnv, stdin := .piped,
-            stdout := .null, stderr := .piped }
-    let (senderIn, sender) ← sender0.takeStdin
-    -- connected once what it sent shows: the terminal echoes it, the program reading nothing
-    senderIn.putStr "send-lost-mark"
-    senderIn.flush
-    let connected ←
+    let (input, lost) ← e.sending "send-lost"
+    input.putStr "send-lost-mark"
+    input.flush
+    let typed ←
       await "a capture of send-lost to show send-lost-mark"
           (return has (← e.out #["capture", "send-lost"]) "send-lost-mark")
     unless (← e.crashDaemon "send-lost") do
       throw (IO.userError "send-lost daemon did not crash")
-    -- a sender that ended already closed its end of the pipe
+    let (lostCode, lostErr) ← lost.finish "the send to send-lost to end"
+    -- the handle's last use: the send's input was open until here
     try
-      senderIn.putStr "more"
-      senderIn.flush
+      input.flush
     catch _ =>
       pure ()
-    let senderCode ← awaitProcess sender "the send to send-lost to end"
-    try
-      senderIn.flush
-    catch _ =>
-      pure ()
-    let senderErr ← sender.stderr.readToEnd
-    expect (running && connected && senderCode == some 1 && has senderErr "connection lost")
-        "send - exits 1 when the daemon died and stdin gives a byte more"
-    -- What ends the session's program, as `exit` ends its shell, its daemon confirms before the
-    -- session ends: a send of it is done once stdin ends, though the session's daemon was gone
-    -- before, while stdin was still open.
-    e.typeIn "send-exit" #["true"]
-    let some exitPid ←
-      e.daemonPid "send-exit" | throw (IO.userError "no daemon answered for 'send-exit'")
-    let exiting0 ←
-      spawnGuarded
-          { cmd := e.bin, args := #["send", "send-exit", "-"], env := e.procEnv, stdin := .piped,
-            stdout := .null, stderr := .piped }
-    let (exiting, gone) ←
-      do
-        let (input, child) ← exiting0.takeStdin
-        input.putStr "exit\n"
-        input.flush
-        let gone ←
-          await "the daemon of 'send-exit', its shell exited, to be gone"
-              (return !(← Os.Shell.alive exitPid))
-        -- the handle's last use: the sender's stdin ends once it goes out of scope, after this
-        try
-          input.flush
-        catch _ =>
-          pure ()
-        pure (child, gone)
-    let exitCode ← awaitProcess exiting "the send of exit to send-exit to end"
-    let exitErr ← exiting.stderr.readToEnd
-    let exitWhy := if exitErr.isEmpty then "" else s!" ({exitErr.trimAscii})"
-    expect (gone && exitCode == some 0)
-        s!"send - of what ends the session's program is done once stdin ends, though the session \
-          ended first{exitWhy}"
+    let (cut, why) := sendAnswer "send-lost" 0 .cut
+    expect (running && typed && lostCode == some cut && lostErr == why)
+        s!"a send whose session's processes are killed under it says that what it sent may not \
+          have reached it ({lostCode}: {lostErr.trimAscii})"
+    -- A program that ends of what a send typed, as a shell does of `exit`, was given all of it: the
+    -- send is done once its input ends, though the session ended first, while the input was open.
+    -- What the input carries after that is given to no program, and the send says so.
+    let last := "exit\n"
+    for (name, more, what) in
+      [("send-exit", "", "done once its input ends, though the session ended first"),
+        ("send-late", "late\n", "not done when its input goes on, saying how much was given")] do
+      let (gone, code, err) ← sentAcrossEnd e name last more
+      let answer := sendAnswer name (last ++ more).utf8ByteSize (.typed last.utf8ByteSize)
+      expect (gone && (code, err) == (some answer.1, answer.2))
+          s!"send - of what ends the session's program is {what} ({code}: {err.trimAscii})"
     e.killAll #["ag"]
-    -- Text longer than one frame may carry: one text, three runs of 40000 bytes between spaces,
-    -- within an argument's 128 KiB limit, to a program that copies its raw input to a file.
+    -- A long text, three runs of 40000 bytes between spaces, within an argument's 128 KiB limit, to
+    -- a program that copies its raw input to a file.
     let bulkFile := s!"{e.dir}/bulk.input"
     let _ ←
       e.cli
@@ -1335,11 +1332,9 @@ def run : IO UInt32 :=
     let arrived ←
       await s!"the program of bulk to read {bulk.size} bytes" (return (← readBulk).size ≥ bulk.size)
     let bulkWhy := if bulkErr.isEmpty then "" else s!", {bulkErr.trimAscii}"
-    expect
-        (bulk.size > Linger.Session.Wire.inputChunk && bulkReady && bulkRc == 0 && arrived &&
-          (← readBulk) == bulk)
-        s!"send of {bulk.size} bytes, more than one frame carries, reaches the program whole and \
-          in order ({bulkRc}, {(← readBulk).size} bytes{bulkWhy})"
+    expect (bulkReady && bulkRc == 0 && arrived && (← readBulk) == bulk)
+        s!"send of {bulk.size} bytes reaches the program whole and in order ({bulkRc}, \
+          {(← readBulk).size} bytes{bulkWhy})"
     e.killAll #["bulk"]
     rawChecks e
     -- ── resize ────────────────────────────────────────────────────────────────

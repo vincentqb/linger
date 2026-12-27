@@ -861,7 +861,7 @@ theorem inputChunks_length_le (bytes : List UInt8) :
     · exact List.length_take_le _ _
     · exact ih chunk later
 
-/-- **`send` of any length.** The frames that carry `bytes` are `.input` frames whose payloads,
+/-- **Typed bytes of any length.** The frames that carry `bytes` are `.input` frames whose payloads,
 in order, are the bytes, and each fits the decoder's cap. -/
 theorem inputFrames_exact (bytes : List UInt8) :
     ∃ chunks : List (List UInt8),

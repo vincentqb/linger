@@ -1010,6 +1010,13 @@ LEAN_EXPORT lean_obj_res linger_socket_pair(void) {
     return lean_io_result_mk_ok(lean_box_uint64(packed));
 }
 
+/* linger_shut_write : UInt32 -> IO Unit
+ * No more is written on the connected socket fd, which still reads. */
+LEAN_EXPORT lean_obj_res linger_shut_write(uint32_t fd) {
+    if (shutdown((int)fd, SHUT_WR) < 0) return io_err("shutdown(SHUT_WR)");
+    return io_ok_unit();
+}
+
 /* A datagram socket, close-on-exec and nonblocking. */
 static int dgram_socket(void) {
     int fd = socket(AF_UNIX, SOCK_DGRAM, 0);

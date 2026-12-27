@@ -2356,7 +2356,7 @@ fences it holds. -/
 
 namespace Linger.Session
 
-/-- Whether an event is a fence of the connection `id`: its `info` request, which `send` writes
+/-- Whether an event is a fence of the connection `id`: its `info` request, which a client writes
 after its frames, so that the answer says the daemon stepped every frame before it. -/
 @[expose]
 def Event.fenceOf (id : Nat) : Event → Bool

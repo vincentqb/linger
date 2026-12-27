@@ -337,7 +337,7 @@ size: Lean erases proofs regardless of file placement.
 ## Scope and maintenance
 
 One daemon per session, two processes: its holder keeps the program and its terminal, gives the
-program what is typed at an attach, on a socket of its own, the keyboard, does next to nothing else
+program what attach and send type, on a socket of its own, the keyboard, does next to nothing else
 and never changes while the program runs, and its worker does the rest and may end at any instant,
 so what a session cannot lose goes to the holder before anyone sees it. No windows, tabs, splits,
 shared server, process-tree restoration, retained images or terminfo negotiation. An upgrade

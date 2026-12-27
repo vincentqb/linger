@@ -535,9 +535,9 @@ private def losing {α : Type} (e : Env) (id : String) (ask : IO α) : IO (Nat �
     restore
 
 /-- A connection lost before its daemon answered tells a command nothing (`Start.heardOf`): each
-command whose first ones are lost so (`losing`) asks again, and answers as if it had lost none. The
-session is the only one of a state directory of its own, since a listing asks every daemon of its
-directory. -/
+command whose first ones are lost so (`losing`) asks again, and answers as if it had lost none. A
+send makes none to lose, typing on the session's keyboard. The session is the only one of a state
+directory of its own, since a listing asks every daemon of its directory. -/
 private def lostChecks (e : Env) : IO Unit := do
   let own ← e.apart "lost"
   let name := "lost"
@@ -546,13 +546,15 @@ private def lostChecks (e : Env) : IO Unit := do
   let shown ← own.awaitCapture name mark
   expect (startRc == 0 && shown)
       s!"a session whose commands lose a connection runs (exit {startRc})"
+  let (asked, (sentRc, _, sentErr)) ← losing own name (own.cli #["send", name, "x"])
+  expect (asked == 0 && sentRc == Linger.Os.Answer.code .done && sentErr.isEmpty)
+      s!"a send asks its session's daemon nothing (asked {asked}, exit {sentRc}, {sentErr.quote})"
   let answers (_ said : String) : Bool := said.isEmpty
   for (args, fits) in
     [(#["ls", "--porcelain"], fun out _ => (records out).any (·.1 == "pid")),
       (#["ls", "--porcelain", name], fun out _ => (records out).any (·.1 == "pid")),
-      (#["capture", name], fun out _ => has out mark), (#["send", name, "x"], answers),
-      (#["resize", name, "90", "30"], answers), (#["detach", name], answers),
-      (#["rename", name, "lost-b"], answers)] do
+      (#["capture", name], fun out _ => has out mark), (#["resize", name, "90", "30"], answers),
+      (#["detach", name], answers), (#["rename", name, "lost-b"], answers)] do
     let (came, (code, out, said)) ← losing own name (own.cli args)
     expect (came == losses && code == Linger.Os.Answer.code .done && fits out said)
         s!"{" ".intercalate args.toList} asks again as often as its connection is lost before an answer \

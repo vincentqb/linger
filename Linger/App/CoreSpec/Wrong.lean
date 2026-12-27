@@ -553,23 +553,44 @@ its checkpoint holds. -/
 def Client.alwaysFresh {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with recover := fun _ _ => .fresh }
 
-/-- A wrong client: one whose `send` answers done once it wrote its frames, whatever its daemon
-answered, as `send` did before it asked for the `info` after them. -/
+/-- A wrong client: one whose `send` answers done once it typed what it sends, whatever the session's
+holder said of it. -/
 @[expose]
-def Client.unconfirmed {V : Type} (K : Client.Policy V) : Client.Policy V :=
-  { K with send := fun _ => .done }
+def Client.sendsBlind {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with send := fun _ _ => .done }
 
-/-- A wrong client: one whose `send` answers done once its daemon confirmed all it wrote, whatever
-the daemon told it that it dropped, as `send` did before a daemon told it. -/
+/-- A wrong client: one whose `send` answers done once the program was given any of what it was to
+send, though it ended before the rest. -/
 @[expose]
-def Client.confirmsDrops {V : Type} (K : Client.Policy V) : Client.Policy V :=
+def Client.sendsPart {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with
-    send := fun
-      | .confirmed _ => .done
-      | heard => K.send heard }
+    send := fun total heard =>
+      match heard with
+      | .typed count => if count = 0 then K.send total heard else .done
+      | heard => K.send total heard }
 
-/-- A wrong client: one whose `send` says nothing of what it heard, neither the bytes its daemon
-dropped nor why it sent nothing, or not all. -/
+/-- A wrong client: one whose `send` answers done of a line that ended before the holder said how
+much of what was typed on it the program was given. -/
+@[expose]
+def Client.sendsCut {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with
+    send := fun total heard =>
+      match heard with
+      | .cut => .done
+      | heard => K.send total heard }
+
+/-- A wrong client: one whose `send` to a session whose program had ended answers that it was
+refused, where linger's answers that no session has the name, as it does when none has. -/
+@[expose]
+def Client.sendsEnded {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with
+    send := fun total heard =>
+      match heard with
+      | .typed count => if total ≤ count then .done else .refused
+      | heard => K.send total heard }
+
+/-- A wrong client: one whose `send` says nothing of what it heard, neither how much the program was
+given nor why it typed nothing. -/
 @[expose]
 def Client.untold {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with sendSays := fun _ _ _ => [] }
@@ -700,40 +721,6 @@ rejects it. -/
 @[expose]
 def Client.killsUnended {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with kill := fun heard => K.kill (if heard = .ended then .asked else heard) }
-
-/-- A wrong client: one whose `send` answers a daemon that says its session ended as one that cut
-what it sent, a refusal, where linger's answers that no session has the name, as it does when no
-daemon answers; it otherwise answers as `K`'s does. The headline that what linger says of an ending
-is what happened rejects it. -/
-@[expose]
-def Client.sendsEndedAsCut {V : Type} (K : Client.Policy V) : Client.Policy V :=
-  { K with
-    send := fun
-      | .ended => K.send (.cut 0 "its session ended")
-      | heard => K.send heard }
-
-/-- A wrong client: one whose `send` answers a daemon that says its session ended as one that
-confirmed all it was sent, where linger's answers that no session has the name, as it does when no
-daemon answers; it otherwise answers as `K`'s does. The headline that what linger says of an ending
-is what happened rejects it. -/
-@[expose]
-def Client.sendsEndedAsDone {V : Type} (K : Client.Policy V) : Client.Policy V :=
-  { K with
-    send := fun
-      | .ended => K.send (.confirmed 0)
-      | heard => K.send heard }
-
-/-- A wrong client: one whose `send` says of a daemon that says its session ended what it says of
-one that confirmed all it was sent, nothing, where linger's says that no session has the name; it
-otherwise says what `K`'s does. The headline that what linger says of an ending is what happened
-rejects it. -/
-@[expose]
-def Client.saysEndedAsSent {V : Type} (K : Client.Policy V) : Client.Policy V :=
-  { K with
-    sendSays := fun name total heard =>
-      match heard with
-      | .ended => K.sendSays name total (.confirmed 0)
-      | heard => K.sendSays name total heard }
 
 /-- A wrong client: one whose `ls NAME` lists a session whose program ended and of which no
 checkpoint is kept by its name and how its program ended alone, with no status, which reads

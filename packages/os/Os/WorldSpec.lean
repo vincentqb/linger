@@ -93,6 +93,9 @@ private opaque unixConnect (path : @& String) (nonblocking : Bool) : IO (Except 
 @[extern "linger_socket_pair"]
 private opaque socketPair : IO UInt64
 
+@[extern "linger_shut_write"]
+private opaque shutWrite (fd : UInt32) : IO Unit
+
 @[extern "linger_accept"]
 private opaque accept (fd : UInt32) : IO Int64
 

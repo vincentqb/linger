@@ -309,7 +309,7 @@ shim_n="$(grep -c '^PASS ' "$shim_out")"
 # where there is no /proc, as on macOS, the check of `environ`, the three of what a detached
 # start leaves its program and the one of what `awaitHanded` gives where nothing was handed do
 # not run
-if [ -d /proc/self ]; then shim_want=152; else shim_want=146; fi
+if [ -d /proc/self ]; then shim_want=153; else shim_want=147; fi
 [ "$shim_n" -eq "$shim_want" ] \
   || fail "lingertest ran $shim_n checks (expected exactly $shim_want)"
 
@@ -418,12 +418,12 @@ else
 fi
 # shellcheck disable=SC2086  # each skip count is a number
 ./.lake/build/bin/suites --suites \
-  manager:174 delivery:64 attach:153:$attach_skips agent:92:$agent_skips \
-  resume:103:$resume_skips watch:57 title:19:$title_skips graphics:9 robust:90:$robust_skips \
+  manager:174 delivery:64 attach:153:$attach_skips agent:93:$agent_skips \
+  resume:103:$resume_skips watch:57 title:19:$title_skips graphics:9 robust:88:$robust_skips \
   interop:78:$interop_skips recipes:35 status:51 terminal:41 overview:80:$overview_skips \
   remote:106:$remote_skips shells:3 identity:82 \
-  quiet:7:$quiet_skips upgrade:63:$upgrade_skips crash:27:$crash_skips keyboard:21 rename:24 \
-  api:13 serve:97:$serve_skips table:49 takeover:9:$takeover_skips \
+  quiet:7:$quiet_skips upgrade:62:$upgrade_skips crash:28:$crash_skips keyboard:28 rename:24 \
+  api:13 serve:98:$serve_skips table:49 takeover:9:$takeover_skips \
   || fail "live suites (see $logs/linger-*.out)"
 defaults_after="$(default_listing)"
 if [ "$defaults_after" != "$defaults_before" ]; then

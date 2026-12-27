@@ -129,8 +129,8 @@ def Peer.excess (peers : List Peer) : List Nat :=
 /-- Whether a message from a connection with the record `c` is a request that expects a reply: an
 attach, a kill, an `info`, as `ls` and `rename` ask, a capture (`screen`, `history`), a `wait`, an
 upgrade and a tag this version does not know; and keys, key events and a size from a connection
-not attached, as `send` and `resize` open. Keys, key events and a size from an attached
-connection, which the session's output answers, `detachAll`, which its closes answer, and
+not attached, as `resize` and an older linger's `send` open. Keys, key events and a size from an
+attached connection, which the session's output answers, `detachAll`, which its closes answer, and
 daemon-to-client vocabulary expect none. -/
 @[expose]
 def Wire.Msg.asks (c : Peer) : Wire.Msg → Bool
@@ -1415,8 +1415,8 @@ write of it is in flight. And there, of the ending (`e`), a message from a conne
 holds a record of (`c`): a request that expects a reply (`Wire.Msg.asks`) gets one, so none is
 dropped in silence; every answer that says what became of the session tells the ending, as
 `Ending.told` does, and never in other words: a `wait` is told it at once, and nothing else; keys
-and a size from a connection not attached, as `send` and `resize` open them, are told it, and
-typed and sized nowhere, and from an attached one ask nothing; a writer's upgrade, from a
+and a size from a connection not attached, as `resize` and older lingers' `send` open, are told it,
+and typed and sized nowhere, and from an attached one ask nothing; a writer's upgrade, from a
 connection not attached, is told it and replaces nothing; a writer's kill discards the checkpoint
 and the final screen, as a kill with no daemon does, is told the ending and its connection closes,
 and, of a session that a signal to its daemon ended before its program (`Ending.outlived`), it first

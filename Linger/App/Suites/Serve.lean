@@ -13,6 +13,7 @@ import Linger.Selector.CoreCode.Picker
 import Linger.Session.CoreCode.Checkpoint
 import Linger.Session.CoreCode.Build
 import Linger.Session.CoreCode.Wire
+import Linger.Session.Suites.Crash
 import Linger.Session.WorldCode.Client
 import Terminal.CoreCode.Mediation
 import Terminal.CoreCode.Vt
@@ -54,7 +55,8 @@ reads nothing, then are answered once each, in order, past 64 awaiting one is re
 those it never reads are answered -32803 when it hangs up; a key that a session's daemon drops,
 its program reading none of its input, is answered -32803, saying how many bytes of keys it
 dropped, never `done`, one it takes after is answered `done`, and so is a size the answer that
-tells keys dropped confirms; and an attach under the id of one
+tells keys dropped confirms; sends made many at once while the workers of their session are killed
+one after another are each answered `done`, and type once; and an attach under the id of one
 detached while its daemon read nothing takes none of that daemon's late answers for its own, its
 key unanswered until its own daemon reads it; and a burst of more keys than may wait, sent as
 notifications while an attach's daemon reads nothing, so that `serve` reads no more input, reaches
@@ -1328,7 +1330,10 @@ private def everySession (e : Env) (p : Peer) : IO Unit := do
       s!"session/attach of a saved session resumes it, as attach does, and streams it ({answerOf resumed})"
   let (startRc, _, _) ← e.cli #["start", "over", "/bin/sh", "-c", "echo final-$((6*7)); exit 7"]
   let (waitRc, _, _) ← e.cli #["wait", "over"]
-  let kept ← System.FilePath.pathExists s!"{e.dir}/over.ckpt"
+  -- its daemon tells who waits how it ended, and then saves it and goes
+  let kept ←
+    await "over to be saved, its daemon gone"
+        (return (← e.field "over" "state") == some "resumable")
   p.say (request 93 "session/attach" (named "over"))
   let opened ← p.answer 93
   let final ← await "stream 93 to show final-42" (return hasText (← p.stream 93) "final-42")
@@ -2217,6 +2222,58 @@ private def dropChecks (e : Env) (p : Peer) : IO Unit := do
   let _ ← p.answer 4006
   e.killAll #[name]
 
+/-- Sends made many at once while the workers of their session are killed one after another, each as
+soon as another number of them was answered: each is answered `done`, and the program reads what each
+typed once. -/
+private def sendsAcross (e : Env) : IO Unit := do
+  let name := "sends"
+  let typed := s!"{e.dir}/{name}.typed"
+  let script := s!"stty raw -echo; echo up; exec cat > {shellQuote typed}"
+  let word (id : Nat) : String := s!"<{id}>"
+  let sorted (words : List String) : Array String := words.toArray.qsort (· < ·)
+  let q ← Peer.ready e "sends-suite"
+  try
+    let (startRc, _, _) ← e.cli #["start", name, "/bin/sh", "-c", script]
+    let up ← e.awaitCapture name "up"
+    let some holder ← e.holderPid name | throw (IO.userError s!"no holder of '{name}'")
+    let killed ← IO.mkRef 0
+    let mut sent : List String := []
+    let mut refused : List (Nat × Option (String × String)) := []
+    for k in [0:8] do
+      let ids := List.range' (100 * (k + 1)) 50
+      let before := (← q.lines.get).size
+      q.pace.set do
+          if (← q.lines.get).size == before + 6 * k + 1 then
+            if (← Linger.Session.Suites.Crash.killWorker e holder).isSome then
+              killed.modify (· + 1)
+      discard <|
+          q.pour
+            (ids.map fun id =>
+              request id "session/send"
+                (named name [("data", .str (Base64.encode (word id).toUTF8.toList))]))
+      let answers ← q.answerAll s!"serve's answers to {ids.length} sends made at once" ids
+      refused :=
+        refused ++
+          ids.filterMap fun id =>
+            let answer := answerOf (answers.lookup id)
+            if answer == some ("done", "0") then none else some (id, answer)
+      sent := sent ++ ids.map word
+    let came ←
+      await s!"the program of {name} to read what {sent.length} sends typed" do
+          return (← readText typed).length ≥ (String.join sent).length
+    let got :=
+      ((← readText typed).splitOn ">").filterMap fun word =>
+        if word.isEmpty then none else some (word ++ ">")
+    expect
+        (startRc == 0 && up && (← killed.get) == 8 && refused.isEmpty && came &&
+          sorted got == sorted sent)
+        s!"sends made many at once while the workers of their session are killed one after another \
+          are each answered done, and the program reads what each typed once ({sent.length} sends, \
+          {← killed.get} killed, answered {refused}, the same: {sorted got == sorted sent})"
+  finally
+    e.killAll #[name]
+    reapOrKill q.child 1000
+
 /-- The `session/screen/changed` notifications of the watch `id` the peer wrote after its line
 `first`. -/
 def Peer.screenUpdates (p : Peer) (id : Nat) (first : Nat) : IO (List Json) := do
@@ -3034,6 +3091,7 @@ private def peerChecks (e : Env) : IO Unit := do
     subscribeOnce e p
     roomChecks e
     dropChecks e p
+    sendsAcross e
     turnsChecks e
     stoppedWatch e
     resizedWatch e

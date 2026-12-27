@@ -366,6 +366,11 @@ def socketPair : IO (UInt32 × UInt32) := do
   let packed ← Boundary.socketPair
   return (packed.toUInt32, (packed >>> 32).toUInt32)
 
+/-- Write no more on the connected socket `fd` (shutdown(2) with SHUT_WR): the other end reads its end
+of input once it has read what was written, and `fd` still reads what that end writes. Throws when
+the call fails, as macOS says once the other end has closed (ENOTCONN, untested there). -/
+def shutWrite (fd : UInt32) : IO Unit := Boundary.shutWrite fd
+
 /-- Accept on a nonblocking listen fd. `≥ 0` is the accepted fd; `-1` = nothing to
 accept, including a connection aborted before it was taken. Other failures, such as
 descriptor exhaustion, throw. The accepted fd is close-on-exec and blocking on every

@@ -4,9 +4,9 @@ public import Verify.Harness
 import Linger.App.CoreCode.Cli
 import Linger.App.CoreCode.Client
 import Linger.Session.CoreCode.Build
-import Linger.Session.CoreCode.Machine
+public import Linger.Session.CoreCode.Machine -- shake: keep (the compiler unfolds `impl.State` publicly)
 import Linger.Session.CoreCode.Process
-import Linger.Session.CoreCode.Wire
+public import Linger.Session.CoreCode.Wire -- shake: keep (the compiler unfolds `wire.D` publicly)
 import Linger.Session.WorldCode.Daemon.Loop
 
 public section
@@ -55,13 +55,14 @@ without; removes the handoff and a final screen an earlier session left; and kee
 session whose handoff does not load.
 
 A command that must speak a session's wire (`Api.Act.needsWire`), by a binary of a higher build,
-hands the daemon over to that binary first (`upgrade_continues`): an attach in either mode, a send
-of text or of standard input, and a rename. The suite makes a binary of build 0 by rewriting the
-digits of the built binary's stamp in a copy (`copyAsBuild`), and that copy starts the sessions: an
-attach by the built binary hands its daemon over, in the same process, the program keeping its pid
-and a client attached across it every line, and so do a read-only attach, a send and a rename, even
-of a daemon stopped for a while; an attach by an equal build or a lower one, `ls`, `capture`,
-`detach`, `resize` and `kill` leave the daemon as it is; and a daemon that refuses, here because a
+hands the daemon over to that binary first (`upgrade_continues`): an attach in either mode, a rename
+and a send to a session that has no keyboard, as one of a daemon of a linger up to step 606. The
+suite makes a binary of build 0 by rewriting the digits of the built binary's stamp in a copy
+(`copyAsBuild`), and that copy starts the sessions: an attach by the built binary hands its daemon
+over, in the same process, the program keeping its pid and a client attached across it every line,
+and so do a read-only attach and a rename, even of a daemon stopped for a while; an attach by an
+equal build or a lower one, `ls`, `capture`, `detach`, `resize`, `kill` and a send, which types at
+the session's keyboard, leave the daemon as it is; and a daemon that refuses, here because a
 connection has sent it part of a request, serves on as it was, while the attach says why on one line
 and attaches. A daemon whose `info` names an older wire level and no handoff format is refused by
 every command that must speak its wire, each saying so on one line (`Handover.Refusal.says`), and
@@ -361,38 +362,35 @@ private def answerOf (fd : UInt32) (deadline : Nat) : IO (Option ByteArray) := d
         pure ()
   return none
 
-/-- A send by a higher build to a session whose daemon is stopped for longer than a listing's
-provisional window, and well within the hang bound, hands the session over and delivers once its
+/-- A rename by a higher build of a session whose daemon is stopped for longer than a listing's
+provisional window, and well within the hang bound, hands the session over and renames it once its
 daemon answers again: a command waits for a silent daemon's `info` answer and for its handover up
 to the hang bound or longer (`patient`), and refuses only one that does not answer by then. A copy
 of build 0 starts the session (`copyAsBuild`). -/
 def stoppedHandover (e : Env) : IO Unit := do
   let name := "slow-up"
+  let renamed := "slow-upped"
   try
     let older := s!"{e.dir}/linger-older"
     let stamped ← copyAsBuild e.bin older 0
     let started ← runAs e older #["start", name, "/bin/cat"]
     let some held ←
       e.whileDaemonStopped name stopMs
-          (e.cli #["send", name, "carried\n"]) | expect false s!"no daemon answered for {name}"
+          (e.cli #["rename", name, renamed]) | expect false s!"no daemon answered for {name}"
     let (rc, _, err) := held.result
     let built := toString Linger.Session.Build.number
     let handed ←
-      await s!"{name}'s daemon to report build {built}" do
-          return (← e.info name "build") == some built
-    let delivered ←
-      await s!"capture of {name} to show what was sent" do
-          return has (← e.out #["capture", name]) "carried"
+      await s!"{renamed}'s daemon to report build {built}" do
+          return (← e.info renamed "build") == some built
     expect
         (stamped && started.any (·.1 == 0) && held.taken && held.released && held.outlasted &&
           rc == 0 &&
-          handed &&
-          delivered)
-        s!"a send by a higher build waits for a session whose daemon is stopped for a while, and \
-          hands it over and delivers once its daemon answers ({held.taken} {held.released} \
-          {held.outlasted} {rc}: {err.trimAscii}; {← e.info name "build"})"
+          handed)
+        s!"a rename by a higher build waits for a session whose daemon is stopped for a while, and \
+          hands it over and renames it once its daemon answers ({held.taken} {held.released} \
+          {held.outlasted} {rc}: {err.trimAscii}; {← e.info renamed "build"})"
   finally
-    e.killAll #[name]
+    e.killAll #[name, renamed]
 
 /-- An upgrade of each session of this directory to `next`, a second copy of the built binary, and
 one asked with each target whose probe refuses it. -/
@@ -719,10 +717,10 @@ private def upgradeChecks (e : Env) (next : String) : IO Unit := do
   e.killAll #["c"]
 
 /-- A command that must speak a session's wire, by a binary of a higher build, hands the session's
-daemon over to that binary first, and nothing else does: an attach in either mode, a send of text
-or of standard input and a rename hand it over; an attach by an equal or a lower build, `ls`,
-`capture`, `detach`, `resize` and `kill` leave the daemon as it is; and a hand-over the daemon
-refuses says why on one line. -/
+daemon over to that binary first, and nothing else does: an attach in either mode and a rename hand
+it over; an attach by an equal or a lower build, `ls`, `capture`, `detach`, `resize`, `kill` and a
+send, of text or of standard input, leave the daemon as it is; and a hand-over the daemon refuses
+says why on one line. -/
 private def handoverChecks (e : Env) : IO Unit := do
   -- a copy of build 0 starts the ticker, and a client of its own build watches it
   let older := s!"{e.dir}/linger-older"
@@ -790,21 +788,28 @@ private def handoverChecks (e : Env) : IO Unit := do
         (← e.info "a" "build") == some built)
       s!"an attach by an equal build or a lower one leaves the daemon as it is, and says nothing \
           ({← imageOf (aDaemon.getD 0)})"
-  -- `ls`, `capture`, `detach` and `resize` by a higher build ask for nothing
+  -- `ls`, `capture`, `detach`, `resize` and `send` by a higher build ask for nothing
   let wStart ← runAs e older #["start", "w", "/bin/cat"]
   let wDaemon ← e.daemonPid "w"
   let (lsRc, _, _) ← e.cli #["ls"]
   let (captureRc, _, _) ← e.cli #["capture", "w"]
   let (detachRc, _, _) ← e.cli #["detach", "w"]
   let (resizeRc, _, _) ← e.cli #["resize", "w", "81", "25"]
+  let (textRc, _, _) ← e.cli #["send", "w", "typed\n"]
+  let (inputRc, _, _) ← e.cli #["send", "w", "-"]
+  let typed ← e.awaitCapture "w" "typed"
   expect
       (wStart.any (·.1 == 0) && lsRc == 0 && captureRc == 0 && detachRc == 0 && resizeRc == 0 &&
+        textRc == 0 &&
+        inputRc == 0 &&
+        typed &&
         (← e.info "w" "build") == some "0" &&
         (← imageOf (wDaemon.getD 0)) == some olderImage)
-      s!"`ls`, `capture`, `detach` and `resize` by a higher build leave the daemon as it is \
-          ({lsRc} {captureRc} {detachRc} {resizeRc}: {← e.info "w" "build"})"
-  -- a read-only attach, a send of text or of standard input and a rename by a higher build hand
-  -- the daemon over to their own binary first, each in the same process, and then go on
+      s!"`ls`, `capture`, `detach`, `resize` and `send` by a higher build leave the daemon as it is \
+          ({lsRc} {captureRc} {detachRc} {resizeRc} {textRc} {inputRc}, typed {typed}: \
+          {← e.info "w" "build"})"
+  -- a read-only attach and a rename by a higher build hand the daemon over to their own binary
+  -- first, each in the same process, and then go on
   let reader ← e.spawn #["attach", "--read-only", "w"]
   let reading ←
     await "w to count 1 client" do
@@ -818,23 +823,6 @@ private def handoverChecks (e : Env) : IO Unit := do
         (← e.daemonPid "w") == wDaemon)
       s!"a read-only attach by a higher build hands the daemon over to its own binary first, and \
           watches it ({← e.info "w" "build"}, {← imageOf (wDaemon.getD 0)})"
-  let sStart ← runAs e older #["start", "s", "/bin/cat"]
-  let sDaemon ← e.daemonPid "s"
-  let (sendRc, _, sendErr) ← e.cli #["send", "s", "handed\n"]
-  let delivered ←
-    await "capture of s to show what was sent" do
-        return has (← e.out #["capture", "s"]) "handed"
-  expect
-      (sStart.any (·.1 == 0) && sendRc == 0 && delivered && (← e.info "s" "build") == some built &&
-        (← imageOf (sDaemon.getD 0)) == some builtImage &&
-        (← e.daemonPid "s") == sDaemon)
-      s!"a send by a higher build hands the daemon over to its own binary first, and delivers \
-          ({sendRc}: {sendErr.trimAscii}; {← e.info "s" "build"})"
-  let pStart ← runAs e older #["start", "p", "/bin/cat"]
-  let (pipeRc, _, pipeErr) ← e.cli #["send", "p", "-"]
-  expect (pStart.any (·.1 == 0) && pipeRc == 0 && (← e.info "p" "build") == some built)
-      s!"a send of standard input by a higher build hands the daemon over to its own binary first \
-          ({pipeRc}: {pipeErr.trimAscii}; {← e.info "p" "build"})"
   let nStart ← runAs e older #["start", "n", "/bin/cat"]
   let nDaemon ← e.daemonPid "n"
   let (renameRc, _, renameErr) ← e.cli #["rename", "n", "m"]
@@ -882,7 +870,7 @@ private def handoverChecks (e : Env) : IO Unit := do
   expect quiet
       s!"`ls`, `capture`, `detach` and `kill` by a higher build ask no daemon to hand over: of one \
           that refuses, none says why ({quietRcs})"
-  e.killAll #["a", "w", "s", "p", "m"]
+  e.killAll #["a", "w", "m"]
 
 /-- What the program of `cutUpgrade` writes, a part at a time: each part but the last begins with a
 mark, `m1` to `m4`, and ends within a control sequence, a character, a title or a string that goes
@@ -1297,11 +1285,12 @@ private def keptChecks (e : Env) (next : String) : IO Unit := do
 serves the session `id` of the state directory `dir` in this one process. It holds the session's
 three locks, makes its signal pipe, runs `/bin/cat` on a terminal of its own as its child, saves the
 session, says in its end record that it runs, and listens; names its program's pid in the session's
-`.ready` file; and serves one connection, which asks it to upgrade: it writes the handoff of its
-session, which says that it owes its program the line `owed`, in the logs directory, as such a
-daemon does, and becomes the binary asked for, run as `__upgraded` with the session's ID, the
-handoff's path and its program's pid. It answers only when it did not: 2 when it cannot hold its
-locks, and 3 when nobody asked in time. -/
+`.ready` file; and serves one connection, which may ask what it is, which it answers with its wire
+level and the format of its handoff, and asks it to upgrade: it writes the handoff of its session,
+which says that it owes its program the line `owed`, in the logs directory, as such a daemon does,
+and becomes the binary asked for, run as `__upgraded` with the session's ID, the handoff's path and
+its program's pid. It returns only when it did not: 2 when it cannot hold its locks, and 3 when
+nobody asked in time. -/
 def handingDaemon (dir id : String) : IO UInt32 := do
   let M := Linger.Session.impl
   let P := Linger.Session.process
@@ -1328,6 +1317,11 @@ def handingDaemon (dir id : String) : IO UInt32 := do
     let some bytes ← read asker 65536 | return 3
     let (next, msgs) := Linger.Session.wire.feed decoder bytes.toList
     decoder := next
+    if msgs.any (· matches .info) then
+      let fields :=
+        s!"wire\t{Linger.Session.Wire.protocol}\nhandoff\t{Linger.Session.Handoff.version}\n"
+      for m in [Linger.Session.Wire.Msg.infoReply fields.toUTF8.toList, .done] do
+        writeAll asker (ByteArray.mk (Linger.Session.Wire.encode m).toArray)
     let asked : Linger.Session.Wire.Msg → Option (List UInt8)
       | .upgrade exe => some exe
       | _ => none
@@ -1375,10 +1369,11 @@ private structure Handing where
   /-- The daemon's exit status, waited for under the hang guard. -/
   ended : IO (Option UInt32)
 
-/-- Run `f` once the daemon of the session `name`, one of a linger up to step 606 (`handingDaemon`),
-was asked to upgrade to `target`, its log its session's, and then end the session and the daemon. -/
-private def besideHanding {α : Type} (e : Env) (name target : String) (f : Handing → IO α) : IO α :=
-  do
+/-- Run `f` beside the daemon of the session `name`, one of a linger up to step 606
+(`handingDaemon`), its log its session's, with its pid, its program's and a wait for its end under
+the hang guard, and then end the session and the daemon. -/
+private def besideFormer {α : Type} (e : Env) (name : String)
+    (f : UInt32 → UInt32 → IO (Option UInt32) → IO α) : IO α := do
   for sub in ["logs", ".locks"] do
     makeClosed s!"{e.dir}/{sub}"
   let ready := s!"{e.dir}/{name}.ready"
@@ -1397,16 +1392,20 @@ private def besideHanding {α : Type} (e : Env) (name target : String) (f : Hand
       (←
           readText
               ready).trimAscii.toString.toNat? | throw (IO.userError s!"{ready} names no program")
+    f server.pid (UInt32.ofNat program) (awaitProcess server s!"the older daemon of {name} to end")
+  finally
+    e.killAll #[name]
+    reapOrKill server 0
+
+/-- Run `f` once the daemon of the session `name`, one of a linger up to step 606 (`besideFormer`),
+was asked to upgrade to `target`. -/
+private def besideHanding {α : Type} (e : Env) (name target : String) (f : Handing → IO α) : IO α :=
+  besideFormer e name fun daemon program ended => do
     let closes ← IO.mkRef false
     let answer ←
       askUpgrade s!"{e.dir}/{name}.sock" target (done := fun fd => do
           closes.set (← closesOn fd))
-    f
-        { daemon := server.pid, program := UInt32.ofNat program, answer, closes := ← closes.get,
-          ended := awaitProcess server s!"the older daemon of {name} to end" }
-  finally
-    e.killAll #[name]
-    reapOrKill server 0
+    f { daemon, program, answer, closes := ← closes.get, ended }
 
 /-- A daemon of a linger up to step 606 hands its session over to this one (`handingDaemon`): the
 image it becomes, the same process, holds the session, its program its child and the same process,
@@ -1455,6 +1454,22 @@ private def handedOver (e : Env) (next : String) : IO Unit := do
       expect (killRc == 0 && programGone && ended == some 0)
           s!"a kill then ends the program, the session and the daemon ({killRc}, {programGone}, \
             {ended})"
+
+/-- A send to a session that has no keyboard, as one of a daemon of a linger up to step 606 has none,
+hands that daemon over to its own binary, which makes one, and types there. -/
+private def handedToSend (e : Env) : IO Unit := do
+  let name := "handed-sent"
+  besideFormer e name fun daemon program _ => do
+      let keyless := !(← System.FilePath.pathExists s!"{e.dir}/{name}.keys")
+      let (sendRc, _, sendErr) ← e.cli #["send", name, "sent\n"]
+      let shown ← ["owed", "sent"].allM (e.awaitCapture name)
+      expect
+          (keyless && sendRc == 0 && shown && (← e.holderPid name) == some daemon &&
+            (← e.info name "pid") == some (toString program) &&
+            (← e.info name "build") == some (toString Linger.Session.Build.number))
+          s!"a send to a session of a daemon of a linger up to step 606, which has no keyboard, \
+            hands the daemon over to its own binary, which makes one, and types there ({sendRc}: \
+            {sendErr.trimAscii}; {← e.info name "build"})"
 
 /-- An image that cannot take over the signal pipe a daemon of a linger up to step 606 handed it,
 here because its target closed the pipe before it ran linger, says so and hears signals on a pipe of
@@ -2009,7 +2024,8 @@ def run : IO UInt32 :=
           probedEnd (← e.apart "probed"), savesShown (← e.apart "saves") next,
           unsavedUpgrade (← e.apart "unsaved") next,
           unrecordedUpgrade (← e.apart "unrecorded") next, killedChecks (← e.apart "killed") next,
-          handedOver (← e.apart "handed") next, handedUnpiped (← e.apart "handed-unpiped") next,
+          handedOver (← e.apart "handed") next, handedToSend (← e.apart "handed-sent"),
+          handedUnpiped (← e.apart "handed-unpiped") next,
           handedUnloaded (← e.apart "handed-unloaded") next,
           handedLockless (← e.apart "handed-lockless") next]
 

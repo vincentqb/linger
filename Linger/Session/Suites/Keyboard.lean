@@ -1,8 +1,10 @@
 module
 
 public import Verify.Harness
+import Linger.App.CoreCode.Client
 import Linger.Session.CoreCode.Hold
 import Linger.Session.CoreCode.Process
+import Linger.Session.CoreCode.Record
 import Linger.Session.CoreCode.Wire
 import Linger.Session.Suites.Crash
 import Linger.Session.WorldCode.Client
@@ -10,13 +12,14 @@ import Linger.Session.WorldCode.Daemon.Hold
 
 public section
 
-/-! # Linger.Session.Suites.Keyboard — what people type reaches the program, whatever serves them
+/-! # Linger.Session.Suites.Keyboard — what is typed reaches the program, whatever serves it
 
-An attach types on a line of its own to its session's keyboard, whose holder gives the program what
-is typed, and sees the session on a connection to its worker, which it makes again when that ends
-(`Shell.Client.attach`). Checks here stop and kill a session's worker under a person's attach, and
-stop its holder, type on lines of their own, and play a session that loses its clients' connections
-where a worker's end seldom falls. -/
+An attach and a send type on lines of their own to their session's keyboard, whose holder gives the
+program what is typed. An attach sees the session on a connection to its worker, which it makes again
+when that ends (`Shell.Client.attach`), and a send asks nothing but how much the program was given
+(`Shell.Client.typeOn`). Checks here stop and kill a session's worker under a person's attach, and
+stop its holder, type on lines of their own, send to a program that reads nothing, or ends, and play
+a session that loses its clients' connections where a worker's end seldom falls. -/
 
 namespace Linger.Session.Suites.Keyboard
 
@@ -164,32 +167,232 @@ private def linesServed (e : Env) : IO Unit := do
       close fd
     e.killAll #[name]
 
-/-- What a confirmed `send` gave a program comes before what is typed after it on a line the holder
-serves, though the holder, stopped, hears of both at once. -/
-private def sentFirst (e : Env) : IO Unit := do
-  let name := "sent-first"
+/-! ## Sends -/
+
+/-- `size` bytes that a terminal in raw mode passes on as they are, in an order that shows one lost
+or moved. -/
+private def printable (size : Nat) : ByteArray :=
+  ByteArray.mk ((Array.range size).map fun i => UInt8.ofNat (0x21 + i % 89))
+
+/-- Send `bytes` to the session `name` on standard input, beside the check. -/
+private def sendBytes (e : Env) (name : String) (bytes : ByteArray) : IO Beside := do
+  let (input, send) ← e.sending name
+  -- on a thread of its own, since a send that waits reads no more of it, and one that ended none
+  discard <|
+      IO.asTask
+        (do
+          input.write bytes
+          input.flush)
+        .dedicated
+  return send
+
+/-- A send, of a text or of standard input, is done while its session's worker is stopped, and the
+program reads what it typed, in order. -/
+private def sentStill (e : Env) : IO Unit := do
+  let name := "sent-still"
   let typed := s!"{e.dir}/{name}.typed"
   try
     let (up, served) ← started e name (typist typed)
-    let fd ← e.line name
     try
-      writeAll fd "one ".toUTF8
-      let one ← reads name typed "one "
-      let (sendRc, still) ←
-        whileStill served.holder do
-            let (sendRc, _, _) ← e.cli #["send", name, "sent "]
-            writeAll fd "typed".toUTF8
-            return sendRc
-      let read ← reads name typed "one sent typed"
+      let some worker := served.worker | throw (IO.userError s!"no worker of '{name}'")
+      let ((text, input, came), still) ←
+        whileStill worker do
+            let text ← e.cliTimeout #["send", name, "text "]
+            let input ←
+              (← sendBytes e name "input".toUTF8).finish
+                  s!"the send of standard input to {name} to end"
+            return (text.map (·.1), input.1, ← reads name typed "text input")
       let got ← readText typed
-      expect (up && one && sendRc == 0 && still && read && got == "one sent typed")
-          s!"what a send that was confirmed gave the program comes before what is typed after \
-            ({got.quote})"
+      expect (up && still && text == some 0 && input == some 0 && came && got == "text input")
+          s!"a send of a text and one of standard input are done while their session's worker is \
+            stopped, and the program reads what they typed ({text}, {input}, {got.quote})"
     finally
-      close fd
       served.close
   finally
     e.killAll #[name]
+
+/-- A send to a session whose holder is stopped waits for it, saying so: with `full`, that it has no
+answer yet, the keyboard's queue of connections having no room for it, and otherwise that it asked.
+Once the holder runs it is done, its text given to the program, and what is typed after comes after
+that. macOS says of a full queue what it says of a socket nothing listens on, and skips it. -/
+private def sentHeld (e : Env) (full : Bool) : IO Unit := do
+  let name := if full then "sent-queued" else "sent-held"
+  let what :=
+    if full then
+      "a send waits for room in the queue of its session's keyboard, saying that it has no answer \
+        yet, and is done once it has one"
+    else
+      "a send waits for its session's holder, saying that it asked, and is done once the program \
+        was given its text, before what is typed after"
+  if full && System.Platform.isOSX then
+    expectMeasured false true what
+    return
+  let typed := s!"{e.dir}/{name}.typed"
+  let fillers ← IO.mkRef ([] : List UInt32)
+  let fill : IO Bool := do
+    for _ in [0:1024] do
+      match ← unixConnect s!"{e.dir}/{name}.keys" true with
+      | .ok fd =>
+        fillers.modify (fd :: ·)
+      | .error why =>
+        return why == .busy
+    return false
+  let empty : IO Unit := do
+    for fd in ← fillers.modifyGet (·, []) do
+      close fd
+  try
+    let (up, served) ← started e name (typist typed)
+    try
+      let ((send, waits), still) ←
+        whileStill served.holder do
+            let ready ←
+              if full then
+                fill
+              else
+                pure true
+            let send ← e.beside #["send", name, "sent "]
+            let says ← send.says (Linger.App.client.waitingSays name !full)
+            return (send, ready && says && !(← send.ended))
+      empty
+      let (code, said) ← send.finish s!"the send to {name} to end"
+      let line ← e.line name
+      writeAll line "typed".toUTF8
+      close line
+      let read ← reads name typed "sent typed"
+      let got ← readText typed
+      expect (up && waits && still && code == some 0 && read && got == "sent typed")
+          s!"{what} (waits {waits}, exit {code}, read {got.quote}: {said.quote})"
+    finally
+      empty
+      served.close
+  finally
+    e.killAll #[name]
+
+/-- The holder keeps what is sent to a program that leaves its terminal unread: a send of less than
+it keeps is done at once, and one of more waits, saying so, for the program to read, and is then
+done, though the session's worker is killed meanwhile. The program reads every byte of both, in
+order. -/
+private def sentUnread (e : Env) : IO Unit := do
+  let name := "sent-unread"
+  let typed := s!"{e.dir}/{name}.typed"
+  let go := s!"{e.dir}/{name}.go"
+  let script := s!"stty raw -echo; echo up; {untilExists e.dir go}; exec cat > {shellQuote typed}"
+  let less := Session.Hold.typeAhead / 4
+  let bytes := printable (less + 2 * Session.Hold.typeAhead)
+  try
+    let (up, served) ← started e name #["/bin/sh", "-c", script]
+    let holder := served.holder.pid
+    served.close
+    let kept ←
+      (← sendBytes e name (bytes.extract 0 less)).finish s!"the send of what {name} keeps to end"
+    let send ← sendBytes e name (bytes.extract less bytes.size)
+    let says ← send.says (Linger.App.client.waitingSays name true)
+    let killed ← Crash.killWorker e holder
+    let waits := says && killed.isSome && !(← send.ended)
+    IO.FS.writeFile go ""
+    let (code, said) ← send.finish s!"the send of more than {name} keeps to end"
+    let read ←
+      await s!"the program of {name} to read all of it" do
+          return (← (System.FilePath.metadata typed).toBaseIO).toOption.any
+              (·.byteSize.toNat ≥ bytes.size)
+    let got ← IO.FS.readBinFile typed
+    expect (up && kept.1 == some 0)
+        s!"a send of {less} bytes to a program that reads none of them is done at once \
+          ({kept.1}: {kept.2.quote})"
+    expect (waits && code == some 0 && read && got == bytes)
+        s!"a send of {bytes.size - less} bytes to a program that reads none of them waits, saying \
+          so, though the session's worker is killed, and is done once it reads, which gives it all \
+          of them in order (waits {waits}, exit {code}: {said.quote}; read {got.size}, the same: \
+          {got == bytes})"
+  finally
+    e.killAll #[name]
+
+/-- How many bytes of how many a send to the session `name` that ended so, with this exit status and
+standard error, says that its program was given, when it ended just as linger's client says and
+answers of them (`sendAnswer`). -/
+private def givenOf (name : String) (ended : Option UInt32 × String) : Option (Nat × Nat) :=
+  match (((ended.2.splitOn " was given ").getLastD "").splitOn " ").filterMap String.toNat? with
+  | [count, total] =>
+    let (code, said) := sendAnswer name total (.typed count)
+    if ended == (some code, said) then some (count, total) else none
+  | _ => none
+
+/-- A send whose program ends before it was given all of it is not done, saying how much of it the
+program was given. One to a session whose program had ended types nothing, and finds no session, as
+its holder tells it at once, though the session's worker, stopped, has yet to tell anyone. -/
+private def sentShort (e : Env) : IO Unit := do
+  let short := "sent-short"
+  let after := "sent-after"
+  let typed := s!"{e.dir}/{short}.typed"
+  let first := 1000
+  let bytes := printable (2 * Session.Hold.typeAhead)
+  try
+    let (up, served) ←
+      started e short
+          #["/bin/sh", "-c", s!"stty raw -echo; echo up; head -c {first} > {shellQuote typed}"]
+    served.close
+    let ended ← (← sendBytes e short bytes).finish s!"the send to {short} to end"
+    expect
+        (up &&
+          (givenOf short ended).any fun (count, total) =>
+            first ≤ count && count < total && total ≤ bytes.size)
+        s!"a send whose program ends before it was given all of it is not done, saying how much it \
+          was given (exit {ended.1}: {ended.2.quote})"
+    let (up, served) ← started e after #["/bin/sh", "-c", "echo up; exec sleep 600"]
+    try
+      let some worker := served.worker | throw (IO.userError s!"no worker of '{after}'")
+      let some program ← e.program after | throw (IO.userError s!"no program of '{after}'")
+      let line ← e.line after
+      try
+        let ((heard, sent), still) ←
+          whileStill worker do
+              discard <| program.signal sigkill
+              -- the holder answers a line once it knows that the program ended
+              let heard ← answerOn line
+              return (heard, ← e.cliTimeout #["send", after, "late"])
+        let sent := sent.map fun (code, _, err) => (code, err)
+        expect (up && still && heard == some 0 && sent == some (sendAnswer after 4 (.typed 0)))
+            s!"a send to a session whose program had ended finds no session, at once, while its \
+              worker is stopped ({sent})"
+      finally
+        close line
+        program.close
+    finally
+      served.close
+  finally
+    e.killAll #[short, after]
+
+/-- A line that closes and says nothing is one the holder never took, or one of a holder that was
+killed: the send finds no session where its record says that it ended, and else it cannot tell. The
+check plays the holder. -/
+private def sentUntold (e : Env) : IO Unit := do
+  let name := "sent-untold"
+  let record := s!"{e.dir}/{name}.end"
+  let keys := s!"{e.dir}/{name}.keys"
+  let keyboard ← unixListen keys
+  let sent (left : Linger.Session.Record) (heard : Linger.App.Send.Heard) :
+    IO (Bool × Option UInt32 × String) := do
+    IO.FS.writeBinFile record (ByteArray.mk (Linger.Session.Record.encode left).toArray)
+    let send ← e.beside #["send", name, "late"]
+    discard <|
+        await s!"the send to {name} to open a line" do
+          let some line ← Shell.Daemon.takeConn keyboard | return false
+          close line
+          return true
+    let (code, said) := sendAnswer name 4 heard
+    let ended ← send.finish s!"the send to {name} to end"
+    return (ended == (some code, said), ended)
+  try
+    setNonblock keyboard
+    let (gone, over) ← sent (.ended (.exited 0)) .gone
+    let (cut, lost) ← sent (.running none) .cut
+    expect (gone && cut)
+        s!"a send whose line closes and says nothing finds no session once its session's record \
+          says that it ended, and else cannot tell ({over}, {lost})"
+  finally
+    close keyboard
+    for path in [record, keys] do
+      discard <| (IO.FS.removeFile path).toBaseIO
 
 /-! ## An attach whose session's worker stops, and ends -/
 
@@ -349,8 +552,7 @@ private def heldBack (e : Env) : IO Unit := do
     s!"stty raw -echo; echo up; while [ ! -e {shellQuote go} ]; do sleep 0.05; done; \
       exec cat > {shellQuote typed}"
   -- more than the holder, the attach and the connection between them keep
-  let size := Session.Hold.typeAhead + 3 * Linger.Session.Attach.holdCap
-  let pasted := ByteArray.mk ((Array.range size).map fun i => UInt8.ofNat (0x21 + i % 89))
+  let pasted := printable (Session.Hold.typeAhead + 3 * Linger.Session.Attach.holdCap)
   try
     let (up, served) ← started e name #["/bin/sh", "-c", script]
     let holder := served.holder.pid
@@ -668,7 +870,8 @@ def losingSession (base : String) (turns : List String) : IO UInt32 := do
   return 1
 
 /-- What was typed so far at the keyboard of the fixture session at `base`, which reads its lines in
-the order they were opened: all that comes before a mark typed on a line of its own. -/
+the order they were opened: all that comes before a mark typed on a line of its own, one more than
+it had read. -/
 private def typedAt (base : String) : IO String := do
   let mark := "\x00"
   let marks (text : String) : Nat := (text.splitOn mark).length
@@ -769,12 +972,13 @@ private def lostConnections (e : Env) : IO Unit := do
       s!"what is typed before the session lets the attach in waits, and goes to the keyboard as its \
         person leaves (before {early.quote}, after {typed.quote}, exit {code})"
 
-/-- The checks of what people type, and of an attach whose connections end. -/
+/-- The checks of what is typed at attaches and by sends, and of an attach whose connections end. -/
 def run : IO UInt32 :=
   Env.suite "keyboard" fun e => do
     together
-        [linesServed e, sentFirst e, typedAcross e, interrupted e, reopened e, leavesWhole e,
-          heldBack e, runsOn e false, runsOn e true, watchedAcross e, endedAway e false,
-          endedAway e true, detachedElsewhere e, lostConnections (← e.apart "lost")]
+        [linesServed e, sentStill e, sentHeld e false, sentHeld e true, sentUnread e, sentShort e,
+          sentUntold e, typedAcross e, interrupted e, reopened e, leavesWhole e, heldBack e,
+          runsOn e false, runsOn e true, watchedAcross e, endedAway e false, endedAway e true,
+          detachedElsewhere e, lostConnections (← e.apart "lost")]
 
 end Linger.Session.Suites.Keyboard

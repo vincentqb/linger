@@ -53,9 +53,7 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     holds the name (`heldWaits`); the final screen of a session a table did not see end, every
 #     10 ms while its ending daemon holds the name, for at most heldNameMs (45 s)
 #     (`finalScreen`), and how a session that an attach lost ended, as often and as long
-#     (`endedMeanwhile`); `send -` wakes only for input,
-#     replies and closes, and, once its daemon went having answered every fence, for input alone,
-#     with no timeout, and waits for its daemon as `send` does; `wait`
+#     (`endedMeanwhile`); `wait`
 #     looks at a held name every 20 ms for at most heldNameMs (45 s) from the look that first
 #     found it so, as `Wait.decide` says, and at a name a daemon of another runtime directory
 #     holds, or whose daemon let the wait go (`Peer.excess`), every waitAgainMs (1 s), never past
@@ -138,7 +136,11 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     waits, when its caller's deadline ends it, and what tells it that whoever asked has left
 #     (`Waiting.ready`), and askAgainMs (20 ms) before a daemon that told nothing is asked again,
 #     its connection lost or its queue of connections full, as a stopped daemon's fills
-#     (`Waiting.again`); each
+#     (`Waiting.again`); a send's wait for its session's holder, for room on its line of the
+#     keyboard, for what the holder says as it closes the line and, while the keyboard's queue of
+#     connections is full, for another try, as for a daemon, and a `send -`'s for standard input and
+#     its line's close, or for standard input alone once the line closed, with no timeout
+#     (`typeOn`); each
 #     frame that begins a conversation, an `info` or an attach, for at most replyMs (10 s), since
 #     its connection has room for it (`sendMsg`); a saved view and an attach, every 200 ms for a
 #     resize, and an attach's title sample once a second; an attach between two connections, or one
@@ -218,8 +220,6 @@ Linger/App/WorldCode/Api.lean: if ← nap deadline 10 then
 Linger/App/WorldCode/Api.lean: unless ← nap deadline 10 do
 Linger/App/WorldCode/Api.lean: discard <| nap deadline 20
 Linger/App/WorldCode/Api.lean: discard <| nap deadline 20
-Linger/App/WorldCode/Api.lean: let _ ← poll #[stdinFd] #[POLLIN] (-1)
-Linger/App/WorldCode/Api.lean: let revs ← poll #[stdinFd, fd] #[POLLIN, POLLIN] (-1)
 Linger/App/WorldCode/Api.lean: discard <| nap (first + Linger.App.client.heldNameMs) 20
 Linger/App/WorldCode/Api.lean: discard <| nap (deadline.elim next (min next)) Daemon.waitAgainMs
 Linger/App/WorldCode/Api.lean: discard <| nap ((← monotonicMs) + Daemon.waitAgainMs) Daemon.waitAgainMs
@@ -242,6 +242,7 @@ Linger/Session/CoreSpec.lean: def nap (P : Process) : Option Nat → Nat
 Linger/Session/CoreSpec.lean: (∀ c : Call, P.awaits c = awaitsOf c) ∧ P.restartAfter = Failures.nap P
 Linger/Session/WorldCode/Client.lean: let revs ← poll fds events (left.getD (-1))
 Linger/Session/WorldCode/Client.lean: let gone ← poll w.left.toArray (w.left.toArray.map fun _ => POLLIN) (Int32.ofNat left)
+Linger/Session/WorldCode/Client.lean: let revs ← poll #[stdinFd, line] #[POLLIN, POLLIN] (-1)
 Linger/Session/WorldCode/Client.lean: let ready ← poll fds events 200
 Linger/Session/WorldCode/Client.lean: let revs ← poll #[fd] #[POLLOUT] replySilenceMs
 Linger/Session/WorldCode/Client.lean: let ready ← poll #[stdinFd] #[POLLIN] 100

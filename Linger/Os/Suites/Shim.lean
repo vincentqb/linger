@@ -145,6 +145,25 @@ def testUnixSocket : IO Unit := do
   finally
     IO.FS.removeDirAll dir
 
+/-- A connected socket on which no more is written (`shutWrite`) is read to its end at the other end,
+and still reads what that end writes. -/
+def testShutWrite : IO Unit := do
+  let (mine, theirs) ← Os.Shell.socketPair
+  try
+    setNonblock mine
+    setNonblock theirs
+    let _ ← write mine "typed".toUTF8 0
+    shutWrite mine
+    let typed ← read theirs 100
+    let ended ← read theirs 100
+    let _ ← write theirs "heard".toUTF8 0
+    let heard ← read mine 100
+    check "a socket on which no more is written is read to its end, and still reads its other end"
+        (typed == some "typed".toUTF8 && ended.isNone && heard == some "heard".toUTF8)
+  finally
+    Os.Shell.close mine
+    Os.Shell.close theirs
+
 /-- Whether `result` is the failure the setups of `testListenThen` throw. -/
 def setupFailed {α : Type} (result : Except IO.Error α) : Bool :=
   match result with
@@ -2136,6 +2155,7 @@ def allChecks : IO UInt32 := do
   testPtyEcho
   testPtyEnvAndInput
   testUnixSocket
+  testShutWrite
   testListenThen
   testBusyListener
   testFullWrite

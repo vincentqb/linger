@@ -110,9 +110,8 @@ def Remote.Stale (messages : List Value) (build : Nat) : Prop :=
       welcome.serverInfo.build = build ∧ build < Remote.fencedBuild
 
 /-- The first build whose `send` answers `done` only once the session's daemon told it that it
-dropped none of what it sent, and not done once it told it dropped some (`Send.Heard`): the step
-that brought that, which `scripts/gates.sh` reads in the commit that first wrote `Send.Heard`'s
-count. -/
+dropped none of what it sent, and not done once it told it dropped some: the step that brought that,
+which `scripts/gates.sh` reads in the commit that first wrote that count. -/
 @[expose]
 def Remote.sendCountBuild : Nat := 396
 
@@ -1372,14 +1371,11 @@ there (`Wait.Heard.elsewhere`); a kill answers done exactly when the session it 
 up or its daemon says that its program ended, holding the name only for its last writes
 (`Kill.Heard.ended`), and else looks again, whatever the time, so that it never answers that a
 session did not end, and what it says of each look is `Kill.says`; a send answers done exactly when
-its daemon confirmed all it wrote, answering with `done` each `info` request it wrote after its
-frames, which a daemon does only once it stepped them all, and told it that it dropped none of their
-bytes (`Send.Heard`); not done when the daemon told it that it dropped some, or it knows that not
-all it was to send was sent; that it could not find out when it wrote what its daemon did not
-confirm, with no drop told; that no session holds the name, `missing`, as a shell answers for a
-command it cannot find, when no daemon answers for it, and the same when its daemon says that its
-session ended, whether it exited or holds the name for its last writes, one meaning for both; and
-what it says of each is `Send.says`; a command that waits for its session's daemon, which it does
+the session's holder said that the program was given every byte it was to send (`Send.Heard`); that
+no session has the name, `missing`, as a shell answers for a command it cannot find, when none has
+or the program ended before it was given any; not done when the program ended before it was given
+them all, or `send` typed nothing; and that it could not find out only when the holder was killed
+before it said how many; and what it says of each is `Send.says`; a command that waits for its session's daemon, which it does
 for as long as the daemon answers nothing (`Session.Start.asksAgain`), says so, and whether it has
 asked the daemon by then for anything but which daemon it is (`Connect.says`); an attach that left
 holding bytes typed for its session that its daemon did not take says how many (`Attach.says`); a
@@ -1435,12 +1431,12 @@ def AnswersTrue {V W : Type} (store : Session.Checkpoint.Store V) (I : Import.Im
       K.kill heard =
           (if heard = .free ∨ heard = .newer ∨ heard = .ended then .answer .done else .again) ∧
         ∀ name, K.killSays name heard = Kill.says name heard) ∧
-    ((∀ dropped, K.send (.confirmed dropped) = if dropped = 0 then .done else .refused) ∧
-      (∀ dropped why, K.send (.cut dropped why) = .refused) ∧
-      (∀ dropped why,
-        K.send (.unconfirmed dropped why) = if dropped = 0 then .unknown else .refused) ∧
-      K.send .gone = .missing ∧
-      K.send .ended = K.send .gone ∧
+    ((∀ total count,
+        K.send total (.typed count) =
+          if total ≤ count then .done else if count = 0 then .missing else .refused) ∧
+      (∀ total, K.send total .cut = .unknown) ∧
+      (∀ total why, K.send total (.refused why) = .refused) ∧
+      (∀ total, K.send total .gone = .missing) ∧
       ∀ name total heard, K.sendSays name total heard = Send.says name total heard) ∧
     (∀ name asked, K.waitingSays name asked = Connect.says name asked) ∧
     (∀ name unsent, K.unsentSays name unsent = Attach.says name unsent) ∧

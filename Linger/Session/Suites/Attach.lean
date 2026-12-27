@@ -447,9 +447,12 @@ private def finalChecks (e : Env) : IO Unit := do
     held.close
   let _ ← batch.awaitExit "the client of fin-batch to exit as its program ends"
   batch.bye (sendDetach := false)
+  -- its client hears the ending before the daemon discards what it saved
+  let unsaved ←
+    await "the checkpoint of fin-batch to go"
+        (return !(← System.FilePath.pathExists s!"{e.dir}/fin-batch.ckpt"))
   let (lastRc, last, _) ← e.cli #["capture", "fin-batch"]
   settled "fin-batch" holder
-  let unsaved := !(← System.FilePath.pathExists s!"{e.dir}/fin-batch.ckpt")
   expect
       (made.exitCode == 0 && batchRc == 0 && watched && ordered && unsaved && lastRc == 0 &&
         has last "batch-42")
@@ -946,13 +949,12 @@ private def sigkillChecks : IO Unit := do
 this level as a message it does not know; `newer` answers `info` as the daemon of a newer linger
 would, at the wire level after this one's; `unleveled` answers `info` with no level, neither `wire`
 nor the `protocol` a linger from before `wire` names it, and drops the attach without a reply, as a
-daemon from before the level was reported did; `silent` answers nothing, as a stopped daemon;
-`mute` answers the first `info` as this linger's daemon does and nothing after it, as a daemon
-stopped once it answered; and `ending` answers `info` as this linger's daemon does, then, at the
-attach, is gone, its socket removed and the attach's connection closed with nothing sent, as an
-ending daemon closes the connections it has not let attach. It ends once the client leaves: 0 when
-neither an attach nor input came, 3 when an attach did, 4 when input did and no attach, and 1 when
-no client came or the client never left. -/
+daemon from before the level was reported did; `silent` answers nothing, as a stopped daemon; and
+`ending` answers `info` as this linger's daemon does, then, at the attach, is gone, its socket
+removed and the attach's connection closed with nothing sent, as an ending daemon closes the
+connections it has not let attach. It ends once the client leaves: 0 when neither an attach nor
+input came, 3 when an attach did, 4 when input did and no attach, and 1 when no client came or the
+client never left. -/
 def olderDaemon (socketPath readyPath mode : String) : IO UInt32 := do
   let lfd ← Os.Shell.unixListen socketPath
   Os.Shell.setNonblock lfd
@@ -965,7 +967,7 @@ def olderDaemon (socketPath readyPath mode : String) : IO UInt32 := do
           match mode with
           | "level-2" => "wire\t2\n"
           | "newer" => s!"wire\t{Linger.Session.Wire.protocol + 1}\n"
-          | "ending" | "mute" => s!"wire\t{Linger.Session.Wire.protocol}\n"
+          | "ending" => s!"wire\t{Linger.Session.Wire.protocol}\n"
           | _ => ""
       let send (m : Linger.Session.Wire.Msg) : IO Unit := do
         -- a client that refused may close before the last write
@@ -975,9 +977,7 @@ def olderDaemon (socketPath readyPath mode : String) : IO UInt32 := do
           pure ()
       let mut dec : Linger.Session.Wire.Decoder := {}
       let mut attached := false
-      -- whether input came, and whether an `info` was answered, which `mute` answers once
       let mut typed := false
-      let mut answered := false
       let deadline := (← Os.Shell.monotonicMs) + hangMs
       while (← Os.Shell.monotonicMs) < deadline do
         let revs ← Os.Shell.poll #[fd] #[Os.Shell.POLLIN] 100
@@ -995,10 +995,9 @@ def olderDaemon (socketPath readyPath mode : String) : IO UInt32 := do
         for m in msgs do
           match m with
           | .info =>
-            if mode != "silent" && !(mode == "mute" && answered) then
+            if mode != "silent" then
               send (.infoReply fields.toUTF8.toList)
               send .done
-            answered := true
           | .input _ =>
             typed := true
           | .attach _ _ _ =>
@@ -1124,17 +1123,6 @@ def olderDaemonChecks (e : Env) : IO Unit := do
       s!"an attach to a daemon that answers nothing says that it waits, and waits until ^C ends it, \
         having sent no attach (told={left.told}, {repr left.ended}, daemon {left.served})"
 
-/-- The exit status and standard error of a send that heard `heard` of the daemon of the session
-`name`, of the `total` bytes it sent, as linger's client answers and says it
-(`Linger.App.client.send`, `Linger.App.client.sendSays`), each line as the command line renders
-it. -/
-private def sendAnswer (name : String) (total : Nat) (heard : Linger.App.Send.Heard) :
-    UInt32 × String :=
-  (Linger.App.cli.code (Linger.App.cli.answer (Linger.App.client.send heard)),
-    String.join
-      ((Linger.App.client.sendSays name total heard).map fun text =>
-        Linger.App.cli.render { text }))
-
 /-- What `olderSendChecks` types. -/
 private def olderTyped : String := "echo older\n"
 
@@ -1146,42 +1134,33 @@ private def olderSend (e : Env) (name mode : String) :
   besideOlder e name mode do
     return (← e.cliTimeout #["send", name, olderTyped]).map fun (code, _, err) => (code, err)
 
-/-- A send asks its daemon's wire level, an `info` request, before it writes anything, and writes
-only once the daemon said that it speaks this linger's, as an attach does: to a session whose daemon
-an earlier linger started, from which a takeover fails, as it does from this fixture, it is refused,
-naming the session and its level, and sends nothing, as linger's client answers and says it
-(`sendAnswer`); to one that answers nothing, as a stopped daemon, it says that nothing answers for
-the session yet, and waits, and, once the person leaves it with ^C, has sent nothing; and to one
-that answers the level and then nothing, it says that it asked the session, which has not answered,
-and waits so too, so that who leaves it knows which (`Connect.says`). -/
+/-- A send to a session with no keyboard, as one whose daemon an earlier linger started has none,
+asks that daemon only what it is, an `info` request, for a linger that keeps one to take the session
+up, and types nothing: it is refused, as linger's client answers and says it (`sendAnswer`), by a
+daemon of another wire level, from which a takeover fails, as it does from this fixture, naming the
+session and its level, and by one of this level that keeps no keyboard, saying so; and at one that
+answers nothing, as a stopped daemon, it says that nothing answers for the session yet, and waits,
+until the person leaves it with ^C. -/
 private def olderSendChecks (e : Env) : IO Unit := do
-  let refused := (sendAnswer "" 0 (.cut 0 "")).1
-  let leveled (fields : List (String × String)) : String → UInt32 × String → Bool :=
-    fun name (code, err) =>
-    code == refused &&
-      has err (Linger.App.cli.render { text := Linger.App.client.refusal name fields })
-  for (mode, said, what) in
-    [("level-2", leveled [("wire", "2")],
+  for (mode, why, what) in
+    [("level-2", fun name => Linger.App.client.refusal name [("wire", "2")],
         "is refused by a daemon an older linger started, naming the session and its level"),
-      ("unleveled", leveled [],
-        "is refused by a daemon that names no level, naming the session")] do
+      ("unleveled", fun name => Linger.App.client.refusal name [],
+        "is refused by a daemon that names no level, naming the session"),
+      ("ending", Linger.App.Api.noKeyboard,
+        "is refused by a daemon that keeps no keyboard, saying so")] do
     let name := s!"older-{mode}"
+    let (code, said) := sendAnswer name olderTyped.utf8ByteSize (.refused (why name))
     let (answer, served) ← olderSend e name mode
-    expect (answer.any (said name) && served == some 0)
+    expect ((answer.any fun (rc, err) => rc == code && has err said) && served == some 0)
         s!"a send to {name} {what}, sending its daemon nothing \
           ({answer.map fun (code, err) => (code, err.trimAscii.toString)}, daemon {served})"
-  for (mode, asked, typed, what) in
-    [("silent", false, 0,
-        "says that it waits at a daemon that answers nothing, and, left with ^C, has sent it \
-            nothing"),
-      ("mute", true, 4,
-        "says that it asked, and waits, at a daemon that answers its level and then nothing, and, \
-            left with ^C, has sent it what it typed")] do
-    let name := s!"older-{mode}"
-    let left ←
-      olderLeft e name mode #["send", name, olderTyped] (Linger.App.client.waitingSays name asked)
-    expect (left.told && left.ended == some (.signaled 2) && left.served == some typed)
-        s!"a send to {name} {what} (told={left.told}, {repr left.ended}, daemon {left.served})"
+  let name := "older-silent"
+  let left ←
+    olderLeft e name "silent" #["send", name, olderTyped] (Linger.App.client.waitingSays name false)
+  expect (left.told && left.ended == some (.signaled 2) && left.served == some 0)
+      s!"a send to {name} says that it waits at a daemon that answers nothing, and, left with ^C, \
+        has sent it nothing (told={left.told}, {repr left.ended}, daemon {left.served})"
 
 /-- A session whose daemon closes the attach's connection before it lets the attach in, as an
 ending daemon closes the connections it has not let attach, is looked at again, by a writable attach
@@ -1689,6 +1668,19 @@ private def takerOf (e : Env) (name : String) (keyboard : Bool) : IO Os.Shell.Pi
     (if keyboard then worker else served.holder).close
     return if keyboard then served.holder else worker
 
+/-- Type `mark` at an attach of the session `name`, which then leaves: whether the session let it in
+and it left as asked. A session with no keyboard is typed at only so. -/
+private def typesAndLeaves (e : Env) (name mark : String) : IO Bool := do
+  let client ← e.spawn #["attach", name]
+  try
+    let attached ← e.awaitClients name 1
+    client.type mark
+    client.detach
+    discard <| drainToEnd client.fd s!"the attach of {name} that types {mark} to end its output"
+    return attached && (← client.awaitExit s!"the attach of {name} that types {mark} to exit") == 0
+  finally
+    client.bye (sendDetach := false)
+
 /-- How many bytes of a paste, each `a`, the program that writes what it reads to `path` read. -/
 private def pastedInto (path : String) : IO Nat := do
   return (← IO.FS.readBinFile path).data.foldl (fun n b => if b == 0x61 then n + 1 else n) 0
@@ -1698,8 +1690,8 @@ the process that takes what is typed stopped (`takerOf`), while the session's te
 to: once it runs again, the session's program reads every byte of the paste but those the attach
 said were not taken, as it says of those its connection has no room for. A worker reads them of a
 client that has left, a round's share at a time, and what the terminal shows meanwhile finds nobody
-to show it to. A marker sent once that client is gone and its paste read ends what the program
-reads. -/
+to show it to. A marker typed at another attach (`typesAndLeaves`), once that client is gone and its
+paste read, ends what the program reads. -/
 private def leftPasteChecks (e : Env) (cols rows : UInt32) (keyboard : Bool) : IO Unit := do
   let name := if keyboard then "left-paste" else "left-frames"
   let gotPath := s!"{e.dir}/{name}.got"
@@ -1743,14 +1735,14 @@ private def leftPasteChecks (e : Env) (cols rows : UInt32) (keyboard : Bool) : I
     let read ←
       await s!"the program of {name} to read its paste"
           (return (← pastedInto gotPath) + told ≥ paste.size)
-    let (sentRc, _, _) ← e.cli #["send", name, "Z"]
+    let typed ← typesAndLeaves e name "Z"
     let marked ←
       await s!"the program of {name} to read the marker" do
           return (← IO.FS.readBinFile gotPath).data.contains 0x5A
     let taken ← pastedInto gotPath
     expect
         (reading && attached && pasted && code == 0 && written && continued && gone && read &&
-          sentRc == 0 &&
+          typed &&
           marked &&
           taken + told == paste.size)
         s!"a paste right before a detach reaches the program whole, but what the attach says did \
@@ -1772,8 +1764,8 @@ the session reaches the shell that ran the attach, which reads what its terminal
 attach is gone. What it says is exact: once the daemon runs again, the session's program, which
 writes what it reads to a file, raw, has read every byte of the paste the attach's terminal took
 but those it said its daemon did not take. The shell writes what it found to a file of its own by
-rename, so a file that exists is complete; a marker sent once the attach is gone and its paste read
-ends what the program reads of it. -/
+rename, so a file that exists is complete; a marker typed at another attach (`typesAndLeaves`), once
+that one is gone and its paste read, ends what the program reads of it. -/
 private def heldPasteChecks (e : Env) (cols rows : UInt32) (keyboard : Bool) : IO Unit := do
   let name := if keyboard then "held-paste" else "held-frames"
   let gotPath := s!"{e.dir}/{name}.got"
@@ -1829,7 +1821,7 @@ private def heldPasteChecks (e : Env) (cols rows : UInt32) (keyboard : Bool) : I
     let read ←
       await s!"the program of {name} to read its paste"
           (return (← pastedInto gotPath) + told.getD 0 ≥ took)
-    let (sentRc, _, _) ← e.cli #["send", name, "Z"]
+    let typed ← typesAndLeaves e name "Z"
     let marked ←
       await s!"the program of {name} to read the marker" do
           return (← IO.FS.readBinFile gotPath).data.contains 0x5A
@@ -1842,7 +1834,7 @@ private def heldPasteChecks (e : Env) (cols rows : UInt32) (keyboard : Bool) : I
           continued &&
           gone &&
           read &&
-          sentRc == 0 &&
+          typed &&
           marked &&
           some (took - taken) == told &&
           taken ≤ took)

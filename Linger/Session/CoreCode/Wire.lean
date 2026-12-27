@@ -608,12 +608,11 @@ private def Decoder.feedAll (d : Decoder) : List (List UInt8) → Decoder × Lis
 
 /-! ## Input frames
 
-`send` hands a session's program text of any length: the daemon refuses a frame whose payload
-passes `maxPayload` and drops its connection, so the text travels in frames of `inputChunk`
-bytes, as `send -` reads its standard input. -/
+`serve`'s client types bytes of any length at a session it attached: the daemon refuses a frame
+whose payload passes `maxPayload` and drops its connection, so they travel in frames of `inputChunk`
+bytes. A `send` types on the session's keyboard, in no frame. -/
 
-/-- The most bytes one `.input` frame of `send` carries: one read of `send -`'s standard input,
-a quarter of `maxPayload`. -/
+/-- The most bytes one `.input` frame carries, a quarter of `maxPayload`. -/
 def inputChunk : Nat := 65536
 
 /-- `bytes` in runs of `inputChunk` bytes, in order, the last one shorter, and none for no
@@ -626,8 +625,7 @@ termination_by bytes.length
 decreasing_by simp only [List.length_drop, List.length_cons, inputChunk]; omega
 
 /-- The `.input` frames that carry `bytes` to a session's program, in order, each within the
-decoder's cap (`inputFrames_exact`): `send` sends its text and each read of its standard input
-this way. -/
+decoder's cap (`inputFrames_exact`). -/
 def inputFrames (bytes : List UInt8) : List Msg := (inputChunks bytes).map .input
 
 /-! ## Key frames

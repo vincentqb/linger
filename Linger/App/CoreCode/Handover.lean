@@ -7,13 +7,13 @@ public section
 /-! # Linger.App.Handover — whether a command hands the session's daemon over to itself
 
 Before a command that must speak the session's wire to its daemon (`Api.Act.needsWire`), an attach
-in either mode, a send of text or of standard input and a rename, the command's binary reads the
+in either mode, a rename, and a send to a session with no keyboard, the command's binary reads the
 daemon's `info` answer, and hands the daemon over to itself, by the handoff `Wire.Msg.upgrade`
 asks for, when the daemon writes a handoff format it reads and the daemon's binary is older than
 its own (`upgrade_continues`): a daemon that names no build was started by an older linger. Of a
 daemon that speaks an older wire and cannot hand its session over, it takes the session over
-(`Session.Takeover.next`). `ls`, the chooser, `capture`, `detach`, `resize`, `wait` and `kill`
-never ask. -/
+(`Session.Takeover.next`). A send that finds its session's keyboard asks the daemon nothing, and
+`ls`, the chooser, `capture`, `detach`, `resize`, `wait` and `kill` never ask it for this. -/
 
 namespace Linger.App.Handover
 

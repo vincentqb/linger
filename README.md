@@ -152,16 +152,16 @@ result, which an attach at a terminal shows and then discards; a read-only attac
 through `serve` and a table show it and keep it.
 
 Two processes are a session's daemon. Its holder keeps the program and its terminal, reads one and
-writes the other, gives the program what is typed at an attach, and decides nothing; its worker, the
-holder's child, keeps the screen, the files and the clients and answers every command. A worker that
-ends, by an error, a crash or a signal that nothing can hear, costs its clients their connections
-and nothing else: the holder starts another, which goes on from the last round the first one
-finished, with everything the program wrote and was typed, each once and in order, and with the
+writes the other, gives the program what is typed and sent, and decides nothing; its worker, the
+holder's child, keeps the screen, the files and the clients and answers every other command. A
+worker that ends, by an error, a crash or a signal that nothing can hear, costs its clients their
+connections and nothing else: the holder starts another, which goes on from the last round the first
+one finished, with everything the program wrote and was typed, each once and in order, and with the
 session saved again at once. A command that had yet to hear from the first one asks the next, and an
 attached client attaches to the next by itself and shows the session again, ending, its connection
-lost, only once three workers in a row ended before they had shown it whole. What a `send` or a
-client of `serve` had given the first one that it had yet to take goes with it, and the `send` says
-that it cannot tell. No worker dumps a core, which would hold the next one up. Once two in a row
+lost, only once three workers in a row ended before they had shown it whole. What a client of
+`serve` had typed that the first one had yet to take goes with it. No worker dumps a core, which
+would hold the next one up. Once two in a row
 failed, ending within ten seconds of their start or before they served, the next one starts after a
 tenth of a second, which doubles while they keep failing, up to a second, and runs the holder's own
 binary and the one that last served in turn. A worker takes what waited for it as it began one piece
@@ -224,38 +224,23 @@ lists the session as live with its status `?`.
 
 ## Sending
 
-`linger send NAME TEXT` types its text into a session, and
-`linger send NAME -` its standard input, byte for byte, until that input ends. It exits 0 when the
-session's daemon took all it was given, 1 when it knows that not all was taken, and 125 when it
-cannot tell. A send first asks the daemon its wire level, an `info` request, and writes nothing
-until the daemon said that it speaks this linger's, having first moved a session an earlier build
-started onto this linger, as an attach does (see Upgrades): a session whose daemon this linger does
-not speak to gets exit 1, as an attach does, saying on one line which linger started it, at which
-wire level, and to use that linger or end the session with `linger kill NAME`. A send left while it
-says `no answer from session 'NAME' yet` sent nothing; one left once it says `asked session 'NAME'`
-may have. A send then writes an
-`info` request after what it types, on the same connection, and the daemon answers that only once
-it stepped every frame before it, first telling how many bytes of the connection's keys it
-dropped: as for `session/input`, it drops, whole, each frame of keys that
-would pass the 4 MiB it holds for a program that does not read its terminal. A send exits 0 once
-its daemon confirmed all it typed with none dropped, `send -` once its input ended and the daemon
-answered the request after each read, and 1 when the daemon dropped some, `session 'NAME' dropped
-N of the M bytes sent: its program left unread all the input its daemon holds for it`. What ends
-the session's program, as `exit` ends its shell, is confirmed before the session ends, so its send
-exits 0. When the daemon finds that the session's program ended, or a stop signal stops it, it
-reads each connection once more, at most 64 KiB, without waiting, and before the session ends
-answers the `info` requests the connection then holds ahead of anything else, so that a send whose
-keys the session stepped hears them confirmed if its request had reached the daemon by then. A
-request behind keys or another request the session did not step goes unanswered, since what it
-would confirm never happened, as does one that reaches the daemon after that read. A session that
-ends once its daemon confirmed
-all `send -` wrote leaves `send -` to exit only at its input's next byte or end: 0 at its end,
-though the session ended first, and 1 at a byte more, which can no longer reach it; with its input
-held open, it waits for that input, as it does while the session runs, since only the input can
-say whether all it was given reached the session. A session that ends, or a daemon that goes, before
-it confirmed all a send wrote gets exit 125 at once, saying that `what was sent may or may not have
-reached it`, or 1 once the daemon told it that it dropped keys. `session/send` answers as `send`
-exits, with what it said.
+`linger send NAME TEXT` types its text into a session, and `linger send NAME -` its standard input,
+byte for byte, until that input ends. It types where an attach does, at the session's keyboard,
+which its holder keeps, so a worker that is stopped, killed or upgraded meanwhile neither holds it
+up nor loses any of it. A send exits 0 once the holder has all of it, for the program to read after
+what was typed before. The holder takes no more while the program has 4 MiB yet to read, so a longer
+send waits for the program, saying so.
+
+When the program ends first, a send exits 1, saying `session 'NAME' ended: its program was given N
+of the M bytes sent`, or 127 when that is none, as where no session has the name. What ends the
+program, as `exit` ends its shell, was given to it, so its send exits 0, a `send -` once its input
+ends, or 1 at a byte more, which nothing is left to read. A send exits 125 only when the holder is
+killed under it, `lost session 'NAME': what was sent may or may not have reached it`.
+
+A session that a daemon of build 606 or earlier keeps has no keyboard. A send first moves it onto
+this linger, as an attach does (see Upgrades), and exits 1, typing nothing and saying why, when it
+cannot, or when that leaves the session no keyboard, as one that builds 607 to 609 started.
+`session/send` answers as `send` exits, with what it said.
 
 ## A Lean library
 
@@ -532,15 +517,16 @@ saved; and a `name@host` session, through its host's `serve`.
 
 ## Upgrades
 
-A command that must speak a session's wire, an attach in either mode, a send and a rename, first
-moves the session onto the linger that runs it, saying nothing, when the session's daemon was built
-at an earlier step, as `ls --porcelain NAME` reports in `build`, or reports no build, and can hand
+A command that must speak a session's wire, an attach in either mode, a rename and, at a session
+with no keyboard, a send, first moves the session onto the linger that runs it, saying nothing, when
+the session's daemon was built at an earlier step, as `ls --porcelain NAME` reports in `build`, or
+reports no build, and can hand
 its session over: the daemon's worker replaces its own image with that binary, keeping its process
 and every connection, while the holder keeps the program and its terminal, so the program and
 attached clients see nothing happen. `linger attach NAME`, read-only or not, `linger serve-table
-NAME`, `linger send`, `linger rename` and `serve`'s `session/attach`, `session/table`,
-`session/screen`, `session/history`, `session/send` and `session/rename` hand it to the linger that
-runs them, and a command on a `name@host` session to the linger its host's `serve` runs. A daemon
+NAME`, `linger rename` and `serve`'s `session/attach`, `session/table`, `session/screen`,
+`session/history` and `session/rename` hand it to the linger that runs them, as such a send does,
+and a command on a `name@host` session to the linger its host's `serve` runs. A daemon
 that refuses keeps running, and the command says why on one line among what it says. `ls`, the
 chooser, `capture`, `detach`, `resize`, `wait` and `kill` never hand a daemon over. A command that
 must speak a session's wire takes the session over instead from a daemon an older linger started
@@ -576,9 +562,9 @@ question never gives such an answer, so no session moves onto one. A command giv
 said what it is a minute to answer the handover, and a takeover a minute, so a daemon a loaded host
 slows still moves; one that does not answer in time keeps running, and the command says why. The
 holder stays what it was, and a newer linger's takes over once the session is started again, as
-after a shutdown; what is typed at a session that builds 607 to 609 started goes through its worker
-until then. A daemon of build 606 or earlier is one process, which hands its session over by its own
-means and becomes the holder.
+after a shutdown; what is typed at an attach to a session that builds 607 to 609 started goes
+through its worker until then. A daemon of build 606 or earlier is one process, which hands its
+session over by its own means and becomes the holder.
 
 ## Names
 

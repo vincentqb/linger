@@ -110,7 +110,7 @@ def Commands.hear (c : Commands) : Terminal.Mediation.Mark → Commands
     | none => c
 
 /-- What a connection may do, as it asks when it attaches: type into the session, or only watch
-it. A connection that never attached, as `send` and `kill` open, is writable. -/
+it. A connection that never attached, as `resize` and `kill` open, is writable. -/
 inductive Mode where
   /-- Its keystrokes reach the program, and it may end the session and disconnect every
   client. -/

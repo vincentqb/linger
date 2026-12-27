@@ -751,35 +751,37 @@ theorem answers_true_rejects_silence :
           App.AnswersTrue.of Session.store Import.impl App.client
             (Session.Machine.silent Session.impl) afterSave := answers_true_rejects_silence_parts
 
-private theorem answers_true_rejects_unconfirmed_parts :
+theorem answers_true_rejects_sends_blind :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.impl (App.Client.unconfirmed App.client)
-            Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue.of Session.store Import.impl (App.Client.sendsBlind App.client)
+            Session.impl afterSave := by
   intro h
-  have told := (h some (fun _ => rfl)).2.2.2.2.2.1.2.2.1 0 ""
-  simp [App.Client.unconfirmed] at told
+  exact absurd ((h some (fun _ => rfl)).2.2.2.2.2.1.2.1 0) (by decide +kernel)
 
-theorem answers_true_rejects_unconfirmed :
+theorem answers_true_rejects_sends_part :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue.of Session.store Import.impl (App.Client.unconfirmed App.client)
-            Session.impl afterSave := answers_true_rejects_unconfirmed_parts
-
-private theorem answers_true_rejects_confirms_drops_parts :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
-        Record.Kept afterSave →
-          App.AnswersTrue Session.store Import.impl (App.Client.confirmsDrops App.client)
-            Session.outcomeFields Session.endingFields afterSave := by
+          App.AnswersTrue.of Session.store Import.impl (App.Client.sendsPart App.client)
+            Session.impl afterSave := by
   intro h
-  have told := (h some (fun _ => rfl)).2.2.2.2.2.1.1 1
-  simp [App.Client.confirmsDrops] at told
+  exact absurd ((h some (fun _ => rfl)).2.2.2.2.2.1.1 2 1) (by decide +kernel)
 
-theorem answers_true_rejects_confirms_drops :
+theorem answers_true_rejects_sends_cut :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue.of Session.store Import.impl (App.Client.confirmsDrops App.client)
-            Session.impl afterSave := answers_true_rejects_confirms_drops_parts
+          App.AnswersTrue.of Session.store Import.impl (App.Client.sendsCut App.client) Session.impl
+            afterSave := by
+  intro h
+  exact absurd ((h some (fun _ => rfl)).2.2.2.2.2.1.2.1 0) (by decide +kernel)
+
+theorem answers_true_rejects_sends_ended :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.sendsEnded App.client)
+            Session.impl afterSave := by
+  intro h
+  exact absurd ((h some (fun _ => rfl)).2.2.2.2.2.1.1 1 0) (by decide +kernel)
 
 private theorem answers_true_rejects_untold_parts :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
@@ -787,8 +789,8 @@ private theorem answers_true_rejects_untold_parts :
           App.AnswersTrue Session.store Import.impl (App.Client.untold App.client)
             Session.outcomeFields Session.endingFields afterSave := by
   intro h
-  have told := (h some (fun _ => rfl)).2.2.2.2.2.1.2.2.2.2.2 "" 1 (.confirmed 1)
-  simp [App.Client.untold, App.Send.says, App.Send.dropped] at told
+  have told := (h some (fun _ => rfl)).2.2.2.2.2.1.2.2.2.2 "" 1 .gone
+  simp [App.Client.untold, App.Send.says] at told
 
 theorem answers_true_rejects_untold :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
@@ -1196,35 +1198,6 @@ theorem answers_true_rejects_kill_unended :
             Session.impl afterSave := by
   intro h
   exact absurd ((h some (fun _ => rfl)).2.2.2.2.1 .ended).1 (by decide +kernel)
-
-theorem answers_true_rejects_ended_cut :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
-        Record.Kept afterSave →
-          App.AnswersTrue.of Session.store Import.impl (App.Client.sendsEndedAsCut App.client)
-            Session.impl afterSave := by
-  intro h
-  have same := (h some (fun _ => rfl)).2.2.2.2.2.1.2.2.2.2.1
-  revert same
-  decide +kernel
-
-theorem answers_true_rejects_ended_done :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
-        Record.Kept afterSave →
-          App.AnswersTrue.of Session.store Import.impl (App.Client.sendsEndedAsDone App.client)
-            Session.impl afterSave := by
-  intro h
-  have same := (h some (fun _ => rfl)).2.2.2.2.2.1.2.2.2.2.1
-  revert same
-  decide +kernel
-
-theorem answers_true_rejects_ended_said_sent :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
-        Record.Kept afterSave →
-          App.AnswersTrue.of Session.store Import.impl (App.Client.saysEndedAsSent App.client)
-            Session.impl afterSave := by
-  intro h
-  have told := (h some (fun _ => rfl)).2.2.2.2.2.1.2.2.2.2.2 "" 1 .ended
-  simp [App.Client.saysEndedAsSent, App.Send.says, App.Send.dropped] at told
 
 theorem answers_true_rejects_waits_mute :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),

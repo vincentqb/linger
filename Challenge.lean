@@ -5530,18 +5530,34 @@ theorem answers_true_rejects_silence :
   sorry
 
 @[kills answers_true]
-theorem answers_true_rejects_unconfirmed :
+theorem answers_true_rejects_sends_blind :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue.of Session.store Import.impl (App.Client.unconfirmed App.client)
+          App.AnswersTrue.of Session.store Import.impl (App.Client.sendsBlind App.client)
             Session.impl afterSave := by
   sorry
 
 @[kills answers_true]
-theorem answers_true_rejects_confirms_drops :
+theorem answers_true_rejects_sends_part :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
-          App.AnswersTrue.of Session.store Import.impl (App.Client.confirmsDrops App.client)
+          App.AnswersTrue.of Session.store Import.impl (App.Client.sendsPart App.client)
+            Session.impl afterSave := by
+  sorry
+
+@[kills answers_true]
+theorem answers_true_rejects_sends_cut :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.sendsCut App.client) Session.impl
+            afterSave := by
+  sorry
+
+@[kills answers_true]
+theorem answers_true_rejects_sends_ended :
+    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
+        Record.Kept afterSave →
+          App.AnswersTrue.of Session.store Import.impl (App.Client.sendsEnded App.client)
             Session.impl afterSave := by
   sorry
 
@@ -5678,30 +5694,6 @@ theorem answers_true_rejects_kill_unended :
     ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
         Record.Kept afterSave →
           App.AnswersTrue.of Session.store Import.impl (App.Client.killsUnended App.client)
-            Session.impl afterSave := by
-  sorry
-
-@[kills answers_true]
-theorem answers_true_rejects_ended_cut :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
-        Record.Kept afterSave →
-          App.AnswersTrue.of Session.store Import.impl (App.Client.sendsEndedAsCut App.client)
-            Session.impl afterSave := by
-  sorry
-
-@[kills answers_true]
-theorem answers_true_rejects_ended_done :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
-        Record.Kept afterSave →
-          App.AnswersTrue.of Session.store Import.impl (App.Client.sendsEndedAsDone App.client)
-            Session.impl afterSave := by
-  sorry
-
-@[kills answers_true]
-theorem answers_true_rejects_ended_said_sent :
-    ¬∀ (afterSave : List UInt8 → Option (List UInt8)),
-        Record.Kept afterSave →
-          App.AnswersTrue.of Session.store Import.impl (App.Client.saysEndedAsSent App.client)
             Session.impl afterSave := by
   sorry
 

@@ -163,7 +163,7 @@ theorem answers_true_holds (afterSave : List UInt8 → Option (List UInt8))
         exact Wait.wait_elsewhere deadline heldSince now early⟩,
       fun heard => ⟨Kill.kill_answers heard, fun _ => rfl⟩,
       ⟨Send.decide_answers.1, Send.decide_answers.2.1, Send.decide_answers.2.2.1,
-        Send.decide_answers.2.2.2.1, Send.decide_answers.2.2.2.2, fun _ _ _ => rfl⟩,
+        Send.decide_answers.2.2.2, fun _ _ _ => rfl⟩,
       fun _ _ => rfl, fun _ _ => rfl, Session.endingFields_program, fun _ _ h =>
       Session.endingFields_injective h, fun _ _ _ _ => rfl, fun _ _ => rfl⟩
 

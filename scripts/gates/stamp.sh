@@ -49,9 +49,10 @@ done
 # first whose `serve` tells a client it has yet to answer that it still works on its requests
 # (`Remote.noticeBuild`), which linger reads in a host's welcome, are the steps that brought them:
 # the step of the oldest commit that wrote the count or the notice (`Send.Heard`'s confirmed count,
-# `Near.answer`, `Effect.pending`), or this tree's while it writes it first; README.md names each
-# as the hosts whose answers linger takes as no confirmation, or whose silence it never takes for a
-# lost link. A shallow clone checks only that each is no later than this build.
+# which a later step took away, `Near.answer`, `Effect.pending`), or this tree's while it writes it
+# first; README.md names each as the hosts whose answers linger takes as no confirmation, or whose
+# silence it never takes for a lost link. A shallow clone checks only that each is no later than
+# this build.
 counted_build() {                         # counted_build <name> <marker> <path> <what>
   counted="$(code_grep "^def Remote[.]$1 : Nat := [0-9]+\$" 'Linger/App/*.lean' \
     | sed -n 's/.*:= \([0-9][0-9]*\)$/\1/p')"

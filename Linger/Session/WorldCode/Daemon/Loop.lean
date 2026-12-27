@@ -61,8 +61,9 @@ never cut for it.
 The round that raises the session's ending, its program's end or a stop signal, reads each open
 connection once more, at most 64 KiB, without waiting, and gives the session, ahead of the
 ending's events, the `info` requests its framer then holds ahead of any other message, which the
-session answers before it ends: the fences `send` writes after what it types, so that a send whose
-frames the session stepped hears so (`framing_exact`). A client that keeps writing gets that one
+session answers before it ends: the fences `serve` writes after a control's keys, and an older
+linger's `send` after its text, so that a client whose frames the session stepped hears so
+(`framing_exact`). A client that keeps writing gets that one
 read more, and a fence behind input or any other request the session did not step goes unanswered.
 
 Active and retired client transports share the places a daemon has (`Process.admits`), of which

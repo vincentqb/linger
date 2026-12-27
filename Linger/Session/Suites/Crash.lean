@@ -4,6 +4,7 @@ public import Verify.Harness
 import Linger.App.CoreCode.Client
 import Linger.Session.CoreCode.Checkpoint
 import Linger.Session.CoreCode.Hold
+public import Linger.Session.CoreCode.Machine -- shake: keep (the compiler unfolds `impl.State` publicly)
 import Linger.Session.Suites.Upgrade
 import Linger.Session.Suites.Worker
 
@@ -14,8 +15,8 @@ public section
 Two processes serve a session (`Linger/Session/CoreSpec/Hold.lean`): its holder, which keeps the
 program and its terminal, and its worker, which does all the rest. Each check here ends one of them
 with a signal it cannot hear, at an instant of the check's choosing, and looks at what the session
-then shows: what the program wrote and was typed, whole, in order and once; a sequence it was
-within; its end; the checkpoint a save was within; and what a command that was waiting is told. -/
+then shows: what the program wrote and was typed and sent, whole, in order and once; a sequence it
+was within; its end; the checkpoint a save was within; and what a waiting command is told. -/
 
 namespace Linger.Session.Suites.Crash
 
@@ -25,6 +26,20 @@ open Os.Shell
 /-- SIGABRT, which ends a process as its own abort does. -/
 private def sigabrt : UInt32 := 6
 
+/-- The worker of the holder `holder` (`workerOf`), found among the children Linux names of a
+process where it does, since `ps` reads every process of the host, for seconds on a busy one. A
+child that ends meanwhile may hide another, so its caller looks again. -/
+private def workerNow (holder : UInt32) : IO (Option UInt32) := do
+  let named : IO (List UInt32) := do
+    let mut children : List UInt32 := []
+    for task in ← System.FilePath.readDir s!"/proc/{holder}/task" do
+      let line ← IO.FS.readFile (task.path / "children")
+      children := children ++ (line.splitOn " ").filterMap (·.toNat?.map (·.toUInt32))
+    return children
+  let .ok children ← named.toBaseIO | workerOf holder
+  children.findM? fun child => do
+      return ((← (cmdlineOf child).toBaseIO).toOption.getD []).contains "__work"
+
 /-- End the worker of the holder `holder` with `sig`, SIGKILL unless a check says another, through a
 pin, once it has one, and wait until it is gone: its pid, or none when no worker was there, or the
 one there not gone, within the hang guard. -/
@@ -32,7 +47,7 @@ def killWorker (e : Env) (holder : UInt32) (sig : UInt32 := sigkill) : IO (Optio
   let held ← IO.mkRef (none : Option Pin)
   discard <|
       await s!"the holder {holder} to have a worker" do
-        if let some pid← workerOf holder then
+        if let some pid← workerNow holder then
           held.set (← pin pid (e.owns pid))
         return (← held.get).isSome
   let some worker ← held.get | return none
@@ -122,6 +137,44 @@ private def storm (e : Env) : IO Unit := do
         (program.isSome && (← e.info name "pid") == program && (← e.holderPid name) == holder &&
           reaped)
         "the program and its holder are the same across those kills, and it reaped each worker"
+  finally
+    e.killAll #[name]
+
+/-- A send of standard input whose session's worker is killed between two parts of it is done, and
+the program reads all of it, in order. -/
+private def sent (e : Env) : IO Unit := do
+  let name := "sent"
+  let typed := s!"{e.dir}/{name}.typed"
+  -- more than a connection holds
+  let part := String.join ((List.range 100000).map fun i => s!"{i} ")
+  let reads (length : Nat) : IO Bool :=
+    await s!"the program of {name} to read {length} bytes" do
+      return (← (System.FilePath.metadata typed).toBaseIO).toOption.any (·.byteSize.toNat ≥ length)
+  try
+    let script := s!"stty raw -echo; echo up; exec cat > {shellQuote typed}"
+    let (startRc, _, _) ← e.cli #["start", name, "/bin/sh", "-c", script]
+    let up ← e.awaitCapture name "up"
+    let some holder ← e.holderPid name | throw (IO.userError s!"no holder of '{name}'")
+    let (input, send) ← e.sending name
+    input.putStr part
+    input.flush
+    let halfway ← reads part.length
+    let ended ← killWorker e holder
+    -- a send that ended reads no more of it
+    try
+      input.putStr part
+      input.flush
+    catch _ =>
+      pure ()
+    let (code, said) ← send.finish s!"the send of standard input to {name} to end"
+    let whole ← reads (2 * part.length)
+    let read ← readText typed
+    expect
+        (startRc == 0 && up && halfway && ended.isSome && code == some 0 && whole &&
+          read == part ++ part)
+        s!"a send of standard input is done though the worker of its session is killed between two \
+          parts of it, and the program reads all of it, in order (exit {code}: {said.quote}; read \
+          {read.length}, the same: {read == part ++ part})"
   finally
     e.killAll #[name]
 
@@ -463,13 +516,11 @@ private def stepsAlone (e : Env) : IO Unit := do
     close listener
 
 /-- Commands that wait at a worker which answers nobody, here a stopped one, until it is killed: the
-next worker answers them, and does what each asked once. -/
+next worker answers them, and does what each asked. -/
 private def waitingCommands (e : Env) : IO Unit := do
   let name := "waiting"
-  let typed := s!"{e.dir}/waiting.typed"
   try
-    let (startRc, _, _) ←
-      e.cli #["start", name, "/bin/sh", "-c", s!"stty raw -echo; exec cat > {shellQuote typed}"]
+    let (startRc, _, _) ← e.cli #["start", name, "/bin/cat"]
     let some holder ← e.holderPid name | throw (IO.userError s!"no holder of '{name}'")
     -- run `args` while the session's worker is stopped, until it says that it waits, and then kill
     -- the worker: whether it said so, and its exit status
@@ -487,16 +538,12 @@ private def waitingCommands (e : Env) : IO Unit := do
       let killed ← killWorker e holder
       let (code, said) ← command.finish s!"{args.toList} to end"
       return (waited && killed.isSome, code, said)
-    let sendSays := Linger.App.client.waitingSays name false
-    let (sendWaited, sendRc, sendSaid) ← across #["send", name, "once"] sendSays
-    let read ←
-      await s!"the program of {name} to read what was sent" (return !(← readText typed).isEmpty)
-    let got ← readText typed
-    expect
-        (startRc == 0 && !sendSays.isEmpty && sendWaited && sendRc == some 0 && read &&
-          got == "once")
-        s!"a send that waits at a stopped worker types its text once when that worker is killed \
-          ({sendRc}, {got.quote}; {sendSaid.quote})"
+    let sizeSays := Linger.App.client.waitingSays name false
+    let (sizeWaited, sizeRc, sizeSaid) ← across #["resize", name, "90", "25"] sizeSays
+    let sized := (← e.info name "cols", ← e.info name "rows")
+    expect (startRc == 0 && sizeWaited && sizeRc == some 0 && sized == (some "90", some "25"))
+        s!"a resize that waits at a stopped worker resizes the session when that worker is killed \
+          ({sizeRc}, {sized}; {sizeSaid.quote})"
     let killSays := (Linger.App.client.killSays name .held).getD ""
     let (killWaited, killRc, killSaid) ← across #["kill", name] killSays
     -- a kill is answered before the session's last writes are over
@@ -527,14 +574,13 @@ private def unheardEnd (e : Env) : IO Unit := do
       let ended ← await "the program to have ended" (hasEnded program.pid)
       let killed ← killWorker e holder
       let (code, said) ← wait.finish s!"the wait for {name} to end"
-      -- a wait is answered before the session's last writes are over
-      discard <| await s!"the holder of {name} to end" (hasEnded holder)
-      let record ← endOf e name
-      expect
-          (startRc == 0 && ended && killed.isSome && code == some 137 &&
-            record == some (.ended (.signaled 9)))
+      -- its daemon tells who waits how it ended, and then writes that down
+      let written ←
+        await s!"the end record of {name} to say how it ended" do
+            return (← endOf e name) == some (.ended (.signaled 9))
+      expect (startRc == 0 && ended && killed.isSome && code == some 137 && written)
           s!"a program that ended while its session's worker heard nothing ends the session, which \
-            tells how ({code}, {repr record}; {said.quote})"
+            tells how ({code}, {repr (← endOf e name)}; {said.quote})"
     finally
       program.close
       worker.close
@@ -774,8 +820,8 @@ def briefWorker (exe : String) (args : List String) : IO UInt32 := do
 def run : IO UInt32 :=
   Env.suite "crash" fun e => do
     together
-        [storm e, within e, removedBinary e, briefImage e, failedExec e, stepsAlone e, aborted e,
-          packsAnew, unheld, owedWhole, waitingCommands e, unheardEnd e, withinSave e,
+        [storm e, sent e, within e, removedBinary e, briefImage e, failedExec e, stepsAlone e,
+          aborted e, packsAnew, unheld, owedWhole, waitingCommands e, unheardEnd e, withinSave e,
           withinEnding e, discarded e, resized e, holderEnds e]
 
 end Linger.Session.Suites.Crash

@@ -631,14 +631,11 @@ inductive Act where
   | start (program : String) (args : List String)
   /-- Run a saved session again, as `Session.Start.resumeOf` decides. -/
   | resume
-  /-- Ask the session's daemon its wire level, `Wire.Msg.info`, and, once it said that it speaks
-  this linger's, deliver these bytes to the program, in the input frames `Wire.inputFrames` cuts,
-  and then ask `Wire.Msg.info` on the same connection, whose answer tells how many of their bytes
-  the daemon dropped and whose `done` confirms them, as `Send.Heard` reads it. -/
+  /-- Type these bytes on a line of the session's keyboard, as they are, and hear of its holder how
+  many of them the program was given (`Send.Heard`); of a session with no keyboard, as one an older
+  linger's daemon keeps has none, first have this binary take its session up (`Handover.plan`). -/
   | deliver (bytes : List UInt8)
-  /-- Ask the session's daemon its wire level as `deliver` does, and then deliver standard input's
-  bytes as they arrive, in the same frames, each read's followed by `Wire.Msg.info` on the same
-  connection, whose `done`s confirm them all once it ends. -/
+  /-- Type standard input's bytes so as they arrive, on one line, and no more once it ends. -/
   | pipe
   /-- Send each named session's daemon this one request, and answer from its reply. -/
   | ask (request : Session.Wire.Msg)
@@ -1174,63 +1171,35 @@ end Linger.App.Named
 
 namespace Linger.App.Send
 
-/-- What `send` heard of the daemon of the session it sends to, on one connection: it asked first
-the daemon's wire level, `Wire.Msg.info`, and wrote nothing before the daemon answered that it
-speaks this linger's (`Session.wire.admits`); then it wrote the frames of what it sends, for
-`send -` each read's of standard input, each run of them followed by its fence, an `info`. The
-daemon steps a connection's messages in the order they came, as its framer releases them
-(`Framer.run_stream`), and answers an `info` only once it stepped every frame before it: first how
-many bytes of the connection's input it dropped, when it dropped any, each in a frame it dropped
-whole, which came while its program left unread all the input it holds for it (`queue_exact`,
-`drops_counted`), and then the session's fields and `done`. A daemon of this linger's level tells
-every drop so; one of another level, which may tell none, `send` refused before it wrote, so that a
-`done` with no drop told before it means that the daemon dropped nothing. -/
+/-- What `send` heard of the keyboard of the session it sends to: it types what it sends on a line of
+its own there, as it is, and then no more, and the session's holder says, as it closes the line, how
+many of those bytes the program was given: every one, unless the program ended first
+(`Session.Hold.LinesAnswered`). -/
 inductive Heard where
-  /-- The daemon answered every fence `send` wrote with `done`, having told it that it dropped this
-  many bytes of what it wrote, the most it told, 0 when it told none; for `send -`, standard input
-  then ended with no byte more. -/
-  | confirmed (dropped : Nat)
-  /-- `send` knows what it sent, and it is not all it was to send, as `why` says: before `send` sent
-  anything, the daemon said that it speaks another wire level, or none, or it refused or hung up;
-  or, every fence `send` wrote answered, having told it that it dropped this many of their bytes,
-  the daemon refused, went or was found gone while `send` had more to send. -/
-  | cut (dropped : Nat) (why : String)
-  /-- `send` wrote bytes no `done` confirmed: the daemon refused their fence, hung up or its session
-  ended before it answered, as `why` says, so that what `send` wrote may or may not have reached the
-  session; the daemon had told it that it dropped this many bytes of what it wrote before. -/
-  | unconfirmed (dropped : Nat) (why : String)
-  /-- No daemon answers for the session: none listens on its socket, or none answered once the
-  command handed it over or took it over. -/
+  /-- The holder said that the program was given this many of the bytes `send` typed. -/
+  | typed (count : Nat)
+  /-- The line ended before the holder said how many, as it does only when the holder was killed. -/
+  | cut
+  /-- `send` typed nothing: a session holds the name but opened no line for it, as `why` says. -/
+  | refused (why : String)
+  /-- No session has the name. -/
   | gone
-  /-- The session's daemon answered `send`'s request for its wire level saying that its session
-  ended, so that `send` wrote nothing: it holds the name only until its last write is over
-  (`Session.Disk.Fence.release`). -/
-  | ended
   deriving Repr, DecidableEq
 
-/-- What `send` says of the bytes the daemon of the session `name` told it dropped, `count` of the
-`total` it sent: nothing when it dropped none, and otherwise how many, at least that many once the
-count reached the most a daemon counts (`Peer.droppedCap`), and why the daemon dropped them. -/
-@[expose]
-def dropped (name : String) (count total : Nat) : List String :=
-  if count = 0 then []
-  else
-    [s!"session '{name}' dropped {if count < Session.Peer.droppedCap then "" else "at least "}\
-        {count} of the {total} bytes sent: its program left unread all the input its daemon \
-        holds for it"]
-
-/-- **What `send` says of what it heard** of the daemon of the session `name`, of the `total`
-bytes it sent: the bytes the daemon told it dropped (`dropped`), and, when it sent nothing, or not
-all, or what it sent may or may not have reached the session, which, and why; nothing when the
-daemon confirmed all it sent and dropped none; and that no session holds the name when no daemon
-answers for it or its daemon says that its session ended, one line for both. -/
+/-- **What `send` says of what it heard** of the keyboard of the session `name`, of the `total`
+bytes it was to send: nothing when the program was given them all; that no session has the name when
+none has or the program ended before it was given any; and otherwise how many it was given before it
+ended, that nobody can tell, or why `send` typed nothing. -/
 @[expose]
 def says (name : String) (total : Nat) : Heard → List String
-  | .confirmed count => dropped name count total
-  | .cut count why => dropped name count total ++ [why]
-  | .unconfirmed count why =>
-    dropped name count total ++ [why ++ ": what was sent may or may not have reached it"]
-  | .gone | .ended => [s!"no session '{name}'"]
+  | .typed count =>
+    if total ≤ count then []
+    else
+      if count = 0 then [s!"no session '{name}'"]
+      else [s!"session '{name}' ended: its program was given {count} of the {total} bytes sent"]
+  | .cut => [s!"lost session '{name}': what was sent may or may not have reached it"]
+  | .refused why => [why]
+  | .gone => [s!"no session '{name}'"]
 
 end Linger.App.Send
 
@@ -1671,10 +1640,11 @@ structure Client.Policy (V : Type) where
   /-- Whether a command runs the image of a session's daemon in its own place once it can neither
   hand the daemon over nor take the session over (`Handover.runsImage`). -/
   runsImage : Handover.Stranded → Bool
-  /-- What `send` answers of what it heard of its daemon (`Send.decide`). -/
-  send : Send.Heard → Api.Found
-  /-- What `send` says of what it heard of the daemon of the session of a name, of the bytes it
-  sent (`Send.says`). -/
+  /-- What `send` answers of the bytes it was to send and of what it heard of the session's keyboard
+  (`Send.decide`). -/
+  send : Nat → Send.Heard → Api.Found
+  /-- What `send` says of what it heard of the keyboard of the session of a name, of the bytes it
+  was to send (`Send.says`). -/
   sendSays : String → Nat → Send.Heard → List String
   /-- What a command says as it waits for the daemon of the session of a name, of whether it has
   asked the daemon for what it is to do (`Connect.says`). -/

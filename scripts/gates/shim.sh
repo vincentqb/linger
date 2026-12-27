@@ -119,7 +119,10 @@
 # 53: the other end of a pty by its name (ptsname(3)), opened as no controlling terminal of the
 # opener's (open(2) with O_NOCTTY), so that a session's holder keeps its program's terminal open and
 # hears a program that closed it and opens it again (`Os.Shell.ptyPeer`); Lean core names no pty.
-SHIM_CAP=53
+# 54: no more written on a connected socket that still reads (shutdown(2)'s SHUT_WR), so that a send
+# ends what it types on a session's keyboard and then reads how much of it the program was given
+# (`Os.Shell.shutWrite`); Lean core shuts no descriptor it did not open.
+SHIM_CAP=54
 shim_n="$(code_count 'LEAN_EXPORT' 'packages/os/c/shim.c')"
 [ "$shim_n" -le "$SHIM_CAP" ] \
   || fail "shim grew to $shim_n wrappers (cap $SHIM_CAP); justify the new syscall and bump the cap"

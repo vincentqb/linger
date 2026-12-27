@@ -7,7 +7,9 @@ import Os.WorldCode.Checks.Guard
 public import Linger.Display.CoreCode.Status
 public import Linger.Display.CoreCode.Listing
 import Linger.Selector.CoreCode.Picker
+import Linger.App.CoreCode.Cli
 import Linger.App.CoreCode.Client
+public import Linger.App.CoreSpec.Commands
 import Linger.Os.CoreCode.Env
 import Linger.Session.CoreSpec
 import Linger.Session.WorldCode.Paths
@@ -2412,15 +2414,12 @@ structure Beside where
   /-- What reads its standard error to the end. -/
   reader : Task (Except IO.Error Unit)
 
-/-- Run `linger args` beside the check, in the home, with `extra` environment on top of `procEnv`, as
-`Env.cliEnv` runs a command it waits for. -/
-def Env.beside (e : Env) (args : Array String) (extra : Array (String × Option String) := #[]) :
+/-- Read what `child`, a linger command, says while it runs. -/
+private def besideOf
+    (child :
+      IO.Process.Child
+        { stdin := .null, stdout := .null, stderr := .piped : IO.Process.StdioConfig }) :
     IO Beside := do
-  let child ←
-    launch
-        (spawnGuarded
-          { cmd := e.bin, args, cwd := some e.home, env := e.procEnv ++ extra, stdin := .null,
-            stdout := .null, stderr := .piped })
   let said ← IO.mkRef ""
   let reader ←
     IO.asTask
@@ -2432,6 +2431,38 @@ def Env.beside (e : Env) (args : Array String) (extra : Array (String × Option 
             said.modify (· ++ line))
         Task.Priority.dedicated
   return { child, said, code := ← IO.mkRef none, reader }
+
+/-- Run `linger args` beside the check, in the home, with `extra` environment on top of `procEnv`, as
+`Env.cliEnv` runs a command it waits for. -/
+def Env.beside (e : Env) (args : Array String) (extra : Array (String × Option String) := #[]) :
+    IO Beside := do
+  besideOf
+      (←
+        launch
+            (spawnGuarded
+              { cmd := e.bin, args, cwd := some e.home, env := e.procEnv ++ extra, stdin := .null,
+                stdout := .null, stderr := .piped }))
+
+/-- Send what comes on a pipe to the session `name`, `linger send name -` beside the check, as
+`Env.beside` runs a command: the end of the pipe to write to, whose last use ends the send's input,
+and the send. -/
+def Env.sending (e : Env) (name : String) : IO (IO.FS.Handle × Beside) := do
+  let child ←
+    launch
+        (spawnGuarded
+          { cmd := e.bin, args := #["send", name, "-"], cwd := some e.home, env := e.procEnv,
+            stdin := .piped, stdout := .null, stderr := .piped })
+  let (input, child) ← child.takeStdin
+  return (input, ← besideOf child)
+
+/-- The exit status and standard error of a send of `total` bytes to the session `name` that heard
+`heard` of its keyboard, as linger's client answers and says it (`Linger.App.client.send`,
+`Linger.App.client.sendSays`) and the command line renders that. -/
+def sendAnswer (name : String) (total : Nat) (heard : Linger.App.Send.Heard) : UInt32 × String :=
+  (Linger.App.cli.code (Linger.App.cli.answer (Linger.App.client.send total heard)),
+    String.join
+      ((Linger.App.client.sendSays name total heard).map fun text =>
+        Linger.App.cli.render { text }))
 
 /-- Whether the command has ended: its exit status is then kept. -/
 def Beside.ended (b : Beside) : IO Bool := do

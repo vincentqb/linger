@@ -221,10 +221,9 @@ private def takesHere : IO Bool := do
   finally
     own.close
 
-/-- The exit status of a command whose daemon it refused, as linger's client answers a send that
-reached none (`Linger.App.client.send`). -/
-private def refusedCode : UInt32 :=
-  Linger.App.cli.code (Linger.App.cli.answer (Linger.App.client.send (.cut 0 "")))
+/-- The exit status of a command whose daemon it refused, as linger's client answers a send it
+refused (`Linger.App.client.send`). -/
+private def refusedCode : UInt32 := (sendAnswer "" 0 (.refused "")).1
 
 /-- What a command says, as the command line renders it, that it refused the daemon of the session
 `name` that names no wire level (`Linger.App.client.refusal`). -/
@@ -284,11 +283,13 @@ private def takenChecks (e : Env) (pidfds takes : Bool) : IO Unit := do
           | some pid => workerOf pid
           | none => pure none
         let worker ← serving
-        let after ← Linger.Session.Suites.Upgrade.runAs e newer #["send", name, "after\n"]
+        let renamed := "succeeded"
+        let after ← Linger.Session.Suites.Upgrade.runAs e newer #["rename", name, renamed]
         let handed ←
-          await s!"{name}'s daemon to report build 999" do
-              return (← e.info name "build") == some "999"
-        let shown ← e.awaitCapture name "got-after"
+          await s!"{renamed}'s daemon to report build 999" do
+              return (← e.info renamed "build") == some "999"
+        let (sendRc, _, _) ← e.cli #["send", renamed, "after\n"]
+        let shown ← e.awaitCapture renamed "got-after"
         let image ←
           match worker with
           | some pid =>
@@ -296,14 +297,14 @@ private def takenChecks (e : Env) (pidfds takes : Bool) : IO Unit := do
           | none =>
             pure none
         expect
-            (stamped && after.any (·.1 == 0) && handed && shown &&
-              (← e.info name "pid") == some (toString ancient.program) &&
+            (stamped && after.any (·.1 == 0) && handed && sendRc == 0 && shown &&
+              (← e.info renamed "pid") == some (toString ancient.program) &&
               worker == (← serving) &&
               image == some (← IO.FS.realPath newer).toString)
             s!"the worker of the daemon that took a session over runs a newer build that asks, as \
             a daemon of this one's does, in the same process, its program's pid kept \
             ({worker}, {image})"
-        let (killRc, _, _) ← e.cli #["kill", name]
+        let (killRc, _, _) ← e.cli #["kill", renamed]
         let programGone ← await s!"the program of {name} to end" (hasEnded ancient.program)
         let daemonGone ←
           match taker with

@@ -974,36 +974,6 @@ def nonblockingReader (e : Env) : IO Unit := do
       s!"a capture into a nonblocking pipe its reader drains late delivers the whole history \
         (exit {code}, {got.length} of {expected.length} bytes, pipe filled {filled}, '{said}')"
 
-/-- The exit status and standard error of a send that heard `heard` of the daemon of the session
-`name`, of the `total` bytes it sent, as linger's client answers and says it
-(`Linger.App.client.send`, `Linger.App.client.sendSays`), each line as the command line renders
-it. -/
-private def sendAnswer (name : String) (total : Nat) (heard : Linger.App.Send.Heard) :
-    UInt32 × String :=
-  (Linger.App.cli.code (Linger.App.cli.answer (Linger.App.client.send heard)),
-    String.join
-      ((Linger.App.client.sendSays name total heard).map fun text =>
-        Linger.App.cli.render { text }))
-
-/-- `linger send name -` with `payload` on its standard input, which closes once written, so that
-the sender reads its end, under the hang guard: its exit status and what it said on standard
-error, `none` when it outlived the guard. -/
-private def sendPiped (e : Env) (name payload : String) : IO (Option (UInt32 × String)) := do
-  let sender0 ←
-    launch <|
-        spawnGuarded
-          { cmd := e.bin, args := #["send", name, "-"], env := e.procEnv, stdin := .piped,
-            stdout := .null, stderr := .piped }
-  let sender ←
-    do
-      let (input, child) ← sender0.takeStdin
-      input.putStr payload
-      input.flush
-      pure child
-  let err ← IO.asTask sender.stderr.readToEnd Task.Priority.dedicated
-  let some code ← awaitProcess sender s!"linger send {name} - to end" | return none
-  return some (code, ← IO.ofExcept (← IO.wait err))
-
 /-- What a command says on standard error as it waits for the daemon of the session `name`, which
 has answered nothing yet (`Env.waits`), as the command line renders linger's client's line
 (`Client.Policy.waitingSays`). -/
@@ -1015,15 +985,14 @@ once gave up on a daemon that says nothing. -/
 private def pastSilenceMs : Nat := Linger.Session.process.replyMs + 1000
 
 /-- **Every command that asks a session's daemon for something waits for it** (`answers_true`):
-while the daemon is stopped, as SIGSTOP stops one, a send of text and one of standard input, a
-capture, a resize, a detach, a rename, a start and a resume each say once that nothing answers for
-the session yet, and wait, past the ten seconds after which they once gave up; and once the daemon
-runs again each does its work: what the sends typed reaches the program, the capture shows the
-screen, the session takes its size and its new name, the start answers that the session is running,
-and the resume leaves it as it is, neither having begun a daemon meanwhile. Stopped again, it has an attach say so and wait, which shows the
-session once the daemon runs again; and stopped once more, a kill and a wait say so and wait too,
-the kill having asked it for nothing, and once it runs again the kill ends the session and the wait
-answers how it ended. -/
+while the daemon is stopped, as SIGSTOP stops one, a capture, a resize, a detach, a rename, a start
+and a resume each say once that nothing answers for the session yet, and wait, past the ten seconds
+after which they once gave up; and once the daemon runs again each does its work: the capture shows
+the screen, the session takes its size and its new name, the start answers that the session is
+running, and the resume leaves it as it is, neither having begun a daemon meanwhile. Stopped again,
+it has an attach say so and wait, which shows the session once the daemon runs again; and stopped
+once more, a kill and a wait say so and wait too, the kill having asked it for nothing, and once it
+runs again the kill ends the session and the wait answers how it ended. -/
 private def frozenChecks (e : Env) : IO Unit := do
   let name := "frozen"
   let renamed := "thawed"
@@ -1045,43 +1014,34 @@ private def frozenChecks (e : Env) : IO Unit := do
   let begun ← IO.mkRef ([] : List String)
   try
     let held ← stop
-    let commands : List (Array String × String × UInt32) :=
-      [(#["send", name, "echo text-$((20+1))\n"], "", done),
-        (#["send", name, "-"], "echo piped-$((40+2))\n", done), (#["capture", name], "", done),
-        (#["resize", name, "90", "25"], "", done), (#["detach", name], "", done),
-        (#["rename", name, renamed], "", done),
-        (#["start", name, "/bin/sh"], "", Linger.Os.Answer.code .notDone),
-        (#["resume", name], "", done)]
+    let commands : List (Array String × UInt32) :=
+      [(#["capture", name], done), (#["resize", name, "90", "25"], done), (#["detach", name], done),
+        (#["rename", name, renamed], done),
+        (#["start", name, "/bin/sh"], Linger.Os.Answer.code .notDone), (#["resume", name], done)]
     let ran ←
-      e.heldUp (commands.map fun (args, input, _) => { args, input, says := waitsLine name })
-          pastSilenceMs do
+      e.heldUp (commands.map fun (args, _) => { args, says := waitsLine name }) pastSilenceMs do
           try
             for file in ← System.FilePath.readDir s!"{e.dir}/logs" do
               if file.fileName.endsWith ".wait" then
                 begun.modify (file.fileName :: ·)
           finally
             run
-    let judged := ran.zip (commands.map (·.2.2))
+    let judged := ran.zip (commands.map (·.2))
     let out (verb : String) : HeldUp :=
       (ran.find? (·.args.startsWith verb)).getD
         { args := verb, waited := false, code := none, out := "", err := "" }
-    let typed ←
-      await s!"a capture of {renamed} to show what the sends typed" do
-          let screen ← e.out #["capture", renamed]
-          return has screen "text-21" && has screen "piped-42"
     let sized := (← e.info renamed "cols", ← e.info renamed "rows")
     let same := (← e.info renamed "pid") == pid
     expect
         (ready && pid.isSome && held && (failing judged).isEmpty && (← begun.get).isEmpty &&
-          typed &&
           sized == (some "90", some "25") &&
           has (out "capture").out "ready-2" &&
           has (out "start").err s!"session '{name}' is running" &&
           same)
         s!"each command that asks a stopped daemon for something says once that it waits, waits \
           past {pastSilenceMs / 1000} s, beginning no daemon, and does its work once the daemon \
-          runs again (failed {failing judged}, began {← begun.get}, typed={typed}, sized {sized}, \
-          same program={same})"
+          runs again (failed {failing judged}, began {← begun.get}, sized {sized}, same \
+          program={same})"
     let attachHeld ← stop
     let client ← e.spawn #["attach", renamed]
     let (told, shown) ←
@@ -1223,52 +1183,10 @@ private def busyChecks (e : Env) : IO Unit := do
         recs.contains ("status", Linger.Display.Status.name .unknown))
       "porcelain carries the name for a busy daemon"
   expect (socks == ["busy.sock"]) s!"busy daemon keeps its socket ({socks})"
-  expect ((← e.cli #["send", "busy", "echo x\n"]).1 == 0) "busy daemon still reachable afterwards"
+  expect ((← e.cli #["resize", "busy", "90", "25"]).1 == 0) "busy daemon still reachable afterwards"
   e.killAll #["busy"]
   let _ ←
     await s!"{e.dir}/busy.sock to go" (return !(← System.FilePath.pathExists s!"{e.dir}/busy.sock"))
-
-/-- The bytes of the text `stallDropped` sends, one frame, which a daemon whose program left
-unread all the input it holds drops whole. -/
-private def droppedText : Nat := 100000
-
-/-- The bytes of standard input `stallDropped` sends, 4 times what a daemon holds for its
-program. -/
-private def droppedPiped : Nat := 16777216
-
-/-- `count` bytes of lines of `y`, each 64 bytes long with its newline, as the flood's are, the last
-cut short with none. -/
-private def yLines (count : Nat) : String :=
-  String.join (List.replicate (count / 64) (String.ofList (List.replicate 63 'y') ++ "\n")) ++
-    String.ofList (List.replicate (count % 64) 'y')
-
-/-- The count of dropped bytes the standard error `err` of a send to the session `name` of `total`
-bytes tells, when it is exactly what linger's client says of that count (`sendAnswer`). -/
-private def droppedSaid (name : String) (total : Nat) (err : String) : Option Nat :=
-  let digits := (((err.splitOn " dropped ").drop 1).headD "").toList.takeWhile Char.isDigit
-  (String.ofList digits).toNat?.filter fun count =>
-    err == (sendAnswer name total (.confirmed count)).2
-
-/-- A send to the stalled session `stall`, whose program left unread all the input its daemon holds
-for it, of a text of one frame and of `droppedPiped` bytes of standard input, answers not done,
-saying how many of the bytes it sent the daemon dropped, as linger's client answers and says it
-(`sendAnswer`): all of the text, dropped whole, and of the standard input all but at most the room
-the daemon had left, less than one frame. -/
-private def stallDropped (e : Env) : IO Unit := do
-  let (textCode, _, textErr) ← e.cli #["send", "stall", yLines droppedText]
-  let (dropped, said) := sendAnswer "stall" droppedText (.confirmed droppedText)
-  expect (textCode == dropped && textErr == said)
-      s!"a send of {droppedText} bytes its daemon dropped whole answers not done, saying so \
-        (exit {textCode}, '{textErr.trimAscii.toString}')"
-  let piped ← sendPiped e "stall" (yLines droppedPiped)
-  let told := piped.bind fun (_, err) => droppedSaid "stall" droppedPiped err
-  expect
-      (piped.any (·.1 == dropped) &&
-        told.any fun count =>
-          count ≤ droppedPiped && droppedPiped < count + Linger.Session.Wire.maxPayload)
-      s!"a send of {droppedPiped} bytes of standard input past what its daemon holds answers not \
-        done, saying how many it dropped \
-        ({piped.map fun (code, err) => (code, err.trimAscii.toString)})"
 
 /-- Concurrent starts of one name, the runtime's bounds and what a daemon does under pressure:
 every check of the robust suite but those that run beside it in directories of their own. -/
@@ -1310,7 +1228,7 @@ private def mainChecks (e : Env) : IO Unit := do
   let (owners, shells) ← census
   expect (owners == 1) s!"exactly one daemon owns the name (got {owners})"
   expect (shells == 1) s!"exactly one shell (got {shells})"
-  expect ((← e.cli #["send", claim, "echo y\n"]).1 == 0) "the surviving session is reachable"
+  expect ((← e.cli #["resize", claim, "90", "25"]).1 == 0) "the surviving session is reachable"
   -- a lock file stays while a record names its name, as this session's checkpoint does,
   -- so ours must be among them. Listed BEFORE
   -- the flock probe, because `flock` opens the path with O_CREAT and would make
@@ -1382,9 +1300,10 @@ private def mainChecks (e : Env) : IO Unit := do
     expect (m.any fun (p, c) => p ≤ c && c == ptyInCap)
         "pending stayed within the cap, and the cap is Daemon.ptyInCap"
     expect (countFull log == 1) "logged once on the edge, not per dropped chunk"
-    expect ((← e.cli #["send", "stall", "echo x\n"]).1 == 0)
-        "the stalled session is still reachable"
-    stallDropped e
+    let (resizeRc, _, _) ← e.cli #["resize", "stall", "90", "25"]
+    let (sendRc, _, _) ← e.cli #["send", "stall", "echo x\n"]
+    expect (resizeRc == 0 && sendRc == 0)
+        s!"the stalled session is still reachable, and a send types there ({resizeRc}, {sendRc})"
     e.killAll #["stall"]
   else
     expect false "stall daemon started"
@@ -3056,13 +2975,11 @@ private def fullQueue (e : Env) : IO Unit := do
         s!"{listed} ({listing.trimAscii.toString.replace "\n" "; "})"
     let done := Linger.Os.Answer.code .done
     let asks : List (Ask × UInt32) :=
-      ([(#["capture", "full"], home, "", done), (#["resize", "full", "80", "24"], home, "", done),
-              (#["detach", "full"], home, "", done),
-              (#["send", "full", "echo sent-$((40+1))\n"], home, "", done),
-              (#["send", "full", "-"], home, "echo piped-$((40+2))\n", done),
-              (#["start", "full", "/bin/sh"], other, "", Linger.Os.Answer.code .notDone)] :
-            List (Array String × Array (String × Option String) × String × UInt32)).map
-        fun (args, extra, input, code) => ({ args, extra, input, says := waitsLine "full" }, code)
+      ([(#["capture", "full"], home, done), (#["resize", "full", "80", "24"], home, done),
+              (#["detach", "full"], home, done),
+              (#["start", "full", "/bin/sh"], other, Linger.Os.Answer.code .notDone)] :
+            List (Array String × Array (String × Option String) × UInt32)).map
+        fun (args, extra, code) => ({ args, extra, says := waitsLine "full" }, code)
     let claim ← IO.asTask (claimed e "full" other) Task.Priority.dedicated
     let claimSaid ← IO.mkRef (none : Option Linger.Session.Start.Report)
     let ran ←
@@ -3078,14 +2995,10 @@ private def fullQueue (e : Env) : IO Unit := do
       (ran.zip (asks.map (·.2))).filterMap fun (did, code) =>
         if did.waited && did.code == some code then none
         else some s!"{did.args}: waited={did.waited}, {did.code} {did.err.quote}"
-    let typed ←
-      await "a capture of full to show what the sends typed" do
-          let screen := (← e.cliEnv home #["capture", "full"]).2.1
-          return has screen "sent-41" && has screen "piped-42"
     expect
-        (ready && failed.isEmpty && typed && (ran.head?.any fun did => has did.out "full-2") &&
+        (ready && failed.isEmpty && (ran.head?.any fun did => has did.out "full-2") &&
           (ran.getLast?.any fun did => has did.err "session 'full' is running"))
-        s!"{waiting} (failed {failed}, typed={typed})"
+        s!"{waiting} (failed {failed})"
     let after ← e.info "full" "pid" home
     let said ← claimSaid.get
     expect (owned "full" said && program.isSome && after == program)

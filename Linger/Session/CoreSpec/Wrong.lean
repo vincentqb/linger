@@ -4008,7 +4008,7 @@ def savesShownEachTick {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
 
 /-- A wrong machine: `M`, which shows every connection a change of its session's saves, attached
 or not, as a daemon that told its whole roster would, so that a connection that never attached,
-as `ls` and `send` open, hears what only an attached client reads. The headline that a session
+as `ls` and `resize` open, hears what only an attached client reads. The headline that a session
 shows each attached client its saves as they change rejects it. -/
 @[expose]
 def savesShownToAll {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
@@ -4812,8 +4812,8 @@ def exitsAgain {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
       | _ => M.step s ev }
 
 /-- A wrong machine: `M`, which types every key a connection sends into the program's terminal,
-whatever the session's state, so that a `send` to a session that ended types into a terminal no
-program reads, and its client hears nothing of the ending. The headline that an ended session
+whatever the session's state, so that one that never attached types, once the session ended, into a
+terminal no program reads, and hears nothing of the ending. The headline that an ended session
 answers every request and touches nothing rejects it. -/
 @[expose]
 def typesAfterEnd {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=

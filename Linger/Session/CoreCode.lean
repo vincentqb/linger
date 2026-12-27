@@ -703,12 +703,12 @@ private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan)
     match s.ended with
     | some ending =>
       -- keys reach no program once the session ended: a control connection is told the ending,
-      -- as `send` is with no daemon, and an attached one is asked nothing
+      -- and an attached one is asked nothing
       (s, if c.attached then [] else ending.told.map (Effect.send c.id))
     | none =>
-      -- a watcher's keystrokes are dropped; a control connection (not attached, as `linger send`
-      -- opens) is writable, and an attached writer's input makes it the one active last; the text
-      -- of a paste's pieces it held goes first, as a paste
+      -- a watcher's keystrokes are dropped; a control connection (not attached, as an older
+      -- linger's `send` opens) is writable, and an attached writer's input makes it the one active
+      -- last; the text of a paste's pieces it held goes first, as a paste
       if c.mode == .readOnly then (s, [])
       else
         let r := if c.attached then freshen s c else (s, c, [])

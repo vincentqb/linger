@@ -4,24 +4,24 @@ import all Linger.App.CoreCode.Send
 
 /-! # What `send` answers
 
-`send` answers that it delivered what it wrote exactly when its daemon confirmed it, by the `done`
-that answers each `info` request written after its frames, and told it that it dropped none of it;
-that it could not find out when it wrote what the daemon did not confirm, with no drop told; that no
-session has the name, `missing`, when no daemon answers for it or its daemon says that its session
-ended, for both alike; and that it did not otherwise. -/
+`send` answers that it is done exactly when the session's holder said that the program was given
+every byte it was to send; that no session has the name when none has or the program ended before it
+was given any; that it could not find out only when the line ended before the holder said how many;
+and that it is not done otherwise. -/
 
 namespace Linger.App.Send
 
-/-- **`send` answers done exactly when its daemon confirmed all it wrote and dropped none of it**,
-that it could not find out when it wrote what the daemon did not confirm, with no drop told, that no
-session has the name when no daemon answers for it, and the same when its daemon says that its
-session ended, and not done otherwise. -/
+/-- **`send` answers done exactly when the program was given all it was to send**, that no session
+has the name when none has or the program ended before it was given any, not done when it ended
+before it was given them all, or `send` typed nothing, and that it could not find out of a line that
+ended before the holder said how many. -/
 theorem decide_answers :
-    (∀ dropped, decide (.confirmed dropped) = if dropped = 0 then .done else .refused) ∧
-      (∀ dropped why, decide (.cut dropped why) = .refused) ∧
-      (∀ dropped why,
-        decide (.unconfirmed dropped why) = if dropped = 0 then .unknown else .refused) ∧
-      decide .gone = .missing ∧
-      decide .ended = decide .gone := ⟨fun _ => rfl, fun _ _ => rfl, fun _ _ => rfl, rfl, rfl⟩
+    (∀ total count,
+        decide total (.typed count) =
+          if total ≤ count then .done else if count = 0 then .missing else .refused) ∧
+      (∀ total, decide total .cut = .unknown) ∧
+      (∀ total why, decide total (.refused why) = .refused) ∧
+      ∀ total, decide total .gone = .missing :=
+  ⟨fun _ _ => rfl, fun _ => rfl, fun _ _ => rfl, fun _ => rfl⟩
 
 end Linger.App.Send

@@ -793,8 +793,8 @@ def converseKeys (s : State) (ctx : Option (Option Id)) (key : Id) (strokes : Li
       | _, _ => converse s ctx key false (.ok (Session.Wire.keyFrames events))
     | none => converse s ctx key false (.ok (Session.Wire.keyFrames events))
 
-/-- The keys `session/input`'s `data` encodes in base64, as the input frames `send` cuts
-(`Wire.inputFrames`), or why not. -/
+/-- The keys `session/input`'s `data` encodes in base64, as input frames (`Wire.inputFrames`), or
+why not. -/
 def keyFrames (data : String) : Except String (List Session.Wire.Msg) :=
   match Base64.decode data.toList with
   | some bytes => .ok (Session.Wire.inputFrames bytes)

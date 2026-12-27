@@ -68,6 +68,11 @@ program what is written there, as it is. -/
 def openLine (id : String) : IO (Except Os.Connect.Failure UInt32) := do
   connectTo (← Paths.keysPath id)
 
+/-- Whether a connect that failed so is tried again, the session's queue of connections being full
+(`Process.again`), and else nothing there takes one. -/
+def queued (failure : Os.Connect.Failure) : Bool :=
+  Linger.Session.process.again (Linger.Session.process.unreached failure)
+
 /-- How an attach that has a connection to its session connects to it once more, each try once. -/
 structure Reaches where
   /-- To its worker (`reach`), once the connection it had ended. -/
@@ -191,17 +196,13 @@ def replyText (fallback : String) (bytes : List UInt8) : String :=
 client gone, an output that takes nothing: the process's `replyMs`, the hang bound (`patient`). -/
 def replySilenceMs : Int32 := Int32.ofNat Linger.Session.process.replyMs
 
-/-- Read frames until the daemon closes or the requested terminator arrives, the `dones`th `done`
-when it awaits several, decoding on from `dec`, what the conversation decoded before, and hand
-`told` each count of the connection's input the daemon says that it dropped (`Wire.Msg.dropped`),
-waiting for each as `waiting` waits, `silent` once it ended first. Output payloads stream to `sink`
-as they come (`capture` is such a stream), and each read of a reply that keeps coming renews the
-wait, which tells only that a daemon says nothing. -/
+/-- Read frames until the daemon closes or, with `untilDone`, says `done`, waiting for each as
+`waiting` waits, `silent` once it ended first. Output payloads stream to `sink` as they come
+(`capture` is such a stream), and each read of a reply that keeps coming renews the wait, which
+tells only that a daemon says nothing. -/
 private def drainReplies (fd : UInt32) (untilDone : Bool) (sink : ByteArray → IO Unit)
-    (waiting : Waiting) (dec : Decoder := Linger.Session.wire.start) (dones : Nat := 1)
-    (told : UInt32 → IO Unit := fun _ => pure ()) : IO Drained := do
-  let mut dec : Decoder := dec
-  let mut left := dones
+    (waiting : Waiting) : IO Drained := do
+  let mut dec : Decoder := Linger.Session.wire.start
   waiting.renew
   repeat
     unless ← waiting.ready fd POLLIN do
@@ -236,23 +237,18 @@ private def drainReplies (fd : UInt32) (untilDone : Bool) (sink : ByteArray → 
           return .exited (.saved signal)
         | .done =>
           if untilDone then
-            left := left - 1
-            if left == 0 then
-              return .done
+            return .done
         | .err msg =>
           return .refused (replyText "request refused" msg)
-        | .dropped bytes =>
-          told bytes
         | _ =>
           pure ()
 
 /-- Write `bytes` on the nonblocking connection `fd`, attempt after attempt as `Os.Write.next`
 decides after each, waiting as `waiting` waits each time the connection is full, as a stopped
 daemon's is once its buffer is: `none` once every byte is written, and otherwise how the
-conversation ended, `.lost` once its reader is gone and `.silent` once the wait ended first, and
-whether a byte of `bytes` was written before. -/
-def writeWithin (fd : UInt32) (bytes : ByteArray) (waiting : Waiting) :
-    IO (Option (Drained × Bool)) := do
+conversation ended, `.lost` once its reader is gone and `.silent` once the wait ended first. -/
+private def writeWithin (fd : UInt32) (bytes : ByteArray) (waiting : Waiting) :
+    IO (Option Drained) := do
   let mut off : Nat := 0
   waiting.renew
   repeat
@@ -268,11 +264,11 @@ def writeWithin (fd : UInt32) (bytes : ByteArray) (waiting : Waiting) :
       waiting.renew
     | .await =>
       unless ← waiting.ready fd POLLOUT do
-        return some (.silent, off > 0)
+        return some .silent
     | .done =>
       return none
     | .gone =>
-      return some (.lost "connection lost", off > 0)
+      return some (.lost "connection lost")
   return none
 
 /-- Write `m`'s complete frame on the nonblocking connection `fd` as `writeWithin` writes it, for at
@@ -282,7 +278,7 @@ Throws when the peer is gone, when it did not take the frame in that time and wh
 def sendMsg (fd : UInt32) (m : Msg) : IO Unit := do
   let waiting ← Waiting.quietly (some ((← monotonicMs) + Linger.Session.process.replyMs))
   let frame := ByteArray.mk (Linger.Session.wire.encode m).toArray
-  if let some (ended, _)← writeWithin fd frame waiting then
+  if let some ended← writeWithin fd frame waiting then
     match ended with
     | .lost why =>
       throw (IO.userError why)
@@ -296,30 +292,57 @@ attach's keys is, which drops none of them. Throws when the peer is gone or when
 def relayMsg (fd : UInt32) (m : Msg) : IO Unit :=
   writeAll fd (ByteArray.mk (Linger.Session.wire.encode m).toArray)
 
-/-- The frames of `ms` and then their fence, an `info` request, as one run of bytes: a daemon
-answers the `info`, ending its answer with `done`, only once it stepped every frame before it, as
-its framing releases a connection's messages in order (`framing_exact`). Written at once, the
-frames and their fence reach a daemon in one read when they fit one write of the connection, and
-the daemon steps them in one round, so that the `done` comes before any ending of the session the
-frames bring about. -/
-def fenced (ms : List Msg) : ByteArray :=
-  ByteArray.mk ((ms ++ [Msg.info]).flatMap Linger.Session.wire.encode).toArray
+/-- What the holder says on the line `fd` of its session's keyboard as it closes it, how many of the
+bytes typed there the program was given, waiting for it as `waiting` waits: none of a line that ended
+before it said so. -/
+private def lineCount (fd : UInt32) (waiting : Waiting) : IO (Option Nat) := do
+  let mut said := ByteArray.empty
+  waiting.renew
+  repeat
+    unless ← waiting.ready fd POLLIN do
+      return none
+    let some more := (← (read fd 64).toBaseIO).toOption.join | return none
+    said := said ++ more
+    if let some count := Session.talk.answered said then
+      return some count
+  return none
 
-/-- Await the `done` of each of `fences` fences written on `fd` whose answer has not come
-(`fenced`), decoding on from `dec`, what the connection decoded before, as `waiting` waits: how the
-conversation ended, `.done` once the last came, which confirms every frame written before its fence,
-and the most bytes of the connection's input the daemon said that it dropped (`Wire.Msg.dropped`),
-the count it tells being of all the connection's input, or `dropped`, the most it said before, when
-it said no more. -/
-def confirmed (fd : UInt32) (dec : Decoder) (fences : Nat) (waiting : Waiting)
-    (dropped : Nat := 0) : IO (Drained × Nat) := do
-  if fences == 0 then
-    return (.done, dropped)
-  let told ← IO.mkRef dropped
-  let ended ←
-    drainReplies fd true (fun _ => pure ()) waiting dec fences fun bytes =>
-        told.modify (max · bytes.toNat)
-  return (ended, ← told.get)
+/-- **Type on the line `fd` of a session's keyboard**, which its opener closes, `text`, or, with none,
+standard input as it comes, as the line takes it, and then no more (`Os.Shell.shutWrite`): how many
+bytes that was, and how many of them the holder says that the program was given, none of a line that
+ended before it said so. It waits for the holder to take the bytes and to say that as `waiting`
+waits, and for standard input with no timeout, reading it only once the line took what came before.
+
+A line that closes earlier is one whose program ended, or, with no count, whose holder did: one on
+which every byte that came was typed leaves the verdict to what standard input does next, whose end
+leaves the program given all that came, and one more byte does not. -/
+def typeOn (fd : UInt32) (text : Option ByteArray) (waiting : Waiting) : IO (Nat × Option Nat) := do
+  -- what the holder said of a line that closed, once it did
+  let type (bytes : ByteArray) : IO (Option (Option Nat)) := do
+    if (← writeWithin fd bytes waiting).isNone then
+      return none
+    return some (← lineCount fd waiting)
+  let mut total := 0
+  let mut closed : Option (Option Nat) := none
+  if let some bytes := text then
+    total := bytes.size
+    closed ← type bytes
+  else
+    while closed.all (· == some total) do
+      let line := if closed.isNone then fd else closedFd
+      let revs ← poll #[stdinFd, line] #[POLLIN, POLLIN] (-1)
+      if revs[1]! != 0 then
+        closed := some (← lineCount fd waiting)
+      else if revs[0]! != 0 then
+        let some bytes ← read stdinFd 65536 | break
+        total := total + bytes.size
+        if closed.isNone then
+          closed ← type bytes
+  if let some count := closed then
+    return (total, count)
+  -- a line that closed meanwhile takes no end, as macOS says, and has its count to read
+  discard <| (shutWrite fd).toBaseIO
+  return (total, ← lineCount fd waiting)
 
 /-- Send `m` on the nonblocking connection `fd`, on which its daemon answered `info`
 (`Inventory.meet`), and read its replies, the output they carry going to `sink`, waiting for the
@@ -328,7 +351,7 @@ keeps the connection and closes it. -/
 def oneShotOn (fd : UInt32) (m : Msg) (sink : ByteArray → IO Unit) (waiting : Waiting)
     (untilDone : Bool := true) : IO Drained := do
   let frame := ByteArray.mk (Linger.Session.wire.encode m).toArray
-  if let some (ended, _)← writeWithin fd frame waiting then
+  if let some ended← writeWithin fd frame waiting then
     return ended
   drainReplies fd untilDone sink waiting
 
@@ -657,11 +680,6 @@ private inductive Typing where
 private def Typing.fd : Typing → Option UInt32
   | .line fd _ => some fd
   | _ => none
-
-/-- Whether a connect that failed so is tried again, the session's queue of connections being full
-(`Process.again`), and else nothing there takes one. -/
-private def queued (failure : Os.Connect.Failure) : Bool :=
-  Linger.Session.process.again (Linger.Session.process.unreached failure)
 
 /-- Where what is typed goes, once it may go: on a line, which it opens, or in frames where there is
 no keyboard; none while the keyboard's queue of connections is full, for another try after
