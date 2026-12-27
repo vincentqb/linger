@@ -142,6 +142,19 @@ def expectMeasured (measured cond : Bool) (name : String) : IO Unit := do
   else
     printLine s!"SKIP {name}"
 
+/-- Play a check that bounds how long something takes, which a host under load overruns now and then
+and what the check is there to see overruns each time. Each play of `round` is given its number, to
+name what it makes, and what to end with: whether it was in time, whether all else held, and what
+says the check, `expect` or as it. A play that only its bound failed is played again, five in all
+at most. -/
+def inTime (round : Nat → (Bool → Bool → (Bool → IO Unit) → IO Unit) → IO Unit) : IO Unit := do
+  for play in List.range 5 do
+    let late ← IO.mkRef false
+    round play fun soon held say =>
+        if held && !soon && play < 4 then late.set true else say (held && soon)
+    unless ← late.get do
+      return
+
 /-- Util-linux's `prlimit`, which sets the limits of a running process on Linux and which macOS
 lacks: a check that sets a limit with it measures none where it is not there (`expectMeasured`). -/
 def prlimitPath : String := "/usr/bin/prlimit"
@@ -376,21 +389,65 @@ judgement of a pin a check signals a process it did not start through (`Os.Shell
 def ownIn (dirs : List String) (pid : UInt32) : IO Bool := do
   return setsIn dirs (← environOf pid)
 
-/-- Whether the process `pid` is stopped, as `ps` reports it on Linux and macOS alike: its state
-begins with `T`. -/
+/-- What the kernel tells of a process (`procOf`). -/
+structure Proc where
+  /-- The letter of its state: `T` while a signal has it stopped, and `Z` once it has ended and
+  waits to be reaped. -/
+  state : Char
+  /-- The process that reaps it, its parent. -/
+  parent : Nat
+  /-- Its process group. -/
+  group : Nat
+
+/-- What the kernel tells of the process `pid`: what `/proc/<pid>/stat` holds where the host tells
+it there, as Linux does, and elsewhere, as on macOS, what `ps` prints, since `ps` may read every
+process of the host to tell of one, for seconds on a busy host, longer than some deadlines a check
+waits on. `none` once the process is gone. -/
+def procOf (pid : UInt32) : IO (Option Proc) := do
+  let words ←
+    if ← procfs then
+      let .ok bytes ← (IO.FS.readBinFile s!"/proc/{pid}/stat").toBaseIO | return none
+      -- the state follows the process's name, which the last `)` ends
+      pure
+          (((String.fromUTF8? ⟨(bytes.toList.reverse.takeWhile (· != 41)).reverse.toArray⟩).getD
+                "").splitOn
+            " ")
+    else
+      let out ←
+        IO.Process.output
+            { cmd := "ps",
+              args := #["-o", "stat=", "-o", "ppid=", "-o", "pgid=", "-p", toString pid] }
+      pure (out.stdout.trimAscii.toString.splitOn " ")
+  match words.filter (· != "") with
+  | state :: parent :: group :: _ =>
+    let some parent := parent.toNat? | return none
+    let some group := group.toNat? | return none
+    return some { state := state.front, parent, group }
+  | _ =>
+    return none
+
+/-- Shell words that print the number that the field `field` of the `status` Linux keeps in `/proc`
+of the process `pid` names holds, and elsewhere, as on macOS, what `ps` prints of it as `keyword`:
+what a script asks as `procOf` does, for the same reason. They hold no single quote, so that a
+script in single quotes may hold them. -/
+def procWords (pid field keyword : String) : String :=
+  s!"$(sed -n \"s/^{field}:[^0-9]*\\([0-9]*\\).*/\\1/p\" /proc/{pid}/status 2> /dev/null || " ++
+    s!"ps -o {keyword}= -p {pid} | tr -d \" \")"
+
+/-- Whether the process `pid` is stopped (`Proc.state`). -/
 def stopped (pid : UInt32) : IO Bool := do
-  let out ← IO.Process.output { cmd := "ps", args := #["-o", "stat=", "-p", toString pid] }
-  return out.stdout.trimAscii.toString.startsWith "T"
+  return (← procOf pid).any (·.state == 'T')
 
 /-- Whether the process `pid` has ended: it is gone, or it has exited and waits to be reaped, a
-zombie, whose state `ps` reports as `Z` on Linux and macOS alike. `alive` counts a zombie as
-alive, so a check of an ending that asked it alone would wait on whoever reaps the process. -/
+zombie (`Proc.state`), and so has each other thread of it, which Linux names in `/proc`: a process
+that is killed reads as a zombie once its first thread exits, and its files, its sockets among them,
+close only once its last one does. `alive` counts a zombie as alive, so a check of an ending that
+asked it alone would wait on whoever reaps the process. -/
 def hasEnded (pid : UInt32) : IO Bool := do
-  if !(← alive pid) then
-    return true
-  let out ← IO.Process.output { cmd := "ps", args := #["-o", "stat=", "-p", toString pid] }
-  let state := out.stdout.trimAscii.toString
-  return state.isEmpty || state.startsWith "Z"
+  unless (← procOf pid).all (·.state == 'Z') do
+    return false
+  let threads ← (System.FilePath.readDir s!"/proc/{pid}/task").toBaseIO
+  return (threads.toOption.getD #[]).size ≤ 1
 
 /-- The number by which Linux's `/proc/<pid>/task/<tid>/syscall` names openat(2) on this host's
 architecture: 257 on x86-64, and 56 on arm64, which numbers its calls by the generic table; `none`
@@ -473,16 +530,12 @@ def whileStopped {α : Type} (held : Pin) (ms : Nat) (action : IO α) : IO (Hold
 
 /-- A hold, for `whileHeld`, of both locks of the session with ID `id` in the state directory
 `dir`, its socket's and its checkpoint's, as an offline reader holds them while it reads the
-session's files (`Paths.withSessionLock`): the first action takes them and says whether it took
+session's files (`Paths.withSessionLock`): the first action takes them once they are free, as the
+daemon of a session listed as ended frees them once its last write is over, and says whether it took
 both, and the second lets go of what the first took, as such a reader does once it has read, and
 says whether it held both. -/
 def nameHold (dir id : String) : IO (IO Bool × IO Bool) := do
   let held ← IO.mkRef ([] : List Int64)
-  let hold : IO Bool := do
-    IO.FS.createDirAll s!"{dir}/.locks"
-    let fds ← [s!"{dir}/{id}.lock", s!"{dir}/.locks/{id}.lock"].mapM (flock 0o600)
-    held.set fds
-    return fds.all (· ≥ 0)
   let release : IO Bool := do
     let fds ← held.get
     held.set []
@@ -490,6 +543,14 @@ def nameHold (dir id : String) : IO (IO Bool × IO Bool) := do
       if fd ≥ 0 then
         close fd.toUInt64.toUInt32
     return !fds.isEmpty && fds.all (· ≥ 0)
+  let hold : IO Bool := do
+    IO.FS.createDirAll s!"{dir}/.locks"
+    await s!"the locks of {id} to be free" do
+        held.set (← [s!"{dir}/{id}.lock", s!"{dir}/.locks/{id}.lock"].mapM (flock 0o600))
+        if (← held.get).all (· ≥ 0) then
+          return true
+        discard release
+        return false
   return (hold, release)
 
 /-- Whether a look at `p` that ended before `deadline`, on the monotonic clock, saw it hold: the
@@ -2033,29 +2094,41 @@ def Env.program (e : Env) (name : String) (extra : Array (String × Option Strin
 /-- The holder of the session `name` (`Linger.Session.Hold`), the process that keeps its program and
 its terminal, pinned (`Os.Shell.pin`) once judged one of this suite's own (`Env.owns`), which the
 caller closes. `linger ls` is answered over `<LINGER_DIR>/<name>.sock`, so the reply comes from this
-directory's daemon. Its `pid` is the program's, and the holder is the program's parent, read with
-`ps -o ppid=` (the same on Linux and macOS) while the program is pinned and owned (`Env.program`),
-and taken only once the pin still reaches it, so that the parent read is that program's, whose id no
-other process holds until it is reaped. `none` when no daemon answers, or when the program or its
-parent is not the suite's own. `getcwdOf` cannot identify it: `spawnDetached` does not chdir. Under
-the extra environment `extra`, the session is the one that environment's listing names. -/
+directory's daemon. Its `pid` is the program's, and the holder is the program's parent (`procOf`),
+read while the program is pinned and owned (`Env.program`), and taken only once the pin still
+reaches it, so that the parent read is that program's, whose id no other process holds until it is
+reaped. `none` when no daemon answers, or when the program or its parent is not the suite's own.
+`getcwdOf` cannot identify it: `spawnDetached` does not chdir. Under the extra environment `extra`,
+the session is the one that environment's listing names. -/
 def Env.holder (e : Env) (name : String) (extra : Array (String × Option String) := #[]) :
     IO (Option Pin) := do
   let some held ← e.program name extra | return none
   try
-    let out ← IO.Process.output { cmd := "ps", args := #["-o", "ppid=", "-p", toString held.pid] }
-    let some parent := out.stdout.trimAscii.toString.toNat? | return none
-    unless out.exitCode == 0 && 1 < parent && parent ≤ 0x7FFFFFFF && (← held.alive) do
+    let some { parent, .. } ← procOf held.pid | return none
+    unless 1 < parent && parent ≤ 0x7FFFFFFF && (← held.alive) do
       return none
     pin parent.toUInt32 (e.owns parent.toUInt32)
   finally
     held.close
 
-/-- The worker of the holder `holder`, which serves its session: its child that `ps` lists with the
-words that begin a worker (`Session.talk`); `none` while it has none, as between a worker's end and
-the next one's start, and of a daemon of a linger that serves its session itself, as those before
-step 607 do. -/
+/-- The worker of the holder `holder`, which serves its session: its child that runs with the words
+that begin a worker (`Session.talk`), found among the children Linux names in `/proc` of each thread
+of a process, where one that ends meanwhile may hide another, or else among the processes `ps`
+lists, every one of the host (`procOf`); `none` while it has none, as between a worker's end and the
+next one's start, and of a daemon of a linger that serves its session itself, as those before step
+607 do. -/
 def workerOf (holder : UInt32) : IO (Option UInt32) := do
+  let works (child : UInt32) : IO Bool := do
+    return ((← (cmdlineOf child).toBaseIO).toOption.getD []).contains "__work"
+  let named : IO (Option UInt32) := do
+    for thread in ← System.FilePath.readDir s!"/proc/{holder}/task" do
+      let children ← IO.FS.readFile (thread.path / "children")
+      if let some worker←
+          ((children.splitOn " ").filterMap (·.toNat?.map (·.toUInt32))).findM? works then
+        return some worker
+    return none
+  if let .ok (some worker)← named.toBaseIO then
+    return some worker
   let out ←
     IO.Process.output { cmd := "ps", args := #["-A", "-o", "pid=", "-o", "ppid=", "-o", "args="] }
   return (lines out.stdout).findSome? fun line =>

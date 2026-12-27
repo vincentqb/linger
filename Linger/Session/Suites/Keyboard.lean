@@ -31,16 +31,24 @@ private structure Attached where
   client : Verify.Harness.Client
   /-- What it has written so far. -/
   shown : IO.Ref ByteArray
-  /-- What reads its terminal to the end. -/
+  /-- Whether the check is done with it. -/
+  over : IO.Ref Bool
+  /-- What reads its terminal until it closes, or the check is done with it. -/
   reader : Task (Except IO.Error Unit)
 
-/-- Attach to the session `name`, with `options`. -/
+/-- Attach to the session `name`, with `options`. Its terminal is read for as long as it runs, since
+an attach whose terminal no one reads waits for it, and reads no more of what is typed. -/
 private def Attached.start (e : Env) (name : String) (options : Array String := #[]) :
     IO Attached := do
   let client ← e.spawn (#["attach"] ++ options ++ #[name])
   let shown ← IO.mkRef ByteArray.empty
-  let reader ← IO.asTask (discard <| client.readUntil shown (fun _ => false) 0 outlastMs) .dedicated
-  return { client, shown, reader }
+  let over ← IO.mkRef false
+  let follow : IO Unit := do
+    while !(← over.get) do
+      if (← poll #[client.fd] #[POLLIN] 50)[0]! != 0 then
+        let some bytes ← read client.fd 65536 | return
+        shown.modify (· ++ bytes)
+  return { client, shown, over, reader := ← IO.asTask follow .dedicated }
 
 /-- Wait for the attach to have written `text`, after the first `past` bytes it wrote. -/
 private def Attached.says (a : Attached) (text : String) (past : Nat := 0) : IO Bool :=
@@ -51,8 +59,16 @@ private def Attached.says (a : Attached) (text : String) (past : Nat := 0) : IO 
 /-- Wait for the attach to exit: its exit status, and all it wrote. -/
 private def Attached.ends (a : Attached) (what : String) : IO (Int64 × ByteArray) := do
   let code ← a.client.awaitExit what
+  -- one that hangs keeps its terminal open
+  a.over.set (code == -1)
   discard <| IO.wait a.reader
   return (code, ← a.shown.get)
+
+/-- Be done with the attach: end it, where it still runs, once nothing reads its terminal. -/
+private def Attached.bye (a : Attached) : IO Unit := do
+  a.over.set true
+  discard <| IO.wait a.reader
+  a.client.bye (sendDetach := false)
 
 /-- A shell's words that make its terminal raw, say `up` and write all that is typed to `typed`
 with `writer`, a program that reads its input to the end. -/
@@ -231,7 +247,7 @@ private def typedAcross (e : Env) : IO Unit := do
           s!"an attach stays through the ends of its session's workers, showing what the program \
             writes after, until its person detaches (shows {shows}, exit {code})"
     finally
-      attach.client.bye (sendDetach := false)
+      attach.bye
   finally
     e.killAll #[name]
 
@@ -257,7 +273,7 @@ private def interrupted (e : Env) : IO Unit := do
             s!"Ctrl-C typed at an attach interrupts the program while the session's worker is \
               stopped (heard {heard}, still stopped {still}, exit {code})"
       finally
-        attach.client.bye (sendDetach := false)
+        attach.bye
     finally
       served.close
   finally
@@ -316,7 +332,7 @@ private def leavesWhole (e : Env) : IO Unit := do
             s!"an attach detached right after a key leaves, and the program reads the key, though \
               the session's worker is stopped ({got.quote}, still stopped {still}, exit {code})"
       finally
-        attach.client.bye (sendDetach := false)
+        attach.bye
     finally
       served.close
   finally
@@ -370,7 +386,79 @@ private def heldBack (e : Env) : IO Unit := do
             bytes to read, and reads all of them once it reads, in order (read {got.size}, the \
             same: {got == pasted}; exit {code})"
     finally
-      attach.client.bye (sendDetach := false)
+      attach.bye
+  finally
+    e.killAll #[name]
+
+/-- A program that writes ten megabytes while its session's worker is stopped writes them all, and
+reads what is typed at an attach, before that worker does anything more. The session keeps the first
+of what it wrote and shows one line in place of the rest. With `ends`, the program ends meanwhile
+too, and the worker is killed, so that the next one tells how it ended; otherwise the worker goes
+on, and what the program writes next follows that line. -/
+private def runsOn (e : Env) (ends : Bool) : IO Unit := do
+  let name := if ends then "ends-unheard" else "runs-on"
+  let wrote := s!"{e.dir}/{name}.wrote"
+  let typed := s!"{e.dir}/{name}.typed"
+  let row := "a row of its output"
+  let script :=
+    s!"stty -echo; : > {shellQuote typed}; echo up; read -r line\n" ++
+      s!"yes '{row}' | head -c 10000000; : > {shellQuote wrote}\n" ++
+      s!"while read -r line; do echo \"$line\" >> {shellQuote typed}\n" ++
+      "[ \"$line\" = after ] && echo \"read $line\"; done; exit 7"
+  try
+    let (up, served) ← started e name #["/bin/sh", "-c", script]
+    try
+      let some worker := served.worker | throw (IO.userError s!"no worker of '{name}'")
+      let some program ← e.program name | throw (IO.userError s!"no program of '{name}'")
+      let attach ← Attached.start e name
+      try
+        let attached ← e.awaitClients name 1
+        let held :=
+          (← worker.signal sigstop) &&
+            (← await s!"the worker of {name} to stop" (stopped worker.pid))
+        attach.client.type "go\r"
+        let ran ← awaitPath wrote
+        attach.client.type "meanwhile\r"
+        let one ← reads name typed "meanwhile\n"
+        -- the round of the holder that read this began after the one that read that, which then read
+        -- what the terminal still held
+        attach.client.type "again\r"
+        let heard := one && (← reads name typed "meanwhile\nagain\n")
+        if ends then
+          attach.client.type "\x04"
+          discard <| await s!"the program of {name} to end" (hasEnded program.pid)
+        let still ← stopped worker.pid
+        expect (up && attached && held && ran && heard && still)
+            s!"a program that writes ten megabytes while its session's worker is stopped writes \
+              them all, and reads what is typed at an attach (wrote {ran}, read {heard}, still \
+              stopped {still})"
+        discard <| worker.signal (if ends then sigkill else sigcont)
+        unless ends do
+          -- the holder keeps what the program writes again once the worker took what it kept
+          discard <| attach.says Crash.skipped
+          attach.client.type "after\r"
+          discard <| attach.says "read after"
+          attach.client.type "\x04"
+        let (code, shown) ← attach.ends s!"the attach of {name} to exit"
+        let told := hasText shown s!"session '{name}' ended (status 7)"
+        -- the rows it kept, of which the loss cut the last, the line in place of the rest, and what
+        -- the program wrote then
+        let (kept, rest) :=
+          ((lines (← e.out #["capture", "--history", name])).filter (· != "")).span
+            (· != Crash.skipped)
+        let whole :=
+          kept.length > 1000 && kept.dropLast.all (· == row) && kept.all (row.startsWith ·)
+        expect
+            (whole && rest == Crash.skipped :: (if ends then [] else ["read after"]) && code == 7 &&
+              told)
+            s!"{if ends then "the next worker" else "that worker, once it goes on,"} shows one \
+              line in place of the output that the session lost, and tells how the program ended \
+              ({kept.length} rows kept, whole {whole}, then {rest.take 5}; exit {code})"
+      finally
+        attach.bye
+        program.close
+    finally
+      served.close
   finally
     e.killAll #[name]
 
@@ -400,7 +488,7 @@ private def watchedAcross (e : Env) : IO Unit := do
           s!"a read-only attach shows its session again once its worker was killed, and types \
             nothing (shows {again}, read {got.quote}, exit {code})"
     finally
-      attach.client.bye (sendDetach := false)
+      attach.bye
   finally
     e.killAll #[name]
 
@@ -455,7 +543,7 @@ private def endedAway (e : Env) (gone : Bool) : IO Unit := do
               tells how it ended{if gone then ", its session gone by then" else ""} (shows {shows}, \
               exit {code})"
       finally
-        attach.client.bye (sendDetach := false)
+        attach.bye
         program.close
     finally
       served.close
@@ -480,7 +568,7 @@ private def detachedElsewhere (e : Env) : IO Unit := do
             !hasText shown "connection lost")
           s!"an attach another command detaches leaves as one its person detaches (exit {code})"
     finally
-      attach.client.bye (sendDetach := false)
+      attach.bye
   finally
     e.killAll #[name]
 
@@ -583,15 +671,19 @@ def losingSession (base : String) (turns : List String) : IO UInt32 := do
 the order they were opened: all that comes before a mark typed on a line of its own. -/
 private def typedAt (base : String) : IO String := do
   let mark := "\x00"
+  let marks (text : String) : Nat := (text.splitOn mark).length
+  let text ← IO.mkRef (← readText s!"{base}.typed")
+  let before := marks (← text.get)
   let .ok fd ← unixConnect s!"{base}.keys" | throw (IO.userError s!"{base} has no keyboard")
   try
     writeAll fd mark.toUTF8
     discard <|
         await s!"the fixture session at {base} to read a mark" do
-          return (← readText s!"{base}.typed").endsWith mark
+          text.set (← readText s!"{base}.typed")
+          return before < marks (← text.get)
   finally
     close fd
-  return (← readText s!"{base}.typed").replace mark ""
+  return (← text.get).replace mark ""
 
 /-- Give `attach`, which the fixture session at `base` has, one size after another, each once the
 session heard of the one before: by then the attach went more than once around its loop, and passed
@@ -626,7 +718,7 @@ private def besideLosing {α : Type} (e : Env) (name : String) (turns : List Str
       let (code, shown) ← attach.ends s!"the attach of {name} to exit"
       return (made, code, shown, ← readText s!"{base}.attaches", ← typedAt base)
     finally
-      attach.client.bye (sendDetach := false)
+      attach.bye
   finally
     reapOrKill session 0
     for suffix in ["sock", "keys"] do
@@ -682,7 +774,7 @@ def run : IO UInt32 :=
   Env.suite "keyboard" fun e => do
     together
         [linesServed e, sentFirst e, typedAcross e, interrupted e, reopened e, leavesWhole e,
-          heldBack e, watchedAcross e, endedAway e false, endedAway e true, detachedElsewhere e,
-          lostConnections (← e.apart "lost")]
+          heldBack e, runsOn e false, runsOn e true, watchedAcross e, endedAway e false,
+          endedAway e true, detachedElsewhere e, lostConnections (← e.apart "lost")]
 
 end Linger.Session.Suites.Keyboard

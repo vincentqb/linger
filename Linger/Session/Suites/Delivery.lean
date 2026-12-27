@@ -1242,6 +1242,106 @@ def failedWorkers (dir : String) : IO Unit := do
     IO.FS.removeFile path
     retireKept child
 
+/-- A holder leaves its program's output unread while its worker is behind, for no longer at once
+than it has patience for (`Session.holder.patience`), and loses none of it. The check plays the
+program, which writes all that its terminal takes, and the worker, which takes what it was told a
+while after it is as far behind as the holder reads ahead, four times, together longer than that
+patience, and then takes no more. The holder reads on once the worker took it, and no sooner but
+once its patience ran out, as it does at last, and tells the worker all that the program wrote. -/
+def behindWorker : IO Unit := do
+  let waits := [300, 300, 300, 300]
+  let child ← startKept "sleep" #["300"] true
+  let (term, program) ← socketPair
+  let (ours, theirs) ← socketPair
+  -- the output the worker was told, how much of it its rounds took, how many bytes its items are
+  -- that it has yet to take, and how many rounds it said
+  let told ← IO.mkRef ByteArray.empty
+  let took ← IO.mkRef 0
+  let behind ← IO.mkRef 0
+  let said ← IO.mkRef 0
+  let worker : IO Unit := do
+    let say (word : Session.Hold.Said) : IO Unit := do
+      for chunk in Session.talk.say word do
+        writeAll theirs chunk
+    say (.here "worker")
+    let mut waits := waits
+    let mut items := 0
+    let mut part := ByteArray.empty
+    repeat
+      let some bytes ← read theirs 65536 | return
+      let some (words, rest) := Session.talk.told (part ++ bytes)
+        | throw (IO.userError "delivery/behind: the holder told what is no word")
+      part := rest
+      for word in words do
+        if let .item note := word then
+          items := items + 1
+          behind.modify (· + note.size)
+          for event in (Session.eventNotes.events note).getD [] do
+            if let .ptyOut output := event then
+              told.modify (· ++ ByteArray.mk output.toArray)
+      if Session.Hold.readAhead ≤ (← behind.get) then
+        if let ms :: later := waits then
+          discard <| nap ((← monotonicMs) + ms) ms
+          said.modify (· + 1)
+          behind.set 0
+          took.set (← told.get).size
+          say (.round { took := items })
+          items := 0
+          waits := later
+  try
+    let hears ← IO.asTask worker .dedicated
+    let (written, holds, sooner, on) ←
+      try
+        for fd in [term, program, ours] do
+          setNonblock fd
+        let mut h : Holding :=
+          { id := "behind", own := "/bin/false", kept := Session.holder.begin "" true .empty,
+            ptyFd := term, program := { pid := child.pid }, handed := #[], chan := some ours }
+        let output := ByteArray.mk ((Array.range 65536).map fun i => UInt8.ofNat (i % 251))
+        let mut written := ByteArray.empty
+        -- for how many milliseconds the holder stopped reading, each time it did, and whether it
+        -- ever read on before its patience ran out with no round of the worker's to let it
+        let mut holds : List Nat := []
+        let mut since : Option Nat := none
+        let mut sooner := false
+        let mut on := false
+        let deadline := (← monotonicMs) + hangMs
+        while !on && (← monotonicMs) < deadline do
+          -- far less than a late worker loses, however slow the host is
+          if written.size < (← took.get) + Session.Hold.lateAhead / 4 then
+            if let .wrote n← write program output 0 then
+              written := written ++ output.extract 0 n
+          if since.isNone && !Session.holder.reads h.kept then
+            since := some (← monotonicMs)
+          h ← h.round
+          if let some began := since then
+            if Session.holder.reads h.kept then
+              holds := holds ++ [(← monotonicMs) - began]
+              since := none
+              sooner := sooner || (← said.get) < (holds.filter (· < Session.holder.patience)).length
+          on := (← said.get) == waits.length && 2 * Session.Hold.readAhead ≤ (← behind.get)
+        unless on do
+          hung "the holder to read on past a worker that takes nothing"
+        while
+          ((← poll #[term] #[POLLIN] 0)[0]! != 0 || !h.out.isEmpty) && (← monotonicMs) < deadline do
+          h ← h.round
+        pure (written, holds, sooner, on)
+      finally
+        close ours
+    -- the holder's end, closed with a word of the worker's unread, resets the worker's
+    if let .error err← IO.wait hears then
+      IO.println s!"delivery/behind: the worker read no more: {err}"
+    IO.println
+        s!"delivery/behind: {written.size} bytes written, and the holder stopped reading for \
+          {holds} ms"
+    expect on "delivery/behind/reads-on"
+    expect (!holds.isEmpty && !sooner) "delivery/behind/no-sooner"
+    expect ((← told.get) == written) "delivery/behind/whole"
+  finally
+    for fd in [term, program, theirs] do
+      close fd
+    retireKept child
+
 /-- The probe of `signal-after`, in a process of its own, since a process makes its signal pipe once
 (`Os.Shell.signalPipe`): a worker's loop that has ended, then a signal. It makes its signal pipe and
 runs the loop (`Daemon.run`) over a session whose program has ended and which has no connection, so
@@ -1307,10 +1407,12 @@ def signalAfter (dir : String) : IO Unit := do
   expect (status == some 0 || status == some 3) "delivery/signal-after/heard"
   expect (status == some 0) "delivery/signal-after/pipe-only"
 
-/-- The checks of the delivery suite that wait out a grace, a slow reader, an ending or naps, which
-run beside the rest (`together`): each runs its own daemon at a socket of its own. -/
+/-- The checks of the delivery suite that wait out a grace, a slow reader, an ending, naps or a
+holder's patience, which run beside the rest (`together`): each runs its own daemon at a socket of
+its own. -/
 private def waiting : List String :=
-  ["close-grace", "shutdown-grace", "slow-reader", "ending-bound", "failed-workers", "serve"]
+  ["close-grace", "shutdown-grace", "slow-reader", "ending-bound", "failed-workers", "behind",
+    "serve"]
 
 /-- The delivery suite, or only the check named `only`. -/
 def run (only : Option String := none) : IO UInt32 := do
@@ -1327,7 +1429,8 @@ def run (only : Option String := none) : IO UInt32 := do
             ("ending-socket", endingSocket), ("ending-input", endingInput),
             ("ending-bound", endingBound), ("terminal-close", terminalClose),
             ("closed-once", closedOnce), ("failed-round", failedRound),
-            ("failed-workers", failedWorkers), ("signal-after", signalAfter)] :
+            ("failed-workers", failedWorkers), ("behind", fun _ => behindWorker),
+            ("signal-after", signalAfter)] :
           List (String × (String → IO Unit))).map
       fun (name, check) => (name, fun e => check e.dir)
   let checks := checks ++ [("serve", serveTail)]

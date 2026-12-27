@@ -399,11 +399,16 @@ private def owedWhole : IO Unit := do
       s!"what a client is owed is taken up whole, however much it is \
         ({taken.exitCode}, {taken.stdout.quote}, {taken.stderr.quote})"
 
+/-- The line a session shows in place of output it lost (`Hold.gapLine`). -/
+def skipped : String :=
+  (String.fromUTF8? (ByteArray.mk (Hold.gapLine.filter (0x20 ≤ ·)).toArray)).getD ""
+
 /-- What a worker does with the items that waited as it began, told to it here in its holder's
 place. It steps each in a round of its own, says before that round that it steps that item alone,
 and admits no client until it stepped them all; it then takes the items that came later together.
 Once three workers ended, each as it stepped the first alone, it passes that one over when it is
-output, and says nothing of it; it passes over no other item, and never the program's end. -/
+output, and shows the line that says so in its place; it passes over no other item, and never the
+program's end. -/
 private def stepsAlone (e : Env) : IO Unit := do
   let path := s!"{e.dir}/alone.sock"
   let listener ← unixListen path
@@ -449,9 +454,9 @@ private def stepsAlone (e : Env) : IO Unit := do
     expect (first == each && third == each)
         s!"a worker steps each item that waited as it began alone, and says so before it does \
           ({first}; {third})"
-    expect (fourth == (["took 1", "alone", "took 1", "took 2"], [0, 0, 1], "bcd"))
-        s!"a worker passes over the output at which three workers ended, and nothing after it \
-          ({fourth})"
+    expect (fourth == (each.1, each.2.1, s!"{skipped}\nbcd"))
+        s!"a worker passes over the output at which three workers ended, saying so in its place, \
+          and nothing after it ({fourth})"
     expect (ending.1.take 2 == ["alone", "took 1"])
         s!"a worker passes over no ending of the program, whatever ended at it ({ending})"
   finally
@@ -494,6 +499,8 @@ private def waitingCommands (e : Env) : IO Unit := do
           ({sendRc}, {got.quote}; {sendSaid.quote})"
     let killSays := (Linger.App.client.killSays name .held).getD ""
     let (killWaited, killRc, killSaid) ← across #["kill", name] killSays
+    -- a kill is answered before the session's last writes are over
+    discard <| await s!"the holder of {name} to end" (hasEnded holder)
     let record ← endOf e name
     expect
         (!killSays.isEmpty && killWaited && killRc == some 0 &&
@@ -520,6 +527,8 @@ private def unheardEnd (e : Env) : IO Unit := do
       let ended ← await "the program to have ended" (hasEnded program.pid)
       let killed ← killWorker e holder
       let (code, said) ← wait.finish s!"the wait for {name} to end"
+      -- a wait is answered before the session's last writes are over
+      discard <| await s!"the holder of {name} to end" (hasEnded holder)
       let record ← endOf e name
       expect
           (startRc == 0 && ended && killed.isSome && code == some 137 &&

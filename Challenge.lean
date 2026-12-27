@@ -6375,6 +6375,12 @@ theorem holder_tells_rejects_blaming_items :
     ¬Hold.HolderTells Session.eventNotes (Hold.Holder.blamesItems Session.holder) := by sorry
 
 @[kills holder_tells]
+theorem holder_tells_rejects_losing_untold :
+    ¬Hold.HolderTells Session.eventNotes
+        (Hold.Holder.losesUntold Session.eventNotes Session.holder) := by
+  sorry
+
+@[kills holder_tells]
 theorem holder_tells_rejects_forgetting_discard :
     ¬Hold.HolderTells Session.eventNotes (Hold.Holder.forgetsDiscard Session.holder) := by sorry
 
@@ -6447,54 +6453,57 @@ theorem worker_follows_rejects_no_nap :
 theorem worker_follows_rejects_ending_too :
     ¬Hold.WorkerFollows Session.eventNotes (Hold.Holder.endsToo Session.holder) := by sorry
 
-theorem no_item_sticks : Hold.NoItemSticks Session.eventNotes Session.holder Session.worker := by
-  sorry
+theorem program_never_held : Hold.ProgramNeverHeld Session.eventNotes Session.holder := by sorry
 
-@[kills no_item_sticks]
-theorem no_item_sticks_rejects_reading_never :
-    ¬Hold.NoItemSticks Session.eventNotes (Hold.Holder.readsNever Session.holder)
-        Session.worker := by
-  sorry
+@[kills program_never_held]
+theorem program_never_held_rejects_reading_never :
+    ¬Hold.ProgramNeverHeld Session.eventNotes (Hold.Holder.readsNever Session.holder) := by sorry
 
-@[kills no_item_sticks]
-theorem no_item_sticks_rejects_reading_always :
-    ¬Hold.NoItemSticks Session.eventNotes (Hold.Holder.readsAlways Session.holder)
-        Session.worker := by
-  sorry
+@[kills program_never_held]
+theorem program_never_held_rejects_reading_always :
+    ¬Hold.ProgramNeverHeld Session.eventNotes (Hold.Holder.readsAlways Session.holder) := by sorry
+
+@[kills program_never_held]
+theorem program_never_held_rejects_waiting_for_good :
+    ¬Hold.ProgramNeverHeld Session.eventNotes (Hold.Holder.waitsForGood Session.holder) := by sorry
+
+@[kills program_never_held]
+theorem program_never_held_rejects_waiting_long :
+    ¬Hold.ProgramNeverHeld Session.eventNotes (Hold.Holder.waitsLong Session.holder) := by sorry
+
+@[kills program_never_held]
+theorem program_never_held_rejects_late_for_good :
+    ¬Hold.ProgramNeverHeld Session.eventNotes (Hold.Holder.lateForGood Session.holder) := by sorry
+
+theorem no_item_sticks : Hold.NoItemSticks Session.worker := by sorry
 
 @[kills no_item_sticks]
 theorem no_item_sticks_rejects_taking_none :
-    ¬Hold.NoItemSticks Session.eventNotes Session.holder
-        (Hold.Worker.takesNone Session.worker) := by
-  sorry
+    ¬Hold.NoItemSticks (Hold.Worker.takesNone Session.worker) := by sorry
 
 @[kills no_item_sticks]
 theorem no_item_sticks_rejects_taking_all :
-    ¬Hold.NoItemSticks Session.eventNotes Session.holder (Hold.Worker.takesAll Session.worker) := by
-  sorry
+    ¬Hold.NoItemSticks (Hold.Worker.takesAll Session.worker) := by sorry
 
 @[kills no_item_sticks]
 theorem no_item_sticks_rejects_taking_all_soon :
-    ¬Hold.NoItemSticks Session.eventNotes Session.holder
-        (Hold.Worker.takesAllSoon Session.worker) := by
-  sorry
+    ¬Hold.NoItemSticks (Hold.Worker.takesAllSoon Session.worker) := by sorry
 
 @[kills no_item_sticks]
 theorem no_item_sticks_rejects_passing_nothing :
-    ¬Hold.NoItemSticks Session.eventNotes Session.holder
-        (Hold.Worker.passesNothing Session.worker) := by
-  sorry
+    ¬Hold.NoItemSticks (Hold.Worker.passesNothing Session.worker) := by sorry
 
 @[kills no_item_sticks]
 theorem no_item_sticks_rejects_passing_ends :
-    ¬Hold.NoItemSticks Session.eventNotes Session.holder
-        (Hold.Worker.passesEnds Session.worker) := by
-  sorry
+    ¬Hold.NoItemSticks (Hold.Worker.passesEnds Session.worker) := by sorry
 
 @[kills no_item_sticks]
 theorem no_item_sticks_rejects_passing_on :
-    ¬Hold.NoItemSticks Session.eventNotes Session.holder (Hold.Worker.passesOn Session.worker) := by
-  sorry
+    ¬Hold.NoItemSticks (Hold.Worker.passesOn Session.worker) := by sorry
+
+@[kills no_item_sticks]
+theorem no_item_sticks_rejects_passing_untold :
+    ¬Hold.NoItemSticks (Hold.Worker.passesUntold Session.worker) := by sorry
 
 theorem upgrade_continues (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat)
     (keeps : Os.Exec.Keeps exec) :

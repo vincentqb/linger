@@ -418,11 +418,11 @@ else
 fi
 # shellcheck disable=SC2086  # each skip count is a number
 ./.lake/build/bin/suites --suites \
-  manager:174 delivery:61 attach:153:$attach_skips agent:92:$agent_skips \
+  manager:174 delivery:64 attach:153:$attach_skips agent:92:$agent_skips \
   resume:98:$resume_skips watch:53 title:19:$title_skips graphics:9 robust:87:$robust_skips \
   interop:78:$interop_skips recipes:35 status:51 terminal:41 overview:80:$overview_skips \
   remote:106:$remote_skips shells:3 identity:82 \
-  quiet:7:$quiet_skips upgrade:62:$upgrade_skips crash:27:$crash_skips keyboard:17 rename:24 \
+  quiet:7:$quiet_skips upgrade:63:$upgrade_skips crash:27:$crash_skips keyboard:21 rename:24 \
   api:13 serve:94:$serve_skips table:47 takeover:9:$takeover_skips \
   || fail "live suites (see $logs/linger-*.out)"
 defaults_after="$(default_listing)"

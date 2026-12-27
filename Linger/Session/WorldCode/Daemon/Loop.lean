@@ -969,10 +969,10 @@ known. -/
 private def Rt.alone (rt : Rt M) : Bool := decide (rt.taken < rt.waited)
 
 /-- Take from what the holder told as many items as the round takes (`Worker.takes`), and give the
-events they are, in the order it read them. The worker says before it steps one that waited as it
-began that it does so alone, and one that ended several workers in a row, each as it stepped it
-alone, is passed over when it is output or a notification, as the log then says
-(`Worker.passesOver`). -/
+events the session steps for them, in the order it read them (`Worker.steps`). The worker says before
+it steps one that waited as it began that it does so alone, and one that ended several workers in a
+row, each as it stepped it alone, is passed over when it is output or a notification, as the log then
+says. -/
 private def Rt.takeItems (rt : Rt M) : IO (Rt M × List Event) := do
   -- it looks at the one it steps alone and at no other, so that many that wait cost no round more
   let ahead := if rt.alone then rt.items.first 1 else rt.items.toList
@@ -983,14 +983,16 @@ private def Rt.takeItems (rt : Rt M) : IO (Rt M × List Event) := do
     (ahead.take n).mapM
       Session.eventNotes.events | throw (IO.userError "its holder told an item this image does not read")
   let events := events.flatten
-  let kept := events.filter (!Session.worker.passesOver rt.deaths rt.taken ·)
-  if kept.length < events.length then
-    report
-        s!"linger: passing over {(ahead.headD .empty).size} bytes of what the program wrote, \
-          at which {rt.deaths} workers in a row ended"
+  let steps := events.flatMap (Session.worker.steps rt.deaths rt.taken)
   let rt ←
-    if rt.alone && !kept.isEmpty then
-      rt.say .alone
+    if rt.alone then
+      do
+        -- only the item it starts with is ever passed over
+        if rt.taken == 0 && Session.eventNotes.note steps != Session.eventNotes.note events then
+          report
+              s!"linger: passing over {(ahead.headD .empty).size} bytes of what the program wrote, \
+                at which {rt.deaths} workers in a row ended"
+        rt.say .alone
     else
       pure rt
   let ended :=
@@ -1000,7 +1002,7 @@ private def Rt.takeItems (rt : Rt M) : IO (Rt M × List Event) := do
   return ({ rt with
         items := rt.items.drop n, taken := rt.taken + n, ended := rt.ended || ended,
         round := { rt.round with took := rt.round.took + n } },
-      kept)
+      steps)
 
 /-- Whether an upgrade waits for nothing but the connections' framers: its probe has answered, and
 the image may end, as the session's process says (`Process.fenceDecides`, `Disk.Fence.exit`), its
@@ -1023,12 +1025,13 @@ until an event or its first deadline (`Session.pollTimeout`): the session's next
 that runs is late, the next try to start those threads, a retired transport's drain, admission's
 retry and the next refresh. The end of a write or a probe that runs off the loop is an event
 (`Writers.bell`), which the next round collects before it sleeps. While a connection's framer holds
-a message, an item waits, or the round holds events it collected before it polls, a transport that
-failed and what it heard of the session's saves (`collectSave`, `lateSave`), it does not sleep. The
-caller may bound the wait with `limitMs`, as a release that holds the name (`release`) and a suite
-that drives the round by hand do. A connection is read only while its framer holds nothing, and each
-gives one release of its framer a round (`framing_exact`); while an upgrade waits for the framers,
-no connection is read and none is admitted (`upgradeAsked`).
+a message, an item waits, an upgrade waits for no write (`Rt.replacing`), or the round holds events
+it collected before it polls, a transport that failed and what it heard of the session's saves
+(`collectSave`, `lateSave`), it does not sleep. The caller may bound the wait with `limitMs`, as a
+release that holds the name (`release`) and a suite that drives the round by hand do. A connection
+is read only while its framer holds nothing, and each gives one release of its framer a round
+(`framing_exact`); while an upgrade waits for the framers, no connection is read and none is
+admitted (`upgradeAsked`).
 
 What the program writes and tells, a stop its holder hears and the program's end come from the
 holder, as items, in the order it read them (`Rt.takeItems`), and while one that waited as the
@@ -1054,7 +1057,8 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
   let rt ← collectFinal (← collectRecord { rt with failed := [] })
   -- an upgrade that waits for the framers reads from no connection and admits none, and so does a
   -- round that steps one item alone
-  let waiting := rt.alone || (← rt.replacing)
+  let replacing ← rt.replacing
+  let waiting := rt.alone || replacing
   let mut deadlines : List Nat := (M.wake rt.st).toList ++ rt.saveLateAt.toList
   if let some limit := limitMs then
     deadlines := (now + limit) :: deadlines
@@ -1071,8 +1075,9 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
   if rt.conns.any fun c => Session.framer.holds c.framer && c.reads then
     deadlines := now :: deadlines
   -- the round steps the events it holds without waiting: a quiet session's poll would hold them,
-  -- and what they tell the session's clients, until some other event or the next refresh
-  if !held.isEmpty || rt.items.size != 0 then
+  -- and what they tell the session's clients, until some other event or the next refresh; and it
+  -- takes up at once an upgrade that waited for a write whose end, no event, it just collected
+  if !held.isEmpty || rt.items.size != 0 || replacing then
     deadlines := now :: deadlines
   deadlines := (rt.refreshedAt.getD now + P.refreshMs) :: deadlines
   let accepting := rt.conns.length < maxClients && rt.acceptAfter.all (now ≥ ·) && !waiting

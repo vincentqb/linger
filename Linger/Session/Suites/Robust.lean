@@ -1705,49 +1705,49 @@ the name until its writes are over (`last_write_decides`), answering `wait` with
 capture with the screen the program left, from memory. The save of that screen, asked once the
 ending was told, failed here, its temporary file gone (`readFifo`), which the daemon's log reports,
 and what it carried holds that screen. -/
-private def lateFinal (e : Env) : IO Unit := do
-  let name := "late-final"
-  let fifo := s!"{e.dir}/{name}.final.tmp"
-  let sink := s!"{e.dir}/{name}.read"
-  let what :=
-    "a program's ending is told at once while the disk holds up its final screen, and its daemon \
+private def lateFinal (e : Env) : IO Unit :=
+  inTime fun play tell => do
+    let name := s!"late-final{play}"
+    let fifo := s!"{e.dir}/{name}.final.tmp"
+    let sink := s!"{e.dir}/{name}.read"
+    let what :=
+      "a program's ending is told at once while the disk holds up its final screen, and its daemon \
       holds the name, answering with that screen, until the write is over"
-  let (startRc, _, _) ←
-    e.cli #["start", name, "/bin/sh", "-c", "read x; echo final-$((40+2)); exit 3"]
-  let made ← plantFifo fifo
-  holding e name fifo what fun daemon => do
-      let viewer ← e.spawn #["attach", "--read-only", name]
-      let (watched, told, toldMs, viewerCode) ←
-        try
-          let watching ← e.awaitClients name 1
-          let shown ← IO.mkRef ByteArray.empty
-          let began ← Os.Shell.monotonicMs
-          let (sendRc, _, _) ← e.cli #["send", name, "go\n"]
-          let told ← viewer.awaitText shown (hasText · "ended (status 3)")
-          let toldMs := (← Os.Shell.monotonicMs) - began
-          pure (watching && sendRc == 0, told, toldMs, ← viewer.awaitExit)
-        finally
-          viewer.bye (sendDetach := false)
-      let (waitRc, _, _) ← e.cli #["wait", name]
-      let captured := has (← e.out #["capture", name]) "final-42"
-      let held ← daemon.alive
-      let read ← readFifo fifo sink
-      let freed ← await s!"the daemon of {name} to let the name go" (gone daemon)
-      let failed := has (← e.log name) "saving the final screen failed"
-      let saved ← screenShows sink "final-42"
-      expect
-          (startRc == 0 && made && watched && told && toldMs < Linger.Session.Disk.lateMs &&
-            viewerCode == 3 &&
-            waitRc == 3 &&
-            captured &&
-            held &&
-            read == some 0 &&
-            freed &&
-            failed &&
-            saved)
-          s!"{what} (told={told} in {toldMs} ms, viewer {viewerCode}, wait {waitRc}, \
+    let (startRc, _, _) ←
+      e.cli #["start", name, "/bin/sh", "-c", "read x; echo final-$((40+2)); exit 3"]
+    let made ← plantFifo fifo
+    holding e name fifo what fun daemon => do
+        let viewer ← e.spawn #["attach", "--read-only", name]
+        let (watched, told, toldMs, viewerCode) ←
+          try
+            let watching ← e.awaitClients name 1
+            let shown ← IO.mkRef ByteArray.empty
+            let began ← Os.Shell.monotonicMs
+            let (sendRc, _, _) ← e.cli #["send", name, "go\n"]
+            let told ← viewer.awaitText shown (hasText · "ended (status 3)")
+            let toldMs := (← Os.Shell.monotonicMs) - began
+            pure (watching && sendRc == 0, told, toldMs, ← viewer.awaitExit)
+          finally
+            viewer.bye (sendDetach := false)
+        let (waitRc, _, _) ← e.cli #["wait", name]
+        let captured := has (← e.out #["capture", name]) "final-42"
+        let held ← daemon.alive
+        let read ← readFifo fifo sink
+        let freed ← await s!"the daemon of {name} to let the name go" (gone daemon)
+        let failed := has (← e.log name) "saving the final screen failed"
+        let saved ← screenShows sink "final-42"
+        tell (toldMs < Linger.Session.Disk.lateMs)
+            (startRc == 0 && made && watched && told && viewerCode == 3 && waitRc == 3 &&
+              captured &&
+              held &&
+              read == some 0 &&
+              freed &&
+              failed &&
+              saved)
+            (expect ·
+              s!"{what} (told={told} in {toldMs} ms, viewer {viewerCode}, wait {waitRc}, \
           captured={captured}, held={held}, read={read}, freed={freed}, failed={failed}, \
-          saved={saved})"
+          saved={saved})")
 
 /-- A program that ends by itself while a save holds the disk's writer, its end record's, which the
 disk holds up (`stallRecord`), is told ended at once (`loop_off_disk`): the save of its final screen
@@ -1757,56 +1757,56 @@ write still holds the writer. Once it is over, the final screen is on disk befor
 the name go, the record says how the program ended, and a capture shows that screen with no daemon
 to answer. Only `/proc` shows that a thread of the daemon waits in its open of the FIFO as the
 program ends (`waitsInOpen`): where there is none, the check says SKIP. -/
-private def toldBehindSave (e : Env) : IO Unit := do
-  let name := "told-behind"
-  let fifo := s!"{e.dir}/{name}.end.tmp"
-  let what :=
-    "a program's ending is told at once while a save holds the disk's writer, and its final \
+private def toldBehindSave (e : Env) : IO Unit :=
+  inTime fun play tell => do
+    let name := s!"told-behind{play}"
+    let fifo := s!"{e.dir}/{name}.end.tmp"
+    let what :=
+      "a program's ending is told at once while a save holds the disk's writer, and its final \
       screen is on disk before its daemon lets the name go"
-  let stalled ← stallRecord e name "read y; echo final-$((40+2)); exit 3"
-  holding e name fifo what fun daemon => do
-      let waits ←
-        match ← waitsInOpen daemon.pid with
-        | none =>
-          pure none
-        | some _ =>
-          some <$>
-              await s!"a thread of the daemon of {name} to wait in its open of {fifo}"
-                (return (← waitsInOpen daemon.pid) == some true)
-      let viewer ← e.spawn #["attach", "--read-only", name]
-      let (watched, told, toldMs, viewerCode) ←
-        try
-          let watching ← e.awaitClients name 1
-          let shown ← IO.mkRef ByteArray.empty
-          let began ← Os.Shell.monotonicMs
-          let (sendRc, _, _) ← e.cli #["send", name, "go\n"]
-          let told ← viewer.awaitText shown (hasText · "ended (status 3)")
-          let toldMs := (← Os.Shell.monotonicMs) - began
-          pure (watching && sendRc == 0, told, toldMs, ← viewer.awaitExit)
-        finally
-          viewer.bye (sendDetach := false)
-      -- as the ending is told, the write still holds the disk's writer
-      let still ← waitsInOpen daemon.pid
-      let held ← daemon.alive
-      let read ← readFifo fifo s!"{e.dir}/{name}.read"
-      let freed ← await s!"the daemon of {name} to let the name go" (gone daemon)
-      let kept ← screenShows s!"{e.dir}/{name}.final" "final-42"
-      let recorded ← recordEnded s!"{e.dir}/{name}.end" 3
-      let after := has (← e.out #["capture", name]) "final-42"
-      expectMeasured waits.isSome
-          (stalled && waits != some false && watched && told &&
-            toldMs < Linger.Session.Disk.lateMs &&
-            viewerCode == 3 &&
-            still != some false &&
-            held &&
-            read == some 0 &&
-            freed &&
-            kept &&
-            recorded &&
-            after)
-          s!"{what} (stalled={stalled}, waits in its open={waits} and then {still}, told={told} in \
+    let stalled ← stallRecord e name "read y; echo final-$((40+2)); exit 3"
+    holding e name fifo what fun daemon => do
+        let waits ←
+          match ← waitsInOpen daemon.pid with
+          | none =>
+            pure none
+          | some _ =>
+            some <$>
+                await s!"a thread of the daemon of {name} to wait in its open of {fifo}"
+                  (return (← waitsInOpen daemon.pid) == some true)
+        let viewer ← e.spawn #["attach", "--read-only", name]
+        let (watched, told, toldMs, viewerCode) ←
+          try
+            let watching ← e.awaitClients name 1
+            let shown ← IO.mkRef ByteArray.empty
+            let began ← Os.Shell.monotonicMs
+            let (sendRc, _, _) ← e.cli #["send", name, "go\n"]
+            let told ← viewer.awaitText shown (hasText · "ended (status 3)")
+            let toldMs := (← Os.Shell.monotonicMs) - began
+            pure (watching && sendRc == 0, told, toldMs, ← viewer.awaitExit)
+          finally
+            viewer.bye (sendDetach := false)
+        -- as the ending is told, the write still holds the disk's writer
+        let still ← waitsInOpen daemon.pid
+        let held ← daemon.alive
+        let read ← readFifo fifo s!"{e.dir}/{name}.read"
+        let freed ← await s!"the daemon of {name} to let the name go" (gone daemon)
+        let kept ← screenShows s!"{e.dir}/{name}.final" "final-42"
+        let recorded ← recordEnded s!"{e.dir}/{name}.end" 3
+        let after := has (← e.out #["capture", name]) "final-42"
+        tell (toldMs < Linger.Session.Disk.lateMs)
+            (stalled && waits != some false && watched && told && viewerCode == 3 &&
+              still != some false &&
+              held &&
+              read == some 0 &&
+              freed &&
+              kept &&
+              recorded &&
+              after)
+            (expectMeasured waits.isSome ·
+              s!"{what} (stalled={stalled}, waits in its open={waits} and then {still}, told={told} in \
           {toldMs} ms, viewer {viewerCode}, held={held}, read={read}, freed={freed}, kept={kept}, \
-          recorded={recorded}, after={after})"
+          recorded={recorded}, after={after})")
 
 /-- A daemon whose write the disk holds up (`stallRecord`) sleeps until that write ends, and looks at
 no clock to hear of it (`Shell.Daemon.Writers.bell`): over a second it wakes for what its session is
@@ -1851,56 +1851,55 @@ the session (`loop_off_disk`), sooner than a write is called late (`Session.Disk
 the write is over, failed here, its temporary file gone (`readFifo`), which the daemon's log
 reports, the daemon lets the name go, what the write carried holds the session's terminal, and the
 end record says that the signal saved it. -/
-private def lateCheckpoint (e : Env) : IO Unit := do
-  let name := "late-ckpt"
-  let fifo := s!"{e.dir}/{name}.ckpt.tmp"
-  let sink := s!"{e.dir}/{name}.read"
-  let what :=
-    "a session a signal saved is told saved at once and keeps its name until its checkpoint's \
+private def lateCheckpoint (e : Env) : IO Unit :=
+  inTime fun play tell => do
+    let name := s!"late-ckpt{play}"
+    let fifo := s!"{e.dir}/{name}.ckpt.tmp"
+    let sink := s!"{e.dir}/{name}.read"
+    let what :=
+      "a session a signal saved is told saved at once and keeps its name until its checkpoint's \
       write is over"
-  let (startRc, _, _) ←
-    e.cli #["start", name, "/bin/sh", "-c", "echo saved-$((40+2)); exec sleep 1000"]
-  let shown ← e.awaitCapture name "saved-42"
-  let made ← plantFifo fifo
-  holding e name fifo what fun daemon => do
-      let began ← Os.Shell.monotonicMs
-      let signalled ← daemon.signal 15
-      let saved ←
-        await s!"the daemon of {name} to say that a signal saved it"
-            (return (← e.info name "saved") == some "15")
-      let savedMs := (← Os.Shell.monotonicMs) - began
-      let held ← daemon.alive
-      let read ← readFifo fifo sink
-      let freed ← await s!"the daemon of {name} to let the name go" (gone daemon)
-      let failed := has (← e.log name) "checkpoint save failed"
-      let kept ← screenShows sink "saved-42"
-      let record ← recordAt s!"{e.dir}/{name}.end"
-      let recorded :=
-        match record with
-        | some (.saved 15) => true
-        | _ => false
-      expect
-          (startRc == 0 && shown && made && signalled && saved &&
-            savedMs < Linger.Session.Disk.lateMs &&
-            held &&
-            read == some 0 &&
-            freed &&
-            failed &&
-            kept &&
-            recorded)
-          s!"{what} (saved={saved} in {savedMs} ms, held={held}, read={read}, freed={freed}, \
-          failed={failed}, kept={kept}, recorded={recorded})"
+    let (startRc, _, _) ←
+      e.cli #["start", name, "/bin/sh", "-c", "echo saved-$((40+2)); exec sleep 1000"]
+    let shown ← e.awaitCapture name "saved-42"
+    let made ← plantFifo fifo
+    holding e name fifo what fun daemon => do
+        let began ← Os.Shell.monotonicMs
+        let signalled ← daemon.signal 15
+        let saved ←
+          await s!"the daemon of {name} to say that a signal saved it"
+              (return (← e.info name "saved") == some "15")
+        let savedMs := (← Os.Shell.monotonicMs) - began
+        let held ← daemon.alive
+        let read ← readFifo fifo sink
+        let freed ← await s!"the daemon of {name} to let the name go" (gone daemon)
+        let failed := has (← e.log name) "checkpoint save failed"
+        let kept ← screenShows sink "saved-42"
+        let record ← recordAt s!"{e.dir}/{name}.end"
+        let recorded :=
+          match record with
+          | some (.saved 15) => true
+          | _ => false
+        tell (savedMs < Linger.Session.Disk.lateMs)
+            (startRc == 0 && shown && made && signalled && saved && held && read == some 0 &&
+              freed &&
+              failed &&
+              kept &&
+              recorded)
+            (expect ·
+              s!"{what} (saved={saved} in {savedMs} ms, held={held}, read={read}, freed={freed}, \
+          failed={failed}, kept={kept}, recorded={recorded})")
 
 /-- A save of a session's checkpoint the disk holds up past its deadline is told late while the
 daemon waits for it, and no longer once it lands (`saves_told`): once the session's first save has
 landed, and the real-time clock has passed the second it was asked in, its end record is stalled as
 `stallRecord` stalls it, a write that holds the disk's writer, and a detach at a size the session
 did not have asks a save, which waits behind that write. No sooner than `Disk.lateMs` after the
-detach, the daemon wakes with nobody asking it anything, where `/proc` counts its wakeups, and the
-first `info` after that says that the save is late and that none failed, as the session still says
-as the record's write is let go; once that write goes on and fails (`readFifo`), the save lands: the
-record says that it is no longer late and that none failed, and dates the last save later than the
-first. -/
+detach, the daemon wakes with nobody asking it anything, where `/proc` counts its wakeups from
+before then, and the first `info` after that says that the save is late and that none failed, as the
+session still says as the record's write is let go; once that write goes on and fails (`readFifo`),
+the save lands: the record says that it is no longer late and that none failed, and dates the last
+save later than the first. -/
 private def lateSaveTold (e : Env) : IO Unit := do
   let name := "late-save"
   let fifo := s!"{e.dir}/{name}.end.tmp"
@@ -1930,7 +1929,10 @@ private def lateSaveTold (e : Env) : IO Unit := do
       let left ← e.awaitClients name 0
       let pids ← Quiet.processes e name
       let slept ← await s!"the daemon of {name} to sleep" (Quiet.asleep pids)
-      let sleeping ← Quiet.wakeups pids
+      let count ← Quiet.wakeups pids
+      -- one that began once the save was due to be late may have missed the wakeup
+      let sleeping :=
+        if (← Os.Shell.monotonicMs) < began + Linger.Session.Disk.lateMs then count else none
       let woke ←
         await s!"the daemon of {name} to wake by itself" do
             return sleeping.isNone || (← Quiet.wakeups pids) != sleeping
@@ -2599,46 +2601,47 @@ first save, which its loop asks for and which blocks in its open of the FIFO, is
 here (`readFifo`), which the daemon's log reports, the session saves again, by a save that makes its
 temporary file afresh, and then tells no save late or failed, and the checkpoint on disk holds what
 the program wrote. -/
-private def unheldStart (e : Env) : IO Unit := do
-  let name := "unheld-start"
-  let fifo := s!"{e.dir}/{name}.ckpt.tmp"
-  let ckpt := s!"{e.dir}/{name}.ckpt"
-  let what :=
-    "a start whose saves the disk holds up answers at once that its program runs, which reads \
+private def unheldStart (e : Env) : IO Unit :=
+  inTime fun play tell => do
+    let name := s!"unheld-start{play}"
+    let fifo := s!"{e.dir}/{name}.ckpt.tmp"
+    let ckpt := s!"{e.dir}/{name}.ckpt"
+    let what :=
+      "a start whose saves the disk holds up answers at once that its program runs, which reads \
       its input, and its session tells its save late until one lands"
-  let made ← plantFifo fifo
-  let began ← Os.Shell.monotonicMs
-  let (startRc, _, startErr) ←
-    e.cli #["start", name, "/bin/sh", "-c", "read x; echo begun-$((40+2)); exec sleep 1000"]
-  let startMs := (← Os.Shell.monotonicMs) - began
-  holding e name fifo what fun _ => do
-      let (sendRc, _, _) ← e.cli #["send", name, "go\n"]
-      let shown ← e.awaitCapture name "begun-42"
-      let late ←
-        await s!"the daemon of {name} to say that its save is late"
-            (return (← e.info name "savelate") == some "true")
-      let lateMs := (← Os.Shell.monotonicMs) - began
-      let unsaved := !(← System.FilePath.pathExists ckpt) && (← e.info name "lastsave").isNone
-      let read ← readFifo fifo s!"{e.dir}/{name}.read"
-      let landed ←
-        await s!"a save of {name} to land"
-            (return
-              (← e.info name "lastsave").isSome && (← e.info name "savelate") == some "false" &&
-                (← e.info name "savefailed") == some "false")
-      let logged := has (← e.log name) "checkpoint save failed"
-      let kept ← screenShows ckpt "begun-42"
-      expect
-          (made && startRc == 0 && startMs < Linger.Session.Disk.lateMs && sendRc == 0 && shown &&
-            late &&
-            lateMs ≥ Linger.Session.Disk.lateMs &&
-            unsaved &&
-            read == some 0 &&
-            landed &&
-            logged &&
-            kept)
-          s!"{what} (start {startRc} in {startMs} ms {startErr.quote}, send {sendRc}, \
+    let made ← plantFifo fifo
+    let began ← Os.Shell.monotonicMs
+    let (startRc, _, startErr) ←
+      e.cli #["start", name, "/bin/sh", "-c", "read x; echo begun-$((40+2)); exec sleep 1000"]
+    let startMs := (← Os.Shell.monotonicMs) - began
+    holding e name fifo what fun _ => do
+        let (sendRc, _, _) ← e.cli #["send", name, "go\n"]
+        let shown ← e.awaitCapture name "begun-42"
+        let late ←
+          await s!"the daemon of {name} to say that its save is late"
+              (return (← e.info name "savelate") == some "true")
+        let lateMs := (← Os.Shell.monotonicMs) - began
+        let unsaved := !(← System.FilePath.pathExists ckpt) && (← e.info name "lastsave").isNone
+        let read ← readFifo fifo s!"{e.dir}/{name}.read"
+        let landed ←
+          await s!"a save of {name} to land"
+              (return
+                (← e.info name "lastsave").isSome && (← e.info name "savelate") == some "false" &&
+                  (← e.info name "savefailed") == some "false")
+        let logged := has (← e.log name) "checkpoint save failed"
+        let kept ← screenShows ckpt "begun-42"
+        tell (startMs < Linger.Session.Disk.lateMs)
+            (made && startRc == 0 && sendRc == 0 && shown && late &&
+              lateMs ≥ Linger.Session.Disk.lateMs &&
+              unsaved &&
+              read == some 0 &&
+              landed &&
+              logged &&
+              kept)
+            (expect ·
+              s!"{what} (start {startRc} in {startMs} ms {startErr.quote}, send {sendRc}, \
           shown={shown}, late={late} after {lateMs} ms, unsaved={unsaved}, read={read}, \
-          landed={landed}, logged={logged}, kept={kept})"
+          landed={landed}, logged={logged}, kept={kept})")
 
 /-- A start whose first write, its running record, the disk holds up, a FIFO at the record's
 temporary file (`plantFifo`), waits for it however long it takes, saying so in its session's log,

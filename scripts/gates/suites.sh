@@ -38,8 +38,8 @@
 #   the program of a session, which the target of an upgrade ends before it runs linger and which
 #   its parent, the session's holder or the image an older daemon became, has yet to reap
 #   (`endFirst`);
-#   the remote suite's transports, which signal their parent once `ps` says it still is, a
-#   window as wide as `ps` takes, in which that parent could end and its pid go to another.
+#   the remote suite's transports, which signal their parent once the system says it still is
+#   (`parentIs`), a window in which that parent could end and its pid go to another.
 # The list spells each `kill` as `k[i]ll`, which the gate above does not take for a signal.
 signals_re='(^|[^[:alnum:]_."-])(Os[.]Shell[.])?(kill|signalGroup)[[:space:]]+([(][^()]*[)]|[[:alnum:]_.]*[[:alnum:]_])[[:space:]]+([(][^()]*[)]|[[:alnum:]_.]*[[:alnum:]_])([[:space:]]*$|[)]|[[:space:]]+do$)|[[:alnum:]_][.]kill([[:space:]]*$|[)])|kill([[:space:]]+(-[[:alnum:]]+|-s[[:space:]]+[[:upper:]]+))*[[:space:]]+[^[:space:]$]*[$][^$]'
 signals_got="$(code_grep "$signals_re" 'Verify/*.lean' 'Linger/*/Suites/*.lean' 'Linger/*/WorldCode/Checks.lean' \

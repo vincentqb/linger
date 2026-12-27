@@ -162,9 +162,14 @@ failed, ending within ten seconds of their start or before they served, the next
 tenth of a second, which doubles while they keep failing, up to a second, and runs the holder's own
 binary and the one that last served in turn. A worker takes what waited for it as it began one piece
 at a time, so output or a notification at which three workers in a row ended is known, and passed
-over, as the log says. For the next worker the holder keeps in memory, and in no file, the session
-as its worker last packed it and what the program wrote and was sent since, a megabyte or little
-more, and, of what is typed, what the program has yet to read. A holder never changes while its
+over, as the log says. A worker that falls behind a program slows it, as any terminal does, but for
+a second at once at most: the holder reads 64 KiB ahead of its worker, leaves what the program then
+writes in its terminal, and after that second reads on, though the worker is stopped or starved,
+until one catches up. It keeps 4 MiB for them, and the session shows the line
+`[linger skipped some output here]` in place of what it did not keep, or of output passed over. For
+the next worker the holder keeps in memory, and in no file, the session as its worker last packed it
+and what the program wrote and was sent since, a megabyte or little more while its worker keeps up,
+and, of what is typed, what the program has yet to read. A holder never changes while its
 program runs, and one that ends, as by SIGKILL, takes its program's terminal with it: its worker
 saves the session to resume and tells nobody that it ended, so `ls` lists it as `(resumable)`, and
 `wait` exits 125.

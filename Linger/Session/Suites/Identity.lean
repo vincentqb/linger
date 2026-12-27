@@ -185,9 +185,10 @@ starts of the name that the session ended. Once the daemon each start began says
 the name's locks (`claimWaitLine`) and has a look waiting for its answer, the check answers those
 looks at once, so that they look again together, and lets the name go as the first of them does,
 as a daemon lets it go: its daemon lock, then its socket, then the name's locks. Whether the round
-went so, and what each start answered. -/
+went so, whether it let the name go before any start could have waited for its locks as long as one
+does (`Process.claimWaitMs`), and what each start answered. -/
 private def freedRound (e : Env) (name : String) (starts : Nat) :
-    IO (Bool × List (Option UInt32 × String)) := do
+    IO (Bool × Bool × List (Option UInt32 × String)) := do
   let socket := s!"{e.dir}/{name}.sock"
   let (hold, release) ← pathsHold [s!"{e.dir}/{name}.lock", s!"{e.dir}/.locks/{name}.lock"]
   let (holdDaemon, releaseDaemon) ← pathsHold [s!"{e.dir}/.locks/{name}.daemon"]
@@ -208,6 +209,7 @@ private def freedRound (e : Env) (name : String) (starts : Nat) :
     let listener ← unixListen socket
     listening.set (some listener)
     setNonblock listener
+    let began ← monotonicMs
     begun.set (← (List.replicate starts #["start", name, "/bin/sh"]).mapM (e.beside ·))
     let answer (fd : UInt32) : IO Unit := do
       Linger.Session.Shell.Client.sendMsg fd (.infoReply "saved\t15\n".toUTF8.toList)
@@ -231,8 +233,9 @@ private def freedRound (e : Env) (name : String) (starts : Nat) :
       discard <| (answer asked).toBaseIO
     let again := (← poll #[listener] #[POLLIN] hangMs.toInt32)[0]! != 0
     let freed ← letGo
+    let soon := (← monotonicMs) < began + Linger.Session.process.claimWaitMs
     let answers ← (← begun.get).mapM (·.finish s!"a start of {name} to end")
-    return (held && together && again && freed, answers)
+    return (held && together && again && freed, soon, answers)
   finally
     for asked in ← pending.get do
       close asked
@@ -245,12 +248,18 @@ name (`Daemon.savedLine`), at whatever moment of that it looks (`claimRetry`): a
 daemon lock go and then stops listening, so a start may find the lock held and then nobody
 answering, and takes that for a daemon of another directory, which owns the session, only while the
 lock is held still. A start's look is at that moment for a tenth of a millisecond, so `freedRound`
-lets the name go while a dozen starts look at once. -/
+lets the name go while a dozen starts look at once. A round that a slow host drew out past a start's
+own wait says nothing of that moment, and is played again. -/
 private def freedChecks (e : Env) : IO Unit := do
   let name := "freed"
   let starts := 12
   let _ ← saveTerminal e name
-  let rounds ← (List.range 6).mapM fun _ => freedRound e name starts
+  let rounds ← IO.mkRef ([] : List (Bool × List (Option UInt32 × String)))
+  for _ in List.range 6 do
+    inTime fun _ tell => do
+        let (meant, soon, answers) ← freedRound e name starts
+        tell soon meant fun ok => rounds.modify (· ++ [(ok, answers)])
+  let rounds ← rounds.get
   let amiss :=
     rounds.map fun (_, answers) =>
       answers.filter fun (code, said) =>

@@ -76,7 +76,7 @@ open Os.Shell
 /-- The program the session runs: one line `tick:<n>:<parent>:<terminal>` every tenth of a
 second, with no blank in it, so the client's repaint of a row shows it as written. -/
 def ticker : String :=
-  "i=0; while :; do i=$((i+1)); echo \"tick:$i:$(ps -o ppid= -p $$ | tr -d ' '):$(tty)\"; " ++
+  s!"i=0; while :; do i=$((i+1)); echo \"tick:$i:{procWords "$$" "PPid" "ppid"}:$(tty)\"; " ++
     "sleep 0.1; done"
 
 /-- The ticks a client's output shows, in order: each counter with the parent and terminal its
@@ -1858,6 +1858,18 @@ private def savesShown (e : Env) (next : String) : IO Unit := do
     discard <| (IO.FS.removeDir tmp).toBaseIO
     e.killAll #[name]
 
+/-- A target for an upgrade of the session `name` that runs `next`, and the file it writes to once
+`next` answered which formats it reads. -/
+private def telling (e : Env) (name next : String) : IO (String × String) := do
+  let target := s!"{e.dir}/{name}-linger"
+  let probed := s!"{e.dir}/{name}.probed"
+  IO.FS.writeFile target
+      ("#!/bin/bash\ncase \" $* \" in\n" ++
+        s!"*' __handoff-formats '*) {shellQuote next} \"$@\" && echo answered >> {shellQuote probed}; exit ;;\n" ++
+        s!"esac\nexec {shellQuote next} \"$@\"\n")
+  discard <| IO.Process.output { cmd := "chmod", args := #["+x", target] }
+  return (target, probed)
+
 /-- An upgrade waits for a write of the session's under way: the exec that replaces an image ends
 each of its threads first, and one that waits on a disk ends only once its write does. The save the
 last detach asks goes into a FIFO that nothing reads, as into a disk that holds it up. An upgrade
@@ -1867,14 +1879,8 @@ private def unsavedUpgrade (e : Env) (next : String) : IO Unit := do
   let name := "unsaved"
   let socket := s!"{e.dir}/{name}.sock"
   let tmp := s!"{e.dir}/{name}.ckpt.tmp"
-  let probed := s!"{e.dir}/{name}.probed"
-  let target := s!"{e.dir}/{name}-linger"
   try
-    IO.FS.writeFile target
-        ("#!/bin/bash\ncase \" $* \" in\n" ++
-          s!"*' __handoff-formats '*) {shellQuote next} \"$@\" && echo answered >> {shellQuote probed}; exit ;;\n" ++
-          s!"esac\nexec {shellQuote next} \"$@\"\n")
-    discard <| IO.Process.output { cmd := "chmod", args := #["+x", target] }
+    let (target, probed) ← telling e name next
     let (startRc, _, _) ← e.cli #["start", name, "/bin/cat"]
     let first ← awaitPath s!"{e.dir}/{name}.ckpt"
     let planted ← plantFifo tmp
@@ -1919,6 +1925,51 @@ private def unsavedUpgrade (e : Env) (next : String) : IO Unit := do
     freeFifo tmp
     e.killAll #[name]
 
+/-- An upgrade that waited for a write goes on as soon as that write ends, however quiet the session
+is and though the write's end tells the session nothing: the record the program's bell asks goes
+into a FIFO that nothing reads (`plantFifo`), and once it is read the upgrade is answered, before
+the session's next save, the one thing left to wake its daemon (`State.nextTick`). -/
+private def unrecordedUpgrade (e : Env) (next : String) : IO Unit := do
+  let name := "unrecorded"
+  let tmp := s!"{e.dir}/{name}.end.tmp"
+  let ckpt : System.FilePath := s!"{e.dir}/{name}.ckpt"
+  let savedAt : IO (Option IO.FS.SystemTime) :=
+    return (← ckpt.metadata.toBaseIO).toOption.map (·.modified)
+  try
+    let (target, probed) ← telling e name next
+    let (startRc, _, _) ←
+      e.cli #["start", name, "/bin/sh", "-c", "read x; printf '\\007'; exec sleep 1000"]
+    let first ← awaitPath ckpt.toString
+    let planted ← plantFifo tmp
+    let (sentRc, _, _) ← e.cli #["send", name, "go\n"]
+    let rung ←
+      await s!"the daemon of {name} to say that it saw the bell"
+          (return (← e.info name "asks") == some "true")
+    let asked ← IO.asTask (askUpgrade s!"{e.dir}/{name}.sock" target) Task.Priority.dedicated
+    let answered ←
+      await s!"{target} to answer its probe" (return has (← readText probed) "answered")
+    -- the daemon hears of the answer before the write ends
+    let served ← (List.range 5).mapM fun _ => return (← e.info name "asks") == some "true"
+    let waited := !(← IO.hasFinished asked)
+    let before ← savedAt
+    let read ← readFifo tmp tmp
+    let answer ← IO.ofExcept (← IO.wait asked)
+    let soon := before.isSome && (← savedAt) == before
+    let after ← e.daemonPid name
+    expect
+        (startRc == 0 && first && planted && sentRc == 0 && rung && answered && served.all id &&
+          waited &&
+          read == some 0 &&
+          answer.isNone &&
+          soon &&
+          (← imageOf (after.getD 0)).all (· == next))
+        s!"an upgrade asked while the disk holds the session's record up goes on as that write \
+          ends, though nothing else wakes the daemon (waited={waited}, {read}, {answer}, before \
+          its next save={soon})"
+  finally
+    freeFifo tmp
+    e.killAll #[name]
+
 /-- A kill that waits for its session's program, here one that ignores the hang-up, goes on waiting
 across an upgrade: the session's holder counts what kills asked, so the next kill ends the program
 by force (`stops_exactly`), and both answer that it is done. -/
@@ -1956,7 +2007,8 @@ def run : IO UInt32 :=
           repaintUpgrade (← e.apart "string") next, keptChecks (← e.apart "kept") next,
           refreshChecks (← e.apart "refresh") next, unreadUpgrade (← e.apart "unread") next,
           probedEnd (← e.apart "probed"), savesShown (← e.apart "saves") next,
-          unsavedUpgrade (← e.apart "unsaved") next, killedChecks (← e.apart "killed") next,
+          unsavedUpgrade (← e.apart "unsaved") next,
+          unrecordedUpgrade (← e.apart "unrecorded") next, killedChecks (← e.apart "killed") next,
           handedOver (← e.apart "handed") next, handedUnpiped (← e.apart "handed-unpiped") next,
           handedUnloaded (← e.apart "handed-unloaded") next,
           handedLockless (← e.apart "handed-lockless") next]

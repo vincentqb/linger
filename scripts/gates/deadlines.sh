@@ -26,7 +26,9 @@
 # nothing of the verdict; a holder's share of a lock, a sweep's of the names lock, sweepMs (5 s,
 # half of what a rename waits for it, lockWaitMs), after which the sweep starts no write, so that a
 # rename that began to wait as the sweep took the lock has half its wait left, and tells the writes
-# it did not start, which the next listing makes, deciding nothing of them.
+# it did not start, which the next listing makes, deciding nothing of them; a program's wait for its
+# session's worker, heldMs (1 s), after which its holder reads what it writes whatever the worker
+# does, and which decides nothing of the worker, that another replaces only once it ended.
 dl_hang="$(sed -n 's/^def hangMs : Nat := \([0-9][0-9]*\)$/\1/p' packages/os/Os/CoreSpec.lean)"
 [ -n "$dl_hang" ] || fail "packages/os/Os/CoreSpec.lean must define the hang bound as \`def hangMs : Nat := N\`"
 dl_patient="$(sed -n '/^def Patient /,/^$/p' Linger/App/CoreSpec.lean \
@@ -39,6 +41,7 @@ dl_notices='lateMs tellMs'
 dl_keys='escapeMs'
 dl_cleanups='endGraceMs'
 dl_holds='sweepMs'
+dl_programs='heldMs'
 dl_defs="$(code_grep '^[[:space:]]*((private|protected) )?(def|abbrev) [[:alnum:]_.]*Ms : [[:alnum:]]+ :=|^[[:space:]]+[[:lower:]][[:alnum:]]*Ms : (Nat|Int32) :=' 'Linger/*.lean' \
     ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' ':!Linger/*/WorldCode/Checks.lean' \
     'packages/*.lean' ':!packages/*/Suites/*' ':!packages/*/Proofs/*' ':!packages/*/Tests/*' \
@@ -64,12 +67,12 @@ printf '%s\n' "$dl_defs" | while IFS= read -r dl_line; do
     esac
     printf '%s\n' "$dl_rhs" | grep -Eq "^(Int32[.]ofNat )?[[:alnum:]_.]+[.]$dl_field\$" && dl_ok=1
   done
-  for dl_listed in $dl_windows $dl_cadences $dl_notices $dl_keys $dl_cleanups $dl_holds; do
+  for dl_listed in $dl_windows $dl_cadences $dl_notices $dl_keys $dl_cleanups $dl_holds $dl_programs; do
     [ "$dl_name" = "$dl_listed" ] && dl_ok=1
   done
-  [ -n "$dl_ok" ] || fail "${dl_line%%:*}: $dl_name := $dl_rhs is shorter than the hang bound, or is no field \`patient\` holds to it; a verdict waits the hang bound, \`Os.hangMs\`, and a sample window, a cadence, a notice, a key's wait, a cleanup's grace or a holder's share joins the list in scripts/gates/deadlines.sh with its reason"
+  [ -n "$dl_ok" ] || fail "${dl_line%%:*}: $dl_name := $dl_rhs is shorter than the hang bound, or is no field \`patient\` holds to it; a verdict waits the hang bound, \`Os.hangMs\`, and a sample window, a cadence, a notice, a key's wait, a cleanup's grace, a holder's share or a program's wait joins the list in scripts/gates/deadlines.sh with its reason"
 done
-for dl_listed in $dl_windows $dl_cadences $dl_notices $dl_keys $dl_cleanups $dl_holds; do
+for dl_listed in $dl_windows $dl_cadences $dl_notices $dl_keys $dl_cleanups $dl_holds $dl_programs; do
   printf '%s\n' "$dl_defs" \
     | grep -Eq "(def|abbrev) ([[:alnum:]_]+[.])*$dl_listed : |^[^:]+:[0-9]+:[[:space:]]+$dl_listed : " \
     || fail "scripts/gates/deadlines.sh lists $dl_listed, which the program no longer defines"

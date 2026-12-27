@@ -242,6 +242,7 @@ def typesThroughWorkers (H : Holder) : Holder where
     | .typed .. => ((s.1, (H.step s.2 e).1), if s.1 then (H.step s.2 e).2 else [])
     | _ => ((s.1, (H.step s.2 e).1), (H.step s.2 e).2)
   reads s := H.reads s.2
+  patience := H.patience
   hears s := if s.1 then H.hears s.2 else []
 
 /-- A wrong holder: a line that something is typed on keeps its turn, so that one on which much is
@@ -256,6 +257,7 @@ def keepsTurns (H : Holder) : Holder where
     | .opened line => ((s.1 ++ [line], (H.step s.2 e).1), (H.step s.2 e).2)
     | _ => ((s.1, (H.step s.2 e).1), (H.step s.2 e).2)
   reads s := H.reads s.2
+  patience := H.patience
   hears s := s.1.filter (H.hears s.2).contains
 
 /-- A wrong holder: it reads all that is typed, however much of it the program has yet to read, so
@@ -270,6 +272,7 @@ def hearsAlways (H : Holder) : Holder where
     | .opened line => ((s.1 ++ [line], (H.step s.2 e).1), (H.step s.2 e).2)
     | _ => ((s.1, (H.step s.2 e).1), (H.step s.2 e).2)
   reads s := H.reads s.2
+  patience := H.patience
   hears s := s.1
 
 /-- A wrong holder: it answers no line, so that a client that has typed all it had waits for good
@@ -390,6 +393,18 @@ def blamesItems (H : Holder) : Holder :=
       | .died _ => H.step (H.step s (.said .alone)).1 e
       | _ => H.step s e }
 
+/-- A wrong holder: it says nothing to its worker of output that it lost, so that the session shows
+what came before it and what came after it as though nothing were missing. The headline that a
+holder keeps for its next worker all that none before it finished rejects it. -/
+@[expose]
+def losesUntold (N : Notes) (H : Holder) : Holder :=
+  { H with
+    step := fun s e =>
+      ((H.step s e).1,
+        (H.step s e).2.filter fun
+          | .tell (.item item) => item != N.note [.ptyOut gapLine]
+          | _ => true) }
+
 /-- What an effect of a holder's tells with a start's word of what was discarded left out. -/
 @[expose]
 def undiscarded : Effect → Effect
@@ -460,15 +475,45 @@ def endsToo (H : Holder) : Holder :=
       | _ => H.step s e }
 
 /-- A wrong holder: it reads nothing the program writes, so that a program that writes more than its
-terminal holds stops there. The headline that no item sticks rejects it. -/
+terminal holds stops there. The headline that no worker holds the program up rejects it. -/
 @[expose]
 def readsNever (H : Holder) : Holder := { H with reads := fun _ => false }
 
 /-- A wrong holder: it reads all that the program writes, however far behind its worker is, so that
-a program that writes faster than its worker steps fills its memory. The headline that no item
-sticks rejects it. -/
+of what a program writes faster than its worker steps it, much is lost. The headline that no worker
+holds the program up rejects it. -/
 @[expose]
 def readsAlways (H : Holder) : Holder := { H with reads := fun _ => true }
+
+/-- A wrong holder: it waits for its worker however late that is, so that a worker that stopped
+stops the program with it. The headline that no worker holds the program up rejects it. -/
+@[expose]
+def waitsForGood (H : Holder) : Holder :=
+  { H with
+    step := fun s e =>
+      match e with
+      | .late => (s, [])
+      | _ => H.step s e }
+
+/-- A wrong holder: it holds the program up for a minute at once before it takes its worker for
+late. The headline that no worker holds the program up rejects it. -/
+@[expose]
+def waitsLong (H : Holder) : Holder := { H with patience := 60000 }
+
+/-- A wrong holder: it takes a worker that was late once for late from then on, so that it slows the
+program no more, and loses what a worker that caught up would have shown. The headline that no
+worker holds the program up rejects it. -/
+@[expose]
+def lateForGood (H : Holder) : Holder where
+  State := Bool × H.State
+  begin exe own base := (false, H.begin exe own base)
+  step s e :=
+    match e with
+    | .late => ((true, (H.step s.2 e).1), (H.step s.2 e).2)
+    | _ => ((s.1, (H.step s.2 e).1), (H.step s.2 e).2)
+  reads s := s.1 || H.reads s.2
+  patience := H.patience
+  hears s := H.hears s.2
 
 end Holder
 
@@ -524,7 +569,7 @@ def takesNone (W : Worker) : Worker :=
 /-- A wrong worker: it passes nothing over, so that output that ends a worker ends every one after
 it. The headline that no item sticks rejects it. -/
 @[expose]
-def passesNothing (W : Worker) : Worker := { W with passesOver := fun _ _ _ => false }
+def passesNothing (W : Worker) : Worker := { W with steps := fun _ _ e => [e] }
 
 /-- A wrong worker: once three ended at the item it starts with it passes that over whatever it is,
 the program's end among them, so that the session never ends. The headline that no item sticks
@@ -532,15 +577,21 @@ rejects it. -/
 @[expose]
 def passesEnds (W : Worker) : Worker :=
   { W with
-    passesOver := fun deaths taken e =>
-      W.passesOver deaths taken e || (taken == 0 && decide (lostAfter ≤ deaths)) }
+    steps := fun deaths taken e =>
+      if taken == 0 && decide (lostAfter ≤ deaths) then gapOf e else W.steps deaths taken e }
 
 /-- A wrong worker: once three ended at the item it starts with it passes over every item it is
 told, so that the session loses all its program writes from then on. The headline that no item
 sticks rejects it. -/
 @[expose]
-def passesOn (W : Worker) : Worker :=
-  { W with passesOver := fun deaths _ e => W.passesOver deaths 0 e }
+def passesOn (W : Worker) : Worker := { W with steps := fun deaths _ e => W.steps deaths 0 e }
+
+/-- A wrong worker: it passes output over and says nothing of it, so that the session shows what
+came before it and what came after it as though nothing were missing. The headline that no item
+sticks rejects it. -/
+@[expose]
+def passesUntold (W : Worker) : Worker :=
+  { W with steps := fun deaths taken e => (W.steps deaths taken e).filter (!isGap ·) }
 
 end Worker
 

@@ -32,10 +32,11 @@ exec reads its binary, and says on a pipe why it could not start (`Os.Shell.spaw
 that crashes is gone at once, whatever memory it held, since none dumps a core (`Os.Shell.noCore`).
 The loop writes to its worker, which may be stopped or busy, only what the worker's socket takes at
 once, and keeps the rest; it leaves the program's output in the terminal once it has read as much
-ahead of the worker as it does, as any slow reader of a terminal does; and it leaves what is typed
-on its lines, whose clients then wait, once the program has as much of it yet to read as the holder
-keeps. Its log's lines go to the log's thread, which it tries again to start while it cannot
-(`Writers`). -/
+ahead of the worker as it does, as any slow reader of a terminal does, but for no longer at once than
+it has patience for (`Session.holder.patience`), and then reads on whatever becomes of the worker;
+and it leaves what is typed on its lines, whose clients then wait, once the program has as much of it
+yet to read as the holder keeps. Its log's lines go to the log's thread, which it tries again to
+start while it cannot (`Writers`). -/
 
 namespace Linger.Session.Shell.Daemon
 
@@ -246,9 +247,7 @@ structure Holding where
   gone : List UInt32 := []
   /-- What the channel has yet to take, in chunks. -/
   out : Array ByteArray := #[]
-  /-- The first chunk the channel has yet to take whole. -/
-  next : Nat := 0
-  /-- How many of that chunk's bytes it took. -/
+  /-- How many bytes of the first chunk it took. -/
   sent : Nat := 0
   /-- The part of a word the channel gave. -/
   part : ByteArray := .empty
@@ -259,6 +258,8 @@ structure Holding where
   /-- Whether the terminal last polled hung up, no process holding it open, so that nothing reads
   what it is given until a read of it says that it closed. -/
   hung : Bool := false
+  /-- Since when the holder leaves the program's output in the terminal, while it does. -/
+  heldSince : Option Nat := none
   /-- How the program ended, once a wait has said. The program stays unreaped until the holder ends,
   so its pid stays its own until then. -/
   ending : Option Outcome := none
@@ -384,7 +385,7 @@ private def Holding.launch (h : Holding) (exe : Option String) (conns : Array UI
   | .ok (ours, pid, starting) =>
     return { h with
         chan := some ours, worker := pid, starting := some starting, due := none, out := #[],
-        next := 0, sent := 0, part := .empty }
+        sent := 0, part := .empty }
   | .error err =>
     let h ← h.tellUnstarted (toString err)
     { h with due := none }.died
@@ -406,7 +407,7 @@ private def Holding.bury (h : Holding) (why : String) : IO Holding := do
   let (h, unstarted) ← h.unstarted
   let mut h :=
     { h with
-      chan := none, gone := h.gone ++ [h.worker], out := #[], next := 0 }
+      chan := none, gone := h.gone ++ [h.worker], out := #[] }
   if let some why := unstarted then
     h ← h.tellUnstarted why
   else if !h.over && Linger.Session.Failures.tells Linger.Session.process h.told now then
@@ -414,29 +415,31 @@ private def Holding.bury (h : Holding) (why : String) : IO Holding := do
     h := { h with told := some now }
   h.died
 
-/-- Write to the worker what its channel takes at once. -/
+/-- Write to the worker what its channel takes at once, and keep the rest. -/
 private def Holding.flush (h : Holding) : IO Holding := do
   let some chan := h.chan | return h
-  let mut h := h
-  while h.next < h.out.size do
-    let chunk := h.out[h.next]!
+  let mut next := 0
+  let mut sent := h.sent
+  while next < h.out.size do
+    let chunk := h.out[next]!
     let written ←
       try
-        write chan chunk (USize.ofNat h.sent)
+        write chan chunk (USize.ofNat sent)
       catch _ =>
         -- the channel broke with its worker, whose end the next read of it says
         pure .full
-    match Os.Write.next chunk.size h.sent written with
+    match Os.Write.next chunk.size sent written with
     | .write to =>
-      h := { h with sent := to }
+      sent := to
     | .done =>
-      h :=
-        { h with
-          next := h.next + 1, sent := 0 }
+      next := next + 1
+      sent := 0
     | .await | .gone =>
-      return h
+      break
+  if next == 0 then
+    return { h with sent }
   return { h with
-      out := #[], next := 0 }
+      out := h.out.drop next, sent }
 
 /-- Write to the program what its terminal takes at once of what it was given, and count what it
 took. A full terminal and a gone program both stop it: the program's end is heard as such, and there
@@ -557,8 +560,9 @@ private def Holding.drain (h : Holding) (last : Bool := false) : IO Holding := d
 /-- One poll round: the holder reads what its worker says and does it, reads what is typed and gives
 it to the program at once, reads the program's output, its notifications, a stop and its end,
 telling its worker each, and writes to the worker what it takes. It sleeps until one of them has
-something, until its next worker is due, until it may take a line again, or until the next try to
-start its log's thread where that could not start (`Writers.restart`). -/
+something, until its next worker is due, until its worker is late (`Session.holder.patience`), until
+it may take a line again, or until the next try to start its log's thread where that could not start
+(`Writers.restart`). -/
 def Holding.round (h : Holding) : IO Holding := do
   let P := Linger.Session.process
   let now ← monotonicMs
@@ -573,6 +577,15 @@ def Holding.round (h : Holding) : IO Holding := do
   -- without a pipe the program's end, and a worker's, are asked for
   if h.signals.isNone && (h.ending.isNone || !h.gone.isEmpty) then
     deadlines := (now + if h.ptyOpen then 1000 else h.reapWaitMs) :: deadlines
+  -- the program waits for the worker no longer at once than the holder has patience for
+  let heldSince := if Session.holder.reads h.kept then none else h.heldSince <|> some now
+  h := { h with heldSince }
+  if let some since := heldSince then
+    let lateAt := since + Session.holder.patience
+    if lateAt ≤ now then
+      h ← { h with heldSince := none }.hear .late
+    else
+      deadlines := lateAt :: deadlines
   let reads := Session.holder.reads h.kept
   let pty :=
     (if reads then POLLIN else 0) |||
@@ -580,7 +593,7 @@ def Holding.round (h : Holding) : IO Holding := do
   let watchSignals := h.signals.isSome && (h.ending.isNone || !h.gone.isEmpty)
   -- a program the daemon took over is not its child, whose end no signal tells: its pidfd does
   let watchTaken := h.ending.isNone && h.program.taken.isSome
-  let owes := decide (h.next < h.out.size)
+  let owes := !h.out.isEmpty
   -- the keyboard while there is room for a line, and the lines the holder reads: one it leaves
   -- unread, whose client may be gone, would never let the poll sleep
   let admits := h.lines.length < linesCap && h.acceptAfter.all (now ≥ ·)

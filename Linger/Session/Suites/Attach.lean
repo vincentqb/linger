@@ -317,6 +317,12 @@ private def filesOf (e : Env) (id : String) : IO (List String) := do
           found := found ++ [s!"{sub}/{entry.fileName}"]
   return found
 
+/-- Wait for the last writes of the session `name`, whose holder was `holder`, to be over: its
+daemon tells how the session ended before it makes them, and answers for it until they are. -/
+private def settled (name : String) (holder : Option UInt32) : IO Unit := do
+  if let some pid := holder then
+    discard <| await s!"the holder of {name} to end" (hasEnded pid)
+
 /-- A program's own end leaves its terminal as the name's final screen, seen or not
 (`step_final_screen`): a capture shows it, screen and history, once the session has ended, until a
 kill discards it or the next session under the name starts; a kill's ending leaves none. A
@@ -326,11 +332,13 @@ private def finalChecks (e : Env) : IO Unit := do
   -- seen: a client is attached as the program ends, so the session itself is discarded
   let seen ← e.spawn #["attach", "fin"] 80 24
   let attached ← e.awaitClients "fin" 1
+  let holder ← e.holderPid "fin"
   seen.type "echo fin-$((6*7)); exec sh -c 'exit 3'\r"
   let _ ← seen.awaitExit "the client of fin to exit as its program ends"
   seen.bye (sendDetach := false)
   let (screenRc, screen, _) ← e.cli #["capture", "fin"]
   let (historyRc, history, _) ← e.cli #["capture", "--history", "fin"]
+  settled "fin" holder
   let discarded := !(← System.FilePath.pathExists s!"{e.dir}/fin.ckpt")
   expect
       (attached && discarded && screenRc == 0 && has screen "fin-42" && historyRc == 0 &&
@@ -353,7 +361,9 @@ private def finalChecks (e : Env) : IO Unit := do
   -- the next session under the name removes it as it starts, and a kill's ending leaves none
   let (startRc, _, _) ← e.cli #["start", "fin", "sleep", "600"]
   let (liveRc, live, _) ← e.cli #["capture", "fin"]
+  let holder ← e.holderPid "fin"
   let (killRc, _, _) ← e.cli #["kill", "fin"]
+  settled "fin" holder
   let (afterRc, _, afterErr) ← e.cli #["capture", "fin"]
   expect
       (startRc == 0 && liveRc == 0 && !has live "fin-42" && killRc == 0 && afterRc == 127 &&
@@ -418,6 +428,7 @@ private def finalChecks (e : Env) : IO Unit := do
           s!"read go < '{fifo}'; printf 'batch-%s' $((6*7)); exit 6"]
   let batch ← e.spawn #["attach", "fin-batch"] 80 24
   let watched ← e.awaitClients "fin-batch" 1
+  let holder ← e.holderPid "fin-batch"
   let program := ((← e.field "fin-batch" "pid").bind String.toNat?).map UInt32.ofNat
   let daemon ← e.daemon "fin-batch"
   let mut ordered := false
@@ -437,6 +448,7 @@ private def finalChecks (e : Env) : IO Unit := do
   let _ ← batch.awaitExit "the client of fin-batch to exit as its program ends"
   batch.bye (sendDetach := false)
   let (lastRc, last, _) ← e.cli #["capture", "fin-batch"]
+  settled "fin-batch" holder
   let unsaved := !(← System.FilePath.pathExists s!"{e.dir}/fin-batch.ckpt")
   expect
       (made.exitCode == 0 && batchRc == 0 && watched && ordered && unsaved && lastRc == 0 &&
@@ -615,15 +627,11 @@ private def runs : Option UInt32 → IO Bool
   | none => return false
   | some pid => return !(← hasEnded pid)
 
-/-- The process group of the job whose pid a shell recorded (`pidAt`), as `ps` reports it: empty
-for none, or for a job that has ended. -/
+/-- The process group of the job whose pid a shell recorded (`pidAt`): empty for none, or for a job
+that has ended. -/
 private def groupOf : Option UInt32 → IO String
   | none => return ""
-  | some pid => do
-    return (←
-          IO.Process.output
-              { cmd := "ps",
-                args := #["-o", "pgid=", "-p", toString pid] }).stdout.trimAscii.toString
+  | some pid => return ((← procOf pid).map (toString ·.group)).getD ""
 
 /-- A kill asks its session's program to end and waits for it, whatever time that takes
 (`stops_exactly`, `kill_waits_for_program`). The program, which saves its work once its terminal
@@ -1538,13 +1546,17 @@ private def waitChecks (e : Env) : IO Unit := do
   expect (looked && limitRc == some (128 + 15) && running)
       s!"timeout's SIGTERM stops a wait at once and leaves the session running (rc={limitRc})"
   -- kill returns once the session has ended, and the record says how: by its hangup.
+  let holder ← e.holderPid "w6"
   let (killRc, _, _) ← e.cli #["kill", "w6"]
   let (_, killedInfo, _) ← e.cli #["ls", "--porcelain", "w6"]
   expect (killRc == 0 && has killedInfo "\"signal\":1")
       s!"kill returns once the session has ended (rc={killRc})"
   -- `ls w6` lists how the killed session ended, killed by its hangup, with nothing unread, as no
-  -- session is left to look at, and never `(busy)` (`named_as_listed`)
+  -- session is left to look at once its last writes are over, and never `(busy)`
+  -- (`named_as_listed`)
+  settled "w6" holder
   let (killedRowRc, killedRow, _) ← e.cli #["ls", "w6"]
+  let (_, killedInfo, _) ← e.cli #["ls", "--porcelain", "w6"]
   let killedRecord := (listingRecords killedInfo).find? (·.lookup "name" == some "w6")
   expect
       (killedRowRc == 0 && has killedRow "ended (killed by signal 1)" && !has killedRow "(busy)" &&

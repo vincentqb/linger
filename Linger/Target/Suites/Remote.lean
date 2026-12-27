@@ -75,14 +75,14 @@ private def dupMsg : String :=
   | .error m => m
   | .ok _ => "checkHosts accepted a duplicate host"
 
-/-- A shell condition that holds while `ps` reports the parent of the process `child` names to be
-the one `parent` names (`ps -o ppid=`, the same on Linux and macOS): what a transport asks before
-it signals its listing, its parent, by the pid `$PPID` read as it started. The suite reaps the
-listing, its child, only once the listing has ended, so a transport that a reap has left an orphan
-sees another parent and signals nothing; what remains is the moment between `ps` and the signal,
-in which the listing could end, be reaped and leave its pid to another process. -/
+/-- A shell condition that holds while the parent of the process `child` names is the one `parent`
+names (`procWords`): what a transport asks before it signals its listing, its parent, by the pid
+`$PPID` read as it started. The suite reaps the listing, its child, only once the listing has ended,
+so a transport that a reap has left an orphan sees another parent and signals nothing; what remains
+is the moment between the look and the signal, in which the listing could end, be reaped and leave
+its pid to another process. -/
 private def parentIs (child parent : String) : String :=
-  s!"[ \"$(ps -o ppid= -p {child} | tr -d \" \")\" = {parent} ]"
+  s!"[ \"{procWords child "PPid" "ppid"}\" = {parent} ]"
 
 /-- The lines that hold a listing in each of the suite's transports, which stands for the host
 `$host` and answers as it with the words left in `$@` (`answer`). A check that reads a host's
@@ -1329,7 +1329,7 @@ private def attachChecks (e : Env) (h : Hosts) : IO Unit := do
     e.cliEnv h.procPath #["start", "over@far", "/bin/sh", "-c", "echo FAR-FINAL-$((6*7)); exit 7"]
   let (overWaitRc, _, _) ← e.cliEnv h.procPath #["wait", "over@far"]
   let farCkpt := s!"{h.far.dir}/over.ckpt"
-  let kept ← System.FilePath.pathExists farCkpt
+  let kept ← awaitPath farCkpt
   let o ← e.spawnEnv h.ptyPath #["attach", "over@far"] 100 24
   let oacc ← IO.mkRef ByteArray.empty
   let final ← o.awaitText oacc (fun out => hasText out "FAR-FINAL-42")
@@ -1799,13 +1799,14 @@ private def catTimes (path : String) (times : Nat) : String :=
 
 /-- A transport to the host `bound`, whose `serve` writes the file `opening`, then what the shell
 lines `junk` write, then the file `closing`, and then reads its input to its end. It records in
-`log` the resident size of its parent, linger, in KiB, as `ps` reports it on Linux and macOS
-alike, before `opening` and once `junk` has written, when linger has read all of it but what the
-pipe still holds, and while linger still reads what the host writes. -/
+`log` the resident size of its parent, linger, in KiB (`procWords`), before `opening` and once
+`junk` has written, when linger has read all of it but what the pipe still holds, and while linger
+still reads what the host writes. -/
 private def boundTransport (opening junk closing log : String) : String :=
   transportFor "bound"
-    ("  before=$(ps -o rss= -p \"$PPID\")\n" ++ s!"  cat {shellQuote opening}\n" ++ junk ++
-      "  after=$(ps -o rss= -p \"$PPID\")\n" ++
+    (s!"  before={procWords "\"$PPID\"" "VmRSS" "rss"}\n" ++ s!"  cat {shellQuote opening}\n" ++
+      junk ++
+      s!"  after={procWords "\"$PPID\"" "VmRSS" "rss"}\n" ++
       s!"  printf '%s %s\\n' $before $after > {shellQuote log}\n" ++
       s!"  cat {shellQuote closing}\n" ++
       "  cat > /dev/null\n")
@@ -2313,8 +2314,9 @@ private def overdueChecks (e : Env) : IO Unit := do
   let marked := root / "termed"
   let shared ←
     script "shared"
+        -- a shell runs its trap at once in a `wait`, and only after a program it runs otherwise
         (s!"trap 'printf termed > {shellQuote marked.toString}; exit 0' TERM\n" ++
-          "while :; do sleep 0.1; done\n")
+          "while :; do sleep 1 < /dev/null > /dev/null 2>&1 & wait $!; done\n")
   let params : ExactJSON.Value := .tableOf [("name", .string "x")]
   let (killed, killMs) ←
     timed (Linger.App.Remote.ask mute false "suite" "session/kill" params wait dead)

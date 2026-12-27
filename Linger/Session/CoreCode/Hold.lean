@@ -291,6 +291,10 @@ def Waiting.first (w : Waiting) (n : Nat) : List ByteArray :=
 /-- All that wait. -/
 def Waiting.toList (w : Waiting) : List ByteArray := w.first w.size
 
+/-- The last that waits, none when none does. -/
+def Waiting.last? (w : Waiting) : Option ByteArray :=
+  if w.all.size ≤ w.gone then .none else w.all.back?
+
 /-- What waits once `item` came too. -/
 def Waiting.push (w : Waiting) (item : ByteArray) : Waiting :=
   { all := w.all.push item, gone := w.gone,
@@ -358,8 +362,9 @@ structure State where
   alone : Bool := false
   /-- How many workers ended as each stepped the first item alone. -/
   deaths : Nat := 0
-  /-- How many workers ended since a round last got somewhere. -/
-  stuck : Nat := 0
+  /-- Whether its workers are late: the program was held up for as long as it is at once, and no
+  round since left less to take than the holder reads ahead. -/
+  late : Bool := false
   /-- How many workers in a row failed: each ended soon after its start, or said no round. -/
   failed : Nat := 0
   /-- The binary the worker that is here runs. -/
@@ -375,11 +380,18 @@ def State.begin (exe : String) (own : Bool) (base : ByteArray) : State := { base
 /-- Whether the holder has read as much ahead of its worker as it does. -/
 def State.full (s : State) : Bool := decide (readAhead ≤ s.held)
 
-/-- Whether its workers keep ending and get nowhere. -/
-def State.lost (s : State) : Bool := decide (lostAfter ≤ s.stuck)
-
 /-- Whether it reads the program's output. -/
-def State.reads (s : State) : Bool := !s.full || s.lost
+def State.reads (s : State) : Bool := !s.full || s.late
+
+/-- The item that stands in place of output it lost. -/
+def gapItem : ByteArray := note [.ptyOut gapLine]
+
+/-- The items it keeps of an event it reads: the event's own, or, of one it loses, what stands in
+its place, once for all it loses in a row. -/
+def State.keeps (s : State) (e : Session.Event) : List ByteArray :=
+  if losable e && s.late && decide (lateAhead ≤ s.held) then
+    if s.items.last?.any (· == gapItem) then [] else (gapOf e).map fun e => note [e]
+  else [note [e]]
 
 /-- The lines it reads what is typed on. -/
 def State.hears (s : State) : List Nat :=
@@ -399,34 +411,33 @@ def State.next (s : State) : Option String :=
 /-- What the holder keeps once a round of its worker's is done. -/
 def State.round (s : State) (r : Round) : State :=
   let taken := (s.items.first r.took).foldl (fun n item => n + item.size) 0
+  let held := s.held - taken
   let notes := if r.note.isEmpty then s.notes else s.notes.push r.note
   let advances := r.took != 0 || s.items.size == 0
   { s with
-    items := s.items.drop r.took, held := s.held - taken, notes, own := true,
-    discarded := s.discarded || r.discards, queue := queued false r.input.size s.queue,
-    served := true, alone := false, deaths := if advances then 0 else s.deaths,
-    stuck := if advances then 0 else s.stuck, exe := s.here.getD s.exe }
+    items := s.items.drop r.took, held, notes, own := true, discarded := s.discarded || r.discards,
+    queue := queued false r.input.size s.queue, served := true, alone := false,
+    deaths := if advances then 0 else s.deaths, late := s.late && decide (readAhead ≤ held),
+    exe := s.here.getD s.exe }
 
 /-- What the holder keeps once its worker ended, `soon` after its start or not. -/
 def State.died (s : State) (soon : Bool) : State :=
   { s with
     talking := false, served := false, alone := false, here := none,
-    deaths := if s.alone then s.deaths + 1 else s.deaths, stuck := s.stuck + 1,
+    deaths := if s.alone then s.deaths + 1 else s.deaths,
     failed := if soon || !s.served then s.failed + 1 else 0 }
 
 /-- What a holder does about what it hears. -/
 def step (s : State) : Event → State × List Effect
   | .read e =>
-    if losable e && s.full && s.lost then (s, [])
-    else
-      let item := note [e]
-      let ends := isEnd e
-      let closed := if ends then s.lines else []
-      ({ s with
-          items := s.items.push item, held := s.held + item.size, ended := s.ended || ends,
-          lines := if ends then [] else s.lines },
-        (if s.talking then [.tell (.item item)] else []) ++
-          closed.map fun line => .answer line.1 line.2)
+    let kept := s.keeps e
+    let ends := isEnd e
+    let closed := if ends then s.lines else []
+    ({ s with
+        items := kept.foldl .push s.items, held := kept.foldl (fun n item => n + item.size) s.held,
+        ended := s.ended || ends, lines := if ends then [] else s.lines },
+      (if s.talking then kept.map fun item => .tell (.item item) else []) ++
+        closed.map fun line => .answer line.1 line.2)
   | .said (.here exe) =>
     ({ s with
         talking := true, served := false, alone := false, here := some exe },
@@ -458,6 +469,7 @@ def step (s : State) : Event → State × List Effect
   | .left line =>
     ({ s with lines := s.lines.filter (·.1 != line) },
       (s.lines.filter (·.1 == line)).map fun typed => .answer typed.1 typed.2)
+  | .late => ({ s with late := s.full }, [])
 
 /-! ## A worker's start -/
 
@@ -486,10 +498,11 @@ where
     | [] => 0
     | n :: rest => if n < room then 1 + go (room - n) rest else 1
 
-/-- Whether a worker passes an item over: the one it starts with, when it is one a session can lose,
-once `lostAfter` workers ended as each stepped it alone. -/
-def passesOver (deaths taken : Nat) (e : Session.Event) : Bool :=
-  losable e && taken == 0 && decide (lostAfter ≤ deaths)
+/-- What a worker steps for an item: the item, or what stands in its place (`gapOf`) for the one it
+starts with, when it is one a session can lose, once `lostAfter` workers ended as each stepped it
+alone. -/
+def steps (deaths taken : Nat) (e : Session.Event) : List Session.Event :=
+  if losable e && taken == 0 && decide (lostAfter ≤ deaths) then gapOf e else [e]
 
 end Linger.Session.Hold
 
@@ -521,6 +534,7 @@ def holder : Hold.Holder where
   begin := Hold.State.begin
   step := Hold.step
   reads := Hold.State.reads
+  patience := Hold.heldMs
   hears := Hold.State.hears
 
 /-- **linger's worker**, as it takes a session up and what its holder tells it. -/
@@ -528,6 +542,6 @@ def holder : Hold.Holder where
 def worker : Hold.Worker where
   resume := Hold.resume
   takes := Hold.takes
-  passesOver := Hold.passesOver
+  steps := Hold.steps
 
 end Linger.Session
