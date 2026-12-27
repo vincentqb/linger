@@ -6806,104 +6806,126 @@ theorem upgrade_continues_rejects_running_nothing :
 
 theorem resume_restores :
     App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-      Vt.Vt.Decodable Session.impl Import.impl := by
+      Vt.Vt.Decodable (Session.renewed Terminal.ops) Session.impl Import.impl := by
   sorry
 
 @[kills resume_restores]
 theorem resume_restores_rejects_fresh :
     ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable (Session.Machine.bootsBlank (Vt.Vt.init 1 1) Session.impl) Import.impl := by
+        Vt.Vt.Decodable (Session.renewed Terminal.ops)
+        (Session.Machine.bootsBlank (Vt.Vt.init 1 1) Session.impl) Import.impl := by
   sorry
 
 @[kills resume_restores]
 theorem resume_restores_rejects_forgetful :
     ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable (Session.Machine.forgetsFields Session.impl) Import.impl := by
+        Vt.Vt.Decodable (Session.renewed Terminal.ops) (Session.Machine.forgetsFields Session.impl)
+        Import.impl := by
   sorry
 
 @[kills resume_restores]
 theorem resume_restores_rejects_missing :
     ¬App.ResumeRestores.of (App.Client.damagedAsMissing App.client Session.store) Session.store
-        Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl
-        Import.impl := by
+        Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
+        (Session.renewed Terminal.ops) Session.impl Import.impl := by
   sorry
 
 @[kills resume_restores]
 theorem resume_restores_rejects_unread :
     ¬App.ResumeRestores.of (App.Client.unreadAsMissing App.client) Session.store Vt.Vt.init
-        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl Import.impl := by
+        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable (Session.renewed Terminal.ops)
+        Session.impl Import.impl := by
   sorry
 
 @[kills resume_restores]
 theorem resume_restores_rejects_unread_capture :
     ¬App.ResumeRestores.of (App.Client.unreadAsNoCheckpoint App.client) Session.store Vt.Vt.init
-        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl Import.impl := by
+        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable (Session.renewed Terminal.ops)
+        Session.impl Import.impl := by
   sorry
 
 @[kills resume_restores]
 theorem resume_restores_rejects_blank :
     ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable Session.impl (Import.Importer.blank Import.impl (Vt.Vt.init 1 1)) := by
+        Vt.Vt.Decodable (Session.renewed Terminal.ops) Session.impl
+        (Import.Importer.blank Import.impl (Vt.Vt.init 1 1)) := by
   sorry
 
 @[kills resume_restores]
 theorem resume_restores_rejects_saved_as_command :
     ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable Session.impl (Import.Importer.savedAsCommand Import.impl) := by
+        Vt.Vt.Decodable (Session.renewed Terminal.ops) Session.impl
+        (Import.Importer.savedAsCommand Import.impl) := by
   sorry
 
 @[kills resume_restores]
 theorem resume_restores_rejects_command_as_saved :
     ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable Session.impl (Import.Importer.commandAsSaved Import.impl) := by
+        Vt.Vt.Decodable (Session.renewed Terminal.ops) Session.impl
+        (Import.Importer.commandAsSaved Import.impl) := by
   sorry
 
 @[kills resume_restores]
 theorem resume_restores_rejects_always_captured :
     ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable Session.impl (Import.Importer.alwaysCaptured Import.impl) := by
+        Vt.Vt.Decodable (Session.renewed Terminal.ops) Session.impl
+        (Import.Importer.alwaysCaptured Import.impl) := by
   sorry
 
 @[kills resume_restores]
 theorem resume_restores_rejects_final_first :
     ¬App.ResumeRestores.of (App.Client.finalFirst App.client) Session.store Vt.Vt.init Vt.Vt.feed
-        Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl Import.impl := by
+        Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable (Session.renewed Terminal.ops) Session.impl
+        Import.impl := by
   sorry
 
 @[kills resume_restores]
 theorem resume_restores_rejects_checkpoint_only :
     ¬App.ResumeRestores.of (App.Client.checkpointOnly App.client) Session.store Vt.Vt.init
-        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl Import.impl := by
+        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable (Session.renewed Terminal.ops)
+        Session.impl Import.impl := by
   sorry
 
 @[kills resume_restores]
 theorem resume_restores_rejects_tiny :
     ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable (Session.Machine.freshFrom (Vt.Vt.init 1 1) Session.impl) Import.impl := by
+        Vt.Vt.Decodable (Session.renewed Terminal.ops)
+        (Session.Machine.freshFrom (Vt.Vt.init 1 1) Session.impl) Import.impl := by
+  sorry
+
+@[kills resume_restores]
+theorem resume_restores_rejects_as_left :
+    ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+        Vt.Vt.Decodable (Session.renewed Terminal.ops) (Session.Machine.resumesAsLeft Session.impl)
+        Import.impl := by
   sorry
 
 @[kills resume_restores]
 theorem resume_restores_rejects_dirless :
     ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable (Session.Machine.dirless Session.impl) Import.impl := by
+        Vt.Vt.Decodable (Session.renewed Terminal.ops) (Session.Machine.dirless Session.impl)
+        Import.impl := by
   sorry
 
 @[kills resume_restores]
 theorem resume_restores_rejects_blank_screens :
     ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable Session.impl (Import.Importer.blankScreens Import.impl Vt.Vt.init) := by
+        Vt.Vt.Decodable (Session.renewed Terminal.ops) Session.impl
+        (Import.Importer.blankScreens Import.impl Vt.Vt.init) := by
   sorry
 
 @[kills resume_restores]
 theorem resume_restores_rejects_uncaptured :
     ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable Session.impl (Import.Importer.uncaptured Import.impl) := by
+        Vt.Vt.Decodable (Session.renewed Terminal.ops) Session.impl
+        (Import.Importer.uncaptured Import.impl) := by
   sorry
 
 @[kills resume_restores]
 theorem resume_restores_rejects_unlabelled :
     ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable Session.impl (Import.Importer.unlabelled Import.impl) := by
+        Vt.Vt.Decodable (Session.renewed Terminal.ops) Session.impl
+        (Import.Importer.unlabelled Import.impl) := by
   sorry
 
 theorem unloaded_told : App.UnloadedTold App.client := by sorry

@@ -3,6 +3,7 @@ module
 public import Os.CoreSpec
 public import Linger.Session.CoreCode.Wire
 public import Linger.Session.CoreCode.Record
+import Terminal.CoreCode.Ops
 public import Terminal.CoreCode.Vt
 public import Terminal.CoreCode.Replay
 import Linger.Session.CoreCode.Build
@@ -212,8 +213,10 @@ def State.boot (vt : Vt.Vt) (fields : List (String × String)) (metaKv : List (S
     State :=
   { vt, fields := (fields.filter (recordField ·.1)).take maxFields, metaKv, dirty := true }
 
-/-- The emulator a daemon boots with: a restored checkpoint's, else a fresh 80×24 screen. -/
-def bootVt (restored : Option Vt.Vt) : Vt.Vt := restored.getD (Vt.Vt.init 80 24)
+/-- The emulator a daemon boots with: a restored checkpoint's, made ready for the program a resume
+starts (`renewed`), else a fresh 80×24 screen. -/
+def bootVt (restored : Option Vt.Vt) : Vt.Vt :=
+  (restored.map (renewed Terminal.ops)).getD (Vt.Vt.init 80 24)
 
 /-! ## Helpers -/
 

@@ -1182,7 +1182,7 @@ theorem liveReachableVt_resumeVt (b : ByteArray) :
   unfold bootVt
   rcases hl : Checkpoint.loadBytes b with - | c
   · exact Live.init 80 24
-  · exact Checkpoint.loadBytes_live hl
+  · exact .feed (.feed (Checkpoint.loadBytes_live hl) _) _
 
 /-- **A live terminal over the daemon's whole life, from either door.** The `LiveVt` analogue
 of `run_boot_wf`: whatever a session has been through — adversarial clients, hostile pty
@@ -2072,11 +2072,12 @@ The observations the headline theorems read, pinned for `Challenge.lean`: what a
 with, how `run` composes single events and finds a client, and what connecting, closing and pty
 output do to them. -/
 
-/-- A daemon boots with the terminal its checkpoint restored, or a fresh 80×24 one, no clients,
-the first `maxFields` of its restored fields that are the record's own, and an idle scanner. -/
+/-- A daemon boots with the terminal its checkpoint restored, made ready for the program a resume
+starts (`renewed`), or a fresh 80×24 one, no clients, the first `maxFields` of its restored fields
+that are the record's own, and an idle scanner. -/
 theorem boot_observed (vt : Vt.Vt) (fields metaKv : List (String × String)) :
     bootVt none = Vt.Vt.init 80 24 ∧
-      bootVt (some vt) = vt ∧
+      bootVt (some vt) = renewed Terminal.ops vt ∧
       (State.boot vt fields metaKv).terminal = vt ∧
       (State.boot vt fields metaKv).peers = [] ∧
       (State.boot vt fields metaKv).fieldList = (fields.filter (recordField ·.1)).take maxFields ∧

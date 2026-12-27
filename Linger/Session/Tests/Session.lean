@@ -57,6 +57,25 @@ example :
       true := by
   native_decide
 
+/-- What the program a resume starts finds on its terminal, 3 columns by 2 rows, where the program
+before it wrote `text`: where it begins, how many rows the history holds and the screen as text. -/
+def begins (text : String) : (Nat × Nat) × Nat × List UInt8 :=
+  let v := bootVt (some ((Vt.Vt.init 3 2).feed text.toUTF8.toList))
+  (v.cursorPos, v.scrollback.length, Render.screenText v)
+
+/-- A resume's program begins on the row below what the screen shows, however far down its cursor
+was, and at the top of a screen that shows nothing. -/
+example :
+    (begins "ab" == ((0, 1), 0, "ab\n\n".toUTF8.toList) &&
+        begins "ab\r\n" == ((0, 1), 0, "ab\n\n".toUTF8.toList) &&
+        begins "\r\n" == ((0, 0), 0, "\n\n".toUTF8.toList)) =
+      true := by
+  native_decide
+
+/-- A resume's program begins on a row of its own below a full screen: the screen moves up by a row,
+its top one into the history. -/
+example : begins "ab\r\ncd" = ((0, 1), 1, "cd\n\n".toUTF8.toList) := by native_decide
+
 /-- pty output reaches the emulator AND every attached client — but a
 detached session still advances (the detach theorems, executable form). -/
 example :

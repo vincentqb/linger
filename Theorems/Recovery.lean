@@ -13,6 +13,7 @@ public import Linger.Session.CoreSpec.Wrong
 public import Linger.Session.CoreCode.Machine
 public import Linger.App.CoreSpec.Session
 public import Linger.App.CoreSpec.Wrong
+public import Terminal.CoreCode.Ops
 public import Terminal.CoreCode.Replay
 public import Terminal.CoreSpec
 import all Linger.App.Proofs.Api
@@ -923,7 +924,7 @@ theorem upgrade_continues_rejects_running_nothing :
 
 private theorem resume_restores_parts :
     App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-      Vt.Vt.Decodable State.boot Session.step Session.bootVt State.terminal State.fieldList
+      Vt.Vt.Decodable (Session.renewed Terminal.ops) State.boot Session.step Session.bootVt State.terminal State.fieldList
       (fun s => (Session.snapshot s).cwd) Import.impl := by
   rw [App.ResumeRestores, App.client_recover, App.client_shows]
   refine
@@ -934,17 +935,19 @@ private theorem resume_restores_parts :
   have loaded :
     Checkpoint.loadBytes (Checkpoint.saveBytes c) = some { c with vt := c.vt.quiesce } :=
     Checkpoint.loadBytes_saveBytes_live c live
-  obtain ⟨_, restored, terminal, -, labels, -⟩ := Session.boot_observed c.vt.quiesce c.fields metaKv
+  have restored := (Session.boot_observed c.vt.quiesce c.fields metaKv).2.1
+  obtain ⟨-, -, terminal, -, labels, -⟩ :=
+    Session.boot_observed (Session.renewed Terminal.ops c.vt.quiesce) c.fields metaKv
   simp only [store_load, store_save, loaded, Option.map_some, Option.getD_some, restored]
   exact ⟨terminal, labels⟩
 
 theorem resume_restores :
-    App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl Import.impl :=
+    App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable (Session.renewed Terminal.ops) Session.impl Import.impl :=
   resume_restores_parts
 
 private theorem resume_restores_rejects_fresh_parts :
     ¬App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable State.boot Session.step (fun (_ : Option Vt.Vt) => Vt.Vt.init 1 1)
+        Vt.Vt.Decodable (Session.renewed Terminal.ops) State.boot Session.step (fun (_ : Option Vt.Vt) => Vt.Vt.init 1 1)
         State.terminal State.fieldList (fun s => (Session.snapshot s).cwd) Import.impl := by
   intro h
   have fresh := (h.1 ⟨Vt.Vt.init 2 1, "", [], none⟩ (.init 2 1) []).1
@@ -958,12 +961,12 @@ private theorem resume_restores_rejects_fresh_parts :
   exact absurd (congrArg Vt.Vt.colCount fresh) (by decide +kernel)
 
 theorem resume_restores_rejects_fresh :
-    ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable (Session.Machine.bootsBlank (Vt.Vt.init 1 1) Session.impl) Import.impl :=
+    ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable (Session.renewed Terminal.ops) (Session.Machine.bootsBlank (Vt.Vt.init 1 1) Session.impl) Import.impl :=
   resume_restores_rejects_fresh_parts
 
 private theorem resume_restores_rejects_forgetful_parts :
     ¬App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable (fun vt _ metaKv => State.boot vt [] metaKv) Session.step Session.bootVt
+        Vt.Vt.Decodable (Session.renewed Terminal.ops) (fun vt _ metaKv => State.boot vt [] metaKv) Session.step Session.bootVt
         State.terminal State.fieldList (fun s => (Session.snapshot s).cwd) Import.impl := by
   intro h
   have kept := (h.1 ⟨Vt.Vt.init 1 1, "", [("started_by", "a")], none⟩ (.init 1 1) []).2
@@ -972,12 +975,12 @@ private theorem resume_restores_rejects_forgetful_parts :
 
 theorem resume_restores_rejects_forgetful :
     ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable (Session.Machine.forgetsFields Session.impl) Import.impl :=
+        Vt.Vt.Decodable (Session.renewed Terminal.ops) (Session.Machine.forgetsFields Session.impl) Import.impl :=
   resume_restores_rejects_forgetful_parts
 
 private theorem resume_restores_rejects_missing_parts :
     ¬App.ResumeRestores (App.Client.damagedAsMissing App.client Session.store) Session.store
-        Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.step
+        Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable (Session.renewed Terminal.ops) State.boot Session.step
         Session.bootVt State.terminal State.fieldList (fun s => (Session.snapshot s).cwd)
         Import.impl := by
   intro h
@@ -986,12 +989,12 @@ private theorem resume_restores_rejects_missing_parts :
   simp [App.Client.damagedAsMissing, empty] at taken
 
 theorem resume_restores_rejects_missing :
-    ¬App.ResumeRestores.of (App.Client.damagedAsMissing App.client Session.store) Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl Import.impl :=
+    ¬App.ResumeRestores.of (App.Client.damagedAsMissing App.client Session.store) Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable (Session.renewed Terminal.ops) Session.impl Import.impl :=
   resume_restores_rejects_missing_parts
 
 private theorem resume_restores_rejects_unread_parts :
     ¬App.ResumeRestores (App.Client.unreadAsMissing App.client) Session.store Vt.Vt.init
-        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.step
+        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable (Session.renewed Terminal.ops) State.boot Session.step
         Session.bootVt State.terminal State.fieldList (fun s => (Session.snapshot s).cwd)
         Import.impl := by
   intro h
@@ -1000,12 +1003,12 @@ private theorem resume_restores_rejects_unread_parts :
 
 theorem resume_restores_rejects_unread :
     ¬App.ResumeRestores.of (App.Client.unreadAsMissing App.client) Session.store Vt.Vt.init
-        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl Import.impl :=
+        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable (Session.renewed Terminal.ops) Session.impl Import.impl :=
   resume_restores_rejects_unread_parts
 
 private theorem resume_restores_rejects_unread_capture_parts :
     ¬App.ResumeRestores (App.Client.unreadAsNoCheckpoint App.client) Session.store Vt.Vt.init
-        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.step
+        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable (Session.renewed Terminal.ops) State.boot Session.step
         Session.bootVt State.terminal State.fieldList (fun s => (Session.snapshot s).cwd)
         Import.impl := by
   intro h
@@ -1014,24 +1017,24 @@ private theorem resume_restores_rejects_unread_capture_parts :
 
 theorem resume_restores_rejects_unread_capture :
     ¬App.ResumeRestores.of (App.Client.unreadAsNoCheckpoint App.client) Session.store Vt.Vt.init
-        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl Import.impl :=
+        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable (Session.renewed Terminal.ops) Session.impl Import.impl :=
   resume_restores_rejects_unread_capture_parts
 
 private theorem resume_restores_rejects_blank_parts :
     ¬App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable State.boot Session.step Session.bootVt State.terminal State.fieldList
+        Vt.Vt.Decodable (Session.renewed Terminal.ops) State.boot Session.step Session.bootVt State.terminal State.fieldList
         (fun s => (Session.snapshot s).cwd)
         (Import.Importer.blank Import.impl (Vt.Vt.init 1 1)) := by
   intro h
   exact absurd (h.2.2.1 { name := "a", dir := "x", line := 0 } none).1 (by decide)
 
 theorem resume_restores_rejects_blank :
-    ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl (Import.Importer.blank Import.impl (Vt.Vt.init 1 1)) :=
+    ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable (Session.renewed Terminal.ops) Session.impl (Import.Importer.blank Import.impl (Vt.Vt.init 1 1)) :=
   resume_restores_rejects_blank_parts
 
 private theorem resume_restores_rejects_saved_as_command_parts :
     ¬App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable State.boot Session.step Session.bootVt State.terminal State.fieldList
+        Vt.Vt.Decodable (Session.renewed Terminal.ops) State.boot Session.step Session.bootVt State.terminal State.fieldList
         (fun s => (Session.snapshot s).cwd)
         (Import.Importer.savedAsCommand Import.impl) := by
   intro h
@@ -1044,12 +1047,12 @@ private theorem resume_restores_rejects_saved_as_command_parts :
 
 theorem resume_restores_rejects_saved_as_command :
     ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable Session.impl (Import.Importer.savedAsCommand Import.impl) :=
+        Vt.Vt.Decodable (Session.renewed Terminal.ops) Session.impl (Import.Importer.savedAsCommand Import.impl) :=
   resume_restores_rejects_saved_as_command_parts
 
 private theorem resume_restores_rejects_command_as_saved_parts :
     ¬App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable State.boot Session.step Session.bootVt State.terminal State.fieldList
+        Vt.Vt.Decodable (Session.renewed Terminal.ops) State.boot Session.step Session.bootVt State.terminal State.fieldList
         (fun s => (Session.snapshot s).cwd)
         (Import.Importer.commandAsSaved Import.impl) := by
   intro h
@@ -1062,12 +1065,12 @@ private theorem resume_restores_rejects_command_as_saved_parts :
 
 theorem resume_restores_rejects_command_as_saved :
     ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable Session.impl (Import.Importer.commandAsSaved Import.impl) :=
+        Vt.Vt.Decodable (Session.renewed Terminal.ops) Session.impl (Import.Importer.commandAsSaved Import.impl) :=
   resume_restores_rejects_command_as_saved_parts
 
 private theorem resume_restores_rejects_always_captured_parts :
     ¬App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable State.boot Session.step Session.bootVt State.terminal State.fieldList
+        Vt.Vt.Decodable (Session.renewed Terminal.ops) State.boot Session.step Session.bootVt State.terminal State.fieldList
         (fun s => (Session.snapshot s).cwd)
         (Import.Importer.alwaysCaptured Import.impl) := by
   intro h
@@ -1075,12 +1078,12 @@ private theorem resume_restores_rejects_always_captured_parts :
 
 theorem resume_restores_rejects_always_captured :
     ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable Session.impl (Import.Importer.alwaysCaptured Import.impl) :=
+        Vt.Vt.Decodable (Session.renewed Terminal.ops) Session.impl (Import.Importer.alwaysCaptured Import.impl) :=
   resume_restores_rejects_always_captured_parts
 
 private theorem resume_restores_rejects_final_first_parts :
     ¬App.ResumeRestores (App.Client.finalFirst App.client) Session.store Vt.Vt.init Vt.Vt.feed
-        Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.step Session.bootVt
+        Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable (Session.renewed Terminal.ops) State.boot Session.step Session.bootVt
         State.terminal State.fieldList (fun s => (Session.snapshot s).cwd) Import.impl := by
   intro h
   have empty : Checkpoint.loadBytes ByteArray.empty = none := rfl
@@ -1090,12 +1093,12 @@ private theorem resume_restores_rejects_final_first_parts :
   simp [App.Client.finalFirst, App.client_shows, App.Capture.shows_exact, empty, loaded] at shown
 
 theorem resume_restores_rejects_final_first :
-    ¬App.ResumeRestores.of (App.Client.finalFirst App.client) Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl Import.impl :=
+    ¬App.ResumeRestores.of (App.Client.finalFirst App.client) Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable (Session.renewed Terminal.ops) Session.impl Import.impl :=
   resume_restores_rejects_final_first_parts
 
 private theorem resume_restores_rejects_checkpoint_only_parts :
     ¬App.ResumeRestores (App.Client.checkpointOnly App.client) Session.store Vt.Vt.init Vt.Vt.feed
-        Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable State.boot Session.step Session.bootVt
+        Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable (Session.renewed Terminal.ops) State.boot Session.step Session.bootVt
         State.terminal State.fieldList (fun s => (Session.snapshot s).cwd) Import.impl := by
   intro h
   have loaded := Checkpoint.loadBytes_saveBytes_live ⟨Vt.Vt.init 1 1, "", [], none⟩ (.init 1 1)
@@ -1104,13 +1107,14 @@ private theorem resume_restores_rejects_checkpoint_only_parts :
 
 theorem resume_restores_rejects_checkpoint_only :
     ¬App.ResumeRestores.of (App.Client.checkpointOnly App.client) Session.store Vt.Vt.init
-        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable Session.impl Import.impl :=
+        Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable (Session.renewed Terminal.ops) Session.impl Import.impl :=
   resume_restores_rejects_checkpoint_only_parts
 
 private theorem resume_restores_rejects_tiny_parts :
     ¬App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable State.boot Session.step
-        (fun (restored : Option Vt.Vt) => restored.getD (Vt.Vt.init 1 1)) State.terminal
+        Vt.Vt.Decodable (Session.renewed Terminal.ops) State.boot Session.step
+        (fun (restored : Option Vt.Vt) =>
+          (restored.map fun v => Session.bootVt (some v)).getD (Vt.Vt.init 1 1)) State.terminal
         State.fieldList (fun s => (Session.snapshot s).cwd) Import.impl := by
   intro h
   have fresh := congrArg Vt.Vt.colCount (h.2.2.2.2.1 none)
@@ -1119,13 +1123,31 @@ private theorem resume_restores_rejects_tiny_parts :
 
 theorem resume_restores_rejects_tiny :
     ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-        Vt.Vt.quiesce Vt.Vt.Decodable (Session.Machine.freshFrom (Vt.Vt.init 1 1) Session.impl)
+        Vt.Vt.quiesce Vt.Vt.Decodable (Session.renewed Terminal.ops) (Session.Machine.freshFrom (Vt.Vt.init 1 1) Session.impl)
         Import.impl :=
   resume_restores_rejects_tiny_parts
 
+private theorem resume_restores_rejects_as_left_parts :
+    ¬App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
+        Vt.Vt.Decodable (Session.renewed Terminal.ops) State.boot Session.step
+        (fun (restored : Option Vt.Vt) => restored.getD (Session.bootVt none)) State.terminal
+        State.fieldList (fun s => (Session.snapshot s).cwd) Import.impl := by
+  intro h
+  have pasted :=
+    congrArg (·.getModes.bracketedPaste)
+      (h.2.2.2.2.1 (some ((Vt.Vt.init 1 1).feed [0x1B, 0x5B, 0x3F, 0x32, 0x30, 0x30, 0x34, 0x68])))
+  revert pasted
+  decide +kernel
+
+theorem resume_restores_rejects_as_left :
+    ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
+        Vt.Vt.quiesce Vt.Vt.Decodable (Session.renewed Terminal.ops)
+        (Session.Machine.resumesAsLeft Session.impl) Import.impl :=
+  resume_restores_rejects_as_left_parts
+
 private theorem resume_restores_rejects_dirless_parts :
     ¬App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable State.boot Session.step Session.bootVt State.terminal State.fieldList
+        Vt.Vt.Decodable (Session.renewed Terminal.ops) State.boot Session.step Session.bootVt State.terminal State.fieldList
         (fun (_ : State) => "") Import.impl := by
   intro h
   have saved := h.2.2.2.2.2.1 (Vt.Vt.init 1 1) [] [("start_dir", "/x")] []
@@ -1133,12 +1155,12 @@ private theorem resume_restores_rejects_dirless_parts :
 
 theorem resume_restores_rejects_dirless :
     ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-        Vt.Vt.quiesce Vt.Vt.Decodable (Session.Machine.dirless Session.impl) Import.impl :=
+        Vt.Vt.quiesce Vt.Vt.Decodable (Session.renewed Terminal.ops) (Session.Machine.dirless Session.impl) Import.impl :=
   resume_restores_rejects_dirless_parts
 
 private theorem resume_restores_rejects_blank_screens_parts :
     ¬App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable State.boot Session.step Session.bootVt State.terminal State.fieldList
+        Vt.Vt.Decodable (Session.renewed Terminal.ops) State.boot Session.step Session.bootVt State.terminal State.fieldList
         (fun s => (Session.snapshot s).cwd)
         (Import.Importer.blankScreens Import.impl Vt.Vt.init) := by
   intro h
@@ -1151,13 +1173,13 @@ private theorem resume_restores_rejects_blank_screens_parts :
 
 theorem resume_restores_rejects_blank_screens :
     ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-        Vt.Vt.quiesce Vt.Vt.Decodable Session.impl
+        Vt.Vt.quiesce Vt.Vt.Decodable (Session.renewed Terminal.ops) Session.impl
         (Import.Importer.blankScreens Import.impl Vt.Vt.init) :=
   resume_restores_rejects_blank_screens_parts
 
 private theorem resume_restores_rejects_uncaptured_parts :
     ¬App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable State.boot Session.step Session.bootVt State.terminal State.fieldList
+        Vt.Vt.Decodable (Session.renewed Terminal.ops) State.boot Session.step Session.bootVt State.terminal State.fieldList
         (fun s => (Session.snapshot s).cwd) (Import.Importer.uncaptured Import.impl) := by
   intro h
   have input := h.2.2.2.2.2.2.2.1 "x"
@@ -1166,12 +1188,12 @@ private theorem resume_restores_rejects_uncaptured_parts :
 
 theorem resume_restores_rejects_uncaptured :
     ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-        Vt.Vt.quiesce Vt.Vt.Decodable Session.impl (Import.Importer.uncaptured Import.impl) :=
+        Vt.Vt.quiesce Vt.Vt.Decodable (Session.renewed Terminal.ops) Session.impl (Import.Importer.uncaptured Import.impl) :=
   resume_restores_rejects_uncaptured_parts
 
 private theorem resume_restores_rejects_unlabelled_parts :
     ¬App.ResumeRestores App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce
-        Vt.Vt.Decodable State.boot Session.step Session.bootVt State.terminal State.fieldList
+        Vt.Vt.Decodable (Session.renewed Terminal.ops) State.boot Session.step Session.bootVt State.terminal State.fieldList
         (fun s => (Session.snapshot s).cwd) (Import.Importer.unlabelled Import.impl) := by
   intro h
   have fields :=
@@ -1182,7 +1204,7 @@ private theorem resume_restores_rejects_unlabelled_parts :
 
 theorem resume_restores_rejects_unlabelled :
     ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
-        Vt.Vt.quiesce Vt.Vt.Decodable Session.impl (Import.Importer.unlabelled Import.impl) :=
+        Vt.Vt.quiesce Vt.Vt.Decodable (Session.renewed Terminal.ops) Session.impl (Import.Importer.unlabelled Import.impl) :=
   resume_restores_rejects_unlabelled_parts
 
 theorem unloaded_told : App.UnloadedTold App.client :=

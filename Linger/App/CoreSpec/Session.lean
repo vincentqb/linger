@@ -34,10 +34,10 @@ snapshot holds. -/
 @[expose, reducible]
 def ResumeRestores.of {V Plan : Type} (K : Client.Policy V) (store : Session.Checkpoint.Store V)
     (init : Nat → Nat → V) (feed : V → List UInt8 → V) (resize : V → Nat → Nat → V)
-    (quiesce : V → V) (decodable : V → Prop) (M : Session.Machine V Plan) (I : Import.Importer V) :
-    Prop :=
-  ResumeRestores K store init feed resize quiesce decodable M.boot M.step M.bootVt M.screen M.own
-    M.cwd I
+    (quiesce : V → V) (decodable : V → Prop) (renewed : V → V) (M : Session.Machine V Plan)
+    (I : Import.Importer V) : Prop :=
+  ResumeRestores K store init feed resize quiesce decodable renewed M.boot M.step M.bootVt M.screen
+    M.own M.cwd I
 
 /-- **A crash costs only what came after the last save** (`CrashCostsLastSave`), of a session
 machine `M`: how it steps and boots, the terminal and record fields its snapshot holds and the

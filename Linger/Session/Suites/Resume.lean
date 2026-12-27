@@ -447,6 +447,45 @@ private def directoryChecks (e : Env) : IO Unit := do
     catch _ =>
       pure ()
 
+/-- **A resume starts its program on a clean terminal** (`Session.renewed`): the one a program left
+when it ended without handing it back, as every program does as its host loses power, on the
+alternate screen with mouse and focus reports on and the cursor a bar and hidden, is handed to the
+shell as a program that ends in its own time hands it back: the main screen, those modes off, the
+terminal's own cursor, on the row below all that the screen shows. So a client's focus report is not
+typed into the shell, the line the program was run on stays as it was, and the shell's prompt begins
+a row of its own. -/
+private def renewedChecks (e : Env) : IO Unit := do
+  let left :=
+    "$ full-screen\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[?1004h\x1b[6 q\x1b[?25l\x1b[5;5Hits screen"
+  let vt := (Terminal.Vt.Vt.init 80 24).feed left.toUTF8.toList
+  IO.FS.writeBinFile s!"{e.dir}/rn.ckpt" (Linger.Session.Checkpoint.saveBytes ⟨vt, e.dir, [], none⟩)
+  let (rc, _, _) ← e.cli #["resume", "rn"]
+  let client ← e.spawn #["attach", "rn"]
+  let shown ← IO.mkRef ByteArray.empty
+  let ran ←
+    try
+      client.type "echo renewed-$((40+2))\r"
+      client.awaitText shown (hasText · "renewed-42")
+    finally
+      client.bye
+  let modes := ((Terminal.Vt.Vt.init 80 24).feed (← shown.get).toList).getModes
+  let rows := lines (← e.out #["capture", "rn"])
+  expect
+      (rc == 0 && ran && vt.inAlt && vt.getModes.mouse == 1000 && vt.getModes.focusEvents &&
+        (← e.info "rn" "alt") == some (toString false) &&
+        modes.mouse == 0 &&
+        !modes.focusEvents &&
+        modes.cursorVisible &&
+        modes.cursorShape == 0)
+      s!"a resume hands its shell the main screen, with mouse and focus reports off and the \
+        terminal's own cursor, whatever the program before it left (mouse {modes.mouse}, focus \
+        {modes.focusEvents}, cursor {modes.cursorVisible}, {modes.cursorShape})"
+  expect
+      (rows.head? == some "$ full-screen" && (rows.drop 1).head?.any (has · "echo renewed-") &&
+        rows.contains "renewed-42")
+      s!"a resumed shell's prompt begins the row below all that the screen shows ({rows.take 4})"
+  e.killAll #["rn"]
+
 /-- Whether no process holds the lock at `path`: `flock` takes it, and lets it go at once. -/
 private def lockFree (path : String) : IO Bool := do
   let fd ← Os.Shell.flock 0o600 path
@@ -2054,7 +2093,7 @@ private def signalChecks (e : Env) : IO Unit := do
   let name := "stopped"
   e.typeIn name #["true"]
   let first ← awaitPath s!"{e.dir}/{name}.ckpt"
-  e.typeIn name #["printf '\\033[6 q'; echo SIGTERM-$((40+2))"]
+  e.typeIn name #["echo SIGTERM-$((40+2))"]
   let shown ←
     await s!"a capture of {name} to show SIGTERM-42"
         (return has (← e.out #["capture", name]) "SIGTERM-42")
@@ -2083,13 +2122,6 @@ private def signalChecks (e : Env) : IO Unit := do
     await s!"{name} to run again on the screen the signal saved" do
         return (← e.info name "pid").isSome && has (← e.out #["capture", name]) "SIGTERM-42"
   expect (resumedRc == 0 && restored) "resume restores the screen a signal saved"
-  -- the checkpoint keeps what the program set on its terminal: the bar cursor it chose comes
-  -- back with an attach's repaint after the resume (`CSI 6 SP q`, the program's bytes)
-  let viewer ← e.spawn #["attach", name] 80 24
-  let burst ← IO.mkRef ByteArray.empty
-  let shaped ← viewer.awaitText burst (hasBytes · [0x1B, 0x5B, 0x36, 0x20, 0x71])
-  expect shaped "resume restores the cursor shape a signal saved"
-  viewer.bye
   e.killAll #[name]
   -- a client attached when a signal stops the daemon tells that signal as its session's ending:
   -- it hands its terminal back and exits with the signal's status, as `wait` answers, and the
@@ -2247,6 +2279,7 @@ late resume's (`lateChecks`). -/
 private def mainChecks (e : Env) : IO Unit := do
   signalChecks e
   directoryChecks e
+  renewedChecks e
   handedHomeChecks e
   answerChecks e
   checkpointRetry

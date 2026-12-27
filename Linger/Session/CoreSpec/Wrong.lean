@@ -4663,7 +4663,14 @@ session started detached runs its program in a pty of `vt`'s size until a client
 headline that a resume restores the session rejects it at a one-cell terminal. -/
 @[expose]
 def freshFrom {V Plan : Type} (vt : V) (M : Machine V Plan) : Machine V Plan :=
-  { M with bootVt := fun restored => restored.getD vt }
+  { M with bootVt := fun restored => (restored.map fun v => M.bootVt (some v)).getD vt }
+
+/-- A wrong machine: `M`, whose resume starts its program on the terminal just as the program before
+it left it: on its alternate screen, with its mouse and focus reports on, which the new program then
+reads as typed. The headline that a resume restores the session rejects it. -/
+@[expose]
+def resumesAsLeft {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with bootVt := fun restored => restored.getD (M.bootVt none) }
 
 /-- A wrong machine: `M`, whose checkpoint saves no directory, so that a resumed session's program
 starts in none of its own: in the home directory, or nowhere when there is none. The headline that

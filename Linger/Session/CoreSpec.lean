@@ -11,6 +11,7 @@ public import Linger.Session.CoreSpec.Values
 public import Linger.Target.CoreSpec
 public import Os.CoreSpec
 public import Terminal.CoreSpec
+public import Terminal.CoreSpec.Ops
 
 public section
 
@@ -37,6 +38,37 @@ kills put in place of the program's in `Linger.Session.CoreSpec.Wrong`. -/
 namespace Linger.Session
 
 open Linger.Session.Wire (Msg)
+
+/-! ## The terminal a resume starts its program on -/
+
+/-- How many rows of a screen of `count` rows, `row` each of them from the top, reach down to the
+last that shows something: that holds a cell other than a blank one (`Terminal.Render.written`). -/
+@[expose]
+def shownRows (count : Nat) (row : Nat → Terminal.Vt.Row) : Nat :=
+  ((List.range count).reverse.dropWhile fun y =>
+      (Terminal.Render.written (row y) .hard).isEmpty).length
+
+/-- What moves the cursor below all that a screen of `count` rows shows, `row` each of them from the
+top: to the start of the row below the last that shows something (`shownRows`), or, where that is
+the last row, to its start and a line feed, which moves the screen up by a row, its top one into
+the history. -/
+@[expose]
+def below (count : Nat) (row : Nat → Terminal.Vt.Row) : List Terminal.Render.Write :=
+  if shownRows count row < count then [.csi false [shownRows count row + 1, 1] [] 0x48]
+  else [.csi false [count, 1] [] 0x48, .control 0x0A]
+
+/-- **The terminal a resume starts its program on**, of the emulator `T`, from the terminal `v` that
+the session's checkpoint holds: `v` handed back to a shell as linger hands a person's terminal back
+(`Terminal.Render.handback`), then with its cursor below all that its screen shows (`below`). The
+program that used `v` ended without setting it back, as every program does as its host loses power,
+and the one a resume starts expects a terminal of its own: the main screen, no mode, colour, tab
+stop, keyboard protocol or title another program set, and a row of its own to begin on. What the
+main screen and the history show stays. -/
+@[expose]
+def renewed {V : Type} (T : Terminal.Ops V) (v : V) : V :=
+  let back :=
+    T.feed v ((Terminal.Render.handback (T.colCount v)).flatMap Terminal.Render.Write.bytes)
+  T.feed back ((below (T.rowCount back) (T.getRow back)).flatMap Terminal.Render.Write.bytes)
 
 /-! ## What reaches the screen and the program -/
 

@@ -76,14 +76,14 @@ checkpoint that loads holds a terminal the door admits, as the formats' round tr
 (`Session.FormatsRoundTrip.decodable_of_loaded`). -/
 theorem ResumeRestores.resumes_decoded {V S P : Type} {K : Client.Policy V}
     {store : Session.Checkpoint.Store V} {init : Nat → Nat → V} {feed : V → List UInt8 → V}
-    {resize : V → Nat → Nat → V} {quiesce : V → V} {decodable : V → Prop}
+    {resize : V → Nat → Nat → V} {quiesce : V → V} {decodable : V → Prop} {renewed : V → V}
     {boot : V → List (String × String) → List (String × String) → S}
     {step : S → Session.Event → S × List (Session.Effect P)} {bootVt : Option V → V}
     {terminal : S → V} {fieldList : S → List (String × String)} {cwd : S → String}
     {I : Import.Importer V}
     (h :
-      ResumeRestores K store init feed resize quiesce decodable boot step bootVt terminal fieldList
-        cwd I)
+      ResumeRestores K store init feed resize quiesce decodable renewed boot step bootVt terminal
+        fieldList cwd I)
     (loads :
       ∀ {b : ByteArray} {c : Session.Checkpoint.Ckpt V}, store.load b = some c → decodable c.vt)
     (c : Session.Checkpoint.Ckpt V)
@@ -92,7 +92,7 @@ theorem ResumeRestores.resumes_decoded {V S P : Type} {K : Client.Policy V}
     terminal
           (boot (bootVt ((store.load (store.save c)).map (·.vt)))
             (((store.load (store.save c)).map (·.fields)).getD []) metaKv) =
-        quiesce c.vt ∧
+        renewed (quiesce c.vt) ∧
       fieldList
           (boot (bootVt ((store.load (store.save c)).map (·.vt)))
             (((store.load (store.save c)).map (·.fields)).getD []) metaKv) =

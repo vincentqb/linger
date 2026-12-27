@@ -1117,7 +1117,8 @@ session boots and steps, the terminal a boot starts from of what loads (`bootVt`
 record fields and the directory a session's checkpoint holds (`cwd`), and linger's import (`I`),
 whose checkpoint of a tmux pane an adopted pane resumes: a checkpoint saved of a terminal a session
 can hold resumes, through the terminal `bootVt` chooses of what loads, to that terminal with its
-parser state forgotten and to the record fields it may keep, whatever metadata the resume gives it;
+parser state forgotten, made ready for the program the resume starts (`renewed`,
+`Session.renewed`), and to the record fields it may keep, whatever metadata the resume gives it;
 a command resumes the checkpoint at the name's path whenever one loads there, refuses bytes that do
 not load as not done, with no file, which ENOENT alone says, starts a new session when it may and
 answers that there is none when it may not, and of any other failed read starts nothing and answers
@@ -1126,8 +1127,9 @@ its saved command and whether its screen was saved; a capture of a name no live 
 the terminal of its checkpoint whenever one loads, and with no checkpoint the terminal of the final
 screen its program left, a file there that does not load showing that it is damaged and one whose
 read failed that it could not be read, never passed over for the other, and a name with neither
-showing that no session holds it; a boot starts from the terminal that loads, and with none from an
-80-column, 24-row one, the size tmux gives a session started detached, until a client sizes it; at
+showing that no session holds it; a boot starts from the terminal that loads, made ready so, and
+with none from an 80-column, 24-row one, the size tmux gives a session started detached, until a
+client sizes it; at
 every state a boot's trace reaches, the directory its checkpoint saves, which a resumed session's
 program starts in, is the one the session started in, its metadata's `"start_dir"`; an adopted tmux
 pane resumes on the screen its capture draws on a fresh terminal of the pane's size, then the notice
@@ -1140,7 +1142,7 @@ gives it (`Session.Checkpoint.importDescription`), which `ls` shows as its capti
 @[expose, reducible]
 def ResumeRestores {V S P : Type} (K : Client.Policy V) (store : Session.Checkpoint.Store V)
     (init : Nat → Nat → V) (feed : V → List UInt8 → V) (resize : V → Nat → Nat → V)
-    (quiesce : V → V) (decodable : V → Prop)
+    (quiesce : V → V) (decodable : V → Prop) (renewed : V → V)
     (boot : V → List (String × String) → List (String × String) → S)
     (step : S → Session.Event → S × List (Session.Effect P)) (bootVt : Option V → V)
     (terminal : S → V) (fieldList : S → List (String × String)) (cwd : S → String)
@@ -1151,7 +1153,7 @@ def ResumeRestores {V S P : Type} (K : Client.Policy V) (store : Session.Checkpo
           terminal
                 (boot (bootVt ((store.load (store.save c)).map (·.vt)))
                   (((store.load (store.save c)).map (·.fields)).getD []) metaKv) =
-              quiesce c.vt ∧
+              renewed (quiesce c.vt) ∧
             fieldList
                 (boot (bootVt ((store.load (store.save c)).map (·.vt)))
                   (((store.load (store.save c)).map (·.fields)).getD []) metaKv) =
@@ -1181,7 +1183,7 @@ def ResumeRestores {V S P : Type} (K : Client.Policy V) (store : Session.Checkpo
             ((store.load bytes).map fun c => Capture.Shown.screen c.vt).getD (.damaged .finalScreen)
           | .failed why => .unread .finalScreen why
           | .missing => .missing) ∧
-    (∀ (restored : Option V), bootVt restored = restored.getD (init 80 24)) ∧
+    (∀ (restored : Option V), bootVt restored = (restored.map renewed).getD (init 80 24)) ∧
     (∀ (vt : V) (fields metadata : List (String × String)) (evs : List Session.Event),
       cwd (Session.trace step (boot vt fields metadata) evs).1 =
         (metadata.lookup "start_dir").getD "") ∧
