@@ -2,11 +2,12 @@ module
 
 import Linger.Os.CoreCode.Env
 import Linger.Session.CoreCode.Checkpoint
+import Linger.Session.CoreCode.Offer
 import Linger.Session.CoreCode.Process
 public import Linger.Session.CoreSpec
 public import Terminal.CoreCode.Vt
+public import Linger.Session.WorldCode.Daemon.Loop
 import Linger.Session.WorldCode.Paths
-import Os.WorldCode
 
 public section
 
@@ -22,6 +23,23 @@ the daemon to log without exiting.
 namespace Linger.Session.Shell.Resume
 
 open Linger.Session.Checkpoint (Ckpt)
+open Linger.Session.Shell.Daemon (Save)
+
+/-- What stands in the foreground of the terminal of the session machine `M`'s state `st`, as the
+save `asked` finds it: the session's shell, which its metadata names, or a program with its words
+(`Os.Shell.foreground`). The save cannot tell while the shell has written nothing, since what runs
+then is the shell's own start; nor of a session that ended, but that nothing runs once its shell
+exited by itself, and that a program still there as a signal ended the session was running. -/
+private def frontOf {Plan : Type} (M : Session.Machine Terminal.Vt.Vt Plan) (st : M.State)
+    (asked : Save) : IO Linger.Session.Offer.Front := do
+  if let some (.ended outcome) := asked.ended then
+    return if asked.login && !outcome.interrupts then .ended else .unseen
+  if asked.login && (M.record st).lookup "outseq" == some "0" then
+    return .unseen
+  let .ok (some (pid, words, _)) ← (Os.Shell.foreground asked.ptyFd).toBaseIO | return .unseen
+  if asked.login && (M.metadata st).lookup "pid" == some (toString pid) then
+    return if asked.ended.isSome then .unseen else .shell
+  return .program (Linger.Session.Offer.listed words)
 
 /-- The checkpoint hook of one daemon, which runs the session machine `M`: write the session's
 snapshot, its terminal state and record fields, with its working directory and when the daemon asked
@@ -36,11 +54,14 @@ previous checkpoint or this one, and this one once the hook returns. The directo
 of the program its metadata names, as the daemon reads it itself, running nothing
 (`Os.Shell.dirOf`), when readable; else the last one this hook read, as for the save after the
 program has ended, whose directory can no longer be read; else the snapshot's, the start directory
-the daemon recorded, which is always the one on a host without `/proc` (`Os.Lack.directory`). -/
+the daemon recorded, which is always the one on a host without `/proc` (`Os.Lack.directory`). The
+checkpoint also holds the line of the command that runs (`Offer.Holds`), from what the save finds in
+the foreground (`frontOf`), so that a resume offers it. -/
 def saver {Plan : Type} (M : Session.Machine Terminal.Vt.Vt Plan) (name : String) :
-    IO (Bool → M.State → Nat → IO Unit) := do
+    IO (Bool → M.State → Save → IO Unit) := do
   let lastDir ← IO.mkRef ""
-  return fun first st wall => do
+  let lastRan ← IO.mkRef (none : Option (Option String))
+  return fun first st asked => do
     let path ← Paths.ckptPath name
     -- live cwd beats the recorded start_dir: resume should reopen where
     -- the user actually was
@@ -53,10 +74,17 @@ def saver {Plan : Type} (M : Session.Machine Terminal.Vt.Vt Plan) (name : String
     if !live.isEmpty then
       lastDir.set live
     let known ← lastDir.get
+    let ran :=
+      Linger.Session.offer.holds (M.screen st)
+        { front := ← frontOf M st asked, told := (M.owned st).commands.running,
+          last := asked.offer.or ((← lastRan.get).getD ((M.metadata st).lookup "offer")),
+          due := asked.offer.isSome }
+    lastRan.set (some ran)
     let snap := M.snapshot st
     let ck : Ckpt Terminal.Vt.Vt :=
       { snap with
-        cwd := if known.isEmpty then snap.cwd else known, asked := some wall }
+        cwd := if known.isEmpty then snap.cwd else known,
+        fields := snap.fields ++ Linger.Session.Offer.fields ran, asked := some asked.wall }
     let bytes := Linger.Session.store.save ck
     unless first do
       Os.Shell.replaceFile Linger.Os.Env.fileMode path bytes

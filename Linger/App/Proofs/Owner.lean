@@ -64,7 +64,7 @@ theorem OneOwner.start_one_owner (h : OneOwner grant N P I) (heard : Session.Sta
     (try cases p) <;>
     simp [Session.Start.expected, Session.Start.planOf]
 
-/-- Of any parts that meet `one_owner`, a resume runs a saved session's program again exactly when
+/-- Of any parts that meet `one_owner`, a resume runs a saved session again exactly when
 no daemon answers for the name and a saved session holds it, finds no session exactly when neither
 holds it, and otherwise leaves the session that holds the name as it is, a live one first, then one
 whose daemon holds the name for its last writes. -/

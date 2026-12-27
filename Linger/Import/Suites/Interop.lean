@@ -527,9 +527,9 @@ private def attachPane (f : Fixture) : IO Bool := do
     let here ← f.cwdIs "Pty_window" dir
     let description ← f.info "Pty_window" "description"
     -- the completion barrier: the shell runs a line typed now after anything the attach had it
-    -- run, as a saved command typed into it would be
+    -- run; Ctrl-U first clears the pane's command, which may stand at the prompt by now
     let barrier := f.root / "attached-ready"
-    let (sent, _, _) ← f.cli #["send", "Pty_window", s!"printf ready > '{barrier}'\n"]
+    let (sent, _, _) ← f.cli #["send", "Pty_window", s!"\x15printf ready > '{barrier}'\n"]
     let ready ←
       await s!"{barrier} to hold ready" do
           return (← readBytes barrier) == some "ready".toUTF8

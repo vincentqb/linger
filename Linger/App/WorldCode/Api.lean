@@ -1028,7 +1028,7 @@ private def cmdStart (env : Env) (s : Names.Ref) (argv : List String) : IO Found
   startStatus env s log waited ending
 
 /-- The daemon `resume` began for the client `client`, with the environment its command handed it,
-`handed`, if any: `serveStart`'s, running only a saved session's program again, which keeps the
+`handed`, if any: `serveStart`'s, running only a saved session again, which keeps the
 fields it saved. -/
 def serveResume (report id name cwd client : String) (handed : Option (List (List UInt8))) :
     IO Answer := do
@@ -1185,7 +1185,7 @@ private def noneHolds (s : Names.Ref) : IO Bool := do
   catch _ =>
     return false
 
-/-- `resume`: run a saved session's program again, an ended session's included, in its saved
+/-- `resume`: run a saved session again, an ended one included: a shell in its saved
 directory and on its last screen, without attaching, and return once it runs. A live session is left
 as it is, as its daemon says once it answers, which `resume` waits for as every command does
 (`heardOf`); one whose daemon says that it ended is resumed once that daemon's last writes are over,
@@ -3840,7 +3840,7 @@ def list (env : Env) (view : View) : IO Reply := perform env (.list view)
 def start (env : Env) (target program : String) (args : List String := []) : IO Found :=
   (·.found) <$> perform env (.start target program args)
 
-/-- `resume`: run the saved or ended session `target`'s program again. -/
+/-- `resume`: run the saved or ended session `target` again. -/
 def resume (env : Env) (target : String) : IO Found := (·.found) <$> perform env (.resume target)
 
 /-- `send`: deliver `input` to the session `target`'s program. -/

@@ -60,8 +60,8 @@ inductive Op where
   | list
   /-- Start a program, exactly as named, in a new session. -/
   | start
-  /-- Run a saved or ended session's program again, from its saved screen and directory, or a
-  shell from a saved tmux pane's. -/
+  /-- Reopen a saved or ended session, or a saved tmux pane: a shell on its saved screen and in its
+  directory, which is offered the command that ran there. -/
   | resume
   /-- Deliver bytes to a session's program as its input. -/
   | send
@@ -153,7 +153,7 @@ def table : List Command :=
       operands := "<name> <program> [args...]",
       summary := "Start a program, exactly, in a new session" },
     { word := "resume", op := .resume, options := [], named := .first 1, operands := "<name>",
-      summary := "Run a saved or ended session's program again" },
+      summary := "Reopen a saved session, its command at the prompt" },
     { word := "send", op := .send, options := [], named := .first 1, operands := "<name> <text|->",
       summary := "Send raw input; - reads stdin" },
     { word := "detach", op := .detach, options := [], named := .first 1, operands := "<name>",
@@ -396,7 +396,7 @@ namespace Linger.App.Visit
 /-- One step of an attach to a session its checkpoint saved, which an attach takes when no
 daemon answers for the name. -/
 inductive Step where
-  /-- Run the session's program again from its saved screen, as `resume` does. -/
+  /-- Run the session again from its saved screen, as `resume` does. -/
   | resume
   /-- Show the saved screen until the viewer leaves with the detach key. A viewer a signal
   interrupts may not have shown it, and takes no later step. -/
@@ -503,7 +503,7 @@ inductive Request where
   | list (view : View)
   /-- `start`: run `program` with `args`, exactly, in a new session under the target. -/
   | start (target program : String) (args : List String)
-  /-- `resume`: run a saved or ended session's program again. -/
+  /-- `resume`: run a saved or ended session again. -/
   | resume (target : String)
   /-- `send`: deliver input to the session's program. -/
   | send (target : String) (input : Input)
@@ -629,7 +629,7 @@ inductive Act where
   | list (view : View)
   /-- Start a new session running this program with these arguments, as `Start.plan` decides. -/
   | start (program : String) (args : List String)
-  /-- Run a saved session's program again, as `Session.Start.resumeOf` decides. -/
+  /-- Run a saved session again, as `Session.Start.resumeOf` decides. -/
   | resume
   /-- Ask the session's daemon its wire level, `Wire.Msg.info`, and, once it said that it speaks
   this linger's, deliver these bytes to the program, in the input frames `Wire.inputFrames` cuts,

@@ -12,8 +12,9 @@ import Linger.Session.WorldCode.Inventory
 import Linger.Session.WorldCode.Client
 import Linger.Session.CoreCode.Names
 import Linger.Session.CoreCode.Hold
+import Linger.Session.CoreCode.Offer
 import Linger.Session.WorldCode.Daemon.Hold
-import Linger.Session.WorldCode.Daemon.Loop
+public import Linger.Session.WorldCode.Daemon.Loop
 import Linger.Session.WorldCode.Daemon.Writers
 
 public section
@@ -561,7 +562,7 @@ saved session holds it, never resumes one, decided before the program's start by
 that goes, since a session that holds the name keeps it whatever the start would do
 (`Start.result`), a look at the name's checkpoint that fails otherwise than ENOENT reading as one
 that found it (`Process.saved`), runs the program in `cwd` or not at all, and tells `start` what it
-did. With `resume` as well, it runs only a saved session's program again, an ended one included, as
+did. With `resume` as well, it runs only a saved session again, an ended one included, as
 `recover false` decides, and starts nothing for a live session or one whose daemon still holds its
 name as it ends, a name no session holds (`Start.resumeOf`) or a checkpoint that does not decode.
 Whichever command began it, it takes that command's ticket before the session is visible, and
@@ -723,9 +724,12 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
         match restore with
         | some (_, saved) => saved
         | none => Linger.Session.process.started client
+      -- the line of the command that ran, which the resume's shell is offered (`Loop.offering`)
+      let offer := if argv.isEmpty then restore.bind (Linger.Session.Offer.saved ·.2) else none
       let metadata (pid : String) :=
         Linger.Session.process.metadata name pid (toString created)
-          (String.intercalate " " (prog :: args.toList)) cwd (saved.map fun (_, dir, _) => dir)
+            (String.intercalate " " (prog :: args.toList)) cwd (saved.map fun (_, dir, _) => dir) ++
+          (offer.map ("offer", ·)).toList
       -- The name is this session's from its first writes on: should the daemon end without saying
       -- how its program ended, a reader that holds the name hears that the ending is unknown, never
       -- the previous session's, and no capture shows the previous session's final screen, which
@@ -892,7 +896,7 @@ Once the session is over the worker lets go of the listener, the terminal and th
 tells its holder so, which lets go of them in its turn: the name is free while the worker still
 waits for its log to take its last lines. -/
 def work (M : Session.Machine Terminal.Vt.Vt Plan) (id : String) (chan : UInt32) (held : Bool)
-    (saver : Bool → M.State → Nat → IO Unit) (dropCkpt : IO Unit) (record : RecordFile M) :
+    (saver : Bool → M.State → Save → IO Unit) (dropCkpt : IO Unit) (record : RecordFile M) :
     IO Unit := do
   -- a stop signal ends a worker until its pipe is made, and its holder starts another
   let own : IO (Option (UInt32 × UInt32)) := do
@@ -952,8 +956,8 @@ def work (M : Session.Machine Terminal.Vt.Vt Plan) (id : String) (chan : UInt32)
   -- after the descriptors handed over, so that it takes no number of one that is not open
   Writers.hang
   let isOwn ← IO.mkRef start.own
-  let save (st : M.State) (wall : Nat) : IO Unit := do
-    saver (!(← isOwn.get)) st wall
+  let save (st : M.State) (asked : Save) : IO Unit := do
+    saver (!(← isOwn.get)) st asked
     isOwn.set true
   let drop : IO Unit := do
     if ← isOwn.get then
@@ -964,8 +968,14 @@ def work (M : Session.Machine Terminal.Vt.Vt Plan) (id : String) (chan : UInt32)
   let noted :=
     if w.conns.any (!·.owed.isEmpty) then notedCap start.base.size
     else (start.notes.map (·.size)).sum
+  -- the line this session's resume offers is still to be typed while nobody has looked at the
+  -- session, since it is typed to someone attached, as output comes
+  let shows := M.record r.st
+  let offer :=
+    if shows.lookup "behind" == shows.lookup "outseq" then (M.metadata r.st).lookup "offer"
+    else none
   let mut rt : Rt M :=
-    { st := r.st, listenFd, ptyFd, chan, part, noted := (noted, start.base.size),
+    { st := r.st, listenFd, ptyFd, chan, part, offer, noted := (noted, start.base.size),
       world :=
         { w with
           conns := [], asker := 0 },

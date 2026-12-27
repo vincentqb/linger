@@ -18,6 +18,7 @@ public import Linger.Selector.CoreSpec.Wrong
 public import Linger.Session.CoreSpec
 public import Linger.Session.CoreSpec.Formats
 public import Linger.Session.CoreSpec.Hold
+public import Linger.Session.CoreSpec.Offer
 public import Linger.Session.CoreSpec.Wrong
 public import Linger.Session.CoreSpec.Wrong.Hold
 public import Linger.Target.CoreSpec
@@ -83,6 +84,8 @@ def Linger.Session.worker : Hold.Worker := sorry
 def Linger.Session.store : Checkpoint.Store Vt.Vt := sorry
 
 def Linger.Session.names : Names.Directory := sorry
+
+def Linger.Session.offer : Session.Offer.Offers Vt.Vt := sorry
 
 def Linger.Session.queue : Buf.Queue := sorry
 
@@ -6927,6 +6930,38 @@ theorem resume_restores_rejects_unlabelled :
         Vt.Vt.Decodable (Session.renewed Terminal.ops) Session.impl
         (Import.Importer.unlabelled Import.impl) := by
   sorry
+
+theorem command_held : Session.Offer.Held Terminal.ops Session.offer := by sorry
+
+@[kills command_held]
+theorem command_held_rejects_entered :
+    ¬Session.Offer.Held Terminal.ops (Session.Offer.Offers.enters Session.offer) := by sorry
+
+@[kills command_held]
+theorem command_held_rejects_forgotten :
+    ¬Session.Offer.Held Terminal.ops (Session.Offer.Offers.forgets Session.offer) := by sorry
+
+@[kills command_held]
+theorem command_held_rejects_ended :
+    ¬Session.Offer.Held Terminal.ops (Session.Offer.Offers.clings Session.offer) := by sorry
+
+@[kills command_held]
+theorem command_held_rejects_unquoted :
+    ¬Session.Offer.Held Terminal.ops (Session.Offer.Offers.unquoted Session.offer) := by sorry
+
+theorem command_offered : Session.Offer.Offered Terminal.ops Session.offer := by sorry
+
+@[kills command_offered]
+theorem command_offered_rejects_eager :
+    ¬Session.Offer.Offered Terminal.ops (Session.Offer.Offers.eager Session.offer) := by sorry
+
+@[kills command_offered]
+theorem command_offered_rejects_repeated :
+    ¬Session.Offer.Offered Terminal.ops (Session.Offer.Offers.repeats Session.offer) := by sorry
+
+@[kills command_offered]
+theorem command_offered_rejects_overtyped :
+    ¬Session.Offer.Offered Terminal.ops (Session.Offer.Offers.overtypes Session.offer) := by sorry
 
 theorem unloaded_told : App.UnloadedTold App.client := by sorry
 

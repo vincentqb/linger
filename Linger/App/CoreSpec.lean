@@ -1594,7 +1594,7 @@ ended, whose daemon holds the name until its last writes are over, and that befo
 (`Session.Start.planOf`), so a program starts only under a name no session holds and a start says
 that a session runs only once its daemon answered for it live; a resume of a name comes to what
 `Session.Start.resumeOf` says of the same, which that order decides too, so that it runs a saved
-session's program again only where a saved session alone holds the name, never a live session's nor
+session again only where a saved session alone holds the name, never a live session's nor
 one whose daemon holds the name for its last writes, and starts nothing under a name no session
 holds; a command says the program started exactly when it runs, at every state a request reaches,
 and at every state where the daemon holds the request's ticket undecided, its decision with a

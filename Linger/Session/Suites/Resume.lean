@@ -486,6 +486,79 @@ private def renewedChecks (e : Env) : IO Unit := do
       s!"a resumed shell's prompt begins the row below all that the screen shows ({rows.take 4})"
   e.killAll #["rn"]
 
+/-- The command line the checkpoint of `name` holds for a resume to offer, if any; a throw when no
+checkpoint loads. -/
+private def heldIn (e : Env) (name : String) : IO (Option String) := do
+  let bytes ← IO.FS.readBinFile s!"{e.dir}/{name}.ckpt"
+  let some ck :=
+    Linger.Session.Checkpoint.loadBytes
+      bytes | throw (IO.userError s!"the checkpoint of '{name}' does not load")
+  return (ck.fields.lookup "ran").filter (!·.isEmpty)
+
+/-- A resume types the command that ran at its shell's prompt, once, for the person who attached,
+and nothing of it runs: the shell of these resumes takes pastes, keeps every byte it reads and shows
+it. A save holds the program in the foreground, no program that ended, and the line a resume typed
+while it stands unrun; and a checkpoint an import wrote offers its tmux pane's command. -/
+private def offerChecks (e : Env) : IO Unit := do
+  let shell := s!"{e.dir}/keeps.sh"
+  let keeps := fun name => s!"{e.dir}/keeps.{name}"
+  IO.FS.writeFile shell
+      s!"#!/bin/sh\nstty raw -echo\nprintf 'up$ \\033[?2004h'\nexec tee \"$KEEPS\"\n"
+  IO.setAccessRights shell { user := { read := true, write := true, execution := true } }
+  let save (name : String) (fields : List (String × String)) : IO Unit :=
+    IO.FS.writeBinFile s!"{e.dir}/{name}.ckpt"
+      (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 80 24, e.dir, fields, none⟩)
+  -- resumes `name`, whose shell keeps what it reads: whether that is, once a person attached and
+  -- once they came back, `line` as one paste
+  let offers (name line : String) : IO Bool := do
+    let paste := s!"\x1b[200~{line}\x1b[201~".toUTF8
+    let kept : IO Bool := do
+      let .ok bytes ← (IO.FS.readBinFile (keeps name)).toBaseIO | return false
+      return bytes.data == paste.data
+    let (rc, _, _) ←
+      e.cliEnv #[("SHELL", some shell), ("KEEPS", some (keeps name))] #["resume", name]
+    let first ← e.spawn #["attach", name]
+    let typed ← await s!"the command of {name} to be typed" kept
+    first.bye
+    let second ← e.spawn #["attach", name]
+    discard <| e.awaitClients name 1
+    second.bye
+    return rc == 0 && typed && (← kept)
+  save "of" [("ran", "claude --resume 'a b' é")]
+  save "ot" [("tmux.saved-command", "claude -c")]
+  let (typed, adopted) := (← offers "of" "claude --resume 'a b' é", ← offers "ot" "claude -c")
+  expect (typed && adopted)
+      s!"a resume types the command that ran once, as a paste that waits ({typed}), and an \
+        import's the command of its tmux pane ({adopted})"
+  let unrun ←
+    await "the save of a line that waits"
+        (return (← heldIn e "of") == some "claude --resume 'a b' é")
+  expect unrun "a save holds a line a resume typed while it stands unrun"
+  -- a session of its own, whose shell runs a command that ends and then one that goes on
+  save "oh" []
+  let (rc, _, _) ← e.cli #["resume", "oh"]
+  let shows (text : String) : IO Bool := do
+    let some ck :=
+      Linger.Session.Checkpoint.loadBytes (← IO.FS.readBinFile s!"{e.dir}/oh.ckpt") | return false
+    return hasText (ByteArray.mk (Terminal.Render.screenText ck.vt).toArray) text
+  let client ← e.spawn #["attach", "oh"]
+  client.type "echo ran-$((40+2))\r"
+  discard <| client.awaitText (← IO.mkRef ByteArray.empty) (hasText · "ran-42")
+  client.bye
+  let saved ← await "the save after a command ended" (shows "ran-42")
+  let ended ← heldIn e "oh"
+  let client ← e.spawn #["attach", "oh"]
+  client.type "sleep 7373\r"
+  let runs ← await "sleep to run" (return (← e.info "oh" "fg") == some "sleep 7373")
+  client.bye
+  let held ← await "the save of a command that runs" (return (← heldIn e "oh") == some "sleep 7373")
+  let crashed ← e.crashDaemon "oh"
+  let again ← offers "oh" "sleep 7373"
+  expect (rc == 0 && saved && ended.isNone && runs && held && crashed && again)
+      s!"a save holds the command that runs, and none that ended, and the resume after a crash \
+        offers it (ended {ended}, held {held}, crashed {crashed}, offered {again})"
+  e.killAll #["of", "ot", "oh"]
+
 /-- Whether no process holds the lock at `path`: `flock` takes it, and lets it go at once. -/
 private def lockFree (path : String) : IO Bool := do
   let fd ← Os.Shell.flock 0o600 path
@@ -2280,6 +2353,7 @@ private def mainChecks (e : Env) : IO Unit := do
   signalChecks e
   directoryChecks e
   renewedChecks e
+  offerChecks e
   handedHomeChecks e
   answerChecks e
   checkpointRetry

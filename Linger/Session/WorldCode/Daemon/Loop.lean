@@ -8,6 +8,7 @@ public import Linger.Session.CoreCode.Wire
 public import Terminal.CoreCode.Replay
 import Linger.Session.CoreCode.Process
 public import Linger.Session.CoreCode.Hold
+import Linger.Session.CoreCode.Offer
 public import Linger.Session.WorldCode.Daemon.Hold
 import Linger.Session.WorldCode.Daemon.Writers
 
@@ -183,6 +184,20 @@ structure SaveAsk where
 def SaveAsk.now (saves : Bool) : IO SaveAsk := do
   return { mono := ← monotonicMs, wall := (← realtimeS).toNat, saves }
 
+/-- What a save of the session's checkpoint holds beside the session's state, as the daemon asks for
+it, or finds as it is made. -/
+structure Save where
+  /-- When the daemon asked for it, in seconds since the epoch. -/
+  wall : Nat
+  /-- The master of the session's terminal, whose foreground the save looks at. -/
+  ptyFd : UInt32
+  /-- Whether the session's program is its login shell. -/
+  login : Bool
+  /-- The line the session's resume has yet to type (`Rt.offer`). -/
+  offer : Option String
+  /-- The end record the session asked to leave, once it ended (`Rt.final`). -/
+  ended : Option Linger.Session.Record
+
 /-- One accepted client transport: its socket, its framer and the output still owed to it. -/
 structure Conn where
   /-- The accepted socket, nonblocking; its number is the client's id in the session. -/
@@ -309,10 +324,12 @@ structure Rt (M : Session.Machine Terminal.Vt.Vt Plan) where
   /-- Set once the machine emits `.exit`; the poll loop then stops and gives the name up once its
   program has ended and the session's last writes are over (`release`). -/
   exiting : Bool := false
-  /-- checkpoint hooks from `Linger.Session.Shell.Resume`: the save of a state, asked at the
-  second since the epoch it is given, which the checkpoint holds as when its daemon asked for it
-  (`Checkpoint.Ckpt.asked`) -/
-  saveCkpt : M.State → Nat → IO Unit
+  /-- The line this session's resume has yet to type at its shell's prompt (`Offer.next`). -/
+  offer : Option String := none
+  /-- checkpoint hooks from `Linger.Session.Shell.Resume`: the save of a state, with what it holds
+  beside it, when its daemon asked for it (`Checkpoint.Ckpt.asked`) and the command that runs
+  (`Offer.Holds`) -/
+  saveCkpt : M.State → Save → IO Unit
   /-- Delete the session's checkpoint; a failure is reported, not fatal. -/
   dropCkpt : IO Unit
   /-- Checkpoint saves, off the loop. -/
@@ -429,8 +446,10 @@ private def Rt.heard (rt : Rt M) (k : Linger.Session.Disk.Kind) :
 /-- A save of the session's checkpoint (`saveCkpt`), asked at `wall`, the second since the epoch
 that the checkpoint holds as when its daemon asked for it, whose failure says what failed. -/
 private def Rt.saveWrite (rt : Rt M) (st : M.State) (wall : Nat) : IO Unit := do
+  let asked : Save :=
+    { wall, ptyFd := rt.ptyFd, login := rt.world.login, offer := rt.offer, ended := rt.final }
   try
-    rt.saveCkpt st wall
+    rt.saveCkpt st asked
   catch err =>
     throw (IO.userError s!"checkpoint save failed: {err}")
 
@@ -1425,6 +1444,20 @@ def drain (rt : Rt M) : IO (Rt M) := do
     rt ← endedRound none rt
   return rt
 
+/-- Type the line the session's resume offers once it is due, or withdraw it, as a round that
+stepped `events` ends (`Offer.next`): on a connection of the daemon's own that gives the program a
+paste (`Offer.events`), in the round's own word, so that no worker that follows types it again. -/
+private def offering (rt : Rt M) (events : List Event) : IO (Rt M) := do
+  if rt.offer.isNone || rt.exiting then
+    return rt
+  let (line, offer) := Session.offer.next (M.screen rt.st) (M.peers rt.st) events rt.offer
+  let rt := { rt with offer }
+  match line with
+  | some line =>
+    pump rt (Linger.Session.Offer.events line)
+  | none =>
+    return rt
+
 /-- What the log says of a session that ended and still holds its name, after its name: that its
 program has yet to end, when `running`, or else that its last writes are not over. -/
 def heldLine (running : Bool) : String :=
@@ -1460,14 +1493,15 @@ private def release (id : String) (rt : Rt M) : IO (Rt M) := do
   return rt
 
 /-- Serve the session of `rt` until it is over: what a worker does once it took the session up. Each
-round polls, feeds the round's events and a tick through the session, says what it did to the holder
-and then shows it (`settle`), carries out an upgrade the round asked for, gives the holder a new
-base once its notes outgrew the last (`rebase`), and asks the name's end record to say what the
-daemon sees. A round that heard nothing, as one that only writes what a client is owed, steps
-nothing. A round that fails goes on with what it read, and the loop naps after it and tells it
-(`Rounds.after`), never giving the session up for it. Once the session exits it gives the name up
-only once those its ending told have read it, its program has ended and the session's last writes
-are over, answering every request until then (`release`).
+round polls, feeds the round's events and a tick through the session, types the line a resume offers
+once it is due (`offering`), says what it did to the holder and then shows it (`settle`), carries
+out an upgrade the round asked for, gives the holder a new base once its notes outgrew the last
+(`rebase`), and asks the name's end record to say what the daemon sees. A round that heard nothing,
+as one that only writes what a client is owed, steps nothing. A round that fails goes on with what
+it read, and the loop naps after it and tells it (`Rounds.after`), never giving the session up for
+it. Once the session exits it gives the name up only once those its ending told have read it, its
+program has ended and the session's last writes are over, answering every request until then
+(`release`).
 
 An error the loop has no answer for ends the worker alone: it raises, and the holder starts another
 from the last round. A holder that is gone ends the session with this worker, which closes every
@@ -1484,7 +1518,7 @@ def run (id : String) (rt : Rt M) : IO Unit := do
     let now ← monotonicMs
     rt := polled
     unless events.isEmpty && (M.wake rt.st).all (now < ·) do
-      rt ← pump rt (events ++ [.tick now])
+      rt ← offering (← pump rt (events ++ [.tick now])) events
     rt ← upgradeAsked id (← settle rt)
     rt ← publish (← rebase rt) now
     rt := { rt with rounds := ← rt.rounds.after }

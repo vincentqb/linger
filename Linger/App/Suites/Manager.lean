@@ -3097,7 +3097,7 @@ private def savedChecks (e : Env) : IO Unit := do
           let clean ← restored s 130
           return marked && before.isEmpty && clean && (← f.nativeNames).isEmpty
   checkSaved e "chosen"
-      "the chooser attaches a chosen saved pane as a fresh shell in its exact cwd, ignores saved commands and returns after detach"
+      "the chooser attaches a chosen saved pane as a fresh shell in its exact cwd, runs no saved command and returns after detach"
       fun f owned => do
       let dir := f.root / "cwd 'literal' $HOME \"quoted\" 界"
       IO.FS.createDirAll dir
@@ -3118,7 +3118,9 @@ private def savedChecks (e : Env) : IO Unit := do
             return false
           let cwdFile := f.root / "shell-cwd"
           let start ← s.mark
-          s.text s!"pwd -P >{quote cwdFile.toString}; printf 'saved-shell-%s\\n' \"$((20+22))\"\r"
+          -- Ctrl-U clears the pane's command, which may stand at the prompt by now
+          s.text
+              s!"\x15pwd -P >{quote cwdFile.toString}; printf 'saved-shell-%s\\n' \"$((20+22))\"\r"
           let shell ← s.until "saved-shell-42" start
           let cwd ← readText cwdFile
           let names ← f.nativeNames
@@ -3179,7 +3181,7 @@ private def savedChecks (e : Env) : IO Unit := do
           let capture ← withLaunchLock (owned.info "saved-chosen" "tmux.capture")
           let description ← withLaunchLock (owned.info "saved-chosen" "description")
           let start ← s.mark
-          s.text "printf 'capture-shell-%s\\n' ready\r"
+          s.text "\x15printf 'capture-shell-%s\\n' ready\r"
           let shell ← s.until "capture-shell-ready" start
           let start ← s.mark
           s.client.detach

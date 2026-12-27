@@ -96,7 +96,7 @@ loop_waits="$(code_grep 'IO[.]FS|IO[.]Process|asTask|dedicated|Task[.]spawn|(^|[
 $loop_waits"
 loop_disk="$(code_grep 'rt[.](saveCkpt|dropCkpt|saveFinal|dropFinal|saveRecord|refreshFiles|saveWrite|dropWrite|finalWrite|dropFinalWrite)([^[:alnum:]_]|$)' \
     'Linger/Session/WorldCode/Daemon/Loop.lean' | sed -E 's/^[^:]+:[0-9]+:[[:space:]]*//')"
-expected_loop_disk='rt.saveCkpt st wall
+expected_loop_disk='rt.saveCkpt st asked
 rt.dropCkpt
 rt.askSave (rt.saveWrite rt.st ask.wall) ask
 rt.saveFinal flush st

@@ -9,7 +9,7 @@ public section
 
 `start` runs a program in a new session under a name no session holds. It never takes a name
 from a live session or from a saved one, and never resumes one (`plan`). `resume` runs a saved
-session's program again and never starts a new session (`resumePlan`). The daemon decides
+session again and never starts a new one (`resumePlan`). The daemon decides
 holding the name, and tells the command that started it what it did (`Report`), through a file
 that command named. -/
 

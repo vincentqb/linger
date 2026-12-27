@@ -65,6 +65,16 @@ add-zsh-hook preexec _linger_preexec
 
 A command's ending is no session status: `✓` and `✗` stay for the session's own program.
 
+## Resuming
+
+`linger resume NAME`, or an attach to a saved session, opens your shell where the session was, on
+its saved screen, and starts none of its programs. Once you attach, the command that was running is
+at the prompt, typed once, and runs when you press Enter. It is the line the shell told as it
+started it, as fish does by itself and zsh with the marks above, or else, on Linux, the words of the
+program in the foreground. It is saved with the session: within a minute of any output, as you
+detach and as the session ends. A `send` that comes first withdraws it, and a shell that takes no
+pastes, such as dash, gets none.
+
 ## Attention
 
 `linger ls --summary` prints how many sessions ask for you, as `2⚑`, and how many have output you
@@ -589,8 +599,8 @@ moves or deletes anything there. `linger ls` and the chooser list each of its pa
 `(saved by tmux)`, after your saved sessions, while linger has no session, checkpoint or ending
 under the pane's name; `linger ls --porcelain` gives those rows the field `source`, `tmux`.
 `linger attach NAME`, or `linger resume NAME`, starts a fresh shell in the pane's directory on
-its saved screen, and never runs its saved command; a name that is already a session's stays
-that session's. `linger wait NAME` and `linger capture NAME` of a pane exit 127, saying that the
+its saved screen, with its saved command at the prompt, as any resume does; a name that is already a
+session's stays that session's. `linger wait NAME` and `linger capture NAME` of a pane exit 127, saying that the
 save has a pane of that name, which `linger resume NAME` runs. `linger kill NAME` hides the pane
 for good, recording the ending a kill leaves.
 `linger ls --resurrect` writes your sessions' names and directories as a save, to standard output

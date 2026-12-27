@@ -7,6 +7,8 @@ public import Linger.Session.CoreCode
 public import Linger.Session.CoreCode.Process
 public import Linger.Session.CoreCode.Checkpoint
 public import Linger.Session.CoreCode.Handoff
+public import Linger.Session.CoreCode.Offer
+import all Linger.Session.CoreCode.Offer
 public import Os.WorldSpec
 public import Linger.Session.CoreSpec
 public import Linger.Session.CoreSpec.Wrong
@@ -51,6 +53,7 @@ import all Linger.Session.Proofs.Checkpoint
 import all Linger.Session.Proofs.Handoff
 import all Linger.Session.Proofs.Claim
 import all Linger.Session.Proofs.Names
+import all Linger.Session.Proofs.Offer
 import all Linger.Session.Proofs.Driver
 import all Linger.Session.Proofs.Record
 import all Linger.Session.Proofs.Session
@@ -1206,6 +1209,48 @@ theorem resume_restores_rejects_unlabelled :
     ¬App.ResumeRestores.of App.client Session.store Vt.Vt.init Vt.Vt.feed Vt.Vt.resize
         Vt.Vt.quiesce Vt.Vt.Decodable (Session.renewed Terminal.ops) Session.impl (Import.Importer.unlabelled Import.impl) :=
   resume_restores_rejects_unlabelled_parts
+
+theorem command_held : Session.Offer.Held Terminal.ops Session.offer := Session.Offer.holds_holds
+
+theorem command_held_rejects_entered :
+    ¬Session.Offer.Held Terminal.ops (Session.Offer.Offers.enters Session.offer) := fun h =>
+  absurd (show some "a\r" = some "a" from h (Vt.Vt.init 1 1) { last := some "a" }) (by decide)
+
+theorem command_held_rejects_forgotten :
+    ¬Session.Offer.Held Terminal.ops (Session.Offer.Offers.forgets Session.offer) := fun h =>
+  absurd (show none = some "a" from h (Vt.Vt.init 1 1) { last := some "a" }) (by decide)
+
+theorem command_held_rejects_ended :
+    ¬Session.Offer.Held Terminal.ops (Session.Offer.Offers.clings Session.offer) := fun h =>
+  absurd (show some "a" = none from h (Vt.Vt.init 1 1) { front := .shell, last := some "a" })
+    (by decide)
+
+theorem command_held_rejects_unquoted :
+    ¬Session.Offer.Held Terminal.ops (Session.Offer.Offers.unquoted Session.offer) := by
+  intro h
+  obtain ⟨line, held, -, read⟩ :
+    ∃ line, some "a b" = some line ∧ _ ∧ Session.Offer.words line = some ["a b"] :=
+    h (Vt.Vt.init 1 1) { front := .program ["a b"] }
+  obtain rfl := Option.some.inj held
+  exact absurd read (by decide)
+
+theorem command_offered : Session.Offer.Offered Terminal.ops Session.offer := fun _ _ _ _ => rfl
+
+/-- A terminal whose program takes pastes. -/
+private def pastes : Vt.Vt := (Vt.Vt.init 1 1).feed "\x1b[?2004h".toUTF8.toList
+
+theorem command_offered_rejects_eager :
+    ¬Session.Offer.Offered Terminal.ops (Session.Offer.Offers.eager Session.offer) := fun h =>
+  absurd (h (Vt.Vt.init 1 1) [] [] (some "a")) (by decide +kernel)
+
+theorem command_offered_rejects_repeated :
+    ¬Session.Offer.Offered Terminal.ops (Session.Offer.Offers.repeats Session.offer) := fun h =>
+  absurd (h pastes [{ id := 1, attached := true }] [] (some "a")) (by decide +kernel)
+
+theorem command_offered_rejects_overtyped :
+    ¬Session.Offer.Offered Terminal.ops (Session.Offer.Offers.overtypes Session.offer) := fun h =>
+  absurd (h pastes [{ id := 1, attached := true }] [.msg 1 (.input [])] (some "a"))
+    (by decide +kernel)
 
 theorem unloaded_told : App.UnloadedTold App.client :=
   ⟨fun _ _ _ _ => rfl, fun _ _ _ => rfl⟩

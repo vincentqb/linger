@@ -984,7 +984,7 @@ def expected (heard : Heard) (saved : Bool) (fails : Option Spawn.Failure) : Res
 /-- What a resume of a name comes to, from what it heard of the daemon that answers for it and
 whether a saved session holds it: the session a start would find holding the name (`planOf`)
 decides, a live one before one that ended, whose daemon holds the name until its last writes are
-over, and that before a saved one, so that a resume runs a saved session's program again exactly
+over, and that before a saved one, so that a resume runs a saved session again exactly
 where a start would refuse the name for that saved session, and starts nothing where a start would
 take the name. -/
 @[expose]

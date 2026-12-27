@@ -79,8 +79,10 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   and a connection's `Framer`, whose framing is one bundle, `Linger.Session.framer`, of the spec's
   `Framing`, `Buf` queues, one bundle, `Linger.Session.queue`, what the daemon owes a client, its
   `Outbox`, one bundle, `Linger.Session.outbox`, of the spec's `Outbox`, `Checkpoint`s and end
-  `Record`s, whose store is one bundle, `Linger.Session.store`, the `Handoff` a session packs into
-  for its next worker, how a session's holder and its worker talk, the notes of what a round did,
+  `Record`s, whose store is one bundle, `Linger.Session.store`, the command a save holds and a
+  resume types, one bundle, `Linger.Session.offer`, of `CoreSpec/Offer.lean`'s `Offers`, the
+  `Handoff` a session packs into for its next worker, how a session's holder and its worker talk,
+  the notes of what a round did,
   the holder's machine and a worker's start (`Hold`), four bundles, `Linger.Session.talk`,
   `Linger.Session.eventNotes`, `Linger.Session.holder` and `Linger.Session.worker`, the `Names` that
   lead to sessions' IDs, the `Claim`s of their locks and the plan that moves an older linger's
