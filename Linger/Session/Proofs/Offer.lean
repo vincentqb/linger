@@ -232,6 +232,12 @@ theorem holds_holds (v : Terminal.Vt.Vt) (s : Seen) : Holds Terminal.ops v s (ho
           exact read h
         · simp [h]
 
+/-- The files of `claudeFiles` are this agent's. -/
+theorem claudeFiles_agent : claudeFiles.agent = claude := rfl
+
+/-- The files of `kiroFiles` are this agent's. -/
+theorem kiroFiles_agent : kiroFiles.agent = kiro := rfl
+
 end Linger.Session.Offer
 
 namespace Linger.Session

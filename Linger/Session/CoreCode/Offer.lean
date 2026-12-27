@@ -66,26 +66,102 @@ def claude : Agent where
       "--remote-control", "--remote-control-session-name-prefix", "--setting-sources", "--settings",
       "--system-prompt", "--system-prompt-snapshot", "-w", "--worktree"]
 
-/-- Whether a process with these words may be the agent `a`: one of them names it. -/
-def runs (a : Agent) (ws : List String) : Bool :=
-  ws.any fun w => a.name.toList.isPrefixOf (baseName w.toList)
+/-- Codex, with the options its `--help` lists, as of 0.180. -/
+def codex : Agent where
+  name := "codex"
+  resume := ["resume"]
+  chooses := ["--last", "--all", "--include-non-interactive", "-i", "--image", "--worktree", "--"]
+  flags :=
+    ["--approve-for-me", "--cloud", "--dangerously-bypass-approvals-and-sandbox",
+      "--dangerously-bypass-hook-trust", "--no-alt-screen", "--no-daemon", "--oss", "--search",
+      "--strict-config"]
+  singles :=
+    ["-a", "--add-dir", "--ask-for-approval", "-c", "-C", "--cd", "--config", "--disable",
+      "--enable", "--env", "--local-provider", "-m", "--model", "-p", "--profile", "--remote",
+      "--remote-auth-token-env", "-s", "--sandbox"]
 
-/-- The most bytes of the file an agent keeps of a process that linger reads. -/
-def recordCap : Nat := 65536
+/-- Kiro's command line, with the options `kiro-cli chat --help` lists, as of 3.14.0. -/
+def kiro : Agent where
+  name := "kiro-cli"
+  resume := ["chat", "--resume-id"]
+  chooses := ["-r", "--resume", "--resume-id", "--resume-picker", "--sessions", "--"]
+  flags :=
+    ["-a", "--classic", "--cloud", "--legacy-ui", "--no-interactive", "--require-mcp-startup",
+      "--trust-all-tools", "--trust-workspace", "--tui", "-v", "--v2", "--v3", "--verbose"]
+  singles :=
+    ["--agent", "--agent-engine", "--effort", "--mode", "--model", "--output-format", "--repo",
+      "--trust-tools", "-w", "--workspace-trust", "--wrap"]
 
-/-- The ID of the conversation that Claude Code says one of its processes is in with a person, in
-the bytes of the JSON file it keeps of the process, `~/.claude/sessions/<pid>.json`: none of a
-process that answers no person, or whose file says it otherwise. -/
-def claudeTalk (bytes : ByteArray) : Option String := do
-  let .ok (.table members) := (ExactJSON.Value.reader Linger.Display.Listing.depth).run bytes | none
-  let text (key : String) : Option String :=
-    match members.toList.lookup key with
-    | some (.string value) => some value
-    | _ => none
-  guard (text "kind" == some "interactive")
-  (text "sessionId").filter fun id =>
+/-- Whether a process with these words may run the agent `a`: its name is in one of them. -/
+def runs (a : Agent) (ws : List String) : Bool := ws.any (·.contains a.name)
+
+/-- Codex's own commands that answer no person. -/
+def codexAlone : List String := ["exec", "e", "review"]
+
+/-- An ID a command line can name a conversation by: none that could read as an option. -/
+def identified (id : String) : Option String :=
+  if
       id.toList.head?.any (·.isAlphanum) && decide (id.length ≤ 64) &&
-        id.toList.all fun c => c.isAlphanum || c == '-' || c == '_'
+        id.toList.all fun c => c.isAlphanum || c == '-' || c == '_' then
+    some id
+  else none
+
+/-- The value under `key` in the JSON object these bytes are. -/
+private def memberOf (bytes : ByteArray) (key : String) : Option ExactJSON.Value :=
+  match (ExactJSON.Value.reader Linger.Display.Listing.depth).run bytes with
+  | .ok (.table members) => members.toList.lookup key
+  | _ => none
+
+/-- An agent that keeps a file for each of its processes, in one directory below the home. -/
+structure Keeper where
+  /-- The agent. -/
+  agent : Agent
+  /-- The directory. -/
+  dir : String
+  /-- What the names of those files end with, and no other file's there. -/
+  suffix : String
+  /-- The process such a file is of, since when, as a text that sorts by time, and the ID of the
+  conversation it is in with a person, by its name without that ending and its bytes. -/
+  reads : String → ByteArray → Option (Nat × String × String)
+  /-- The directory below the home that holds one for each project, with a file named for each
+  conversation that has begun, when the agent keeps a process's file before that. -/
+  begun : Option String := none
+
+/-- Claude Code's files, `~/.claude/sessions/<pid>.json`, and its conversations',
+`~/.claude/projects/<project>/<ID>.jsonl`, which one has from its first message on. -/
+def claudeFiles : Keeper where
+  agent := claude
+  dir := ".claude/sessions"
+  suffix := ".json"
+  reads := fun name bytes => do
+    let pid ← name.toNat?
+    let some (.string "interactive") := memberOf bytes "kind" | none
+    let some (.string id) := memberOf bytes "sessionId" | none
+    return (pid, "", ← identified id)
+  begun := some ".claude/projects"
+
+/-- Kiro's files, `~/.kiro/session-leases/<ID>.lease`, each of a process that the one at the
+terminal started, which may hold conversations of its subagents too, begun later. -/
+def kiroFiles : Keeper where
+  agent := kiro
+  dir := ".kiro/session-leases"
+  suffix := ".lease"
+  reads := fun name bytes => do
+    let some (.string "kiro-cli") := memberOf bytes "clientName" | none
+    let some (.integer pid) := memberOf bytes "parentPid" | none
+    let some (.string since) := memberOf bytes "acquiredAt" | none
+    return (pid.toNat, since, ← identified name)
+
+/-- The ID in the name of the file in which Codex keeps a conversation, which it holds open while it
+is in it: `<...>/sessions/<year>/<month>/<day>/rollout-<19 characters of time>-<ID>.jsonl`. -/
+def codexTalk (path : String) : Option String := do
+  let name := String.ofList (baseName path.toList)
+  guard (path.contains "/sessions/")
+  let rest ← (name.dropPrefix? "rollout-").bind (·.toString.dropSuffix? ".jsonl")
+  identified ((rest.toString.drop 20).toString)
+
+/-- The most bytes of a file an agent keeps of a process that linger reads. -/
+def recordCap : Nat := 65536
 
 /-- The key of the field in which a checkpoint holds the line of the command that ran. -/
 def key : String := "ran"

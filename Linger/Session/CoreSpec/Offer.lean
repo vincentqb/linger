@@ -84,7 +84,7 @@ structure Agent where
   name : String
   /-- The words before a conversation's ID that make its command go on with that conversation. -/
   resume : List String
-  /-- Its options that choose a conversation. -/
+  /-- Its options that choose a conversation, or go with the message that begins one. -/
   chooses : List String
   /-- Its other options that no value follows. -/
   flags : List String
@@ -108,7 +108,7 @@ inductive Role where
 def isOption (w : String) : Bool := w.toList.head? == some '-'
 
 /-- The words after an agent's command that a command line keeps as it goes on with a conversation:
-each option with its values, but those that choose a conversation, and no message. An option the
+each option with its values, but those of `Agent.chooses`, and no message. An option the
 agent does not name keeps each word up to the next one. -/
 @[expose]
 def kept (a : Agent) : Role → List String → List String
@@ -134,19 +134,24 @@ def kept (a : Agent) : Role → List String → List String
 def baseName (path : List Char) : List Char := (path.reverse.takeWhile (· != '/')).reverse
 
 /-- **The words of a command line that goes on with the conversation `id` of the agent `a`**, which
-runs under one of the command lines `lines`: the first of them that names its command, up to that
-name, then the words that go on with the conversation, and the options it had (`kept`); or, when
-none names it, the agent's name and those words alone. A wrapper, whose name only begins with the
-agent's, keeps the words before its first option where they were, since they are its own. -/
+runs with the words `ws` under one of the command lines `lines`: the first of them that names its
+command, up to that name, then the words that go on with the conversation, and the options it had
+(`kept`); or, when none names it, the agent's name and those words alone. A wrapper, whose name only
+begins with the agent's, keeps where they were the words before its first option that it takes for
+itself: those it does not hand to the agent as a command of its or as a message. -/
 @[expose]
-def goesOn (a : Agent) (id : String) (lines : List (List String)) : List String :=
+def goesOn (a : Agent) (id : String) (ws : List String) (lines : List (List String)) :
+    List String :=
   let names (w : String) : Bool := a.name.toList.isPrefixOf (baseName w.toList)
+  let handed (w : String) : Bool := ws.contains w && !(kept a .past ws).contains w
   match
-    (lines.find? (·.any names)).map fun ws =>
-      (ws.takeWhile (!names ·), ws.dropWhile (!names ·)) with
+    (lines.find? (·.any names)).map fun line =>
+      (line.takeWhile (!names ·), line.dropWhile (!names ·)) with
   | some (before, command :: args) =>
-    let own := if baseName command.toList = a.name.toList then [] else args.takeWhile (!isOption ·)
-    before ++ command :: own ++ a.resume ++ id :: kept a .past (args.dropWhile (!isOption ·))
+    let own :=
+      if baseName command.toList = a.name.toList then []
+      else (args.takeWhile (!isOption ·)).filter (!handed ·)
+    before ++ command :: own ++ a.resume ++ id :: kept a .past args
   | _ => a.name :: a.resume ++ [id]
 
 /-! ## What a save holds -/
@@ -174,9 +179,9 @@ structure Seen where
   last : Option String := none
   /-- Whether that line is one a resume has yet to type. -/
   due : Bool := false
-  /-- The agent in the foreground and the ID of the conversation it is in, when the save finds
-  them. -/
-  talk : Option (Agent × String) := none
+  /-- The agent in the foreground, the ID of the conversation it is in and the words it runs with,
+  when the save finds them. -/
+  talk : Option (Agent × String × List String) := none
 
 /-- Whether the words a program runs with are its whole command line and can be typed again: the
 first is not empty and begins with no dash, which marks a login shell's; every character is
@@ -215,8 +220,8 @@ def toldLine (s : Seen) : Option String :=
 can be typed (`whole`). -/
 @[expose]
 def goes (s : Seen) : Option (List String) :=
-  (s.talk.map fun (a, id) =>
-        goesOn a id
+  (s.talk.map fun (a, id, ws) =>
+        goesOn a id ws
           (((toldLine s).bind words).toList ++
             match s.front with
             | .program ws => [ws]
@@ -241,10 +246,10 @@ def stands {V : Type} (T : Terminal.Ops V) (v : V) (line : String) : Bool :=
 a conversation, a line that sh, bash, zsh and fish read (`words`) as the command that goes on with
 that very conversation (`goes`); else the line the session's shell told, as the person typed it
 (`toldLine`); else, with a program in the foreground, a line they read as the very words it runs
-with, when they can be typed again (`whole`); with the shell there, the line a resume offered while it is yet to be typed
-or stands at the prompt unrun (`stands`), and none once the command ended; when the save cannot tell
-what is there, the line it knew last; and none once the shell ended by itself. Every line it holds
-can be typed and then waits (`typeable`). -/
+with, when they can be typed again (`whole`); with the shell there, the line a resume offered while
+it is yet to be typed or stands at the prompt unrun (`stands`), and none once the command ended;
+when the save cannot tell what is there, the line it knew last; and none once the shell ended by
+itself. Every line it holds can be typed and then waits (`typeable`). -/
 @[expose]
 def Holds {V : Type} (T : Terminal.Ops V) (v : V) (s : Seen) (held : Option String) : Prop :=
   match s.front, goes s, toldLine s with

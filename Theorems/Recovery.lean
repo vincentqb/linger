@@ -1244,7 +1244,7 @@ theorem command_held_rejects_forgetful :
         talk :=
           some
             ({ name := "a", resume := ["-r"], chooses := ["-c"], flags := [], singles := [] },
-              "7") }
+              "7", ["a", "-c"]) }
   obtain rfl := Option.some.inj held
   exact absurd read (by decide)
 

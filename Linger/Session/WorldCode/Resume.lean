@@ -25,27 +25,54 @@ namespace Linger.Session.Shell.Resume
 open Linger.Session.Checkpoint (Ckpt)
 open Linger.Session.Shell.Daemon (Save)
 
-/-- The agent that runs in the process group `group` and the ID of the conversation it is in with a
-person, as the agent itself tells: Claude Code keeps a file of each process it runs as,
-`~/.claude/sessions/<pid>.json` (`Offer.claudeTalk`). None when no file is of such a process, as
-once it ended, or linger cannot read it. -/
-private def talkOf (group : UInt32) : IO (Option (Linger.Session.Offer.Agent × String)) := do
+/-- Whether the agent whose files `k` says has kept the conversation `id` on disk: one it names in a
+process's file before the first message is none to go on with. -/
+private def begun (k : Linger.Session.Offer.Keeper) (home id : String) : IO Bool := do
+  let some dir := k.begun | return true
+  let dir := System.FilePath.mk home / dir
+  let .ok (.found projects) ← (Os.Shell.listFound dir.toString).toBaseIO | return false
+  projects.anyM fun (project : String) => (dir / project / s!"{id}.jsonl").pathExists
+
+/-- The agent that runs in the process group `group`, whose leader has the words `words`, the ID of
+the conversation it is in with a person, and the words it runs with, as the agent itself tells: by
+the file Claude Code and Kiro keep of each of their processes (`Offer.Keeper`), or the one of its
+conversation that Codex holds open (`Offer.codexTalk`), the first of those there are, since an
+agent's own agents come later. None when no agent tells one, or linger cannot read it. -/
+private def talkOf (group : UInt32) (words : List String) :
+    IO (Option (Linger.Session.Offer.Agent × String × List String)) := do
   let .ok (some home) ← Paths.home.toBaseIO | return none
-  let dir := s!"{home}/.claude/sessions"
-  let .ok (.found names) ← (Os.Shell.listFound dir).toBaseIO | return none
-  for name in names do
-    let [pid, "json"] := name.splitOn "." | continue
-    let some pid := pid.toNat?.filter fun pid => 1 < pid && pid ≤ 0x7FFFFFFF | continue
-    if (← Os.Shell.procStat pid.toUInt32).any (·.group == group.toNat) then
-      let path := System.FilePath.mk dir / name
+  for k in [Linger.Session.Offer.claudeFiles, Linger.Session.Offer.kiroFiles] do
+    let dir := System.FilePath.mk home / k.dir
+    let .ok (.found names) ← (Os.Shell.listFound dir.toString).toBaseIO | continue
+    let mut found : Option (String × String × List String) := none
+    for name in names do
+      let some stem := name.dropSuffix? k.suffix | continue
+      let path := dir / name
       let .ok file ← path.metadata.toBaseIO | continue
-      if
-          file.type == .file && file.byteSize.toNat ≤ Linger.Session.Offer.recordCap &&
-            Linger.Session.Offer.runs Linger.Session.Offer.claude
-              (← Os.Shell.cmdlineOf pid.toUInt32) then
+      if file.type == .file && file.byteSize.toNat ≤ Linger.Session.Offer.recordCap then
         let .ok bytes ← (IO.FS.readBinFile path).toBaseIO | continue
-        if let some id := Linger.Session.Offer.claudeTalk bytes then
-          return some (Linger.Session.Offer.claude, id)
+        let some (pid, since, id) := k.reads stem.toString bytes | continue
+        if 1 < pid && pid ≤ 0x7FFFFFFF then
+          let pid := pid.toUInt32
+          if (← Os.Shell.procStat pid).any (·.group == group.toNat) then
+            let ws ← Os.Shell.cmdlineOf pid
+            if
+                Linger.Session.Offer.runs k.agent ws && found.all (since < ·.1) &&
+                  (← begun k home id) then
+              found := some (since, id, ws)
+    if let some (_, id, ws) := found then
+      return some (k.agent, id, ws)
+  if
+      Linger.Session.Offer.runs Linger.Session.Offer.codex words &&
+        !words.any Linger.Session.Offer.codexAlone.contains then
+    let mut found : Option (String × UInt32) := none
+    for pid in ← Os.Shell.groupMembers group do
+      let held := ((← Os.Shell.descriptors pid).getD []).map (·.2)
+      if let some id := (held.filterMap Linger.Session.Offer.codexTalk).min? then
+        if found.all (id < ·.1) then
+          found := some (id, pid)
+    if let some (id, pid) := found then
+      return some (Linger.Session.Offer.codex, id, ← Os.Shell.cmdlineOf pid)
   return none
 
 /-- What the save `asked` sees of the command that runs in the session of the session machine `M`'s
@@ -68,7 +95,7 @@ private def looked {Plan : Type} (M : Session.Machine Terminal.Vt.Vt Plan) (st :
   if asked.login && (M.metadata st).lookup "pid" == some (toString pid) then
     return if asked.ended.isSome then seen else { seen with front := .shell }
   return { seen with
-      front := .program (Linger.Session.Offer.listed words), talk := ← talkOf pid }
+      front := .program (Linger.Session.Offer.listed words), talk := ← talkOf pid words }
 
 /-- The checkpoint hook of one daemon, which runs the session machine `M`: write the session's
 snapshot, its terminal state and record fields, with its working directory and when the daemon asked

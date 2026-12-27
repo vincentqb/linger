@@ -75,9 +75,11 @@ program in the foreground. It is saved with the session: within a minute of any 
 detach and as the session ends. A `send` that comes first withdraws it, and a shell that takes no
 pastes, such as dash, gets none.
 
-For Claude Code the line names the conversation that was open, whichever it was started with:
-`claude --resume ID` and the options it had, without the message it began with. On Linux linger
-finds the ID where Claude Code writes it, `~/.claude/sessions`.
+For Claude Code, Codex and Kiro's V3 the line names the conversation that was open, whichever it was
+started with: `claude --resume ID`, `codex resume ID` or `kiro-cli chat --resume-id ID`, with the
+options it had and without the message it began with. On Linux linger finds the ID where each tells
+it: `~/.claude/sessions`, the file of its conversation that Codex holds open, and
+`~/.kiro/session-leases`.
 
 ## Attention
 

@@ -559,45 +559,70 @@ private def offerChecks (e : Env) : IO Unit := do
         offers it (ended {ended}, held {held}, crashed {crashed}, offered {again})"
   e.killAll #["of", "ot", "oh"]
 
-/-- Two agents started alike in one directory, each a command that runs the agent itself as another
-process, which writes the file Claude Code keeps of one: a save of each session holds the line that
-goes on with its own conversation. -/
+/-- Agents started in one directory, each a command that runs the agent itself as another process,
+which keeps the file Claude Code, Kiro or Codex keeps of its conversation: a save of each session
+holds the line that goes on with its own conversation, or, of one that has kept none yet, the line
+that was typed. -/
 private def agentChecks (e : Env) : IO Unit := do
   let home := s!"{e.dir}/agents"
   let files := s!"{home}/.claude/sessions"
-  IO.FS.createDirAll files
-  let agent := s!"{home}/claude"
-  IO.FS.writeFile agent
-      "#!/bin/sh\nif [ \"$1\" != run ]; then \"$0\" run; exit; fi\n\
-      printf '{\"kind\":\"interactive\",\"sessionId\":\"%s\"}' \"$TALK\" > \"$HOME/.claude/sessions/$$.json\"\n\
-      sleep 7373\n"
-  IO.setAccessRights agent { user := { read := true, write := true, execution := true } }
-  let ids :=
-    [("a1", "11111111-2222-4333-8444-555555555555"), ("a2", "66666666-7777-4888-9999-000000000000")]
-  -- both tell their conversations before either session is saved with them
-  let ran ←
-    ids.mapM fun (name, talk) => do
+  let leases := s!"{home}/.kiro/session-leases"
+  let kept := s!"{home}/.codex/sessions/2026/12/27"
+  let begun := s!"{home}/.claude/projects/p"
+  for dir in [files, leases, kept, begun] do
+    IO.FS.createDirAll dir
+  -- the command `name`, whose other process, `$$`, does `does` and goes on
+  let agent (name does : String) : IO String := do
+    let path := s!"{home}/{name}"
+    IO.FS.writeFile path
+        s!"#!/bin/sh\nif [ \"$1\" != run ]; then \"$0\" run; exit; fi\n{does}\nsleep 7373\n"
+    IO.setAccessRights path { user := { read := true, write := true, execution := true } }
+    return path
+  let claude ←
+    agent "claude"
+        s!"printf '\{\"kind\":\"interactive\",\"sessionId\":\"%s\"}' \"$TALK\" > \"{files}/$$.json\""
+  -- one of its own agents has a conversation too, begun later
+  let lease (name since : String) : String :=
+    s!"printf '\{\"clientName\":\"kiro-cli\",\"parentPid\":%s,\"acquiredAt\":\"{since}\"}' $$ \
+      > \"{leases}/{name}.lease\"\n"
+  let kiro ←
+    agent "kiro-cli"
+        (lease "sess_1111" "2026-12-27T05:00:01Z" ++ lease "$TALK" "2026-12-27T05:00:00Z")
+  let codex ← agent "codex" s!"exec 3> \"{kept}/rollout-2026-12-27T05-05-43-$TALK.jsonl\""
+  let agents :=
+    [("a1", claude, " -c", "1111-aaaa", s!"{claude} --resume 1111-aaaa"),
+      ("a2", claude, " -c", "2222-bbbb", s!"{claude} --resume 2222-bbbb"),
+      ("a3", claude, "", "3333-cccc", claude),
+      ("a4", kiro, " chat -a", "sess_4444", s!"{kiro} chat --resume-id sess_4444 -a"),
+      ("a5", codex, " resume --last", "5555-dddd", s!"{codex} resume 5555-dddd")]
+  for talk in ["1111-aaaa", "2222-bbbb"] do
+    IO.FS.writeFile s!"{begun}/{talk}.jsonl" ""
+  -- all have told their conversations before any session is saved with them
+  let clients ←
+    agents.mapM fun (name, command, args, talk, _) => do
         IO.FS.writeBinFile s!"{e.dir}/{name}.ckpt"
             (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 80 24, e.dir, [], none⟩)
-        let (rc, _, _) ← e.cliEnv #[("HOME", some home)] #["resume", name]
+        discard <| e.cliEnv #[("HOME", some home)] #["resume", name]
         let client ← e.spawn #["attach", name]
-        client.type s!"TALK={talk} {agent} -c\r"
+        client.type s!"TALK={talk} {command}{args}\r"
+        return client
+  let told ←
+    await "the agents to tell their conversations" do
         let told ←
-          await s!"the agent of {name} to tell its conversation" do
-              (← System.FilePath.readDir files).anyM fun file =>
-                  return (← IO.FS.readFile file.path).contains talk
-        return (rc == 0 && told, client)
-  for (_, client) in ran do
+          [files, leases, kept].mapM fun (dir : String) =>
+              return (← System.FilePath.readDir dir).size
+        return told.sum == agents.length + 1
+  for client in clients do
     client.bye
-  let ran := ran.all (·.1)
   let held ←
-    ids.allM fun (name, talk) =>
+    agents.allM fun (name, _, _, _, line) =>
         await s!"the save of the agent of {name}"
-          (return (← heldIn e name) == some s!"/bin/sh {agent} --resume {talk}")
-  expect (ran && held)
-      s!"a save of an agent holds the line that goes on with its own conversation, of two started \
-        alike in one directory (ran {ran}, held {held})"
-  e.killAll #["a1", "a2"]
+          (return (← heldIn e name) == some s!"/bin/sh {line}")
+  expect (told && held)
+      s!"a save of an agent holds the line that goes on with its own conversation, of two of Claude \
+        Code's in one directory, Kiro's and Codex's, or the line typed for one that has kept none \
+        (told {told}, held {held})"
+  e.killAll (agents.map (·.1)).toArray
 
 /-- Whether no process holds the lock at `path`: `flock` takes it, and lets it go at once. -/
 private def lockFree (path : String) : IO Bool := do

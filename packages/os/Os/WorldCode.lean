@@ -1792,6 +1792,16 @@ def procStat (pid : UInt32) : IO (Option ProcStat) := do
   discard <| checkPid "procStat" pid
   statOf pid.toNat
 
+/-- The process group `pgid`'s processes, by `/proc`, in no order: none on a host without it. -/
+def groupMembers (pgid : UInt32) : IO (List UInt32) := do
+  let .ok (.found names) ← (listFound "/proc").toBaseIO | return []
+  let mut found := []
+  for name in names do
+    let some pid := name.toNat? | continue
+    if (← statOf pid).any (·.group == pgid.toNat) then
+      found := pid.toUInt32 :: found
+  return found
+
 /-- The state of each thread of the process `pid`, by `/proc/<pid>/task/<tid>/stat`, in no order:
 `none` when none can be read, as of a process that has ended and been reaped, and on a host
 without `/proc`. A thread that ends while they are read is left out. -/
