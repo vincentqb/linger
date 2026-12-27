@@ -724,7 +724,8 @@ def serve (M : Session.Machine Terminal.Vt.Vt Plan) (id name : String) (cwd : St
         match restore with
         | some (_, saved) => saved
         | none => Linger.Session.process.started client
-      -- the line of the command that ran, which the resume's shell is offered (`Loop.offering`)
+      -- the line of the command that ran, which the resume offers at its shell's prompt
+      -- (`Loop.offering`)
       let offer := if argv.isEmpty then restore.bind (Linger.Session.Offer.saved ·.2) else none
       let metadata (pid : String) :=
         Linger.Session.process.metadata name pid (toString created)
@@ -968,11 +969,12 @@ def work (M : Session.Machine Terminal.Vt.Vt Plan) (id : String) (chan : UInt32)
   let noted :=
     if w.conns.any (!·.owed.isEmpty) then notedCap start.base.size
     else (start.notes.map (·.size)).sum
-  -- the line this session's resume offers is still to be typed while nobody has looked at the
-  -- session, since it is typed to someone attached, as output comes
+  -- the line this session's resume offers is still to be offered while nobody has looked at the
+  -- session, since it is offered to someone attached
   let shows := M.record r.st
-  let offer :=
-    if shows.lookup "behind" == shows.lookup "outseq" then (M.metadata r.st).lookup "offer"
+  let offer : Option Linger.Session.Offer.Due :=
+    if shows.lookup "behind" == shows.lookup "outseq" then
+      ((M.metadata r.st).lookup "offer").map ({ line := · })
     else none
   let mut rt : Rt M :=
     { st := r.st, listenFd, ptyFd, chan, part, offer, noted := (noted, start.base.size),

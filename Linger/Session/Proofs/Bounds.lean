@@ -291,7 +291,8 @@ theorem onMsg_fits (s : State) (c : Peer) (m : Msg) : ∀ e ∈ (onMsg s c m).2,
   | missed _ _
   | sized _ _
   | saving _ _
-  | detached =>
+  | detached
+  | offer _ =>
     simp only [onMsg]
     exact fits_nil
 

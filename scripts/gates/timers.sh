@@ -143,7 +143,8 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     its connection has room for it (`sendMsg`); a saved view and an attach, every 200 ms for a
 #     resize, and an attach's title sample once a second; an attach between two connections, or one
 #     with no line yet, while the queue of the socket it connects to is full, askAgainMs from one
-#     try to the next; an attach's leave, for what it holds, until its line or its connection took
+#     try to the next, and one that was offered a line to type, one more look at its terminal, for
+#     at most as long; an attach's leave, for what it holds, until its line or its connection took
 #     no byte of it for replySilenceMs (`Outbox.flush`), and, once its hold filled, what its
 #     terminal still holds, until it held nothing for 100 ms, for at most replyMs (10 s)
 #     (`drained`).

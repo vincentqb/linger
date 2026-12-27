@@ -10,12 +10,12 @@ public section
 
 /-! # Linger.Session.Offer — the command a resume offers
 
-What a save of a session's checkpoint holds of the command that runs in the session, and when a
-resume types it at the session's prompt, where it waits for Enter: one bundle,
-`Linger.Session.offer`, of the spec's `Offer.Offers`. A save looks at what is in the foreground as
-it runs, off the daemon's loop (`Resume.saver`), and the daemon types the line as a connection of
-its own that gives the program a paste (`events`), so that what the program reads is what
-`program_hears_exactly` says of any connection's paste. -/
+What a save of a session's checkpoint holds of the command that runs in the session, to which client
+a resume offers it, and what that client types of it at the session's prompt, where it waits for
+Enter: one bundle, `Linger.Session.offer`, of the spec's `Offer.Offers`. A save looks at what is in
+the foreground as it runs, off the daemon's loop (`Resume.saver`), and the daemon types nothing: it
+offers the bytes of a paste to one client (`Wire.Msg.offer`), which types them as it types what its
+person does, unless they typed something first. -/
 
 namespace Linger.Session.Offer
 
@@ -34,14 +34,12 @@ def line (ws : List String) : String :=
 
 /-- The line a save holds, as `Holds` says. -/
 def holds (v : Terminal.Vt.Vt) (s : Seen) : Option String :=
-  match s.front, goes s, toldLine s with
-  | .ended, _, _ => none
-  | _, some ws, _ => some (line ws)
-  | _, none, some told => some told
-  | .program ws, none, none => if whole ws then some (line ws) else none
-  | .shell, none, none =>
-    (s.last.filter fun last => s.due || stands Terminal.ops v last).filter typeable
-  | .unseen, none, none => s.last.filter typeable
+  match s.front, goes s with
+  | .ended, _ => none
+  | _, some ws => some (line ws)
+  | .program ws, none => if whole ws then some (line ws) else none
+  | .shell, none => (s.last.filter fun last => s.due || stands Terminal.ops v last).filter typeable
+  | .unseen, none => s.last.filter typeable
 
 /-- The words a program runs with, as the system lists them, without the empty ones that end them,
 which a program that writes its title over its words leaves. -/
@@ -170,7 +168,8 @@ def key : String := "ran"
 checkpoint a session saved always has it, and one an import wrote never does. -/
 def fields (held : Option String) : List (String × String) := [(key, held.getD "")]
 
-/-- The most bytes of a line a resume offers: more than a program's words or a shell's mark take. -/
+/-- The most bytes of a line a resume offers: more than a program's words take, and few enough that
+the paste that types it is one message (`Wire.maxPayload`). -/
 def lineCap : Nat := 65536
 
 /-- The line a resume offers of a checkpoint that holds `saved`: the one its save held, or, in one
@@ -179,14 +178,25 @@ def saved (saved : List (String × String)) : Option String :=
   ((saved.lookup key).or (saved.lookup "tmux.saved-command")).filter fun line =>
     typeable line && decide (line.utf8ByteSize ≤ lineCap)
 
-/-- The number of the connection the daemon itself gives the program the line on: the descriptor of
-its standard input, which no connection of a client's has. -/
-def self : Nat := 0
+/-- Whether output names the number of the mode in which a program takes pastes, as a program that
+sets it or resets it does. -/
+def switches : List UInt8 → Bool
+  | [] => false
+  | bytes@(_ :: rest) => "2004".toUTF8.toList.isPrefixOf bytes || switches rest
 
-/-- The events that give the session's program `line` as a paste, on a connection of the daemon's
-own that opens for it and closes. -/
-def events (line : String) : List Event :=
-  [.connected self, .msg self (.keys [.event (.paste line)]), .closed self]
+/-- The line still due once the program wrote `wrote` in a round, of the terminal `v` before it:
+what `next` leaves of it at each state the terminal passes through, with nobody there to offer it
+to, so that a command that ran at the first prompt withdraws it though the shell was at its next
+prompt before the round ended. Each switch of the mode begins at an ESC, and a round that holds none
+(`switches`) passes through no prompt that its end does not show. -/
+def still (v : Terminal.Vt.Vt) (wrote : List UInt8) (due : Due) : Option Due :=
+  if switches wrote then
+    ((wrote.splitBy fun _ b => b != 0x1B).foldl
+        (fun (v, due) part =>
+          let v := v.feed part
+          (v, due.bind fun due => (next (keyModes v.getModes) [] due).2))
+        (v, some due)).2
+  else some due
 
 end Linger.Session.Offer
 
@@ -196,6 +206,7 @@ namespace Linger.Session
 `command_offered` state. -/
 def offer : Offer.Offers Terminal.Vt.Vt where
   holds := Offer.holds
-  next := fun v roster evs offer => Offer.next v.getModes.bracketedPaste roster evs offer
+  next := fun v roster due => Offer.next (keyModes v.getModes) roster due
+  typed := Offer.typed
 
 end Linger.Session

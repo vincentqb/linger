@@ -508,11 +508,12 @@ client whether the session's last save failed and whether the one that runs is l
 and as either changes (`Msg.saving`, tag 26), so that its title tells them, which an older client
 reads as a message it does not know; level 10 also tells an attached client that a command detached
 it (`Msg.detached`, tag 27), where an older one hears only that its connection closed, as it does
-when its worker ends, after which a client comes back. A daemon that reports no level predates the
-field and drops an unknown message silently. An attach refuses a daemon of any earlier level, as
-one that reports none. -/
+when its worker ends, after which a client comes back; level 11 also offers a client the line of the
+command that ran before a resume (`Msg.offer`, tag 28), which an older client reads as a message it
+does not know. A daemon that reports no level predates the field and drops an unknown message
+silently. An attach refuses a daemon of any earlier level, as one that reports none. -/
 @[expose]
-def protocol : Nat := 10
+def protocol : Nat := 11
 
 /-- Largest payload a frame may carry. Reads from the OS are ≤ 64 KiB, so honest senders stay
 far below; a frame claiming more is either corruption or an attack, and the decoder turns it
@@ -618,6 +619,9 @@ inductive Msg where
   /-- daemon → client: a command detached every client of the session (`detachAll`), so this
   connection closes, and its client does not come back. -/
   | detached
+  /-- daemon → client: the bytes that type the line this session's resume offers (`Offer.next`),
+  which this client types once, unless its person typed something first (`Offer.typed`). -/
+  | offer (bytes : List UInt8)
   /-- any tag this version does not know: skipped, never fatal. -/
   | unknown (tag : UInt8) (payload : List UInt8)
   deriving Repr, DecidableEq, Inhabited
@@ -662,17 +666,17 @@ weigh at most a payload (`Key.weight`), the counts of a `missed` message take at
 decimal digits, and an `unknown` message carries a tag this version leaves unassigned, 3, the
 attach of levels 1 and 2, 11 to 13, the label requests of versions before the session record had
 fields of its own, 21, the description request of versions before a session's name said what it
-is, or one above 27, so that it cannot read back as a known one. -/
+is, or one above 28, so that it cannot read back as a known one. -/
 @[expose]
 def Msg.Fits : Msg → Prop
-  | .input bytes | .output bytes | .infoReply bytes | .err bytes | .upgrade bytes =>
+  | .input bytes | .output bytes | .infoReply bytes | .err bytes | .upgrade bytes | .offer bytes =>
     bytes.length ≤ maxPayload
   | .keys ks => (ks.map Key.weight).sum ≤ maxPayload
   | .missed entered kept =>
     (Nat.toDigits 10 entered).length + (Nat.toDigits 10 kept).length ≤ maxPayload
   | .unknown tag payload =>
     payload.length ≤ maxPayload ∧
-      (tag = 3 ∨ (11 ≤ tag.toNat ∧ tag.toNat ≤ 13) ∨ tag.toNat = 21 ∨ 28 ≤ tag.toNat)
+      (tag = 3 ∨ (11 ≤ tag.toNat ∧ tag.toNat ≤ 13) ∨ tag.toNat = 21 ∨ 29 ≤ tag.toNat)
   | _ => True
 
 /-- A request that looks at the session: an attach, which shows its screen, or a capture of

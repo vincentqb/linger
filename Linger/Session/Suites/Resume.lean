@@ -20,7 +20,8 @@ public section
 
 Checkpoint on last detach, daemon SIGKILLed (simulated crash/reboot), session
 listed as resumable, attach restores the old screen and description and starts a fresh
-shell in the saved cwd. The resumable row is compared as a `Status`, not as a
+shell in the saved cwd, at whose prompt the client types the command that ran, unless
+its person typed first. The resumable row is compared as a `Status`, not as a
 substring of the listing, which some *other* row's `(resumable)` could also match. A daemon
 killed while it saves leaves the previous checkpoint or the new one, whole, and a checkpoint that
 does not decode is refused and kept, never replaced by a fresh session. -/
@@ -486,84 +487,197 @@ private def renewedChecks (e : Env) : IO Unit := do
       s!"a resumed shell's prompt begins the row below all that the screen shows ({rows.take 4})"
   e.killAll #["rn"]
 
-/-- The command line the checkpoint of `name` holds for a resume to offer, if any; a throw when no
-checkpoint loads. -/
-private def heldIn (e : Env) (name : String) : IO (Option String) := do
-  let bytes ← IO.FS.readBinFile s!"{e.dir}/{name}.ckpt"
-  let some ck :=
-    Linger.Session.Checkpoint.loadBytes
-      bytes | throw (IO.userError s!"the checkpoint of '{name}' does not load")
-  return (ck.fields.lookup "ran").filter (!·.isEmpty)
+/-- Save the session `name` as its host would leave it, its screen empty, with `fields`. -/
+private def saveWith (e : Env) (name : String) (fields : List (String × String)) : IO Unit :=
+  IO.FS.writeBinFile s!"{e.dir}/{name}.ckpt"
+    (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 80 24, e.dir, fields, none⟩)
 
-/-- A resume types the command that ran at its shell's prompt, once, for the person who attached,
-and nothing of it runs: the shell of these resumes takes pastes, keeps every byte it reads and shows
-it. A save holds the program in the foreground, no program that ended, and the line a resume typed
-while it stands unrun; and a checkpoint an import wrote offers its tmux pane's command. -/
+/-- Wait for a save that the session `name` made itself, whose screen shows `text` and which holds
+`line` for a resume to offer, or none. -/
+private def awaitHeld (e : Env) (name text : String) (line : Option String) : IO Bool :=
+  await s!"a save of {name} that shows {text.quote} and holds {line}" do
+    let some ck :=
+      Linger.Session.Checkpoint.loadBytes
+        (← IO.FS.readBinFile s!"{e.dir}/{name}.ckpt") | return false
+    return ck.asked.isSome &&
+        hasText (ByteArray.mk (Terminal.Render.screenText ck.vt).toArray) text &&
+        (ck.fields.lookup "ran").filter (!·.isEmpty) == line
+
+/-- A resume offers the command that ran once its shell takes pastes, to the person who attached,
+whose client types it, once, as a paste, and nothing of it runs (`Env.resumeKeeping`). A save holds
+the line a resume offered while it stands unrun, the command in the foreground, whatever the
+session's output says that a shell runs, and none that ended; and a checkpoint an import wrote
+offers its tmux pane's command. A host without `/proc` tells no program's words, and skips the check
+that rests on them (`expectMeasured`). -/
 private def offerChecks (e : Env) : IO Unit := do
-  let shell := s!"{e.dir}/keeps.sh"
-  let keeps := fun name => s!"{e.dir}/keeps.{name}"
-  IO.FS.writeFile shell
-      s!"#!/bin/sh\nstty raw -echo\nprintf 'up$ \\033[?2004h'\nexec tee \"$KEEPS\"\n"
-  IO.setAccessRights shell { user := { read := true, write := true, execution := true } }
-  let save (name : String) (fields : List (String × String)) : IO Unit :=
-    IO.FS.writeBinFile s!"{e.dir}/{name}.ckpt"
-      (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 80 24, e.dir, fields, none⟩)
-  -- resumes `name`, whose shell keeps what it reads: whether that is, once a person attached and
-  -- once they came back, `line` as one paste
-  let offers (name line : String) : IO Bool := do
-    let paste := s!"\x1b[200~{line}\x1b[201~".toUTF8
-    let kept : IO Bool := do
-      let .ok bytes ← (IO.FS.readBinFile (keeps name)).toBaseIO | return false
-      return bytes.data == paste.data
-    let (rc, _, _) ←
-      e.cliEnv #[("SHELL", some shell), ("KEEPS", some (keeps name))] #["resume", name]
+  -- resumes `name`: whether its shell was given `line` as one paste, and no more once the person who
+  -- attached came back and typed, and whether a save held the line while it stood there
+  let offers (name line : String) : IO (Bool × Bool) := do
+    let (rc, kept) ← e.resumeKeeping name
     let first ← e.spawn #["attach", name]
-    let typed ← await s!"the command of {name} to be typed" kept
+    let typed ← awaitKept kept (pasted line)
     first.bye
+    let held ← awaitHeld e name line (some line)
     let second ← e.spawn #["attach", name]
     discard <| e.awaitClients name 1
+    second.type "x"
+    let once ← awaitKept kept (pasted line ++ "x")
     second.bye
-    return rc == 0 && typed && (← kept)
-  save "of" [("ran", "claude --resume 'a b' é")]
-  save "ot" [("tmux.saved-command", "claude -c")]
-  let (typed, adopted) := (← offers "of" "claude --resume 'a b' é", ← offers "ot" "claude -c")
+    return (rc == 0 && typed && once, held)
+  saveWith e "of" [("ran", "claude --resume 'a b' é")]
+  saveWith e "ot" [("tmux.saved-command", "claude -c")]
+  let (typed, held) ← offers "of" "claude --resume 'a b' é"
+  let (adopted, heldToo) ← offers "ot" "claude -c"
+  e.killAll #["of", "ot"]
   expect (typed && adopted)
-      s!"a resume types the command that ran once, as a paste that waits ({typed}), and an \
-        import's the command of its tmux pane ({adopted})"
-  let unrun ←
-    await "the save of a line that waits"
-        (return (← heldIn e "of") == some "claude --resume 'a b' é")
-  expect unrun "a save holds a line a resume typed while it stands unrun"
-  -- a session of its own, whose shell runs a command that ends and then one that goes on
-  save "oh" []
+      s!"a resume offers the command that ran, which its client types once, as a paste that waits \
+        ({typed}), and an import's the command of its tmux pane ({adopted})"
+  expect (held && heldToo) "a save holds the line a resume offered while it stands unrun"
+  -- a session of its own, whose shell runs a command that ends and then one that goes on, after its
+  -- output said that another does
+  let what :=
+    "a save holds the command that runs, not one the session's output says runs, and none that \
+      ended, and the resume after a crash offers it"
+  unless ← Os.Shell.procfs do
+    expectMeasured false true what
+    return
+  saveWith e "oh" []
   let (rc, _, _) ← e.cli #["resume", "oh"]
-  let shows (text : String) : IO Bool := do
-    let some ck :=
-      Linger.Session.Checkpoint.loadBytes (← IO.FS.readBinFile s!"{e.dir}/oh.ckpt") | return false
-    return hasText (ByteArray.mk (Terminal.Render.screenText ck.vt).toArray) text
   let client ← e.spawn #["attach", "oh"]
   client.type "echo ran-$((40+2))\r"
   discard <| client.awaitText (← IO.mkRef ByteArray.empty) (hasText · "ran-42")
   client.bye
-  let saved ← await "the save after a command ended" (shows "ran-42")
-  let ended ← heldIn e "oh"
+  let ended ← awaitHeld e "oh" "ran-42" none
   let client ← e.spawn #["attach", "oh"]
-  client.type "sleep 7373\r"
+  client.type "printf '\\033]133;C;cmdline_url=planted\\007told-%s\\n' $((40+2)); sleep 7373\r"
   let runs ← await "sleep to run" (return (← e.info "oh" "fg") == some "sleep 7373")
   client.bye
-  let held ← await "the save of a command that runs" (return (← heldIn e "oh") == some "sleep 7373")
+  let held ← awaitHeld e "oh" "told-42" (some "sleep 7373")
   let crashed ← e.crashDaemon "oh"
-  let again ← offers "oh" "sleep 7373"
-  expect (rc == 0 && saved && ended.isNone && runs && held && crashed && again)
-      s!"a save holds the command that runs, and none that ended, and the resume after a crash \
-        offers it (ended {ended}, held {held}, crashed {crashed}, offered {again})"
-  e.killAll #["of", "ot", "oh"]
+  let (again, _) ← offers "oh" "sleep 7373"
+  expect (rc == 0 && ended && runs && held && crashed && again)
+      s!"{what} (ended {ended}, runs {runs}, held {held}, crashed {crashed}, offered {again})"
+  e.killAll #["oh"]
+
+/-- Who types the line a resume offers, and when nobody does. The shell of these sessions runs each
+line typed at its prompt, where it takes pastes, and says that it left that prompt and is at the
+next in one write, so that one read of its output holds both. An Enter that waits in the terminal
+of a client before it attaches keeps the line from the prompt, where it would run it; with nothing
+typed, the line is there and runs on Enter alone; and once a command ran at the first prompt with
+nobody attached, as a `send` types one, whoever attaches later is offered nothing. Of two attached,
+one types the line; and a worker that ends before anyone looked leaves it to the next, which offers
+it, and one that ends after does not (`Env.resumeKeeping`). -/
+private def typistChecks (e : Env) : IO Unit := do
+  let line := "echo ran-$((40+2))"
+  let shell := s!"{e.dir}/runs.sh"
+  IO.FS.writeFile shell
+      "#!/bin/sh\nprintf 'up$ \\033[?2004h'\nwhile IFS= read -r line; do\nline=${line#*200~}\n\
+        line=${line%?'['201~}\neval \"$line\"\nprintf '\\033[?2004l\\033[?2004hup$ '\ndone\n"
+  IO.setAccessRights shell { user := { read := true, write := true, execution := true } }
+  let screen (name : String) : IO String := e.out #["capture", "--history", name]
+  let atPrompt (name : String) (nth : Nat) : IO Bool :=
+    await s!"{name} to be at prompt {nth}"
+      (return (lines (← screen name)).countP (·.startsWith "up$") == nth)
+  -- resumes `name`, which has the line to offer, and waits for its first prompt
+  let resumed (name : String) : IO Bool := do
+    saveWith e name [("ran", line)]
+    let (rc, _, _) ← e.cliEnv #[("SHELL", some shell)] #["resume", name]
+    return rc == 0 && (← atPrompt name 1)
+  let sends (name words : String) : IO Bool :=
+    return (← e.cli #["send", name, words ++ "\n"]).1 == 0
+  -- whether the line neither ran in `name` nor stands at its prompt: a client reads an offer before
+  -- what a later command prints, and types it before what comes after that
+  let nowhere (name : String) (client : Client) : IO Bool := do
+    let first ← sends name "echo later-$((40+1))"
+    let shown ← client.awaitText (← IO.mkRef ByteArray.empty) (hasText · "later-41")
+    let second ← sends name "echo last-$((40+2))"
+    let ran ← e.awaitCapture name "last-42"
+    let text ← screen name
+    return first && second && shown && ran && !has text "echo ran" && !has text "ran-42"
+  let up ← resumed "early"
+  let (pid, fd) ←
+    launch
+        (spawnPtyGuarded 80 24 e.home "/bin/sh" #["-c", "read go; exec \"$0\" attach early", e.bin]
+          (env := some (← e.ptyEnvWith)))
+  let early : Client := { pid, fd }
+  early.type "go\r\r"
+  let entered ← atPrompt "early" 2
+  let clear ← nowhere "early" early
+  early.bye
+  expect (up && entered && clear)
+      s!"an Enter typed before the attach began runs nothing a resume offers, nor is the line at the \
+        prompt ({up}, {entered}, {clear})"
+  let up ← resumed "idle"
+  let idle ← e.spawn #["attach", "idle"]
+  let shown ← IO.mkRef ByteArray.empty
+  let waits ← idle.awaitText shown (hasText · line)
+  let unrun := !has (← screen "idle") "ran-42"
+  idle.type "\r"
+  let ran ← idle.awaitText shown (hasText · "ran-42")
+  idle.bye
+  expect (up && waits && unrun && ran)
+      s!"with nothing typed, the line a resume offers is at the prompt and runs on Enter alone \
+        ({up}, {waits}, {unrun}, {ran})"
+  let up ← resumed "sent"
+  let sent ← sends "sent" "echo sent-$((40+3))"
+  let passed := (← atPrompt "sent" 2) && has (← screen "sent") "sent-43"
+  let late ← e.spawn #["attach", "sent"]
+  let seen ← e.awaitClients "sent" 1
+  let clear ← nowhere "sent" late
+  late.bye
+  expect (up && sent && passed && seen && clear)
+      s!"once a command ran at a resumed shell's first prompt, whoever attaches is offered nothing \
+        ({up}, {sent}, {passed}, {seen}, {clear})"
+  saveWith e "pair" [("ran", line)]
+  let (rc, kept) ← e.resumeKeeping "pair" (waits := true)
+  let one ← e.spawn #["attach", "pair"]
+  let other ← e.spawn #["attach", "pair"]
+  let both ← e.awaitClients "pair" 2
+  IO.FS.removeFile s!"{kept}.gate"
+  let typed ← awaitKept kept (pasted line)
+  one.type "x"
+  let first ← awaitKept kept (pasted line ++ "x")
+  other.type "y"
+  let second ← awaitKept kept (pasted line ++ "xy")
+  one.bye
+  other.bye
+  expect (rc == 0 && both && typed && first && second)
+      s!"of two clients attached as a resumed shell comes to its prompt, one types the line, once \
+        ({(← keptText kept).quote})"
+  saveWith e "next" [("ran", line)]
+  let (rc, kept) ← e.resumeKeeping "next"
+  -- ends the worker of the session and waits for the next to list `clients` clients
+  let renewed (clients : Nat) : IO Bool := do
+    let some before ← e.daemonPid "next" | return false
+    let ended ←
+      e.withDaemon "next" (signalEnds · Os.Shell.sigkill s!"the worker of next, killed, to be gone")
+    return ended == some true && (← e.awaitClients "next" clients) &&
+        (← e.daemonPid "next").any (· != before)
+  let unseen ← renewed 0
+  let client ← e.spawn #["attach", "next"]
+  let typed ← awaitKept kept (pasted line)
+  let looked ← renewed 1
+  client.type "x"
+  let once ← awaitKept kept (pasted line ++ "x")
+  client.bye
+  expect (rc == 0 && unseen && typed && looked && once)
+      s!"a worker that follows one nobody looked through offers the line, and one after it does not \
+        ({unseen}, {looked}, {(← keptText kept).quote})"
+  e.killAll #["early", "idle", "sent", "pair", "next"]
+  e.endSessions
 
 /-- Agents started in one directory, each a command that runs the agent itself as another process,
 which keeps the file Claude Code, Kiro or Codex keeps of its conversation: a save of each session
-holds the line that goes on with its own conversation, or, of one that has kept none yet, the line
-that was typed. -/
+holds the line that goes on with its own conversation, or, of one that has kept none yet, the words
+it runs with. A host without `/proc` tells no program's words, and skips the check
+(`expectMeasured`). -/
 private def agentChecks (e : Env) : IO Unit := do
+  let what :=
+    "a save of an agent holds the line that goes on with its own conversation, of two of Claude \
+      Code's in one directory, Kiro's and Codex's, or the words of one that has kept none"
+  unless ← Os.Shell.procfs do
+    expectMeasured false true what
+    return
   let home := s!"{e.dir}/agents"
   let files := s!"{home}/.claude/sessions"
   let leases := s!"{home}/.kiro/session-leases"
@@ -600,8 +714,7 @@ private def agentChecks (e : Env) : IO Unit := do
   -- all have told their conversations before any session is saved with them
   let clients ←
     agents.mapM fun (name, command, args, talk, _) => do
-        IO.FS.writeBinFile s!"{e.dir}/{name}.ckpt"
-            (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 80 24, e.dir, [], none⟩)
+        saveWith e name []
         discard <| e.cliEnv #[("HOME", some home)] #["resume", name]
         let client ← e.spawn #["attach", name]
         client.type s!"TALK={talk} {command}{args}\r"
@@ -614,14 +727,8 @@ private def agentChecks (e : Env) : IO Unit := do
         return told.sum == agents.length + 1
   for client in clients do
     client.bye
-  let held ←
-    agents.allM fun (name, _, _, _, line) =>
-        await s!"the save of the agent of {name}"
-          (return (← heldIn e name) == some s!"/bin/sh {line}")
-  expect (told && held)
-      s!"a save of an agent holds the line that goes on with its own conversation, of two of Claude \
-        Code's in one directory, Kiro's and Codex's, or the line typed for one that has kept none \
-        (told {told}, held {held})"
+  let held ← agents.allM fun (name, _, _, _, line) => awaitHeld e name "" (some s!"/bin/sh {line}")
+  expect (told && held) s!"{what} (told {told}, held {held})"
   e.killAll (agents.map (·.1)).toArray
 
 /-- Whether no process holds the lock at `path`: `flock` takes it, and lets it go at once. -/
@@ -2307,6 +2414,13 @@ private def signalChecks (e : Env) : IO Unit := do
       s!"ls of a saved session a kill discarded lists no row and finds no session \
         (rc={goneRc}, {goneRowRc}, {gone.trimAscii.toString}, {goneErr.trimAscii.toString})"
 
+/-- Wait for the end record of the session `name`, which says that it runs until then, to say that
+SIGTERM ended it saved. -/
+private def awaitSaved (e : Env) (name : String) : IO Bool :=
+  await s!"the end record of {name} to say that a signal saved it" do
+    let read := (← (IO.FS.readBinFile s!"{e.dir}/{name}.end").toBaseIO).toOption
+    return read.map (·.toList) == some (Linger.Session.Record.encode (.saved 15))
+
 /-- A signal that stops a daemon saves its session at once and forces nothing (`stops_exactly`,
 `last_write_decides`). The session's program, hung up as its terminal's closing would hang it up,
 saves its work before it ends, and meanwhile:
@@ -2335,10 +2449,7 @@ private def savingSignalChecks (e : Env) : IO Unit := do
   try
     let sent ← daemon.signal 15
     let ended ← client.awaitEnding
-    let recorded ←
-      await s!"the end record of {name} to say that a signal saved it" do
-          let read := (← (IO.FS.readBinFile s!"{e.dir}/{name}.end").toBaseIO).toOption
-          return read.map (·.toList) == some (Linger.Session.Record.encode (.saved 15))
+    let recorded ← awaitSaved e name
     let saved ← System.FilePath.pathExists s!"{e.dir}/{name}.ckpt"
     let saving := !(← hasEnded program.pid)
     expect
@@ -2392,7 +2503,7 @@ private def stubbornSignalChecks (e : Env) : IO Unit := do
   let some daemon ← e.daemon name | throw (IO.userError s!"no daemon answered for '{name}'")
   try
     let sent ← daemon.signal 15
-    let recorded ← awaitPath s!"{e.dir}/{name}.end"
+    let recorded ← awaitSaved e name
     let first ← e.beside #["kill", name]
     let discarded ←
       await s!"the first kill of {name} to discard what the signal saved"
@@ -2539,9 +2650,13 @@ private def mainChecks (e : Env) : IO Unit := do
       "resume runs an ended session's program again on its last screen, and leaves a live one as it is"
   -- the resumed shell ends with nobody attached; the first attach shows its last screen and how
   -- it ended, and once it leaves, nothing of the session stays but its end record and its
-  -- final screen
+  -- final screen; a daemon still at its last writes would answer the attach itself, and discard
+  -- the checkpoint after it left
+  let listens := s!"{e.dir}/boot.sock"
+  let listened ← System.FilePath.pathExists listens
   let _ ← e.cli #["send", "boot", "exit\n"]
   let _ ← await "boot to be listed as ended again" (return (← e.state "boot") == .exitedOk)
+  let over ← await "boot to stop listening" (return !(← System.FilePath.pathExists listens))
   let boot3 ← e.spawn #["attach", "boot"] cols rows
   let shown ← boot3.awaitNeedle "LAST-42"
   boot3.detach
@@ -2549,7 +2664,7 @@ private def mainChecks (e : Env) : IO Unit := do
   boot3.bye (sendDetach := false)
   let (seenRc, _, _) ← e.cli #["wait", "boot"]
   expect
-      (shown && has told "ended (status 0)" && (← e.dirNames ".ckpt") == [] &&
+      (listened && over && shown && has told "ended (status 0)" && (← e.dirNames ".ckpt") == [] &&
         (← e.field "boot" "status").isNone &&
         seenRc == 0)
       "attach shows an ended session's last screen and how it ended, then discards it"
@@ -2711,6 +2826,9 @@ private def mainChecks (e : Env) : IO Unit := do
   -- recovery state behind.
   e.typeIn "drop-fail" #["sleep", "600"]
   let dropPath := s!"{e.dir}/drop-fail.ckpt"
+  -- a first save that finds something at the path leaves it there, and the kill then has no
+  -- checkpoint of the session's to delete
+  let dropSaved ← await "the first save of drop-fail" (System.FilePath.pathExists dropPath)
   -- a save of the typed line may rename its checkpoint into the path until the path is a
   -- directory, so the path is cleared and made one until it is
   let dropBlocked ←
@@ -2729,7 +2847,7 @@ private def mainChecks (e : Env) : IO Unit := do
   let dropReported ←
     await "the log of drop-fail to report the failed delete"
         (return has (← e.log "drop-fail") "checkpoint delete failed")
-  expect (dropBlocked && dropReported && (← System.FilePath.pathExists dropPath))
+  expect (dropSaved && dropBlocked && dropReported && (← System.FilePath.pathExists dropPath))
       "checkpoint delete failure is reported"
   -- …and reporting it is not the same as surviving it. A logged cleanup failure
   -- must still let `.exit` run: this suite leaked a `drop-fail` daemon that
@@ -2968,18 +3086,20 @@ the starts and the attach whose daemon ends before its commit point or after it 
 attach that gives up on a held name, which waits out `Wait.heldNameMs`, the attaches whose daemon
 ends before they look again, or while they look, or that fail, the silent session's save, what a
 name keeps while no daemon answers for it, the sessions a signal saves while their programs take
-their time to end and the resume whose daemon can start no process run beside the rest
-(`together`). -/
+their time to end, the resume whose daemon can start no process and the sessions in which someone
+types the line a resume offers, or nobody does, run beside the rest (`together`). -/
 def run : IO UInt32 :=
   Env.suite "resume" fun e => do
     let saving ← e.apart "saving"
     let stubborn ← e.apart "stubborn"
+    let typists ← e.apart "typists"
     together
         [lateChecks e, attachLateChecks e, lateStartChecks e, untoldStartChecks e,
           untoldAttachChecks e, lateFirstAttachChecks e, killedStartChecks e, endedFirstChecks e,
           unsaidChecks e, unsaidAttachChecks e, killedResumeChecks e, killedLateChecks e,
           attachEndedChecks e, attachOvertakenChecks e, attachReadChecks e, attachGaveUpChecks e,
           attachThrewChecks e, silentChecks e, keptChecks e, processlessChecks e,
-          savingSignalChecks saving, stubbornSignalChecks stubborn, mainChecks e]
+          savingSignalChecks saving, stubbornSignalChecks stubborn, typistChecks typists,
+          mainChecks e]
 
 end Linger.Session.Suites.Resume

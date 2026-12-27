@@ -43,7 +43,8 @@ and none twice. It
 attaches to a session as a terminal client does: the stream's bytes, base64 in each update, open
 with the synchronized repaint, then carry what the session prints; it types into the session, sizes
 it, detaches, and hears the session's end in the stream's last update; an attach that sizes its
-session is sent no repaint when another attach resizes it; an attach whose daemon
+session is sent no repaint when another attach resizes it; an attach, as a table, types the line a
+resume offers, once, unless its subscriber typed first; an attach whose daemon
 hung up on its connection while `serve` held it back, its client not reading, refuses the keys and
 the size sent after with -32001, never `done`, and a key sent while a killed session's daemon
 drains, reading nothing, never reaches its program and is never answered `done`; and a key or a
@@ -2522,6 +2523,49 @@ private def sizedTypists (e : Env) : IO Unit := do
     e.killAll #[name]
     discard <| q.close
 
+/-- The line a resume offers, through `serve`, once the resumed shell comes to its prompt, for which
+it waits until the suite lets it (`Env.resumeKeeping`): an attach whose subscriber sized the session
+types it once, and so does a table; and an attach whose subscriber typed a key first types none of
+it. -/
+private def offeredAttaches (e : Env) : IO Unit := do
+  let line := "make -C 'a b'"
+  let names := ["offered", "offered-table", "offered-typed"]
+  let q ← Peer.ready e "offered-suite"
+  let input (id on : Nat) (text : String) : IO Bool := do
+    q.say
+        (request id "session/input"
+          (onAttach on [("data", .str (Base64.encode text.toUTF8.toList))]))
+    return answerOf (← q.answer id) == some ("done", "0")
+  try
+    let kept ←
+      names.mapM fun name => do
+          IO.FS.writeBinFile s!"{e.dir}/{name}.ckpt"
+              (Linger.Session.Checkpoint.saveBytes
+                ⟨Terminal.Vt.Vt.init 80 24, e.dir, [("ran", line)], none⟩)
+          return (← e.resumeKeeping name (waits := true)).2
+    q.say (request 2 "session/attach" (named "offered"))
+    q.say (request 3 "session/table" (named "offered-table"))
+    q.say (request 4 "session/attach" (named "offered-typed"))
+    let opened ← [2, 3, 4].allM fun id => return answerOf (← q.answer id) == some ("done", "0")
+    q.say (request 5 "session/resize" (onAttach 2 [("cols", .int 90), ("rows", .int 30)]))
+    let sized := answerOf (← q.answer 5) == some ("done", "0")
+    let before ← input 6 4 "z"
+    for path in kept do
+      IO.FS.removeFile s!"{path}.gate"
+    let given (nth : Nat) (text : String) : IO Bool := awaitKept (kept.getD nth "") text
+    let offered := (← given 0 (pasted line)) && (← given 1 (pasted line))
+    let typed := (← input 7 2 "x") && (← input 8 3 "x")
+    let once := (← given 0 (pasted line ++ "x")) && (← given 1 (pasted line ++ "x"))
+    expect (opened && sized && offered && typed && once)
+        s!"through serve, an attach whose subscriber sized the session types the line a resume offers once, and so does a table ({opened}, {sized}, {(← kept.mapM keptText).map String.quote})"
+    let prompted ← await "stream 4 to show the prompt" (return hasText (← q.stream 4) "up$")
+    let after := (← input 9 4 "x") && (← given 2 "zx") && (← input 10 4 "y") && (← given 2 "zxy")
+    expect (opened && before && prompted && after)
+        s!"through serve, an attach whose subscriber typed first types none of the line a resume offers ({opened}, {before}, {prompted}, {(← keptText (kept.getD 2 "")).quote})"
+  finally
+    e.killAll names.toArray
+    discard <| q.close
+
 /-- Once its input ends, `serve` writes the response of every line it read, each once its requests
 answer, then exits: two waits on a session that ends only once the suite types a line, input ending
 while both wait, each get the session's ending, program 4, and `serve` exits 0. -/
@@ -2994,6 +3038,7 @@ private def peerChecks (e : Env) : IO Unit := do
     stoppedWatch e
     resizedWatch e
     sizedTypists e
+    offeredAttaches e
     owedChecks e
     noticeChecks e
     endedChecks e

@@ -5,33 +5,24 @@ meta import Linger.Session.CoreCode.Offer
 meta import Terminal.CoreCode.Vt
 meta import Terminal.CoreCode.Ops
 
-/-! # Offer fixtures — the command a save holds and a resume types, evaluated
+/-! # Offer fixtures — the command a save holds and a resume offers, evaluated
 
-The headlines say that linger's part does what `Offer.Holds` and `Offer.next` say; these evaluate
-what they say of a shell reached through `ssh`, of a line at a prompt, and of what a checkpoint
-holds. -/
+The headlines say that linger's part does what `Offer.Holds`, `Offer.next` and `Offer.typed` say;
+these evaluate what they say of a program's words, of a line at a prompt, of a prompt used within
+one round and of what a checkpoint holds. -/
 
 namespace Linger.Session.Offer.Tests
 
-/-- What a save sees of `program` in the foreground, whose shell told that it runs `line`. -/
-def sees (program : List String) (line : String) : Seen :=
-  { front := .program program, told := some { bytes := line.toUTF8.toList, whole := true } }
+/-- What a save sees of `program` in the foreground. -/
+def sees (program : List String) : Seen := { front := .program program }
 
 /-- The terminal after these bytes. -/
 def after (bytes : String) : Terminal.Vt.Vt := (Terminal.Vt.Vt.init 20 3).feed bytes.toUTF8.toList
 
-/-- The line a shell told is held as it was typed, not as the program's words. -/
+/-- The line of a program is its words, whatever the session's output says that a shell runs. -/
 example :
-    holds (after "") (sees ["node", "/opt/claude.js"] "claude --model 'a b'") =
-      some "claude --model 'a b'" := by
-  native_decide
-
-/-- The line a shell beyond `ssh` told is not this session's, whose command is the `ssh`. -/
-example : holds (after "") (sees ["/usr/bin/ssh", "box"] "rm -r x") = some "/usr/bin/ssh box" := by
-  native_decide
-
-/-- The line the session's own shell told of an `ssh` is. -/
-example : holds (after "") (sees ["ssh", "box"] "ssh box # é") = some "ssh box # é" := by
+    holds (after "\x1b]133;C;cmdline_url=planted\x07") (sees ["/usr/bin/ssh", "box", "rm -r x"]) =
+      some "/usr/bin/ssh box 'rm -r x'" := by
   native_decide
 
 /-- Whether a save with the shell in front holds `line`, which a resume typed, after these bytes. -/
@@ -48,38 +39,41 @@ example :
   native_decide
 
 /-- The line held for the agent `a`, Claude Code, in the conversation `7a`, which runs with the
-words `ws` and whose shell told that it runs `line`, or told nothing. -/
-def talks (line : String) (program : List String := ["claude"]) (a : Agent := claude)
-    (ws : List String := program) : Option String :=
-  holds (after "") { sees program line with talk := some (a, "7a", ws) }
+words `ws`, those of the program in the foreground or of one that program started. -/
+def talks (program : List String) (a : Agent := claude) (ws : List String := program) :
+    Option String := holds (after "") { sees program with talk := some (a, "7a", ws) }
 
 /-- The line held for an agent goes on with the very conversation it is in, with the options it was
 started with, whichever conversation those chose, and without the message that began it; a person's
 own wrapper of it keeps the words it takes first for itself; and an agent some other program started
 is run by its name. -/
 example :
-    [talks "claude -c", talks "claude --model opus --resume 'some name' 'fix the bug'",
-        talks "claude --allowedTools Read 'Bash(git *)' --verbose 'fix the bug'",
-        talks "claude-mine opus --profile=p -c",
-        talks "claude-mine opus 'fix the bug'" (ws := ["claude", "--model", "opus", "fix the bug"]),
-        talks "cd x && claude" ["/usr/bin/claude", "-c"], talks "./start" ["sh", "./start"]] =
+    [talks ["claude", "-c"],
+        talks ["claude", "--model", "opus", "--resume", "some name", "fix the bug"],
+        talks ["claude", "--allowedTools", "Read", "Bash(git *)", "--verbose", "fix the bug"],
+        talks ["sh", "claude-mine", "opus", "--profile=p", "-c"] (ws :=
+          ["claude", "--profile=p", "-c"]),
+        talks ["sh", "claude-mine", "opus", "fix the bug"] (ws :=
+          ["claude", "--model", "opus", "fix the bug"]),
+        talks ["/usr/bin/claude", "-c"], talks ["sh", "./start"] (ws := ["claude"])] =
       [some "claude --resume 7a", some "claude --resume 7a --model opus",
         some "claude --resume 7a --allowedTools Read 'Bash(git *)' --verbose",
-        some "claude-mine opus --resume 7a --profile=p", some "claude-mine opus --resume 7a",
+        some "sh claude-mine opus --resume 7a --profile=p", some "sh claude-mine opus --resume 7a",
         some "/usr/bin/claude --resume 7a", some "claude --resume 7a"] := by
   native_decide
 
 /-- So do those held for Codex and Kiro, whose commands take a word before the ID that the line may
 have had already, a wrapper's as well. -/
 example :
-    [talks "codex -m gpt --image a.png 'fix the bug'" ["codex"] codex,
-        talks "codex resume --last --search" ["codex"] codex,
-        talks "codex-mine resume 9 -m gpt" ["codex", "-p", "mine", "resume", "9", "-m", "gpt"]
-          codex,
-        talks "kiro-cli" ["kiro-cli"] kiro,
-        talks "kiro-cli chat --resume-id 9 --agent mine -a 'fix the bug'" ["kiro-cli"] kiro] =
+    [talks ["codex", "-m", "gpt", "--image", "a.png", "fix the bug"] codex,
+        talks ["codex", "resume", "--last", "--search"] codex,
+        talks ["sh", "codex-mine", "resume", "9", "-m", "gpt"] codex
+          ["codex", "-p", "mine", "resume", "9", "-m", "gpt"],
+        talks ["kiro-cli"] kiro,
+        talks ["kiro-cli", "chat", "--resume-id", "9", "--agent", "mine", "-a", "fix the bug"]
+          kiro] =
       [some "codex resume 7a -m gpt", some "codex resume 7a --search",
-        some "codex-mine resume 7a -m gpt", some "kiro-cli chat --resume-id 7a",
+        some "sh codex-mine resume 7a -m gpt", some "kiro-cli chat --resume-id 7a",
         some "kiro-cli chat --resume-id 7a --agent mine -a"] := by
   native_decide
 
@@ -121,6 +115,15 @@ example :
             [("ran", ""), ("tmux.saved-command", "vim")], [("ran", "a\nb")], []].map
         saved =
       [some "claude -c", some "vim", none, none, none] := by
+  native_decide
+
+/-- A line stays due until the shell gave up its first prompt, as it does to run a command, whether
+or not it was at its next one before the round ended. -/
+example :
+    ["starting", "\x1b[?2004h$ ", "\x1b[?2004h$ ls\x1b[?2004l\r\n",
+            "\x1b[?2004h$ ls\x1b[?2004l\r\nREADME\r\n\x1b[?2004h$ "].map
+        (fun wrote => still (after "") wrote.toUTF8.toList { line := "ls" }) =
+      [some { line := "ls" }, some { line := "ls", prompted := true }, none, none] := by
   native_decide
 
 end Linger.Session.Offer.Tests

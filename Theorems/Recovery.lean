@@ -1248,23 +1248,39 @@ theorem command_held_rejects_forgetful :
   obtain rfl := Option.some.inj held
   exact absurd read (by decide)
 
-theorem command_offered : Session.Offer.Offered Terminal.ops Session.offer := fun _ _ _ _ => rfl
+theorem command_held_rejects_believed :
+    ¬Session.Offer.Held Terminal.ops
+        (Session.Offer.Offers.believes Terminal.ops Session.offer) := by
+  intro h
+  have held :
+    (Session.Offer.Offers.believes Terminal.ops Session.offer).holds
+        ((Vt.Vt.init 2 1).feed "a".toUTF8.toList) {} =
+      none :=
+    h _ {}
+  revert held
+  decide +kernel
 
-/-- A terminal whose program takes pastes. -/
-private def pastes : Vt.Vt := (Vt.Vt.init 1 1).feed "\x1b[?2004h".toUTF8.toList
+theorem command_offered : Session.Offer.Offered Terminal.ops Session.offer :=
+  ⟨fun _ _ _ => rfl, fun _ _ => rfl⟩
 
 theorem command_offered_rejects_eager :
     ¬Session.Offer.Offered Terminal.ops (Session.Offer.Offers.eager Session.offer) := fun h =>
-  absurd (h (Vt.Vt.init 1 1) [] [] (some "a")) (by decide +kernel)
+  absurd (h.1 (Vt.Vt.init 1 1) [{ id := 1, attached := true }] { line := "a" }) (by decide +kernel)
 
 theorem command_offered_rejects_repeated :
     ¬Session.Offer.Offered Terminal.ops (Session.Offer.Offers.repeats Session.offer) := fun h =>
-  absurd (h pastes [{ id := 1, attached := true }] [] (some "a")) (by decide +kernel)
+  absurd
+    (h.1 ((Vt.Vt.init 1 1).feed "\x1b[?2004h".toUTF8.toList) [{ id := 1, attached := true }]
+      { line := "a" })
+    (by decide +kernel)
+
+theorem command_offered_rejects_late :
+    ¬Session.Offer.Offered Terminal.ops (Session.Offer.Offers.lingers Session.offer) := fun h =>
+  absurd (h.1 (Vt.Vt.init 1 1) [] { line := "a", prompted := true }) (by decide +kernel)
 
 theorem command_offered_rejects_overtyped :
     ¬Session.Offer.Offered Terminal.ops (Session.Offer.Offers.overtypes Session.offer) := fun h =>
-  absurd (h pastes [{ id := 1, attached := true }] [.msg 1 (.input [])] (some "a"))
-    (by decide +kernel)
+  absurd (h.2 true [0]) (by decide)
 
 theorem unloaded_told : App.UnloadedTold App.client :=
   ⟨fun _ _ _ _ => rfl, fun _ _ _ => rfl⟩

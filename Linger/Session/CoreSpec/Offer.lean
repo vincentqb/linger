@@ -11,9 +11,10 @@ public section
 
 Every program ends as its host loses power, and a resume starts its session's shell, never the
 program that ran there. So each save of a session's checkpoint holds the line of the command that
-runs in it (`Holds`), and a resume types that line at the shell's prompt, once and to a person who
-is there to read it (`next`), where it waits for them to run it with Enter or to clear it: linger
-runs no command by itself. -/
+runs in it (`Holds`), as the system tells it and never as the session's output does, which any
+program there may write; and a resume offers that line at the shell's first prompt, once, to a
+person who is there to read it (`next`), whose client types it unless they typed first (`typed`),
+where it waits for them to run it with Enter or to clear it: linger runs no command by itself. -/
 
 namespace Linger.Session.Offer
 
@@ -173,11 +174,9 @@ inductive Front where
 structure Seen where
   /-- What stands in the foreground of the session's terminal. -/
   front : Front := .unseen
-  /-- The command line its shell's marks say it runs (`Commands.running`), if any. -/
-  told : Option Terminal.Mediation.Cmdline := none
   /-- The line the last save held, or, before any, the line this session's resume offers. -/
   last : Option String := none
-  /-- Whether that line is one a resume has yet to type. -/
+  /-- Whether that line is one a resume has yet to offer. -/
   due : Bool := false
   /-- The agent in the foreground, the ID of the conversation it is in and the words it runs with,
   when the save finds them. -/
@@ -193,39 +192,16 @@ def whole (ws : List String) : Bool :=
     ws.all (fun w => w.toList.all fun c => Input.printing c && c != '\uFFFD') &&
     decide ((ws.map fun w => w.utf8ByteSize + 1).sum < 4096)
 
-/-- The programs that pass another shell's output on as it is, its marks with it, so that a line
-those marks tell may be another host's or another user's. -/
-@[expose]
-def relays : List String := ["ssh", "docker", "podman", "kubectl", "sudo", "su", "linger"]
-
-/-- Whether a line told while this stands in the foreground is told by the shell beyond it: a relay
-runs there (`relays`), and the line does not begin with its name. -/
-@[expose]
-def beyond (front : Front) (line : String) : Bool :=
-  match front with
-  | .program (w :: _) =>
-    (relays.map String.toList).contains (baseName w.toList) &&
-      baseName (line.toList.takeWhile (· != ' ')) != baseName w.toList
-  | _ => false
-
-/-- The line the session's own shell told it runs: the one its marks tell, when it is all of it,
-can be typed (`typeable`) and is not told by a shell beyond it (`beyond`). -/
-@[expose]
-def toldLine (s : Seen) : Option String :=
-  (s.told.bind fun c => if c.whole then String.fromUTF8? ⟨c.bytes.toArray⟩ else none).filter
-    fun line => typeable line && !beyond s.front line
-
 /-- The words of the command that goes on with the conversation of the agent in the foreground
-(`goesOn`), by the line its shell told and the words it runs with, when the save found one and they
-can be typed (`whole`). -/
+(`goesOn`), by the words its program and it run with, when the save found one and they can be typed
+(`whole`). -/
 @[expose]
 def goes (s : Seen) : Option (List String) :=
   (s.talk.map fun (a, id, ws) =>
         goesOn a id ws
-          (((toldLine s).bind words).toList ++
-            match s.front with
-            | .program ws => [ws]
-            | _ => [])).filter
+          (match s.front with
+          | .program front => [front]
+          | _ => [])).filter
     whole
 
 /-- Whether a line stands typed on the screen of the terminal `v`, of the emulator `T`, unrun: the
@@ -244,46 +220,51 @@ def stands {V : Type} (T : Terminal.Ops V) (v : V) (line : String) : Bool :=
 /-- **What a save holds of the command that runs in its session**, `held`, of what the save sees
 `s` and the session's terminal `v`, of the emulator `T`, so that a resume offers it: for an agent in
 a conversation, a line that sh, bash, zsh and fish read (`words`) as the command that goes on with
-that very conversation (`goes`); else the line the session's shell told, as the person typed it
-(`toldLine`); else, with a program in the foreground, a line they read as the very words it runs
-with, when they can be typed again (`whole`); with the shell there, the line a resume offered while
-it is yet to be typed or stands at the prompt unrun (`stands`), and none once the command ended;
-when the save cannot tell what is there, the line it knew last; and none once the shell ended by
-itself. Every line it holds can be typed and then waits (`typeable`). -/
+that very conversation (`goes`); else, with a program in the foreground, a line they read as the
+very words it runs with, when they can be typed again (`whole`); with the shell there, the line a
+resume offered while it is yet to be offered or stands at the prompt unrun (`stands`), and none once
+the command ended; when the save cannot tell what is there, the line it knew last; and none once the
+shell ended by itself. Every line it holds can be typed and then waits (`typeable`). -/
 @[expose]
 def Holds {V : Type} (T : Terminal.Ops V) (v : V) (s : Seen) (held : Option String) : Prop :=
-  match s.front, goes s, toldLine s with
-  | .ended, _, _ => held = none
-  | _, some ws, _ => ∃ line, held = some line ∧ typeable line = true ∧ words line = some ws
-  | _, none, some line => held = some line
-  | .program ws, none, none =>
+  match s.front, goes s with
+  | .ended, _ => held = none
+  | _, some ws => ∃ line, held = some line ∧ typeable line = true ∧ words line = some ws
+  | .program ws, none =>
     if whole ws then ∃ line, held = some line ∧ typeable line = true ∧ words line = some ws
     else held = none
-  | .shell, none, none =>
-    held = (s.last.filter fun line => s.due || stands T v line).filter typeable
-  | .unseen, none, none => held = s.last.filter typeable
+  | .shell, none => held = (s.last.filter fun line => s.due || stands T v line).filter typeable
+  | .unseen, none => held = s.last.filter typeable
 
-/-! ## When a resume types it -/
+/-! ## When a resume offers it, and who types it -/
 
-/-- Whether an event is a connection giving the session's program something to read. -/
+/-- The line a resume has yet to offer. -/
+structure Due where
+  /-- The line. -/
+  line : String
+  /-- Whether the program has taken pastes since the resume, as a shell does at a prompt. -/
+  prompted : Bool := false
+  deriving DecidableEq, Repr
+
+/-- **To whom a resume offers its line**, as a round of its session ends, of the modes `m` its
+terminal then has: the bytes that type the line as a paste, to the first of the connections `roster`
+on which a person can type, once the program takes pastes, as a shell does from its first prompt on;
+and what it then has yet to offer. It offers the line once, and never once the program took pastes
+and no longer does, since whoever ran something at that prompt has gone on without it. -/
 @[expose]
-def gives : Event → Bool
-  | .msg _ (.input _) | .msg _ (.keys _) => true
-  | _ => false
+def next (m : Input.Modes) (roster : List Peer) (due : Due) :
+    Option (Nat × List UInt8) × Option Due :=
+  if m.bracketedPaste then
+    match roster.find? fun c => c.attached && c.mode == .writable with
+    | some c => (some (c.id, Input.pasteBytes m due.line), none)
+    | none => (none, some { due with prompted := true })
+  else (none, if due.prompted then none else some due)
 
-/-- **When a resume types the line it offers**, `offer`, as a round of its session ends: what it
-types then, and what it has yet to type. A round that gave the program what a connection sent
-withdraws the offer, so that nobody's input follows a line they did not see; else it types the line
-once a person who can type is attached, among the connections `roster`, and the program at the
-terminal takes pastes (`takes`), as a shell does from its first prompt on; and until then it keeps
-it. A line is typed once: what it types it no longer has to type. -/
+/-- **What a client types of a line it is offered**, the bytes `offered`, of whether its person
+`typed` anything since it attached: all of it, or nothing once they did, so that what they typed
+joins no line they did not see. -/
 @[expose]
-def next (takes : Bool) (roster : List Peer) (evs : List Event) (offer : Option String) :
-    Option String × Option String :=
-  if evs.any gives then (none, none)
-  else
-    if takes && roster.any fun c => c.attached && c.mode == .writable then (offer, none)
-    else (none, offer)
+def typed (typed : Bool) (offered : List UInt8) : List UInt8 := if typed then [] else offered
 
 /-! ## linger's part -/
 
@@ -292,9 +273,12 @@ structure Offers (V : Type) where
   /-- The line a save of the session's checkpoint holds, of the session's terminal and what the
   save sees. -/
   holds : V → Seen → Option String
-  /-- What the daemon types as a round ends, and what it has yet to type, of the session's terminal
-  and connections after the round, the round's events and what it had yet to type. -/
-  next : V → List Peer → List Event → Option String → Option String × Option String
+  /-- What the daemon offers as a round ends, to which connection, and what it has yet to offer, of
+  the session's terminal and connections after the round and what it had yet to offer. -/
+  next : V → List Peer → Due → Option (Nat × List UInt8) × Option Due
+  /-- What a client types of the bytes it is offered, of whether its person typed anything since it
+  attached. -/
+  typed : Bool → List UInt8 → List UInt8
 
 /-- **A save holds the command that runs in its session** (`command_held`), of linger's part `O`
 and the emulator `T`: at every terminal and whatever the save sees, the line `Holds` says. -/
@@ -302,13 +286,14 @@ and the emulator `T`: at every terminal and whatever the save sees, the line `Ho
 def Held {V : Type} (T : Terminal.Ops V) (O : Offers V) : Prop :=
   ∀ (v : V) (s : Seen), Holds T v s (O.holds v s)
 
-/-- **A resume offers the command once, to a person at a prompt** (`command_offered`), of linger's
-part `O` and the emulator `T`: at every terminal, connections, events and line, what `next` says
-under the modes the terminal holds. -/
+/-- **A resume offers the command once, to a person at a prompt who typed nothing first**
+(`command_offered`), of linger's part `O` and the emulator `T`: at every terminal, connections and
+line, what `next` says under the modes the terminal has, and at every client what `typed` says. -/
 @[expose, reducible]
 def Offered {V : Type} (T : Terminal.Ops V) (O : Offers V) : Prop :=
-  ∀ (v : V) (roster : List Peer) (evs : List Event) (offer : Option String),
-    O.next v roster evs offer = next (T.getModes v).bracketedPaste roster evs offer
+  (∀ (v : V) (roster : List Peer) (due : Due),
+      O.next v roster due = next (keyModes (T.getModes v)) roster due) ∧
+    ∀ (before : Bool) (offered : List UInt8), O.typed before offered = typed before offered
 
 /-! ## Wrong parts -/
 
@@ -344,21 +329,36 @@ conversation or goes on with whichever was its directory's last. -/
 def forgetful {V : Type} (O : Offers V) : Offers V :=
   { O with holds := fun v s => O.holds v { s with talk := none } }
 
-/-- A wrong part: `O`, which types the line whatever reads it, so that a program the shell's start
+/-- A wrong part: `O`, whose saves hold what the terminal shows before its cursor, which any program
+of the session may have written there. -/
+@[expose]
+def believes {V : Type} (T : Terminal.Ops V) (O : Offers V) : Offers V :=
+  { O with
+    holds := fun v s =>
+      let (x, y) := T.cursorPos v
+      let shown := String.ofList (((T.getRow v y).toList.take x).map (·.base))
+      if typeable shown then some shown else O.holds v s }
+
+/-- A wrong part: `O`, which offers the line whatever reads it, so that a program the shell's start
 runs may read it. -/
 @[expose]
 def eager {V : Type} (O : Offers V) : Offers V :=
-  { O with next := fun _ _ _ offer => (offer, none) }
+  { O with
+    next := fun _ roster due => (roster.head?.map fun c => (c.id, due.line.toUTF8.toList), none) }
 
-/-- A wrong part: `O`, which still has to type the line it typed, and so types it again. -/
+/-- A wrong part: `O`, which still has to offer the line it offered, and so offers it again. -/
 @[expose]
 def repeats {V : Type} (O : Offers V) : Offers V :=
-  { O with next := fun v roster evs offer => ((O.next v roster evs offer).1, offer) }
+  { O with next := fun v roster due => ((O.next v roster due).1, some due) }
 
-/-- A wrong part: `O`, which types the line though a connection gave the program something first. -/
+/-- A wrong part: `O`, which offers the line at a later prompt than the first. -/
 @[expose]
-def overtypes {V : Type} (O : Offers V) : Offers V :=
-  { O with next := fun v roster _ offer => O.next v roster [] offer }
+def lingers {V : Type} (O : Offers V) : Offers V :=
+  { O with next := fun v roster due => O.next v roster { due with prompted := false } }
+
+/-- A wrong part: `O`, whose clients type the line though their person typed something first. -/
+@[expose]
+def overtypes {V : Type} (O : Offers V) : Offers V := { O with typed := fun _ offered => offered }
 
 end Offers
 

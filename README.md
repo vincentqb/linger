@@ -73,11 +73,11 @@ A command's ending is no session status: `✓` and `✗` stay for the session's 
 
 `linger resume NAME`, or an attach to a saved session, opens your shell where the session was, on
 its saved screen, and starts none of its programs. Once you attach, the command that was running is
-at the prompt, typed once, and runs when you press Enter. It is the line the shell told as it
-started it, as fish does by itself and zsh with the marks above, or else, on Linux, the words of the
-program in the foreground. It is saved with the session: within a minute of any output, as you
-detach and as the session ends. A `send` that comes first withdraws it, and a shell that takes no
-pastes, such as dash, gets none.
+at the prompt, typed once, and runs when you press Enter; type anything first and it does not come.
+The line is what the system says ran in the foreground, on Linux, and never what the session's
+output says. It is saved with the session: within a minute of any output, as you detach and as the
+session ends. A command that runs at the first prompt before you attach, as one a `send` types,
+withdraws it, and a shell that takes no pastes, such as dash, gets none.
 
 For Claude Code, Codex and Kiro's V3 the line names the conversation that was open, whichever it was
 started with: `claude --resume ID`, `codex resume ID` or `kiro-cli chat --resume-id ID`, with the

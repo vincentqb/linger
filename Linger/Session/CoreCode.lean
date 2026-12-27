@@ -821,7 +821,7 @@ private def onMsg (s : State) (c : Peer) (m : Msg) : State × List (Effect Plan)
   -- daemon-to-client vocabulary arriving at the daemon is no request and is dropped;
   -- a tag this version does not know is a request it cannot serve, and is refused
   | .output _ | .exited _ | .ended _ | .saved _ | .infoReply _ | .done | .err _ | .dropped _ |
-    .missed _ _ | .sized _ _ | .saving _ _ | .detached => (s, [])
+    .missed _ _ | .sized _ _ | .saving _ _ | .detached | .offer _ => (s, [])
   | .unknown _ _ => (s, [.send c.id (.err "unknown message".toUTF8.toList)])
 
 /-- How a session ends, whatever ended it: the scanner's pending bytes reach the attached clients,

@@ -6985,6 +6985,12 @@ theorem command_held_rejects_unquoted :
 theorem command_held_rejects_forgetful :
     ¬Session.Offer.Held Terminal.ops (Session.Offer.Offers.forgetful Session.offer) := by sorry
 
+@[kills command_held]
+theorem command_held_rejects_believed :
+    ¬Session.Offer.Held Terminal.ops
+        (Session.Offer.Offers.believes Terminal.ops Session.offer) := by
+  sorry
+
 theorem command_offered : Session.Offer.Offered Terminal.ops Session.offer := by sorry
 
 @[kills command_offered]
@@ -6994,6 +7000,10 @@ theorem command_offered_rejects_eager :
 @[kills command_offered]
 theorem command_offered_rejects_repeated :
     ¬Session.Offer.Offered Terminal.ops (Session.Offer.Offers.repeats Session.offer) := by sorry
+
+@[kills command_offered]
+theorem command_offered_rejects_late :
+    ¬Session.Offer.Offered Terminal.ops (Session.Offer.Offers.lingers Session.offer) := by sorry
 
 @[kills command_offered]
 theorem command_offered_rejects_overtyped :

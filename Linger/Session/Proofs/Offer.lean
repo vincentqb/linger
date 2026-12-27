@@ -220,17 +220,14 @@ theorem holds_holds (v : Terminal.Vt.Vt) (s : Seen) : Holds Terminal.ops v s (ho
       | exact read h
   | none =>
     cases s.front with
-    | ended => rfl
-    | unseen => cases toldLine s <;> rfl
-    | shell => cases toldLine s <;> rfl
+    | ended
+    | unseen
+    | shell => rfl
     | program ws =>
-      cases toldLine s with
-      | some told => rfl
-      | none =>
-        by_cases h : whole ws = true
-        · simp only [h, ite_true]
-          exact read h
-        · simp [h]
+      by_cases h : whole ws = true
+      · simp only [h, ite_true]
+        exact read h
+      · simp [h]
 
 /-- The files of `claudeFiles` are this agent's. -/
 theorem claudeFiles_agent : claudeFiles.agent = claude := rfl
@@ -244,5 +241,8 @@ namespace Linger.Session
 
 /-- The bundle's field is this definition: `offer.holds`. -/
 theorem offer_holds : offer.holds = Offer.holds := rfl
+
+/-- The bundle's field is this definition: `offer.typed`. -/
+theorem offer_typed : offer.typed = Offer.typed := rfl
 
 end Linger.Session

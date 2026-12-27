@@ -809,7 +809,7 @@ theorem fits_wf (m : Msg) (h : m.Fits) : m.WF := by
     · have high : ¬t ≤ 20 := by
         simp only [UInt8.le_iff_toNat_le, UInt8.reduceToNat]
         omega
-      have past : ¬t ≤ 27 := by
+      have past : ¬t ≤ 28 := by
         simp only [UInt8.le_iff_toNat_le, UInt8.reduceToNat]
         omega
       simp [knownTag, high, past]
@@ -825,7 +825,8 @@ theorem fits_wf (m : Msg) (h : m.Fits) : m.WF := by
   | output
   | infoReply
   | err
-  | upgrade => exact ⟨h, trivial⟩
+  | upgrade
+  | offer => exact ⟨h, trivial⟩
   | resize
   | attach
   | exited

@@ -9,6 +9,7 @@ import Terminal.CoreCode.Mediation
 public import Std.Sync.Mutex
 import Linger.App.CoreCode.Screener
 import Linger.App.CoreCode.Cli
+import Linger.Session.CoreCode.Offer
 import Os.CoreCode.Write
 
 public section
@@ -228,6 +229,9 @@ private structure Shared where
   /-- The connections the attaches and the tables converse over, by their id, while their follows
   hold them (`holds`), on which the step's relays are written. -/
   attached : List (Id × UInt32) := []
+  /-- The attaches and the tables whose subscriber sent keys, or which typed the line a resume
+  offered them, by their id, until they close (`converseOn`). -/
+  typed : List Id := []
   /-- How many watches, attaches and tables are followed, each counted from the step that opened
   it (`Machine.hear`) to the end of its follow, which tells the step how it ended (`unfollow`). -/
   following : Nat := 0
@@ -328,7 +332,15 @@ private def stepShared (wake : Std.Condvar) (ev : Event) :
     if let .forward key asker messages := effect then
       if let some (_, kinds) := shared.followed.lookup key then
         kinds.modify (· ++ messages.map fun _ => asker.isSome)
-  modify fun s => { s with state }
+  let typed : List Id :=
+    effects.filterMap fun (effect : Effect) =>
+      match effect with
+      | .relay key _ messages =>
+        if Near.keyed messages && !shared.typed.contains key then some key else none
+      | _ => none
+  modify fun s =>
+      { s with
+        state, typed := s.typed ++ typed }
   reroom wake (·.queue sent relayed)
   for (key, _) in shared.state.watches do
     if (Linger.App.Serve.impl.watching state key).isNone then
@@ -338,7 +350,8 @@ private def stepShared (wake : Std.Condvar) (ev : Event) :
             followed :=
               s.followed.filter fun (entry : Id × Nat × IO.Ref (List Bool)) => entry.1 != key
             watchers := s.watchers.filter fun (entry : Id × UInt32 × Bool) => entry.1 != key
-            attached := s.attached.filter fun (entry : Id × UInt32) => entry.1 != key }
+            attached := s.attached.filter fun (entry : Id × UInt32) => entry.1 != key
+            typed := s.typed.filter (· != key) }
   for (key, _) in state.watches do
     if (Linger.App.Serve.impl.watching shared.state key).isNone then
       let kinds ← IO.mkRef ([] : List Bool)
@@ -787,7 +800,9 @@ and sends what an attach client writes of it to the subscriber, and answers the 
 confirmed (`Event.read`), reading no further while `attachHold` bytes wait for the subscriber; the
 connection's relayer writes the attach, then the subscriber's keys and size the step relays, a
 control's followed by an `info` when none is in flight (`Near.fence`), and the `info` that covers
-the controls relayed while one was (`Link.heard`) (`relayer`). The attach ends when the step holds
+the controls relayed while one was (`Link.heard`) (`relayer`), and the line a resume offers a
+writable one (`Wire.Msg.offer`), typed as the subscriber's keys are unless they sent some before it
+(`Offer.typed`), which a size is not (`Shared.typed`). The attach ends when the step holds
 it no more, the attach's end or its subscriber's having closed it, which `woken` tells (`leaving`),
 when a read ends it, as it ends an attach client (`endingIn`), or when the daemon closes the
 connection, which is lost, or `unanswered` when it sent nothing first, as an ending daemon closes
@@ -864,6 +879,14 @@ private def converseOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) 
         return .lost "invalid response from daemon"
       if let some outcome := endingIn messages then
         return outcome
+      if mode == .writable then
+        for message in messages do
+          if let .offer bytes := message then
+            conn.atomically do
+                if ← holds id number then
+                  let line := Linger.Session.offer.typed ((← get).typed.contains id) bytes
+                  modify fun s => { s with typed := s.typed ++ [id] }
+                  reroom wake (·.queue [] [(fd, Linger.Session.Wire.inputFrames line)])
       if !letIn && !messages.isEmpty then
         letIn := true
         onLetIn

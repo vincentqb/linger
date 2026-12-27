@@ -15,6 +15,7 @@ import Linger.Display.CoreCode.Listing
 public import Linger.Display.CoreSpec
 import Linger.Display.CoreCode.Status
 import Linger.Session.CoreCode.Hold
+import Linger.Session.CoreCode.Offer
 import Linger.Session.CoreCode.Process
 import Linger.Session.WorldCode.Paths
 
@@ -686,12 +687,14 @@ What is typed goes on a line to the session's keyboard, which the client opens o
 it in, holding till then what is typed, so that the program reads it after the session took the
 terminal's size; where there is no keyboard it goes on the client's connection, in frames. A client
 that types on its line says so on its connection, with an empty `input`, at which the session takes
-its size, as it does of the client that typed last. When its connection ends, the client connects
-once more (`Reaches.view`) and attaches at the size its terminal has by then, the session's repaint
-going on from what the terminal shows, unless nothing takes another connection, `futileCap` in a row
-ended before the session's repaint on them was whole, which its saves' flags follow
-(`Msg.saving`), or what is typed goes on the connection, where some of it may be lost: the attach
-then ends, its connection lost.
+its size, as it does of the client that typed last. The line a resume offers it (`Msg.offer`) it
+types as it types what its person does, once it looked at the terminal again after the offer came,
+unless they typed anything since the attach began (`Offer.typed`). When its connection ends, the
+client connects once more (`Reaches.view`) and attaches at the size its terminal has by then, the
+session's repaint going on from what the terminal shows, unless nothing takes another connection,
+`futileCap` in a row ended before the session's repaint on them was whole, which its saves' flags
+follow (`Msg.saving`), or what is typed goes on the connection, where some of it may be lost: the
+attach then ends, its connection lost.
 
 It holds what its connection and its line have not taken, writing it as they take it, and reads its
 terminal only while what it holds leaves room (`Attach.room`), so that a program that reads nothing
@@ -736,6 +739,10 @@ private def converse (name : String) (first : UInt32) (again : Reaches) (sampler
         let mut keys : Outbox := {}
         let mut typed := false
         let mut late := 0
+        -- the bytes of the line the session offered, until the client looked at its terminal once
+        -- more, and whether anything was typed for the session since the attach began
+        let mut offered : List UInt8 := []
+        let mut touched := false
         let mut nextSummary : Nat := 0
         -- whether the sampler was asked for a sample the client has not yet taken
         let mut outstanding := false
@@ -805,7 +812,9 @@ private def converse (name : String) (first : UInt32) (again : Reaches) (sampler
               heldBack.set true
             let reads := if room == 0 then 0 else POLLIN
             let events (o : Outbox) := if o.frames.isEmpty then POLLIN else POLLIN ||| POLLOUT
-            let trying := view.isNone || letIn && !readOnly && typing matches .waits
+            -- it looks again soon while it has no connection or no line yet, or an offer to type
+            let trying :=
+              view.isNone || !offered.isEmpty || letIn && !readOnly && typing matches .waits
             let fds := #[stdinFd, view.getD closedFd, typing.fd.getD closedFd]
             let evts := #[reads, events outbox, events keys]
             let revs ← poll fds evts (if trying then Int32.ofNat askAgainMs else 200)
@@ -818,6 +827,7 @@ private def converse (name : String) (first : UInt32) (again : Reaches) (sampler
             if size != lastSize && !readOnly && room != 0 && view.isSome then
               lastSize := size
               outbox := outbox.add (.resize size.1 size.2)
+            let mut out := ByteArray.empty
             if room == 0 && revs[0]! &&& (POLLHUP ||| POLLERR) != 0 then
               leaving := true
             else if room != 0 && revs[0]! &&& (POLLIN ||| POLLHUP ||| POLLERR) != 0 then
@@ -825,19 +835,23 @@ private def converse (name : String) (first : UInt32) (again : Reaches) (sampler
               | none =>
                 leaving := true
               | some bs =>
-                if !bs.isEmpty then
-                  let (out, detach) := splitDetach bs detachEnabled
-                  if !out.isEmpty && !readOnly then
-                    match typing with
-                    | .waits | .line .. =>
-                      keys := keys.type out
-                      typed := true
-                    | .frames =>
-                      outbox := outbox.add (.input out.toList) out.size
-                    | .over =>
-                      pure ()
-                  if detach then
-                    leaving := true
+                let (person, detach) := splitDetach bs detachEnabled
+                out := person
+                if detach then
+                  leaving := true
+            -- an offer that comes after the person typed something, or with it, is not typed
+            out := out ++ (Session.offer.typed (touched || !out.isEmpty) offered).toByteArray
+            offered := []
+            if !out.isEmpty && !readOnly then
+              touched := true
+              match typing with
+              | .waits | .line .. =>
+                keys := keys.type out
+                typed := true
+              | .frames =>
+                outbox := outbox.add (.input out.toList) out.size
+              | .over =>
+                pure ()
             if let some fd := typing.fd then
               keys := (← keys.push fd).1
               if typed && outbox.frames.isEmpty then
@@ -906,6 +920,11 @@ private def converse (name : String) (first : UInt32) (again : Reaches) (sampler
                       whole := true
                       titleDirty := titleDirty || flags != saves
                       saves := flags
+                    offered :=
+                      (msgs.findSome? fun
+                            | .offer bytes => some bytes
+                            | _ => none).getD
+                        offered
                     match msgs.find? Linger.Session.Wire.Msg.ends with
                     | some (.ended outcome) =>
                       result := .ended (.outcome outcome)

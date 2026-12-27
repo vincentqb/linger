@@ -51,10 +51,11 @@ counts the bytes of a connection's input the daemon dropped, tag 23, of protocol
 carries a client's key events, tag 24, of protocol level 7, tells a connection that fell behind
 what it missed of the history, tag 25, of protocol level 8, tells a connection the size of the
 terminal the repaint after it shows, tag 26, of protocol level 9, tells an attached client whether
-the session's last save failed and whether the one that runs is late, and tag 27, of protocol level
-10, tells it that a command detached it. -/
+the session's last save failed and whether the one that runs is late, tag 27, of protocol level 10,
+tells it that a command detached it, and tag 28, of protocol level 11, offers it the line of the
+command that ran before a resume. -/
 
-/-- A message's frame tag: 0 to 20 and 22 to 27 for the assigned messages, but 3 and 11 to 13,
+/-- A message's frame tag: 0 to 20 and 22 to 28 for the assigned messages, but 3 and 11 to 13,
 which are retired, and an `unknown` message's own tag. -/
 private def Msg.tag : Msg → UInt8
   | .input _ => 0
@@ -80,11 +81,12 @@ private def Msg.tag : Msg → UInt8
   | .sized _ _ => 25
   | .saving _ _ => 26
   | .detached => 27
+  | .offer _ => 28
   | .unknown t _ => t
 
 /-- Tags with an assigned meaning in this version. -/
 private def knownTag (t : UInt8) : Bool :=
-  (t ≤ 20 || 22 ≤ t && t ≤ 27) && t != 3 && (t < 11 || 13 < t)
+  (t ≤ 20 || 22 ≤ t && t ≤ 28) && t != 3 && (t < 11 || 13 < t)
 
 /-- A mode as one byte: 0 writable, 1 read-only. `readMode` inverts it (`readMode_modeByte`). -/
 def modeByte : Mode → UInt8
@@ -448,7 +450,7 @@ private def readFlag (l : List UInt8) : Bool := l.headD 0 != 0
 (`flagByte`), or nothing. `decodeMsg` recovers a well-formed message from its tag and payload
 (`decodeMsg_roundtrip`). -/
 private def Msg.payload : Msg → List UInt8
-  | .input b | .output b | .infoReply b | .err b | .upgrade b => b
+  | .input b | .output b | .infoReply b | .err b | .upgrade b | .offer b => b
   | .resize c r | .sized c r => writeU32 c ++ writeU32 r
   | .attach m c r => modeByte m :: (writeU32 c ++ writeU32 r)
   | .exited s | .dropped s => writeU32 s
@@ -537,7 +539,9 @@ private def decodeMsg (tag : UInt8) (p : List UInt8) : Msg :=
                                           else
                                             if tag = 26 then
                                               .saving (readFlag p) (readFlag (p.drop 1))
-                                            else if tag = 27 then .detached else .unknown tag p
+                                            else
+                                              if tag = 27 then .detached
+                                              else if tag = 28 then .offer p else .unknown tag p
 
 /-- A message the encoder may legally emit: payload within `maxPayload`, the keys of a `keys`
 message weighing at most a payload, and `unknown` only for genuinely unassigned tags (an `unknown`

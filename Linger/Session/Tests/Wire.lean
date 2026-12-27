@@ -127,6 +127,12 @@ example : (decode (encode (.resize 213 58))).2 == [.resize 213 58] := by native_
 
 example : (decode (encode (.exited 127))).2 == [.exited 127] := by native_decide
 
+/-- Golden frame: the line a resume offers is tag 28, its bytes as they are typed; it reads back as
+itself, and a client of a level before 11 reads it as a message it does not know. -/
+example : encode (.offer [0x6c, 0x73]) = [28, 2, 0, 0, 0, 0x6c, 0x73] := by decide
+
+example : (decode (encode (.offer [0x6c, 0x73]))).2 == [.offer [0x6c, 0x73]] := by native_decide
+
 /-- Golden frame: `screen` (capture) is tag 16, nullary — frozen-append, so
 16 is `.screen` forever. And it round-trips as itself,
 not as `.unknown 16`. -/

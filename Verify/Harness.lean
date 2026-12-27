@@ -1787,6 +1787,37 @@ once it ended (`Env.retire`), so that what a failed check left waiting ends then
 def untilExists (dir file : String) : String :=
   s!"while [ -d {dir} ] && [ ! -e {file} ]; do sleep 0.05; done"
 
+/-- The bytes a terminal gives a program that takes pastes for a paste of `text`. -/
+def pasted (text : String) : String := s!"\x1b[200~{text}\x1b[201~"
+
+/-- What the shell of a resume was given so far, which it keeps at `kept` (`Env.resumeKeeping`). -/
+def keptText (kept : String) : IO String := do
+  let .ok bytes ← (IO.FS.readBinFile kept).toBaseIO | return ""
+  return (String.fromUTF8? bytes).getD s!"{bytes.size} bytes that are no text"
+
+/-- Wait, under the hang guard, for the shell of a resume to have been given exactly `text`
+(`keptText`). -/
+def awaitKept (kept text : String) : IO Bool :=
+  await s!"{kept} to hold exactly {text.quote}" (return (← keptText kept) == text)
+
+/-- Resume the saved session `name` into a shell that keeps what it is given: it reads its terminal
+raw, prints `up$ ` and takes pastes, as a shell does at its prompt, and then keeps every byte it
+reads in a file, and shows it. The result is the resume's status and that file's path. With `waits`,
+the shell comes to its prompt only once the caller removes the file at that path with `.gate` after
+it. -/
+def Env.resumeKeeping (e : Env) (name : String) (waits : Bool := false) : IO (UInt32 × String) := do
+  let shell := s!"{e.dir}/keeps.sh"
+  let kept := s!"{e.dir}/keeps.{name}"
+  unless ← System.FilePath.pathExists shell do
+    IO.FS.writeFile shell
+        s!"#!/bin/sh\nstty raw -echo\n{whileExists "\"$KEEPS.gate\""}\n\
+          printf 'up$ \\033[?2004h'\nexec tee \"$KEEPS\"\n"
+    IO.setAccessRights shell { user := { read := true, write := true, execution := true } }
+  if waits then
+    IO.FS.writeFile s!"{kept}.gate" ""
+  let (rc, _, _) ← e.cliEnv #[("SHELL", some shell), ("KEEPS", some kept)] #["resume", name]
+  return (rc, kept)
+
 /-- A lowercase hexadecimal numeral's value; `none` when empty or another character appears. -/
 def hexValue? (s : String) : Option Nat :=
   s.foldl

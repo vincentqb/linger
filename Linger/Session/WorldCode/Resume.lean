@@ -84,9 +84,7 @@ shell exited by itself, and that a program still there as a signal ended the ses
 running. -/
 private def looked {Plan : Type} (M : Session.Machine Terminal.Vt.Vt Plan) (st : M.State)
     (asked : Save) (last : Option String) : IO Linger.Session.Offer.Seen := do
-  let seen : Linger.Session.Offer.Seen :=
-    { told := (M.owned st).commands.running, last := asked.offer.or last,
-      due := asked.offer.isSome }
+  let seen : Linger.Session.Offer.Seen := { last := asked.offer.or last, due := asked.offer.isSome }
   if let some (.ended outcome) := asked.ended then
     return if asked.login && !outcome.interrupts then { seen with front := .ended } else seen
   if asked.login && (M.record st).lookup "outseq" == some "0" then
