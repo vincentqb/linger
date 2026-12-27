@@ -361,9 +361,7 @@ theorem step_mediated (s : State) (ev : Event) :
     rw [quiet _ (by simp) (by simp) (by simp)]
     show ((step s (.connected id)).1.vt, (step s (.connected id)).1.scan) = (s.vt, s.scan)
     simp only [step]
-    split
-    · rfl
-    · split <;> rfl
+    split <;> rfl
   | tick
     now =>
     show _ = (resizedAt s.vt ((step s (.tick now)).2.filterMap Effect.ptySize), s.scan)
@@ -1357,23 +1355,20 @@ theorem step_pieces (s : State) (ev : Event) (id : Nat) {c' : Peer}
     · rw [step_connected_open s i hopen] at found
       exact held_of_map rfl found
     · have fresh : s.client? i = none := by simpa using hopen
-      by_cases cap : s.clients.length < maxClients
-      · by_cases hi : i = id
-        · subst hi
-          have e : (step s (.connected i)).1.client? i = some { id := i } := by
-            rw [step_connected_admitted s i fresh cap]
-            simp only [State.client?] at fresh ⊢
-            simp [List.find?_append, fresh]
-          rw [e, Option.some.injEq] at found
-          subst found
-          simp [fresh]
-        · have e : (step s (.connected i)).1.client? id = s.client? id := by
-            rw [step_connected_admitted s i fresh cap]
-            simp only [State.client?]
-            simp [List.find?_append, hi, Option.or_none]
-          rw [e] at found
-          exact held_of_map rfl found
-      · rw [step_connected_refused s i fresh (by omega)] at found
+      by_cases hi : i = id
+      · subst hi
+        have e : (step s (.connected i)).1.client? i = some { id := i } := by
+          rw [step_connected_admitted s i fresh]
+          simp only [State.client?] at fresh ⊢
+          simp [List.find?_append, fresh]
+        rw [e, Option.some.injEq] at found
+        subst found
+        simp [fresh]
+      · have e : (step s (.connected i)).1.client? id = s.client? id := by
+          rw [step_connected_admitted s i fresh]
+          simp only [State.client?]
+          simp [List.find?_append, hi, Option.or_none]
+        rw [e] at found
         exact held_of_map rfl found
   | malformed i =>
     rw [pieces_kept s (.malformed i) (fun _ _ => nofun)]
@@ -1825,14 +1820,12 @@ theorem step_kept {s : State} {id n : Nat} (h : CountKept id n s) (ev : Event)
     dsimp only
     split
     · exact h
-    · split
-      · exact h
-      · intro c mem hid
-        rcases List.mem_append.mp mem with mem | mem
-        · exact h c mem hid
-        · rw [List.mem_singleton] at mem
-          subst mem
-          exact (other hid).elim
+    · intro c mem hid
+      rcases List.mem_append.mp mem with mem | mem
+      · exact h c mem hid
+      · rw [List.mem_singleton] at mem
+        subst mem
+        exact (other hid).elim
   | msg id' m =>
     show CountKept id n (step s (.msg id' m)).1
     unfold step
@@ -1917,13 +1910,11 @@ theorem drops_counted_holds {W : Type} (load : List UInt8 → Option (State × W
       dsimp only at mem
       split at mem
       · exact (absent c mem hid).elim
-      · split at mem
+      · rcases List.mem_append.mp mem with mem | mem
         · exact (absent c mem hid).elim
-        · rcases List.mem_append.mp mem with mem | mem
-          · exact (absent c mem hid).elim
-          · rw [List.mem_singleton] at mem
-            subst mem
-            simp
+        · rw [List.mem_singleton] at mem
+          subst mem
+          simp
     have kept := trace_kept post start fresh
     obtain ⟨c, hc⟩ := Option.isSome_iff_exists.mp found
     have hc' := hc
@@ -3246,14 +3237,12 @@ theorem step_joinedAs (s : State) (held : Held s) (ev : Event) {id : Nat} {c : P
     split
     · exact own
     · rename_i fresh
-      split
-      · exact own
-      · intro r mem e
-        rcases List.mem_append.mp mem with mem | mem
-        · exact own r mem e
-        · rw [List.mem_singleton] at mem
-          subst mem
-          exact absurd (List.any_eq_true.mpr ⟨c, client?_mem hc, by simp [← e]⟩) fresh
+      intro r mem e
+      rcases List.mem_append.mp mem with mem | mem
+      · exact own r mem e
+      · rw [List.mem_singleton] at mem
+        subst mem
+        exact absurd (List.any_eq_true.mpr ⟨c, client?_mem hc, by simp [← e]⟩) fresh
   | dropped id' bytes =>
     rw [kept (.dropped id' bytes) rfl nofun]
     exact countDrop_joined own id' bytes

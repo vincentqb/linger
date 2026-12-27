@@ -74,9 +74,9 @@ and no further. -/
 theorem Bounded.answer_held {V S H Pl : Type}
     {boot : V → List (String × String) → List (String × String) → S}
     {load : List UInt8 → Option (S × H)} {step : S → Event → S × List (Effect Pl)}
-    {peers : S → List Peer} {fields : S → List (String × String)} {nextTick : S → Option Nat}
-    {Q : Process} {K : Client.Policy V} {I : Import.Importer V}
-    (h : Bounded boot load step peers fields nextTick Q K I) :
+    {fields : S → List (String × String)} {nextTick : S → Option Nat} {Q : Process}
+    {K : Client.Policy V} {I : Import.Importer V}
+    (h : Bounded boot load step fields nextTick Q K I) :
     (∀ held chunk next, Q.gather held chunk = some next → next.size ≤ Q.answerCap) ∧
       ∀ held : ByteArray, held.size ≤ Q.answerCap → held.size + Q.room held = Q.answerCap + 1 := by
   obtain ⟨-, -, -, -, -, -, -, -, -, -, -, answerCap, room, gather, -⟩ := h

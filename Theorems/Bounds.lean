@@ -93,30 +93,52 @@ theorem bounded : App.Bounded.of Session.impl Session.process App.client Import.
     rw [App.client_phases, App.client_capture]; exact App.Capture.locks_to_read_holds,
     Session.pollTimeout_timeoutOf, Import.Resurrect.captureBytes_bounded, rfl, rfl, rfl,
     fun _ _ _ step => (Start.handedStep_holds step).2, Start.polls_capped, rfl, rfl, rfl, fun _ =>
-    rfl⟩
+    rfl, fun _ => rfl, fun _ => rfl⟩
 
-private theorem bounded_rejects_crowded_parts :
-    ¬App.Bounded State.boot Handoff.load Session.step
-        (fun (_ : State) => List.replicate (maxClients + 1) ({ id := 0 } : Peer)) State.fieldList
-        State.nextTick Session.process App.client Import.impl := by
+private theorem bounded_rejects_admitting_all_parts :
+    ¬App.Bounded State.boot Handoff.load Session.step State.fieldList State.nextTick
+        (Process.admitsAll Session.process) App.client Import.impl := by
   intro h
-  have crowded := (h.1 (.boot (Vt.Vt.init 1 1) [] []) [] (State.boot (Vt.Vt.init 1 1) [] []) rfl).1
-  simp only [List.length_replicate] at crowded
-  omega
+  exact absurd (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 1) (by decide)
 
-theorem bounded_rejects_crowded :
-    ¬App.Bounded.of (Session.Machine.crowded Session.impl) Session.process App.client Import.impl :=
-  bounded_rejects_crowded_parts
+theorem bounded_rejects_admitting_all :
+    ¬App.Bounded.of Session.impl (Process.admitsAll Session.process) App.client Import.impl :=
+  bounded_rejects_admitting_all_parts
+
+private theorem bounded_rejects_letting_none_parts :
+    ¬App.Bounded State.boot Handoff.load Session.step State.fieldList State.nextTick
+        (Process.letsNone Session.process) App.client Import.impl := by
+  intro h
+  have kept :=
+    h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+      ((List.range (maxClients / 2 + 1)).map fun id => { id, waiting := true })
+  exact absurd kept (by decide +kernel)
+
+theorem bounded_rejects_letting_none :
+    ¬App.Bounded.of Session.impl (Process.letsNone Session.process) App.client Import.impl :=
+  bounded_rejects_letting_none_parts
+
+private theorem bounded_rejects_letting_any_parts :
+    ¬App.Bounded State.boot Handoff.load Session.step State.fieldList State.nextTick
+        (Process.letsAny Session.process) App.client Import.impl := by
+  intro h
+  have kept :=
+    h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+      ((List.range (maxClients / 2 + 1)).map fun id => { id, attached := true })
+  exact absurd kept (by decide +kernel)
+
+theorem bounded_rejects_letting_any :
+    ¬App.Bounded.of Session.impl (Process.letsAny Session.process) App.client Import.impl :=
+  bounded_rejects_letting_any_parts
 
 private theorem bounded_rejects_overfull_parts :
-    ¬App.Bounded State.boot Handoff.load Session.step State.peers
+    ¬App.Bounded State.boot Handoff.load Session.step
         (fun st =>
           if st.terminal.colCount = 80 then [] else List.replicate (maxFields + 1) ("", ""))
         State.nextTick Session.process App.client Import.impl := by
   intro h
   obtain ⟨-, -, narrow, -, -, -⟩ := Session.boot_observed (Vt.Vt.init 1 1) [] []
-  have overfull :=
-    (h.1 (.boot (Vt.Vt.init 1 1) [] []) [] (State.boot (Vt.Vt.init 1 1) [] []) rfl).2.1
+  have overfull := (h.1 (.boot (Vt.Vt.init 1 1) [] []) [] (State.boot (Vt.Vt.init 1 1) [] []) rfl).1
   simp only [narrow] at overfull
   exact absurd overfull (by decide +kernel)
 
@@ -130,11 +152,10 @@ private theorem bounded_rejects_oversize_parts :
           (s,
             ([.send 0 (.output (List.replicate (Wire.maxPayload + 1) 0))] :
               List (Effect Replay.Plan))))
-        State.peers State.fieldList State.nextTick Session.process App.client
-        Import.impl := by
+        State.fieldList State.nextTick Session.process App.client Import.impl := by
   intro h
   have oversize :=
-    (h.1 (.boot (Vt.Vt.init 1 1) [] []) [] (State.boot (Vt.Vt.init 1 1) [] []) rfl).2.2.1 (.tick 0)
+    (h.1 (.boot (Vt.Vt.init 1 1) [] []) [] (State.boot (Vt.Vt.init 1 1) [] []) rfl).2.1 (.tick 0)
       _ (List.mem_singleton_self _)
   simp only [Effect.Fits, Wire.Msg.Fits, List.length_replicate] at oversize
   omega
@@ -144,8 +165,8 @@ theorem bounded_rejects_oversize :
   bounded_rejects_oversize_parts
 
 private theorem bounded_rejects_late_parts :
-    ¬App.Bounded State.boot Handoff.load (Session.repliesLate Session.step) State.peers
-        State.fieldList State.nextTick Session.process App.client Import.impl := by
+    ¬App.Bounded State.boot Handoff.load (Session.repliesLate Session.step) State.fieldList
+        State.nextTick Session.process App.client Import.impl := by
   intro h
   have reached :
       reach State.boot Handoff.load (Session.repliesLate Session.step)
@@ -154,7 +175,7 @@ private theorem bounded_rejects_late_parts :
     rw [reach_boot, trace_states Session.step (Session.repliesLate Session.step) fun _ _ => rfl]
   exact
     Session.not_oneReply_of_last_rendered (by decide +kernel)
-      ((h.1 _ _ _ reached).2.2.2.1 0 .screen).1
+      ((h.1 _ _ _ reached).2.2.1 0 .screen).1
 
 theorem bounded_rejects_late :
     ¬App.Bounded.of (Session.Machine.repliesLate Session.impl) Session.process App.client
@@ -165,11 +186,10 @@ private theorem bounded_rejects_twice_parts :
     ¬App.Bounded State.boot Handoff.load
         (fun (s : State) (_ : Event) =>
           (s, ([.resizePty 1 1, .resizePty 1 1] : List (Effect Replay.Plan))))
-        State.peers State.fieldList State.nextTick Session.process App.client
-        Import.impl := by
+        State.fieldList State.nextTick Session.process App.client Import.impl := by
   intro h
   have twice :=
-    ((h.1 (.boot (Vt.Vt.init 1 1) [] []) [] (State.boot (Vt.Vt.init 1 1) [] []) rfl).2.2.2.1 1
+    ((h.1 (.boot (Vt.Vt.init 1 1) [] []) [] (State.boot (Vt.Vt.init 1 1) [] []) rfl).2.2.1 1
         .info).2
   exact absurd twice (by decide)
 
@@ -178,12 +198,12 @@ theorem bounded_rejects_twice :
   bounded_rejects_twice_parts
 
 private theorem bounded_rejects_poll_parts :
-    ¬App.Bounded State.boot Handoff.load Session.step State.peers State.fieldList
+    ¬App.Bounded State.boot Handoff.load Session.step State.fieldList
         (fun (_ : State) => (some 0 : Option Nat)) Session.process App.client Import.impl := by
   intro h
   exact
     absurd
-      ((h.1 (.boot (Vt.Vt.init 1 1) [] []) [] (State.boot (Vt.Vt.init 1 1) [] []) rfl).2.2.2.2 0 0
+      ((h.1 (.boot (Vt.Vt.init 1 1) [] []) [] (State.boot (Vt.Vt.init 1 1) [] []) rfl).2.2.2 0 0
         rfl)
       (by simp)
 
@@ -192,7 +212,7 @@ theorem bounded_rejects_poll :
   bounded_rejects_poll_parts
 
 private theorem bounded_rejects_polling_parts :
-    ¬App.Bounded State.boot Handoff.load Session.step State.peers State.fieldList
+    ¬App.Bounded State.boot Handoff.load Session.step State.fieldList
         State.nextTick (Process.polling Session.process) App.client Import.impl := by
   intro h
   exact absurd (h.2.2.2.2.1 0 []) (by decide)
@@ -202,7 +222,7 @@ theorem bounded_rejects_polling :
   bounded_rejects_polling_parts
 
 private theorem bounded_rejects_skipping_parts :
-    ¬App.Bounded State.boot Handoff.load Session.step State.peers State.fieldList
+    ¬App.Bounded State.boot Handoff.load Session.step State.fieldList
         State.nextTick (Process.skipsBusy Session.process) App.client Import.impl := by
   intro h
   have last := (h.2.1 (W := Bool) [.ask false] true 0).1
@@ -214,7 +234,7 @@ theorem bounded_rejects_skipping :
   bounded_rejects_skipping_parts
 
 private theorem bounded_rejects_eager_parts :
-    ¬App.Bounded State.boot Handoff.load Session.step State.peers State.fieldList
+    ¬App.Bounded State.boot Handoff.load Session.step State.fieldList
         State.nextTick (Process.eager Session.process) App.client Import.impl := by
   intro h
   have twice := (h.2.1 (W := Unit) [] () 0).2 [.ask (), .ask ()]
@@ -225,7 +245,7 @@ theorem bounded_rejects_eager :
   bounded_rejects_eager_parts
 
 private theorem bounded_rejects_waiting_parts :
-    ¬App.Bounded State.boot Handoff.load Session.step State.peers State.fieldList
+    ¬App.Bounded State.boot Handoff.load Session.step State.fieldList
         State.nextTick (Process.waitsAlways Session.process) App.client Import.impl := by
   intro h
   have waited := congrArg Prod.snd (h.2.2.1 Unit Unit {} ())
@@ -236,7 +256,7 @@ theorem bounded_rejects_waiting :
   bounded_rejects_waiting_parts
 
 private theorem bounded_rejects_held_parts :
-    ¬App.Bounded State.boot Handoff.load Session.step State.peers State.fieldList
+    ¬App.Bounded State.boot Handoff.load Session.step State.fieldList
         State.nextTick Session.process (App.Client.heldThrough App.client) Import.impl := by
   intro h
   exact absurd (h.2.2.2.1.1 [.write]) (by decide)
@@ -246,7 +266,7 @@ theorem bounded_rejects_held :
   bounded_rejects_held_parts
 
 private theorem bounded_rejects_unwritten_parts :
-    ¬App.Bounded State.boot Handoff.load Session.step State.peers State.fieldList
+    ¬App.Bounded State.boot Handoff.load Session.step State.fieldList
         State.nextTick Session.process (App.Client.writesNothing App.client) Import.impl := by
   intro h
   exact absurd h.2.2.2.1.2.1 (by decide)
@@ -257,7 +277,7 @@ theorem bounded_rejects_unwritten :
   bounded_rejects_unwritten_parts
 
 private theorem bounded_rejects_unlocked_parts :
-    ¬App.Bounded State.boot Handoff.load Session.step State.peers State.fieldList
+    ¬App.Bounded State.boot Handoff.load Session.step State.fieldList
         State.nextTick Session.process (App.Client.readsUnlocked App.client) Import.impl := by
   intro h
   exact absurd h.2.2.2.1.2.2.1 (by decide)
@@ -268,7 +288,7 @@ theorem bounded_rejects_unlocked :
   bounded_rejects_unlocked_parts
 
 private theorem bounded_rejects_inside_parts :
-    ¬App.Bounded State.boot Handoff.load Session.step State.peers State.fieldList
+    ¬App.Bounded State.boot Handoff.load Session.step State.fieldList
         State.nextTick Session.process (App.Client.writesInside App.client) Import.impl := by
   intro h
   exact absurd (h.2.2.2.1.2.2.2 .write (by decide)) (by decide)
@@ -278,7 +298,7 @@ theorem bounded_rejects_inside :
   bounded_rejects_inside_parts
 
 private theorem bounded_rejects_unbounded_parts :
-    ¬App.Bounded State.boot Handoff.load Session.step State.peers State.fieldList
+    ¬App.Bounded State.boot Handoff.load Session.step State.fieldList
         State.nextTick Session.process App.client (Import.Importer.uncapped Import.impl) := by
   intro h
   exact absurd (h.2.2.2.2.2.1 "") (by simp [Import.Importer.uncapped])
@@ -288,7 +308,7 @@ theorem bounded_rejects_unbounded :
   bounded_rejects_unbounded_parts
 
 private theorem bounded_rejects_keeps_nothing_parts :
-    ¬App.Bounded State.boot Handoff.load Session.step State.peers State.fieldList
+    ¬App.Bounded State.boot Handoff.load Session.step State.fieldList
         State.nextTick Session.process App.client (Import.Importer.keepsNothing Import.impl) := by
   intro h
   exact absurd h.2.2.2.2.2.2.1 (by decide)
@@ -299,7 +319,7 @@ theorem bounded_rejects_keeps_nothing :
   bounded_rejects_keeps_nothing_parts
 
 private theorem bounded_rejects_reads_no_handed_parts :
-    ¬App.Bounded State.boot Handoff.load Session.step State.peers State.fieldList
+    ¬App.Bounded State.boot Handoff.load Session.step State.fieldList
         State.nextTick (Process.readsNoHanded Session.process) App.client Import.impl := by
   intro h
   exact absurd h.2.2.2.2.2.2.2.1 (by decide)
@@ -309,7 +329,7 @@ theorem bounded_rejects_reads_no_handed :
   bounded_rejects_reads_no_handed_parts
 
 private theorem bounded_rejects_holds_no_answer_parts :
-    ¬App.Bounded State.boot Handoff.load Session.step State.peers State.fieldList
+    ¬App.Bounded State.boot Handoff.load Session.step State.fieldList
         State.nextTick (Process.holdsNoAnswer Session.process) App.client Import.impl := by
   intro h
   exact absurd h.2.2.2.2.2.2.2.2.2.2.2.1 (by decide)
@@ -319,7 +339,7 @@ theorem bounded_rejects_holds_no_answer :
   bounded_rejects_holds_no_answer_parts
 
 private theorem bounded_rejects_reads_no_answer_parts :
-    ¬App.Bounded State.boot Handoff.load Session.step State.peers State.fieldList
+    ¬App.Bounded State.boot Handoff.load Session.step State.fieldList
         State.nextTick (Process.readsNoAnswer Session.process) App.client Import.impl := by
   intro h
   have first := congrFun h.2.2.2.2.2.2.2.2.2.2.2.2.1 ByteArray.empty
@@ -330,7 +350,7 @@ theorem bounded_rejects_reads_no_answer :
   bounded_rejects_reads_no_answer_parts
 
 private theorem bounded_rejects_drops_answer_parts :
-    ¬App.Bounded State.boot Handoff.load Session.step State.peers State.fieldList
+    ¬App.Bounded State.boot Handoff.load Session.step State.fieldList
         State.nextTick (Process.dropsAnswer Session.process) App.client Import.impl := by
   intro h
   have kept := congrArg (Option.map ByteArray.size)
@@ -342,7 +362,7 @@ theorem bounded_rejects_drops_answer :
   bounded_rejects_drops_answer_parts
 
 private theorem bounded_rejects_gathers_all_parts :
-    ¬App.Bounded State.boot Handoff.load Session.step State.peers State.fieldList
+    ¬App.Bounded State.boot Handoff.load Session.step State.fieldList
         State.nextTick (Process.gathersAll Session.process) App.client Import.impl := by
   intro h
   have held :=
@@ -354,7 +374,7 @@ theorem bounded_rejects_gathers_all :
   bounded_rejects_gathers_all_parts
 
 private theorem bounded_rejects_waits_on_handed_parts :
-    ¬App.Bounded State.boot Handoff.load Session.step State.peers State.fieldList
+    ¬App.Bounded State.boot Handoff.load Session.step State.fieldList
         State.nextTick (Process.waitsOnHanded Session.process) App.client Import.impl := by
   intro h
   have polls := h.2.2.2.2.2.2.2.2.2.2.1 (List.replicate (Start.handedCap + 2) none)
@@ -368,7 +388,7 @@ theorem bounded_rejects_waits_on_handed :
   bounded_rejects_waits_on_handed_parts
 
 private theorem bounded_rejects_takes_all_handed_parts :
-    ¬App.Bounded State.boot Handoff.load Session.step State.peers State.fieldList
+    ¬App.Bounded State.boot Handoff.load Session.step State.fieldList
         State.nextTick (Process.takesAllHanded Session.process) App.client Import.impl := by
   intro h
   let chunk : ByteArray := ⟨Array.replicate (Start.handedCap + 1) 0⟩
@@ -388,10 +408,10 @@ theorem bounded_rejects_takes_all_handed :
   bounded_rejects_takes_all_handed_parts
 
 private theorem bounded_rejects_reads_ahead_parts :
-    ¬App.Bounded State.boot Handoff.load Session.step State.peers State.fieldList
+    ¬App.Bounded State.boot Handoff.load Session.step State.fieldList
         State.nextTick (Process.readsAhead Session.process) App.client Import.impl := by
   intro h
-  exact absurd (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2 Attach.holdCap) (by decide)
+  exact absurd (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 Attach.holdCap) (by decide)
 
 theorem bounded_rejects_reads_ahead :
     ¬App.Bounded.of Session.impl (Process.readsAhead Session.process) App.client Import.impl :=

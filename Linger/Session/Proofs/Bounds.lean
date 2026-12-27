@@ -10,8 +10,7 @@ import Linger.Session.Proofs.Ending
 /-! # The session's bounds
 
 Every state a daemon runs, booted or loaded from a handoff whose states keep them, keeps the
-session's bounds (`Bounded`): at most `maxClients` connections and `maxFields` fields, each
-connection's decoder healthy and holding at most one frame, and the terminal's scanner within its
+session's bounds (`Bounded`): at most `maxFields` fields, and the terminal's scanner within its
 caps (`reach_bounded`). Every event, at any state, asks only effects a connection can read: each
 message the session sends fits one frame (`step_fits`). With the proofs that a message answers its
 connection once at most (`step_msg_one_reply`) and that ticks settle (`ticks_settle`), these give
@@ -329,15 +328,7 @@ theorem step_fits (s : State) (ev : Event) : ∀ e ∈ (step s ev).2, e.Fits := 
   cases ev with
   | connected id =>
     simp only [step]
-    split
-    · exact fits_nil
-    · split
-      · intro e he
-        simp only [List.mem_cons, List.not_mem_nil, or_false] at he
-        rcases he with rfl | rfl
-        · exact err_fits _ _ (by decide)
-        · trivial
-      · exact fits_nil
+    split <;> exact fits_nil
   | msg id m =>
     rw [step_msg]
     exact feedMsgs_fits _ _ _ fits_nil
@@ -393,9 +384,9 @@ theorem step_fits (s : State) (ev : Event) : ∀ e ∈ (step s ev).2, e.Fits := 
 
 /-! ## Every state a daemon runs keeps the bounds -/
 
-/-- A boot holds no connection and at most `maxFields` fields. -/
+/-- A boot holds at most `maxFields` fields. -/
 theorem boot_bounded (vt : Vt.Vt) (fields metadata : List (String × String)) :
-    Bounded (State.boot vt fields metadata) := ⟨Nat.zero_le _, List.length_take_le _ _, trivial⟩
+    Bounded (State.boot vt fields metadata) := ⟨List.length_take_le _ _, trivial⟩
 
 /-- **Every state a daemon runs keeps the bounds**, booted or loaded from a handoff whose states
 keep them (`Bounded`). -/
@@ -420,12 +411,10 @@ theorem reach_bounded {W : Type} {load : List UInt8 → Option (State × W)}
 handoff whose states keep `Bounded`. -/
 theorem bounds_holds {W : Type} (load : List UInt8 → Option (State × W))
     (loaded : ∀ l s w, load l = some (s, w) → Bounded s) :
-    Bounds State.boot load step State.peers State.fieldList State.nextTick := by
+    Bounds State.boot load step State.fieldList State.nextTick := by
   intro o pre s reached
   have bounded := reach_bounded loaded reached
-  exact
-    ⟨bounded.clientsLe, bounded.fieldsLe, step_fits s, step_msg_one_reply s, fun now t₁ =>
-      ticks_settle s now t₁⟩
+  exact ⟨bounded.fieldsLe, step_fits s, step_msg_one_reply s, fun now t₁ => ticks_settle s now t₁⟩
 
 /-- **The daemon's poll waits until its earliest deadline**, as poll's standard reads the timeout
 (`Poll.timeoutOf`). -/

@@ -949,9 +949,9 @@ theorem Rights.read_watcher :
   | m :: rest => by cases m <;> simp [Rights.read, Rights.read_watcher rest]
 
 /-- A message from a connection that cannot write leaves it unable to write. -/
-theorem Rights.after_inert (client? : Nat → Option Peer) (count id : Nat) (m : Wire.Msg)
+theorem Rights.after_inert (client? : Nat → Option Peer) (id : Nat) (m : Wire.Msg)
     (inert : Rights.inert (client? id) = true) :
-    (Rights.after client? count (.msg id m) id).all Rights.watcher = true := by
+    (Rights.after client? (.msg id m) id).all Rights.watcher = true := by
   simp only [Rights.after, beq_self_eq_true, ↓reduceIte]
   cases hc : client? id with
   | none => rfl
@@ -1170,7 +1170,7 @@ theorem at_state (h : WritersOnly boot load step client? roster terminal size mo
       (client? s id).all
           (fun _ => !Unknown.is m || (step s (.msg id m)).2 == [Unknown.refusal id]) =
         true ∧
-      (client? (step s ev).1 id).map Rights.of = Rights.after (client? s) (roster s).length ev id ∧
+      (client? (step s ev).1 id).map Rights.of = Rights.after (client? s) ev id ∧
       ((roster (step s ev).1).map (·.id)).isSublist ((roster s).map (·.id) ++ ev.joins) = true ∧
       (step s ev).2.filterMap Effect.ptySize =
         (bif Trace.unended pre then Size.owed (modes s) (client? s) (roster s) (size s) ev
@@ -1234,7 +1234,7 @@ theorem readonly (h : WritersOnly boot load step client? roster terminal size mo
       rfl
     have inert' : Rights.inert (client? (step s (.msg id m)).1 id) = true := by
       rw [Rights.inert, rights]
-      exact Rights.after_inert (client? s) _ id m inert
+      exact Rights.after_inert (client? s) id m inert
     obtain ⟨same, kept', effects⟩ := ih next inert'
     simp only [inert, Bool.not_true, Bool.false_or, Bool.and_eq_true] at only
     refine
@@ -1874,28 +1874,27 @@ namespace Bounds
 
 variable {V S W Plan : Type} {boot : V → List (String × String) → List (String × String) → S}
   {load : List UInt8 → Option (S × W)} {step : S → Event → S × List (Effect Plan)}
-  {roster : S → List Peer} {fields : S → List (String × String)} {nextTick : S → Option Nat}
+  {fields : S → List (String × String)} {nextTick : S → Option Nat}
 
 /-- **A message answers its connection once at most**, as the session's bounds state it, which
 `step_msg_one_reply` proves of the session's machine: at every state the machine reaches, a
 message's effects hold no frame of a rendered reply, or one reply, its rendered frames in one run
 that `done` to its connection ends, and no other; and they resize the pty once at most. -/
-theorem one_reply (h : Bounds boot load step roster fields nextTick) {o : Origin V}
-    {evs : List Event} {s : S} (reached : reach boot load step o evs = some s) (id : Nat)
-    (m : Wire.Msg) :
+theorem one_reply (h : Bounds boot load step fields nextTick) {o : Origin V} {evs : List Event}
+    {s : S} (reached : reach boot load step o evs = some s) (id : Nat) (m : Wire.Msg) :
     ((step s (.msg id m)).2.all (!·.rendered) ∨
         ∃ pre frames post,
           (step s (.msg id m)).2 = pre ++ frames ++ Effect.send id .done :: post ∧
             frames.all (·.rendered) ∧ (pre ++ post).all (!·.rendered)) ∧
-      ((step s (.msg id m)).2.filter (·.resizes)).length ≤ 1 := (h o evs s reached).2.2.2.1 id m
+      ((step s (.msg id m)).2.filter (·.resizes)).length ≤ 1 := (h o evs s reached).2.2.1 id m
 
 /-- **Ticks settle**, as the session's bounds state it, which `ticks_settle` proves of the
 session's machine: at every state the machine reaches, a session that a tick leaves asking for
 one at `t₁` asks for none once ticked then. -/
-theorem settles (h : Bounds boot load step roster fields nextTick) {o : Origin V} {evs : List Event}
+theorem settles (h : Bounds boot load step fields nextTick) {o : Origin V} {evs : List Event}
     {s : S} (reached : reach boot load step o evs = some s) (now t₁ : Nat)
     (h₁ : nextTick (trace step s [.tick now]).1 = some t₁) :
-    nextTick (trace step s [.tick now, .tick t₁]).1 = none := (h o evs s reached).2.2.2.2 now t₁ h₁
+    nextTick (trace step s [.tick now, .tick t₁]).1 = none := (h o evs s reached).2.2.2 now t₁ h₁
 
 end Bounds
 

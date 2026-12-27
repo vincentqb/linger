@@ -301,7 +301,7 @@ theorem scanFits_iff (sc : Mediation.Scan) : scanFits sc = true ↔ sc.Bounded :
 /-- The bounds check is `Bounded`'s twin. -/
 theorem bounded_iff (s : State) : bounded s = true ↔ Bounded s := by
   simp only [bounded, Bool.and_eq_true, decide_eq_true_eq, scanFits_iff]
-  exact ⟨fun ⟨⟨a, b⟩, c⟩ => ⟨a, b, c⟩, fun ⟨a, b, c⟩ => ⟨⟨a, b⟩, c⟩⟩
+  exact ⟨fun ⟨a, b⟩ => ⟨a, b⟩, fun ⟨a, b⟩ => ⟨a, b⟩⟩
 
 /-- The connections check is `Held`'s twin. -/
 theorem held_iff (s : State) : held s = true ↔ Held s := by

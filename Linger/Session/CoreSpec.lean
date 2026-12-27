@@ -624,20 +624,17 @@ def ClientsFollowSize {V S W Plan : Type}
             else []
 
 /-- **The session's bounds**, at every state a daemon runs, given how it boots, how it loads a
-handoff and its transition, read through its connections as the protocol shows them, its fields and
-its next tick: it holds at most `maxClients` connections and `maxFields` fields of its own; every
-event asks only effects a connection can read (`Effect.Fits`); a message answers its connection once
-at most (`Effect.OneReply`) and resizes the pty once at most; and once a tick leaves the session
-asking for another, that one, when it comes, leaves it asking for none. -/
+handoff and its transition, read through its fields and its next tick: it holds at most `maxFields`
+fields of its own; every event asks only effects a connection can read (`Effect.Fits`); a message
+answers its connection once at most (`Effect.OneReply`) and resizes the pty once at most; and once a
+tick leaves the session asking for another, that one, when it comes, leaves it asking for none. -/
 @[expose, reducible]
 def Bounds {V S W Plan : Type} (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × W)) (step : S → Event → S × List (Effect Plan))
-    (peers : S → List Peer) (fields : S → List (String × String)) (nextTick : S → Option Nat) :
-    Prop :=
+    (fields : S → List (String × String)) (nextTick : S → Option Nat) : Prop :=
   ∀ (o : Origin V) (pre : List Event) (s : S),
     reach boot load step o pre = some s →
-      (peers s).length ≤ maxClients ∧
-        (fields s).length ≤ maxFields ∧
+      (fields s).length ≤ maxFields ∧
         (∀ ev, ∀ e ∈ (step s ev).2, e.Fits) ∧
         (∀ id m,
           Effect.OneReply id (step s (.msg id m)).2 ∧
@@ -3584,6 +3581,11 @@ structure Process where
   /-- How many bytes an attach client reads next of its terminal, of how many bytes of frames it
   holds that its connection has not yet taken (`Attach.room`). -/
   attachRoom : Nat → Nat
+  /-- How many connections a daemon takes in one poll round, of how many it holds. -/
+  admits : Nat → Nat
+  /-- The connections a daemon lets go of at the end of a poll round, by their identifiers, of
+  those its session holds (`Peer.excess`). -/
+  lets : List Peer → List Nat
   /-- What a daemon that takes a session over from one that hands nothing over does next, of
   whether each step it ran passed, in order (`Takeover.next`). -/
   takeover : List Bool → Takeover.Next

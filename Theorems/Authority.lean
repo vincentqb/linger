@@ -312,8 +312,7 @@ private theorem fields_from_owners_rejects_counted_parts :
     (App.FieldsFromOwners.quiet h).2.2.2.2.2.2.2.2.1 (Vt.Vt.init 1 1) (Vt.Vt.init 1 1) [] [] [] [] [.connected 0]
       (by simp) owned
   revert this
-  simp [Session.trace, Session.step, State.peers, State.boot, App.Fields.owns, App.Fields.table,
-    Session.maxClients]
+  simp [Session.trace, Session.step, State.peers, State.boot, App.Fields.owns, App.Fields.table]
 
 theorem fields_from_owners_rejects_counted :
     ¬∀ (reportedFg seenFg : UInt32 → Option Foreground), Pty.Foreground reportedFg seenFg → ∀ (reportedEcho setEcho : UInt32 → Option Bool), Pty.Echo reportedEcho setEcho → ∀ (received : Nat → List (List UInt8) → List (List UInt8)), Os.Dgram.Whole received → App.FieldsFromOwners.of App.cli (Session.Machine.counted Session.impl) Mediation.feed Vt.Vt.windowTitle reportedFg seenFg reportedEcho setEcho received :=
@@ -1235,6 +1234,14 @@ theorem writers_only_rejects_heir_first :
           [.connected 1, .msg 1 (.attach .writable 2 2), .connected 2,
             .msg 2 (.attach .writable 3 3), .connected 3, .msg 3 (.attach .writable 4 4)]
           (.closed 3) 1 .info).1
+      (by decide +kernel)
+
+theorem writers_only_rejects_turned_away :
+    ¬WritersOnly.of (Session.Machine.turnsAway Session.impl) Vt.Vt.getModes Vt.Vt.colCount
+        Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
+  intro h
+  exact
+    absurd (h (.boot (Vt.Vt.init 1 1) [] []) [.connected 0] (.connected 1) 1 .info).1
       (by decide +kernel)
 
 theorem input_unrecorded : InputUnrecorded.of Session.impl :=

@@ -24,12 +24,12 @@ module is the session's decision logic:
 What `step` keeps:
 * A session with zero clients still advances; detach never touches the screen; attach
   touches only the dimensions (resize).
-* Clients ≤ `maxClients`, record fields ≤ `maxFields`, and the pty scanner stays within its
-  caps: `Bounded`, which every state a daemon runs keeps (`reach_bounded`). The headline `bounded`
-  (`Challenge.lean`, part 7) states the clients and the fields (`Linger.Session.Bounds`); the
-  scanner is internal. A state holds no part of a frame: each connection's framer holds it in
-  front of the session, and a peer whose bytes do not decode is closed (`.malformed`), not
-  buffered.
+* Record fields ≤ `maxFields`, and the pty scanner stays within its caps: `Bounded`, which every
+  state a daemon runs keeps (`reach_bounded`). The headline `bounded` (`Challenge.lean`, part 7)
+  states the fields (`Linger.Session.Bounds`); the scanner is internal. How many connections there
+  are is the daemon's to decide (`Process.admits`, `Process.lets`), and the session turns none away.
+  A state holds no part of a frame: each connection's framer holds it in front of the session, and
+  a peer whose bytes do not decode is closed (`.malformed`), not buffered.
 * An `unknown` message is refused and changes nothing (`onMsg_unknown`); its event answers only
   the refusal and keeps the terminal (`step_unknown`), and at every state a daemon reaches it
   does so (`writers_only`, part 2).
@@ -857,12 +857,9 @@ def step (s : State) (ev : Event) : State × List (Effect Plan) :=
   match ev with
   | .connected id =>
     -- an identifier names one connection while it is open, as the daemon's descriptors do, so a
-    -- second `.connected` under an open one changes nothing; a refusal's close would hang it up
+    -- second `.connected` under an open one changes nothing
     if s.clients.any (·.id == id) then (s, [])
-    else
-      if s.clients.length ≥ maxClients then
-        (s, [.send id (.err "too many clients".toUTF8.toList), .close id])
-      else ({ s with clients := s.clients ++ [{ id }] }, [])
+    else ({ s with clients := s.clients ++ [{ id }] }, [])
   | .msg id m =>
     -- one message the connection's framer read from its bytes: its request, answered as the
     -- connection's record stands; a message from a dropped client changes nothing

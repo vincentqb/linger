@@ -1452,25 +1452,33 @@ private def mainChecks (e : Env) : IO Unit := do
   finally
     Os.Shell.close lateListener
     IO.FS.removeFile latePath
-  -- ── 6. one listener round accepts at most the pure roster cap ─────────────
+  -- ── 6. a poll round accepts only what the daemon has places for ───────────
   let acceptPath := s!"{e.dir}/accept-bound.sock"
   let lfd ← Os.Shell.unixListen acceptPath
   Os.Shell.setNonblock lfd
-  let mut peers : Array UInt32 := #[]
-  for _ in List.range (2 * maxClients) do
-    if let .ok fd← Os.Shell.unixConnect acceptPath then
-      peers := peers.push fd
-  let (bounded, connected) ←
+  let peers ← IO.mkRef ([] : List UInt32)
+  -- fewer than the listener's queue holds, since nobody accepts while they connect
+  let wave := 3 * maxClients / 4
+  let arrive : IO Unit := do
+    for _ in List.range wave do
+      if let .ok fd← Os.Shell.unixConnect acceptPath then
+        peers.modify (fd :: ·)
+  let (first, bounded, connected) ←
     Worker.withChannel fun channel => do
         let st := Linger.Session.State.boot (Terminal.Vt.Vt.init 80 24) [] []
-        Linger.Session.Shell.Daemon.pollRound (← Worker.runtime channel st lfd lfd)
+        arrive
+        let (rt, _) ← Linger.Session.Shell.Daemon.pollRound (← Worker.runtime channel st lfd lfd)
+        arrive
+        let (bounded, connected) ← Linger.Session.Shell.Daemon.pollRound rt
+        return (rt.conns.length, bounded, connected)
   expect
-      (peers.size == 2 * maxClients && bounded.conns.length ≤ maxClients &&
-        connected.length ≤ maxClients)
-      s!"one poll round accepts at most maxClients ({bounded.conns.length})"
+      ((← peers.get).length == 2 * wave && first == wave && bounded.conns.length == maxClients &&
+        connected.length ≤ maxClients - wave)
+      s!"a poll round accepts only what the daemon has places for ({first}, then \
+        {bounded.conns.length} of {maxClients})"
   for c in bounded.conns do
     Os.Shell.close c.fd
-  for fd in peers do
+  for fd in ← peers.get do
     Os.Shell.close fd
   Os.Shell.close lfd
   try

@@ -235,6 +235,14 @@ theorem process_again : process.again = Start.asksAgain := rfl
 @[simp]
 theorem process_attachRoom : process.attachRoom = Attach.room := rfl
 
+/-- linger's session process takes as many connections as leave it `maxClients`. -/
+@[simp]
+theorem process_admits (held : Nat) : process.admits held = maxClients - held := rfl
+
+/-- linger's session process lets go of the connections `Peer.excess` names. -/
+@[simp]
+theorem process_lets : process.lets = Peer.excess := rfl
+
 /-- linger's session process takes a session over as `Takeover.next` orders it. -/
 @[simp]
 theorem process_takeover : process.takeover = Takeover.next := rfl

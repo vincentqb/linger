@@ -34,12 +34,12 @@ Proved here:
   clients still advances (output is never gated on attachment); a client detaching
   (or `detach-all`) cannot change the screen; attach touches only the
   dimensions, never the scrollback.
-* The session bounds — the session layer adds three bounded components on top of
-  Vt's: the client list (≤ `maxClients`), the label table
-  (≤ `maxFields`) and the terminal scanner (`Bounded.scanOk`). A state holds no part of a
+* The session bounds — the session layer adds two bounded components on top of
+  Vt's: the label table (≤ `maxFields`) and the terminal scanner (`Bounded.scanOk`); how many
+  connections it has is its daemon's to decide (`Process.admits`). A state holds no part of a
   frame, which each connection's framer holds, and a malformed peer is closed, not buffered.
-  `step` preserves all three against any event stream; `bounded` (`Challenge.lean`, part 7)
-  states the first two at every state a daemon runs (`bounds_holds`).
+  `step` preserves both against any event stream; `bounded` (`Challenge.lean`, part 7)
+  states the first at every state a daemon runs (`bounds_holds`).
 * An `unknown` wire message is refused with an error reply and produces no state change
   (`onMsg_unknown`; `writers_only`, part 2).
 -/
@@ -159,19 +159,15 @@ theorem infoMsgs_no_resize (id : Nat) (bs : List UInt8) (dropped : Nat) (cols ro
 
 /-! ## The session bounds -/
 
-/-- The composite session bound: the connections and the fields within their caps, which the
-session's bounds state (`Linger.Session.Bounds`, `bounds_holds`), and, internal, the scanner within
-its caps. -/
+/-- The composite session bound: the fields within their cap, which the session's bounds state
+(`Linger.Session.Bounds`, `bounds_holds`), and, internal, the scanner within its caps. -/
 structure Bounded (s : State) : Prop where
-  clientsLe : s.clients.length ≤ maxClients
   fieldsLe : s.fields.length ≤ maxFields
   scanOk : s.scan.Bounded
 
-/-! ### The roster cap at the door
+/-! ### Connections at the door
 
-`Bounded.clientsLe` names `maxClients`, and `step_bounded` preserves it — but both are
-about the invariant *surviving*, and neither says the refusal happens. These do: an identifier
-already open changes nothing, and a new one is refused at the cap and admitted below it. -/
+An identifier already open changes nothing, and a new one is admitted, however many are. -/
 
 /-- Whether an identifier is open is whether a record carries it, which the `.connected`
 handler asks. -/
@@ -179,8 +175,7 @@ theorem client?_isSome (s : State) (id : Nat) :
     (s.client? id).isSome = s.clients.any (·.id == id) := List.isSome_find?
 
 /-- **An open identifier stays one connection**: a second `.connected` under it changes nothing
-and asks nothing, so no state holds two records under one identifier (`step_held`), and the
-refusal at the cap, whose close would hang up the open connection, never meets it. -/
+and asks nothing, so no state holds two records under one identifier (`step_held`). -/
 theorem step_connected_open (s : State) (id : Nat) (h : (s.client? id).isSome = true) :
     step s (.connected id) = (s, []) := by
   have h' : s.clients.any (·.id == id) = true := by
@@ -189,32 +184,16 @@ theorem step_connected_open (s : State) (id : Nat) (h : (s.client? id).isSome = 
   dsimp only
   rw [ite_eq_left h']
 
-/-- **At the cap, a new client is refused loudly and disconnected** — an error frame *and* a
-close. Not silently dropped, which would leave a peer waiting on a socket that will never
-answer, and not admitted, which would break the cap. -/
-theorem step_connected_refused (s : State) (id : Nat) (fresh : s.client? id = none)
-    (h : maxClients ≤ s.clients.length) :
-    step s (.connected id) =
-      (s, [Effect.send id (.err "too many clients".toUTF8.toList), Effect.close id]) := by
-  have h' : s.clients.any (·.id == id) = false := by
-    rw [← client?_isSome, fresh]; rfl
-  unfold step
-  dsimp only
-  rw [ite_eq_right (show ¬s.clients.any (·.id == id) = true by simp [h']),
-    ite_eq_left (show s.clients.length ≥ maxClients from h)]
-
-/-- **Below the cap a new client is admitted, and appended.** Append rather than prepend is the
+/-- **A new client is admitted, and appended.** Append rather than prepend is the
 whole of attach ordering: `attachSeq` hands out the size owner role by arrival, so a prepend
 would silently make the newest client the oldest. -/
-theorem step_connected_admitted (s : State) (id : Nat) (fresh : s.client? id = none)
-    (h : s.clients.length < maxClients) :
+theorem step_connected_admitted (s : State) (id : Nat) (fresh : s.client? id = none) :
     step s (.connected id) = ({ s with clients := s.clients ++ [{ id }] }, []) := by
   have h' : s.clients.any (·.id == id) = false := by
     rw [← client?_isSome, fresh]; rfl
   unfold step
   dsimp only
-  rw [ite_eq_right (show ¬s.clients.any (·.id == id) = true by simp [h']),
-    ite_eq_right (show ¬(s.clients.length ≥ maxClients) from by omega)]
+  rw [ite_eq_right (show ¬s.clients.any (·.id == id) = true by simp [h'])]
 
 /-! ### The checkpoint cadence
 
@@ -355,23 +334,11 @@ theorem ticks_settle (s : State) (now t₁ : Nat)
     · have := (tick_facts s0 t₁ hd).2.1; omega
   exact (nextTick_eq_none _).mpr hd1
 
-theorem setClient_length (s : State) (c : Peer) :
-    (s.setClient c).clients.length = s.clients.length := by simp [State.setClient]
-
-theorem dropClient_length_le (s : State) (id : Nat) :
-    (s.dropClient id).clients.length ≤ s.clients.length := List.length_filter_le _ _
-
 theorem closeClient_bounded (s : State) (id : Nat) (h : Bounded s) :
     Bounded (closeClient s id).1 := by
   obtain ⟨_, _, e⟩ := closeClient_fst s id
   rw [e]
-  exact ⟨Nat.le_trans (dropClient_length_le s id) h.clientsLe, h.fieldsLe, h.scanOk⟩
-
-/-- `onMsg` never grows the client list. -/
-theorem onMsg_clients_length_le (s : State) (c : Peer) (m : Msg) :
-    (onMsg s c m).1.clients.length ≤ s.clients.length := by
-  unfold onMsg detachEvery freshen
-  grind
+  exact ⟨h.fieldsLe, h.scanOk⟩
 
 /-- `onMsg` keeps the record fields within the cap. -/
 theorem onMsg_fields_le (s : State) (c : Peer) (m : Msg) (h : s.fields.length ≤ maxFields) :
@@ -383,9 +350,9 @@ theorem onMsg_scan (s : State) (c : Peer) (m : Msg) : (onMsg s c m).1.scan = s.s
   unfold onMsg detachEvery freshen
   grind
 
-/-- One message preserves the bound triple. -/
+/-- One message preserves both bounds. -/
 theorem onMsg_bounded {s : State} {c : Peer} (m : Msg) (h : Bounded s) : Bounded (onMsg s c m).1 :=
-  ⟨Nat.le_trans (onMsg_clients_length_le s c m) h.clientsLe, onMsg_fields_le s c m h.fieldsLe, by
+  ⟨onMsg_fields_le s c m h.fieldsLe, by
     rw [onMsg_scan]; exact h.scanOk⟩
 
 theorem client?_mem {s : State} {id : Nat} {c : Peer} (h : s.client? id = some c) :
@@ -501,21 +468,16 @@ theorem feedMsgs_bounded (id : Nat) (msgs : List Msg) (acc : State × List (Effe
     (h : Bounded acc.1) : Bounded (feedMsgs id msgs acc).1 :=
   feedMsgs_preserves id msgs acc (fun _ _ m _ hs => onMsg_bounded m hs) h
 
-/-- The bounds at the daemon level: no event stream can grow the client
-list, label table or terminal scanner past their caps. -/
+/-- The bounds at the daemon level: no event stream can grow the label table or the terminal
+scanner past their caps. -/
 theorem step_bounded (s : State) (ev : Event) (h : Bounded s) : Bounded (step s ev).1 := by
-  obtain ⟨hcl, hlb, hscan⟩ := h
-  have h' : Bounded s := ⟨hcl, hlb, hscan⟩
+  obtain ⟨hlb, hscan⟩ := h
+  have h' : Bounded s := ⟨hlb, hscan⟩
   unfold step
   split
   · split
     · exact h'
-    split
-    · exact h'
-    · rename_i hlt
-      refine ⟨?_, hlb, hscan⟩
-      simp only [List.length_append, List.length_cons, List.length_nil]
-      omega
+    · exact ⟨hlb, hscan⟩
   · split
     · exact h'
     · exact onMsg_bounded _ h'
@@ -523,23 +485,19 @@ theorem step_bounded (s : State) (ev : Event) (h : Bounded s) : Bounded (step s 
     · exact h'
     · exact closeClient_bounded s _ h'
   · exact closeClient_bounded s _ h'
-  · refine ⟨?_, hlb, Terminal.Mediation.feed_bounded _ _ _ hscan⟩
-    dsimp only
-    split <;> simpa using hcl
-  · exact ⟨by simpa [conclude_clients] using hcl, hlb, Terminal.Mediation.finish_bounded s.scan⟩
-  · exact ⟨by simpa [conclude_clients] using hcl, hlb, Terminal.Mediation.finish_bounded s.scan⟩
-  · exact ⟨by simpa [conclude_clients] using hcl, hlb, Terminal.Mediation.finish_bounded s.scan⟩
+  · exact ⟨hlb, Terminal.Mediation.feed_bounded _ _ _ hscan⟩
+  · exact ⟨hlb, Terminal.Mediation.finish_bounded s.scan⟩
+  · exact ⟨hlb, Terminal.Mediation.finish_bounded s.scan⟩
+  · exact ⟨hlb, Terminal.Mediation.finish_bounded s.scan⟩
   · split
-    · exact ⟨hcl, hlb, hscan⟩
-    · exact ⟨hcl, hlb, hscan⟩
-  · exact ⟨hcl, hlb, hscan⟩
-  · exact ⟨hcl, hlb, hscan⟩
-  · exact ⟨hcl, hlb, hscan⟩
-  · refine ⟨?_, hlb, hscan⟩
-    simp only [State.countDrop, List.length_map]
-    exact hcl
-  · exact ⟨hcl, hlb, hscan⟩
-  · exact ⟨hcl, hlb, hscan⟩
+    · exact ⟨hlb, hscan⟩
+    · exact ⟨hlb, hscan⟩
+  · exact ⟨hlb, hscan⟩
+  · exact ⟨hlb, hscan⟩
+  · exact ⟨hlb, hscan⟩
+  · exact ⟨hlb, hscan⟩
+  · exact ⟨hlb, hscan⟩
+  · exact ⟨hlb, hscan⟩
 
 /-! ## Connections as a boot's trace holds them
 
@@ -738,9 +696,7 @@ theorem step_held (s : State) (ev : Event) (h : Held s) : Held (step s ev).1 := 
   · rename_i id
     split
     · exact h
-    split
-    · exact h
-    · rename_i fresh _
+    · rename_i fresh
       refine ⟨?_, fun c hc => ?_⟩
       · simp only [List.map_append, List.map_cons, List.map_nil]
         refine List.nodup_append.mpr ⟨h.1, List.nodup_cons.mpr ⟨by simp, List.nodup_nil⟩, ?_⟩
@@ -805,8 +761,6 @@ theorem step_vt_preserves {P : Vt.Vt → Prop}
   unfold step
   split
   · split
-    · exact h
-    split
     · exact h
     · exact h
   · split
@@ -1255,7 +1209,7 @@ hypothesis is honest: a fresh boot has `Good (Vt.init …)`, and the resume
 path's decoded emulator carries it from the checkpoint theorems' side. -/
 
 theorem boot_wf (vt : Vt.Vt) (labels metaKv : List (String × String)) (h : Terminal.Vt.Good vt) :
-    WF (State.boot vt labels metaKv) := ⟨⟨Nat.zero_le _, List.length_take_le _ _, trivial⟩, h⟩
+    WF (State.boot vt labels metaKv) := ⟨⟨List.length_take_le _ _, trivial⟩, h⟩
 
 /-- **Well-formedness made structural**: every state reachable from any boot —
 which, by the seal, is every state the daemon can possess — is well-formed,
@@ -2133,24 +2087,17 @@ theorem closeClient_client? (s : State) (id : Nat) : (closeClient s id).1.client
   intro c hc
   simpa using hc.2
 
-/-- A new connection the session has room for joins the end of the roster as a fresh record, and
-one past `maxClients` is closed without joining; a connection already open stays as it was; a
-closed connection leaves no record; pty output reaches the terminal byte for byte; and a lone ESC
-from the child puts an idle scanner inside an escape sequence. -/
+/-- A new connection joins the end of the roster as a fresh record; a connection already open stays
+as it was; a closed connection leaves no record; pty output reaches the terminal byte for byte; and
+a lone ESC from the child puts an idle scanner inside an escape sequence. -/
 theorem events_observed (s : State) (id : Nat) (chunk : List UInt8) :
-    (s.client? id = none →
-        s.peers.length < maxClients →
-        (run s [.connected id]).1.peers = s.peers ++ [({ id } : Peer)]) ∧
-      (s.client? id = none →
-        maxClients ≤ s.peers.length →
-        (run s [.connected id]).1.peers = s.peers ∧ Effect.close id ∈ (run s [.connected id]).2) ∧
+    (s.client? id = none → (run s [.connected id]).1.peers = s.peers ++ [({ id } : Peer)]) ∧
       ((s.client? id).isSome = true → run s [.connected id] = (s, [])) ∧
       (run s [.closed id]).1.client? id = none ∧
       (run s [.ptyOut chunk]).1.terminal = s.terminal.feed chunk ∧
       (s.scanner = .ground → (run s [.ptyOut [0x1B]]).1.scanner = .esc) := by
-  refine ⟨fun fresh h => ?_, fun fresh h => ?_, fun h => ?_, ?_, ?_, fun h => ?_⟩
-  · simp [run, State.peers, step_connected_admitted s id fresh h]
-  · simp [run, State.peers, step_connected_refused s id fresh h]
+  refine ⟨fun fresh => ?_, fun h => ?_, ?_, ?_, fun h => ?_⟩
+  · simp [run, State.peers, step_connected_admitted s id fresh]
   · simp [run, step_connected_open s id h]
   · simpa [run, step] using closeClient_client? s id
   · simp [run, State.terminal, step_ptyOut_vt]
@@ -2228,8 +2175,6 @@ theorem step_gated (s : State) (ev : Event) (g : Gated s) : Gated (step s ev).1 
   unfold step
   split
   · split
-    · exact g
-    split
     · exact g
     · intro quiet c mem
       rcases List.mem_append.mp mem with mem | mem
@@ -4674,7 +4619,7 @@ theorem keepsInput_terminal (bytes : List UInt8) :
       (Vt.Vt.init 10 1).feed bytes := by
   have hc :
     (step (State.boot (Vt.Vt.init 10 1) [] []) (.connected 0)).1.client? 0 = some { id := 0 } := by
-    simp [step, State.boot, State.client?, maxClients]
+    simp [step, State.boot, State.client?]
   have typed :
     (step (step (State.boot (Vt.Vt.init 10 1) [] []) (.connected 0)).1
           (.msg 0 (.input bytes))).1.vt =
@@ -4685,6 +4630,6 @@ theorem keepsInput_terminal (bytes : List UInt8) :
     rfl
   simp only [trace, keepsInput, List.append_nil, State.terminal]
   rw [step_ptyOut_vt, typed]
-  simp [step, State.boot, maxClients]
+  simp [step, State.boot]
 
 end Linger.Session

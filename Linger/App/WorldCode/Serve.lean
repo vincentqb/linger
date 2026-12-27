@@ -85,9 +85,9 @@ none came (`Link.settle`).
 A table, `session/table`, attaches to the session as an attach does, over a connection whose
 output it reads and lets go and whose endings it reads as an attach client does, and on which the
 step relays its keys and its size; its looks are a watch's, of a mirror over a connection of its
-own, read-only, which attaches once the session's daemon let the table in, so that no watch of the
-table's sees the session before the table does, and again where the session's size changed, each
-the grid the mirror renders, drawn anew only in the rows the mirror holds otherwise than at the
+own, which attaches in the table's mode once the session's daemon let the table in, so that no watch
+of the table's sees the session before the table does, and again where the session's size changed,
+each the grid the mirror renders, drawn anew only in the rows the mirror holds otherwise than at the
 last look, from the rows that look kept (`Table.look`), which is the grid `Table.render` draws
 whole (`Table.look_exact`), with what passed since the last look, the history's edit and the
 clipboard writes the mirror's mediator heard (`lookAt`), and whose frames the writer sends when it
@@ -516,23 +516,25 @@ private inductive Mirror where
   /-- A table. -/
   | table
 
-/-- Follow a session over the connection `fd`, whose `info` answer gave `fields`: attach read-only
-with no size of its own, as a client that takes the session's does, so that its daemon restarts it
-whenever the session's terminal changes size (`Effect.restart`), mirror each repaint and the output
-that follows it as `kind` keeps them, laid out at the size the daemon says the repaint shows
-(`Wire.Msg.sized`), and, after a read that brought output, ask for `info` and take a look once its
-answer comes, which `onLook` hands the step: the mirror, the lines that left it since the last look,
-for a history, the clipboard writes its program asked for since, for a table, and whether the
-session ended, so that the look is the last, at the screen the output before the ending left. Once
-the daemon tells it that it missed output (`Wire.Msg.missed`), having fallen behind or seen the
-terminal change size, it takes the repaint that follows as it takes the first, and a history's watch
-then keeps the rows the daemon said entered the history meanwhile (`Screener.resumed`). What the
-watch found once it is over, and `done` once it closed for that follow, which `woken` tells
-(`leaving`): the connection is the watch's while the follow numbered `number` holds the watch
-(`holds`), it is registered only then, and one that holds it no more leaves it closed. -/
+/-- Follow the session of `watched` over the connection `fd`, whose `info` answer gave `fields`:
+attach as the watch does (`Watched.mode`) with no size of its own, as a client that takes the
+session's does, so that its daemon restarts it whenever the session's terminal changes size
+(`Effect.restart`), mirror each repaint and the output that follows it as `kind` keeps them, laid
+out at the size the daemon says the repaint shows (`Wire.Msg.sized`), and, after a read that brought
+output, ask for `info` and take a look once its answer comes, which `onLook` hands the step: the
+mirror, the lines that left it since the last look, for a history, the clipboard writes its program
+asked for since, for a table, and whether the session ended, so that the look is the last, at the
+screen the output before the ending left. Once the daemon tells it that it missed output
+(`Wire.Msg.missed`), having fallen behind or seen the terminal change size, it takes the repaint
+that follows as it takes the first, and a history's watch then keeps the rows the daemon said
+entered the history meanwhile (`Screener.resumed`). What the watch found once it is over, and `done`
+once it closed for that follow, which `woken` tells (`leaving`): the connection is the watch's while
+the follow numbered `number` holds the watch (`holds`), it is registered only then, and one that
+holds it no more leaves it closed. -/
 private def followOn (conn : Std.Mutex Shared) (id : Id) (number : Nat) (kind : Mirror)
     (onLook : Terminal.Vt.Vt → Log Line → List (Option Terminal.Mediation.Clip) → Bool → IO Unit)
-    (woken fd : UInt32) (fields : List (String × String)) : IO Api.Found := do
+    (watched : Api.Watched) (woken fd : UInt32) (fields : List (String × String)) : IO Api.Found :=
+  do
   let some cols := (fields.lookup "cols").bind String.toNat? | return .refused
   let some rows := (fields.lookup "rows").bind String.toNat? | return .refused
   let held ←
@@ -543,7 +545,7 @@ private def followOn (conn : Std.Mutex Shared) (id : Id) (number : Nat) (kind : 
         return held
   unless held do
     return .done
-  Linger.Session.Shell.Client.sendMsg fd (.attach .readOnly 0 0)
+  Linger.Session.Shell.Client.sendMsg fd (.attach watched.mode 0 0)
   let mut mirror := Terminal.Vt.Vt.init cols rows
   let mut scan : Terminal.Mediation.Scan := .ground
   let mut told : List (Option Terminal.Mediation.Clip) := []
@@ -654,7 +656,8 @@ private def followOn (conn : Std.Mutex Shared) (id : Id) (number : Nat) (kind : 
         ending := some (.ended (.program outcome))
       | .saved signal =>
         ending := some (.ended (.saved signal))
-      | .err _ =>
+      | .err why =>
+        watched.refused (Linger.Session.Shell.Client.replyText "watch refused" why)
         return .refused
       | _ =>
         pure ()
@@ -680,7 +683,7 @@ private def follow (conn : Std.Mutex Shared) (id : Id) (number : Nat) (kind : Mi
     let closed ← conn.atomically (watchClosed id number)
     let some (fd, fields) := connected | return if closed then .done else .refused
     try
-      followOn conn id number kind onLook woken fd fields
+      followOn conn id number kind onLook watched woken fd fields
     catch _ =>
       pure .refused
     finally
@@ -989,8 +992,10 @@ private def tablePart (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (
 and, once the connection is registered, so that a writable table's keys and size reach it, take
 the look a host's table held for it (`gate`), and, for a local session, which a watch reaches as
 `mirror` says, once its daemon let the table in, follow its screen as a watch does (`follow`), over
-a connection of its own: a read-only one, which takes no part in the session's size, and which its
-daemon restarts at each size the session's terminal takes. So no watch of the table's sees the
+a connection of its own, in the table's mode, so that a table that types has its screen however many
+only look (`Linger.Session.Peer.excess`): one with no size, which takes no part in the session's,
+and which its daemon restarts at each size the session's terminal takes. A daemon that refuses that
+connection refuses the table, whose client is told why. So no watch of the table's sees the
 session before the table: a session that ends before its daemon let the table in was seen by none,
 so its daemon, unless another client saw the ending, keeps its checkpoint, which the table looks at
 again (`Api.cmdAttach`), and a detach, which closes every attached client, closes the table's
@@ -1026,6 +1031,12 @@ private def tableOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (nu
       set (true, (none : Option Table.Look))
       if let some look := held then
         tableLook conn wake id number look
+  let refused (why : String) : IO Unit := do
+    said.modify (Linger.App.Serve.screen.push saidCap · why)
+    conn.atomically do
+        if ← holds id number then
+          discard <| stepShared wake (.unwatched id .refused (← said.get))
+    wake.notifyAll
   let onLetIn : IO Unit := do
     if let some watched := mirror then
       conn.atomically (modify fun s => { s with mirrors := s.mirrors + 1 })
@@ -1044,7 +1055,8 @@ private def tableOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (nu
                   tableLook conn wake id number (lookAt grid prev vt told)
                   if over then
                     seen.set true)
-                watched
+                { watched with
+                  mode, refused }
         finally
           conn.atomically (modify fun s => { s with mirrors := s.mirrors - 1 })
           wake.notifyAll

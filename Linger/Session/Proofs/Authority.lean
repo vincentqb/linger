@@ -614,11 +614,8 @@ theorem step_ids (s : State) (ev : Event) :
     · rw [step_connected_open s i hopen]
       exact List.sublist_append_left _ _
     · have fresh : s.client? i = none := by simpa using hopen
-      by_cases cap : s.clients.length < maxClients
-      · rw [step_connected_admitted s i fresh cap]
-        simp only [Event.joins, List.map_append, List.map_cons, List.map_nil, List.Sublist.refl]
-      · rw [step_connected_refused s i fresh (by omega)]
-        exact List.sublist_append_left _ _
+      rw [step_connected_admitted s i fresh]
+      simp only [Event.joins, List.map_append, List.map_cons, List.map_nil, List.Sublist.refl]
   | msg i m =>
     cases hc : s.client? i with
     | none =>
@@ -1379,7 +1376,7 @@ theorem marks_rights {s t : State}
 
 /-- **Every event leaves a connection the rights `Rights.after` gives it.** -/
 theorem step_rights (s : State) (ev : Event) (id : Nat) :
-    ((step s ev).1.client? id).map Rights.of = Rights.after s.client? s.clients.length ev id := by
+    ((step s ev).1.client? id).map Rights.of = Rights.after s.client? ev id := by
   cases ev with
   | connected i =>
     simp only [Rights.after]
@@ -1391,19 +1388,13 @@ theorem step_rights (s : State) (ev : Event) (id : Nat) :
         simp [shut]
       · simp [hi]
     · have fresh : s.client? i = none := by simpa using hopen
-      by_cases cap : s.clients.length < maxClients
-      · rw [step_connected_admitted s i fresh cap]
-        by_cases hi : i = id
-        · subst hi
-          simp only [State.client?] at fresh
-          simp [State.client?, List.find?_append, fresh, cap, Rights.of]
-        · simp only [State.client?]
-          simp [List.find?_append, hi, Option.or_none]
-      · rw [step_connected_refused s i fresh (by omega)]
-        by_cases hi : i = id
-        · subst hi
-          simp [fresh, cap]
-        · simp [hi]
+      rw [step_connected_admitted s i fresh]
+      by_cases hi : i = id
+      · subst hi
+        simp only [State.client?] at fresh
+        simp [State.client?, List.find?_append, fresh, Rights.of]
+      · simp only [State.client?]
+        simp [List.find?_append, hi, Option.or_none]
   | msg i m =>
     simp only [Rights.after]
     by_cases hi : i = id
@@ -1619,9 +1610,7 @@ theorem step_after (s : State) (nodup : (s.clients.map (·.id)).Nodup) (live : L
     refine dims_eq (s := s) ?_
     unfold step
     dsimp only
-    split
-    · rfl
-    · split <;> rfl
+    split <;> rfl
   | tick now =>
     refine dims_eq (s := s) ?_
     unfold step
@@ -1649,9 +1638,7 @@ theorem step_ended_dims (s : State) (live : LiveVt s) (ended : s.ended.isSome = 
     refine dims_eq ?_
     unfold step
     dsimp only
-    split
-    · rfl
-    · split <;> rfl
+    split <;> rfl
   | tick now =>
     refine dims_eq ?_
     unfold step
@@ -1704,14 +1691,11 @@ theorem step_records (s : State) (held : Held s) (unended : s.ended = none) (ev 
     · rw [step_connected_open s i hopen] at mem
       exact keeps_mem nodup mem hb
     · have fresh : s.client? i = none := by simpa using hopen
-      by_cases cap : s.clients.length < maxClients
-      · rw [step_connected_admitted s i fresh cap] at mem
-        rcases List.mem_append.mp mem with mem | mem
-        · exact keeps_mem nodup mem hb
-        · obtain rfl := List.mem_singleton.mp mem
-          exact nomatch hb.symm.trans fresh
-      · rw [step_connected_refused s i fresh (by omega)] at mem
-        exact keeps_mem nodup mem hb
+      rw [step_connected_admitted s i fresh] at mem
+      rcases List.mem_append.mp mem with mem | mem
+      · exact keeps_mem nodup mem hb
+      · obtain rfl := List.mem_singleton.mp mem
+        exact nomatch hb.symm.trans fresh
   | ptyOut chunk => exact all_keep (marks_keeps nodup (ptyOut_marks s chunk))
   | childExited o =>
     exact all_keep (marks_keeps nodup ⟨fun _ => false, .inr (childExited_marks s o)⟩)

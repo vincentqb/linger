@@ -113,6 +113,11 @@ structure Watched where
   daemon writes once it told how the session ended and before it gives the name up; none when there
   is none, as after a kill, or it does not decode. -/
   final : IO (Option Terminal.Vt.Vt) := pure none
+  /-- How the watch attaches: read-only, but as a table that types does for that table's own watch,
+  which its daemon then keeps however many only look (`Linger.Session.Peer.excess`). -/
+  mode : Linger.Session.Mode := .readOnly
+  /-- Say why the daemon refused the watch once it attached. -/
+  refused : String → IO Unit := fun _ => pure ()
 
 /-- A terminal an attach converses on instead of this process's, as `serve` gives one for each
 `session/attach` and `session/table`: given the connection to a session's daemon once its `info`
@@ -1915,7 +1920,7 @@ def watch (env : Env) (target : String) (follow : Watched → IO Found) : IO Fou
       | none =>
         match ← findNamed env parsed.name with
         | .ok (some s) =>
-          follow { name := s.name, connect := watchConnect env s }
+          follow { name := s.name, connect := watchConnect env s, refused := say env }
         | .ok none =>
           noSession env parsed.name
         | .error refusal =>
@@ -3127,21 +3132,36 @@ private def unanswered (env : Env) (s : Names.Ref) (deadline : Option Nat) : IO 
       return .held err.toString
   return .kept (← IO.ofExcept loaded)
 
+/-- The start a daemon's `info` answer reports, its program's pid and when it started, which tell
+its session from every other session's, even one under the same name: `none` without a pid. -/
+private def startOf (info : List (String × String)) : Option (String × String) :=
+  (info.lookup "pid").map fun pid => (pid, (info.lookup "created").getD "")
+
 /-- One look at the session `s` for `wait` (`Wait.Heard`): its daemon's reply to `m`, asked once the
 daemon answered its `info`, on the same connection (`meet`), as `waiting` waits, which tells that
 the daemon answers nothing until it did, and then nothing more, since a session that runs on tells a
-wait nothing; or, with no daemon to answer, what the name keeps (`Kept.answer`), that a daemon holds
-it, as one of another runtime directory that shares the state directory does while it listens there,
-which its daemon lock tells (`Paths.daemonLockPath`), or that another process holds it; with what to
-say: why, for a refusal or a held name, and of what the name keeps, its line (`keptLine`). -/
-private def hear (env : Env) (s : Names.Ref) (m : Msg) (waiting : Client.Waiting) :
-    IO (Wait.Heard × String) := do
+wait nothing; or, with no daemon to answer, or one that let the wait go
+(`Linger.Session.Peer.excess`), what the name keeps (`Kept.answer`), that a daemon holds it, as one
+of another runtime directory that shares the state directory does while it listens there, which its
+daemon lock tells (`Paths.daemonLockPath`), or that another process holds it; with what to say: why,
+for a refusal or a held name, and of what the name keeps, its line (`keptLine`). `began` keeps the
+start the first look heard (`startOf`): a daemon that tells another serves a later session of the
+name, before which the one waited for ended. -/
+private def hear (env : Env) (s : Names.Ref) (m : Msg) (waiting : Client.Waiting)
+    (began : IO.Ref (Option (String × String))) : IO (Wait.Heard × String) := do
   match ← meet s.id waiting with
   | .left =>
     return (.silent, "")
   | .refused why =>
     return (.refused, s!"{why} for '{s.name}'")
-  | .answered fd _ =>
+  | .answered fd info =>
+    let start := startOf info
+    let first := (← began.get) <|> start
+    began.set first
+    if first != start then
+      close fd
+      return (.recorded (some (.program .unknown)),
+          s!"session '{s.name}' ended (outcome unknown): a later one has its name")
     let ended ←
       try
         Client.oneShotOn fd m unshown { waiting with due := ← IO.mkRef none } (untilDone := false)
@@ -3187,12 +3207,14 @@ not find out only for an unknown ending or a name held with no daemon answering 
 `Wait.heldNameMs`, from the look that first found it so. A daemon of another runtime directory
 holds the name for as long as its session runs there, and nothing here hears it end, so a name
 it holds is looked at again once a second, never past the deadline, until its end record says
-how the session ended. -/
+how the session ended; and so is one whose daemon let this wait go, since enough others look at its
+session, which holds the name long enough after it ends to answer it. -/
 private def cmdWait (env : Env) (m : Msg) (deadline : Option Nat) (s : Names.Ref) : IO Found := do
   let waiting ← env.waits s.name (stopAt := deadline)
+  let began ← IO.mkRef (none : Option (String × String))
   let mut heldSince : Option Nat := none
   repeat
-    let (heard, why) ← hear env s m waiting
+    let (heard, why) ← hear env s m waiting began
     match Linger.App.client.wait deadline heldSince (← monotonicMs) heard with
     | .answer found =>
       match found, heard with
@@ -3215,9 +3237,9 @@ private def cmdWait (env : Env) (m : Msg) (deadline : Option Nat) (s : Names.Ref
       if let some first := since then
         discard <| nap (first + Linger.App.client.heldNameMs) 20
       else if heard == .elsewhere then
-        -- a cadence: the next look at a name a daemon of another runtime directory holds
-        let next := (← monotonicMs) + 1000
-        discard <| nap (deadline.elim next (min next)) 1000
+        -- a cadence: the next look at a name whose daemon tells this wait nothing
+        let next := (← monotonicMs) + Daemon.waitAgainMs
+        discard <| nap (deadline.elim next (min next)) Daemon.waitAgainMs
 
 /-- `cmdWait` of the session `name` leads to now (`Names.find`), which it waits for whatever
 renames follow; a name that leads to none is no session, and one a read of the names directory
@@ -3314,11 +3336,6 @@ private inductive Taken where
   when it reported none `kill` can tell it by. -/
   | took (asked : Option (String × String))
 
-/-- The start a daemon's `info` answer reports, its program's pid and when it started, which tell
-its session from every other session's, even one under the same name: `none` without a pid. -/
-private def startOf (info : List (String × String)) : Option (String × String) :=
-  (info.lookup "pid").map fun pid => (pid, (info.lookup "created").getD "")
-
 /-- What a conversation that asked a daemon to end its session found: a refusal, or, however else
 it ended, that the daemon took the request, which it answers by closing the connection. -/
 private def tookOf (asked : Option (String × String)) : Client.Drained → Taken
@@ -3382,6 +3399,12 @@ private def look (id : String) (asked : Option (String × String)) (due : Option
           return .ended
         | .silent =>
           return .asked
+        | .lost _ =>
+          -- a session that enough others look at lets this look go (`Linger.Session.Peer.excess`):
+          -- the kill looks again at once until it told what it waits for, and then as a `wait` does
+          if due.isNone then
+            discard <| nap ((← monotonicMs) + Daemon.waitAgainMs) Daemon.waitAgainMs
+          return .asked
         | _ =>
           return .held
     finally
@@ -3439,8 +3462,7 @@ private def cmdKill (env : Env) (m : Msg) (s : Names.Ref) : IO Found := do
         if due.all (· ≤ (← monotonicMs)) then
           waits heard
           due := none
-        if heard == .held then
-          pause 20
+        pause 20
     return .unknown
   | none =>
     match ← discardKept env s with

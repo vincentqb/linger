@@ -64,9 +64,11 @@ session answers before it ends: the fences `send` writes after what it types, so
 frames the session stepped hears so (`framing_exact`). A client that keeps writing gets that one
 read more, and a fence behind input or any other request the session did not step goes unanswered.
 
-Active and retired client transports share `maxClients`. Logical close reports `.closed`
-immediately; accepted bytes may drain until the connection's fixed deadline, as those of a session
-that ended do (`drain`).
+Active and retired client transports share the places a daemon has (`Process.admits`), of which
+those that only look keep half at most: at a round's end the daemon lets go of the others
+(`Process.lets`, `letGo`), so that whoever types, sends, captures or kills finds a place. Logical
+close reports `.closed` immediately; accepted bytes may drain until the connection's fixed deadline,
+as those of a session that ended do (`drain`).
 
 The session ends when its program does, or when a stop signal stops the daemon. The holder hears
 both, a child's end and SIGHUP, SIGINT, SIGQUIT or SIGTERM, and tells them as the session's events;
@@ -111,7 +113,7 @@ namespace Linger.Session.Shell.Daemon
 
 open Os.Shell (POLLIN POLLOUT POLLERR POLLHUP closedFd close read poll write writeAll winsizeSet
   signalRead echoOf monotonicMs realtimeS execImage)
-open Linger.Session (Event Effect maxClients)
+open Linger.Session (Event Effect)
 open Terminal
 open Terminal.Replay (Plan)
 
@@ -282,8 +284,10 @@ structure Rt (M : Session.Machine Terminal.Vt.Vt Plan) where
   /-- Whether the session's program has ended. -/
   ended : Bool := false
   /-- Owned transports, open or draining after a close, in admission order; never more
-  than `maxClients`. -/
+  than `maxClients` (`Process.admits`). -/
   conns : List Conn := []
+  /-- When the worker last let a `wait` go (`letGo`), for which `release` holds the name. -/
+  letAt : Option Nat := none
   /-- The sockets of the transports that are open, one record that every copy of the runtime
   shares: the daemon closes a transport's socket only while the record holds it (`Rt.closeConn`).
   A copy an earlier step left, which `run`'s cleanup reads when a later step throws, may still list
@@ -1080,7 +1084,7 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
   if !held.isEmpty || rt.items.size != 0 || replacing then
     deadlines := now :: deadlines
   deadlines := (rt.refreshedAt.getD now + P.refreshMs) :: deadlines
-  let accepting := rt.conns.length < maxClients && rt.acceptAfter.all (now ≥ ·) && !waiting
+  let accepting := P.admits rt.conns.length != 0 && rt.acceptAfter.all (now ≥ ·) && !waiting
   -- snapshot: only these conns are in the poll set; accepts during
   -- this round join the NEXT one (revs stays index-aligned)
   let polled := rt.conns
@@ -1108,7 +1112,7 @@ def pollRound (rt : Rt M) (limitMs : Option Nat := none) : IO (Rt M × List Even
     -- The same cap covers every owned transport, including logical closes
     -- whose accepted stream is still draining. Connections beyond it wait in
     -- the kernel backlog until a slot is released.
-    for _ in List.range (maxClients - rt.conns.length) do
+    for _ in List.range (P.admits rt.conns.length) do
       try
         let some fd ← takeConn rt.listenFd | break
         rt ← rt.admit { fd }
@@ -1417,6 +1421,41 @@ private def upgradeAsked (id : String) (rt : Rt M) : IO (Rt M) := do
   let (rt', why) ← upgradeTo id rt asker exe answered
   refused rt' why
 
+/-- How long a `wait` whose connection ended while its session runs on leaves the name before it
+looks at it again. -/
+def waitAgainMs : Nat := 1000
+
+/-- What the daemon answers a connection that watches a session which as many clients as it keeps
+watch already (`letGo`). -/
+def crowded : String := s!"{Linger.Session.maxClients / 2} clients already watch this session"
+
+/-- Let go of the connections that only look past those a daemon keeps (`Process.lets`), as the
+round that stepped them ends: its `settle` writes each once what its socket takes and closes it, so
+that its place is free at once, whatever its client reads. One that watches is refused with the
+reason, in place of the output it had yet to be sent, since it would come back for that; a `wait`
+hears nothing and looks again (`waitAgainMs`). A session that is ending lets none go: each hears how
+it ended. -/
+private def letGo (now : Nat) (rt : Rt M) : IO (Rt M) := do
+  let peers := M.peers rt.st
+  let gone := Linger.Session.process.lets peers
+  if rt.exiting || gone.isEmpty then
+    return rt
+  let watches (id : Nat) : Bool := peers.any fun peer => peer.id == id && peer.attached
+  let refused (box : Outbox.Box) : Outbox.Box :=
+    let box := Session.outbox.owing (Session.outbox.pending box) true
+    (Session.outbox.send outbufCap box (.err crowded.toUTF8.toList)).getD box
+  let closing (c : Conn) : Conn :=
+    let id := c.fd.toNat
+    if !gone.contains id then c
+    else
+      { c with
+        box := if watches id then refused c.box else c.box
+        framer := Session.framer.start, closeBy := some now }
+  pump
+      { rt with
+        conns := rt.conns.map closing, letAt := if gone.all watches then rt.letAt else some now }
+      (gone.map Event.closed)
+
 /-- One round of a session that ended, whose poll sleeps `limitMs` at most, and with none until an
 event: the daemon polls, and the ended session steps every event, as a round of the loop does
 (`run`), none of which ends it again, so that it answers every request as it did once it ended
@@ -1428,7 +1467,7 @@ private def endedRound (limitMs : Option Nat) (rt : Rt M) : IO (Rt M) := do
   let (rt, events) ← pollRound rt limitMs
   let now ← monotonicMs
   let events ← observing rt events
-  let stepped ← settle (← pump { rt with exiting := false } (events ++ [.tick now]))
+  let stepped ← settle (← letGo now (← pump { rt with exiting := false } (events ++ [.tick now])))
   let (rt, _) ← collectAll { stepped with exiting := true }
   return { rt with rounds := ← rt.rounds.after }
 
@@ -1478,31 +1517,37 @@ ending leaves (`Rt.askDue`), and the writes are over once the release's fence de
 it waits for stand and no clock says (`Process.fenceDecides`, `last_write_decides`), so that no
 write lands on the files of the name's next session. A write that failed holds nothing up, since no
 later one would make it good. A write a round asks meanwhile, as a kill's removal of what the
-session left, is waited for as well, and so are the connections answered meanwhile. Once it has held
+session left, is waited for as well, and so are the connections answered meanwhile. A `wait` the
+session let go of shortly before it ended (`letGo`) is waited for too, twice `waitAgainMs`, so that
+it hears how the session ended before a later one of its name could answer it. Once it has held
 the name for `lateMs` it says so in its log, once, and what it waits for, which decides nothing;
 else it sleeps until an event, as the end of a write is one (`Writers.bell`). -/
 private def release (id : String) (rt : Rt M) : IO (Rt M) := do
   let written (rt : Rt M) : Bool := (Linger.Session.process.fenceDecides .release rt.stands).isSome
-  let over (rt : Rt M) : Bool := rt.lost || rt.ended && written rt
   let mut rt ← (← drain rt).askDue
-  let lateAt := (← monotonicMs) + Linger.Session.process.lateMs
+  let heldTo := (rt.letAt.map (· + 2 * waitAgainMs)).getD 0
+  let over (rt : Rt M) (now : Nat) : Bool := rt.lost || rt.ended && written rt && now ≥ heldTo
+  let mut now ← monotonicMs
+  let lateAt := now + Linger.Session.process.lateMs
   let mut told := false
-  while !over rt do
-    while !over rt do
-      let now ← monotonicMs
+  while !over rt now do
+    while !over rt now do
       if !told && now ≥ lateAt then
         reportNamed id "linger: session '" (heldLine !rt.ended)
         told := true
-      rt ← endedRound (if told then none else some (lateAt - now)) rt
+      let dues := (if told then [] else [lateAt]) ++ [heldTo].filter (now < ·)
+      rt ← endedRound (dues.min?.map (· - now)) rt
+      now ← monotonicMs
     rt ← drain rt
   return rt
 
 /-- Serve the session of `rt` until it is over: what a worker does once it took the session up. Each
 round polls, feeds the round's events and a tick through the session, types the line a resume offers
-once it is due (`offering`), says what it did to the holder and then shows it (`settle`), carries
-out an upgrade the round asked for, gives the holder a new base once its notes outgrew the last
-(`rebase`), and asks the name's end record to say what the daemon sees. A round that heard nothing,
-as one that only writes what a client is owed, steps nothing. A round that fails goes on with what
+once it is due (`offering`), lets go of the connections that only look past those it keeps
+(`letGo`), says what it did to the holder and then shows it (`settle`), carries out an upgrade the
+round asked for, gives the holder a new base once its notes outgrew the last (`rebase`), and asks
+the name's end record to say what the daemon sees. A round that heard nothing, as one that only
+writes what a client is owed, steps nothing. A round that fails goes on with what
 it read, and the loop naps after it and tells it (`Rounds.after`), never giving the session up for
 it. Once the session exits it gives the name up only once those its ending told have read it, its
 program has ended and the session's last writes are over, answering every request until then
@@ -1523,7 +1568,7 @@ def run (id : String) (rt : Rt M) : IO Unit := do
     let now ← monotonicMs
     rt := polled
     unless events.isEmpty && (M.wake rt.st).all (now < ·) do
-      rt ← offering (← pump rt (events ++ [.tick now])) events
+      rt ← letGo now (← offering (← pump rt (events ++ [.tick now])) events)
     rt ← upgradeAsked id (← settle rt)
     rt ← publish (← rebase rt) now
     rt := { rt with rounds := ← rt.rounds.after }

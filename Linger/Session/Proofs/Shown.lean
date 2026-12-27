@@ -251,7 +251,7 @@ theorem attaches_only (s : State) (ev : Event) (id : Nat)
     simp only [Rights.after] at after
     exfalso
     split at after
-    · split at after <;> simp at after
+    · simp at after
     · simp_all
   | malformed i =>
     simp only [Rights.after] at after

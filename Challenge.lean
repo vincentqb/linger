@@ -1043,6 +1043,12 @@ theorem writers_only_rejects_heir_first :
         Vt.Vt.quiesce Vt.Vt.Decodable := by
   sorry
 
+@[kills writers_only]
+theorem writers_only_rejects_turned_away :
+    ¬WritersOnly.of (Session.Machine.turnsAway Session.impl) Vt.Vt.getModes Vt.Vt.colCount
+        Vt.Vt.rowCount Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable := by
+  sorry
+
 theorem input_unrecorded : InputUnrecorded.of Session.impl := by sorry
 
 @[kills input_unrecorded]
@@ -5752,9 +5758,18 @@ theorem daemon_performs_model_rejects_restless :
 theorem bounded : App.Bounded.of Session.impl Session.process App.client Import.impl := by sorry
 
 @[kills bounded]
-theorem bounded_rejects_crowded :
-    ¬App.Bounded.of (Session.Machine.crowded Session.impl) Session.process App.client
-        Import.impl := by
+theorem bounded_rejects_admitting_all :
+    ¬App.Bounded.of Session.impl (Process.admitsAll Session.process) App.client Import.impl := by
+  sorry
+
+@[kills bounded]
+theorem bounded_rejects_letting_none :
+    ¬App.Bounded.of Session.impl (Process.letsNone Session.process) App.client Import.impl := by
+  sorry
+
+@[kills bounded]
+theorem bounded_rejects_letting_any :
+    ¬App.Bounded.of Session.impl (Process.letsAny Session.process) App.client Import.impl := by
   sorry
 
 @[kills bounded]

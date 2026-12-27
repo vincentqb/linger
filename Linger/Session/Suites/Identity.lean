@@ -200,6 +200,12 @@ private def freedRound (e : Env) (name : String) (starts : Nat) :
   let begun ← IO.mkRef []
   let letGo : IO Bool := do
     let freed ← releaseDaemon
+    -- a program another check starts holds a copy of the lock until its exec, as none a daemon
+    -- starts does once the daemon lets its lock go
+    if freed then
+      discard <|
+          await s!"the daemon lock of {name} to be free"
+            (return !(← lockHeld s!"{e.dir}/.locks/{name}.daemon"))
     if let some listener← listening.modifyGet (·, none) then
       close listener
       IO.FS.removeFile socket

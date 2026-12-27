@@ -1652,20 +1652,21 @@ poll waits until its earliest deadline (`Session.Poll.timeoutOf`); a pane's capt
 `Import.Resurrect.captureLimit`, 8 MiB; the most a daemon reads of the environment a command handed
 it is `Session.Start.handedCap`, 8 MiB, which it reads as `Session.Start.handedStep` does, a wait of
 `Q.handedWaitMs` for each part, holding no more than that and so making at most one wait more than
-that many bytes, whatever the command hands or withholds; a daemon reads a probe's answer a
-read of `Session.Upgrade.room` at a time and holds it as `Session.Upgrade.gather` does, never more
-of it than `Session.Upgrade.answerCap`, 4096 bytes; and an attach client reads its terminal as
-`Session.Attach.room` says, a whole read while the frames its connection has not taken are fewer
-than `Session.Attach.holdCap` bytes, 1 MiB, and none once they are as many, so that a daemon that
-reads nothing holds the terminal back, where what a person types waits, rather than the client,
-which drops none of it. -/
+that many bytes, whatever the command hands or withholds; a daemon takes no more connections than
+leave it holding `Session.maxClients`, 64, and lets go of those that only look past half as many
+(`Session.Peer.excess`), so that however many of them there are, one that acts, a kill among them,
+finds a place; a daemon reads a probe's answer a read of `Session.Upgrade.room` at a time and holds
+it as `Session.Upgrade.gather` does, never more of it than `Session.Upgrade.answerCap`, 4096 bytes;
+and an attach client reads its terminal as `Session.Attach.room` says, a whole read while the frames
+its connection has not taken are fewer than `Session.Attach.holdCap` bytes, 1 MiB, and none once
+they are as many, so that a daemon that reads nothing holds the terminal back, where what a person
+types waits, rather than the client, which drops none of it. -/
 @[expose, reducible]
 def Bounded {V S H P : Type} (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × H)) (step : S → Session.Event → S × List (Session.Effect P))
-    (peers : S → List Session.Peer) (fields : S → List (String × String))
-    (nextTick : S → Option Nat) (Q : Session.Process) (K : Client.Policy V)
-    (I : Import.Importer V) : Prop :=
-  Session.Bounds boot load step peers fields nextTick ∧
+    (fields : S → List (String × String)) (nextTick : S → Option Nat) (Q : Session.Process)
+    (K : Client.Policy V) (I : Import.Importer V) : Prop :=
+  Session.Bounds boot load step fields nextTick ∧
     Session.Offloop.Coalesces Q.ask Q.done ∧
     (∀ (R W : Type) (o : Session.Offloop R W) (w : W), Q.ask o w = Session.Offloop.askOf o w) ∧
     Capture.LocksToRead K.phases K.capture ∧
@@ -1678,7 +1679,10 @@ def Bounded {V S H P : Type} (boot : V → List (String × String) → List (Str
     (∀ seen, Session.Start.Handed.polls Q.handedStep ByteArray.empty seen ≤ Q.handedCap + 1) ∧
     Q.answerCap = Session.Upgrade.answerCap ∧
     Q.room = Session.Upgrade.room ∧
-    Q.gather = Session.Upgrade.gather ∧ ∀ held, Q.attachRoom held = Session.Attach.room held
+    Q.gather = Session.Upgrade.gather ∧
+    (∀ held, Q.attachRoom held = Session.Attach.room held) ∧
+    (∀ held, Q.admits held = Session.maxClients - held) ∧
+    ∀ peers, Q.lets peers = Session.Peer.excess peers
 
 /-- **What a command hands its daemon fits in what the daemon reads** (`handed_fits`), given whether
 an exec of a program with given words and environment starts it (`starts`, `Os.Exec.Within`) and

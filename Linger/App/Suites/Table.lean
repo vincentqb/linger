@@ -13,6 +13,7 @@ import Linger.Display.CoreSpec
 import Linger.Session.CoreCode.Checkpoint
 import Linger.Session.CoreCode.Wire
 import Linger.Session.WorldCode.Client
+import Linger.Session.WorldCode.Daemon.Loop
 import Linger.Target.Suites.Remote
 import Os.WorldCode
 import Terminal.CoreCode.Vt
@@ -43,17 +44,18 @@ table's, and a detach from elsewhere ends the command as it ends `attach`; when 
 input ends first, the table lets the session go, which runs on, and the command exits 0, as
 `serve` does. A saved session resumes, or shows its screen to a read-only table and
 stays saved, an ended one shows its final screen, and a `name@host` session is served through its
-host's `serve`, a fake host's transport. Through `linger serve`, `session/table` refuses params it
-does not take, refuses a target as `session/attach` does, and, read-only, refuses `session/input`
-and `session/resize` as a read-only `session/attach` does. In every pane the k-th frame carries k
-and a control's answer the number of the last frame written before it, each control answered once;
-every frame is one serve-table 2 admits; and every line is one JSON-RPC 2.0 object, in canonical
-text. -/
+host's `serve`, a fake host's transport. While as many read-only attaches watch a session as its
+daemon keeps, a table that types opens, and a read-only one is refused with the reason. Through
+`linger serve`, `session/table` refuses params it does not take, refuses a target as
+`session/attach` does, and, read-only, refuses `session/input` and `session/resize` as a read-only
+`session/attach` does. In every pane the k-th frame carries k and a control's answer the number of
+the last frame written before it, each control answered once; every frame is one serve-table 2
+admits; and every line is one JSON-RPC 2.0 object, in canonical text. -/
 
 namespace Linger.App.Suites.Table
 
 open Verify.Harness
-open Linger.App.Suites.Serve (Peer request at? textAt? errorOf answerOf named)
+open Linger.App.Suites.Serve (Peer request at? textAt? errorOf answerOf resultSaid named)
 open Linger.App.Serve.Table
 
 /-- Start `linger serve-table` with `args`, in the suite's namespace with the variables `extra`
@@ -539,25 +541,24 @@ private def unletChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
         catch _ =>
           pure ()
 
-/-- How long `heldDaemon` holds the writable attach it read first before it takes it: long enough
-that a watch its client starts at once attaches meanwhile, in a few round trips to the fixture. -/
+/-- How long `heldDaemon` holds the attach it read first before it takes it: long enough that a
+watch its client starts at once attaches meanwhile, in a few round trips to the fixture. -/
 def holdMs : Nat := 3000
 
-/-- A session's daemon at `socketPath` that holds the writable attach it reads first for `holdMs`
-before it takes it, as a daemon that reads another client's attach first does, and answers `info`
-on every connection as this linger's daemon does, of a terminal of 80×24. A read-only attach that
-comes before it took the writable one is taken first: with `end`, the session ends then, seen by
-that attach alone, which is told it ended (status 6), so the daemon deletes the session's
-checkpoint, `ckptPath`, as one does once a client saw the ending, and is gone, its socket removed
-and every connection closed, the writable attach never let in; with `detach`, a detach comes then,
-which closes that attach's connection, the only one attached, and the writable attach is let in
-after, its repaint sent. With no such attach by the hold's end, `end` is gone then, the session
-having ended unseen, its checkpoint kept, and `detach` lets the writable attach in, then, at the
-next read-only attach, closes every connection, as a detach closes every attached one. It ends with
-5 when a read-only attach came before it took the writable one, at once with `end`, and with
-`detach` once the client leaves or `outlastMs` passed; 3 when `end` was gone at the hold's end; 4
-when `detach` closed both; and 1 when no writable attach came, or nothing came after, under the
-hang guard. -/
+/-- A session's daemon at `socketPath` that holds the attach it reads first, a table's own, for
+`holdMs` before it takes it, as a daemon that reads another client's attach first does, and answers
+`info` on every connection as this linger's daemon does, of a terminal of 80×24. Another attach, as
+the table's watch, that comes before it took the first is taken before it: with `end`, the session
+ends then, seen by that attach alone, which is told it ended (status 6), so the daemon deletes the
+session's checkpoint, `ckptPath`, as one does once a client saw the ending, and is gone, its socket
+removed and every connection closed, the first attach never let in; with `detach`, a detach comes
+then, which closes that attach's connection, the only one attached, and the first attach is let in
+after, its repaint sent. With no other attach by the hold's end, `end` is gone then, the session
+having ended unseen, its checkpoint kept, and `detach` lets the first attach in, then, at the next
+attach, closes every connection, as a detach closes every attached one. It ends with 5 when another
+attach came before it took the first, at once with `end`, and with `detach` once the client leaves
+or `outlastMs` passed; 3 when `end` was gone at the hold's end; 4 when `detach` closed both; and 1
+when no attach came, or nothing came after, under the hang guard. -/
 def heldDaemon (socketPath readyPath ckptPath mode : String) : IO UInt32 := do
   let lfd ← Os.Shell.unixListen socketPath
   Os.Shell.setNonblock lfd
@@ -580,10 +581,10 @@ def heldDaemon (socketPath readyPath ckptPath mode : String) : IO UInt32 := do
       catch _ =>
         pure ()
     let start ← Os.Shell.monotonicMs
-    -- the writable attach's connection and when its hold ends, once it came
+    -- the first attach's connection and when its hold ends, once it came
     let mut held : Option (UInt32 × Nat) := none
     let mut letIn := false
-    -- whether a read-only attach came before the writable one was taken
+    -- whether another attach came before the first was taken
     let mut early := false
     while (← Os.Shell.monotonicMs) < start + (if early then outlastMs else hangMs) do
       if let some (fd, due) := held then
@@ -625,7 +626,11 @@ def heldDaemon (socketPath readyPath ckptPath mode : String) : IO UInt32 := do
           | .info =>
             send fd (.infoReply fields.toUTF8.toList)
             send fd .done
-          | .attach .readOnly _ _ =>
+          | .attach _ _ _ =>
+            let some (heldFd, _) := held |
+              do
+                held := some (fd, (← Os.Shell.monotonicMs) + holdMs)
+                continue
             if !letIn then
               if mode == "end" then
                 send fd (.ended (.exited 6))
@@ -639,18 +644,11 @@ def heldDaemon (socketPath readyPath ckptPath mode : String) : IO UInt32 := do
               early := true
               Os.Shell.close fd
               conns.modify (·.filter (·.1 != fd))
-              if let some (heldFd, _) := held then
-                send heldFd repaint
-                letIn := true
+              send heldFd repaint
+              letIn := true
             else if !early then
               gone
               return 4
-          | .attach _ _ _ =>
-            if held.isNone then
-              held := some (fd, (← Os.Shell.monotonicMs) + holdMs)
-              if early then
-                send fd repaint
-                letIn := true
           | _ =>
             pure ()
     return if early then 5 else 1
@@ -816,6 +814,58 @@ private def readOnlyChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := d
     discard <| p.close
   finally
     reapOrKill p.child 1000
+
+/-- While as many read-only attaches watch a session as its daemon keeps, a table that types opens
+and shows what its keys do, and a read-only one is told why it is refused, as a watch of the
+session's screen through `serve` is. -/
+private def crowdChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
+  let script := "printf 'packed-ready'; read line; printf 'line:%s\\n' \"$line\"; read b"
+  let ready ← started e "packed" script "packed-ready"
+  let kept := Linger.Session.maxClients / 2
+  let watchers ← IO.mkRef ([] : List UInt32)
+  try
+    for _ in [:kept] do
+      let fd ← connectedOr "a watcher of packed" (← Os.Shell.unixConnect s!"{e.dir}/packed.sock")
+      watchers.modify (fd :: ·)
+      Linger.Session.Shell.Client.sendMsg fd (.attach .readOnly 80 24)
+    let full ←
+      await s!"packed to have {kept} watchers"
+          (return (← e.info "packed" "clients") == some (toString kept))
+    let p ← Pane.start panes e #["packed"]
+    let q ← Pane.start panes e #["--read-only", "packed"]
+    let r ← Peer.start e
+    try
+      let opened ← awaitShown p "packed-ready"
+      p.say (request 5 "ui/input" (typing "keys\r"))
+      expect (ready && full && opened && (← awaitShown p "line:keys"))
+          s!"a table that types opens while {kept} others watch the session, and shows what its \
+            keys do ({opened})"
+      let code ← awaitProcess q.child "the read-only serve-table of packed to end"
+      let err ← errors q
+      r.say
+          (request 1 "initialize"
+            (.obj
+              [("protocolVersion", .str "1"), ("clientInfo", .obj [("name", .str "table-suite")]),
+                ("capabilities", .obj [])]))
+      let _ ← r.answer 1
+      r.say (Linger.App.Suites.Serve.notification "initialized")
+      r.say (request 2 "session/screen" (named "packed"))
+      let watched ← r.answer 2
+      let said := resultSaid watched
+      let told := Linger.Session.Shell.Daemon.crowded
+      expect
+          (code == some 1 && has err told && answerOf watched == some ("notDone", "1") &&
+            said.any (has · told))
+          s!"a read-only table and a watch past them are told why they are refused ({code}, \
+            {err.trimAscii}, {answerOf watched}, {said})"
+      discard <| p.close
+      discard <| r.close
+    finally
+      for peer in [p, q, r] do
+        reapOrKill peer.child 1000
+  finally
+    for fd in ← watchers.get do
+      Os.Shell.close fd
 
 /-- A pane that comes late gets the latest screen in one frame, not what led to it. -/
 private def lateChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
@@ -1311,6 +1361,7 @@ def run : IO UInt32 :=
       resizedChecks panes e
       earlyChecks panes e
       readOnlyChecks panes e
+      crowdChecks panes e
       lateChecks panes e
       endChecks panes e
       floodChecks panes e

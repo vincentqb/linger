@@ -455,13 +455,11 @@ theorem step_blindHeld (s : State) (ev : Event) (hi : ∀ id bs, ev ≠ .msg id 
     step s.blindHeld ev = ((step s ev).1.blindHeld, (step s ev).2) := by
   cases ev with
   | connected id =>
-    simp only [step, List.any_map, Function.comp_def, List.length_map]
+    simp only [step, List.any_map, Function.comp_def]
     split
     · rfl
-    · split
-      · rfl
-      · simp only [State.blindHeld, List.map_append, List.map_cons, List.map_nil]
-        rfl
+    · simp only [State.blindHeld, List.map_append, List.map_cons, List.map_nil]
+      rfl
   | msg id m =>
     simp only [step]
     rw [client?_blindHeld]

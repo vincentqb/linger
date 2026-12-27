@@ -291,7 +291,7 @@ private def chunkCap : Nat := 65536
 /-- How many lines the holder keeps open at once, more than the clients a session lets in
 (`maxClients`). One more waits at the keyboard for one of them to close, and what is typed on it
 with it. -/
-def linesCap : Nat := 64
+def linesCap : Nat := 2 * Linger.Session.maxClients
 
 /-- The holding once its channel also owes `bytes`: joined to the chunk before them while both are
 small, so that small words go in one write, and else a chunk of their own, which nothing copies. -/

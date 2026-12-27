@@ -14,10 +14,11 @@ public section
 
 What the headlines state of a session's daemon apart from its state machine
 (`Linger.Session.Process`): what a kill asks of its program (`Stop.askOf`) and how the program's end
-is told (`Event.programEnd`), how long it drains its connections, how long its poll waits, what it
-makes of the signals its signal pipe carried (`stopOf`), when a poll round asks after its program's
-end (`asksOf`), what it does at the end of a poll round (`endOfRound`), how it naps and tells its
-log after a poll round that failed, never giving its session up for that (`Failures`), and how it
+is told (`Event.programEnd`), how long it drains its connections, how many it takes in a poll round
+and which it lets go of at the round's end (`Peer.excess`), how long its poll waits, what it makes
+of the signals its signal pipe carried (`stopOf`), when a poll round asks after its program's end
+(`asksOf`), what it does at the end of a poll round (`endOfRound`), how it naps and tells its log
+after a poll round that failed, never giving its session up for that (`Failures`), and how it
 decides its off-loop writes (`Linger.Session`); what a look at a name's socket whose connect failed
 comes to, what one ask of a daemon's `info` tells of it, what a start and a resume of a name come
 to, how a request's ticket decides whether its program runs, whatever save holds its session, and
@@ -50,8 +51,10 @@ namespace Linger.Session
 `asksOf`, `resumes` a resume's plan `Start.resumePlan`, `saved` a start's reading of its look at a
 checkpoint `Start.savedOf`, `firstSave` how its first checkpoint is placed `Start.firstSave`, `runs`
 the daemon's decision `Start.proceeds`, `begins` its decision `Start.begins`, `keeps` its decision
-`Start.keeps` and `programEnv` the environment `Start.programEnv` gives for this linger's version,
-which the pure code calls by those names and the `WorldCode` modules through the bundle. -/
+`Start.keeps`, `admits` the places a daemon has left of `maxClients`, `lets` the connections it
+keeps no place for, `Peer.excess`, and `programEnv` the environment `Start.programEnv` gives for
+this linger's version, which the pure code calls by those names and the `WorldCode` modules through
+the bundle. -/
 @[expose]
 def process : Process where
   stop := Stop.askOf
@@ -108,6 +111,8 @@ def process : Process where
   replyMs := replyMs
   again := Start.asksAgain
   attachRoom := Attach.room
+  admits held := maxClients - held
+  lets := Peer.excess
   takeover := Takeover.next
   lateMs := Disk.lateMs
   fenceDecides := Disk.decides

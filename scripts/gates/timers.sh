@@ -58,12 +58,14 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     with no timeout, and waits for its daemon as `send` does; `wait`
 #     looks at a held name every 20 ms for at most heldNameMs (45 s) from the look that first
 #     found it so, as `Wait.decide` says, and at a name a daemon of another runtime directory
-#     holds once a second, never past its deadline, while that daemon holds it, which it does
-#     until its session ends; and `kill` waits for its daemon's answer and then for the end of the
+#     holds, or whose daemon let the wait go (`Peer.excess`), every waitAgainMs (1 s), never past
+#     its deadline, while that daemon holds it, which it does until its session ends; and `kill`
+#     waits for its daemon's answer and then for the end of the
 #     program it asked to end, as `Kill.decide` says, with no deadline, since a program saves its
 #     work then, saying what it waits for once each has lasted tellMs (1 s): it wakes for what
 #     its daemon sends, and looks again 20 ms later (`pause`) at a name that a process holds and no
-#     daemon answers for.
+#     daemon answers for, or whose daemon let the look go, and waitAgainMs later once it told what
+#     it waits for.
 #   App/WorldCode/Remote: a remote attach's or table's bridge, the client's connection, with no
 #     timeout: it wakes only for what the client sends and its leaving; and, once the client let
 #     it go, the relay of what it sent and then the host's end, each every 20 ms for at most endMs
@@ -163,7 +165,8 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     is free, each stepping every event (`endedRound`): until those its ending told read it, for at
 #     most drainTimeoutMs (10 s) (`drain`), and until its last writes are over and its program has
 #     ended, with no deadline but when it has held the name for lateMs, as it then says what it
-#     waits for (`release`); a writer's thread that could not start, tried
+#     waits for, and at least until twice waitAgainMs after it last let a `wait` go, which looks
+#     again meanwhile (`release`); a writer's thread that could not start, tried
 #     again at a deadline of the loop's poll and never after a nap, as long after each try that
 #     failed (`Process.restartAfter`, `Writers.restart`); a worker's start, for what its holder
 #     tells it, and an upgrade's last look, for the rest of what it told, with no timeout, since a
@@ -216,7 +219,8 @@ Linger/App/WorldCode/Api.lean: discard <| nap deadline 20
 Linger/App/WorldCode/Api.lean: let _ ← poll #[stdinFd] #[POLLIN] (-1)
 Linger/App/WorldCode/Api.lean: let revs ← poll #[stdinFd, fd] #[POLLIN, POLLIN] (-1)
 Linger/App/WorldCode/Api.lean: discard <| nap (first + Linger.App.client.heldNameMs) 20
-Linger/App/WorldCode/Api.lean: discard <| nap (deadline.elim next (min next)) 1000
+Linger/App/WorldCode/Api.lean: discard <| nap (deadline.elim next (min next)) Daemon.waitAgainMs
+Linger/App/WorldCode/Api.lean: discard <| nap ((← monotonicMs) + Daemon.waitAgainMs) Daemon.waitAgainMs
 Linger/App/WorldCode/Api.lean: pause 20
 Linger/App/WorldCode/Remote.lean: let revents ← poll #[fd] #[POLLIN] 0
 Linger/App/WorldCode/Remote.lean: let _ ← poll #[ours] #[POLLIN] (-1)

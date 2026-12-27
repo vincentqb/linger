@@ -1644,7 +1644,8 @@ private def previousChecks (e : Env) (p : Peer) : IO Unit := do
 /-- A daemon for the checks of the `info` fence, at `{base}.sock`, until `{base}.stop` exists. It
 answers each connection's `info` with an 80 by 24 terminal at this linger's wire level and then
 `done`, as a daemon answers it once it stepped every frame before it, and an attach with a
-synchronized repaint of `FENCED-SCREEN`. A writable attach then does what `{base}.phase` says, and
+synchronized repaint of `FENCED-SCREEN`. Each of the first two writable attaches, which a check
+opens, a later one being the watch of the table it opened, then does what `{base}.phase` says, and
 writes the phase to `{base}.ack` once it does it: `read`, or no phase, reads the connection,
 writing to `{base}.record` a line for each input, with its text, each size and each `info`, before
 it answers what follows; `mute` reads and records as `read` does, but answers no `info`, as a
@@ -1666,7 +1667,8 @@ def fenceDaemon (base : String) : IO UInt32 := do
     let handle ← IO.FS.Handle.mk s!"{base}.record" .append
     handle.putStrLn line
     handle.flush
-  -- how many connections attached writable so far, which tells the first from the later ones
+  -- how many connections attached writable so far, which tells the first and the second from the
+  -- later ones
   let writables ← IO.mkRef 0
   let serveOne (fd : UInt32) : IO Unit := do
     let send (m : Linger.Session.Wire.Msg) : IO Unit := do
@@ -1675,8 +1677,8 @@ def fenceDaemon (base : String) : IO UInt32 := do
       catch _ =>
         pure ()
     let mut dec : Linger.Session.Wire.Decoder := {}
-    -- whether the connection attached writable, which the phases steer, and whether it was the
-    -- first to
+    -- whether the connection was one of the first two to attach writable, which the phases steer,
+    -- and whether it was the first
     let mut writable := false
     let mut first := false
     let mut acked := ""
@@ -1726,9 +1728,10 @@ def fenceDaemon (base : String) : IO UInt32 := do
               send (.infoReply fields.toUTF8.toList)
               send .done
           | .attach mode _ _ =>
-            writable := mode == .writable
-            if writable then
-              first := (← writables.modifyGet fun n => (n, n + 1)) == 0
+            if mode == .writable then
+              let earlier ← writables.modifyGet fun n => (n, n + 1)
+              writable := earlier < 2
+              first := earlier == 0
             send
                 (.output
                   (Terminal.Render.syncBegin ++ "FENCED-SCREEN".toUTF8.toList ++

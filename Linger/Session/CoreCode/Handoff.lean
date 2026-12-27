@@ -567,9 +567,8 @@ def scanFits : Mediation.Scan → Bool
   | _ => true
 
 /-- Whether a session keeps the bounds every state a daemon runs keeps (`bounded_iff`): at most
-`maxClients` connections and `maxFields` fields, and the scanner within its caps. -/
-def bounded (s : State) : Bool :=
-  decide (s.clients.length ≤ maxClients) && decide (s.fields.length ≤ maxFields) && scanFits s.scan
+`maxFields` fields, and the scanner within its caps. -/
+def bounded (s : State) : Bool := decide (s.fields.length ≤ maxFields) && scanFits s.scan
 
 /-- Whether a session holds its connections as every state a boot's trace holds them
 (`held_iff`): one record under each identifier, each attached one ranked below the next attach. -/

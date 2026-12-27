@@ -22,11 +22,11 @@ def AnswersTrue.of {V W Plan : Type} (store : Session.Checkpoint.Store V) (I : I
   AnswersTrue store I K M.outcomeFields M.endingFields afterSave
 
 /-- **What linger bounds** (`Bounded`), of a session machine `M`: how it boots, loads a handoff and
-steps, its connections, the record fields its snapshot holds and the tick it asks for. -/
+steps, the record fields its snapshot holds and the tick it asks for. -/
 @[expose, reducible]
 def Bounded.of {V Plan : Type} (M : Session.Machine V Plan) (Q : Session.Process)
     (K : Client.Policy V) (I : Import.Importer V) : Prop :=
-  Bounded M.boot M.load M.step M.peers M.own M.wake Q K I
+  Bounded M.boot M.load M.step M.own M.wake Q K I
 
 /-- **A resume restores the session** (`ResumeRestores`), of a session machine `M`: how it boots
 and steps, the terminal a boot starts from, and the terminal, record fields and directory its

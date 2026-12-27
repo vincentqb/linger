@@ -22,10 +22,10 @@ namespace Linger.Session
 
 open Linger.Session.Wire (Msg)
 
-/-- Most connections a session holds; a session refuses and closes one more. The daemon
-stops accepting at the same count. -/
+/-- Most connections a daemon holds; one more waits in its socket's queue until one of them leaves
+(`Process.admits`). -/
 @[expose]
-def maxClients : Nat := 16
+def maxClients : Nat := 64
 
 /-- Most fields a session's record holds of its own, its starter, its description and an import's
 provenance: booting keeps only the first this many restored fields. -/
@@ -109,6 +109,22 @@ that has no size of its own, 0 in either, as a watch has, and as a terminal has 
 size, of either mode. -/
 @[expose]
 def Peer.follows (c : Peer) : Bool := c.attached && (c.cols == 0 || c.rows == 0)
+
+/-- Whether a connection only looks: it attached read-only, or it waits for the session's end and
+never attached. -/
+@[expose]
+def Peer.looks (c : Peer) : Bool := if c.attached then c.mode == .readOnly else c.waiting
+
+/-- **The connections a daemon lets go of**, of those its session holds, in the order they came: of
+those that only look (`Peer.looks`) it keeps half of what it holds at most (`maxClients`), the
+attached ones first, and each kind in the order it came, and lets the others go, so that however
+many look, one that acts finds a place. A `wait` let go asks again. -/
+@[expose]
+def Peer.excess (peers : List Peer) : List Nat :=
+  (((peers.filter fun c => c.looks && c.attached) ++
+            peers.filter fun c => c.looks && !c.attached).drop
+        (maxClients / 2)).map
+    (·.id)
 
 /-- Whether a message from a connection with the record `c` is a request that expects a reply: an
 attach, a kill, an `info`, as `ls` and `rename` ask, a capture (`screen`, `history`), a `wait`, an
@@ -803,20 +819,16 @@ def Rights.read : Rights → List Wire.Msg → Rights
     if r.mode == .readOnly || !r.attached then Rights.read r rest else ⟨false, r.mode⟩
   | r, _ :: rest => Rights.read r rest
 
-/-- **The rights of the connection `id` after an event**, at a state whose records `client?` finds
-and which holds `count` connections: a connection the session holds no record of gains a writer's
-rights, unattached, when it connects while the session holds fewer than `maxClients`; a message
-from it gives it the rights `Rights.read` gives that message from its record's; a writer's
-`detachAll` from another connection detaches it; bytes its framer cannot read leave it none; its
-close ends its rights; and no other event changes them. -/
+/-- **The rights of the connection `id` after an event**, at a state whose records `client?` finds:
+a connection the session holds no record of gains a writer's rights, unattached, when it connects,
+however many others the session holds; a message from it gives it the rights `Rights.read` gives
+that message from its record's; a writer's `detachAll` from another connection detaches it; bytes
+its framer cannot read leave it none; its close ends its rights; and no other event changes them. -/
 @[expose]
-def Rights.after (client? : Nat → Option Peer) (count : Nat) (ev : Event) (id : Nat) :
-    Option Rights :=
+def Rights.after (client? : Nat → Option Peer) (ev : Event) (id : Nat) : Option Rights :=
   match ev with
   | .connected i =>
-    if i == id && (client? id).isNone then
-      if count < maxClients then some ⟨false, .writable⟩ else none
-    else (client? id).map Rights.of
+    if i == id && (client? id).isNone then some ⟨false, .writable⟩ else (client? id).map Rights.of
   | .msg i m =>
     if i == id then (client? id).map fun c => Rights.read (Rights.of c) [m]
     else
@@ -1264,8 +1276,7 @@ def WritersOnly {V S W T Plan : Type} [DecidableEq Plan]
                   (step s (.malformed id)).2.all (Effect.only id)) &&
               (client? s id).all
                 (fun _ => !Unknown.is m || (step s (.msg id m)).2 == [Unknown.refusal id]) &&
-              (client? (step s ev).1 id).map Rights.of ==
-                Rights.after (client? s) (roster s).length ev id &&
+              (client? (step s ev).1 id).map Rights.of == Rights.after (client? s) ev id &&
               ((roster (step s ev).1).map (·.id)).isSublist ((roster s).map (·.id) ++ ev.joins) &&
               (step s ev).2.filterMap Effect.ptySize ==
                 (bif Trace.unended pre then Size.owed (modes s) (client? s) (roster s) (size s) ev

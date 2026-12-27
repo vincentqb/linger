@@ -11,6 +11,7 @@
 # after which its answer tells what a look that failed tells and the next answer looks again; a
 # cadence, which says only how often linger looks and decides nothing: serve's sampler's next
 # listing, sampleMs (1 s), the next ask of a daemon that a look told nothing of, askAgainMs (20 ms),
+# a `wait`'s next look at a name whose daemon tells it nothing, waitAgainMs (1 s),
 # a daemon's next try at a connection it could not accept, acceptRetryMs (1 s), its next round after
 # one that failed, or a holder's next worker once
 # two in a row failed, napMs (100 ms, doubling up to napCapMs, a second), and as long its next try
@@ -36,7 +37,7 @@ dl_patient="$(sed -n '/^def Patient /,/^$/p' Linger/App/CoreSpec.lean \
   | sed -E 's/^Os[.]hangMs ≤ //; s/ = $//; s/^.*[.]//' | sort -u)"
 [ -n "$dl_patient" ] || fail "Linger/App/CoreSpec.lean's \`Patient\` holds no field to the hang bound or to a wait linger states"
 dl_windows='listingMs titleSampleMs remoteQueryTimeoutMs lookMs'
-dl_cadences='sampleMs askAgainMs acceptRetryMs napMs napCapMs reapWaitMs sliceMs'
+dl_cadences='sampleMs askAgainMs waitAgainMs acceptRetryMs napMs napCapMs reapWaitMs sliceMs'
 dl_notices='lateMs tellMs'
 dl_keys='escapeMs'
 dl_cleanups='endGraceMs'
@@ -77,9 +78,8 @@ for dl_listed in $dl_windows $dl_cadences $dl_notices $dl_keys $dl_cleanups $dl_
     | grep -Eq "(def|abbrev) ([[:alnum:]_]+[.])*$dl_listed : |^[^:]+:[0-9]+:[[:space:]]+$dl_listed : " \
     || fail "scripts/gates/deadlines.sh lists $dl_listed, which the program no longer defines"
 done
-# Each wait the program's code spells as a number, with its reason: `wait`'s next look at a name a
-# daemon of another runtime directory holds, which holds it while its session runs there, once a
-# second, a cadence; the picker's poll, every 50 ms, a cadence; its listing each second, a cadence;
+# Each wait the program's code spells as a number, with its reason: the picker's poll, every 50 ms,
+# a cadence; its listing each second, a cadence;
 # the stop of a listing command it no longer wants, a second after SIGTERM, cleanup after a
 # verdict; serve's writer's look whether its output has room for a piece of a line, every 200 ms,
 # a cadence, since the silence after which it gives up is `Client.replySilenceMs`, the hang bound;
@@ -97,8 +97,7 @@ dl_sites="$(code_grep '(monotonicMs[)]|[^[:alnum:]_.]now) [+] (if [^[:space:]]+ 
     ':!packages/*/WorldCode/Checks.lean' ':!packages/*/WorldCode/Checks/*' ':!packages/*/Challenge.lean' \
     ':!packages/*/Solution.lean' ':!packages/*/Theorems/*' \
   | sed -E 's/^([^:]+):[0-9]+:[[:space:]]*/\1: /')"
-expected_sites='Linger/App/WorldCode/Api.lean: let next := (← monotonicMs) + 1000
-Linger/App/WorldCode/Serve.lean: let revents ← poll #[stdoutFd] #[POLLOUT] 200
+expected_sites='Linger/App/WorldCode/Serve.lean: let revents ← poll #[stdoutFd] #[POLLOUT] 200
 Linger/Selector/WorldCode.lean: let ready ← poll fds events 50
 Linger/Selector/WorldCode.lean: nextListing := (← monotonicMs) + 1000
 Linger/Selector/WorldCode.lean: Os.Shell.Command.stop pending 1000

@@ -524,14 +524,7 @@ theorem step_untold (s : State) (ev : Event) (unended : s.ended = none)
     rcases closed_effects s cid _ h with h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
   | connected cid =>
     simp only [step]
-    split
-    · simp
-    split
-    · intro h
-      simp only [List.mem_cons, List.not_mem_nil, or_false] at h
-      rcases h with h | h <;> cases h
-      exact tells
-    · simp
+    split <;> simp
   | ptyOut chunk =>
     rw [step_ptyOut_effects]
     intro h
@@ -891,8 +884,6 @@ theorem step_heard (s : State) (ev : Event) (id : Nat)
     simp only [step]
     split
     · exact fun _ => heard
-    split
-    · exact fun _ => heard
     · intro _
       simp only [State.client?, List.find?_append] at heard ⊢
       cases h : s.clients.find? (·.id == id) with
@@ -1027,10 +1018,10 @@ public theorem trace_wait_waiting (vt : Vt.Vt) (fields metadata : List (String �
       true := by
   have connected :
       (trace step (State.boot vt fields metadata) [.connected id]).1.client? id = some { id } := by
-    simp [trace, step, State.boot, State.client?, maxClients]
+    simp [trace, step, State.boot, State.client?]
   exact
     trace_msg_wait_waiting vt fields metadata [.connected id] (by simp [Event.ends]) id []
-      connected (by simp [trace, step, State.boot, State.client?, onMsg, State.setClient, maxClients])
+      connected (by simp [trace, step, State.boot, State.client?, onMsg, State.setClient])
       (by simp)
 
 /-! ## What a session does as an event ends it -/
@@ -1645,9 +1636,7 @@ theorem step_stops_only (s : State) (ev : Event) (stops : (step s ev).2.any Effe
     rcases closed_effects s id e mem with rfl | rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases se
   | connected id =>
     simp only [step] at stops
-    split at stops
-    · simp at stops
-    · split at stops <;> simp [Effect.stops] at stops
+    split at stops <;> simp at stops
   | ptyOut chunk =>
     rw [step_ptyOut_effects] at stops
     obtain ⟨e, mem, se⟩ := List.any_eq_true.mp stops
@@ -1720,9 +1709,7 @@ theorem step_hangsUp_only (s : State) (ev : Event)
     rcases closed_effects s id _ mem with h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
   | connected id =>
     simp only [step] at mem
-    split at mem
-    · simp at mem
-    · split at mem <;> simp at mem
+    split at mem <;> simp at mem
   | ptyOut chunk =>
     rw [step_ptyOut_effects] at mem
     rcases List.mem_append.mp mem with mem | mem
@@ -1827,9 +1814,7 @@ theorem step_saves_only (s : State) (ev : Event) :
            rfl | rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases de
   | connected id =>
     simp only [step]
-    split
-    · simp
-    · split <;> simp [Effect.saves, Effect.drops]
+    split <;> simp
   | ptyOut chunk =>
     rw [step_ptyOut_effects]
     have quiet :
@@ -2096,7 +2081,7 @@ theorem step_afterEnd (s : State) (ended : s.ended.isSome = true) (ev : Event) :
   | closed id => simp [step, ended]
   | connected id =>
     simp only [step]
-    split <;> (try split) <;> simp [Effect.afterEnd]
+    split <;> simp
   | ptyOut chunk =>
     rw [step_ptyOut_effects, List.all_eq_true]
     intro eff mem

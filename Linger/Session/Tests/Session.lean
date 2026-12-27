@@ -662,14 +662,29 @@ example :
        refused.1.clients.length == base.1.clients.length) = true := by
   native_decide
 
-/-- The 17th client is refused (`maxClients` = 16). -/
+/-- A session turns no connection away for how many it holds: past as many waiters as a daemon
+holds connections, a kill still asks the program to end. -/
 example :
-    (let evs := (List.range 17).map Input.connected
-     let (s, effs) := run evs
-     s.clients.length == 16
-       && effs.contains (.close 16)
-       && effs.any (fun e => match e with | .send 16 (.err _) => true | _ => false))
-      = true := by native_decide
+    (let waiters :=
+        (List.range maxClients).flatMap fun id => [Input.connected id, .bytes id (encode .wait)]
+     let (s, waited) := run waiters
+      let (s', effs) := run [.connected maxClients, .bytes maxClients (encode .kill)] s
+      waited.isEmpty && s'.clients.length == maxClients + 1 &&
+        effs == [.stopProgram, .close maxClients]) =
+      true := by
+  native_decide
+
+/-- Of the connections that only look a daemon keeps half of `maxClients`, those that attached
+before those that wait, and lets the others go; one that attached to type and one that asked for
+nothing yet it never lets go. -/
+example :
+    (let waits : List Peer := (List.range 40).map fun id => { id, waiting := true }
+     let watch : Peer := { id := 40, attached := true, mode := .readOnly }
+      let acts : List Peer := [{ id := 41, attached := true, waiting := true }, { id := 42 }]
+      Peer.excess (waits ++ watch :: acts) == (List.range 40).drop 31 &&
+        (Peer.excess (waits.take 32 ++ acts)).isEmpty) =
+      true := by
+  native_decide
 
 /-- A repeated `.connected` under an open identifier leaves that connection's one record as it
 was and asks nothing. -/
@@ -677,14 +692,6 @@ example :
     (let (s1, _) := run [.connected 1, .bytes 1 (encode (.attach .writable 80 24))]
      let (s2, effs) := run [.connected 1] s1
      s2.clients.length == 1 && (s2.client? 1).any (·.attached) && effs.isEmpty) = true := by
-  native_decide
-
-/-- At the cap, a repeated `.connected` under an open identifier still asks nothing: the refusal
-a new connection gets there would hang up the open one. -/
-example :
-    (let (s1, _) := run ((List.range 16).map Input.connected)
-     let (s2, effs) := run [.connected 3] s1
-     s2.clients.length == 16 && effs.isEmpty) = true := by
   native_decide
 
 /-- A malformed frame (oversize length claim) gets the client dropped,

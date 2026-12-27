@@ -2739,6 +2739,24 @@ types, without bound. The headline that linger bounds what it holds rejects it. 
 @[expose]
 def readsAhead (P : Process) : Process := { P with attachRoom := fun _ => Attach.readCap }
 
+/-- A wrong process: its daemon takes every connection that comes, however many it holds, so that
+it has no descriptor left for its saves. The headline that linger bounds what it holds rejects
+it. -/
+@[expose]
+def admitsAll (P : Process) : Process := { P with admits := fun _ => maxClients }
+
+/-- A wrong process: its daemon lets no connection go, so that once as many commands wait for its
+session's end as it holds connections, no other command reaches the session, a kill among them. The
+headline that linger bounds what it holds rejects it. -/
+@[expose]
+def letsNone (P : Process) : Process := { P with lets := fun _ => [] }
+
+/-- A wrong process: its daemon lets go of the connections past half of what it holds whatever they
+do, a person's attach among them. The headline that linger bounds what it holds rejects it. -/
+@[expose]
+def letsAny (P : Process) : Process :=
+  { P with lets := fun peers => (peers.drop (maxClients / 2)).map (·.id) }
+
 /-- A wrong process: its daemon listens on what `P`'s lists, and TCP port 8080 besides
 (`Session.listensTcp`). The headline that linger listens on no IP port rejects it. -/
 @[expose]
@@ -4484,11 +4502,16 @@ every command answers truly rejects it. -/
 def silent {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
   { M with outcomeFields := fun _ => [] }
 
-/-- A wrong machine: `M`, every state of which holds one connection more than a session admits. The
-headline about what linger bounds rejects it. -/
+/-- A wrong machine: `M`, but it turns a connection away while it holds another, as one that counts
+its connections turns a kill away once as many wait for its end as it takes. The headline that
+states what a connection may do rejects it. -/
 @[expose]
-def crowded {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
-  { M with peers := fun _ => List.replicate (maxClients + 1) ({ id := 0 } : Peer) }
+def turnsAway {V Plan : Type} (M : Machine V Plan) : Machine V Plan :=
+  { M with
+    step := fun s ev =>
+      match ev with
+      | .connected id => if (M.peers s).isEmpty then M.step s ev else (s, [.close id])
+      | _ => M.step s ev }
 
 /-- A wrong machine: `M`, the snapshot of every state of which holds one record field more than a
 session keeps, but one whose screen is 80 columns wide (`cols`), which holds none. The headline

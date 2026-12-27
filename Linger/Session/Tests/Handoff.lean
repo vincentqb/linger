@@ -116,10 +116,11 @@ example :
       true := by
   native_decide
 
-/-- More connections than `maxClients` are refused. -/
+/-- However many connections a session holds, its handoff loads whole: how many it takes is the
+daemon's to decide (`Process.admits`). -/
 example :
-    refused { attached with clients := (List.range (maxClients + 1)).map fun id => { id } } =
-      true := by
+    let s := { attached with clients := (List.range (maxClients + 1)).map fun id => { id } }
+    taken s = some (Handoff.encode s world) := by
   native_decide
 
 /-- The value of a lower-case hex digit. -/

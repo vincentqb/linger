@@ -1,9 +1,11 @@
 module
 
 public import Verify.Harness
+import Linger.App.CoreCode.Client
 import Linger.Session.CoreCode.Checkpoint
 import Linger.Session.CoreCode.Record
 import Linger.Session.WorldCode.Client
+import Linger.Session.WorldCode.Daemon.Loop
 import Linger.Session.CoreCode.Wire
 
 public section
@@ -23,12 +25,16 @@ DAEMON-side, not by `Client.attach`'s guards:
   drops a watcher's input (`onMsg_input_readonly`), so removing either changes
   no observable byte. They are defence in depth.
 
-So: do not add a check here claiming to catch B or C. It cannot. -/
+So: do not add a check here claiming to catch B or C. It cannot.
+
+More connections that only look than a daemon keeps, commands that wait and read-only attaches, keep
+no command that acts from the session (`crowdChecks`). -/
 
 namespace Linger.Session.Suites.Watch
 
 open Verify.Harness
 open Linger.Display.Status (Status)
+open Linger.Session (maxClients)
 
 /-- Whether `drawn` is the redraw `first`, then the title a redraw writes after it, if any
 (`Terminal.Title.ansi`: `OSC 2 ;`, a payload with no control character, and `BEL`), and then the
@@ -254,6 +260,141 @@ def checkpointChecks (e : Env) : IO Unit := do
     chooser.bye
     e.killAll #["saved", "no-match", "--read-only"]
 
+/-! ## Connections that only look keep nobody out -/
+
+/-- A program that echoes each line it reads after `got-`, and exits 7 once its terminal hangs
+up. -/
+private def echoes : String :=
+  "trap 'exit 7' HUP; echo up; while read -r line; do echo \"got-$line\"; done; exit 7"
+
+/-- Whether a terminal shows, by the deadline `due`, what an attach draws first and then what its
+session's program answers to a line typed there. -/
+private def types (person : Client) (due : Nat) : IO Bool := do
+  let left : IO Nat := return due - (← Os.Shell.monotonicMs)
+  let drawn ←
+    person.awaitText (← IO.mkRef ByteArray.empty) (hasBytes · Terminal.Render.syncEnd) (what :=
+        "an attach beside a crowd to draw its first frame") (ms := ← left)
+  if !drawn then
+    return false
+  person.type "typed\r"
+  person.awaitNeedle "got-typed" (← left)
+
+/-- However many commands wait for one session's end, more than its daemon holds connections, an
+attach, a send, a capture, a rename and a kill each work while they do, all within one hang guard;
+and each `wait` then says how that session ended, though another starts under its name at once. -/
+private def waitsKeepNobodyOut (e : Env) : IO Unit := do
+  let e ← e.apart "waits"
+  let crowd := maxClients + 6
+  let waits ← IO.mkRef ([] : List Beside)
+  try
+    let (began, _, _) ← e.cli #["start", "crowd", "/bin/sh", "-c", echoes]
+    let some served ← e.served "crowd" | throw (IO.userError "no daemon answered for 'crowd'")
+    let worker := served.worker.getD served.holder
+    let before := (← socketsHeld worker.pid).getD 0
+    -- each says that it waits for the stopped worker, so every one has found the session before a
+    -- command below renames it, and all of them then come at once
+    try
+      discard <| worker.signal Os.Shell.sigstop
+      for _ in [:crowd] do
+        let wait ← e.beside #["wait", "crowd"]
+        waits.modify (wait :: ·)
+      for wait in ← waits.get do
+        discard <| wait.says (Linger.App.client.waitingSays "crowd" false)
+    finally
+      discard <| worker.signal Os.Shell.sigcont
+      served.close
+    discard <|
+        await s!"the daemon to hold {maxClients / 2} waits"
+          (return (← socketsHeld worker.pid).all (before + maxClients / 2 ≤ ·))
+    let due := (← Os.Shell.monotonicMs) + hangMs
+    let run (args : Array String) : IO (Option UInt32 × String) := do
+      let did ← e.cliTimeout args (due - (← Os.Shell.monotonicMs))
+      return (did.map (·.1), (did.map (·.2.1)).getD "")
+    let person ← e.spawn #["attach", "crowd"]
+    let typed ← types person due
+    let (sendRc, _) ← run #["send", "crowd", "sent\n"]
+    let sent ← person.awaitNeedle "got-sent" (due - (← Os.Shell.monotonicMs))
+    let (captureRc, screen) ← run #["capture", "crowd"]
+    let (renameRc, _) ← run #["rename", "crowd", "later"]
+    person.bye
+    expect
+        (began == 0 && typed && sendRc == some 0 && sent && captureRc == some 0 &&
+          has screen "got-sent" &&
+          renameRc == some 0)
+        s!"an attach, a send, a capture and a rename each work while {crowd} commands wait for the \
+          session's end (attach {typed}, send {sendRc}, capture {captureRc}, rename {renameRc})"
+    let waiting := (← (← waits.get).filterM fun wait => return !(← wait.ended)).length
+    let (killRc, _) ← run #["kill", "later"]
+    -- a start gives up on a name whose session is still writing its last to a slow disk
+    let mut startRc : Option UInt32 := none
+    while killRc == some 0 && startRc != some 0 && (← Os.Shell.monotonicMs) < due do
+      startRc := (← run #["start", "later", "/bin/sh", "-c", "exec sleep 600"]).1
+    let ends ←
+      if killRc == some 0 then
+        (← waits.get).mapM (·.finish "a wait for the killed session to end")
+      else
+        pure []
+    let answers := (ends.map (·.1)).eraseDups
+    expect (waiting == crowd && killRc == some 0 && startRc == some 0 && answers == [some 7])
+        s!"a kill works while they wait, and each says how that session ended, though another \
+          starts under its name at once ({waiting} waited, kill {killRc}, start {startRc}, \
+          {answers}, {(ends.map (·.2)).eraseDups})"
+  finally
+    for wait in ← waits.get do
+      reapOrKill wait.child 0
+    e.killAll #["crowd", "later"]
+
+/-- Of more read-only attaches than a daemon keeps, those that came first stay, each other is told
+why it is let go, and an attach that types still gets in. -/
+private def watchersKeepNobodyOut (e : Env) : IO Unit := do
+  let e ← e.apart "watchers"
+  let kept := maxClients / 2
+  let over := 8
+  let watchers ← IO.mkRef ([] : List Client)
+  try
+    let (began, _, _) ← e.cli #["start", "crowd", "/bin/sh", "-c", echoes]
+    for _ in [:kept + over] do
+      let watcher ← e.spawn #["attach", "--read-only", "crowd"]
+      watchers.modify (watcher :: ·)
+    -- whether each watcher that ended was told why, and its exit status
+    let gone ← IO.mkRef ([] : List (Bool × Int64))
+    let reapGone : IO Unit := do
+      for watcher in ← watchers.get do
+        let status ← Os.Shell.waitpidNohang watcher.pid
+        if status != -1 then
+          let said ← drainStr watcher.fd hangMs
+          gone.modify ((has said Linger.Session.Shell.Daemon.crowded, status) :: ·)
+          Os.Shell.close watcher.fd
+          watchers.modify (·.filter (·.pid != watcher.pid))
+    discard <|
+        await s!"{over} watchers to be let go" do
+          reapGone
+          return (← gone.get).length ≥ over
+    let person ← e.spawn #["attach", "crowd"]
+    let typed ← types person ((← Os.Shell.monotonicMs) + hangMs)
+    reapGone
+    let told ← gone.get
+    let clients ← e.info "crowd" "clients"
+    person.bye
+    expect (began == 0 && typed && clients == some (toString (kept + 1)))
+        s!"an attach types while {kept + over} others watch the session, of which its daemon keeps \
+          {kept} (start {began}, {typed}, {clients} clients)"
+    expect (told.length == over && told.all (· == (true, 1)))
+        s!"each watcher past them is told why it is let go ({told.length}, {told.eraseDups})"
+  finally
+    for watcher in ← watchers.get do
+      watcher.bye (sendDetach := false)
+    e.killAll #["crowd"]
+
+/-- Neither commands that wait for a session's end nor read-only attaches, however many, keep a
+command that acts from the session. -/
+def crowdChecks (e : Env) : IO Unit := do
+  waitsKeepNobodyOut e
+  watchersKeepNobodyOut e
+
+/-- The crowd half of the watch suite alone, as `suites watch crowd` runs it. -/
+def runCrowd : IO UInt32 := Env.suite "watch-crowd" crowdChecks
+
 /-- The checkpoint half of the watch suite alone, as `suites watch checkpoint` runs it. -/
 def runCheckpoint : IO UInt32 := Env.suite "watch-checkpoint" checkpointChecks
 
@@ -434,6 +575,7 @@ def run : IO UInt32 :=
         "read-only attach exits 1 when its daemon disappears"
     lost.bye (sendDetach := false)
     e.killAll #["w", "w-seen"]
+    crowdChecks e
     checkpointChecks e
 
 end Linger.Session.Suites.Watch

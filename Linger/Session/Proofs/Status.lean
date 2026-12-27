@@ -63,7 +63,7 @@ theorem step_progress_kept (s : State) (ev : Event) (out : ∀ chunk, ev ≠ .pt
       exact (closeClient_unseen s id).1
   | ptyOut chunk => exact absurd rfl (out chunk)
   | connected id =>
-    unfold step; dsimp only; split <;> (try split) <;> rfl
+    unfold step; dsimp only; split <;> rfl
   | closed id => exact (closeClient_unseen s id).1
   | childExited o => simp only [step, conclude]
   | stopped o => simp only [step, conclude]
@@ -123,7 +123,7 @@ theorem step_unseen_raised (s : State) (ev : Event) (out : ∀ chunk, ev ≠ .pt
       exact (closeClient_unseen s id).2.symm.trans h
   | ptyOut chunk => exact absurd rfl (out chunk)
   | connected id =>
-    revert h; unfold step; dsimp only; split <;> (try split) <;> exact fun x => x
+    revert h; unfold step; dsimp only; split <;> exact fun x => x
   | closed id => exact (closeClient_unseen s id).2.symm.trans h
   | childExited o =>
     revert h; simp only [step, conclude]; exact fun x => x

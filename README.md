@@ -24,6 +24,10 @@ connection before the answer. After a second it says so once: `no answer from se
 waiting for it`, when it has asked for nothing that changes the session, or `asked session 'NAME',
 which has not answered yet; waiting for it`. Ctrl-C leaves it, and `timeout 5 linger ...` bounds it
 in a script. Only a view goes on without the daemon: `ls` lists its session with the status `?`.
+A daemon serves 64 clients at once and keeps 32 of those that only look, the read-only attaches and
+`serve`'s watches first and then the `linger wait`s, so that whoever types, sends, captures or kills
+finds a place however many look. One that watches past them is refused, `32 clients already watch
+this session`; a `wait` past them looks at the session once a second, and answers as the others do.
 What you type at an attach, Ctrl-C included, goes straight to the process that holds the session's
 program, and so reaches the program while the rest of the session is busy, stopped or starting
 again. Once the program has 4 MiB of it yet to read, the client holds up to 1 MiB more and then
