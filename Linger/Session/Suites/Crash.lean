@@ -623,7 +623,8 @@ private def withinEnding (e : Env) : IO Unit := do
 /-- A session that a stop signal ended while its program runs on, ignoring the hang-up, killed and
 then left by its worker's end: the kill discarded what the ending kept, and the next worker, which
 asks the ending's writes again, discards it as well, so that the name keeps nothing to resume once
-the program has ended. -/
+the program has ended. The kill waits for the program with the next worker as well, and the person
+leaves it before the program ends, so that what is left then is what the workers left. -/
 private def discarded (e : Env) : IO Unit := do
   let name := "discarded"
   let path := s!"{e.dir}/{name}.ckpt"
@@ -638,28 +639,34 @@ private def discarded (e : Env) : IO Unit := do
       let saved ←
         await s!"the session {name} to end saved, its checkpoint written"
             (return (← endOf e name) == some (.saved 15) && (← System.FilePath.pathExists path))
-      let (killRc, _, killErr) ← e.cli #["kill", name]
+      let kill ← e.beside #["kill", name]
       let dropped ←
         await s!"the kill to discard what {name} left" (return !(← System.FilePath.pathExists path))
       let killed ← killWorker e served.holder.pid
       -- the next worker answers of the session as it ended
       let answered := has (← e.out #["capture", name]) "up"
       let next ← workerOf served.holder.pid
+      let told ← kill.says (killWaits name)
+      discard <| signalChild kill.child.pid 2
+      let (killRc, killErr) ← kill.finish s!"the kill of {name} a person left to end"
       let runs ← program.alive
       discard <| program.signal sigkill
       let free ← await s!"the holder of {name} to end" (hasEnded served.holder.pid)
       let left ← System.FilePath.pathExists path
       let state ← e.field name "state"
       expect
-          (startRc == 0 && up && saved && killRc == 0 && dropped && killed.isSome && answered &&
+          (startRc == 0 && up && saved && told && killRc == some (128 + 2) && dropped &&
+            killed.isSome &&
+            answered &&
             next.isSome &&
             next != killed &&
             runs &&
             free &&
             !left &&
             state != some "resumable")
-          s!"a kill of a session that ended saved discards it for the workers that follow as well \
-            ({killRc} {killErr.trimAscii}, {killed}, {next}, {free}, {left}, {state})"
+          s!"a kill of a session that ended saved waits for its program across the workers that \
+            follow, and discards it for them as well (told={told}, {killRc} {killErr.trimAscii}, \
+            {killed}, {next}, {free}, {left}, {state})"
     finally
       program.close
       served.close

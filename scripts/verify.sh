@@ -377,7 +377,7 @@ if [ -d /proc/self ]; then
   agent_skips=0 resume_skips=0 robust_skips=0 title_skips=0 quiet_skips=0 upgrade_skips=0
   interop_skips=0 overview_skips=0 remote_skips=0 crash_skips=0
 else
-  agent_skips=3 resume_skips=4 robust_skips=9 title_skips=1 quiet_skips=4 upgrade_skips=1
+  agent_skips=3 resume_skips=4 robust_skips=10 title_skips=1 quiet_skips=4 upgrade_skips=1
   interop_skips=1 overview_skips=4 remote_skips=1 crash_skips=4
 fi
 # A check of an opt-out of transparent huge pages reads /proc only on a kernel with them: the
@@ -419,11 +419,11 @@ fi
 # shellcheck disable=SC2086  # each skip count is a number
 ./.lake/build/bin/suites --suites \
   manager:174 delivery:64 attach:153:$attach_skips agent:92:$agent_skips \
-  resume:98:$resume_skips watch:57 title:19:$title_skips graphics:9 robust:87:$robust_skips \
+  resume:98:$resume_skips watch:57 title:19:$title_skips graphics:9 robust:90:$robust_skips \
   interop:78:$interop_skips recipes:35 status:51 terminal:41 overview:80:$overview_skips \
   remote:106:$remote_skips shells:3 identity:82 \
   quiet:7:$quiet_skips upgrade:63:$upgrade_skips crash:27:$crash_skips keyboard:21 rename:24 \
-  api:13 serve:94:$serve_skips table:49 takeover:9:$takeover_skips \
+  api:13 serve:95:$serve_skips table:49 takeover:9:$takeover_skips \
   || fail "live suites (see $logs/linger-*.out)"
 defaults_after="$(default_listing)"
 if [ "$defaults_after" != "$defaults_before" ]; then

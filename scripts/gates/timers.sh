@@ -63,9 +63,10 @@ ed_n="$(code_count '(^|[^[:alnum:]_.])drain(Str)?[[:space:]]+[^[:space:]]+[[:spa
 #     waits for its daemon's answer and then for the end of the
 #     program it asked to end, as `Kill.decide` says, with no deadline, since a program saves its
 #     work then, saying what it waits for once each has lasted tellMs (1 s): it wakes for what
-#     its daemon sends, and looks again 20 ms later (`pause`) at a name that a process holds and no
-#     daemon answers for, or whose daemon let the look go, and waitAgainMs later once it told what
-#     it waits for.
+#     its daemon sends and as its daemon hangs up, which one whose session a signal ended does as
+#     it gives the name up (`Client.awaitClosed`), and looks again 20 ms (`pause`) after a look
+#     that did not end it, as at a name that a process holds and no daemon answers for or whose
+#     daemon let the look go, and waitAgainMs later once it told what it waits for.
 #   App/WorldCode/Remote: a remote attach's or table's bridge, the client's connection, with no
 #     timeout: it wakes only for what the client sends and its leaving; and, once the client let
 #     it go, the relay of what it sent and then the host's end, each every 20 ms for at most endMs

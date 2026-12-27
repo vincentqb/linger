@@ -771,6 +771,15 @@ def heldReads (e : Env) : IO Unit := do
   let saved := "held-saved"
   let seen := "held-seen"
   let missing := "held-missing"
+  -- end a session's program and wait until its daemon lets the name go, which it holds for its last
+  -- writes after it lists the session as ended
+  let finish (name : String) : IO Bool := do
+    e.typeIn name #["echo held-$((6*7)); exec sh -c 'exit 5'"]
+    let ended ← await s!"{name} to be listed as ended" (return (← e.state name) == .exitedBad)
+    let freed ←
+      await s!"the daemon of {name} to let its name go"
+          (return (← heldLocks (System.FilePath.mk e.dir)).isEmpty)
+    return ended && freed
   try
     -- a crashed daemon's name, whose record says it runs and whose session no save holds, as a
     -- daemon that crashed before its boot's save landed leaves it: once a listing removed its
@@ -797,8 +806,7 @@ def heldReads (e : Env) : IO Unit := do
     -- leaves, says how it ended; a writable one, a typist's, then discards it and never runs it
     -- again, and a read-only one keeps it (`Recovery.visit`)
     for (name, options) in viewed do
-      e.typeIn name #["echo held-$((6*7)); exec sh -c 'exit 5'"]
-      let ended ← await s!"{name} to be listed as ended" (return (← e.state name) == .exitedBad)
+      let ended ← finish name
       let (hold, release) ← nameHold e.dir name
       let visit ←
         whileHeld hold release stopMs do
@@ -821,8 +829,7 @@ def heldReads (e : Env) : IO Unit := do
             ({visit.taken} {visit.released} {visit.outlasted} {shown}: {told.trimAscii})"
     -- a session whose program ended, seen by a typist: the discard once the typist leaves waits
     -- for the name, which another process took while it was shown
-    e.typeIn seen #["echo held-$((6*7)); exec sh -c 'exit 5'"]
-    let ended ← await s!"{seen} to be listed as ended" (return (← e.state seen) == .exitedBad)
+    let ended ← finish seen
     let client ← e.spawn #["attach", seen] 80 24
     let (shown, left) ←
       try
@@ -2594,6 +2601,120 @@ private def partedKill (e : Env) : IO Unit := do
     IO.FS.writeFile (file "go") ""
     daemon.close
 
+/-- Wait, under the hang guard, for a second in which the command `waiting`, which runs beside its
+check, and the processes `pids` wake three times at most, or for the command to end: how many times
+they woke in the last second it looked at, none where there is no `/proc`. A command that looks
+again and again, however briefly it sleeps in between, has no such second. -/
+private def quietSecond (what : String) (waiting : Beside) (pids : List UInt32) : IO (Option Nat) :=
+  do
+  let woke ← IO.mkRef (none : Option Nat)
+  discard <|
+      await what do
+        if ← waiting.ended then
+          return true
+        -- kept, a claim about time: that nothing wakes what waits, which only time passing shows
+        match ← (Quiet.wakeupsOver (waiting.child.pid :: pids) 1000).toBaseIO with
+        | .ok counted =>
+          woke.set counted
+          return counted.all (· ≤ 3)
+        | .error _ =>
+          -- a thread that ended between the listing and the read: look again
+          return false
+  woke.get
+
+/-- A kill of a session that a signal to its daemon ended says that it waits for the program, which
+ignores that signal and the hang-up and runs on, until a second kill ends it by force, when both
+answer 0 and leave no checkpoint or final screen (`kill_waits_for_program`). The first sleeps as it
+waits, as the daemon's two processes do (`quietSecond`), which only `/proc` shows: where there is
+none, that check says SKIP. -/
+private def outlivedKill (e : Env) : IO Unit := do
+  let name := "outlived-kill"
+  let (startRc, _, _) ←
+    e.cli #["start", name, "/bin/sh", "-c", "trap '' HUP TERM; echo up; exec sleep 1000"]
+  let up ← e.awaitCapture name "up"
+  let some served ← e.served name | throw (IO.userError s!"no daemon answered for '{name}'")
+  try
+    let some program ← e.program name | throw (IO.userError s!"no program of '{name}'")
+    try
+      let sent ← (served.worker.getD served.holder).signal 15
+      let saved ←
+        await s!"the daemon of {name} to say that a signal saved it"
+            (return sent && (← e.info name "saved") == some "15")
+      let first ← e.beside #["kill", name]
+      let told ← first.says (killWaits name)
+      let woke ← quietSecond s!"a second in which the kill of {name} sleeps" first served.pids
+      let waits := !(← first.ended) && !(← gone program)
+      let (secondRc, _, secondErr) ← e.cli #["kill", name]
+      let ended ← gone program
+      let (firstRc, firstErr) ← first.finish s!"the first kill of {name} to end"
+      let left ←
+        [".ckpt", ".final"].filterM fun ext => System.FilePath.pathExists s!"{e.dir}/{name}{ext}"
+      expect
+          (startRc == 0 && up && saved && told && waits && secondRc == 0 && ended &&
+            firstRc == some 0 &&
+            left.isEmpty)
+          s!"a kill of a session that a signal ended says that it waits for the program, which \
+            runs on, until a second ends that by force, and both answer done (saved={saved}, \
+            told={told}, waited={waits}, second {secondRc} {secondErr.trimAscii.toString.quote}, \
+            ended={ended}, first {firstRc} {firstErr.trimAscii.toString.quote}, left {left})"
+      expectMeasured woke.isSome (waits && woke.all (· ≤ 3))
+          s!"a kill that waits for a program that outlives its session sleeps, as the daemon it \
+            asked does (waited={waits}, woke {woke} times in 1 s)"
+    finally
+      program.close
+  finally
+    served.close
+    e.killAll #[name]
+
+/-- A kill that waits for its program as a signal to the daemon ends the session, which that signal
+saves to resume, waits on (`kill_waits_for_program`): the program saves its work and ends by itself,
+and only then does the kill answer 0, saying nothing more, having discarded what the signal saved,
+so that the name keeps nothing to resume. -/
+private def signalledKill (e : Env) : IO Unit := do
+  let name := "signalled-kill"
+  let file (what : String) := s!"{e.home}/{name}.{what}"
+  let ckpt := s!"{e.dir}/{name}.ckpt"
+  let (startRc, _, _) ←
+    e.cli
+        #["start", name, "/bin/sh", "-c",
+          s!"trap '' HUP TERM; : > {file "set"}; {untilExists e.home (file "go")}; \
+            echo work > {file "work"}; exit 4"]
+  let set ← awaitPath (file "set")
+  let some served ← e.served name | throw (IO.userError s!"no daemon answered for '{name}'")
+  try
+    let kill ← e.beside #["kill", name]
+    let told ← kill.says (killWaits name)
+    let sent ← served.holder.signal 15
+    let saved ←
+      await s!"the session {name} to end saved, its checkpoint written" do
+          return sent && (← e.info name "saved") == some "15" && (← System.FilePath.pathExists ckpt)
+    let woke ← quietSecond s!"a second in which the kill of {name} sleeps" kill served.pids
+    let waits := !(← kill.ended) && !(← System.FilePath.pathExists (file "work"))
+    let before ← kill.said.get
+    let began ← Os.Shell.monotonicMs
+    IO.FS.writeFile (file "go") ""
+    let (code, said) ← kill.finish s!"the kill of {name} to end"
+    -- a name held while its daemon exits is told once that lasted, as a slow host may make it
+    let quiet := said == before || (← Os.Shell.monotonicMs) - began ≥ Linger.App.Api.tellMs
+    let work := (← readText (file "work")).trimAscii.toString
+    let left ←
+      [".ckpt", ".final"].filterM fun ext => System.FilePath.pathExists s!"{e.dir}/{name}{ext}"
+    let (resumeRc, _, resumeErr) ← e.cli #["resume", name]
+    expect
+        (startRc == 0 && set && told && saved && waits && code == some 0 && quiet &&
+          work == "work" &&
+          left.isEmpty &&
+          resumeRc == Linger.Os.Answer.code .notFound)
+        s!"a kill that waits as a signal ends its session waits on until the program ends by \
+          itself, says nothing more, and leaves nothing to resume (told={told}, saved={saved}, \
+          waited={waits}, woke {woke} times in 1 s, kill {code} {said.trimAscii.toString.quote}, \
+          quiet={quiet}, work {work.quote}, left {left}, resume {resumeRc} \
+          {resumeErr.trimAscii.toString.quote})"
+  finally
+    IO.FS.writeFile (file "go") ""
+    served.close
+    e.killAll #[name]
+
 /-- The line a command that would begin a daemon for `name` says when that daemon gave up its
 claim of the name's locks, which another process held throughout its wait, `verb` saying what it
 would have done. -/
@@ -3609,6 +3730,7 @@ def run : IO UInt32 :=
           lateClaim (← e.apart "late-claim"), lateSuccessor (← e.apart "late-successor"),
           lostKill (← e.apart "lost-kill"), stalledKill (← e.apart "stalled-kill"),
           leftKill (← e.apart "left-kill"), partedKill (← e.apart "parted-kill"),
+          outlivedKill (← e.apart "outlived-kill"), signalledKill (← e.apart "signalled-kill"),
           unheldStart (← e.apart "unheld-start"), lateBegin (← e.apart "late-begin"),
           lateResumeBegin (← e.apart "late-begin-resume"), stoppedClaim (← e.apart "stopped-claim"),
           fullQueue (← e.apart "full"), quietWait (← e.apart "quiet-wait"),

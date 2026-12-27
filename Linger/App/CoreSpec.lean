@@ -1369,7 +1369,7 @@ ending linger did not see or on a name held with no daemon answering for `K.held
 on a held name while it may, and, until its deadline, looks again with no held time to keep at a
 name a daemon of another runtime directory holds, which it holds for as long as its session runs
 there (`Wait.Heard.elsewhere`); a kill answers done exactly when the session it asked gave the name
-up or its daemon says that its session ended, holding the name only for its last writes
+up or its daemon says that its program ended, holding the name only for its last writes
 (`Kill.Heard.ended`), and else looks again, whatever the time, so that it never answers that a
 session did not end, and what it says of each look is `Kill.says`; a send answers done exactly when
 its daemon confirmed all it wrote, answering with `done` each `info` request it wrote after its
@@ -1784,21 +1784,26 @@ def DiskWaitsBounded {V : Type} (P : Session.Process) (K : Client.Policy V) : Pr
 
 /-- **A kill waits for its program and for nothing else** (`kill_waits_for_program`), of a session
 machine, how it boots, how it loads a handoff and its transition, observed through the record an
-identifier finds (`client?`) and its connections (`peers`), and of the daemon's process (`P`): a
-command asks its session's daemon again only after a look that told nothing of the daemon
-(`P.heard`), so that whatever a look tells ends its asking; the daemon's loop hands each call that
-may wait to a writer's thread, waits for one, and naps after a failed round, for at most half the
-time a look waits for its answer (`P.replyMs`); at every state before the session ended a writer's
-kill asks exactly the stop and closes its connection; and at every such state, however long after a
-kill and whatever came between, the program's end after a kill tells at once how the session ended
-and asks for its end record, as the ending's effects say, no write to a disk before it
-(`Session.Ending.effects`). -/
+identifier finds (`client?`) and its connections (`peers`), of the daemon's process (`P`) and of
+linger's client (`K`): a kill answers once the daemon it asked tells that its program ended, and
+looks again when the daemon tells an ending its program may outlive (`Session.Ending.outlived`), as
+a signal to the daemon gives, so that `done` never leaves the program running; a command asks its
+session's daemon again only after a look that told nothing of the daemon (`P.heard`), so that
+whatever a look tells ends its asking; the daemon's loop hands each call that may wait to a writer's
+thread, waits for one, and naps after a failed round, for at most half the time a look waits for its
+answer (`P.replyMs`); at every state before the session ended a writer's kill asks exactly the stop
+and closes its connection; and at every such state, however long after a kill and whatever came
+between, the program's end after a kill tells at once how the session ended and asks for its end
+record, as the ending's effects say, no write to a disk before it (`Session.Ending.effects`). -/
 @[expose, reducible]
 def KillWaits {V S W Plan : Type} (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × W)) (step : S → Session.Event → S × List (Session.Effect Plan))
-    (client? : S → Nat → Option Session.Peer) (peers : S → List Session.Peer)
-    (P : Session.Process) : Prop :=
-  (∀ look, P.again look = true → P.heard look = none) ∧
+    (client? : S → Nat → Option Session.Peer) (peers : S → List Session.Peer) (P : Session.Process)
+    (K : Client.Policy V) : Prop :=
+  (∀ e : Session.Ending,
+      K.killHears e = Kill.hears e ∧
+        K.kill (K.killHears e) = if e.outlived then .again else .answer .done) ∧
+    (∀ look, P.again look = true → P.heard look = none) ∧
     (∀ c : Session.Loop.Call, ∃ w ∈ P.writers, P.callOn c = some w) ∧
     (∀ (c : Session.Loop.Call) (ms : Nat), P.awaits c = .upTo ms → 2 * ms ≤ P.replyMs) ∧
     2 * P.failedNapCapMs ≤ P.replyMs ∧

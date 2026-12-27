@@ -2378,9 +2378,10 @@ private def savingSignalChecks (e : Env) : IO Unit := do
   e.killAll #[name]
 
 /-- A kill of a session a signal saved, whose program ignores the hang-up and still runs, discards
-what the signal saved at once, since the session has ended (`stops_exactly`), and asks the program
-to end once more; the next kill ends it by force, and the daemon, which held the name for the
-program, lets it go. Its directory is its own (`Env.apart`). -/
+what the signal saved at once, since the session has ended (`stops_exactly`), asks the program to end
+once more and waits for it (`kill_waits_for_program`); the next kill ends it by force, both answer
+that it is done, and the daemon, which held the name for the program, lets it go. Its directory is
+its own (`Env.apart`). -/
 private def stubbornSignalChecks (e : Env) : IO Unit := do
   let name := "stubborn-signal"
   let set := s!"{e.home}/{name}.set"
@@ -2392,15 +2393,18 @@ private def stubbornSignalChecks (e : Env) : IO Unit := do
   try
     let sent ← daemon.signal 15
     let recorded ← awaitPath s!"{e.dir}/{name}.end"
-    let (firstRc, _, _) ← e.cli #["kill", name]
-    let discarded := !(← System.FilePath.pathExists s!"{e.dir}/{name}.ckpt")
-    let runsOn := !(← hasEnded program.pid)
+    let first ← e.beside #["kill", name]
+    let discarded ←
+      await s!"the first kill of {name} to discard what the signal saved"
+          (return !(← System.FilePath.pathExists s!"{e.dir}/{name}.ckpt"))
+    let runsOn := !(← hasEnded program.pid) && !(← first.ended)
     let (secondRc, _, _) ← e.cli #["kill", name]
     let ended ← await s!"the program of {name} to end" (hasEnded program.pid)
     let gone ←
       await s!"the daemon of {name} to end" (return !(← daemon.alive) || (← hasEnded daemon.pid))
+    let (firstRc, _) ← first.finish s!"the first kill of {name} to end"
     expect
-        (startRc == 0 && trapped && sent && recorded && firstRc == 0 && discarded && runsOn &&
+        (startRc == 0 && trapped && sent && recorded && firstRc == some 0 && discarded && runsOn &&
           secondRc == 0 &&
           ended &&
           gone)

@@ -6168,36 +6168,44 @@ theorem disk_waits_bounded_rejects_hour_probe :
 theorem disk_waits_bounded_rejects_hour_claim :
     ¬App.DiskWaitsBounded (Process.claimsForAnHour Session.process) App.client := by sorry
 
-theorem kill_waits_for_program : App.KillWaits.of Session.impl Session.process := by sorry
+theorem kill_waits_for_program : App.KillWaits.of Session.impl Session.process App.client := by
+  sorry
+
+@[kills kill_waits_for_program]
+theorem kill_waits_for_program_rejects_unwaited :
+    ¬App.KillWaits.of Session.impl Session.process (App.Client.killsUnwaited App.client) := by sorry
 
 @[kills kill_waits_for_program]
 theorem kill_waits_for_program_rejects_asks_forever :
-    ¬App.KillWaits.of Session.impl (Process.asksForever Session.process) := by sorry
+    ¬App.KillWaits.of Session.impl (Process.asksForever Session.process) App.client := by sorry
 
 @[kills kill_waits_for_program]
 theorem kill_waits_for_program_rejects_saves_on_loop :
-    ¬App.KillWaits.of Session.impl (Process.savesOnLoop Session.process) := by sorry
+    ¬App.KillWaits.of Session.impl (Process.savesOnLoop Session.process) App.client := by sorry
 
 @[kills kill_waits_for_program]
 theorem kill_waits_for_program_rejects_looks_long :
-    ¬App.KillWaits.of Session.impl (Process.looksLong Session.process) := by sorry
+    ¬App.KillWaits.of Session.impl (Process.looksLong Session.process) App.client := by sorry
 
 @[kills kill_waits_for_program]
 theorem kill_waits_for_program_rejects_hour_nap :
-    ¬App.KillWaits.of Session.impl (Process.napsForAnHour Session.process) := by sorry
+    ¬App.KillWaits.of Session.impl (Process.napsForAnHour Session.process) App.client := by sorry
 
 @[kills kill_waits_for_program]
 theorem kill_waits_for_program_rejects_exits :
-    ¬App.KillWaits.of (Session.Machine.killExits Session.impl) Session.process := by sorry
+    ¬App.KillWaits.of (Session.Machine.killExits Session.impl) Session.process App.client := by
+  sorry
 
 @[kills kill_waits_for_program]
 theorem kill_waits_for_program_rejects_untold :
-    ¬App.KillWaits.of (Session.Machine.without Effect.tells Session.impl) Session.process := by
+    ¬App.KillWaits.of (Session.Machine.without Effect.tells Session.impl) Session.process
+        App.client := by
   sorry
 
 @[kills kill_waits_for_program]
 theorem kill_waits_for_program_rejects_recorded_early :
-    ¬App.KillWaits.of (Session.Machine.recordsAlways Session.impl) Session.process := by sorry
+    ¬App.KillWaits.of (Session.Machine.recordsAlways Session.impl) Session.process App.client := by
+  sorry
 
 theorem talk_exact (read : List UInt8 → List UInt8) (kept : Os.Channel.Kept read) :
     Hold.TalkExact Session.talk Session.eventNotes Session.wire read := by sorry

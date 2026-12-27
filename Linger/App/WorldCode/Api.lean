@@ -253,7 +253,7 @@ private def noSession (env : Env) (name : String) : IO Found := do
 /-- How long a session's daemon, or a kill's session, says nothing before a command tells the person
 at the command line what it waits for: a second, so that a command whose daemon answers at once
 tells nothing. It decides nothing: the command waits on. -/
-private def tellMs : Nat := 1000
+def tellMs : Nat := 1000
 
 /-- **How a command waits for the daemon of the session `name`** (`Client.Waiting`): as long as the
 daemon says nothing, telling once, after `tellMs` of that, that it waits, and whether it had `asked`
@@ -285,8 +285,8 @@ private def paneLine (name : String) : String :=
 
 /-- Whether a daemon's `info` answer says that its session ended, as the process reads an answer
 (`Process.heard`): it gives the fields of an ending, a program's `exit` or a saved session's
-`saved`. A daemon whose session ended holds the name only until its last writes are over
-(`Session.Disk.Fence.release`). -/
+`saved`. A daemon whose session ended holds the name only until its program has ended too and its
+last writes are over (`Session.Disk.Fence.release`). -/
 private def endedIn (info : List (String × String)) : Bool :=
   Linger.Session.process.heard (.answered info) == some .ended
 
@@ -1532,13 +1532,19 @@ private def attentionSample (own : String) (since : Nat)
   return { summary := Linger.Display.status.summary (statuses.map (·.2)), statuses,
            known := Linger.Display.Alert.known known starts, alerts }
 
-/-- What an attach finds that tells how a session ended, as its daemon reported it: its
-program's ending, or `saved` with the signal for a session a signal to its daemon saved; an older
-daemon's status is the program's. -/
+/-- How a session ended, as its daemon reported it: its program's ending, or `saved` with the signal
+for a session a signal to its daemon saved; an older daemon's status is of a program that ended, and
+does not say how. -/
+private def endingTold : Client.Ending → Linger.Session.Ending
+  | .outcome outcome => .program outcome
+  | .saved signal => .saved signal
+  | .status _ => .program .unknown
+
+/-- What an attach finds that tells how a session ended, as its daemon reported it (`endingTold`);
+an older daemon's status is the program's. -/
 private def endingFound : Client.Ending → Found
-  | .outcome outcome => .ended (.program outcome)
-  | .saved signal => .ended (.saved signal)
   | .status status => .status status
+  | ending => .ended (endingTold ending)
 
 /-- Bytes a reply carries that a request does not show. -/
 private def unshown (_ : ByteArray) : IO Unit := pure ()
@@ -3363,13 +3369,14 @@ private def askEnd (env : Env) (s : Names.Ref) (m : Msg) (held : IO Unit) : IO (
     return none
 
 /-- One look at the session `id`'s name for `kill`, once its daemon has taken the request to end
-the session (`Kill.Heard`), which waits for the session's end until `due`, when that is given, and
+the session (`Kill.Heard`), which waits for the program's end until `due`, when that is given, and
 else for as long as it takes: no process holds the name; the daemon `kill` asked, whose `info`
-reported the start `asked`, answers for it as itself, saying that its session ended (`endedIn`), as
-it does while it holds the name for its last writes, or tells how it ended as that comes, as it
-tells a `wait`, and has not by `due`; another daemon answers for it; or a process holds it that
-`kill` cannot tell from the one it asked, as one that answers nothing by `due` or whose connection
-is lost. -/
+reported the start `asked`, answers for it as itself and tells how the session ended, as it tells a
+`wait`, from which `kill` hears whether the program ended (`Kill.hears`), or has not told it by
+`due`; another daemon answers for it; or a process holds it that `kill` cannot tell from the one it
+asked, as one that answers nothing by `due` or whose connection is lost. The daemon of a session
+that a signal to it ended tells so at once, though the program may run on, and closes the connection
+as it gives the name up, once the program ended: the look waits for that (`Client.awaitClosed`). -/
 private def look (id : String) (asked : Option (String × String)) (due : Option Nat) :
     IO Kill.Heard := do
   if
@@ -3392,11 +3399,12 @@ private def look (id : String) (asked : Option (String × String)) (due : Option
       | .ok info =>
         if startOf info != some start then
           return .newer
-        if endedIn info then
-          return .ended
         match ← Client.oneShotOn fd .wait unshown waiting (untilDone := false) with
-        | .exited _ =>
-          return .ended
+        | .exited ending =>
+          let heard := Linger.App.client.killHears (endingTold ending)
+          if heard == .asked then
+            Client.awaitClosed fd waiting
+          return heard
         | .silent =>
           return .asked
         | .lost _ =>
@@ -3416,21 +3424,23 @@ to end as closing its terminal would, and, of a session a kill already asked to 
 (`Session.Stop.askOf`); it tells whoever is attached or waiting how the program ended once it did,
 records that and gives the name up. So the session has ended once no process holds the name, once a
 newer session does, which can take it only after that, and it says so, or once the daemon it asked
-says that its session ended, which a daemon says while it holds the name only for its last writes,
-and which discards what the session left itself. The daemon it asks is the one that answers its
-`info` on the same connection (`askEnd`), told by the start it reports (`startOf`). It waits for
-that end as long as the program takes, since a program saves its work then: after `tellMs` it tells
-the person at the command line what it waits for, once each, and a person who leaves it leaves the
-program ending. Once no process holds the name, what a program that ended by itself as the kill came
-left, its final screen and, when nobody saw it end, its checkpoint, is discarded, keeping how it
-ended. With no daemon, the kill discards the newest of what the name keeps and is `done`
-(`discardKept`, `kept_alike`): a save, whose end record then says that a kill discarded it; the
-screen of a session whose program ended, seen or not, keeping how it ended for `wait` and `ls`; how
-a program ended, when that is all the name keeps, which then says that a kill discarded it; and the
-latest tmux-resurrect save's pane of the name, which the end record a kill leaves hides
-(`Source.dismiss`), each holding the name, which another process may hold while it reads, for up to
-`Wait.heldNameMs`. A name that keeps nothing is `missing`; a refusal, or a name another process
-still holds then, says why and is `refused`. -/
+says that its program ended, which a daemon says while it holds the name only for its last writes,
+and which discards what the session left itself. A daemon that says that a signal to it ended the
+session says nothing of the program, which may run on, and holds the name until that ends
+(`Kill.hears`). The daemon it asks is the one that answers its `info` on the same connection
+(`askEnd`), told by the start it reports (`startOf`). It waits for that end as long as the program
+takes, since a program saves its work then: it tells the person at the command line what it waits
+for, once each, when that has lasted `tellMs`, and a person who leaves it leaves the program ending.
+Once no process holds the name, what a program that ended by itself as the kill came left, its final
+screen and, when nobody saw it end, its checkpoint, is discarded, keeping how it ended. With no
+daemon, the kill discards the newest of what the name keeps and is `done` (`discardKept`,
+`kept_alike`): a save, whose end record then says that a kill discarded it; the screen of a session
+whose program ended, seen or not, keeping how it ended for `wait` and `ls`; how a program ended,
+when that is all the name keeps, which then says that a kill discarded it; and the latest
+tmux-resurrect save's pane of the name, which the end record a kill leaves hides (`Source.dismiss`),
+each holding the name, which another process may hold while it reads, for up to `Wait.heldNameMs`. A
+name that keeps nothing is `missing`; a refusal, or a name another process still holds then, says
+why and is `refused`. -/
 private def cmdKill (env : Env) (m : Msg) (s : Names.Ref) : IO Found := do
   let told ← IO.mkRef ([] : List Kill.Heard)
   -- tell what a look heard, as the kill waits, once
@@ -3459,9 +3469,11 @@ private def cmdKill (env : Env) (m : Msg) (s : Names.Ref) : IO Found := do
           discard <| discardSaved s.id
         return found
       | .again =>
-        if due.all (· ≤ (← monotonicMs)) then
+        let now ← monotonicMs
+        if due.any (· ≤ now) then
           waits heard
-          due := none
+        -- what it has yet to tell, as a name held while its daemon exits, it tells once that lasted
+        due := if (← told.get).contains heard then none else some (due.getD (now + tellMs))
         pause 20
     return .unknown
   | none =>

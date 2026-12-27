@@ -685,8 +685,15 @@ that what a clock decides of a daemon's disk fits every client's patience reject
 def Client.waitsOnTakerBriefly {V : Type} (K : Client.Policy V) : Client.Policy V :=
   { K with takenWaitMs := 1000 }
 
-/-- A wrong client: one whose `kill` takes the daemon it asked, saying that its session ended, for
-one whose session runs (`Kill.Heard.asked`), so that a kill of a session that holds its name for its
+/-- A wrong client: one whose `kill` takes any ending its session's daemon tells for its program's,
+so that a kill of a session that a signal to its daemon ended answers that it is done while the
+program runs on. The headline that a kill waits for its program rejects it. -/
+@[expose]
+def Client.killsUnwaited {V : Type} (K : Client.Policy V) : Client.Policy V :=
+  { K with killHears := fun _ => .ended }
+
+/-- A wrong client: one whose `kill` takes the daemon it asked, saying that its program ended, for
+one whose program runs (`Kill.Heard.asked`), so that a kill of a session that holds its name for its
 last writes waits for them, where linger's answers that it is done; it otherwise decides as `K`'s
 does. The headline that what linger says of an ending is what happened
 rejects it. -/

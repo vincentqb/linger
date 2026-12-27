@@ -30,6 +30,10 @@ theorem client_wait : client.wait = Wait.decide Wait.heldNameMs := rfl
 @[simp]
 theorem client_kill : client.kill = Kill.decide := rfl
 
+/-- linger's `kill` hears in an ending its session's daemon tells what `Kill.hears` does. -/
+@[simp]
+theorem client_killHears : client.killHears = Kill.hears := rfl
+
 /-- linger's `kill` says of a look what `Kill.says` does. -/
 @[simp]
 theorem client_killSays : client.killSays = Kill.says := rfl

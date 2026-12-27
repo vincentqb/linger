@@ -1067,13 +1067,13 @@ namespace Linger.App.Kill
 /-- What one look at a name tells `kill` once the daemon it asked to end the session has taken the
 request: who holds the name now. A daemon gives its name up only once its session has ended, and
 another session can take the name only after that, so a name no process holds, one a newer
-session holds, or the daemon it asked saying that its session ended, means that the session `kill`
+session holds, or the daemon it asked saying that its program ended, means that the session `kill`
 asked to end has ended. -/
 inductive Heard where
   /-- No process holds the name: the session `kill` asked to end gave it up. -/
   | free
-  /-- The daemon `kill` asked still answers for the name as itself: its session has not ended, as
-  while its program saves its work. -/
+  /-- The daemon `kill` asked still answers for the name as itself: its program has not ended, as
+  while it saves its work, or may not have, a signal to the daemon having ended the session. -/
   | asked
   /-- A daemon answers for the name that is not the one `kill` asked: a newer session took the
   name, after the session `kill` asked to end gave it up. -/
@@ -1082,10 +1082,16 @@ inductive Heard where
   for the name, as while a stopped or stuck one answers nobody, while that daemon removes its
   socket and exits, while a newer one starts or while a reader holds the name. -/
   | held
-  /-- The daemon `kill` asked answers as itself and says that its session ended: it holds the name
-  only until its last write is over (`Session.Disk.Fence.release`). -/
+  /-- The daemon `kill` asked answers as itself and says that its session's program ended: it holds
+  the name only until its last write is over (`Session.Disk.Fence.release`). -/
   | ended
   deriving Repr, DecidableEq
+
+/-- What a look of `kill` hears in the ending the daemon it asked tells, as it tells a `wait`: that
+the session ended, once its program did; and of one that a signal to the daemon ended, whose program
+may yet run (`Session.Ending.outlived`), that it has yet to end. -/
+@[expose]
+def hears (e : Session.Ending) : Heard := if e.outlived then .asked else .ended
 
 /-- What `kill` does after a look: answer, or look again. -/
 inductive Next where
@@ -1617,6 +1623,8 @@ structure Client.Policy (V : Type) where
   /-- What `kill` does after a look, given what the look heard (`Kill.decide`): it is given no
   time, so that no clock ends its wait for a session's program. -/
   kill : Kill.Heard → Kill.Next
+  /-- What a look of `kill` hears in the ending its session's daemon tells (`Kill.hears`). -/
+  killHears : Session.Ending → Kill.Heard
   /-- What `kill` says of what a look heard, given the session's name (`Kill.says`). -/
   killSays : String → Kill.Heard → Option String
   /-- What `ls NAME` does with a local name, given the name and what it found of it

@@ -331,6 +331,20 @@ def oneShotOn (fd : UInt32) (m : Msg) (sink : ByteArray → IO Unit) (waiting : 
     return ended
   drainReplies fd untilDone sink waiting
 
+/-- Wait, as `waiting` waits, until the daemon closes the connection `fd`, passing over what it
+still says there, or until the wait ends: a daemon closes each connection it still has as it gives
+its session's name up. -/
+def awaitClosed (fd : UInt32) (waiting : Waiting) : IO Unit := do
+  repeat
+    unless ← waiting.ready fd POLLIN do
+      return
+    -- a daemon that ends with bytes of the connection unread resets it rather than closing it
+    match ← (read fd 65536).toBaseIO with
+    | .ok (some _) =>
+      continue
+    | _ =>
+      return
+
 /-- The forms a terminal sends the detach key, Ctrl-\, in: the byte 0x1C, as it sends it by
 default; `CSI 27 ; 5 ; 92 ~`, as xterm sends it with `modifyOtherKeys` at 2; and `CSI 92 ; 5 u`, as
 a terminal sends it under the kitty keyboard protocol, also with the event type of a press, `:1`,

@@ -754,9 +754,11 @@ theorem patient_rejects_hour_look :
   obtain ⟨-, -, -, -, -, -, -, -, -, -, hour, -⟩ := h
   exact absurd hour (by decide)
 
-theorem kill_waits_for_program : App.KillWaits.of Session.impl Session.process := by
+theorem kill_waits_for_program :
+    App.KillWaits.of Session.impl Session.process App.client := by
   refine
-    ⟨fun look again => ?_, Session.Loop.off_disk_holds.1, fun c ms upTo => ?_, by decide,
+    ⟨fun ending => ⟨rfl, by cases ending <;> rfl⟩, fun look again => ?_,
+      Session.Loop.off_disk_holds.1, fun c ms upTo => ?_, by decide,
       fun o pre s quiet reached => ?_⟩
   · rw [process_again, Start.asksAgain, Option.isNone_iff_eq_none] at again
     exact again
@@ -777,33 +779,38 @@ theorem kill_waits_for_program : App.KillWaits.of Session.impl Session.process :
       simp [Kill.only]
     · exact Session.step_ending_effects s (.stopped outcome) unended rfl
 
-theorem kill_waits_for_program_rejects_asks_forever :
-    ¬App.KillWaits.of Session.impl (Process.asksForever Session.process) := by
+theorem kill_waits_for_program_rejects_unwaited :
+    ¬App.KillWaits.of Session.impl Session.process (App.Client.killsUnwaited App.client) := by
   intro h
-  exact absurd (h.1 .absent rfl) (by decide)
+  exact absurd (h.1 (.saved 15)).1 (by decide)
+
+theorem kill_waits_for_program_rejects_asks_forever :
+    ¬App.KillWaits.of Session.impl (Process.asksForever Session.process) App.client := by
+  intro h
+  exact absurd (h.2.1 .absent rfl) (by decide)
 
 theorem kill_waits_for_program_rejects_saves_on_loop :
-    ¬App.KillWaits.of Session.impl (Process.savesOnLoop Session.process) := by
+    ¬App.KillWaits.of Session.impl (Process.savesOnLoop Session.process) App.client := by
   intro h
-  obtain ⟨w, -, on⟩ := h.2.1 (.write .checkpoint)
+  obtain ⟨w, -, on⟩ := h.2.2.1 (.write .checkpoint)
   simp [Process.savesOnLoop, Process.callsOnLoop] at on
 
 theorem kill_waits_for_program_rejects_looks_long :
-    ¬App.KillWaits.of Session.impl (Process.looksLong Session.process) := by
+    ¬App.KillWaits.of Session.impl (Process.looksLong Session.process) App.client := by
   intro h
-  exact absurd (h.2.2.1 .look Os.hangMs (by simp [Process.looksLong])) (by decide)
+  exact absurd (h.2.2.2.1 .look Os.hangMs (by simp [Process.looksLong])) (by decide)
 
 theorem kill_waits_for_program_rejects_hour_nap :
-    ¬App.KillWaits.of Session.impl (Process.napsForAnHour Session.process) := by
+    ¬App.KillWaits.of Session.impl (Process.napsForAnHour Session.process) App.client := by
   intro h
-  exact absurd h.2.2.2.1 (by decide)
+  exact absurd h.2.2.2.2.1 (by decide)
 
 theorem kill_waits_for_program_rejects_exits :
-    ¬App.KillWaits.of (Session.Machine.killExits Session.impl) Session.process := by
+    ¬App.KillWaits.of (Session.Machine.killExits Session.impl) Session.process App.client := by
   intro h
   exact
     absurd
-      ((h.2.2.2.2 (.boot (Vt.Vt.init 1 1) [] []) [.connected 1]
+      ((h.2.2.2.2.2 (.boot (Vt.Vt.init 1 1) [] []) [.connected 1]
             (Session.trace (Session.killExits Session.step) (State.boot (Vt.Vt.init 1 1) [] [])
                 [.connected 1]).1
             rfl rfl).1
@@ -811,10 +818,11 @@ theorem kill_waits_for_program_rejects_exits :
       (by decide +kernel)
 
 theorem kill_waits_for_program_rejects_untold :
-    ¬App.KillWaits.of (Session.Machine.without Effect.tells Session.impl) Session.process := by
+    ¬App.KillWaits.of (Session.Machine.without Effect.tells Session.impl) Session.process
+        App.client := by
   intro h
   have told :=
-    (h.2.2.2.2 (.boot (Vt.Vt.init 1 1) [] []) [.connected 1, .msg 1 (.attach .writable 80 24)]
+    (h.2.2.2.2.2 (.boot (Vt.Vt.init 1 1) [] []) [.connected 1, .msg 1 (.attach .writable 80 24)]
           (Session.trace Session.step (State.boot (Vt.Vt.init 1 1) [] [])
               [.connected 1, .msg 1 (.attach .writable 80 24)]).1
           rfl
@@ -846,11 +854,11 @@ theorem kill_waits_for_program_rejects_untold :
   simp [Session.without, Effect.tells] at mem
 
 theorem kill_waits_for_program_rejects_recorded_early :
-    ¬App.KillWaits.of (Session.Machine.recordsAlways Session.impl) Session.process := by
+    ¬App.KillWaits.of (Session.Machine.recordsAlways Session.impl) Session.process App.client := by
   intro h
   exact
     absurd
-      ((h.2.2.2.2 (.boot (Vt.Vt.init 1 1) [] []) [.connected 1]
+      ((h.2.2.2.2.2 (.boot (Vt.Vt.init 1 1) [] []) [.connected 1]
             (Session.trace (Session.recordsAlways Session.step) (State.boot (Vt.Vt.init 1 1) [] [])
                 [.connected 1]).1
             rfl rfl).1

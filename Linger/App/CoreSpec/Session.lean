@@ -77,8 +77,8 @@ def WritesClean.of {V P Plan : Type} (L : Display.Listings) (J : Serve.Json)
 how it boots, loads a handoff and steps, the record an identifier finds among its connections and
 its connections. -/
 @[expose, reducible]
-def KillWaits.of {V Plan : Type} (M : Session.Machine V Plan) (P : Session.Process) : Prop :=
-  KillWaits M.boot M.load M.step M.client? M.peers P
+def KillWaits.of {V Plan : Type} (M : Session.Machine V Plan) (P : Session.Process)
+    (K : Client.Policy V) : Prop := KillWaits M.boot M.load M.step M.client? M.peers P K
 
 /-- **An upgrade carries the session over** (`UpgradeContinues`), of a session machine `M`: how it
 boots, loads a handoff, steps and saves one. -/

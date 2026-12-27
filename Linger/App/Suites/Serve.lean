@@ -2780,6 +2780,58 @@ private def frozenChecks (e : Env) : IO Unit := do
     e.killAll #[name]
     reapOrKill q.child 1000
 
+/-- A `session/kill` of a session that a signal to its daemon ended waits, as `kill` does, for the
+program, which ignores that signal and the hang-up and runs on (`kill_waits_for_program`): it is
+unanswered once the daemon says in its log that it holds the name until the program has ended, as it
+does five seconds after the signal (`Session.Disk.lateMs`), the program running on; and once a
+second ends the program by force, both are answered `done`. -/
+private def outlivedKills (e : Env) : IO Unit := do
+  let q ← Peer.ready e "outlived-suite"
+  let name := "outlived"
+  let done := some ("done", "0")
+  try
+    let (startRc, _, _) ←
+      e.cli #["start", name, "/bin/sh", "-c", "trap '' HUP TERM; echo up; exec sleep 1000"]
+    let up ← e.awaitCapture name "up"
+    let some served ← e.served name | throw (IO.userError s!"no daemon answered for '{name}'")
+    try
+      let some program ← e.program name | throw (IO.userError s!"no program of '{name}'")
+      try
+        let sent ← served.holder.signal 15
+        let saved ←
+          await s!"the daemon of {name} to say that a signal saved it"
+              (return sent && (← e.info name "saved") == some "15")
+        q.say (request 10 "session/kill" (named name))
+        let answered : IO Bool :=
+          return
+            (← q.lines.get).any fun line =>
+              match Json.parse line with
+              | .ok message => textAt? message ["id"] == some "10"
+              | .error _ => false
+        let held ←
+          await s!"the daemon of {name} to say that it holds the name for the program" do
+              return (← answered) || has (← e.log name) "holds its name until its program has ended"
+        let early ← answered
+        let runs := (← program.alive) && !(← hasEnded program.pid)
+        q.say (request 11 "session/kill" (named name))
+        let first ← q.answer 10
+        let second ← q.answer 11
+        let ended := !(← program.alive) || (← hasEnded program.pid)
+        expect
+            (startRc == 0 && up && saved && held && !early && runs && answerOf first == done &&
+              answerOf second == done &&
+              ended)
+            s!"session/kill of a session that a signal ended waits for the program, which runs \
+              on, until a second ends that by force, and both are answered done (saved={saved}, \
+              early={early}, ran={runs}, {answerOf first}, {answerOf second}, ended={ended})"
+      finally
+        program.close
+    finally
+      served.close
+  finally
+    e.killAll #[name]
+    reapOrKill q.child 1000
+
 /-- Once its input ends after its output closed, `serve` exits all the same, finding `refused`, as
 once writing failed. In the check, `serve` writes to a fifo, which `cat` reads for the check; a
 screen and a history are open on a session when `cat` goes, and then the input ends, so that the
@@ -2955,19 +3007,20 @@ private def peerChecks (e : Env) : IO Unit := do
 /-- The suite: the peer's checks, and beside them (`together`) the hang-up checks, which wait out a
 daemon's drain, the checks of an input that cannot be read and an output that takes nothing
 (`stalledChecks`), which wait out a client's silence, the check of a call for which no thread can
-start (`threadlessChecks`) and that of a session whose daemon answers nothing (`frozenChecks`), each
-in a directory of their own (`Env.apart`), whose sessions no listing or subscription of the peer's
-sees. -/
+start (`threadlessChecks`), that of a session whose daemon answers nothing (`frozenChecks`) and that
+of a kill of a session whose program outlives it (`outlivedKills`), each in a directory of their own
+(`Env.apart`), whose sessions no listing or subscription of the peer's sees. -/
 def run : IO UInt32 :=
   Env.suite "serve" fun e => do
     let hangUp ← e.apart "hangup"
     let stalled ← e.apart "stalled"
     let threadless ← e.apart "threadless"
     let frozen ← e.apart "frozen"
+    let outlived ← e.apart "outlived"
     try
       together
           [hangUpChecks hangUp, peerChecks e, stalledChecks stalled, threadlessChecks threadless,
-            frozenChecks frozen]
+            frozenChecks frozen, outlivedKills outlived]
     finally
       e.endSessions
 
