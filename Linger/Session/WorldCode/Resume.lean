@@ -25,21 +25,50 @@ namespace Linger.Session.Shell.Resume
 open Linger.Session.Checkpoint (Ckpt)
 open Linger.Session.Shell.Daemon (Save)
 
-/-- What stands in the foreground of the terminal of the session machine `M`'s state `st`, as the
-save `asked` finds it: the session's shell, which its metadata names, or a program with its words
-(`Os.Shell.foreground`). The save cannot tell while the shell has written nothing, since what runs
-then is the shell's own start; nor of a session that ended, but that nothing runs once its shell
-exited by itself, and that a program still there as a signal ended the session was running. -/
-private def frontOf {Plan : Type} (M : Session.Machine Terminal.Vt.Vt Plan) (st : M.State)
-    (asked : Save) : IO Linger.Session.Offer.Front := do
+/-- The agent that runs in the process group `group` and the ID of the conversation it is in with a
+person, as the agent itself tells: Claude Code keeps a file of each process it runs as,
+`~/.claude/sessions/<pid>.json` (`Offer.claudeTalk`). None when no file is of such a process, as
+once it ended, or linger cannot read it. -/
+private def talkOf (group : UInt32) : IO (Option (Linger.Session.Offer.Agent × String)) := do
+  let .ok (some home) ← Paths.home.toBaseIO | return none
+  let dir := s!"{home}/.claude/sessions"
+  let .ok (.found names) ← (Os.Shell.listFound dir).toBaseIO | return none
+  for name in names do
+    let [pid, "json"] := name.splitOn "." | continue
+    let some pid := pid.toNat?.filter fun pid => 1 < pid && pid ≤ 0x7FFFFFFF | continue
+    if (← Os.Shell.procStat pid.toUInt32).any (·.group == group.toNat) then
+      let path := System.FilePath.mk dir / name
+      let .ok file ← path.metadata.toBaseIO | continue
+      if
+          file.type == .file && file.byteSize.toNat ≤ Linger.Session.Offer.recordCap &&
+            Linger.Session.Offer.runs Linger.Session.Offer.claude
+              (← Os.Shell.cmdlineOf pid.toUInt32) then
+        let .ok bytes ← (IO.FS.readBinFile path).toBaseIO | continue
+        if let some id := Linger.Session.Offer.claudeTalk bytes then
+          return some (Linger.Session.Offer.claude, id)
+  return none
+
+/-- What the save `asked` sees of the command that runs in the session of the session machine `M`'s
+state `st`, whose last known line is `last`: in the foreground of its terminal, the session's shell,
+which its metadata names, or a program with its words (`Os.Shell.foreground`) and the conversation
+it is in, if it is an agent (`talkOf`). It cannot tell while the shell has written nothing, since
+what runs then is the shell's own start; nor of a session that ended, but that nothing runs once its
+shell exited by itself, and that a program still there as a signal ended the session was
+running. -/
+private def looked {Plan : Type} (M : Session.Machine Terminal.Vt.Vt Plan) (st : M.State)
+    (asked : Save) (last : Option String) : IO Linger.Session.Offer.Seen := do
+  let seen : Linger.Session.Offer.Seen :=
+    { told := (M.owned st).commands.running, last := asked.offer.or last,
+      due := asked.offer.isSome }
   if let some (.ended outcome) := asked.ended then
-    return if asked.login && !outcome.interrupts then .ended else .unseen
+    return if asked.login && !outcome.interrupts then { seen with front := .ended } else seen
   if asked.login && (M.record st).lookup "outseq" == some "0" then
-    return .unseen
-  let .ok (some (pid, words, _)) ← (Os.Shell.foreground asked.ptyFd).toBaseIO | return .unseen
+    return seen
+  let .ok (some (pid, words, _)) ← (Os.Shell.foreground asked.ptyFd).toBaseIO | return seen
   if asked.login && (M.metadata st).lookup "pid" == some (toString pid) then
-    return if asked.ended.isSome then .unseen else .shell
-  return .program (Linger.Session.Offer.listed words)
+    return if asked.ended.isSome then seen else { seen with front := .shell }
+  return { seen with
+      front := .program (Linger.Session.Offer.listed words), talk := ← talkOf pid }
 
 /-- The checkpoint hook of one daemon, which runs the session machine `M`: write the session's
 snapshot, its terminal state and record fields, with its working directory and when the daemon asked
@@ -56,7 +85,7 @@ of the program its metadata names, as the daemon reads it itself, running nothin
 program has ended, whose directory can no longer be read; else the snapshot's, the start directory
 the daemon recorded, which is always the one on a host without `/proc` (`Os.Lack.directory`). The
 checkpoint also holds the line of the command that runs (`Offer.Holds`), from what the save finds in
-the foreground (`frontOf`), so that a resume offers it. -/
+the foreground (`looked`), so that a resume offers it. -/
 def saver {Plan : Type} (M : Session.Machine Terminal.Vt.Vt Plan) (name : String) :
     IO (Bool → M.State → Save → IO Unit) := do
   let lastDir ← IO.mkRef ""
@@ -74,11 +103,8 @@ def saver {Plan : Type} (M : Session.Machine Terminal.Vt.Vt Plan) (name : String
     if !live.isEmpty then
       lastDir.set live
     let known ← lastDir.get
-    let ran :=
-      Linger.Session.offer.holds (M.screen st)
-        { front := ← frontOf M st asked, told := (M.owned st).commands.running,
-          last := asked.offer.or ((← lastRan.get).getD ((M.metadata st).lookup "offer")),
-          due := asked.offer.isSome }
+    let last := (← lastRan.get).getD ((M.metadata st).lookup "offer")
+    let ran := Linger.Session.offer.holds (M.screen st) (← looked M st asked last)
     lastRan.set (some ran)
     let snap := M.snapshot st
     let ck : Ckpt Terminal.Vt.Vt :=

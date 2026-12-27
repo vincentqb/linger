@@ -1234,6 +1234,20 @@ theorem command_held_rejects_unquoted :
   obtain rfl := Option.some.inj held
   exact absurd read (by decide)
 
+theorem command_held_rejects_forgetful :
+    ¬Session.Offer.Held Terminal.ops (Session.Offer.Offers.forgetful Session.offer) := by
+  intro h
+  obtain ⟨line, held, -, read⟩ :
+    ∃ line, some "a -c" = some line ∧ _ ∧ Session.Offer.words line = some ["a", "-r", "7"] :=
+    h (Vt.Vt.init 1 1)
+      { front := .program ["a", "-c"],
+        talk :=
+          some
+            ({ name := "a", resume := ["-r"], chooses := ["-c"], flags := [], singles := [] },
+              "7") }
+  obtain rfl := Option.some.inj held
+  exact absurd read (by decide)
+
 theorem command_offered : Session.Offer.Offered Terminal.ops Session.offer := fun _ _ _ _ => rfl
 
 /-- A terminal whose program takes pastes. -/

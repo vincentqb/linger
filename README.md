@@ -75,6 +75,10 @@ program in the foreground. It is saved with the session: within a minute of any 
 detach and as the session ends. A `send` that comes first withdraws it, and a shell that takes no
 pastes, such as dash, gets none.
 
+For Claude Code the line names the conversation that was open, whichever it was started with:
+`claude --resume ID` and the options it had, without the message it began with. On Linux linger
+finds the ID where Claude Code writes it, `~/.claude/sessions`.
+
 ## Attention
 
 `linger ls --summary` prints how many sessions ask for you, as `2⚑`, and how many have output you

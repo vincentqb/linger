@@ -559,6 +559,46 @@ private def offerChecks (e : Env) : IO Unit := do
         offers it (ended {ended}, held {held}, crashed {crashed}, offered {again})"
   e.killAll #["of", "ot", "oh"]
 
+/-- Two agents started alike in one directory, each a command that runs the agent itself as another
+process, which writes the file Claude Code keeps of one: a save of each session holds the line that
+goes on with its own conversation. -/
+private def agentChecks (e : Env) : IO Unit := do
+  let home := s!"{e.dir}/agents"
+  let files := s!"{home}/.claude/sessions"
+  IO.FS.createDirAll files
+  let agent := s!"{home}/claude"
+  IO.FS.writeFile agent
+      "#!/bin/sh\nif [ \"$1\" != run ]; then \"$0\" run; exit; fi\n\
+      printf '{\"kind\":\"interactive\",\"sessionId\":\"%s\"}' \"$TALK\" > \"$HOME/.claude/sessions/$$.json\"\n\
+      sleep 7373\n"
+  IO.setAccessRights agent { user := { read := true, write := true, execution := true } }
+  let ids :=
+    [("a1", "11111111-2222-4333-8444-555555555555"), ("a2", "66666666-7777-4888-9999-000000000000")]
+  -- both tell their conversations before either session is saved with them
+  let ran ←
+    ids.mapM fun (name, talk) => do
+        IO.FS.writeBinFile s!"{e.dir}/{name}.ckpt"
+            (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 80 24, e.dir, [], none⟩)
+        let (rc, _, _) ← e.cliEnv #[("HOME", some home)] #["resume", name]
+        let client ← e.spawn #["attach", name]
+        client.type s!"TALK={talk} {agent} -c\r"
+        let told ←
+          await s!"the agent of {name} to tell its conversation" do
+              (← System.FilePath.readDir files).anyM fun file =>
+                  return (← IO.FS.readFile file.path).contains talk
+        return (rc == 0 && told, client)
+  for (_, client) in ran do
+    client.bye
+  let ran := ran.all (·.1)
+  let held ←
+    ids.allM fun (name, talk) =>
+        await s!"the save of the agent of {name}"
+          (return (← heldIn e name) == some s!"/bin/sh {agent} --resume {talk}")
+  expect (ran && held)
+      s!"a save of an agent holds the line that goes on with its own conversation, of two started \
+        alike in one directory (ran {ran}, held {held})"
+  e.killAll #["a1", "a2"]
+
 /-- Whether no process holds the lock at `path`: `flock` takes it, and lets it go at once. -/
 private def lockFree (path : String) : IO Bool := do
   let fd ← Os.Shell.flock 0o600 path
@@ -2354,6 +2394,7 @@ private def mainChecks (e : Env) : IO Unit := do
   directoryChecks e
   renewedChecks e
   offerChecks e
+  agentChecks e
   handedHomeChecks e
   answerChecks e
   checkpointRetry

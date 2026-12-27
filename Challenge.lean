@@ -6949,6 +6949,10 @@ theorem command_held_rejects_ended :
 theorem command_held_rejects_unquoted :
     ¬Session.Offer.Held Terminal.ops (Session.Offer.Offers.unquoted Session.offer) := by sorry
 
+@[kills command_held]
+theorem command_held_rejects_forgetful :
+    ¬Session.Offer.Held Terminal.ops (Session.Offer.Offers.forgetful Session.offer) := by sorry
+
 theorem command_offered : Session.Offer.Offered Terminal.ops Session.offer := by sorry
 
 @[kills command_offered]

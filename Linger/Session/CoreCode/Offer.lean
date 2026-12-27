@@ -2,6 +2,8 @@ module
 
 public import Linger.Session.CoreSpec.Offer
 public import Terminal.CoreCode.Vt
+import ExactJSON.Solution.Read
+import Linger.Display.CoreSpec
 import Terminal.CoreCode.Ops
 
 public section
@@ -21,10 +23,10 @@ namespace Linger.Session.Offer
 a backslash outside them, behind a backslash, and any other character itself. -/
 def escape (c : Char) : List Char := if c = '\'' ∨ c = '\\' then ['\'', '\\', c, '\''] else [c]
 
-/-- A word as those shells read it back: itself when it holds a character and each is bare
-(`bare`), and else between single quotes. -/
+/-- A word as those shells read it back: itself when it holds a character and each is plain
+(`plain`), and else between single quotes. -/
 def quote (word : List Char) : List Char :=
-  if !word.isEmpty && word.all bare then word else '\'' :: word.flatMap escape ++ ['\'']
+  if !word.isEmpty && word.all (plain word) then word else '\'' :: word.flatMap escape ++ ['\'']
 
 /-- The line that those shells read as the words `ws` (`words_line`). -/
 def line (ws : List String) : String :=
@@ -32,16 +34,58 @@ def line (ws : List String) : String :=
 
 /-- The line a save holds, as `Holds` says. -/
 def holds (v : Terminal.Vt.Vt) (s : Seen) : Option String :=
-  match s.front, toldLine s with
-  | .ended, _ => none
-  | _, some told => some told
-  | .program ws, none => if whole ws then some (line ws) else none
-  | .shell, none => (s.last.filter fun last => s.due || stands Terminal.ops v last).filter typeable
-  | .unseen, none => s.last.filter typeable
+  match s.front, goes s, toldLine s with
+  | .ended, _, _ => none
+  | _, some ws, _ => some (line ws)
+  | _, none, some told => some told
+  | .program ws, none, none => if whole ws then some (line ws) else none
+  | .shell, none, none =>
+    (s.last.filter fun last => s.due || stands Terminal.ops v last).filter typeable
+  | .unseen, none, none => s.last.filter typeable
 
 /-- The words a program runs with, as the system lists them, without the empty ones that end them,
 which a program that writes its title over its words leaves. -/
 def listed (ws : List String) : List String := (ws.reverse.dropWhile (·.isEmpty)).reverse
+
+/-- Claude Code, with the options its `--help` lists, as of 2.1.358. -/
+def claude : Agent where
+  name := "claude"
+  resume := ["--resume"]
+  chooses :=
+    ["-c", "--continue", "-r", "--resume", "--session-id", "--fork-session", "--from-pr",
+      "--teleport", "--"]
+  flags :=
+    ["--allow-account-switch", "--allow-dangerously-skip-permissions", "--ax-screen-reader",
+      "--bare", "--brief", "--chrome", "--dangerously-skip-permissions", "--disable-slash-commands",
+      "--exclude-dynamic-system-prompt-sections", "--forward-subagent-text", "--ide", "--no-chrome",
+      "--restricted", "--safe-mode", "--strict-mcp-config", "--tmux", "--verbose"]
+  singles :=
+    ["--agent", "--agents", "--append-system-prompt", "--autocompact", "-d", "--debug",
+      "--debug-file", "--effort", "--fallback-model", "--model", "-n", "--name",
+      "--permission-mode", "--plugin-dir", "--plugin-url", "--prompt-suggestions",
+      "--remote-control", "--remote-control-session-name-prefix", "--setting-sources", "--settings",
+      "--system-prompt", "--system-prompt-snapshot", "-w", "--worktree"]
+
+/-- Whether a process with these words may be the agent `a`: one of them names it. -/
+def runs (a : Agent) (ws : List String) : Bool :=
+  ws.any fun w => a.name.toList.isPrefixOf (baseName w.toList)
+
+/-- The most bytes of the file an agent keeps of a process that linger reads. -/
+def recordCap : Nat := 65536
+
+/-- The ID of the conversation that Claude Code says one of its processes is in with a person, in
+the bytes of the JSON file it keeps of the process, `~/.claude/sessions/<pid>.json`: none of a
+process that answers no person, or whose file says it otherwise. -/
+def claudeTalk (bytes : ByteArray) : Option String := do
+  let .ok (.table members) := (ExactJSON.Value.reader Linger.Display.Listing.depth).run bytes | none
+  let text (key : String) : Option String :=
+    match members.toList.lookup key with
+    | some (.string value) => some value
+    | _ => none
+  guard (text "kind" == some "interactive")
+  (text "sessionId").filter fun id =>
+      id.toList.head?.any (·.isAlphanum) && decide (id.length ≤ 64) &&
+        id.toList.all fun c => c.isAlphanum || c == '-' || c == '_'
 
 /-- The key of the field in which a checkpoint holds the line of the command that ran. -/
 def key : String := "ran"

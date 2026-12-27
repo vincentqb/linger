@@ -33,22 +33,23 @@ theorem wordsFrom_escape (word before rest : List Char) :
       rw [ih]
       simp
 
-/-- What a word of bare characters reads as: its characters after those before. -/
-theorem wordsFrom_bare (word before rest : List Char) (h : word.all bare = true) :
-    wordsFrom (some before) .open (word ++ rest) =
-      wordsFrom (some (before ++ word)) .open rest := by
+/-- A plain character is no blank, no quote and no backslash. -/
+theorem plain_ne {begun : List Char} {c : Char} (h : plain begun c = true) :
+    ¬c = ' ' ∧ ¬c = '\'' ∧ ¬c = '\\' := by
+  refine ⟨?_, ?_, ?_⟩ <;> rintro rfl <;> simp [plain, bare] at h
+
+/-- What a word of plain characters reads as after the first ones: its characters after those. -/
+theorem wordsFrom_plain (word : List Char) (first : Char) (before rest : List Char)
+    (h : word.all (plain (first :: before)) = true) :
+    wordsFrom (some (first :: before)) .open (word ++ rest) =
+      wordsFrom (some (first :: before ++ word)) .open rest := by
   induction word generalizing before with
   | nil => simp
   | cons c word ih =>
     simp only [List.all_cons, Bool.and_eq_true] at h
-    have hs : ¬c = ' ' := by
-      rintro rfl; exact absurd h.1 (by decide)
-    have hq : ¬c = '\'' := by
-      rintro rfl; exact absurd h.1 (by decide)
-    have hb : ¬c = '\\' := by
-      rintro rfl; exact absurd h.1 (by decide)
+    obtain ⟨hs, hq, hb⟩ := plain_ne h.1
     simp only [List.cons_append, wordsFrom, hs, hq, hb, h.1, ite_false, ite_true, Option.getD_some]
-    rw [ih _ h.2]
+    rw [ih (before ++ [c]) h.2]
     simp
 
 /-- A quoted word reads as the word, whatever follows it. -/
@@ -59,14 +60,20 @@ theorem wordsFrom_quote (word rest : List Char) :
   · rename_i h
     simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff] at h
     obtain ⟨c, word, rfl⟩ := List.exists_cons_of_ne_nil h.1
-    have step := wordsFrom_bare (c :: word) [] rest h.2
-    simp only [List.nil_append] at step
-    rw [← step]
     have hall := h.2
     simp only [List.all_cons, Bool.and_eq_true] at hall
-    have hs : ¬c = ' ' := by
-      rintro rfl; exact absurd hall.1 (by decide)
-    simp [wordsFrom, hs]
+    obtain ⟨hs, hq, hb⟩ := plain_ne hall.1
+    have first : plain [] c = true := by
+      have := hall.1
+      by_cases e : c = '='
+      · subst e
+        simp only [plain, List.head?_cons] at this
+        exact absurd this (by decide)
+      · simpa [plain, e] using this
+    have step := wordsFrom_plain word c [] rest hall.2
+    simp only [List.cons_append, List.nil_append] at step
+    rw [← step]
+    simp [wordsFrom, hs, hq, hb, first]
   · have step := wordsFrom_escape word [] ('\'' :: rest)
     simp only [List.nil_append] at step
     simp only [List.cons_append, List.append_assoc, List.nil_append]
@@ -198,18 +205,32 @@ theorem ne_nil_of_whole {ws : List String} (h : whole ws = true) : ws ≠ [] := 
 /-- **A save holds the line the spec says**, at every terminal and whatever it sees. -/
 theorem holds_holds (v : Terminal.Vt.Vt) (s : Seen) : Holds Terminal.ops v s (holds v s) := by
   unfold Holds holds
-  cases hf : s.front with
-  | ended => rfl
-  | unseen => cases toldLine s <;> rfl
-  | shell => cases toldLine s <;> rfl
-  | program ws =>
-    cases toldLine s with
-    | some told => rfl
-    | none =>
-      by_cases h : whole ws = true
-      · simp only [h, ite_true]
-        exact ⟨_, rfl, typeable_line h, words_line ws (ne_nil_of_whole h)⟩
-      · simp [h]
+  have read {ws : List String} (h : whole ws = true) :
+    ∃ l, some (line ws) = some l ∧ typeable l = true ∧ words l = some ws :=
+    ⟨_, rfl, typeable_line h, words_line ws (ne_nil_of_whole h)⟩
+  cases hg : goes s with
+  | some
+    ws =>
+    have h : whole ws = true := by
+      unfold goes at hg
+      exact (Option.filter_eq_some_iff.mp hg).2
+    cases s.front <;>
+      first
+      | rfl
+      | exact read h
+  | none =>
+    cases s.front with
+    | ended => rfl
+    | unseen => cases toldLine s <;> rfl
+    | shell => cases toldLine s <;> rfl
+    | program ws =>
+      cases toldLine s with
+      | some told => rfl
+      | none =>
+        by_cases h : whole ws = true
+        · simp only [h, ite_true]
+          exact read h
+        · simp [h]
 
 end Linger.Session.Offer
 
