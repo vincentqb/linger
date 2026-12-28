@@ -15,6 +15,7 @@ import Linger.App.CoreCode.Serve
 import Linger.App.Suites.Serve
 import Linger.Os.CoreCode.Answer
 import Linger.Session.CoreCode.Build
+import Linger.Session.Suites.Resume
 import Linger.Session.Suites.Upgrade
 
 import Terminal.CoreCode.Render
@@ -1264,12 +1265,25 @@ private def verbChecks (e : Env) (h : Hosts) : IO Unit := do
       "send name@host - delivers standard input byte-exact, NUL and invalid UTF-8 included"
   h.far.killAll #["ends", "rs", "sink"]
 
-/-- An attach on `name@host` is the local attach client, its daemon the host's `session/attach`. -/
+/-- An attach on `name@host` is the local attach client, its daemon the host's `session/attach`,
+which takes the size of its terminal and what is typed there as it begins once the host let it in.
+-/
 private def attachChecks (e : Env) (h : Hosts) : IO Unit := do
   let (termRc, _, _) ← e.cliEnv h.procPath #["start", "term@far", "/bin/sh"]
   IO.FS.writeFile h.queryLog ""
   let c ← e.spawnEnv h.ptyPath #["attach", "term@far"] 100 24
   let acc ← IO.mkRef ByteArray.empty
+  c.type "echo EARLY-"
+  c.type "$((6*7))\r"
+  let early ← c.awaitText acc (fun out => hasText out "EARLY-42")
+  expect early
+      "what is typed as an attach on name@host begins reaches the far session, in order, once the \
+        host lets the attach in"
+  let sized ←
+    await "the far session term to be 100 by 24" do
+        return (← h.far.info "term" "cols") == some "100" &&
+            (← h.far.info "term" "rows") == some "24"
+  expect sized "a far session takes the size of the terminal an attach on name@host begins on"
   let prompted ← c.awaitText acc (fun out => hasText out "$ ")
   c.type "echo TRANSPORT-$((40+2))\r"
   let answered ← c.awaitText acc (fun out => hasText out "TRANSPORT-42")
@@ -1395,6 +1409,56 @@ private def outputOf (lines : Array String) : ByteArray :=
         else acc
       | .error _ => acc)
     ByteArray.empty
+
+/-- Who types the line a resume offers, at an attach on `name@host` as at one on its own host:
+nobody where an Enter waits in the terminal as the attach begins, since the host hears what was
+typed before the terminal's size, without which a session offers no line (`Offer.next`), even over
+a link that hands it each line half a second after the one before; and with nothing typed, its
+client, once. The far session's shell keeps what it is given (`Env.resumeKeeping`). -/
+private def offerChecks (e : Env) (h : Hosts) : IO Unit := do
+  let line := "echo ran"
+  -- resumes the far session `name`, which has the line to offer
+  let resumed (name : String) : IO (UInt32 × String) := do
+    Linger.Session.Suites.Resume.saveWith h.far name [("ran", line)]
+    h.far.resumeKeeping name
+  let slow := s!"{e.dir}/paced"
+  IO.FS.writeFile slow
+      (fakeTransport e.bin s!"{slow}.log" h.far.dir
+        "while IFS= read -r line; do\n  printf '%s\\n' \"$line\"\n  sleep 0.5\n\
+          done | answer \"$@\"\nexit\n")
+  chmod slow 0o755
+  let env ← e.ptyEnvWith h.ptyPath
+  let (rc, kept) ← resumed "entered"
+  h.naming [s!"paced {slow}"] do
+      let (pid, fd) ←
+        launch
+            (spawnPtyGuarded 100 24 e.home "/bin/sh"
+              #["-c", "read go; exec \"$0\" attach entered@paced", e.bin] (env := some env))
+      let entered : Client := { pid, fd }
+      entered.type "go\r\r"
+      let first ← awaitKept kept "\n"
+      -- a session that has its client's size has offered the line by then, where it does
+      let sized ←
+        await "the far session entered to be 100 wide"
+            (return (← h.far.info "entered" "cols") == some "100")
+      entered.type "x"
+      let after ← awaitKept kept "\nx"
+      entered.type "y"
+      let last ← awaitKept kept "\nxy"
+      entered.bye
+      expect (rc == 0 && first && sized && after && last)
+          s!"an Enter typed before an attach on name@host began runs nothing a resume offers \
+            there, nor is the line at the prompt ({rc}, {sized}, {(← keptText kept).quote})"
+  let (rc, kept) ← resumed "idle"
+  let idle ← e.spawnEnv h.ptyPath #["attach", "idle@far"] 100 24
+  let typed ← awaitKept kept (pasted line)
+  idle.type "x"
+  let once ← awaitKept kept (pasted line ++ "x")
+  idle.bye
+  expect (rc == 0 && typed && once)
+      s!"with nothing typed, the line a resume offers is at the prompt of an attach on name@host, \
+        once ({rc}, {(← keptText kept).quote})"
+  h.far.killAll #["entered", "idle"]
 
 /-- `serve` reaches a remote session as the command line does: its `session/attach` of
 `name@host` converses with the host's `session/attach`, keys in, output out, and a detach. -/
@@ -2512,6 +2576,7 @@ private def hostChecks (e : Env) : IO Unit := do
     listingChecks e hosts
     verbChecks e hosts
     attachChecks e hosts
+    offerChecks e hosts
     serveChecks e hosts
     burstChecks e hosts
     priorChecks e hosts
@@ -2527,7 +2592,8 @@ private def hostChecks (e : Env) : IO Unit := do
   finally
     e.killAll #["localsess"]
     far.killAll
-        #["alpha", "work", "moved", "ends", "rs", "sink", "term", "made", "--read-only", "served"]
+        #["alpha", "work", "moved", "ends", "rs", "sink", "term", "made", "--read-only", "entered",
+          "idle", "served"]
 
 /-- The hermetic remote suite: the checks of its hosts (`hostChecks`), and beside them
 (`together`) the discovery checks, which wait out the deadline of hosts that never answer, the

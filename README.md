@@ -22,7 +22,8 @@ A command that asks a session's daemon for something waits until it answers, how
 daemon is stopped, stuck or as full of clients as it can be, and asks again when it loses the
 connection before the answer. After a second it says so once: `no answer from session 'NAME' yet;
 waiting for it`, when it has asked for nothing that changes the session, or `asked session 'NAME',
-which has not answered yet; waiting for it`. Ctrl-C leaves it, and `timeout 5 linger ...` bounds it
+which has not answered yet; waiting for it`. Ctrl-C leaves it, or, at an attach that is not
+read-only, where Ctrl-C goes to the program, the detach key, and `timeout 5 linger ...` bounds it
 in a script. Only a view goes on without the daemon: `ls` lists its session with the status `?`.
 A daemon serves 64 clients at once and keeps 32 of those that only look, the read-only attaches and
 `serve`'s watches first and then the `linger wait`s, so that whoever types, sends, captures or kills
@@ -30,12 +31,13 @@ finds a place however many look. One that watches past them is refused, `32 clie
 this session`; a `wait` past them looks at the session once a second, and answers as the others do.
 What you type at an attach, Ctrl-C included, goes straight to the process that holds the session's
 program, and so reaches the program while the rest of the session is busy, stopped or starting
-again. Once the program has 4 MiB of it yet to read, the client holds up to 1 MiB more and then
-reads its terminal no further, so that a paste waits there, as it waits on any slow program, and
-none of it is dropped; a detach key typed behind such a paste waits with it, and a signal still ends
-the client. As it leaves, the client gives its daemon 10 s to take what it holds and, once it held
-that much, reads what its terminal still holds, so that none of it reaches the shell that ran the
-attach, and says `N bytes typed for 'NAME' were not sent: its daemon did not take them in time`.
+again, from the start of the attach, before it shows the session. Once the program has 4 MiB of it
+yet to read, the client holds up to 1 MiB more and then reads its terminal no further, so that a
+paste waits there, as it waits on any slow program, and none of it is dropped; a detach key typed
+behind such a paste waits with it, and a signal still ends the client. As it leaves, the client
+gives its daemon 10 s to take what it holds and, once it held that much, reads what its terminal
+still holds, so that none of it reaches the shell that ran the attach, and says `N bytes typed for
+'NAME' were not sent: its daemon did not take them in time`.
 An attach starts no thread once its terminal is raw, and hands the terminal back without starting
 a process or a thread, so that an attach whose process can start no more, at its limit of
 processes, still detaches and leaves the terminal as it found it; any other command that cannot
@@ -385,7 +387,8 @@ sends an attach client: the synchronized repaint, then the output as it comes. `
 client's size, and `session/detach` (`subscription`) ends the attach; the session runs on. Until it
 gives a size, the attach follows the session's terminal at its size, and the daemon repaints the
 terminal to it whenever that size changes; once it gives one, its client's terminal lays the screen
-out itself and keeps its own history, and no other client's resize repaints it. An event
+out itself and keeps its own history, and no other client's resize repaints it. The command a resume
+puts at the prompt comes once an attach gave a size, if it typed nothing before. An event
 is a key, `{"key":{"name":"enter"}}`, named as a character it types or as one of `enter`, `tab`,
 `backspace`, `escape`, `up`, `down`, `right`, `left`, `home`, `end`, `pageUp`, `pageDown`,
 `insert`, `delete` and `f1` to `f12`; a mouse event,
@@ -647,7 +650,8 @@ key, the title, the synchronized repaint and the handback are the same as for a 
 and the far end needs no terminal. It sends its keys and its size to a host of build 335 or later
 as notifications, which await no answer, so that none is refused while the session's daemon has
 yet to confirm those before it, and to an older host as requests, which its `serve` answers once
-it wrote them. `ls -r` calls
+it wrote them. Both wait until the host let the attach in: what you typed by then goes first, in
+order, and then the size. `ls -r` calls
 `sessions/list` of each host and lists the records it returns, each named `name@host`, and exits 1
 when a host lists nothing, which has no row: of a host that does not answer within 3 s it says each
 line the host's command wrote on standard error, prefixed with the host, then `no answer from

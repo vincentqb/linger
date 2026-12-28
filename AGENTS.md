@@ -78,8 +78,9 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   `Linger.Session.drive`, the `Wire` format, whose codec is one bundle, `Linger.Session.wire`,
   and a connection's `Framer`, whose framing is one bundle, `Linger.Session.framer`, of the spec's
   `Framing`, `Buf` queues, one bundle, `Linger.Session.queue`, what the daemon owes a client, its
-  `Outbox`, one bundle, `Linger.Session.outbox`, of the spec's `Outbox`, `Checkpoint`s and end
-  `Record`s, whose store is one bundle, `Linger.Session.store`, the command a save holds and a
+  `Outbox`, one bundle, `Linger.Session.outbox`, of the spec's `Outbox`, a session's client, one
+  bundle, `Linger.Session.attach`, of `CoreSpec/Attach.lean`'s `Attach.Machine`, `Checkpoint`s and
+  end `Record`s, whose store is one bundle, `Linger.Session.store`, the command a save holds and a
   resume offers, one bundle, `Linger.Session.offer`, of `CoreSpec/Offer.lean`'s `Offers`, the
   `Handoff` a session packs into for its next worker, how a session's holder and its worker talk,
   the notes of what a round did,
@@ -91,11 +92,15 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   ending, its polls, its off-loop writes and its upgrade, one bundle, `Linger.Session.process`
   (`CoreCode/`); `WorldCode/` holds the daemon, its start, its adoption by a new image and its
   worker's start (`WorldCode/Daemon.lean`), the loop of its holder (`Daemon/Hold.lean`), of its
-  worker (`Daemon/Loop.lean`) and the threads both hand calls to (`Daemon/Writers.lean`), the attach
-  client, checkpoint files, state paths, keyed by ID, the names directory and the move of an older
-  linger's sessions out of `/tmp` (`WorldCode/Migrate.lean`). `CoreSpec/Hold.lean`, over
-  `CoreSpec.lean`, holds what a session's holder and its worker tell each other and what each does
-  about it, with the six headlines of part 8, and `CoreSpec/Wrong/Hold.lean` their wrong parts.
+  worker (`Daemon/Loop.lean`) and the threads both hand calls to (`Daemon/Writers.lean`), the one
+  loop of a session's client, which does what its machine says for whoever attached, `Client.run`,
+  and the attach that runs it on this process's terminal, `Client.attach` (`WorldCode/Client.lean`),
+  checkpoint files, state paths, keyed by ID, the names directory and the move of an older linger's
+  sessions out of `/tmp` (`WorldCode/Migrate.lean`). `CoreSpec/Attach.lean`, which `CoreSpec.lean`
+  imports, holds the ledger of what becomes of an attach and what its client does at each event of
+  it, which `attach_goes_on` states. `CoreSpec/Hold.lean`, over `CoreSpec.lean`, holds what a
+  session's holder and its worker tell each other and what each does about it, with the other six
+  headlines of part 8, and `CoreSpec/Wrong/Hold.lean` their wrong parts.
   `CoreSpec/Migrate.lean`, which `CoreSpec.lean` imports, holds what a move reads of the old place
   and the target and the plan it makes, which `state_moves_whole` states. `CoreSpec/Names.lean`,
   which `CoreSpec.lean` imports, holds how daemons and offline readers claim a session's locks and

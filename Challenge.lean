@@ -16,6 +16,7 @@ public import Linger.Selector.CoreSpec
 public import Linger.Selector.CoreSpec.Ops
 public import Linger.Selector.CoreSpec.Wrong
 public import Linger.Session.CoreSpec
+public import Linger.Session.CoreSpec.Attach
 public import Linger.Session.CoreSpec.Formats
 public import Linger.Session.CoreSpec.Hold
 public import Linger.Session.CoreSpec.Offer
@@ -26,6 +27,7 @@ public import Linger.Target.CoreSpec.Wrong
 public import Linger.Session.WorldSpec
 public import Linger.Target.WorldSpec
 public import Terminal.CoreCode.Mediation
+public import Terminal.CoreCode.Parser
 public import Terminal.CoreCode.Render
 public import Terminal.CoreCode.Replay
 public import Terminal.CoreSpec
@@ -86,6 +88,8 @@ def Linger.Session.store : Checkpoint.Store Vt.Vt := sorry
 def Linger.Session.names : Names.Directory := sorry
 
 def Linger.Session.offer : Session.Offer.Offers Vt.Vt := sorry
+
+def Linger.Session.attach : Session.Attach.Machine Vt.Parser := sorry
 
 def Linger.Session.queue : Buf.Queue := sorry
 
@@ -6498,6 +6502,84 @@ theorem no_item_sticks_rejects_passing_on :
 theorem no_item_sticks_rejects_passing_untold :
     ¬Hold.NoItemSticks (Hold.Worker.passesUntold Session.worker) := by sorry
 
+theorem attach_goes_on :
+    Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+      (Vt.Parser.of (Vt.Vt.init 1 1)) Session.attach := by
+  sorry
+
+@[kills attach_goes_on]
+theorem attach_goes_on_rejects_typing_over_worker :
+    ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.typesOverWorker Session.attach) := by
+  sorry
+
+@[kills attach_goes_on]
+theorem attach_goes_on_rejects_dying_with_worker :
+    ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.diesWithWorker Session.attach) := by
+  sorry
+
+@[kills attach_goes_on]
+theorem attach_goes_on_rejects_coming_back_forever :
+    ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.comesBackForever Session.attach) := by
+  sorry
+
+@[kills attach_goes_on]
+theorem attach_goes_on_rejects_leaving_cut :
+    ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.leavesCut Session.attach) := by
+  sorry
+
+@[kills attach_goes_on]
+theorem attach_goes_on_rejects_overtyping :
+    ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.overtypes Session.attach) := by
+  sorry
+
+@[kills attach_goes_on]
+theorem attach_goes_on_rejects_typing_looking :
+    ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.typesLooking Session.attach) := by
+  sorry
+
+@[kills attach_goes_on]
+theorem attach_goes_on_rejects_keeping_size :
+    ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.keepsSize Session.attach) := by
+  sorry
+
+@[kills attach_goes_on]
+theorem attach_goes_on_rejects_typing_unsaid :
+    ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.typesUnsaid Session.attach) := by
+  sorry
+
+@[kills attach_goes_on]
+theorem attach_goes_on_rejects_saying_every_size :
+    ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.saysEverySize Session.attach) := by
+  sorry
+
+@[kills attach_goes_on]
+theorem attach_goes_on_rejects_forgetting_asks :
+    ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.forgetsAsks Session.attach) := by
+  sorry
+
+@[kills attach_goes_on]
+theorem attach_goes_on_rejects_losing_why :
+    ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.losesWhy Session.attach) := by
+  sorry
+
+@[kills attach_goes_on]
+theorem attach_goes_on_rejects_unseeing :
+    ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1))
+        (Attach.Machine.unseeing (Vt.Parser.of (Vt.Vt.init 1 1)) Session.attach) := by
+  sorry
+
 theorem upgrade_continues (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat)
     (keeps : Os.Exec.Keeps exec) :
     App.UpgradeContinues.of Vt.Vt.init Vt.Vt.feed Vt.Vt.resize Vt.Vt.quiesce Vt.Vt.Decodable
@@ -6926,6 +7008,10 @@ theorem command_offered : Session.Offer.Offered Terminal.ops Session.offer := by
 @[kills command_offered]
 theorem command_offered_rejects_eager :
     ¬Session.Offer.Offered Terminal.ops (Session.Offer.Offers.eager Session.offer) := by sorry
+
+@[kills command_offered]
+theorem command_offered_rejects_unsized :
+    ¬Session.Offer.Offered Terminal.ops (Session.Offer.Offers.unsized Session.offer) := by sorry
 
 @[kills command_offered]
 theorem command_offered_rejects_repeated :

@@ -82,10 +82,10 @@ $follows"
 # the terminal (`enterAnsi`) and naming it, the window size, the frame (`frame`, the first, after a
 # resize and on the refresh key, or the `update` between the `frameRows` of two frames of one size),
 # giving the terminal back (`exitAnsi`) and clearing its title. Session/WorldCode/Client: a saved
-# view's repaint (the session's), title (`Title.update`) and handback; an attach's output (the
-# session's), title, notifications of other sessions' asks (`Alert.notification`) and handback, and
-# CAN, as the handback's first byte is, inside a sequence of the program's that its last connection
-# cut.
+# view's repaint (the session's), title (`Title.update`) and handback; an attach's title,
+# notifications of other sessions' asks (`Alert.notification`), handback, and what its client tells
+# its person (`attach_goes_on`), the session's output and, inside a sequence of the program's that
+# its last connection cut, CAN, as the handback's first byte is.
 term_writes="$(code_grep 'stdoutFd' 'Linger/*.lean' \
     ':!Linger/*/Suites/*' ':!Linger/*/Proofs/*' ':!Linger/*/Tests/*' \
     'packages/*.lean' ':!packages/*/Suites/*' ':!packages/*/Proofs/*' ':!packages/*/Tests/*' \
@@ -105,10 +105,9 @@ Linger/Selector/WorldCode.lean: writeAll stdoutFd (ByteArray.mk (Terminal.Title.
 Linger/Session/WorldCode/Client.lean: writeAll stdoutFd (ByteArray.mk bytes.toArray)
 Linger/Session/WorldCode/Client.lean: writeAll stdoutFd (ByteArray.mk (Terminal.Title.update (.of view) title).toArray)
 Linger/Session/WorldCode/Client.lean: writeAll stdoutFd (ByteArray.mk (Terminal.Render.leaveFrom true (← lastWidth.get)).toArray)
-Linger/Session/WorldCode/Client.lean: writeAll stdoutFd (ByteArray.mk #[0x18])
-Linger/Session/WorldCode/Client.lean: writeAll stdoutFd (ByteArray.mk shown.toArray)
 Linger/Session/WorldCode/Client.lean: writeAll stdoutFd (ByteArray.mk bytes.toArray)
 Linger/Session/WorldCode/Client.lean: writeAll stdoutFd (ByteArray.mk alert.toArray)
+Linger/Session/WorldCode/Client.lean: writeAll stdoutFd (ByteArray.mk shown.toArray)
 Linger/Session/WorldCode/Client.lean: writeAll stdoutFd (ByteArray.mk leave.toArray)
 packages/os/Os/WorldCode.lean: def stdoutFd : UInt32 := 1'
 [ "$term_writes" = "$expected_term_writes" ] \

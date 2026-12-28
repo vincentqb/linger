@@ -2596,8 +2596,8 @@ private def sizedTypists (e : Env) : IO Unit := do
 
 /-- The line a resume offers, through `serve`, once the resumed shell comes to its prompt, for which
 it waits until the suite lets it (`Env.resumeKeeping`): an attach whose subscriber sized the session
-types it once, and so does a table; and an attach whose subscriber typed a key first types none of
-it. -/
+types it once, and so does a table, once its subscriber did, before which it is given none; and an
+attach whose subscriber typed a key first types none of it. -/
 private def offeredAttaches (e : Env) : IO Unit := do
   let line := "make -C 'a b'"
   let names := ["offered", "offered-table", "offered-typed"]
@@ -2624,11 +2624,16 @@ private def offeredAttaches (e : Env) : IO Unit := do
     for path in kept do
       IO.FS.removeFile s!"{path}.gate"
     let given (nth : Nat) (text : String) : IO Bool := awaitKept (kept.getD nth "") text
-    let offered := (← given 0 (pasted line)) && (← given 1 (pasted line))
+    let offered ← given 0 (pasted line)
+    let waits := (← e.awaitCapture "offered-table" "up$") && (← keptText (kept.getD 1 "")).isEmpty
+    q.say (request 11 "session/resize" (onAttach 3 [("cols", .int 90), ("rows", .int 30)]))
+    let tabled := answerOf (← q.answer 11) == some ("done", "0") && (← given 1 (pasted line))
     let typed := (← input 7 2 "x") && (← input 8 3 "x")
     let once := (← given 0 (pasted line ++ "x")) && (← given 1 (pasted line ++ "x"))
-    expect (opened && sized && offered && typed && once)
-        s!"through serve, an attach whose subscriber sized the session types the line a resume offers once, and so does a table ({opened}, {sized}, {(← kept.mapM keptText).map String.quote})"
+    expect (opened && sized && offered && waits && tabled && typed && once)
+        s!"through serve, an attach whose subscriber sized the session types the line a resume \
+          offers once, and so does a table, once its subscriber sized it ({opened}, {sized}, \
+          {waits}, {(← kept.mapM keptText).map String.quote})"
     let prompted ← await "stream 4 to show the prompt" (return hasText (← q.stream 4) "up$")
     let after := (← input 9 4 "x") && (← given 2 "zx") && (← input 10 4 "y") && (← given 2 "zxy")
     expect (opened && before && prompted && after)

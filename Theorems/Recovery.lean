@@ -1167,6 +1167,13 @@ theorem command_offered_rejects_eager :
     ¬Session.Offer.Offered Terminal.ops (Session.Offer.Offers.eager Session.offer) := fun h =>
   absurd (h.1 (Vt.Vt.init 1 1) [{ id := 1, attached := true }] { line := "a" }) (by decide +kernel)
 
+theorem command_offered_rejects_unsized :
+    ¬Session.Offer.Offered Terminal.ops (Session.Offer.Offers.unsized Session.offer) := fun h =>
+  absurd
+    (h.1 ((Vt.Vt.init 1 1).feed "\x1b[?2004h".toUTF8.toList)
+      [{ id := 1, cols := 0, rows := 0, attached := true }] { line := "a" })
+    (by decide +kernel)
+
 theorem command_offered_rejects_repeated :
     ¬Session.Offer.Offered Terminal.ops (Session.Offer.Offers.repeats Session.offer) := fun h =>
   absurd

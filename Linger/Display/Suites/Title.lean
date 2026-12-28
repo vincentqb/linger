@@ -119,8 +119,12 @@ def fixtureSample (dir : String) (_ : Nat)
 a sample still running once attach has returned. -/
 def attachProbe (name : String) : IO UInt32 := do
   let some dir ← IO.getEnv "LINGER_DIR" | return 2
-  let .ok fd ← Linger.Session.Shell.Client.reach name | return 2
-  let outcome ← Linger.Session.Shell.Client.attach name fd (.of name) (fixtureSample dir)
+  let again := Linger.Session.Shell.Client.reach name
+  let .ok fd ← again | return 2
+  let outcome ←
+    Linger.Session.Shell.Client.beginningWith fd again fun view =>
+        Linger.Session.Shell.Client.onKeyboard name fun line =>
+          Linger.Session.Shell.Client.attach name { view, line } (fixtureSample dir)
   if (← counter s!"{dir}/sample-count") != (← counter s!"{dir}/sample-finished") then
     return 5
   match outcome with

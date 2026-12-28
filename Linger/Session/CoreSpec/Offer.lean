@@ -248,14 +248,17 @@ structure Due where
 
 /-- **To whom a resume offers its line**, as a round of its session ends, of the modes `m` its
 terminal then has: the bytes that type the line as a paste, to the first of the connections `roster`
-on which a person can type, once the program takes pastes, as a shell does from its first prompt on;
-and what it then has yet to offer. It offers the line once, and never once the program took pastes
-and no longer does, since whoever ran something at that prompt has gone on without it. -/
+on which a person can type and whose terminal has a size (`Peer.follows`), once the program takes
+pastes, as a shell does from its first prompt on; and what it then has yet to offer. A client that
+attaches for a terminal elsewhere says that terminal's size only after what was typed there before,
+so that no line meets a key pressed before anything showed. It offers the line once, and never once
+the program took pastes and no longer does, since whoever ran something at that prompt has gone on
+without it. -/
 @[expose]
 def next (m : Input.Modes) (roster : List Peer) (due : Due) :
     Option (Nat × List UInt8) × Option Due :=
   if m.bracketedPaste then
-    match roster.find? fun c => c.attached && c.mode == .writable with
+    match roster.find? fun c => c.attached && c.mode == .writable && !c.follows with
     | some c => (some (c.id, Input.pasteBytes m due.line), none)
     | none => (none, some { due with prompted := true })
   else (none, if due.prompted then none else some due)
@@ -345,6 +348,17 @@ runs may read it. -/
 def eager {V : Type} (O : Offers V) : Offers V :=
   { O with
     next := fun _ roster due => (roster.head?.map fun c => (c.id, due.line.toUTF8.toList), none) }
+
+/-- A wrong part: `O`, which offers the line to a client that has yet to say its terminal's size. -/
+@[expose]
+def unsized {V : Type} (O : Offers V) : Offers V :=
+  { O with
+    next := fun v roster due =>
+      O.next v
+        (roster.map fun c =>
+          { c with
+            cols := max c.cols 1, rows := max c.rows 1 })
+        due }
 
 /-- A wrong part: `O`, which still has to offer the line it offered, and so offers it again. -/
 @[expose]

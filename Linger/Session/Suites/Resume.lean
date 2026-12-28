@@ -488,7 +488,7 @@ private def renewedChecks (e : Env) : IO Unit := do
   e.killAll #["rn"]
 
 /-- Save the session `name` as its host would leave it, its screen empty, with `fields`. -/
-private def saveWith (e : Env) (name : String) (fields : List (String × String)) : IO Unit :=
+def saveWith (e : Env) (name : String) (fields : List (String × String)) : IO Unit :=
   IO.FS.writeBinFile s!"{e.dir}/{name}.ckpt"
     (Linger.Session.Checkpoint.saveBytes ⟨Terminal.Vt.Vt.init 80 24, e.dir, fields, none⟩)
 

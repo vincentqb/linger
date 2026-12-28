@@ -103,8 +103,8 @@ Linger/Selector/WorldCode.lean: nextListing := (← monotonicMs) + 1000
 Linger/Selector/WorldCode.lean: Os.Shell.Command.stop pending 1000
 Linger/Session/WorldCode/Client.lean: let ready ← poll fds events 200
 Linger/Session/WorldCode/Client.lean: let ready ← poll #[stdinFd] #[POLLIN] 100
-Linger/Session/WorldCode/Client.lean: nextSummary := (← monotonicMs) + 1000
-Linger/Session/WorldCode/Client.lean: let revs ← poll fds evts (if trying then Int32.ofNat askAgainMs else 200)
+Linger/Session/WorldCode/Client.lean: let due := (← monotonicMs) + 1000
+Linger/Session/WorldCode/Client.lean: let roundMs := 200
 Linger/Session/WorldCode/Daemon.lean: unless ← within 1000 1 (return (← decided).isSome) do
 Linger/Session/WorldCode/Daemon/Hold.lean: deadlines := (now + if h.ptyOpen then 1000 else h.reapWaitMs) :: deadlines
 Linger/Session/WorldCode/Daemon/Hold.lean: h := { h with reapWaitMs := min 1000 (2 * h.reapWaitMs) }

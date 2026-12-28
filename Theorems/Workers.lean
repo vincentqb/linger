@@ -1,14 +1,18 @@
 module
 
+public import Linger.Session.CoreCode.Attach
 public import Linger.Session.CoreCode.Hold
 public import Linger.Session.CoreCode.Wire
+public import Linger.Session.CoreSpec.Attach
 public import Linger.Session.CoreSpec.Hold
 public import Linger.Session.CoreSpec.Wrong.Hold
 public import Os.WorldSpec
+public import Terminal.CoreCode.Parser
+import all Linger.Session.Proofs.Attach
 import all Linger.Session.Proofs.Hold
 
-/-! # Part 8 of `Challenge.lean`, a session's holder and its worker: the proofs of its headline
-theorems and their kills
+/-! # Part 8 of `Challenge.lean`, a session's holder, its worker and its clients: the proofs of its
+headline theorems and their kills
 
 `Challenge.lean` states them; each proof cites the component theorems it restates, and
 `Theorems.Solution` gathers every part for `./lake comparator`. -/
@@ -17,7 +21,7 @@ public section
 
 namespace Linger
 
-open Linger.Session
+open Linger.Session Terminal
 
 theorem talk_exact (read : List UInt8 → List UInt8) (kept : Os.Channel.Kept read) :
     Hold.TalkExact Session.talk Session.eventNotes Session.wire read :=
@@ -287,5 +291,70 @@ theorem no_item_sticks_rejects_passing_on :
 theorem no_item_sticks_rejects_passing_untold :
     ¬Hold.NoItemSticks (Hold.Worker.passesUntold Session.worker) :=
   Hold.no_item_sticks_rejects_passing_untold_holds
+
+theorem attach_goes_on :
+    Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+      (Vt.Parser.of (Vt.Vt.init 1 1)) Session.attach := Attach.attach_goes_on_holds
+
+theorem attach_goes_on_rejects_typing_over_worker :
+    ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.typesOverWorker Session.attach) :=
+  Attach.attach_goes_on_rejects_typing_over_worker_holds
+
+theorem attach_goes_on_rejects_dying_with_worker :
+    ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.diesWithWorker Session.attach) :=
+  Attach.attach_goes_on_rejects_dying_with_worker_holds
+
+theorem attach_goes_on_rejects_coming_back_forever :
+    ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.comesBackForever Session.attach) :=
+  Attach.attach_goes_on_rejects_coming_back_forever_holds
+
+theorem attach_goes_on_rejects_leaving_cut :
+    ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.leavesCut Session.attach) :=
+  Attach.attach_goes_on_rejects_leaving_cut_holds
+
+theorem attach_goes_on_rejects_overtyping :
+    ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.overtypes Session.attach) :=
+  Attach.attach_goes_on_rejects_overtyping_holds
+
+theorem attach_goes_on_rejects_typing_looking :
+    ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.typesLooking Session.attach) :=
+  Attach.attach_goes_on_rejects_typing_looking_holds
+
+theorem attach_goes_on_rejects_keeping_size :
+    ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.keepsSize Session.attach) :=
+  Attach.attach_goes_on_rejects_keeping_size_holds
+
+theorem attach_goes_on_rejects_typing_unsaid :
+    ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.typesUnsaid Session.attach) :=
+  Attach.attach_goes_on_rejects_typing_unsaid_holds
+
+theorem attach_goes_on_rejects_saying_every_size :
+    ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.saysEverySize Session.attach) :=
+  Attach.attach_goes_on_rejects_saying_every_size_holds
+
+theorem attach_goes_on_rejects_forgetting_asks :
+    ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.forgetsAsks Session.attach) :=
+  Attach.attach_goes_on_rejects_forgetting_asks_holds
+
+theorem attach_goes_on_rejects_losing_why :
+    ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.losesWhy Session.attach) :=
+  Attach.attach_goes_on_rejects_losing_why_holds
+
+theorem attach_goes_on_rejects_unseeing :
+    ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1))
+        (Attach.Machine.unseeing (Vt.Parser.of (Vt.Vt.init 1 1)) Session.attach) :=
+  Attach.attach_goes_on_rejects_unseeing_holds
 
 end Linger
