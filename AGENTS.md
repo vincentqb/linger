@@ -100,7 +100,10 @@ or `WorldCode`, as `scripts/gates.sh` reads it, and any other module is tooling.
   imports, holds the ledger of what becomes of an attach and what its client does at each event of
   it, which `attach_goes_on` states. `CoreSpec/Hold.lean`, over `CoreSpec.lean`, holds what a
   session's holder and its worker tell each other and what each does about it, with the other six
-  headlines of part 8, and `CoreSpec/Wrong/Hold.lean` their wrong parts.
+  headlines of part 8, and `CoreSpec/Wrong/Hold.lean` their wrong parts. `CoreSpec/Laws.lean`, over
+  `CoreSpec/Hold.lean`, holds the four laws a session keeps to from end to end, in the order in
+  which linger gives way: its program is untouched, what is typed arrives, what is shown is true
+  and nothing waits for anything less important; `Theorems/Laws.lean` proves them.
   `CoreSpec/Migrate.lean`, which `CoreSpec.lean` imports, holds what a move reads of the old place
   and the target and the plan it makes, which `state_moves_whole` states. `CoreSpec/Names.lean`,
   which `CoreSpec.lean` imports, holds how daemons and offline readers claim a session's locks and

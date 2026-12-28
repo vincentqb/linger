@@ -9,6 +9,7 @@ public import Theorems.Identity -- shake: keep
 public import Theorems.Accounting -- shake: keep
 public import Theorems.Bounds -- shake: keep
 public import Theorems.Workers -- shake: keep
+public import Theorems.Laws -- shake: keep
 public import Theorems.Recovery -- shake: keep
 public import Theorems.Signals -- shake: keep
 public import Theorems.Faults -- shake: keep

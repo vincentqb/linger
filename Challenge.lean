@@ -19,6 +19,7 @@ public import Linger.Session.CoreSpec
 public import Linger.Session.CoreSpec.Attach
 public import Linger.Session.CoreSpec.Formats
 public import Linger.Session.CoreSpec.Hold
+public import Linger.Session.CoreSpec.Laws
 public import Linger.Session.CoreSpec.Offer
 public import Linger.Session.CoreSpec.Wrong
 public import Linger.Session.CoreSpec.Wrong.Hold
@@ -6573,6 +6574,205 @@ theorem attach_goes_on_rejects_unseeing :
     ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
         (Vt.Parser.of (Vt.Vt.init 1 1))
         (Attach.Machine.unseeing (Vt.Parser.of (Vt.Vt.init 1 1)) Session.attach) := by
+  sorry
+
+theorem program_untouched : Laws.ProgramUntouched Session.holder := by sorry
+
+@[kills program_untouched]
+theorem program_untouched_rejects_repeating :
+    ¬Laws.ProgramUntouched (Hold.Holder.repeats Session.holder) := by sorry
+
+@[kills program_untouched]
+theorem program_untouched_rejects_hanging_up :
+    ¬Laws.ProgramUntouched (Hold.Holder.hangsUp Session.holder) := by sorry
+
+@[kills program_untouched]
+theorem program_untouched_rejects_asking_nothing :
+    ¬Laws.ProgramUntouched (Hold.Holder.asksNothing Session.holder) := by sorry
+
+@[kills program_untouched]
+theorem program_untouched_rejects_giving_nothing :
+    ¬Laws.ProgramUntouched (Hold.Holder.givesNothing Session.holder) := by sorry
+
+@[kills program_untouched]
+theorem program_untouched_rejects_typing_nothing :
+    ¬Laws.ProgramUntouched (Hold.Holder.typesNothing Session.holder) := by sorry
+
+@[kills program_untouched]
+theorem program_untouched_rejects_typing_through_workers :
+    ¬Laws.ProgramUntouched (Hold.Holder.typesThroughWorkers Session.holder) := by sorry
+
+theorem typed_arrives (read : List UInt8 → List UInt8) (kept : Os.Channel.Kept read)
+    (mode : Session.Mode) (cols rows : UInt32) (events : List Attach.Event) (exe : String)
+    (own : Bool) (base : ByteArray) (heard : List Hold.Event) (line taken : Nat)
+    (carried : Laws.Carried Session.attach read mode cols rows events heard line taken) :
+    Laws.TypedArrives Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+      (Vt.Parser.of (Vt.Vt.init 1 1)) Session.holder mode cols rows events exe own base heard line
+      taken := by
+  sorry
+
+@[kills typed_arrives]
+theorem typed_arrives_rejects_typing_over_worker :
+    ¬∀ (read : List UInt8 → List UInt8),
+        Os.Channel.Kept read →
+          ∀ (mode : Session.Mode) (cols rows : UInt32) (events : List Attach.Event) (exe : String)
+            (own : Bool) (base : ByteArray) (heard : List Hold.Event) (line taken : Nat),
+            Laws.Carried (Attach.Machine.typesOverWorker Session.attach) read mode cols rows events
+                heard line taken →
+              Laws.TypedArrives Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+                (Vt.Parser.of (Vt.Vt.init 1 1)) Session.holder mode cols rows events exe own base
+                heard line taken := by
+  sorry
+
+@[kills typed_arrives]
+theorem typed_arrives_rejects_overtyping :
+    ¬∀ (read : List UInt8 → List UInt8),
+        Os.Channel.Kept read →
+          ∀ (mode : Session.Mode) (cols rows : UInt32) (events : List Attach.Event) (exe : String)
+            (own : Bool) (base : ByteArray) (heard : List Hold.Event) (line taken : Nat),
+            Laws.Carried (Attach.Machine.overtypes Session.attach) read mode cols rows events heard
+                line taken →
+              Laws.TypedArrives Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+                (Vt.Parser.of (Vt.Vt.init 1 1)) Session.holder mode cols rows events exe own base
+                heard line taken := by
+  sorry
+
+@[kills typed_arrives]
+theorem typed_arrives_rejects_typing_looking :
+    ¬∀ (read : List UInt8 → List UInt8),
+        Os.Channel.Kept read →
+          ∀ (mode : Session.Mode) (cols rows : UInt32) (events : List Attach.Event) (exe : String)
+            (own : Bool) (base : ByteArray) (heard : List Hold.Event) (line taken : Nat),
+            Laws.Carried (Attach.Machine.typesLooking Session.attach) read mode cols rows events
+                heard line taken →
+              Laws.TypedArrives Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+                (Vt.Parser.of (Vt.Vt.init 1 1)) Session.holder mode cols rows events exe own base
+                heard line taken := by
+  sorry
+
+@[kills typed_arrives]
+theorem typed_arrives_rejects_typing_nothing :
+    ¬∀ (read : List UInt8 → List UInt8),
+        Os.Channel.Kept read →
+          ∀ (mode : Session.Mode) (cols rows : UInt32) (events : List Attach.Event) (exe : String)
+            (own : Bool) (base : ByteArray) (heard : List Hold.Event) (line taken : Nat),
+            Laws.Carried Session.attach read mode cols rows events heard line taken →
+              Laws.TypedArrives Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+                (Vt.Parser.of (Vt.Vt.init 1 1)) (Hold.Holder.typesNothing Session.holder) mode cols
+                rows events exe own base heard line taken := by
+  sorry
+
+@[kills typed_arrives]
+theorem typed_arrives_rejects_typing_through_workers :
+    ¬∀ (read : List UInt8 → List UInt8),
+        Os.Channel.Kept read →
+          ∀ (mode : Session.Mode) (cols rows : UInt32) (events : List Attach.Event) (exe : String)
+            (own : Bool) (base : ByteArray) (heard : List Hold.Event) (line taken : Nat),
+            Laws.Carried Session.attach read mode cols rows events heard line taken →
+              Laws.TypedArrives Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+                (Vt.Parser.of (Vt.Vt.init 1 1)) (Hold.Holder.typesThroughWorkers Session.holder)
+                mode cols rows events exe own base heard line taken := by
+  sorry
+
+@[kills typed_arrives]
+theorem typed_arrives_rejects_repeating :
+    ¬∀ (read : List UInt8 → List UInt8),
+        Os.Channel.Kept read →
+          ∀ (mode : Session.Mode) (cols rows : UInt32) (events : List Attach.Event) (exe : String)
+            (own : Bool) (base : ByteArray) (heard : List Hold.Event) (line taken : Nat),
+            Laws.Carried Session.attach read mode cols rows events heard line taken →
+              Laws.TypedArrives Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+                (Vt.Parser.of (Vt.Vt.init 1 1)) (Hold.Holder.repeats Session.holder) mode cols rows
+                events exe own base heard line taken := by
+  sorry
+
+@[witness typed_arrives]
+theorem typed_arrives_applies :
+    ∃ (read : List UInt8 → List UInt8) (_ : Os.Channel.Kept read) (mode : Session.Mode) (cols rows :
+      UInt32) (events : List Attach.Event) (_exe : String) (_own : Bool) (_base : ByteArray) (heard
+      : List Hold.Event) (line taken : Nat),
+      Laws.Carried Session.attach read mode cols rows events heard line taken := by
+  sorry
+
+theorem views_true {V Plan : Type} (M : Session.Machine V Plan) (exe : String) (own : Bool)
+    (base : ByteArray) (s₀ : M.State) (heard : List Hold.Event) (here : String)
+    (began : (M.unpack base).map Prod.fst = some s₀)
+    (honest : Hold.AllHonest M Session.eventNotes s₀ (Hold.Ledger.begin exe own base) heard) :
+    Laws.ViewsTrue Session.eventNotes Session.holder Session.worker M exe own base s₀ heard
+      here := by
+  sorry
+
+@[kills views_true]
+theorem views_true_rejects_skipping_notes :
+    ¬∀ {V Plan : Type} (M : Session.Machine V Plan) (exe : String) (own : Bool) (base : ByteArray)
+        (s₀ : M.State) (heard : List Hold.Event) (here : String),
+        (M.unpack base).map Prod.fst = some s₀ →
+          Hold.AllHonest M Session.eventNotes s₀ (Hold.Ledger.begin exe own base) heard →
+          Laws.ViewsTrue Session.eventNotes Session.holder (Hold.Worker.skipsNotes Session.worker) M
+            exe own base s₀ heard here := by
+  sorry
+
+@[kills views_true]
+theorem views_true_rejects_forgetting_notes :
+    ¬∀ {V Plan : Type} (M : Session.Machine V Plan) (exe : String) (own : Bool) (base : ByteArray)
+        (s₀ : M.State) (heard : List Hold.Event) (here : String),
+        (M.unpack base).map Prod.fst = some s₀ →
+          Hold.AllHonest M Session.eventNotes s₀ (Hold.Ledger.begin exe own base) heard →
+          Laws.ViewsTrue Session.eventNotes (Hold.Holder.forgetsNotes Session.holder) Session.worker
+            M exe own base s₀ heard here := by
+  sorry
+
+@[witness views_true]
+theorem views_true_applies :
+    ∃ (V Plan : Type) (M : Session.Machine V Plan) (exe : String) (own : Bool) (base : ByteArray)
+      (s₀ : M.State) (heard : List Hold.Event) (_here : String) (_ :
+      (M.unpack base).map Prod.fst = some s₀),
+      Hold.AllHonest M Session.eventNotes s₀ (Hold.Ledger.begin exe own base) heard := by
+  sorry
+
+theorem nothing_waits_below :
+    Laws.NothingWaitsBelow Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+      (Vt.Parser.of (Vt.Vt.init 1 1)) Session.attach Session.holder := by
+  sorry
+
+@[kills nothing_waits_below]
+theorem nothing_waits_below_rejects_typing_over_worker :
+    ¬Laws.NothingWaitsBelow Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.typesOverWorker Session.attach)
+        Session.holder := by
+  sorry
+
+@[kills nothing_waits_below]
+theorem nothing_waits_below_rejects_typing_through_workers :
+    ¬Laws.NothingWaitsBelow Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) Session.attach
+        (Hold.Holder.typesThroughWorkers Session.holder) := by
+  sorry
+
+@[kills nothing_waits_below]
+theorem nothing_waits_below_rejects_typing_nothing :
+    ¬Laws.NothingWaitsBelow Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) Session.attach
+        (Hold.Holder.typesNothing Session.holder) := by
+  sorry
+
+@[kills nothing_waits_below]
+theorem nothing_waits_below_rejects_waiting_for_good :
+    ¬Laws.NothingWaitsBelow Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) Session.attach
+        (Hold.Holder.waitsForGood Session.holder) := by
+  sorry
+
+@[kills nothing_waits_below]
+theorem nothing_waits_below_rejects_waiting_long :
+    ¬Laws.NothingWaitsBelow Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) Session.attach (Hold.Holder.waitsLong Session.holder) := by
+  sorry
+
+@[kills nothing_waits_below]
+theorem nothing_waits_below_rejects_reading_never :
+    ¬Laws.NothingWaitsBelow Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) Session.attach (Hold.Holder.readsNever Session.holder) := by
   sorry
 
 theorem upgrade_continues (exec : Nat → List Nat → List Nat → Nat × List Nat × List Nat)

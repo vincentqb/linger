@@ -276,6 +276,11 @@ theorem attach_goes_on_holds :
     GoesOn wire Vt.Parser.feed Vt.Parser.atBoundary (Vt.Parser.of (Vt.Vt.init 1 1)) attach :=
   goes_on wire _ _ _ (fun _ => rfl) (fun _ _ _ => List.foldl_append)
 
+/-- A first read of linger's wire may offer a line that is not empty: the bytes of a message that
+offers one say that message. -/
+theorem offered_line : said wire [] (wire.encode (.offer [0x62])) = [.offer [0x62]] := by
+  decide +kernel
+
 theorem attach_goes_on_rejects_typing_over_worker_holds :
     ¬GoesOn wire Vt.Parser.feed Vt.Parser.atBoundary (Vt.Parser.of (Vt.Vt.init 1 1))
         (Machine.typesOverWorker attach) := by

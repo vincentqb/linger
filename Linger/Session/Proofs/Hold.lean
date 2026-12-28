@@ -2027,17 +2027,27 @@ theorem stepped_honest (e : Session.Event) (quiet : ∀ id m, e ≠ .msg id m) :
   ⟨by simp only [stepped, Ledger.Honest, eventNotes, one_noted e quiet, Option.isSome_some],
     trivial⟩
 
+/-- A note of an event is not empty. -/
+theorem note_full (e : Session.Event) : (note [e]).isEmpty = false := by
+  have := note_size e
+  simp only [ByteArray.isEmpty, beq_eq_false_iff_ne, ne_eq]
+  omega
+
 /-- What a holder of a session that counts tells a worker once the session stepped one event. -/
 theorem stepped_start (e : Session.Event) :
     (Ledger.after eventNotes "" false .empty [stepped e]).start =
       { deaths := 0, own := true, ended := false, discarded := false, owed := 0, waiting := 0,
         base := .empty, notes := [note [e]] } := by
-  have full : (note [e]).isEmpty = false := by
-    have := note_size e
-    simp only [ByteArray.isEmpty, beq_eq_false_iff_ne, ne_eq]
-    omega
-  simp [Ledger.after, Ledger.begin, Ledger.hear, Ledger.start, Ledger.owed, stepped, full,
+  simp [Ledger.after, Ledger.begin, Ledger.hear, Ledger.start, Ledger.owed, stepped, note_full e,
     Ledger.advances]
+
+/-- A session that counts steps events that move it, whose note reads back and is not empty. -/
+theorem counting_moves :
+    ∃ events : List Session.Event,
+      eventNotes.events (eventNotes.note events) = some events ∧
+        (eventNotes.note events).isEmpty = false ∧
+        (trace counting.step (0 : Nat) events).1 ≠ (0 : Nat) :=
+  ⟨[.checkpointLate], one_noted .checkpointLate nofun, note_full _, Nat.succ_ne_zero 0⟩
 
 /-- The kill of a worker that takes a session up otherwise than linger's: one shows it in a session
 that counts, of some history. -/
