@@ -15,7 +15,8 @@ typed: nothing the session's worker does or fails to do holds it up, loses it or
 order. All the rest goes over a connection to the worker, which may end at any instant and costs the
 client nothing: it connects again, says its size again, and shows the repaint the next worker sends.
 It ends when its person leaves, when the session tells it why, or when no worker of the session's
-holds. -/
+holds. What it waits for is its machine's to say (`Wants`): it reads what its person types whatever
+they have yet to take of what it showed them, and its leaving takes `leaveMs` at most. -/
 
 namespace Linger.Session.Attach
 
@@ -43,6 +44,17 @@ it waits for any program that reads slowly: the client drops none of it. -/
 @[expose]
 def room (held : Nat) : Nat := if held < holdCap then readCap else 0
 
+/-- How many bytes an attach client shows its person that they have yet to take before it reads its
+connection no further: a read's worth, 64 KiB, so that what a person is slow to take waits in the
+session's worker, which repaints for a client that falls behind, and never fills the client. -/
+@[expose]
+def showCap : Nat := 65536
+
+/-- How long a client that is over gives the session's keyboard to take what it typed and its person
+to take what it showed, in milliseconds, before it ends holding them: the hang bound, 10 s. -/
+@[expose]
+def leaveMs : Nat := Os.hangMs
+
 /-! ## What becomes of it and what it does -/
 
 /-- What becomes of an attach: what its person does, then what its connection does. -/
@@ -65,6 +77,15 @@ inductive Event where
   | parted
   /-- Nothing takes a connection to the session any more. -/
   | gone
+  /-- The session's keyboard took this many more of the bytes typed on it. -/
+  | keyed (count : Nat)
+  /-- The session's keyboard takes no more, its holder having closed the line, as it does once the
+  program ended. -/
+  | unkeyed
+  /-- Its person took this many more of the bytes it showed them. -/
+  | showed (count : Nat)
+  /-- Its leaving took as long as it gives it (`leaveMs`). -/
+  | late
   deriving Repr, DecidableEq
 
 /-- Why an attach is over. -/
@@ -106,6 +127,14 @@ def End.of : Msg → Option End
   | .err why => some (.refused why)
   | .detached => some .detached
   | _ => none
+
+/-- Whether an attach that ends for this reason still shows its person what they have yet to take:
+as the session ends, the last of what it showed. One that ends for any other drops that, so that a
+person who leaves waits for nothing they are no longer there to see. -/
+@[expose]
+def End.shows : End → Bool
+  | .ended _ | .status _ => true
+  | _ => false
 
 /-! ## What waits for its connection -/
 
@@ -150,6 +179,14 @@ structure Ledger where
   told : List Msg := []
   /-- Whether it is over. -/
   over : Bool := false
+  /-- How many bytes it typed that the session's keyboard has yet to take. -/
+  held : Nat := 0
+  /-- Whether the session's keyboard takes no more. -/
+  keyless : Bool := false
+  /-- How many bytes it showed its person that they have yet to take. -/
+  owed : Nat := 0
+  /-- Whether its leaving took as long as it gives it. -/
+  spent : Bool := false
 
 /-- How many connections in a row may end before the session's repaint on them was whole and get
 another: a client whose repaint ends every worker of its session would else end one after another
@@ -227,12 +264,15 @@ def Ledger.ends (W : Wire.Codec) (l : Ledger) : Event → Option End
     if !l.letIn then some .unanswered else if futileCap ≤ l.vain W then some .lost else none
   | _ => none
 
-/-- Whether an event can become of an attach: not of one that is over, nor one of a connection it
-does not have, nor another connection while it has one. -/
+/-- Whether an event can become of an attach: not of one that is over, but what the session's
+keyboard and its person take of it and how long its leaving takes, which comes only of one that is;
+nor one of a connection it does not have, nor another connection while it has one. -/
 @[expose]
 def Ledger.can (l : Ledger) : Event → Bool
   | .joined | .gone => !l.over && l.reads.isNone
   | .took | .heard _ | .parted => !l.over && l.reads.isSome
+  | .keyed _ | .unkeyed | .showed _ => true
+  | .late => l.over
   | _ => !l.over
 
 /-- **What a client does at an event**: tells its person (`Ledger.tells`), types (`Ledger.types`),
@@ -263,38 +303,62 @@ def Ledger.says (W : Wire.Codec) (mode : Mode) (l : Ledger) : Event → List Msg
   | .asked => if l.reads.isSome then queued l.waits .info else l.waits
   | e => if l.reads.isSome && !(l.types W mode e).isEmpty then queued l.waits .typed else l.waits
 
+/-- How many bytes typed the session's keyboard has yet to take once the attach types what an event
+has it type: none on a keyboard that takes no more. -/
+@[expose]
+def Ledger.holds (W : Wire.Codec) (mode : Mode) (l : Ledger) (e : Event) : Nat :=
+  if l.keyless then 0 else l.held + (l.types W mode e).length
+
+/-- How many bytes shown its person has yet to take once the attach tells them what an event has it
+tell. -/
+@[expose]
+def Ledger.owes {P : Type} (W : Wire.Codec) (see : P → List UInt8 → P) (edge : P → Bool)
+    (blank : P) (l : Ledger) (e : Event) : Nat :=
+  l.owed + (Wire.shown (l.tells W see edge blank e)).length
+
 /-- What an attach came to after one more event. -/
 @[expose]
 def Ledger.after {P : Type} (W : Wire.Codec) (see : P → List UInt8 → P) (edge : P → Bool)
     (blank : P) (mode : Mode) (l : Ledger) (e : Event) : Ledger :=
   if !l.can e then l
   else
-    if (l.ends W e).isSome then
-      { l with
-        told := l.told ++ l.tells W see edge blank e, reads := none, waits := [], over := true }
-    else
-      { size :=
-          match e with
-          | .sized cols rows => (cols, rows)
-          | _ => l.size
-        typed := l.typed || !(l.types W mode e).isEmpty
-        asks :=
-          match e with
-          | .asked => l.asks + 1
-          | _ => l.asks - (l.tells W see edge blank e).count .done
-        reads :=
-          match e with
-          | .joined => some []
-          | .heard bytes => l.reads.map (· ++ [bytes])
-          | .parted => none
-          | _ => l.reads
-        waits := l.says W mode e
-        letIn :=
-          match e with
-          | .heard bytes => l.letIn || !(said W (l.reads.getD []) bytes).isEmpty
-          | _ => l.letIn
-        futile := if e = .parted then l.vain W else l.futile
-        told := l.told ++ l.tells W see edge blank e }
+    match e with
+    | .keyed count => { l with held := l.held - count }
+    | .unkeyed => { l with held := 0, keyless := true }
+    | .showed count => { l with owed := l.owed - count }
+    | .late => { l with spent := true }
+    | e =>
+      if (l.ends W e).isSome then
+        { l with
+          told := l.told ++ l.tells W see edge blank e, reads := none, waits := [], over := true,
+          held := l.holds W mode e,
+          owed := if (l.ends W e).any End.shows then l.owes W see edge blank e else 0 }
+      else
+        { l with
+          size :=
+            match e with
+            | .sized cols rows => (cols, rows)
+            | _ => l.size
+          typed := l.typed || !(l.types W mode e).isEmpty
+          asks :=
+            match e with
+            | .asked => l.asks + 1
+            | _ => l.asks - (l.tells W see edge blank e).count .done
+          reads :=
+            match e with
+            | .joined => some []
+            | .heard bytes => l.reads.map (· ++ [bytes])
+            | .parted => none
+            | _ => l.reads
+          waits := l.says W mode e
+          letIn :=
+            match e with
+            | .heard bytes => l.letIn || !(said W (l.reads.getD []) bytes).isEmpty
+            | _ => l.letIn
+          futile := if e = .parted then l.vain W else l.futile
+          told := l.told ++ l.tells W see edge blank e
+          held := l.holds W mode e
+          owed := l.owes W see edge blank e }
 
 /-- What an attach at a terminal of a size came to, of all that became of it, in order. -/
 @[expose]
@@ -302,11 +366,35 @@ def Ledger.of {P : Type} (W : Wire.Codec) (see : P → List UInt8 → P) (edge :
     (mode : Mode) (cols rows : UInt32) (events : List Event) : Ledger :=
   events.foldl (Ledger.after W see edge blank mode) { size := (cols, rows) }
 
+/-! ## What it waits for -/
+
+/-- **What a client waits for**: what it reads next, and whether it goes on. -/
+structure Wants where
+  /-- How many bytes it reads next of what its person types: none while it reads nothing of it. -/
+  keys : Nat
+  /-- Whether it reads its connection. -/
+  hears : Bool
+  /-- Whether it goes on: one that does not has ended. -/
+  stays : Bool
+  deriving Repr, DecidableEq
+
+/-- **What an attach waits for**, of what it came to: what its person types, a whole read while the
+session's keyboard has yet to take less than `holdCap` of what it typed (`room`), whatever its
+person has yet to take of what it showed them and whatever its connection does; its connection,
+while its person has yet to take less than `showCap`; and, once it is over, the keyboard, to take
+what it holds for it, and, where the session ended, its person (`End.shows`), until its leaving took
+`leaveMs`. -/
+@[expose]
+def Ledger.wants (l : Ledger) : Wants where
+  keys := if l.over then 0 else room l.held
+  hears := l.reads.isSome && decide (l.owed < showCap)
+  stays := !l.over || (!l.spent && (l.held != 0 || l.owed != 0))
+
 /-! ## linger's part -/
 
 /-- **A client**: its state (`S`), from its start at a terminal of a size, what it does at an event,
-what it has yet to say on its connection, and what its terminal's parser came to of what it told
-(`P`). -/
+what it has yet to say on its connection, what it waits for, how long it gives its leaving, and what
+its terminal's parser came to of what it told (`P`). -/
 structure Machine (P : Type) where
   /-- What a client keeps. -/
   S : Type
@@ -317,6 +405,11 @@ structure Machine (P : Type) where
   step : S → Event → S × List Effect
   /-- What a client has yet to say on its connection, in order. -/
   waits : S → List Msg
+  /-- What a client waits for. -/
+  wants : S → Wants
+  /-- How long a client that is over waits for what it holds to be taken, in milliseconds, before
+  its loop tells it that its leaving is `late`. -/
+  patience : Nat
   /-- What its terminal's parser came to. -/
   seen : S → P
 
@@ -327,18 +420,22 @@ def Machine.after {P : Type} (M : Machine P) (s : M.S) (events : List Event) : M
 
 /-- **A client goes on whatever becomes of its session's worker** (`attach_goes_on`), of linger's
 part `M`, the wire `W` and a terminal's parser, which `see`s bytes from `blank` and tells whether it
-stands between two sequences and characters (`edge`): after every history, it does at every event
-what `Ledger.does` says, has yet to say what the ledger says waits, and has seen what it told. -/
+stands between two sequences and characters (`edge`): it gives its leaving `leaveMs`, and after
+every history, it does at every event what `Ledger.does` says, has yet to say what the ledger says
+waits, waits for what the ledger says it does (`Ledger.wants`), and has seen what it told. -/
 @[expose, reducible]
 def GoesOn {P : Type} (W : Wire.Codec) (see : P → List UInt8 → P) (edge : P → Bool) (blank : P)
     (M : Machine P) : Prop :=
-  ∀ (mode : Mode) (cols rows : UInt32) (events : List Event) (e : Event),
-    (M.step (M.after (M.start mode cols rows) events) e).2 =
-        (Ledger.of W see edge blank mode cols rows events).does W see edge blank mode e ∧
-      M.waits (M.after (M.start mode cols rows) events) =
-        (Ledger.of W see edge blank mode cols rows events).waits ∧
-      M.seen (M.after (M.start mode cols rows) events) =
-        see blank (Wire.shown (Ledger.of W see edge blank mode cols rows events).told)
+  M.patience = leaveMs ∧
+    ∀ (mode : Mode) (cols rows : UInt32) (events : List Event) (e : Event),
+      (M.step (M.after (M.start mode cols rows) events) e).2 =
+          (Ledger.of W see edge blank mode cols rows events).does W see edge blank mode e ∧
+        M.waits (M.after (M.start mode cols rows) events) =
+          (Ledger.of W see edge blank mode cols rows events).waits ∧
+        M.wants (M.after (M.start mode cols rows) events) =
+          (Ledger.of W see edge blank mode cols rows events).wants ∧
+        M.seen (M.after (M.start mode cols rows) events) =
+          see blank (Wire.shown (Ledger.of W see edge blank mode cols rows events).told)
 
 /-! ## Wrong parts -/
 
@@ -424,6 +521,8 @@ def saysEverySize {P : Type} (M : Machine P) : Machine P :=
           | _ => s.2),
         (M.step s.1 e).2)
     waits := fun s => M.waits s.1 ++ s.2
+    wants := fun s => M.wants s.1
+    patience := M.patience
     seen := fun s => M.seen s.1 }
 
 /-- A wrong client: `M`, which forgets with its connection what its person asked. -/
@@ -442,6 +541,68 @@ def losesWhy {P : Type} (M : Machine P) : Machine P :=
     effects.map fun
       | .over (.refused _) => .over .lost
       | effect => effect
+
+/-- A wrong client: `M`, which reads what its person types only while it reads its connection, as
+one whose loop waits for its session's worker or for its person's terminal. -/
+@[expose]
+def typesOnlyHearing {P : Type} (M : Machine P) : Machine P :=
+  { M with
+    wants := fun s =>
+      { M.wants s with keys := if (M.wants s).hears then (M.wants s).keys else 0 } }
+
+/-- A wrong client: `M`, which reads a whole read of what its person types whatever it holds, so
+that a program that reads nothing leaves it holding all a person types, without bound. -/
+@[expose]
+def readsAhead {P : Type} (M : Machine P) : Machine P :=
+  { M with wants := fun s => { M.wants s with keys := readCap } }
+
+/-- A wrong client: `M`, which reads its connection however much its person has yet to take, so that
+a terminal that takes nothing leaves it holding all the session says, without bound. -/
+@[expose]
+def holdsAllShown {P : Type} (M : Machine P) : Machine P :=
+  { M with wants := fun s => { M.wants s with hears := true } }
+
+/-- A wrong client: `M`, which ends as it is over, holding what it typed that the session's keyboard
+has yet to take. -/
+@[expose]
+def leavesHolding {P : Type} (M : Machine P) : Machine P :=
+  { M with
+    wants := fun s => { M.wants s with stays := (M.wants s).stays && (M.wants s).keys != 0 } }
+
+/-- A wrong client: `M`, which goes on for as long as the session's keyboard or its person takes
+nothing of what it holds. -/
+@[expose]
+def staysForGood {P : Type} (M : Machine P) : Machine P :=
+  M.hearing fun
+    | .late => none
+    | e => some e
+
+/-- A wrong client: `M`, which, its person gone, stays until they took what it showed them. -/
+@[expose]
+def showsLeaver {P : Type} (M : Machine P) : Machine P :=
+  let shown : List Effect → Nat := fun effects =>
+    (Wire.shown
+        (effects.filterMap fun
+          | .tell message => some message
+          | _ => none)).length
+  { S := M.S × Nat × Bool
+    start := fun mode cols rows => (M.start mode cols rows, 0, false)
+    step := fun s e =>
+      (((M.step s.1 e).1,
+          match e with
+          | .showed count => s.2.1 - count
+          | _ => s.2.1 + shown (M.step s.1 e).2,
+          s.2.2 || e == .late),
+        (M.step s.1 e).2)
+    waits := fun s => M.waits s.1
+    wants := fun s =>
+      { M.wants s.1 with stays := (M.wants s.1).stays || (!s.2.2 && s.2.1 != 0) }
+    patience := M.patience
+    seen := fun s => M.seen s.1 }
+
+/-- A wrong client: `M`, which gives its leaving a minute. -/
+@[expose]
+def leavesSlowly {P : Type} (M : Machine P) : Machine P := { M with patience := 60000 }
 
 /-- A wrong client: `M`, whose terminal's parser saw nothing of what it told. -/
 @[expose]

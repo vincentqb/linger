@@ -1878,6 +1878,45 @@ once it ended (`Env.retire`), so that what a failed check left waiting ends then
 def untilExists (dir file : String) : String :=
   s!"while [ -d {dir} ] && [ ! -e {file} ]; do sleep 0.05; done"
 
+/-- How many bytes a flood writes in one run (`flooding`): the lines of `seq 1 20000`. -/
+def floodRun : Nat := 108894
+
+/-- As many runs of a flood (`flooding`) as hold twice `kept` bytes, what a session's worker keeps
+for a client that falls behind: once the program has written them at a client whose reader a check
+holds back, the client and all that lies between it and the worker hold what they hold, and the
+worker has dropped what it kept past its cap. -/
+def stallRuns (kept : Nat) : Nat := 2 * kept / floodRun + 1
+
+/-- A `/bin/sh` script, a session's program, that makes its terminal raw, makes the file
+`file "ready"` and runs `reads`, and, beside it, a flood of that terminal: it waits while the file
+`file "hold"` exists, then writes run after run of numbers, `floodRun` bytes each, for as long as the
+file `file "flood"` exists and its terminal takes them, saying in the file `file "runs"`, by rename,
+how many it has written, and then writes `mark` on a line of its own and makes the file
+`file "over"`. A check makes the two files before it starts the session (`holdFlood`), removes the
+first to let the flood begin and the second to end it, and removes both as it cleans up
+(`endFlood`). -/
+def flooding (file : String → String) (mark reads : String) : String :=
+  s!"stty raw -echo; : > {file "ready"}; ({whileExists (file "hold")}; i=0; \
+     while [ -e {file "flood"} ] && seq 1 20000; do i=$((i+1)); \
+     echo $i > {file "runs"}.tmp && mv {file "runs"}.tmp {file "runs"}; done; \
+     printf '\\r\\n{mark}\\r\\n'; : > {file "over"}) & {reads}"
+
+/-- Make the files that hold a flood back and keep it going (`flooding`). -/
+def holdFlood (file : String → String) : IO Unit := do
+  for kind in ["hold", "flood"] do
+    IO.FS.writeFile (file kind) ""
+
+/-- How many runs a flood has written (`flooding`), as its file says. -/
+def floodRuns (file : String → String) : IO Nat := do
+  let .ok said ← (IO.FS.readFile (file "runs")).toBaseIO | return 0
+  return said.trimAscii.toString.toNat?.getD 0
+
+/-- Remove the files that hold a flood back and keep it going (`flooding`), where they are there
+still, so that it ends. -/
+def endFlood (file : String → String) : IO Unit := do
+  for kind in ["hold", "flood"] do
+    discard <| (IO.FS.removeFile (file kind)).toBaseIO
+
 /-- The bytes a terminal gives a program that takes pastes for a paste of `text`. -/
 def pasted (text : String) : String := s!"\x1b[200~{text}\x1b[201~"
 

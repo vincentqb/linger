@@ -441,6 +441,48 @@ LEAN_EXPORT lean_obj_res linger_set_nonblock(uint32_t fd) {
     return io_ok_unit();
 }
 
+/* linger_tty_open_again : UInt32 -> IO Int64
+ * A descriptor for the terminal open on fd with an open file description of its own: the
+ * terminal's name (ttyname_r(3)) opened again, O_RDWR | O_NONBLOCK | O_NOCTTY | O_CLOEXEC, EINTR
+ * retried, so that its O_NONBLOCK is this description's alone, which no other holder of the
+ * terminal shares, it takes no controlling terminal and it closes on exec. A name may lead to
+ * another terminal, as in another mount namespace: what was opened is kept only where fstat(2)
+ * tells the same character device of it as of fd (st_rdev, and st_dev and st_ino, since two
+ * instances of devpts number their terminals alike), and is closed otherwise (ENODEV). The
+ * master of a pseudoterminal has no such name: its name is the multiplexer's, which that test
+ * passes and whose every open makes another pseudoterminal, so one that ptsname(3) knows is
+ * refused before anything is opened. The descriptor, or -errno: ENOTTY where fd holds no
+ * terminal or a master, EACCES where this user may not open it, as after su(1). */
+LEAN_EXPORT lean_obj_res linger_tty_open_again(uint32_t fd) {
+    char name[PATH_MAX];
+    int64_t r;
+    int code = ttyname_r((int)fd, name, sizeof name);
+    if (code != 0) {
+        r = -(int64_t)code;
+    } else if (ptsname((int)fd)) {
+        r = -(int64_t)ENOTTY;
+    } else {
+        int again;
+        do {
+            again = open(name, O_RDWR | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+        } while (again < 0 && errno == EINTR);
+        struct stat was, is;
+        if (again < 0) {
+            r = -(int64_t)errno;
+        } else if (fstat((int)fd, &was) < 0 || fstat(again, &is) < 0) {
+            r = -(int64_t)errno;
+            close(again);
+        } else if (!S_ISCHR(is.st_mode) || is.st_rdev != was.st_rdev || is.st_dev != was.st_dev ||
+                   is.st_ino != was.st_ino) {
+            r = -(int64_t)ENODEV;
+            close(again);
+        } else {
+            r = again;
+        }
+    }
+    return lean_io_result_mk_ok(lean_box_uint64((uint64_t)r));
+}
+
 /* linger_read : UInt32 -> USize -> IO (Option ByteArray)
  * none          = EOF (incl. EIO from a pty master whose child died)
  * some #[]      = nothing available right now (EAGAIN on nonblocking fd)

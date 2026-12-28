@@ -110,7 +110,6 @@ def process : Process where
   probeMs := probeMs
   replyMs := replyMs
   again := Start.asksAgain
-  attachRoom := Attach.room
   admits held := maxClients - held
   lets := Peer.excess
   takeover := Takeover.next

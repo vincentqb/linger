@@ -92,6 +92,17 @@ def close (fd : UInt32) : IO Unit := Boundary.close fd
 /-- Make reads and writes on `fd` return instead of blocking; throws if `fcntl` fails. -/
 def setNonblock (fd : UInt32) : IO Unit := Boundary.setNonblock fd
 
+/-- The terminal open on `fd`, opened again by its name (ttyname_r(3)) for an open file description
+of this process's own: nonblocking, close-on-exec, and never this process's controlling terminal. A
+read or a write through it returns instead of waiting (`read`, `write`), whatever another process
+that holds the terminal does, and the description `fd` holds, which the process that started this
+one shares, keeps its flags. None where there is none to have: `fd` holds no terminal, or the master
+of a pseudoterminal, whose name is the multiplexer's and opens another, or its name leads to none
+this user may open, as after su(1), or to another terminal, as in another mount namespace. -/
+def ttyOpenAgain (fd : UInt32) : IO (Option UInt32) := do
+  let again ← Boundary.ttyOpenAgain fd
+  return if again < 0 then none else some again.toUInt64.toUInt32
+
 /-- One read of at most 64 KiB. `none` = EOF (including pty EIO after the child
 dies); `some #[]` = would block; EINTR is retried in C; other errors throw. `max = 0`
 is refused: `read(fd, buf, 0)` returns 0 without testing for end of file, and `none`
@@ -125,6 +136,14 @@ def write (fd : UInt32) (bytes : ByteArray) (off : USize) : IO Os.Write.Result :
   if n == -1 then
     return .gone
   return .full
+
+/-- One write attempt of at most `max` bytes from `off`, and what it did, as `write` tells it. On a
+nonblocking descriptor it never waits. On one that blocks it waits wherever the descriptor has no
+room for all of the piece, which a look before it (`poll`) rules out only where nothing else takes
+that room between the look and the write and the piece is no more than the least room a look tells
+of. -/
+def writePiece (fd : UInt32) (bytes : ByteArray) (off max : Nat) : IO Os.Write.Result :=
+  write fd (bytes.extract off (off + max)) 0
 
 /-- Write all of `bytes`, attempt after attempt, each from where the last one stopped, as
 `Os.Write.next` decides after each: a descriptor that is full, as one another program left
@@ -1736,6 +1755,9 @@ def stdinFd : UInt32 := 0
 
 /-- Standard output's descriptor. -/
 def stdoutFd : UInt32 := 1
+
+/-- Standard error's descriptor. -/
+def stderrFd : UInt32 := 2
 
 /-- SIGTTOU, with which a terminal's driver stops a process in its background that sets the
 terminal: 22 on Linux and on macOS. -/

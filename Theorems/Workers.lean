@@ -357,4 +357,39 @@ theorem attach_goes_on_rejects_unseeing :
         (Attach.Machine.unseeing (Vt.Parser.of (Vt.Vt.init 1 1)) Session.attach) :=
   Attach.attach_goes_on_rejects_unseeing_holds
 
+theorem attach_goes_on_rejects_typing_only_hearing :
+    ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.typesOnlyHearing Session.attach) :=
+  Attach.attach_goes_on_rejects_typing_only_hearing_holds
+
+theorem attach_goes_on_rejects_reading_ahead :
+    ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.readsAhead Session.attach) :=
+  Attach.attach_goes_on_rejects_reading_ahead_holds
+
+theorem attach_goes_on_rejects_holding_all_shown :
+    ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.holdsAllShown Session.attach) :=
+  Attach.attach_goes_on_rejects_holding_all_shown_holds
+
+theorem attach_goes_on_rejects_leaving_holding :
+    ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.leavesHolding Session.attach) :=
+  Attach.attach_goes_on_rejects_leaving_holding_holds
+
+theorem attach_goes_on_rejects_staying_for_good :
+    ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.staysForGood Session.attach) :=
+  Attach.attach_goes_on_rejects_staying_for_good_holds
+
+theorem attach_goes_on_rejects_showing_leaver :
+    ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.showsLeaver Session.attach) :=
+  Attach.attach_goes_on_rejects_showing_leaver_holds
+
+theorem attach_goes_on_rejects_leaving_slowly :
+    ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.leavesSlowly Session.attach) :=
+  Attach.attach_goes_on_rejects_leaving_slowly_holds
+
 end Linger

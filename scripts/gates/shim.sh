@@ -122,7 +122,13 @@
 # (`Os.Shell.shutWrite`); Lean core shuts no descriptor it did not open.
 # 52: the image of a session's daemon, opened by /proc/<pid>/exe and run by fexecve(3), goes: no
 # command runs another linger in its place.
-SHIM_CAP=52
+# 53: a terminal opened again by its name (ttyname_r(3), then open(2) with O_NONBLOCK, O_NOCTTY and
+# O_CLOEXEC, and fstat(2) of both, which tell one device), so that an attach reads and writes its
+# terminal through an open file description of its own, whose O_NONBLOCK no other holder of the
+# terminal shares, and no read or write of its waits for a terminal that takes nothing or that
+# another process writes (`Os.Shell.ttyOpenAgain`); Lean core names no terminal and opens no file
+# nonblocking.
+SHIM_CAP=53
 shim_n="$(code_count 'LEAN_EXPORT' 'packages/os/c/shim.c')"
 [ "$shim_n" -le "$SHIM_CAP" ] \
   || fail "shim grew to $shim_n wrappers (cap $SHIM_CAP); justify the new syscall and bump the cap"

@@ -134,6 +134,15 @@ private def usageText (args : List String) : Option Linger.App.Commands.Command 
     why ++ Linger.App.cli.usageLine command
   | none => usage
 
+/-- Write what a command says to standard error, as the command line writes it (`cli.render`). What
+it says on a terminal that an attach holds or has just handed back (`Said.fresh`) goes as that
+terminal takes it, for no longer than the time the attach gave it to take its handback
+(`Client.sayBack`), so that a terminal that takes nothing holds up the end of no attach beyond that
+time. Anything else is written whole, and waits for whatever standard error is to take it. -/
+private def says (said : Linger.App.Api.Said) : IO Unit :=
+  if said.fresh then Client.sayBack (Linger.App.cli.render said)
+  else IO.eprint (Linger.App.cli.render said)
+
 /-- Write `text` and a newline to the standard stream `Entry.Top.told` names. -/
 private def tellOn : Linger.App.Entry.Stream → String → IO Unit
   | .out, text => IO.println text
@@ -254,9 +263,8 @@ def main (source : Linger.App.Api.Source) (server : Linger.App.Api.Env → IO Li
           Linger.Session.Shell.Migrate.atStart
           let env : Linger.App.Api.Env :=
             { dirs, client := "cli", exe := (← IO.appPath).toString, source,
-              remote := some { config := remoteConfig, terminal := true },
-              say := fun said => IO.eprint (Linger.App.cli.render said),
-              tell := fun said => IO.eprint (Linger.App.cli.render said) }
+              remote := some { config := remoteConfig, terminal := true }, say := says,
+              tell := says }
           -- `serve` and `serve-table` perform requests in this namespace and reach the remote
           -- hosts, as this command line would, but no transport of theirs shares their terminal,
           -- which is their client's, and none tells what a listing's sweep read or what a kill

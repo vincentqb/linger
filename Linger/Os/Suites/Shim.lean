@@ -783,6 +783,131 @@ def testPtyPeer : IO Unit :=
     discard <| signalChild pid 9
     let _ ← reap pid
 
+/-- The flags `/proc` tells of this process's descriptor `fd`, its open file description's with its
+own close-on-exec among them: the octal number of the `flags:` line, where there is a `/proc`. -/
+def fdFlags (fd : UInt32) : IO (Option Nat) := do
+  let told ← (IO.FS.readFile s!"/proc/self/fdinfo/{fd}").toBaseIO
+  return (told.toOption.bind (lineAfter · "flags:")).map fun digits =>
+      digits.trimAscii.toString.foldl (fun n c => n * 8 + (c.toNat - '0'.toNat)) 0
+
+/-- The child of `testTtyOpenAgain`, on a pty that is its controlling terminal: open the terminal
+again (`ttyOpenAgain`), say so through what was opened, and write to `out`, by a rename, what it
+found: whether both descriptors tell one foreground group, whether a read through the new one, with
+nothing typed, found nothing and returned, whether a read of standard input then waited for the
+line typed, whether `/proc` tells the new description nonblocking and close-on-exec and the other
+still not nonblocking, whether a program started here holds standard input and not the new
+descriptor, and whether a write through it says the terminal is full, thrice running, while a
+shell started here writes that terminal in a loop that nobody reads and that ends with the
+terminal. -/
+def ttyAgainProbe (out : String) : IO UInt32 := do
+  let mut said := ""
+  try
+    let some own ← ttyOpenAgain stdinFd | throw (IO.userError "no terminal opened again")
+    let front ← foregroundGroup own
+    let same := front.isSome && front == (← foregroundGroup stdinFd)
+    let atOnce := (← read own 64).any (·.isEmpty)
+    discard <| write own "AGAIN-READY\n".toUTF8 0
+    let waited := (← read stdinFd 64).any (·.data == "k\n".toUTF8.data)
+    -- O_NONBLOCK and O_CLOEXEC as Linux numbers them, where alone there is a `/proc` to read
+    let nonblock := 0o4000
+    let flags :=
+      (← fdFlags own).any (fun told => told &&& nonblock != 0 && told &&& 0o2000000 != 0) &&
+        (← fdFlags stdinFd).any (· &&& nonblock == 0)
+    let listed ←
+      IO.Process.output
+          { cmd := "/bin/sh",
+            args :=
+              #["-c", "for fd in 0 \"$0\"; do [ -e \"/dev/fd/$fd\" ]; echo $?; done",
+                toString own] }
+    let closed := listed.stdout == "0\n1\n"
+    let started := out ++ ".started"
+    let writer ←
+      IO.Process.spawn
+          { cmd := "/bin/sh",
+            args := #["-c", ": > \"$0\"; while printf '%0512d\\n' 0; do :; done", started],
+            stdin := .null, stderr := .null }
+    let deadline := (← monotonicMs) + hangMs
+    while !(← System.FilePath.pathExists started) && (← monotonicMs) < deadline do
+      IO.sleep 20
+    let chunk := ByteArray.mk (Array.replicate 4096 0x78)
+    let mut full := 0
+    while full < 3 && (← monotonicMs) < deadline do
+      if (← write own chunk 0) matches .full then
+        full := full + 1
+        -- pacing only: the three answers are apart, so that the shell is at its write meanwhile
+        IO.sleep 20
+      else
+        full := 0
+    let writing := (← writer.tryWait).isNone
+    said :=
+      s!"SAME:{same}\nATONCE:{atOnce}\nWAITED:{waited}\nFLAGS:{flags}\nCLOSED:{closed}\n" ++
+        s!"FULL:{full == 3 && writing}\n"
+  catch err =>
+    said := s!"THREW:{err}\n"
+  IO.FS.writeFile (out ++ ".tmp") said
+  IO.FS.rename (out ++ ".tmp") out
+  return 0
+
+/-- The child of `testTtyOpenAgain` that leads a session with no controlling terminal: open again
+the other end of a pty whose program has ended, a terminal that is then no session's and that an
+open which asked for one would take, and say whether this process still has none, as an open of
+`/dev/tty` tells: 0 when so and 3 when it has one now, 1 where it had one to begin with, 2 where
+nothing was opened. -/
+def ttyNoCttyProbe : IO UInt32 := do
+  let noTerminal : IO Bool := throws (IO.FS.Handle.mk "/dev/tty" .read)
+  unless ← noTerminal do
+    return 1
+  let (pid, master) ← spawnPty 80 24 "/" "/bin/sh" #["-c", "exit 0"]
+  let peer ← ptyPeer master
+  let _ ← reap pid
+  let again ← ttyOpenAgain peer
+  let free ← noTerminal
+  return if again.isNone then 2 else if free then 0 else 3
+
+/-- A terminal opened again (`ttyOpenAgain`) is that terminal under an open file description of
+this process's own: what is written through it arrives, a read through it returns where one of the
+description it was opened from waits, a write through it says a full terminal is full while
+another process is at a write there, no program started meanwhile holds it, it is no session's new
+controlling terminal, and there is none to open of a socket or of a pty's master. -/
+def testTtyOpenAgain : IO Unit :=
+  IO.FS.withTempDir fun dir => do
+    let out := (dir / "again").toString
+    let app := (← IO.appPath).toString
+    let (pid, master) ← spawnPty 80 24 "/" app #["--tty-again", out]
+    let deadline := (← monotonicMs) + hangMs
+    let ready ← drainUntil master "AGAIN-READY" deadline
+    -- pacing only: the probe is at its read of standard input by the time the line is typed, unless
+    -- load holds it back, which could let a read that does not wait pass and fails none that does
+    IO.sleep 100
+    let _ ← write master "k\n".toUTF8 0
+    -- nobody reads the terminal from here on, so that the probe and its shell fill it
+    while !(← System.FilePath.pathExists out) && (← monotonicMs) < deadline do
+      IO.sleep 20
+    let text := (← (IO.FS.readFile out).toBaseIO).toOption.getD ""
+    let told (key : String) : Bool := lineAfter text key == some "true"
+    check "a terminal opened again is that terminal, read at once where a read of the other waits"
+        ((String.fromUTF8? ready).any (·.contains "AGAIN-READY") && told "SAME:" &&
+          told "ATONCE:" &&
+          told "WAITED:")
+    if ← procfs then
+      check
+          "a terminal opened again is nonblocking and close-on-exec, and the other keeps its flags"
+          (told "FLAGS:")
+    check "a program started while a terminal is open again does not hold it" (told "CLOSED:")
+    check "a write to a full terminal opened again says it is full while another process writes it"
+        (told "FULL:")
+    let (socket, other) ← socketPair
+    let opened ← #[socket, master].filterMapM ttyOpenAgain
+    for fd in opened ++ #[socket, other, master] do
+      Os.Shell.close fd
+    check "no terminal is opened again of a socket, nor of a pty's master, whose name opens another"
+        opened.isEmpty
+    discard <| signalChild pid 9
+    let _ ← reap pid
+    let leader ← IO.Process.output { cmd := app, args := #["--tty-no-ctty"], setsid := true }
+    check "a terminal opened again is not the controlling terminal of a session that had none"
+        (leader.exitCode == 0)
+
 /-- A zero-length read is not EOF: `read(fd, buf, 0)` returns 0 without testing
 for end of file, and `none` publicly means EOF.
 
@@ -2166,6 +2291,7 @@ def allChecks : IO UInt32 := do
   testTermIgnored
   testTermOrphaned
   testPtyPeer
+  testTtyOpenAgain
   testForeground
   testWords
   testUnreadableDir
@@ -2224,6 +2350,10 @@ public def main (args : List String) : IO UInt32 := do
     return ← termSetProbe
   if let ["--term-orphan", trigger] := args then
     return ← termOrphanProbe trigger
+  if let ["--tty-again", out] := args then
+    return ← ttyAgainProbe out
+  if let ["--tty-no-ctty"] := args then
+    return ← ttyNoCttyProbe
   if let ["--handed-probe", out, ms, handed] := args then
     return ← handedProbe out (ms.toNat?.getD 0) (handed == "true")
   if let "--exec-probe" :: rest := args then

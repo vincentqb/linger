@@ -35,6 +35,15 @@ line of the client's own to the session's keyboard, whose holder gives it to the
 worker stands between them. SIGTERM, SIGHUP and SIGINT (`Os.Shell.handbackSignals`) end it as a
 detach does, handing the terminal back first, and it reports which of them came.
 
+The loop waits for nothing its person has yet to take. What it shows them waits in the client and
+goes to their terminal as that takes it, so that a terminal that takes nothing holds up nothing they
+type, and what it reads next is its machine's to say (`Session.attach.wants`): what they type, while
+the session's keyboard has taken enough of it, and its connection, while they have taken enough of
+what it showed them. Once it is over it gives the keyboard the machine's `patience` to take what it
+holds, and ends; where the session ended it gives their terminal as long, to take the last of what
+the session showed, and where they left, or the attach ended otherwise, it drops what they have yet
+to take (`Attach.End.shows`).
+
 Detach key: `ctrl-\`, as a terminal sends it by default (0x1C), with xterm's `modifyOtherKeys`
 (`CSI 27;5;92~`) or under the kitty keyboard protocol (`CSI 92;5u`, pressed or repeated); set
 `LINGER_NO_DETACH_KEY` to disable it for writable attach.
@@ -181,8 +190,8 @@ inductive Drained where
 def replyText (fallback : String) (bytes : List UInt8) : String :=
   Linger.Target.Remote.scrub (String.fromUTF8? (ByteArray.mk bytes.toArray) |>.getD fallback)
 
-/-- How long an attach client that leaves gives its daemon to take what it holds, and `serve`, its
-client gone, an output that takes nothing: the process's `replyMs`, the hang bound (`patient`). -/
+/-- How long `serve`, its client gone, gives an output that takes nothing, and what its follows
+await once its input ended: the process's `replyMs`, the hang bound (`patient`). -/
 def replySilenceMs : Int32 := Int32.ofNat Linger.Session.process.replyMs
 
 /-- Read frames until the daemon closes or, with `untilDone`, says `done`, waiting for each as
@@ -385,58 +394,68 @@ private def writeSome (fd : UInt32) (rest : Buf) : IO (Buf × Bool) := do
       return (Session.queue.advance rest taken, true)
   return (rest, false)
 
-/-- Write all that waits for a descriptor as it takes it, with `push`, which writes what it takes at
-once and gives the descriptor while some waits yet, until none does or the descriptor took nothing
-for `replySilenceMs`, as a stopped daemon's takes nothing. -/
-private def flush (push : IO (Option UInt32)) : IO Unit := do
-  repeat
-    let some fd ← push | return
-    let revs ← poll #[fd] #[POLLOUT] replySilenceMs
-    if revs[0]! == 0 then
-      return
-
 /-- What whoever attached waits for in a round of their client's loop, beside its connection
-(`Person.awaits`). -/
+(`Person.awaits`, `Person.settle`). -/
 structure Awaits where
   /-- Descriptors, each with the events it waits for there (`Os.Shell.poll`). -/
   fds : Array (UInt32 × UInt32) := #[]
   /-- At most how long, in milliseconds: none for as long as it takes. -/
   ms : Option Nat := none
-  /-- Whether the loop reads the connection meanwhile: `false` while they take no more of what the
-  session says, which then waits in the session's worker. -/
-  reads : Bool := true
 
 /-- **Whoever attaches to a session**, as their client's loop meets them (`run`). The loop calls
 these one at a time, on its own thread, and does nothing else until each returns, so that none of
-them waits for anything of the session's. -/
+them waits for anything: not for the session, and not for what they take of what the client types
+and shows, which each of them takes as it comes or holds and says once it is taken. -/
 structure Person where
   /-- Connect to the session's worker, one try: the connection, nonblocking, which the loop then
   owns, or why there is none, which the loop tries again when it is `queued`, once what `awaits`
   waits for came or after `askAgainMs`, and else takes for the end of the session. -/
   connect : IO (Except Os.Connect.Failure UInt32)
-  /-- What they wait for next. -/
-  awaits : IO Awaits
+  /-- What they wait for next, given what the client waits for (`Session.attach.wants`): of what
+  they type they give it `keys` bytes at most at once, and none of it at 0. -/
+  awaits : Attach.Wants → IO Awaits
   /-- Say what they did, each event of it done before the call that says it returns: what they
-  typed, the size of their terminal, that they ask or that they left. The array is what a look found
-  of the descriptors `awaits` gave last, in their order (`Os.Shell.poll`). -/
+  typed, the size of their terminal, that they ask or that they left, and what the session's
+  keyboard and they took since of what the client typed and showed (`Event.keyed`, `Event.unkeyed`,
+  `Event.showed`). The array is what a look found of the descriptors `awaits` gave last, in their
+  order (`Os.Shell.poll`). -/
   did : Array UInt32 → (Attach.Event → IO Unit) → IO Unit
   /-- Type these bytes on the session's keyboard, after those before them, none of which the loop
-  keeps. -/
-  type : List UInt8 → IO Unit
+  keeps: how many of them the keyboard took at once. -/
+  type : List UInt8 → IO Nat
   /-- Tell them these messages of the session's, in order, given what their terminal's parser came
-  to once it was told them (`Session.attach.seen`). -/
-  tell : List Msg → Terminal.Vt.Parser → IO Unit
+  to once it was told them (`Session.attach.seen`): how many of the bytes these show
+  (`Wire.shown`) they took at once. -/
+  tell : List Msg → Terminal.Vt.Parser → IO Nat
+  /-- Drop what they have yet to take of what they were told: the client is over for a reason that
+  shows them no more of it (`Attach.End.shows`), and its leaving waits for none of it. Nothing for
+  one whose `settle` holds none of it once the client is over, as a mirror, which takes all it is
+  told as it comes, and `serve`'s subscriber, for whom its connection keeps what it has yet to
+  write. -/
+  drop : IO Unit := pure ()
+  /-- Once the client is over and holds what the session's keyboard or they have yet to take: say
+  what they took since, given what a look found of the descriptors this gave last, none at first,
+  and what they wait for to take more. -/
+  settle : Array UInt32 → (Attach.Event → IO Unit) → IO Awaits := fun _ _ => pure {}
 
 /-- **The loop of a session's client**: attach for `person`, in `mode`, from a terminal of `cols`
 columns and `rows` rows, and do what `Linger.Session.attach` says at all that becomes of the attach,
-until it is over: why it is.
+until it is over and holds nothing more for anyone, or its leaving is late: why it is over.
 
 In each round it connects, while it has no connection; gives its connection what it takes of what
-the client has to say there; waits for the connection and for what `person` waits for; and tells the
-machine what `person` did before what the connection brought, so that the line a resume offers is
-typed only where nothing was typed before it came. What the machine has it type or tell goes to
-`person` at once, so that no connection, and no worker that stopped or ended at the other end of
-one, holds up what they type on the session's keyboard. It closes its connection as it ends. -/
+the client has to say there; waits for what `person` waits for and, while the client reads it
+(`Attach.Wants.hears`), for the connection; and tells the machine what `person` did before what the
+connection brought, so that the line a resume offers is typed only where nothing was typed before it
+came. What the machine has it type or tell goes to `person` at once, who never waits, and what the
+keyboard and they took of it at once the machine hears then, so that no connection, no worker that
+stopped or ended at the other end of one and no terminal that takes nothing holds up what they type
+on the session's keyboard.
+
+It closes its connection once the client is over, has `person` drop what they have yet to take
+unless the session ended (`Attach.End.shows`, `Person.drop`), and goes on while the client stays
+(`Attach.Wants.stays`), for what the keyboard and, where the session ended, `person` take of what it
+holds (`Person.settle`), until the machine's `patience` after it was over, when it tells the machine
+that its leaving is late, which ends it. -/
 def run (mode : Linger.Session.Mode) (cols rows : UInt32) (person : Person) : IO Attach.End := do
   let client ← IO.mkRef (Session.attach.start mode cols rows)
   let over ← IO.mkRef (none : Option Attach.End)
@@ -449,17 +468,30 @@ def run (mode : Linger.Session.Mode) (cols rows : UInt32) (person : Person) : IO
       effects.filterMap fun
         | .tell m => some m
         | _ => none
+    let mut showed := 0
     unless told.isEmpty do
-      person.tell told (Session.attach.seen (← client.get))
+      showed ← person.tell told (Session.attach.seen (← client.get))
+    let mut keyed := 0
     for effect in effects do
       match effect with
       | .type bytes =>
-        person.type bytes
+        keyed := keyed + (← person.type bytes)
       | .over why =>
         over.set (some why)
+        -- the session hears at once that its client is gone, however long its leaving takes
+        if let some fd← connection.modifyGet (·, none) then
+          close fd
+        -- only a session's end still shows them what they have yet to take
+        unless why.shows do
+          person.drop
       -- the round after connects, since the client has no connection then
       | .tell _ | .connect =>
         pure ()
+    -- what they and the keyboard took at once of what the event had the client show and type
+    if showed != 0 then
+      client.modify fun c => (Session.attach.step c (.showed showed)).1
+    if keyed != 0 then
+      client.modify fun c => (Session.attach.step c (.keyed keyed)).1
   -- give the connection `fd` what it takes of what waits for it: itself while some waits yet
   let push (fd : UInt32) : IO (Option UInt32) := do
     repeat
@@ -493,7 +525,9 @@ def run (mode : Linger.Session.Mode) (cols rows : UInt32) (person : Person) : IO
             continue
       let fd ← connection.get
       let waits ← fd.bindM push
-      let { fds := theirs, ms, reads } ← person.awaits
+      let wants := Session.attach.wants (← client.get)
+      let reads := wants.hears
+      let { fds := theirs, ms } ← person.awaits wants
       let ms := (ms.toList ++ if fd.isNone then [askAgainMs] else []).min?
       let timeout := (ms.map fun ms => Int32.ofNat (min ms 0x7FFFFFFF)).getD (-1)
       let events := (if reads then POLLIN else 0) ||| (if waits.isSome then POLLOUT else 0)
@@ -524,6 +558,19 @@ def run (mode : Linger.Session.Mode) (cols rows : UInt32) (person : Person) : IO
         -- the next connection takes nothing of a frame that this one took a part of
         begun.set none
         step .parted
+    -- over, it goes on only for what it holds to be taken, and no longer than its leaving may take
+    let late := (← monotonicMs) + Session.attach.patience
+    let mut found : Array UInt32 := #[]
+    while (Session.attach.wants (← client.get)).stays do
+      let { fds, ms } ← person.settle found step
+      unless (Session.attach.wants (← client.get)).stays do
+        break
+      let now ← monotonicMs
+      if late ≤ now then
+        step .late
+      else
+        let wait := min (late - now) (ms.getD (late - now))
+        found ← poll (fds.map (·.1)) (fds.map (·.2)) (Int32.ofNat (min wait 0x7FFFFFFF))
     return (← over.get).getD .lost
   finally
     if let some fd← connection.get then
@@ -734,20 +781,20 @@ private def Sampler.stop (s : Sampler) : IO Unit := do
   s.wake.notifyAll
   discard <| IO.wait s.thread
 
-/-- Read what the terminal on standard input, raw, still holds, until it has held nothing for
+/-- Read what the terminal on `fd`, an attach's, raw, still holds, until it has held nothing for
 100 ms, as the kernel hands a reader what waits behind a full terminal a moment after it read the
 rest, it hung up or failed, or the time `deadline` passed, as a terminal that never stops writing
-would not let it: how many bytes it held. A read follows only a look that found a byte waiting, so
-that no read waits, and the terminal stays blocking, as the shell that shares it reads it. -/
-private def drained (deadline : Nat) : IO Nat := do
+would not let it: how many bytes it held. A read follows only a look that found a byte waiting, and
+one that then finds none, another reader having taken it, ends it. -/
+private def drained (fd : UInt32) (deadline : Nat) : IO Nat := do
   let mut count := 0
   repeat
     if deadline ≤ (← monotonicMs) then
       break
-    let ready ← poll #[stdinFd] #[POLLIN] 100
+    let ready ← poll #[fd] #[POLLIN] 100
     if ready[0]! &&& POLLIN == 0 then
       break
-    match ← (read stdinFd 65536).toBaseIO with
+    match ← (read fd 65536).toBaseIO with
     | .ok (some bytes) =>
       if bytes.isEmpty then
         break
@@ -778,18 +825,20 @@ private structure Line where
   taken. -/
   over : Option Nat := none
 
-/-- Type nothing more on the line that `line` holds, and close it: its holder closes it, or no other
-can be opened. -/
+/-- Type nothing more on the line that `line` holds, and close it, once: its holder closes it, or no
+other can be opened. -/
 private def Line.close (line : IO.Ref Line) : IO Unit := do
-  let { fd, keys, .. } ← line.get
-  line.set { over := some (Session.queue.owed keys) }
+  let { fd, keys, over } ← line.get
+  if over.isNone then
+    line.set { over := some (Session.queue.owed keys) }
   if let some fd := fd then
     Os.Shell.close fd
 
 /-- Open the line that `line` holds with `opening` where it is not open yet, one try, and type on it
-what waits for it as it takes it: the line while some waits yet. -/
+what waits for it as it takes it: how many bytes it took. A look at a line that is gone finds its
+end. -/
 private def Line.push (line : IO.Ref Line) (opening : IO (Except Os.Connect.Failure UInt32)) :
-    IO (Option UInt32) := do
+    IO Nat := do
   if (← line.get).fd.isNone && (← line.get).over.isNone then
     match ← opening with
     | .ok fd =>
@@ -797,13 +846,161 @@ private def Line.push (line : IO.Ref Line) (opening : IO (Except Os.Connect.Fail
     | .error failure =>
       unless queued failure do
         Line.close line
-  let { fd := some fd, keys, .. } ← line.get | return none
-  if Session.queue.owed keys == 0 then
-    return none
-  let (keys, gone) ← writeSome fd keys
+  let { fd := some fd, keys := held, .. } ← line.get | return 0
+  if Session.queue.owed held == 0 then
+    return 0
+  let (keys, _) ← writeSome fd held
   line.modify ({ · with keys })
-  -- a look at the line finds its end
-  return if gone || Session.queue.owed keys == 0 then none else some fd
+  return Session.queue.owed held - Session.queue.owed keys
+
+/-- A terminal of this process's as an attach reads and writes it: through an open file description
+of the attach's own wherever it can open one (`ttyOpenAgain`), which is nonblocking, so that no read
+or write of the attach's waits for the terminal, whatever another process that holds the terminal
+reads or writes there, and the description this process was started with, which the shell that
+started it shares, keeps its flags; and else through that one, which may block. -/
+private structure Tty where
+  /-- The descriptor the attach reads and writes it through. -/
+  fd : UInt32
+  /-- Whether the open file description behind `fd` is the attach's own. -/
+  own : Bool
+
+/-- The terminal on `fd`, a descriptor this process was started with (`Tty`). -/
+private def Tty.of (fd : UInt32) : IO Tty := do
+  match ← ttyOpenAgain fd with
+  | some again =>
+    return { fd := again, own := true }
+  | none =>
+    return { fd, own := false }
+
+/-- Close the description of `t` that is the attach's own, and none that it shares. -/
+private def Tty.close (t : Tty) : IO Unit := do
+  if t.own then
+    Os.Shell.close t.fd
+
+/-- The most an attach writes at once, while its terminal is raw, through a description of the
+terminal that it shares and that may block (`Tty`): 512 bytes, the least POSIX lets `PIPE_BUF` be.
+Of Linux's, a pty that is raw and that the attach alone writes takes as many whole once a look found
+room, and so does a pipe, so that the write does not wait. Where another process writes there too,
+it may take that room first, and the write then waits for it. -/
+private def pieceCap : Nat := 512
+
+/-- Write to the terminal `t` what it takes of the first `stop` bytes of `bytes`, each write once a
+look found room: how many it took, all of them or those before a look that found no room. Through a
+description of the attach's own a write is of all that is left, of which it tells how much the
+terminal took, and waits for nothing; through one it shares, of a piece of at most `piece` bytes,
+which waits where the terminal has no room for all of it (`pieceCap`). A look waits for room until
+the time `late`, and not at all with none, nor once that time passed; and where a write finds none
+of the room a look found, another writer having taken it, or a newline needing room for the carriage
+return a terminal that is not raw writes before it, the next look comes `askAgainMs` after, and with
+no `late` not at all. Throws once the terminal is gone, as a write to it tells. -/
+private def writeOut (t : Tty) (bytes : ByteArray) (stop piece : Nat) (late : Option Nat) :
+    IO Nat := do
+  let mut sent := 0
+  while sent < stop do
+    let wait ←
+      if let some late := late then
+        (late - ·) <$> monotonicMs
+      else
+        pure 0
+    let found ← poll #[t.fd] #[POLLOUT] (Int32.ofNat (min wait 0x7FFFFFFF))
+    if found[0]! == 0 then
+      if wait == 0 then
+        break
+      continue
+    let most := if t.own then stop - sent else min piece (stop - sent)
+    match ← writePiece t.fd bytes sent most with
+    | .wrote count =>
+      if count == 0 then
+        break
+      sent := sent + count
+    | .full =>
+      let some late := late | break
+      unless ← nap late askAgainMs do
+        break
+    | .gone =>
+      throw (IO.userError s!"write_all: peer gone (fd {t.fd})")
+  return sent
+
+/-- Until when, on the monotonic clock, the terminal that the attach this process ran last handed
+back is given to take what is written to it, its handback and what is said there after: none while
+that attach's client is not over, and before any. -/
+private initialize leaving : IO.Ref (Option Nat) ←
+  IO.mkRef none
+
+/-- Say `text` on standard error's terminal, which an attach of this process's holds or has just
+handed back, or on whatever else standard error is: what it takes of it (`writeOut`) until the time
+the attach gave its terminal to take its handback (`converse`), or, while its client is not over,
+for the client's `patience` from now. The terminal is written through a description of this call's
+own, where it can open one (`Tty`), so that the write waits for nothing; and else a byte at a time,
+each once a look found room, since a terminal that is handed back is raw no more: there the write
+of a newline waits where the terminal has room for one byte and not for the carriage return it
+writes before it, and any write where another process writes the terminal too. A terminal that
+takes nothing is told none of it, and one that takes some of it, as much. Throws once the terminal
+is gone, as a write to it tells. -/
+def sayBack (text : String) : IO Unit := do
+  let bytes := text.toUTF8
+  let limit := (← leaving.get).getD ((← monotonicMs) + Session.attach.patience)
+  let errors ← Tty.of stderrFd
+  try
+    discard <| writeOut errors bytes bytes.size 1 (some limit)
+  finally
+    errors.close
+
+/-- What an attach wrote its terminal that the terminal has yet to take, in order: what its client
+showed its person of the session, and, among it, a title and notifications, which are the attach's
+own and of which the client counts none. -/
+private structure Screen where
+  /-- The bytes the terminal has yet to take. -/
+  bytes : Buf := Session.queue.empty
+  /-- How many of the session's bytes it has yet to take before the attach's own. -/
+  before : Nat := 0
+  /-- How many bytes of the attach's own follow those. -/
+  extra : Nat := 0
+  /-- Whether the attach dropped any of them, which the terminal never took, so that the terminal
+  may stand inside a sequence or a character of what it did take. -/
+  cut : Bool := false
+
+/-- How many bytes the terminal has yet to take of `s`. -/
+private def Screen.owed (s : Screen) : Nat := Session.queue.owed s.bytes
+
+/-- What an attach waits for of its terminal's output, on `fd`: room, while the terminal has yet to
+take some of `s`, and else nothing. -/
+private def Screen.waits (s : Screen) (fd : UInt32) : UInt32 × UInt32 :=
+  (if s.owed == 0 then closedFd else fd, POLLOUT)
+
+/-- `s` once `more` follows what it holds: the session's, or, with `own`, the attach's, which `s`
+takes while it holds none of the attach's own. -/
+private def Screen.offer (s : Screen) (more : ByteArray) (own : Bool) : Screen :=
+  if own then
+    { s with
+      bytes := owing s.bytes more, before := s.owed, extra := more.size }
+  else { s with bytes := owing s.bytes more }
+
+/-- `s` once the terminal took the first `count` of its bytes, and how many of them were the
+session's. -/
+private def Screen.took (s : Screen) (count : Nat) : Screen × Nat :=
+  let first := min count s.before
+  let own := min (count - first) s.extra
+  ({ s with
+      bytes := Session.queue.advance s.bytes count, before := s.before - first,
+      extra := s.extra - own },
+    count - own)
+
+/-- `s` once the attach drops what the terminal has yet to take of it: nothing more for the
+terminal, which it leaves cut where it held any. -/
+private def Screen.drop (s : Screen) : Screen := { cut := s.cut || s.owed != 0 }
+
+/-- Write the terminal `out` what it takes at once of what `screen` holds for it, a read's worth at
+most (`Attach.readCap`), so that the loop turns to what is typed between: how many bytes of the
+session's it took. -/
+private def Screen.push (screen : IO.Ref Screen) (out : Tty) : IO Nat := do
+  let s ← screen.get
+  if s.owed == 0 then
+    return 0
+  let sent ← writeOut out (Session.queue.pending s.bytes) (min s.owed Attach.readCap) pieceCap none
+  if sent == 0 then
+    return 0
+  screen.modifyGet fun s => (s.took sent).swap
 
 /-- What an attach's terminal shows beside the session's own output: a title, and notifications of
 other sessions. -/
@@ -867,24 +1064,29 @@ private def Shows.sample (shows : IO.Ref Shows) (sampler : Sampler) (since : Nat
     sampler.ask since now.previous now.known
     shows.modify ({ · with due := none })
 
-/-- Write the title of the attach to the session `name`, once the session showed something and
-where the title is to be written, and the notifications that wait, each only between two of the
-program's sequences and characters. -/
-private def Shows.dress (shows : IO.Ref Shows) (name : String) : IO Unit := do
+/-- Give `screen` the title of the attach to the session `name`, once the session showed something
+and where the title is to be written, and the notifications that wait, each only between two of the
+program's sequences and characters, after all the session showed: once the terminal took the title
+and the notifications before them, so that one that takes nothing is owed no more of them. -/
+private def Shows.dress (shows : IO.Ref Shows) (name : String) (screen : IO.Ref Screen) : IO Unit :=
+  do
+  if (← screen.get).extra != 0 then
+    return
   let now ← shows.get
-  if now.drew && now.stale then
-    let title :=
-      Linger.Display.listing.compose name now.seen.windowTitle
-        (Linger.Display.listing.attention now.summary now.saves.1 now.saves.2)
-        Terminal.Title.maxChars
-    let bytes := Terminal.Title.update now.seen title
-    unless bytes.isEmpty do
-      writeAll stdoutFd (ByteArray.mk bytes.toArray)
-      shows.modify ({ · with stale := false })
-  if !now.alerts.isEmpty && now.seen.atBoundary then
-    for alert in now.alerts do
-      writeAll stdoutFd (ByteArray.mk alert.toArray)
-    shows.modify ({ · with alerts := [] })
+  let title :=
+    if now.drew && now.stale then
+      Terminal.Title.update now.seen
+        (Linger.Display.listing.compose name now.seen.windowTitle
+          (Linger.Display.listing.attention now.summary now.saves.1 now.saves.2)
+          Terminal.Title.maxChars)
+    else []
+  let alerts := if now.seen.atBoundary then now.alerts else []
+  let own := title ++ alerts.flatten
+  unless own.isEmpty do
+    shows.modify fun s =>
+        { s with
+          stale := s.stale && title.isEmpty, alerts := if alerts.isEmpty then s.alerts else [] }
+    screen.modify (·.offer own.toByteArray true)
 
 /-- One attach on this process's terminal, which the client's loop runs (`run`) for the person at
 it: what they type and the terminal's size go to the session, and the session's output, its title
@@ -894,13 +1096,31 @@ leaves, and hands the terminal back.
 
 What is typed goes on a line to the session's keyboard (`Line.push`), which the attach opens as it
 begins, whatever its connection to the session's worker does. It holds what the line has not taken,
-writing it as the line takes it, and reads its terminal only while what it holds leaves room
-(`Attach.room`), so that a program that reads nothing holds the terminal back and loses nothing of
-it; leaving, it gives the line `replySilenceMs` of silence to take what is typed, reads what its
-terminal still holds while it is raw, for at most `replyMs`, when it held it back, so that the shell
-that ran the attach reads nothing typed for the session, and tells `unsent` how many bytes of both
-the line did not take, once the terminal is handed back, when there are any. A signal that ended it
-is its error. -/
+writing it as the line takes it, and reads of its terminal what its client says
+(`Attach.Wants.keys`, `Attach.room`), so that a program that reads nothing holds the terminal back
+and loses nothing of it. It reads and writes its terminal through descriptions of its own wherever
+it can open them, which never wait (`Tty`), so that nothing another process reads or writes there
+holds it up. What the client shows goes to the terminal as it takes it (`Screen.push`), so that no
+write waits for a terminal that takes nothing, and the attach's own title and notifications among
+it. The client hears what the line and the terminal took as they take it, and that the line takes no
+more once its holder closed it. Once the client is over for any reason but the session's end, the
+attach drops what its terminal has yet to take (`Person.drop`), so that its leaving waits for the
+line alone to take what was typed; where the session ended, it goes on, reading nothing more of its
+terminal, until the terminal took the last of what the session showed as well; and either way no
+longer than until its leaving is late (`Person.settle`).
+
+It then hands the terminal back, having dropped what the terminal had yet to take, in time of the
+handback's own, the client's `patience` from when its loop ended, however much of its leaving what
+it held took: it writes the handback, after CAN where it dropped anything, as the terminal takes it,
+until it took all of it or that time passed. So a terminal that takes the handback in that time,
+however little it took before, is handed back whole, and the handback of one that takes nothing is
+over within twice the client's `patience` of its end, or within once where its person left it
+holding nothing typed. It then reads what its terminal still holds while it is raw, for at most
+`replyMs`, when it held it back, so that the shell that ran the attach reads nothing typed for the
+session, puts back the settings it found, which a terminal has to take nothing for, and tells
+`unsent` how many bytes of both the line did not take, once the terminal is handed back, when there
+are any. What is said on that terminal after goes by the handback's time (`sayBack`). A signal that
+ended it is its error. -/
 private def converse (name : String) (reaches : Reaches) (sampler : Option Sampler)
     (readOnly : Bool) (unsent : Nat → IO Unit) : IO (Except UInt8 Attach.End) :=
   watching handbackSignals Except.error fun stops => do
@@ -913,12 +1133,21 @@ private def converse (name : String) (reaches : Reaches) (sampler : Option Sampl
     -- stops
     let width ← IO.mkRef cols.toNat
     let shows ← IO.mkRef ({} : Shows)
+    let screen ← IO.mkRef ({} : Screen)
     let line ← IO.mkRef ({ over := if reaches.line.isSome then none else some 0 } : Line)
+    -- whether the client heard that its line takes no more
+    let unkeyed ← IO.mkRef false
     -- how much it reads of its terminal next, and whether it ever held it back
     let room ← IO.mkRef 0
     let heldBack ← IO.mkRef false
     let untaken ← IO.mkRef 0
+    -- until its loop ended, what it says has the client's patience from when it is said (`sayBack`)
+    leaving.set none
     let saved ← termRaw stdinFd
+    -- what is typed and what is shown, each through a description of the attach's own where it can
+    -- open one, so that neither waits for the terminal
+    let input ← Tty.of stdinFd
+    let output ← Tty.of stdoutFd
     let why ←
       try
         -- only once the terminal is raw: a key typed once the daemon lists this client, ctrl-C or
@@ -927,66 +1156,91 @@ private def converse (name : String) (reaches : Reaches) (sampler : Option Sampl
         -- its daemon having dated it by the clock this process reads (`before_attach_untold`, over
         -- the world claim `Clock.Shared`)
         let since ← monotonicMs
-        let push : IO (Option UInt32) := (reaches.line.map (Line.push line)).getD (pure none)
+        let push : IO Nat := (reaches.line.map (Line.push line)).getD (pure 0)
+        -- what the line and the terminal take now, as the client hears it, `found` being what a look
+        -- found of the line: the holder says something there, how much of what was typed it gave
+        -- the program, only as it closes it
+        let takes (found : UInt32) (say : Attach.Event → IO Unit) : IO Unit := do
+          if found &&& (POLLIN ||| POLLHUP ||| POLLERR) != 0 then
+            Line.close line
+          else
+            let count ← push
+            if count != 0 then
+              say (.keyed count)
+          if (← line.get).over.isSome && !(← unkeyed.get) then
+            unkeyed.set true
+            say .unkeyed
+          let count ← Screen.push screen output
+          if count != 0 then
+            say (.showed count)
+        -- the line opens before anything is typed
+        discard push
         let why ←
           run mode cols rows
               { connect := reaches.view
-                awaits := do
+                awaits := fun wants => do
                   if let some s := sampler then
                     Shows.sample shows s since
-                  Shows.dress shows name
-                  discard push
-                  let { fd, keys, over, .. } ← line.get
-                  let held := Session.queue.owed keys
-                  let next := Linger.Session.process.attachRoom held
-                  room.set next
-                  if next == 0 then
+                  Shows.dress shows name screen
+                  room.set wants.keys
+                  if wants.keys == 0 then
                     heldBack.set true
-                  let typed := if next == 0 then 0 else POLLIN
-                  let taken := if held == 0 then POLLIN else POLLIN ||| POLLOUT
+                  let { fd, keys, over } ← line.get
+                  let typed := if wants.keys == 0 then 0 else POLLIN
+                  let taken := if Session.queue.owed keys == 0 then POLLIN else POLLIN ||| POLLOUT
                   let ready := (← reaches.ready).getD closedFd
                   let opening := reaches.line.isSome && fd.isNone && over.isNone
                   let roundMs := 200
-                  return { fds := #[(stdinFd, typed), (fd.getD closedFd, taken), (ready, POLLIN)],
-                           ms := some (if opening then askAgainMs else roundMs) }
-                did := fun revs step => do
+                  return {
+                      fds :=
+                        #[(input.fd, typed), (fd.getD closedFd, taken),
+                          (← screen.get).waits output.fd, (ready, POLLIN)],
+                      ms := some (if opening then askAgainMs else roundMs) }
+                did := fun found say => do
                   if (← stops.came).isSome then
-                    step .left
+                    say .left
                     return
                   let size ← winsizeGet stdinFd
                   width.set size.1.toNat
-                  step (.sized size.1 size.2)
-                  if revs[0]! &&& (POLLIN ||| POLLHUP ||| POLLERR) != 0 then
-                    -- with no room, only a terminal that hung up is told
+                  say (.sized size.1 size.2)
+                  if found[0]! &&& (POLLIN ||| POLLHUP ||| POLLERR) != 0 then
+                    -- with no room, only a terminal that hung up is told; a read that finds nothing,
+                    -- another reader having taken what the look found, is no end
                     let bytes ←
                       if (← room.get) == 0 then
                         pure none
                       else
-                        read stdinFd (USize.ofNat (← room.get))
+                        read input.fd (USize.ofNat (← room.get))
                     let (typed, leaves) :=
                       (bytes.map (splitDetach · detachEnabled)).getD (.empty, true)
                     unless typed.isEmpty do
-                      step (.typed typed.toList)
+                      say (.typed typed.toList)
                     if leaves then
-                      step .left
-                  -- the holder says something on the line, how much of what was typed it gave the
-                  -- program, only as it closes it
-                  if revs[1]! &&& (POLLIN ||| POLLHUP ||| POLLERR) != 0 then
-                    Line.close line
+                      say .left
+                  takes found[1]! say
                 type := fun bytes => do
                   line.modify fun l =>
                       if l.over.isSome then l else { l with keys := owing l.keys bytes.toByteArray }
-                  discard push
+                  push
                 tell := fun messages seen => do
                   -- what a `serve` attach streams of them too (`subscriptions_exact`)
                   let shown := Linger.Session.Wire.shown messages
-                  unless shown.isEmpty do
-                    writeAll stdoutFd (ByteArray.mk shown.toArray)
-                  shows.modify (·.told messages shown seen) }
-        -- a client that leaves holding what was typed gives its line time to take it, unless the
-        -- session ended, refused the attach or is gone
-        if why matches .left | .detached then
-          flush push
+                  shows.modify (·.told messages shown seen)
+                  if shown.isEmpty then
+                    return 0
+                  screen.modify (·.offer (ByteArray.mk shown.toArray) false)
+                  Screen.push screen output
+                drop := screen.modify Screen.drop
+                settle := fun found say => do
+                  takes (found[0]?.getD 0) say
+                  let { fd, keys, over } ← line.get
+                  let held := Session.queue.owed keys != 0
+                  let opening := held && reaches.line.isSome && fd.isNone && over.isNone
+                  return {
+                      fds :=
+                        #[(if held then fd.getD closedFd else closedFd, POLLIN ||| POLLOUT),
+                          (← screen.get).waits output.fd],
+                      ms := if opening then some askAgainMs else none } }
         let { keys, over, .. } ← line.get
         untaken.set (over.getD (Session.queue.owed keys))
         pure why
@@ -994,16 +1248,27 @@ private def converse (name : String) (reaches : Reaches) (sampler : Option Sampl
         -- These cleanups are nested, not sequential: a broken stdout must not prevent termios
         -- restoration, and neither failure may leak the line.
         try
-          let leave := Terminal.Render.leaveFrom (← shows.get).seen.atBoundary (← width.get)
-          writeAll stdoutFd (ByteArray.mk leave.toArray)
+          -- the handback has time of its own, from when the loop ended, whatever of its leaving
+          -- what the client held took, and what is said on the terminal after goes by it (`sayBack`)
+          let limit := (← monotonicMs) + Session.attach.patience
+          leaving.set (some limit)
+          -- what the screen has yet to take is dropped; a terminal that took all it was written
+          -- stands where its parser does
+          let cut ← screen.modifyGet fun s => (s.drop.cut, s.drop)
+          let leave :=
+            (Terminal.Render.leaveFrom (!cut && (← shows.get).seen.atBoundary)
+                (← width.get)).toByteArray
+          discard <| writeOut output leave leave.size pieceCap (some limit)
         finally
           try
             if ← heldBack.get then
-              let held ← drained ((← monotonicMs) + Linger.Session.process.replyMs)
+              let held ← drained input.fd ((← monotonicMs) + Linger.Session.process.replyMs)
               untaken.modify (· + held)
           finally
             if let some fd := (← line.get).fd then
               close fd
+            input.close
+            output.close
             termRestore stdinFd saved
     let told ← untaken.get
     if told > 0 then

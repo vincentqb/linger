@@ -53,6 +53,9 @@ private opaque close (fd : UInt32) : IO Unit
 @[extern "linger_set_nonblock"]
 private opaque setNonblock (fd : UInt32) : IO Unit
 
+@[extern "linger_tty_open_again"]
+private opaque ttyOpenAgain (fd : UInt32) : IO Int64
+
 @[extern "linger_read"]
 private opaque read (fd : UInt32) (max : USize) : IO (Option ByteArray)
 

@@ -65,10 +65,12 @@ An attach, `session/attach`, is a client of its session as the command line's is
 own, through `Api.perform`, as `attach` does, writable unless asked to be read-only, a saved session
 resumed: it runs the same loop (`Client.run`, `converseOn`), for a person that is its subscriber, so
 that it goes on whatever becomes of its session's worker. What the client tells its person goes to
-the step as the bytes an attach client writes of it (`Event.read`), and the client reads its session
-no further while `attachHold` of them wait, so that a subscriber that does not read holds back the
-daemon, which never cuts the connection: past its own cap it drops the output it has not written and
-repaints the session as it then stands, as it does for any client that falls behind. The saved
+the step as the bytes an attach client writes of it (`Event.read`), where they wait for the writer,
+whose taking them is the person's (`Attach.Event.showed`): the client reads its session no further
+while `Attach.showCap` of them wait, as its machine says (`Attach.Wants.hears`), so that a
+subscriber that does not read holds back the daemon, which never cuts the connection: past its own
+cap it drops the output it has not written and repaints the session as it then stands, as it does
+for any client that falls behind. The saved
 screen an attach shows, an ended session's or a read-only attach's of a saved one, is the stream's
 first read, its repaint (`showOn`).
 
@@ -274,8 +276,8 @@ private structure Shared where
   /-- What wakes whoever says an attach's or a table's controls to its session once the step hands
   it one (`Room.controls`), by the number of the follow. -/
   takers : List (Nat × Waker) := []
-  /-- What wakes the loop of each attach that reads its session no further, once its subscriber took
-  what waited (`State.holdsBack`), by the attach's id. -/
+  /-- What wakes the loop of each attach whose client waits for the writer to take what waits for
+  its subscriber (`State.waits`), once it took it, by the attach's id. -/
   heldBack : List (Id × Waker) := []
   /-- The typists that run (`typist`), by the number of the follow, and whether more may yet come
   for each to type. -/
@@ -382,18 +384,12 @@ private def shows (shown : Api.Shown) (found : Api.Found) (said : Log String) : 
   | .rows _ rows => { base with records? := some (Linger.App.Serve.json.records rows) }
   | .text text => { base with text? := some (Serve.clean text) }
 
-/-- How many bytes may wait for an attach's subscriber before `serve` reads the attach's session no
-further (`State.holdsBack`): one read's worth, so that a subscriber that does not read holds back
-the daemon, which never cuts the connection: past its own cap it drops the output it has not written
-and repaints the session as it then stands, as it does for any client that falls behind. -/
-def attachHold : Nat := 65536
-
 /-- The writer: write what waits, in order, each message through `emit`, and, when nothing else
 waits, the update whose turn is first (`Machine.turns`), taken at its event (`Turn.event`), which
-lets an attach that waited for it read its session on (`Shared.heldBack`), until the connection
-drained once it was ending (`Machine.finish`) and nothing waits, or writing fails. Once the
-connection is ending it takes no turn: each watch's end, which it writes, carries what the watch's
-turn would have. -/
+wakes an attach whose client waited for it to take what waited for its subscriber
+(`Shared.heldBack`), until the connection drained once it was ending (`Machine.finish`) and nothing
+waits, or writing fails. Once the connection is ending it takes no turn: each watch's end, which it
+writes, carries what the watch's turn would have. -/
 private def writer (emit : ExactJSON.Value → IO Unit) (conn : Std.Mutex Shared)
     (wake : Std.Condvar) : IO Unit := do
   let mut writing := true
@@ -419,8 +415,7 @@ private def writer (emit : ExactJSON.Value → IO Unit) (conn : Std.Mutex Shared
                   return none
                 else
                   let (state, effects) := Linger.App.Serve.impl.step s.state ev
-                  let (heldBack, freed) :=
-                    s.heldBack.partition fun (key, _) => state.holdsBack key attachHold
+                  let (heldBack, freed) := s.heldBack.partition fun (key, _) => state.waits key != 0
                   modify fun s =>
                       { s with
                         state, heldBack }
@@ -669,7 +664,7 @@ private def followOn (conn : Std.Mutex Shared) (id : Id) (number : Nat) (kind : 
               ({ · with
                 painting := true, matched := 0, scan := .ground, restart := none, repaint := #[] })
         return connected
-      awaits := do
+      awaits := fun _ => do
         let f ← following.get
         return { fds := #[(woken, POLLIN)], ms := if f.dirty && !f.painting then some 0 else none }
       did := fun _ say => do
@@ -687,7 +682,8 @@ private def followOn (conn : Std.Mutex Shared) (id : Id) (number : Nat) (kind : 
           if asks then
             say .asked
       -- a watch types nothing: it says no size, so that its session offers it no line
-      type := fun _ => pure ()
+      type := fun bytes => pure bytes.length
+      -- the mirror takes all the session shows as it comes
       tell := fun messages _ => do
         for message in messages do
           if message == .done then
@@ -695,7 +691,8 @@ private def followOn (conn : Std.Mutex Shared) (id : Id) (number : Nat) (kind : 
             unless ← conn.atomically (watchClosed id number) do
               look false
           else
-            following.modify (·.hear kind message) }
+            following.modify (·.hear kind message)
+        return (Linger.Session.Wire.shown messages).length }
   let why ← Linger.Session.Shell.Client.run watched.mode 0 0 person
   match why with
   -- the daemon sends its last output before it tells the ending: the last look is at the screen
@@ -836,8 +833,12 @@ private def typist (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) (num
 /-- **Attach to the session `name` as its client** (`Client.run`), in `mode`, for the subscriber of
 the attach or the table `id`, the follow numbered `number`, over the connections `connect` gives,
 with no size of its own until the subscriber says one: why the attach ended. `told` hears what the
-client tells its person, and the loop reads the session no further while `attachHold` bytes of that
-wait for the subscriber (`State.holdsBack`).
+client tells its person, who has yet to take of it what waits for the connection's writer
+(`State.waits`), none of a table's: the client hears that they took the rest as the writer takes its
+turn (`Attach.Event.showed`), which wakes the loop while the client reads its session no further for
+it (`Attach.Wants.hears`, `Shared.heldBack`). What is typed the typist's queue takes at once. Once
+the client is over it holds nothing of either: the attach's end carries what still waits for the
+subscriber (`Event.unwatched`), and its typist types on.
 
 Of a session of this host, whose keyboard `types` types on, the loop does what each control the step
 handed the session becomes (`Room.controls`, `Here.becomes`), in order, before it leaves: it answers
@@ -863,9 +864,21 @@ private def converseOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) 
   -- the request that awaits the control being said, if one does; the line a resume offers comes
   -- while none is said
   let saying ← IO.mkRef (none : Option Id)
-  let type (bytes : List UInt8) : IO Unit := do
+  -- how many bytes the client showed its person that it has yet to hear they took
+  let owed ← IO.mkRef 0
+  -- how many of them still wait for the writer: none once the watch closed, whose end carries them
+  let waiting : Std.AtomicT Shared IO Nat := do
+    if ← watchClosed id number then
+      return 0
+    return min ((← get).state.waits id) (← owed.get)
+  -- how many of them the writer took since the client last heard
+  let took : Std.AtomicT Shared IO Nat := do
+    let left ← waiting
+    owed.modifyGet fun owes => (owes - left, left)
+  let type (bytes : List UInt8) : IO Nat := do
     let asker ← saying.get
     conn.atomically (reroom wake (·.types { number, asker, bytes }))
+    return bytes.length
   let done (asker : Id) : IO Unit := do
     conn.atomically do
         if ← holds id number then
@@ -900,16 +913,22 @@ private def converseOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) 
     conn.atomically (reroom wake (·.said number))
   let person : Linger.Session.Shell.Client.Person :=
     { connect
-      awaits :=
+      awaits := fun wants =>
         conn.atomically do
-          let held := (← get).state.holdsBack id attachHold
-          if held then
+          -- a client that reads its session no further waits for the writer, which wakes it, unless
+          -- the writer took some already, which the round then tells
+          let owes ← owed.get
+          let taken := decide ((← waiting) < owes)
+          if !wants.hears && !taken && owes != 0 then
             modify fun s =>
                 { s with heldBack := s.heldBack.filter (·.2.woken != waker.woken) ++ [(id, waker)] }
-          return { fds := #[(woken, POLLIN), (waker.woken, POLLIN)], reads := !held,
-                   ms := if (← next).isSome then some 0 else none }
+          return { fds := #[(woken, POLLIN), (waker.woken, POLLIN)],
+                   ms := if !wants.hears && taken || (← next).isSome then some 0 else none }
       did := fun _ say => do
         waker.take
+        let taken ← conn.atomically took
+        if taken != 0 then
+          say (.showed taken)
         repeat
           let (control, closed) ←
             conn.atomically do
@@ -928,7 +947,14 @@ private def converseOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) 
           if let (asker, size) :: rest← sizes.get then
             sizes.set rest
             terminal.modify ({ · with size })
-            done asker }
+            done asker
+        owed.modify (· + (Linger.Session.Wire.shown messages).length)
+        conn.atomically took
+      settle := fun _ say => do
+        let held ← owed.modifyGet fun owes => (owes, 0)
+        if held != 0 then
+          say (.showed held)
+        return {} }
   -- no more comes for the typist
   let last : IO Unit := do
     conn.atomically
@@ -953,7 +979,7 @@ private def converseOn (conn : Std.Mutex Shared) (wake : Std.Condvar) (id : Id) 
         hand control fun
             | .typed bytes =>
               unless bytes.isEmpty do
-                type bytes
+                discard <| type bytes
             | _ => pure ()
     last
     if ended || why == .unanswered then

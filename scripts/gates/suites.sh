@@ -177,7 +177,7 @@ suites_probes='--probe --winsize-probe --title-probe --title-attach-probe --path
   || fail "Verify/Main.lean's main has a branch that is neither a probe named in scripts/gates/suites.sh, the batch runner nor a suite run through Verify.Harness.onAllowlist: $(main_arms Verify/Main.lean)"
 [ "$(main_arms Verify/Checks.lean)" = "--clock-probe --holder --children-piped _ " ] \
   || fail "Verify/Checks.lean's main has a branch that is neither a probe named in scripts/gates/suites.sh nor the checks run through Verify.Harness.onAllowlist: $(main_arms Verify/Checks.lean)"
-[ "$(main_arms Linger/Os/Suites/Shim.lean)" = "--closed-stdio --modes --detached-state --detached-option --detached-locale --term-raw --term-set --term-orphan --handed-probe --exec-probe --adopt-failed --pipe-failed --pipe-failed-ignored --detached-path-child " ] \
+[ "$(main_arms Linger/Os/Suites/Shim.lean)" = "--closed-stdio --modes --detached-state --detached-option --detached-locale --term-raw --term-set --term-orphan --tty-again --tty-no-ctty --handed-probe --exec-probe --adopt-failed --pipe-failed --pipe-failed-ignored --detached-path-child " ] \
   || fail "Linger/Os/Suites/Shim.lean's main has a branch that is neither a probe named in scripts/gates/suites.sh nor the checks run through Verify.Harness.onAllowlist: $(main_arms Linger/Os/Suites/Shim.lean)"
 allowlist_got="$(code_grep '(^|[^[:alnum:]_])onAllowlist([^[:alnum:]_]|$)' 'Verify/*.lean' 'Linger/*/Suites/*.lean' \
   | sed 's/^\([^:]*\):[0-9]*:[[:space:]]*/\1: /')"

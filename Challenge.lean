@@ -5800,11 +5800,6 @@ theorem bounded_rejects_takes_all_handed :
         Import.impl := by
   sorry
 
-@[kills bounded]
-theorem bounded_rejects_reads_ahead :
-    ¬App.Bounded.of Session.impl (Process.readsAhead Session.process) App.client Import.impl := by
-  sorry
-
 theorem handed_fits (starts : List (List UInt8) → List (List UInt8) → Bool)
     (within : Os.Exec.Within Os.Exec.argCap starts) : App.HandedFits starts Session.process := by
   sorry
@@ -6487,6 +6482,48 @@ theorem attach_goes_on_rejects_unseeing :
         (Attach.Machine.unseeing (Vt.Parser.of (Vt.Vt.init 1 1)) Session.attach) := by
   sorry
 
+@[kills attach_goes_on]
+theorem attach_goes_on_rejects_typing_only_hearing :
+    ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.typesOnlyHearing Session.attach) := by
+  sorry
+
+@[kills attach_goes_on]
+theorem attach_goes_on_rejects_reading_ahead :
+    ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.readsAhead Session.attach) := by
+  sorry
+
+@[kills attach_goes_on]
+theorem attach_goes_on_rejects_holding_all_shown :
+    ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.holdsAllShown Session.attach) := by
+  sorry
+
+@[kills attach_goes_on]
+theorem attach_goes_on_rejects_leaving_holding :
+    ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.leavesHolding Session.attach) := by
+  sorry
+
+@[kills attach_goes_on]
+theorem attach_goes_on_rejects_staying_for_good :
+    ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.staysForGood Session.attach) := by
+  sorry
+
+@[kills attach_goes_on]
+theorem attach_goes_on_rejects_showing_leaver :
+    ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.showsLeaver Session.attach) := by
+  sorry
+
+@[kills attach_goes_on]
+theorem attach_goes_on_rejects_leaving_slowly :
+    ¬Session.Attach.GoesOn Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.leavesSlowly Session.attach) := by
+  sorry
+
 theorem program_untouched : Laws.ProgramUntouched Session.holder := by sorry
 
 @[kills program_untouched]
@@ -6650,6 +6687,48 @@ theorem nothing_waits_below :
 theorem nothing_waits_below_rejects_typing_over_worker :
     ¬Laws.NothingWaitsBelow Session.wire Vt.Parser.feed Vt.Parser.atBoundary
         (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.typesOverWorker Session.attach)
+        Session.holder := by
+  sorry
+
+@[kills nothing_waits_below]
+theorem nothing_waits_below_rejects_typing_only_hearing :
+    ¬Laws.NothingWaitsBelow Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.typesOnlyHearing Session.attach)
+        Session.holder := by
+  sorry
+
+@[kills nothing_waits_below]
+theorem nothing_waits_below_rejects_reading_ahead :
+    ¬Laws.NothingWaitsBelow Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.readsAhead Session.attach)
+        Session.holder := by
+  sorry
+
+@[kills nothing_waits_below]
+theorem nothing_waits_below_rejects_holding_all_shown :
+    ¬Laws.NothingWaitsBelow Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.holdsAllShown Session.attach)
+        Session.holder := by
+  sorry
+
+@[kills nothing_waits_below]
+theorem nothing_waits_below_rejects_leaving_holding :
+    ¬Laws.NothingWaitsBelow Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.leavesHolding Session.attach)
+        Session.holder := by
+  sorry
+
+@[kills nothing_waits_below]
+theorem nothing_waits_below_rejects_staying_for_good :
+    ¬Laws.NothingWaitsBelow Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.staysForGood Session.attach)
+        Session.holder := by
+  sorry
+
+@[kills nothing_waits_below]
+theorem nothing_waits_below_rejects_leaving_slowly :
+    ¬Laws.NothingWaitsBelow Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.leavesSlowly Session.attach)
         Session.holder := by
   sorry
 

@@ -41,7 +41,8 @@ private structure Attached where
   reader : Task (Except IO.Error Unit)
 
 /-- Attach to the session `name`, with `options`. Its terminal is read for as long as it runs, since
-an attach whose terminal no one reads waits for it, and reads no more of what is typed. -/
+an attach whose terminal no one reads keeps what it has yet to show, and ends only once its leaving
+is late (`Attach.leaveMs`). -/
 private def Attached.start (e : Env) (name : String) (options : Array String := #[]) :
     IO Attached := do
   let client ← e.spawn (#["attach"] ++ options ++ #[name])

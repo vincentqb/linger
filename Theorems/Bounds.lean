@@ -93,13 +93,13 @@ theorem bounded : App.Bounded.of Session.impl Session.process App.client Import.
     rw [App.client_phases, App.client_capture]; exact App.Capture.locks_to_read_holds,
     Session.pollTimeout_timeoutOf, Import.Resurrect.captureBytes_bounded, rfl, rfl, rfl,
     fun _ _ _ step => (Start.handedStep_holds step).2, Start.polls_capped, rfl, rfl, rfl, fun _ =>
-    rfl, fun _ => rfl, fun _ => rfl⟩
+    rfl, fun _ => rfl⟩
 
 private theorem bounded_rejects_admitting_all_parts :
     ¬App.Bounded State.boot Handoff.load Session.step State.fieldList State.nextTick
         (Process.admitsAll Session.process) App.client Import.impl := by
   intro h
-  exact absurd (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 1) (by decide)
+  exact absurd (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 1) (by decide)
 
 theorem bounded_rejects_admitting_all :
     ¬App.Bounded.of Session.impl (Process.admitsAll Session.process) App.client Import.impl :=
@@ -110,7 +110,7 @@ private theorem bounded_rejects_letting_none_parts :
         (Process.letsNone Session.process) App.client Import.impl := by
   intro h
   have kept :=
-    h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+    h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
       ((List.range (maxClients / 2 + 1)).map fun id => { id, waiting := true })
   exact absurd kept (by decide +kernel)
 
@@ -123,7 +123,7 @@ private theorem bounded_rejects_letting_any_parts :
         (Process.letsAny Session.process) App.client Import.impl := by
   intro h
   have kept :=
-    h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
+    h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2
       ((List.range (maxClients / 2 + 1)).map fun id => { id, attached := true })
   exact absurd kept (by decide +kernel)
 
@@ -406,16 +406,6 @@ theorem bounded_rejects_takes_all_handed :
     ¬App.Bounded.of Session.impl (Process.takesAllHanded Session.process) App.client
         Import.impl :=
   bounded_rejects_takes_all_handed_parts
-
-private theorem bounded_rejects_reads_ahead_parts :
-    ¬App.Bounded State.boot Handoff.load Session.step State.fieldList
-        State.nextTick (Process.readsAhead Session.process) App.client Import.impl := by
-  intro h
-  exact absurd (h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 Attach.holdCap) (by decide)
-
-theorem bounded_rejects_reads_ahead :
-    ¬App.Bounded.of Session.impl (Process.readsAhead Session.process) App.client Import.impl :=
-  bounded_rejects_reads_ahead_parts
 
 theorem handed_fits (starts : List (List UInt8) → List (List UInt8) → Bool)
     (within : Os.Exec.Within Os.Exec.argCap starts) : App.HandedFits starts Session.process :=

@@ -15,6 +15,7 @@ public import Linger.Session.CoreCode.Machine -- shake: keep (the compiler unfol
 import Linger.Session.CoreCode.Checkpoint
 import Linger.Session.CoreCode.Process
 import Linger.Session.CoreCode.Wire
+import Linger.Session.CoreSpec.Hold
 import Linger.Target.CoreCode.Name
 import Terminal.CoreSpec.Wrong
 public import Linger.Session.CoreSpec
@@ -1791,10 +1792,106 @@ private def leftPasteChecks (e : Env) (cols rows : UInt32) : IO Unit := do
     e.killAll #[name]
     held.close
 
+/-- Start the session `name` on a flood that waits to begin (`flooding`, `holdFlood`) and ends with
+`mark`, its program `reads` beside it: whether it started. -/
+private def floods (e : Env) (name : String) (file : String → String) (mark reads : String) :
+    IO Bool := do
+  holdFlood file
+  return (← e.cli #["start", name, "/bin/sh", "-c", flooding file mark reads]).1 == 0
+
+/-- Let the flood of the session `name` begin (`flooding`) and wait for it to write as many runs as
+hold twice what a session's worker keeps for a client that falls behind (`stallRuns`, `outbufCap`),
+so that an attach whose terminal a check reads nothing of holds all it holds: whether it did. -/
+private def stalls (name : String) (file : String → String) : IO Bool := do
+  discard <| (IO.FS.removeFile (file "hold")).toBaseIO
+  await s!"the program of {name} to write more than a client that falls behind is kept" do
+      return stallRuns outbufCap ≤ (← floodRuns file)
+
+/-- End the flood of the session `name` (`flooding`) and wait for the mark it then writes: whether
+it wrote it. -/
+private def calms (name : String) (file : String → String) : IO Bool := do
+  discard <| (IO.FS.removeFile (file "flood")).toBaseIO
+  await s!"the flood of {name} to end" (System.FilePath.pathExists (file "over"))
+
+/-- Wait for the attach of the session `name` to have made its terminal raw, the terminal whose
+name a shell wrote to the file `path` (`tty`): whether it did. -/
+private def awaitsRaw (name path : String) : IO Bool :=
+  await s!"the attach of {name} to make its terminal raw" do
+    let tty := (← readText path).trimAscii.toString
+    if !tty.startsWith "/dev/" then
+      return false
+    let now ← IO.Process.output { cmd := "/bin/sh", args := #["-c", s!"stty -a < {tty}"] }
+    return now.exitCode == 0 && has now.stdout "-icanon"
+
+/-- A `/bin/sh` script that runs an attach to the session `name` on its terminal, standard error
+there too, where the command line says how the attach ended. It writes the terminal's name to
+`file "tty"` first and, once the attach ended, the terminal's settings before and after it and its
+status to `file "done"`, each file by rename, so that one that exists is complete; it then keeps
+the terminal open, so that what the attach wrote there stays to be read. `beside` is what it runs
+before the attach, a job beside it. -/
+private def attachScript (e : Env) (name : String) (file : String → String) (beside : String) :
+    String :=
+  s!"tty > {file "tty"}.tmp && mv {file "tty"}.tmp {file "tty"}; before=$(stty -g); {beside}\
+     {e.bin} attach {name}; rc=$?; after=$(stty -g); \
+     printf '%s\\n%s\\n%s\\n' \"$before\" \"$after\" \"$rc\" > {file "done"}.tmp && \
+     mv {file "done"}.tmp {file "done"}; sleep 600"
+
+/-- Run `attachScript` for the session `name` on a terminal of `cols` by `rows` of its own, whose
+other end the caller reads, or does not, and retires (`Client.bye`). -/
+private def attachOn (e : Env) (name : String) (file : String → String) (cols rows : UInt32)
+    (beside : String := "") : IO Verify.Harness.Client := do
+  let script := attachScript e name file beside
+  let (pid, fd) ←
+    launch (spawnPtyGuarded cols rows e.home "sh" #["-c", script] (env := some (← e.ptyEnvWith)))
+  return { pid, fd }
+
+/-- Whether `said`, what the shell that ran an attach wrote to its file (`attachScript`), says that
+its terminal's settings were after the attach as before it and that the attach's status was
+`status`. -/
+private def handedBack (said : String) (status : Nat) : Bool :=
+  match said.trimAscii.toString.splitOn "\n" with
+  | [before, after, rc] =>
+    !before.isEmpty && withoutPendin before == withoutPendin after && rc == toString status
+  | _ => false
+
+/-- How many bytes a terminal that is read slowly gives up at once (`sips`). -/
+private def sipBytes : Nat := 2560
+
+/-- How long a terminal that is read slowly gives up nothing after each read, in milliseconds
+(`sips`): with `sipBytes`, 10 KiB a second at most. -/
+private def sipMs : Nat := 250
+
+/-- Read the terminal of `client` as one that is alive and slow gives it up: nothing for `quiet`
+ms, then at most `sipBytes` bytes every `sipMs`, onto `took`, until `ready` holds of all that
+`took` holds or the terminal ended, or until the hang guard has passed since the first read was
+due, a hang of the wait for `what` (`hung`): whether `ready` held. Load only makes it slower. -/
+private def sips (client : Verify.Harness.Client) (took : IO.Ref ByteArray) (quiet : Nat)
+    (ready : ByteArray → Bool) (what : String) : IO Bool := do
+  let deadline := (← Os.Shell.monotonicMs) + quiet + hangMs
+  let mut pause := quiet
+  while !ready (← took.get) do
+    if deadline ≤ (← Os.Shell.monotonicMs) then
+      hung what
+      return false
+    IO.sleep pause.toUInt32
+    pause := sipMs
+    let found ← Os.Shell.poll #[client.fd] #[Os.Shell.POLLIN] 0
+    if found[0]! &&& (Os.Shell.POLLIN ||| Os.Shell.POLLHUP ||| Os.Shell.POLLERR) != 0 then
+      let some bytes ← Os.Shell.read client.fd (USize.ofNat sipBytes) | return ready (← took.get)
+      took.modify (· ++ bytes)
+  return true
+
+/-- Where the handback `leave` begins in `took`, what a terminal took of an attach, where all of it
+is there and `says` follows it: none where it is not. -/
+private def handedAt (took : ByteArray) (leave : List UInt8) (says : String) : Option Nat :=
+  (findBytes took leave).filter fun start =>
+    hasText (took.extract (start + leave.length) took.size) says
+
 /-- A paste into an attach of a session that takes nothing, its holder, which takes what is typed,
 stopped (`takerOf`), past what the attach holds (`Attach.holdCap`): the attach reads its terminal no
 further, so that the paste waits
-in the terminal, and once a signal ends it, it gives its line `replyMs` to take what it holds,
+in the terminal, and once a signal ends it, it gives its line its leaving, `Attach.leaveMs`, to
+take what it holds, and no longer,
 reads what its terminal still holds, says how many bytes of both the holder did not take
 (`Linger.App.client.unsentSays`) and answers as a signal's end answers, so that no byte typed for
 the session reaches the shell that ran the attach, which reads what its terminal holds once the
@@ -1802,11 +1899,27 @@ attach is gone. What it says is exact: once the holder runs again, the session's
 writes what it reads to a file, raw, has read every byte of the paste the attach's terminal took
 but those it said the holder did not take. The shell writes what it found to a file of its own by
 rename, so a file that exists is complete; a marker typed at another attach (`typesAndLeaves`), once
-that one is gone and its paste read, ends what the program reads of it. -/
-private def heldPasteChecks (e : Env) (cols rows : UInt32) : IO Unit := do
-  let name := "held-paste"
-  let gotPath := s!"{e.dir}/{name}.got"
-  e.typeIn name #[s!"stty raw -echo && exec cat > {gotPath}"]
+that one is gone and its paste read, ends what the program reads of it. With `slowly`, the holder
+runs, and it is the program that reads nothing, until the session and the attach keep all they
+keep of the paste (`Session.Hold.typeAhead`, `Attach.holdCap`); from the signal on it reads at most
+65536 bytes every two seconds, so that the attach's line takes a little again and again and is never
+silent for long: the attach leaves no later for it, still holding most of what it held, and says
+so. -/
+private def heldPasteChecks (e : Env) (cols rows : UInt32) (slowly : Bool) : IO Unit := do
+  let name := if slowly then "slow-paste" else "held-paste"
+  let file (kind : String) : String := s!"{e.dir}/{name}.{kind}"
+  let gotPath := file "got"
+  if slowly then
+    for kind in ["idle", "slow"] do
+      IO.FS.writeFile (file kind) ""
+    discard <|
+        e.cli
+          #["start", name, "/bin/sh", "-c",
+            s!"stty raw -echo; : > {gotPath}; {whileExists (file "idle")}; \
+               while [ -e {file "slow"} ]; do dd bs=4096 count=16 2>/dev/null >> {gotPath}; \
+               sleep 2; done; exec cat >> {gotPath}"]
+  else
+    e.typeIn name #[s!"stty raw -echo && exec cat > {gotPath}"]
   let ttyPath := s!"{e.dir}/{name}.tty"
   let pidPath := s!"{e.dir}/{name}.pid"
   let errPath := s!"{e.dir}/{name}.err"
@@ -1814,33 +1927,42 @@ private def heldPasteChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   let script :=
     s!"tty > {ttyPath}.tmp && mv {ttyPath}.tmp {ttyPath}; \
        sh -c 'echo $$ > {pidPath}.tmp && mv {pidPath}.tmp {pidPath} && \
-       exec {e.bin} attach {name}' 2>{errPath}; rc=$?; \
+       exec {e.bin} attach {name}' 2>{errPath}; rc=$?; : > {file "ended"}; \
        stty -icanon -echo min 0 time 10; left=$(head -c 67108864 | wc -c); \
        printf '%s %s\\n' \"$rc\" $left > {leftPath}.tmp && mv {leftPath}.tmp {leftPath}"
   let held ← takerOf e name
   let (pid, fd) ←
     launch (spawnPtyGuarded cols rows e.home "sh" #["-c", script] (env := some (← e.ptyEnvWith)))
   let pty : Verify.Harness.Client := { pid, fd }
-  let paste := ByteArray.mk (Array.replicate (4 * Linger.Session.Attach.holdCap) 0x61)
+  -- what the session and the attach keep of a paste, at least, and what the attach says it held
+  let kept := (if slowly then Session.Hold.typeAhead else 0) + Linger.Session.Attach.holdCap
+  let least :=
+    if slowly then Linger.Session.Attach.holdCap / 4
+    else Linger.Session.Attach.holdCap - Linger.Session.Attach.readCap
+  let paste := ByteArray.mk (Array.replicate (kept + 3 * Linger.Session.Attach.holdCap) 0x61)
   try
     let reading ←
       await s!"the program of {name} to read its terminal raw" (System.FilePath.pathExists gotPath)
     let attached ← e.awaitClients name 1
-    let raw ←
-      await s!"the attach of {name} to make its terminal raw" do
-          let tty := (← readText ttyPath).trimAscii.toString
-          if !tty.startsWith "/dev/" then
-            return false
-          let now ← IO.Process.output { cmd := "/bin/sh", args := #["-c", s!"stty -a < {tty}"] }
-          return now.exitCode == 0 && has now.stdout "-icanon"
-    unless ← held.signal Os.Shell.sigstop do
-      throw (IO.userError s!"the daemon of '{name}' had ended before it could be stopped")
-    unless ← await s!"the daemon of '{name}' to stop" (stopped held.pid) do
-      throw (IO.userError s!"the daemon of '{name}' did not stop")
+    let raw ← awaitsRaw name ttyPath
+    unless slowly do
+      unless ← held.signal Os.Shell.sigstop do
+        throw (IO.userError s!"the daemon of '{name}' had ended before it could be stopped")
+      unless ← await s!"the daemon of '{name}' to stop" (stopped held.pid) do
+        throw (IO.userError s!"the daemon of '{name}' did not stop")
     let took ← pty.fill paste (hangMs / 2)
     let some client := (← readText pidPath).trimAscii.toString.toNat?.map (·.toUInt32)
       | throw (IO.userError s!"the attach of '{name}' wrote no pid")
+    if slowly then
+      discard <| (IO.FS.removeFile (file "idle")).toBaseIO
+    let before ← pastedInto gotPath
+    let since ← Os.Shell.monotonicMs
     let signalled ← e.signalOwn client 15
+    let ended ←
+      await s!"the attach of {name} to end" (ms := Linger.Session.Attach.leaveMs + hangMs)
+          (System.FilePath.pathExists (file "ended"))
+    let stayed := (← Os.Shell.monotonicMs) - since
+    let meanwhile := (← pastedInto gotPath) - before
     let left ←
       if
           ←
@@ -1853,7 +1975,11 @@ private def heldPasteChecks (e : Env) (cols rows : UInt32) : IO Unit := do
     let told := toldUnsent name err
     -- the holder runs again and reads what the attach's line took, to its end, and then the
     -- marker, which the program reads after all of it
-    let continued ← held.signal Os.Shell.sigcont
+    let continued ←
+      if slowly then
+        pure (← (IO.FS.removeFile (file "slow")).toBaseIO).toOption.isSome
+      else
+        held.signal Os.Shell.sigcont
     let gone ← e.awaitClients name 0
     let read ←
       await s!"the program of {name} to read its paste"
@@ -1863,11 +1989,13 @@ private def heldPasteChecks (e : Env) (cols rows : UInt32) : IO Unit := do
       await s!"the program of {name} to read the marker" do
           return (← IO.FS.readBinFile gotPath).data.contains 0x5A
     let taken ← pastedInto gotPath
+    let how := if slowly then "a little at a time" else "nothing"
     expect
-        (reading && attached && raw && signalled && Linger.Session.Attach.holdCap ≤ took &&
-          took < paste.size &&
+        (reading && attached && raw && signalled && kept ≤ took && took < paste.size && ended &&
+          Linger.Session.Attach.leaveMs ≤ stayed &&
+          (0 < meanwhile) == slowly &&
           left == "143 0" &&
-          told.any (fun n => Linger.Session.Attach.holdCap - Linger.Session.Attach.readCap ≤ n) &&
+          told.any (fun n => least ≤ n) &&
           continued &&
           gone &&
           read &&
@@ -1875,16 +2003,423 @@ private def heldPasteChecks (e : Env) (cols rows : UInt32) : IO Unit := do
           marked &&
           some (took - taken) == told &&
           taken ≤ took)
-        s!"an attach whose session's holder takes nothing holds a paste back past its hold, and a \
-          signal's end reads what its terminal holds and says exactly how much was not taken, so \
+        s!"an attach whose session takes {how} of what is typed holds a paste back past its hold, \
+          and a signal's end gives its line its leaving and no longer, reads what its terminal \
+          holds and says exactly how much was not taken, so \
           that the shell that ran it reads none and the program all the rest (took {took} of \
-          {paste.size}, the program read {taken}, rc and left {left.quote}, said \
-          {err.trimAscii.toString.quote})"
+          {paste.size}, ended after {stayed} ms, the program having read {meanwhile} meanwhile \
+          and {taken} in all, rc and left {left.quote}, said {err.trimAscii.toString.quote})"
   finally
+    for kind in ["idle", "slow"] do
+      discard <| (IO.FS.removeFile (file kind)).toBaseIO
     discard <| held.signal Os.Shell.sigcont
     pty.bye (sendDetach := false)
     e.killAll #[name]
     held.close
+
+/-- The peak resident set of the process `pid`, in KiB, as the harness reads a daemon's
+(`Env.daemonPeakKb`): `VmHWM` of its `/proc` status, none on a host without `/proc`, and an error
+where its status has no such line. -/
+private def peakKb (pid : UInt32) : IO (Option Nat) := do
+  unless ← System.FilePath.pathExists "/proc/self/status" do
+    return none
+  let status ← IO.FS.readFile s!"/proc/{pid}/status"
+  match
+    (procField status "VmHWM").bind fun value => (value.splitOn " ").head?.bind String.toNat? with
+  | some kb =>
+    return some kb
+  | none =>
+    throw (IO.userError s!"no VmHWM line for the process {pid}")
+
+/-- Give `screen`, a terminal, what the terminal of `client` holds for its reader now, without
+waiting for more. -/
+private def readInto (client : Verify.Harness.Client) (screen : IO.Ref Vt) : IO Unit := do
+  repeat
+    let found ← Os.Shell.poll #[client.fd] #[Os.Shell.POLLIN] 0
+    if found[0]! &&& Os.Shell.POLLIN == 0 then
+      break
+    let some bytes ← Os.Shell.read client.fd 65536 | break
+    if bytes.isEmpty then
+      break
+    screen.modify (·.feed bytes.toList)
+
+/-- An attach whose terminal takes nothing, the check reading none of it, while its session's
+program floods it (`flooding`, `stalls`). What is typed at it reaches the program all the same, in
+less than half the time an attach gives its terminal as it ends (`Attach.leaveMs`), where alone it
+waits for it. It holds no more as the flood goes on: while the program writes twice as much again,
+its peak resident set (`peakKb`) grows by less than twice what it holds of what the session shows,
+what its terminal has yet to take and a read more (`Attach.showCap`, `Attach.readCap`), where a host
+shows it. And once the flood has ended with a mark and the terminal is read again, it comes to show
+what the session shows, the mark on it, as the worker's repaint of what it did not keep for the
+client leaves it. -/
+private def stalledChecks (e : Env) (cols rows : UInt32) : IO Unit := do
+  let name := "stalled"
+  let file (kind : String) : String := s!"{e.dir}/{name}.{kind}"
+  let mark := "flood-over"
+  let typed := "typed-at-a-stall"
+  let started ← floods e name file mark s!"exec cat > {file "got"}"
+  let client ← e.spawn #["attach", name] cols rows
+  try
+    let reading ←
+      await s!"the program of {name} to read its terminal raw"
+          (System.FilePath.pathExists (file "got"))
+    let attached ← e.awaitClients name 1
+    let stalled ← stalls name file
+    let since ← Os.Shell.monotonicMs
+    client.type typed
+    let read ←
+      await s!"the program of {name} to read what is typed at a terminal that takes nothing" do
+          return has (← readText (file "got")) typed
+    let after := (← Os.Shell.monotonicMs) - since
+    expect
+        (started && reading && attached && stalled && read &&
+          after < Linger.Session.Attach.leaveMs / 2)
+        s!"what is typed at an attach whose terminal takes nothing of its program's flood reaches \
+          the program, in less than half a leaving ({after} ms after it was typed)"
+    let before ← peakKb client.pid
+    let runs ← floodRuns file
+    let more ←
+      await s!"the program of {name} to write twice as much again" do
+          return runs + 2 * stallRuns outbufCap ≤ (← floodRuns file)
+    let peak ← peakKb client.pid
+    let holds := Linger.Session.Attach.showCap + Linger.Session.Attach.readCap
+    expectMeasured (before.isSome && peak.isSome)
+        (stalled && more && (peak.getD 0 - before.getD 0) * 1024 < 2 * holds)
+        s!"an attach whose terminal takes nothing holds no more as its program's flood goes on \
+          (its peak resident set {before.getD 0} kB, and {peak.getD 0} kB after \
+          {2 * stallRuns outbufCap * floodRun} bytes more)"
+    let over ← calms name file
+    let marked ← e.awaitCapture name mark
+    let model ← e.out #["capture", name]
+    let screen ← IO.mkRef (Vt.init cols.toNat rows.toNat)
+    let text : IO String := do
+      return (String.fromUTF8? (ByteArray.mk (Render.screenText (← screen.get)).toArray)).getD ""
+    let same ←
+      await s!"the terminal of the attach of {name}, read again, to show what the session shows" do
+          readInto client screen
+          return (← text) == model
+    let shown ← text
+    expect (over && marked && has model mark && same) <|
+        s!"the terminal of an attach that reads again, having taken nothing of a flood, comes to \
+          show what the session shows, the mark its program wrote after the flood on it" ++
+          if same then "" else s!" (the session's {model.quote}, the terminal's {shown.quote})"
+  finally
+    endFlood file
+    client.bye
+    e.killAll #[name]
+
+/-- The detach key at an attach whose terminal takes nothing of its session's flood (`flooding`,
+`stalls`), the check reading none of it, standard error, where the command line says how the attach
+ended, on that terminal too: the attach detaches, drops what its terminal had yet to take and ends
+once the time it gives the terminal to take the handback has passed (`Attach.leaveMs`), and before
+twice that, what it says after going by the same time; and the terminal's settings are as the
+attach found them, which a terminal has to take nothing for (`attachScript`, `handedBack`). -/
+private def stalledDetachChecks (e : Env) (cols rows : UInt32) : IO Unit := do
+  let name := "stalled-detach"
+  let file (kind : String) : String := s!"{e.dir}/{name}.{kind}"
+  let started ← floods e name file "flood-over" s!"exec cat > {file "got"}"
+  let pty ← attachOn e name file cols rows
+  try
+    let attached ← e.awaitClients name 1
+    let raw ← awaitsRaw name (file "tty")
+    let flooded ← (· && ·) <$> stalls name file <*> calms name file
+    let since ← Os.Shell.monotonicMs
+    pty.detach
+    let ended ←
+      await s!"the attach of {name} to end" (ms := Linger.Session.Attach.leaveMs + hangMs)
+          (System.FilePath.pathExists (file "done"))
+    let stayed := (← Os.Shell.monotonicMs) - since
+    let said := (← readText (file "done")).trimAscii.toString
+    expect
+        (started && attached && raw && flooded && ended && Linger.Session.Attach.leaveMs ≤ stayed &&
+          stayed < 2 * Linger.Session.Attach.leaveMs &&
+          handedBack said 0)
+        s!"the detach key at an attach whose terminal takes nothing of its program's flood \
+          detaches it: it ends once the time it gives its terminal to take the handback has \
+          passed, and before twice that, 0, its terminal's settings as it found them (ended after \
+          {stayed} ms, settings and status {said.quote})"
+  finally
+    endFlood file
+    pty.bye (sendDetach := false)
+    e.killAll #[name]
+
+/-- The detach key at an attach whose terminal took nothing of its session's flood (`flooding`,
+`stalls`), the check reading none of it, and is then read slowly (`sips`), from a fifth of the time
+the attach gives it to take the handback (`Attach.leaveMs`) after the key. The attach drops what
+its terminal had yet to take, so that the handback comes after what the terminal itself held, less
+than a read's worth (`Attach.readCap`), and whole, each byte of it, after CAN, since what the
+terminal took ends wherever the flood was cut; then the command line says there how the attach
+ended, and of bytes not sent nothing; and the terminal's settings are as the attach found them and
+its status 0 (`attachScript`, `handedBack`).
+
+With `typed`, the session's holder, which takes what is typed, is stopped (`takerOf`), and the
+attach holds most of a paste, more than a line takes and less than the attach holds
+(`Attach.holdCap`), as the key comes: it stays for its line to take the paste, its leaving long,
+and writes its terminal nothing more of the flood meanwhile, though the terminal is read by then, so
+that the handback still comes after less than a read's worth; and after the handback it says how
+many bytes of the paste were not sent, and then how it ended. -/
+private def slowLeaveChecks (e : Env) (cols rows : UInt32) (typed : Bool) : IO Unit := do
+  let name := if typed then "slow-unsent" else "slow-detach"
+  let file (kind : String) : String := s!"{e.dir}/{name}.{kind}"
+  let started ← floods e name file "flood-over" s!"exec cat > {file "got"}"
+  let held ← takerOf e name
+  let pty ← attachOn e name file cols rows
+  let paste :=
+    ByteArray.mk
+      (Array.replicate (Linger.Session.Attach.holdCap - Linger.Session.Attach.readCap) 0x61)
+  try
+    let attached ← e.awaitClients name 1
+    let raw ← awaitsRaw name (file "tty")
+    let flooded ← (· && ·) <$> stalls name file <*> calms name file
+    let pasted ←
+      if typed then
+        unless ← held.signal Os.Shell.sigstop do
+          throw (IO.userError s!"the daemon of '{name}' had ended before it could be stopped")
+        unless ← await s!"the daemon of '{name}' to stop" (stopped held.pid) do
+          throw (IO.userError s!"the daemon of '{name}' did not stop")
+        pty.put paste s!"the attach of {name} to take a paste"
+      else
+        pure true
+    pty.detach
+    let leave := Render.leaveFrom false cols.toNat
+    let says := Linger.App.Api.endSays name .left
+    let took ← IO.mkRef ByteArray.empty
+    let read ←
+      sips pty took (Linger.Session.Attach.leaveMs / 5)
+          (fun bytes => (handedAt bytes leave says).isSome)
+          s!"the terminal of the attach of {name}, read slowly, to be handed back"
+    let ended ← awaitPath (file "done")
+    let said := (← readText (file "done")).trimAscii.toString
+    let bytes ← took.get
+    let before := handedAt bytes leave says
+    let after :=
+      (String.fromUTF8? (bytes.extract (before.getD 0 + leave.length) bytes.size)).getD ""
+    let told := toldUnsent name after
+    let unsent :=
+      if typed then told.any fun count => 0 < count && count ≤ paste.size else told.isNone
+    expect
+        (started && attached && raw && flooded && pasted && read && ended &&
+          before.any (· < Linger.Session.Attach.readCap) &&
+          unsent &&
+          handedBack said 0)
+        (s!"the detach key at an attach whose terminal took nothing of its program's flood and is \
+            then read slowly" ++
+          (if typed then ", while it holds a paste that its line does not take," else "") ++
+          s!" drops what the terminal had yet to take and hands it back whole, after CAN, then \
+            says how it ended" ++
+          (if typed then " and, before that, how many bytes were not sent" else "") ++
+          s!", 0, the terminal's settings as it found them (the handback after \
+            {idxStr before} bytes of {bytes.size}, then {after.trimAscii.toString.quote}; settings \
+            and status {said.quote})")
+  finally
+    endFlood file
+    discard <| held.signal Os.Shell.sigcont
+    pty.bye (sendDetach := false)
+    e.killAll #[name]
+    held.close
+
+/-- The end of a session at an attach whose terminal took nothing of the last its program wrote,
+lines of numbers and then a mark, the check reading none of it: less than an attach holds before it
+reads its session no further (`Attach.showCap`), so that it hears the end, and more than a terminal
+holds unread, so that it holds the mark. Read at once, the terminal is shown all of it, the mark
+before the handback, which comes with no CAN before it, nothing having been dropped and the mark
+ending between sequences; then the command line says how the session ended; and the terminal's
+settings are as the attach found them and its status the program's (`attachScript`, `handedBack`).
+
+With `late`, the terminal is read only from a moment before the attach's leaving is late (four
+fifths of `Attach.leaveMs` after the session ended), and slowly (`sips`), so that the leaving is
+late with some of the lines yet to be taken: the terminal is handed back whole all the same, in
+time of the handback's own, and then told how the session ended. -/
+private def endChecks (e : Env) (cols rows : UInt32) (late : Bool) : IO Unit := do
+  let name := if late then "end-late" else "end-shown"
+  let file (kind : String) : String := s!"{e.dir}/{name}.{kind}"
+  let mark := "last-words"
+  let lines := if late then 9000 else 6000
+  IO.FS.writeFile (file "hold") ""
+  let (startRc, _, _) ←
+    e.cli
+        #["start", name, "/bin/sh", "-c",
+          s!"stty raw -echo; {whileExists (file "hold")}; seq 1 {lines}; \
+             printf '\\r\\n{mark}\\r\\n'"]
+  let pty ← attachOn e name file cols rows
+  try
+    let attached ← e.awaitClients name 1
+    let raw ← awaitsRaw name (file "tty")
+    discard <| (IO.FS.removeFile (file "hold")).toBaseIO
+    let (status, _, _) ← e.cli #["wait", name]
+    let leave := leaveAnsi cols.toNat
+    let says := Linger.App.Api.endSays name (.ended (.program (.exited 0)))
+    let handed (bytes : ByteArray) : Bool := (handedAt bytes leave says).isSome
+    let took ← IO.mkRef ByteArray.empty
+    let read ←
+      if late then
+        sips pty took (Linger.Session.Attach.leaveMs * 4 / 5) handed
+            s!"the terminal of the attach of {name}, read slowly, to be handed back"
+      else
+        pty.awaitText took handed (what :=
+            s!"the terminal of the attach of {name} to be handed back")
+    let ended ← awaitPath (file "done")
+    let said := (← readText (file "done")).trimAscii.toString
+    let bytes ← took.get
+    let before := handedAt bytes leave says
+    -- what the terminal took before the handback: all the program wrote, and no CAN after it
+    let shown :=
+      before.any fun start =>
+        hasText (bytes.extract 0 start) mark && (bytes.extract (start - 1) start).toList != [0x18]
+    expect
+        (startRc == 0 && attached && raw && status == 0 && read && ended && before.isSome &&
+          (late || shown) &&
+          handedBack said 0)
+        (if late then
+          s!"an attach whose session ended, its terminal read slowly and only from a moment \
+            before its leaving is late, hands the terminal back whole all the same, in time of \
+            the handback's own, then says how the session ended, 0, the terminal's settings as it \
+            found them (the handback after {idxStr before} bytes of {bytes.size}; settings and \
+            status {said.quote})"
+        else
+          s!"an attach whose session ended while its terminal took nothing shows the last of \
+            what its program wrote once the terminal is read, then hands it back, with no CAN, \
+            and says how the session ended, 0, the terminal's settings as it found them (the \
+            handback after {idxStr before} bytes of {bytes.size}; settings and status \
+            {said.quote})")
+  finally
+    discard <| (IO.FS.removeFile (file "hold")).toBaseIO
+    pty.bye (sendDetach := false)
+    e.killAll #[name]
+
+/-- How many times the check of a terminal that another process writes reads a little of it
+(`sharedChecks`). -/
+private def sharedRounds : Nat := 32
+
+/-- An attach whose terminal another process writes too, in a loop, a job of the shell that ran the
+attach, while its session's program floods it (`flooding`, `stalls`) and the check reads nothing of
+it: the writer waits in a write to the terminal, which no other write there passes, so that a
+write of the attach's that waited for the terminal would wait for the writer as well. What is typed
+reaches the program all the same. The terminal is then read a few KiB at a time, `sharedRounds`
+times, so that the writer and the attach both find room there again and again, and each mark typed
+after a read reaches the program before the next read. And the detach key ends the attach, the
+terminal read on a little at a time, in less than twice the time it gives the terminal to take the
+handback (`Attach.leaveMs`), 0, the terminal's settings as it found them (`attachScript`,
+`handedBack`). The writer says in a file how many lines it wrote, which is some once the terminal
+was read. -/
+private def sharedChecks (e : Env) (cols rows : UInt32) : IO Unit := do
+  let name := "shared"
+  let file (kind : String) : String := s!"{e.dir}/{name}.{kind}"
+  let started ← floods e name file "flood-over" s!"exec cat > {file "got"}"
+  for kind in ["wait", "loop"] do
+    IO.FS.writeFile (file kind) ""
+  let writer :=
+    s!"({whileExists (file "wait")}; : > {file "writing"}; i=0; \
+       while [ -e {file "loop"} ] && printf '%0512d\\n' 0; do i=$((i+1)); \
+       echo $i > {file "lines"}; done) & "
+  let pty ← attachOn e name file cols rows writer
+  let reaches (typed : String) : IO Bool := do
+    pty.type typed
+    await s!"the program of {name} to read {typed.quote}, typed where another process writes" do
+        return has (← readText (file "got")) typed
+  try
+    let attached ← e.awaitClients name 1
+    let raw ← awaitsRaw name (file "tty")
+    let flooded ← stalls name file
+    discard <| (IO.FS.removeFile (file "wait")).toBaseIO
+    let writing ← awaitPath (file "writing")
+    let unread ← reaches "typed-unread;"
+    let mut marked := 0
+    for round in [0:sharedRounds] do
+      let found ← Os.Shell.poll #[pty.fd] #[Os.Shell.POLLIN] 0
+      if found[0]! &&& Os.Shell.POLLIN != 0 then
+        discard <| Os.Shell.read pty.fd 4096
+      unless ← reaches s!"mark-{round};" do
+        break
+      marked := marked + 1
+    let wrote := (← readText (file "lines")).trimAscii.toString.toNat?.getD 0
+    expect
+        (started && attached && raw && flooded && writing && unread && marked == sharedRounds &&
+          0 < wrote)
+        s!"what is typed at an attach whose terminal another process writes in a loop reaches \
+          the program, while nobody reads the terminal and after each of {sharedRounds} reads of \
+          a few KiB ({marked} marks read, the writer having written {wrote} lines)"
+    let since ← Os.Shell.monotonicMs
+    pty.detach
+    let ended ←
+      await s!"the attach of {name} to end" (ms := Linger.Session.Attach.leaveMs + hangMs) do
+          let found ← Os.Shell.poll #[pty.fd] #[Os.Shell.POLLIN] 0
+          if found[0]! &&& Os.Shell.POLLIN != 0 then
+            discard <| Os.Shell.read pty.fd 4096
+          System.FilePath.pathExists (file "done")
+    let stayed := (← Os.Shell.monotonicMs) - since
+    let said := (← readText (file "done")).trimAscii.toString
+    expect (ended && stayed < 2 * Linger.Session.Attach.leaveMs && handedBack said 0)
+        s!"the detach key ends an attach whose terminal another process writes in a loop, 0, the \
+          terminal's settings as it found them (ended after {stayed} ms, settings and status \
+          {said.quote})"
+  finally
+    endFlood file
+    for kind in ["wait", "loop"] do
+      discard <| (IO.FS.removeFile (file kind)).toBaseIO
+    pty.bye (sendDetach := false)
+    e.killAll #[name]
+
+/-- `size` bytes that a terminal in raw mode passes on as they are, in an order that shows one lost
+or moved. -/
+private def ordered (size : Nat) : ByteArray :=
+  ByteArray.mk ((Array.range size).map fun i => UInt8.ofNat (0x21 + i % 89))
+
+/-- A paste, at an attach whose terminal takes nothing of its session's flood (`flooding`,
+`stalls`), the check reading none of it, into a program that reads nothing, of more than the
+session's holder and the attach keep of it (`Session.Hold.typeAhead`, `Attach.holdCap`): the attach
+takes what both keep and reads its terminal no further, and once the program reads, it reads all of
+the paste, in order. -/
+private def stalledPasteChecks (e : Env) (cols rows : UInt32) : IO Unit := do
+  let name := "stalled-paste"
+  let file (kind : String) : String := s!"{e.dir}/{name}.{kind}"
+  IO.FS.writeFile (file "idle") ""
+  let started ←
+    floods e name file "flood-over" s!"{whileExists (file "idle")}; exec cat > {file "got"}"
+  let client ← e.spawn #["attach", name] cols rows
+  let paste := ordered (Session.Hold.typeAhead + 3 * Linger.Session.Attach.holdCap)
+  try
+    let ready ← awaitPath (file "ready")
+    let attached ← e.awaitClients name 1
+    let flooded ← (· && ·) <$> stalls name file <*> calms name file
+    let took ← IO.mkRef 0
+    let kept ←
+      await s!"the attach of {name} to take what its session and it keep of a paste" do
+          let before ← took.get
+          let more ← client.fill (paste.extract before paste.size) 1000
+          took.set (before + more)
+          return Session.Hold.typeAhead + Linger.Session.Attach.holdCap ≤ before + more
+    let held ← took.get
+    discard <| (IO.FS.removeFile (file "idle")).toBaseIO
+    let rest ←
+      if kept then
+        client.put (paste.extract held paste.size) s!"the attach of {name} to take the rest"
+      else
+        pure false
+    let read ←
+      if rest then
+        await s!"the program of {name} to read all of it" do
+            return (← (System.FilePath.metadata (file "got")).toBaseIO).toOption.any
+                (·.byteSize.toNat ≥ paste.size)
+      else
+        pure false
+    let got ←
+      if read then
+        IO.FS.readBinFile (file "got")
+      else
+        pure ByteArray.empty
+    expect
+        (started && ready && attached && flooded && kept && held < paste.size && rest && read &&
+          got == paste)
+        s!"an attach whose terminal takes nothing of its program's flood takes a paste for a \
+          program that reads nothing until its session and it keep {held} of {paste.size} bytes, \
+          and the program reads all of them once it reads, in order (read {got.size}, the same: \
+          {got == paste})"
+  finally
+    endFlood file
+    discard <| (IO.FS.removeFile (file "idle")).toBaseIO
+    client.bye (sendDetach := false)
+    e.killAll #[name]
 
 /-- An attach whose process can start no thread once its terminal is raw, as a limit of processes
 (RLIMIT_NPROC) below what the user runs leaves it, starts none: its sampler's thread started before
@@ -2693,13 +3228,15 @@ private def mainChecks (e : Env) (cols rows : UInt32) : IO Unit := do
   keptHistoryChecks e cols rows
 
 /-- The attach suite: attach, detach, reattach, mirroring, waiting, hand-back and scrollback, a
-client's death, that input reaches no record, the alerts of another session's ask, the refusal of
-a daemon an older linger started and of a session with no keyboard, the look again at a daemon that
-closes the attach before it lets it in, an attach that can start no thread, and that a kill waits
-for the program it asks to end, which only a second one ends by force, and signals nothing a program
-leaves behind. The checks that wait out an alert's window, a program that saves its work, an older
-daemon's silence or a wait's patience, and the attach that can start no thread, run beside the rest,
-each on sessions of its own (`together`), once the secret checks, which read every file of the state
+client's death, that input reaches no record, the alerts of another session's ask, the refusal of a
+daemon an older linger started and of a session with no keyboard, the look again at a daemon that
+closes the attach before it lets it in, an attach that can start no thread, an attach whose terminal
+takes nothing of its program's flood, takes it slowly or is written by another process too, and that
+a kill waits for the program it asks to end, which only a second one ends by force, and signals
+nothing a program leaves behind. The checks that wait out an alert's window, a program that saves
+its work, an older daemon's silence, a wait's patience, an attach's leaving or the time it gives its
+terminal to take the handback, and the attach that can start no thread, run beside the rest, each on
+sessions of its own (`together`), once the secret checks, which read every file of the state
 directory, have run: the alerts, which every ask of their directory bears on, the older daemons,
 which serve one connection, and the patience's attached client, which samples every daemon of its
 directory, each in a directory of its own (`Env.apart`). -/
@@ -2709,14 +3246,29 @@ def run : IO UInt32 :=
     -- one source for the pty geometry and for the off-the-screen window
     let cols : UInt32 := 80
     let rows : UInt32 := 24
+    let stalled ← e.apart "stalled"
+    let stalledGroup : IO Unit := do
+      stalledChecks stalled cols rows
+      stalledDetachChecks stalled cols rows
+      stalledPasteChecks stalled cols rows
+    let slow ← e.apart "slow"
+    let slowGroup : IO Unit := do
+      slowLeaveChecks slow cols rows false
+      slowLeaveChecks slow cols rows true
+      sharedChecks slow cols rows
+    let ends ← e.apart "ends"
+    let endsGroup : IO Unit := do
+      endChecks ends cols rows false
+      endChecks ends cols rows true
     together
         [alertChecks (← e.apart "alerts"), olderDaemonChecks (← e.apart "older"),
           olderSendChecks (← e.apart "sent"), stubbornKillChecks e, stoppedKillChecks e,
           savingKillChecks e, groupExitChecks e, groupWaitChecks e,
           patienceChecks (← e.apart "patience") cols rows, keylessChecks (← e.apart "keyless"),
           leftPasteChecks (← e.apart "left-paste") cols rows,
-          heldPasteChecks (← e.apart "held-paste") cols rows,
-          threadlessChecks (← e.apart "threadless") cols rows,
+          heldPasteChecks (← e.apart "held-paste") cols rows false,
+          heldPasteChecks (← e.apart "slow-paste") cols rows true, stalledGroup, slowGroup,
+          endsGroup, threadlessChecks (← e.apart "threadless") cols rows,
           threadlessRemoteChecks (← e.apart "threadless-remote") cols rows, mainChecks e cols rows]
     e.killAll #["sb", "w2"]
 

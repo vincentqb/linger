@@ -2328,10 +2328,15 @@ private def attachLooks (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode)
       sayMoved env s info
       endBegan began
   let mut heldSince : Option Nat := none
+  -- whether an attach of this request ran on its terminal and handed it back, as one that its
+  -- daemon closed before it let it in did: what is said after is said on that terminal
+  let mut handed := false
   repeat
     let attached : Except String (Except Found Went) ←
       match ← attachSpoken env s mode cmd waiting spoke with
       | some attached =>
+        if attached matches .error _ then
+          handed := true
         pure attached
       | none =>
         if mode == .readOnly then
@@ -2383,7 +2388,7 @@ private def attachLooks (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode)
       let mut looking := true
       while looking do
         if deadline ≤ (← monotonicMs) then
-          say env why
+          (if handed then sayFresh else say) env why
           return ← attachEnded env s.name (.error .refused)
         if ← nameFree s then
           looking := false
@@ -2392,7 +2397,7 @@ private def attachLooks (env : Env) (s : Names.Ref) (mode : Linger.Session.Mode)
           looking := false
         else
           unless ← heldWaits s deadline do
-            say env why
+            (if handed then sayFresh else say) env why
             return ← attachEnded env s.name (.error .refused)
   return .refused
 

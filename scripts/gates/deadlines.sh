@@ -102,7 +102,7 @@ Linger/Selector/WorldCode.lean: let ready ← poll fds events 50
 Linger/Selector/WorldCode.lean: nextListing := (← monotonicMs) + 1000
 Linger/Selector/WorldCode.lean: Os.Shell.Command.stop pending 1000
 Linger/Session/WorldCode/Client.lean: let ready ← poll fds events 200
-Linger/Session/WorldCode/Client.lean: let ready ← poll #[stdinFd] #[POLLIN] 100
+Linger/Session/WorldCode/Client.lean: let ready ← poll #[fd] #[POLLIN] 100
 Linger/Session/WorldCode/Client.lean: let due := (← monotonicMs) + 1000
 Linger/Session/WorldCode/Client.lean: let roundMs := 200
 Linger/Session/WorldCode/Daemon.lean: unless ← within 1000 1 (return (← decided).isSome) do

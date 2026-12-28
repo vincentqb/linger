@@ -2711,12 +2711,6 @@ a kill waits for its program and for nothing else reject it. -/
 @[expose]
 def asksForever (P : Process) : Process := { P with again := fun _ => true }
 
-/-- A wrong process: an attach client reads a whole read of its terminal however much it holds that
-its connection has not taken, so that a daemon that reads nothing leaves it holding all a person
-types, without bound. The headline that linger bounds what it holds rejects it. -/
-@[expose]
-def readsAhead (P : Process) : Process := { P with attachRoom := fun _ => Attach.readCap }
-
 /-- A wrong process: its daemon takes every connection that comes, however many it holds, so that
 it has no descriptor left for its saves. The headline that linger bounds what it holds rejects
 it. -/

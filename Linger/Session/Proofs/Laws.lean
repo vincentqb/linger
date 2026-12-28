@@ -399,7 +399,7 @@ private theorem wrote_typedOver {P : Type} {W : Wire.Codec} {see : P → List UI
   | cons e post ih =>
     have rest := ih (pre ++ [e])
     rewrite [client_snoc, ledger_snoc] at rest
-    rewrite [wrote_cons, (goes mode cols rows pre e).1, does_typing, rest, typedOver_cons]
+    rewrite [wrote_cons, (goes.2 mode cols rows pre e).1, does_typing, rest, typedOver_cons]
     rfl
 
 /-- What a holder gave of a line as it heard something typed, and after. -/
@@ -461,7 +461,7 @@ private theorem step_typing {P : Type} {W : Wire.Codec} {see : P → List UInt8 
       if (Attach.Ledger.of W see edge blank mode cols rows events).can e then
         (Attach.Ledger.of W see edge blank mode cols rows events).types W mode e
       else [] := by
-  rewrite [(goes mode cols rows events e).1]
+  rewrite [(goes.2 mode cols rows events e).1]
   exact does_typing W see edge blank mode _ e
 
 /-- A line carried the key a client that does what its ledger says typed. -/
@@ -507,7 +507,7 @@ theorem not_typedArrives_typesOverWorker {P : Type} {W : Wire.Codec} {see : P �
       [] :=
     step_typing goes .writable 0 0 [] .joined
   have waits : C.waits (C.step (C.start .writable 0 0) .joined).1 = [.attach .writable 0 0] :=
-    (goes .writable 0 0 [.joined] .joined).2.1
+    (goes.2 .writable 0 0 [.joined] .joined).2.1
   have typed :
     ((Attach.Machine.typesOverWorker C).step
           ((Attach.Machine.typesOverWorker C).step
@@ -1209,6 +1209,44 @@ private theorem client_typed {P : Type} (W : Wire.Codec) (see : P → List UInt8
   rewrite [unparted]
   cases l.over <;> cases mode <;> cases bytes <;> rfl
 
+/-- What a client that does what its ledger says waits for, after what became of it: what the ledger
+says it does. -/
+private theorem client_wants {P : Type} {W : Wire.Codec} {see : P → List UInt8 → P}
+    {edge : P → Bool} {blank : P} {C : Attach.Machine P} (goes : Attach.GoesOn W see edge blank C)
+    (mode : Mode) (cols rows : UInt32) (events : List Attach.Event) :
+    C.wants (C.after (C.start mode cols rows) events) =
+      (Attach.Ledger.of W see edge blank mode cols rows events).wants :=
+  (goes.2 mode cols rows events .left).2.2.1
+
+/-- What a client's ledger reads of what its person types changes with nothing they take of what it
+showed them. -/
+private theorem keys_showed {P : Type} (W : Wire.Codec) (see : P → List UInt8 → P) (edge : P → Bool)
+    (blank : P) (mode : Mode) (l : Attach.Ledger) (count : Nat) :
+    (l.after W see edge blank mode (.showed count)).wants.keys = l.wants.keys := rfl
+
+/-- A client's ledger reads its connection only while its person has yet to take less than
+`Attach.showCap` of what it showed them. -/
+private theorem hears_owed (l : Attach.Ledger) (hears : l.wants.hears = true) :
+    l.owed < Attach.showCap := by
+  have both : (l.reads.isSome && decide (l.owed < Attach.showCap)) = true := hears
+  exact of_decide_eq_true (Bool.and_eq_true_iff.mp both).2
+
+/-- A client's ledger that is over goes on while it holds what it typed, until its leaving is
+late. -/
+private theorem stays_holding (l : Attach.Ledger) (over : l.over = true) (spent : l.spent = false)
+    (held : l.held ≠ 0) : l.wants.stays = true := by
+  have holds : (l.held != 0) = true := bne_iff_ne.mpr held
+  show (!l.over || (!l.spent && (l.held != 0 || l.owed != 0))) = true
+  rewrite [over, spent, holds]
+  rfl
+
+/-- A client's ledger goes on once its leaving is late only when it is not over. -/
+private theorem stays_late {P : Type} (W : Wire.Codec) (see : P → List UInt8 → P) (edge : P → Bool)
+    (blank : P) (mode : Mode) (l : Attach.Ledger) :
+    (l.after W see edge blank mode .late).wants.stays = !l.over := by
+  obtain ⟨_, _, _, _, _, _, _, _, over, _, _, _, _⟩ := l
+  cases over <;> rfl
+
 /-- What a holder's ledger does as it hears something typed: it gives the program that. -/
 private theorem does_typed (N : Hold.Notes) (l : Hold.Ledger) (line : Nat) (input : ByteArray) :
     l.does N (.typed line input) = if input.isEmpty then [] else [Hold.Effect.give input] := by
@@ -1303,10 +1341,22 @@ theorem nothingWaitsBelow_of_exact {P : Type} {W : Wire.Codec} {see : P → List
     (goes : Attach.GoesOn W see edge blank C) (exact : Hold.HolderExact N H) :
     NothingWaitsBelow W see edge blank C H := by
   refine
-    ⟨fun mode cols rows events bytes => ?_, exact.1, fun exe own base heard =>
+    ⟨fun mode cols rows events =>
+      ⟨fun bytes => ?_, ?_, fun count => ?_, fun hears => ?_, fun over spent held => ?_, ?_⟩,
+      goes.1, exact.1, fun exe own base heard =>
       ⟨fun line input => ?_, fun e other => ?_, ?_, fun e other reads => ?_⟩⟩
-  · rewrite [(goes mode cols rows events (.typed bytes)).1]
+  · rewrite [(goes.2 mode cols rows events (.typed bytes)).1]
     exact client_typed W see edge blank mode _ bytes
+  · rewrite [client_wants goes]
+    rfl
+  · rewrite [client_wants goes, client_wants goes, ledger_snoc]
+    exact keys_showed W see edge blank mode _ count
+  · rewrite [client_wants goes] at hears
+    exact hears_owed _ hears
+  · rewrite [client_wants goes]
+    exact stays_holding _ over spent held
+  · rewrite [client_wants goes, ledger_snoc]
+    exact stays_late W see edge blank mode _
   · rewrite [(exact.2 exe own base heard).2.2]
     exact does_typed N _ line input
   · rewrite [(exact.2 exe own base (heard ++ [e])).1, (exact.2 exe own base heard).1, after_snoc]
@@ -1326,15 +1376,145 @@ theorem not_nothingWaitsBelow_typesOverWorker {P : Type} {W : Wire.Codec} {see :
     ¬NothingWaitsBelow W see edge blank (Attach.Machine.typesOverWorker C) H := by
   intro wrong
   have waits : C.waits (C.step (C.start .writable 0 0) .joined).1 = [.attach .writable 0 0] :=
-    (goes .writable 0 0 [.joined] .joined).2.1
+    (goes.2 .writable 0 0 [.joined] .joined).2.1
   have typed :
     (if (C.waits (C.step (C.start .writable 0 0) .joined).1).isEmpty then
         (C.step (C.step (C.start .writable 0 0) .joined).1 (.typed [97])).2
       else []) =
       [Attach.Effect.type [97]] :=
-    wrong.1 .writable 0 0 [.joined] [97]
+    (wrong.1 .writable 0 0 [.joined]).1 [97]
   rewrite [waits] at typed
   cases typed
+
+/-- `nothing_waits_below` rejects a client that reads what its person types only while it reads its
+connection, of any that does what its ledger says and whatever the holder: before it has a
+connection, it reads nothing of what its person types. -/
+theorem not_nothingWaitsBelow_typesOnlyHearing {P : Type} {W : Wire.Codec}
+    {see : P → List UInt8 → P} {edge : P → Bool} {blank : P} {C : Attach.Machine P}
+    (H : Hold.Holder) (goes : Attach.GoesOn W see edge blank C) :
+    ¬NothingWaitsBelow W see edge blank (Attach.Machine.typesOnlyHearing C) H := by
+  intro wrong
+  have hears : (C.wants (C.start .writable 0 0)).hears = false :=
+    congrArg Attach.Wants.hears (client_wants goes .writable 0 0 [])
+  have keys :
+    (if (C.wants (C.start .writable 0 0)).hears then (C.wants (C.start .writable 0 0)).keys
+      else 0) =
+      Attach.readCap :=
+    (wrong.1 .writable 0 0 []).2.1
+  rewrite [hears] at keys
+  have none : (0 : Nat) = Attach.readCap := keys
+  exact absurd none (by decide)
+
+/-- `nothing_waits_below` rejects a client that reads a whole read of what its person types
+whatever it holds, whatever the client and the holder otherwise: it reads one though it is over. -/
+theorem not_nothingWaitsBelow_readsAhead {P : Type} (W : Wire.Codec) (see : P → List UInt8 → P)
+    (edge : P → Bool) (blank : P) (C : Attach.Machine P) (H : Hold.Holder) :
+    ¬NothingWaitsBelow W see edge blank (Attach.Machine.readsAhead C) H := by
+  intro wrong
+  have keys : Attach.readCap = 0 := (wrong.1 .writable 0 0 [.left]).2.1
+  exact absurd keys (by decide)
+
+/-- What a client's ledger has its person yet to take once its first read said a message of
+output and left its decoder whole: what that shows. -/
+private theorem owed_output {P : Type} (W : Wire.Codec) (see : P → List UInt8 → P) (edge : P → Bool)
+    (blank : P) {bytes shown : List UInt8} (says : Attach.said W [] bytes = [.output shown])
+    (intact : W.failed (W.feed W.start bytes).1 = false) :
+    (Attach.Ledger.of W see edge blank .writable 0 0 [.joined, .heard bytes]).owed =
+      shown.length := by
+  have told :
+    (Attach.Ledger.of W see edge blank .writable 0 0 [.joined]).tells W see edge blank
+        (.heard bytes) =
+      [.output shown] := by
+    show ((Attach.said W [] bytes).takeWhile _).filter _ = _
+    rewrite [says]
+    rfl
+  show
+    Attach.Ledger.owed
+        (if
+            ((Attach.Ledger.of W see edge blank .writable 0 0 [.joined]).ends W
+                (.heard bytes)).isSome then
+          _
+        else _) =
+      _
+  have owes :
+    (Attach.Ledger.of W see edge blank .writable 0 0 [.joined]).owes W see edge blank
+        (.heard bytes) =
+      shown.length := by
+    show
+      0 +
+          (Wire.shown
+              ((Attach.Ledger.of W see edge blank .writable 0 0 [.joined]).tells W see edge blank
+                (.heard bytes))).length =
+        _
+    rewrite [told]
+    show 0 + (shown ++ []).length = _
+    rewrite [List.append_nil, Nat.zero_add]
+    rfl
+  have goes :
+    (Attach.Ledger.of W see edge blank .writable 0 0 [.joined]).ends W (.heard bytes) = none := by
+    show
+      ((Attach.said W [] bytes).findSome? Attach.End.of).or
+          (if W.failed (W.feed W.start bytes).1 then some .lost else none) =
+        none
+    rewrite [says, intact]
+    rfl
+  rewrite [goes]
+  exact owes
+
+/-- `nothing_waits_below` rejects a client that reads its connection however much its person has yet
+to take, whatever the client and the holder otherwise and of any read that says as much output as
+a client shows before its person takes any and leaves its decoder whole: it reads on. -/
+theorem not_nothingWaitsBelow_holdsAllShown {P : Type} (W : Wire.Codec) (see : P → List UInt8 → P)
+    (edge : P → Bool) (blank : P) (C : Attach.Machine P) (H : Hold.Holder)
+    {bytes shown : List UInt8} (says : Attach.said W [] bytes = [.output shown])
+    (full : Attach.showCap ≤ shown.length) (intact : W.failed (W.feed W.start bytes).1 = false) :
+    ¬NothingWaitsBelow W see edge blank (Attach.Machine.holdsAllShown C) H := by
+  intro wrong
+  have owed := (wrong.1 .writable 0 0 [.joined, .heard bytes]).2.2.2.1 rfl
+  rewrite [owed_output W see edge blank says intact] at owed
+  exact absurd owed (Nat.not_lt.mpr full)
+
+/-- `nothing_waits_below` rejects a client that ends as it is over, holding what it typed, of any
+that does what its ledger says and whatever the holder: its person left as the session's keyboard
+had yet to take a key, and it does not go on. -/
+theorem not_nothingWaitsBelow_leavesHolding {P : Type} {W : Wire.Codec} {see : P → List UInt8 → P}
+    {edge : P → Bool} {blank : P} {C : Attach.Machine P} (H : Hold.Holder)
+    (goes : Attach.GoesOn W see edge blank C) :
+    ¬NothingWaitsBelow W see edge blank (Attach.Machine.leavesHolding C) H := by
+  intro wrong
+  have keys : (C.wants (C.after (C.start .writable 0 0) [.typed [97], .left])).keys = 0 :=
+    congrArg Attach.Wants.keys (client_wants goes .writable 0 0 [.typed [97], .left])
+  have stays :
+    ((C.wants (C.after (C.start .writable 0 0) [.typed [97], .left])).stays &&
+        (C.wants (C.after (C.start .writable 0 0) [.typed [97], .left])).keys != 0) =
+      true :=
+    (wrong.1 .writable 0 0 [.typed [97], .left]).2.2.2.2.1 rfl rfl (Nat.succ_ne_zero 0)
+  rewrite [keys, Bool.and_comm] at stays
+  cases stays
+
+/-- `nothing_waits_below` rejects a client that goes on for as long as nothing takes what it holds,
+of any that does what its ledger says and whatever the holder: its person left as the session's
+keyboard had yet to take a key, and it goes on though its leaving is late. -/
+theorem not_nothingWaitsBelow_staysForGood {P : Type} {W : Wire.Codec} {see : P → List UInt8 → P}
+    {edge : P → Bool} {blank : P} {C : Attach.Machine P} (H : Hold.Holder)
+    (goes : Attach.GoesOn W see edge blank C) :
+    ¬NothingWaitsBelow W see edge blank (Attach.Machine.staysForGood C) H := by
+  intro wrong
+  have stays : (C.wants (C.after (C.start .writable 0 0) [.typed [97], .left])).stays = true :=
+    congrArg Attach.Wants.stays (client_wants goes .writable 0 0 [.typed [97], .left])
+  have left : (C.wants (C.after (C.start .writable 0 0) [.typed [97], .left])).stays = false :=
+    (wrong.1 .writable 0 0 [.typed [97], .left]).2.2.2.2.2
+  rewrite [stays] at left
+  cases left
+
+/-- `nothing_waits_below` rejects a client that gives its leaving a minute, whatever the client and
+the holder otherwise: a minute is not `Attach.leaveMs`. -/
+theorem not_nothingWaitsBelow_leavesSlowly {P : Type} (W : Wire.Codec) (see : P → List UInt8 → P)
+    (edge : P → Bool) (blank : P) (C : Attach.Machine P) (H : Hold.Holder) :
+    ¬NothingWaitsBelow W see edge blank (Attach.Machine.leavesSlowly C) H := by
+  intro wrong
+  have long : (60000 : Nat) = 10000 := wrong.2.1
+  exact absurd long (by decide)
 
 /-- `nothing_waits_below` rejects a holder that gives the program what is typed only while a worker
 is here, whatever the client and the holder otherwise: a key typed before any worker came is not
@@ -1344,7 +1524,7 @@ theorem not_nothingWaitsBelow_typesThroughWorkers {P : Type} (W : Wire.Codec)
     (H : Hold.Holder) :
     ¬NothingWaitsBelow W see edge blank C (Hold.Holder.typesThroughWorkers H) := by
   intro wrong
-  have given : ([] : List Hold.Effect) = [.give key] := (wrong.2.2 "" false .empty []).1 0 key
+  have given : ([] : List Hold.Effect) = [.give key] := (wrong.2.2.2 "" false .empty []).1 0 key
   cases given
 
 /-- `nothing_waits_below` rejects a holder that gives the program nothing of what is typed, whatever
@@ -1353,7 +1533,7 @@ theorem not_nothingWaitsBelow_typesNothing {P : Type} (W : Wire.Codec) (see : P 
     (edge : P → Bool) (blank : P) (C : Attach.Machine P) (H : Hold.Holder) :
     ¬NothingWaitsBelow W see edge blank C (Hold.Holder.typesNothing H) := by
   intro wrong
-  have given : ([] : List Hold.Effect) = [.give key] := (wrong.2.2 "" false .empty []).1 0 key
+  have given : ([] : List Hold.Effect) = [.give key] := (wrong.2.2.2 "" false .empty []).1 0 key
   cases given
 
 /-- `nothing_waits_below` rejects a holder that waits for its worker however late that is, of any
@@ -1367,7 +1547,7 @@ theorem not_nothingWaitsBelow_waitsForGood {P : Type} (W : Wire.Codec) (see : P 
     ¬NothingWaitsBelow W see edge blank C (Hold.Holder.waitsForGood H) := by
   intro wrong
   have reads : H.reads (H.after "" false .empty [.read e]) = true :=
-    (wrong.2.2 "" false .empty [.read e]).2.2.1
+    (wrong.2.2.2 "" false .empty [.read e]).2.2.1
   rewrite [(exact.2 "" false .empty [.read e]).2.1] at reads
   have held : (Hold.Ledger.after N "" false .empty [.read e]).reads N = false := by
     simp [Hold.Ledger.after, Hold.Ledger.begin, Hold.Ledger.hear, Hold.Ledger.reads,
@@ -1381,7 +1561,7 @@ theorem not_nothingWaitsBelow_waitsLong {P : Type} (W : Wire.Codec) (see : P →
     (edge : P → Bool) (blank : P) (C : Attach.Machine P) (H : Hold.Holder) :
     ¬NothingWaitsBelow W see edge blank C (Hold.Holder.waitsLong H) := by
   intro wrong
-  have long : (60000 : Nat) = 1000 := wrong.2.1
+  have long : (60000 : Nat) = 1000 := wrong.2.2.1
   exact absurd long (by decide)
 
 /-- `nothing_waits_below` rejects a holder that reads nothing the program writes, whatever the
@@ -1390,7 +1570,7 @@ theorem not_nothingWaitsBelow_readsNever {P : Type} (W : Wire.Codec) (see : P �
     (edge : P → Bool) (blank : P) (C : Attach.Machine P) (H : Hold.Holder) :
     ¬NothingWaitsBelow W see edge blank C (Hold.Holder.readsNever H) := by
   intro wrong
-  have reads : false = true := (wrong.2.2 "" false .empty []).2.2.1
+  have reads : false = true := (wrong.2.2.2 "" false .empty []).2.2.1
   cases reads
 
 end Linger.Session.Laws

@@ -231,10 +231,6 @@ theorem process_replyMs : process.replyMs = replyMs := rfl
 @[simp]
 theorem process_again : process.again = Start.asksAgain := rfl
 
-/-- linger's attach client reads its terminal as `Attach.room` says. -/
-@[simp]
-theorem process_attachRoom : process.attachRoom = Attach.room := rfl
-
 /-- linger's session process takes as many connections as leave it `maxClients`. -/
 @[simp]
 theorem process_admits (held : Nat) : process.admits held = maxClients - held := rfl

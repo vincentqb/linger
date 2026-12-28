@@ -307,9 +307,9 @@ shim_out="$logs/shim.out"
 tail -1 "$shim_out" | grep -q '^ALL PASS$' || fail "lingertest"
 shim_n="$(grep -c '^PASS ' "$shim_out")"
 # where there is no /proc, as on macOS, the check of `environ`, the three of what a detached
-# start leaves its program and the one of what `awaitHanded` gives where nothing was handed do
-# not run
-if [ -d /proc/self ]; then shim_want=153; else shim_want=147; fi
+# start leaves its program, the one of what `awaitHanded` gives where nothing was handed and the
+# one of the flags of a terminal opened again do not run
+if [ -d /proc/self ]; then shim_want=159; else shim_want=152; fi
 [ "$shim_n" -eq "$shim_want" ] \
   || fail "lingertest ran $shim_n checks (expected exactly $shim_want)"
 
@@ -392,6 +392,9 @@ fi
 prlimit_skips=0
 [ -x /usr/bin/prlimit ] || prlimit_skips=1
 attach_skips=$((2 * thp_skips + 2 * prlimit_skips))
+# The attach suite's check of what an attach whose terminal takes nothing holds reads /proc, and
+# says SKIP where there is none.
+[ -d /proc/self ] || attach_skips=$((attach_skips + 1))
 resume_skips=$((resume_skips + prlimit_skips))
 robust_skips=$((robust_skips + 2 * prlimit_skips))
 serve_skips=$prlimit_skips
@@ -418,12 +421,12 @@ else
 fi
 # shellcheck disable=SC2086  # each skip count is a number
 ./.lake/build/bin/suites --suites \
-  manager:174 delivery:80:$delivery_skips attach:153:$attach_skips agent:93:$agent_skips \
+  manager:174 delivery:80:$delivery_skips attach:165:$attach_skips agent:93:$agent_skips \
   resume:103:$resume_skips watch:57 title:19:$title_skips graphics:9 robust:87:$robust_skips \
   interop:78:$interop_skips recipes:35 status:60 terminal:41 overview:80:$overview_skips \
   remote:111:$remote_skips shells:3 identity:82 \
   quiet:7:$quiet_skips upgrade:62:$upgrade_skips crash:28:$crash_skips keyboard:31 rename:24 \
-  api:13 serve:99:$serve_skips table:53 takeover:9:$takeover_skips \
+  api:13 serve:100:$serve_skips table:53 takeover:9:$takeover_skips \
   || fail "live suites (see $logs/linger-*.out)"
 defaults_after="$(default_listing)"
 if [ "$defaults_after" != "$defaults_before" ]; then

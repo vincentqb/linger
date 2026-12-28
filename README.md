@@ -35,9 +35,19 @@ again, from the start of the attach, before it shows the session. Once the progr
 yet to read, the client holds up to 1 MiB more and then reads its terminal no further, so that a
 paste waits there, as it waits on any slow program, and none of it is dropped; a detach key typed
 behind such a paste waits with it, and a signal still ends the client. As it leaves, the client
-gives its daemon 10 s to take what it holds and, once it held that much, reads what its terminal
-still holds, so that none of it reaches the shell that ran the attach, and says `N bytes typed for
-'NAME' were not sent: its daemon did not take them in time`.
+gives its daemon 10 s in all to take what it holds and, once it held that much, reads what its
+terminal still holds, so that none of it reaches the shell that ran the attach, and says `N bytes
+typed for 'NAME' were not sent: its daemon did not take them in time`.
+A terminal that takes nothing holds up none of this: once it has 64 KiB yet to take of what the
+session shows, the client reads the session no further and waits for nothing of it, so that what
+you type still reaches the program and the detach key still detaches. Nor does another program
+that reads or writes that terminal: the attach opens it again for itself, where it may, so that
+none of its reads and writes there waits. When you leave, the client drops what the terminal has
+yet to take, and when the session ends it first gives the terminal 10 s to take the last of what
+the session showed. The handback and what linger says after it then have 10 s of their own: a
+terminal that takes them in that time, however little it took before, is handed back whole and
+told how the attach ended, and one that takes nothing holds the attach about 20 s at most, its
+settings put back all the same.
 An attach starts no thread once its terminal is raw, and hands the terminal back without starting
 a process or a thread, so that an attach whose process can start no more, at its limit of
 processes, still detaches and leaves the terminal as it found it; any other command that cannot

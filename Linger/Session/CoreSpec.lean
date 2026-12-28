@@ -3435,9 +3435,6 @@ structure Process where
   /-- Whether a command asks its session's daemon again, of what one look at it heard
   (`Start.asksAgain`). -/
   again : Start.Look → Bool
-  /-- How many bytes an attach client reads next of its terminal, of how many bytes of frames it
-  holds that its connection has not yet taken (`Attach.room`). -/
-  attachRoom : Nat → Nat
   /-- How many connections a daemon takes in one poll round, of how many it holds. -/
   admits : Nat → Nat
   /-- The connections a daemon lets go of at the end of a poll round, by their identifiers, of

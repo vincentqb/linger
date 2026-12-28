@@ -166,14 +166,13 @@ def State.dropWatch (s : State) (id : Id) : State :=
     watches := s.watches.filter fun entry => entry.1 != id,
     queue := s.queue.filter (· != .watch id) }
 
-/-- Whether what waits for the subscriber of the attach `id` has reached `cap` bytes, so that the
-attach's connection is read no further until its writer sends it: the bound that makes a reader that
-does not read hold back its own attach alone, whose daemon then drops the output it has not written
-and repaints the session, as it does for any client that falls behind. -/
-def State.holdsBack (s : State) (id : Id) (cap : Nat) : Bool :=
+/-- How many bytes wait for the subscriber of the attach `id`, which the connection's writer has yet
+to send: what the attach's client showed its person that they have yet to take, and none for what
+is no attach's stream. -/
+def State.waits (s : State) (id : Id) : Nat :=
   match s.watching id with
-  | some (.stream _ pending _) => cap ≤ pending.length
-  | _ => false
+  | some (.stream _ pending _) => pending.length
+  | _ => 0
 
 /-! ## Logs -/
 

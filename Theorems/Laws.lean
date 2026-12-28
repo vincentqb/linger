@@ -175,6 +175,42 @@ theorem nothing_waits_below_rejects_typing_over_worker :
         Session.holder :=
   Laws.not_nothingWaitsBelow_typesOverWorker Session.holder Attach.attach_goes_on_holds
 
+theorem nothing_waits_below_rejects_typing_only_hearing :
+    ¬Laws.NothingWaitsBelow Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.typesOnlyHearing Session.attach)
+        Session.holder :=
+  Laws.not_nothingWaitsBelow_typesOnlyHearing Session.holder Attach.attach_goes_on_holds
+
+theorem nothing_waits_below_rejects_reading_ahead :
+    ¬Laws.NothingWaitsBelow Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.readsAhead Session.attach)
+        Session.holder := Laws.not_nothingWaitsBelow_readsAhead _ _ _ _ _ _
+
+theorem nothing_waits_below_rejects_holding_all_shown :
+    ¬Laws.NothingWaitsBelow Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.holdsAllShown Session.attach)
+        Session.holder :=
+  Attach.shown_fills.elim fun _ fills =>
+    fills.elim fun _ fills =>
+      Laws.not_nothingWaitsBelow_holdsAllShown _ _ _ _ _ _ fills.1 fills.2.1 fills.2.2
+
+theorem nothing_waits_below_rejects_leaving_holding :
+    ¬Laws.NothingWaitsBelow Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.leavesHolding Session.attach)
+        Session.holder :=
+  Laws.not_nothingWaitsBelow_leavesHolding Session.holder Attach.attach_goes_on_holds
+
+theorem nothing_waits_below_rejects_staying_for_good :
+    ¬Laws.NothingWaitsBelow Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.staysForGood Session.attach)
+        Session.holder :=
+  Laws.not_nothingWaitsBelow_staysForGood Session.holder Attach.attach_goes_on_holds
+
+theorem nothing_waits_below_rejects_leaving_slowly :
+    ¬Laws.NothingWaitsBelow Session.wire Vt.Parser.feed Vt.Parser.atBoundary
+        (Vt.Parser.of (Vt.Vt.init 1 1)) (Attach.Machine.leavesSlowly Session.attach)
+        Session.holder := Laws.not_nothingWaitsBelow_leavesSlowly _ _ _ _ _ _
+
 theorem nothing_waits_below_rejects_typing_through_workers :
     ¬Laws.NothingWaitsBelow Session.wire Vt.Parser.feed Vt.Parser.atBoundary
         (Vt.Parser.of (Vt.Vt.init 1 1)) Session.attach

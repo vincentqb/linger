@@ -1648,12 +1648,9 @@ it is `Session.Start.handedCap`, 8 MiB, which it reads as `Session.Start.handedS
 that many bytes, whatever the command hands or withholds; a daemon takes no more connections than
 leave it holding `Session.maxClients`, 64, and lets go of those that only look past half as many
 (`Session.Peer.excess`), so that however many of them there are, one that acts, a kill among them,
-finds a place; a daemon reads a probe's answer a read of `Session.Upgrade.room` at a time and holds
-it as `Session.Upgrade.gather` does, never more of it than `Session.Upgrade.answerCap`, 4096 bytes;
-and an attach client reads its terminal as `Session.Attach.room` says, a whole read while the frames
-its connection has not taken are fewer than `Session.Attach.holdCap` bytes, 1 MiB, and none once
-they are as many, so that a daemon that reads nothing holds the terminal back, where what a person
-types waits, rather than the client, which drops none of it. -/
+finds a place; and a daemon reads a probe's answer a read of `Session.Upgrade.room` at a time and
+holds it as `Session.Upgrade.gather` does, never more of it than `Session.Upgrade.answerCap`, 4096
+bytes. -/
 @[expose, reducible]
 def Bounded {V S H P : Type} (boot : V → List (String × String) → List (String × String) → S)
     (load : List UInt8 → Option (S × H)) (step : S → Session.Event → S × List (Session.Effect P))
@@ -1673,7 +1670,6 @@ def Bounded {V S H P : Type} (boot : V → List (String × String) → List (Str
     Q.answerCap = Session.Upgrade.answerCap ∧
     Q.room = Session.Upgrade.room ∧
     Q.gather = Session.Upgrade.gather ∧
-    (∀ held, Q.attachRoom held = Session.Attach.room held) ∧
     (∀ held, Q.admits held = Session.maxClients - held) ∧
     ∀ peers, Q.lets peers = Session.Peer.excess peers
 

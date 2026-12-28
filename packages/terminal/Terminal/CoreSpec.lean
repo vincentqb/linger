@@ -3136,8 +3136,9 @@ columns wide, from where what the client was shown left its terminal: the handba
 (ECMA-48 8.3.6) cancels the sequence or string the terminal is inside, which linger will never
 finish, so that the terminal applies none of it, as the handback's ST would apply a title the
 session's program had begun; linger writes it only then, as clients are owed a CAN only when they
-are inside a sequence the mediator withholds the rest of. A terminal that reads CAN as data within a
-string, as kitty does, then ends the string at the handback's ST. tmux 3.8 applies the string at
+are inside a sequence the mediator withholds the rest of, and where the terminal did not take all
+that it was written, the rest of which linger dropped, so that it may be inside any. A terminal that
+reads CAN as data within a string, as kitty does, then ends the string at the handback's ST. tmux 3.8 applies the string at
 CAN, as at ST, since its parser runs a string's handler however the string ends (input.c): under
 tmux the title cut short still shows until the handback's own. An xterm whose decTerminalID is 100
 to 199 draws ▒ (U+2592) at the cursor for this CAN, as a VT100 does for a sequence it cancels

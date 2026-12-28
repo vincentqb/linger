@@ -17,6 +17,7 @@ import Linger.Session.CoreCode.Wire
 import Linger.Session.CoreSpec.Hold
 import Linger.Session.Suites.Crash
 import Linger.Session.WorldCode.Client
+import Linger.Session.WorldCode.Daemon.Loop
 import Terminal.CoreCode.Mediation
 import Terminal.CoreCode.Vt
 import ExactJSON.Solution.Read
@@ -1815,6 +1816,54 @@ private def stoppedWorker (e : Env) : IO Unit := do
     e.killAll #[name]
     reapOrKill q.child 1000
 
+/-- A client that reads nothing of what `serve` writes still has what it types typed. Its attach's
+program floods the attach (`flooding`) while the client's reader waits, until the program has
+written more than its session keeps for a client that falls behind (`stallRuns`), far more than a
+pipe holds, so that `serve`'s standard output takes nothing: a line the client types then reaches the
+program, the client having read no line meanwhile. Once the flood has ended and the client reads
+again, the line is answered `done` and the attach's stream shows the mark the program wrote after
+the flood. -/
+private def unreadOutput (e : Env) : IO Unit := do
+  let name := "unread"
+  let file (kind : String) : String := s!"{e.dir}/{name}.{kind}"
+  let (mark, typed) := ("flood-over", "typed-unread")
+  let reads ← IO.mkRef true
+  for kind in ["hold", "flood"] do
+    IO.FS.writeFile (file kind) ""
+  let q ← Peer.ready e "unread-suite"
+  try
+    let up ← attachUp e q 2 name (flooding file mark s!"echo program-up; exec cat > {file "typed"}")
+    reads.set false
+    q.pace.set (discard <| waitFor outlastMs reads.get)
+    discard <| (IO.FS.removeFile (file "hold")).toBaseIO
+    let stalled ←
+      await s!"the program of {name} to write more than a client that falls behind is kept" do
+          return stallRuns Linger.Session.Shell.Daemon.outbufCap ≤ (← floodRuns file)
+    let read := (← q.lines.get).size
+    q.say (typeOn 2 3 typed)
+    let reached ←
+      await s!"the program of {name} to read what a client that reads nothing types" do
+          return has (← readText (file "typed")) typed
+    let unread := (← q.lines.get).size == read
+    discard <| (IO.FS.removeFile (file "flood")).toBaseIO
+    reads.set true
+    q.pace.set (pure ())
+    let answered ← q.answer 3
+    let marked ←
+      await "the stream of attach 2 to show the mark its program wrote after the flood" do
+          return hasText (← q.stream 2) mark
+    expect (up && stalled && reached && unread && answerOf answered == some ("done", "0") && marked)
+        s!"a client that reads nothing of what serve writes, its attach's program flooding it, still \
+          has what it types typed, and once it reads again the line is answered done and its \
+          attach shows what the program wrote last ({up}, {stalled}, {reached}, read nothing: \
+          {unread}, {answerOf answered}, {marked})"
+  finally
+    endFlood file
+    reads.set true
+    q.pace.set (pure ())
+    e.killAll #[name]
+    reapOrKill q.child 1000
+
 /-- How much each of `fill`'s requests types: near the most that a line of `serve`'s input
 carries. -/
 private def filling : Nat := 780000
@@ -3057,6 +3106,7 @@ private def peerChecks (e : Env) : IO Unit := do
     previousChecks e p
     killedWorker e
     stoppedWorker e
+    unreadOutput e
     endedUnread e
     idleProgram e
     subscribeOnce e p

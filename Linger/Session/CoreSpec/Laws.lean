@@ -182,21 +182,42 @@ def ViewsTrue (N : Hold.Notes) (H : Hold.Holder) (W : Hold.Worker) {V Plan : Typ
 
 /-- **Nothing waits for anything less important than itself** (`nothing_waits_below`), of the wire
 (`W`), a terminal's parser, a client's machine (`C`) and a holder's machine (`H`), after every
-history of each: a client types what its person types as it comes, whatever its connection holds;
-a holder gives the program what is typed as it hears it, and what it reads of its lines changes only
-with its keyboard (`Event.ofKeys`), never with a worker or with what the program writes; and it
-reads what the program writes again once it has waited `heldMs` for a worker (`Event.late`), and
-nothing but what the program writes stops it reading. -/
+history of each: a client types what its person types as it comes, whatever its connection holds; it
+reads what they type a whole read at a time while the session's keyboard has yet to take less than
+`holdCap` of it, whatever they have yet to take of what it showed them; it reads its connection only
+while they have yet to take less than `showCap`; and once it is over it goes on while it holds what
+it typed, and ends once its leaving took `leaveMs`. A holder gives the program what is typed as it
+hears it, and what it reads of its lines changes only with its keyboard (`Event.ofKeys`), never with
+a worker or with what the program writes; and it reads what the program writes again once it has
+waited `heldMs` for a worker (`Event.late`), and nothing but what the program writes stops it
+reading. -/
 @[expose, reducible]
 def NothingWaitsBelow {P : Type} (W : Wire.Codec) (see : P → List UInt8 → P) (edge : P → Bool)
     (blank : P) (C : Attach.Machine P) (H : Hold.Holder) : Prop :=
-  (∀ (mode : Mode) (cols rows : UInt32) (events : List Attach.Event) (bytes : List UInt8),
-      (C.step (C.after (C.start mode cols rows) events) (.typed bytes)).2 =
-        if
-            (Attach.Ledger.of W see edge blank mode cols rows events).over || mode == .readOnly ||
-              bytes.isEmpty then
-          []
-        else [.type bytes]) ∧
+  (∀ (mode : Mode) (cols rows : UInt32) (events : List Attach.Event),
+      (∀ bytes : List UInt8,
+          (C.step (C.after (C.start mode cols rows) events) (.typed bytes)).2 =
+            if
+                (Attach.Ledger.of W see edge blank mode cols rows events).over ||
+                  mode == .readOnly ||
+                  bytes.isEmpty then
+              []
+            else [.type bytes]) ∧
+        (C.wants (C.after (C.start mode cols rows) events)).keys =
+          (if (Attach.Ledger.of W see edge blank mode cols rows events).over then 0
+          else Attach.room (Attach.Ledger.of W see edge blank mode cols rows events).held) ∧
+        (∀ count : Nat,
+          (C.wants (C.after (C.start mode cols rows) (events ++ [.showed count]))).keys =
+            (C.wants (C.after (C.start mode cols rows) events)).keys) ∧
+        ((C.wants (C.after (C.start mode cols rows) events)).hears = true →
+          (Attach.Ledger.of W see edge blank mode cols rows events).owed < Attach.showCap) ∧
+        ((Attach.Ledger.of W see edge blank mode cols rows events).over = true →
+          (Attach.Ledger.of W see edge blank mode cols rows events).spent = false →
+          (Attach.Ledger.of W see edge blank mode cols rows events).held ≠ 0 →
+          (C.wants (C.after (C.start mode cols rows) events)).stays = true) ∧
+        (C.wants (C.after (C.start mode cols rows) (events ++ [.late]))).stays =
+          !(Attach.Ledger.of W see edge blank mode cols rows events).over) ∧
+    C.patience = Attach.leaveMs ∧
     H.patience = Hold.heldMs ∧
     ∀ (exe : String) (own : Bool) (base : ByteArray) (heard : List Hold.Event),
       (∀ (line : Nat) (input : ByteArray),
