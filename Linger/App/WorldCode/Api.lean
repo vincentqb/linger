@@ -1486,7 +1486,8 @@ private def listRemotes (client : String)
 /-- Local attention counts, the text `ls --summary` gives, computed in the calling process: the
 daemons it asks, all of them together, are given the client's `summaryMs`, the hang bound
 (`patient`), since a summary counts attention and has no unknown count to show for a daemon that
-has not answered. A daemon whose end record says what it saw is not asked. -/
+has not answered. A daemon whose end record says what it saw is not asked while its session proves
+that it has not ended (`Inventory.localRows`). -/
 private def summaryText : IO String := do
   let (rows, _) ←
     localRows (some ((← monotonicMs) + Linger.App.client.summaryMs)) (statusOnly := true)

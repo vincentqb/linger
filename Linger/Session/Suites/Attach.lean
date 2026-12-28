@@ -273,7 +273,7 @@ private def cutRun (e : Env) (name : String) (args : Array String) :
           { cmd := app, args := #["--cutting-daemon", socketPath, readyPath, countPath],
             stdout := .null, stderr := .null })
   try
-    unless ← await s!"{readyPath} to exist" (System.FilePath.pathExists readyPath) do
+    unless ← awaitListening server readyPath s!"the cutting daemon of {name}" do
       throw (IO.userError s!"cutting daemon {name} did not become ready")
     let ran ← e.cli args
     let counted ←
@@ -292,16 +292,17 @@ private def cutRun (e : Env) (name : String) (args : Array String) :
 
 /-- End a new session `name` as a client attached to it sees: its shell prints what `echo`
 computes, so the screen shows the result and the typed line does not, and exits with `status`.
-Whether the client was attached and the daemon has gone, so the name is free. -/
+Whether the client was attached and the session's holder has gone, which removes the session's
+socket and lets its locks go after its worker ended, so the name is free. -/
 private def endSeen (e : Env) (name echo : String) (status : Nat) : IO Bool := do
   let client ← e.spawn #["attach", name] 80 24
   let attached ← e.awaitClients name 1
-  let daemon ← e.daemonPid name
+  let holder ← e.holderPid name
   client.type s!"echo {echo}; exec sh -c 'exit {status}'\r"
   let _ ← client.awaitExit s!"the client of {name} to exit as its program ends"
   client.bye (sendDetach := false)
-  let some pid := daemon | return false
-  let gone ← await s!"the daemon of {name} to end" (hasEnded pid)
+  let some pid := holder | return false
+  let gone ← await s!"the holder of {name} to end" (hasEnded pid)
   return attached && gone
 
 /-- The files of the session ID `id` in the suite's state directory, its `logs` and its `.locks`,
@@ -1173,16 +1174,11 @@ private def unletChecks (e : Env) : IO Unit := do
     let script := "printf 'unlet-ready'; read a; echo unlet-$((6*7)); exit 6"
     let (rc, _, _) ← e.cli #["start", name, "/bin/sh", "-c", script]
     let ready ← e.awaitCapture name "unlet-ready"
-    let daemon ← e.daemonPid name
     let _ ← e.cli #["send", name, "\r"]
     let (waitRc, _, _) ← e.cli #["wait", name]
-    -- the session's daemon removes its socket as it goes, so the fixture binds there once it is gone
-    let gone ←
-      match daemon with
-      | some pid =>
-        await s!"the daemon of {name} to end" (hasEnded pid)
-      | none =>
-        pure false
+    -- the session's holder removes its socket and lets the name go last, after its worker ended,
+    -- so the fixture binds there once it has
+    let gone ← e.letGo name
     let socketPath := s!"{e.dir}/{name}.sock"
     let readyPath := s!"{e.dir}/{name}.ready"
     let app := (← IO.appPath).toString
@@ -1192,7 +1188,7 @@ private def unletChecks (e : Env) : IO Unit := do
             { cmd := app, args := #["--older-daemon", socketPath, readyPath, "ending"],
               stdout := .null, stderr := .null })
     try
-      let listening ← await s!"{readyPath} to exist" (System.FilePath.pathExists readyPath)
+      let listening ← awaitListening server readyPath s!"the fixture daemon of {name}"
       let client ← e.spawn (#["attach"] ++ options ++ #[name])
       try
         let shown ← client.awaitNeedle "unlet-42"

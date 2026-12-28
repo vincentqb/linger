@@ -558,6 +558,129 @@ def checkEndedRounds (e : Env) : IO Unit := do
       s!"each of {endedRounds} sessions that exit with 7 lists as a saved result nobody saw as \
         soon as wait tells it ({wrong.length} do not: {"; ".intercalate (wrong.take 3)})"
 
+/-- Write the end record of the session with the ID `id` in the state directory `dir`, as a daemon
+publishes what it sees of a session that runs: with `asks`, that it asks for you, and else output
+nobody saw. -/
+private def publish (dir id : String) (asks : Bool) : IO Unit :=
+  IO.FS.writeBinFile s!"{dir}/{id}.end"
+    (ByteArray.mk
+      (Linger.Session.Record.encode
+          (.running (some { progress := none, running := false, unseen := !asks, asks }))).toArray)
+
+/-- The longest ID, of `x`s, whose socket's path the system takes in the directory `dir` and whose
+notification socket's, two bytes longer, it does not: `none` where the longest ID leaves room for
+both. -/
+private def longestId (dir : String) : IO (Option String) := do
+  for short in List.range Linger.Target.Name.maxLen do
+    let id := String.ofList (List.replicate (Linger.Target.Name.maxLen - short) 'x')
+    let .ok listener ← (Os.Shell.unixListen s!"{dir}/{id}.sock").toBaseIO | continue
+    Os.Shell.close listener
+    IO.FS.removeFile s!"{dir}/{id}.sock"
+    let .ok bound ← (Os.Shell.dgramBind s!"{dir}/{id}.notify").toBaseIO | return some id
+    Os.Shell.close bound
+    IO.FS.removeFile s!"{dir}/{id}.notify"
+    return none
+  return none
+
+/-- What `ls --summary` prints of a directory of its own, `sub` below `e`'s, whose one session, with
+the ID that `id` gives of that directory, this check plays as one that is ending: it holds the
+name's locks, as the session's daemon does (`nameHold`), a fake daemon at its socket answers that
+the session ended with a result nobody saw, and its end record still says that it runs and asks for
+you, as it does until the daemon's last writes land. Nothing is at the path of its notification
+socket. Why no summary ran, where the session could not be played. -/
+private def unnotified (e : Env) (sub : String) (id : String → IO (Option String)) : IO String := do
+  let own ← e.apart sub
+  let some id ← id own.dir | return "no ID leaves room for a socket and none for a notification's"
+  let (hold, release) ← nameHold own.dir id
+  try
+    unless ← hold do
+      return "the name's locks were not taken"
+    publish own.dir id true
+    return (← summaryAmong own #[id] id).2.2
+  finally
+    discard release
+
+/-- A summary reads a session's end record only on proof that the session has not ended, its
+notification socket open, and asks its daemon otherwise: of a session that has no such socket, as
+one that a linger took over, and of one whose name leaves its path no room, it counts what the
+daemon answers, a result nobody saw, and not the ask its end record still says. -/
+def checkUnnotified (e : Env) : IO Unit := do
+  let asked := Linger.Display.Status.summary [.unread] ++ "\n"
+  let short ← unnotified e "none" fun _ => pure (some "s")
+  expect (short == asked)
+      s!"a summary asks the daemon of a session that has no notification socket, and counts no ask \
+        its end record says ({short.quote})"
+  let long ← unnotified e "longest-name" longestId
+  expect (long == asked)
+      s!"a summary asks the daemon of a session whose name leaves a notification socket no room, \
+        and counts no ask its end record says ({long.quote})"
+
+/-- A summary looks at a session's end record last, after its notification socket and its name's
+lock, so that what it shows of the record was true at some instant of its call. This check plays a
+session whose notification socket is open and whose name's locks it holds, with nothing listening
+at its socket, so that the summary waits for the name, as it does while an offline reader holds it.
+Meanwhile the record changes, from an ask to output nobody saw, and the session listens, as when a
+session ends and another begins under its name between the summary's looks. The summary counts
+what the record says then, and never what it said when the summary began. -/
+def checkRecordLast (e : Env) : IO Unit := do
+  let socket := s!"{e.dir}/s.sock"
+  let (hold, release) ← nameHold e.dir "s"
+  let notify ← Os.Shell.dgramBind s!"{e.dir}/s.notify"
+  let listener ← IO.mkRef (none : Option UInt32)
+  try
+    Os.Shell.close (← Os.Shell.unixListen socket)
+    publish e.dir "s" true
+    let held ←
+      whileHeld hold
+          (do
+            publish e.dir "s" false
+            IO.FS.removeFile socket
+            listener.set (some (← Os.Shell.unixListen socket))
+            return true)
+          stopMs (summaryWithin e)
+    let (code, _, text) := held.result
+    expect
+        (held.taken && held.released && held.outlasted && code == some 0 &&
+          text == Linger.Display.Status.summary [.unread] ++ "\n")
+        s!"a summary reads a session's end record after its notification socket and its name's \
+          lock, and counts what the record says then ({held.taken} {held.released} \
+          {held.outlasted} {code}: {text.quote})"
+  finally
+    if let some fd← listener.get then
+      Os.Shell.close fd
+    Os.Shell.close notify
+    discard release
+
+/-- A summary whose connect a session's socket refuses, as it does between its holder's close of
+the socket and the removal of its path, takes the socket for a dead session's only under the name's
+lock, which it waits for as a listing does, and then lists the session by what its last writes left.
+A session ends with a result nobody saw; this check puts its socket's path back, nothing listening
+there, and holds the name's locks for a while, as the holder does until it has removed the path:
+the summary waits for the locks, removes the path and counts the result, and never lists the
+session as one that runs. -/
+def checkRefused (e : Env) : IO Unit := do
+  let socket := s!"{e.dir}/s.sock"
+  let (started, _, _) ← e.cli #["start", "s", "/bin/sh", "-c", "exit 7"]
+  let (waited, _, _) ← e.cli #["wait", "s"]
+  let gone ← e.letGo "s"
+  let (hold, release) ← nameHold e.dir "s"
+  try
+    Os.Shell.close (← Os.Shell.unixListen socket)
+    let held ← whileHeld hold release stopMs (summaryWithin e)
+    let (code, _, text) := held.result
+    let removed := !(← System.FilePath.pathExists socket)
+    expect
+        (started == 0 && waited == 7 && gone && held.taken && held.released && held.outlasted &&
+          code == some 0 &&
+          text == Linger.Display.Status.summary [.unread] ++ "\n" &&
+          removed)
+        s!"a summary whose connect a session's socket refuses while its name is held waits for \
+          the name and counts the result the session left ({started} {waited} {gone} {held.taken} \
+          {held.released} {held.outlasted} {code} {removed}: {text.quote})"
+  finally
+    discard release
+    e.killAll #["s"]
+
 /-- How many times a status check reads a session's status while its program holds still. -/
 def statusSamples : Nat := 10
 
@@ -996,6 +1119,7 @@ def run : IO UInt32 :=
           checkLines (← e.apart "lines"), checkStates (← e.apart "states"),
           checkEndings (← e.apart "endings"), checkDeadline (← e.apart "deadline"),
           checkBacklog (← e.apart "full"), checkEndedHeld (← e.apart "held"),
-          checkEndedRounds (← e.apart "ended")]
+          checkEndedRounds (← e.apart "ended"), checkUnnotified (← e.apart "unnotified"),
+          checkRecordLast (← e.apart "last"), checkRefused (← e.apart "refused")]
 
 end Linger.Display.Suites.Status

@@ -498,16 +498,11 @@ private def unletChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
   for (name, options) in [("unlet", #[]), ("unlet-ro", #["--read-only"])] do
     let ready ←
       started e name "printf 'unlet-ready'; read a; echo unlet-$((6*7)); exit 6" "unlet-ready"
-    let daemon ← e.daemonPid name
     let _ ← e.cli #["send", name, "\r"]
     let (waitRc, _, _) ← e.cli #["wait", name]
-    -- the session's daemon removes its socket as it goes, so the fixture binds there once it is gone
-    let gone ←
-      match daemon with
-      | some pid =>
-        await s!"the daemon of {name} to end" (hasEnded pid)
-      | none =>
-        pure false
+    -- the session's holder removes its socket and lets the name go last, after its worker ended,
+    -- so the fixture binds there once it has
+    let gone ← e.letGo name
     let socketPath := s!"{e.dir}/{name}.sock"
     let readyPath := s!"{e.dir}/{name}.ready"
     let server ←
@@ -516,7 +511,7 @@ private def unletChecks (panes : IO.Ref (List Peer)) (e : Env) : IO Unit := do
             args := #["--older-daemon", socketPath, readyPath, "ending"]
             stdout := .null, stderr := .null }
     try
-      let listening ← await s!"{readyPath} to exist" (System.FilePath.pathExists readyPath)
+      let listening ← awaitListening server readyPath s!"the fixture daemon of {name}"
       let p ← Pane.start panes e (options.push name)
       try
         let code ← awaitProcess p.child s!"serve-table of {name} to end"
@@ -689,16 +684,11 @@ no client attached: what the table showed, and how the fixture ended. A session 
 under the name is killed after. -/
 private def heldRun (panes : IO.Ref (List Peer)) (e : Env) (name mode : String) : IO HeldRun := do
   let ready ← started e name "printf 'held-ready'; read a; echo held-$((6*7)); exit 6" "held-ready"
-  let daemon ← e.daemonPid name
   let _ ← e.cli #["send", name, "\r"]
   let (waitRc, _, _) ← e.cli #["wait", name]
-  -- the session's daemon removes its socket as it goes, so the fixture binds there once it is gone
-  let gone ←
-    match daemon with
-    | some pid =>
-      await s!"the daemon of {name} to end" (hasEnded pid)
-    | none =>
-      pure false
+  -- the session's holder removes its socket and lets the name go last, after its worker ended, so
+  -- the fixture binds there once it has
+  let gone ← e.letGo name
   let socketPath := s!"{e.dir}/{name}.sock"
   let readyPath := s!"{e.dir}/{name}.ready"
   let ckptPath := s!"{e.dir}/{name}.ckpt"
@@ -710,7 +700,7 @@ private def heldRun (panes : IO.Ref (List Peer)) (e : Env) (name mode : String) 
           args := #["--held-daemon", socketPath, readyPath, ckptPath, mode]
           stdout := .null, stderr := .null }
   try
-    let listening ← await s!"{readyPath} to exist" (System.FilePath.pathExists readyPath)
+    let listening ← awaitListening server readyPath s!"the fixture daemon of {name}"
     let p ← Pane.start panes e #[name]
     try
       let code ← awaitProcess p.child s!"serve-table of {name} to end"

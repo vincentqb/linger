@@ -92,11 +92,12 @@ it: `~/.claude/sessions`, the file of its conversation that Codex holds open, an
 `linger ls --summary` prints how many sessions ask for you, as `2⚑`, and how many have output you
 have not seen, as `1∙`, the way a prompt shows them ([recipes](recipes/README.md)); a client
 attached to a session shows the same counts in its title, once a second. A session's
-daemon writes what it saw to its end record, which the count reads. The daemon of a session that
-just ended, or whose record does not say, is asked, and `ls --summary` waits up to 10 s for it, all
-such daemons together, since it has no unknown count to show: a stopped or hung daemon makes it take
-that long. A title gives them a second, and counts a session whose daemon has not answered as it
-last did.
+daemon writes what it saw to its end record, which the count reads while the socket the session's
+program notifies is open, which shows that the session has not ended. The daemon of a session that
+just ended, that has no such socket, as one linger took over, or whose record does not say, is
+asked, and `ls --summary` waits up to 10 s for it, all such daemons together, since it has no
+unknown count to show: a stopped or hung daemon makes it take that long. A title gives them a
+second, and counts a session whose daemon has not answered as it last did.
 
 ## Waiting
 

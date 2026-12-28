@@ -22,9 +22,9 @@ command that asks its daemon for something (`meet`), which asks until a look tel
 daemon, and once for a look a process takes holding a lock (`lookFor`); and a listing's, one info
 conversation per live socket under an absolute deadline, a bounded number at once, each asked again
 while it tells nothing, and a failed-connect socket removed only under its name lock; then each
-checkpoint whose name no live session confirmed. A summary asks only the daemons whose end record
-does not say what they saw. The listing, the prompt summary, `ls NAME` and `ls --resurrect` all read
-sessions through this module. -/
+checkpoint whose name no live session confirmed. A summary reads what a daemon saw in its end
+record, and does not ask it, only on proof that its session has not ended. The listing, the prompt
+summary, `ls NAME` and `ls --resurrect` all read sessions through this module. -/
 
 namespace Linger.Session.Shell.Inventory
 
@@ -266,10 +266,12 @@ it (`askInfo`), ending those that came to something. A session whose look told n
 daemon, its connection lost or its queue of connections full (`Process.again`), is asked again
 `askAgainMs` later, until the deadline, so that a daemon that ends as the listing asks it is listed
 as it is, and not as live. `none` of a session whose socket no daemon listens on, so that its caller
-may take the socket for a dead session's; one that was not heard by the deadline, or, when
-`retainUnavailable`, whose socket is there and took no connection, is an unavailable one, as its
-failure says. Results keep their positions in `names`; every connection is closed, even on error. -/
-private def queryInfos (names : Array Paths.Listed) (deadline : Nat) (retainUnavailable : Bool) :
+may take the socket for a dead session's, for a summary as for a listing: a socket that refuses is
+one its session's holder closed and has yet to remove, as much as one a dead daemon left, and only
+the name's lock tells them apart. One that was not heard by the deadline is an unavailable one, as
+its failure says. Results keep their positions in `names`; every connection is closed, even on
+error. -/
+private def queryInfos (names : Array Paths.Listed) (deadline : Nat) :
     IO (Array (Option (Except IO.Error (List (String × String))))) := do
   let unknown := some (.error (IO.userError "overview deadline reached"))
   let unavailable := some (.error (IO.userError "overview connection unavailable"))
@@ -299,11 +301,7 @@ private def queryInfos (names : Array Paths.Listed) (deadline : Nat) (retainUnav
             again := again ++ [(index, now + Client.askAgainMs)]
           results :=
             results.set! index
-              (if
-                  retainUnavailable && failure != .missing ||
-                    Linger.Session.process.heard look != some .nobody then
-                unavailable
-              else none)
+              (if Linger.Session.process.heard look != some .nobody then unavailable else none)
         | .ok fd =>
           held.modify (·.push fd)
           match ← (Client.sendMsg fd .info).toBaseIO with
@@ -417,38 +415,46 @@ private def ckptHead (listed : Paths.Listed) : IO (List UInt8) := do
   catch _ =>
     return []
 
-/-- Whether the daemon of a session a listing named says that the session ended, by leaving its
-program's notification socket, which its holder closes as the session ends and before anyone is told
-(`Holding.hush`). The connect wakes nobody: a datagram socket takes none, and the system says so. -/
-private def hushed (listed : Paths.Listed) : IO Bool := do
-  match ← (unixConnect (← listed.notifyPath) true).toBaseIO with
-  | .ok (.error .refused) =>
-    return true
+/-- Whether the holder of a session a listing named listens for its program's notifications, which
+proves that the session has not ended: a holder stops listening as its session ends, before anyone
+is told (`Holding.hush`). The connect wakes nobody: a datagram socket takes none, and the system
+says so, with a failure that is neither the refusal of a socket its holder closed nor the absence of
+one that is gone, or that the session never had, as one that a linger took over. A path too long to
+name a socket fails as an open socket does and names none, so the path must be there as well. A
+holder that a build before 625 started listens until it ends, and proves nothing by it. -/
+private def unhushed (listed : Paths.Listed) : IO Bool := do
+  let path ← listed.notifyPath
+  match ← (unixConnect path true).toBaseIO with
+  | .ok (.error .failed) =>
+    System.FilePath.pathExists path
   | .ok (.ok fd) =>
     close fd
     return false
   | _ =>
     return false
 
-/-- What a session's end record says its daemon saw, while that daemon holds the name and the
-session has not ended (`hushed`), so a summary need not wake it; `none` leaves the summary to ask. A
-name lock held by a daemon is one that holds the name, which wrote the record: one that ended said
-so in it before giving the name up. Another process may hold the lock while it reads, so it is tried
-again until `deadline`, the summary's (`Paths.Listed.withLockBy`), and one still held then is taken
-for the daemon's. -/
+/-- What a session's end record says its daemon saw, so that a summary need not wake it; `none`
+leaves the summary to ask, which is always right. The record is trusted only on proof that its
+session has not ended (`unhushed`) and while a daemon holds the name, and it is read last, after
+both, so that what it says was true at some instant of this call: of the session that gave the
+proof, which had not ended then, or of one that took the name since, which lands a record of its own
+before it listens (`Daemon.serve`). Read first, it would list a session that began under the name
+between the looks with what the one before it showed. Another process may hold the lock while it
+reads, so it is tried again until `deadline`, the summary's (`Paths.Listed.withLockBy`), and one
+still held then is taken for the daemon's. -/
 private def publishedSeen (listed : Paths.Listed) (deadline : Nat) :
     IO (Option Linger.Session.Seen) := do
-  let some seen :=
-    (← (Record.loadListed listed).toBaseIO).toOption.bind
-      (·.bind Linger.Session.store.published) | return none
-  if ← hushed listed then
+  unless ← unhushed listed do
     return none
   let free ←
     try
       listed.withLockBy deadline (pure true)
     catch _ =>
       pure false
-  return if free then none else some seen
+  if free then
+    return none
+  return (← (Record.loadListed listed).toBaseIO).toOption.bind
+      (·.bind Linger.Session.store.published)
 
 /-- What a read of the name record of a session a listing named finds now
 (`Os.Shell.readFound`, `Names.recordOf`): its bytes, no record only where the system says that none
@@ -482,11 +488,11 @@ its checkpoint; one they keep none of has no row, and its name and end record co
 A description an older linger saved shows only while the session's name is its ID,
 so a rename ends it. With `statusOnly`, as for a summary, a row carries only its status, and a live
 session whose end record says what its daemon saw is read from the record without waking the daemon
-(`rowStatus_published`), with when its ask began, when the record dates it
-(`Linger.Display.Alert.startFields`). With `only`, just the rows of the names it holds. A live row
-whose daemon answered carries `reach` only as the caller words it of that answer, how the caller
-reaches the daemon, never as the daemon gave it. It writes nothing: a listing of every session
-tidies the state directory once its rows are shown (`tidy`). -/
+(`rowStatus_published`), on proof that it has not ended (`publishedSeen`), with when its ask began,
+when the record dates it (`Linger.Display.Alert.startFields`). With `only`, just the rows of the
+names it holds. A live row whose daemon answered carries `reach` only as the caller words it of that
+answer, how the caller reaches the daemon, never as the daemon gave it. It writes nothing: a listing
+of every session tidies the state directory once its rows are shown (`tidy`). -/
 def localRows (stopAt : Option Nat := none) (statusOnly : Bool := false)
     (only : Option (List String) := none)
     (reach : List (String × String) → Option String := fun _ => none) (waitMs : Nat := listingMs) :
@@ -538,7 +544,7 @@ def localRows (stopAt : Option Nat := none) (statusOnly : Bool := false)
                     Linger.Display.Alert.startFields seen.askedAt))]
       | none =>
         asked := asked.push (listed, name)
-  let infos ← queryInfos (asked.map (·.1)) deadline stopAt.isSome
+  let infos ← queryInfos (asked.map (·.1)) deadline
   for ((listed, name), result) in asked.zip infos do
     match result with
     | some info =>

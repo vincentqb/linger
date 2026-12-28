@@ -451,6 +451,20 @@ def hasEnded (pid : UInt32) : IO Bool := do
   let threads ← (System.FilePath.readDir s!"/proc/{pid}/task").toBaseIO
   return (threads.toOption.getD #[]).size ≤ 1
 
+/-- Wait, under the hang guard, for the fixture `server`, a process a check started, to say that it
+listens, by making the file `readyPath`: whether it did. One that ended before it made the file, as
+one that found its socket's path taken, is told at once, as the fixture `what` names (`failed`), and
+not waited for; it is not reaped, so that its caller still reads how it ended. -/
+def awaitListening {cfg : IO.Process.StdioConfig} (server : IO.Process.Child cfg)
+    (readyPath what : String) : IO Bool := do
+  let ready := System.FilePath.pathExists readyPath
+  discard <| await s!"{readyPath} to exist" (return (← ready) || (← hasEnded server.pid))
+  if ← ready then
+    return true
+  if ← hasEnded server.pid then
+    failed s!"{what} ended before it listened"
+  return false
+
 /-- The number by which Linux's `/proc/<pid>/task/<tid>/syscall` names openat(2) on this host's
 architecture: 257 on x86-64, and 56 on arm64, which numbers its calls by the generic table; `none`
 on any other. -/
@@ -2250,6 +2264,19 @@ def Env.withDaemon {α : Type} (e : Env) (name : String) (f : Pin → IO α) : I
 (`Env.daemon`): for a check that compares it, as an upgrade keeps it, or names it. A check that
 signals the daemon or reads what the system tells of it does so through the pin. -/
 def Env.daemonPid (e : Env) (name : String) : IO (Option UInt32) := e.withDaemon name (return ·.pid)
+
+/-- Wait, under the hang guard, for the session with the ID `id` to have let its name go: nothing
+at its socket's path and neither lock of the ID held (`Os.Shell.lockHeld`, which creates no file),
+as its holder leaves them, the last thing it does, after its worker ended (`Env.daemonPid`). A check
+that puts a fixture in the session's place, which binds that path, or that looks at what the ending
+left, waits for this, and not for the worker's end. The ID is the name a session was started under
+where no session held that name before; for any other session, wait for its holder to end
+(`Env.holderPid`). -/
+def Env.letGo (e : Env) (id : String) : IO Bool :=
+  await s!"the holder of {id} to let its socket and its locks go" do
+    return !(← System.FilePath.pathExists s!"{e.dir}/{id}.sock") &&
+        !(← lockHeld s!"{e.dir}/{id}.lock") &&
+        !(← lockHeld s!"{e.dir}/.locks/{id}.lock")
 
 /-- What `/proc/<pid>/<file>` holds of the daemon behind `name`, read while it is pinned
 (`Env.daemon`) and kept only once the pin still reaches it, so that it is that daemon's. -/

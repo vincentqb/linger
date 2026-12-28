@@ -649,8 +649,8 @@ private def lockChecks (e : Env) : IO Unit := do
       await s!"the daemon {pid} of renamed2 to end" (hasEnded pid)
     | none =>
       pure false
-  expect
-      (renamedRc == 0 && renamedEnded && !(← System.FilePath.pathExists s!"{e.dir}/renamed.sock"))
+  -- its holder removes its socket last, after its worker ended
+  expect (renamedRc == 0 && renamedEnded && (← e.letGo "renamed"))
       "a renamed session ends by its new name, and its daemon ends with it"
   -- A name has one owner at a time, whatever deletes its lock files (`startRace`): no start
   -- takes the name while another process holds its locks, and once their holder deletes their
